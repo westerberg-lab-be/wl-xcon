@@ -45,7 +45,9 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from wl_xcon import display as _display
 from wl_xcon import link as _link
+from wl_xcon import shm as _shm
 from wl_xcon import variation
 from wl_xcon.actor import Actor, to_map_or_none
 from wl_xcon.bounds import Bounds, Exceeded, _finite
@@ -94,6 +96,7 @@ from wl_xcon.scheduler import (
 from wl_xcon.simeye import NOISE_DEG, Eye
 from wl_xcon.simulate import Census, Subject, Tally, agent
 from wl_xcon.run import LONGEST_TRIAL_S, run_trial
+from wl_xcon.screen import Resolver
 from wl_xcon.task import (
     COUNTED, OWED, SPENT, UNPAID, ByCriterion, Entered, Exited, ObjectWindows, Outcome, P, Param,
     NORMAL, Plan, SaccadeTo, Scaled, Show, Special, Staircase,
@@ -1454,6 +1457,18 @@ class Session:
     #: `waiting(index)`** (`pointer.Worlds`) are asked it before each trial, which waits at the
     #: boundary while it is true (`run`; demo mode's Task 10, the whole-build review's I3).
     run_world: object = None
+    #: **The display each trial's frames are paced on** (`display.Client`; build E's Task 6): each
+    #: trial's world is wrapped in `display.Paced` on it, which publishes a screen's layout when it
+    #: changes, writes each frame and waits for the display's tick. `None`: `display.NoOp` at the
+    #: session's frame period, which shows every frame on time and resolves nothing, so a session on
+    #: the simulators runs as it always has. **Read between trials, never in a frame**: its reports
+    #: (`reports`), whether it is alive, and its mode at each run's start (`display_state`).
+    display: object = None
+    #: **What a display that draws draws the session's screens for** (`display.Setup`: the
+    #: viewports, the calibration, the patches, the panel's pixels), given to `display.begin` as each
+    #: run starts; `None` for a display that draws nothing (`NoOp`), and a run on one that draws is
+    #: refused without it.
+    display_setup: object = None
     welfare: Welfare = field(init=False)
     rig: Rig = field(init=False)
     allocation: Allocation = field(init=False)
@@ -1640,9 +1655,26 @@ class Session:
     #: Every warning accepted this session, by `Entry.key`: `(entry, by, at)`, in the order
     #: accepted (engine spec §19.3). Restored from `warnings.jsonl` by `resume`.
     _warnings: dict = field(init=False, default_factory=dict, repr=False)
+    #: **The display's mode as the run in progress, or the last, began on it** (`display.Mode`),
+    #: `None` before any run: what telemetry says of the display (`display_state`).
+    _display_mode: object = field(init=False, default=None, repr=False)
+    #: **Where the display's reports are read into, between trials** (`shm.ReportBuffer`), made as
+    #: each run starts, holding the display's whole ring (`shm.ring_len_for` its refresh).
+    _reports: object = field(init=False, default=None, repr=False)
+    #: **The refreshes the display showed late** (`shm.LATE`) in the last trial and in the session,
+    #: and those whose reports the ring wrote over before the boundary read them (a trial longer than
+    #: the ring), so a lost count never reads as none late (telemetry schema 24; `display_state`).
+    _late_last_trial: int = field(init=False, default=0, repr=False)
+    _late_session: int = field(init=False, default=0, repr=False)
+    _unread_last_trial: int = field(init=False, default=0, repr=False)
+    _unread_session: int = field(init=False, default=0, repr=False)
 
     def __post_init__(self) -> None:
         kind_named(self.spec.session_kind)
+        if self.display is None:
+            # The no-op display at the session's own frame period (build E's Task 6): every frame
+            # on time, nothing drawn, nothing resolved.
+            self.display = _display.NoOp.at_period(self.spec.frame_period)
         self._anchored = SessionClock()
         if self.spec.subject != self.spec.bounds.subject:
             # A dose error with a plausible-looking session behind it: every trial
@@ -4090,6 +4122,43 @@ class Session:
         which the switch's *full task* plays; `False` between runs."""
         return (self.phase == "running" and self._played is not None
                 and self._played.full is not None)
+
+    @property
+    def display_state(self) -> "_link.DisplayRow | None":
+        """**What telemetry says of the display** (schema 24; build E's Task 6; the design's §5.2
+        item 4): the refresh, format and whether it is the development window, from its mode as the
+        run began on it; the refreshes it showed late in the last trial and in the session, and the
+        reports lost before the boundary read them; and whether it is alive now. `None` before any
+        run. Read between trials, at each boundary's frame."""
+        mode = self._display_mode
+        if mode is None:
+            return None
+        return _link.DisplayRow(
+            refresh_mhz=mode.refresh_mhz, format=mode.format, development=mode.development,
+            late_last_trial=self._late_last_trial, late_session=self._late_session,
+            unread_last_trial=self._unread_last_trial, unread_session=self._unread_session,
+            alive=bool(self.display.alive()))
+
+    def _display_read(self, counting: bool) -> None:
+        """**The display's reports since the last read, at a trial's boundary** (never in a
+        frame): read into the buffer made as the run began; when `counting` (the trial just ended),
+        the refreshes it showed late, never an idle one, and the reports the ring lost before this
+        read, as the last trial's and added to the session's; otherwise (before a trial) read and let
+        go, so the trial's count is its own."""
+        into = self._reports
+        late = lost = 0
+        while True:
+            rows = self.display.reports(into)
+            if counting:
+                flags = into.flags[:rows]
+                late += int((((flags & _shm.LATE) != 0) & ((flags & _shm.IDLE) == 0)).sum())
+                lost += into.lost
+            if rows < into.capacity:
+                break
+        if counting:
+            self._late_last_trial, self._unread_last_trial = late, lost
+            self._late_session += late
+            self._unread_session += lost
 
     @property
     def withdrawals(self) -> tuple:
@@ -7689,6 +7758,26 @@ class Session:
                 + "\n".join(f"  {_printable(f.code)}: {_printable(f.detail)}"
                             for f in impossible_now)
             )
+        # **The display the run's frames are paced on** (build E's Task 6): its mode read and, for
+        # one that draws, the run's setup given it (`display.Client.begin`), after every refusal
+        # above and before anything of the run is numbered, strobed or written, so a display that is
+        # not there refuses the run here with its sentence, never a trial later. Its reports are
+        # read into a buffer holding its whole ring, made now (`_display_read`).
+        client = self.display
+        try:
+            mode = client.mode()
+            if client.wants_screens:
+                if self.display_setup is None:
+                    raise SystemExit(
+                        "task refused, session not started: the display draws the session's "
+                        "screens, and no setup (viewports, calibration, patches) was given for it")
+                client.begin(self.display_setup)
+        except (_shm.RegionRefused, _shm.Unsupported, _display.Unwired) as refused:
+            raise SystemExit(
+                f"task refused, session not started: {_printable(str(refused))}") from None
+        self._display_mode = mode
+        self._reports = _shm.ReportBuffer(_shm.ring_len_for(mode.refresh_mhz))
+        self._late_last_trial = self._unread_last_trial = 0
         # **What the start accepted, written as the run starts** (engine spec §19.3; the
         # engine B plan, call 23): after both refusals above, so a refused run leaves no row of
         # a warning accepted for it, and before the run's numbers are taken, so a fault here is
@@ -8249,7 +8338,15 @@ class Session:
                 if spelled:
                     params = {**values,
                               **{name: shown_direction(values[name]) for name in spelled}}
-                world = make_world(trial, values, index)
+                # **Each trial's world paced on the display** (`display.Paced`; build E's Task 6):
+                # its screen resolved once a change (`screen.Resolver`, made here, between trials, for
+                # this trial, the session's field, calibration and frame period), each frame written
+                # and the display's tick waited for. A display that fails ends the trial `FAULT`.
+                world = _display.Paced(
+                    make_world(trial, values, index), self.display,
+                    Resolver(trial, self.spec.geometry, self.spec.calibration,
+                             self.spec.frame_period),
+                    values=values)
                 # **The trial opens in the stream at the boundary, never in a frame**
                 # (XC-155; S1 §4's between-trial surface): `TRIAL_START`, then its number
                 # (`position.trial_number`, taken as it starts (`Levels.start_trial`)) in
@@ -8290,6 +8387,8 @@ class Session:
                 self.card.emit(TRIAL_START)
                 for word in escape:
                     self.card.emit(word)
+                # The display's reports since the last trial, let go, so this trial's are its own.
+                self._display_read(counting=False)
                 result = run_trial(
                     trial,
                     world,
@@ -8304,6 +8403,14 @@ class Session:
                 ended = getattr(world, "ended", None)
                 if ended is not None:
                     ended()
+                # **What the display showed of it**, read at its boundary, never in a frame (the
+                # design's §5.2 item 4): its late refreshes, for telemetry (`display_state`).
+                self._display_read(counting=True)
+                if world.fault is not None:
+                    # **A display that failed, said on the changes feed** (the plan's Review Focus
+                    # 5): the trial it ended `FAULT`, or the boundary's screen it could not show.
+                    self._feed("display", None, self.wall_now(),
+                               f"trial {index}: {world.fault}")
                 # The marks this trial's frames stamped, written now that it is over.
                 self._settle_stamps(index)
                 spent = result.frames * self.spec.frame_period + self.spec.iti

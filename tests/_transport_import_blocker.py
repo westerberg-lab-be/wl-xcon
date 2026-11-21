@@ -146,3 +146,24 @@ print(f"PASS: wl_xcon.serve imported ({_serve.__file__})")
 print(f"PASS: wl_xcon.web imported ({_web.__file__})")
 print(f"PASS: wl_xcon.shm imported ({_shm.__file__})")
 print(f"PASS: wl_xcon.display imported ({_display.__file__})")
+
+# Build E's Task 6: and the client runs with neither. A trial paced on the no-op display, through
+# `display.Paced` and a `screen.Resolver`, and a shared-memory `Display` made (it attaches only when
+# asked, and only on Linux): nothing the trial loop's display path touches needs a transport.
+from wl_xcon import screen as _screen  # noqa: E402
+from wl_xcon.run import Quiet as _Quiet, run_trial as _run_trial  # noqa: E402
+from wl_xcon.task import After as _After, On as _On, Outcome as _Outcome  # noqa: E402
+from wl_xcon.task import State as _State, Trial as _Trial  # noqa: E402
+
+_trial = _Trial(start="s", states=[_State("s", go=[_On(_After(0.05), _Outcome.CORRECT)])])
+_noop = _display.NoOp.at_period(1 / 240)
+_paced = _display.Paced(_Quiet(), _noop, _screen.Resolver(_trial, None, None, 1 / 240))
+_result = _run_trial(_trial, _paced, 1 / 240)
+_paced.ended()
+_display.Display(_shm.PATH)
+for _mod in ("zmq", "msgpack"):
+    if _mod in sys.modules:
+        print(f"ABORT: {_mod} was imported by the display's client path")
+        sys.exit(1)
+print(f"PASS: a trial paced on display.NoOp ran to {_result.outcome.value} in {_result.frames} "
+      f"frames, and display.Display was made, with no transport")

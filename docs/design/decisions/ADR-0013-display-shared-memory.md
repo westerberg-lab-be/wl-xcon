@@ -71,6 +71,12 @@ The sections, in order:
    **`ring_len` is sized from the refresh rate to hold 4 seconds** (`ring_len_for`, the builder's choice):
    the rig service reads it between frames, and 4 s leaves room for a between-trials pause it has not yet
    measured. 480 entries at 120 Hz, 960 at 240, 2000 at 500.
+   **The newest report also tells the rig service whether the frame it wrote was taken** (build E's Task 6,
+   `display.Display.wait`): after each tick it reads the newest report's frame, and one other than the frame
+   it wrote says the write missed that refresh's deadline (the refresh repeated the one before, `LATE`), so
+   it waits for the next tick before writing again, never overwriting a frame not yet read. That relies on
+   the display pushing the report of the content it read at refresh *r*'s deadline before it posts tick
+   *r* + 1, as the headless loop does (`display/wlx-display/src/paced.rs`); `direct` keeps that order (Task 8).
 
 **The Python writer relies on x86-64's store order** (the plan's Call 1). Python has no atomics; on
 x86-64 (total store order) aligned 8-byte stores made through a `memoryview` are seen by another core in

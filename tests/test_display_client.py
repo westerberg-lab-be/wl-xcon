@@ -1,0 +1,766 @@
+"""The rig service's client of the display (build E's Task 6; its design §5.8, ADR-0013).
+
+`display.Paced` paces a trial's world on a `display.Client`: on a frame whose screen changed it
+resolves the screen once (`screen.Resolver`) and publishes its layout, then it writes the frame and
+waits for the display's tick. **A frame whose screen did not change builds nothing**, measured two
+ways, since neither sees all (the plan's Global Constraints): by `tests/_builds.py::built_on`, which
+reads every Python function the frame runs and cannot see a C call allocate, and by `tracemalloc`'s
+peak over 2000 frames, which sees what any call keeps.
+
+The clients: `NoOp` (every simulated session's: every frame on time, nothing resolved), `Absent`
+(refuses), and `Display`, the shared-memory client, run here against a region made by the test and a
+paced peer: `wlx-peer post-ticks` (tests marked `display`, no GPU), or `wlx-display offscreen --paced`
+itself (`display_gpu`). The `display` and `display_gpu` tests need Linux on x86-64 and the built
+`display/` programs (`tests/conftest.py`); each makes its own region under `/dev/shm`.
+"""
+
+from __future__ import annotations
+
+import gc
+import json
+import os
+import select
+import signal
+import subprocess
+import threading
+import time
+import tracemalloc
+import uuid
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+import _display_match as match
+from _builds import built_on
+from _demo import XTASKS
+from _rig import DIRECT, RIG
+from wl_xcon import display, look, screen, shm, taskd, viewport
+from wl_xcon.bounds import Bounds, Ceiling, Floor
+from wl_xcon.dio import Simulated as Card
+from wl_xcon.geometry import Patch
+from wl_xcon.actor import Box
+from wl_xcon.link import SCHEMA, Simulated, Stop
+from wl_xcon.photometry import SRGB, Gray
+from wl_xcon.run import Fault, Quiet, run_trial
+from wl_xcon.task import After, Hide, On, Outcome, Show, State, Stimulus, Trial, Update
+from wl_xcon.taskd import Session, SessionSpec
+from wl_xcon.welfare import Deployment, Simulated as Pump
+
+display_mark = pytest.mark.display
+gpu_mark = pytest.mark.display_gpu
+
+FRAME = 1 / 240
+#: The panel a display here draws: the rig's at a 64 × 36 grid, small enough for a software device to
+#: draw a 500 Hz refresh in its half-period (as `tests/test_display_loop.py` draws it); 4 px patches.
+PIXELS = (64, 36)
+SETUP = display.Setup(viewports=viewport.viewports(RIG, DIRECT, pixels=PIXELS), calibration=SRGB,
+                      task_patch=Patch("bottom-left", 4, 4), flip_patch=Patch("bottom-right", 4, 4),
+                      pixels=PIXELS)
+#: A layout slot that holds the setup (its transfer tables are most of a message: about 55 kB on
+#: the standard) and a few items, and a frame block for 64.
+SLOT_BYTES = 1 << 16
+MAX_ITEMS = 64
+#: How long a program may take to make its region and open its device.
+START_TIMEOUT_S = 60
+
+
+def _disc(name: str, at: tuple, gray: float = 60.0) -> Stimulus:
+    return Stimulus(name, at=at, looks=look.Look(shape=look.Circle(size=2.0),
+                                                 fill=look.Flat(color=Gray(gray))))
+
+
+DISC, BAR = _disc("disc", (-4.0, 2.0)), _disc("bar", (5.0, -3.0), gray=45.0)
+#: **A trial whose screen changes four times**: the disc on at frame 1, the bar beside it at the
+#: frame after 50 ms, the disc off 50 ms later, the bar moved (an `Update`, which shows a new object
+#: under the same name) 50 ms after that, then 50 ms with the bar alone; nothing else happens.
+CHANGES = Trial(start="a", background=Gray(20.0), states=[
+    State("a", enter=[Show(DISC)], go=[On(After(0.05), "b")]),
+    State("b", enter=[Show(BAR)], go=[On(After(0.05), "c")]),
+    State("c", enter=[Hide("disc")], go=[On(After(0.05), "d")]),
+    State("d", enter=[Update("bar", at=(6.0, -2.0))], go=[On(After(0.05), Outcome.CORRECT)]),
+])
+#: Its change frames at `FRAME`: each state's entry actions take effect the frame after its edge.
+CHANGE_FRAMES = (1, 13, 25, 37)
+#: **A trial that shows one thing and waits**: the frames between its first and its end change
+#: nothing, which is what the measures below need.
+STILL = Trial(start="s", background=Gray(20.0), states=[
+    State("s", enter=[Show(DISC), Show(BAR)], go=[On(After(60.0), Outcome.CORRECT)])])
+
+
+def _resolver(trial: Trial, frame_period: float = FRAME) -> screen.Resolver:
+    return screen.Resolver(trial, DIRECT, SRGB, frame_period)
+
+
+class Drawing(display.NoOp):
+    """**A no-op display that wants screens**, as `Display` does, and keeps each one shown: the
+    frame each `show` was asked on and whether it was a change."""
+
+    wants_screens = True
+
+    def __init__(self, mode: display.Mode) -> None:
+        super().__init__(mode)
+        self.shown: list[tuple[int, bool]] = []
+
+    def show(self, shown, *, change: bool) -> int:
+        self.shown.append((shown.frame, change))
+        return super().show(shown, change=change)
+
+
+def _drawing() -> Drawing:
+    return Drawing(display.NoOp.at_period(FRAME).mode())
+
+
+def _rows(client, capacity: int = 4096) -> dict[str, np.ndarray]:
+    into = shm.ReportBuffer(capacity)
+    client.reports(into)
+    n = into.count
+    return {name: getattr(into, name)[:n].copy() for name in shm.ReportBuffer.COLUMNS}
+
+
+# ---------------------------------------------------------------------------
+# The no-op display and the absent one
+# ---------------------------------------------------------------------------
+
+
+def test_noop_runs_every_frame_on_time_and_resolves_nothing(monkeypatch):
+    """**The no-op display** (the design's §5.1; the plan's Call 9): a trial paced on it runs every
+    frame, each shown at the next refresh, once, in order, none late; and with `wants_screens` false
+    nothing is resolved, on a change frame or any other, so no simulated session meets a resolve it
+    never met before."""
+    def refused(*args, **kwargs):
+        raise AssertionError("the no-op display resolved a screen")
+
+    monkeypatch.setattr(screen.Resolver, "resolve", refused)
+    noop = display.NoOp.at_period(FRAME)
+    paced = display.Paced(Quiet(), noop, _resolver(CHANGES))
+
+    result = run_trial(CHANGES, paced, FRAME)
+    paced.ended()
+
+    assert result.outcome is Outcome.CORRECT and result.frames == 48
+    rows = _rows(noop)
+    # Every frame of the trial, then the between-trials screen, idle.
+    trial = slice(0, result.frames)
+    assert rows["frame"][trial].tolist() == list(range(1, result.frames + 1))
+    assert rows["refresh"].tolist() == list(range(1, result.frames + 2))
+    assert np.array_equal(rows["tick"], rows["refresh"] - 1)
+    assert not (rows["flags"][trial] & (shm.LATE | shm.IDLE | shm.QUIET)).any()
+    assert rows["flags"][-1] & shm.IDLE and rows["frame"][-1] == result.frames
+    # One generation a change, the trial's first frame one of them.
+    assert sorted(set(rows["generation"][trial].tolist())) == [1, 2, 3, 4]
+    assert noop.alive() and noop.mode().frame_period == pytest.approx(FRAME, rel=1e-12)
+
+
+def test_a_late_refresh_on_the_no_op_display_repeats_the_frame_before():
+    """A late refresh, as the no-op display is made to show one (`late_at`), shows the frame
+    before again, flagged `LATE`, and the frame written is shown at the refresh after: no frame
+    number skipped, none shown twice but the repeat (the design's §2 item 6)."""
+    noop = display.NoOp.at_period(FRAME).late_at(3, 7)
+    paced = display.Paced(Quiet(), noop, _resolver(STILL))
+    visible = {"disc": DISC, "bar": BAR}
+    for frame in range(1, 11):
+        paced.display(visible, frame)
+
+    rows = _rows(noop)
+    late = (rows["flags"] & shm.LATE) != 0
+    assert rows["refresh"].tolist() == list(range(1, 13))
+    assert np.flatnonzero(late).tolist() == [2, 6]
+    assert rows["frame"].tolist() == [1, 2, 2, 3, 4, 5, 5, 6, 7, 8, 9, 10]
+    assert rows["frame"][~late].tolist() == list(range(1, 11))
+
+
+def test_absent_refuses_with_its_sentence():
+    """**`Absent`** (CLAUDE.md: a safety component's absence fails): every use refuses with
+    `Unwired`, its sentence the one it was made with, never a quiet nothing."""
+    why = "the display process runs on Linux only"
+    absent = display.Absent(why)
+    uses = [
+        lambda: absent.wants_screens, absent.mode, lambda: absent.begin(SETUP),
+        lambda: absent.show(None, change=True), lambda: absent.frame(1, 1, None), absent.wait,
+        absent.idle, lambda: absent.reports(shm.ReportBuffer(1)), absent.alive, absent.close,
+    ]
+    for use in uses:
+        with pytest.raises(display.Unwired, match=why):
+            use()
+    with pytest.raises(display.Unwired, match=why):
+        display.Paced(Quiet(), absent, _resolver(STILL))
+
+
+def test_a_change_resolves_once_and_publishes_once(monkeypatch):
+    """**Only a frame whose screen changed resolves and publishes** (the design's §4 A): `show` is
+    asked once on each onset or offset frame and on none of the frames between, and the screen is
+    resolved exactly as often; then once more at the trial's boundary, for the screen between trials
+    (the trial's background, nothing on it; DISP-35)."""
+    resolved = []
+    real = screen.Resolver.resolve
+
+    def counted(self, visible, values, frame=0, onsets=None):
+        resolved.append(frame)
+        return real(self, visible, values, frame, onsets)
+
+    monkeypatch.setattr(screen.Resolver, "resolve", counted)
+    drawing = _drawing()
+    paced = display.Paced(Quiet(), drawing, _resolver(CHANGES))
+
+    result = run_trial(CHANGES, paced, FRAME)
+    assert result.outcome is Outcome.CORRECT
+    assert drawing.shown == [(frame, True) for frame in CHANGE_FRAMES]
+    assert resolved == list(CHANGE_FRAMES)
+
+    paced.ended()
+    assert drawing.shown[-1] == (result.frames, True) and resolved[-1] == result.frames
+    assert len(drawing.shown) == len(CHANGE_FRAMES) + 1
+
+
+def test_a_frame_with_no_change_builds_nothing():
+    """**Every function a frame with no change runs builds nothing** (CLAUDE.md: "Inside trial
+    loops: no allocation"), read whole by `built_on`: `Paced.display`, what is shown compared by
+    index, the frame written and the tick waited for on the no-op display, and the world's own
+    `display`. The trial's first frame, a change, is played first."""
+    paced = display.Paced(Quiet(), display.NoOp.at_period(FRAME), _resolver(STILL))
+    visible = {"disc": DISC, "bar": BAR}
+    paced.display(visible, 1)
+
+    assert built_on(paced.display, visible, 2) == []
+    assert built_on(paced.display, visible, 3) == []
+
+
+#: Frames played with `tracemalloc` on before it measures: what a frame keeps from one frame to the
+#: next (its counters, the frame number) is then traced memory, made since tracing began, so one
+#: frame's replacing another's reads as nothing kept.
+TRACED_WARM_UP = 200
+#: Where the code measured lives: what it keeps is read from the snapshots by file, so the
+#: measure's own numbers (its frame count, the readings it takes) are never counted as a frame's.
+_PACKAGE = str(Path(display.__file__).parent)
+
+
+def _peaks(paced, visible, frames: int, first: int) -> tuple[int, int, list]:
+    """**`tracemalloc` over the frames of `paced` from frame `first`**, the collector off, after
+    `TRACED_WARM_UP` frames traced: the peak above the memory traced as each window began, over a
+    window of `frames // 10` frames and then over one of `frames`; and what `wl_xcon` holds after
+    them that it did not before (`compare_to` by file, growth only)."""
+    gc.collect()
+    gc.disable()
+    tracemalloc.start()
+    try:
+        frame = first
+        while frame < first + TRACED_WARM_UP:
+            paced.display(visible, frame)
+            frame += 1
+        before = tracemalloc.take_snapshot()
+        excess = []
+        for window in (frames // 10, frames):
+            tracemalloc.reset_peak()
+            base = tracemalloc.get_traced_memory()[0]
+            stop = frame + window
+            while frame < stop:
+                paced.display(visible, frame)
+                frame += 1
+            excess.append(tracemalloc.get_traced_memory()[1] - base)
+        after = tracemalloc.take_snapshot()
+    finally:
+        tracemalloc.stop()
+        gc.enable()
+    kept = [stat for stat in after.compare_to(before, "filename")
+            if stat.size_diff > 0 and stat.traceback[0].filename.startswith(_PACKAGE)]
+    return excess[0], excess[1], kept
+
+
+def test_a_frame_allocates_nothing_at_its_peak():
+    """**What a frame's calls allocate, C calls included** (`tracemalloc`, which `built_on` cannot
+    replace): after a warm-up, the peak over 2000 frames with no change is the peak over their first
+    200, and nothing is kept, on the no-op display."""
+    paced = display.Paced(Quiet(), display.NoOp.at_period(FRAME), _resolver(STILL))
+    visible = {"disc": DISC, "bar": BAR}
+    paced.display(visible, 1)
+    for frame in range(2, 400):
+        paced.display(visible, frame)
+
+    early, late, kept = _peaks(paced, visible, 2000, 400)
+
+    assert kept == []
+    assert late <= early, (early, late)
+
+
+# ---------------------------------------------------------------------------
+# Telemetry: the reports at the boundary (design §5.2 item 4)
+# ---------------------------------------------------------------------------
+
+
+def _bounds() -> Bounds:
+    return Bounds(
+        subject="A",
+        ceilings={"reward_correct": Ceiling(value=0.15, maximum=0.40, unit="mL"),
+                  "out_of_cage": Ceiling(value=28_800.0, maximum=100_000.0, unit="s")},
+        minima={"daily_fluid": Floor(value=250.0, unit="mL")})
+
+
+def _spec(root: Path, **over) -> SessionSpec:
+    fields = dict(
+        task="tasks/fixation_detection.py", allocation="tasks/allocation.py", root=root,
+        session_id="2027-01-14_01", subject="A", trials=2, frame_period=FRAME, seed=3,
+        # Each trial inside the display's ring (four seconds of refreshes): its reports all read.
+        values={"fix_acquisition": 2.0, "fix_hold": 0.3, "response_deadline": 0.6,
+                "target_hold": 0.2},
+        bounds=_bounds(), already_delivered_today=0.0, deployment=Deployment.RIG_FIXED,
+        geometry=DIRECT, session_kind="training", calibration=SRGB)
+    fields.update(over)
+    return SessionSpec(**fields)
+
+
+def _opened(spec: SessionSpec, **kw) -> Session:
+    session = Session(spec, card=Card(), pump=Pump(), **kw)
+    session.wall_clock = lambda: 1_700_000_000.0 + session.now()
+    session.left_cage(at=session.wall_now())
+    session.head_fixed(at=session.wall_now())
+    return session
+
+
+def test_late_frames_reach_telemetry_at_the_boundary(tmp_path):
+    """**The display's reports reach telemetry, read at each boundary, never in a frame** (the
+    design's §5.2 item 4): a no-op display made to show refreshes 5 and 9 late, both in the first
+    trial. The frame published after it says 2 late in the last trial and 2 in the session; after the
+    second trial, 0 in the last and still 2 in the session; none lost; the display alive, at the
+    session's refresh, its format the no-op's; schema 24."""
+    noop = display.NoOp.at_period(FRAME).late_at(5, 9)
+    link = Simulated()
+    session = _opened(_spec(tmp_path), link=link, display=noop)
+
+    session.run()
+
+    frames = [frame for frame in link.published if frame.display is not None]
+    assert SCHEMA == 24 and all(frame.schema == 24 for frame in link.published)
+    after_first = [frame for frame in frames if frame.trial_index == 1]
+    assert after_first, [frame.trial_index for frame in frames]
+    row = after_first[0].display
+    assert (row.late_last_trial, row.late_session, row.unread_last_trial) == (2, 2, 0)
+    assert (row.refresh_mhz, row.format, row.development, row.alive) == (
+        240_000, display.NO_DISPLAY, False, True)
+    last = frames[-1].display
+    assert (last.late_last_trial, last.late_session, last.unread_session) == (0, 2, 0)
+
+
+class _Pausing(display.NoOp):
+    """**A display that goes on refreshing through a long pause between trials**: each time a
+    boundary asks whether it is alive (every boundary's frame does), it reports a ring and more of
+    idle refreshes, as a display does while the rig service waits longer than the ring holds."""
+
+    def alive(self) -> bool:
+        for _ in range(self._ring + 10):
+            self.idle()
+        return super().alive()
+
+
+def test_a_pause_between_trials_is_none_of_the_trials_unread(tmp_path):
+    """**The reports read after a trial are that trial's** (the design's §5.2 item 4): what the
+    display reported between trials, here more than its ring holds, is read and let go before the
+    next trial, so no trial's count says a report of its own was lost, and none late."""
+    link = Simulated()
+    session = _opened(_spec(tmp_path), link=link, display=_Pausing(display.NoOp.at_period(FRAME).mode()))
+
+    session.run()
+
+    rows = [frame.display for frame in link.published if frame.display is not None]
+    assert rows and all(row.unread_last_trial == 0 and row.late_last_trial == 0 for row in rows)
+    assert rows[-1].unread_session == 0
+
+
+def test_a_session_paces_on_the_no_op_display_by_default(tmp_path):
+    """**`Session`'s display is the no-op one at its frame period unless given one**, so every
+    simulated session runs as it did: the trials run, and telemetry says what that display showed."""
+    link = Simulated()
+    session = _opened(_spec(tmp_path), link=link)
+
+    assert isinstance(session.display, display.NoOp)
+    assert session.display.mode().refresh_mhz == 240_000
+    session.run()
+    assert link.published[-1].display.late_session == 0
+
+
+class _Refusing(Drawing):
+    """A display whose slot holds no layout: each `show` refused as `Display.show` refuses one too
+    large for its slot, its sentence naming both sizes."""
+
+    def show(self, shown, *, change: bool) -> int:
+        raise display.TooLarge("the layout is 70123 bytes and the display's layout slot holds 65536: "
+                               "it is refused whole, never cut")
+
+
+def test_a_layout_too_large_for_its_slot_faults_the_trial_with_a_sentence(tmp_path):
+    """**Review Focus 5**: a layout the display's slot cannot hold ends its trial as `FAULT`, with
+    the refusal's sentence, both sizes in it, on the changes feed; the display, still alive, does
+    not pause the session, and the run goes on to its next trial."""
+    link = Simulated()
+    session = _opened(_spec(tmp_path, trials=2), link=link,
+                      display=_Refusing(display.NoOp.at_period(FRAME).mode()), display_setup=SETUP)
+
+    session.run()
+
+    lines = [json.loads(line)
+             for line in (session.directory / "trials.jsonl").read_text().splitlines()]
+    assert [line["outcome"] for line in lines] == ["fault", "fault"]
+    said = [said for kind, by, at, said in session.controls if kind == "display"]
+    assert len(said) == 2 and all("70123 bytes" in s and "65536" in s for s in said), said
+    assert "the trial's screen was not shown" in said[0]
+    assert session.paused_at is None and session.display.alive()
+
+
+def test_a_drawing_display_needs_the_sessions_setup(tmp_path):
+    """A display that draws is given the run's setup as the run starts (`Client.begin`): a run on
+    one with none given is refused with a sentence, before any trial."""
+    session = _opened(_spec(tmp_path), display=_drawing())
+
+    with pytest.raises(SystemExit, match="no setup"):
+        session.run()
+
+
+# ---------------------------------------------------------------------------
+# `Display`, on a region the test makes and a paced peer (`display`)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def region_path():
+    """A fresh region path, removed afterwards with anything left beside it."""
+    base = Path("/dev/shm") if Path("/dev/shm").is_dir() else Path(os.environ.get("TMPDIR", "/tmp"))
+    path = base / f"wlx-display-client-{os.getpid()}-{uuid.uuid4().hex[:12]}"
+    yield str(path)
+    for leftover in base.glob(path.name + "*"):
+        leftover.unlink(missing_ok=True)
+
+
+def _params(hz: float = 240.0, slot_bytes: int = SLOT_BYTES) -> shm.Params:
+    mhz = round(hz * 1000)
+    return shm.Params(slot_bytes, MAX_ITEMS, shm.ring_len_for(mhz), mhz)
+
+
+@pytest.fixture
+def ticking(display_binary):
+    """`ticking(path, hz, count)`: `wlx-peer post-ticks` on the region at `path`, in the background,
+    posting `count` ticks at `hz` (the display's part, without a GPU); killed afterwards."""
+    started = []
+
+    def start(path: str, hz: float, count: int) -> subprocess.Popen:
+        proc = subprocess.Popen([str(display_binary("wlx-peer")), "post-ticks", "--path", path,
+                                 "--hz", str(hz), "--count", str(count)],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        started.append(proc)
+        return proc
+
+    yield start
+    for proc in started:
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+
+
+def _begun(path: str) -> display.Display:
+    client = display.Display(path)
+    client.begin(SETUP)
+    return client
+
+
+@display_mark
+def test_a_frame_with_no_change_builds_nothing_on_the_display(region_path, ticking):
+    """`test_a_frame_with_no_change_builds_nothing`, on `Display` paced by a peer's ticks: the frame
+    written into the region's seqlock block, the tick waited for on its futex, nothing built by any
+    function either runs."""
+    made = shm.Region.create(region_path, _params())
+    ticking(region_path, 1000.0, 5000)
+    client = _begun(region_path)
+    try:
+        paced = display.Paced(Quiet(), client, _resolver(STILL))
+        visible = {"disc": DISC, "bar": BAR}
+        paced.display(visible, 1)
+        paced.display(visible, 2)
+
+        assert built_on(paced.display, visible, 3) == []
+        assert built_on(paced.display, visible, 4) == []
+    finally:
+        client.close()
+        made.close()
+
+
+@display_mark
+def test_a_frame_allocates_nothing_at_its_peak_on_the_display(region_path, ticking):
+    """`test_a_frame_allocates_nothing_at_its_peak`, on `Display` paced by a peer at 2000 Hz: the
+    futex wait (a `ctypes` call, which `built_on` cannot see into) and the seqlock write keep nothing,
+    and the peak over 2000 frames is the peak over their first 200."""
+    made = shm.Region.create(region_path, _params(hz=2000.0))
+    ticking(region_path, 2000.0, 20_000)
+    client = _begun(region_path)
+    try:
+        paced = display.Paced(Quiet(), client, _resolver(STILL))
+        visible = {"disc": DISC, "bar": BAR}
+        for frame in range(1, 400):
+            paced.display(visible, frame)
+
+        early, late, kept = _peaks(paced, visible, 2000, 400)
+
+        assert kept == []
+        assert late <= early, (early, late)
+    finally:
+        client.close()
+        made.close()
+
+
+@display_mark
+def test_a_stalled_display_faults_the_trial(region_path, ticking):
+    """**A display that stops ticking mid-trial ends the trial as `FAULT`** (the design's §5.7; the
+    plan's Call 5): the peer killed a quarter second in, `run_trial` returns, no exception, the
+    trial ended `FAULT` within `STALL_S` of the last tick, and the sentence names the stall."""
+    made = shm.Region.create(region_path, _params())
+    peer = ticking(region_path, 240.0, 100_000)
+    client = _begun(region_path)
+    # A second's trial, so a display that never faulted would end it, at its outcome, soon.
+    second = Trial(start="s", background=Gray(20.0), states=[
+        State("s", enter=[Show(DISC), Show(BAR)], go=[On(After(1.0), Outcome.CORRECT)])])
+    try:
+        paced = display.Paced(Quiet(), client, _resolver(second))
+        threading.Timer(0.25, peer.send_signal, (signal.SIGKILL,)).start()
+        started = time.monotonic()
+
+        result = run_trial(second, paced, FRAME)
+
+        took = time.monotonic() - started
+        assert result.outcome is Outcome.FAULT, result
+        assert display.STALL_S <= took < 0.25 + display.STALL_S + 2.0, took
+        assert result.frames < 0.25 * 240 + 30
+        assert "posted no refresh" in paced.fault and str(display.STALL_S) in paced.fault
+    finally:
+        client.close()
+        made.close()
+
+
+@display_mark
+def test_a_restarted_display_is_attached_again_and_given_the_layout(region_path, ticking,
+                                                                    display_binary):
+    """**Review Focus 1**: the display restarts mid-trial (a new region, a new instance, the same
+    path). The trial faults on the stall; at its boundary the client maps the new region, publishes
+    there the layout that was up (with the run's setup, which each layout message carries) before
+    the between-trials one, and writes its frame block, idle; **it never writes into the old region
+    again** (but to clear its client line as it lets the mapping go, as every client's close does),
+    and the new region's reports and generations start afresh."""
+    old = shm.Region.create(region_path, _params())
+    first = ticking(region_path, 240.0, 100_000)
+    client = _begun(region_path)
+    peer = str(display_binary("wlx-peer"))
+    new = None
+    try:
+        # Two reports in the old region, read: the client's cursor there is past them.
+        subprocess.run([peer, "write-reports", "--path", region_path, "--count", "2"], check=True,
+                       capture_output=True)
+        assert client.reports(shm.ReportBuffer(64)) == 2
+        paced = display.Paced(Quiet(), client, _resolver(STILL))
+        up = {"disc": DISC, "bar": BAR}
+
+        def restart():
+            nonlocal new
+            first.send_signal(signal.SIGKILL)
+            first.wait()
+            time.sleep(0.05)
+            new = shm.Region.create(region_path, _params())
+            # The restarted display refreshes before the client finds it: five reports of no
+            # session, which are no report of the client's.
+            subprocess.run([peer, "write-reports", "--path", region_path, "--count", "5"],
+                           check=True, capture_output=True)
+
+        threading.Timer(0.25, restart).start()
+        result = run_trial(STILL, paced, FRAME)
+        assert result.outcome is Outcome.FAULT
+        assert new is not None and new.instance != old.instance
+        before = old._mm[:]
+        layout_up = display.layout_message(client._setup_bytes,
+                                           _resolver(STILL).resolve(up, {}, 1, {"disc": 1, "bar": 1}),
+                                           change=True)
+
+        paced.ended()
+
+        # Nothing written into the old region since the restart: no layout, no frame. Its client
+        # line alone is cleared, as closing a client's mapping clears it (`shm.Region.close`).
+        line = slice(old.layout.client_offset, old.layout.client_offset + 8)
+        after = bytearray(old._mm[:])
+        assert int.from_bytes(after[line], "little") == 0
+        after[line] = before[line]
+        assert bytes(after) == before, "the client wrote into the old region after the restart"
+        assert shm.instance_at(region_path) == new.instance
+        latest = json.loads(subprocess.run(
+            [peer, "read-layout-bytes", "--path", region_path], capture_output=True, text=True,
+            check=True).stdout)
+        between = display.layout_message(
+            client._setup_bytes, _resolver(STILL).resolve({}, {}, result.frames, {}), change=True)
+        # Generation 1, the layout that was up; generation 2, the screen between trials.
+        assert latest["generation"] == 2 and bytes.fromhex(latest["hex"]) == between
+        frames = subprocess.run([peer, "read-frames", "--path", region_path, "--count", "1",
+                                 "--timeout-s", "2"], capture_output=True, text=True, check=True)
+        (block,) = [json.loads(line) for line in frames.stdout.splitlines()
+                    if '"frame"' in line]
+        assert (block["generation"], block["streaming"]) == (2, False)
+        assert len(layout_up) > 0
+        # The first published there was the layout up: its slot, 0, still holds it.
+        assert bytes(new._slot_data[0][:len(layout_up)]) == layout_up
+        # The new region's reports are read from where it was attached: none from before, none at
+        # the old region's cursor; then each one pushed since.
+        assert client.reports(shm.ReportBuffer(8)) == 0, "a report from before it attached read"
+        subprocess.run([peer, "write-reports", "--path", region_path, "--count", "3"], check=True,
+                       capture_output=True)
+        into = shm.ReportBuffer(8)
+        assert client.reports(into) == 3 and into.lost == 0
+        assert into.frame[:3].tolist() == [5, 6, 7], "the new region's reports since it attached"
+    finally:
+        client.close()
+        old.close()
+        if new is not None:
+            new.close()
+
+
+@display_mark
+def test_display_refuses_a_layout_too_large_for_its_slot_with_both_sizes(region_path, ticking):
+    """**Review Focus 5, on `Display`**: a screen whose layout outgrows the region's slot (40 items
+    beside the setup's transfer tables) is refused by `show` with `TooLarge`, both sizes in its
+    sentence; through `Paced` the trial ends `FAULT` on that frame with the sentence, and the display,
+    still ticking, is alive."""
+    made = shm.Region.create(region_path, _params())
+    ticking(region_path, 240.0, 100_000)
+    client = _begun(region_path)
+    many = {f"d{i}": _disc(f"d{i}", (-20.0 + i, 0.0)) for i in range(40)}
+    crowded = Trial(start="s", background=Gray(20.0), states=[
+        State("s", enter=[Show(stimulus) for stimulus in many.values()],
+              go=[On(After(1.0), Outcome.CORRECT)])])
+    try:
+        with pytest.raises(display.TooLarge, match=rf"bytes and the display's layout slot holds "
+                                                    rf"{SLOT_BYTES}"):
+            client.show(_resolver(crowded).resolve(many, {}, 1, {}), change=True)
+        paced = display.Paced(Quiet(), client, _resolver(crowded))
+
+        result = run_trial(crowded, paced, FRAME)
+
+        assert (result.outcome, result.frames) == (Outcome.FAULT, 1)
+        assert f"slot holds {SLOT_BYTES}" in paced.fault
+    finally:
+        client.close()
+        made.close()
+
+
+# ---------------------------------------------------------------------------
+# A Python session on the headless display, frame for frame (`display_gpu`)
+# ---------------------------------------------------------------------------
+
+#: The rates the session runs at: the PI's desktop, the rig, and the 500 Hz stretch (design §9.1),
+#: where a late count is reported (Task 10), never failed on.
+RATES = (120.0, 240.0, 500.0)
+STRETCH_HZ = 500.0
+
+
+class _Headless:
+    """`wlx-display offscreen --paced HZ` on `path`, for the length of a test."""
+
+    def __init__(self, display_binary, path: str, hz: float) -> None:
+        command = [str(display_binary("wlx-display")), "offscreen", "--paced", str(hz), "--path",
+                   path, "--pixels", f"{PIXELS[0]},{PIXELS[1]}", "--slot-bytes", str(SLOT_BYTES),
+                   "--max-items", str(MAX_ITEMS)]
+        self.proc = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                     text=True)
+        ready, _, _ = select.select([self.proc.stdout], [], [], START_TIMEOUT_S)
+        line = self.proc.stdout.readline() if ready else ""
+        if not line:
+            self.proc.kill()
+            _, err = self.proc.communicate()
+            pytest.fail(f"wlx-display offscreen --paced did not start: {err.strip()}")
+        self.start = json.loads(line)
+        match.DEVICES.add((self.start["device"], self.start["device_type"]))
+
+    def close(self) -> None:
+        if self.proc.poll() is None:
+            self.proc.kill()
+        self.proc.communicate()
+
+
+class _OneTrial(Simulated):
+    """A console that stops the run at its second boundary, after its first trial: the pop-out's
+    plan has no end of its own (`endless-plan`), so a trainer ends its run."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.drains = 0
+
+    def drain(self) -> list:
+        self.drains += 1
+        if self.drains == 2:
+            self.queue(Stop(by=Box("jake")))
+        return super().drain()
+
+
+def _popout_spec(root: Path, hz: float) -> SessionSpec:
+    """One trial of the pop-out (wl-xtasks), its plan's first block, at `hz`; the blank between
+    trials and an error's timeout shortened, so the trial fits the display's four-second ring."""
+    return _spec(root, task=str(XTASKS / "tasks" / "popout_search.py"), trials=1,
+                 frame_period=1 / hz, seed=5, plan="training",
+                 values={"inter_trial": 0.25, "timeout": 0.25})
+
+
+@gpu_mark
+@pytest.mark.skipif(XTASKS is None, reason="no wl-xtasks checkout holding the pop-out")
+@pytest.mark.parametrize("hz", RATES)
+def test_a_python_session_drives_the_headless_display_frame_for_frame(display_binary, region_path,
+                                                                      tmp_path, monkeypatch, hz):
+    """**A pop-out trial through `taskd.Session`, on `Display`, on `wlx-display offscreen --paced`**:
+    the reports of the trial's refreshes name every frame once, in order, no frame number skipped,
+    each late refresh flagged and repeating the frame before; at 120 and 240 Hz none late (the design's
+    §2 item 6, §5.3). **At the 500 Hz stretch** (§9.1) the late count is reported (the suite's
+    summary), and only a functional error fails it. The collector is held off while it runs, as the
+    rig service's trials will hold it (XC-047)."""
+    headless = _Headless(display_binary, region_path, hz)
+    client = display.Display(region_path)
+    reads: list[dict] = []
+    real_reports = client.reports
+
+    def kept(into):
+        rows = real_reports(into)
+        reads.append({name: getattr(into, name)[:rows].copy() for name in shm.ReportBuffer.COLUMNS})
+        return rows
+
+    client.reports = kept
+    results = []
+    real_run_trial = taskd.run_trial
+    monkeypatch.setattr(taskd, "run_trial",
+                        lambda *a, **k: results.append(real_run_trial(*a, **k)) or results[-1])
+    session = _opened(_popout_spec(tmp_path, hz), display=client, display_setup=SETUP,
+                      link=_OneTrial())
+    gc.collect()
+    gc.disable()
+    try:
+        session.run()
+    finally:
+        gc.enable()
+        client.close()
+        headless.close()
+
+    (result,) = results
+    assert result.outcome is not None and result.outcome is not Outcome.FAULT, result
+    # The read after the trial: its refreshes, from the one that showed frame 1 to the first idle
+    # (the between-trials screen), if the display has shown it by then. Its last frame's report is
+    # in: `Display.wait` returned on that frame only once the display had taken it.
+    rows = reads[1]
+    flags, frames = rows["flags"], rows["frame"]
+    assert (frames == 1).any(), "frame 1 was never shown"
+    start = int(np.flatnonzero(frames == 1)[0])
+    idle = np.flatnonzero((flags & shm.IDLE) != 0)
+    stop = int(idle[idle > start][0]) if (idle > start).any() else len(frames)
+    flags, frames = flags[start:stop], frames[start:stop]
+    late = (flags & shm.LATE) != 0
+    shown = frames[~late]
+    assert shown.tolist() == list(range(1, result.frames + 1)), "a frame skipped or shown twice"
+    assert np.array_equal(frames[1:][late[1:]], frames[:-1][late[1:]]), "a late one not a repeat"
+    assert not ((flags & shm.QUIET) != 0).any()
+    assert not late[0]
+    print(f"{hz:g} Hz: {result.frames} frames, late after frames {frames[late].tolist()[:20]}")
+    if hz == STRETCH_HZ:
+        line = (f"a Python session's pop-out trial on {headless.start['device']}: "
+                f"{int(late.sum())} of {result.frames} frames late")
+        match.STRETCH.append(line)
+        print(f"500 Hz stretch: {line}")
+        return
+    assert not late.any(), f"{int(late.sum())} of {result.frames} frames late at {hz:g} Hz"

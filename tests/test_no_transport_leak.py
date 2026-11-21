@@ -75,3 +75,29 @@ def test_link_taskd_cli_health_serve_web_shm_and_display_import_with_transport_a
     assert str(_REPO_ROOT) in result.stdout, (
         f"expected all eight imports to resolve under {_REPO_ROOT}:\n{result.stdout}"
     )
+
+
+def test_display_and_shm_import_with_no_transport():
+    """**Build E's Task 6: the display's client runs with no transport**, not only imports. In the
+    blocker's fresh interpreter, with `zmq` and `msgpack` refused, `wl_xcon.display` and
+    `wl_xcon.shm` import from this worktree, a trial paced on `display.NoOp` through `display.Paced`
+    and a `screen.Resolver` runs to its outcome, and a `display.Display` is made (it attaches only
+    when asked): the rig service's per-frame path never needs the console extra. The layout message
+    is the one thing on it that packs, and only for a display that draws."""
+    result = subprocess.run(
+        [sys.executable, str(_BLOCKER_SCRIPT)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        cwd=str(_REPO_ROOT),
+    )
+
+    assert result.returncode == 0, (
+        f"blocker script failed (exit {result.returncode}):\n"
+        f"--- stdout ---\n{result.stdout}\n--- stderr ---\n{result.stderr}"
+    )
+    assert "BLOCKED: import msgpack raised" in result.stdout, result.stdout
+    assert "PASS: wl_xcon.shm imported" in result.stdout, result.stdout
+    assert "PASS: wl_xcon.display imported" in result.stdout, result.stdout
+    assert ("PASS: a trial paced on display.NoOp ran to correct in 12 frames, and "
+            "display.Display was made, with no transport") in result.stdout, result.stdout

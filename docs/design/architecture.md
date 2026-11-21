@@ -1055,7 +1055,7 @@ direct view part 2, 2026-09-29): a task that does not pass in the chosen setup i
 the session opens. *Since the PI's rulings on XC-352 (2026-10-11, A12)* a task written for the
 other setup is a warning saying what that setup changes, not a refusal, unless it shows each eye
 its own image in direct view, which an unmirrored screen cannot show; its field still holds it.
-The setup is in the session record and in telemetry (schema 23; the setup since 9).
+The setup is in the session record and in telemetry (schema 24; the setup since 9).
 
 Through the stereoscope each eye views one half of the panel through redirection mirrors
 [@wheatstone1838contributions; @cox2019temporal; @dougherty2021binocular]. Therefore one
@@ -1073,8 +1073,16 @@ view. Panel left/right nonuniformity is by construction an interocular mismatch 
 photometered in V9 (validation.md; V1 is display timing). *(Corrected 2026-10-08: this said V1.)*
 
 The **screen description** (`wl_xcon/screen.py`) and the **exact drawer** (`wl_xcon/exact.py`, with
-`look.py` and `viewport.py`) exist since engine build A1 (2026-10-07). No session's own display calls
-them yet: the display process (engine build E) and the screen log (engine build F) will. Since demo
+`look.py` and `viewport.py`) exist since engine build A1 (2026-10-07). **Since build E's Task 6
+(2026-11-21) a session's trials are paced on a display** (`wl_xcon/display.py`): each trial's world is
+wrapped in `display.Paced`, which on a frame whose screen changed resolves it once
+(`screen.Resolver`, each stimulus's items and each color's light kept for the trial; XC-315) and
+publishes its layout to the display process's region, writes each frame into its seqlock block and
+waits for its tick; a frame with no change builds nothing. A display that stalls past `STALL_S` or
+refuses a layout ends the trial as `Outcome.FAULT` (`run.Fault`). `display.NoOp`, every simulated
+session's display unless it is given another, resolves nothing and shows every frame on time; the
+display's late refreshes reach telemetry at each boundary (`Telemetry.display`, schema 24). The
+screen log (engine build F) will read the same reports. Since demo
 mode (2026-11-14) a demo's world resolves its screen for the page (`pointer.Drawing`), and
 `wl_xcon/demoscreen.py` draws it with the exact drawer for `wlx serve`, never in the rig service's
 process: at a preview of the panel (`viewport.preview`, its size chosen by

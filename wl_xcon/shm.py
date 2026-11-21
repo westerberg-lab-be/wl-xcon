@@ -81,6 +81,16 @@ _SYS_FUTEX = 202
 _FUTEX_WAIT = 0
 
 
+#: What a futex wait may end with besides a wake: the word already moved, a signal, the timeout.
+_WOKEN = frozenset((errno.EAGAIN, errno.EINTR, errno.ETIMEDOUT))
+
+
+def _tick_failed(err: int) -> None:
+    """`wait_tick`'s refusal of a futex error, its sentence built as it is raised, so a frame's
+    wait builds nothing (build E's Task 6)."""
+    raise OSError(err, f"waiting on the display's tick: {os.strerror(err)}")
+
+
 class Unsupported(RuntimeError):
     """This computer cannot hold the region: not Linux, or not x86-64."""
 
@@ -230,6 +240,26 @@ def _describe(pid: int) -> str:
     return f"process {pid} ({command})" if command else f"process {pid}"
 
 
+def instance_at(path: str) -> int | None:
+    """**The instance of the region at `path` now**, or `None` where there is none (no file, or no
+    region's magic at its start): read from the file, never from a mapping, so a client tells a
+    restarted display's region from the one it maps (ADR-0013, crash and restart). One open and
+    one read; between trials, never in a frame."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        head = os.pread(fd, _H_INSTANCE + 8, 0)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if len(head) < _H_INSTANCE + 8 or head[:8] != MAGIC:
+        return None
+    return int.from_bytes(head[_H_INSTANCE:_H_INSTANCE + 8], "little")
+
+
 class Region:
     """A mapped region. Make one with `attach` (the rig service) or `create` (tests, in the
     display's place)."""
@@ -254,6 +284,9 @@ class Region:
         n = lay.max_items * lay.live_fields
         self._live_dst = view[lay.live_offset:lay.live_offset + 8 * n].cast("d")
         self._live = memoryview(bytearray(8 * n)).cast("d")
+        #: The whole of the live numbers, as a slice made once: `write_frame` copies through it, so
+        #: a frame builds no slice on Python 3.11, where `[:]` is `BUILD_SLICE` (build E's Task 6).
+        self._all = slice(None)
         self._tick = view[lay.tick_offset:lay.tick_offset + LINE].cast("Q")
         self._tick32 = view[lay.tick_offset:lay.tick_offset + 4].cast("I")
         self._beat = view[lay.heartbeat_offset:lay.heartbeat_offset + 8].cast("Q")
@@ -453,7 +486,7 @@ class Region:
         f[1] = frame
         f[2] = generation
         f[3] = 1 if streaming else 0
-        self._live_dst[:] = self._live
+        self._live_dst[self._all] = self._live
         f[0] = seq + 2
         self._seq = seq + 2
 
@@ -477,10 +510,24 @@ class Region:
             ts[1] = int((left - int(left)) * 1e9)
             if self._syscall(_SYS_FUTEX, self._tick_address, _FUTEX_WAIT, seen, ts, None, 0) != 0:
                 err = ctypes.get_errno()
-                if err not in (errno.EAGAIN, errno.EINTR, errno.ETIMEDOUT):
-                    raise OSError(err, f"waiting on the display's tick: {os.strerror(err)}")
+                if err not in _WOKEN:
+                    _tick_failed(err)
 
     # ---- the report ring ----------------------------------------------------------------------
+
+    def reports_written(self) -> int:
+        """How many reports the display has pushed into this region (`wlx_shm`'s
+        `reports_written`): the cursor a reader that wants only what comes next starts from."""
+        return self._written[0]
+
+    def newest_report_frame(self) -> int:
+        """The frame number the newest report says its refresh showed, or `-1` before any report
+        (build E's Task 6: `display.Display.wait` asks it after each tick, to tell whether the frame
+        it wrote has been taken). Two words read; nothing made but the number."""
+        written = self._written[0]
+        if written == 0:
+            return -1
+        return self._entries[((written - 1) % self.layout.ring_len) * 8 + 3]
 
     def read_reports(self, since: int, into: ReportBuffer) -> int:
         """Copies the reports after the first `since` into `into` (as many as it holds), keeping an
@@ -543,5 +590,5 @@ class Region:
 __all__ = [
     "FLIP", "IDLE", "LATE", "LIVE_FIELDS", "MAGIC", "NO_TIMING", "PATH", "QUIET", "SCHEMA", "TASK",
     "Layout", "Params", "Region", "RegionRefused", "ReportBuffer", "TooLarge", "Unsupported",
-    "layout", "ring_len_for",
+    "instance_at", "layout", "ring_len_for",
 ]

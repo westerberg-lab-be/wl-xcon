@@ -297,7 +297,15 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: Task 5b): a row's `choices` hold a look's words too (`choice_words`), and a `choice` command on the
 #: wire (`SetChoice`) picks one -- a command, not a frame field. The build's later tasks add their
 #: fields to 23 before it is released. A reader of 22 refuses 23 and 23 refuses 22, by name, for all three shapes.
-SCHEMA = 23
+#:
+#: 24 (build E's Task 6, 2026-11-21; its design's §5.2 item 4, "the per-refresh reports feed
+#: telemetry"): **what the display showed** (`Telemetry.display`, a `DisplayRow`): the refresh, the
+#: surface format and whether it is the development window, as the run began on it; the refreshes it
+#: showed late in the last trial and in the session; the reports its ring lost before a boundary read
+#: them; and whether it is alive. `None` before any run. The build's later tasks add their fields to
+#: 24 before it is released. A reader of 23 refuses 24 and 24 refuses 23, by name, for all three
+#: shapes.
+SCHEMA = 24
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
 #: categorical setting's choices as segments, and a frame is re-encoded at every trial boundary, so
@@ -804,8 +812,9 @@ class Control:
     withdrawal as its bar stops holding) and `decline` (a person's hold of one; the pop-out
     search build, 2026-11-07), `withdrawn` (a waiting change taken back by a person, each setting
     of the act; the console interface rework, which the change log records as a `withdrawn` row),
-    or `warning` (a warning said as it
-    happens, since the PI's rulings on XC-352, 2026-10-11);
+    `display` (a display that failed: the trial it ended `FAULT`, a layout too large for its slot
+    among them, or the screen between trials it could not show; build E's Task 6), or `warning` (a
+    warning said as it happens, since the PI's rulings on XC-352, 2026-10-11);
     `by` is who sent it, `None` for a mark's stamp, whose sender arrives with its note;
     `at` is on the session's anchored clock; `said` is the sentence after the kind.
     The session record (`record.CONTROLS`) keeps every one but a `warning`, a `suggestion` and a
@@ -943,6 +952,27 @@ class StaircaseRow:
     down: int
     up: int
     hardest: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class DisplayRow:
+    """**What the display showed, for the console** (schema 24; build E's Task 6;
+    `taskd.Session.display_state`), read at each trial boundary, never in a frame: the display's
+    refresh (millihertz), the surface format in use and whether it is the development window
+    ("development: not timing-valid"), from its mode as the run began on it; the refreshes it showed
+    late (`shm.LATE`: the frame before repeated, never an idle one) in the last trial and in the
+    session; the reports its ring wrote over before the boundary read them, in the last trial and in
+    the session, so a count lost never reads as none late; and whether it is alive now. The screen
+    log that keeps every report is build F's."""
+
+    refresh_mhz: int
+    format: str
+    development: bool
+    late_last_trial: int
+    late_session: int
+    unread_last_trial: int
+    unread_session: int
+    alive: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -1547,6 +1577,9 @@ class Telemetry:
     #: rig's word that a withdrawal was done: the page says "withdrawn" on this alone, never on a
     #: change waiting no more, which a change applied does too. `()` by default, and between runs.
     withdrawals: tuple = ()
+    #: **What the display showed** (schema 24; build E's Task 6; `taskd.Session.display_state`): a
+    #: `DisplayRow`, or `None` before any run.
+    display: "DisplayRow | None" = None
 
     @classmethod
     def of(cls, session, tally, scheduler, index: int) -> "Telemetry":
@@ -1797,6 +1830,8 @@ class Telemetry:
             groups=tuple(GroupRow(*row) for row in session.groups),
             # The whole-build review's I1 (schema 23): the acts withdrawn, by command id.
             withdrawals=tuple(session.withdrawals),
+            # Build E's Task 6 (schema 24): what the display showed, read at this boundary.
+            display=session.display_state,
         )
 
 
@@ -2079,6 +2114,8 @@ _SUGGESTION_FIELDS = ("change", "move", "block", "to", "correct", "of", "at_hard
 _MEMBER_FIELDS = tuple(f.name for f in fields(PoolMember))
 _STAIRCASE_FIELDS = tuple(f.name for f in fields(StaircaseRow))
 _BARS_FIELDS = tuple(f.name for f in fields(Bars))
+#: The fields of the display's row on the wire (`DisplayRow`; schema 24), every one, nothing more.
+_DISPLAY_FIELDS = tuple(f.name for f in fields(DisplayRow))
 
 
 def _telemetry_out(telemetry: Telemetry) -> dict:
@@ -2266,6 +2303,9 @@ def _telemetry_out(telemetry: Telemetry) -> dict:
                    for group in telemetry.groups],
         # The acts withdrawn, by command id (schema 23; the whole-build review's I1).
         "withdrawals": list(telemetry.withdrawals),
+        # What the display showed (schema 24; build E's Task 6).
+        "display": (None if telemetry.display is None
+                    else {name: getattr(telemetry.display, name) for name in _DISPLAY_FIELDS}),
     }
 
 
@@ -2590,6 +2630,27 @@ def _staircase_in(data: dict | None) -> StaircaseRow | None:
                         up=data["up"], hardest=data["hardest"])
 
 
+def _display_in(data: object) -> DisplayRow | None:
+    """The display's row off the wire (schema 24), each field checked by its kind: exactly its
+    fields, the counts whole numbers 0 or above, the refresh above 0, the format a word and the two
+    flags bools; anything else a malformed frame (`TypeError`)."""
+    if data is None:
+        return None
+    if not isinstance(data, dict) or sorted(data) != sorted(_DISPLAY_FIELDS):
+        raise TypeError(f"the display's row carries {', '.join(_DISPLAY_FIELDS)}, not "
+                        f"{_quoted(data)}")
+    for name in ("refresh_mhz", "late_last_trial", "late_session", "unread_last_trial",
+                 "unread_session"):
+        value = data[name]
+        if isinstance(value, bool) or not isinstance(value, int) or value < (
+                1 if name == "refresh_mhz" else 0):
+            raise TypeError(f"the display's {name} is a whole number, not {_quoted(value)}")
+    if not isinstance(data["format"], str):
+        raise TypeError(f"the display's format is a word, not {_quoted(data['format'])}")
+    return DisplayRow(**{**{name: data[name] for name in _DISPLAY_FIELDS},
+                         "development": _flag(data["development"]), "alive": _flag(data["alive"])})
+
+
 def _bars_in(data: dict | None) -> Bars | None:
     """The trainer's panel's last answers off the wire (schema 20), each field read by name."""
     if data is None:
@@ -2753,6 +2814,7 @@ def _telemetry_from(data: dict) -> Telemetry:
         full_task=_flag(data["full_task"]),
         groups=_groups_in(data["groups"]),
         withdrawals=_cids_of(data["withdrawals"]),
+        display=_display_in(data["display"]),
     )
 
 

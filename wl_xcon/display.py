@@ -13,6 +13,16 @@ to one form through the test peer (`wlx-peer decode`). The layout's screen is `s
 without the frame number and the frame period, which are the frame's; its blocks are the closed list
 `screen.WIRE_KINDS`, read as `screen.from_wire` reads them.
 
+**The client** (build E's Task 6): `Client`, what the trial loop paces each frame on, in three
+kinds -- `Display`, the shared-memory client of the display process; `NoOp`, which shows every frame
+on time and draws nothing, for every simulated session and test (the design's §5.1); and `Absent`,
+which refuses (CLAUDE.md: a missing consumer raises). `Paced` is the `run.World` that paces a trial's
+world on one: on a frame whose screen changed it resolves the screen once (`screen.Resolver`) and
+publishes its layout, it writes each frame's number (and, on a change, its live numbers) into the
+frame block, waits for the display's tick, then lets the world's own `display` run. **A frame whose
+screen did not change builds nothing** (CLAUDE.md's hot-path rule; `tests/test_display_client.py`).
+A display that fails raises `run.Fault`, which ends the trial as `Outcome.FAULT` (the plan's Call 5).
+
 **Imports no transport**: msgpack is imported inside the functions that pack (`test_no_transport_leak`),
 so the rig service, its simulators and every computer import this module without the console extra.
 """
@@ -21,11 +31,17 @@ from __future__ import annotations
 
 import math
 import sys
+import time
 from dataclasses import dataclass
+from typing import Protocol
+
+import numpy as np
 
 from wl_xcon import screen as _screen
+from wl_xcon import shm
 from wl_xcon.geometry import Patch, check_patches
 from wl_xcon.photometry import Calibration, to_xyz
+from wl_xcon.run import Fault
 from wl_xcon.shm import LIVE_FIELDS
 from wl_xcon.viewport import Viewport
 
@@ -127,13 +143,18 @@ def layout_message(setup_bytes: bytes, screen: _screen.Screen, *, change: bool) 
     setup's bytes>, "screen": <the layout>, "change": <bool>}`, the layout `screen.to_wire`'s without
     the frame and the frame period (`layout_wire`). `change` says whether showing it is a change the
     task patch marks (an onset, an offset, a declared update), never a frame's live numbers."""
+    return _message(setup_bytes, layout_wire(screen), change)
+
+
+def _message(setup_bytes: bytes, wire: dict, change: bool) -> bytes:
+    """`layout_message`, from the layout's wire form already made."""
     import msgpack
 
     if not isinstance(setup_bytes, bytes):
         raise ValueError(f"a layout carries its setup as encode_setup's bytes, not {setup_bytes!r}")
     if not isinstance(change, bool):
         raise ValueError(f"a layout's change is True or False, not {change!r}")
-    return msgpack.packb({"schema": WIRE_SCHEMA, "setup": setup_bytes, "screen": layout_wire(screen),
+    return msgpack.packb({"schema": WIRE_SCHEMA, "setup": setup_bytes, "screen": wire,
                           "change": change}, use_bin_type=True)
 
 
@@ -184,7 +205,646 @@ def offscreen_input(setup: Setup, screen: _screen.Screen, frame: int, frame_peri
                           "frame_period": frame_period, "live": live.tobytes()}, use_bin_type=True)
 
 
+# --- The client (build E's Task 6) --------------------------------------------------------------
+
+#: **How long the display may post no tick before the trial faults**, in seconds (`Display.wait`):
+#: a quarter second, 30 refreshes at 120 Hz, 60 at 240 Hz, 125 at 500 Hz. The span the display
+#: itself waits on a streaming rig service before it shows the background alone (`QUIET_S` in
+#: `display/wlx-display/src/refresh.rs`; DISP-34), so the two give up on each other alike; and a
+#: stall that long has already left tens of refreshes unshown, so the trial's timing is broken
+#: whether or not the display recovers. The builder's engineering default (build E's Task 6;
+#: DISP-35), chosen, not measured; a candidate rig setting, as `QUIET_S` is, that nothing yet asks to
+#: change.
+STALL_S = 0.25
+
+#: **What a `Display` says of the mode it cannot read yet**: the region's header carries the refresh
+#: alone, so the rest of `Display.mode()` says it was not reported (0 for a count). The display
+#: writes its mode into the region with `direct` and `window` (build E's Task 8: "the JSON
+#: `wlx-display` writes into the region header's mode block is what `Display.mode()` reads"); until
+#: then this is what it says, never a guess.
+UNREPORTED = "unreported"
+
+#: What `NoOp` says of the parts of a mode no display has: it draws nothing.
+NO_DISPLAY = "no display"
+
+#: **How many ticks past the first a frame waits for the display to take it** (`Display.wait`): a
+#: frame written after its refresh's deadline is taken at the next one, so the wait goes on to that
+#: tick, never letting the next frame overwrite one the display has not read (the design's §2 item
+#: 6: "never skips a frame number"). Bounded, so a display that never takes it costs a frame at most
+#: this many refreshes before the trial goes on (and stalls past `STALL_S`, which faults).
+CATCH_UP = 3
+
+#: `TooLarge`, from `show`: a layout larger than its slot, or with more items than the frame block
+#: holds (the plan's Review Focus 5). `shm.publish_layout`'s refusal, under the client's name.
+TooLarge = shm.TooLarge
+
+
+class Unwired(RuntimeError):
+    """A display the session has none of (`Absent`): every use refuses, with its sentence."""
+
+
+def _whole(value, low: int) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= low
+
+
+@dataclass(frozen=True, slots=True)
+class Mode:
+    """**The output's mode, as the display reports it** (the design's §5.6): its pixels, its refresh
+    in millihertz, the surface format in use and its bits, whether it is dithered (DISP-33), whether
+    variable refresh is on (`None`: not known), the panel's identity where it says one, whether
+    present timing is available (`VK_EXT_present_timing`), whether it is the development window
+    (§11.4: not timing-valid), the card's output table (`"identity"`, `"unchecked"`), and the GPU and
+    driver it runs on. **`frame_period` is the reported refresh's**, never a constant (§9.1)."""
+
+    width_px: int
+    height_px: int
+    refresh_mhz: int
+    format: str
+    bits: int
+    dithered: bool
+    variable_refresh: bool | None
+    panel: str | None
+    present_timing: bool
+    development: bool
+    output_table: str
+    gpu: str
+    driver: str
+
+    def __post_init__(self) -> None:
+        for name in ("width_px", "height_px", "bits"):
+            if not _whole(getattr(self, name), 0):
+                raise ValueError(f"a mode's {name} is a whole number, 0 or above (0: not reported), "
+                                 f"not {getattr(self, name)!r}")
+        if not _whole(self.refresh_mhz, 1):
+            raise ValueError(f"a mode's refresh is a whole number of millihertz above 0, not "
+                             f"{self.refresh_mhz!r}")
+        for name in ("format", "output_table", "gpu", "driver"):
+            if not (isinstance(getattr(self, name), str) and getattr(self, name)):
+                raise ValueError(f"a mode's {name} is a word, not {getattr(self, name)!r}")
+        for name in ("dithered", "present_timing", "development"):
+            if not isinstance(getattr(self, name), bool):
+                raise ValueError(f"a mode's {name} is True or False, not {getattr(self, name)!r}")
+        if self.variable_refresh is not None and not isinstance(self.variable_refresh, bool):
+            raise ValueError(f"a mode's variable_refresh is True, False or None, not "
+                             f"{self.variable_refresh!r}")
+        if self.panel is not None and not isinstance(self.panel, str):
+            raise ValueError(f"a mode's panel is a word or None, not {self.panel!r}")
+
+    @property
+    def frame_period(self) -> float:
+        """Seconds a refresh: `1000 / refresh_mhz`."""
+        return 1000 / self.refresh_mhz
+
+
+class Client(Protocol):
+    """**What the trial loop paces each frame on** (`Paced`): the display process (`Display`), the
+    no-op display (`NoOp`), or none (`Absent`).
+
+    `mode()` is the output's (`Mode`). `wants_screens` says whether it draws, so whether a changed
+    screen is resolved for it at all. `begin(setup)` once a run. `show(screen, change=...)` publishes
+    a screen's layout and returns its generation; `frame(frame, generation, screen)` writes a frame,
+    its live numbers only when `screen` is given (a change, or a live value); `wait()` returns the
+    next tick, and **raises `run.Fault`** when the display stalls past `STALL_S` or its region is
+    gone. `idle()` says the rig service is between trials. `reports(into)` reads the refreshes' reports
+    since the last call into a `shm.ReportBuffer` (between trials, never in a frame), returning how
+    many. `alive()`, whether the display is there and refreshing. `close()`."""
+
+    wants_screens: bool
+
+    def mode(self) -> Mode: ...
+
+    def begin(self, setup: Setup) -> None: ...
+
+    def show(self, screen: _screen.Screen, *, change: bool) -> int: ...
+
+    def frame(self, frame: int, generation: int, screen: _screen.Screen | None) -> None: ...
+
+    def wait(self) -> int: ...
+
+    def idle(self) -> None: ...
+
+    def reports(self, into: shm.ReportBuffer) -> int: ...
+
+    def alive(self) -> bool: ...
+
+    def close(self) -> None: ...
+
+
+class Absent:
+    """**No display**: every use refuses with `Unwired(why)` (CLAUDE.md: a safety component's absence
+    fails, never quietly does nothing). What `wlx taskd --display process` gets off Linux (build E's
+    Task 7): "the display process runs on Linux only"."""
+
+    def __init__(self, why: str) -> None:
+        if not (isinstance(why, str) and why.strip()):
+            raise ValueError("an absent display says why it is absent")
+        self.why = why
+
+    def _refuse(self, what: str):
+        raise Unwired(f"{what}: {self.why}")
+
+    @property
+    def wants_screens(self) -> bool:
+        self._refuse("no display to draw for")
+
+    def mode(self) -> Mode:
+        self._refuse("no display mode")
+
+    def begin(self, setup: Setup) -> None:
+        self._refuse("no display to begin a run on")
+
+    def show(self, screen, *, change: bool) -> int:
+        self._refuse("no display to show a screen on")
+
+    def frame(self, frame: int, generation: int, screen) -> None:
+        self._refuse("no display to write a frame to")
+
+    def wait(self) -> int:
+        self._refuse("no display to wait on")
+
+    def idle(self) -> None:
+        self._refuse("no display to idle")
+
+    def reports(self, into: shm.ReportBuffer) -> int:
+        self._refuse("no display to read reports from")
+
+    def alive(self) -> bool:
+        self._refuse("no display to be alive")
+
+    def close(self) -> None:
+        self._refuse("no display to close")
+
+
+#: `NoOp.wait`'s fault, made once.
+_NOOP_FAILED = "the no-op display was told to fail (NoOp.fail), as a display that stalls does"
+
+
+class NoOp:
+    """**The no-op display** (the design's §5.1; spec §3.4): every frame shown on time at the next
+    refresh, nothing drawn and nothing resolved (`wants_screens` false: the plan's Call 9), so every
+    simulated session and test runs unchanged. `wait` returns the next refresh at once. It keeps the
+    reports a display would, refresh by refresh (frame shown, generation, the flip patch, one refresh
+    `IDLE` as each trial ends, `NO_TIMING`), in a ring of `shm.ring_len_for` refreshes made at its start, written
+    in place each frame, so `reports` and the telemetry it feeds read as a display's.
+
+    For the tests: `late_at(*refreshes)` makes each of those refreshes late (the previous frame
+    shown again, `LATE`, and the frame shown the refresh after); `fail()` makes `wait` raise
+    `run.Fault` and `alive` false, as a display that stalls; `recover()` undoes it (build E's Task 9's
+    fault tests). `NoOp.at_period(frame_period)`: one at a session's frame period."""
+
+    wants_screens = False
+
+    def __init__(self, mode: Mode) -> None:
+        if not isinstance(mode, Mode):
+            raise ValueError(f"a no-op display runs at a display.Mode, not {mode!r}")
+        self._mode = mode
+        ring = shm.ring_len_for(mode.refresh_mhz)
+        self._ring = ring
+        self._refresh = np.zeros(ring, dtype=np.int64)
+        self._tick_of = np.zeros(ring, dtype=np.int64)
+        self._frame_of = np.zeros(ring, dtype=np.int64)
+        self._generation_of = np.zeros(ring, dtype=np.int64)
+        self._flags = np.zeros(ring, dtype=np.int64)
+        self._written = 0
+        self._since = 0
+        self._tick = 0
+        self._frame = 0
+        self._generation = 0
+        self._shown_frame = 0
+        self._shown_generation = 0
+        self._streaming = False
+        self._failed = False
+        self._late: frozenset = frozenset()
+
+    @classmethod
+    def at_period(cls, frame_period: float) -> NoOp:
+        """A no-op display refreshing every `frame_period` seconds (its mode's refresh, to the
+        millihertz); nothing else of its mode is any display's."""
+        if not (isinstance(frame_period, (int, float)) and not isinstance(frame_period, bool)
+                and math.isfinite(frame_period) and frame_period > 0):
+            raise ValueError(f"a frame period is a positive number of seconds, not {frame_period!r}")
+        return cls(Mode(width_px=0, height_px=0, refresh_mhz=round(1000 / frame_period),
+                        format=NO_DISPLAY, bits=0, dithered=False, variable_refresh=None,
+                        panel=None, present_timing=False, development=False,
+                        output_table=NO_DISPLAY, gpu=NO_DISPLAY, driver=NO_DISPLAY))
+
+    def late_at(self, *refreshes: int) -> NoOp:
+        """Each of `refreshes` late from now on (the tests' script); this display."""
+        if not all(_whole(r, 1) for r in refreshes):
+            raise ValueError(f"a late refresh is a refresh count, 1 or above, not {refreshes!r}")
+        self._late = frozenset(refreshes)
+        return self
+
+    def fail(self) -> None:
+        """From now on `wait` raises `run.Fault` and `alive` is false, as a stalled display's."""
+        self._failed = True
+
+    def recover(self) -> None:
+        """Undoes `fail`."""
+        self._failed = False
+
+    def mode(self) -> Mode:
+        return self._mode
+
+    def begin(self, setup: Setup) -> None:
+        if not isinstance(setup, Setup):
+            raise ValueError(f"a display begins a run with a display.Setup, not {setup!r}")
+
+    def show(self, screen, *, change: bool) -> int:
+        self._generation += 1
+        return self._generation
+
+    def frame(self, frame: int, generation: int, screen) -> None:
+        self._frame = frame
+        self._generation = generation
+        self._streaming = True
+
+    def _push(self, refresh: int, frame: int, generation: int, flags: int) -> None:
+        k = self._written % self._ring
+        self._refresh[k] = refresh
+        self._tick_of[k] = refresh - 1
+        self._frame_of[k] = frame
+        self._generation_of[k] = generation
+        if refresh % 2 == 0:
+            flags |= shm.FLIP
+        if not self._streaming:
+            flags |= shm.IDLE
+        self._flags[k] = flags | shm.NO_TIMING
+        self._written += 1
+
+    def wait(self) -> int:
+        if self._failed:
+            raise Fault(_NOOP_FAILED)
+        tick = self._tick + 1
+        if tick in self._late:
+            self._push(tick, self._shown_frame, self._shown_generation, shm.LATE)
+            tick += 1
+        self._push(tick, self._frame, self._generation, 0)
+        self._shown_frame = self._frame
+        self._shown_generation = self._generation
+        self._tick = tick
+        return tick
+
+    def idle(self) -> None:
+        """Between trials: the rig service is not streaming, and the display refreshes once more,
+        showing the layout as it stands, `IDLE` (a display goes on refreshing between trials; this
+        one reports one refresh of it)."""
+        self._streaming = False
+        tick = self._tick + 1
+        self._push(tick, self._frame, self._generation, 0)
+        self._shown_frame = self._frame
+        self._shown_generation = self._generation
+        self._tick = tick
+
+    def reports(self, into: shm.ReportBuffer) -> int:
+        """The reports since the last call, oldest first, as many as `into` holds; one the ring
+        wrote over before this read is counted in `into.lost`, never read as an old one."""
+        written, since, ring = self._written, self._since, self._ring
+        lost = 0
+        if written - since > ring:
+            lost = written - ring - since
+            since = written - ring
+        stop = min(written, since + into.capacity)
+        rows = stop - since
+        at = np.arange(since, stop) % ring
+        for column, mine in ((into.refresh, self._refresh), (into.tick, self._tick_of),
+                             (into.frame, self._frame_of), (into.generation, self._generation_of),
+                             (into.flags, self._flags)):
+            column[:rows] = mine[at]
+        into.first_pixel_ns[:rows] = 0
+        into.gpu_ns[:rows] = 0
+        into.count, into.lost = rows, lost
+        self._since = stop
+        return rows
+
+    def alive(self) -> bool:
+        return not self._failed
+
+    def close(self) -> None:
+        pass
+
+
+class Display:
+    """**The display process's client** (the design's §5.8; ADR-0013): the rig service's side of
+    `wlx-display`'s region at `path`, through `shm.Region`.
+
+    **It attaches lazily**, at the first `mode()` or `begin()`, and **at every boundary asks whether
+    the display restarted** (`idle`, `reports`, `alive`, and `show` after a stall): the region at the
+    path with another instance than the one it maps (`shm.instance_at`) is a restarted display, so it
+    maps the new one, publishes the run's setup and the current layout there again (each layout
+    message carries the setup) and writes the frame block once, idle, before any frame of a trial,
+    and never writes into the old mapping again (the plan's Review Focus 1); its tick, its report
+    cursor and its generations start afresh, so no old report is read as a new one. A trial's frames
+    (`frame`, `wait`) ask the path nothing: a display that restarts mid-trial stalls the old region,
+    and the trial faults (`STALL_S`).
+
+    `show` publishes a layout only when it differs from the one up (a frame that resolves the same
+    layout costs the display nothing), and refuses one too large for its slot, or with more items
+    than the frame block holds, with `TooLarge` and both sizes (Review Focus 5). **A run's first
+    layout, the background alone, is not a change** (the plan's Call 3). `wait` waits for the next
+    tick, and **for the display to take the frame written**: the newest report naming another frame
+    than the one written says the write missed its refresh's deadline (that refresh repeated the one
+    before, `LATE`), so it waits to the next tick, up to `CATCH_UP`, rather than let the next frame
+    overwrite one not yet read (the design's §2 item 6, "never skips a frame number"). A display that
+    posts no tick for `STALL_S` raises `run.Fault`. Nothing a frame does builds anything."""
+
+    wants_screens = True
+
+    def __init__(self, path: str = shm.PATH) -> None:
+        self.path = path
+        self._region: shm.Region | None = None
+        self._setup_id = 0
+        self._setup_bytes: bytes | None = None
+        #: The layout up, as its message and its wire form, and its generation in this region.
+        self._message: bytes | None = None
+        self._wire: dict | None = None
+        self._generation = 0
+        #: The last frame written and the last tick seen, in this region.
+        self._frame = 0
+        self._tick = 0
+        self._since = 0
+        #: A trial stalled on this region: the next boundary asks whether it is still the display's.
+        self._suspect = False
+        self._stalled = (f"the display process posted no refresh for {STALL_S} s "
+                         f"(display.STALL_S): it stalled, or died, or restarted (its region {path})")
+        self._unattached = (f"the display process is not attached (its region {path}): it was not "
+                            f"running when the run began, or its region went")
+
+    # ---- attaching -----------------------------------------------------------------------------
+
+    def _attached(self) -> shm.Region:
+        """The region, attached if it is not yet; `shm.RegionRefused` (or `Unsupported`) where
+        there is none to attach."""
+        region = self._recheck()
+        if region is None:
+            # Attached once more, to raise the refusal's own sentence.
+            region = self._attach()
+        return region
+
+    def _attach(self) -> shm.Region:
+        region = shm.Region.attach(self.path)
+        self._region = region
+        self._tick = 0
+        self._since = region.reports_written()
+        self._suspect = False
+        self._generation = region.generation
+        if self._message is not None:
+            # A restarted display, or one attached again: the run's setup and the layout up,
+            # published before any frame, and the frame block written once, idle, so it shows.
+            self._generation = region.publish_layout(self._message)
+            region.write_frame(self._frame, self._generation, False)
+        return region
+
+    def _recheck(self) -> shm.Region | None:
+        """**At a boundary**: the region this client maps, if the display at the path is still it;
+        else the new one, attached and given the layout again; `None` where none can be attached."""
+        region = self._region
+        if region is not None:
+            if shm.instance_at(self.path) == region.instance:
+                if self._suspect and self._beating(region):
+                    self._suspect = False
+                return region
+            # Gone or replaced: never written into again.
+            region.close()
+            self._region = None
+        try:
+            return self._attach()
+        except (shm.RegionRefused, shm.Unsupported):
+            return None
+
+    @staticmethod
+    def _beating(region: shm.Region) -> bool:
+        beat = region.heartbeat_ns()
+        return beat > 0 and time.monotonic_ns() - beat < STALL_S * 1e9
+
+    # ---- the client ----------------------------------------------------------------------------
+
+    def mode(self) -> Mode:
+        """The mode as the region says it: its refresh, from the header; the rest `UNREPORTED` until
+        the display writes its mode into the region (build E's Task 8)."""
+        region = self._attached()
+        return Mode(width_px=0, height_px=0, refresh_mhz=region.layout.refresh_mhz,
+                    format=UNREPORTED, bits=0, dithered=False, variable_refresh=None, panel=None,
+                    present_timing=False, development=False, output_table=UNREPORTED,
+                    gpu=UNREPORTED, driver=UNREPORTED)
+
+    def begin(self, setup: Setup) -> None:
+        """A run begins on `setup`: attached, its setup encoded under a new id; nothing shown yet."""
+        if not isinstance(setup, Setup):
+            raise ValueError(f"a display begins a run with a display.Setup, not {setup!r}")
+        self._attached()
+        self._setup_id += 1
+        self._setup_bytes = encode_setup(setup, self._setup_id)
+        self._message = None
+        self._wire = None
+
+    def show(self, screen: _screen.Screen, *, change: bool) -> int:
+        if self._setup_bytes is None:
+            raise RuntimeError("a screen is shown on a display only after begin(setup): the layout "
+                               "message carries the run's setup")
+        region = self._region
+        if region is None or self._suspect:
+            region = self._recheck()
+            if region is None:
+                raise Fault(self._unattached)
+        wire = layout_wire(screen)
+        if wire == self._wire:
+            return self._generation
+        held = region.layout.max_items
+        if len(screen.items) > held:
+            raise TooLarge(f"the screen has {len(screen.items)} items and the display's frame block "
+                           f"holds {held}: it is refused whole, never cut")
+        if self._message is None and not screen.items:
+            # The plan's Call 3: a run's first layout, the background alone, is not a change.
+            change = False
+        message = _message(self._setup_bytes, wire, change)
+        generation = region.publish_layout(message)
+        self._message, self._wire, self._generation = message, wire, generation
+        return generation
+
+    def frame(self, frame: int, generation: int, screen: _screen.Screen | None) -> None:
+        region = self._region
+        if region is None:
+            raise Fault(self._unattached)
+        if screen is not None:
+            live_numbers(screen, region.live())
+        region.write_frame(frame, generation, True)
+        self._frame = frame
+
+    def wait(self) -> int:
+        region = self._region
+        if region is None:
+            raise Fault(self._unattached)
+        tick = region.wait_tick(self._tick, STALL_S)
+        if tick < 0:
+            self._suspect = True
+            raise Fault(self._stalled)
+        frame = self._frame
+        more = 0
+        while more < CATCH_UP:
+            seen = region.newest_report_frame()
+            # No report yet (a peer that pushes none), or the frame taken.
+            if seen < 0 or seen == frame:
+                break
+            later = region.wait_tick(tick, STALL_S)
+            if later < 0:
+                self._suspect = True
+                raise Fault(self._stalled)
+            tick = later
+            more += 1
+        self._tick = tick
+        return tick
+
+    def idle(self) -> None:
+        region = self._recheck()
+        if region is not None:
+            region.write_frame(self._frame, self._generation, False)
+
+    def reports(self, into: shm.ReportBuffer) -> int:
+        region = self._recheck()
+        if region is None:
+            into.count = into.lost = 0
+            return 0
+        self._since = region.read_reports(self._since, into)
+        return into.count
+
+    def alive(self) -> bool:
+        region = self._recheck()
+        return region is not None and self._beating(region)
+
+    def close(self) -> None:
+        if self._region is not None:
+            self._region.close()
+            self._region = None
+
+
+#: The trial's screen between trials (`Paced.ended`): nothing on it but its background.
+_NOTHING: dict = {}
+
+
+class Paced:
+    """**A trial's world, paced on a display** (build E's Task 6): a `run.World` that wraps `world`.
+
+    Each frame (`display`): whether what the loop shows changed -- another count of stimuli, or
+    another stimulus under a name (an `Update` makes a new one), walked by index as demo mode's
+    `pointer.Pointing` walks it -- and **only on a frame it changed**, each stimulus's first frame
+    kept (`onsets`, as demo mode keeps them), the screen resolved once (`resolver.resolve`, only for a
+    client that `wants_screens`: the plan's Call 9) and its layout published (`client.show`, a
+    change). The trial's first frame is always one. Then the frame written (its live numbers only on
+    a change), the tick waited for, and `world.display`. **A frame with no change builds nothing.**
+
+    A display that fails -- a stall, a region gone, a layout too large for its slot -- raises
+    `run.Fault`, which ends the trial as `Outcome.FAULT` (`run._Loop.frame`); `fault` keeps its
+    sentence for the session's changes feed (the plan's Review Focus 5). `ended()`, at the trial's
+    boundary: the between-trials layout published (the trial's background, nothing on it: DISP-35)
+    and the client told the rig service is idle, then the world's own `ended`, if it has one. Every
+    other `World` method is the world's."""
+
+    def __init__(self, world, client: Client, resolver: _screen.Resolver, *,
+                 values: dict | None = None) -> None:
+        self.world = world
+        self.client = client
+        self.resolver = resolver
+        self.values = {} if values is None else values
+        self.wants = client.wants_screens
+        #: The sentence of the fault that ended the trial, or `None`.
+        self.fault: str | None = None
+        #: Each stimulus shown's first frame, by name (`screen.resolve`'s `onsets`).
+        self.onsets: dict = {}
+        self._names: list = []
+        self._stimuli: list = []
+        self._first = True
+        self._generation = 0
+        self._frame = 0
+
+    def display(self, visible, frame: int) -> None:
+        client = self.client
+        try:
+            screen = self._change(visible, frame) if self._first or self._changed(visible) else None
+            client.frame(frame, self._generation, screen)
+            self._frame = frame
+            client.wait()
+        except Fault as fault:
+            self.fault = str(fault)
+            raise
+        self.world.display(visible, frame)
+
+    def _change(self, visible, frame: int):
+        """**A frame whose screen changed** (the one kind of frame that builds): what is shown
+        kept, the screen resolved and its layout published; the screen, or `None` for a client that
+        draws nothing."""
+        self._first = False
+        self._shown_now(visible, frame)
+        if not self.wants:
+            self._generation += 1
+            return None
+        screen = self.resolver.resolve(visible, self.values, frame, self.onsets)
+        try:
+            self._generation = self.client.show(screen, change=True)
+        except TooLarge as refused:
+            raise Fault(f"the trial's screen was not shown: {refused}") from None
+        return screen
+
+    def _changed(self, visible) -> bool:
+        names = self._names
+        count = len(names)
+        if len(visible) != count:
+            return True
+        stimuli = self._stimuli
+        index = 0
+        while index < count:
+            if visible.get(names[index]) is not stimuli[index]:
+                return True
+            index += 1
+        return False
+
+    def _shown_now(self, visible, frame: int) -> None:
+        was = self.onsets
+        self.onsets = {name: was.get(name, frame) for name in visible}
+        self._names = list(visible)
+        self._stimuli = list(visible.values())
+
+    def ended(self) -> None:
+        """The trial's boundary: the between-trials layout, the client idle, the world's `ended`.
+        A display that fails here is said in `fault` (if nothing failed before), never raised: the
+        session's boundary goes on, and its next run or trial meets the display as it is."""
+        client = self.client
+        try:
+            if self.wants:
+                between = self.resolver.resolve(_NOTHING, self.values, self._frame, _NOTHING)
+                client.show(between, change=True)
+            client.idle()
+        except (Fault, TooLarge) as failed:
+            if self.fault is None:
+                self.fault = f"the between-trials screen was not shown: {failed}"
+        ended = getattr(self.world, "ended", None)
+        if ended is not None:
+            ended()
+
+    def in_window(self, window: str, frame: int, eye: str = "both") -> bool:
+        return self.world.in_window(window, frame, eye)
+
+    def happened(self, guard, state: str, frame: int) -> bool:
+        return self.world.happened(guard, state, frame)
+
+    def began(self, state: str, frame: int) -> None:
+        self.world.began(state, frame)
+
+    def signal(self, frame: int) -> str:
+        return self.world.signal(frame)
+
+    def __getattr__(self, name: str):
+        # Anything else a session or a test asks of the world (`Tracked`'s detector, a demo's
+        # source) is the world's. Never on a frame's path: every `World` method is above.
+        try:
+            world = self.__dict__["world"]
+        except KeyError:
+            raise AttributeError(name) from None
+        return getattr(world, name)
+
+
 __all__ = [
-    "FRAME_FIELDS", "LIVE_SOURCES", "Setup", "WIRE_SCHEMA", "encode_setup", "layout_message",
-    "layout_wire", "live_numbers", "offscreen_input",
+    "CATCH_UP", "FRAME_FIELDS", "LIVE_SOURCES", "NO_DISPLAY", "STALL_S", "UNREPORTED", "WIRE_SCHEMA",
+    "Absent", "Client", "Display", "Mode", "NoOp", "Paced", "Setup", "TooLarge", "Unwired",
+    "encode_setup", "layout_message", "layout_wire", "live_numbers", "offscreen_input",
 ]

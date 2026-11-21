@@ -141,6 +141,8 @@ def _bind(block, values, at=None):
 #: What `_Lights` holds for its background when the two eyes' differ: a cone color has no one
 #: background to be converted against there, and `check` refuses it at load.
 _TWO_BACKGROUNDS = "the two eyes' backgrounds differ"
+#: What `_Lights.cache` holds for no color yet.
+_UNKEPT = object()
 
 
 def _absolute(color, values) -> xyY | None:
@@ -169,9 +171,29 @@ class _Lights:
     #: The background both eyes see, as `xyY`; `None` for black; `_TWO_BACKGROUNDS` when the
     #: eyes' differ.
     background: object
+    #: **Each color's light, by the color as the task gives it** (XC-315, XC-498), for these values,
+    #: this background and this calibration, which a `_Lights` holds fixed: a color met again
+    #: converts nothing, so a cone color's `cone_xyz` and a color-set light's binding
+    #: (`dataclasses.replace`) run once for each distinct color. One for each `resolve`, and one
+    #: for a whole trial in a `Resolver`. `None`: nothing kept.
+    cache: dict | None = None
 
     def xyz(self, color):
-        """CIE XYZ of `color`, its parameters bound; `None` stays `None`."""
+        """CIE XYZ of `color`, its parameters bound; `None` stays `None`. Kept in `cache`, by
+        `color` itself, where it can be a key (every color block is; a value that cannot is simply
+        converted each time)."""
+        cache = self.cache
+        if cache is not None:
+            try:
+                made = cache.get(color, _UNKEPT)
+            except TypeError:
+                return self._xyz(color)
+            if made is _UNKEPT:
+                made = cache[color] = self._xyz(color)
+            return made
+        return self._xyz(color)
+
+    def _xyz(self, color):
         values = self.values
         if isinstance(color, P):
             color = _value(color, values)
@@ -426,19 +448,77 @@ def resolve(visible, values, trial, geometry, *, frame_period, frame=0, onsets=N
     `onsets` gives each stimulus's first frame, from which drift is timed. **A cone color
     (`DKL`, `ConeContrast`) converts against the background through `calibration`** (engine
     build A2), so a trial with one needs it; the screen description itself stays CIE XYZ."""
+    left, right, lights = _backgrounds(trial, values, calibration)
+    items: list[Item] = []
+    for order, stimulus in enumerate(visible.values()):
+        items.extend(_items(stimulus, order, lights, geometry, (onsets or {}).get(stimulus.name, 0)))
+    return _screen(trial, geometry, left, right, items, frame, frame_period)
+
+
+def _backgrounds(trial, values, calibration):
+    """Each eye's background, as `xyY` (`None`: black), and the `_Lights` this trial's colors
+    convert through at `values`, its cache new."""
     base = _absolute(trial.background, values)
     left = _absolute(trial.background_left, values) or base
     right = _absolute(trial.background_right, values) or base
     shared = left if left == right else _TWO_BACKGROUNDS
-    lights = _Lights(values=values, calibration=calibration, background=shared)
-    items: list[Item] = []
-    for order, stimulus in enumerate(visible.values()):
-        items.extend(_items(stimulus, order, lights, geometry, (onsets or {}).get(stimulus.name, 0)))
+    return left, right, _Lights(values=values, calibration=calibration, background=shared, cache={})
+
+
+def _screen(trial, geometry, left, right, items: list, frame, frame_period) -> Screen:
+    """The `Screen` of `items`, sorted by (layer, order) as `resolve` sorts them."""
     items.sort(key=lambda i: (i.layer, i.order))
     return Screen(setup=geometry.view, periphery=trial.periphery,
                   background_left=to_xyz(left) if left else _BLACK,
                   background_right=to_xyz(right) if right else _BLACK,
                   items=tuple(items), frame=frame, frame_period=frame_period)
+
+
+class Resolver:
+    """**`resolve` for one trial, kept** (build E's Task 6; XC-315, XC-498): built between
+    trials for its trial, the session's field (`geometry`), its calibration and its frame period,
+    and asked on each frame the display changes (`display.Paced`), never on one it does not.
+    `resolve(visible, values, frame, onsets)` gives the `Screen` `screen.resolve` gives for the same
+    arguments, and keeps two things for the rest of the trial: **each color's light** (`_Lights.cache`,
+    by the color, for these values, this background and this calibration), so a cone color converts
+    once and a color-set light is bound once whatever the frames ask; and **each stimulus's items**,
+    by the stimulus object shown, its place in the order shown and its first frame, so a stimulus
+    still up when another comes on or goes off is not resolved again. An `Update` shows a new
+    object (`run._apply`), which resolves afresh. Values other than the last asked about start both
+    afresh: a trial's values are one dict for the whole trial, so within one nothing is dropped."""
+
+    def __init__(self, trial, geometry, calibration, frame_period: float) -> None:
+        self.trial = trial
+        self.geometry = geometry
+        self.calibration = calibration
+        self.frame_period = frame_period
+        self._values: object = None
+        self._backgrounds: tuple = (None, None, None)
+        #: Each stimulus's items, by its object's id: `(stimulus, order, onset, items)`, the object
+        #: held so its id is never another's.
+        self._items: dict = {}
+
+    def resolve(self, visible, values, frame: int = 0, onsets=None) -> Screen:
+        """`screen.resolve(visible, values, trial, geometry, frame_period=..., frame=frame,
+        onsets=onsets, calibration=...)`, from what this trial has resolved already."""
+        if values is not self._values:
+            self._values = values
+            self._backgrounds = _backgrounds(self.trial, values, self.calibration)
+            self._items = {}
+        left, right, lights = self._backgrounds
+        kept = self._items
+        geometry = self.geometry
+        items: list[Item] = []
+        for order, stimulus in enumerate(visible.values()):
+            onset = (onsets or {}).get(stimulus.name, 0)
+            was = kept.get(id(stimulus))
+            if was is not None and was[0] is stimulus and was[1] == order and was[2] == onset:
+                items.extend(was[3])
+                continue
+            made = _items(stimulus, order, lights, geometry, onset)
+            kept[id(stimulus)] = (stimulus, order, onset, made)
+            items.extend(made)
+        return _screen(self.trial, geometry, left, right, items, frame, self.frame_period)
 
 
 # --- The wire (demo mode design §3.9) ---------------------------------------------------------

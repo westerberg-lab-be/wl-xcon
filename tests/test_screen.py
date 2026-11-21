@@ -484,3 +484,131 @@ def test_a_scaled_array_draws_each_object_at_its_own_eccentricity():
     (item,) = _one(square, geometry=DIRECT, values={"disc_size": Scaled(0.3)}).items
     assert (item.shape.width, item.shape.height) == pytest.approx(
         (0.3 * polar_of_deg(6.0, 6.0)[0],) * 2, abs=1e-12)
+
+
+# --- `Resolver`: the screen of a trial, kept (build E's Task 6; XC-315, XC-498) -------------------
+
+
+def test_the_resolver_gives_what_resolve_gives(tmp_path, monkeypatch):
+    """**`screen.Resolver` gives the `Screen` `screen.resolve` gives**, for every screen a simulated
+    session's trials show, on each of the five reference tasks and the pop-out (wl-xtasks): each run
+    through `taskd.Session` on a display that draws (so every changed screen is resolved, as on the
+    rig), every call compared there and then with `screen.resolve` of the same visible set, values,
+    frame and onsets, through the session's calibration. The between-trials screen is among them."""
+    from pathlib import Path
+
+    from _demo import XTASKS
+    from wl_xcon import display, taskd
+    from wl_xcon.actor import Box
+    from wl_xcon.link import Simulated, Stop
+    from wl_xcon.bounds import Bounds, Ceiling, Floor
+    from wl_xcon.dio import Simulated as Card
+    from wl_xcon.geometry import Patch
+    from wl_xcon.welfare import Deployment, Simulated as Pump
+
+    compared = []
+
+    class Checked(screen.Resolver):
+        def resolve(self, visible, values, frame=0, onsets=None):
+            got = super().resolve(visible, values, frame, onsets)
+            assert got == screen.resolve(visible, values, self.trial, self.geometry,
+                                         frame_period=self.frame_period, frame=frame,
+                                         onsets=onsets, calibration=self.calibration)
+            compared.append((tuple(visible), len(got.items)))
+            return got
+
+    monkeypatch.setattr(taskd, "Resolver", Checked)
+
+    class Drawing(display.NoOp):
+        wants_screens = True
+
+    class Stopping(Simulated):
+        """A console that stops the run at its 13th boundary: the pop-out's plan has no end of
+        its own (`endless-plan`), so its run is stopped after 12 trials, as a trainer stops one."""
+
+        def drain(self):
+            self.drains = getattr(self, "drains", 0) + 1
+            if self.drains == 13:
+                self.queue(Stop(by=Box("jake")))
+            return super().drain()
+
+    pixels = (64, 36)
+    setup = display.Setup(viewports=viewport.viewports(RIG, DIRECT, pixels=pixels),
+                          calibration=SRGB, task_patch=Patch("bottom-left", 4, 4),
+                          flip_patch=Patch("bottom-right", 4, 4), pixels=pixels)
+    bounds = Bounds(subject="A",
+                    ceilings={"reward_correct": Ceiling(value=0.15, maximum=0.40, unit="mL"),
+                              "out_of_cage": Ceiling(value=28_800.0, maximum=100_000.0, unit="s")},
+                    minima={"daily_fluid": Floor(value=250.0, unit="mL")})
+    timing = {"fix_acquisition": 4.0, "fix_hold": 0.3, "response_deadline": 0.6, "target_hold": 0.2}
+    search = {**timing, "fix_window": 2.0, "object_window": 2.0, "array_eccentricity": 8.0,
+              "set_size": 6, "target_index": 1, "array_rotation": 0.0}
+    # Each task's values as its tests give them (`tests/test_reference_tasks.py`), a run's own: the
+    # values its plans and conditions would give, where the task gives none.
+    tasks = [
+        ("tasks/fixation_detection.py", timing, None),
+        ("tasks/adaptive_detection.py", {**timing, "fix_window": 2.0, "target_window": 2.0,
+                                         "target_x": 8.0, "target_contrast": 0.5,
+                                         "target_eccentricity": 8.0}, None),
+        ("tasks/visual_search.py", search, None),
+        ("tasks/visual_search_training.py", search, None),
+        ("tasks/calibration.py", {"target_x": 5.0, "target_y": -3.0, "cal_window": 2.0,
+                                  "fix_acquisition": 4.0, "cal_hold": 0.5}, None),
+    ]
+    assert XTASKS is not None, "the pop-out is read from a wl-xtasks checkout (WLX_REQUIRE_XTASKS)"
+    tasks.append((str(XTASKS / "tasks" / "popout_search.py"), {}, "training"))
+    from wl_xcon.cli import _load_task
+
+    for number, (task, values, plan) in enumerate(tasks):
+        root = Path(tmp_path) / str(number)
+        # A setting with no start of its own takes its first choice, as a person would pick one;
+        # the pop-out's plan gives its own (its pool's pairings).
+        if plan is None:
+            values = {**{param.name: param.choices[0] for param in _load_task(Path(task)).params
+                         if param.start is None and param.choices}, **values}
+        spec = taskd.SessionSpec(
+            task=task, allocation="tasks/allocation.py", root=root, session_id="2027-01-14_01",
+            subject="A", trials=12, frame_period=1 / 240, seed=7, values=dict(values),
+            bounds=bounds, already_delivered_today=0.0, deployment=Deployment.RIG_FIXED,
+            geometry=DIRECT, session_kind="training", calibration=SRGB, plan=plan)
+        session = taskd.Session(spec, card=Card(), pump=Pump(), link=Stopping(),
+                                display=Drawing(display.NoOp.at_period(1 / 240).mode()),
+                                display_setup=setup)
+        session.wall_clock = lambda session=session: 1_700_000_000.0 + session.now()
+        session.left_cage(at=session.wall_now())
+        session.head_fixed(at=session.wall_now())
+        before = len(compared)
+        session.run()
+        trials = len((session.directory / "trials.jsonl").read_text().splitlines())
+        # At least each trial's first screen and its between-trials one, compared.
+        assert trials >= 1 and len(compared) - before >= 2 * trials, (task, trials)
+    # Screens of many items (the arrays'), and many sets of stimuli, among them.
+    assert max(items for _, items in compared) >= 6
+    assert len({visible for visible, _ in compared}) >= 5
+
+
+def test_the_resolver_keeps_a_stimulus_only_at_its_place_and_onset():
+    """**What `Resolver` keeps, it keeps for one place and one onset** (XC-315, XC-498): a stimulus
+    still up after the one before it goes is resolved again at its new place in the order shown, a
+    stimulus shown again from a later frame again at its new onset, and an `Update`'s new object
+    afresh; the items sorted by layer, whatever their order shown; each `Screen` equal to
+    `screen.resolve`'s for the same arguments."""
+    trial = Trial(start="s", states=[], background=Gray(20.0))
+    first = Stimulus("first", at=(-3.0, 0.0), looks=Disc(size=1.0, color=Gray(40.0)), layer=1)
+    second = Stimulus("second", at=(3.0, 0.0),
+                      looks=Gabor(sf=2.0, phase=0.0, contrast=Michelson(0.5), sigma=0.5))
+    moved = replace(second, at=(4.0, 1.0))
+    resolver = screen.Resolver(trial, DIRECT, SRGB, 1 / 240)
+    asked = [
+        ({"first": first, "second": second}, 1, {"first": 1, "second": 1}),
+        ({"second": second}, 9, {"second": 1}),
+        ({"second": second}, 30, {"second": 30}),
+        ({"first": first, "second": moved}, 41, {"first": 41, "second": 30}),
+        ({"first": first, "second": second}, 50, {"first": 41, "second": 30}),
+    ]
+    # One trial's values, one dict, as the loop holds them: what is kept is kept for it.
+    values: dict = {}
+    for visible, frame, onsets in asked:
+        assert resolver.resolve(visible, values, frame, onsets) == screen.resolve(
+            visible, values, trial, DIRECT, frame_period=1 / 240, frame=frame, onsets=onsets,
+            calibration=SRGB)
