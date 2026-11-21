@@ -26,14 +26,37 @@ old the frame is, why the last one was refused if it was, and where it reads the
 browser console's Working? pane and this body show them identically (spec §3): total
 trials, then every outcome that occurred with its count, by `task.Family`, and no
 rollup.
+
+**Five readings are a contract, read by key** (the rig readings design §2-§3, 2026-11-21;
+the rig's appendix of the lab-host protocol, `docs/ops/lab-host-protocol-rig.md`).
+wl.works attaches a running session to the animal's open ELN visit from `session`, `subject`
+and `session_kind`, and offers the rig's departure from `subject` and `out_since`:
+
+- `session` (Session): the bare session id, verbatim; `subject` (ID): the animal ID,
+  `animals.animal_id` of the frame's folder name, never the folder or the Nickname, which
+  never leaves the rig; `session_kind` (Kind); `task` (Task), or `no run yet`. All four on
+  a `Telemetry` frame that is not `closed` and not a demo's, and none otherwise: with no
+  frame, and on an `Idle` frame, `session` is absent, never a sentence wl.works would read
+  as a malformed name, and what the console waits for is said in `state`.
+- `out_since` (Out of cage since): the recorded departure (`Telemetry.left_cage_at`), ISO
+  8601 in the host's zone with its offset, whole seconds rounded down (`iso_local`), while
+  the return is not recorded; absent for a cage-side session, a demo's, and an instant
+  that cannot be given, and `/health` still answers.
+- **A stranded animal** (§3): on an `Idle` frame, the `subject` and `out_since` of the
+  animal that left first (`_stranded_first`), and no `session`, so nothing attaches.
+
+Every other reading is for display and is no contract; the verdict and the featured
+reading do not depend on the five.
 """
 
 from __future__ import annotations
 
 import math
+from datetime import datetime, timezone, tzinfo
 
+from wl_xcon import animals as _names
 from wl_xcon.cli import _clock
-from wl_xcon.link import Idle, Telemetry
+from wl_xcon.link import Idle, Stranded, Telemetry
 from wl_xcon.task import Family, Outcome
 
 #: `wl_preproc.contracts.protocol.SCHEMA_VERSION`, read from their source 2026-09-26.
@@ -74,6 +97,25 @@ def ago(seconds: float) -> str:
     if whole < 5400:
         return f"{whole // 60} min"
     return _clock(whole)
+
+
+def iso_local(instant: float, zone: tzinfo | None = None) -> str | None:
+    """**An instant as `out_since` gives it** (the rig readings design §2): ISO 8601 with
+    its offset, to the second, e.g. `2027-01-14T09:02:00+01:00`, in `zone` -- the host's
+    own when `None`, as the rig's clock shows it -- at that instant, so on the day the
+    clocks go back the same wall time is told apart by its offset. **Whole seconds,
+    rounded down**: earlier is the safe side for wl.works' nudge.
+
+    `None` for an instant it cannot give -- not a finite number, or one the platform
+    cannot convert (`1e20`) -- so the reading is left out and `/health` still answers
+    (XC-154's class)."""
+    try:
+        if not math.isfinite(instant):
+            return None
+        moment = datetime.fromtimestamp(math.floor(instant), timezone.utc)
+        return moment.astimezone(zone).isoformat(timespec="seconds")
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def family_key(wire: str) -> str:
@@ -135,6 +177,31 @@ def _animal_stranded(frame: Idle) -> bool:
     (`Stranded.demo_folder`; demo mode, 2026-11-14), which is the test monkey's, holds up only
     another demo, and is said here as a demo's, never degrading the verdict."""
     return any(not found.demo_folder for found in frame.stranded)
+
+
+def _stranded_first(frame: Idle) -> Stranded | None:
+    """**The stranded animal `/health` publishes** (the rig readings design §3; the PI's
+    answer to Q1, 2026-11-21): of the entries it can publish, the one that left first, a
+    tie going to the first in the frame's order; `None` when there is none.
+
+    Passed over: an entry whose record cannot be read (`left_at` `None`, its subject
+    empty), one whose departure cannot be given (not finite, or past the platform's
+    range: `iso_local`), a stranded demo in a rig's demo folder (`demo_folder`), a demo
+    stranded anywhere (`demo`), and every entry while the service is a demo's
+    (`Idle.demo`): wl.works is never offered the test monkey's time."""
+    if frame.demo:
+        return None
+    publishable = [
+        found
+        for found in frame.stranded
+        if found.left_at is not None
+        and found.subject
+        and not found.demo_folder
+        and not found.demo
+        and iso_local(found.left_at) is not None
+    ]
+    # `min` keeps the first of equal keys: the tie goes to the frame's order.
+    return min(publishable, key=lambda found: found.left_at, default=None)
 
 
 def verdict(
@@ -270,38 +337,37 @@ def readings(
     rejected: str | None,
     endpoint: str,
 ) -> list[dict]:
-    """The readings, in spec §3's order: session, state, the refused frame's reason
-    when there is one (Ruling 11), time out of cage, the duration warning when
-    active, fluid this session, supplement owed, the behavioral counts, and the last
-    frame's age. Every value through `plain_text`.
+    """The readings, in spec §3's order as the rig readings design amends it
+    (2026-11-21): the contract's `session`, `subject`, `session_kind` and `task` (the
+    module docstring), state, the refused frame's reason when there is one (Ruling 11),
+    time out of cage, `out_since`, the duration warning when active, fluid this session,
+    supplement owed, the behavioral counts, and the last frame's age. On an `Idle` frame:
+    state, the refusal, the stranded sessions, and the stranded animal's `subject` and
+    `out_since` (`_stranded_first`) before the last frame's age. Every value through
+    `plain_text`.
 
-    **With no frame, the session reading names `endpoint`**, the PUB endpoint this
-    console reads (m4): that nothing has arrived there is what it knows, and that
-    nothing is publishing is not. Beside a refusal something *is* sending there, so
-    it says so, and that this console cannot read it (the PI's wording, 2026-09-27)."""
+    **With no frame, the state names `endpoint`**, the PUB endpoint this console reads
+    (m4): that nothing has arrived there is what it knows, and that nothing is publishing
+    is not. Beside a refusal something *is* sending there, so it says so, and that this
+    console cannot read it (the PI's wording, 2026-09-27). It was the session reading's
+    until 2026-11-21, when `session` became the bare id wl.works reads by key, absent
+    with no session."""
     refused = [("refused", "Refused", rejected)] if rejected else []
     if frame is None:
-        session, waiting = (
-            (
-                f"a session is sending on {endpoint}, but in a format this console "
-                "cannot read",
-                "waiting for a frame this console can read",
-            )
+        waiting = (
+            "waiting for a frame this console can read · a session is sending on "
+            f"{endpoint}, but in a format this console cannot read"
             if rejected
-            else (
-                f"none attached · no frame has arrived on {endpoint}",
-                "waiting for the session's telemetry",
-            )
+            else "waiting for the session's telemetry · no frame has arrived on "
+            f"{endpoint}"
         )
         rows = [
-            ("session", "Session", session),
             ("state", "State", waiting),
             *refused,
             ("last_frame", "Last frame", _age_text(frame_age_s)),
         ]
     elif isinstance(frame, Idle):
         rows = [
-            ("session", "Session", "none open · wlx taskd is idle"),
             ("state", "State", _state_text(frame)),
             *refused,
         ]
@@ -318,15 +384,40 @@ def readings(
                     ),
                 )
             )
+        first = _stranded_first(frame)
+        if first is not None:
+            # Q1 (the PI, 2026-11-21): the animal and its departure, and no `session`, so
+            # wl.works attaches nothing and can offer the rig's time.
+            rows += [
+                ("subject", "ID", _names.animal_id(first.subject)),
+                ("out_since", "Out of cage since", iso_local(first.left_at)),
+            ]
         rows.append(("last_frame", "Last frame", _age_text(frame_age_s)))
     else:
-        task = frame.task if frame.task is not None else "no run yet"
-        rows = [
-            ("session", "Session", f"{frame.session_id} · {frame.subject} · {task}"),
+        departed = (
+            None
+            if frame.demo or frame.returned_at is not None or frame.left_cage_at is None
+            else iso_local(frame.left_cage_at)
+        )
+        rows = (
+            [
+                ("session", "Session", frame.session_id),
+                ("subject", "ID", _names.animal_id(frame.subject)),
+                ("session_kind", "Kind", frame.session_kind),
+                ("task", "Task", frame.task if frame.task is not None else "no run yet"),
+            ]
+            # A demo names none of them (XC-435's rule); at `closed` the session is over,
+            # and wl.works' "already attached" guard covers one named after its visit.
+            if not frame.demo and frame.phase != "closed"
+            else []
+        )
+        rows += [
             ("state", "State", _state_text(frame)),
             *refused,
             ("out_of_cage", "Time out of cage", _cage_text(frame)),
         ]
+        if departed is not None:
+            rows.append(("out_since", "Out of cage since", departed))
         if frame.duration_warning:
             rows.append(("duration_warning", "Warning", frame.duration_warning))
         rows += [

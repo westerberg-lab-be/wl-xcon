@@ -565,9 +565,10 @@ def test_with_no_frame_and_no_refusal_the_page_names_the_endpoint_it_reads():
         in parts["banners"]
     )
     assert "no session is publishing" not in parts["banners"]
+    # In `state` since the rig readings build (2026-11-21): no frame, no `session` reading.
     assert (
-        "none attached · no frame has arrived on tcp://10.0.0.7:5571"
-        in parts["rt-health"]
+        "waiting for the session's telemetry · no frame has arrived on tcp://10.0.0.7:5571"
+        in html.unescape(parts["rt-health"])
     )
 
 
@@ -1763,7 +1764,8 @@ def test_the_page_with_no_session_open_says_so_and_puts_a_stranded_animal_first(
     assert "Waiting" not in panes["banners"]
     assert "refused &lt;script&gt;" in panes["rt-changes"]
     assert "controls · no session open" in panes["controls"]
-    assert "none open · wlx taskd is idle" in panes["rt-health"]
+    assert "idle · no session open · an animal's return is not recorded" in html.unescape(
+        panes["rt-health"])
     assert '<span class="pill warn">degraded</span>' in panes["rt-health"], "an animal is stranded"
 
 

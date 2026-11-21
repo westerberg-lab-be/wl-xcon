@@ -97,9 +97,15 @@ stays unrolled.
 
 **`/health`** is `wl_preproc.contracts.protocol.HealthResponse`, schema version 1: readings
 are plain text, with `<`, `>` and `&` spelled out as `wl-preproc`'s `plain_text` does.
-Readings: session (id · subject · task; while nothing readable has arrived but frames
-are being refused, "a session is sending on ENDPOINT, but in a format this console cannot
-read", the PI's wording, 2026-09-27); state; the reason a frame was refused, when one
+Readings: *amended 2026-11-21 (the rig readings design; the PI's 2026-11-20 ruling at
+wl.works)*: five that wl.works reads by key, `session` (the bare session id), `subject`
+(the animal ID, the folder lowercased), `session_kind`, `task` and `out_since` (the recorded
+departure, ISO 8601 with its offset), present and absent as the rig's appendix of the
+lab-host protocol says (`docs/ops/lab-host-protocol-rig.md`); until then session was one
+display line, id · subject · task. Then state, which with no frame names the endpoint: no
+frame has arrived on ENDPOINT, or, while frames are being refused, "a session is sending on
+ENDPOINT, but in a format this console cannot read" (the PI's wording, 2026-09-27; in the
+session reading until 2026-11-21); the reason a frame was refused, when one
 was (Ruling 11; approved by the PI, 2026-09-27); time out of cage against its limit,
 or *cage-side, no limit*; the duration warning when active; fluid this session; supplement
 owed; the behavioral counts above; age of the last frame. **Exactly one is featured**,

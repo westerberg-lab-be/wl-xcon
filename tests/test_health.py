@@ -11,7 +11,14 @@ from __future__ import annotations
 
 import itertools
 import json
+import math
 import os
+import re
+import shutil
+import time
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -19,10 +26,12 @@ from _frames import ENDPOINT, frame, idle
 from wl_xcon.link import Stranded
 from wl_xcon.health import (
     HEALTH_SCHEMA,
+    _stranded_first,
     ago,
     expects_frames,
     families,
     family_key,
+    iso_local,
     plain_text,
     readings,
     response,
@@ -155,6 +164,20 @@ EXPECTED = {
 }
 
 
+@pytest.fixture
+def zone(monkeypatch):
+    """Sets the host's zone (`TZ`) for one test, and puts this host's back after (the plan's
+    Global Constraints; `tests/test_service.py`'s fixture)."""
+
+    def to(name: str) -> None:
+        monkeypatch.setenv("TZ", name)
+        time.tzset()
+
+    yield to
+    monkeypatch.undo()
+    time.tzset()
+
+
 def _readings(case: str) -> dict:
     found, age = CASES[case]
     return {
@@ -258,21 +281,35 @@ def test_the_featured_reading_is_the_one_that_drove_the_verdict(case, key):
 
 
 def test_the_readings_come_in_the_specs_order():
-    keys = [
-        r["key"]
-        for r in readings(
-            frame(duration_warning=WARNING, outcomes={"correct": 30, "no_fixation": 8}),
-            frame_age_s=2.0,
-            stale_after_s=30.0,
-            rejected=None,
-            endpoint=ENDPOINT,
-        )
-    ]
+    """The rig readings design §2-§3 (2026-11-21): the contract's four first, `out_since`
+    after the time out of cage; on an idle frame the stranded animal's two after the
+    stranded sessions; with no frame, no contract reading at all."""
+    def keys(found, rejected=None):
+        return [
+            r["key"]
+            for r in readings(
+                found, frame_age_s=2.0, stale_after_s=30.0, rejected=rejected, endpoint=ENDPOINT
+            )
+        ]
 
-    assert keys == [
+    assert keys(frame(), REFUSED)[:8] == [
+        "session", "subject", "session_kind", "task", "state", "refused", "out_of_cage",
+        "out_since",
+    ]
+    assert keys(idle(stranded=(Stranded("2027-01-13_01", "B", 1_699_990_000.0),)), REFUSED) == [
+        "state", "refused", "stranded", "subject", "out_since", "last_frame",
+    ]
+    assert keys(None, REFUSED) == ["state", "refused", "last_frame"]
+    assert keys(
+        frame(duration_warning=WARNING, outcomes={"correct": 30, "no_fixation": 8})
+    ) == [
         "session",
+        "subject",
+        "session_kind",
+        "task",
         "state",
         "out_of_cage",
+        "out_since",
         "duration_warning",
         "fluid_session",
         "supplement",
@@ -284,7 +321,8 @@ def test_the_readings_come_in_the_specs_order():
     ]
 
 
-def test_the_readings_say_what_a_person_needs_to_know():
+def test_the_readings_say_what_a_person_needs_to_know(zone):
+    zone("Europe/Brussels")
     values = {
         r["key"]: r["value"]
         for r in readings(
@@ -296,9 +334,14 @@ def test_the_readings_say_what_a_person_needs_to_know():
         )
     }
 
-    assert values["session"] == "2027-01-14_01 · A · tasks/fixation_detection.py"
+    assert values["session"] == "2027-01-14_01"
+    assert values["subject"] == "a"
+    assert values["session_kind"] == "training"
+    assert values["task"] == "tasks/fixation_detection.py"
     assert values["state"] == "running · trial 40 · block session"
     assert values["out_of_cage"] == "1:23:45 of 8:00:00"
+    # `_frames`' departure, 1_699_995_016.5, the half second rounded down.
+    assert values["out_since"] == "2023-11-14T21:50:16+01:00"
     assert values["fluid_session"] == "1.25 mL"
     assert values["supplement"] == "188.75 mL"
     assert values["trials"] == "40"
@@ -363,8 +406,9 @@ def test_with_no_session_it_says_so():
     }
 
     assert values == {
-        "session": "none attached · no frame has arrived on tcp://127.0.0.1:5571",
-        "state": "waiting for the session's telemetry",
+        "state": (
+            "waiting for the session's telemetry · no frame has arrived on tcp://127.0.0.1:5571"
+        ),
         "last_frame": "none received",
     }
 
@@ -443,11 +487,11 @@ def test_a_refusal_is_a_reading_after_the_state_in_plain_text():
         endpoint=ENDPOINT,
     )
 
-    assert [r["key"] for r in rows][:4] == [
-        "session",
+    assert [r["key"] for r in rows][4:8] == [
         "state",
         "refused",
         "out_of_cage",
+        "out_since",
     ]
     refused = next(r for r in rows if r["key"] == "refused")
     assert refused["label"] == "Refused"
@@ -488,10 +532,11 @@ def test_a_body_with_a_refusal_is_wl_preprocs_health_response(case):
     assert parsed.verdict == ("down" if EXPECTED[case] == "down" else "degraded")
 
 
-def test_with_no_frame_the_session_reading_names_the_endpoint_it_reads():
+def test_with_no_frame_the_state_names_the_endpoint_it_reads():
     """m4: "none attached" alone could be read as "nothing is publishing", which this
     console cannot know; it names the PUB endpoint nothing has arrived on, in plain
-    text like every other value."""
+    text like every other value. In `state` since 2026-11-21 (the rig readings design §2):
+    with no frame there is no `session` reading for wl.works to read as a malformed name."""
     values = {
         r["key"]: r["value"]
         for r in readings(
@@ -503,9 +548,11 @@ def test_with_no_frame_the_session_reading_names_the_endpoint_it_reads():
         )
     }
 
-    assert values["session"] == (
-        "none attached · no frame has arrived on tcp://(lt)box(gt)(amp):5571"
+    assert values["state"] == (
+        "waiting for the session's telemetry · no frame has arrived on "
+        "tcp://(lt)box(gt)(amp):5571"
     )
+    assert "session" not in values
 
 
 def test_with_a_refusal_and_no_frame_it_never_says_nothing_arrived():
@@ -523,11 +570,11 @@ def test_with_a_refusal_and_no_frame_it_never_says_nothing_arrived():
 
     # The PI's wording (2026-09-27): something is sending, so "none attached" was
     # wrong; what the console cannot do is read it.
-    assert values["session"] == (
-        "a session is sending on tcp://127.0.0.1:5571, but in a format this console "
-        "cannot read"
+    assert values["state"] == (
+        "waiting for a frame this console can read · a session is sending on "
+        "tcp://127.0.0.1:5571, but in a format this console cannot read"
     )
-    assert values["state"] == "waiting for a frame this console can read"
+    assert "session" not in values
 
 
 def test_markup_in_a_value_is_spelled_out_as_wl_preproc_does():
@@ -536,7 +583,9 @@ def test_markup_in_a_value_is_spelled_out_as_wl_preproc_does():
     dropped and never sent."""
     values = {key: r["value"] for key, r in _readings("markup").items()}
 
-    assert values["session"] == "(lt)b(gt)(amp) · A(lt)B(gt) · t(amp)t.py"
+    assert (values["session"], values["subject"], values["task"]) == (
+        "(lt)b(gt)(amp)", "a(lt)b(gt)", "t(amp)t.py"
+    )
     assert values["state"] == "ended (operator): stopped by (lt)script(gt)"
     assert not any(c in "".join(values.values()) for c in "<>&")
 
@@ -633,7 +682,7 @@ def test_readings_survive_a_non_finite_reward_instant_and_frame_age(value):
     }
 
     assert values["last_frame"] == "unknown"
-    assert values["session"] == "2027-01-14_01 · A · tasks/fixation_detection.py"
+    assert values["session"] == "2027-01-14_01"
 
 
 def test_plain_text_spells_out_the_three_characters():
@@ -724,7 +773,8 @@ def test_an_idle_frame_carrying_a_closed_summary_reads_as_idle():
     assert found.closed is not None
 
 
-def test_the_readings_say_no_session_is_open_and_which_animal_is_stranded():
+def test_the_readings_say_no_session_is_open_and_which_animal_is_stranded(zone):
+    zone("Europe/Brussels")
     rows = {
         r["key"]: r["value"]
         for r in readings(
@@ -733,9 +783,10 @@ def test_the_readings_say_no_session_is_open_and_which_animal_is_stranded():
         )
     }
 
-    assert rows["session"] == "none open · wlx taskd is idle"
+    assert "session" not in rows
     assert rows["state"] == "idle · no session open · an animal's return is not recorded"
     assert rows["stranded"] == "2027-01-13_01 · B(lt) · return not recorded"
+    assert (rows["subject"], rows["out_since"]) == ("b(lt)", "1970-01-01T01:00:01+01:00")
 
 
 def test_a_rigs_stranded_demo_is_said_as_a_demos_and_degrades_nothing():
@@ -798,3 +849,334 @@ def test_a_frame_with_no_task_yet_is_worded_not_printed_as_none():
     }
 
     assert "None" not in "".join(rows.values())
+
+
+# --- the readings wl.works reads by key (the rig readings design §2-§3, 2026-11-21) ---------
+
+#: The five readings the rig's appendix makes a contract (`docs/ops/lab-host-protocol-rig.md`).
+CONTRACT = ("session", "subject", "session_kind", "task", "out_since")
+BRUSSELS = ZoneInfo("Europe/Brussels")
+#: 2027-01-14 09:02:00 in Brussels (+01:00), the design's own example.
+LEFT = 1_799_913_720.0
+
+
+def _body(found, rejected=None, age=1.0) -> dict:
+    return response(
+        found, frame_age_s=age, stale_after_s=30.0, rejected=rejected, endpoint=ENDPOINT
+    )
+
+
+def _keys(body) -> dict:
+    """A body's readings, key to value: a `response` body or a `readings` list."""
+    rows = body["readings"] if isinstance(body, dict) else body
+    return {r["key"]: r["value"] for r in rows}
+
+
+def _labels(body) -> dict:
+    return {r["key"]: r["label"] for r in body["readings"]}
+
+
+def test_session_is_the_bare_id_and_subject_kind_and_task_are_readings_of_their_own():
+    body = _body(frame(session_id="2027-01-14_01", subject="Ziggy", session_kind="piloting",
+                       task="tasks/popout_search.py"))
+    values = _keys(body)
+
+    assert (values["session"], values["subject"], values["session_kind"], values["task"]) == (
+        "2027-01-14_01", "ziggy", "piloting", "tasks/popout_search.py"
+    )
+    assert _keys(_body(frame(task=None)))["task"] == "no run yet"
+    assert [_labels(body)[key] for key in ("session", "subject", "session_kind", "task")] == [
+        "Session", "ID", "Kind", "Task"
+    ]
+    assert _labels(body)["out_since"] == "Out of cage since"
+
+
+def test_no_frame_an_idle_frame_and_a_closed_session_publish_no_session():
+    for found in (None, idle(), frame(phase="closed")):
+        for rejected in (None, REFUSED):
+            values = _keys(_body(found, rejected))
+            assert not {"session", "subject", "session_kind", "task"} & set(values), (found, rejected)
+    assert _keys(_body(None, age=None))["state"] == (
+        f"waiting for the session's telemetry · no frame has arrived on {ENDPOINT}"
+    )
+    assert _keys(_body(None, REFUSED, age=None))["state"] == (
+        f"waiting for a frame this console can read · a session is sending on {ENDPOINT}, "
+        "but in a format this console cannot read"
+    )
+
+
+def test_a_demo_publishes_none_of_the_five_keys():
+    """XC-435's rule: "neither reading names a demo session"; the frame says `demo`."""
+    out = Stranded("demo-20270114-0900", "REFERENCE", LEFT)
+    for found in (
+        frame(demo=True, left_cage_at=LEFT, returned_at=None),
+        idle(demo=True, stranded=(out,)),
+    ):
+        assert not set(CONTRACT) & set(_keys(_body(found))), found
+    # The same entry, the service not a demo's: published, so the demo is what kept it out.
+    assert _keys(_body(idle(stranded=(out,))))["subject"] == "reference"
+
+
+@pytest.mark.parametrize(
+    ("instant", "expected"),
+    [(LEFT, "2027-01-14T09:02:00+01:00"), (LEFT + 0.9, "2027-01-14T09:02:00+01:00"),
+     (LEFT + 0.9999995, "2027-01-14T09:02:00+01:00"), (LEFT + 59.999, "2027-01-14T09:02:59+01:00"),
+     (1_799_913_721.0, "2027-01-14T09:02:01+01:00")],
+)
+def test_out_since_is_the_departure_in_iso_8601_with_its_offset(instant, expected):
+    """Whole seconds, rounded down (earlier is the safe side for a nudge), with the offset.
+    `LEFT + 0.9999995` is the case `math.floor` is there for: `fromtimestamp` rounds to the
+    microsecond, which carries it into the next second."""
+    given = iso_local(instant, BRUSSELS)
+
+    assert given == expected
+    assert datetime.fromisoformat(given).timestamp() == math.floor(instant)
+
+
+@pytest.mark.parametrize(
+    ("instant", "expected"),
+    [
+        (1_806_193_800.0, "2027-03-28T01:30:00+01:00"),
+        (1_806_197_400.0, "2027-03-28T03:30:00+02:00"),
+        # The clocks go back: one wall time twice, told apart by its offset.
+        (1_824_942_600.0, "2027-10-31T02:30:00+02:00"),
+        (1_824_946_200.0, "2027-10-31T02:30:00+01:00"),
+    ],
+)
+def test_out_since_on_the_days_the_clocks_change(instant, expected):
+    given = iso_local(instant, BRUSSELS)
+
+    assert given == expected
+    assert datetime.fromisoformat(given).timestamp() == math.floor(instant)
+
+
+def test_out_since_uses_the_hosts_zone(zone):
+    zone("Europe/Brussels")
+    assert _keys(_body(frame(left_cage_at=LEFT, returned_at=None)))["out_since"] == (
+        "2027-01-14T09:02:00+01:00"
+    )
+    zone("America/New_York")
+    assert _keys(_body(frame(left_cage_at=LEFT, returned_at=None)))["out_since"] == (
+        "2027-01-14T03:02:00-05:00"
+    )
+
+
+def test_out_since_absent_after_the_return_cage_side_and_before_a_departure():
+    assert "out_since" in _keys(_body(frame(left_cage_at=LEFT, returned_at=None)))
+    for found in (
+        frame(left_cage_at=LEFT, returned_at=LEFT + 3600.0, phase="awaiting_return",
+              stop_kind="completed", stopped_because="every block is finished"),
+        frame(deployment="cage_side", out_of_cage_seconds=None, out_of_cage_limit_s=None,
+              chair_seconds=None, left_cage_at=None),
+        frame(left_cage_at=None),
+    ):
+        assert "out_since" not in _keys(_body(found)), found
+
+
+@pytest.mark.parametrize(
+    "instant",
+    [float("nan"), float("inf"), float("-inf"), 1e20, 1e18, 1e13],
+    ids=["nan", "inf", "-inf", "1e20", "1e18", "1e13"],
+)
+def test_out_since_never_raises_on_a_bad_instant(instant):
+    """XC-154's class: the key is left out and `/health` still answers, a body wl.works takes.
+    The platform refuses the last three three ways (on macOS: `OverflowError`, `OSError` and
+    `ValueError`, "year out of range"), and `iso_local` catches each."""
+    assert iso_local(instant) is None
+    assert iso_local(instant, BRUSSELS) is None
+    for found in (
+        frame(left_cage_at=instant, returned_at=None),
+        idle(stranded=(Stranded("2027-01-13_01", "Ziggy", instant),)),
+    ):
+        body = _body(found)
+        assert "out_since" not in _keys(body)
+        if HealthResponse is not None:
+            assert HealthResponse.model_validate_json(json.dumps(body)).actions == []
+        elif _REQUIRED:  # pragma: no cover - the import guard above raises first
+            raise AssertionError("WLX_REQUIRE_PREPROC=1 but wl-preproc is not importable")
+
+
+def test_a_stranded_animal_is_published_by_its_id_and_departure_and_nothing_attaches(zone):
+    zone("Europe/Brussels")
+    found = idle(stranded=(Stranded("2027-01-14_01", "Ziggy", LEFT),))
+    body = _body(found)
+    values = _keys(body)
+
+    assert (values["subject"], values["out_since"]) == ("ziggy", "2027-01-14T09:02:00+01:00")
+    assert not {"session", "session_kind", "task"} & set(values)
+    assert body["verdict"] == "degraded"
+    assert [r["key"] for r in body["readings"] if r["featured"]] == ["stranded"]
+    assert values["stranded"] == "2027-01-14_01 · Ziggy · return not recorded"
+
+
+def test_of_two_stranded_animals_the_first_to_leave_is_published():
+    nala = Stranded("2027-01-14_01", "Nala", 1_799_913_000.0)
+    ziggy = Stranded("2027-01-14_02", "Ziggy", LEFT)
+    for order in ((nala, ziggy), (ziggy, nala)):
+        values = _keys(_body(idle(stranded=order)))
+        assert (values["subject"], values["out_since"]) == (
+            "nala", iso_local(1_799_913_000.0)
+        ), order
+
+
+def test_a_stranded_entry_that_cannot_be_published_is_passed_over():
+    """Review Focus 3: an unreadable record, a departure that is not finite or past the
+    platform's range, an entry with no animal, a stranded demo in a rig's demo folder and a demo
+    found anywhere, each beside Ziggy's good one and each earlier: Ziggy is published, and
+    `/health` answers. A tie goes to the first in the frame's order."""
+    ziggy = Stranded("2027-01-14_05", "Ziggy", LEFT)
+    unpublishable = (
+        Stranded("2027-01-14_01", "", None),
+        # No departure with an animal named: `left_at` alone keeps it out.
+        Stranded("2027-01-14_09", "Nala", None),
+        Stranded("2027-01-14_02", "Nala", float("nan")),
+        Stranded("2027-01-14_03", "Nala", float("-inf")),
+        Stranded("2027-01-14_04", "Nala", -1e20),
+        Stranded("2027-01-14_06", "", 1_799_000_000.0),
+        Stranded("demo-20270114-0800", "REFERENCE", 1_799_000_000.0, demo_folder=True),
+        Stranded("2027-01-14_07", "Nala", 1_799_000_000.0, demo=True),
+    )
+    for one in unpublishable:
+        for order in ((one, ziggy), (ziggy, one)):
+            values = _keys(_body(idle(stranded=order)))
+            assert (values["subject"], values["out_since"]) == ("ziggy", iso_local(LEFT)), one
+    alone = _keys(_body(idle(stranded=unpublishable)))
+    assert "subject" not in alone and "out_since" not in alone
+    assert _stranded_first(idle(stranded=unpublishable)) is None
+
+    nala = Stranded("2027-01-14_08", "Nala", LEFT)
+    assert _stranded_first(idle(stranded=(nala, ziggy))) is nala
+    assert _stranded_first(idle(stranded=(ziggy, nala))) is ziggy
+    assert _keys(_body(idle(stranded=(nala, ziggy))))["subject"] == "nala"
+
+
+def test_a_stranded_animal_after_a_restart_reaches_health_through_the_service(tmp_path, zone):
+    """The path, not the piece: a session whose `welfare_notes.jsonl` has a departure and no
+    return, a `Service` started over its `--root`, the idle frame it publishes read back off
+    the wire, and `/health`'s body from it."""
+    from _rig import PATH as RIG_FILE
+    from _rig import RIG
+    from wl_xcon.actor import Box
+    from wl_xcon.cli import _load_allocation
+    from wl_xcon.link import Simulated, decode, encode
+    from wl_xcon.record import welfare_note
+    from wl_xcon.service import Service
+
+    zone("Europe/Brussels")
+    subjects, tasks, root = tmp_path / "subjects", tmp_path / "tasks", tmp_path / "sessions"
+    bounds = Path("tasks/eight_hour_bounds.py").read_text()
+    for animal in ("REFERENCE", "Ziggy"):
+        (subjects / animal).mkdir(parents=True)
+        (subjects / animal / "bounds.py").write_text(
+            bounds.replace('subject="REFERENCE"', f'subject="{animal}"')
+        )
+    shutil.copy("tasks/reference_subject.py", subjects / "REFERENCE" / "settings.py")
+    tasks.mkdir()
+    shutil.copy("tasks/fixation_detection.py", tasks / "fixation_detection.py")
+    directory = root / "2027-01-14_01" / "xcon"
+    directory.mkdir(parents=True)
+    welfare_note(directory, kind="departure", subject="Ziggy", was=LEFT, now=LEFT, reason="",
+                 by=Box("jake"), how="t", recorded_at=LEFT)
+    service = Service(
+        rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
+        allocation=_load_allocation(Path("tasks/allocation.py")),
+        allocation_path="tasks/allocation.py", root=root, link=Simulated(),
+        seed=lambda: 7, wall_clock=lambda: LEFT + 3600.0,
+    )
+    service.step()
+    published = decode(encode(service.link.published[-1]))
+    row = json.loads((directory / "welfare_notes.jsonl").read_text().splitlines()[0])
+
+    values = _keys(_body(published))
+
+    assert (values["subject"], values["out_since"]) == ("ziggy", iso_local(row["now"]))
+    assert values["out_since"] == "2027-01-14T09:02:00+01:00"
+    assert "session" not in values
+
+
+# --- wl.works' own attach, ported (the plan's call 3) -----------------------------------------
+
+#: wl.works' `SESSION_NAME`, `^\d{4}-\d{2}-\d{2}_\d{2}$` in JavaScript, where `\d` is ASCII
+#: only: `re.ASCII` keeps Python's `\d` to the same ten digits.
+_SESSION_NAME = re.compile(r"\d{4}-\d{2}-\d{2}_\d{2}", re.ASCII)
+
+
+def _decide_attach(readings, kinds_known=("training", "piloting", "recording")):
+    """`decideAttach`, wl.works' `src/features/lab-hosts/attach-decision.ts` at its `origin/main`
+    `d947a9a33dc2d6b62e45f405881932f92bb53b9d` (read 2026-11-21), line for line: each reading
+    by key, trimmed, an empty one absent; `kinds_known` its `SESSION_KINDS`
+    (`src/db/schema/welfare.ts:321`). Test code only: no run-time tie to wl.works."""
+    def get(key):
+        value = next((r["value"].strip() for r in readings if r["key"] == key), None)
+        return None if value in (None, "") else value
+    name = get("session")
+    if name is None:
+        return {"act": "none"}
+    if not _SESSION_NAME.fullmatch(name):
+        return {"act": "say", "outcome": "malformed", "raw": name}
+    subject = get("subject")
+    if subject is None:
+        return {"act": "say", "outcome": "no-subject", "name": name}
+    raw_kind = get("session_kind")
+    kind = raw_kind if raw_kind in kinds_known else None
+    return {"act": "attach", "name": name, "subject": subject, "kind": kind, "rawKind": raw_kind}
+
+
+def _r(key: str, value: str) -> dict:
+    return {"key": key, "label": key, "value": value, "featured": False}
+
+
+def test_wl_works_attach_reads_our_body():
+    """Call 3: first `decideAttach`'s own seven cases (`tests/unit/lab-host-attach-decision.test.ts`
+    lines 10-36 at `d947a9a3`), so the port is theirs; then our bodies through it. A running
+    session attaches, by its bare id, the animal ID and its kind; nothing else attaches."""
+    decide = lambda *rows: _decide_attach(list(rows))  # noqa: E731
+    name = "2026-11-20_01"
+    assert decide(_r("state", "idle")) == {"act": "none"}
+    assert decide(_r("session", "2026-11-20_01 · Ziggy · fixation")) == {
+        "act": "say", "outcome": "malformed", "raw": "2026-11-20_01 · Ziggy · fixation"}
+    assert decide(_r("session", name)) == {"act": "say", "outcome": "no-subject", "name": name}
+    assert decide(_r("session", name), _r("subject", "nala"), _r("session_kind", "piloting")) == {
+        "act": "attach", "name": name, "subject": "nala", "kind": "piloting", "rawKind": "piloting"}
+    assert decide(_r("session", name), _r("subject", "nala"), _r("session_kind", "pilot")) == {
+        "act": "attach", "name": name, "subject": "nala", "kind": None, "rawKind": "pilot"}
+    assert decide(_r("session", name), _r("subject", "nala")) == {
+        "act": "attach", "name": name, "subject": "nala", "kind": None, "rawKind": None}
+    assert decide(_r("session", f" {name} "), _r("subject", " nala ")) == {
+        "act": "attach", "name": name, "subject": "nala", "kind": None, "rawKind": None}
+
+    running = _body(frame(subject="Ziggy", session_kind="recording"))["readings"]
+    assert _decide_attach(running) == {
+        "act": "attach", "name": "2027-01-14_01", "subject": "ziggy", "kind": "recording",
+        "rawKind": "recording"}
+    out = Stranded("2027-01-14_01", "Ziggy", LEFT)
+    for found in (None, idle(), idle(stranded=(out,)), frame(phase="closed"), frame(demo=True)):
+        for rejected in (None, REFUSED):
+            assert _decide_attach(_body(found, rejected)["readings"]) == {"act": "none"}, found
+
+
+def test_a_refused_older_frame_publishes_no_contract_reading():
+    """Review Focus 5: a schema-23 rig service beside this schema-24 `wlx serve` (an upgrade
+    half done). Its frames are refused by name (`link.SchemaMismatch`), and `/health` is
+    `degraded`, with the refusal, and names no session, animal or departure: with no frame
+    held, and with this console's own schema-24 idle frame held."""
+    from dataclasses import replace
+
+    from wl_xcon.link import SCHEMA, SchemaMismatch, decode, encode
+
+    older = encode(replace(idle(stranded=(Stranded("2027-01-14_01", "Ziggy", LEFT),)),
+                           schema=SCHEMA - 1))
+    with pytest.raises(SchemaMismatch) as refused:
+        decode(older)
+    why = str(refused.value)
+    assert f"schema {SCHEMA - 1}" in why and f"schema {SCHEMA}" in why
+
+    held = idle()
+    for found in (None, held):
+        body = _body(found, why)
+        values = _keys(body)
+        assert body["verdict"] == "degraded"
+        assert plain_text(why) == values["refused"]
+        assert not set(CONTRACT) & set(values), found
+        if HealthResponse is not None:
+            HealthResponse.model_validate_json(json.dumps(body))

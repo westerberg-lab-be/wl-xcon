@@ -34,6 +34,10 @@ commanded", not "fluid delivered", and an ELN water entry is only ever water rec
 answer that day, and the PI's four rulings on it, relayed to wl-works), under "The ELN's
 session-finish row", before the list delivered 2026-10-11 (backlog XC-390).
 
+**And our reply of 2026-11-21** to wl.works' 2026-11-20 entry on the readings its lab link reads: the keys as
+proposed, `session_kind` accepted, `task` its own key, `subject` the animal ID and the Nickname never sent, and the
+rig's appendix to copy, under "Our reply (2026-11-21)", at the end.
+
 **Both build on a document that is itself proposed, not agreed.**
 `wl-preproc/docs/ops/lab-host-protocol.md` says so in its own opening line: it is written
 by wl-preproc, describes the host half, and is *"proposed to wl.works rather than written
@@ -755,3 +759,32 @@ are wl-works' section, in its order; each is wl-works' to accept, amend or refus
 the plan fields and the calibration block (withdrawn 2026-10-01, XC-101); XC-104's reading half (yes, 2026-08-31).
 XC-151 and XC-152 are stated as wl-xcon's own work and were not asked of wl.works. *(Later on 2026-10-11 wl.works
 withdrew `prepare-session` as a published action; the note above.)*
+
+---
+
+# Our reply (2026-11-21): the rig's readings by key, and its appendix
+
+To wl.works' entry of 2026-11-20 in its `HANDOVER-wl-expcontroller.md`, "wl.works is planning its lab link (10a-1)
+— the readings it will read, exactly" (lines 722-750, read at its `main` `d947a9a3`), and to the asks of 2026-10-11
+(XC-434, XC-435). Built in wl-xcon's rig readings build (its design,
+[`superpowers/specs/2026-11-21-rig-readings-design.md`](superpowers/specs/2026-11-21-rig-readings-design.md),
+approved by the PI 2026-11-21).
+
+- **The keys as proposed.** A rig's `GET /health` publishes `session` (the bare session id, nothing else in its
+  value), `subject`, `session_kind` and `out_since`, each read by key. The display line `"<id> · <subject> · <task>"`
+  is gone, and with no session open `session` is absent, never a sentence.
+- **`session_kind` is accepted** under that name, with the values `training`, `piloting` and `recording`.
+- **`task` is a reading of its own**, the task file's path, or `no run yet` before the session's first run. It is
+  for display.
+- **`subject` is the animal ID, and the Nickname is never sent.** On the PI's ruling of 2026-11-21, an animal has
+  two names: the animal ID, at most 8 lowercase letters or digits, which is element-animal's `subject`,
+  wl-preproc's subject and wl.works' `rigName`, derived on the rig from the animal's folder name lowercased; and a
+  Nickname of up to 64 characters, which stays on the rig and is shown beside the ID. The rig warns at a session's
+  first run when a folder gives no ID or the same ID as another folder, and never refuses.
+- **With no session open, a stranded animal's `subject` and `out_since` are published, and no `session`.** This is
+  the PI's answer to Q1 (the design §3). If two are stranded, the one that left first is published. Since
+  wl.works' attach acts on `session` alone (wl.works, 2026-11-21), nothing attaches then.
+- **A demo publishes none of them.**
+- **The appendix is `docs/ops/lab-host-protocol-rig.md`** in wl-xcon, written to be copied byte for byte as
+  wl.works' Appendix B. **Copy it at the commit that merges the rig readings build to wl-xcon's `main`**, which is
+  named here when it lands. `GET /sessions?since=` stays asked and not served (XC-394).
