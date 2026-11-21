@@ -584,7 +584,7 @@ def test_the_endpoint_is_escaped_wherever_the_page_names_it():
 def test_the_header_carries_the_session_and_the_trial():
     head = fragments(frame(trial_index=41), view())["head-id"]
 
-    for text in ("2027-01-14_01", ">A<", "rig_fixed", ">session<", 'data-trial="41">41<', "1:12:01"):
+    for text in ("2027-01-14_01", ">a<", "rig_fixed", ">session<", 'data-trial="41">41<', "1:12:01"):
         assert text in head, text
 
 
@@ -1759,7 +1759,7 @@ def test_the_page_with_no_session_open_says_so_and_puts_a_stranded_animal_first(
     assert set(panes) == set(FRAGMENT_IDS)
     assert 'data-state="idle"' in panes["state"]
     assert panes["banners"].index("Stranded") < panes["banners"].index("Confirm")
-    assert "&lt;b&gt;B&lt;/b&gt;" in panes["banners"] and "<b>B" not in panes["banners"]
+    assert "&lt;b&gt;b&lt;/b&gt;" in panes["banners"] and "<b>" not in panes["banners"]
     assert "far &lt;i&gt; · answer confirm or amend" in panes["banners"]
     assert "Waiting" not in panes["banners"]
     assert "refused &lt;script&gt;" in panes["rt-changes"]
@@ -1781,8 +1781,8 @@ def test_the_pages_stranded_banner_shows_the_departures_date_or_says_it_is_unkno
         view(),
     )["banners"]
 
-    assert f"B left its cage at {html.escape(_local(left_at))} in session 2027-01-13_01" in banners
-    assert "C left its cage at an unknown time in session 2027-01-13_02" in banners
+    assert f"b left its cage at {html.escape(_local(left_at))} in session 2027-01-13_01" in banners
+    assert "c left its cage at an unknown time in session 2027-01-13_02" in banners
 
 
 def test_the_page_escapes_control_characters_and_markup_in_an_idle_frames_text():
@@ -2255,14 +2255,103 @@ def test_the_idle_page_offers_a_new_session_and_says_which_animals_and_tasks_the
 
     assert button in parts["banners"] and "no session open" in parts["banners"]
     assert button in parts["setup"]
-    assert "<dt>animals</dt><dd>A, B</dd>" in parts["setup"]
+    assert "<dt>animals</dt><dd>a, b</dd>" in parts["setup"]
     assert "<dt>tasks offered</dt><dd>fixation_detection.py</dd>" in parts["setup"]
     assert parts["dn-subject"] == (
         '<option value="">choose the animal</option>'
-        '<option value="A">A</option><option value="B">B</option>'
+        '<option value="A">a</option><option value="B">b</option>'
     ), "the b3a-2 final review, I1: no animal is chosen until a person chooses one"
     assert re.search(r'data-cmd="new" disabled title="[^"]+">new session</button>', stranded["setup"])
     assert fragments(frame(), view())["dn-subject"] == '<option value="">no animal offered</option>'
+
+
+#: **The rig readings design's two names** (§4.2, the PI's "Show both", 2026-11-21): the folder
+#: `Ziggy`, whose animal ID is `ziggy`, and its Nickname.
+ZIGGY = "Ziggy"
+STARDUST = "Ziggy Stardust"
+ZIGGY_SHOWN = "ziggy (Ziggy Stardust)"
+
+
+def _named_idle(nickname: str = STARDUST, **over):
+    """An idle frame offering `Ziggy` (with `nickname`) and `nala` (with none), `Ziggy` stranded."""
+    over.setdefault("stranded", (Stranded("2027-01-13_01", ZIGGY, 1_700_000_000.0),))
+    return idle(animals=(ZIGGY, "nala"), nicknames=((ZIGGY, nickname),), **over)
+
+
+def _closed(**over):
+    return frame(phase="closed", stop_kind="operator", service=True, **over)
+
+
+def test_the_animal_is_named_by_its_id_and_nickname_wherever_the_page_names_it():
+    """The rig readings design §4.2: the console shows `ziggy (Ziggy Stardust)`, the animal ID
+    then the Nickname in parentheses, wherever it names the animal; a labeled cell says *Animal*;
+    the Configuration pane says *ID* and *Nickname* on two rows. The dialog's options keep the
+    folder as their value, which an open sends."""
+    running = fragments(frame(subject=ZIGGY, nickname=STARDUST), view())
+    assert (f'<span class="k">Animal</span><span class="v">{ZIGGY_SHOWN}</span>'
+            in running["head-id"])
+    assert "Subject" not in running["head-id"]
+    assert f"<dt>ID</dt><dd>ziggy</dd><dt>Nickname</dt><dd>{STARDUST}</dd>" in running["setup"]
+    assert "<dt>subject</dt>" not in running["setup"]
+
+    closed = fragments(idle(closed=_closed(subject=ZIGGY, nickname=STARDUST)), view())
+    assert f"session 2027-01-14_01 · {ZIGGY_SHOWN} · returned" in closed["end-actions"]
+
+    parts = fragments(_named_idle(), view())
+    assert f"{ZIGGY_SHOWN} left its cage at" in parts["banners"]
+    assert f"<dt>animals</dt><dd>{ZIGGY_SHOWN}, nala</dd>" in parts["setup"]
+    assert parts["dn-subject"] == (
+        '<option value="">choose the animal</option>'
+        f'<option value="Ziggy">{ZIGGY_SHOWN}</option><option value="nala">nala</option>')
+    demo = replace(_named_idle().stranded[0], demo_folder=True, why="a demo is never resumed")
+    banner = fragments(_named_idle(stranded=(demo,)), view())["banners"]
+    assert f"demo session 2027-01-13_01 of {ZIGGY_SHOWN} left its cage at" in banner
+    # A demo service's dialog offers `REFERENCE` alone, named by its ID, sent by its folder.
+    assert fragments(idle(demo=True, animals=_RIG_ANIMALS), view())["dn-subject"] == (
+        '<option value="REFERENCE">reference</option>')
+    document = page(parts, stale_after_s=30.0, nonce="n0nce", can_write=True)
+    assert '<label class="sub" for="dn-subject">animal</label>' in document
+
+
+def test_with_no_nickname_the_page_names_the_id_alone():
+    """§4.2: "with no Nickname, the ID alone"; the Configuration pane's *Nickname* row says none,
+    as the page says an absence. An idle frame's Nickname is its own animal's, never another's."""
+    running = fragments(frame(subject=ZIGGY, nickname=None), view())
+    assert '<span class="k">Animal</span><span class="v">ziggy</span>' in running["head-id"]
+    assert ('<dt>ID</dt><dd>ziggy</dd><dt>Nickname</dt><dd><span class="nm">none</span></dd>'
+            in running["setup"])
+    closed = fragments(idle(closed=_closed(subject=ZIGGY, nickname=None)), view())
+    assert "session 2027-01-14_01 · ziggy · returned" in closed["end-actions"]
+
+    parts = fragments(idle(animals=(ZIGGY, "nala"), nicknames=(("nala", "Nala"),),
+                           stranded=(Stranded("2027-01-13_01", ZIGGY, 1_700_000_000.0),)), view())
+    assert "ziggy left its cage at" in parts["banners"]
+    assert "<dt>animals</dt><dd>ziggy, nala (Nala)</dd>" in parts["setup"]
+    assert parts["dn-subject"] == (
+        '<option value="">choose the animal</option>'
+        '<option value="Ziggy">ziggy</option><option value="nala">nala (Nala)</option>')
+
+
+def test_markup_in_a_nickname_is_escaped_wherever_it_is_shown():
+    """Review Focus 2: a Nickname is free text a person typed into a file, so `<b>&"` reaches the
+    page only escaped at each place it names the animal, and no `<b>` element is made."""
+    evil = '<b>&"'
+    said = html.escape(f"ziggy ({evil})", quote=True)
+    running = fragments(frame(subject=ZIGGY, nickname=evil), view())
+    closed = fragments(idle(closed=_closed(subject=ZIGGY, nickname=evil)), view())
+    parts = fragments(_named_idle(evil), view())
+    demo = replace(_named_idle().stranded[0], demo_folder=True)
+    stranded_demo = fragments(_named_idle(evil, stranded=(demo,)), view())
+    assert f"<dt>Nickname</dt><dd>{html.escape(evil, quote=True)}</dd>" in running["setup"]
+    places = (
+        running["head-id"], closed["end-actions"], parts["banners"], parts["setup"],
+        parts["dn-subject"], stranded_demo["banners"])
+    for place in places + (running["setup"],):
+        assert "<b>" not in place, place
+    for place in places:
+        assert said in place, place
+    document = page(parts, stale_after_s=30.0, nonce="n0nce", can_write=True)
+    assert "<b>&" not in document
 
 
 def test_every_string_the_session_panes_show_is_escaped():
@@ -2310,7 +2399,7 @@ def test_the_new_session_dialog_asks_what_an_open_needs_and_offers_no_now_for_th
 
     assert re.search(r'<div class="scrim" id="dlg-new"[^>]*hidden>', document)
     for field, label in (
-        ("dn-subject", "subject"), ("dn-deployment", "deployment"), ("dn-view", "setup"),
+        ("dn-subject", "animal"), ("dn-deployment", "deployment"), ("dn-view", "setup"),
         ("dn-left", "←cage at"), ("dn-id", "id"), ("dn-given", "given today, mL"),
     ):
         assert f'<label class="sub" for="{field}">{label}</label>' in document, field
@@ -4201,7 +4290,7 @@ def test_the_dialog_on_a_demo_service_offers_reference_alone_with_now_filled():
     (the browser's own test plays it)."""
     parts = fragments(idle(demo=True, gaze=True, animals=("A", "REFERENCE")), view())
 
-    assert parts["dn-subject"] == '<option value="REFERENCE">REFERENCE</option>'
+    assert parts["dn-subject"] == '<option value="REFERENCE">reference</option>'
     assert 'data-demo-service="1"' in parts["dn-demo"]
     assert "every session here is a demo, for REFERENCE alone" in parts["dn-demo"]
     assert 'id="dn-demo-box"' not in parts["dn-demo"]

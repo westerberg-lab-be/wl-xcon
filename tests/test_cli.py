@@ -1760,7 +1760,7 @@ def test_render_says_demo_when_the_frame_does():
     """§3.7, §4.2: a demo session's frame and a demo service's idle frame start with DEMO, the
     frame's own `demo`, so a terminal watching one cannot be read as watching an animal; a real
     session's and a rig service's never do."""
-    assert render(_telemetry(demo=True)).startswith("DEMO  session 2027-01-14_01  subject ")
+    assert render(_telemetry(demo=True)).startswith("DEMO  session 2027-01-14_01  animal ")
     assert render(idle(demo=True)).startswith("DEMO  no session open  (wlx taskd, idle)")
     assert "DEMO" not in render(_telemetry()) and "DEMO" not in render(idle())
 
@@ -1820,7 +1820,7 @@ def test_wlx_console_skips_a_drawn_but_counts_it_alive(zmq_cleanup, capsys):
     assert not runner.is_alive(), "wlx console never exited on the session's stop"
     assert result.get("exit_code") == 0, captured.err
     assert captured.out.startswith("DEMO  session 2027-01-14_01")
-    assert captured.out.count("subject REFERENCE") == 1, captured.out
+    assert captured.out.count("animal reference") == 1, captured.out
 
 
 # ---------------------------------------------------------------------------
@@ -4302,10 +4302,33 @@ def test_the_terminal_console_says_no_session_is_open_and_what_is_stranded():
     )
 
     assert shown.splitlines()[0] == "no session open  (wlx taskd, idle)"
-    assert "STRANDED: B\ufffd[2J, session 2027-01-13_01, left its cage at" in shown
+    assert "STRANDED: b\ufffd[2j, session 2027-01-13_01, left its cage at" in shown
     assert "session 2027-01-13_02: its welfare record cannot be read" in shown
-    assert "animals: A, B" in shown and "tasks offered: fixation_detection.py" in shown
+    assert "animals: a, b" in shown and "tasks offered: fixation_detection.py" in shown
     assert "refused: open by jake (box, unverified): no session opens while <b>" in shown
+
+
+def test_wlx_console_names_the_animal_by_its_id_and_nickname():
+    """The rig readings design §4.2 and §10 ("the terminal console names the animal as the page
+    does"): the stranded line, the animals line and a session's first line name the animal by its
+    ID, then its Nickname in parentheses, or the ID alone; a Nickname is wire text, so through
+    `_printable` as every other."""
+    shown = render(idle(
+        animals=("Ziggy", "nala"), nicknames=(("Ziggy", "Ziggy Stardust"),),
+        stranded=(Stranded("2027-01-13_01", "Ziggy", 1_700_000_000.0),)))
+    assert "  STRANDED: ziggy (Ziggy Stardust), session 2027-01-13_01, left its cage at" in shown
+    assert "  animals: ziggy (Ziggy Stardust), nala" in shown.splitlines()
+    running = render(_telemetry(subject="Ziggy", nickname="Ziggy Stardust"))
+    assert running.startswith("session 2027-01-14_01  animal ziggy (Ziggy Stardust)  trial ")
+    assert render(_telemetry(subject="Ziggy")).startswith("session 2027-01-14_01  animal ziggy  trial ")
+    forged = render(idle(
+        animals=("Ziggy",), nicknames=(("Ziggy", "Zi\x1b[2J\nSTOPPED: forged"),),
+        stranded=(Stranded("2027-01-13_01", "Ziggy", 1_700_000_000.0),)))
+    assert "\x1b" not in forged
+    assert not any(line.startswith("STOPPED:") for line in forged.splitlines())
+    assert "  animals: ziggy (Zi\ufffd[2J\ufffdSTOPPED: forged)" in forged.splitlines()
+    assert "STRANDED: ziggy (Zi\ufffd[2J\ufffdSTOPPED: forged), session" in forged
+    assert "animal ziggy (\ufffd)" in render(_telemetry(subject="Ziggy", nickname="\x9b"))
 
 
 def test_the_terminal_console_reads_an_idle_frame_carrying_a_closed_summary():
@@ -4329,7 +4352,7 @@ def test_a_stranded_animals_departure_is_shown_as_this_hosts_time_or_said_unknow
     ).splitlines()
 
     assert f"left its cage at {cli._local(left_at)}, this host's local time" in shown[1]
-    assert "C, session 2027-01-13_02, left its cage at an unknown time, this host's" in shown[2]
+    assert "c, session 2027-01-13_02, left its cage at an unknown time, this host's" in shown[2]
 
 
 def test_the_terminal_console_strips_control_characters_from_an_idle_frames_text():

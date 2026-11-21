@@ -883,6 +883,8 @@ def _render_idle(frame: _link.Idle) -> str:
     then a question owed, what a session may be opened with, and the refusals. A demo
     service's says DEMO first (schema 21)."""
     lines = [(DEMO_TAG if frame.demo else "") + "no session open  (wlx taskd, idle)"]
+    # Each animal named as the page names it, its ID then its Nickname (`animals.shown`).
+    nicknames = dict(frame.nicknames)
     for found in frame.stranded:
         if found.demo_folder:
             # A stranded demo in a rig's demo folder holds up only another demo (XC-504).
@@ -899,8 +901,9 @@ def _render_idle(frame: _link.Idle) -> str:
                 f"animal's return recorded"
             )
         else:
+            animal = _printable(_names.shown(found.subject, nicknames.get(found.subject)))
             lines.append(
-                f"  STRANDED: {_printable(found.subject)}, session "
+                f"  STRANDED: {animal}, session "
                 f"{_printable(found.session_id)}, left its cage at {_moment(found.left_at)}, "
                 f"this host's local time; its return is not recorded, and no session "
                 f"opens until it is resumed or its return recorded; "
@@ -912,7 +915,10 @@ def _render_idle(frame: _link.Idle) -> str:
             )
     if frame.question is not None:
         lines.append(_question_line(frame.question))
-    lines.append(f"  animals: {', '.join(_printable(a) for a in frame.animals) or 'none'}")
+    lines.append(
+        f"  animals: "
+        f"{', '.join(_printable(_names.shown(a, nicknames.get(a))) for a in frame.animals) or 'none'}"
+    )
     lines.append(
         f"  tasks offered: {', '.join(_printable(t) for t in frame.offered_tasks) or 'none'}"
     )
@@ -1057,7 +1063,8 @@ def render(frame: _link.Telemetry | _link.Idle) -> str:
         return _render_idle(frame)
     lines = [
         (DEMO_TAG if frame.demo else "")
-        + f"session {_printable(frame.session_id)}  subject {_printable(frame.subject)}  "
+        + f"session {_printable(frame.session_id)}  "
+        f"animal {_printable(_names.shown(frame.subject, frame.nickname))}  "
         f"trial {frame.trial_index}  "
         f"block {'none yet' if frame.block is None else _printable(frame.block)}",
     ]

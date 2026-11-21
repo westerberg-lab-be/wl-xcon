@@ -6740,3 +6740,133 @@ def test_a_frame_during_a_press_on_a_line_opens_it_once(rig):
     assert page.input_value(field) == "8" and _marked(page, "set_size")[0] == "●"
     assert page.evaluate("(line) => document.querySelector(line).wlxSame === true", line)
     assert rig.dispatch.seen == []
+
+
+# --- the rig readings build's Task 4: the animal's ID and Nickname on the console -------------
+
+#: **The longest names an animal can have** (the rig readings design §4.2, "Polish"): a folder of
+#: 64 letters, the most `service._NAME` takes, whose ID is the same 64 lowercased; and a Nickname of
+#: 64 characters with spaces, `animals.NICKNAME_MAX_LEN`.
+LONGEST_FOLDER = ("Ziggy" + "Stardust" * 8)[:64]
+LONGEST_NICKNAME = ("Ziggy Stardust and the Spiders from Mars, " * 2)[:63] + "Z"
+
+#: **What a long name cuts or overlaps, measured**, for each container a selector names: every
+#: shown descendant whose right edge passes the container's, every element whose content is wider
+#: than it is (a field's own text excepted, which scrolls inside it), every element showing one of
+#: `names` with `text-overflow: ellipsis`, a container past the window's right edge, and the page
+#: scrolling across. Each found as `container: tag.class (why)`.
+_NAME_OVERRUNS = """([roots, names]) => {
+  const found = [];
+  const say = (root, node) => root + ': ' + node.tagName.toLowerCase() + '.' +
+    (node.getAttribute('class') || '').split(' ').join('.');
+  for (const root of roots) {
+    const box = document.querySelector(root);
+    if (box === null) { found.push(root + ': not on the page'); continue; }
+    const edge = box.getBoundingClientRect();
+    if (edge.width === 0) { found.push(root + ': not shown'); continue; }
+    if (edge.right > window.innerWidth + 0.5) { found.push(root + ': past the window'); }
+    for (const node of [box, ...box.querySelectorAll('*')]) {
+      const rect = node.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) { continue; }
+      if (node !== box && rect.right > edge.right + 0.5) {
+        found.push(say(root, node) + ' (right edge ' + Math.round(rect.right - edge.right) + ' px past)');
+      }
+      const style = getComputedStyle(node);
+      if (names.some((name) => node.textContent.includes(name)) && style.textOverflow === 'ellipsis') {
+        found.push(say(root, node) + ' (an ellipsis on a name)');
+      }
+      if (node instanceof SVGElement || ['INPUT', 'SELECT', 'TEXTAREA', 'OPTION'].includes(node.tagName)) { continue; }
+      if (node.clientWidth > 0 && node.scrollWidth > node.clientWidth + 1) {
+        found.push(say(root, node) + ' (' + node.scrollWidth + ' px of content in ' + node.clientWidth + ')');
+      }
+    }
+  }
+  if (document.documentElement.scrollWidth > window.innerWidth) { found.push('the page scrolls across'); }
+  return found;
+}"""
+
+#: Each pair of the head's cells that overlap, by their boxes.
+_HEAD_OVERLAPS = """() => {
+  const cells = Array.from(document.querySelectorAll('#head-id > span'));
+  const found = [];
+  for (let i = 0; i < cells.length; i++) {
+    for (let j = i + 1; j < cells.length; j++) {
+      const a = cells[i].getBoundingClientRect(), b = cells[j].getBoundingClientRect();
+      if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) {
+        found.push(cells[i].textContent.slice(0, 20) + ' / ' + cells[j].textContent.slice(0, 20));
+      }
+    }
+  }
+  return found;
+}"""
+
+#: Whether the dialog's animal select lies inside the dialog.
+_SELECT_INSIDE = """() => {
+  const select = document.querySelector('#dn-subject').getBoundingClientRect();
+  const dialog = document.querySelector('#dlg-new .dialog').getBoundingClientRect();
+  return select.width > 0 && select.left >= dialog.left - 0.5 && select.right <= dialog.right + 0.5;
+}"""
+
+
+def _named_frames():
+    """The longest names on a running frame, a closed summary, a stranded animal's idle frame and
+    an idle frame whose New session dialog can open, each through the wire."""
+    from wl_xcon.link import Stranded, decode, encode
+
+    named = dict(subject=LONGEST_FOLDER, nickname=LONGEST_NICKNAME)
+    offered = dict(animals=(LONGEST_FOLDER, "nala"), nicknames=((LONGEST_FOLDER, LONGEST_NICKNAME),))
+    closed = frame(phase="closed", stop_kind="operator", service=True, **named)
+    stranded = (Stranded("2027-01-13_01", LONGEST_FOLDER, 1_700_000_000.0, resumable=True),)
+    return tuple(decode(encode(made)) for made in (
+        frame(**named), idle(closed=closed), idle(stranded=stranded, **offered), idle(**offered)))
+
+
+def test_the_longest_names_are_never_cut_or_overlapping(rig):
+    """The rig readings design §4.2, "Polish" (the PI: "i hate unpolished elements"): with the
+    longest names an animal can have, a 64-letter folder and a 64-character Nickname, no text is cut
+    or overlaps and no name takes an ellipsis, at 1024, 1280 and 1440 wide: the head and the
+    Configuration pane of a running session, a closed summary's pill, and with no session open the
+    stranded banner, the Setup tab, *wl-works sees* (the ID, `subject`) and the New session dialog,
+    the long animal chosen; the head's cells overlap no other, and the dialog's select stays inside
+    the dialog. Through the wire, in a real browser: run with `WLX_BROWSER=webkit` too, for
+    Safari."""
+    shown = f"{LONGEST_FOLDER.lower()} ({LONGEST_NICKNAME})"
+    names = [LONGEST_FOLDER.lower(), LONGEST_NICKNAME]
+    running, closed, stranded, offered = _named_frames()
+    page = rig.browser_page()
+    _sign_in(page)
+
+    def measured(roots, *checks):
+        for width in WIDTHS:
+            page.set_viewport_size({"width": width, "height": LAPTOP_H})
+            assert page.evaluate(_NAME_OVERRUNS, [list(roots), names]) == [], (roots, width)
+            for check, expected in checks:
+                assert page.evaluate(check) == expected, (roots, width, check[:40])
+
+    rig.hub.offer(running)
+    page.locator("#head-id", has_text=shown).wait_for()
+    animal = page.locator("#head-id > span", has_text="Animal").locator(".v")
+    assert animal.text_content() == shown, "the Animal cell, whole"
+    measured((".session > .head",), (_HEAD_OVERLAPS, []))
+    page.click('label[for="t-setup"]')
+    assert page.locator("#setup dd", has_text=LONGEST_NICKNAME).count() == 1
+    measured(("#setup", ".session > .head"))
+
+    rig.hub.offer(closed)
+    page.click('label[for="t-end"]')
+    page.locator("#end-actions", has_text=shown).wait_for()
+    measured(("#tp-end > .panel > .top",))
+
+    rig.hub.offer(stranded)
+    page.locator("#banners", has_text=f"{shown} left its cage").wait_for()
+    page.click('label[for="t-setup"]')
+    measured(("#banners", "#setup"))
+    page.click('label[for="t-runtime"]')
+    measured(("#banners", "#rt-health"))
+
+    rig.hub.offer(offered)
+    page.locator("#banners", has_text="no session open").wait_for()
+    page.click('[data-cmd="new"]')
+    page.select_option("#dn-subject", LONGEST_FOLDER)
+    assert page.evaluate("document.querySelector('#dn-subject').selectedOptions[0].text") == shown
+    measured(("#dlg-new", "#dlg-new .dialog"), (_SELECT_INSIDE, True))
