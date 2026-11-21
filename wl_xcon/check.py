@@ -3970,6 +3970,18 @@ def _framework_codes(trial: Trial, allocation: Allocation) -> list[Finding]:
     ]
 
 
+#: **Every light a trial puts on the whole screen**, each held alike (declared, an absolute light,
+#: readable, within the panel): its backgrounds and what it shows between trials (`Trial.between`;
+#: DISP-35, the PI's "A setting per task" of 2026-11-21). The backgrounds alone are what a contrast
+#: or a cone color is relative to (`_backgrounds`); the screen between trials is no stimulus's.
+_SCREEN_LIGHTS = ("background", "background_left", "background_right", "between")
+
+
+def _light_named(attr: str) -> str:
+    """One of `_SCREEN_LIGHTS` as a finding names it, after "the trial's"."""
+    return "screen between trials" if attr == "between" else attr.replace("_", " ")
+
+
 def _iter_param_refs(value: object) -> list[P]:
     """Every parameter reference anywhere inside a value.
 
@@ -4016,13 +4028,13 @@ def _undeclared_parameters(trial: Trial) -> list[Finding]:
                         f"{ref.name!r}, which the task does not declare",
                     )
                 )
-    for attr in ("background", "background_left", "background_right"):
+    for attr in _SCREEN_LIGHTS:
         for ref in _iter_param_refs(getattr(trial, attr)):
             if ref.name not in declared:
                 findings.append(
                     Finding(
                         "undeclared-parameter",
-                        f"the trial's {attr.replace('_', ' ')} references parameter "
+                        f"the trial's {_light_named(attr)} references parameter "
                         f"{ref.name!r}, which the task does not declare",
                     )
                 )
@@ -5106,8 +5118,8 @@ def _colors(trial: Trial, params: dict[str, Param]):
                                         getattr(part, attr, None))
         else:
             yield from each(f"{what}{chosen}", getattr(looks, "color", None))
-    for attr in ("background", "background_left", "background_right"):
-        yield from each(f"the trial's {attr.replace('_', ' ')}", getattr(trial, attr))
+    for attr in _SCREEN_LIGHTS:
+        yield from each(f"the trial's {_light_named(attr)}", getattr(trial, attr))
 
 
 def _color_faults(trial: Trial, panel: Calibration | None) -> list[Finding]:
@@ -6034,7 +6046,7 @@ def _parameter_lights(trial: Trial, params: dict[str, Param]) -> list[str]:
 
     for looks in _appearances(trial):
         walk(_lit(looks), frozenset())
-    for attr in ("background", "background_left", "background_right"):
+    for attr in _SCREEN_LIGHTS:
         walk(getattr(trial, attr), frozenset())
     for _, action in actions_of(trial):
         if isinstance(action, Show):
@@ -6295,11 +6307,11 @@ def _light_faults(trial: Trial) -> list[Finding]:
             f"{what} is parameter {name!r}, which offers no choices, so its light cannot be "
             f"read; a light written as a parameter offers its lights as choices"))
 
-    for attr in ("background", "background_left", "background_right"):
+    for attr in _SCREEN_LIGHTS:
         try:
             _options(getattr(trial, attr), params)
         except _Unbounded as unbounded:
-            unread(f"the trial's {attr.replace('_', ' ')}", unbounded.args[0])
+            unread(f"the trial's {_light_named(attr)}", unbounded.args[0])
     for looks in _appearances(trial):
         what = kind_words(looks)
         # Only an `Outline` has a color to read: one of another kind is `_block_faults`' to
@@ -6572,9 +6584,11 @@ def _block_faults(trial: Trial) -> list[Finding]:
         elif isinstance(action, Update) and "looks" in action.changes():
             shown(f"{action.stimulus!r}'s appearance", action.looks)
     blocks = [part for looks in _appearances(trial) for part in _parts(looks, params)]
-    for attr in ("background", "background_left", "background_right"):
+    for attr in _SCREEN_LIGHTS:
         blocks += _parts(getattr(trial, attr), params)
-        kind(f"the trial's {attr.replace('_', ' ')}", getattr(trial, attr), absolute,
+        kind(f"the trial's {_light_named(attr)}", getattr(trial, attr), absolute,
+             "an absolute light, Gray or xyY: the whole screen with nothing on it"
+             if attr == "between" else
              "an absolute light, Gray or xyY: what a contrast or a cone color is relative to")
     for part in blocks:
         name = type(part).__name__

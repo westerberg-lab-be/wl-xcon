@@ -779,6 +779,14 @@ class Trial:
     #: Each eye's own background, stereoscope only; `None` is `background`.
     background_left: "Color | P | None" = None
     background_right: "Color | P | None" = None
+    #: **What the screen shows between trials** (DISP-35; the PI, 2026-11-21, "A setting per task"),
+    #: nothing on it but this light: `None`, the default, is the trial's own background (each eye's
+    #: through the stereoscope), as it always was; or an absolute light, `Gray` or `xyY`, as a
+    #: background is written, shown to both eyes -- a dimmer gray, or black at `Gray(0.0)`. **Written
+    #: with a parameter, it is a console setting** the experimenter changes between trials as any
+    #: other (the PI, 2026-11-07: every number in a task is adjustable in the console), and the load
+    #: check holds it to what it holds a background to (declared, absolute, within the panel).
+    between: "Color | P | None" = None
     #: One of `PERIPHERY`.
     periphery: str = "true_angle"
 

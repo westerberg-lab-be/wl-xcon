@@ -217,11 +217,10 @@ def offscreen_input(setup: Setup, screen: _screen.Screen, frame: int, frame_peri
 #: change.
 STALL_S = 0.25
 
-#: **What a `Display` says of the mode it cannot read yet**: the region's header carries the refresh
-#: alone, so the rest of `Display.mode()` says it was not reported (0 for a count). The display
-#: writes its mode into the region with `direct` and `window` (build E's Task 8: "the JSON
-#: `wlx-display` writes into the region header's mode block is what `Display.mode()` reads"); until
-#: then this is what it says, never a guess.
+#: **What a region says of a part of its mode no display reported**: a test peer's region
+#: (`shm.PEER_MODE`, `wlx_shm::Mode::unreported`), never a guess. Every region carries its mode
+#: since `shm.SCHEMA` 2 (build E's Task 7): the headless loop writes what it knows of itself, and
+#: `direct` and `window` write the output's (Task 8). `Display.mode()` reads it.
 UNREPORTED = "unreported"
 
 #: What `NoOp` says of the parts of a mode no display has: it draws nothing.
@@ -390,7 +389,9 @@ class NoOp:
     For the tests: `late_at(*refreshes)` makes each of those refreshes late (the previous frame
     shown again, `LATE`, and the frame shown the refresh after); `fail()` makes `wait` raise
     `run.Fault` and `alive` false, as a display that stalls; `recover()` undoes it (build E's Task 9's
-    fault tests). `NoOp.at_period(frame_period)`: one at a session's frame period."""
+    fault tests). `NoOp.at_period(frame_period)`: one at a session's frame period; `NoOp.at(rig)`:
+    one in the mode the rig file says its panel runs in (build E's Task 7), what `wlx taskd --display
+    noop` and `wlx run` pace their sessions on."""
 
     wants_screens = False
 
@@ -426,6 +427,20 @@ class NoOp:
         return cls(Mode(width_px=0, height_px=0, refresh_mhz=round(1000 / frame_period),
                         format=NO_DISPLAY, bits=0, dithered=False, variable_refresh=None,
                         panel=None, present_timing=False, development=False,
+                        output_table=NO_DISPLAY, gpu=NO_DISPLAY, driver=NO_DISPLAY))
+
+    @classmethod
+    def at(cls, rig) -> NoOp:
+        """**A no-op display in the mode the rig file says** (`geometry.Rig`; build E's Task 7): its
+        panel's pixels, its refresh (`Rig.refresh_hz`, to the millihertz), bit depth, variable
+        refresh and identity, so a session on it runs at the rig's rate and `warnlist.of_display`
+        finds nothing it disagrees with. The rest is no display's (`NO_DISPLAY`): it draws nothing,
+        presents nothing and has no output table."""
+        hz = rig.refresh_hz
+        return cls(Mode(width_px=rig.pixels[0], height_px=rig.pixels[1],
+                        refresh_mhz=round(hz * 1000), format=NO_DISPLAY, bits=rig.bit_depth,
+                        dithered=False, variable_refresh=rig.variable_refresh,
+                        panel=rig.panel_identity, present_timing=False, development=False,
                         output_table=NO_DISPLAY, gpu=NO_DISPLAY, driver=NO_DISPLAY))
 
     def late_at(self, *refreshes: int) -> NoOp:
@@ -620,13 +635,11 @@ class Display:
     # ---- the client ----------------------------------------------------------------------------
 
     def mode(self) -> Mode:
-        """The mode as the region says it: its refresh, from the header; the rest `UNREPORTED` until
-        the display writes its mode into the region (build E's Task 8)."""
-        region = self._attached()
-        return Mode(width_px=0, height_px=0, refresh_mhz=region.layout.refresh_mhz,
-                    format=UNREPORTED, bits=0, dithered=False, variable_refresh=None, panel=None,
-                    present_timing=False, development=False, output_table=UNREPORTED,
-                    gpu=UNREPORTED, driver=UNREPORTED)
+        """**The mode as the region says it** (build E's Task 7): its mode section, which the
+        display wrote before the region could be mapped, and its refresh, the header's
+        (`shm.Region.mode`). Asked between runs, never in a frame; attaching when it must, so a
+        display not running refuses with `shm.RegionRefused`'s sentence."""
+        return Mode(**self._attached().mode())
 
     def begin(self, setup: Setup) -> None:
         """A run begins on `setup`: attached, its setup encoded under a new id; nothing shown yet."""
@@ -718,10 +731,6 @@ class Display:
             self._region = None
 
 
-#: The trial's screen between trials (`Paced.ended`): nothing on it but its background.
-_NOTHING: dict = {}
-
-
 class Paced:
     """**A trial's world, paced on a display** (build E's Task 6): a `run.World` that wraps `world`.
 
@@ -736,9 +745,10 @@ class Paced:
     A display that fails -- a stall, a region gone, a layout too large for its slot -- raises
     `run.Fault`, which ends the trial as `Outcome.FAULT` (`run._Loop.frame`); `fault` keeps its
     sentence for the session's changes feed (the plan's Review Focus 5). `ended()`, at the trial's
-    boundary: the between-trials layout published (the trial's background, nothing on it: DISP-35)
-    and the client told the rig service is idle, then the world's own `ended`, if it has one. Every
-    other `World` method is the world's."""
+    boundary: the between-trials layout published (`screen.Resolver.between`: nothing on it, and the
+    trial's background unless its task sets `Trial.between`, a console setting: DISP-35, the PI's
+    "A setting per task" of 2026-11-21) and the client told the rig service is idle, then the
+    world's own `ended`, if it has one. Every other `World` method is the world's."""
 
     def __init__(self, world, client: Client, resolver: _screen.Resolver, *,
                  values: dict | None = None) -> None:
@@ -811,7 +821,7 @@ class Paced:
         client = self.client
         try:
             if self.wants:
-                between = self.resolver.resolve(_NOTHING, self.values, self._frame, _NOTHING)
+                between = self.resolver.between(self.values, self._frame)
                 client.show(between, change=True)
             client.idle()
         except (Fault, TooLarge) as failed:

@@ -421,6 +421,9 @@ DEFAULTS = {
         "background": None,
         "background_left": None,
         "background_right": None,
+        # Build E's Task 7: the screen between trials (DISP-35), at its default in every task
+        # written before it, so no task's hash moves.
+        "between": None,
         "periphery": "true_angle",
         "counting": None,
     },

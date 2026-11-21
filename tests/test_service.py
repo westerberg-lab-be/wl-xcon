@@ -535,6 +535,111 @@ def test_an_open_that_does_not_accept_its_warnings_is_refused_and_writes_nothing
     assert not (service.root / "2027-01-14_01").exists()
 
 
+# --- the display (build E's Task 7) ---------------------------------------------------------------
+
+
+class _Down:
+    """A display client whose mode cannot be had until it is `up`: the display process not
+    running, as `display.Display` refuses (`shm.RegionRefused`), then running, as a no-op."""
+
+    def __init__(self) -> None:
+        self.up = None
+
+    def __getattr__(self, name):
+        if self.up is None:
+            raise AssertionError(f"{name} asked of a display that is down")
+        return getattr(self.up, name)
+
+    def mode(self):
+        from wl_xcon import shm
+
+        if self.up is None:
+            raise shm.RegionRefused("there is no display region at /dev/shm/wlx-display: the "
+                                    "display process is not running, or has not made its region yet")
+        return self.up.mode()
+
+
+def test_an_open_while_the_display_is_down_is_refused_with_a_sentence(tmp_path):
+    """**The plan's Call 7**: an open while the display's mode cannot be had -- no region, or
+    `display.Absent` -- is refused, "the display process is not running: ...", with its own
+    sentence after it, and nothing is written; once the display is there, the same open opens."""
+    from wl_xcon import display
+
+    folders = _folders(tmp_path)
+    down = _Down()
+    service = _made(folders)
+    service.display = down
+
+    (why,) = _refused(_step(service, _open()))
+    assert why.startswith("the display process is not running: there is no display region at "
+                          "/dev/shm/wlx-display")
+    assert service.session is None and not any(folders[2].iterdir())
+
+    service.display = display.Absent("the display process runs on Linux only")
+    why = _refused(_step(service, _open()))[-1]
+    assert why == ("the display process is not running: no display mode: the display process "
+                   "runs on Linux only")
+    assert service.session is None and not any(folders[2].iterdir())
+
+    down.up = display.NoOp.at(RIG)
+    service.display = down
+    assert isinstance(_step(service, _open()), Telemetry) and service.session is not None
+
+
+def test_a_sessions_frame_period_display_and_mode_warnings_are_its_displays(tmp_path):
+    """**The session's frame period comes from the reported mode** (design §5.6), and it is paced
+    on the service's display; the mode against the rig file's joins the setup's warnings, asked
+    with the first run's (`warnlist.of_display`). A display that draws is given the session's
+    setup: the field's viewports, the calibration and the rig file's patches."""
+    from dataclasses import replace
+
+    from wl_xcon import display, viewport
+
+    service = _service(tmp_path)
+    assert service.display.mode() == display.NoOp.at(RIG).mode()
+    _step(service, _open())
+    assert service.session.spec.frame_period == 1 / 240
+    assert service.session.display is service.display
+    assert service.session.display_setup is None, "a no-op display is given no setup"
+    assert service.session.spec.setup_warnings == ()
+    _step(service, _end())
+
+    class Drawing(display.NoOp):
+        wants_screens = True
+
+    reported = replace(display.NoOp.at(RIG).mode(), refresh_mhz=119_880, gpu="GPU", driver="1",
+                       format="a2b10g10r10", present_timing=True, output_table="identity")
+    service.display = Drawing(reported)
+    _step(service, _open(session_id="2027-01-14_02"))
+    session = service.session
+    assert session.spec.frame_period == 1000 / 119_880
+    assert [e.code for e in session.spec.setup_warnings] == [
+        warnlist.MODE_MISMATCH, warnlist.TIMING_UNVALIDATED]
+    assert "refresh as 119.88 Hz, and the rig file says 240 Hz" in session.spec.setup_warnings[0].detail
+    assert session.display_setup == display.Setup(
+        viewports=viewport.viewports(RIG, session.spec.geometry), calibration=service.calibration,
+        task_patch=RIG.task_patch, flip_patch=RIG.flip_patch, pixels=RIG.pixels)
+    checked = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+    item = {i.name: i for i in checked.preflight.items}["warnings"]
+    assert "display-mode-mismatch" in item.said and "display-timing-unvalidated" in item.said
+
+
+def test_a_display_in_its_development_window_refuses_every_run(tmp_path):
+    """**The plan's Call 8**: the development window is accepted in no kind, so a session on it
+    opens and every run's pre-flight fails its warnings item, saying why."""
+    from dataclasses import replace
+
+    from wl_xcon import display
+
+    service = _service(tmp_path)
+    service.display = display.NoOp(replace(display.NoOp.at(RIG).mode(), development=True,
+                                           gpu="GPU"))
+    _step(service, _open())
+    checked = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+    item = {i.name: i for i in checked.preflight.items}["warnings"]
+    assert item.result == "fail" and "does not accept display-development" in item.said
+
+
 def test_a_chaired_open_also_accepts_its_free_head(tmp_path):
     service = _service(tmp_path)
     (default,) = warnlist.of_calibration(SRGB, date(2027, 1, 14))
@@ -4194,6 +4299,44 @@ def test_wlx_taskd_refuses_a_folder_that_is_not_one_and_a_remote_bind(tmp_path, 
     with pytest.raises(SystemExit, match="refusing to bind"):
         main(_taskd_args(folders, "--allocation", ALLOCATION,
                          link="tcp://0.0.0.0:0,tcp://127.0.0.1:0"))
+
+
+def test_wlx_taskd_display_process_off_linux_refuses_at_open(tmp_path, monkeypatch):
+    """`wlx taskd --display process` off Linux runs on `display.Absent`, whose sentence reaches the
+    console's refusal of every open (CLAUDE.md: a missing consumer raises); `--display noop`, the
+    default, opens at the rig file's refresh. Linux is pretended away, so this runs everywhere."""
+    import platform
+
+    from wl_xcon import display
+
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
+    seen = []
+
+    def serve(self, stop):
+        seen.append(self.display)
+        self._open(_open(departure=time.strftime("%Y-%m-%dT%H:%M:%S")))
+        seen.append(self.refusals[-1].why if self.refusals else self.session)
+        if self.session is not None:
+            seen.append(self.session.spec.frame_period)
+            self.shutdown()
+
+    monkeypatch.setattr(Service, "serve", serve)
+
+    assert main(_taskd_args(_folders(tmp_path / "a"), "--allocation", ALLOCATION, "--display",
+                            "process")) == 0
+    absent, why = seen
+    assert isinstance(absent, display.Absent)
+    assert why == ("the display process is not running: no display mode: the display process runs "
+                   "on Linux only, and this computer runs Darwin")
+    assert not any((tmp_path / "a" / "sessions").iterdir())
+
+    seen.clear()
+    assert main(_taskd_args(_folders(tmp_path / "b"), "--allocation", ALLOCATION)) == 0
+    noop, session, period = seen
+    assert isinstance(noop, display.NoOp) and noop.mode() == display.NoOp.at(RIG).mode()
+    assert session is not None and period == 1 / 240
+    with pytest.raises(SystemExit):
+        main(_taskd_args(_folders(tmp_path / "c"), "--allocation", ALLOCATION, "--display", "gpu"))
 
 
 def test_wlx_taskd_serves_until_interrupted_and_says_what_it_left_open(tmp_path, monkeypatch, capsys):

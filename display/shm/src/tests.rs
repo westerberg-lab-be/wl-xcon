@@ -31,7 +31,10 @@ fn every_section_starts_on_a_line_and_the_region_is_whole_pages() {
     for slot_bytes in [1, 63, 64, 65, 4096, 100_000] {
         for max_items in [1, 7, 1000] {
             let l = Layout::of(&Params { slot_bytes, max_items, ring_len: 2000, refresh_mhz: 500_000 });
+            assert_eq!(l.mode_offset, HEADER_BYTES, "the mode section follows the header");
+            assert_eq!(l.client_offset, l.mode_offset + MODE_BYTES);
             for off in [
+                l.mode_offset,
                 l.client_offset,
                 l.slot0_offset,
                 l.slot1_offset,
@@ -64,7 +67,7 @@ fn the_ring_holds_four_seconds_at_any_rate() {
 #[test]
 fn a_created_region_is_the_owners_alone_and_reads_back_through_attach() {
     let p = TempPath::new("mode");
-    let made = Region::create(&p.0, params()).unwrap();
+    let made = Region::create(&p.0, params(), &Mode::unreported()).unwrap();
     let meta = std::fs::metadata(&p.0).unwrap();
     assert_eq!(meta.permissions().mode() & 0o777, 0o600);
     assert_eq!(meta.len(), made.layout().region_bytes);
@@ -76,8 +79,8 @@ fn a_created_region_is_the_owners_alone_and_reads_back_through_attach() {
 #[test]
 fn a_recreated_region_has_a_new_instance_and_the_old_mapping_keeps_its_own() {
     let p = TempPath::new("instance");
-    let first = Region::create(&p.0, params()).unwrap();
-    let second = Region::create(&p.0, params()).unwrap();
+    let first = Region::create(&p.0, params(), &Mode::unreported()).unwrap();
+    let second = Region::create(&p.0, params(), &Mode::unreported()).unwrap();
     assert_ne!(first.instance(), second.instance());
     assert!(second.instance() > first.instance());
     assert_eq!(Region::attach(&p.0).unwrap().instance(), second.instance());
@@ -86,11 +89,12 @@ fn a_recreated_region_has_a_new_instance_and_the_old_mapping_keeps_its_own() {
 #[test]
 fn attach_refuses_a_region_that_is_not_this_builds() {
     let p = TempPath::new("refuse");
-    let made = Region::create(&p.0, params()).unwrap();
-    // Another schema.
-    unsafe { *(made.base.add(header::SCHEMA) as *mut u32) = 2u32.to_le() };
-    let err = Region::attach(&p.0).err().expect("schema 2 attached");
-    assert!(err.to_string().contains("schema 2"), "{err}");
+    let made = Region::create(&p.0, params(), &Mode::unreported()).unwrap();
+    // Another schema: the one before the mode section (build E's Task 7).
+    assert_eq!(SCHEMA, 2);
+    unsafe { *(made.base.add(header::SCHEMA) as *mut u32) = 1u32.to_le() };
+    let err = Region::attach(&p.0).err().expect("schema 1 attached");
+    assert!(err.to_string().contains("schema 1, and this build reads schema 2"), "{err}");
     unsafe { *(made.base.add(header::SCHEMA) as *mut u32) = SCHEMA.to_le() };
     // An offset off by a line.
     let frame = made.layout().frame_offset;
@@ -108,7 +112,7 @@ fn attach_refuses_a_region_that_is_not_this_builds() {
 #[test]
 fn the_sequence_is_odd_while_writing_and_even_when_done() {
     let p = TempPath::new("seq");
-    let r = Region::create(&p.0, params()).unwrap();
+    let r = Region::create(&p.0, params(), &Mode::unreported()).unwrap();
     let mut copy = FrameCopy::new(r.layout());
     assert_eq!(r.frame_seq(), 0);
     assert_eq!(r.read_frame(&mut copy), FrameRead::Same, "nothing written yet");
@@ -139,7 +143,7 @@ fn the_sequence_is_odd_while_writing_and_even_when_done() {
 #[test]
 fn a_reader_racing_a_writer_never_takes_a_torn_frame() {
     let p = TempPath::new("race");
-    let r = Arc::new(Region::create(&p.0, Params { max_items: 10, ..params() }).unwrap());
+    let r = Arc::new(Region::create(&p.0, Params { max_items: 10, ..params() }, &Mode::unreported()).unwrap());
     let n = (10 * LIVE_FIELDS.len()) as usize;
     let stop = Arc::new(AtomicBool::new(false));
     let writer = {
@@ -179,7 +183,7 @@ fn a_reader_racing_a_writer_never_takes_a_torn_frame() {
 #[test]
 fn generations_alternate_between_the_slots_and_the_newest_is_read() {
     let p = TempPath::new("slots");
-    let r = Region::create(&p.0, params()).unwrap();
+    let r = Region::create(&p.0, params(), &Mode::unreported()).unwrap();
     assert!(r.latest_layout().is_none());
     for (want, data) in [(1u64, &b"one"[..]), (2, b"two!"), (3, b"three")] {
         assert_eq!(r.publish_layout(data).unwrap(), want);
@@ -200,7 +204,7 @@ fn generations_alternate_between_the_slots_and_the_newest_is_read() {
 #[test]
 fn a_released_generation_carries_its_bytes_to_an_acquiring_reader() {
     let p = TempPath::new("acquire");
-    let r = Arc::new(Region::create(&p.0, Params { slot_bytes: 4096, ..params() }).unwrap());
+    let r = Arc::new(Region::create(&p.0, Params { slot_bytes: 4096, ..params() }, &Mode::unreported()).unwrap());
     let writer = {
         let r = r.clone();
         std::thread::spawn(move || {
@@ -245,7 +249,7 @@ fn report(n: u64) -> Report {
 #[test]
 fn the_ring_index_wraps_and_an_overwritten_report_is_gone_not_read_as_old() {
     let p = TempPath::new("ring");
-    let r = Region::create(&p.0, params()).unwrap(); // ring_len 5
+    let r = Region::create(&p.0, params(), &Mode::unreported()).unwrap(); // ring_len 5
     for n in 0..12 {
         r.push_report(report(n));
     }
@@ -266,7 +270,7 @@ fn the_ring_index_wraps_and_an_overwritten_report_is_gone_not_read_as_old() {
 #[test]
 fn the_heartbeat_reads_back() {
     let p = TempPath::new("beat");
-    let r = Region::create(&p.0, params()).unwrap();
+    let r = Region::create(&p.0, params(), &Mode::unreported()).unwrap();
     assert_eq!(r.heartbeat_ns(), 0);
     r.beat(123_456_789);
     assert_eq!(Region::attach(&p.0).unwrap().heartbeat_ns(), 123_456_789);
@@ -275,7 +279,7 @@ fn the_heartbeat_reads_back() {
 #[test]
 fn a_tick_wait_times_out_when_nothing_ticks() {
     let p = TempPath::new("timeout");
-    let r = Region::create(&p.0, params()).unwrap();
+    let r = Region::create(&p.0, params(), &Mode::unreported()).unwrap();
     let start = Instant::now();
     assert_eq!(r.wait_tick(0, Duration::from_millis(100)), None);
     let waited = start.elapsed();
@@ -288,7 +292,7 @@ fn a_tick_wait_times_out_when_nothing_ticks() {
 #[test]
 fn a_tick_wakes_exactly_the_waiters_there_are() {
     let p = TempPath::new("futex");
-    let r = Arc::new(Region::create(&p.0, params()).unwrap());
+    let r = Arc::new(Region::create(&p.0, params(), &Mode::unreported()).unwrap());
     assert_eq!(r.post_tick(1), 0, "nobody waits yet");
     let waiters: Vec<_> = (0..2)
         .map(|_| {
@@ -308,7 +312,7 @@ fn a_tick_wakes_exactly_the_waiters_there_are() {
 #[test]
 fn a_generation_is_read_from_its_own_slot_while_it_stands() {
     let path = TempPath::new("layout-of");
-    let region = Region::create(&path.0, params()).unwrap();
+    let region = Region::create(&path.0, params(), &Mode::unreported()).unwrap();
     assert_eq!((region.newest_generation(), region.layout_of(0), region.layout_of(1)), (0, None, None));
     region.publish_layout(b"one").unwrap();
     region.publish_layout(b"two").unwrap();
@@ -346,4 +350,85 @@ fn a_process_is_alive_until_it_is_gone() {
     child.kill().unwrap();
     child.wait().unwrap();
     assert!(!clock::process_alive(pid), "a reaped process is gone");
+}
+
+// ---- the mode section (SCHEMA 2; build E's Task 7) -----------------------------------------------
+
+fn a_mode() -> Mode {
+    Mode {
+        width_px: 3840,
+        height_px: 2160,
+        format: "a2b10g10r10".into(),
+        bits: 10,
+        dithered: false,
+        variable_refresh: Some(false),
+        panel: Some("AUS PG27UCDM 0123".into()),
+        present_timing: true,
+        development: false,
+        output_table: "identity".into(),
+        gpu: "llvmpipe (LLVM 20.1.2, 256 bits)".into(),
+        driver: "0.0.1 µ".into(),
+    }
+}
+
+#[test]
+fn the_mode_written_at_create_reads_back_through_attach() {
+    let p = TempPath::new("mode-section");
+    for m in [
+        a_mode(),
+        Mode::unreported(),
+        Mode { variable_refresh: Some(true), dithered: true, bits: 8, development: true, present_timing: false, ..a_mode() },
+        Mode { variable_refresh: None, panel: None, ..a_mode() },
+    ] {
+        let made = Region::create(&p.0, params(), &m).unwrap();
+        assert_eq!(made.mode().unwrap(), m);
+        assert_eq!(Region::attach(&p.0).unwrap().mode().unwrap(), m);
+    }
+    // A text of exactly the most the section holds is kept whole.
+    let long = "x".repeat(MODE_TEXT_BYTES as usize);
+    let m = Mode { gpu: long.clone(), ..a_mode() };
+    Region::create(&p.0, params(), &m).unwrap();
+    assert_eq!(Region::attach(&p.0).unwrap().mode().unwrap().gpu, long);
+}
+
+#[test]
+fn a_mode_text_too_long_or_empty_is_refused_never_cut() {
+    let p = TempPath::new("mode-long");
+    let long = "x".repeat(MODE_TEXT_BYTES as usize + 1);
+    let err = Region::create(&p.0, params(), &Mode { gpu: long, ..a_mode() }).err().expect("cut");
+    assert!(err.to_string().contains("gpu is 249 bytes") && err.to_string().contains("never cut"), "{err}");
+    let err = Region::create(&p.0, params(), &Mode { format: String::new(), ..a_mode() }).err().expect("empty");
+    assert!(err.to_string().contains("format is a word"), "{err}");
+    let err = Region::create(&p.0, params(), &Mode { panel: Some(String::new()), ..a_mode() }).err().expect("empty panel");
+    assert!(err.to_string().contains("panel is a word"), "{err}");
+    assert!(!p.0.exists(), "nothing is made for a refused mode");
+}
+
+#[test]
+fn attach_refuses_a_mode_section_this_build_did_not_write() {
+    let p = TempPath::new("mode-refuse");
+    let made = Region::create(&p.0, params(), &a_mode()).unwrap();
+    let at = made.layout().mode_offset;
+    made.store(at + mode::FLAGS, 1 << 3, Ordering::Relaxed);
+    let err = Region::attach(&p.0).err().expect("an unknown flag attached");
+    assert!(err.to_string().contains("flags 0x8"), "{err}");
+    made.store(at + mode::FLAGS, 0, Ordering::Relaxed);
+    made.store(at + mode::VARIABLE_REFRESH, 3, Ordering::Relaxed);
+    let err = Region::attach(&p.0).err().expect("variable refresh 3 attached");
+    assert!(err.to_string().contains("variable refresh 3"), "{err}");
+    made.store(at + mode::VARIABLE_REFRESH, mode::VRR_OFF, Ordering::Relaxed);
+    made.store(at + mode::TEXTS, MODE_TEXT_BYTES + 1, Ordering::Relaxed);
+    let err = Region::attach(&p.0).err().expect("a text past its room attached");
+    assert!(err.to_string().contains("format 249 bytes"), "{err}");
+    made.store(at + mode::TEXTS, 0, Ordering::Relaxed);
+    let err = Region::attach(&p.0).err().expect("an empty format attached");
+    assert!(err.to_string().contains("format is a word"), "{err}");
+    made.store(at + mode::TEXTS, 2, Ordering::Relaxed);
+    unsafe { *made.base.add((at + mode::TEXTS + 8) as usize) = 0xff };
+    let err = Region::attach(&p.0).err().expect("a format not UTF-8 attached");
+    assert!(err.to_string().contains("not UTF-8"), "{err}");
+    // The header's own word for the section's place is held too.
+    made.store(header::MODE_OFFSET as u64, at + 64, Ordering::Relaxed);
+    let err = Region::attach(&p.0).err().expect("a moved mode section attached");
+    assert!(err.to_string().contains("byte 144"), "{err}");
 }

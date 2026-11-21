@@ -8,6 +8,10 @@
 //! reader's first load, and fences around the seqlock's body. The Python writer has no atomics and
 //! relies on x86-64's store order instead (ADR-0013); this side holds on any architecture.
 //!
+//! **The mode section** (SCHEMA 2; build E's Task 7) carries the output's mode as the display
+//! reports it ([`Mode`]): written once, before the region is renamed into place, so every region a
+//! client can map carries its mode, and never written again.
+//!
 //! Linux is the target. Everything here builds on macOS too, for the unit tests, except the futex:
 //! there [`Region::post_tick`] wakes no one and [`Region::wait_tick`] polls (`futex` below).
 
@@ -23,7 +27,7 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering, fence};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub const MAGIC: [u8; 8] = *b"WLXDISP\0";
-pub const SCHEMA: u32 = 1;
+pub const SCHEMA: u32 = 2;
 pub const PATH: &str = "/dev/shm/wlx-display";
 
 /// Each item's live numbers, in order, f64 each: the `screen.Item` fields that change frame to frame
@@ -49,6 +53,13 @@ pub const REPORT_BYTES: u64 = 64;
 pub const RING_SECONDS: u64 = 4;
 /// How many times `read_frame` tries before it says `Torn`.
 pub const READ_RETRIES: u32 = 64;
+/// **The mode section's size** (ADR-0013, SCHEMA 2): a line of numbers, then five texts of
+/// [`MODE_TEXT_STRIDE`] bytes each. Right after the header.
+pub const MODE_BYTES: u64 = 64 + 5 * MODE_TEXT_STRIDE;
+/// One text of the mode section: its length in bytes, a u64, then up to [`MODE_TEXT_BYTES`] of UTF-8.
+pub const MODE_TEXT_STRIDE: u64 = 256;
+/// The most bytes of UTF-8 a text of the mode section holds; a longer one is refused, never cut.
+pub const MODE_TEXT_BYTES: u64 = MODE_TEXT_STRIDE - 8;
 
 /// Byte offsets of the header's fields.
 pub mod header {
@@ -71,6 +82,98 @@ pub mod header {
     pub const HEARTBEAT_OFFSET: usize = 120;
     pub const REPORTS_OFFSET: usize = 128;
     pub const REPORT_ENTRIES_OFFSET: usize = 136;
+    pub const MODE_OFFSET: usize = 144;
+}
+
+/// Byte offsets inside the mode section (`wl_xcon/shm.py` has the same). Each number is a u64; the
+/// texts follow at [`mode::TEXTS`], each [`MODE_TEXT_STRIDE`] bytes, in [`mode::TEXT_ORDER`].
+pub mod mode {
+    pub const WIDTH_PX: u64 = 0;
+    pub const HEIGHT_PX: u64 = 8;
+    pub const BITS: u64 = 16;
+    /// `DITHERED`, `PRESENT_TIMING` and `DEVELOPMENT` below; any other bit refuses the region.
+    pub const FLAGS: u64 = 24;
+    /// `VRR_OFF`, `VRR_ON` or `VRR_UNKNOWN`.
+    pub const VARIABLE_REFRESH: u64 = 32;
+    pub const TEXTS: u64 = 64;
+    /// The texts' order: the surface format, the card's output table, the GPU, its driver, the
+    /// panel's identity (length 0: none reported).
+    pub const TEXT_ORDER: [&str; 5] = ["format", "output_table", "gpu", "driver", "panel"];
+
+    pub const DITHERED: u64 = 1 << 0;
+    pub const PRESENT_TIMING: u64 = 1 << 1;
+    pub const DEVELOPMENT: u64 = 1 << 2;
+    pub const FLAGS_KNOWN: u64 = DITHERED | PRESENT_TIMING | DEVELOPMENT;
+
+    pub const VRR_OFF: u64 = 0;
+    pub const VRR_ON: u64 = 1;
+    pub const VRR_UNKNOWN: u64 = 2;
+}
+
+/// **The output's mode, as the display reports it** (build E's design §5.6; the region's mode
+/// section): its pixels, the surface format in use and its bits, whether it is dithered, whether
+/// variable refresh is on (`None`: not known), the panel's identity where it reports one, whether
+/// present timing is available, whether it is the development window, the card's output table, and
+/// the GPU and driver. **Its refresh is the header's `refresh_mhz`**, which the ring is sized from,
+/// so the two can never disagree. `wl_xcon/display.py`'s `Mode` is the same, read through
+/// `wl_xcon/shm.py`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mode {
+    pub width_px: u64,
+    pub height_px: u64,
+    pub format: String,
+    pub bits: u64,
+    pub dithered: bool,
+    pub variable_refresh: Option<bool>,
+    pub panel: Option<String>,
+    pub present_timing: bool,
+    pub development: bool,
+    pub output_table: String,
+    pub gpu: String,
+    pub driver: String,
+}
+
+impl Mode {
+    /// What a test peer says when it plays the display: nothing reported, `"unreported"` for each
+    /// text (`wl_xcon/shm.py`'s `PEER_MODE`, `display.UNREPORTED`).
+    pub fn unreported() -> Mode {
+        Mode {
+            width_px: 0,
+            height_px: 0,
+            format: "unreported".into(),
+            bits: 0,
+            dithered: false,
+            variable_refresh: None,
+            panel: None,
+            present_timing: false,
+            development: false,
+            output_table: "unreported".into(),
+            gpu: "unreported".into(),
+            driver: "unreported".into(),
+        }
+    }
+
+    fn texts(&self) -> [&str; 5] {
+        [&self.format, &self.output_table, &self.gpu, &self.driver, self.panel.as_deref().unwrap_or("")]
+    }
+
+    /// Every text a word of at most [`MODE_TEXT_BYTES`] bytes (the panel's may be absent, never
+    /// empty): a text too long is refused, never cut.
+    pub fn check(&self) -> Result<()> {
+        for (name, text) in mode::TEXT_ORDER.iter().zip(self.texts()) {
+            if text.is_empty() && (*name != "panel" || self.panel.is_some()) {
+                return Err(Error::Refused(format!("a mode's {name} is a word, and it is empty")));
+            }
+            if text.len() as u64 > MODE_TEXT_BYTES {
+                return Err(Error::Refused(format!(
+                    "a mode's {name} is {} bytes, and the region's mode section holds {MODE_TEXT_BYTES}: \
+                     it is refused, never cut",
+                    text.len()
+                )));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The report flags' bits (`wl_xcon/shm.py` has the same).
@@ -139,6 +242,8 @@ pub struct Layout {
     pub live_fields: u64,
     pub ring_len: u64,
     pub refresh_mhz: u64,
+    pub mode_offset: u64,
+    pub mode_bytes: u64,
     pub client_offset: u64,
     pub slot_head_bytes: u64,
     pub slot_stride: u64,
@@ -158,7 +263,8 @@ pub struct Layout {
 impl Layout {
     pub fn of(p: &Params) -> Layout {
         let live_fields = LIVE_FIELDS.len() as u64;
-        let client_offset = HEADER_BYTES;
+        let mode_offset = HEADER_BYTES;
+        let client_offset = mode_offset + MODE_BYTES;
         let slot_head_bytes = LINE;
         let slot_stride = slot_head_bytes + up(p.slot_bytes, LINE);
         let slot0_offset = client_offset + LINE;
@@ -181,6 +287,8 @@ impl Layout {
             live_fields,
             ring_len: p.ring_len,
             refresh_mhz: p.refresh_mhz,
+            mode_offset,
+            mode_bytes: MODE_BYTES,
             client_offset,
             slot_head_bytes,
             slot_stride,
@@ -209,7 +317,7 @@ impl Layout {
 
     /// One JSON object, keys in declaration order (`Layout.as_dict()` on the Python side).
     pub fn to_json(&self) -> String {
-        let fields: [(&str, u64); 22] = [
+        let fields: [(&str, u64); 24] = [
             ("schema", self.schema),
             ("header_bytes", self.header_bytes),
             ("region_bytes", self.region_bytes),
@@ -218,6 +326,8 @@ impl Layout {
             ("live_fields", self.live_fields),
             ("ring_len", self.ring_len),
             ("refresh_mhz", self.refresh_mhz),
+            ("mode_offset", self.mode_offset),
+            ("mode_bytes", self.mode_bytes),
             ("client_offset", self.client_offset),
             ("slot_head_bytes", self.slot_head_bytes),
             ("slot_stride", self.slot_stride),
@@ -242,7 +352,7 @@ impl Layout {
     }
 
     /// The header's offsets, in its field order, for writing and for checking.
-    fn header_offsets(&self) -> [(usize, u64); 9] {
+    fn header_offsets(&self) -> [(usize, u64); 10] {
         [
             (header::CLIENT_OFFSET, self.client_offset),
             (header::SLOT0_OFFSET, self.slot0_offset),
@@ -253,6 +363,7 @@ impl Layout {
             (header::HEARTBEAT_OFFSET, self.heartbeat_offset),
             (header::REPORTS_OFFSET, self.reports_offset),
             (header::REPORT_ENTRIES_OFFSET, self.report_entries_offset),
+            (header::MODE_OFFSET, self.mode_offset),
         ]
     }
 }
@@ -388,9 +499,12 @@ fn previous_instance(path: &Path) -> Option<u64> {
 impl Region {
     /// Makes a region at `path`, mode 0600, under a temporary name renamed into place, so no client
     /// ever maps a half-written one; a region already there is replaced, and the new one's instance
-    /// is never the old one's.
-    pub fn create(path: &Path, params: Params) -> Result<Region> {
+    /// is never the old one's. **`mode` is written into its mode section before the rename**, so
+    /// every region a client maps carries the mode it was made for (refused if [`Mode::check`]
+    /// refuses it).
+    pub fn create(path: &Path, params: Params, mode: &Mode) -> Result<Region> {
         params.check()?;
+        mode.check()?;
         let layout = Layout::of(&params);
         let instance = previous_instance(path)
             .map_or(0, |old| old.wrapping_add(1))
@@ -408,6 +522,7 @@ impl Region {
         file.set_len(layout.region_bytes)?;
         let base = map(&file, layout.region_bytes as usize)?;
         let region = Region { base, len: layout.region_bytes as usize, layout, _file: file };
+        region.write_mode(mode);
         region.write_header(instance);
         let from = CString::new(tmp.as_os_str().as_bytes()).map_err(|e| Error::Refused(e.to_string()))?;
         let to = CString::new(path.as_os_str().as_bytes()).map_err(|e| Error::Refused(e.to_string()))?;
@@ -443,8 +558,87 @@ impl Region {
         self.word(header::MAGIC as u64).store(u64::from_le_bytes(MAGIC), Ordering::Release);
     }
 
+    fn write_mode(&self, m: &Mode) {
+        let at = self.layout.mode_offset;
+        let flags = (m.dithered as u64 * mode::DITHERED)
+            | (m.present_timing as u64 * mode::PRESENT_TIMING)
+            | (m.development as u64 * mode::DEVELOPMENT);
+        let vrr = match m.variable_refresh {
+            Some(false) => mode::VRR_OFF,
+            Some(true) => mode::VRR_ON,
+            None => mode::VRR_UNKNOWN,
+        };
+        for (off, v) in [
+            (mode::WIDTH_PX, m.width_px),
+            (mode::HEIGHT_PX, m.height_px),
+            (mode::BITS, m.bits),
+            (mode::FLAGS, flags),
+            (mode::VARIABLE_REFRESH, vrr),
+        ] {
+            self.store(at + off, v, Ordering::Relaxed);
+        }
+        for (i, text) in m.texts().into_iter().enumerate() {
+            let t = at + mode::TEXTS + i as u64 * MODE_TEXT_STRIDE;
+            self.store(t, text.len() as u64, Ordering::Relaxed);
+            unsafe {
+                std::ptr::copy_nonoverlapping(text.as_ptr(), self.base.add((t + 8) as usize), text.len());
+            }
+        }
+    }
+
+    /// **The mode the region was made for**, read back from its mode section; refused with a
+    /// sentence where the section is not one this build wrote (an unknown flag, a variable refresh
+    /// that is none of off, on and unknown, a text too long, not UTF-8 or empty).
+    pub fn mode(&self) -> Result<Mode> {
+        let at = self.layout.mode_offset;
+        let read = |off: u64| self.load(at + off, Ordering::Relaxed);
+        let flags = read(mode::FLAGS);
+        if flags & !mode::FLAGS_KNOWN != 0 {
+            return Err(Error::Refused(format!("the region's mode carries flags {flags:#x}, and this build knows {:#x}", mode::FLAGS_KNOWN)));
+        }
+        let variable_refresh = match read(mode::VARIABLE_REFRESH) {
+            mode::VRR_OFF => Some(false),
+            mode::VRR_ON => Some(true),
+            mode::VRR_UNKNOWN => None,
+            other => return Err(Error::Refused(format!("the region's mode says variable refresh {other}, which is none of 0 (off), 1 (on) and 2 (unknown)"))),
+        };
+        let mut texts: Vec<String> = Vec::with_capacity(5);
+        for (i, name) in mode::TEXT_ORDER.iter().enumerate() {
+            let t = at + mode::TEXTS + i as u64 * MODE_TEXT_STRIDE;
+            let n = read(t - at);
+            if n > MODE_TEXT_BYTES {
+                return Err(Error::Refused(format!("the region's mode gives its {name} {n} bytes, and a text holds {MODE_TEXT_BYTES}")));
+            }
+            let bytes = unsafe { std::slice::from_raw_parts(self.base.add((t + 8) as usize), n as usize) };
+            let text = std::str::from_utf8(bytes)
+                .map_err(|e| Error::Refused(format!("the region's mode gives its {name} in bytes that are not UTF-8: {e}")))?;
+            texts.push(text.to_string());
+        }
+        let panel = texts.pop().filter(|p| !p.is_empty());
+        let driver = texts.pop().unwrap_or_default();
+        let gpu = texts.pop().unwrap_or_default();
+        let output_table = texts.pop().unwrap_or_default();
+        let format = texts.pop().unwrap_or_default();
+        let m = Mode {
+            width_px: read(mode::WIDTH_PX),
+            height_px: read(mode::HEIGHT_PX),
+            format,
+            bits: read(mode::BITS),
+            dithered: flags & mode::DITHERED != 0,
+            variable_refresh,
+            panel,
+            present_timing: flags & mode::PRESENT_TIMING != 0,
+            development: flags & mode::DEVELOPMENT != 0,
+            output_table,
+            gpu,
+            driver,
+        };
+        m.check().map_err(|e| Error::Refused(format!("the region's mode is not one: {e}")))?;
+        Ok(m)
+    }
+
     /// Maps the region at `path` as the display's side (no client lock: that is the rig service's),
-    /// refusing one whose magic, `SCHEMA`, size or offsets are not this build's.
+    /// refusing one whose magic, `SCHEMA`, size, offsets or mode section are not this build's.
     pub fn attach(path: &Path) -> Result<Region> {
         let file = OpenOptions::new().read(true).write(true).open(path)?;
         let size = file.metadata()?.len();
@@ -503,6 +697,7 @@ impl Region {
             }
         }
         region.layout = layout;
+        region.mode()?;
         Ok(region)
     }
 

@@ -418,8 +418,35 @@ class Rig:
     #: says otherwise. Patches that overlap or leave the panel are a malformed rig file, refused.
     task_patch: Patch = Patch("bottom-left")
     flip_patch: Patch = Patch("bottom-right")
+    #: **The mode the panel is run in** (build E's design §5.6), checked against the one the display
+    #: reports (`warnlist.of_display`: a mismatch is a warning, the PI's of 2026-10-07): its refresh
+    #: in hertz, the bits a channel is drawn at, whether variable refresh is on, and the panel's
+    #: identity as the display reads it (`None`: not checked). **Configuration, never the rate a
+    #: session runs at**, which is the reported mode's (`display.Mode.frame_period`) -- but for
+    #: `wlx run` and `wlx taskd --display noop`, whose no-op display runs in this mode
+    #: (`display.NoOp.at`).
+    refresh_hz: float = 240.0
+    bit_depth: int = 10
+    variable_refresh: bool = False
+    panel_identity: str | None = None
 
     def __post_init__(self) -> None:
+        hz = self.refresh_hz
+        if (isinstance(hz, bool) or not isinstance(hz, (int, float)) or not math.isfinite(hz)
+                or round(hz * 1000) < 1):
+            raise ValueError(f"a rig's refresh_hz is its panel's refresh in hertz, a positive "
+                             f"number of a millihertz or more; this one's is {hz!r}")
+        depth = self.bit_depth
+        if isinstance(depth, bool) or not isinstance(depth, int) or depth <= 0:
+            raise ValueError(f"a rig's bit_depth is the bits a channel is drawn at, a positive "
+                             f"whole number; this one's is {depth!r}")
+        if not isinstance(self.variable_refresh, bool):
+            raise ValueError(f"a rig's variable_refresh is True or False, not "
+                             f"{self.variable_refresh!r}")
+        panel = self.panel_identity
+        if panel is not None and not (isinstance(panel, str) and panel.strip()):
+            raise ValueError(f"a rig's panel_identity is the panel's identity as the display "
+                             f"reads it, or None; this one's is {panel!r}")
         pixels = self.pixels
         if not (isinstance(pixels, tuple) and len(pixels) == 2
                 and all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in pixels)):

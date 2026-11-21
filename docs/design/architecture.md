@@ -1081,8 +1081,15 @@ publishes its layout to the display process's region, writes each frame into its
 waits for its tick; a frame with no change builds nothing. A display that stalls past `STALL_S` or
 refuses a layout ends the trial as `Outcome.FAULT` (`run.Fault`). `display.NoOp`, every simulated
 session's display unless it is given another, resolves nothing and shows every frame on time; the
-display's late refreshes reach telemetry at each boundary (`Telemetry.display`, schema 24). The
-screen log (engine build F) will read the same reports. Since demo
+display's late refreshes reach telemetry at each boundary (`Telemetry.display`, schema 24). **Since
+Task 7 a session runs at its display's reported rate**: the display writes the output's mode into its
+region (`shm.SCHEMA` 2, ADR-0013), `wlx taskd` takes each session's frame period from it and checks it
+against the rig file's mode (`Rig.refresh_hz`, `bit_depth`, `variable_refresh`, `panel_identity`;
+`warnlist.of_display`, a mismatch a warning), and refuses an open while it cannot be had; `wlx taskd
+--display noop` (the default) and `wlx run` run on a no-op display in the rig file's mode
+(`display.NoOp.at`), `--display process` on the display process, Linux only. What the screen shows
+between trials is each task's (`Trial.between`, a console setting when written with a parameter; the
+trial's background by default, DISP-35). The screen log (engine build F) will read the same reports. Since demo
 mode (2026-11-14) a demo's world resolves its screen for the page (`pointer.Drawing`), and
 `wl_xcon/demoscreen.py` draws it with the exact drawer for `wlx serve`, never in the rig service's
 process: at a preview of the panel (`viewport.preview`, its size chosen by

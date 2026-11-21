@@ -517,6 +517,17 @@ def test_the_resolver_gives_what_resolve_gives(tmp_path, monkeypatch):
             compared.append((tuple(visible), len(got.items)))
             return got
 
+        def between(self, values, frame=0):
+            # **The screen between trials, at its default** (no task here sets `Trial.between`):
+            # exactly what it was before it was a setting, `resolve` of nothing (DISP-35).
+            got = super().between(values, frame)
+            assert self.trial.between is None
+            assert got == screen.resolve({}, values, self.trial, self.geometry,
+                                         frame_period=self.frame_period, frame=frame,
+                                         onsets={}, calibration=self.calibration)
+            compared.append(((), 0))
+            return got
+
     monkeypatch.setattr(taskd, "Resolver", Checked)
 
     class Drawing(display.NoOp):

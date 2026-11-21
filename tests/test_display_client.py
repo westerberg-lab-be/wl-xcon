@@ -192,15 +192,20 @@ def test_a_change_resolves_once_and_publishes_once(monkeypatch):
     """**Only a frame whose screen changed resolves and publishes** (the design's §4 A): `show` is
     asked once on each onset or offset frame and on none of the frames between, and the screen is
     resolved exactly as often; then once more at the trial's boundary, for the screen between trials
-    (the trial's background, nothing on it; DISP-35)."""
+    (`Resolver.between`: the trial's background, nothing on it, unless its task sets one; DISP-35)."""
     resolved = []
-    real = screen.Resolver.resolve
+    real, real_between = screen.Resolver.resolve, screen.Resolver.between
 
     def counted(self, visible, values, frame=0, onsets=None):
         resolved.append(frame)
         return real(self, visible, values, frame, onsets)
 
+    def counted_between(self, values, frame=0):
+        resolved.append(frame)
+        return real_between(self, values, frame)
+
     monkeypatch.setattr(screen.Resolver, "resolve", counted)
+    monkeypatch.setattr(screen.Resolver, "between", counted_between)
     drawing = _drawing()
     paced = display.Paced(Quiet(), drawing, _resolver(CHANGES))
 
@@ -676,6 +681,158 @@ class _Headless:
         if self.proc.poll() is None:
             self.proc.kill()
         self.proc.communicate()
+
+
+# ---------------------------------------------------------------------------
+# The screen between trials: a setting per task (DISP-35; the PI, 2026-11-21)
+# ---------------------------------------------------------------------------
+
+
+class Kept(Drawing):
+    """A drawing no-op display that keeps each screen it is shown."""
+
+    def __init__(self, mode: display.Mode) -> None:
+        super().__init__(mode)
+        self.screens: list[screen.Screen] = []
+
+    def show(self, shown, *, change: bool) -> int:
+        self.screens.append(shown)
+        return super().show(shown, change=change)
+
+
+def test_the_screen_between_trials_is_the_trials_background_by_default():
+    """**By default, exactly the screen between trials it was before it was a setting**: nothing on
+    it, each eye's background, through the stereoscope too -- `screen.resolve` of nothing."""
+    from _rig import STEREOSCOPE
+
+    for trial, geometry in ((CHANGES, DIRECT),
+                            (replace(STILL, view="stereoscope", background_left=Gray(5.0),
+                                     background_right=Gray(30.0)), STEREOSCOPE)):
+        assert trial.between is None
+        kept = Kept(display.NoOp.at_period(FRAME).mode())
+        resolver = screen.Resolver(trial, geometry, SRGB, FRAME)
+        paced = display.Paced(Quiet(), kept, resolver)
+        result = run_trial(CHANGES, paced, FRAME)
+        paced.ended()
+        between = kept.screens[-1]
+        assert between == screen.resolve({}, {}, trial, geometry, frame_period=FRAME,
+                                         frame=result.frames, calibration=SRGB)
+        assert between.items == ()
+    assert between.background_left != between.background_right
+
+
+@pytest.mark.parametrize("between, values, light", [
+    (Gray(5.0), {}, 5.0),
+    (Gray(0.0), {}, 0.0),
+    (Gray(screen.P("between_luminance")), {"between_luminance": 3.5}, 3.5),
+    (screen.P("between_light"), {"between_light": Gray(12.0)}, 12.0),
+])
+def test_a_task_sets_the_screen_between_trials_in_its_backgrounds_terms(between, values, light):
+    """**A task's own screen between trials** (`Trial.between`): an absolute light, as a background
+    is written, or a parameter naming one -- a console setting -- shown to both eyes with nothing
+    on it, at the trial's values; black at `Gray(0.0)`."""
+    from wl_xcon.photometry import to_xyz
+
+    trial = replace(CHANGES, between=between)
+    kept = Kept(display.NoOp.at_period(FRAME).mode())
+    paced = display.Paced(Quiet(), kept, _resolver(trial), values=values)
+    run_trial(trial, paced, FRAME)
+    paced.ended()
+    shown = kept.screens[-1]
+    want = to_xyz(screen._absolute(Gray(light), {}))
+    assert shown.items == () and shown.background_left == shown.background_right == want
+    assert shown.background_left != kept.screens[0].background_left, "not the trial's background"
+
+
+#: **A reference task with a screen between trials of its own, as a console setting**: the
+#: fixation detection's trial, its screen between trials `Gray(P("between_luminance"))`, declared
+#: with its range and its meaning (a stimulus, no difficulty).
+BETWEEN_TASK = """
+import importlib.util
+from dataclasses import replace
+from pathlib import Path
+
+from wl_xcon.photometry import Gray
+from wl_xcon.task import NOT_DIFFICULTY, STIMULUS, Meaning, P, Param
+
+_spec = importlib.util.spec_from_file_location("_fixation_detection_by_path", Path({base!r}))
+_base = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_base)
+
+detection = replace(
+    _base.detection, between=Gray(P("between_luminance")),
+    params=[*_base.detection.params,
+            Param("between_luminance", unit="cd/m2", low=0.0, high=80.0, start=2.0,
+                  why="white on the default calibration, the published sRGB 80 cd/m2")])
+TASK = replace(_base.TASK, structures={{"detection": detection}}, meanings={{
+    **_base.TASK.meanings,
+    "between_luminance": Meaning(NOT_DIFFICULTY, STIMULUS, note="the screen between trials"),
+}})
+"""
+
+
+def test_the_screen_between_trials_is_a_console_setting_reaching_the_layout(tmp_path):
+    """**The value reaches `Paced.ended`'s layout through the settings path a console uses**: a
+    session of a task whose screen between trials is `Gray(P("between_luminance"))` shows its
+    start, 2 cd/m², after each trial, until a console sets 9 between trials, and 9 after every
+    trial from then; a value outside its range is refused as any setting's is."""
+    from wl_xcon.link import SetParameter
+    from wl_xcon.photometry import to_xyz
+
+    task = tmp_path / "between_task.py"
+    task.write_text(BETWEEN_TASK.format(base=str(Path("tasks/fixation_detection.py").resolve())),
+                    encoding="utf-8")
+
+    class Setting(Simulated):
+        def __init__(self) -> None:
+            super().__init__()
+            self.drains = 0
+
+        def drain(self) -> list:
+            self.drains += 1
+            if self.drains == 2:
+                self.queue(SetParameter(name="between_luminance", value=9.0, by=Box("jake")))
+                self.queue(SetParameter(name="between_luminance", value=200.0, by=Box("jake")))
+            return super().drain()
+
+    from wl_xcon.cli import _load_task
+
+    (appearance,) = [p for p in _load_task(task).params if p.name == "target_appearance"]
+    spec = _spec(tmp_path, task=str(task), trials=3)
+    spec.values["target_appearance"] = appearance.choices[0]
+    kept = Kept(display.NoOp.at_period(FRAME).mode())
+    session = _opened(spec, display=kept, display_setup=SETUP, link=Setting())
+    session.run()
+
+    between = [shown for shown in kept.screens if not shown.items]
+    lights = [shown.background_left for shown in between]
+    two, nine = (to_xyz(screen._absolute(Gray(v), {})) for v in (2.0, 9.0))
+    assert lights[0] == two and lights[-1] == nine and set(lights) == {two, nine}
+    assert lights.index(nine) >= 1
+    assert all(shown.background_left == shown.background_right for shown in between)
+    assert any("between_luminance" in why for _, _, why in session.refusals)
+
+
+def test_the_load_check_holds_the_screen_between_trials_to_what_it_holds_a_background_to():
+    """Declared, an absolute light, readable: `check` refuses an undeclared parameter, a contrast
+    and a parameter with no range, naming "the trial's screen between trials"."""
+    from wl_xcon import check
+    from wl_xcon.photometry import Weber
+    from wl_xcon.task import Param
+
+    undeclared = replace(CHANGES, between=Gray(screen.P("dim")))
+    assert any(f.code == "undeclared-parameter"
+               and "the trial's screen between trials references parameter 'dim'" in f.detail
+               for f in check.check(undeclared))
+    relative = replace(CHANGES, between=Weber(0.5))
+    assert any(f.code == "bad-block" and "screen between trials is Weber" in f.detail
+               and "not an absolute light" in f.detail for f in check.check(relative))
+    unread = replace(CHANGES, between=screen.P("dim"), params=[Param("dim", unit="cd/m2", start=1.0)])
+    assert any("the trial's screen between trials is parameter 'dim'" in f.detail
+               for f in check.check(unread))
+    declared = replace(CHANGES, between=Gray(screen.P("dim")),
+                       params=[Param("dim", unit="cd/m2", low=0.0, high=80.0, start=2.0)])
+    assert [f for f in check.check(declared) if f.blocking] == []
 
 
 class _OneTrial(Simulated):

@@ -32,7 +32,7 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use wlx_gpu::{Format, Gpu, Packer, Refusal, Target};
-use wlx_shm::{Params, Region, clock, flags, ring_len_for};
+use wlx_shm::{Mode, Params, Region, clock, flags, ring_len_for};
 
 use crate::refresh::Refresh;
 
@@ -75,6 +75,30 @@ struct Counts {
     gpu_ns_sum: u64,
 }
 
+/// **The mode the headless loop reports** (build E's Task 7), written into the region's mode
+/// section: what it knows of itself. Its pixels and its format are the off-screen image's, and its
+/// refresh (the header's) is the rate it is paced at. **Nothing is presented**, so present timing is
+/// absent; nothing paces it but its own clock, so its variable refresh is off; it reads no panel, so
+/// it names none; it checks no output's table, so the table is unchecked. It is not the development
+/// window (`window`, Task 8), so `development` is false. The GPU it draws on and its driver's
+/// version, as Vulkan names them.
+pub fn headless_mode(p: &Paced, gpu: &Gpu) -> Mode {
+    Mode {
+        width_px: p.pixels[0] as u64,
+        height_px: p.pixels[1] as u64,
+        format: p.format.name().to_string(),
+        bits: p.format.bits() as u64,
+        dithered: p.format == Format::B8g8r8a8Dithered,
+        variable_refresh: Some(false),
+        panel: None,
+        present_timing: false,
+        development: false,
+        output_table: "unchecked".to_string(),
+        gpu: gpu.info.name.clone(),
+        driver: format!("{} (Vulkan {})", gpu.info.driver_version, gpu.info.api_version),
+    }
+}
+
 pub fn run(p: Paced) -> Result<(), String> {
     let mhz = (p.hz * 1000.0).round() as u64;
     if !(p.hz.is_finite() && mhz > 0) {
@@ -87,7 +111,8 @@ pub fn run(p: Paced) -> Result<(), String> {
     // transfer tables take at most two words per byte of the layout message.
     let packer = Packer::new(p.pixels, p.max_items as usize, 2 * p.slot_bytes as usize);
     let target = Target::new(&gpu, p.pixels, packer.capacity()).map_err(|r| r.0)?;
-    let region = Region::create(Path::new(&p.path), params).map_err(|e| format!("the region {} was not made: {e}", p.path))?;
+    let region = Region::create(Path::new(&p.path), params, &headless_mode(&p, &gpu))
+        .map_err(|e| format!("the region {} was not made: {e}", p.path))?;
     let instance = region.instance();
     let mut lp = Refresh::new(region, target, packer);
     let period_ns = 1e12 / mhz as f64;

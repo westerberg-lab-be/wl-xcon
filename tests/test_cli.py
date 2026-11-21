@@ -41,6 +41,7 @@ from wl_xcon.bounds import Exceeded
 from wl_xcon.cli import (
     _RETURN_PROMPT,
     _hours_minutes,
+    _load_rig,
     _time_of_day,
     _wall_clock_time,
     main,
@@ -2569,6 +2570,31 @@ def _run_args(tmp_path, *extra: str) -> list:
         *_TASK_SETS,
         *extra,
     ]
+
+
+def test_wlx_run_runs_at_the_rig_files_refresh(tmp_path, monkeypatch):
+    """`wlx run`'s `1 / 240` is gone (build E's Task 7): its session runs at the rig file's refresh,
+    on a no-op display in the rig file's mode (`display.NoOp.at`). A rig file at 120 Hz: the
+    session's frame period 1/120, its display's mode 120 Hz, and its trials' times in it."""
+    from wl_xcon import display, taskd
+
+    rig = tmp_path / "rig120.py"
+    rig.write_text("from dataclasses import replace\nfrom _rig import RIG as _STAND_IN\n"
+                   "RIG = replace(_STAND_IN, refresh_hz=120.0)\n", encoding="utf-8")
+    seen = []
+    real = taskd.Session.run
+
+    def run(self):
+        seen.append((self.spec.frame_period, self.display.mode()))
+        return real(self)
+
+    monkeypatch.setattr(taskd.Session, "run", run)
+    argv = _run_args(tmp_path, "--out-of-cage-at", _hhmm())
+    argv[argv.index("--rig") + 1] = str(rig)
+    assert _main_uninterrupted(argv) == 0
+    ((period, mode),) = seen
+    assert period == 1 / 120 and mode.refresh_mhz == 120_000
+    assert mode == display.NoOp.at(_load_rig(rig)).mode()
 
 
 def test_wlx_run_requires_the_setup(tmp_path, capsys):

@@ -520,6 +520,25 @@ class Resolver:
             items.extend(made)
         return _screen(self.trial, geometry, left, right, items, frame, self.frame_period)
 
+    def between(self, values, frame: int = 0) -> Screen:
+        """**The screen between trials** (`display.Paced.ended`; DISP-35): nothing on it, and
+        `between_lights(trial, values)` its backgrounds -- the trial's own, unless its task sets
+        `Trial.between`, a console setting when it is a parameter (the PI, 2026-11-21, "A setting
+        per task")."""
+        left, right = between_lights(self.trial, values)
+        return _screen(self.trial, self.geometry, left, right, [], frame, self.frame_period)
+
+
+def between_lights(trial, values) -> tuple:
+    """**Each eye's light between trials**, as `xyY` (`None`: black): the trial's backgrounds where
+    `trial.between` is `None` (the default: exactly the screen between trials was before it was a
+    setting), else its light, bound at `values`, for both eyes."""
+    if trial.between is None:
+        left, right, _ = _backgrounds(trial, values, None)
+        return left, right
+    light = _absolute(trial.between, values)
+    return light, light
+
 
 # --- The wire (demo mode design §3.9) ---------------------------------------------------------
 

@@ -809,7 +809,6 @@ def _heaviest():
     setting at its start, the pool's first pairing, through the sRGB standard, as a demo's world
     resolves a frame (`tools/measure_demo_drawing.py`'s `heaviest`, at the top instead of 12)."""
     from _demo import POPOUT, xtasks_or_skip
-    from wl_xcon import service
     from wl_xcon.cli import _load_task
     from wl_xcon.task import Show, actions_of
 
@@ -821,7 +820,7 @@ def _heaviest():
     shown = {action.stimulus.name: action.stimulus for _, action in actions_of(task.trial)
              if isinstance(action, Show)}
     drawn = screen.resolve({name: shown[name] for name in POPOUT_SHOWN}, values, task.trial, DIRECT,
-                           frame_period=service.FRAME_PERIOD, frame=1, calibration=SRGB)
+                           frame_period=FRAME_PERIOD, frame=1, calibration=SRGB)
     return drawn, size.high
 
 

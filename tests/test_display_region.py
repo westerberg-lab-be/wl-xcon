@@ -130,7 +130,8 @@ def test_the_region_is_the_rig_users_alone(peer, region_path):
         assert st.st_size == lay.region_bytes, make
         head = Path(region_path).read_bytes()[:shm.HEADER_BYTES]
         assert head[:8] == shm.MAGIC == b"WLXDISP\0"
-        assert int.from_bytes(head[8:12], "little") == shm.SCHEMA == 1
+        # Schema 2 since build E's Task 7: the mode section.
+        assert int.from_bytes(head[8:12], "little") == shm.SCHEMA == 2
         assert int.from_bytes(head[16:24], "little") == lay.region_bytes
         assert not list(Path(region_path).parent.glob(Path(region_path).name + ".new-*")), \
             "the temporary name is renamed into place, not left beside it"

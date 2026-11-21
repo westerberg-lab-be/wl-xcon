@@ -4,7 +4,9 @@
   the 500 Hz stretch condition), which chose this hand-off (the design's §2 item 11, §4 approach A, §5.2);
   the details the design left to the builder (§8) are stated below as the builder's.
 - Date: 2026-11-20
-- Deciders: PI (the hand-off, approach A); build E's builder (the byte layout, the ring's length, the lock)
+- Deciders: PI (the hand-off, approach A); build E's builder (the byte layout, the ring's length, the lock, the
+  mode section)
+- Amended 2026-11-21 (build E's Task 7): `SCHEMA` 2, the mode section
 
 ## Context
 
@@ -31,14 +33,29 @@ The path's constraints, from build E's design (`docs/superpowers/specs/2026-11-2
 and mapped by the rig service** (design §5.2). Linux only, as the rig is. All integers are little-endian;
 every section starts on a 64-byte line; the region's size is rounded up to a 4096-byte page.
 
-**The header** (256 bytes at offset 0) carries the magic `WLXDISP\0`, `SCHEMA` (1), its own length, the
+**The header** (256 bytes at offset 0) carries the magic `WLXDISP\0`, `SCHEMA` (2), its own length, the
 region's size, the **instance** (below), the four parameters the layout is computed from (`slot_bytes`,
 `max_items`, `ring_len`, `refresh_mhz`), the number of live fields per item, and the offset of every
-section. A client computes the layout from the parameters itself and **refuses a region whose header
+section (the mode section's last, at byte 144, since `SCHEMA` 2). A client computes the layout from the parameters itself and **refuses a region whose header
 disagrees** with it in any offset or in its size, whose magic or `SCHEMA` differs, or which is not the rig
 user's alone.
 
 The sections, in order:
+0. **The mode section** (since `SCHEMA` 2; build E's Task 7), right after the header, 1344 bytes: **the
+   output's mode as the display reports it** (design §5.6), which `display.Display.mode()` reads. A line of
+   u64 numbers at fixed offsets -- the pixels' width (0) and height (8), the bits a channel (16), flags (24:
+   bit 0 dithered, bit 1 present timing available, bit 2 the development window; any other bit refuses the
+   region), variable refresh (32: 0 off, 1 on, 2 not known) -- then five texts of 256 bytes each, at 64, in
+   the order the surface format, the card's output table, the GPU, its driver, the panel's identity: each its
+   length in bytes (u64) and up to 248 bytes of UTF-8, the panel's length 0 when none is reported. A text
+   longer is refused, never cut, and an empty one (the panel's aside) is refused. **The refresh is the
+   header's `refresh_mhz`**, which the ring is sized from, so the two cannot disagree. **The display writes
+   it once, before the rename** (below), so every region a client can map carries the mode it was made for;
+   a mode that changes is a new region. A client reads it at attach and refuses one this build did not
+   write, with the sentence. The headless loop writes what it knows of itself (its image's pixels and
+   format, the paced rate, variable refresh off, no present timing, no panel, the table unchecked, not the
+   development window, its GPU); `direct` and `window` write the output's (Task 8). A test peer that plays
+   the display writes `shm.PEER_MODE` (`wlx_shm::Mode::unreported`): nothing reported.
 1. **The client line**: the process id of the rig service holding the region (below).
 2. **Two layout slots.** Each is a 64-byte head (a 64-bit generation, the data's length) and `slot_bytes`
    of data, one `Screen`'s layout as msgpack. Generation *g* lives in slot `(g − 1) mod 2`, so generations
@@ -106,7 +123,9 @@ finds it gone, black with no patches (DISP-34; `display/wlx-display/src/refresh.
 
 **Versioning** is by `SCHEMA` and the header's offsets: any change to the layout of a section, or to what a
 word means, raises `SCHEMA`, and a client refuses a region of another `SCHEMA` with both numbers in its
-sentence. The display process and the rig service are built from one repository, so a mismatch means one of
+sentence. `SCHEMA` 1 (build E's Tasks 1-6) had no mode section, so its header carried the refresh alone; a
+`SCHEMA` 2 client refuses a `SCHEMA` 1 region ("the display region ... is of schema 1, and this rig service
+reads schema 2: the display and the rig service are from different builds"). The display process and the rig service are built from one repository, so a mismatch means one of
 them is stale on a rig, which is worth stopping for.
 
 ## Alternatives considered

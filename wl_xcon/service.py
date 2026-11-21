@@ -92,10 +92,13 @@ from pathlib import Path
 from typing import TypeVar
 
 from wl_xcon import cli as _cli
+from wl_xcon import display as _display
 from wl_xcon import link as _link
 from wl_xcon import marks as _marks
 from wl_xcon import pointer
 from wl_xcon import preflight as _preflight
+from wl_xcon import shm as _shm
+from wl_xcon import viewport as _viewport
 from wl_xcon import resume as _resume_mod
 from wl_xcon import stranded as _stranded
 from wl_xcon import warnlist
@@ -132,8 +135,28 @@ HOUSEKEEPING_S = 1.0
 #: start and end (the b3a-1 plan, decision 12).
 FRAMEWORK_CODES = ("HEAD_FIXED", "HEAD_RELEASED", "PARAM_CHANGED", "RUN_START", "RUN_END")
 
-#: The frame period every session here runs at: `wlx run`'s own (`cli.main`).
-FRAME_PERIOD = 1 / 240
+#: **What `wlx taskd --display` paces each session on** (build E's Task 7): `noop`, the default, a
+#: `display.NoOp` in the rig file's mode (`NoOp.at`), drawing nothing; `process`, the display
+#: process's region (`display.Display`), on Linux alone.
+DISPLAY_CHOICES = ("noop", "process")
+
+
+def display_for(choice: str, rig: Rig, system: str | None = None):
+    """**The display client `wlx taskd --display choice` runs on**: `display.NoOp.at(rig)` for
+    `noop`; for `process`, `display.Display()` at `shm.PATH` on Linux, and **`display.Absent`
+    elsewhere**, which refuses every open with its sentence (CLAUDE.md: a missing consumer raises;
+    `Service._build`). `system` is `platform.system()`'s, given by a test."""
+    import platform
+
+    if choice == "noop":
+        return _display.NoOp.at(rig)
+    if choice != "process":
+        raise SystemExit(f"refused: --display is {' or '.join(DISPLAY_CHOICES)}, not {choice!r}")
+    system = platform.system() if system is None else system
+    if system != "Linux":
+        return _display.Absent(f"the display process runs on Linux only, and this computer runs "
+                               f"{system or 'an unknown system'}")
+    return _display.Display(_shm.PATH)
 
 #: One folder name (the b3a-1 plan, decision 19): a session id, an animal or a task
 #: file, each of which becomes a path. Letters, digits, `_`, `.` and `-`, starting with
@@ -581,6 +604,7 @@ class Service:
         demo_root: Path | None = None,
         pace_clock: Callable[[], float] = time.perf_counter,
         pace_sleep: Callable[[float], None] = time.sleep,
+        display=None,
     ) -> None:
         missing = [
             name for name in FRAMEWORK_CODES if name not in allocation.task_events.values()
@@ -620,6 +644,10 @@ class Service:
         self.demo_service = demo_service
         self.demo_root = None if demo_root is None else Path(demo_root)
         self._pace_clock, self._pace_sleep = pace_clock, pace_sleep
+        #: **The display every session here is paced on** (`display.Client`; build E's Task 7):
+        #: given, or `display.NoOp.at(rig)`, the rig file's mode, drawing nothing. Its mode is asked
+        #: as each session is built (`_build`), and gives that session its frame period.
+        self.display = _display.NoOp.at(rig) if display is None else display
         self.allocation, self.allocation_path = allocation, allocation_path
         #: The rig's color calibration (engine spec §7.1, §7.6), loaded once, here -- or **the
         #: default, the sRGB standard, in the place of a calibration the rig names that will not
@@ -1219,7 +1247,18 @@ class Service:
         -- `config.json`'s subject, which `wlx run --subject` took as any text before XC-161 and a
         hand-edited record can still make anything -- so a
         `../outside` or an absolute path never makes a `bounds.py` outside `--subjects`
-        the code that runs, as `_close_stranded` refuses one."""
+        the code that runs, as `_close_stranded` refuses one.
+
+        **Its frame period is the display's** (build E's Task 7; design §5.6): `self.display.mode()`,
+        asked here, before anything else is read, so a display that is not there refuses the open
+        (and a resume) with "the display process is not running: ..." and nothing written (the
+        plan's Call 7); the mode against the rig file's joins the setup's warnings
+        (`warnlist.of_display`), asked with the first run's. A display that draws is given the
+        session's `display.Setup`: the field's viewports, the calibration, the rig file's patches."""
+        try:
+            mode = self.display.mode()
+        except (_display.Unwired, _shm.RegionRefused, _shm.Unsupported) as down:
+            raise ValueError(f"the display process is not running: {down}") from None
         if demo and self.link.gaze_endpoint is None:
             raise ValueError(
                 "this rig service has no gaze endpoint, --link's fourth, so no page could steer a "
@@ -1258,6 +1297,12 @@ class Service:
             half = NOMINAL_HALF_IPD_CM if settings is None else settings.half_ipd_cm
             setup = warnlist.of_setup(self.rig, animal, half, settings, found)
             geometry = self.rig.stereoscope(half)
+        setup += warnlist.of_display(mode, self.rig)
+        display_setup = None
+        if self.display.wants_screens:
+            display_setup = _display.Setup(
+                viewports=_viewport.viewports(rig, geometry), calibration=self.calibration,
+                task_patch=rig.task_patch, flip_patch=rig.flip_patch, pixels=rig.pixels)
         record = Demo(stand_in_housings=stand_in) if demo else None
         routed = _Routed(self.link, self)
         session = Session(
@@ -1268,7 +1313,7 @@ class Service:
                 session_id=session_id,
                 subject=animal,
                 trials=0,
-                frame_period=FRAME_PERIOD,
+                frame_period=mode.frame_period,
                 seed=0,
                 values={},
                 bounds=bounds,
@@ -1289,23 +1334,25 @@ class Service:
             service=True,
             wall_clock=self.wall_clock,
             run_world=None if record is None else self._demo_worlds(
-                routed, rig, geometry, session_id, record),
+                routed, rig, geometry, session_id, record, mode.frame_period),
+            display=self.display,
+            display_setup=display_setup,
         )
         return session, bounds
 
     def _demo_worlds(self, routed: _Routed, rig: Rig, geometry, session_id: str,
-                     record: Demo) -> Callable[[RunSpec], Callable]:
+                     record: Demo, frame_period: float) -> Callable[[RunSpec], Callable]:
         """**A demo session's worlds, made for each run** (`Session.run_world`; demo mode
         §3.3-§3.5, §3.9): `pointer.worlds` over the mouse, `pointer.Source` reading the page's
         pointer reports through the session's link (`routed.gaze_into`), its noise the record's
         drawn from the run's own seed (§14 item 16); a `pointer.Pace` at the session's frame
-        period on this service's wall clock (`pace_clock`, `pace_sleep`); and a `pointer.Drawing`
+        period (`frame_period`, its display's) on this service's wall clock (`pace_clock`, `pace_sleep`); and a `pointer.Drawing`
         of the rig, the field (stand-ins and all) and the calibration, published through the
         session's link, as its frames are."""
 
         def run_world(run: RunSpec):
             source = pointer.Source(routed.gaze_into, seed=run.seed, noise_deg=record.noise_deg)
-            pace = pointer.Pace(FRAME_PERIOD, clock=self._pace_clock, sleep=self._pace_sleep)
+            pace = pointer.Pace(frame_period, clock=self._pace_clock, sleep=self._pace_sleep)
             drawing = pointer.Drawing(rig, geometry, self.calibration, session_id=session_id,
                                       stand_in=record.stand_in_housings)
             return pointer.worlds(source, pace=pace, drawing=drawing, publish=routed.publish)
@@ -2280,6 +2327,7 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list) -> int:
             link=link,
             demo_service=demo is not None,
             demo_root=args.demo_root,
+            display=display_for(getattr(args, "display", "noop"), rig),
         )
         if args.demo_root is not None:
             try:

@@ -18,10 +18,10 @@ import pytest
 import wl_xcon.check as checking
 from _rig import DIRECT
 from tasks.allocation import ALLOCATION
-from wl_xcon import service
+from wl_xcon import display
 from wl_xcon.check import BREAKS_A_RUN, PAST_LIMIT, check, check_task, widened
 from wl_xcon.check import beyond_range as _beyond_range
-from wl_xcon.cli import _load_task
+from wl_xcon.cli import _load_rig, _load_task
 from wl_xcon.findings import SESSION_KINDS, Finding
 from wl_xcon.photometry import SRGB, Gray, Michelson, Weber
 from wl_xcon.run import run_trial
@@ -776,8 +776,10 @@ def test_a_wait_longer_than_any_the_task_declares_is_a_warning_that_stop_and_the
     assert inspect.signature(run_trial).parameters["max_frames"].default is None
     minutes = inspect.getmodule(run_trial).LONGEST_TRIAL_S / 60
     assert f"and the longest trial ({minutes:g} minutes) ends any trial" in found[1].detail
-    # Its 240 Hz is the rate `wlx taskd` runs at (Task 10's review, M4).
-    assert service.FRAME_PERIOD == 1 / 240 and round(100_000 * service.FRAME_PERIOD) == 417
+    # Its 240 Hz was the rate `wlx taskd` ran at (Task 10's review, M4); since build E's Task 7 a
+    # session runs at its display's reported rate, the rig file's 240 Hz on the no-op display.
+    rate = display.NoOp.at(_load_rig(Path("tasks/rig.py"))).mode()
+    assert rate.frame_period == 1 / 240 and round(100_000 * rate.frame_period) == 417
 
 
 def test_a_literal_wait_counts_toward_the_tasks_longest():

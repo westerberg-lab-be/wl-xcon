@@ -4,7 +4,8 @@
 //!
 //! ```text
 //! wlx-peer layout --json --slot-bytes N --max-items N --ring-len N --refresh-mhz N
-//! wlx-peer create --path P --slot-bytes N --max-items N --ring-len N --refresh-mhz N
+//! wlx-peer create --path P --slot-bytes N --max-items N --ring-len N --refresh-mhz N [MODE]
+//! wlx-peer mode --path P                  # the region's mode section, as this side reads it
 //! wlx-peer read-frames --path P --count N [--timeout-s S]
 //! wlx-peer read-layout-bytes --path P [--after G] [--timeout-s S]
 //! wlx-peer post-ticks --path P --hz H --count N [--delay-s S]
@@ -14,6 +15,11 @@
 //! wlx-peer decode --offscreen FILE        # display.offscreen_input's: its live numbers applied
 //! wlx-peer kinds                          # the reader's closed kind list, each with its fields
 //! ```
+//!
+//! `create`'s `MODE` is the mode its region carries (build E's Task 7), each field optional, the rest
+//! `Mode::unreported()`'s: `--width-px N --height-px N --format F --bits N --dithered B
+//! --variable-refresh on|off|unknown --panel P --present-timing B --development B --output-table T
+//! --gpu G --driver D` (`B` is `true` or `false`).
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -21,7 +27,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
 
-use wlx_shm::{FrameCopy, FrameRead, Layout, Params, Region, Report, ring_len_for};
+use wlx_shm::{FrameCopy, FrameRead, Layout, Mode, Params, Region, Report, ring_len_for};
 
 struct Args {
     values: HashMap<String, String>,
@@ -68,6 +74,45 @@ impl Args {
 
     fn path(&self) -> Result<PathBuf, String> {
         Ok(PathBuf::from(self.str("path")?))
+    }
+
+    fn bool_or(&self, name: &str, default: bool) -> Result<bool, String> {
+        match self.values.get(name).map(String::as_str) {
+            None => Ok(default),
+            Some("true") => Ok(true),
+            Some("false") => Ok(false),
+            Some(v) => Err(format!("--{name} is true or false, not {v:?}")),
+        }
+    }
+
+    fn text_or(&self, name: &str, default: String) -> String {
+        self.values.get(name).cloned().unwrap_or(default)
+    }
+
+    /// The mode `create` writes: each field given, the rest `Mode::unreported()`'s.
+    fn mode(&self) -> Result<Mode, String> {
+        let m = Mode::unreported();
+        let variable_refresh = match self.values.get("variable-refresh").map(String::as_str) {
+            None => m.variable_refresh,
+            Some("on") => Some(true),
+            Some("off") => Some(false),
+            Some("unknown") => None,
+            Some(v) => return Err(format!("--variable-refresh is on, off or unknown, not {v:?}")),
+        };
+        Ok(Mode {
+            width_px: self.u64_or("width-px", m.width_px)?,
+            height_px: self.u64_or("height-px", m.height_px)?,
+            format: self.text_or("format", m.format),
+            bits: self.u64_or("bits", m.bits)?,
+            dithered: self.bool_or("dithered", m.dithered)?,
+            variable_refresh,
+            panel: self.values.get("panel").cloned().or(m.panel),
+            present_timing: self.bool_or("present-timing", m.present_timing)?,
+            development: self.bool_or("development", m.development)?,
+            output_table: self.text_or("output-table", m.output_table),
+            gpu: self.text_or("gpu", m.gpu),
+            driver: self.text_or("driver", m.driver),
+        })
     }
 
     fn params(&self) -> Result<Params, String> {
@@ -120,7 +165,7 @@ fn run(command: &str, args: &Args, out: &mut impl Write) -> Result<(), String> {
             line(out, format!("{{\"ring_len_for\":{}}}", ring_len_for(p.refresh_mhz)))
         }
         "create" => {
-            let r = Region::create(&args.path()?, args.params()?).map_err(|e| e.to_string())?;
+            let r = Region::create(&args.path()?, args.params()?, &args.mode()?).map_err(|e| e.to_string())?;
             line(
                 out,
                 format!(
@@ -128,6 +173,33 @@ fn run(command: &str, args: &Args, out: &mut impl Write) -> Result<(), String> {
                     quote(&args.path()?.display().to_string()),
                     r.instance(),
                     r.layout().region_bytes
+                ),
+            )
+        }
+        "mode" => {
+            let r = attach(args)?;
+            let m = r.mode().map_err(|e| e.to_string())?;
+            let opt = |b: Option<bool>| b.map_or("null".to_string(), |b| b.to_string());
+            let text = |t: &Option<String>| t.as_deref().map_or("null".to_string(), quote);
+            line(
+                out,
+                format!(
+                    "{{\"width_px\":{},\"height_px\":{},\"refresh_mhz\":{},\"format\":{},\"bits\":{},\"dithered\":{},\
+                     \"variable_refresh\":{},\"panel\":{},\"present_timing\":{},\"development\":{},\"output_table\":{},\
+                     \"gpu\":{},\"driver\":{}}}",
+                    m.width_px,
+                    m.height_px,
+                    r.layout().refresh_mhz,
+                    quote(&m.format),
+                    m.bits,
+                    m.dithered,
+                    opt(m.variable_refresh),
+                    text(&m.panel),
+                    m.present_timing,
+                    m.development,
+                    quote(&m.output_table),
+                    quote(&m.gpu),
+                    quote(&m.driver)
                 ),
             )
         }
@@ -264,7 +336,7 @@ fn run(command: &str, args: &Args, out: &mut impl Write) -> Result<(), String> {
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let Some((command, rest)) = argv.split_first() else {
-        eprintln!("usage: wlx-peer <layout|create|read-frames|read-layout-bytes|post-ticks|write-reports|beat|decode|kinds> ...");
+        eprintln!("usage: wlx-peer <layout|create|mode|read-frames|read-layout-bytes|post-ticks|write-reports|beat|decode|kinds> ...");
         return ExitCode::from(2);
     };
     let mut out = std::io::stdout().lock();

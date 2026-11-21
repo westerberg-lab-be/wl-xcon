@@ -57,4 +57,13 @@ RIG = Rig(
     # not a measured place: under each sensor's housing once the housings are measured.
     task_patch=Patch("bottom-left", width_px=100, height_px=100),
     flip_patch=Patch("bottom-right", width_px=100, height_px=100),
+    # The mode the panel runs in (build E's design §5.6), checked against the mode the display
+    # reports, a mismatch a warning: the PG27UCDM's listed 240 Hz and 10 bits a channel (S0 §5.1),
+    # with variable refresh off, as an experiment's fixed frame clock needs.
+    refresh_hz=240.0,
+    bit_depth=10,
+    variable_refresh=False,
+    # NOT YET MEASURED: read from the display at bring-up (the panel's identity as the display
+    # reports it). Until then nothing is checked against it.
+    panel_identity=None,
 )

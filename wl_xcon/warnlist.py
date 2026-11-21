@@ -49,11 +49,14 @@ without spectra)
 and, for a value outside its declared range at a run's start or live, `outside-range` and, for a
 wait longer than any the task declares, `longer-than-declared`, by his answer of 2026-10-12);
 and today's pre-flight unknowns, the pump calibration and the eye tracker (S9a §10); and, since
-build E's Task 4, `display-dithered`, an output with no 10-bit format, drawn dithered to 8 bits
-(`of_dither`), which nothing lists until the display reports its mode (build E's Task 7,
-`of_display`). **What later builds add**, each waiting on the build named: a timing record older
-than a graphics change (E, V1); a pattern near the pixel limit, and a screen, mode or care-feature
-mismatch (E); frame-clock faults (E, F); a lossy image (A4).
+build E's Task 7, **the display's mode** against the rig file's (`of_display`): a mismatch in
+resolution, refresh, bit depth or panel identity, variable refresh on or not known, an output with
+no 10-bit format drawn dithered to 8 bits (`display-dithered`, `of_dither`, Task 4's), no present
+timing, an output table not checked, a graphics no timing record (V1) has validated, each accepted in
+every kind, and the development window, accepted in none (the plan's Call 8). **What later builds
+add**, each waiting on the build named: a timing record older than a graphics change (V1, which
+`display-timing-unvalidated` stands for until it exists); a pattern near the pixel limit and a
+care-feature mismatch (E); frame-clock faults (E, F); a lossy image (A4).
 
 **Not built: a warning appearing during a run outside its kinds** (spec §19.3's pause at the
 next trial). Nothing in this build can: the calibration is loaded once, as `wlx taskd` starts;
@@ -76,6 +79,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from wl_xcon import link as _link
+from wl_xcon.display import NO_DISPLAY, Mode
 from wl_xcon.findings import SESSION_KINDS, kind_named
 from wl_xcon.geometry import Rig, SubjectSettings
 from wl_xcon.photometry import SRGB_WHITE_CD_M2, Calibration
@@ -96,6 +100,20 @@ SETTINGS_NOT_READ = "settings not read"
 PAUSE_UNMARKED = "pause unmarked"
 #: An output with no 10-bit format, drawn dithered to 8 bits (`of_dither`; build E's design §5.4).
 DITHERED = "display-dithered"
+#: The display's mode against the rig file's (`of_display`; build E's Task 7).
+MODE_MISMATCH = "display-mode-mismatch"
+VARIABLE_REFRESH = "display-variable-refresh"
+NO_PRESENT_TIMING = "display-no-present-timing"
+OUTPUT_TABLE_UNCHECKED = "display-output-table-unchecked"
+TIMING_UNVALIDATED = "display-timing-unvalidated"
+DEVELOPMENT = "display-development"
+#: **How far a reported refresh may be from the rig file's and still be its rate**, as a share of
+#: the rig's (the plan's Review Focus 4): 0.01%. Above the rounding a report carries (a millihertz
+#: is 0.0008% of 120 Hz), so 119.999 Hz is 120 Hz's; well below the 0.1% of a 1000/1001 rate, so
+#: 119.88 Hz is not. The builder's engineering default (build E's Task 7; DISP-06's note), chosen,
+#: not measured. Either way the session runs at the reported rate.
+REFRESH_WITHIN = 1e-4
+
 #: The code of a row saying the warnings could not be listed at all (`service.Service`'s idle
 #: frame and its run's pre-flight; the engine B plan, calls 27 and 31): not a warning, so no
 #: console says it as one every run refuses.
@@ -303,7 +321,7 @@ def of_dither(mode_format: str) -> list[Entry]:
     codes are held to. **A warning in every kind** (warnings over refusals, the PI's rule of
     2026-10-11): the light is still known pixel by pixel; it is the finest steps that change
     (DISP-33). `mode_format` is the format the display reports in use, as it names it. Called by
-    nothing until the display reports its mode: build E's Task 7 lists it from `of_display`."""
+    `of_display`, for a mode the display reports dithered (build E's Task 7)."""
     if not isinstance(mode_format, str) or not mode_format.strip():
         raise ValueError(f"a display's format is named, not {mode_format!r}")
     return [Entry(DITHERED, (
@@ -312,6 +330,88 @@ def of_dither(mode_format: str) -> list[Entry]:
         f"every frame, so a step finer than one 8-bit code is a mix of neighboring codes across "
         f"pixels; the light shown is modeled by exact.dither, which the display's codes are held to "
         f"(build E design §5.4, DISP-33)"), SESSION_KINDS)]
+
+
+def _hz(mhz: int | float) -> str:
+    return f"{mhz / 1000:g} Hz"
+
+
+def of_display(mode: Mode, rig: Rig) -> list[Entry]:
+    """**The display's mode as it reports it, against the rig file's** (build E's design §5.6: "a
+    mismatch is a warning", the PI, 2026-10-07), each a warning in every kind but the development
+    window's, which is accepted in none (the plan's Call 8; spec §11.4: it "serves simulations, demo
+    mode and tests only"). In order:
+
+    - `display-mode-mismatch`, one for each of the resolution, the refresh (beyond
+      `REFRESH_WITHIN`), the bit depth and, when the rig file names one, the panel's identity, its
+      sentence naming the rig file's and the reported;
+    - `display-variable-refresh`: variable refresh on, or not known;
+    - `display-dithered` (`of_dither`): an output with no 10-bit format, drawn dithered to 8 bits;
+    - `display-no-present-timing`: no first-pixel times (no `VK_EXT_present_timing`);
+    - `display-output-table-unchecked`: the card's output table not checked to be the identity;
+    - `display-timing-unvalidated`: no timing record (V1) for this graphics, always until V1 (spec
+      §11.7);
+    - `display-development`: the development window, not timing-valid.
+
+    **A no-op display** (`display.NoOp`: its GPU `display.NO_DISPLAY`) draws and presents nothing, so
+    only what it says of the panel's mode is held to the rig file (the mismatches and variable
+    refresh; none, for `NoOp.at(rig)`), never its timing, its output table or its graphics. Pure:
+    between runs, never in a frame."""
+    entries: list[Entry] = []
+
+    def mismatch(what: str, rigs: str, reported: str) -> None:
+        entries.append(Entry(MODE_MISMATCH, (
+            f"the display reports its {what} as {reported}, and the rig file says "
+            f"{rigs}: the session runs in the mode the display reports, drawn and timed in it, "
+            f"so check the panel's mode or the rig file (build E design §5.6)"), SESSION_KINDS))
+
+    def counted(n: int, unit: str) -> str:
+        return f"{n} {unit}" if n > 0 else "not reported"
+
+    width, height = rig.pixels
+    if (mode.width_px, mode.height_px) != (width, height):
+        reported = (f"{mode.width_px} × {mode.height_px} px" if mode.width_px and mode.height_px
+                    else "not reported")
+        mismatch("resolution", f"{width} × {height} px", reported)
+    rig_mhz = rig.refresh_hz * 1000
+    if abs(mode.refresh_mhz - rig_mhz) > REFRESH_WITHIN * rig_mhz:
+        mismatch("refresh", _hz(rig_mhz), _hz(mode.refresh_mhz))
+    if mode.bits != rig.bit_depth:
+        mismatch("bit depth", f"{rig.bit_depth} bits a channel", counted(mode.bits, "bits a channel"))
+    if rig.panel_identity is not None and mode.panel != rig.panel_identity:
+        mismatch("panel identity", repr(rig.panel_identity),
+                 "none" if mode.panel is None else repr(mode.panel))
+    if mode.variable_refresh is not False:
+        said = "on" if mode.variable_refresh else "not known to be off"
+        entries.append(Entry(VARIABLE_REFRESH, (
+            f"the display reports variable refresh {said}: a panel that varies its refresh shows "
+            f"each frame when it is ready rather than at a fixed period, so the frame clock the "
+            f"session is timed by may not be the panel's; turn it off in the panel's settings "
+            f"(build E design §5.6)"), SESSION_KINDS))
+    if mode.gpu == NO_DISPLAY:
+        return entries
+    if mode.dithered:
+        entries += of_dither(mode.format)
+    if not mode.present_timing:
+        entries.append(Entry(NO_PRESENT_TIMING, (
+            "the display has no present timing (VK_EXT_present_timing), so it paces by the vblank "
+            "counter and records no first-pixel time for any refresh: when each frame reached the "
+            "panel is the driver's count, not a timestamp (build E design §5.3)"), SESSION_KINDS))
+    if mode.output_table != "identity":
+        entries.append(Entry(OUTPUT_TABLE_UNCHECKED, (
+            f"the card's output table is {mode.output_table}, not checked to be the identity: a "
+            f"table that is not would change every level the calibration maps between the GPU's "
+            f"codes and the panel's light (build E design §5.4)"), SESSION_KINDS))
+    entries.append(Entry(TIMING_UNVALIDATED, (
+        f"no timing record (V1) exists for this graphics, {mode.gpu} with driver {mode.driver}: "
+        f"its frame timing is the driver's own report, unvalidated against light until V1 measures "
+        f"it (engine spec §11.7)"), SESSION_KINDS))
+    if mode.development:
+        entries.append(Entry(DEVELOPMENT, (
+            "the display is the development window, labeled on screen \"development: not "
+            "timing-valid\": it serves simulations, demo mode and tests only, so no session kind "
+            "accepts it (engine spec §11.4)"), ()))
+    return entries
 
 
 def of_unknowns(items: Iterable) -> list[Entry]:
