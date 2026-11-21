@@ -115,6 +115,15 @@ def test_a_nickname_is_not_used_past_64_characters_or_with_a_control_character(t
                      ("Zig gy", "U+2028, character 4")):
         found = _nickname(tmp_path, text)
         assert found.text is None and at in found.why and "one line" in found.why
+    # A bidirectional control (the rig readings review, M2) would reorder the welfare sentence after
+    # it on the page: an embedding, override or isolate, each end of both ranges, is refused; the
+    # joiners and marks a person's name may hold are not.
+    for ch in ("\u202a", "\u202e", "\u2066", "\u2069"):
+        found = _nickname(tmp_path, f"Zig{ch}gy")
+        assert found.text is None and f"U+{ord(ch):04X}, character 4" in found.why, ch
+        assert "bidirectional control" in found.why
+    for kept in ("Zig\u200dgy", "Zig\u200cgy", "Zig\u200egy", "Zig\u200fgy"):
+        assert _nickname(tmp_path, kept) == Nickname(kept, None), kept
 
 
 class _Counted:
@@ -195,3 +204,19 @@ def test_a_nickname_never_raises_whatever_the_system_refuses(tmp_path, monkeypat
 def test_shown_puts_the_nickname_after_the_id():
     assert animals.shown("Ziggy", "Ziggy Stardust") == "ziggy (Ziggy Stardust)"
     assert animals.shown("Ziggy", None) == "ziggy"
+
+
+def test_shown_names_the_folder_too_when_another_offered_folder_gives_its_id():
+    """The rig readings review, I2: `Ab1/` and `ab1/` would both read `ab1`; each is named with its
+    folder, and an animal whose ID no other folder gives is named as before."""
+    offered = ("Ab1", "ab1", "Ziggy")
+    assert animals.shown("Ab1", None, offered) == "ab1 (folder Ab1)"
+    assert animals.shown("ab1", "Abby", offered) == "ab1 (Abby) · folder ab1"
+    assert animals.shown("Ziggy", "Ziggy Stardust", offered) == "ziggy (Ziggy Stardust)"
+    assert animals.shown("Ab1", None, ("Ab1",)) == "ab1"
+
+
+def test_shown_as_the_folder_keeps_its_spelling():
+    """The review, M1: the test monkey `REFERENCE` is named by its folder, as its caller says."""
+    assert animals.shown("REFERENCE", None, as_folder=True) == "REFERENCE"
+    assert animals.shown("REFERENCE", "Ref", as_folder=True) == "REFERENCE (Ref)"

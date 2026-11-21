@@ -2258,11 +2258,22 @@ def test_the_idle_page_offers_a_new_session_and_says_which_animals_and_tasks_the
     assert "<dt>animals</dt><dd>a, b</dd>" in parts["setup"]
     assert "<dt>tasks offered</dt><dd>fixation_detection.py</dd>" in parts["setup"]
     assert parts["dn-subject"] == (
-        '<option value="">choose the animal</option>'
-        '<option value="A">a</option><option value="B">b</option>'
+        '<label class="pick"><input type="radio" name="dn-subject" value="A"><span>a</span></label>'
+        '<label class="pick"><input type="radio" name="dn-subject" value="B"><span>b</span></label>'
     ), "the b3a-2 final review, I1: no animal is chosen until a person chooses one"
     assert re.search(r'data-cmd="new" disabled title="[^"]+">new session</button>', stranded["setup"])
-    assert fragments(frame(), view())["dn-subject"] == '<option value="">no animal offered</option>'
+    assert fragments(frame(), view())["dn-subject"] == '<span class="nm">no animal offered</span>'
+    assert fragments(idle(animals=()), view())["dn-subject"] == (
+        '<span class="nm">no animal offered</span>')
+
+
+def _picks(*named: tuple[str, str], attrs: str = "") -> str:
+    """The New session dialog's animals as `_animal_choices` writes them (the rig readings review,
+    I1): one radio per `(folder, shown)`, its value the folder and its label the shown name."""
+    return "".join(
+        f'<label class="pick"><input type="radio" name="dn-subject" value="{folder}"{attrs}>'
+        f"<span>{shown}</span></label>"
+        for folder, shown in named)
 
 
 #: **The rig readings design's two names** (§4.2, the PI's "Show both", 2026-11-21): the folder
@@ -2300,17 +2311,34 @@ def test_the_animal_is_named_by_its_id_and_nickname_wherever_the_page_names_it()
     parts = fragments(_named_idle(), view())
     assert f"{ZIGGY_SHOWN} left its cage at" in parts["banners"]
     assert f"<dt>animals</dt><dd>{ZIGGY_SHOWN}, nala</dd>" in parts["setup"]
-    assert parts["dn-subject"] == (
-        '<option value="">choose the animal</option>'
-        f'<option value="Ziggy">{ZIGGY_SHOWN}</option><option value="nala">nala</option>')
+    assert parts["dn-subject"] == _picks((ZIGGY, ZIGGY_SHOWN), ("nala", "nala"))
     demo = replace(_named_idle().stranded[0], demo_folder=True, why="a demo is never resumed")
     banner = fragments(_named_idle(stranded=(demo,)), view())["banners"]
     assert f"demo session 2027-01-13_01 of {ZIGGY_SHOWN} left its cage at" in banner
-    # A demo service's dialog offers `REFERENCE` alone, named by its ID, sent by its folder.
-    assert fragments(idle(demo=True, animals=_RIG_ANIMALS), view())["dn-subject"] == (
-        '<option value="REFERENCE">reference</option>')
+    # A demo service's dialog offers `REFERENCE` alone, chosen and fixed, sent by its folder and
+    # named by it too, as the dialog's demo line names the test monkey (the review, M1).
+    assert fragments(idle(demo=True, animals=_RIG_ANIMALS), view())["dn-subject"] == _picks(
+        ("REFERENCE", "REFERENCE"), attrs=" checked disabled")
+    reference = idle(demo=True, animals=_RIG_ANIMALS, nicknames=(("REFERENCE", "Ref"),))
+    assert fragments(reference, view())["dn-subject"] == _picks(
+        ("REFERENCE", "REFERENCE (Ref)"), attrs=" checked disabled")
+    on_demo = fragments(frame(subject="REFERENCE", nickname=None, demo=True), view())["head-id"]
+    assert '<span class="k">Animal</span><span class="v">REFERENCE</span>' in on_demo
     document = page(parts, stale_after_s=30.0, nonce="n0nce", can_write=True)
-    assert '<label class="sub" for="dn-subject">animal</label>' in document
+    assert ('<span class="sub top" id="dn-subject-k">animal</span><div class="picks" '
+            'id="dn-subject" role="radiogroup" aria-labelledby="dn-subject-k">') in document
+
+    # **Two folders giving one ID** (the review, I2), each named with its folder too wherever an
+    # idle frame names it, and only those two. The frame holds `--subjects`' listing as a
+    # case-sensitive host gives it, Task 1's stand-in: no folder is made, so a file system that
+    # folds case (a Mac's) changes nothing here.
+    shared = fragments(idle(animals=("Ab1", "ab1", ZIGGY), nicknames=(("ab1", "Abby"),),
+                            stranded=(Stranded("2027-01-13_01", "Ab1", 1_700_000_000.0),)), view())
+    assert shared["dn-subject"] == _picks(
+        ("Ab1", "ab1 (folder Ab1)"), ("ab1", "ab1 (Abby) · folder ab1"), (ZIGGY, "ziggy"))
+    assert ("<dt>animals</dt><dd>ab1 (folder Ab1), ab1 (Abby) · folder ab1, ziggy</dd>"
+            in shared["setup"])
+    assert "ab1 (folder Ab1) left its cage at" in shared["banners"]
 
 
 def test_with_no_nickname_the_page_names_the_id_alone():
@@ -2327,9 +2355,7 @@ def test_with_no_nickname_the_page_names_the_id_alone():
                            stranded=(Stranded("2027-01-13_01", ZIGGY, 1_700_000_000.0),)), view())
     assert "ziggy left its cage at" in parts["banners"]
     assert "<dt>animals</dt><dd>ziggy, nala (Nala)</dd>" in parts["setup"]
-    assert parts["dn-subject"] == (
-        '<option value="">choose the animal</option>'
-        '<option value="Ziggy">ziggy</option><option value="nala">nala (Nala)</option>')
+    assert parts["dn-subject"] == _picks((ZIGGY, "ziggy"), ("nala", "nala (Nala)"))
 
 
 def test_markup_in_a_nickname_is_escaped_wherever_it_is_shown():
@@ -2398,8 +2424,9 @@ def test_the_new_session_dialog_asks_what_an_open_needs_and_offers_no_now_for_th
     document = page(fragments(idle(), view()), stale_after_s=30.0, nonce="n0nce", can_write=True)
 
     assert re.search(r'<div class="scrim" id="dlg-new"[^>]*hidden>', document)
+    assert 'id="dn-subject-k">animal</span>' in document and 'aria-labelledby="dn-subject-k"' in document
     for field, label in (
-        ("dn-subject", "animal"), ("dn-deployment", "deployment"), ("dn-view", "setup"),
+        ("dn-deployment", "deployment"), ("dn-view", "setup"),
         ("dn-left", "←cage at"), ("dn-id", "id"), ("dn-given", "given today, mL"),
     ):
         assert f'<label class="sub" for="{field}">{label}</label>' in document, field
@@ -2431,7 +2458,7 @@ def test_away_from_the_box_every_session_form_is_greyed():
     lan = page(fragments(_between(preflight=PREFLIGHT), view(can_write=False)), stale_after_s=30.0, nonce="n0nce")
 
     for control in (
-        "task-sel", "plan-sel", "run-trials", "dn-subject", "dn-deployment", "dn-view", "dn-left",
+        "task-sel", "plan-sel", "run-trials", "dn-deployment", "dn-view", "dn-left",
         "dn-id", "dn-given", "dn-ok", "end-return", "end-yes", "ret-at", "ret-yes",
         "amend-to", "amend-why", "amend-yes",
     ):
@@ -2465,6 +2492,12 @@ def test_away_from_the_box_every_session_button_in_a_fragment_is_greyed():
     ):
         assert any(needle in tag for tag in buttons), needle
     assert all(" disabled" in tag for tag in buttons)
+    # The New session dialog's animals, radios a frame writes (the rig readings review, I1): grayed
+    # as every control here, and on the https page until the sign-in.
+    for seen, said in ((lan, "disabled title="), (view(can_write=False, signin=True),
+                                                    "disabled data-signin title=")):
+        radios = re.findall(r'<input type="radio"[^>]*>', fragments(idle(), seen)["dn-subject"])
+        assert len(radios) == 2 and all(said in radio for radio in radios), radios
 
 
 def _function(name: str) -> str:
@@ -2494,6 +2527,12 @@ def test_a_frame_keeps_the_option_chosen_in_a_select():
     )
     assert 'if (id === "preflight") { restoreAcks(); restoreStarts(); }' in swap
     assert "if (option.value === value) { select.value = value; }" in _function("choose")
+    # The dialog's animals, radios since the rig readings review's I1: the one chosen kept, and its
+    # focus, once the sign-in has made the served radios usable again.
+    assert 'var animal = id === "dn-subject" ? animalChosen() : null;' in swap
+    shown = swap.index("node.innerHTML = html;")
+    assert swap.index("var animal") < shown < swap.index("applySignIn();", shown) < swap.index(
+        "if (animal) { chooseAnimal(animal, focused); }")
 
 
 def test_no_acknowledgement_outlives_the_run_or_the_task_it_was_ticked_for():
@@ -2545,7 +2584,7 @@ def test_a_new_session_is_sent_with_every_field_the_dialog_asks_as_typed():
 
     for field in (
         'session_id: el("dn-id").value.trim(),',
-        'animal: el("dn-subject").value,',
+        "animal: animalChosen(),",
         'deployment: el("dn-deployment").value,',
         'view: el("dn-view").value,',
         'departure: el("dn-left").value.trim(),',
@@ -2585,7 +2624,7 @@ def test_the_new_session_dialog_forgets_what_was_typed_once_the_session_it_sent_
     assert 'if (!shown || shown.getAttribute("data-session") !== pendingOpen) { return; }' in settle
     guard = settle.index('!== pendingOpen) { return; }')
     for cleared in ('el("dn-left").value = "";', 'el("dn-id").value = "";', 'el("dn-given").value = "";',
-                    'el("dn-subject").value = "";', "pendingOpen = null;"):
+                    "radio.checked = radio.defaultChecked;", "pendingOpen = null;"):
         assert cleared in settle and settle.index(cleared) > guard, cleared
     assert "pendingOpen" not in _function("onFrame"), "not on every frame"
 
@@ -4290,12 +4329,12 @@ def test_the_dialog_on_a_demo_service_offers_reference_alone_with_now_filled():
     (the browser's own test plays it)."""
     parts = fragments(idle(demo=True, gaze=True, animals=("A", "REFERENCE")), view())
 
-    assert parts["dn-subject"] == '<option value="REFERENCE">reference</option>'
+    assert parts["dn-subject"] == _picks(("REFERENCE", "REFERENCE"), attrs=" checked disabled")
     assert 'data-demo-service="1"' in parts["dn-demo"]
     assert "every session here is a demo, for REFERENCE alone" in parts["dn-demo"]
     assert 'id="dn-demo-box"' not in parts["dn-demo"]
     empty = fragments(idle(demo=True, animals=()), view())["dn-subject"]
-    assert empty == f'<option value="">{NO_REFERENCE}</option>'
+    assert empty == f'<span class="nm">{NO_REFERENCE}</span>'
     assert REFERENCE == service.REFERENCE
     fill = _script_between("  function fillDemo() {", "  function unfillDemo() {")
     assert 'var left = two(now.getHours()) + ":" + two(now.getMinutes());' in fill
@@ -4343,15 +4382,18 @@ def test_the_rig_pages_demo_box_is_grayed_without_reference_or_gaze_saying_why()
     https = box(idle(gaze=True, animals=_RIG_ANIMALS), view(can_write=False, signin=True))
     assert re.search(r'id="dn-demo-box"[^>]* disabled data-signin title=', https)
     # The rig's dialog keeps its animals, none chosen, the demo box beside them.
-    assert fragments(idle(gaze=True, animals=_RIG_ANIMALS), view())["dn-subject"].startswith(
-        '<option value="">choose the animal</option>')
+    rigs = fragments(idle(gaze=True, animals=_RIG_ANIMALS), view())["dn-subject"]
+    assert rigs == _picks(("A", "a"), ("REFERENCE", "REFERENCE")) and "checked" not in rigs
     changed = _script_between('    else if (e.target.id === "dn-demo-box") {',
                               '    else if (e.target.id === "task-sel") {')
     assert "if (demoBoxed) { fillDemo(); } else { unfillDemo(); }" in changed
     assert "lockSubject(demoBoxed);" in changed
     lock = _script_between("  function lockSubject(locked) {", "  function restoreDemoBox() {")
-    assert 'choose(subject, box.getAttribute("data-reference"));' in lock
-    assert "subject.disabled = true;" in lock
+    assert 'chooseAnimal(box.getAttribute("data-reference"), false);' in lock
+    assert "radio.disabled = true;" in lock and 'radio.setAttribute("data-demo-locked", "1");' in lock
+    # Unlocked, only the radios the lock disabled are the person's again: a demo service's
+    # `REFERENCE` is served disabled and stays so.
+    assert 'if (!radio.hasAttribute("data-demo-locked")) { return; }' in lock
 
 
 def test_a_stranded_demo_in_the_demo_folder_holds_up_only_demos_and_new_session_stays():

@@ -1289,7 +1289,7 @@ def test_a_member_opens_a_session_for_a_kind_and_accepts_the_warning_the_dialog_
     )))
     page.wait_for_selector('#dn-warnings [data-warn="default calibration"]', state="attached")
     page.click('[data-cmd="new"]')
-    page.select_option("#dn-subject", "A")
+    page.check(_ANIMAL.format("A"))
     page.select_option("#dn-deployment", "rig_fixed")
     page.select_option("#dn-kind", "training")
     page.fill("#dn-id", "s-1")
@@ -1307,9 +1307,20 @@ def _opens(rig) -> list:
     return [seen for seen in rig.dispatch.seen if isinstance(seen, OpenSession)]
 
 
+#: **The New session dialog's radio for one animal**, by its folder (the rig readings review, I1).
+_ANIMAL = '#dn-subject input[type="radio"][value="{}"]'
+
+#: The dialog's animal chosen, its folder or "" while none is, and whether every animal is locked.
+_ANIMAL_STATE = """() => {
+  const radios = Array.from(document.querySelectorAll('#dn-subject input[type="radio"]'));
+  const chosen = radios.find((radio) => radio.checked);
+  return [chosen ? chosen.value : '', radios.length > 0 && radios.every((radio) => radio.disabled)];
+}"""
+
+
 def _fill_open(page) -> None:
     page.click('[data-cmd="new"]')
-    page.select_option("#dn-subject", "A")
+    page.check(_ANIMAL.format("A"))
     page.select_option("#dn-deployment", "rig_fixed")
     page.select_option("#dn-kind", "training")
     page.fill("#dn-id", "s-1")
@@ -1358,6 +1369,32 @@ def test_the_new_session_dialog_scrolls_to_its_button_in_a_short_window(rig):
     assert taller, "the dialog must be taller than the window for this to test scrolling"
     page.click("#dn-ok")  # Playwright scrolls the button into view first
     rig.wait_for(lambda: _opens(rig))
+
+
+def test_the_dialogs_animals_are_radios_a_keyboard_chooses_and_a_frame_keeps_the_choice(rig):
+    """The rig readings review, I1: the New session dialog's animals are radios, every name whole.
+    Opened, the dialog focuses the first animal, none chosen; the arrow keys choose; a frame that
+    re-renders the animals (a Nickname added) keeps the one chosen, and its focus; the open sends
+    its folder."""
+    page = rig.browser_page()
+    _sign_in(page)
+    rig.hub.offer(idle(animals=("A", "B")))
+    page.wait_for_selector(_ANIMAL.format("B"), state="attached")
+    page.click('[data-cmd="new"]')
+    focused = "document.activeElement.matches('#dn-subject input') && document.activeElement.value"
+    assert page.evaluate(focused) == "A" and page.evaluate(_ANIMAL_STATE) == ["", False]
+    page.keyboard.press("ArrowDown")
+    assert page.evaluate(_ANIMAL_STATE) == ["B", False]
+    rig.hub.offer(idle(animals=("A", "B"), nicknames=(("B", "Bea"),)))
+    page.locator("#dn-subject", has_text="b (Bea)").wait_for()
+    assert page.evaluate(_ANIMAL_STATE) == ["B", False] and page.evaluate(focused) == "B"
+    page.select_option("#dn-deployment", "rig_fixed")
+    page.select_option("#dn-kind", "training")
+    page.fill("#dn-id", "s-1")
+    page.fill("#dn-left", "07:30")
+    page.click("#dn-ok")
+    rig.wait_for(lambda: _opens(rig))
+    assert _opens(rig)[0].animal == "B"
 
 
 # --- Plans (engine build C2b) ----------------------------------------------------------------
@@ -3170,7 +3207,7 @@ def test_a_demo_services_dialog_fills_now_offers_reference_and_opens_a_demo(demo
     stamps = {time.strftime("demo-%Y%m%d-%H%M%S", time.localtime(at))
               for at in range(math.floor(before), math.ceil(after) + 1)}
     assert given in stamps
-    assert page.input_value("#dn-subject") == "REFERENCE"
+    assert page.evaluate(_ANIMAL_STATE) == ["REFERENCE", True], "chosen, and fixed"
     # Edited, a fill is the person's: the dialog reopened keeps it, and refills one cleared.
     page.fill("#dn-id", given + "b")
     page.fill("#dn-left", "")
@@ -3197,13 +3234,13 @@ def test_the_rig_pages_demo_box_locks_reference_fills_now_and_opens_a_demo(demo_
     demo_box.hub.offer(idle(gaze=True, animals=("A", "REFERENCE")))
     page.goto(demo_box.url)
     page.click('[data-cmd="new"]')
-    assert page.input_value("#dn-subject") == "" and page.input_value("#dn-id") == ""
+    assert page.evaluate(_ANIMAL_STATE) == ["", False] and page.input_value("#dn-id") == ""
     page.check("#dn-demo-box")
-    assert page.input_value("#dn-subject") == "REFERENCE" and page.is_disabled("#dn-subject")
+    assert page.evaluate(_ANIMAL_STATE) == ["REFERENCE", True]
     assert re.fullmatch(r"demo-\d{8}-\d{6}", page.input_value("#dn-id"))
     assert re.fullmatch(r"\d{2}:\d{2}", page.input_value("#dn-left"))
     page.uncheck("#dn-demo-box")
-    assert not page.is_disabled("#dn-subject")
+    assert page.evaluate(_ANIMAL_STATE) == ["REFERENCE", False], "the person's again"
     assert page.input_value("#dn-id") == "" and page.input_value("#dn-left") == ""
     page.check("#dn-demo-box")
     page.select_option("#dn-deployment", "rig_fixed")
@@ -6800,11 +6837,15 @@ _HEAD_OVERLAPS = """() => {
   return found;
 }"""
 
-#: Whether the dialog's animal select lies inside the dialog.
-_SELECT_INSIDE = """() => {
-  const select = document.querySelector('#dn-subject').getBoundingClientRect();
+#: **The dialog's chosen animal, as shown**: its label's text, and whether the label lies inside
+#: the dialog. Its label is an ordinary element since the rig readings review's I1, so
+#: `_NAME_OVERRUNS` measures it as it measures every other name; a native select's face it could not.
+_CHOSEN_SHOWN = """() => {
+  const label = document.querySelector('#dn-subject input:checked').closest('label');
+  const box = label.getBoundingClientRect();
   const dialog = document.querySelector('#dlg-new .dialog').getBoundingClientRect();
-  return select.width > 0 && select.left >= dialog.left - 0.5 && select.right <= dialog.right + 0.5;
+  return [label.textContent, box.width > 0 && box.left >= dialog.left - 0.5 &&
+          box.right <= dialog.right + 0.5];
 }"""
 
 
@@ -6827,8 +6868,8 @@ def test_the_longest_names_are_never_cut_or_overlapping(rig):
     or overlaps and no name takes an ellipsis, at 1024, 1280 and 1440 wide: the head and the
     Configuration pane of a running session, a closed summary's pill, and with no session open the
     stranded banner, the Setup tab, *wl-works sees* (the ID, `subject`) and the New session dialog,
-    the long animal chosen; the head's cells overlap no other, and the dialog's select stays inside
-    the dialog. Through the wire, in a real browser: run with `WLX_BROWSER=webkit` too, for
+    the long animal chosen; the head's cells overlap no other, and the dialog's chosen animal is
+    shown whole, inside the dialog (its radio's label, since the review's I1). Through the wire, in a real browser: run with `WLX_BROWSER=webkit` too, for
     Safari."""
     shown = f"{LONGEST_FOLDER.lower()} ({LONGEST_NICKNAME})"
     names = [LONGEST_FOLDER.lower(), LONGEST_NICKNAME]
@@ -6867,6 +6908,5 @@ def test_the_longest_names_are_never_cut_or_overlapping(rig):
     rig.hub.offer(offered)
     page.locator("#banners", has_text="no session open").wait_for()
     page.click('[data-cmd="new"]')
-    page.select_option("#dn-subject", LONGEST_FOLDER)
-    assert page.evaluate("document.querySelector('#dn-subject').selectedOptions[0].text") == shown
-    measured(("#dlg-new", "#dlg-new .dialog"), (_SELECT_INSIDE, True))
+    page.check(_ANIMAL.format(LONGEST_FOLDER))
+    measured(("#dlg-new", "#dlg-new .dialog", "#dn-subject"), (_CHOSEN_SHOWN, [shown, True]))

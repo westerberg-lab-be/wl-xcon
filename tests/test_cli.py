@@ -1820,7 +1820,7 @@ def test_wlx_console_skips_a_drawn_but_counts_it_alive(zmq_cleanup, capsys):
     assert not runner.is_alive(), "wlx console never exited on the session's stop"
     assert result.get("exit_code") == 0, captured.err
     assert captured.out.startswith("DEMO  session 2027-01-14_01")
-    assert captured.out.count("animal reference") == 1, captured.out
+    assert captured.out.count("animal REFERENCE  ") == 1, captured.out
 
 
 # ---------------------------------------------------------------------------
@@ -4329,6 +4329,18 @@ def test_wlx_console_names_the_animal_by_its_id_and_nickname():
     assert "  animals: ziggy (Zi\ufffd[2J\ufffdSTOPPED: forged)" in forged.splitlines()
     assert "STRANDED: ziggy (Zi\ufffd[2J\ufffdSTOPPED: forged), session" in forged
     assert "animal ziggy (\ufffd)" in render(_telemetry(subject="Ziggy", nickname="\x9b"))
+    # Two folders giving one ID are each named with the folder too (the rig readings review, I2),
+    # the frame holding the listing a case-sensitive host gives, Task 1's stand-in; and the test
+    # monkey by its folder's spelling (the review, M1), as `service.REFERENCE` is spelled.
+    shared = render(idle(animals=("Ab1", "ab1", "Ziggy"), nicknames=(("ab1", "Abby"),),
+                         stranded=(Stranded("2027-01-13_01", "Ab1", 1_700_000_000.0),)))
+    assert "  animals: ab1 (folder Ab1), ab1 (Abby) · folder ab1, ziggy" in shared.splitlines()
+    assert "  STRANDED: ab1 (folder Ab1), session 2027-01-13_01, left its cage at" in shared
+    assert render(_telemetry(subject="REFERENCE", demo=True)).startswith(
+        "DEMO  session 2027-01-14_01  animal REFERENCE  trial ")
+    assert "  animals: REFERENCE" in render(idle(demo=True, animals=("REFERENCE",))).splitlines()
+    from wl_xcon import service as _service
+    assert cli.REFERENCE == _service.REFERENCE
 
 
 def test_the_terminal_console_reads_an_idle_frame_carrying_a_closed_summary():

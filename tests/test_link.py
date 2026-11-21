@@ -4596,24 +4596,26 @@ def test_schema_24_carries_the_departure_and_the_nickname_across_the_wire():
             decode(_repacked(frame, change))
 
 
-def test_a_schema_23_frame_is_refused_by_a_schema_24_reader(monkeypatch):
+def test_a_frame_of_the_schema_before_and_a_reader_of_it_refuse_each_other(monkeypatch):
     """The design §6: "a reader of 23 refuses 24 by name, and 24 refuses 23, for every shape" --
     a session's frame, an idle one and a demo's screen, each named before any other field is read
-    (`SchemaMismatch`), so a console never shows a frame with no departure as one with none."""
+    (`SchemaMismatch`), so a console never shows a frame with no departure as one with none.
+    Written through `link.SCHEMA - 1` and `link.SCHEMA` (the rig readings review, M4), so a later
+    bump renumbers it with the constant, as `test_health`'s Review Focus 5 test is written."""
     from wl_xcon import link as wire
 
+    now, before = wire.SCHEMA, wire.SCHEMA - 1
     shapes = (_telemetry(left_cage_at=1799913720.5, nickname="Ziggy Stardust"), _idle_24(),
               _drawn())
 
-    assert SCHEMA == 24
     for sent in shapes:
         with pytest.raises(SchemaMismatch,
-                           match="carried schema 23 and this console reads schema 24"):
-            decode(encode(replace(sent, schema=23)))
-    monkeypatch.setattr(wire, "SCHEMA", 23)
+                           match=f"carried schema {before} and this console reads schema {now}"):
+            decode(encode(replace(sent, schema=before)))
+    monkeypatch.setattr(wire, "SCHEMA", before)
     for sent in shapes:
         with pytest.raises(SchemaMismatch,
-                           match="carried schema 24 and this console reads schema 23"):
+                           match=f"carried schema {now} and this console reads schema {before}"):
             decode(encode(sent))
 
 

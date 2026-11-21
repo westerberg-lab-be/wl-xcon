@@ -774,8 +774,8 @@ approved by the PI 2026-11-21).
   value), `subject`, `session_kind` and `out_since`, each read by key. The display line `"<id> · <subject> · <task>"`
   is gone, and with no session open `session` is absent, never a sentence.
 - **`session_kind` is accepted** under that name, with the values `training`, `piloting` and `recording`.
-- **`task` is a reading of its own**, the task file's path, or `no run yet` before the session's first run. It is
-  for display.
+- **`task` is a contract key wl.works may read; it attaches nothing.** Its value is the task file's path, or
+  `no run yet` before the session's first run.
 - **`subject` is the animal ID, and the Nickname is never sent.** On the PI's ruling of 2026-11-21, an animal has
   two names: the animal ID, at most 8 lowercase letters or digits, which is element-animal's `subject`,
   wl-preproc's subject and wl.works' `rigName`, derived on the rig from the animal's folder name lowercased; and a

@@ -350,9 +350,14 @@ def _animal(folder: str, frame: Telemetry | Idle) -> str:
     Stardust)`, or the ID alone (`animals.shown`). The Nickname is the frame's own: a session's
     (`Telemetry.nickname`), for the session's animal, the one `folder` a session's frame is asked
     about; an idle frame's for each animal it offers (`Idle.nicknames`), and a folder it gives none
-    for is named by its ID."""
-    nickname = dict(frame.nicknames).get(folder) if isinstance(frame, Idle) else frame.nickname
-    return _e(_names.shown(folder, nickname))
+    for is named by its ID. An idle frame's folder whose ID another offered folder gives is named
+    with its folder too, `ab1 (folder Ab1)` (the rig readings review, I2), and the test monkey
+    `REFERENCE` by its folder's spelling, as the dialog's demo line names it (the review, M1)."""
+    if isinstance(frame, Idle):
+        nickname, offered = dict(frame.nicknames).get(folder), frame.animals
+    else:
+        nickname, offered = frame.nickname, ()
+    return _e(_names.shown(folder, nickname, offered, as_folder=folder == REFERENCE))
 
 
 def _num(value: object) -> str:
@@ -874,19 +879,41 @@ def _plans(frame: Telemetry | Idle | None) -> str:
     return "".join(option(name, f"plan {name}") for name in preflight.plans) + option("", PLAIN_RUN)
 
 
-def _options(names, none: str, choose: str | None = None, shown=None) -> str:
+def _options(names, none: str) -> str:
     """A select's options, one per name, or one empty option saying why there is none.
     A frame re-renders them; the page's script keeps the option a person chose (the
-    b3a-2 plan, decision 11). With `choose`, an empty option saying it comes first, so
-    nothing is chosen until a person chooses: the *New session* dialog's subject, which
-    had silently become the first animal once the last session closed (the b3a-2 final
-    review, I1). With `shown`, each option's text is `shown(name)`, already escaped, its value
-    still the name: the dialog's animals, sent by their folder and named by `_animal`."""
+    b3a-2 plan, decision 11)."""
     if not names:
         return f'<option value="">{_e(none)}</option>'
-    first = "" if choose is None else f'<option value="">{_e(choose)}</option>'
-    said = shown or _e
-    return first + "".join(f'<option value="{_e(name)}">{said(name)}</option>' for name in names)
+    return "".join(f'<option value="{_e(name)}">{_e(name)}</option>' for name in names)
+
+
+def _animal_choices(frame: Idle | None, view: View) -> str:
+    """**The New session dialog's animals, as radios** (the rig readings review, I1): one per
+    offered folder, its label the animal as the page names it (`_animal`), wrapped wherever it must
+    be, so no name is ever cut; its value the folder, which an open sends. A native select showed
+    its chosen name on one line and cut a long one (a 64-character ID and Nickname), and no test
+    could see inside it. **None is chosen until a person chooses** (the b3a-2 final review, I1: the
+    subject had silently become the first animal once the last session closed); the page's script
+    keeps the one chosen across a frame's re-render, as it keeps a select's (decision 11).
+
+    A demo service offers `REFERENCE` alone, checked and disabled, since a demo there is for it
+    alone (demo mode §4.1); with no `REFERENCE` folder, and with no idle frame, a line says why
+    there is none to choose."""
+    if frame is None:
+        return f'<span class="nm">{_e("no animal offered")}</span>'
+    if frame.demo:
+        names = tuple(name for name in frame.animals if name == REFERENCE)
+        none, attrs = NO_REFERENCE, " checked disabled"
+    else:
+        names, none, attrs = frame.animals, "no animal offered", _gate(view)
+    if not names:
+        return f'<span class="nm">{_e(none)}</span>'
+    return "".join(
+        f'<label class="pick"><input type="radio" name="dn-subject" value="{_e(name)}"{attrs}>'
+        f"<span>{_animal(name, frame)}</span></label>"
+        for name in names
+    )
 
 
 def _pf_state(frame: Telemetry | Idle | None) -> tuple[str, str]:
@@ -4368,13 +4395,7 @@ def _idle(frame: Idle, view: View) -> dict[str, str]:
     panes["demo-under"] = _demo_under(frame)
     panes["dn-demo"] = _dn_demo(frame, view)
     # A demo service offers `REFERENCE` alone, chosen (demo mode §4.1); a rig its animals.
-    panes["dn-subject"] = (
-        _options(tuple(name for name in frame.animals if name == REFERENCE), NO_REFERENCE,
-                 shown=lambda name: _animal(name, frame))
-        if frame.demo
-        else _options(frame.animals, "no animal offered", "choose the animal",
-                      shown=lambda name: _animal(name, frame))
-    )
+    panes["dn-subject"] = _animal_choices(frame, view)
     panes["warnings"] = _warnings_pane(frame)
     panes["dn-warnings"] = _dn_warnings(frame, view)
     return panes
@@ -4418,7 +4439,7 @@ def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
         "end": _end(frame),
         "demo-under": _demo_under(frame),
         "dn-demo": "",
-        "dn-subject": _options((), "no animal offered"),
+        "dn-subject": _animal_choices(None, view),
         "dn-warnings": "",
     }
 
@@ -4886,10 +4907,19 @@ button.pill { border: 0; cursor: pointer; }
 .dialog .grid { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; }
 .dialog .end { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .dialog .field, .dialog select { width: 100%; border-radius: 3px; font: inherit; }
-/* A select keeps a chosen name too long for it inside itself: WebKit counted the animal's whole
-   name (a 64-character ID and Nickname) past the select, and the dialog's scrim then scrolled
-   across in Safari (the rig readings design §4.2, "Polish"). */
+/* A select keeps a chosen option too long for it inside itself: WebKit counted a long option's
+   whole text past the select, and the dialog's scrim then scrolled across in Safari (the rig
+   readings build's Task 4, found with the animal's name; the animals are radios since its review,
+   I1). Kept for the dialog's other selects, whose options are short today. */
 .dialog select { overflow: hidden; }
+/* The animals, one radio each, every name whole: a long one wraps under its own first line. */
+.dialog .grid > .top { align-self: start; padding-top: 5px; }
+.picks { display: grid; gap: 2px; min-width: 0; border: 1px solid var(--rule); border-radius: 3px; padding: 3px 8px; background: var(--surface); }
+.pick { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; min-width: 0; cursor: pointer; }
+.pick > input { flex: none; margin: 0; }
+.pick > span { min-width: 0; overflow-wrap: anywhere; }
+.pick:has(> input:disabled) { cursor: default; }
+.picks > .nm { padding: 2px 0; }
 #amend-to, #ret-at { width: 13em; }
 #end-return { width: 32ch; }
 #amend-why { width: min(28em, 50vw); }
@@ -7507,10 +7537,16 @@ _SCRIPT = """
     var node = el(id);
     // The plan picker shows the plan its pre-flight was taken for, so a frame's choice stands.
     var chosen = node && node.tagName === "SELECT" && id !== "plan-sel" ? node.value : null;
+    // The dialog's animals are radios (the rig readings review, I1): the one chosen stays chosen,
+    // and focused, while it is still offered.
+    var animal = id === "dn-subject" ? animalChosen() : null;
+    var focused = id === "dn-subject" && node !== null && node.contains(document.activeElement);
     if (node) { node.innerHTML = html; }
     if (chosen !== null) { choose(node, chosen); }
     // Before the hooks: `holdReward` must see a button as the sign-in leaves it.
     applySignIn();
+    // After it: a radio is served grayed on the https page until the sign-in makes it usable.
+    if (animal) { chooseAnimal(animal, focused); }
     if (id === "controls") { holdReward(); }
     if (id === "preflight") { restoreAcks(); restoreStarts(); }
     if (id === "rt-train") { restoreWidening(); }
@@ -7550,6 +7586,23 @@ _SCRIPT = """
       if (option.value === value) { select.value = value; }
     });
   }
+  // The New session dialog's animals, radios whose values are the folders (the rig readings
+  // review, I1): the folder chosen, or "" while none is.
+  function animalRadios() {
+    return el("dn-subject").querySelectorAll('input[type="radio"]');
+  }
+  function animalChosen() {
+    var radio = el("dn-subject").querySelector('input[type="radio"]:checked');
+    return radio ? radio.value : "";
+  }
+  // The radio for `value` chosen, and focused when `focus`, while it is offered; none otherwise.
+  function chooseAnimal(value, focus) {
+    Array.prototype.forEach.call(animalRadios(), function (radio) {
+      if (radio.value !== value) { return; }
+      radio.checked = true;
+      if (focus) { radio.focus(); }
+    });
+  }
   function settleOpen() {
     // The b3a-2 final review, I1: once the page shows the session it sent open -- the
     // Summary's *end session* names it -- the New session dialog forgets what was typed
@@ -7561,7 +7614,8 @@ _SCRIPT = """
     el("dn-left").value = "";
     el("dn-id").value = "";
     el("dn-given").value = "";
-    el("dn-subject").value = "";
+    // Each animal as it was served: none chosen on a rig, a demo service's REFERENCE chosen.
+    Array.prototype.forEach.call(animalRadios(), function (radio) { radio.checked = radio.defaultChecked; });
     el("dn-deployment").value = "";
     el("dn-kind").value = "";
     if (el("dn-accept")) { el("dn-accept").checked = false; }
@@ -7979,16 +8033,20 @@ _SCRIPT = """
     demoFilled = { left: "", id: "" };
   }
   function lockSubject(locked) {
-    var subject = el("dn-subject");
     var box = el("dn-demo-box");
     if (locked && box) {
-      choose(subject, box.getAttribute("data-reference"));
-      subject.disabled = true;
-      subject.setAttribute("data-demo-locked", "1");
-    } else if (subject.hasAttribute("data-demo-locked")) {
-      subject.removeAttribute("data-demo-locked");
-      subject.disabled = signinPage ? !(signedIn() && confirmed) : !canWrite;
+      chooseAnimal(box.getAttribute("data-reference"), false);
+      Array.prototype.forEach.call(animalRadios(), function (radio) {
+        radio.disabled = true;
+        radio.setAttribute("data-demo-locked", "1");
+      });
+      return;
     }
+    Array.prototype.forEach.call(animalRadios(), function (radio) {
+      if (!radio.hasAttribute("data-demo-locked")) { return; }
+      radio.removeAttribute("data-demo-locked");
+      radio.disabled = signinPage ? !(signedIn() && confirmed) : !canWrite;
+    });
   }
   function restoreDemoBox() {
     var box = el("dn-demo-box");
@@ -8273,7 +8331,10 @@ _SCRIPT = """
     // A demo's departure and id, the clock's now (demo mode §4.1): every session on a demo
     // service, the demo box's on a rig.
     if (demoService() || demoTicked()) { fillDemo(); }
-    el("dn-subject").focus();
+    // The animal chosen, or the first that can be; with none to choose, the deployment.
+    var radios = Array.prototype.filter.call(animalRadios(), function (radio) { return !radio.disabled; });
+    var first = radios.filter(function (radio) { return radio.checked; })[0] || radios[0];
+    (first || el("dn-deployment")).focus();
   }
   function openSession() {
     var given = el("dn-given").value.trim();
@@ -8285,7 +8346,7 @@ _SCRIPT = """
     var request = {
       kind: "open",
       session_id: el("dn-id").value.trim(),
-      animal: el("dn-subject").value,
+      animal: animalChosen(),
       deployment: el("dn-deployment").value,
       view: el("dn-view").value,
       session_kind: el("dn-kind").value,
@@ -9120,7 +9181,7 @@ def page(
     <h2 id="dn-h">New session</h2>
     <div id="dn-demo">{p['dn-demo']}</div>
     <div class="grid">
-      <label class="sub" for="dn-subject">animal</label><select id="dn-subject"{off}>{p['dn-subject']}</select>
+      <span class="sub top" id="dn-subject-k">animal</span><div class="picks" id="dn-subject" role="radiogroup" aria-labelledby="dn-subject-k">{p['dn-subject']}</div>
       <label class="sub" for="dn-deployment">deployment</label><select id="dn-deployment" required{off}><option value="">choose the deployment</option><option value="rig_fixed">head-fixed</option><option value="rig_chaired">chaired</option></select>
       <label class="sub" for="dn-view">setup</label><select id="dn-view"{off}><option value="direct">direct view</option><option value="stereoscope">stereoscope</option></select>
       <label class="sub" for="dn-kind">for</label><select id="dn-kind"{off}><option value="">choose what this session is for</option><option value="training">training</option><option value="piloting">piloting</option><option value="recording">recording</option></select>

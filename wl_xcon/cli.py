@@ -833,6 +833,19 @@ def _printable(text: str) -> str:
     )
 
 
+#: **The test monkey's folder**: `service.REFERENCE`, which this module does not import where it
+#: loads (`service` imports it); `tests/test_cli.py` holds the two equal.
+REFERENCE = "REFERENCE"
+
+
+def _animal(folder: str, nickname: str | None, offered: tuple[str, ...] = ()) -> str:
+    """How the terminal names an animal, as the page does (`web._animal`; the design §10): its ID
+    then its Nickname, `animals.shown`; with its folder too when another `offered` folder gives its
+    ID (the rig readings review, I2); the test monkey by its folder's spelling, `REFERENCE` (the
+    review, M1). Wire text, so through `_printable`."""
+    return _printable(_names.shown(folder, nickname, offered, as_folder=folder == REFERENCE))
+
+
 def _moment(at: object) -> str:
     """A wire instant as this host's local date, minute and zone, or `an unknown time`
     for one it cannot show -- never a crash of the screen."""
@@ -883,7 +896,7 @@ def _render_idle(frame: _link.Idle) -> str:
     then a question owed, what a session may be opened with, and the refusals. A demo
     service's says DEMO first (schema 21)."""
     lines = [(DEMO_TAG if frame.demo else "") + "no session open  (wlx taskd, idle)"]
-    # Each animal named as the page names it, its ID then its Nickname (`animals.shown`).
+    # Each animal named as the page names it, its ID then its Nickname (`_animal`).
     nicknames = dict(frame.nicknames)
     for found in frame.stranded:
         if found.demo_folder:
@@ -901,7 +914,7 @@ def _render_idle(frame: _link.Idle) -> str:
                 f"animal's return recorded"
             )
         else:
-            animal = _printable(_names.shown(found.subject, nicknames.get(found.subject)))
+            animal = _animal(found.subject, nicknames.get(found.subject), frame.animals)
             lines.append(
                 f"  STRANDED: {animal}, session "
                 f"{_printable(found.session_id)}, left its cage at {_moment(found.left_at)}, "
@@ -917,7 +930,7 @@ def _render_idle(frame: _link.Idle) -> str:
         lines.append(_question_line(frame.question))
     lines.append(
         f"  animals: "
-        f"{', '.join(_printable(_names.shown(a, nicknames.get(a))) for a in frame.animals) or 'none'}"
+        f"{', '.join(_animal(a, nicknames.get(a), frame.animals) for a in frame.animals) or 'none'}"
     )
     lines.append(
         f"  tasks offered: {', '.join(_printable(t) for t in frame.offered_tasks) or 'none'}"
@@ -1064,7 +1077,7 @@ def render(frame: _link.Telemetry | _link.Idle) -> str:
     lines = [
         (DEMO_TAG if frame.demo else "")
         + f"session {_printable(frame.session_id)}  "
-        f"animal {_printable(_names.shown(frame.subject, frame.nickname))}  "
+        f"animal {_animal(frame.subject, frame.nickname)}  "
         f"trial {frame.trial_index}  "
         f"block {'none yet' if frame.block is None else _printable(frame.block)}",
     ]

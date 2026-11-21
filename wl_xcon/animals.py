@@ -82,6 +82,19 @@ class Nickname:
     why: str | None
 
 
+def _bidi_control(ch: str) -> bool:
+    """Whether `ch` opens or closes a bidirectional embedding, override or isolate: U+202A-U+202E
+    and U+2066-U+2069, the set `cli._printable` replaces for the terminal. **Those, not every
+    format character** (the rig readings review, M2): each of these reorders the text after it
+    until its terminator or the paragraph's end, so in a Nickname it would reorder the rest of a
+    welfare sentence (`ziggy (Zig...gy) left its cage at 09:02 in session ...`), the departure
+    time and the session's id among it. The other format characters are ordinary in a person's
+    name and touch only their neighbors: U+200D and U+200C (joiners, in emoji and in Persian or
+    Hindi spelling), U+200E and U+200F (marks, with no scope to run on), U+00AD (a soft hyphen),
+    an emoji flag's tag characters."""
+    return 0x202A <= ord(ch) <= 0x202E or 0x2066 <= ord(ch) <= 0x2069
+
+
 def _broken(text: str) -> str | None:
     """Why `text` is not a Nickname, or `None` when it is one."""
     for at, ch in enumerate(text, start=1):
@@ -90,6 +103,9 @@ def _broken(text: str) -> str | None:
         if unicodedata.category(ch) in ("Cc", "Zl", "Zp"):
             return (f"it holds a control character or a line break (U+{ord(ch):04X}, character "
                     f"{at}), and a Nickname is one line of text")
+        if _bidi_control(ch):
+            return (f"it holds a bidirectional control character (U+{ord(ch):04X}, character "
+                    f"{at}), which would reorder the words shown after it")
     if len(text) > NICKNAME_MAX_LEN:
         return f"it is {len(text)} characters, past {NICKNAME_MAX_LEN}"
     return None
@@ -136,8 +152,20 @@ def read_nickname(folder: Path) -> Nickname:
     return Nickname(None, why) if why is not None else Nickname(text, None)
 
 
-def shown(folder: str, nickname: str | None) -> str:
+def shown(folder: str, nickname: str | None, offered: tuple[str, ...] = (), *,
+          as_folder: bool = False) -> str:
     """How the console names the animal (the design §4.2, "Show both"): its ID, then its Nickname
-    in parentheses, `ziggy (Ziggy Stardust)`; with no Nickname, the ID alone."""
-    given = animal_id(folder)
-    return f"{given} ({nickname})" if nickname else given
+    in parentheses, `ziggy (Ziggy Stardust)`; with no Nickname, the ID alone.
+
+    - **When another of the `offered` folders gives the same ID**, the folder is named too
+      (the rig readings review, I2): `ab1 (folder Ab1)`, or with a Nickname
+      `ab1 (Nickname) · folder Ab1`. Two folders `Ab1/` and `ab1/` (a case-sensitive host's) would
+      otherwise both read `ab1`, at the moment one of them is chosen for a session.
+    - **`as_folder`** names it by the folder's own spelling in place of its ID: the test monkey
+      `REFERENCE`, which is no animal of wl.works' and whose folder gives no ID (the review, M1);
+      its caller says which folder that is."""
+    given = folder if as_folder else animal_id(folder)
+    named = f"{given} ({nickname})" if nickname else given
+    if not any(other != folder and animal_id(other) == animal_id(folder) for other in offered):
+        return named
+    return f"{named} · folder {folder}" if nickname else f"{given} (folder {folder})"
