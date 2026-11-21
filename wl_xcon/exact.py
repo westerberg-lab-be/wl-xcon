@@ -23,6 +23,8 @@ frames come from it, and analysis rebuilds any recorded frame from it.
    backwards. A pixel the panel cannot make is clipped, each weight to [0, 1], and `shown` gives
    the light the clipped levels make (the PI, 2026-10-11, XC-352's A20: "a warning, and the
    drawer records the light actually shown beside the one asked for").
+6. Round the levels to the output's codes (`codes`, 10 bits): what the display process (engine
+   build E) is held to within one code.
 """
 
 from __future__ import annotations
@@ -318,6 +320,22 @@ def shown(image, calibration):
     log's (engine builds E and F); `check`'s warning names it for each light it can see."""
     primaries, weights = _weights(image, calibration)
     return (np.clip(weights, 0.0, 1.0) @ primaries.T).reshape(np.shape(image))
+
+
+def codes(levels, bits=10):
+    """**Output levels as the output's codes**: each of `levels` (`output_levels`' fractions of full
+    scale, 0 to 1) times the largest code, `2**bits − 1`, rounded to the nearest code (a half to the
+    even one, as `np.rint` rounds), as uint16. **The definition the display's codes are held to**
+    (engine build E; its design §6.1: "round(exact.output_levels(exact.draw(...)) × 1023)", within one
+    code of every channel of every pixel). A level that is not a number, or lies outside [0, 1],
+    names no code and is refused: `output_levels` never gives one."""
+    if isinstance(bits, bool) or not isinstance(bits, int) or not 1 <= bits <= 16:
+        raise ValueError(f"an output's codes are 1 to 16 bits wide, not {bits!r}")
+    levels = np.asarray(levels, dtype=float)
+    if not np.isfinite(levels).all() or (levels < 0.0).any() or (levels > 1.0).any():
+        raise ValueError("an output level outside [0, 1], or one that is not a number, names no "
+                         "code; output_levels gives each within [0, 1]")
+    return np.rint(levels * (2 ** bits - 1)).astype(np.uint16)
 
 
 def inverse_transfer(transfer, weights):

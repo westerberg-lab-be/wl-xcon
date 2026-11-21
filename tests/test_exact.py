@@ -643,3 +643,21 @@ def test_a_weight_past_full_drive_beyond_the_tolerance_is_clipped_to_full_drive(
 
     assert exact.output_levels(image, panel)[0, 0].tolist() == [1.0, 1.0, 1.0]
     assert exact.shown(image, panel)[0, 0] == pytest.approx(_full(panel))
+
+
+def test_codes_round_each_level_to_the_nearest_of_the_outputs_codes():
+    """`exact.codes`, the definition the display's codes are held to (engine build E): each level
+    times the largest code, rounded to the nearest (a half to the even code, as `np.rint`), uint16;
+    a level outside [0, 1] or not a number names no code."""
+    levels = np.array([[0.0, 0.5 / 1023, 1.5 / 1023], [0.49 / 1023, 1022.6 / 1023, 1.0]])
+    got = exact.codes(levels)
+    assert got.dtype == np.uint16
+    assert got.tolist() == [[0, 0, 2], [0, 1023, 1023]]
+    assert exact.codes(np.array([0.5, 1.0]), bits=8).tolist() == [128, 255]
+    assert exact.codes(np.array([127.5 / 255]), bits=8).tolist() == [128]
+    for bad in (np.array([1.0 + 1e-9]), np.array([-1e-12]), np.array([np.nan])):
+        with pytest.raises(ValueError, match="names no code"):
+            exact.codes(bad)
+    for bits in (0, 17, True, 10.0):
+        with pytest.raises(ValueError, match="1 to 16 bits"):
+            exact.codes(levels, bits=bits)

@@ -22,5 +22,5 @@ part 2).
   Khronos `vk.xml` by `tools/gen_layout_check.py`). Run from a text console as `RUN-ME.txt` says; it
   refuses cleanly while a desktop holds the display.
 
-Crates: `ash` 0.38.0 and `naga` 30.0.1 (MIT OR Apache-2.0), listed in ADR-0004's inventory as
-spike-only.
+Crates: `ash` 0.38.0 and `naga` 30.0.1 (MIT OR Apache-2.0), listed in ADR-0004's inventory; since build
+E's Task 3 the display process (`display/gpu/`) uses them too (`naga` 30.0.2, at build time).

@@ -168,11 +168,23 @@ def pytest_collection_modifyitems(config, items):
                                      "can_run": can_run}
 
 
+def _display_devices() -> list:
+    """The Vulkan devices `tests/_display_match.py` drew on in this process, `[name, type]` each."""
+    helper = sys.modules.get("_display_match")
+    return sorted([list(device) for device in getattr(helper, "DEVICES", ())])
+
+
+_DISPLAY_DEVICES = pytest.StashKey[list]()
+
+
 def pytest_sessionfinish(session):
-    """An xdist worker hands its counts to the controller, which collected nothing itself."""
+    """An xdist worker hands its counts, and the devices its display_gpu tests drew on, to the
+    controller, which collected nothing itself."""
     workeroutput = getattr(session.config, "workeroutput", None)
     if workeroutput is not None and _DISPLAY_COUNTS in session.config.stash:
         workeroutput["wlx_display_counts"] = session.config.stash[_DISPLAY_COUNTS]
+    if workeroutput is not None:
+        workeroutput["wlx_display_devices"] = _display_devices()
 
 
 @pytest.hookimpl(optionalhook=True)
@@ -182,9 +194,19 @@ def pytest_testnodedown(node, error):
     counts = getattr(node, "workeroutput", {}).get("wlx_display_counts")
     if counts is not None:
         node.config.stash[_DISPLAY_COUNTS] = counts
+    devices = node.config.stash.get(_DISPLAY_DEVICES, [])
+    for device in getattr(node, "workeroutput", {}).get("wlx_display_devices", []):
+        if device not in devices:
+            devices.append(device)
+    node.config.stash[_DISPLAY_DEVICES] = devices
 
 
 def pytest_terminal_summary(terminalreporter, config):
+    # **Which device the GPU's codes came from** (build E's Task 3): a software device's match is
+    # development evidence; the rig's GPU's is checked on wh-dws0.
+    devices = sorted(config.stash.get(_DISPLAY_DEVICES, []) + _display_devices())
+    for name, kind in dict.fromkeys(tuple(device) for device in devices):
+        terminalreporter.write_line(f"display_gpu tests drew on: {name} ({kind})")
     counts = config.stash.get(_DISPLAY_COUNTS, None)
     if counts is None:
         return
