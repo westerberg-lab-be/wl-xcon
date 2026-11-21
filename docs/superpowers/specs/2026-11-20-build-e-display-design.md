@@ -1,6 +1,6 @@
 # Build E: the display process — design
 
-**Status:** draft for the PI's review, 2026-11-20. Branch `build-e`, from `console-build-2026-11-17` at `08beec89`.
+**Status:** approved by the PI, 2026-11-20 ("1", with a 500 Hz stretch condition, §9.1). Branch `build-e`, from `console-build-2026-11-17` at `08beec89`.
 **Supersedes nothing; implements** the engine design's build E (`docs/superpowers/specs/2026-10-07-engine-design.md`,
 "the spec" below), §3, §6–§8, §10, §11, §24's line E. Recon with file:line sources:
 `.superpowers/brainstorm/build-e-recon.md` (main checkout, git-ignored).
@@ -194,6 +194,13 @@ controller's calls from his stated principles, marked as such.
    frame block, and the GPU's draw — **measured to fit inside 4.17 ms (the rig's 240 Hz frame) at least 99.9% of the
    time**. A miss of either stops the build and reports before anything is changed. Both are measurements committed
    under `docs/measurements/wh-dws0/` with their script; neither is claimed beyond what was measured.
+   **Stretch: 500 Hz** (the PI, approving this design, 2026-11-20: "can we have a stretch condition for the refresh?
+   i would love if it can do 500 hz in prep for faster monitors down the road"). The same proof also reports the share
+   of frames whose work fits inside **2.0 ms** (a 500 Hz frame). This is a stretch target, not a pass mark: missing it
+   does not stop the build, but the report says where the time goes. And nothing in the design may cap the rate: the
+   frame period comes from the reported mode (§5.6), the report ring and every per-frame buffer are sized from it, no
+   240 Hz constant survives in the display or the rig service, and the match tests and the protocol tests run at a
+   500 Hz frame period as well as 240 and 120. No 500 Hz panel is driven in this build; none is on hand.
 2. **The desktop's use** (the PI: "Install + test while you work"): the build may install the rig software (this
    repository, wl-preproc, wl-xtasks and a Python environment) in its own folder on wh-dws0, and run the GPU's
    off-screen tests over SSH while the PI is logged in (they never touch his screen). Only the on-screen proof needs the
