@@ -1388,6 +1388,10 @@ def test_the_dialogs_animals_are_radios_a_keyboard_chooses_and_a_frame_keeps_the
     rig.hub.offer(idle(animals=("A", "B"), nicknames=(("B", "Bea"),)))
     page.locator("#dn-subject", has_text="b (Bea)").wait_for()
     assert page.evaluate(_ANIMAL_STATE) == ["B", False] and page.evaluate(focused) == "B"
+    # Its radios and checkboxes in the page's accent, as its *open session* button, in both themes.
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        assert page.evaluate(_UNACCENTED) == [], scheme
     page.select_option("#dn-deployment", "rig_fixed")
     page.select_option("#dn-kind", "training")
     page.fill("#dn-id", "s-1")
@@ -6849,6 +6853,38 @@ _CHOSEN_SHOWN = """() => {
 }"""
 
 
+#: **Each command-line flag shown in the New session dialog, and those broken across lines**: a
+#: line breaks after a hyphen, and the demo line's note read "under --" over "subjects" (the rig
+#: readings review's fixes). Measured on the text itself, by a range over each flag, whatever holds
+#: it: `[flags shown, flags whose characters lie on more than one line]`.
+_FLAGS_BROKEN = """() => {
+  const walker = document.createTreeWalker(document.querySelector('#dlg-new .dialog'), NodeFilter.SHOW_TEXT);
+  const broken = [];
+  let flags = 0;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    for (const match of node.textContent.matchAll(/--[A-Za-z][A-Za-z0-9-]*/g)) {
+      const range = document.createRange();
+      range.setStart(node, match.index);
+      range.setEnd(node, match.index + match[0].length);
+      const tops = new Set(Array.from(range.getClientRects()).filter((r) => r.width > 0).map((r) => Math.round(r.top)));
+      if (tops.size === 0) { continue; }
+      flags += 1;
+      if (tops.size > 1) { broken.push(match[0]); }
+    }
+  }
+  return [flags, broken];
+}"""
+
+#: Each of the New session dialog's radios and checkboxes not in the page's accent, the color of
+#: its *open session* button (the rig readings review's fixes).
+_UNACCENTED = """() => {
+  const accent = getComputedStyle(document.querySelector('#dn-ok')).backgroundColor;
+  return Array.from(document.querySelectorAll('#dlg-new input[type="radio"], #dlg-new input[type="checkbox"]'))
+    .filter((input) => getComputedStyle(input).accentColor !== accent)
+    .map((input) => (input.id || input.value) + ': ' + getComputedStyle(input).accentColor + ' not ' + accent);
+}"""
+
+
 def _named_frames():
     """The longest names on a running frame, a closed summary, a stranded animal's idle frame and
     an idle frame whose New session dialog can open, each through the wire."""
@@ -6909,4 +6945,6 @@ def test_the_longest_names_are_never_cut_or_overlapping(rig):
     page.locator("#banners", has_text="no session open").wait_for()
     page.click('[data-cmd="new"]')
     page.check(_ANIMAL.format(LONGEST_FOLDER))
-    measured(("#dlg-new", "#dlg-new .dialog", "#dn-subject"), (_CHOSEN_SHOWN, [shown, True]))
+    # The note under the demo box names `--demo-root` and `--subjects`: each kept on one line.
+    measured(("#dlg-new", "#dlg-new .dialog", "#dn-subject"), (_CHOSEN_SHOWN, [shown, True]),
+             (_FLAGS_BROKEN, [2, []]))

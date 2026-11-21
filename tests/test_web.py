@@ -4334,7 +4334,7 @@ def test_the_dialog_on_a_demo_service_offers_reference_alone_with_now_filled():
     assert "every session here is a demo, for REFERENCE alone" in parts["dn-demo"]
     assert 'id="dn-demo-box"' not in parts["dn-demo"]
     empty = fragments(idle(demo=True, animals=()), view())["dn-subject"]
-    assert empty == f'<span class="nm">{NO_REFERENCE}</span>'
+    assert empty == '<span class="nm">no REFERENCE folder under <span class="flag">--subjects</span></span>'
     assert REFERENCE == service.REFERENCE
     fill = _script_between("  function fillDemo() {", "  function unfillDemo() {")
     assert 'var left = two(now.getHours()) + ":" + two(now.getMinutes());' in fill
@@ -4349,6 +4349,20 @@ def test_the_dialog_on_a_demo_service_offers_reference_alone_with_now_filled():
     document = page(parts, stale_after_s=30.0, nonce="n", can_write=True)
     assert document.index('<div id="dn-demo">') < document.index('id="dn-subject"')
     assert fragments(frame(), view())["dn-demo"] == ""
+
+
+def test_a_flag_in_the_dialogs_notes_is_kept_on_one_line():
+    """The rig readings review's fixes (the PI's "i hate unpolished elements"): a line breaks after
+    a hyphen, so the dialog's note read "no REFERENCE folder under --" over "subjects". Each flag in
+    the dialog's notes is held in a span that never wraps (`_flagged`, the browser test measures
+    it), and the rest of the note is escaped as every text."""
+    from wl_xcon.web import _CSS, _flagged
+
+    assert _flagged("no --demo-root; under --subjects") == (
+        'no <span class="flag">--demo-root</span>; under <span class="flag">--subjects</span>')
+    assert _flagged("a <b> & --x-y") == 'a &lt;b&gt; &amp; <span class="flag">--x-y</span>'
+    assert _flagged("no flag - here -- or -1") == "no flag - here -- or -1"
+    assert ".flag { white-space: nowrap; }" in _CSS
 
 
 def test_the_rig_pages_demo_box_is_grayed_without_reference_or_gaze_saying_why():
@@ -4374,7 +4388,9 @@ def test_the_rig_pages_demo_box_is_grayed_without_reference_or_gaze_saying_why()
         grayed = box(idle(gaze=gaze, animals=animals))
         assert re.search(r'id="dn-demo-box" data-reference="REFERENCE" disabled title="'
                          + re.escape(html.escape(why, quote=True)) + '">', grayed), why
-        assert f'<span class="sub" id="dn-demo-why">{html.escape(why)}</span>' in grayed, why
+        kept = html.escape(why).replace("--subjects", '<span class="flag">--subjects</span>').replace(
+            "--demo-root", '<span class="flag">--demo-root</span>')
+        assert f'<span class="sub" id="dn-demo-why">{kept}</span>' in grayed, why
     assert NO_REFERENCE == "no REFERENCE folder under --subjects"
     assert NO_GAZE == "this rig names no gaze endpoint or no --demo-root"
     lan = box(idle(gaze=True, animals=_RIG_ANIMALS), view(can_write=False))

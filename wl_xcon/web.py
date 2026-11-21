@@ -344,6 +344,18 @@ def _e(value: object) -> str:
     return html.escape(str(value), quote=True)
 
 
+#: A command-line flag in a sentence the page shows: `--subjects`, `--demo-root`.
+_FLAG = re.compile(r"--[A-Za-z][A-Za-z0-9-]*")
+
+
+def _flagged(text: str) -> str:
+    """`text` escaped, each command-line flag in it kept on one line (`<span class="flag">`, never
+    wrapped): a line breaks after a hyphen, and the New session dialog's notes read
+    "no REFERENCE folder under --" over "subjects" (the rig readings review's fixes, the PI's
+    "i hate unpolished elements"). The one way the dialog's notes reach it."""
+    return _FLAG.sub(lambda flag: f'<span class="flag">{flag.group(0)}</span>', _e(text))
+
+
 def _animal(folder: str, frame: Telemetry | Idle) -> str:
     """**How the page names an animal** (the rig readings design §4.2, the PI's "Show both",
     2026-11-21), escaped: its animal ID, then its Nickname in parentheses, `ziggy (Ziggy
@@ -901,14 +913,14 @@ def _animal_choices(frame: Idle | None, view: View) -> str:
     alone (demo mode §4.1); with no `REFERENCE` folder, and with no idle frame, a line says why
     there is none to choose."""
     if frame is None:
-        return f'<span class="nm">{_e("no animal offered")}</span>'
+        return f'<span class="nm">{_flagged("no animal offered")}</span>'
     if frame.demo:
         names = tuple(name for name in frame.animals if name == REFERENCE)
         none, attrs = NO_REFERENCE, " checked disabled"
     else:
         names, none, attrs = frame.animals, "no animal offered", _gate(view)
     if not names:
-        return f'<span class="nm">{_e(none)}</span>'
+        return f'<span class="nm">{_flagged(none)}</span>'
     return "".join(
         f'<label class="pick"><input type="radio" name="dn-subject" value="{_e(name)}"{attrs}>'
         f"<span>{_animal(name, frame)}</span></label>"
@@ -4357,7 +4369,7 @@ def _dn_demo(frame: Idle, view: View) -> str:
         why.append(DEMO_STRANDED)
     said = "; ".join(why)
     attrs = _gate(view, f' disabled title="{_e(said)}"' if said else "")
-    note = f'<span class="sub" id="dn-demo-why">{_e(said)}</span>' if said else ""
+    note = f'<span class="sub" id="dn-demo-why">{_flagged(said)}</span>' if said else ""
     return (
         f'<label class="chk"><input type="checkbox" id="dn-demo-box" data-reference="{REFERENCE}"{attrs}> demo · for '
         f"{REFERENCE}, the test monkey: the mouse is its eye, the simulated card and pump its "
@@ -4920,6 +4932,10 @@ button.pill { border: 0; cursor: pointer; }
 .pick > span { min-width: 0; overflow-wrap: anywhere; }
 .pick:has(> input:disabled) { cursor: default; }
 .picks > .nm { padding: 2px 0; }
+/* The dialog's ticks and choices in the page's accent, as its *open session* button, in both
+   themes (`--accent`); a flag in its notes on one line (`_flagged`). */
+.dialog input[type="radio"], .dialog input[type="checkbox"] { accent-color: var(--accent); }
+.flag { white-space: nowrap; }
 #amend-to, #ret-at { width: 13em; }
 #end-return { width: 32ch; }
 #amend-why { width: min(28em, 50vw); }
