@@ -391,6 +391,58 @@ def test_the_rig_gives_the_stereoscope_its_mask_and_the_subjects_path():
         assert (field.half_field_h_deg, field.half_field_v_deg) == (12.0, 12.0)
 
 
+def test_a_rigs_patches_default_to_100_px_in_the_bottom_corners():
+    """Build E's design §5.5: the task and flip patches are rig settings, 100 × 100 px by default
+    (DISP-32), the task patch bottom left and the flip patch bottom right; `tasks/rig.py` writes them
+    out. Each corner puts its rectangle where its name says, rows from the panel's top."""
+    patch = geometry.Patch("top-left")
+    assert (patch.width_px, patch.height_px) == (100, 100)
+    bare = geometry.Rig(panel_width_cm=58.997, panel_height_cm=33.293, screen_distance_cm=50.0,
+                        mask_deg=12.0, half_ipd_range_cm=(1.5, 1.9), pixels=(3840, 2160))
+    assert bare.task_patch == geometry.Patch("bottom-left", 100, 100)
+    assert bare.flip_patch == geometry.Patch("bottom-right", 100, 100)
+    assert (RIG.task_patch, RIG.flip_patch) == (bare.task_patch, bare.flip_patch)
+    assert bare.task_patch.rect(bare.pixels) == (0, 2060, 100, 2160)
+    assert bare.flip_patch.rect(bare.pixels) == (3740, 2060, 3840, 2160)
+    assert geometry.Patch("top-left", 30, 20).rect((640, 480)) == (0, 0, 30, 20)
+    assert geometry.Patch("top-right", 30, 20).rect((640, 480)) == (610, 0, 640, 20)
+    assert geometry.Patch("bottom-right", 30, 20).rect((640, 480)) == (610, 460, 640, 480)
+    for corner, width in (("middle", 100), ("bottom-left", 0), ("bottom-left", 1.5),
+                          ("bottom-left", True)):
+        with pytest.raises(ValueError, match="corners|positive whole number of pixels"):
+            geometry.Patch(corner, width_px=width)
+
+
+def test_overlapping_patches_are_refused():
+    """Each patch is its own sensor's, so a rig file whose two share a pixel is malformed: refused at
+    construction, with a sentence that names both rectangles."""
+    with pytest.raises(ValueError, match=r"patches are not drawable: the task patch \(0, 2060, 100, "
+                                         r"2160\) and the flip patch \(0, 2110, 50, 2160\) overlap"):
+        replace(RIG, flip_patch=geometry.Patch("bottom-left", width_px=50, height_px=50))
+    # Wide enough to meet in the middle of the bottom strip.
+    with pytest.raises(ValueError, match="overlap"):
+        replace(RIG, task_patch=geometry.Patch("bottom-left", width_px=2000),
+                flip_patch=geometry.Patch("bottom-right", width_px=1841))
+    # Side by side, touching but sharing no pixel, is two patches.
+    replace(RIG, task_patch=geometry.Patch("bottom-left", width_px=2000),
+            flip_patch=geometry.Patch("bottom-right", width_px=1840))
+    # One above the other in the same column, apart, is too.
+    replace(RIG, flip_patch=geometry.Patch("top-left"))
+
+
+def test_a_patch_off_the_panel_is_refused():
+    with pytest.raises(ValueError, match=r"the flip patch does not fit: a 100 × 2161 px patch leaves a "
+                                         r"panel of 3840 × 2160 px"):
+        replace(RIG, flip_patch=geometry.Patch("bottom-right", height_px=2161))
+    with pytest.raises(ValueError, match="the task patch does not fit: a 3841 × 100 px patch"):
+        replace(RIG, task_patch=geometry.Patch("bottom-left", width_px=3841))
+    # The whole panel's width fits, as long as the other patch is elsewhere.
+    replace(RIG, task_patch=geometry.Patch("bottom-left", width_px=3840),
+            flip_patch=geometry.Patch("top-right"))
+    with pytest.raises(ValueError, match="a rig's pixels are its panel's"):
+        replace(RIG, pixels=(3840, 0))
+
+
 def test_subject_settings_refuse_a_blank_subject_or_an_impossible_half_ipd():
     """One animal's settings, from the file named at session start (PI, 2026-09-29).
     A blank subject could match nothing it is checked against, and a half-IPD that

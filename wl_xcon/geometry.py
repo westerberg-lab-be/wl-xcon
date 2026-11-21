@@ -318,6 +318,65 @@ class Geometry:
         return not any(housing.covers(x_cm, y_cm) for housing in self.housings)
 
 
+#: The panel's four corners, where a light-sensor patch is drawn (`Patch`).
+PATCH_CORNERS = ("bottom-left", "bottom-right", "top-left", "top-right")
+
+
+@dataclass(frozen=True, slots=True)
+class Patch:
+    """**A light-sensor patch the display draws itself** (build E's design §5.5; spec §8.1): a
+    rectangle of whole pixels in one of the panel's corners, `width_px` × `height_px`. The flip patch
+    alternates every refresh and the task patch toggles on every change; neither is in the `Screen`.
+    **100 × 100 px by default**, about 15 mm on the PG27UCDM's 0.153 mm pitch (DISP-32, an
+    engineering default from spike S). Its place and size are the rig file's, under each sensor's
+    housing in direct view and in the bottom strip in the stereoscope."""
+
+    corner: str
+    width_px: int = 100
+    height_px: int = 100
+
+    def __post_init__(self) -> None:
+        if self.corner not in PATCH_CORNERS:
+            raise ValueError(f"a patch sits in one of the panel's corners, {', '.join(PATCH_CORNERS)}; "
+                             f"{self.corner!r} is none of them")
+        for name in ("width_px", "height_px"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"a patch's {name} is a positive whole number of pixels, and this "
+                                 f"one's is {value!r}")
+
+    def rect(self, pixels: tuple[int, int]) -> tuple[int, int, int, int]:
+        """Its pixels on a panel `pixels` wide and tall: `(x0, y0, x1, y1)`, columns from the panel's
+        left and rows from its top (as `viewport.sample_cm`'s `region`), `x1` and `y1` past its last.
+        **A patch the panel cannot hold is refused**, never cut to fit."""
+        w, h = pixels
+        if self.width_px > w or self.height_px > h:
+            raise ValueError(f"a {self.width_px} × {self.height_px} px patch leaves a panel of "
+                             f"{w} × {h} px")
+        x0 = 0 if self.corner.endswith("left") else w - self.width_px
+        y0 = 0 if self.corner.startswith("top") else h - self.height_px
+        return (x0, y0, x0 + self.width_px, y0 + self.height_px)
+
+
+def check_patches(task: Patch, flip: Patch, pixels: tuple[int, int]) -> None:
+    """Refuses, with a sentence, a pair of patches that leaves a panel of `pixels` or overlaps: each
+    patch is its own sensor's, so a pixel of both would show neither signal."""
+    rects = {}
+    for name, patch in (("task", task), ("flip", flip)):
+        if not isinstance(patch, Patch):
+            raise ValueError(f"the {name} patch is a geometry.Patch, not {patch!r}")
+        try:
+            rects[name] = patch.rect(pixels)
+        except ValueError as exc:
+            raise ValueError(f"the {name} patch does not fit: {exc}") from None
+    (ax0, ay0, ax1, ay1), (bx0, by0, bx1, by1) = rects["task"], rects["flip"]
+    if ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1:
+        raise ValueError(
+            f"the task patch {rects['task']} and the flip patch {rects['flip']} overlap on a panel of "
+            f"{pixels[0]} × {pixels[1]} px: each is its own sensor's, so a pixel of both would show "
+            f"neither signal")
+
+
 @dataclass(frozen=True, slots=True)
 class Rig:
     """The rig's display settings: everything both setups' fields are built from
@@ -354,6 +413,22 @@ class Rig:
     #: `None`, and sessions then run on the default, the sRGB standard, which the warnings list
     #: says (spec §7.1; `cli._load_calibration`).
     calibration: str | None = None
+    #: The task patch, toggled on every change, and the flip patch, alternating every refresh
+    #: (`Patch`; build E's design §5.5): in the bottom corners, 100 × 100 px, unless the rig file
+    #: says otherwise. Patches that overlap or leave the panel are a malformed rig file, refused.
+    task_patch: Patch = Patch("bottom-left")
+    flip_patch: Patch = Patch("bottom-right")
+
+    def __post_init__(self) -> None:
+        pixels = self.pixels
+        if not (isinstance(pixels, tuple) and len(pixels) == 2
+                and all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in pixels)):
+            raise ValueError(f"a rig's pixels are its panel's, two positive whole numbers, "
+                             f"horizontal and vertical; this one's are {pixels!r}")
+        try:
+            check_patches(self.task_patch, self.flip_patch, pixels)
+        except ValueError as exc:
+            raise ValueError(f"this rig file's patches are not drawable: {exc}") from None
 
     def direct(self) -> Geometry:
         return Geometry.direct(

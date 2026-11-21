@@ -1,5 +1,5 @@
-//! `wlx-peer`: the display's side of the region, one command at a time, for
-//! `tests/test_display_region.py`. No Vulkan. Each command prints JSON lines on stdout and exits 0,
+//! `wlx-peer`: the display's side of the region and its scene reader, one command at a time, for
+//! `tests/test_display_region.py` and `tests/test_display_wire.py`. No Vulkan. Each command prints JSON lines on stdout and exits 0,
 //! or prints `{"error": ...}` and exits 2.
 //!
 //! ```text
@@ -10,6 +10,9 @@
 //! wlx-peer post-ticks --path P --hz H --count N [--delay-s S]
 //! wlx-peer write-reports --path P --count N
 //! wlx-peer beat --path P --ns N
+//! wlx-peer decode --input FILE            # a layout message: the scene as canonical JSON
+//! wlx-peer decode --offscreen FILE        # display.offscreen_input's: its live numbers applied
+//! wlx-peer kinds                          # the reader's closed kind list, each with its fields
 //! ```
 
 use std::collections::HashMap;
@@ -231,6 +234,29 @@ fn run(command: &str, args: &Args, out: &mut impl Write) -> Result<(), String> {
             r.beat(ns);
             line(out, format!("{{\"heartbeat\":{}}}", r.heartbeat_ns()))
         }
+        "decode" => match (args.values.get("input"), args.values.get("offscreen")) {
+            (Some(file), None) => {
+                let bytes = std::fs::read(file).map_err(|e| format!("--input {file}: {e}"))?;
+                let scene = wlx_scene::decode(&bytes).map_err(|r| r.0)?;
+                line(out, scene.to_json())
+            }
+            (None, Some(file)) => {
+                let bytes = std::fs::read(file).map_err(|e| format!("--offscreen {file}: {e}"))?;
+                let mut input = wlx_scene::decode_offscreen(&bytes).map_err(|r| r.0)?;
+                input.scene.apply_live(&input.live);
+                line(
+                    out,
+                    format!(
+                        "{{\"frame\":{},\"frame_period\":{},\"scene\":{}}}",
+                        input.frame,
+                        num(input.frame_period),
+                        input.scene.to_json()
+                    ),
+                )
+            }
+            _ => Err("decode reads one file: pass --input FILE or --offscreen FILE".into()),
+        },
+        "kinds" => line(out, wlx_scene::kinds_json()),
         other => Err(format!("unknown command {other}")),
     }
 }
@@ -238,7 +264,7 @@ fn run(command: &str, args: &Args, out: &mut impl Write) -> Result<(), String> {
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let Some((command, rest)) = argv.split_first() else {
-        eprintln!("usage: wlx-peer <layout|create|read-frames|read-layout-bytes|post-ticks|write-reports|beat> ...");
+        eprintln!("usage: wlx-peer <layout|create|read-frames|read-layout-bytes|post-ticks|write-reports|beat|decode|kinds> ...");
         return ExitCode::from(2);
     };
     let mut out = std::io::stdout().lock();

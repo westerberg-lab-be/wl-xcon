@@ -104,6 +104,9 @@ RETURNS: dict[str, str] = {
     # Build E: the display's shared-memory region (ADR-0013). Its tests need Linux and the built
     # display/ binaries, so the mutation jobs build them and set WLX_REQUIRE_DISPLAY=protocol.
     "shm": "None",
+    # Build E: what crosses to the display (the layout message, the setup, the live numbers). Its
+    # Rust reader's tests are `display` tests; its own run everywhere.
+    "display": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,

@@ -20,10 +20,11 @@ such.
 `wlx check --rig` load it and build the chosen setup's field from it.
 
 **Its color calibration** is a record this file names (engine build B); none is named, so the
-default applies.
+default applies. **Its light-sensor patches** are the display's (build E): where and how large it
+draws the task and flip patches.
 """
 
-from wl_xcon.geometry import Rig
+from wl_xcon.geometry import Patch, Rig
 
 RIG = Rig(
     # The ASUS PG27UCDM's published active area, 589.97 × 332.93 mm (spec page, read
@@ -50,4 +51,10 @@ RIG = Rig(
     # record is named here, sessions run on the default, the sRGB standard, and every session's
     # warnings list says so (engine spec §7.1).
     calibration=None,
+    # The display's light-sensor patches (build E's design §5.5): the task patch, toggled on every
+    # change, and the flip patch, alternating every refresh, 100 × 100 px in the bottom corners,
+    # about 15 mm on the PG27UCDM's 0.153 mm pitch. An engineering default from spike S (DISP-32),
+    # not a measured place: under each sensor's housing once the housings are measured.
+    task_patch=Patch("bottom-left", width_px=100, height_px=100),
+    flip_patch=Patch("bottom-right", width_px=100, height_px=100),
 )
