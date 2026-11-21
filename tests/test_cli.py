@@ -2718,6 +2718,84 @@ def test_wlx_run_runs_its_rig_file_once(tmp_path):
     assert ran.read_text(encoding="utf-8").splitlines() == ["ran"]
 
 
+def _animal_bounds(folder: Path, subject: str) -> str:
+    """`_FAR_BOUNDS` for `subject`, written as `folder`'s bounds.py: an animal folder's layout."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "bounds.py"
+    path.write_text(_FAR_BOUNDS.replace('subject="REFERENCE"', f'subject="{subject}"'),
+                    encoding="utf-8")
+    return str(path)
+
+
+def _as_animal(argv: list, bounds: str, subject: str) -> list:
+    argv = list(argv)
+    argv[argv.index("--bounds") + 1] = bounds
+    argv[argv.index("--subject") + 1] = subject
+    return argv
+
+
+def test_wlx_run_lists_a_bad_id_with_its_warnings(tmp_path):
+    """The rig readings design §4: `wlx run --subject ZiggyStardust` gives no animal ID, which is a
+    warning among the rest, never a refusal: without `--accept-warnings` the session does not start
+    and nothing is recorded, saying `animal ID`; with it the session runs, and `warnings.jsonl`
+    records it. `wlx run` has no `--subjects`, so it never says `animal ID shared`."""
+    bounds = _animal_bounds(tmp_path / "subjects" / "ZiggyStardust", "ZiggyStardust")
+    argv = _as_animal(_run_args(tmp_path, "--out-of-cage-at", _hhmm()), bounds, "ZiggyStardust")
+
+    with pytest.raises(SystemExit) as refused:
+        main([a for a in argv if a != "--accept-warnings"])
+    said = str(refused.value)
+    assert not (tmp_path / "2027-01-14_01").exists()
+    assert main(argv) == 0
+
+    assert "its warnings are" in said and "animal ID: the folder 'ZiggyStardust'" in said
+    rows = [json.loads(line) for line in
+            (tmp_path / "2027-01-14_01" / "xcon" / "warnings.jsonl").read_text().splitlines()]
+    (row,) = [r for r in rows if r["code"] == "animal ID"]
+    assert row["how"] == "--accept-warnings" and "subject_unrepresentable" in row["detail"]
+    assert "animal ID shared" not in {r["code"] for r in rows}
+
+
+def _spec_of(monkeypatch) -> list:
+    """Every `SessionSpec` a `Session` is built with, from here on."""
+    from wl_xcon import taskd
+
+    specs: list = []
+    built = taskd.Session.__init__
+
+    def keeping(self, spec, *args, **kwargs):
+        specs.append(spec)
+        built(self, spec, *args, **kwargs)
+
+    monkeypatch.setattr(taskd.Session, "__init__", keeping)
+    return specs
+
+
+def test_wlx_run_reads_the_nickname_beside_bounds_named_as_its_subject(tmp_path, monkeypatch):
+    """`--bounds subjects/Ziggy/bounds.py --subject Ziggy` is an animal folder's layout, and the
+    session's Nickname is that folder's `nickname.txt`; a `--bounds` in a folder named otherwise
+    has none, whatever file sits beside it."""
+    specs = _spec_of(monkeypatch)
+    ziggy = tmp_path / "subjects" / "Ziggy"
+    bounds = _animal_bounds(ziggy, "Ziggy")
+    (ziggy / "nickname.txt").write_text("Ziggy Stardust\n", encoding="utf-8")
+    elsewhere = tmp_path / "subjects" / "Other"
+    other = _animal_bounds(elsewhere, "Ziggy")
+    (elsewhere / "nickname.txt").write_text("Not Ziggy", encoding="utf-8")
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+
+    assert main(_as_animal(_run_args(tmp_path / "a", "--out-of-cage-at", _hhmm()), bounds,
+                           "Ziggy")) == 0
+    assert main(_as_animal(_run_args(tmp_path / "b", "--out-of-cage-at", _hhmm()), other,
+                           "Ziggy")) == 0
+
+    assert [spec.nickname for spec in specs] == ["Ziggy Stardust", None]
+    warned = tmp_path / "a" / "2027-01-14_01" / "xcon" / "warnings.jsonl"
+    codes = {json.loads(line)["code"] for line in warned.read_text().splitlines()}
+    assert not codes & {"animal ID", "nickname not used"}, "ziggy is an ID; its Nickname is used"
+
+
 def test_wlx_run_lists_its_warnings_and_starts_only_once_they_are_accepted(tmp_path):
     argv = [a for a in _run_args(tmp_path, "--out-of-cage-at", _hhmm()) if a != "--accept-warnings"]
 

@@ -91,6 +91,7 @@ from datetime import date
 from pathlib import Path
 from typing import TypeVar
 
+from wl_xcon import animals as _names
 from wl_xcon import cli as _cli
 from wl_xcon import link as _link
 from wl_xcon import marks as _marks
@@ -1115,6 +1116,18 @@ class Service:
             )
         )
 
+    def _nicknames(self, animals: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+        """`(folder, Nickname)` for each of `animals` whose folder holds a Nickname that is used
+        (`animals.read_nickname`; the rig readings design §4.2), in `animals`' order: what the idle
+        frame offers beside them. One with none, or with a file not used, is left out, and a bad
+        file never stops the listing (`read_nickname` never raises)."""
+        found = []
+        for animal in animals:
+            nickname = _names.read_nickname(self.subjects / animal)
+            if nickname.text is not None:
+                found.append((animal, nickname.text))
+        return tuple(found)
+
     def _tasks(self) -> tuple[str, ...]:
         """The task files a run may use: `*.py` under `--tasks`, **named as a run
         accepts** (`_folder_name`, which also leaves out a `_`-prefixed module), so a
@@ -1258,6 +1271,19 @@ class Service:
             half = NOMINAL_HALF_IPD_CM if settings is None else settings.half_ipd_cm
             setup = warnlist.of_setup(self.rig, animal, half, settings, found)
             geometry = self.rig.stereoscope(half)
+        # **The animal's names** (the rig readings design §4; the PI, 2026-11-21): the Nickname
+        # beside its bounds.py, read once here, an open's and a resume's alike, and never a reason
+        # to refuse; a folder that gives no animal ID, two that give one, and a Nickname file not
+        # used, each a warning its first run's pre-flight asks. Never for a demo or the test
+        # monkey, `REFERENCE`, whose folder is no ID and which no animal of wl.works' is.
+        nickname = _names.read_nickname(folder)
+        if not demo and animal != REFERENCE:
+            try:
+                others = self._animals()
+            except OSError:
+                # A `--subjects` that will not list is no reason to refuse an open it can build.
+                others = None
+            setup = [*setup, *warnlist.of_animal(animal, others, nickname)]
         record = Demo(stand_in_housings=stand_in) if demo else None
         routed = _Routed(self.link, self)
         session = Session(
@@ -1282,6 +1308,7 @@ class Service:
                 subject_settings="" if settings_path is None else str(settings_path),
                 setup_warnings=tuple(setup),
                 demo=record,
+                nickname=nickname.text,
             ),
             card=card(),
             pump=pump(),

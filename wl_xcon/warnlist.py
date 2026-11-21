@@ -48,7 +48,11 @@ it names; one held in macaque luminance through wl-style's sRGB model on a calib
 without spectra)
 and, for a value outside its declared range at a run's start or live, `outside-range` and, for a
 wait longer than any the task declares, `longer-than-declared`, by his answer of 2026-10-12);
-and today's pre-flight unknowns, the pump calibration and the eye tracker (S9a §10). **What
+today's pre-flight unknowns, the pump calibration and the eye tracker (S9a §10); and the animal's
+names (the rig readings design §4; the PI, 2026-11-21, REC-29): a folder that gives no animal ID
+(`animal ID`), two folders under `--subjects` that give one (`animal ID shared`), and a Nickname
+file that is not used (`nickname not used`), each asked with a session's first run, never for a
+demo or the test monkey `REFERENCE`. **What
 later builds add**, each waiting on the build named: dithering and a timing record older than a
 graphics change (E, V1); a pattern near the pixel limit, and a screen, mode or care-feature
 mismatch (E); frame-clock faults (E, F); a lossy image (A4).
@@ -68,11 +72,13 @@ XC-276 waits on build E, the first that can.
 
 from __future__ import annotations
 
+import string
 import unicodedata
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from datetime import date
 
+from wl_xcon import animals as _animals
 from wl_xcon import link as _link
 from wl_xcon.findings import SESSION_KINDS, kind_named
 from wl_xcon.geometry import Rig, SubjectSettings
@@ -92,6 +98,11 @@ HALF_IPD_OUTSIDE = "half-IPD outside the optics"
 SETTINGS_NOT_READ = "settings not read"
 #: A pause the allocation cannot mark (`taskd.Session._pause`; the PI, 2026-10-11, XC-352's D5).
 PAUSE_UNMARKED = "pause unmarked"
+#: An animal's names (`of_animal`; the rig readings design §4): a folder that gives no animal ID,
+#: two folders that give one, and a Nickname file there and not used.
+ANIMAL_ID = "animal ID"
+ANIMAL_ID_SHARED = "animal ID shared"
+NICKNAME_NOT_USED = "nickname not used"
 #: The code of a row saying the warnings could not be listed at all (`service.Service`'s idle
 #: frame and its run's pre-flight; the engine B plan, calls 27 and 31): not a warning, so no
 #: console says it as one every run refuses.
@@ -290,6 +301,79 @@ def of_ignored_settings(path) -> list[Entry]:
     return [Entry(SETTINGS_NOT_READ, (
         f"--subject-settings {path} holds the stereoscope's half-IPD, and direct view reads "
         f"nothing from it, so this session ignores it"), SESSION_KINDS)]
+
+
+#: What an `animal ID` warning asks for, said once, in each of its sentences.
+_RENAME = (f"name the folder at most {_animals.ID_MAX_LEN} letters or digits and keep the long "
+           f"name as its Nickname, in {_animals.NICKNAME_FILE}")
+
+
+def _id_sentence(folder: str, given: str) -> str:
+    """The `animal ID` warning's sentence (the design §4), its two consequences said apart, from
+    wl-preproc's `main` `291bbea`: only a length past 8 sets a session aside; another character
+    lands as written."""
+    long = len(given) > _animals.ID_MAX_LEN
+    odd = any(ch not in string.ascii_lowercase + string.digits for ch in given)
+    said = f"the folder {folder!r} gives the animal ID {given!r}"
+    if long:
+        also = ", and a character other than a to z and 0 to 9" if odd else ""
+        return (f"{said}, past the {_animals.ID_MAX_LEN} characters an ID holds{also}: wl-preproc "
+                f"sets the session's data aside (subject_unrepresentable) and wl.works never finds "
+                f"the animal; {_RENAME}")
+    # An empty name is no folder's (`service._folder_name`), and is said as what it is all the same.
+    what = "a character other than a to z and 0 to 9" if given else "no character at all"
+    return (f"{said}, which holds {what}: its data lands as written, but it breaks the lab's ID "
+            f"rule and wl.works never finds the animal; {_RENAME}")
+
+
+def _shared_sentence(folder: str, given: str, same: list[str]) -> str:
+    """The `animal ID shared` warning's sentence, naming `folder` and every other folder that
+    gives `given` as far as `link.NOTE_LIMIT` allows, and how many more past that."""
+    tail = (f" under --subjects all give the animal ID {given!r}: wl.works matches an animal by "
+            f"its ID exactly and wl-preproc's database compares names without regard to case, so "
+            f"their sessions would meet there as one animal; rename all but one, keeping a long "
+            f"name as a Nickname")
+    for named in range(len(same), -1, -1):
+        rest = len(same) - named
+        names = [repr(folder), *(repr(name) for name in same[:named])]
+        names += [f"{rest} more"] if rest else []
+        sentence = f"the folders {', '.join(names[:-1])} and {names[-1]}{tail}"
+        if len(sentence) <= _link.NOTE_LIMIT:
+            break
+    return sentence
+
+
+def of_animal(
+    folder: str, others: Iterable[str] | None, nickname: _animals.Nickname
+) -> list[Entry]:
+    """An animal's names (the rig readings design §4; the PI, 2026-11-21: "an ID and a
+    nickname"), **each a warning in every kind, never a refusal** (his rule of 2026-10-11), asked
+    with a session's first run (`taskd.SessionSpec.setup_warnings`): **`animal ID`**, the folder's
+    name lowercased is no animal ID (`animals.is_id`); **`animal ID shared`**, another folder among
+    `others` -- every animal folder under `--subjects`, or `None` where there is no such folder
+    (`wlx run`) -- gives the same ID; and **`nickname not used`**, a Nickname file there and not
+    used, saying why (`animals.read_nickname`). Never asked for a demo or for `REFERENCE`: its
+    callers leave them out (`service.Service._build`, `cli.main`). Every sentence fits
+    `link.NOTE_LIMIT` for a folder of up to 64 characters, as `service._folder_name` holds one."""
+    entries = []
+    given = _animals.animal_id(folder)
+    if not _animals.is_id(given):
+        entries.append(Entry(ANIMAL_ID, _id_sentence(folder, given), SESSION_KINDS))
+    if others is not None:
+        same = sorted({other for other in others
+                       if other != folder and _animals.animal_id(other) == given})
+        if same:
+            entries.append(Entry(ANIMAL_ID_SHARED, _shared_sentence(folder, given, same),
+                                 SESSION_KINDS))
+    if nickname.why is not None:
+        said = (f"{_animals.NICKNAME_FILE} in the folder {folder!r} is not used, so the console "
+                f"names the animal by its ID alone: ")
+        why = nickname.why
+        room = _link.NOTE_LIMIT - len(said)
+        if len(why) > room:
+            why = why[:room - 1] + "…"
+        entries.append(Entry(NICKNAME_NOT_USED, said + why, SESSION_KINDS))
+    return entries
 
 
 def of_unknowns(items: Iterable) -> list[Entry]:

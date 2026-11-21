@@ -1640,6 +1640,213 @@ def test_a_stereoscope_session_runs_on_its_settings_warnings_once_they_are_accep
                                     "half-IPD outside the optics": 2.0}[code]
 
 
+
+# --- an animal's names (the rig readings design §4) ------------------------------------------
+
+
+def _warned(frame) -> str:
+    """A check's warnings item, as its pre-flight says it."""
+    return {i.name: i for i in frame.preflight.items}["warnings"].said
+
+
+def _codes(session) -> list[str]:
+    return [entry.code for entry in session.spec.setup_warnings]
+
+
+def test_an_open_animal_with_a_bad_id_is_asked_to_accept_it_at_its_first_run(tmp_path):
+    """The path, not the piece: an animal whose folder, `ZiggyStardust/`, gives no animal ID opens
+    (warnings, never refusals; `Service._open` is welfare-listed and unchanged), and its first
+    run's pre-flight lists `animal ID` until a start accepts it, which `warnings.jsonl` records;
+    the next run's asks nothing about it."""
+    service = _service(tmp_path, animals=("ZiggyStardust",))
+
+    opened = _step(service, _open(animal="ZiggyStardust"))
+    checked = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+    unaccepted = _step(service, _start(acknowledged=("pump calibration", "eye tracker")))
+    started = _step(service, _start())
+    _run_to_its_end(service)
+    again = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+
+    assert opened.phase == "between_runs" and _codes(service.session) == [warnlist.ANIMAL_ID]
+    assert ("animal ID: the folder 'ZiggyStardust' gives the animal ID 'ziggystardust'"
+            in _warned(checked))
+    assert "nobody has acknowledged: warnings." in _refused(unaccepted)[-1]
+    assert unaccepted.run_index is None and started.run_index == 0
+    folder = service.root / "2027-01-14_01" / "xcon"
+    (row,) = [r for r in _jsonl(folder / "warnings.jsonl") if r["code"] == warnlist.ANIMAL_ID]
+    assert row["how"] == "start" and "subject_unrepresentable" in row["detail"]
+    assert "animal ID" not in _warned(again)
+    # Folders and records keep the folder's name (the design §4.1).
+    assert json.loads((folder / "config.json").read_text())["subject"] == "ZiggyStardust"
+
+
+def _case_sensitive(path: Path) -> bool:
+    """Whether two folders whose names differ only in case can stand side by side under `path`:
+    Linux's, CI's, yes; a Mac's APFS, by default, no."""
+    probe = path / "case-probe"
+    probe.mkdir()
+    try:
+        return not (path / "CASE-PROBE").exists()
+    finally:
+        probe.rmdir()
+
+
+def test_two_folders_with_one_id_warn_at_either_animals_first_run(tmp_path, monkeypatch):
+    """`Ab1/` and `ab1/` both give the animal ID `ab1`, which wl.works matches exactly and
+    wl-preproc's database compares without regard to case: each animal's first run asks
+    `animal ID shared`, naming the other folder. **On a file system that folds case** (a Mac's, by
+    default) the two cannot stand side by side, so the case cannot arise there: one folder stands
+    in for both, its bounds naming the folder it is read through, and `--subjects`' listing is the
+    one a case-sensitive host gives."""
+    subjects = tmp_path / "subjects"
+    subjects.mkdir()
+    sensitive = _case_sensitive(subjects)
+    (tmp_path / "rest").mkdir()
+    folders = _folders(tmp_path / "rest", animals=())
+    for animal in ("Ab1", "ab1") if sensitive else ("Ab1",):
+        (subjects / animal).mkdir()
+        (subjects / animal / "bounds.py").write_text(EIGHT_HOURS.read_text().replace(
+            'subject="REFERENCE"', 'subject=__import__("pathlib").Path(__file__).parent.name'))
+    service = _made((subjects, *folders[1:]))
+    if not sensitive:
+        monkeypatch.setattr(service, "_animals", lambda: ("Ab1", "ab1"))
+    assert service._animals() == ("Ab1", "ab1")
+
+    _step(service, _open(animal="Ab1"))
+    first = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+    _step(service, _end())
+    _step(service, _open(animal="ab1", session_id="2027-01-14_02"))
+    second = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+
+    # Each names itself first, then the other.
+    assert ("animal ID shared: the folders 'Ab1' and 'ab1' under --subjects all give the animal "
+            "ID 'ab1'") in _warned(first)
+    assert ("animal ID shared: the folders 'ab1' and 'Ab1' under --subjects all give the animal "
+            "ID 'ab1'") in _warned(second)
+    assert _codes(service.session) == [warnlist.ANIMAL_ID_SHARED]
+
+
+def test_the_nickname_reaches_the_session(tmp_path):
+    service = _service(tmp_path, animals=("Ziggy", "nala"))
+    (service.subjects / "Ziggy" / "nickname.txt").write_text("  Ziggy Stardust\n", encoding="utf-8")
+
+    _step(service, _open(animal="Ziggy"))
+
+    assert service.session.spec.nickname == "Ziggy Stardust"
+    assert _codes(service.session) == [], "Ziggy gives the ID ziggy, and its Nickname is used"
+    assert service._nicknames(("Ziggy", "nala")) == (("Ziggy", "Ziggy Stardust"),)
+    assert service._nicknames(("nala", "Ziggy")) == (("Ziggy", "Ziggy Stardust"),)
+    assert service._nicknames(()) == ()
+
+
+def test_a_demo_and_the_test_monkey_are_never_asked_about_an_id(tmp_path):
+    """No ID warning for a demo, or for `REFERENCE` in any session (the design §4, the planner's
+    call): its folder, 9 characters, can be no ID, and a warning every simulation asks for would
+    teach people to accept it unread. A demo built for another animal, which `_open` refuses before
+    it is built, is held to the same rule where it is built."""
+    folders = _folders(tmp_path, animals=("REFERENCE", "ZiggyStardust"))
+    (folders[0] / "REFERENCE" / "nickname.txt").write_bytes(b"\xff")
+    live = _made(folders)
+    _step(live, _open())
+    assert _codes(live.session) == []
+
+    subjects, tasks, root = folders
+    demos = tmp_path / "demos"
+    service = Service(
+        rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
+        allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
+        root=tmp_path / "other", link=Simulated(), seed=lambda: 7, wall_clock=_Wall(),
+        demo_root=demos,
+    )
+    (tmp_path / "other").mkdir()
+    _step(service, _open(session_id="demo-20270114-1200", demo=True))
+    assert service.session is not None and service.session.spec.demo is not None
+    assert _codes(service.session) == []
+    _step(service, _end())
+
+    built = service._session_for(
+        _open(session_id="demo-20270114-1201", demo=True, animal="ZiggyStardust"), demo=True)
+    assert _codes(built) == []
+    assert _codes(service._session_for(
+        _open(session_id="2027-01-14_03", animal="ZiggyStardust"))) == [warnlist.ANIMAL_ID]
+
+
+_BAD_NICKNAMES = {
+    "not UTF-8": (lambda path: path.write_bytes(b"\xff\xfe"), "the file is not UTF-8 text"),
+    "a folder": (lambda path: path.mkdir(), "nickname.txt is a folder, not a file"),
+    "unreadable": (lambda path: (path.write_text("Ziggy"), path.chmod(0o000)),
+                   "nickname.txt could not be read: permission denied"),
+    "huge": (lambda path: path.write_bytes(b"a" * 1_000_000),
+             "the file is 1000000 bytes, past the 4096 read of it"),
+}
+
+
+@pytest.mark.parametrize("bad", list(_BAD_NICKNAMES))
+def test_a_bad_nickname_file_never_stops_a_listing_or_an_open(tmp_path, bad):
+    """Review Focus 1: a Nickname file that is not UTF-8, a folder, unreadable or huge. The idle
+    frame still offers the animal and leaves its Nickname out, an open still opens, and the first
+    run's pre-flight lists `nickname not used`, saying why."""
+    if bad == "unreadable" and os.geteuid() == 0:
+        pytest.skip("root reads a file whatever its mode")
+    service = _service(tmp_path, animals=("Ziggy",))
+    path = service.subjects / "Ziggy" / "nickname.txt"
+    make, why = _BAD_NICKNAMES[bad]
+    make(path)
+    try:
+        idle = _step(service)
+        nicknames = service._nicknames(idle.animals)
+        opened = _step(service, _open(animal="Ziggy"))
+        checked = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+    finally:
+        if path.exists() and not path.is_dir():
+            path.chmod(0o600)
+
+    assert idle.animals == ("Ziggy",) and nicknames == ()
+    assert opened.phase == "between_runs" and service.session.spec.nickname is None
+    assert _codes(service.session) == [warnlist.NICKNAME_NOT_USED]
+    assert (f"nickname not used: nickname.txt in the folder 'Ziggy' is not used, so the console "
+            f"names the animal by its ID alone: {why}") in _warned(checked)
+
+
+def test_a_subjects_folder_that_will_not_list_never_stops_an_open(tmp_path, monkeypatch):
+    """`Service._build` lists `--subjects` for `animal ID shared`; a listing the system refuses is
+    no reason to refuse an open it can build, and the animal's own ID is still asked about."""
+    service = _service(tmp_path, animals=("ZiggyStardust",))
+
+    def refusing():
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(service, "_animals", refusing)
+    opened = _step(service, _open(animal="ZiggyStardust"))
+
+    assert opened.phase == "between_runs" and _codes(service.session) == [warnlist.ANIMAL_ID]
+
+
+def test_a_resumed_session_is_not_asked_an_accepted_id_warning_again(tmp_path):
+    """Review Focus 4: `animal ID`, accepted at the first run before the process stopped, comes
+    back with the resumed session (`resume.read`), so its next run does not ask it again, though the
+    resume builds it again; and a Nickname changed meanwhile is the one the resumed session has."""
+    folders = _folders(tmp_path, animals=("ZiggyStardust",))
+    (folders[0] / "ZiggyStardust" / "nickname.txt").write_text("Ziggy", encoding="utf-8")
+    first = _made(folders)
+    _step(first, _open(animal="ZiggyStardust"))
+    assert "animal ID: " in _warned(_step(first, CheckRun(by=BY, task=TASK, values=dict(VALUES))))
+    _step(first, _start())
+    _run_to_its_end(first)
+    assert first.session.spec.nickname == "Ziggy"
+    # the process stops; the Nickname is changed before `wlx taskd` starts again
+    (folders[0] / "ZiggyStardust" / "nickname.txt").write_text("Ziggy Stardust", encoding="utf-8")
+    second = _made(folders)
+
+    resumed = _step(second, ResumeSession(by=BY, session_id="2027-01-14_01"))
+    checked = _step(second, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+
+    assert resumed.phase == "between_runs"
+    assert _codes(second.session) == [warnlist.ANIMAL_ID], "built again by the resume"
+    assert "animal ID" not in _warned(checked), "and accepted before the process stopped"
+    assert second.session.spec.nickname == "Ziggy Stardust"
+
+
 def test_a_starting_value_outside_its_range_starts_with_a_warning_unless_it_breaks_the_run(tmp_path):
     """XC-352's D2 (the PI, 2026-10-11: "re-run the load-time checks with the range widened to the
     new value; accept with a warning that the task was not designed for it if nothing breaks;

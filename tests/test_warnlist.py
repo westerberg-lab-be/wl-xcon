@@ -9,6 +9,7 @@ import pytest
 
 from _calibrations import measured
 from wl_xcon import warnlist
+from wl_xcon.animals import Nickname
 from _rig import RIG
 from wl_xcon.findings import NOT_RECORDING, SESSION_KINDS, Finding
 from wl_xcon.geometry import SubjectSettings
@@ -218,3 +219,76 @@ def test_a_resume_on_another_half_ipd_is_a_warning_naming_both_that_fits_a_note(
     assert "resumed on 1.8 cm (from the settings file now read): its runs" in read.detail
     (longest,) = warnlist.of_changed_setup(1.234567, False, 3.456789, False)
     assert len(longest.detail) <= NOTE_LIMIT
+
+
+# --- an animal's names (the rig readings design §4) ------------------------------------------
+
+
+_NONE = Nickname(None, None)
+
+
+def test_a_folder_too_long_for_an_id_is_warned_of_never_refused():
+    (entry,) = warnlist.of_animal("ZiggyStardust", ["ZiggyStardust"], _NONE)
+
+    assert (entry.code, entry.accepted_in) == (warnlist.ANIMAL_ID, SESSION_KINDS)
+    for said in ("ziggystardust", "ZiggyStardust", "subject_unrepresentable", "wl.works",
+                 "Nickname"):
+        assert said in entry.detail
+    assert "a character other than" not in entry.detail, "letters only: no second clause"
+
+
+def test_a_folder_with_other_characters_is_warned_its_data_lands_but_wl_works_never_finds_it():
+    (entry,) = warnlist.of_animal("Ab_1", ["Ab_1"], _NONE)
+
+    assert (entry.code, entry.accepted_in) == (warnlist.ANIMAL_ID, SESSION_KINDS)
+    for said in ("ab_1", "lands", "wl.works"):
+        assert said in entry.detail
+    assert "subject_unrepresentable" not in entry.detail
+    # Both at once: past 8 sets the data aside, and the clause names the other characters.
+    (both,) = warnlist.of_animal("Ziggy_Stardust", None, _NONE)
+    assert "subject_unrepresentable" in both.detail and "a character other than" in both.detail
+
+
+def test_two_folders_with_one_id_are_warned_of():
+    others = ["Ziggy", "ziggy", "nala"]
+
+    shared = [e for e in warnlist.of_animal("Ziggy", others, _NONE)]
+    (entry,) = shared
+    assert (entry.code, entry.accepted_in) == (warnlist.ANIMAL_ID_SHARED, SESSION_KINDS)
+    assert "'Ziggy'" in entry.detail and "'ziggy'" in entry.detail and "nala" not in entry.detail
+    assert warnlist.of_animal("nala", others, _NONE) == []
+    assert warnlist.of_animal("Ziggy", None, _NONE) == []
+    # Every other folder giving the ID is named, the folder itself once.
+    (three,) = warnlist.of_animal("ab1", ["AB1", "Ab1", "ab1"], _NONE)
+    assert three.detail.startswith("the folders 'ab1', 'AB1' and 'Ab1' under --subjects all give")
+
+
+def test_a_good_folder_and_nickname_give_no_warning():
+    assert warnlist.of_animal("ziggy", ["ziggy"], Nickname("Ziggy Stardust", None)) == []
+    assert warnlist.of_animal("Ziggy", ["Ziggy", "nala"], _NONE) == [], "the folder lowercased"
+
+
+def test_a_nickname_not_used_is_warned_of_with_why():
+    why = "it is 70 characters, past 64"
+
+    (entry,) = warnlist.of_animal("ziggy", ["ziggy"], Nickname(None, why))
+
+    assert (entry.code, entry.accepted_in) == (warnlist.NICKNAME_NOT_USED, SESSION_KINDS)
+    assert entry.detail.endswith(": " + why) and "'ziggy'" in entry.detail
+
+
+def test_every_animal_warning_fits_the_note_limit_and_its_code_is_listable():
+    """The open's form and a run's pre-flight carry each sentence whole (call 25's bound): for a
+    64-character folder, the longest `service._folder_name` takes, each fits, however many other
+    folders share its ID and however long the Nickname's why."""
+    folder = "X" * 63 + "_"
+    others = [folder] + [folder[:i].lower() + folder[i:] for i in range(1, 64)]
+
+    entries = warnlist.of_animal(folder, others, Nickname(None, "w" * 2_000))
+
+    assert [e.code for e in entries] == [
+        warnlist.ANIMAL_ID, warnlist.ANIMAL_ID_SHARED, warnlist.NICKNAME_NOT_USED]
+    for entry in entries:
+        assert len(entry.detail) <= NOTE_LIMIT, entry.code
+        assert not any(held in entry.code for held in warnlist.CODE_REFUSES)
+    assert entries[1].detail.count("'") >= 4 and " more under --subjects" in entries[1].detail
