@@ -1,6 +1,6 @@
 // The one buffer the drawer reads (`shaders/draw.wgsl`'s `data`), word by word: the panel, its
 // viewports, the calibration's conversion and tables, the patches, then each item at a fixed
-// stride, then the shapes' points and the transfer tables. Every name here is a word offset or a
+// stride, then the shapes' points, the transfer tables and the tiles' item lists. Every name here is a word offset or a
 // kind number. `build.rs` includes this file and writes each name into the shader as a WGSL
 // `const`, so the host and the shader read one definition.
 
@@ -17,6 +17,13 @@ words! {
     SS = 4;
     /// The viewports a setup has at most: one (direct) or two (the stereoscope).
     MAX_VIEWPORTS = 2;
+    /// **A tile's side, in panel pixels**: the panel is cut into tiles this wide from its top-left
+    /// corner, and each tile lists the items whose bounds touch it (`pack::tiles`), so a pixel visits
+    /// those alone. A multiple of the shader's 8 × 8 workgroup, so every pixel of a workgroup reads
+    /// one list.
+    TILE_PX = 32;
+    /// `DITHER`'s side: its thresholds repeat every 4 pixels across and down the panel.
+    DITHER_N = 4;
 
     // ---- the header ----
     H_PANEL_W = 0;
@@ -33,8 +40,13 @@ words! {
     /// The task patch and the flip patch: x0, y0, x1, y1 in panel pixels, then its level (0 or 1).
     H_TASK = 20;
     H_FLIP = 25;
+    /// The tiles: how many across the panel, and the word the first one's entry starts at. Each
+    /// tile's entry is two words, the word its list starts at and its length; tiles run row by row
+    /// from the top-left, and each list holds item numbers in drawing order.
+    H_TILES_X = 30;
+    H_TILE0 = 31;
     /// The first viewport.
-    H_VP0 = 30;
+    H_VP0 = 32;
     VP_STRIDE = 12;
 
     // ---- a viewport ----
@@ -118,3 +130,9 @@ words! {
     APPLIES_OPACITY = 0;
     APPLIES_CONTRAST = 1;
 }
+
+/// **The dither pattern**: `wl_xcon/exact.py`'s `DITHER`, the 4 × 4 ordered (Bayer) matrix, row by
+/// row. A pixel at panel column `x` and row `y` takes the threshold `(DITHER[y % 4][x % 4] + 0.5) /
+/// 16` of one output code, the same every frame (`exact.dither`). `build.rs` writes it into the
+/// shader; `tests/test_display_match.py` holds the codes it makes to `exact.dither`'s.
+pub const DITHER: [[u32; 4]; 4] = [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]];

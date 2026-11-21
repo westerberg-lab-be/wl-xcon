@@ -2,15 +2,17 @@
 // sees, evaluated per pixel, then the panel's output step. One invocation per panel pixel; each
 // formula below names the `exact` function it follows. **The GPU is held to `exact`, never the
 // reverse**: `tests/test_display_match.py` compares the codes this writes with
-// `exact.codes(exact.output_levels(exact.draw(...)))`, within one 10-bit level.
+// `exact.codes(exact.output_levels(exact.draw(...)))`, within one 10-bit level, and the 8-bit
+// dithered codes with `exact.dither`'s (`_display_match.assert_dither_matches`).
 //
-// The word offsets and kind numbers (`H_*`, `V_*`, `I_*`, `SHAPE_*`, ...) are `src/layout.rs`'s,
-// written above this line by `build.rs`. Everything is f32; the host computes in f64 what is
-// computed once per item (each eye's direction and axes, the orientation's cosine and sine, a
-// grating's phase this frame, the regular polygon's vertices, the primaries' inverse).
+// The word offsets and kind numbers (`H_*`, `V_*`, `I_*`, `SHAPE_*`, ...) and the dither pattern
+// (`DITHER`) are `src/layout.rs`'s, written above this line by `build.rs`, with the output image
+// `out` and whether it is the 8-bit one this shader dithers into (`DITHERED`). Everything is f32;
+// the host computes in f64 what is computed once per item (each eye's direction and axes, the
+// orientation's cosine and sine, a grating's phase this frame, the regular polygon's vertices, the
+// primaries' inverse) and which items each tile of the panel can show (`pack::tiles`).
 
 @group(0) @binding(0) var<storage, read> data: array<u32>;
-@group(0) @binding(1) var out: texture_storage_2d<rgb10a2unorm, write>;
 
 const PI: f32 = 3.14159265358979;
 // A distance further than any sample: exact's `np.inf` for a shape with no boundary drawn yet.
@@ -315,11 +317,29 @@ fn in_patch(p: u32, x: u32, y: u32) -> bool {
     return x >= wu(p) && y >= wu(p + 1u) && x < wu(p + 2u) && y < wu(p + 3u);
 }
 
+// **The pixel's output levels written as its codes.** Into the 10-bit image, the levels themselves:
+// the GPU's own conversion rounds each to the nearest code (exact.codes). Into the 8-bit image
+// (`DITHERED`), each channel's code is chosen here, as exact.dither chooses it: floor(level × 255 +
+// t), t the pixel's threshold from DITHER at its panel column and row, (DITHER[y % 4][x % 4] + 0.5) /
+// 16, the same every frame; the code is stored as code / 255, which the conversion to UNORM8 keeps.
+fn emit(at: vec2<i32>, levels: vec3<f32>) {
+    if (!DITHERED) {
+        textureStore(out, at, vec4<f32>(levels, 1.0));
+        return;
+    }
+    var pattern = DITHER;
+    let n = i32(DITHER_N);
+    let t = (f32(pattern[(at.y % n) * n + at.x % n]) + 0.5) / f32(n * n);
+    let codes = clamp(floor(levels * 255.0 + t), vec3<f32>(0.0), vec3<f32>(255.0));
+    textureStore(out, at, vec4<f32>(codes / 255.0, 1.0));
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= wu(H_PANEL_W) || id.y >= wu(H_PANEL_H)) { return; }
     let at = vec2<i32>(i32(id.x), i32(id.y));
-    // The light-sensor patches, over everything: full drive or none, past the transfer.
+    // The light-sensor patches, over everything: full drive or none, past the transfer, and never
+    // dithered (0 and 1 are codes in either format).
     var lit = 0u;
     if (in_patch(H_TASK, id.x, id.y)) { lit = H_TASK; }
     if (in_patch(H_FLIP, id.x, id.y)) { lit = H_FLIP; }
@@ -346,8 +366,12 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     var canvas: array<vec3<f32>, 16>;
     for (var s = 0; s < 16; s++) { canvas[s] = background; }
     let item0 = wu(H_ITEM0);
-    for (var it = 0u; it < wu(H_ITEMS); it++) {
-        let b = item0 + it * ITEM_STRIDE;
+    // The items this pixel's tile can show, in drawing order (pack::tiles): an item whose bounds
+    // touch no pixel of the tile is never visited here.
+    let tile = wu(H_TILE0) + 2u * ((id.y / TILE_PX) * wu(H_TILES_X) + id.x / TILE_PX);
+    let list = wu(tile);
+    for (var e = 0u; e < wu(tile + 1u); e++) {
+        let b = item0 + wu(list + e) * ITEM_STRIDE;
         // Its bounds in this viewport: outside them it changes nothing (pack::bounds).
         let r = b + I_BOUNDS + 4u * k;
         if (col < wu(r) || row < wu(r + 1u) || col >= wu(r + 2u) || row >= wu(r + 3u)) { continue; }
@@ -355,5 +379,5 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     var sum = vec3<f32>(0.0);
     for (var s = 0; s < 16; s++) { sum += canvas[s]; }
-    textureStore(out, at, vec4<f32>(output_levels(sum / 16.0), 1.0));
+    emit(at, output_levels(sum / 16.0));
 }

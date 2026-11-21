@@ -7,6 +7,13 @@ the display's drawer to the exact definition with.
   region=...), calibration))`, for one viewport's region.
 - `assert_within_one_level` raises unless every channel of every pixel is within one code, naming the
   worst pixel, its channel and both codes.
+- **The dithered path** (`--format b8g8r8a8-dithered`, an output with no 10-bit format): `exact_dithered`
+  is the definition's values before they are cut to 8-bit codes (`exact.dither_values`), and
+  `assert_dither_matches` holds the GPU's codes to them as tightly as the 10-bit path is held: within
+  one code everywhere, and **the reference's code exactly** wherever its value is more than one 10-bit
+  level (`NEAR`) from a code's boundary. A drawer within one 10-bit level of the definition's light can
+  land on the other side of a boundary only nearer than that; a pattern drawn wrong cannot hide inside
+  "within one code", which any threshold in [0, 1) meets.
 - `regions` chooses the regions to compare by the items' bounds, as `demoscreen`'s boxes (`_box`,
   merged where they overlap), widened past them so that a drawer that cut an item short of its
   reach is caught.
@@ -39,10 +46,19 @@ PAST_BOX_PX = 4
 #: How long one off-screen draw may take: generous, for a software device.
 DRAW_TIMEOUT_S = 600
 CHANNELS = ("red", "green", "blue")
+#: The formats `wlx-display offscreen --format` draws, and each one's bits.
+TEN_BIT, DITHERED = "a2b10g10r10", "b8g8r8a8-dithered"
+BITS = {TEN_BIT: 10, DITHERED: 8}
+#: The side of the drawer's tiles, panel pixels (`display/gpu/src/layout.rs`'s `TILE_PX`): each tile
+#: lists the items whose bounds touch it, and the program's `visits` counts those pairs.
+TILE_PX = 32
+#: **How near a code's boundary a dithered value may be for the GPU to land on its other side**, in
+#: 8-bit codes: one 10-bit level, the tolerance the 10-bit path holds the GPU's light to.
+NEAR = 255 / 1023
 
 #: Every device an image was drawn on in this run, as `wlx-display` named it: `(name, type)`.
 DEVICES: set[tuple[str, str]] = set()
-_PANELS: dict[tuple[bytes, int], np.ndarray] = {}
+_PANELS: dict[tuple[bytes, int, str], tuple[np.ndarray, dict]] = {}
 
 
 def offscreen(data: bytes, *, region=None, refresh: int = 0, extra=()) -> tuple[np.ndarray, dict]:
@@ -67,22 +83,32 @@ def offscreen(data: bytes, *, region=None, refresh: int = 0, extra=()) -> tuple[
     return codes, info
 
 
-def gpu_panel(setup: display.Setup, screen, frame: int, frame_period: float, refresh: int = 0):
-    """The whole panel as the GPU draws `screen` at `frame`, its patches at `refresh`: drawn once per
-    input and refresh in a run, then kept."""
+def gpu_run(setup: display.Setup, screen, frame: int, frame_period: float, refresh: int = 0,
+            format: str = TEN_BIT) -> tuple[np.ndarray, dict]:
+    """The whole panel as the GPU draws `screen` at `frame` into `format`, its patches at `refresh`,
+    and the JSON line the program printed: drawn once per input, refresh and format in a run, then
+    kept."""
     data = display.offscreen_input(setup, screen, frame, frame_period)
-    key = (data, refresh)
+    key = (data, refresh, format)
     if key not in _PANELS:
-        _PANELS[key] = offscreen(data, refresh=refresh)[0]
+        codes, info = offscreen(data, refresh=refresh, extra=("--format", format))
+        assert info["format"] == format and info["bits"] == BITS[format], info
+        _PANELS[key] = (codes, info)
     return _PANELS[key]
 
 
+def gpu_panel(setup: display.Setup, screen, frame: int, frame_period: float, refresh: int = 0,
+              format: str = TEN_BIT):
+    """The whole panel as the GPU draws `screen` at `frame` (`gpu_run`'s codes)."""
+    return gpu_run(setup, screen, frame, frame_period, refresh, format)[0]
+
+
 def gpu_codes(setup: display.Setup, screen, frame: int, frame_period: float, region,
-              refresh: int = 0) -> np.ndarray:
+              refresh: int = 0, format: str = TEN_BIT) -> np.ndarray:
     """**The GPU's codes for `region`** (`x0, y0, x1, y1` in panel pixels, rows from the top, the end
     excluded) of `screen` at `frame`, `(rows, cols, 3)` uint16."""
     x0, y0, x1, y1 = region
-    return gpu_panel(setup, screen, frame, frame_period, refresh)[y0:y1, x0:x1]
+    return gpu_panel(setup, screen, frame, frame_period, refresh, format)[y0:y1, x0:x1]
 
 
 def viewport_of(setup: display.Setup, region):
@@ -100,11 +126,50 @@ def exact_codes(setup: display.Setup, screen, region, *, vp=None, calibration=No
     exact.draw(screen, vp, region=...), calibration))` for the viewport the region lies in, at
     `exact.SUPERSAMPLE`. `vp` and `calibration` replace the setup's own (a reference drawn wrong
     on purpose)."""
+    return exact.codes(exact_levels(setup, screen, region, vp=vp, calibration=calibration))
+
+
+def exact_levels(setup: display.Setup, screen, region, *, vp=None, calibration=None) -> np.ndarray:
+    """The definition's output levels for `region` (panel pixels), `exact.output_levels(exact.draw(
+    ...))`, before they become codes."""
     own, x0 = viewport_of(setup, region)
     vp = vp or own
     local = (region[0] - x0, region[1], region[2] - x0, region[3])
     image = exact.draw(screen, vp, region=local, supersample=exact.SUPERSAMPLE)
-    return exact.codes(exact.output_levels(image, calibration or setup.calibration))
+    return exact.output_levels(image, calibration or setup.calibration)
+
+
+def exact_dithered(setup: display.Setup, screen, region) -> np.ndarray:
+    """**The dithered definition's values for `region`** (panel pixels), before they are cut to
+    codes: `exact.dither_values(levels, 8, origin)`, the origin the region's top-left on the panel;
+    `exact.dither`'s codes are their whole parts."""
+    return exact.dither_values(exact_levels(setup, screen, region), 8, (region[0], region[1]))
+
+
+def assert_dither_matches(gpu: np.ndarray, values: np.ndarray) -> None:
+    """**The GPU's 8-bit codes against the dithered definition's values** (`exact_dithered`): every
+    channel of every pixel within one code of `floor(value)`, and equal to it wherever the value is
+    more than `NEAR` from a code's boundary. Raises naming the worst pixel and how many differ."""
+    gpu, values = np.asarray(gpu), np.asarray(values, dtype=float)
+    if gpu.shape != values.shape:
+        raise AssertionError(f"the GPU drew {gpu.shape} codes, the reference {values.shape}")
+    ref = np.floor(values).astype(np.int64)
+    diff = np.abs(gpu.astype(np.int64) - ref)
+    frac = values - ref
+    clear = np.minimum(frac, 1.0 - frac) > NEAR
+    far = diff > 1
+    wrong = far | (clear & (diff > 0))
+    if not wrong.any():
+        return
+    score = np.where(wrong, diff + clear, 0)
+    row, col, channel = np.unravel_index(int(np.argmax(score)), diff.shape)
+    beyond = int(far.any(axis=-1).sum())
+    off = int((clear & (diff > 0)).any(axis=-1).sum())
+    raise AssertionError(
+        f"{beyond} of {diff.shape[0] * diff.shape[1]} pixels differ by more than one code and {off} "
+        f"differ where the reference is clear of a boundary; the worst at row {row}, column {col}, "
+        f"{CHANNELS[channel]}: the GPU's {int(gpu[row, col, channel])}, the reference's "
+        f"{int(ref[row, col, channel])} (its value {values[row, col, channel]:.4f})")
 
 
 def assert_within_one_level(gpu: np.ndarray, ref: np.ndarray) -> None:
@@ -143,6 +208,14 @@ def regions(setup: display.Setup, screen, *, past=PAST_BOX_PX) -> list[tuple[int
             out.append((a + x0, b, c + x0, d))
         x0 += vp.width_px
     return out
+
+
+def tiles_touched(box, x0: int = 0) -> int:
+    """How many of the drawer's tiles a box (`demoscreen._box`, its viewport's pixels; `x0` the
+    viewport's first column on the panel) touches: the work an item adds to `visits`."""
+    a, b, c, d = box
+    a, c = a + x0, c + x0
+    return ((c - 1) // TILE_PX - a // TILE_PX + 1) * ((d - 1) // TILE_PX - b // TILE_PX + 1)
 
 
 def patch_mask(setup: display.Setup, region) -> np.ndarray:

@@ -5,9 +5,13 @@
 //! `tests/test_display_match.py` compares its codes with `exact.codes` within one 10-bit level.
 //!
 //! - [`pack`]: a decoded scene as the shader's one buffer (`layout`), what is computed once per
-//!   item in f64 on the host, and each item's bounds per viewport (`demoscreen._box`'s), outside
-//!   which the shader skips it.
-//! - [`Gpu`]: the device and the pipeline, and one off-screen draw into a 10-bit image read back.
+//!   item in f64 on the host, each item's bounds per viewport (`demoscreen._box`'s), outside
+//!   which the shader skips it, and the tiles' lists of the items their pixels can show ([`tiles`]),
+//!   so an item costs nothing outside its bounds.
+//! - [`Gpu`]: the device and the pipeline, and one off-screen draw read back: into the 10-bit image
+//!   direct mode presents, or, where an output offers no 10-bit format, into an 8-bit one dithered
+//!   by `layout::DITHER` (`exact.dither`'s pattern), its draw timed by the GPU's own timestamps where
+//!   the device has them.
 
 pub mod layout;
 mod pack;
@@ -16,8 +20,8 @@ mod vulkan;
 #[cfg(test)]
 mod tests;
 
-pub use pack::{BOX_MARGIN_PX, Packed, Patches, bounds, circle_extent_deg, frame_of, pack, phase0, reach_deg};
-pub use vulkan::{DeviceInfo, FORMAT_NAME, Gpu, codes_of};
+pub use pack::{BOX_MARGIN_PX, Packed, Patches, bounds, circle_extent_deg, frame_of, pack, phase0, reach_deg, tiles};
+pub use vulkan::{DeviceInfo, Drawn, Format, Gpu, codes_of};
 
 use std::fmt;
 

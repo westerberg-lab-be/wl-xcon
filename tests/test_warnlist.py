@@ -218,3 +218,21 @@ def test_a_resume_on_another_half_ipd_is_a_warning_naming_both_that_fits_a_note(
     assert "resumed on 1.8 cm (from the settings file now read): its runs" in read.detail
     (longest,) = warnlist.of_changed_setup(1.234567, False, 3.456789, False)
     assert len(longest.detail) <= NOTE_LIMIT
+
+
+def test_a_dithered_display_is_a_warning_in_every_kind_naming_its_format_and_the_model():
+    """An output with no 10-bit format, drawn dithered (build E's design §5.4): `display-dithered`,
+    its sentence naming the format in use and that the light is `exact.dither`'s, accepted in every
+    kind (warnings over refusals), within what an open's form sends back."""
+    (entry,) = warnlist.of_dither("b8g8r8a8-dithered")
+    assert entry.code == warnlist.DITHERED == "display-dithered"
+    assert entry.accepted_in == SESSION_KINDS
+    assert "b8g8r8a8-dithered" in entry.detail and "exact.dither" in entry.detail
+    assert "8-bit" in entry.detail and "10-bit" in entry.detail
+    assert len(entry.detail) <= NOTE_LIMIT
+    assert warnlist.of_dither("B8G8R8A8_UNORM")[0].detail != entry.detail
+    for kind in SESSION_KINDS:
+        assert warnlist.refused([entry], kind) == []
+    for bad in ("", "  ", None, 8):
+        with pytest.raises(ValueError, match="a display's format is named"):
+            warnlist.of_dither(bad)

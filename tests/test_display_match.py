@@ -1,5 +1,5 @@
-"""The display's drawer, off-screen, held to the exact definition (build E's Task 3; its design §5.4,
-§6.1-§6.2).
+"""The display's drawer, off-screen, held to the exact definition (build E's Tasks 3 and 4; its design
+§5.4, §6.1-§6.2).
 
 `wlx-display offscreen` draws one frame into an image of the format direct mode presents and reads it
 back (the plan's Call 11); every test here compares those codes with `exact.codes(exact.output_levels(
@@ -8,6 +8,12 @@ the items' bounds (`_display_match.regions`, `demoscreen`'s boxes, widened). Sce
 rig's panel at a preview's pixels (`viewport.viewports(..., pixels=PIXELS)`: the same centimeters and
 degrees, a coarser grid), through the sRGB default and a measured-style calibration whose three
 transfers are no sRGB curve. **The GPU is held to `exact`, never the reverse.**
+
+Task 4 adds gratings at several frames after their onset at three refresh rates (120, 240 and
+500 Hz), a plaid and a multiplying grating, **the dithered path** an output with no 10-bit format
+takes (`--format b8g8r8a8-dithered`, held to `exact.dither` by `_display_match.assert_dither_matches`),
+the pop-out's heaviest screen at the rig's own 3840 × 2160 pixels, and the tiles that keep an item's
+work inside its bounds (`pack::tiles`).
 
 The `display_gpu` tests need a Vulkan device (`tests/conftest.py`), and the summary names the device
 that drew: a software device's results are development evidence, the match on the rig's GPU is
@@ -521,3 +527,393 @@ def test_a_reference_drawn_slightly_wrong_fails(wrong):
         reference = match.exact_codes(setup, shown, region, vp=right)
     with pytest.raises(AssertionError, match="differ by more than one code"):
         match.assert_within_one_level(gpu, reference)
+
+
+# ---------------------------------------------------------------------------
+# Gratings over time (Task 4): `display_gpu`
+# ---------------------------------------------------------------------------
+
+#: The frame each grating appeared on: far from 0, so a phase timed from frame 0 instead is wrong.
+ONSET = 10_000
+#: Frames after onset the gratings are compared at, and the refresh rates' frame periods.
+AFTER = (0, 1, 7, 239)
+PERIODS = {"120 Hz": 1 / 120, "240 Hz": 1 / 240, "500 Hz": 1 / 500}
+
+
+def _grating(name, at, shape, *, sf, phase, tf, mean=None, edge=None, orientation=0.0,
+             backwards=False, contrast=0.6, **fields) -> Stimulus:
+    """A grating drifting at `tf` toward its bars' +y, or the other way (`backwards`: its direction
+    named 180° from the default), about `mean` or, with none, about what is below it."""
+    direction = orientation + 270.0 if backwards else None
+    fill = look.SineGrating(sf=sf, phase=phase, tf=tf, direction=direction,
+                            contrast=Michelson(contrast), mean=mean)
+    return Stimulus(name, at=at, looks=look.Look(shape=shape, fill=fill, edge=edge or look.Hard(),
+                                                 orientation=orientation), **fields)
+
+
+def _gratings_screen(frame, period, *, calibration=MEASURED):
+    """Four gratings: each sign of drift, a declared and an undeclared mean (the second over a lit
+    flat below it), a Gaussian and a hard aperture, off the axes and 15° out; one appeared ten frames
+    before the others."""
+    stimuli = [
+        _grating("gauss declared", (4.0, 3.0), look.Circle(size=4.0), sf=1.5, phase=30.0, tf=4.0,
+                 mean=Gray(40.0), edge=look.GaussianEdge(sigma=0.8, applies="contrast")),
+        _flat("below", (-6.0, -3.0), look.Rect(width=5.0, height=4.0), color=Gray(45.0)),
+        _grating("hard undeclared", (-6.0, -3.0), look.Rect(width=3.0, height=2.0), sf=2.5,
+                 phase=-60.0, tf=3.0, backwards=True, orientation=37.0, layer=1),
+        _grating("gauss far", (15.0, 2.0), look.Circle(size=4.0), sf=0.8, phase=145.0, tf=7.5,
+                 backwards=True, mean=Gray(25.0), orientation=-20.0,
+                 edge=look.GaussianEdge(sigma=1.0, applies="contrast")),
+        _grating("hard still", (-15.0, 4.0), look.Circle(size=3.0), sf=3.0, phase=90.0, tf=0.0,
+                 edge=look.Hard(applies="contrast")),
+    ]
+    onsets = {s.name: ONSET for s in stimuli}
+    onsets["gauss far"] = ONSET - 10
+    return screen.resolve({s.name: s for s in stimuli}, {}, Trial(start="s", states=[],
+                          background=Gray(20.0)), DIRECT, frame_period=period, frame=frame,
+                          onsets=onsets, calibration=calibration)
+
+
+@gpu_mark
+@pytest.mark.parametrize("after", AFTER)
+@pytest.mark.parametrize("rate", PERIODS)
+def test_gratings_match_exact_at_several_frames(rate, after):
+    """Gratings at frames 0, 1, 7 and 239 after their onset, at 120, 240 and 500 Hz: sf, phase,
+    each sign of drift, a declared and an undeclared mean, in a Gaussian and a hard aperture; the
+    phase is the host's, in f64 from the frame and the onset (`pack::phase0`)."""
+    period = PERIODS[rate]
+    shown = _gratings_screen(ONSET + after, period)
+    drifts = {item.name: item.fill.tf for item in shown.items if item.name != "below"}
+    assert drifts["gauss declared"] > 0 > drifts["hard undeclared"] and drifts["gauss far"] < 0
+    means = {item.name: item.fill.mean_xyz for item in shown.items if item.name != "below"}
+    assert means["hard undeclared"] is None and means["gauss declared"] is not None
+    assert {item.onset_frame for item in shown.items} == {ONSET, ONSET - 10}
+    setup = _setup(calibration=MEASURED)
+    assert _matches(setup, shown) >= 4
+    if after:
+        # The drift moved the light: a frame later is another image, so the frame is read.
+        before = match.gpu_panel(setup, _gratings_screen(ONSET, period), ONSET, period)
+        assert not np.array_equal(match.gpu_panel(setup, shown, shown.frame, period), before)
+
+
+def _plaid(calibration):
+    gauss = look.GaussianEdge(sigma=1.2, applies="contrast")
+    return [_grating("a", (3.0, 1.0), look.Circle(size=5.0), sf=1.2, phase=20.0, tf=2.0,
+                     edge=gauss, orientation=30.0, combine="add", contrast=0.4),
+            _grating("b", (3.0, 1.0), look.Circle(size=5.0), sf=2.0, phase=-45.0, tf=3.5,
+                     backwards=True, edge=gauss, orientation=120.0, combine="add", contrast=0.4,
+                     layer=1)]
+
+
+@gpu_mark
+@pytest.mark.parametrize("calibration", CALIBRATIONS)
+def test_a_plaid_of_two_added_gratings_matches_exact(calibration):
+    """Two gratings added at one place, at right angles and drifting apart: each adds its light beyond
+    the background, so they make a plaid about it (`exact._compose`'s "add")."""
+    cal = CALIBRATIONS[calibration]
+    stimuli = _plaid(cal)
+    shown = screen.resolve({s.name: s for s in stimuli}, {}, Trial(start="s", states=[],
+                           background=Gray(20.0)), DIRECT, frame_period=FRAME_PERIOD,
+                           frame=ONSET + 17, onsets={"a": ONSET, "b": ONSET}, calibration=cal)
+    assert [item.combine for item in shown.items] == ["add", "add"]
+    setup = _setup(calibration=cal)
+    assert _matches(setup, shown) == 1
+    # Each grating's light is in the plaid: it is neither one alone.
+    for alone in shown.items:
+        single = replace(shown, items=(alone,))
+        region = match.regions(setup, shown)[0]
+        assert not np.array_equal(match.gpu_codes(setup, single, shown.frame, FRAME_PERIOD, region),
+                                  match.gpu_codes(setup, shown, shown.frame, FRAME_PERIOD, region))
+
+
+@gpu_mark
+@pytest.mark.parametrize("calibration", CALIBRATIONS)
+def test_a_multiplying_grating_matches_exact(calibration):
+    """A drifting grating in a Gaussian window multiplying the contrast below it: a lit rectangle and
+    a static grating it half covers; its weight 0 still leaves the whole viewport as it was, so the
+    region is the whole viewport (`pack::bounds`)."""
+    cal = CALIBRATIONS[calibration]
+    stimuli = [
+        _flat("below", (1.0, 0.0), look.Rect(width=8.0, height=5.0), color=Gray(50.0)),
+        _grating("under", (-3.0, 1.0), look.Circle(size=5.0), sf=1.0, phase=0.0, tf=0.0,
+                 contrast=0.5, layer=1),
+        _grating("gain", (0.0, 0.5), look.Circle(size=7.0), sf=1.8, phase=75.0, tf=5.0,
+                 edge=look.GaussianEdge(sigma=1.5, applies="contrast"), orientation=60.0,
+                 combine="multiply", contrast=0.7, layer=2),
+    ]
+    shown = screen.resolve({s.name: s for s in stimuli}, {}, Trial(start="s", states=[],
+                           background=Gray(20.0)), DIRECT, frame_period=FRAME_PERIOD,
+                           frame=ONSET + 7, onsets={s.name: ONSET for s in stimuli}, calibration=cal)
+    assert shown.items[-1].combine == "multiply"
+    setup = _setup(calibration=cal)
+    assert match.regions(setup, shown) == [(0, 0, PIXELS[0], PIXELS[1])]
+    assert _matches(setup, shown) == 1
+
+
+# ---------------------------------------------------------------------------
+# The dithered path (Task 4): `display_gpu`
+# ---------------------------------------------------------------------------
+
+
+def _dither_matches(setup, shown, regions=None, frame_period=FRAME_PERIOD) -> int:
+    """Every region's dithered GPU codes against `exact.dither`'s values, but on the patches."""
+    regions = regions or match.regions(setup, shown)
+    for region in regions:
+        gpu = match.gpu_codes(setup, shown, shown.frame, frame_period, region,
+                              format=match.DITHERED)
+        values = match.exact_dithered(setup, shown, region)
+        patches = match.patch_mask(setup, region)
+        values[patches] = gpu[patches] + 0.5
+        try:
+            match.assert_dither_matches(gpu, values)
+        except AssertionError as differs:
+            raise AssertionError(f"region {region}: {differs}") from None
+    return len(regions)
+
+
+def _dither_scene(geometry):
+    """A low-contrast grating (many levels between two 8-bit codes), a raised-cosine disc and a flat
+    light, through the measured-style calibration."""
+    trial = Trial(start="s", states=[], background_left=Gray(18.0), background_right=Gray(22.0))
+    stimuli = [
+        _grating("faint", (-4.0, 1.0), look.Circle(size=6.0), sf=0.7, phase=10.0, tf=2.0,
+                 contrast=0.05, edge=look.GaussianEdge(sigma=1.5, applies="contrast")),
+        Stimulus("soft", at=(5.0, -2.0), looks=look.Look(shape=look.Circle(size=4.0),
+                                                       fill=look.Flat(color=Gray(30.0)),
+                                                       edge=look.RaisedCosine(width=1.5))),
+        _flat("flat", (9.0, 4.0), look.Rect(width=2.0, height=2.0), color=Gray(21.0),
+              orientation=20.0),
+    ]
+    return screen.resolve({s.name: s for s in stimuli}, {}, trial, geometry,
+                          frame_period=FRAME_PERIOD, frame=ONSET + 3,
+                          onsets={s.name: ONSET for s in stimuli}, calibration=MEASURED)
+
+
+@gpu_mark
+@pytest.mark.parametrize("geometry", ("direct", "stereoscope"))
+def test_the_dithered_path_matches_exacts_model(geometry):
+    """`--format b8g8r8a8-dithered`, an output with no 10-bit format: each eye's every pixel but the
+    patches' strip within one 8-bit code of `exact.dither`'s, and its code exactly wherever the
+    definition's value is clear of a boundary (`_display_match.assert_dither_matches`); the patches
+    full drive or none, undithered; two draws bit-identical; and the pattern is really there: the
+    codes are not the levels rounded."""
+    geo = DIRECT if geometry == "direct" else STEREOSCOPE
+    setup = _setup(geo, MEASURED)
+    shown = _dither_scene(geo)
+    whole = _whole_eyes(setup)
+    assert _dither_matches(setup, shown, regions=whole) == len(setup.viewports)
+    panel, info = match.gpu_run(setup, shown, shown.frame, FRAME_PERIOD, format=match.DITHERED)
+    assert info["format"] == "b8g8r8a8-dithered" and info["bits"] == 8 and panel.max() <= 255
+    data = display.offscreen_input(setup, shown, shown.frame, FRAME_PERIOD)
+    again, _ = match.offscreen(data, extra=("--format", match.DITHERED))
+    assert again.tobytes() == panel.tobytes()
+    flip = setup.flip_patch.rect(PIXELS)
+    assert (panel[flip[1]:flip[3], flip[0]:flip[2]] == 255).all()
+    task = setup.task_patch.rect(PIXELS)
+    assert (panel[task[1]:task[3], task[0]:task[2]] == 0).all()
+    region = whole[0]
+    rounded = exact.codes(match.exact_levels(setup, shown, region), bits=8)
+    cut = panel[region[1]:region[3], region[0]:region[2]]
+    assert (cut != rounded).mean() > 0.05, "dithered, not rounded"
+    # Over the flat light's middle the codes take more than one value, and their mean is its level.
+    named = {item.name: item for item in shown.items}
+    row, col = _pixel_at(setup.viewports[0], named["flat"].at_left)
+    middle = panel[row - 4:row + 4, col - 4:col + 4]
+    level = match.exact_levels(setup, shown, (col, row, col + 1, row + 1))[0, 0]
+    assert len(np.unique(middle.reshape(-1, 3), axis=0)) > 1
+    assert np.abs(middle.reshape(-1, 3).mean(axis=0) / 255 - level).max() <= 1 / 1023
+
+
+def _light_making(cal, levels):
+    """The light that makes `levels` on `cal`, a calibration whose transfers are straight lines
+    (each level its primary's weight): the primaries' sum at those weights, as xyY."""
+    primaries = np.array([to_xyz(p) for p in (cal.red, cal.green, cal.blue)]).T
+    x, y, z = primaries @ np.asarray(levels, dtype=float)
+    return xyY(x / (x + y + z), y / (x + y + z), y)
+
+
+@gpu_mark
+def test_a_light_a_sixty_fourth_of_a_code_from_a_boundary_is_dithered_exactly():
+    """A flat light whose dithered value lands 1/64 of a code from a boundary at one threshold on
+    each channel (red just above it at the pattern's lowest threshold, green just above it at a
+    middle one, blue just below it at the highest): every pixel's code is `exact.dither`'s exactly, since no value is nearer a
+    boundary than 1/64 of a code, far beyond the GPU's error on one flat light. A pattern's threshold
+    shifted by as little as 1/32 of a code, which `assert_dither_matches` allows near a boundary, is
+    caught here."""
+    cal = measured()
+    assert all(t.levels == (0.0, 1.0) == t.fractions for t in cal.transfer)
+    steps = 1 / 16
+    values = (100 + 1 / 64 - 0.5 * steps, 151 + 1 / 64 - 7.5 * steps, 60 - 1 / 64 - 15.5 * steps)
+    light = _light_making(cal, [v / 255 for v in values])
+    setup = _setup(DIRECT, cal)
+    shown = screen.resolve({}, {}, Trial(start="s", states=[], background=light), DIRECT,
+                           frame_period=FRAME_PERIOD, frame=0, calibration=cal)
+    region = _whole_eyes(setup)[0]
+    exact_values = match.exact_dithered(setup, shown, region)
+    frac = exact_values - np.floor(exact_values)
+    assert np.minimum(frac, 1 - frac).min() > 0.99 / 64
+    gpu = match.gpu_codes(setup, shown, 0, FRAME_PERIOD, region, format=match.DITHERED)
+    want = np.floor(exact_values).astype(np.uint16)
+    # Red and blue sit one threshold from a step every pixel's code stays clear of; green steps
+    # between two codes across the pattern.
+    assert [sorted(np.unique(want[..., c]).tolist()) for c in range(3)] == [[100], [150, 151], [59]]
+    assert np.array_equal(gpu, want), int((gpu != want).sum())
+
+
+@gpu_mark
+def test_the_dither_pattern_transposed_fails(monkeypatch):
+    """The dithered comparison can fail: against the same GPU codes, which match `exact.dither`'s
+    pattern, the pattern transposed is refused, though every code it gives is within one code."""
+    setup = _setup(DIRECT, MEASURED)
+    shown = _dither_scene(DIRECT)
+    region = _whole_eyes(setup)[0]
+    gpu = match.gpu_codes(setup, shown, shown.frame, FRAME_PERIOD, region, format=match.DITHERED)
+    match.assert_dither_matches(gpu, match.exact_dithered(setup, shown, region))
+    monkeypatch.setattr(exact, "DITHER", exact.DITHER.T.copy())
+    wrong = match.exact_dithered(setup, shown, region)
+    assert (np.abs(gpu.astype(int) - np.floor(wrong)) <= 1).all()
+    with pytest.raises(AssertionError, match="differ where the reference is clear of a boundary"):
+        match.assert_dither_matches(gpu, wrong)
+
+
+def test_the_dithered_comparison_allows_a_boundary_and_nothing_else():
+    """`assert_dither_matches`: one code off is allowed only within `NEAR` of a code's boundary."""
+    values = np.full((2, 3, 3), 100.5)
+    gpu = np.full((2, 3, 3), 100, dtype=np.uint16)
+    match.assert_dither_matches(gpu, values)
+    values[0, 0, 0] = 101.0 + match.NEAR / 2
+    match.assert_dither_matches(gpu, values)
+    values[0, 1, 1] = 100.0 + match.NEAR * 1.5
+    gpu[0, 1, 1] = 99
+    with pytest.raises(AssertionError, match="^0 of 6 pixels differ by more than one code and 1 differ"):
+        match.assert_dither_matches(gpu, values)
+    gpu[0, 1, 1] = 100
+    gpu[1, 2, 2] = 102
+    with pytest.raises(AssertionError, match="^1 of 6 pixels differ by more than one code"):
+        match.assert_dither_matches(gpu, values)
+    with pytest.raises(AssertionError, match="the GPU drew"):
+        match.assert_dither_matches(gpu[:1], values)
+
+
+# ---------------------------------------------------------------------------
+# The pop-out's heaviest screen, and the tiles (Task 4): `display_gpu`, wl-xtasks required
+# ---------------------------------------------------------------------------
+
+#: The pop-out's two stimuli its heaviest screen shows: the fixation point and the ring.
+POPOUT_SHOWN = ("fix", "search")
+
+
+def _heaviest():
+    """**The pop-out's heaviest screen**, on the rig's own panel: its ring at its largest array (the
+    `set_size` setting's top, 36 since the PI's 2026-11-19) and its fixation point, every other
+    setting at its start, the pool's first pairing, through the sRGB standard, as a demo's world
+    resolves a frame (`tools/measure_demo_drawing.py`'s `heaviest`, at the top instead of 12)."""
+    from _demo import POPOUT, xtasks_or_skip
+    from wl_xcon import service
+    from wl_xcon.cli import _load_task
+    from wl_xcon.task import Show, actions_of
+
+    task = _load_task(xtasks_or_skip() / POPOUT)
+    (size,) = [param for param in task.params if param.name == "set_size"]
+    values = {param.name: param.start for param in task.params if param.start is not None}
+    odd, among = task.pool.choices[0]
+    values.update(odd_color=odd, distractor_color=among, set_size=size.high)
+    shown = {action.stimulus.name: action.stimulus for _, action in actions_of(task.trial)
+             if isinstance(action, Show)}
+    drawn = screen.resolve({name: shown[name] for name in POPOUT_SHOWN}, values, task.trial, DIRECT,
+                           frame_period=service.FRAME_PERIOD, frame=1, calibration=SRGB)
+    return drawn, size.high
+
+
+def _rig_setup() -> display.Setup:
+    """The rig's panel at its own pixels, direct view, its patches where the rig puts them."""
+    return display.Setup(viewports=viewport.viewports(RIG, DIRECT), calibration=SRGB,
+                         task_patch=RIG.task_patch, flip_patch=RIG.flip_patch, pixels=RIG.pixels)
+
+
+@gpu_mark
+def test_the_popout_heaviest_screen_matches_exact():
+    """The pop-out at its largest array and its fixation point, at 3840 × 2160: every item's region
+    and the fixation point's within one code of `exact`'s."""
+    shown, top = _heaviest()
+    assert top == 36 and len(shown.items) == top + 1
+    assert [item.name for item in shown.items] == ["fix"] + [f"search.{i}" for i in range(top)]
+    setup = _rig_setup()
+    regions = match.regions(setup, shown)
+    vp = setup.viewports[0]
+    for item in shown.items:
+        a, b, c, d = demoscreen._box(item, vp)
+        assert any(r[0] <= a and r[1] <= b and c <= r[2] and d <= r[3] for r in regions), item.name
+    assert _matches(setup, shown, regions=regions) == len(regions)
+    _, info = match.gpu_run(setup, shown, shown.frame, shown.frame_period)
+    assert info["pixels"] == [3840, 2160]
+
+
+@gpu_mark
+def test_items_outside_their_bounds_cost_nothing_and_change_nothing():
+    """The heaviest screen with one disc moved off its region: to an empty place on the panel, every
+    other item's region keeps its codes bit for bit and its old place is what `exact` draws without
+    it; off the panel, it changes no code of the panel the screen without it draws, and **costs
+    nothing**: the drawer's work (`visits`, the tiles' items) is the screen without it's."""
+    shown, _ = _heaviest()
+    setup = _rig_setup()
+    moved_index = 5
+    disc = shown.items[1 + moved_index]
+    assert disc.name == f"search.{moved_index}"
+    others = [item for item in shown.items if item is not disc]
+    without = replace(shown, items=tuple(others))
+    original, seen = match.gpu_run(setup, shown, shown.frame, shown.frame_period)
+    alone, seen_without = match.gpu_run(setup, without, shown.frame, shown.frame_period)
+    # Each item costs the tiles its box touches and no others: the whole screen's work is theirs.
+    vp = setup.viewports[0]
+    cost = {item.name: match.tiles_touched(demoscreen._box(item, vp)) for item in shown.items}
+    assert seen["visits"] == sum(cost.values()) and seen_without["visits"] == seen["visits"] - cost[disc.name]
+    panel_tiles = -(-RIG.pixels[0] // match.TILE_PX) * -(-RIG.pixels[1] // match.TILE_PX)
+    assert seen["visits"] < len(shown.items) * panel_tiles / 100
+
+    def place(at):
+        return replace(shown, items=tuple(replace(item, at_left=at, at_right=at) if item is disc
+                                          else item for item in shown.items))
+
+    own = match.regions(setup, replace(shown, items=(disc,)))[0]
+    elsewhere = place((-20.0, 10.0))
+    moved, seen_moved = match.gpu_run(setup, elsewhere, shown.frame, shown.frame_period)
+    new_box = demoscreen._box(elsewhere.items[1 + moved_index], vp)
+    assert seen_moved["visits"] == seen_without["visits"] + match.tiles_touched(new_box)
+    # Its neighbors' regions reach into its old box; there alone it may change a code.
+    a, b, c, d = demoscreen._box(disc, vp)
+    kept = np.ones(original.shape[:2], dtype=bool)
+    kept[b:d, a:c] = False
+    for region in match.regions(setup, without):
+        x0, y0, x1, y1 = region
+        same = moved[y0:y1, x0:x1] == original[y0:y1, x0:x1]
+        assert same[kept[y0:y1, x0:x1]].all(), region
+    x0, y0, x1, y1 = own
+    match.assert_within_one_level(moved[y0:y1, x0:x1], match.exact_codes(setup, without, own))
+    assert not np.array_equal(moved[y0:y1, x0:x1], original[y0:y1, x0:x1])
+    away = place((60.0, 0.0))
+    assert demoscreen._box(away.items[1 + moved_index], vp) is None
+    gone, seen_away = match.gpu_run(setup, away, shown.frame, shown.frame_period)
+    assert seen_away["visits"] == seen_without["visits"]
+    assert np.array_equal(gone, alone)
+
+
+@gpu_mark
+def test_a_grating_a_quarter_sample_off_fails():
+    """The gratings' comparison can fail: against the same GPU codes, a reference whose grating's
+    phase is a quarter of one sample's width off (a sixteenth of a pixel, at 4 × 4 samples) is
+    refused."""
+    setup = _setup(calibration=MEASURED)
+    period = PERIODS["500 Hz"]
+    shown = _gratings_screen(ONSET + 239, period)
+    named = {item.name: item for item in shown.items}
+    grating = named["gauss declared"]
+    region = match.regions(setup, replace(shown, items=(grating,)))[0]
+    gpu = match.gpu_codes(setup, shown, shown.frame, period, region)
+    match.assert_within_one_level(gpu, match.exact_codes(setup, shown, region))
+    sample_deg = 2 * _half_px_deg(setup.viewports[0], grating.at_left) / exact.SUPERSAMPLE
+    shift = 360.0 * grating.fill.sf * sample_deg / 4
+    off = replace(grating, fill=replace(grating.fill, phase=grating.fill.phase + shift))
+    wrong = replace(shown, items=tuple(off if item is grating else item for item in shown.items))
+    with pytest.raises(AssertionError, match="differ by more than one code"):
+        match.assert_within_one_level(gpu, match.exact_codes(setup, wrong, region))

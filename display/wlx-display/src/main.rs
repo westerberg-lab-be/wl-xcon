@@ -1,22 +1,27 @@
 //! `wlx-display`: the program that owns the animal's screen (build E). This build's mode is
-//! `offscreen`: one frame drawn into an image of the format direct mode presents, read back.
+//! `offscreen`: one frame drawn into an image of the format an output presents, read back.
 //!
 //! ```text
-//! wlx-display offscreen --input FILE --out FILE [--region X0,Y0,X1,Y1] [--refresh N] [--format a2b10g10r10]
+//! wlx-display offscreen --input FILE --out FILE [--region X0,Y0,X1,Y1] [--refresh N]
+//!                       [--format a2b10g10r10 | b8g8r8a8-dithered]
 //! ```
 //!
 //! `--input` is `display.offscreen_input`'s (a layout message and one frame block); the frame's live
 //! numbers are applied to the layout, the panel drawn (both viewports side by side through the
 //! stereoscope, one image), the light-sensor patches at refresh `--refresh`'s levels (default 0).
-//! `--out` gets the region's codes (the whole panel by default; rows from the top, x1 and y1
-//! excluded) as uint16 little-endian `(rows, cols, 3)` red, green and blue. One JSON line on stdout
-//! names the device and what was drawn. A refusal (the input not read, no device) exits 2 with
+//! `--format` is the image drawn into: the 10-bit one direct mode presents (the default), or the
+//! 8-bit one an output with no 10-bit format presents, each channel dithered by the fixed pattern
+//! `exact.dither` models. `--out` gets the region's codes (the whole panel by default; rows from the
+//! top, x1 and y1 excluded) as uint16 little-endian `(rows, cols, 3)` red, green and blue, at the
+//! format's bits. One JSON line on stdout names the device and what was drawn: its format and bits,
+//! the drawer's work in (tile, item) visits, and the dispatch's time by the device's own timestamps
+//! (`draw_ns`, `null` on a device whose queue has none), a measurement of that device alone. A refusal (the input not read, no device) exits 2 with
 //! `wlx-display: <sentence>` on stderr.
 
 use std::collections::HashMap;
 use std::process::ExitCode;
 
-use wlx_gpu::{FORMAT_NAME, Gpu, Patches, codes_of, pack};
+use wlx_gpu::{Format, Gpu, Patches, pack};
 
 struct Args(HashMap<String, String>);
 
@@ -89,11 +94,15 @@ fn offscreen(rest: &[String]) -> Result<(), String> {
         Some(r) => r.parse().map_err(|_| format!("--refresh is a refresh count, 0 or more, not {r:?}"))?,
         None => 0,
     };
-    if let Some(format) = args.take("format")
-        && format != FORMAT_NAME
-    {
-        return Err(format!("--format is {FORMAT_NAME}, the 10-bit format direct mode presents; {format:?} is not one"));
-    }
+    let format = match args.take("format") {
+        None => Format::A2b10g10r10,
+        Some(name) => Format::named(&name).ok_or(format!(
+            "--format is {} (the 10-bit format direct mode presents) or {} (the 8-bit fallback, dithered); \
+             {name:?} is not one",
+            Format::A2b10g10r10.name(),
+            Format::B8g8r8a8Dithered.name()
+        ))?,
+    };
     args.done()?;
 
     let bytes = std::fs::read(&input).map_err(|e| format!("the input {input} was not read: {e}"))?;
@@ -104,30 +113,35 @@ fn offscreen(rest: &[String]) -> Result<(), String> {
     let [w, h] = packed.pixels;
     let [x0, y0, x1, y1] = region_of(region, w, h)?;
 
-    let gpu = Gpu::open().map_err(|r| r.0)?;
-    let words = gpu.draw(&packed).map_err(|r| r.0)?;
+    let gpu = Gpu::open(format).map_err(|r| r.0)?;
+    let drawn_words = gpu.draw(&packed).map_err(|r| r.0)?;
+    let words = &drawn_words.words;
     let mut codes = Vec::with_capacity(6 * ((x1 - x0) * (y1 - y0)) as usize);
     for row in y0..y1 {
         for col in x0..x1 {
-            for code in codes_of(words[(row * w + col) as usize]) {
+            for code in format.codes(words[(row * w + col) as usize]) {
                 codes.extend_from_slice(&code.to_le_bytes());
             }
         }
     }
     std::fs::write(&out, codes).map_err(|e| format!("the codes were not written to {out}: {e}"))?;
     let i = &gpu.info;
+    let draw_ns = drawn_words.draw_ns.map_or("null".to_string(), |ns| format!("{ns:.0}"));
     println!(
         "{{\"device\": {}, \"device_type\": {}, \"vendor_id\": {}, \"device_id\": {}, \"api_version\": {}, \
-         \"driver_version\": {}, \"format\": {}, \"pixels\": [{w}, {h}], \"region\": [{x0}, {y0}, {x1}, {y1}], \
-         \"refresh\": {refresh}, \"frame\": {}}}",
+         \"driver_version\": {}, \"format\": {}, \"bits\": {}, \"pixels\": [{w}, {h}], \
+         \"region\": [{x0}, {y0}, {x1}, {y1}], \"refresh\": {refresh}, \"frame\": {}, \"visits\": {}, \
+         \"draw_ns\": {draw_ns}}}",
         json_string(&i.name),
         json_string(i.kind),
         i.vendor_id,
         i.device_id,
         json_string(&i.api_version),
         i.driver_version,
-        json_string(FORMAT_NAME),
-        drawn.frame
+        json_string(format.name()),
+        format.bits(),
+        drawn.frame,
+        packed.visits
     );
     Ok(())
 }

@@ -661,3 +661,46 @@ def test_codes_round_each_level_to_the_nearest_of_the_outputs_codes():
     for bits in (0, 17, True, 10.0):
         with pytest.raises(ValueError, match="1 to 16 bits"):
             exact.codes(levels, bits=bits)
+
+
+def test_exact_dither_is_deterministic_and_keeps_the_mean():
+    """`exact.dither`, what the display's codes are held to where its output has no 10-bit format:
+    the same codes for the same levels every time, each pixel's threshold from `DITHER` at its panel
+    position (a region's codes are the panel's there), and over one `DITHER` tile of a single level
+    the mean code / 255 within 1/1023 of that level and of its 10-bit code (`codes`)."""
+    assert exact.DITHER.shape == (4, 4) and sorted(exact.DITHER.ravel().tolist()) == list(range(16))
+    assert exact.DITHER.tolist() == [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]
+    with pytest.raises(ValueError):
+        exact.DITHER[0, 0] = 1
+    rng = np.random.default_rng(20261121)
+    levels = rng.uniform(0.0, 1.0, size=(37, 53, 3))
+    first = exact.dither(levels, 8, (5, 3))
+    assert first.dtype == np.uint16 and np.array_equal(first, exact.dither(levels.copy(), 8, (5, 3)))
+    # The pattern is the panel's: a region cut from a larger one, at its own origin, has its codes.
+    assert np.array_equal(exact.dither(levels[4:20, 7:30], 8, (12, 7)), first[4:20, 7:30])
+    # Each code is the value's whole part, the value within one code of the level's: floor, never
+    # beyond the output's codes.
+    values = exact.dither_values(levels, 8, (5, 3))
+    assert np.array_equal(first, np.floor(values)) and first.max() <= 255
+    assert (np.abs(first / 255.0 - levels) < 1.0 / 255).all()
+    # One pixel by hand: panel (x, y) = (5 + 2, 3 + 1) takes DITHER[4 % 4, 7 % 4] = DITHER[0, 3] = 10.
+    assert values[1, 2, 0] == pytest.approx(levels[1, 2, 0] * 255 + (10 + 0.5) / 16)
+    # A single level over one tile, anywhere on the panel: its mean code is the level's.
+    for level in np.linspace(0.0, 1.0, 1024 * 3 + 1):
+        for origin in ((0, 0), (1, 2), (6, 9)):
+            tile = exact.dither(np.full((4, 4, 3), level), 8, origin)
+            mean = tile.mean() / 255.0
+            assert abs(mean - level) <= 1.0 / 1023, (level, origin, mean)
+            assert abs(mean - exact.codes(level) / 1023.0) <= 1.0 / 1023, (level, origin, mean)
+    # A two-dimensional level, one channel, takes the same thresholds.
+    assert np.array_equal(exact.dither(levels[..., 0], 8, (5, 3)), first[..., 0])
+    assert exact.dither(np.array([[0.0, 1.0]]), 8, (0, 0)).tolist() == [[0, 255]]
+    for bad in (np.array([[1.0 + 1e-9]]), np.array([[-1e-12]]), np.array([[np.nan]])):
+        with pytest.raises(ValueError, match="names no code"):
+            exact.dither(bad, 8, (0, 0))
+    with pytest.raises(ValueError, match="1 to 16 bits"):
+        exact.dither(levels, 0, (0, 0))
+    with pytest.raises(ValueError, match="on the panel"):
+        exact.dither(levels, 8, (-1, 0))
+    with pytest.raises(ValueError, match=r"\(rows, cols\)"):
+        exact.dither(np.zeros(4), 8, (0, 0))

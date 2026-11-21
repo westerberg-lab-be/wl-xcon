@@ -70,7 +70,9 @@ fn f(words: &[u32], at: u32) -> f32 {
 
 #[test]
 fn the_layouts_fields_do_not_overlap() {
-    assert!(H_VP0 >= H_FLIP + 5 && H_FLIP >= H_TASK + 5 && H_TASK >= H_TO_WEIGHTS + 9);
+    assert!(H_VP0 > H_TILE0 && H_TILE0 > H_TILES_X && H_TILES_X >= H_FLIP + 5);
+    assert!(H_FLIP >= H_TASK + 5 && H_TASK >= H_TO_WEIGHTS + 9);
+    assert!(TILE_PX % 8 == 0, "a tile is whole workgroups");
     assert!(H_TO_WEIGHTS >= H_TRANSFER + 6 && H_TRANSFER > H_ITEM0);
     assert!(V_BACKGROUND + 3 <= VP_STRIDE);
     assert!(I_FRAME + 9 * MAX_VIEWPORTS <= I_BOUNDS && I_BOUNDS + 4 * MAX_VIEWPORTS <= ITEM_STRIDE);
@@ -223,7 +225,8 @@ fn the_transfer_tables_follow_the_points_level_then_fraction() {
     assert_eq!(packed.words[(H_TRANSFER + 3) as usize], 3);
     let table: Vec<f32> = (0..6).map(|i| f(&packed.words, at + i)).collect();
     assert_eq!(table, vec![0.0, 0.5, 1.0, 0.0, 0.0, 1.0]);
-    assert_eq!(packed.words.len() as u32, packed.words[(H_TRANSFER + 4) as usize] + 4);
+    // Blue's table, the last, ends where the tiles' entries begin.
+    assert_eq!(packed.words[H_TILE0 as usize], packed.words[(H_TRANSFER + 4) as usize] + 4);
 }
 
 #[test]
@@ -258,4 +261,103 @@ fn what_exact_refuses_is_refused_with_a_sentence() {
 fn a_10_bit_word_reads_as_its_three_codes() {
     assert_eq!(codes_of(0x3ff | (512 << 10) | (1 << 20) | (3 << 30)), [1023, 512, 1]);
     assert_eq!(codes_of(0), [0, 0, 0]);
+}
+
+#[test]
+fn an_8_bit_word_reads_as_its_three_codes() {
+    // B8G8R8A8: blue in the lowest byte, then green, red and alpha.
+    assert_eq!(Format::B8g8r8a8Dithered.codes(0xff_c8_40_01), [200, 64, 1]);
+    assert_eq!(Format::A2b10g10r10.codes(0x3ff), [1023, 0, 0]);
+    assert_eq!(Format::named("b8g8r8a8-dithered"), Some(Format::B8g8r8a8Dithered));
+    assert_eq!(Format::named("a2b10g10r10").map(Format::bits), Some(10));
+    assert_eq!(Format::named("b8g8r8a8"), None);
+}
+
+#[test]
+fn the_dither_pattern_holds_every_threshold_once() {
+    // `exact.DITHER` (tests/test_exact.py holds the same numbers): sixteen thresholds, each once.
+    let mut all: Vec<u32> = DITHER.iter().flatten().copied().collect();
+    assert_eq!(all.len() as u32, DITHER_N * DITHER_N);
+    all.sort();
+    assert_eq!(all, (0..16).collect::<Vec<u32>>());
+    assert_eq!(DITHER, [[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]);
+}
+
+fn listed(lists: &[Vec<u32>], index: u32) -> Vec<usize> {
+    lists.iter().enumerate().filter(|(_, l)| l.contains(&index)).map(|(t, _)| t).collect()
+}
+
+#[test]
+fn each_tile_lists_the_items_its_pixels_can_show_in_drawing_order() {
+    let vps = vec![viewport("both", 0, 384)];
+    let disc = item("d", Shape::Circle { size: 3.0 });
+    let mut away = disc.clone();
+    away.at_left = [40.0, 0.0];
+    let mut low = disc.clone();
+    low.at_left = [-20.0, -10.0];
+    let whole = item("w", Shape::WholeScreen);
+    let items = vec![disc.clone(), away, low.clone(), whole];
+    let (across, lists) = tiles(&items, &vps, [384, 216]);
+    assert_eq!((across, lists.len()), (12, 12 * 7));
+    // The disc's bounds [203, 79, 227, 103] (`bounds_hold_the_item_and_follow_its_eye`) touch tiles
+    // 6 and 7 across, 2 and 3 down, and no other.
+    assert_eq!(listed(&lists, 0), vec![2 * 12 + 6, 2 * 12 + 7, 3 * 12 + 6, 3 * 12 + 7]);
+    // Off the panel: in no tile, so it costs nothing.
+    assert!(listed(&lists, 1).is_empty());
+    let [x0, y0, x1, y1] = bounds(&low, &vps[0]).unwrap();
+    let mut want = vec![];
+    for ty in y0 / 32..=(y1 - 1) / 32 {
+        for tx in x0 / 32..=(x1 - 1) / 32 {
+            want.push((ty * 12 + tx) as usize);
+        }
+    }
+    assert_eq!(listed(&lists, 2), want);
+    // The whole screen is in every tile; every list is in drawing order, each item once.
+    assert_eq!(listed(&lists, 3).len(), lists.len());
+    for list in &lists {
+        assert!(list.windows(2).all(|w| w[0] < w[1]), "{list:?}");
+    }
+    let packed = pack(&scene(items, vps), 0, 1.0 / 240.0, Patches::offscreen(0)).unwrap();
+    assert_eq!(packed.visits, lists.iter().map(|l| l.len() as u64).sum::<u64>());
+    // The buffer holds each tile's list where its entry says.
+    let w = &packed.words;
+    let entry = (w[H_TILE0 as usize] + 2 * (2 * 12 + 6)) as usize;
+    let (start, len) = (w[entry] as usize, w[entry + 1] as usize);
+    assert_eq!(&w[start..start + len], &[0, 3]);
+    assert_eq!(w[H_TILES_X as usize], 12);
+}
+
+#[test]
+fn an_item_both_eyes_see_is_listed_once_in_each_tile_and_by_each_eye_s_place() {
+    let vps = vec![viewport("left", 0, 192), viewport("right", 192, 192)];
+    let mut near = item("n", Shape::Circle { size: 3.0 });
+    near.at_left = [1.0, 0.0];
+    near.at_right = [-1.0, 0.0];
+    let mut right_only = near.clone();
+    right_only.eye = "right".into();
+    let (_, lists) = tiles(&[near.clone(), right_only.clone()], &vps, [384, 216]);
+    let both = listed(&lists, 0);
+    let right = listed(&lists, 1);
+    // The right eye's tiles are its own bounds placed at its first column, 192.
+    let [x0, _, x1, _] = bounds(&right_only, &vps[1]).unwrap();
+    assert!(right.iter().all(|t| (((192 + x0) / 32) as usize..=((192 + x1 - 1) / 32) as usize).contains(&(t % 12))));
+    // The left eye's place adds tiles the right eye's does not, and none is listed twice.
+    assert!(both.len() > right.len() && right.iter().all(|t| both.contains(t)));
+    for list in &lists {
+        let mut seen = list.clone();
+        seen.dedup();
+        assert_eq!(&seen, list);
+    }
+    // A seam inside a tile (column 200, in the tile from 192 to 224): an item at each eye's inner
+    // edge has both eyes' bounds in that tile, and is listed there once.
+    let seam = vec![viewport("left", 0, 200), viewport("right", 200, 184)];
+    let mut inner = item("i", Shape::Circle { size: 2.0 });
+    inner.at_left = [16.0, 0.0];
+    inner.at_right = [-15.0, 0.0];
+    let [lx0, _, lx1, _] = bounds(&inner, &seam[0]).unwrap();
+    let [rx0, _, rx1, _] = bounds(&inner, &seam[1]).unwrap();
+    assert!((lx0 / 32..=(lx1 - 1) / 32).contains(&6) && ((200 + rx0) / 32..=(200 + rx1 - 1) / 32).contains(&6));
+    let (_, lists) = tiles(&[inner], &seam, [384, 216]);
+    assert!(lists.iter().any(|l| l == &vec![0]));
+    assert!(lists.iter().all(|l| l.len() <= 1), "listed once in each tile");
 }

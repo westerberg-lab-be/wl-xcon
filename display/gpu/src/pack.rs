@@ -37,6 +37,10 @@ impl Patches {
 pub struct Packed {
     pub words: Vec<u32>,
     pub pixels: [u32; 2],
+    /// **The drawer's work in items**: how many (tile, item) pairs the tiles list (`tiles`), each a
+    /// tile whose pixels test that item's bounds and draw it where they hold it. An item off the
+    /// panel, or seen by no eye, adds none.
+    pub visits: u64,
 }
 
 fn refuse<T>(sentence: String) -> Result<T, Refusal> {
@@ -149,6 +153,35 @@ pub fn bounds(item: &Item, vp: &Viewport) -> Option<[u32; 4]> {
     let x1 = (col(right).ceil() as i64 + BOX_MARGIN_PX).min(w);
     let y1 = (row(bottom).ceil() as i64 + BOX_MARGIN_PX).min(h);
     if x0 < x1 && y0 < y1 { Some([x0 as u32, y0 as u32, x1 as u32, y1 as u32]) } else { None }
+}
+
+/// **Which items each tile of the panel can show** ([`TILE_PX`] square, row by row from the
+/// top-left; the last row and column cut by the panel's edge): the items whose bounds in some
+/// viewport ([`bounds`], in that viewport's pixels, placed on the panel at its first column) touch
+/// a pixel of the tile, in drawing order. Returns the tiles across the panel and each tile's list.
+/// A pixel draws only its tile's items, so an item costs nothing outside its bounds' tiles, and
+/// changes nothing there: outside its bounds its coverage is 0 on every sample.
+pub fn tiles(items: &[Item], vps: &[Viewport], pixels: [u32; 2]) -> (u32, Vec<Vec<u32>>) {
+    let across = pixels[0].div_ceil(TILE_PX);
+    let down = pixels[1].div_ceil(TILE_PX);
+    let mut lists: Vec<Vec<u32>> = vec![vec![]; (across * down) as usize];
+    for (index, item) in items.iter().enumerate() {
+        for vp in vps {
+            let Some([x0, y0, x1, y1]) = bounds(item, vp) else { continue };
+            let left = vp.x0_px as u32 + x0;
+            let right = vp.x0_px as u32 + x1;
+            for ty in y0 / TILE_PX..=(y1 - 1) / TILE_PX {
+                for tx in left / TILE_PX..=(right - 1) / TILE_PX {
+                    let list = &mut lists[(ty * across + tx) as usize];
+                    // Both eyes' bounds can share a tile: the item is listed once.
+                    if list.last() != Some(&(index as u32)) {
+                        list.push(index as u32);
+                    }
+                }
+            }
+        }
+    }
+    (across, lists)
 }
 
 /// The 3 × 3 whose rows turn CIE XYZ into the primaries' weights: the inverse of the matrix whose
@@ -403,5 +436,20 @@ pub fn pack(scene: &Scene, frame: u64, frame_period: f64, patches: Patches) -> R
         words.u(H_TRANSFER + 2 * channel as u32 + 1, t.levels.len() as u32);
         words.0.extend(t.levels.iter().chain(&t.fractions).map(|x| (*x as f32).to_bits()));
     }
-    Ok(Packed { words: words.0, pixels: [pw as u32, ph as u32] })
+    // The tiles' entries, then their lists.
+    let pixels = [pw as u32, ph as u32];
+    let (across, lists) = tiles(items, vps, pixels);
+    words.u(H_TILES_X, across);
+    let tile0 = words.0.len() as u32;
+    words.u(H_TILE0, tile0);
+    words.0.resize(words.0.len() + 2 * lists.len(), 0);
+    let mut visits = 0u64;
+    for (t, list) in lists.iter().enumerate() {
+        let start = words.0.len() as u32;
+        words.u(tile0 + 2 * t as u32, start);
+        words.u(tile0 + 2 * t as u32 + 1, list.len() as u32);
+        words.0.extend_from_slice(list);
+        visits += list.len() as u64;
+    }
+    Ok(Packed { words: words.0, pixels, visits })
 }

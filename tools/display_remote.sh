@@ -8,14 +8,18 @@
 # What it does, in order, stopping at the first failure and passing its exit status back:
 #   1. rsyncs this worktree to $WLX_DISPLAY_HOST:~/wl-build-e/wl-xcon, leaving out the cargo build
 #      output, virtual environments, caches and the git-ignored ledger;
-#   2. there, builds display/ (`cargo build --release --locked`, CARGO_HOME=~/wl-build-e/cargo-home,
+#   2. rsyncs the wl-xtasks checkout this worktree's tests read (the link at its root, else the
+#      checkout beside it, as `tests/_demo.py` looks) to ~/wl-build-e/wl-xtasks, beside it there, so
+#      the pop-out's heaviest screen drawn there is the one the Mac's suite reads (build E's Task 4);
+#   3. there, builds display/ (`cargo build --release --locked`, CARGO_HOME=~/wl-build-e/cargo-home,
 #      so nothing lands in the host's own ~/.cargo) and runs its Rust tests (`cargo test --locked`);
-#   3. runs the display tests, both kinds required:
-#      WLX_REQUIRE_DISPLAY=1 ~/wl-build-e/venv/bin/python -m pytest -q -m "display or display_gpu".
+#   4. runs the display tests, both kinds and wl-xtasks required:
+#      WLX_REQUIRE_DISPLAY=1 WLX_REQUIRE_XTASKS=1 ~/wl-build-e/venv/bin/python -m pytest -q
+#      -m "display or display_gpu".
 #
 # It installs nothing: ~/wl-build-e/venv (made with `pip install -e ".[dev,contract,console]"`), the
-# Rust toolchain, and the copies of wl-preproc and wl-xtasks beside it are the host's already (build
-# E's Task 1, Step 2). Nothing runs as a service there.
+# Rust toolchain and the copy of wl-preproc beside it are the host's already (build E's Task 1,
+# Step 2). Nothing runs as a service there.
 set -euo pipefail
 
 if [[ -z "${WLX_DISPLAY_HOST:-}" ]]; then
@@ -38,6 +42,18 @@ rsync -a --delete \
   --exclude '/wl-preproc/' --exclude '/wl-xtasks/' \
   "$here/" "$WLX_DISPLAY_HOST:$remote/"
 
+xtasks=""
+for candidate in "$here/wl-xtasks" "$here/../wl-xtasks"; do
+  if [[ -f "$candidate/tasks/popout_search.py" ]]; then xtasks="$(cd "$candidate" && pwd -P)"; break; fi
+done
+if [[ -z "$xtasks" ]]; then
+  echo "display_remote.sh: no wl-xtasks checkout holding tasks/popout_search.py at $here/wl-xtasks or beside it; the display tests need one (tests/_demo.py)" >&2
+  exit 2
+fi
+ssh -o BatchMode=yes "$WLX_DISPLAY_HOST" mkdir -p wl-build-e/wl-xtasks
+rsync -a --delete --exclude '/.git' --exclude '__pycache__/' --exclude '.pytest_cache/' \
+  "$xtasks/" "$WLX_DISPLAY_HOST:wl-build-e/wl-xtasks/"
+
 # The remote script reads its paths from the remote shell, so `~` expands there.
 ssh -o BatchMode=yes "$WLX_DISPLAY_HOST" bash -s <<'REMOTE'
 set -euo pipefail
@@ -49,5 +65,5 @@ cd ~/wl-build-e/wl-xcon/display
 cargo build --release --locked
 cargo test --locked
 cd ~/wl-build-e/wl-xcon
-WLX_REQUIRE_DISPLAY=1 ~/wl-build-e/venv/bin/python -m pytest -q -p no:cacheprovider -m "display or display_gpu"
+WLX_REQUIRE_DISPLAY=1 WLX_REQUIRE_XTASKS=1 ~/wl-build-e/venv/bin/python -m pytest -q -p no:cacheprovider -m "display or display_gpu"
 REMOTE

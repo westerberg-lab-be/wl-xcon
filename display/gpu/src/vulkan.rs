@@ -1,7 +1,10 @@
 //! **The device, the compute pipeline, and one off-screen draw read back** (Vulkan through `ash`).
-//! The drawer writes into an image of the format direct mode presents (`A2B10G10R10_UNORM_PACK32`,
-//! the plan's Call 11), so the GPU's own conversion from a level to a code is part of what is read
-//! back and held to `exact.codes`.
+//! The drawer writes into an image of the format the output presents: the 10-bit
+//! `A2B10G10R10_UNORM_PACK32` direct mode presents (the plan's Call 11), so the GPU's own conversion
+//! from a level to a code is part of what is read back and held to `exact.codes`; or, where an
+//! output offers no 10-bit format, `B8G8R8A8_UNORM`, each channel dithered to its 8-bit code in the
+//! shader by `layout::DITHER` and held to `exact.dither` (design §5.4). The dispatch is timed by the
+//! device's own timestamps where its queue has them (`Drawn::draw_ns`).
 
 #![allow(unsafe_op_in_unsafe_fn)]
 
@@ -12,13 +15,76 @@ use ash::vk;
 use crate::Refusal;
 use crate::pack::Packed;
 
-/// The drawer's SPIR-V, compiled from `shaders/draw.wgsl` by naga in `build.rs`.
-static SPIRV: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/draw.spv"));
+/// The drawer's SPIR-V, compiled from `shaders/draw.wgsl` by naga in `build.rs`, once per format.
+static SPIRV_10: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/draw10.spv"));
+static SPIRV_8: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/draw8.spv"));
 
-/// The 10-bit format the drawer writes and direct mode presents.
-pub const FORMAT: vk::Format = vk::Format::A2B10G10R10_UNORM_PACK32;
-/// What `--format` names it.
-pub const FORMAT_NAME: &str = "a2b10g10r10";
+/// **The image a draw writes**: the 10-bit format direct mode presents, or the 8-bit fallback the
+/// shader dithers into.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    /// `A2B10G10R10_UNORM_PACK32`: each level rounded to its 10-bit code by the GPU's conversion.
+    A2b10g10r10,
+    /// `B8G8R8A8_UNORM`: each channel's 8-bit code chosen by the shader, `exact.dither`'s.
+    B8g8r8a8Dithered,
+}
+
+impl Format {
+    pub const ALL: [Format; 2] = [Format::A2b10g10r10, Format::B8g8r8a8Dithered];
+
+    /// What `--format` names it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Format::A2b10g10r10 => "a2b10g10r10",
+            Format::B8g8r8a8Dithered => "b8g8r8a8-dithered",
+        }
+    }
+
+    pub fn named(name: &str) -> Option<Format> {
+        Format::ALL.into_iter().find(|f| f.name() == name)
+    }
+
+    /// Each channel's code width.
+    pub fn bits(self) -> u32 {
+        match self {
+            Format::A2b10g10r10 => 10,
+            Format::B8g8r8a8Dithered => 8,
+        }
+    }
+
+    fn vk(self) -> vk::Format {
+        match self {
+            Format::A2b10g10r10 => vk::Format::A2B10G10R10_UNORM_PACK32,
+            Format::B8g8r8a8Dithered => vk::Format::B8G8R8A8_UNORM,
+        }
+    }
+
+    fn spirv(self) -> &'static [u8] {
+        match self {
+            Format::A2b10g10r10 => SPIRV_10,
+            Format::B8g8r8a8Dithered => SPIRV_8,
+        }
+    }
+
+    /// **A pixel's red, green and blue codes** from the image's 32-bit word.
+    pub fn codes(self, word: u32) -> [u16; 3] {
+        match self {
+            Format::A2b10g10r10 => codes_of(word),
+            // B8G8R8A8: blue in bits 0-7, green 8-15, red 16-23, alpha 24-31.
+            Format::B8g8r8a8Dithered => {
+                [((word >> 16) & 0xff) as u16, ((word >> 8) & 0xff) as u16, (word & 0xff) as u16]
+            }
+        }
+    }
+}
+
+/// One draw read back: the panel's words, and how long the GPU took over the dispatch by its own
+/// timestamps, in nanoseconds, where its queue has them (`None` where it has none).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Drawn {
+    pub words: Vec<u32>,
+    pub draw_ns: Option<f64>,
+}
 
 /// How long one draw may take before it is refused: generous, for a software device.
 const DRAW_TIMEOUT_NS: u64 = 300_000_000_000;
@@ -60,6 +126,10 @@ pub struct Gpu {
     layout: vk::PipelineLayout,
     pipeline: vk::Pipeline,
     shader: vk::ShaderModule,
+    format: Format,
+    /// The queue's timestamp bits (0: it has none) and the nanoseconds a tick lasts.
+    timestamp_bits: u32,
+    timestamp_period: f32,
     pub info: DeviceInfo,
 }
 
@@ -71,12 +141,14 @@ struct Held<'a> {
     pool: vk::DescriptorPool,
     commands: vk::CommandPool,
     fence: vk::Fence,
+    queries: vk::QueryPool,
 }
 
 impl Drop for Held<'_> {
     fn drop(&mut self) {
         unsafe {
             let d = self.device;
+            d.destroy_query_pool(self.queries, None);
             d.destroy_fence(self.fence, None);
             d.destroy_command_pool(self.commands, None);
             d.destroy_descriptor_pool(self.pool, None);
@@ -94,14 +166,14 @@ impl Drop for Held<'_> {
 }
 
 impl Gpu {
-    /// **The device to draw on**: the first of a discrete, an integrated, a virtual GPU and a
-    /// software one the loader lists, refused with a sentence where there is no Vulkan, no device,
-    /// or no device that can write the 10-bit format from a compute shader.
-    pub fn open() -> Result<Gpu, Refusal> {
-        unsafe { Self::open_unsafe() }
+    /// **The device to draw `format` on**: the first of a discrete, an integrated, a virtual GPU
+    /// and a software one the loader lists, refused with a sentence where there is no Vulkan, no
+    /// device, or no device that can write `format` from a compute shader.
+    pub fn open(format: Format) -> Result<Gpu, Refusal> {
+        unsafe { Self::open_unsafe(format) }
     }
 
-    unsafe fn open_unsafe() -> Result<Gpu, Refusal> {
+    unsafe fn open_unsafe(format: Format) -> Result<Gpu, Refusal> {
         let entry = ash::Entry::load().map_err(|e| {
             Refusal(format!("there is no Vulkan loader on this computer to draw with ({e})"))
         })?;
@@ -135,33 +207,48 @@ impl Gpu {
             driver_version: props.driver_version,
         };
         let features = instance.get_physical_device_features(gpu);
-        let format = instance.get_physical_device_format_properties(gpu, FORMAT);
+        let props_of = instance.get_physical_device_format_properties(gpu, format.vk());
         let need = vk::FormatFeatureFlags::STORAGE_IMAGE | vk::FormatFeatureFlags::TRANSFER_SRC;
-        if features.shader_storage_image_extended_formats == 0 || !format.optimal_tiling_features.contains(need) {
+        // rgb10a2unorm is an extended storage format; bgra8unorm has no SPIR-V format of its own, so
+        // the shader writes it without one.
+        let (feature, feature_name) = match format {
+            Format::A2b10g10r10 => (features.shader_storage_image_extended_formats, "storage image extended formats"),
+            Format::B8g8r8a8Dithered => {
+                (features.shader_storage_image_write_without_format, "storage image write without format")
+            }
+        };
+        if feature == 0 || !props_of.optimal_tiling_features.contains(need) {
             instance.destroy_instance(None);
             return Err(Refusal(format!(
-                "{} cannot write the 10-bit format {FORMAT_NAME} from a compute shader (storage image \
-                 extended formats {}, its features {:?})",
-                info.name, features.shader_storage_image_extended_formats, format.optimal_tiling_features
+                "{} cannot write the {}-bit format {} from a compute shader ({feature_name} {feature}, its \
+                 features {:?})",
+                info.name,
+                format.bits(),
+                format.name(),
+                props_of.optimal_tiling_features
             )));
         }
-        let Some(family) = instance
-            .get_physical_device_queue_family_properties(gpu)
-            .iter()
-            .position(|q| q.queue_flags.contains(vk::QueueFlags::COMPUTE))
-        else {
+        let families = instance.get_physical_device_queue_family_properties(gpu);
+        let Some(family) = families.iter().position(|q| q.queue_flags.contains(vk::QueueFlags::COMPUTE)) else {
             instance.destroy_instance(None);
             return Err(Refusal(format!("{} has no queue that computes", info.name)));
         };
+        let timestamp_bits = families[family].timestamp_valid_bits;
+        let timestamp_period = props.limits.timestamp_period;
         let family = family as u32;
-        let enabled = vk::PhysicalDeviceFeatures::default().shader_storage_image_extended_formats(true);
+        let enabled = match format {
+            Format::A2b10g10r10 => vk::PhysicalDeviceFeatures::default().shader_storage_image_extended_formats(true),
+            Format::B8g8r8a8Dithered => {
+                vk::PhysicalDeviceFeatures::default().shader_storage_image_write_without_format(true)
+            }
+        };
         let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&[1.0])];
         let device = instance
             .create_device(gpu, &vk::DeviceCreateInfo::default().queue_create_infos(&queues).enabled_features(&enabled), None)
             .map_err(|e| vk_refusal("a device", e))?;
         let queue = device.get_device_queue(family, 0);
 
-        let code: Vec<u32> = SPIRV.as_chunks::<4>().0.iter().map(|w| u32::from_le_bytes(*w)).collect();
+        let code: Vec<u32> = format.spirv().as_chunks::<4>().0.iter().map(|w| u32::from_le_bytes(*w)).collect();
         let shader = device
             .create_shader_module(&vk::ShaderModuleCreateInfo::default().code(&code), None)
             .map_err(|e| vk_refusal("the drawer's shader", e))?;
@@ -189,7 +276,22 @@ impl Gpu {
             .create_compute_pipelines(vk::PipelineCache::null(), &[vk::ComputePipelineCreateInfo::default().stage(stage).layout(layout)], None)
             .map_err(|(_, e)| vk_refusal("the drawer's pipeline", e))?[0];
         let memory = instance.get_physical_device_memory_properties(gpu);
-        Ok(Gpu { _entry: entry, instance, memory, device, queue, family, set_layout, layout, pipeline, shader, info })
+        Ok(Gpu {
+            _entry: entry,
+            instance,
+            memory,
+            device,
+            queue,
+            family,
+            set_layout,
+            layout,
+            pipeline,
+            shader,
+            format,
+            timestamp_bits,
+            timestamp_period,
+            info,
+        })
     }
 
     fn memory_type(&self, bits: u32, want: &[vk::MemoryPropertyFlags]) -> Option<u32> {
@@ -221,13 +323,24 @@ impl Gpu {
         Ok((buffer, mapped as *mut u8))
     }
 
+    /// The format this device draws.
+    pub fn format(&self) -> Format {
+        self.format
+    }
+
+    /// Whether the device's queue has timestamps to time a draw by.
+    pub fn timestamp_bits(&self) -> u32 {
+        self.timestamp_bits
+    }
+
     /// **One draw of `packed`, read back**: the panel's pixels, row-major, top row first, each the
-    /// image's own 32-bit word (`codes_of` reads its red, green and blue).
-    pub fn draw(&self, packed: &Packed) -> Result<Vec<u32>, Refusal> {
+    /// image's own 32-bit word (`Format::codes` reads its red, green and blue), and the dispatch's
+    /// time by the device's timestamps.
+    pub fn draw(&self, packed: &Packed) -> Result<Drawn, Refusal> {
         unsafe { self.draw_unsafe(packed) }
     }
 
-    unsafe fn draw_unsafe(&self, packed: &Packed) -> Result<Vec<u32>, Refusal> {
+    unsafe fn draw_unsafe(&self, packed: &Packed) -> Result<Drawn, Refusal> {
         let d = &self.device;
         let [w, h] = packed.pixels;
         let mut held = Held {
@@ -237,7 +350,9 @@ impl Gpu {
             pool: vk::DescriptorPool::null(),
             commands: vk::CommandPool::null(),
             fence: vk::Fence::null(),
+            queries: vk::QueryPool::null(),
         };
+        let format = self.format.vk();
 
         let data_bytes = 4 * packed.words.len() as u64;
         let (data, mapped) = self.buffer(&mut held, data_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
@@ -250,7 +365,7 @@ impl Gpu {
             .create_image(
                 &vk::ImageCreateInfo::default()
                     .image_type(vk::ImageType::TYPE_2D)
-                    .format(FORMAT)
+                    .format(format)
                     .extent(extent)
                     .mip_levels(1)
                     .array_layers(1)
@@ -281,7 +396,7 @@ impl Gpu {
         }
         let range = vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1);
         let view = match d.create_image_view(
-            &vk::ImageViewCreateInfo::default().image(image).view_type(vk::ImageViewType::TYPE_2D).format(FORMAT).subresource_range(range),
+            &vk::ImageViewCreateInfo::default().image(image).view_type(vk::ImageViewType::TYPE_2D).format(format).subresource_range(range),
             None,
         ) {
             Ok(v) => v,
@@ -318,7 +433,16 @@ impl Gpu {
         let cmd = d
             .allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(held.commands).command_buffer_count(1))
             .map_err(|e| vk_refusal("a command buffer", e))?[0];
+        let timed = self.timestamp_bits > 0;
+        if timed {
+            held.queries = d
+                .create_query_pool(&vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(2), None)
+                .map_err(|e| vk_refusal("a timestamp query pool", e))?;
+        }
         d.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default()).map_err(|e| vk_refusal("recording", e))?;
+        if timed {
+            d.cmd_reset_query_pool(cmd, held.queries, 0, 2);
+        }
         let to_general = vk::ImageMemoryBarrier::default()
             .old_layout(vk::ImageLayout::UNDEFINED)
             .new_layout(vk::ImageLayout::GENERAL)
@@ -339,7 +463,15 @@ impl Gpu {
         let compute = vk::PipelineBindPoint::COMPUTE;
         d.cmd_bind_pipeline(cmd, compute, self.pipeline);
         d.cmd_bind_descriptor_sets(cmd, compute, self.layout, 0, &[set], &[]);
+        // The dispatch between two timestamps: each written once every command before it has
+        // finished its compute stage.
+        if timed {
+            d.cmd_write_timestamp(cmd, vk::PipelineStageFlags::COMPUTE_SHADER, held.queries, 0);
+        }
         d.cmd_dispatch(cmd, w.div_ceil(8), h.div_ceil(8), 1);
+        if timed {
+            d.cmd_write_timestamp(cmd, vk::PipelineStageFlags::COMPUTE_SHADER, held.queries, 1);
+        }
         let to_copy = vk::ImageMemoryBarrier::default()
             .old_layout(vk::ImageLayout::GENERAL)
             .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
@@ -380,7 +512,17 @@ impl Gpu {
             .map_err(|e| vk_refusal("the draw", e))?;
         d.wait_for_fences(&[held.fence], true, DRAW_TIMEOUT_NS).map_err(|e| vk_refusal("waiting for the draw", e))?;
         let words = std::slice::from_raw_parts(read as *const u32, (w as usize) * (h as usize)).to_vec();
-        Ok(words)
+        let draw_ns = if timed {
+            let mut stamps = [0u64; 2];
+            d.get_query_pool_results(held.queries, 0, &mut stamps, vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WAIT)
+                .map_err(|e| vk_refusal("the draw's timestamps", e))?;
+            let mask = if self.timestamp_bits >= 64 { u64::MAX } else { (1u64 << self.timestamp_bits) - 1 };
+            let ticks = stamps[1].wrapping_sub(stamps[0]) & mask;
+            Some(ticks as f64 * self.timestamp_period as f64)
+        } else {
+            None
+        };
+        Ok(Drawn { words, draw_ns })
     }
 }
 

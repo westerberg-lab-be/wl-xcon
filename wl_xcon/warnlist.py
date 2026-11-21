@@ -48,9 +48,11 @@ it names; one held in macaque luminance through wl-style's sRGB model on a calib
 without spectra)
 and, for a value outside its declared range at a run's start or live, `outside-range` and, for a
 wait longer than any the task declares, `longer-than-declared`, by his answer of 2026-10-12);
-and today's pre-flight unknowns, the pump calibration and the eye tracker (S9a §10). **What
-later builds add**, each waiting on the build named: dithering and a timing record older than a
-graphics change (E, V1); a pattern near the pixel limit, and a screen, mode or care-feature
+and today's pre-flight unknowns, the pump calibration and the eye tracker (S9a §10); and, since
+build E's Task 4, `display-dithered`, an output with no 10-bit format, drawn dithered to 8 bits
+(`of_dither`), which nothing lists until the display reports its mode (build E's Task 7,
+`of_display`). **What later builds add**, each waiting on the build named: a timing record older
+than a graphics change (E, V1); a pattern near the pixel limit, and a screen, mode or care-feature
 mismatch (E); frame-clock faults (E, F); a lossy image (A4).
 
 **Not built: a warning appearing during a run outside its kinds** (spec §19.3's pause at the
@@ -92,6 +94,8 @@ HALF_IPD_OUTSIDE = "half-IPD outside the optics"
 SETTINGS_NOT_READ = "settings not read"
 #: A pause the allocation cannot mark (`taskd.Session._pause`; the PI, 2026-10-11, XC-352's D5).
 PAUSE_UNMARKED = "pause unmarked"
+#: An output with no 10-bit format, drawn dithered to 8 bits (`of_dither`; build E's design §5.4).
+DITHERED = "display-dithered"
 #: The code of a row saying the warnings could not be listed at all (`service.Service`'s idle
 #: frame and its run's pre-flight; the engine B plan, calls 27 and 31): not a warning, so no
 #: console says it as one every run refuses.
@@ -290,6 +294,24 @@ def of_ignored_settings(path) -> list[Entry]:
     return [Entry(SETTINGS_NOT_READ, (
         f"--subject-settings {path} holds the stereoscope's half-IPD, and direct view reads "
         f"nothing from it, so this session ignores it"), SESSION_KINDS)]
+
+
+def of_dither(mode_format: str) -> list[Entry]:
+    """**The display draws in `mode_format`, an 8-bit format, because its output offers no 10-bit
+    one** (build E's design §5.4): each channel is dithered to 8 bits by a fixed 4 × 4 pattern, the
+    same every frame, and the light shown is the one `exact.dither` models, which the display's
+    codes are held to. **A warning in every kind** (warnings over refusals, the PI's rule of
+    2026-10-11): the light is still known pixel by pixel; it is the finest steps that change
+    (DISP-33). `mode_format` is the format the display reports in use, as it names it. Called by
+    nothing until the display reports its mode: build E's Task 7 lists it from `of_display`."""
+    if not isinstance(mode_format, str) or not mode_format.strip():
+        raise ValueError(f"a display's format is named, not {mode_format!r}")
+    return [Entry(DITHERED, (
+        f"the display draws in {mode_format.strip()}, an 8-bit format, because its output offers no "
+        f"10-bit one: each channel is dithered to 8 bits by a fixed 4 × 4 ordered pattern, the same "
+        f"every frame, so a step finer than one 8-bit code is a mix of neighboring codes across "
+        f"pixels; the light shown is modeled by exact.dither, which the display's codes are held to "
+        f"(build E design §5.4, DISP-33)"), SESSION_KINDS)]
 
 
 def of_unknowns(items: Iterable) -> list[Entry]:
