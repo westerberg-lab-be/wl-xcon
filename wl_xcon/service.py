@@ -237,9 +237,11 @@ def _demos_marked(found: list, root: Path) -> list:
     why (`DEMO_UNRESUMED`), so its banner offers only *end* (demo mode §8): one whose
     `config.json` carries `demo` (`resume.is_demo`). **Here, not in `stranded.find`**, which is
     welfare-listed: as `Service._resume` marks one past its limit. A record whose welfare notes
-    cannot be read keeps its own sentence: it is repaired by hand first."""
+    cannot be read keeps its own sentence: it is repaired by hand first. **And each marked a
+    demo's** (`Stranded.demo`; telemetry schema 24), so `/health` never names its animal or its
+    departure (the rig readings design §3)."""
     return [
-        dataclasses.replace(entry, resumable=False, why=DEMO_UNRESUMED)
+        dataclasses.replace(entry, resumable=False, why=DEMO_UNRESUMED, demo=True)
         if entry.left_at is not None
         and _resume_mod.is_demo(Path(root) / entry.session_id / XCON_DIRNAME)
         else entry
@@ -280,12 +282,13 @@ def _demo_folder_split(found: list, demo_root: Path) -> tuple[list, list]:
     real session it is** (the whole-build review's I1, 2026-11-16): a real animal's session left
     in a folder later named as `--demo-root` -- by a typo, last week's root, a sibling rig's share
     -- or a record nobody can read, which fails closed. It is marked as one under `--root` is
-    (`_demos_marked`), and `Service` holds it in `stranded`, where it holds up every open."""
+    (`_demos_marked`), and `Service` holds it in `stranded`, where it holds up every open. Each demo
+    is marked a demo's (`Stranded.demo`; telemetry schema 24), as `_demos_marked` marks one."""
     demos, real = [], []
     for entry in found:
         if (entry.left_at is not None and entry.subject == REFERENCE
                 and _resume_mod.is_demo(Path(demo_root) / entry.session_id / XCON_DIRNAME)):
-            demos.append(dataclasses.replace(entry, resumable=False, why=DEMO_UNRESUMED))
+            demos.append(dataclasses.replace(entry, resumable=False, why=DEMO_UNRESUMED, demo=True))
         else:
             real.append(entry)
     return demos, _demos_marked(real, demo_root)
@@ -783,6 +786,7 @@ class Service:
             self.session.offered_tasks = self._tasks()
             self.session.publish()
             return
+        animals = self._animals()
         self.link.publish(
             _link.Idle.of(
                 wall_at=self.wall_now(),
@@ -794,7 +798,10 @@ class Service:
                 refusals=self.refusals,
                 refusals_dropped=self.refusals_dropped,
                 link=self.link,
-                animals=self._animals(),
+                animals=animals,
+                # Schema 24 (the rig readings design §4.2): each offered animal's Nickname, read once
+                # per housekeeping pass, a bad file left out (`_nicknames`, which never raises).
+                nicknames=self._nicknames(animals),
                 offered_tasks=self._tasks(),
                 closed=self.closed,
                 warnings=self._idle_warnings(),
@@ -1549,9 +1556,10 @@ class Service:
             self._refuse(command.KIND, command.by, _sentence(refused))
             return
         if restoration.demo:
-            # Marked as `Service` marks each stranded demo it finds, so its banner offers only end.
+            # Marked as `Service` marks each stranded demo it finds, so its banner offers only end,
+            # and a demo's (schema 24), so `/health` never names it.
             self.stranded[self.stranded.index(found)] = dataclasses.replace(
-                found, resumable=False, why=DEMO_UNRESUMED
+                found, resumable=False, why=DEMO_UNRESUMED, demo=True
             )
             self._refuse(command.KIND, command.by, DEMO_UNRESUMED)
             return

@@ -1299,9 +1299,13 @@ def _telemetry(**overrides) -> Telemetry:
             block_in_session=27,
             block_type="near",
         ),
+        # Schema 24's: out since 96 s before `wall_at`, as `out_of_cage_seconds` says, and no
+        # Nickname, the animal named by its ID alone.
+        left_cage_at=1_699_999_904.0,
         returned_at=None,
         resumed_at=None,  # schema 13's, like `returned_at`'s `None`: opened here
         session_kind="training",
+        nickname=None,
         calibration="srgb-standard",
         warnings=(),
         shortfalls=(),  # schema 16's: nothing forgiven, nothing drummed, a block that can owe,

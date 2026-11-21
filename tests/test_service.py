@@ -1847,6 +1847,98 @@ def test_a_resumed_session_is_not_asked_an_accepted_id_warning_again(tmp_path):
     assert second.session.spec.nickname == "Ziggy Stardust"
 
 
+# --- schema 24 (the rig readings build): the Nicknames, the departure and a stranded demo ---------
+
+
+def test_the_idle_frame_carries_the_offered_animals_nicknames(tmp_path):
+    """The design §4.2, §6: every idle frame names each offered animal's Nickname (`Idle.nicknames`,
+    `Service._nicknames`), read once per housekeeping pass, so the next pass has a Nickname changed
+    meanwhile; one with none or with a file not used is left out, and so is a folder the frame
+    does not offer. An open's frames carry the session's Nickname and its departure, as recorded."""
+    from wl_xcon.link import decode, encode
+
+    service = _service(tmp_path, animals=("Ziggy", "bowie", "nala"))
+    (service.subjects / "Ziggy" / "nickname.txt").write_text("  Ziggy Stardust\n", encoding="utf-8")
+    (service.subjects / "bowie" / "nickname.txt").write_bytes(b"\xff")
+    (service.subjects / "ghost").mkdir()
+    (service.subjects / "ghost" / "nickname.txt").write_text("Ghost", encoding="utf-8")
+
+    first = _step(service)
+    assert isinstance(first, Idle) and first.animals == ("Ziggy", "bowie", "nala")
+    assert first.nicknames == (("Ziggy", "Ziggy Stardust"),)
+    assert decode(encode(first)) == first
+
+    (service.subjects / "Ziggy" / "nickname.txt").unlink()
+    (service.subjects / "nala" / "nickname.txt").write_text("Nala", encoding="utf-8")
+    assert _step(service).nicknames == (("nala", "Nala"),)
+
+    (service.subjects / "Ziggy" / "nickname.txt").write_text("Ziggy Stardust", encoding="utf-8")
+    opened = _step(service, _open(animal="Ziggy"))
+    assert isinstance(opened, Telemetry) and opened.nickname == "Ziggy Stardust"
+    assert opened.left_cage_at == service.session.welfare.left_cage_wall_at is not None
+    assert decode(encode(opened)) == opened
+
+
+def _service_with(folders, **over) -> Service:
+    """`_made`'s service with `over` passed on: a demo service (`demo_service`), or a rig's
+    demo folder (`demo_root`)."""
+    subjects, tasks, root = folders
+    return Service(
+        rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
+        allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
+        root=root, link=Simulated(), seed=lambda: 7, wall_clock=_Wall(), **over,
+    )
+
+
+def test_a_stranded_demo_is_marked_a_demo_wherever_it_was_found(tmp_path):
+    """The design §3, §6 (`Stranded.demo`): a demo stranded under a demo service's `--root`, one in
+    a rig service's `--demo-root`, and one `Service._resume` finds a demo's only as it reads its
+    record are each a demo's on the published idle frame, so `/health` never names its animal or its
+    departure; a real session left in `--demo-root`, and one under `--root`, are not."""
+    from wl_xcon.link import decode, encode
+    from wl_xcon.service import DEMO_UNRESUMED, demo_folder
+
+    # A demo service's own root (`_demos_marked`).
+    subjects, root = demo_folder(tmp_path / "demo")
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    shutil.copy(f"tasks/{TASK}", tasks / TASK)
+    first = _service_with((subjects, tasks, root), demo_service=True)
+    _step(first, _open())
+    first.shutdown()
+    again = _service_with((subjects, tasks, root), demo_service=True)
+    frame = _step(again)
+    assert [(s.session_id, s.why, s.demo_folder, s.demo) for s in frame.stranded] == [
+        ("2027-01-14_01", DEMO_UNRESUMED, False, True)]
+    assert decode(encode(frame)).stranded[0].demo is True
+    # Found unmarked, then read as a demo's by a resume (`Service._resume`): marked there too.
+    again.stranded = stranded.find(again.root)
+    assert [s.demo for s in again.stranded] == [False]
+    _step(again, ResumeSession(by=BY, session_id="2027-01-14_01"))
+    assert [(s.why, s.demo) for s in _step(again).stranded] == [(DEMO_UNRESUMED, True)]
+
+    # A rig service's demo folder (`_demo_folder_split`).
+    folders = _folders(tmp_path / "rig")
+    demos = tmp_path / "rig" / "demos"
+    rig = _service_with(folders, demo_root=demos)
+    _step(rig, _open(session_id="demo-20270114-1200", demo=True))
+    rig.shutdown()
+    frame = _step(_service_with(folders, demo_root=demos))
+    assert [(s.session_id, s.demo_folder, s.demo) for s in frame.stranded] == [
+        ("demo-20270114-1200", True, True)]
+
+    # A real session left in a folder now named as `--demo-root`, and one under `--root`.
+    old = _folders(tmp_path / "old")
+    real = _service_with(old)
+    _step(real, _open(session_id="2027-01-14_02"))
+    real.shutdown()
+    new = _folders(tmp_path / "new")
+    _strand(new[2])
+    frame = _step(_service_with(new, demo_root=old[2]))
+    assert sorted((s.session_id, s.demo_folder, s.demo) for s in frame.stranded) == [
+        ("2027-01-13_01", False, False), ("2027-01-14_02", False, False)]
+
+
 def test_a_starting_value_outside_its_range_starts_with_a_warning_unless_it_breaks_the_run(tmp_path):
     """XC-352's D2 (the PI, 2026-10-11: "re-run the load-time checks with the range widened to the
     new value; accept with a warning that the task was not designed for it if nothing breaks;
