@@ -133,38 +133,6 @@ pub struct Gpu {
     pub info: DeviceInfo,
 }
 
-/// A buffer or an image with its memory, destroyed with the draw that made it.
-struct Held<'a> {
-    device: &'a ash::Device,
-    buffers: Vec<(vk::Buffer, vk::DeviceMemory)>,
-    images: Vec<(vk::Image, vk::ImageView, vk::DeviceMemory)>,
-    pool: vk::DescriptorPool,
-    commands: vk::CommandPool,
-    fence: vk::Fence,
-    queries: vk::QueryPool,
-}
-
-impl Drop for Held<'_> {
-    fn drop(&mut self) {
-        unsafe {
-            let d = self.device;
-            d.destroy_query_pool(self.queries, None);
-            d.destroy_fence(self.fence, None);
-            d.destroy_command_pool(self.commands, None);
-            d.destroy_descriptor_pool(self.pool, None);
-            for (image, view, memory) in self.images.drain(..) {
-                d.destroy_image_view(view, None);
-                d.destroy_image(image, None);
-                d.free_memory(memory, None);
-            }
-            for (buffer, memory) in self.buffers.drain(..) {
-                d.destroy_buffer(buffer, None);
-                d.free_memory(memory, None);
-            }
-        }
-    }
-}
-
 impl Gpu {
     /// **The device to draw `format` on**: the first of a discrete, an integrated, a virtual GPU
     /// and a software one the loader lists, refused with a sentence where there is no Vulkan, no
@@ -301,28 +269,6 @@ impl Gpu {
         })
     }
 
-    unsafe fn buffer(&self, held: &mut Held, size: u64, usage: vk::BufferUsageFlags) -> Result<(vk::Buffer, *mut u8), Refusal> {
-        let d = &self.device;
-        let buffer = d
-            .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage), None)
-            .map_err(|e| vk_refusal("a buffer", e))?;
-        let need = d.get_buffer_memory_requirements(buffer);
-        let host = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
-        let Some(kind) = self.memory_type(need.memory_type_bits, &[host]) else {
-            d.destroy_buffer(buffer, None);
-            return Err(Refusal(format!("{} has no memory the host can read and write", self.info.name)));
-        };
-        let memory = d
-            .allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(need.size).memory_type_index(kind), None)
-            .map_err(|e| vk_refusal("a buffer's memory", e))?;
-        held.buffers.push((buffer, memory));
-        d.bind_buffer_memory(buffer, memory, 0).map_err(|e| vk_refusal("a buffer's memory", e))?;
-        let mapped = d
-            .map_memory(memory, 0, size, vk::MemoryMapFlags::empty())
-            .map_err(|e| vk_refusal("a buffer's mapping", e))?;
-        Ok((buffer, mapped as *mut u8))
-    }
-
     /// The format this device draws.
     pub fn format(&self) -> Format {
         self.format
@@ -335,30 +281,120 @@ impl Gpu {
 
     /// **One draw of `packed`, read back**: the panel's pixels, row-major, top row first, each the
     /// image's own 32-bit word (`Format::codes` reads its red, green and blue), and the dispatch's
-    /// time by the device's timestamps.
+    /// time by the device's timestamps. A [`Target`] made for this draw alone.
     pub fn draw(&self, packed: &Packed) -> Result<Drawn, Refusal> {
-        unsafe { self.draw_unsafe(packed) }
+        let mut target = Target::new(self, packed.pixels, packed.words.len())?;
+        let draw_ns = target.draw(&packed.words, true)?;
+        Ok(Drawn { words: target.read_back().to_vec(), draw_ns })
+    }
+}
+
+/// **What a draw writes into, made once** (the refresh loop draws into it every refresh): the
+/// buffer the drawer reads, at the capacity it was made with; the image of the device's format at
+/// the panel's pixels; a host buffer the image is copied into when a draw is read back; and two
+/// command buffers recorded once, one that draws and one that draws and copies. A draw writes the
+/// words, submits one and waits for it: nothing is made per draw.
+pub struct Target<'g> {
+    gpu: &'g Gpu,
+    pixels: [u32; 2],
+    capacity_words: usize,
+    data: (vk::Buffer, vk::DeviceMemory, *mut u8),
+    readback: (vk::Buffer, vk::DeviceMemory, *mut u8),
+    image: (vk::Image, vk::ImageView, vk::DeviceMemory),
+    pool: vk::DescriptorPool,
+    commands: vk::CommandPool,
+    /// Draw only; draw then copy to `readback`.
+    cmds: [vk::CommandBuffer; 2],
+    fence: vk::Fence,
+    queries: vk::QueryPool,
+}
+
+impl Drop for Target<'_> {
+    fn drop(&mut self) {
+        unsafe {
+            let d = &self.gpu.device;
+            if self.fence != vk::Fence::null() {
+                let _ = d.wait_for_fences(&[self.fence], true, DRAW_TIMEOUT_NS);
+            }
+            if self.queries != vk::QueryPool::null() {
+                d.destroy_query_pool(self.queries, None);
+            }
+            d.destroy_fence(self.fence, None);
+            d.destroy_command_pool(self.commands, None);
+            d.destroy_descriptor_pool(self.pool, None);
+            let (image, view, memory) = self.image;
+            d.destroy_image_view(view, None);
+            d.destroy_image(image, None);
+            d.free_memory(memory, None);
+            for (buffer, memory, _) in [self.data, self.readback] {
+                d.destroy_buffer(buffer, None);
+                d.free_memory(memory, None);
+            }
+        }
+    }
+}
+
+impl<'g> Target<'g> {
+    /// **A target for `pixels`**, its drawer's buffer `capacity_words` long.
+    pub fn new(gpu: &'g Gpu, pixels: [u32; 2], capacity_words: usize) -> Result<Target<'g>, Refusal> {
+        unsafe { Self::new_unsafe(gpu, pixels, capacity_words) }
     }
 
-    unsafe fn draw_unsafe(&self, packed: &Packed) -> Result<Drawn, Refusal> {
-        let d = &self.device;
-        let [w, h] = packed.pixels;
-        let mut held = Held {
-            device: d,
-            buffers: vec![],
-            images: vec![],
+    unsafe fn buffer(gpu: &Gpu, size: u64, usage: vk::BufferUsageFlags) -> Result<(vk::Buffer, vk::DeviceMemory, *mut u8), Refusal> {
+        let d = &gpu.device;
+        let buffer = d
+            .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage), None)
+            .map_err(|e| vk_refusal("a buffer", e))?;
+        let need = d.get_buffer_memory_requirements(buffer);
+        let host = vk::MemoryPropertyFlags::HOST_VISIBLE | vk::MemoryPropertyFlags::HOST_COHERENT;
+        let Some(kind) = gpu.memory_type(need.memory_type_bits, &[host]) else {
+            d.destroy_buffer(buffer, None);
+            return Err(Refusal(format!("{} has no memory the host can read and write", gpu.info.name)));
+        };
+        let memory = match d.allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(need.size).memory_type_index(kind), None) {
+            Ok(m) => m,
+            Err(e) => {
+                d.destroy_buffer(buffer, None);
+                return Err(vk_refusal("a buffer's memory", e));
+            }
+        };
+        let mapped = d.bind_buffer_memory(buffer, memory, 0).and_then(|()| d.map_memory(memory, 0, size, vk::MemoryMapFlags::empty()));
+        match mapped {
+            Ok(p) => Ok((buffer, memory, p as *mut u8)),
+            Err(e) => {
+                d.destroy_buffer(buffer, None);
+                d.free_memory(memory, None);
+                Err(vk_refusal("a buffer's mapping", e))
+            }
+        }
+    }
+
+    unsafe fn new_unsafe(gpu: &'g Gpu, pixels: [u32; 2], capacity_words: usize) -> Result<Target<'g>, Refusal> {
+        let d = &gpu.device;
+        let [w, h] = pixels;
+        let format = gpu.format.vk();
+        let null = (vk::Buffer::null(), vk::DeviceMemory::null(), std::ptr::null_mut());
+        // Everything made is held by `t` from the moment it is made, so a refusal part-way destroys
+        // what was made before it.
+        let mut t = Target {
+            gpu,
+            pixels,
+            capacity_words,
+            data: null,
+            readback: null,
+            image: (vk::Image::null(), vk::ImageView::null(), vk::DeviceMemory::null()),
             pool: vk::DescriptorPool::null(),
             commands: vk::CommandPool::null(),
+            cmds: [vk::CommandBuffer::null(); 2],
             fence: vk::Fence::null(),
             queries: vk::QueryPool::null(),
         };
-        let format = self.format.vk();
-
-        let data_bytes = 4 * packed.words.len() as u64;
-        let (data, mapped) = self.buffer(&mut held, data_bytes, vk::BufferUsageFlags::STORAGE_BUFFER)?;
-        std::ptr::copy_nonoverlapping(packed.words.as_ptr() as *const u8, mapped, data_bytes as usize);
-        let out_bytes = 4 * w as u64 * h as u64;
-        let (readback, read) = self.buffer(&mut held, out_bytes, vk::BufferUsageFlags::TRANSFER_DST)?;
+        // Made signaled, so a target dropped before its first draw has nothing to wait for.
+        t.fence = d
+            .create_fence(&vk::FenceCreateInfo::default().flags(vk::FenceCreateFlags::SIGNALED), None)
+            .map_err(|e| vk_refusal("a fence", e))?;
+        t.data = Self::buffer(gpu, 4 * capacity_words.max(1) as u64, vk::BufferUsageFlags::STORAGE_BUFFER)?;
+        t.readback = Self::buffer(gpu, 4 * w as u64 * h as u64, vk::BufferUsageFlags::TRANSFER_DST)?;
 
         let extent = vk::Extent3D { width: w, height: h, depth: 1 };
         let image = d
@@ -376,153 +412,178 @@ impl Gpu {
                 None,
             )
             .map_err(|e| vk_refusal(&format!("a {w} × {h} image"), e))?;
+        t.image.0 = image;
         let need = d.get_image_memory_requirements(image);
-        let Some(kind) = self.memory_type(need.memory_type_bits, &[vk::MemoryPropertyFlags::DEVICE_LOCAL, vk::MemoryPropertyFlags::empty()])
+        let Some(kind) = gpu.memory_type(need.memory_type_bits, &[vk::MemoryPropertyFlags::DEVICE_LOCAL, vk::MemoryPropertyFlags::empty()])
         else {
-            d.destroy_image(image, None);
-            return Err(Refusal(format!("{} has no memory for the image", self.info.name)));
+            return Err(Refusal(format!("{} has no memory for the image", gpu.info.name)));
         };
-        let memory = match d.allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(need.size).memory_type_index(kind), None) {
-            Ok(m) => m,
-            Err(e) => {
-                d.destroy_image(image, None);
-                return Err(vk_refusal("the image's memory", e));
-            }
-        };
-        if let Err(e) = d.bind_image_memory(image, memory, 0) {
-            d.destroy_image(image, None);
-            d.free_memory(memory, None);
-            return Err(vk_refusal("the image's memory", e));
-        }
+        t.image.2 = d
+            .allocate_memory(&vk::MemoryAllocateInfo::default().allocation_size(need.size).memory_type_index(kind), None)
+            .map_err(|e| vk_refusal("the image's memory", e))?;
+        d.bind_image_memory(image, t.image.2, 0).map_err(|e| vk_refusal("the image's memory", e))?;
         let range = vk::ImageSubresourceRange::default().aspect_mask(vk::ImageAspectFlags::COLOR).level_count(1).layer_count(1);
-        let view = match d.create_image_view(
-            &vk::ImageViewCreateInfo::default().image(image).view_type(vk::ImageViewType::TYPE_2D).format(format).subresource_range(range),
-            None,
-        ) {
-            Ok(v) => v,
-            Err(e) => {
-                d.destroy_image(image, None);
-                d.free_memory(memory, None);
-                return Err(vk_refusal("the image's view", e));
-            }
-        };
-        held.images.push((image, view, memory));
+        t.image.1 = d
+            .create_image_view(
+                &vk::ImageViewCreateInfo::default().image(image).view_type(vk::ImageViewType::TYPE_2D).format(format).subresource_range(range),
+                None,
+            )
+            .map_err(|e| vk_refusal("the image's view", e))?;
 
         let sizes = [
             vk::DescriptorPoolSize { ty: vk::DescriptorType::STORAGE_BUFFER, descriptor_count: 1 },
             vk::DescriptorPoolSize { ty: vk::DescriptorType::STORAGE_IMAGE, descriptor_count: 1 },
         ];
-        held.pool = d
+        t.pool = d
             .create_descriptor_pool(&vk::DescriptorPoolCreateInfo::default().max_sets(1).pool_sizes(&sizes), None)
             .map_err(|e| vk_refusal("a descriptor pool", e))?;
-        let layouts = [self.set_layout];
+        let layouts = [gpu.set_layout];
         let set = d
-            .allocate_descriptor_sets(&vk::DescriptorSetAllocateInfo::default().descriptor_pool(held.pool).set_layouts(&layouts))
+            .allocate_descriptor_sets(&vk::DescriptorSetAllocateInfo::default().descriptor_pool(t.pool).set_layouts(&layouts))
             .map_err(|e| vk_refusal("a descriptor set", e))?[0];
-        let buffer_info = [vk::DescriptorBufferInfo { buffer: data, offset: 0, range: vk::WHOLE_SIZE }];
-        let image_info = [vk::DescriptorImageInfo { sampler: vk::Sampler::null(), image_view: view, image_layout: vk::ImageLayout::GENERAL }];
+        let buffer_info = [vk::DescriptorBufferInfo { buffer: t.data.0, offset: 0, range: vk::WHOLE_SIZE }];
+        let image_info = [vk::DescriptorImageInfo { sampler: vk::Sampler::null(), image_view: t.image.1, image_layout: vk::ImageLayout::GENERAL }];
         let writes = [
             vk::WriteDescriptorSet::default().dst_set(set).dst_binding(0).descriptor_type(vk::DescriptorType::STORAGE_BUFFER).buffer_info(&buffer_info),
             vk::WriteDescriptorSet::default().dst_set(set).dst_binding(1).descriptor_type(vk::DescriptorType::STORAGE_IMAGE).image_info(&image_info),
         ];
         d.update_descriptor_sets(&writes, &[]);
 
-        held.commands = d
-            .create_command_pool(&vk::CommandPoolCreateInfo::default().queue_family_index(self.family), None)
+        t.commands = d
+            .create_command_pool(&vk::CommandPoolCreateInfo::default().queue_family_index(gpu.family), None)
             .map_err(|e| vk_refusal("a command pool", e))?;
-        let cmd = d
-            .allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(held.commands).command_buffer_count(1))
-            .map_err(|e| vk_refusal("a command buffer", e))?[0];
-        let timed = self.timestamp_bits > 0;
+        let cmds = d
+            .allocate_command_buffers(&vk::CommandBufferAllocateInfo::default().command_pool(t.commands).command_buffer_count(2))
+            .map_err(|e| vk_refusal("a command buffer", e))?;
+        t.cmds = [cmds[0], cmds[1]];
+        let timed = gpu.timestamp_bits > 0;
         if timed {
-            held.queries = d
+            t.queries = d
                 .create_query_pool(&vk::QueryPoolCreateInfo::default().query_type(vk::QueryType::TIMESTAMP).query_count(2), None)
                 .map_err(|e| vk_refusal("a timestamp query pool", e))?;
         }
-        d.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default()).map_err(|e| vk_refusal("recording", e))?;
-        if timed {
-            d.cmd_reset_query_pool(cmd, held.queries, 0, 2);
+        for (copy, cmd) in [false, true].into_iter().zip(t.cmds) {
+            d.begin_command_buffer(cmd, &vk::CommandBufferBeginInfo::default()).map_err(|e| vk_refusal("recording", e))?;
+            if timed {
+                d.cmd_reset_query_pool(cmd, t.queries, 0, 2);
+            }
+            // The image's last contents are not kept: every pixel is written.
+            let to_general = vk::ImageMemoryBarrier::default()
+                .old_layout(vk::ImageLayout::UNDEFINED)
+                .new_layout(vk::ImageLayout::GENERAL)
+                .dst_access_mask(vk::AccessFlags::SHADER_WRITE)
+                .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                .image(image)
+                .subresource_range(range);
+            let from_host = vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::HOST_WRITE).dst_access_mask(vk::AccessFlags::SHADER_READ);
+            d.cmd_pipeline_barrier(
+                cmd,
+                vk::PipelineStageFlags::TOP_OF_PIPE | vk::PipelineStageFlags::HOST,
+                vk::PipelineStageFlags::COMPUTE_SHADER,
+                vk::DependencyFlags::empty(),
+                &[from_host],
+                &[],
+                &[to_general],
+            );
+            let compute = vk::PipelineBindPoint::COMPUTE;
+            d.cmd_bind_pipeline(cmd, compute, gpu.pipeline);
+            d.cmd_bind_descriptor_sets(cmd, compute, gpu.layout, 0, &[set], &[]);
+            // The dispatch between two timestamps: each written once every command before it has
+            // finished its compute stage.
+            if timed {
+                d.cmd_write_timestamp(cmd, vk::PipelineStageFlags::COMPUTE_SHADER, t.queries, 0);
+            }
+            d.cmd_dispatch(cmd, w.div_ceil(8), h.div_ceil(8), 1);
+            if timed {
+                d.cmd_write_timestamp(cmd, vk::PipelineStageFlags::COMPUTE_SHADER, t.queries, 1);
+            }
+            if copy {
+                let to_copy = vk::ImageMemoryBarrier::default()
+                    .old_layout(vk::ImageLayout::GENERAL)
+                    .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
+                    .src_access_mask(vk::AccessFlags::SHADER_WRITE)
+                    .dst_access_mask(vk::AccessFlags::TRANSFER_READ)
+                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .image(image)
+                    .subresource_range(range);
+                d.cmd_pipeline_barrier(
+                    cmd,
+                    vk::PipelineStageFlags::COMPUTE_SHADER,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[],
+                    &[to_copy],
+                );
+                let region = vk::BufferImageCopy::default()
+                    .image_subresource(vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1))
+                    .image_extent(extent);
+                d.cmd_copy_image_to_buffer(cmd, image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, t.readback.0, &[region]);
+                let to_host = vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::TRANSFER_WRITE).dst_access_mask(vk::AccessFlags::HOST_READ);
+                d.cmd_pipeline_barrier(
+                    cmd,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::PipelineStageFlags::HOST,
+                    vk::DependencyFlags::empty(),
+                    &[to_host],
+                    &[],
+                    &[],
+                );
+            }
+            d.end_command_buffer(cmd).map_err(|e| vk_refusal("recording", e))?;
         }
-        let to_general = vk::ImageMemoryBarrier::default()
-            .old_layout(vk::ImageLayout::UNDEFINED)
-            .new_layout(vk::ImageLayout::GENERAL)
-            .dst_access_mask(vk::AccessFlags::SHADER_WRITE)
-            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .image(image)
-            .subresource_range(range);
-        d.cmd_pipeline_barrier(
-            cmd,
-            vk::PipelineStageFlags::TOP_OF_PIPE,
-            vk::PipelineStageFlags::COMPUTE_SHADER,
-            vk::DependencyFlags::empty(),
-            &[],
-            &[],
-            &[to_general],
-        );
-        let compute = vk::PipelineBindPoint::COMPUTE;
-        d.cmd_bind_pipeline(cmd, compute, self.pipeline);
-        d.cmd_bind_descriptor_sets(cmd, compute, self.layout, 0, &[set], &[]);
-        // The dispatch between two timestamps: each written once every command before it has
-        // finished its compute stage.
-        if timed {
-            d.cmd_write_timestamp(cmd, vk::PipelineStageFlags::COMPUTE_SHADER, held.queries, 0);
-        }
-        d.cmd_dispatch(cmd, w.div_ceil(8), h.div_ceil(8), 1);
-        if timed {
-            d.cmd_write_timestamp(cmd, vk::PipelineStageFlags::COMPUTE_SHADER, held.queries, 1);
-        }
-        let to_copy = vk::ImageMemoryBarrier::default()
-            .old_layout(vk::ImageLayout::GENERAL)
-            .new_layout(vk::ImageLayout::TRANSFER_SRC_OPTIMAL)
-            .src_access_mask(vk::AccessFlags::SHADER_WRITE)
-            .dst_access_mask(vk::AccessFlags::TRANSFER_READ)
-            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
-            .image(image)
-            .subresource_range(range);
-        d.cmd_pipeline_barrier(
-            cmd,
-            vk::PipelineStageFlags::COMPUTE_SHADER,
-            vk::PipelineStageFlags::TRANSFER,
-            vk::DependencyFlags::empty(),
-            &[],
-            &[],
-            &[to_copy],
-        );
-        let region = vk::BufferImageCopy::default()
-            .image_subresource(vk::ImageSubresourceLayers::default().aspect_mask(vk::ImageAspectFlags::COLOR).layer_count(1))
-            .image_extent(extent);
-        d.cmd_copy_image_to_buffer(cmd, image, vk::ImageLayout::TRANSFER_SRC_OPTIMAL, readback, &[region]);
-        let to_host = vk::MemoryBarrier::default().src_access_mask(vk::AccessFlags::TRANSFER_WRITE).dst_access_mask(vk::AccessFlags::HOST_READ);
-        d.cmd_pipeline_barrier(
-            cmd,
-            vk::PipelineStageFlags::TRANSFER,
-            vk::PipelineStageFlags::HOST,
-            vk::DependencyFlags::empty(),
-            &[to_host],
-            &[],
-            &[],
-        );
-        d.end_command_buffer(cmd).map_err(|e| vk_refusal("recording", e))?;
+        Ok(t)
+    }
 
-        held.fence = d.create_fence(&vk::FenceCreateInfo::default(), None).map_err(|e| vk_refusal("a fence", e))?;
-        let cmds = [cmd];
-        d.queue_submit(self.queue, &[vk::SubmitInfo::default().command_buffers(&cmds)], held.fence)
-            .map_err(|e| vk_refusal("the draw", e))?;
-        d.wait_for_fences(&[held.fence], true, DRAW_TIMEOUT_NS).map_err(|e| vk_refusal("waiting for the draw", e))?;
-        let words = std::slice::from_raw_parts(read as *const u32, (w as usize) * (h as usize)).to_vec();
-        let draw_ns = if timed {
+    pub fn pixels(&self) -> [u32; 2] {
+        self.pixels
+    }
+
+    /// The most words a draw's buffer may hold.
+    pub fn capacity_words(&self) -> usize {
+        self.capacity_words
+    }
+
+    /// **One draw of `words`** (a [`crate::Packer`]'s, or [`crate::black`]'s), read back into
+    /// [`Target::read_back`] when `read_back`; the dispatch's time by the device's timestamps where
+    /// its queue has them. Waits for the draw to finish. Makes nothing: the words are copied into
+    /// the buffer made at [`Target::new`] and a command buffer recorded there is submitted.
+    pub fn draw(&mut self, words: &[u32], read_back: bool) -> Result<Option<f64>, Refusal> {
+        if words.len() > self.capacity_words {
+            return Err(Refusal(format!(
+                "a draw of {} words into a buffer made for {}",
+                words.len(),
+                self.capacity_words
+            )));
+        }
+        unsafe {
+            let d = &self.gpu.device;
+            std::ptr::copy_nonoverlapping(words.as_ptr() as *const u8, self.data.2, 4 * words.len());
+            d.reset_fences(&[self.fence]).map_err(|e| vk_refusal("the draw's fence", e))?;
+            let cmds = [self.cmds[read_back as usize]];
+            d.queue_submit(self.gpu.queue, &[vk::SubmitInfo::default().command_buffers(&cmds)], self.fence)
+                .map_err(|e| vk_refusal("the draw", e))?;
+            d.wait_for_fences(&[self.fence], true, DRAW_TIMEOUT_NS).map_err(|e| vk_refusal("waiting for the draw", e))?;
+            if self.gpu.timestamp_bits == 0 {
+                return Ok(None);
+            }
             let mut stamps = [0u64; 2];
-            d.get_query_pool_results(held.queries, 0, &mut stamps, vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WAIT)
+            d.get_query_pool_results(self.queries, 0, &mut stamps, vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WAIT)
                 .map_err(|e| vk_refusal("the draw's timestamps", e))?;
-            let mask = if self.timestamp_bits >= 64 { u64::MAX } else { (1u64 << self.timestamp_bits) - 1 };
+            let bits = self.gpu.timestamp_bits;
+            let mask = if bits >= 64 { u64::MAX } else { (1u64 << bits) - 1 };
             let ticks = stamps[1].wrapping_sub(stamps[0]) & mask;
-            Some(ticks as f64 * self.timestamp_period as f64)
-        } else {
-            None
-        };
-        Ok(Drawn { words, draw_ns })
+            Ok(Some(ticks as f64 * self.gpu.timestamp_period as f64))
+        }
+    }
+
+    /// **The panel's words as the last draw read back** (row-major, top row first): valid after a
+    /// draw with `read_back`, and until the next.
+    pub fn read_back(&self) -> &[u32] {
+        let [w, h] = self.pixels;
+        unsafe { std::slice::from_raw_parts(self.readback.2 as *const u32, (w as usize) * (h as usize)) }
     }
 }
 

@@ -177,6 +177,16 @@ def _display_devices() -> list:
 _DISPLAY_DEVICES = pytest.StashKey[list]()
 
 
+def _display_stretch() -> list:
+    """The 500 Hz stretch's records `tests/_display_match.py` holds in this process (build E's
+    design §9.1: reported, never a failure), one sentence each."""
+    helper = sys.modules.get("_display_match")
+    return list(getattr(helper, "STRETCH", ()))
+
+
+_DISPLAY_STRETCH = pytest.StashKey[list]()
+
+
 def pytest_sessionfinish(session):
     """An xdist worker hands its counts, and the devices its display_gpu tests drew on, to the
     controller, which collected nothing itself."""
@@ -185,6 +195,7 @@ def pytest_sessionfinish(session):
         workeroutput["wlx_display_counts"] = session.config.stash[_DISPLAY_COUNTS]
     if workeroutput is not None:
         workeroutput["wlx_display_devices"] = _display_devices()
+        workeroutput["wlx_display_stretch"] = _display_stretch()
 
 
 @pytest.hookimpl(optionalhook=True)
@@ -199,6 +210,9 @@ def pytest_testnodedown(node, error):
         if device not in devices:
             devices.append(device)
     node.config.stash[_DISPLAY_DEVICES] = devices
+    stretch = node.config.stash.get(_DISPLAY_STRETCH, [])
+    stretch.extend(getattr(node, "workeroutput", {}).get("wlx_display_stretch", []))
+    node.config.stash[_DISPLAY_STRETCH] = stretch
 
 
 def pytest_terminal_summary(terminalreporter, config):
@@ -207,6 +221,9 @@ def pytest_terminal_summary(terminalreporter, config):
     devices = sorted(config.stash.get(_DISPLAY_DEVICES, []) + _display_devices())
     for name, kind in dict.fromkeys(tuple(device) for device in devices):
         terminalreporter.write_line(f"display_gpu tests drew on: {name} ({kind})")
+    # **The 500 Hz stretch** (design §9.1): what the rate test saw there, reported, never failed on.
+    for line in sorted(config.stash.get(_DISPLAY_STRETCH, []) + _display_stretch()):
+        terminalreporter.write_line(f"500 Hz stretch (reported, not the pass mark): {line}")
     counts = config.stash.get(_DISPLAY_COUNTS, None)
     if counts is None:
         return

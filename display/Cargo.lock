@@ -343,6 +343,7 @@ version = "0.1.0"
 dependencies = [
  "wlx_gpu",
  "wlx_scene",
+ "wlx_shm",
 ]
 
 [[package]]

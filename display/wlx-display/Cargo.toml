@@ -1,6 +1,6 @@
 [package]
 name = "wlx-display"
-description = "The program that owns the animal's screen and draws it (build E); this build's mode is offscreen"
+description = "The program that owns the animal's screen and draws it (build E); this build's mode is offscreen, one frame or paced"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -13,3 +13,4 @@ path = "src/main.rs"
 [dependencies]
 wlx_scene = { path = "../scene" }
 wlx_gpu = { path = "../gpu" }
+wlx_shm = { path = "../shm" }

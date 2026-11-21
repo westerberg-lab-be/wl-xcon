@@ -304,3 +304,46 @@ fn a_tick_wakes_exactly_the_waiters_there_are() {
     }
     assert_eq!(r.post_tick(3), 0);
 }
+
+#[test]
+fn a_generation_is_read_from_its_own_slot_while_it_stands() {
+    let path = TempPath::new("layout-of");
+    let region = Region::create(&path.0, params()).unwrap();
+    assert_eq!((region.newest_generation(), region.layout_of(0), region.layout_of(1)), (0, None, None));
+    region.publish_layout(b"one").unwrap();
+    region.publish_layout(b"two").unwrap();
+    assert_eq!(region.newest_generation(), 2);
+    // Both stand, each in its own slot; the one before them is gone.
+    assert_eq!(region.layout_of(1), Some(&b"one"[..]));
+    assert_eq!(region.layout_of(2), Some(&b"two"[..]));
+    region.publish_layout(b"three").unwrap();
+    assert_eq!(region.layout_of(1), None, "generation 1's slot now holds 3");
+    assert_eq!(region.layout_of(3), Some(&b"three"[..]));
+    assert_eq!(region.layout_of(4), None);
+}
+
+#[test]
+fn the_clock_is_monotonic_and_a_spin_waits_until_its_moment() {
+    let a = clock::now_ns();
+    let target = a + 2_000_000;
+    clock::spin_until_ns(target);
+    let b = clock::now_ns();
+    assert!(b >= target, "{b} < {target}");
+    clock::sleep_until_ns(b + 1_000_000);
+    assert!(clock::now_ns() >= b + 1_000_000);
+    // A moment already past returns at once.
+    clock::spin_until_ns(a);
+    clock::sleep_until_ns(a);
+}
+
+#[test]
+fn a_process_is_alive_until_it_is_gone() {
+    assert!(clock::process_alive(std::process::id() as u64));
+    assert!(!clock::process_alive(0));
+    let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+    let pid = child.id() as u64;
+    assert!(clock::process_alive(pid));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(!clock::process_alive(pid), "a reaped process is gone");
+}

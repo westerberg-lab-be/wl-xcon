@@ -361,3 +361,172 @@ fn an_item_both_eyes_see_is_listed_once_in_each_tile_and_by_each_eye_s_place() {
     assert!(lists.iter().any(|l| l == &vec![0]));
     assert!(lists.iter().all(|l| l.len() <= 1), "listed once in each tile");
 }
+
+// ---- the packer, rewritten in place (the refresh loop, build E's Task 5) ---------------------
+
+/// Heap allocations made on this thread, counted for `a_frame_makes_nothing_on_the_heap` (the test
+/// threads run side by side, so each counts its own).
+struct Counting;
+
+thread_local! {
+    static ALLOCATED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+fn allocated() -> u64 {
+    ALLOCATED.with(|c| c.get())
+}
+
+unsafe impl std::alloc::GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: std::alloc::Layout) -> *mut u8 {
+        let _ = ALLOCATED.try_with(|c| c.set(c.get() + 1));
+        unsafe { std::alloc::System.alloc(layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: std::alloc::Layout, new_size: usize) -> *mut u8 {
+        let _ = ALLOCATED.try_with(|c| c.set(c.get() + 1));
+        unsafe { std::alloc::System.realloc(ptr, layout, new_size) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: std::alloc::Layout) {
+        unsafe { std::alloc::System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static COUNTING: Counting = Counting;
+
+/// Each tile's list as the buffer holds it.
+fn lists_in(words: &[u32]) -> Vec<Vec<u32>> {
+    let across = words[H_TILES_X as usize] as usize;
+    let down = (words[H_PANEL_H as usize] as usize).div_ceil(TILE_PX as usize);
+    let tile0 = words[H_TILE0 as usize] as usize;
+    (0..across * down)
+        .map(|t| {
+            let (start, len) = (words[tile0 + 2 * t] as usize, words[tile0 + 2 * t + 1] as usize);
+            words[start..start + len].to_vec()
+        })
+        .collect()
+}
+
+fn moved(items: &mut [Item], step: f64) {
+    for (k, item) in items.iter_mut().enumerate() {
+        item.at_left[0] += step * (k as f64 + 1.0);
+        item.at_right[0] -= step;
+        item.orientation += 3.0;
+        item.opacity = 0.5 + 0.1 * (k % 3) as f64;
+    }
+}
+
+#[test]
+fn a_frame_rewrites_what_moved_and_lists_the_tiles_as_tiles_does() {
+    let seam = vec![viewport("left", 0, 200), viewport("right", 200, 184)];
+    let mut near = item("n", Shape::Circle { size: 3.0 });
+    near.at_left = [16.0, 0.0];
+    near.at_right = [-15.0, 0.0];
+    let mut poly = item("p", Shape::RegularPolygon { sides: 5.0, size: 4.0 });
+    poly.eye = "right".into();
+    let mut grating = item("g", Shape::Rect { width: 5.0, height: 3.0 });
+    grating.fill = Fill::Grating { sf: 2.0, phase: 30.0, tf: 4.0, michelson: Some(0.5), mean_xyz: None };
+    grating.at_left = [-10.0, -4.0];
+    // One that leaves the panel as it moves (its bounds go empty, and must not stay where they were).
+    let mut leaving = item("l", Shape::Circle { size: 2.0 });
+    leaving.eye = "left".into();
+    leaving.at_left = [10.0, 5.0];
+    let mut sc = scene(vec![near, poly, grating, leaving], seam.clone());
+    let mut packer = Packer::new([384, 216], 8, Packer::static_words(&sc));
+    packer.layout(&sc).unwrap();
+    for frame in 0..6u64 {
+        let patches = Patches { task: frame % 3 == 0, flip: frame % 2 == 0 };
+        packer.frame(&sc, frame, 1.0 / 240.0, patches, Shown::Items);
+        // The buffer is the one `pack` makes of the same scene at the same frame, word for word.
+        let fresh = pack(&sc, frame, 1.0 / 240.0, patches).unwrap();
+        assert_eq!(packer.words(), &fresh.words[..], "frame {frame}");
+        assert_eq!(packer.visits, fresh.visits);
+        let (_, want) = tiles(&sc.screen.items, &seam, [384, 216]);
+        assert_eq!(lists_in(packer.words()), want, "frame {frame}");
+        let gone = seam.iter().all(|vp| bounds(&sc.screen.items[3], vp).is_none());
+        assert_eq!(gone, frame >= 2, "frame {frame}: the fourth item leaves the panel at frame 2");
+        moved(&mut sc.screen.items, 1.5);
+    }
+    // The background alone: every list empty, nothing visited, the items' words left as they were.
+    let before = packer.words()[..H_TILE0 as usize].to_vec();
+    packer.frame(&sc, 6, 1.0 / 240.0, Patches { task: false, flip: true }, Shown::Background);
+    assert_eq!(packer.visits, 0);
+    assert!(lists_in(packer.words()).iter().all(|l| l.is_empty()));
+    assert_eq!(&packer.words()[..H_TILE0 as usize - 2], &before[..H_TILE0 as usize - 2]);
+    // A repeated refresh: the patches' levels alone change.
+    let held = packer.words().to_vec();
+    packer.patches(Patches { task: true, flip: false });
+    let changed: Vec<usize> = (0..held.len()).filter(|&i| held[i] != packer.words()[i]).collect();
+    assert_eq!(changed, vec![(H_TASK + 4) as usize, (H_FLIP + 4) as usize]);
+}
+
+#[test]
+fn a_frame_makes_nothing_on_the_heap() {
+    // The pop-out's heaviest screen's size: 37 items on the rig's 3840 × 2160 panel.
+    let vps = vec![Viewport { width_px: 3840, height_px: 2160, ..viewport("both", 0, 3840) }];
+    let mut items: Vec<Item> = (0..37)
+        .map(|k| {
+            let mut it = item(&format!("d{k}"), Shape::Circle { size: 1.5 });
+            it.at_left = [-18.0 + (k % 9) as f64 * 4.5, -9.0 + (k / 9) as f64 * 4.5];
+            it.at_right = it.at_left;
+            it
+        })
+        .collect();
+    items[36].shape = Shape::RegularPolygon { sides: 6.0, size: 2.0 };
+    let mut sc = scene(items, vps);
+    sc.setup.pixels = [3840, 2160];
+    sc.setup.task_patch = [0, 2060, 100, 2160];
+    sc.setup.flip_patch = [3740, 2060, 3840, 2160];
+    let mut packer = Packer::new([3840, 2160], 64, 4096);
+    packer.layout(&sc).unwrap();
+    packer.frame(&sc, 0, 1.0 / 240.0, Patches { task: false, flip: true }, Shown::Items);
+    let capacity = packer.capacity();
+    let start = allocated();
+    for frame in 1..200u64 {
+        moved(&mut sc.screen.items, if frame % 40 < 20 { 0.3 } else { -0.3 });
+        let shown = if frame % 50 == 49 { Shown::Background } else { Shown::Items };
+        packer.frame(&sc, frame, 1.0 / 240.0, Patches { task: frame % 7 == 0, flip: frame % 2 == 0 }, shown);
+        packer.patches(Patches { task: true, flip: false });
+    }
+    packer.frame(&sc, 200, 1.0 / 240.0, Patches { task: false, flip: true }, Shown::Items);
+    assert_eq!(allocated() - start, 0, "a frame made something on the heap");
+    assert_eq!(packer.capacity(), capacity);
+    assert!(packer.visits >= 37);
+    // The count would see one: the check can fail.
+    let before = allocated();
+    let made = vec![0u8; 16];
+    assert_eq!(allocated() - before, 1);
+    drop(made);
+}
+
+#[test]
+fn a_layout_the_buffer_was_not_made_for_is_refused_with_a_sentence() {
+    let vps = vec![viewport("both", 0, 384)];
+    let three = scene(vec![item("a", Shape::Circle { size: 1.0 }); 3], vps.clone());
+    let mut packer = Packer::new([384, 216], 2, 1024);
+    assert_eq!(
+        packer.layout(&three).unwrap_err().0,
+        "the layout has 3 items, and this display was started for at most 2 (--max-items)"
+    );
+    let mut other = scene(vec![item("a", Shape::Circle { size: 1.0 })], vps.clone());
+    other.setup.pixels = [400, 216];
+    assert_eq!(
+        packer.layout(&other).unwrap_err().0,
+        "the layout is for a panel of 400 × 216 px, and this display draws 384 × 216 px"
+    );
+    let mut many = scene(vec![item("a", Shape::Vertices { points: vec![[0.0, 0.0]; 600] })], vps);
+    many.screen.items[0].combine = "cover".into();
+    let mut small = Packer::new([384, 216], 2, 64);
+    let refused = small.layout(&many).unwrap_err().0;
+    assert!(refused.starts_with("the layout's points and transfer tables need a buffer of "), "{refused}");
+}
+
+#[test]
+fn black_has_no_viewport_and_no_patch() {
+    let words = black([384, 216]);
+    assert_eq!((words[H_PANEL_W as usize], words[H_PANEL_H as usize], words[H_VIEWPORTS as usize]), (384, 216, 0));
+    for at in [H_TASK, H_FLIP] {
+        assert_eq!(&words[at as usize..at as usize + 5], &[0; 5]);
+    }
+    assert_eq!(words[H_TILES_X as usize], 12);
+    assert!(lists_in(&words).iter().all(|l| l.is_empty()));
+}

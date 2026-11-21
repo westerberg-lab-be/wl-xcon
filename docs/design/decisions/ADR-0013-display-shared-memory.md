@@ -59,7 +59,8 @@ The sections, in order:
 4. **The tick.** A 32-bit futex word and a 64-bit refresh count. At each refresh it starts preparing, the
    display stores the count, then the word, then wakes every waiter (`FUTEX_WAKE`); the rig service waits
    on the word (`FUTEX_WAIT`, with a timeout) and reads the count.
-5. **The heartbeat**: the display's CLOCK_MONOTONIC nanoseconds, stored each refresh.
+5. **The heartbeat**: the display's CLOCK_MONOTONIC nanoseconds, stored each refresh before its tick is posted, so a
+   waiter woken by the tick reads that refresh's heartbeat.
 6. **The report ring.** A count of reports written, then `ring_len` 64-byte entries: the entry's own
    sequence, then the refresh count, the tick, the frame number shown, the generation shown, the
    first-pixel-out time (CLOCK_MONOTONIC, from `VK_EXT_present_timing`), the GPU's time, and flags
@@ -93,7 +94,9 @@ writes into the old one (the plan's Review Focus 1; built in build E's Task 6). 
 lives until its last mapping is closed. A display that dies without restarting stops its heartbeat, which
 the rig service reads as the display's death (design §5.7; build E's Task 9). If the rig service dies, the
 display keeps the region and goes on refreshing; what it shows when the rig service goes quiet is the
-background (spec §3.1), built in build E's Task 5.
+background (spec §3.1): while streaming, each refresh with no new frame repeats the last, `LATE`, for a quarter
+second, then the background alone, `QUIET`; once the display's check of the client's process (about once a second)
+finds it gone, black with no patches (DISP-34; `display/wlx-display/src/refresh.rs`).
 
 **Versioning** is by `SCHEMA` and the header's offsets: any change to the layout of a section, or to what a
 word means, raises `SCHEMA`, and a client refuses a region of another `SCHEMA` with both numbers in its

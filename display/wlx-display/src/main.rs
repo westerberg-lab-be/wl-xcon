@@ -17,11 +17,63 @@
 //! the drawer's work in (tile, item) visits, and the dispatch's time by the device's own timestamps
 //! (`draw_ns`, `null` on a device whose queue has none), a measurement of that device alone. A refusal (the input not read, no device) exits 2 with
 //! `wlx-display: <sentence>` on stderr.
+//!
+//! ```text
+//! wlx-display offscreen --paced HZ [--seconds S] [--path P] [--slot-bytes N] [--max-items N]
+//!                       [--pixels W,H] [--format F] [--dump-every K] [--stall-every K]
+//! ```
+//!
+//! `--paced` runs the refresh loop (`refresh.rs`) headless, paced by the clock at HZ refreshes a
+//! second (`paced.rs`): the display's region made at `--path` (default `/dev/shm/wlx-display`) with
+//! layout slots of `--slot-bytes` (default 1 MiB) and live numbers for `--max-items` items (default
+//! 256), each refresh drawn into an off-screen image of `--pixels` (default the rig's 3840,2160) in
+//! `--format`, for `--seconds` or until stopped. `--dump-every K` writes every K-th refresh's codes
+//! beside the region, and `--stall-every K` makes every K-th refresh miss its moment (both tests
+//! only).
 
+mod paced;
+mod refresh;
+
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::HashMap;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use wlx_gpu::{Format, Gpu, Patches, pack};
+
+/// **Every heap allocation the program makes, counted** (one relaxed atomic add each), so that the
+/// paced loop can report the allocations its steady refreshes made: none, by design (build E's
+/// Task 5; `tests/test_display_loop.py` holds it to 0). The Vulkan driver's own allocations are the
+/// driver's, made through its own allocator, and are not counted.
+struct Counting;
+
+static ALLOCATIONS: AtomicU64 = AtomicU64::new(0);
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.alloc_zeroed(layout) }
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: Counting = Counting;
+
+/// The heap allocations made so far.
+pub fn allocations() -> u64 {
+    ALLOCATIONS.load(Ordering::Relaxed)
+}
 
 struct Args(HashMap<String, String>);
 
@@ -48,10 +100,17 @@ impl Args {
         self.take(name).ok_or(format!("--{name} is required"))
     }
 
-    fn done(&self) -> Result<(), String> {
+    fn done(&self, of: &str) -> Result<(), String> {
         let mut left: Vec<_> = self.0.keys().map(|k| format!("--{k}")).collect();
         left.sort();
-        if left.is_empty() { Ok(()) } else { Err(format!("{} is not an option of offscreen", left.join(", "))) }
+        if left.is_empty() { Ok(()) } else { Err(format!("{} is not an option of {of}", left.join(", "))) }
+    }
+
+    fn number<T: std::str::FromStr>(&mut self, name: &str, default: T, what: &str) -> Result<T, String> {
+        match self.take(name) {
+            None => Ok(default),
+            Some(v) => v.parse().map_err(|_| format!("--{name} is {what}, not {v:?}")),
+        }
     }
 }
 
@@ -71,7 +130,7 @@ fn region_of(text: Option<String>, w: u32, h: u32) -> Result<[u32; 4], String> {
     Ok([x0, y0, x1, y1])
 }
 
-fn json_string(s: &str) -> String {
+pub(crate) fn json_string(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         match c {
@@ -85,8 +144,52 @@ fn json_string(s: &str) -> String {
     out
 }
 
+fn format_of(name: Option<String>) -> Result<Format, String> {
+    match name {
+        None => Ok(Format::A2b10g10r10),
+        Some(name) => Format::named(&name).ok_or(format!(
+            "--format is {} (the 10-bit format direct mode presents) or {} (the 8-bit fallback, dithered); \
+             {name:?} is not one",
+            Format::A2b10g10r10.name(),
+            Format::B8g8r8a8Dithered.name()
+        )),
+    }
+}
+
+fn paced(mut args: Args, hz: String) -> Result<(), String> {
+    let hz: f64 = hz.parse().map_err(|_| format!("--paced is a refresh rate in hertz, not {hz:?}"))?;
+    let seconds = match args.take("seconds") {
+        None => None,
+        Some(s) => match s.parse::<f64>() {
+            Ok(v) if v.is_finite() && v > 0.0 => Some(v),
+            _ => return Err(format!("--seconds is a number of seconds above 0, not {s:?}")),
+        },
+    };
+    let path = args.take("path").unwrap_or_else(|| wlx_shm::PATH.to_string());
+    let slot_bytes = args.number("slot-bytes", 1u64 << 20, "a layout slot's size in bytes")?;
+    let max_items = args.number("max-items", 256u64, "the most items a layout may have")?;
+    let dump_every = args.number("dump-every", 0u64, "a refresh count, 0 for none")?;
+    let stall_every = args.number("stall-every", 0u64, "a refresh count, 0 for none")?;
+    let pixels = match args.take("pixels") {
+        None => [3840, 2160],
+        Some(text) => {
+            let parts: Vec<_> = text.split(',').map(|p| p.trim().parse::<u32>()).collect();
+            match parts[..] {
+                [Ok(w), Ok(h)] if w > 0 && h > 0 => [w, h],
+                _ => return Err(format!("--pixels is W,H in whole pixels above 0, not {text:?}")),
+            }
+        }
+    };
+    let format = format_of(args.take("format"))?;
+    args.done("offscreen --paced")?;
+    paced::run(paced::Paced { hz, seconds, path, slot_bytes, max_items, pixels, format, dump_every, stall_every })
+}
+
 fn offscreen(rest: &[String]) -> Result<(), String> {
     let mut args = Args::parse(rest)?;
+    if let Some(hz) = args.take("paced") {
+        return paced(args, hz);
+    }
     let input = args.need("input")?;
     let out = args.need("out")?;
     let region = args.take("region");
@@ -94,16 +197,8 @@ fn offscreen(rest: &[String]) -> Result<(), String> {
         Some(r) => r.parse().map_err(|_| format!("--refresh is a refresh count, 0 or more, not {r:?}"))?,
         None => 0,
     };
-    let format = match args.take("format") {
-        None => Format::A2b10g10r10,
-        Some(name) => Format::named(&name).ok_or(format!(
-            "--format is {} (the 10-bit format direct mode presents) or {} (the 8-bit fallback, dithered); \
-             {name:?} is not one",
-            Format::A2b10g10r10.name(),
-            Format::B8g8r8a8Dithered.name()
-        ))?,
-    };
-    args.done()?;
+    let format = format_of(args.take("format"))?;
+    args.done("offscreen")?;
 
     let bytes = std::fs::read(&input).map_err(|e| format!("the input {input} was not read: {e}"))?;
     let mut drawn = wlx_scene::decode_offscreen(&bytes).map_err(|r| format!("the input {input} was refused: {r}"))?;
@@ -151,7 +246,7 @@ fn main() -> ExitCode {
     let result = match args.first().map(String::as_str) {
         Some("offscreen") => offscreen(&args[1..]),
         Some(other) => Err(format!("{other:?} is not a mode; this build's is offscreen")),
-        None => Err("a mode is required: offscreen --input FILE --out FILE".into()),
+        None => Err("a mode is required: offscreen --input FILE --out FILE, or offscreen --paced HZ".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

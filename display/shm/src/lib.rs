@@ -562,6 +562,28 @@ impl Region {
         Some((generation, data))
     }
 
+    /// **Generation `generation`'s layout, read in place**, if its slot still holds it (the newest
+    /// or the one before it); `None` once the writer has begun filling that slot again, or for 0.
+    /// A reader that decodes it in place checks [`Region::layout_current`] afterwards.
+    pub fn layout_of(&self, generation: u64) -> Option<&[u8]> {
+        if generation == 0 {
+            return None;
+        }
+        let l = &self.layout;
+        let slot = l.slot_offset(generation);
+        if self.slot_generation(slot, Ordering::Acquire) != generation {
+            return None;
+        }
+        let length = self.load(slot + 8, Ordering::Relaxed).min(l.slot_bytes);
+        Some(unsafe { std::slice::from_raw_parts(self.base.add((slot + l.slot_head_bytes) as usize), length as usize) })
+    }
+
+    /// The newest generation published, `0` before the first.
+    pub fn newest_generation(&self) -> u64 {
+        let l = &self.layout;
+        self.slot_generation(l.slot0_offset, Ordering::Acquire).max(self.slot_generation(l.slot1_offset, Ordering::Acquire))
+    }
+
     /// Whether generation `generation` still stands in its slot: false once the writer has begun
     /// filling that slot again, so a copy taken before is discarded.
     pub fn layout_current(&self, generation: u64) -> bool {
@@ -759,6 +781,58 @@ impl Region {
 
     pub fn heartbeat_ns(&self) -> u64 {
         self.load(self.layout.heartbeat_offset, Ordering::Acquire)
+    }
+}
+
+/// **The display's clock**: CLOCK_MONOTONIC, the clock the heartbeat, the tick's pacing and (with
+/// present timing) the first-pixel times are on, and the one the rig service reads them with.
+pub mod clock {
+    /// Now, in CLOCK_MONOTONIC nanoseconds.
+    pub fn now_ns() -> u64 {
+        let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut ts) };
+        ts.tv_sec as u64 * 1_000_000_000 + ts.tv_nsec as u64
+    }
+
+    /// Sleeps until CLOCK_MONOTONIC reads `at_ns` (an absolute sleep, so a wake-up late by the
+    /// scheduler does not push the next one later), returning at once if it has passed.
+    #[cfg(target_os = "linux")]
+    pub fn sleep_until_ns(at_ns: u64) {
+        let ts = libc::timespec {
+            tv_sec: (at_ns / 1_000_000_000) as libc::time_t,
+            tv_nsec: (at_ns % 1_000_000_000) as libc::c_long,
+        };
+        while unsafe {
+            libc::clock_nanosleep(libc::CLOCK_MONOTONIC, libc::TIMER_ABSTIME, &ts, std::ptr::null_mut())
+        } == libc::EINTR
+        {}
+    }
+
+    /// Off Linux (the unit tests on macOS): a relative sleep to the same moment.
+    #[cfg(not(target_os = "linux"))]
+    pub fn sleep_until_ns(at_ns: u64) {
+        let now = now_ns();
+        if at_ns > now {
+            std::thread::sleep(std::time::Duration::from_nanos(at_ns - now));
+        }
+    }
+
+    /// Waits until CLOCK_MONOTONIC reads `at_ns` by reading it in a loop, on this core: as late as
+    /// the clock's own reading, where a sleep wakes as late as the scheduler chooses.
+    pub fn spin_until_ns(at_ns: u64) {
+        while now_ns() < at_ns {
+            std::hint::spin_loop();
+        }
+    }
+
+    /// Whether process `pid` is alive (`kill(pid, 0)`: it exists, or exists and is another
+    /// user's); `false` for 0. A zombie not yet reaped by its parent counts as alive.
+    pub fn process_alive(pid: u64) -> bool {
+        if pid == 0 || pid > i32::MAX as u64 {
+            return false;
+        }
+        let r = unsafe { libc::kill(pid as libc::pid_t, 0) };
+        r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
     }
 }
 

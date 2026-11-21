@@ -58,6 +58,9 @@ NEAR = 255 / 1023
 
 #: Every device an image was drawn on in this run, as `wlx-display` named it: `(name, type)`.
 DEVICES: set[tuple[str, str]] = set()
+#: **What the rate test saw at the 500 Hz stretch** in this run, one sentence each
+#: (`tests/test_display_loop.py`; design §9.1: reported, never failed on), printed in the summary.
+STRETCH: list[str] = []
 _PANELS: dict[tuple[bytes, int, str], tuple[np.ndarray, dict]] = {}
 
 

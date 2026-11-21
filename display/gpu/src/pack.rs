@@ -47,22 +47,6 @@ fn refuse<T>(sentence: String) -> Result<T, Refusal> {
     Err(Refusal(sentence))
 }
 
-struct Words(Vec<u32>);
-
-impl Words {
-    fn f(&mut self, at: u32, value: f64) {
-        self.0[at as usize] = (value as f32).to_bits();
-    }
-    fn u(&mut self, at: u32, value: u32) {
-        self.0[at as usize] = value;
-    }
-    fn v3(&mut self, at: u32, value: [f64; 3]) {
-        for (i, x) in value.iter().enumerate() {
-            self.f(at + i as u32, *x);
-        }
-    }
-}
-
 /// **An item's direction and its own rightward and upward axes** at `(x_deg, y_deg)`, in f64:
 /// `viewport.center` (`D · tan` per axis) and `viewport.local_true_angle`'s `ex` and `ey`.
 pub fn frame_of(x_deg: f64, y_deg: f64) -> [[f64; 3]; 3] {
@@ -252,204 +236,434 @@ pub fn phase0(phase_deg: f64, tf: f64, frame: u64, onset_frame: i64, frame_perio
     (phase_deg.to_radians() - 2.0 * PI * tf * t).rem_euclid(2.0 * PI)
 }
 
-/// **The scene at `frame`, as the drawer's buffer**, the patches at `patches`. Refused, with a
-/// sentence, where `exact` refuses or has nothing to draw: a periphery other than true angle, a
-/// combination it does not know, a multiply by an absolute light, a light asked of an item that
-/// draws none, and a setup whose viewports or patches leave the panel.
+/// **The scene at `frame`, as the drawer's buffer**, the patches at `patches`: [`Packer`] sized
+/// for this scene alone, its layout and this frame packed. Refused, with a sentence, where `exact`
+/// refuses or has nothing to draw: a periphery other than true angle, a combination it does not
+/// know, a multiply by an absolute light, a light asked of an item that draws none, and a setup
+/// whose viewports or patches leave the panel.
 pub fn pack(scene: &Scene, frame: u64, frame_period: f64, patches: Patches) -> Result<Packed, Refusal> {
-    let setup = &scene.setup;
-    let screen = &scene.screen;
-    let [pw, ph] = setup.pixels;
+    let [pw, ph] = scene.setup.pixels;
     if pw == 0 || ph == 0 || pw > u32::MAX as u64 || ph > u32::MAX as u64 {
         return refuse(format!("a panel of {pw} × {ph} px has no pixels to draw"));
     }
-    if screen.periphery != "true_angle" {
-        return refuse(format!(
-            "periphery {:?} is retired: every stimulus is drawn in true visual angle (the PI, 2026-10-19)",
-            screen.periphery
-        ));
-    }
-    let vps = &setup.viewports;
-    if vps.is_empty() || vps.len() > MAX_VIEWPORTS as usize {
-        return refuse(format!("a setup has one or two viewports, and this one has {}", vps.len()));
-    }
-    for vp in vps {
-        if !matches!(vp.eye.as_str(), "both" | "left" | "right") {
-            return refuse(format!("a viewport's eye is both, left or right, not {:?}", vp.eye));
-        }
-        if vp.width_px == 0 || vp.height_px == 0 || vp.x0_px + vp.width_px > pw || vp.height_px > ph {
-            return refuse(format!(
-                "the {} eye's viewport, {} × {} px from column {}, does not fit a panel of {pw} × {ph} px",
-                vp.eye, vp.width_px, vp.height_px, vp.x0_px
-            ));
-        }
-    }
-    for (name, rect) in [("task", setup.task_patch), ("flip", setup.flip_patch)] {
-        if !(rect[0] < rect[2] && rect[1] < rect[3] && rect[2] <= pw && rect[3] <= ph) {
-            return refuse(format!("the {name} patch {rect:?} leaves a panel of {pw} × {ph} px"));
-        }
-    }
-    for (channel, t) in ["red", "green", "blue"].iter().zip(&setup.transfer) {
-        if t.levels.len() < 2 || t.levels.len() != t.fractions.len() {
-            return refuse(format!(
-                "the {channel} transfer pairs {} levels with {} fractions; a table has at least two of each",
-                t.levels.len(),
-                t.fractions.len()
-            ));
-        }
-    }
-    let weights = to_weights(&setup.primaries)?;
+    let items = scene.screen.items.len();
+    let mut packer = Packer::new([pw as u32, ph as u32], items, Packer::static_words(scene));
+    packer.layout(scene)?;
+    packer.frame(scene, frame, frame_period, patches, Shown::Items);
+    Ok(Packed { words: packer.words().to_vec(), pixels: packer.pixels, visits: packer.visits })
+}
 
-    let items = &screen.items;
-    let item0 = H_VP0 + MAX_VIEWPORTS * VP_STRIDE;
-    let mut words = Words(vec![0; (item0 + ITEM_STRIDE * items.len() as u32) as usize]);
-    words.u(H_PANEL_W, pw as u32);
-    words.u(H_PANEL_H, ph as u32);
-    words.u(H_VIEWPORTS, vps.len() as u32);
-    words.u(H_ITEMS, items.len() as u32);
-    words.u(H_ITEM0, item0);
-    for (r, row) in weights.iter().enumerate() {
-        for (c, x) in row.iter().enumerate() {
-            words.f(H_TO_WEIGHTS + 3 * r as u32 + c as u32, *x);
+/// What a refresh draws of the layout [`Packer::layout`] packed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    /// The items over each eye's background.
+    Items,
+    /// Each eye's background alone (the rig service gone quiet: every tile's list empty).
+    Background,
+}
+
+/// **The drawer's buffer, made once and rewritten in place** (the refresh loop, build E's Task 5):
+/// sized at [`Packer::new`] for at most `max_items` items on a panel of `pixels`, so that neither a
+/// new layout ([`Packer::layout`], refused where it would not fit) nor a frame's live numbers
+/// ([`Packer::frame`]) grows it. A frame rewrites only what the live numbers and the frame number
+/// change (each item's opacity, orientation, grating phase, direction and bounds in each eye) and
+/// the tiles' lists, which follow the bounds; [`Packer::frame`] makes nothing on the heap.
+#[derive(Debug, Clone)]
+pub struct Packer {
+    words: Vec<u32>,
+    pixels: [u32; 2],
+    max_items: usize,
+    /// The layout's item count, and the word its tiles' entries start at (everything before is
+    /// the layout's and the frame's per-item words).
+    items: usize,
+    fixed: usize,
+    across: u32,
+    down: u32,
+    /// Per tile: its list's length, then its list's next word (`frame`'s second pass); and the last
+    /// item listed in it, so an item both eyes' bounds share a tile with is listed there once.
+    counts: Vec<u32>,
+    last: Vec<u32>,
+    /// The (tile, item) pairs the last frame listed ([`Packed::visits`]).
+    pub visits: u64,
+}
+
+/// The words before the first item: the header and the viewports.
+const ITEM0: u32 = H_VP0 + MAX_VIEWPORTS * VP_STRIDE;
+
+impl Packer {
+    /// **A buffer for at most `max_items` items on a panel of `pixels`**, `static_words` more for
+    /// a layout's points and transfer tables: its whole capacity made here, the most a frame can
+    /// list (every item in every tile) included.
+    pub fn new(pixels: [u32; 2], max_items: usize, static_words: usize) -> Packer {
+        let across = pixels[0].div_ceil(TILE_PX);
+        let down = pixels[1].div_ceil(TILE_PX);
+        let tiles = (across * down) as usize;
+        let capacity = ITEM0 as usize + ITEM_STRIDE as usize * max_items + static_words + 2 * tiles + tiles * max_items;
+        Packer {
+            words: Vec::with_capacity(capacity),
+            pixels,
+            max_items,
+            items: 0,
+            fixed: 0,
+            across,
+            down,
+            counts: vec![0; tiles],
+            last: vec![u32::MAX; tiles],
+            visits: 0,
         }
-    }
-    for (at, rect, lit) in [(H_TASK, setup.task_patch, patches.task), (H_FLIP, setup.flip_patch, patches.flip)] {
-        for (i, x) in rect.iter().enumerate() {
-            words.u(at + i as u32, *x as u32);
-        }
-        words.f(at + 4, if lit { 1.0 } else { 0.0 });
-    }
-    for (k, vp) in vps.iter().enumerate() {
-        let v = H_VP0 + VP_STRIDE * k as u32;
-        words.u(v + V_X0, vp.x0_px as u32);
-        words.u(v + V_W, vp.width_px as u32);
-        words.u(v + V_H, vp.height_px as u32);
-        words.f(v + V_PITCH_X, vp.pitch_cm[0]);
-        words.f(v + V_PITCH_Y, vp.pitch_cm[1]);
-        words.f(v + V_DISTANCE, vp.distance_cm);
-        words.f(v + V_AHEAD_X, vp.ahead_cm[0]);
-        words.f(v + V_AHEAD_Y, vp.ahead_cm[1]);
-        words.v3(v + V_BACKGROUND, if vp.eye == "right" { screen.background_right } else { screen.background_left });
     }
 
-    let mut points: Vec<[f64; 2]> = vec![];
-    for (index, item) in items.iter().enumerate() {
-        let b = item0 + ITEM_STRIDE * index as u32;
-        let combine = combine_kind(item)?;
-        let lightless = combine == COMBINE_WINDOW || combine == COMBINE_SCOTOMA;
-        let (shape, p0, p1, these) = shape_words(&item.shape);
-        words.u(b + I_SHAPE, shape);
-        words.u(b + I_COMBINE, combine);
-        words.f(b + I_P0, p0);
-        words.f(b + I_P1, p1);
-        // Each point's two words follow the items; the shader reads them from `I_POINTS`.
-        words.u(b + I_POINTS, 2 * points.len() as u32);
-        words.u(b + I_NPOINTS, these.len() as u32);
-        points.extend(these);
-        let (fill, light) = match &item.fill {
-            _ if lightless => (FILL_NONE, None),
-            Fill::Flat { xyz: Some(xyz), .. } => {
-                if combine == COMBINE_MULTIPLY {
-                    return refuse(format!(
-                        "{:?} multiplies by an absolute light, which names no gain (multiply-needs-modulation)",
-                        item.name
-                    ));
-                }
-                (FILL_XYZ, Some(*xyz))
+    /// The words a scene's points and transfer tables take ([`Packer::new`]'s `static_words`).
+    pub fn static_words(scene: &Scene) -> usize {
+        let points: usize = scene.screen.items.iter().map(|item| 2 * shape_words(&item.shape).3.len()).sum();
+        points + scene.setup.transfer.iter().map(|t| 2 * t.levels.len()).sum::<usize>()
+    }
+
+    /// The buffer's words as the last [`Packer::frame`] left them.
+    pub fn words(&self) -> &[u32] {
+        &self.words
+    }
+
+    /// The most words the buffer can hold (the GPU's buffer is made this size).
+    pub fn capacity(&self) -> usize {
+        self.words.capacity()
+    }
+
+    pub fn pixels(&self) -> [u32; 2] {
+        self.pixels
+    }
+
+    fn f(&mut self, at: u32, value: f64) {
+        self.words[at as usize] = (value as f32).to_bits();
+    }
+    fn u(&mut self, at: u32, value: u32) {
+        self.words[at as usize] = value;
+    }
+    fn v3(&mut self, at: u32, value: [f64; 3]) {
+        for (i, x) in value.iter().enumerate() {
+            self.f(at + i as u32, *x);
+        }
+    }
+
+    /// **A layout's words**: refused, with a sentence, where [`pack`] refuses, where its panel is
+    /// not this buffer's, and where it has more items or points than the buffer was made for. Its
+    /// per-frame words are left for [`Packer::frame`]. Runs once per layout (a new generation),
+    /// never per refresh.
+    pub fn layout(&mut self, scene: &Scene) -> Result<(), Refusal> {
+        self.items = 0;
+        self.fixed = 0;
+        self.words.clear();
+        let setup = &scene.setup;
+        let screen = &scene.screen;
+        let [pw, ph] = setup.pixels;
+        if [pw, ph] != [self.pixels[0] as u64, self.pixels[1] as u64] {
+            return refuse(format!(
+                "the layout is for a panel of {pw} × {ph} px, and this display draws {} × {} px",
+                self.pixels[0], self.pixels[1]
+            ));
+        }
+        if screen.periphery != "true_angle" {
+            return refuse(format!(
+                "periphery {:?} is retired: every stimulus is drawn in true visual angle (the PI, 2026-10-19)",
+                screen.periphery
+            ));
+        }
+        let vps = &setup.viewports;
+        if vps.is_empty() || vps.len() > MAX_VIEWPORTS as usize {
+            return refuse(format!("a setup has one or two viewports, and this one has {}", vps.len()));
+        }
+        for vp in vps {
+            if !matches!(vp.eye.as_str(), "both" | "left" | "right") {
+                return refuse(format!("a viewport's eye is both, left or right, not {:?}", vp.eye));
             }
-            Fill::Flat { xyz: None, weber: Some(weber) } => {
-                words.f(b + I_WEBER, *weber);
-                (FILL_WEBER, None)
-            }
-            Fill::Flat { xyz: None, weber: None } => {
+            if vp.width_px == 0 || vp.height_px == 0 || vp.x0_px + vp.width_px > pw || vp.height_px > ph {
                 return refuse(format!(
-                    "{:?} {}s with a flat fill of no light; only a window or a scotoma draws none",
-                    item.name, item.combine
+                    "the {} eye's viewport, {} × {} px from column {}, does not fit a panel of {pw} × {ph} px",
+                    vp.eye, vp.width_px, vp.height_px, vp.x0_px
                 ));
             }
-            Fill::Grating { sf, phase, tf, michelson, mean_xyz } => {
-                let Some(m) = michelson else {
-                    return refuse(format!(
-                        "{:?} {}s with a grating of no contrast; only a window or a scotoma draws none",
-                        item.name, item.combine
-                    ));
-                };
-                words.f(b + I_SF, *sf);
-                words.f(b + I_PHASE0, phase0(*phase, *tf, frame, item.onset_frame, frame_period));
-                words.f(b + I_MICHELSON, *m);
-                if let Some(mean) = mean_xyz {
-                    words.u(b + I_HAS_MEAN, 1);
-                    words.v3(b + I_MEAN, *mean);
-                }
-                (FILL_GRATING, None)
-            }
-        };
-        words.u(b + I_FILL, fill);
-        if let Some(xyz) = light {
-            words.v3(b + I_LIGHT, xyz);
         }
-        let (edge, p, applies) = match &item.edge {
-            Edge::Hard { applies } => (EDGE_HARD, 0.0, applies),
-            Edge::RaisedCosine { width, applies } => (EDGE_RAISED_COSINE, *width, applies),
-            Edge::Gaussian { sigma, applies } => (EDGE_GAUSSIAN, *sigma, applies),
-        };
-        words.u(b + I_EDGE, edge);
-        words.f(b + I_EDGE_P, p);
-        // exact.draw: the profile multiplies the weight where the edge applies to opacity, and is
-        // the pattern's envelope otherwise.
-        words.u(b + I_APPLIES, if applies.as_deref() == Some("opacity") { APPLIES_OPACITY } else { APPLIES_CONTRAST });
-        words.f(b + I_OPACITY, item.opacity);
-        let th = item.orientation.to_radians();
-        words.f(b + I_COS, th.cos());
-        words.f(b + I_SIN, th.sin());
-        if let Some(outline) = &item.outline {
-            words.u(b + I_OUTLINE, 1);
-            words.f(b + I_OUTLINE_W, outline.width);
-            words.v3(b + I_OUTLINE_XYZ, outline.xyz);
+        for (name, rect) in [("task", setup.task_patch), ("flip", setup.flip_patch)] {
+            if !(rect[0] < rect[2] && rect[1] < rect[3] && rect[2] <= pw && rect[3] <= ph) {
+                return refuse(format!("the {name} patch {rect:?} leaves a panel of {pw} × {ph} px"));
+            }
+        }
+        for (channel, t) in ["red", "green", "blue"].iter().zip(&setup.transfer) {
+            if t.levels.len() < 2 || t.levels.len() != t.fractions.len() {
+                return refuse(format!(
+                    "the {channel} transfer pairs {} levels with {} fractions; a table has at least two of each",
+                    t.levels.len(),
+                    t.fractions.len()
+                ));
+            }
+        }
+        let items = &screen.items;
+        if items.len() > self.max_items {
+            return refuse(format!(
+                "the layout has {} items, and this display was started for at most {} (--max-items)",
+                items.len(),
+                self.max_items
+            ));
+        }
+        let static_words = Packer::static_words(scene);
+        let tiles = (self.across * self.down) as usize;
+        let need = ITEM0 as usize + ITEM_STRIDE as usize * items.len() + static_words + 2 * tiles + tiles * items.len();
+        if need > self.capacity() {
+            return refuse(format!(
+                "the layout's points and transfer tables need a buffer of {need} words, and this display's holds {}",
+                self.capacity()
+            ));
+        }
+        let weights = to_weights(&setup.primaries)?;
+        for item in items {
+            combine_kind(item)?;
+            fill_kind(item)?;
+        }
+
+        self.words.resize((ITEM0 + ITEM_STRIDE * items.len() as u32) as usize, 0);
+        self.u(H_PANEL_W, pw as u32);
+        self.u(H_PANEL_H, ph as u32);
+        self.u(H_VIEWPORTS, vps.len() as u32);
+        self.u(H_ITEMS, items.len() as u32);
+        self.u(H_ITEM0, ITEM0);
+        for (r, row) in weights.iter().enumerate() {
+            for (c, x) in row.iter().enumerate() {
+                self.f(H_TO_WEIGHTS + 3 * r as u32 + c as u32, *x);
+            }
+        }
+        for (at, rect) in [(H_TASK, setup.task_patch), (H_FLIP, setup.flip_patch)] {
+            for (i, x) in rect.iter().enumerate() {
+                self.u(at + i as u32, *x as u32);
+            }
         }
         for (k, vp) in vps.iter().enumerate() {
-            let [x, y] = at_in(item, vp);
-            let f = frame_of(x, y);
-            for (i, axis) in f.iter().enumerate() {
-                words.v3(b + I_FRAME + 9 * k as u32 + 3 * i as u32, *axis);
+            let v = H_VP0 + VP_STRIDE * k as u32;
+            self.u(v + V_X0, vp.x0_px as u32);
+            self.u(v + V_W, vp.width_px as u32);
+            self.u(v + V_H, vp.height_px as u32);
+            self.f(v + V_PITCH_X, vp.pitch_cm[0]);
+            self.f(v + V_PITCH_Y, vp.pitch_cm[1]);
+            self.f(v + V_DISTANCE, vp.distance_cm);
+            self.f(v + V_AHEAD_X, vp.ahead_cm[0]);
+            self.f(v + V_AHEAD_Y, vp.ahead_cm[1]);
+            self.v3(v + V_BACKGROUND, if vp.eye == "right" { screen.background_right } else { screen.background_left });
+        }
+
+        // Each item's words that its layout fixes; the points follow the items.
+        let points0 = (ITEM0 + ITEM_STRIDE * items.len() as u32) as usize;
+        let mut point_words = 0u32;
+        for (index, item) in items.iter().enumerate() {
+            let b = ITEM0 + ITEM_STRIDE * index as u32;
+            let combine = combine_kind(item)?;
+            let (shape, p0, p1, these) = shape_words(&item.shape);
+            self.u(b + I_SHAPE, shape);
+            self.u(b + I_COMBINE, combine);
+            self.f(b + I_P0, p0);
+            self.f(b + I_P1, p1);
+            self.u(b + I_POINTS, points0 as u32 + point_words);
+            self.u(b + I_NPOINTS, these.len() as u32);
+            point_words += 2 * these.len() as u32;
+            for p in &these {
+                self.words.push((p[0] as f32).to_bits());
+                self.words.push((p[1] as f32).to_bits());
             }
-            if let Some(r) = bounds(item, vp) {
+            let fill = fill_kind(item)?;
+            self.u(b + I_FILL, fill);
+            match &item.fill {
+                _ if fill == FILL_NONE => {}
+                Fill::Flat { xyz: Some(xyz), .. } => self.v3(b + I_LIGHT, *xyz),
+                Fill::Flat { weber: Some(weber), .. } => self.f(b + I_WEBER, *weber),
+                Fill::Grating { sf, michelson, mean_xyz, .. } => {
+                    self.f(b + I_SF, *sf);
+                    self.f(b + I_MICHELSON, michelson.expect("fill_kind refused a grating of no contrast"));
+                    if let Some(mean) = mean_xyz {
+                        self.u(b + I_HAS_MEAN, 1);
+                        self.v3(b + I_MEAN, *mean);
+                    }
+                }
+                Fill::Flat { .. } => unreachable!("fill_kind refused a flat fill of no light"),
+            }
+            let (edge, p, applies) = match &item.edge {
+                Edge::Hard { applies } => (EDGE_HARD, 0.0, applies),
+                Edge::RaisedCosine { width, applies } => (EDGE_RAISED_COSINE, *width, applies),
+                Edge::Gaussian { sigma, applies } => (EDGE_GAUSSIAN, *sigma, applies),
+            };
+            self.u(b + I_EDGE, edge);
+            self.f(b + I_EDGE_P, p);
+            // exact.draw: the profile multiplies the weight where the edge applies to opacity, and is
+            // the pattern's envelope otherwise.
+            self.u(b + I_APPLIES, if applies.as_deref() == Some("opacity") { APPLIES_OPACITY } else { APPLIES_CONTRAST });
+            if let Some(outline) = &item.outline {
+                self.u(b + I_OUTLINE, 1);
+                self.f(b + I_OUTLINE_W, outline.width);
+                self.v3(b + I_OUTLINE_XYZ, outline.xyz);
+            }
+        }
+        // Each channel's levels, then its fractions.
+        for (channel, t) in setup.transfer.iter().enumerate() {
+            let at = self.words.len() as u32;
+            self.u(H_TRANSFER + 2 * channel as u32, at);
+            self.u(H_TRANSFER + 2 * channel as u32 + 1, t.levels.len() as u32);
+            for x in t.levels.iter().chain(&t.fractions) {
+                self.words.push((*x as f32).to_bits());
+            }
+        }
+        self.items = items.len();
+        self.fixed = self.words.len();
+        self.u(H_TILES_X, self.across);
+        self.u(H_TILE0, self.fixed as u32);
+        Ok(())
+    }
+
+    /// **One frame of the layout [`Packer::layout`] packed** (`scene` that layout, its live numbers
+    /// applied): each item's opacity, orientation, grating phase at `frame`, and direction and
+    /// bounds in each eye; the patches at `patches`; and each tile's list of the items its pixels
+    /// can show ([`tiles`]'s lists, rebuilt in place), or every list empty for `Shown::Background`.
+    /// Nothing is made on the heap: the buffer was made for the most a frame can list.
+    pub fn frame(&mut self, scene: &Scene, frame: u64, frame_period: f64, patches: Patches, shown: Shown) {
+        debug_assert_eq!(scene.screen.items.len(), self.items, "frame() after the layout it packed");
+        let vps = &scene.setup.viewports;
+        self.patches(patches);
+        for (index, item) in scene.screen.items.iter().enumerate() {
+            let b = ITEM0 + ITEM_STRIDE * index as u32;
+            self.f(b + I_OPACITY, item.opacity);
+            let th = item.orientation.to_radians();
+            self.f(b + I_COS, th.cos());
+            self.f(b + I_SIN, th.sin());
+            // A grating's phase, where its fill is drawn as one (a window or a scotoma draws none).
+            if let Fill::Grating { phase, tf, .. } = &item.fill
+                && self.words[(b + I_FILL) as usize] == FILL_GRATING
+            {
+                self.f(b + I_PHASE0, phase0(*phase, *tf, frame, item.onset_frame, frame_period));
+            }
+            for (k, vp) in vps.iter().enumerate() {
+                let [x, y] = at_in(item, vp);
+                let f = frame_of(x, y);
+                for (i, axis) in f.iter().enumerate() {
+                    self.v3(b + I_FRAME + 9 * k as u32 + 3 * i as u32, *axis);
+                }
+                let r = bounds(item, vp).unwrap_or([0; 4]);
                 for (i, x) in r.iter().enumerate() {
-                    words.u(b + I_BOUNDS + 4 * k as u32 + i as u32, *x);
+                    self.u(b + I_BOUNDS + 4 * k as u32 + i as u32, *x);
                 }
             }
         }
+        self.list_tiles(shown == Shown::Items);
     }
 
-    // The points, then each channel's levels and fractions.
-    let points0 = words.0.len() as u32;
-    for index in 0..items.len() as u32 {
-        let at = (item0 + ITEM_STRIDE * index + I_POINTS) as usize;
-        words.0[at] += points0;
+    /// The patches' levels alone (a refresh that repeats the content before it).
+    pub fn patches(&mut self, patches: Patches) {
+        self.f(H_TASK + 4, if patches.task { 1.0 } else { 0.0 });
+        self.f(H_FLIP + 4, if patches.flip { 1.0 } else { 0.0 });
     }
-    for p in &points {
-        words.0.push((p[0] as f32).to_bits());
-        words.0.push((p[1] as f32).to_bits());
+
+    /// Each tile's list, from the items' bounds already in the buffer: counted, placed, then filled,
+    /// in drawing order, an item once per tile.
+    fn list_tiles(&mut self, any: bool) {
+        let tiles = (self.across * self.down) as usize;
+        let tile0 = self.fixed;
+        self.words.truncate(tile0);
+        self.words.resize(tile0 + 2 * tiles, 0);
+        self.visits = 0;
+        if !any || self.items == 0 {
+            return;
+        }
+        let nvps = self.words[H_VIEWPORTS as usize] as usize;
+        self.counts.fill(0);
+        self.last.fill(u32::MAX);
+        let mut total = 0usize;
+        for pass in 0..2 {
+            if pass == 1 {
+                // Place each list after the entries, then fill it.
+                let mut at = (tile0 + 2 * tiles) as u32;
+                for t in 0..tiles {
+                    let n = self.counts[t];
+                    self.words[tile0 + 2 * t] = at;
+                    self.words[tile0 + 2 * t + 1] = n;
+                    self.counts[t] = at;
+                    at += n;
+                }
+                self.words.resize(tile0 + 2 * tiles + total, 0);
+                self.last.fill(u32::MAX);
+            }
+            for index in 0..self.items {
+                let b = (ITEM0 + ITEM_STRIDE * index as u32) as usize;
+                for k in 0..nvps {
+                    let r = b + (I_BOUNDS + 4 * k as u32) as usize;
+                    let [x0, y0, x1, y1] = [self.words[r], self.words[r + 1], self.words[r + 2], self.words[r + 3]];
+                    if x0 >= x1 || y0 >= y1 {
+                        continue;
+                    }
+                    let vp_x0 = self.words[(H_VP0 + VP_STRIDE * k as u32 + V_X0) as usize];
+                    let (left, right) = (vp_x0 + x0, vp_x0 + x1);
+                    for ty in y0 / TILE_PX..=(y1 - 1) / TILE_PX {
+                        for tx in left / TILE_PX..=(right - 1) / TILE_PX {
+                            let t = (ty * self.across + tx) as usize;
+                            // Both eyes' bounds can share a tile: the item is listed once.
+                            if self.last[t] == index as u32 {
+                                continue;
+                            }
+                            self.last[t] = index as u32;
+                            if pass == 0 {
+                                self.counts[t] += 1;
+                                total += 1;
+                            } else {
+                                let at = self.counts[t] as usize;
+                                self.words[at] = index as u32;
+                                self.counts[t] += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.visits = total as u64;
     }
-    for (channel, t) in setup.transfer.iter().enumerate() {
-        words.u(H_TRANSFER + 2 * channel as u32, words.0.len() as u32);
-        words.u(H_TRANSFER + 2 * channel as u32 + 1, t.levels.len() as u32);
-        words.0.extend(t.levels.iter().chain(&t.fractions).map(|x| (*x as f32).to_bits()));
+}
+
+/// **A black panel's buffer, with no patches**: no viewport, so every pixel is black (what the
+/// display shows with no session, build E's Task 5). Its tiles' entries are there, empty.
+pub fn black(pixels: [u32; 2]) -> Vec<u32> {
+    let across = pixels[0].div_ceil(TILE_PX);
+    let tiles = (across * pixels[1].div_ceil(TILE_PX)) as usize;
+    let mut words = vec![0u32; ITEM0 as usize + 2 * tiles];
+    words[H_PANEL_W as usize] = pixels[0];
+    words[H_PANEL_H as usize] = pixels[1];
+    words[H_ITEM0 as usize] = ITEM0;
+    words[H_TILES_X as usize] = across;
+    words[H_TILE0 as usize] = ITEM0;
+    words
+}
+
+/// An item's fill kind, refused where `exact` has nothing to draw.
+fn fill_kind(item: &Item) -> Result<u32, Refusal> {
+    let combine = combine_kind(item)?;
+    if combine == COMBINE_WINDOW || combine == COMBINE_SCOTOMA {
+        return Ok(FILL_NONE);
     }
-    // The tiles' entries, then their lists.
-    let pixels = [pw as u32, ph as u32];
-    let (across, lists) = tiles(items, vps, pixels);
-    words.u(H_TILES_X, across);
-    let tile0 = words.0.len() as u32;
-    words.u(H_TILE0, tile0);
-    words.0.resize(words.0.len() + 2 * lists.len(), 0);
-    let mut visits = 0u64;
-    for (t, list) in lists.iter().enumerate() {
-        let start = words.0.len() as u32;
-        words.u(tile0 + 2 * t as u32, start);
-        words.u(tile0 + 2 * t as u32 + 1, list.len() as u32);
-        words.0.extend_from_slice(list);
-        visits += list.len() as u64;
-    }
-    Ok(Packed { words: words.0, pixels, visits })
+    Ok(match &item.fill {
+        Fill::Flat { xyz: Some(_), .. } => {
+            if combine == COMBINE_MULTIPLY {
+                return refuse(format!(
+                    "{:?} multiplies by an absolute light, which names no gain (multiply-needs-modulation)",
+                    item.name
+                ));
+            }
+            FILL_XYZ
+        }
+        Fill::Flat { xyz: None, weber: Some(_) } => FILL_WEBER,
+        Fill::Flat { xyz: None, weber: None } => {
+            return refuse(format!(
+                "{:?} {}s with a flat fill of no light; only a window or a scotoma draws none",
+                item.name, item.combine
+            ));
+        }
+        Fill::Grating { michelson: None, .. } => {
+            return refuse(format!(
+                "{:?} {}s with a grating of no contrast; only a window or a scotoma draws none",
+                item.name, item.combine
+            ));
+        }
+        Fill::Grating { .. } => FILL_GRATING,
+    })
 }
