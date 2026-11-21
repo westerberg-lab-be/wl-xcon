@@ -1,0 +1,17 @@
+# The display process's workspace (build E; docs/superpowers/specs/2026-11-20-build-e-display-design.md).
+# `shm` is the display's side of the shared-memory region (ADR-0013); `peer` is the test peer
+# `tests/test_display_region.py` drives the region with, from the other side. Linux is the target
+# (the rig and wh-dws0); everything here but the futex also builds on macOS, for its unit tests.
+[workspace]
+resolver = "3"
+members = ["shm", "peer"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[workspace.dependencies]
+# mmap, rename and the futex (ADR-0004's inventory).
+libc = "0.2"

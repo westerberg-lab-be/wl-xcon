@@ -125,4 +125,4 @@ them is stale on a rig, which is worth stopping for.
   of one layout; `tests/test_display_region.py` holds them to each other through the test peer
   `display/peer/` (`wlx-peer`), in both directions.
 - A layout larger than its slot is refused, never truncated; the slot's size is a parameter of the region.
-- One new Rust crate, `libc`, for `mmap`, `flock`, `rename` and the futex (ADR-0004's inventory).
+- One new Rust crate, `libc`, for `mmap`, `rename` and the futex (ADR-0004's inventory); the client lock is the Python side's (`fcntl.flock`).
