@@ -1,7 +1,7 @@
 # ADR-0002: Display engine
 
-- Status: **Proposed. Deferred to V1** (PI, 2026-08-31) — neither stack is built properly until a rig can measure both
-- Date: 2026-08-30
+- Status: **Amended 2026-11-20: our drawer is built now, as a Rust display process; V1 still chooses** between it and PsychoPy (the PI, 2026-10-07; see "Amended 2026-11-20" below). Was: Proposed, PsychoPy; deferred to V1 (PI, 2026-08-31)
+- Date: 2026-08-30; amended 2026-11-20
 
 ## Context
 Need frame-locked, photodiode-verifiable stimulus presentation on Linux from Python,
@@ -88,3 +88,36 @@ P1 applies to every other number in this project.
 from anyone ends at P4. **What it buys:** no chance of building the display layer twice,
 and a decision made on a photodiode rather than on a laptop that already produced one
 misleading verdict (P4a).
+
+## Amended 2026-11-20: our drawer built now as a Rust display process; V1 still chooses
+
+The engine spec (2026-10-07, §10 and §22: "ADR-0002: our drawer built now as a Rust display process; V1
+still chooses") and build E's design (`docs/superpowers/specs/2026-11-20-build-e-display-design.md`,
+approved by the PI on 2026-11-20) carry this amendment. **What changes is what is built before V1, not who
+decides**: V1's photodiode comparison still chooses between our drawer and PsychoPy, as the ruling above
+says. What the ruling rejected, display code committed before anything could measure it, is answered by
+building ours now so that V1 has two stacks to measure rather than one, and by the desktop proof's driver
+timestamps, which are reported as driver timestamps and never as light.
+
+The PI's decisions of 2026-10-07 (the engine brainstorm notes; build E's design §2):
+1. **Build our own thin GPU drawer now**; V1 still chooses between it and PsychoPy.
+2. **A separate process**, so a driver crash cannot take the session down, the screen stays up across
+   rig-service restarts, and it gets its own real-time priority: Rust and Vulkan (`VK_KHR_display`,
+   `VK_EXT_present_timing`). The hand-off between it and the rig service is ADR-0013's.
+3. **It matches the exact definition within one output level per pixel**, with smooth sub-pixel edges; a
+   person reviews the Python exact definitions, and the GPU is held to them by match tests and by V1.
+4. **No task logic in Rust**: the rig service computes every position, live ones included, and hands over
+   the finished description.
+5. **Its lifecycle** (spec §11): a system service from boot, black with no session, restarting itself; a
+   death in a trial ends the trial as `Outcome.FAULT` and pauses the session; a windowed display for
+   development only, labeled "development: not timing-valid"; a mode that does not match the rig file is a
+   warning, and after a graphics change a warning stands until V1 re-measures.
+6. **A late frame repeats the previous content once and the sequence continues**, marked; a decision on
+   frame N shows on frame N+1, and codes go out at the decision, never waiting on the display.
+7. **The display draws the flip patch and the task patch itself**; neither is in the `Screen`.
+
+**What this does to the Decision above:** PsychoPy is no longer the plan of record. It stays the
+alternative V1 measures against. The seam this ADR called `DisplayAdapter` (never built under that name)
+is the display process's Python client, `wl_xcon/display.py`'s `Display`, with the no-op display every
+simulator test runs against (build E). The GPL-3 consequence above applies only if V1 chooses PsychoPy; the
+display process's own crates are permissive, each listed in ADR-0004's inventory.
