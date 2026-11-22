@@ -355,7 +355,28 @@ def test_a_second_client_is_refused(peer, region_path):
     finally:
         holder.kill()
         holder.wait(timeout=10)
-    shm.Region.attach(region_path).close()
+    _attached_once_released(region_path).close()
+
+
+#: How long a killed client's lock is given to come free after the process is reaped.
+_RELEASE_S = 2.0
+
+
+def _attached_once_released(path: str) -> shm.Region:
+    """**`Region.attach`, once a client killed holding the region has let it go** (build E's Task
+    7c): the kernel frees a killed process's `flock` as it closes the process's files, and on
+    wh-dws0 (Fedora 44, kernel 7.2.8) a client with more threads than one (numpy's OpenBLAS starts
+    one per core) was seen still holding it a moment after `wait` had reaped it, never with one
+    thread. So the attach is asked again until `_RELEASE_S` has passed; a lock never freed is
+    still the refusal, raised."""
+    deadline = time.monotonic() + _RELEASE_S
+    while True:
+        try:
+            return shm.Region.attach(path)
+        except shm.RegionRefused as refused:
+            if "is held by another client" not in str(refused) or time.monotonic() >= deadline:
+                raise
+            time.sleep(0.001)
 
 
 @display

@@ -232,28 +232,45 @@ def test_a_frame_with_no_change_builds_nothing():
     assert built_on(paced.display, visible, 3) == []
 
 
-#: Frames played with `tracemalloc` on before it measures: what a frame keeps from one frame to the
-#: next (its counters, the frame number) is then traced memory, made since tracing began, so one
-#: frame's replacing another's reads as nothing kept.
-TRACED_WARM_UP = 200
+#: Frames played, traced, before `tracemalloc` measures: the first a change, and enough after it
+#: that every cache a frame fills is full.
+TRACED_WARM_UP = 600
 #: Where the code measured lives: what it keeps is read from the snapshots by file, so the
 #: measure's own numbers (its frame count, the readings it takes) are never counted as a frame's.
 _PACKAGE = str(Path(display.__file__).parent)
 
 
-def _peaks(paced, visible, frames: int, first: int) -> tuple[int, int, list]:
-    """**`tracemalloc` over the frames of `paced` from frame `first`**, the collector off, after
-    `TRACED_WARM_UP` frames traced: the peak above the memory traced as each window began, over a
-    window of `frames // 10` frames and then over one of `frames`; and what `wl_xcon` holds after
-    them that it did not before (`compare_to` by file, growth only)."""
+def _peaks(build, visible, frames: int) -> tuple[int, int, list]:
+    """**`tracemalloc` over the frames of the `Paced` that `build()` makes, traced from before it is
+    made**, the collector off: after `TRACED_WARM_UP` frames, the peak above the memory traced as
+    each window began, over a window of `frames // 10` frames and then over one of `frames`; and what
+    `wl_xcon` holds after them that it did not before (`compare_to` by file, growth only).
+
+    **Why it is built traced, and why each snapshot follows a collection** (build E's Task 7c): one
+    frame's replacing another's counter must read as nothing kept. Since Python 3.14 a one-digit int
+    comes from a freelist of freed ones (`_Py_FREELIST_POP(PyLongObject, ints)` in CPython's
+    `Objects/longobject.c` at v3.14.0; none at v3.13.9), and `tracemalloc` moves a reused block's
+    trace to where it is used again only if the block was traced already (`_PyTraceMalloc_TraceRef`
+    in `Python/tracemalloc.c` at v3.14.0; all three read 2026-11-22). A counter made before
+    tracing began is freed into that freelist untraced and handed on, untraced, to the next number
+    made: `Region._seq` read as untraced at the first snapshot and traced at `shm.py`'s
+    `self._seq = seq + 2` at the second, `+32 (+1)` in `shm.py`, nothing kept (wh-dws0, 3.14.8). So
+    everything a frame touches is made with tracing on. And a freed number waiting in a freelist is
+    still a traced block, counted where it was last used: the no-op display read `+32 (+1)` in
+    `display.py` for one. A full collection empties the freelists (`_PyGC_ClearAllFreeLists` in
+    `Python/gc.c` at v3.14.0), so each snapshot holds only what is live. A frame that keeps
+    anything, numbers included, still reads as kept: what it keeps is live, and traced where it was
+    made."""
     gc.collect()
     gc.disable()
     tracemalloc.start()
     try:
-        frame = first
-        while frame < first + TRACED_WARM_UP:
+        paced = build()
+        frame = 1
+        while frame <= TRACED_WARM_UP:
             paced.display(visible, frame)
             frame += 1
+        gc.collect()
         before = tracemalloc.take_snapshot()
         excess = []
         for window in (frames // 10, frames):
@@ -264,6 +281,7 @@ def _peaks(paced, visible, frames: int, first: int) -> tuple[int, int, list]:
                 paced.display(visible, frame)
                 frame += 1
             excess.append(tracemalloc.get_traced_memory()[1] - base)
+        gc.collect()
         after = tracemalloc.take_snapshot()
     finally:
         tracemalloc.stop()
@@ -277,13 +295,11 @@ def test_a_frame_allocates_nothing_at_its_peak():
     """**What a frame's calls allocate, C calls included** (`tracemalloc`, which `built_on` cannot
     replace): after a warm-up, the peak over 2000 frames with no change is the peak over their first
     200, and nothing is kept, on the no-op display."""
-    paced = display.Paced(Quiet(), display.NoOp.at_period(FRAME), _resolver(STILL))
     visible = {"disc": DISC, "bar": BAR}
-    paced.display(visible, 1)
-    for frame in range(2, 400):
-        paced.display(visible, frame)
 
-    early, late, kept = _peaks(paced, visible, 2000, 400)
+    early, late, kept = _peaks(
+        lambda: display.Paced(Quiet(), display.NoOp.at_period(FRAME), _resolver(STILL)), visible,
+        2000)
 
     assert kept == []
     assert late <= early, (early, late)
@@ -495,19 +511,20 @@ def test_a_frame_allocates_nothing_at_its_peak_on_the_display(region_path, ticki
     and the peak over 2000 frames is the peak over their first 200."""
     made = shm.Region.create(region_path, _params(hz=2000.0))
     ticking(region_path, 2000.0, 20_000)
-    client = _begun(region_path)
-    try:
-        paced = display.Paced(Quiet(), client, _resolver(STILL))
-        visible = {"disc": DISC, "bar": BAR}
-        for frame in range(1, 400):
-            paced.display(visible, frame)
+    clients = []
 
-        early, late, kept = _peaks(paced, visible, 2000, 400)
+    def build():
+        clients.append(_begun(region_path))
+        return display.Paced(Quiet(), clients[0], _resolver(STILL))
+
+    try:
+        early, late, kept = _peaks(build, {"disc": DISC, "bar": BAR}, 2000)
 
         assert kept == []
         assert late <= early, (early, late)
     finally:
-        client.close()
+        for client in clients:
+            client.close()
         made.close()
 
 
