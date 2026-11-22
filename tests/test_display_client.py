@@ -835,6 +835,176 @@ def test_the_load_check_holds_the_screen_between_trials_to_what_it_holds_a_backg
     assert [f for f in check.check(declared) if f.blocking] == []
 
 
+# ---------------------------------------------------------------------------
+# The screen between trials: a console setting on every task (DISP-35; the PI, 2026-11-21:
+# "Make the between-trials screen a console setting: background only by default, or the task's
+# own choice, such as a dimmer gray or a black screen")
+# ---------------------------------------------------------------------------
+
+#: The reference tasks' content hashes before every task carried the screen between trials (build
+#: E's Task 7, ba54e7f8): a task that declares nothing keeps its hash.
+HASHES_BEFORE = {
+    "adaptive_detection": "sha256:6292bc68ce117b20aba2e3fda852ef3493ea3116ff7e89aba71386508a468ab5",
+    "calibration": "sha256:8e62dd2ca84b4633c2a587e205c8c86ef8afb5afe6553a8b0172dd0cf3d8068c",
+    "fixation_detection":
+        "sha256:6a464d9c89f9d0227f68ab788f7e5857a1f8f751b38efbf5cdffad9089e76878",
+    "visual_search": "sha256:f639465d5567be3cf37c616f0cb25da3b984274043756aaf4f046079acb3d827",
+    "visual_search_training":
+        "sha256:077b0e9b57ab584a0ecf991d7dbfa6a284d6c6ff1b5434c32b1ef8053620f2e1",
+}
+
+
+def test_every_task_carries_the_screen_between_trials_and_keeps_its_hash():
+    """**Every task's settings end with the screen between trials** (`task.between_settings`): what
+    it shows, the background by default, and its gray, 0 cd/m² (black) by default, each a box --
+    on every reference task, which declares nothing of it, its content hash as it was, and no
+    meaning of either in its content. A task's own `Trial.between` is offered and starts, its
+    gray's luminance the gray's start."""
+    from wl_xcon import task as task_mod
+    from wl_xcon.cli import _load_task
+    from wl_xcon.declarations import content, content_hash
+
+    for name, before in HASHES_BEFORE.items():
+        loaded = _load_task(Path("tasks") / f"{name}.py")
+        what, gray = loaded.params[-2:]
+        assert (what.name, what.choices, what.start) == (
+            "between_trials", ("background", "gray"), "background")
+        assert (gray.name, gray.unit, gray.low, gray.high, gray.start) == (
+            "between_trials_gray", "cd/m2", 0.0, None, 0.0)
+        assert {what.section, gray.section} == {task_mod.BETWEEN_SECTION} == {"Stimuli"}
+        assert (what.label, gray.label) == ("Between trials", "Gray between trials")
+        assert content_hash(loaded) == before, name
+        assert not set(task_mod.EVERY_TASKS) & set(content(loaded)["meanings"])
+    own = task_mod.Task(structures={"t": replace(CHANGES, between=Gray(5.0))}, default="t")
+    what, gray = own.params[-2:]
+    assert (what.choices, what.start, gray.start) == (
+        ("background", "task's own", "gray"), "task's own", 5.0)
+
+
+@pytest.mark.parametrize("values, light", [
+    ({}, 5.0),
+    ({"between_trials": "task's own"}, 5.0),
+    ({"between_trials": "gray", "between_trials_gray": 2.5}, 2.5),
+    ({"between_trials": "gray", "between_trials_gray": 0.0}, 0.0),
+    ({"between_trials": "background"}, 20.0),
+])
+def test_the_console_setting_chooses_among_background_the_tasks_own_and_a_gray(values, light):
+    """**What the screen shows between trials, by the setting's word at the trial's values**: the
+    task's own light (`Trial.between`, here 5 cd/m²) where it declares one and nothing says
+    otherwise; a gray at the setting's luminance, black at 0; or the trial's background (20)."""
+    from wl_xcon.photometry import to_xyz
+
+    trial = replace(CHANGES, between=Gray(5.0))
+    kept = Kept(display.NoOp.at_period(FRAME).mode())
+    paced = display.Paced(Quiet(), kept, _resolver(trial), values=values)
+    run_trial(trial, paced, FRAME)
+    paced.ended()
+    shown = kept.screens[-1]
+    assert shown.items == ()
+    assert shown.background_left == shown.background_right == to_xyz(
+        screen._absolute(Gray(light), {}))
+
+
+def test_the_screen_between_trials_is_a_console_setting_on_a_task_that_declares_nothing(
+        tmp_path):
+    """**The setting reaches `Paced.ended`'s layout on a task that declares nothing of it**: the
+    reference fixation detection task's console shows both settings, each a box of its own, and the
+    background between its trials until a console's one Apply of that box -- `gray` at 3 cd/m² --
+    applies at the next boundary; from then each screen between trials is that gray. Each change
+    is recorded as any setting's is (`parameter_changes.jsonl`), and a word the setting does not
+    offer is refused."""
+    from wl_xcon.link import ApplyMany, SetChoice, SetParameter
+    from wl_xcon.photometry import to_xyz
+
+    class Setting(Simulated):
+        def __init__(self) -> None:
+            super().__init__()
+            self.drains = 0
+
+        def drain(self) -> list:
+            self.drains += 1
+            if self.drains == 2:
+                by = Box("jake")
+                self.queue(SetChoice(name="between_trials", choice="task's own", by=by))
+                self.queue(ApplyMany(changes=(
+                    SetChoice(name="between_trials", choice="gray", by=by),
+                    SetParameter(name="between_trials_gray", value=3.0, by=by)),
+                    cid="box-1", by=by))
+            return super().drain()
+
+    from wl_xcon.cli import _load_task
+
+    loaded = _load_task(Path("tasks/fixation_detection.py"))
+    (appearance,) = [p for p in loaded.params if p.name == "target_appearance"]
+    spec = _spec(tmp_path, trials=3)
+    spec.values.update(target_appearance=appearance.choices[0], between_trials="background",
+                       between_trials_gray=0.0)
+    kept = Kept(display.NoOp.at_period(FRAME).mode())
+    session = _opened(spec, display=kept, display_setup=SETUP, link=Setting())
+    rows = {row[0]: row for row in session.parameters}
+    assert rows["between_trials"][4] == "background" and rows["between_trials"][6] == (
+        "background", "gray")
+    assert rows["between_trials_gray"][4] == 0.0
+    assert {rows[name][17] for name in ("between_trials", "between_trials_gray")} == {"Stimuli"}
+    session.run()
+
+    lights = [shown.background_left for shown in kept.screens if not shown.items]
+    gray = to_xyz(screen._absolute(Gray(3.0), {}))
+    background = to_xyz(screen._absolute(Gray(0.0), {})) if loaded.trial.background is None \
+        else to_xyz(screen._absolute(loaded.trial.background, spec.values))
+    assert lights[0] != gray and lights[-1] == gray and set(lights) <= {gray, background}
+    assert any("between_trials" in why and "task's own" in why
+               for _, _, why in session.refusals)
+    changed = [json.loads(line) for line in
+               (session.directory / "parameter_changes.jsonl").read_text().splitlines()]
+    assert [(row["name"], row["was"], row["now"]) for row in changed] == [
+        ("between_trials", "background", "gray"), ("between_trials_gray", 0.0, 3.0)]
+    assert all(row["meaning"]["kind"] == "not a difficulty setting" for row in changed)
+
+
+def test_a_task_may_not_declare_the_every_task_settings():
+    """**`reserved-setting`**: a structure declaring `between_trials`, a group of the task's naming
+    it, or a meaning the task gives it is refused at load, saying `Trial.between` is how a task
+    chooses."""
+    from wl_xcon import check
+    from wl_xcon.task import NEITHER, NOT_DIFFICULTY, Group, Meaning, Param, Task
+
+    declared = Task(structures={"t": replace(CHANGES, params=[
+        Param("between_trials", unit="screen", choices=("a", "b"), start="a")])}, default="t")
+    found = [f for f in check._every_tasks_faults(declared) if f.code == "reserved-setting"]
+    assert found and "Trial.between" in found[0].detail and found[0].blocking
+    grouped = Task(structures={"t": CHANGES}, default="t",
+                   groups=(Group("Mine", ("between_trials_gray",)),),
+                   meanings={"between_trials": Meaning(NOT_DIFFICULTY, NEITHER)})
+    assert [f.code for f in check._every_tasks_faults(grouped)] == ["reserved-setting"] * 2
+    assert check._every_tasks_faults(Task(structures={"t": CHANGES}, default="t")) == []
+
+
+def test_a_gray_between_trials_the_panel_cannot_show_is_warned_where_it_is_set():
+    """**The panel's reach** (`check.between_screen`, read by `check.laid_out`): a gray between
+    trials past the panel's white -- the sRGB standard's, 80 cd/m² -- is the task's
+    `unrealizable-color` warning, accepted in every kind, at a run's start and where a console sets
+    it; one within reach, and any value while the screen shows the background, says nothing."""
+    from wl_xcon import check
+    from wl_xcon.findings import SESSION_KINDS
+    from wl_xcon.task import Task
+
+    task = Task(structures={"t": CHANGES}, default="t")
+    (found,) = check.between_screen(task, {"between_trials": "gray", "between_trials_gray": 200.0},
+                                    SRGB)
+    assert found.code == "unrealizable-color" and not found.blocking
+    assert tuple(found.accepted_in) == tuple(SESSION_KINDS)
+    assert "the trial's screen between trials" in found.detail
+    assert check.between_screen(task, {"between_trials": "gray", "between_trials_gray": 40.0},
+                                SRGB) == []
+    assert check.between_screen(task, {"between_trials_gray": 200.0}, SRGB) == []
+    assert check.between_screen(task, {"between_trials": "gray", "between_trials_gray": 200.0},
+                                None) == []
+    laid = check.laid_out(task, {"between_trials": "gray", "between_trials_gray": 200.0},
+                          calibration=SRGB)
+    assert [f.code for f in laid if f.code == "unrealizable-color"] == ["unrealizable-color"]
+
+
 class _OneTrial(Simulated):
     """A console that stops the run at its second boundary, after its first trial: the pop-out's
     plan has no end of its own (`endless-plan`), so a trainer ends its run."""

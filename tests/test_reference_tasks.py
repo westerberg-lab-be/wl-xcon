@@ -20,13 +20,14 @@ from wl_xcon.calibration import constellation
 from wl_xcon.cli import _load_task
 from wl_xcon.check import _at_start, check, check_task, laid_out
 from wl_xcon.cones import V_F10
-from wl_xcon.declarations import COMMON, OVERRIDE, OWN, SHARED, resolved
+from wl_xcon.declarations import COMMON, EVERY_TASK, OVERRIDE, OWN, SHARED, resolved
 from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.photometry import SRGB, SRGB_WHITE_CD_M2, DKL, Calibration, Gray, _apply3, xyY
 from wl_xcon.run import Recorded, Scripted, run_trial
 from wl_xcon.simulate import Subject, simulate
 from wl_xcon.task import (
     BACKGROUND,
+    EVERY_TASKS,
     CLEAR_CUT,
     CRITERION,
     EASIER,
@@ -389,6 +390,8 @@ def test_the_fixation_task_starts_from_the_values_the_console_mockup_shows():
         "fix_acquisition": 4.0, "fix_hold": 0.3, "response_deadline": 0.6, "target_hold": 0.2,
         "fix_window": 2.0, "target_window": 3.0, "target_x": 10.0, "target_y": 0.0,
         "target_appearance": None, "fix_luminance": 40.0, "target_luminance": 40.0,
+        # Every task's own (the screen between trials, DISP-35): the background, its gray black.
+        "between_trials": "background", "between_trials_gray": 0.0,
     }
     for param in params:
         if param.start is not None:
@@ -637,14 +640,19 @@ def test_the_shared_list_says_what_the_pi_confirmed():
 @pytest.mark.parametrize("name", sorted(TASK_FILES))
 def test_every_setting_of_each_reference_task_has_the_meaning_the_pi_confirmed(name):
     task = _load_task(TASKS / f"{name}.py")
-    settings = [param.name for param in task.params]
+    # The task's own settings; every task's own two (the screen between trials, DISP-35) are no
+    # task's, and have every task's meanings (`declarations.EVERY_TASKS_MEANINGS`).
+    settings = [param.name for param in task.params if param.name not in EVERY_TASKS]
     expected = {setting: (*CONFIRMED_SHARED[setting], SHARED)
                 for setting in settings if setting in CONFIRMED_SHARED}
     expected.update(CONFIRMED_OWN[name])
+    found = resolved(task)
 
     assert {setting: (*_said(meaning), origin)
-            for setting, (meaning, origin) in resolved(task).items()} == expected
+            for setting, (meaning, origin) in found.items() if setting not in EVERY_TASKS} == expected
     assert set(expected) == set(settings), "every setting has a meaning"
+    assert {setting: origin for setting, (_, origin) in found.items()
+            if setting in EVERY_TASKS} == dict.fromkeys(EVERY_TASKS, EVERY_TASK)
 
 
 @pytest.mark.parametrize("name", sorted(TASK_FILES))
@@ -667,7 +675,8 @@ def test_each_reference_task_needs_a_fixed_head_and_warns_without_one(name):
 
 def test_the_reference_tasks_declare_twenty_three_settings_between_them():
     assert len({param.name for name in TASK_FILES
-                for param in _load_task(TASKS / f"{name}.py").params}) == 23
+                for param in _load_task(TASKS / f"{name}.py").params
+                if param.name not in EVERY_TASKS}) == 23
 
 
 def test_each_reference_task_says_how_its_reaction_time_is_defined_and_what_it_offers():

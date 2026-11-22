@@ -133,8 +133,12 @@ def test_a_noop_display_runs_in_the_rig_files_mode():
     assert mode.frame_period == pytest.approx(1 / 119.88, rel=1e-12)
     assert display.NoOp.at(RIG).mode().frame_period == 1 / 240
     # In its own mode it disagrees with its rig file in nothing; it says only its variable refresh.
-    assert [e.code for e in warnlist.of_display(mode, rig)] == ["display-variable-refresh"]
-    assert warnlist.of_display(display.NoOp.at(RIG).mode(), RIG) == []
+    assert [e.code for e in warnlist.of_display(mode, rig, demo=True)] == [
+        "display-variable-refresh"]
+    assert warnlist.of_display(display.NoOp.at(RIG).mode(), RIG, demo=True) == []
+    # Outside a demo it shows the animal nothing, and says so (`display-none`).
+    assert [e.code for e in warnlist.of_display(display.NoOp.at(RIG).mode(), RIG)] == [
+        "display-none"]
 
 
 # --- the region's mode section (both sides' form, everywhere) ------------------------------------

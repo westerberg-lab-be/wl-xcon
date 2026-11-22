@@ -26,8 +26,8 @@ from wl_xcon.photometry import (
     CONE_COLORS, D65, ColorSetLight, Gray, Michelson, Weber, colorset_xyz, cone_xyz, to_xyz, xyY,
 )
 from wl_xcon.task import (
-    Annulus, Array, Bar, Blank, Cross, Disc, Gabor, Grating, P, Polygon, Scaled, Square, _value,
-    position_of, size_at,
+    BETWEEN_GRAY, BETWEEN_OWN, BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY, Annulus, Array, Bar, Blank,
+    Cross, Disc, Gabor, Grating, P, Polygon, Scaled, Square, _value, position_of, size_at,
 )
 
 SCHEMA = 1
@@ -522,22 +522,29 @@ class Resolver:
 
     def between(self, values, frame: int = 0) -> Screen:
         """**The screen between trials** (`display.Paced.ended`; DISP-35): nothing on it, and
-        `between_lights(trial, values)` its backgrounds -- the trial's own, unless its task sets
-        `Trial.between`, a console setting when it is a parameter (the PI, 2026-11-21, "A setting
-        per task")."""
+        `between_lights(trial, values)` its backgrounds -- what every task's console setting
+        `task.BETWEEN_TRIALS` says at `values` (the PI, 2026-11-21)."""
         left, right = between_lights(self.trial, values)
         return _screen(self.trial, self.geometry, left, right, [], frame, self.frame_period)
 
 
 def between_lights(trial, values) -> tuple:
-    """**Each eye's light between trials**, as `xyY` (`None`: black): the trial's backgrounds where
-    `trial.between` is `None` (the default: exactly the screen between trials was before it was a
-    setting), else its light, bound at `values`, for both eyes."""
-    if trial.between is None:
-        left, right, _ = _backgrounds(trial, values, None)
-        return left, right
-    light = _absolute(trial.between, values)
-    return light, light
+    """**Each eye's light between trials**, as `xyY` (`None`: black), by every task's console
+    setting (`task.BETWEEN_TRIALS`; DISP-35, the PI, 2026-11-21): `BETWEEN_GRAY`, a `Gray` at
+    `task.BETWEEN_TRIALS_GRAY` for both eyes; `BETWEEN_OWN`, the trial's own `Trial.between`,
+    bound at `values`, for both eyes; else, and for a trial that declares none, the trial's
+    backgrounds, each eye's (`BETWEEN_BACKGROUND`: exactly the screen between trials before it
+    was a setting). **Where `values` holds no word for it**, as a bare trial's do, the trial's own
+    where it declares one, else its backgrounds: the setting's start (`task.between_settings`)."""
+    chosen = values.get(BETWEEN_TRIALS, BETWEEN_OWN)
+    if chosen == BETWEEN_GRAY:
+        light = _absolute(Gray(values.get(BETWEEN_TRIALS_GRAY, 0.0)), values)
+        return light, light
+    if chosen == BETWEEN_OWN and trial.between is not None:
+        light = _absolute(trial.between, values)
+        return light, light
+    left, right, _ = _backgrounds(trial, values, None)
+    return left, right
 
 
 # --- The wire (demo mode design §3.9) ---------------------------------------------------------

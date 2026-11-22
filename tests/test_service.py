@@ -601,7 +601,8 @@ def test_a_sessions_frame_period_display_and_mode_warnings_are_its_displays(tmp_
     assert service.session.spec.frame_period == 1 / 240
     assert service.session.display is service.display
     assert service.session.display_setup is None, "a no-op display is given no setup"
-    assert service.session.spec.setup_warnings == ()
+    # It shows the animal nothing, and says so (`display-none`; build E's Task 7 follow-up).
+    assert [e.code for e in service.session.spec.setup_warnings] == [warnlist.DISPLAY_NONE]
     _step(service, _end())
 
     class Drawing(display.NoOp):
@@ -1983,8 +1984,11 @@ def test_the_unknowns_are_acknowledged_once_a_session(tmp_path):
         assert (second[name]["acknowledged_by"], second[name]["carried"]) == (BY_MAP, True), name
     assert second["warnings"]["result"] == "pass"
     rows = _jsonl(service.root / "2027-01-14_01" / "xcon" / "warnings.jsonl")
+    # `display-none` first: the setup's warning of a session on the no-op display, `wlx taskd`'s
+    # default (build E's Task 7 follow-up).
     assert [(r["code"], r["run"]) for r in rows if r["how"] == "start"] == [
-        ("contrast-on-default", 0), ("pump calibration", 0), ("eye tracker", 0)]
+        ("display-none", 0), ("contrast-on-default", 0), ("pump calibration", 0),
+        ("eye tracker", 0)]
 
 
 def test_a_recording_session_on_the_default_runs_once_its_warnings_are_accepted(tmp_path):
@@ -2003,8 +2007,9 @@ def test_a_recording_session_on_the_default_runs_once_its_warnings_are_accepted(
     assert asked.run_index is None and started.run_index == 0
     folder = service.root / "2027-01-14_01" / "xcon"
     rows = _jsonl(folder / "warnings.jsonl")
-    assert [(r["code"], r["session_kind"]) for r in rows if r["how"] == "start"][0] == (
-        "contrast-on-default", "recording")
+    # After the setup's `display-none` (a session on the no-op display, `wlx taskd`'s default).
+    assert [(r["code"], r["session_kind"]) for r in rows if r["how"] == "start"][:2] == [
+        ("display-none", "recording"), ("contrast-on-default", "recording")]
     calibration = json.loads((folder / "config.json").read_text())["calibration"]
     assert (calibration["id"], calibration["standard"]) == ("srgb-standard", True)
 
@@ -2065,7 +2070,8 @@ def test_no_run_starts_while_the_warnings_cannot_be_listed_and_one_does_once_the
     started = _step(service, _start())
     assert started.run_index == 0
     rows = _jsonl(service.root / "2027-01-14_01" / "xcon" / "warnings.jsonl")
-    assert [r["code"] for r in rows][:2] == ["default calibration", "contrast-on-default"]
+    assert [r["code"] for r in rows][:3] == [
+        "default calibration", "display-none", "contrast-on-default"]
 
 
 def test_a_fault_writing_what_a_start_accepted_is_the_runs_and_never_the_services(tmp_path, monkeypatch):
@@ -2217,14 +2223,15 @@ def test_every_warning_a_start_accepts_is_named_in_the_item_it_accepted(tmp_path
     item = {i.name: i for i in service.session.preflight.items}["warnings"]
     accepted = service._starting[3]
     assert [e.code for e in accepted] == [
-        "default calibration", "color-on-default", "contrast-on-default", "pump calibration", "eye tracker"]
-    first = accepted[:3]
+        "default calibration", "display-none", "color-on-default", "contrast-on-default",
+        "pump calibration", "eye tracker"]
+    first = accepted[:4]
     before = f"{len(first)} not yet accepted this session: {warnlist.sentence(first)}"
     assert before.index("contrast-on-default:") > NOTE_LIMIT, "past the cut before this fix"
     owed = [e for e in accepted if e.code not in ("pump calibration", "eye tracker")]
     assert item.said == (
-        f"{len(owed)} not yet accepted this session (default calibration, color-on-default, "
-        f"contrast-on-default): "
+        f"{len(owed)} not yet accepted this session (default calibration, display-none, "
+        f"color-on-default, contrast-on-default): "
         f"{warnlist.sentence(owed)}"
     ), "each shown whole (XC-353)"
 

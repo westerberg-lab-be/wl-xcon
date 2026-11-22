@@ -1297,7 +1297,7 @@ class Service:
             half = NOMINAL_HALF_IPD_CM if settings is None else settings.half_ipd_cm
             setup = warnlist.of_setup(self.rig, animal, half, settings, found)
             geometry = self.rig.stereoscope(half)
-        setup += warnlist.of_display(mode, self.rig)
+        setup += warnlist.of_display(mode, self.rig, demo=demo)
         display_setup = None
         if self.display.wants_screens:
             display_setup = _display.Setup(

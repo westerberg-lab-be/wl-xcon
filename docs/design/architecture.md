@@ -1087,9 +1087,11 @@ region (`shm.SCHEMA` 2, ADR-0013), `wlx taskd` takes each session's frame period
 against the rig file's mode (`Rig.refresh_hz`, `bit_depth`, `variable_refresh`, `panel_identity`;
 `warnlist.of_display`, a mismatch a warning), and refuses an open while it cannot be had; `wlx taskd
 --display noop` (the default) and `wlx run` run on a no-op display in the rig file's mode
-(`display.NoOp.at`), `--display process` on the display process, Linux only. What the screen shows
-between trials is each task's (`Trial.between`, a console setting when written with a parameter; the
-trial's background by default, DISP-35). The screen log (engine build F) will read the same reports. Since demo
+(`display.NoOp.at`), `--display process` on the display process, Linux only; a session that is no
+demo on the no-op display is warned that the screen shows the animal nothing (`display-none`). What
+the screen shows between trials is a console setting on every task (`task.between_settings`: the
+trial's background, the task's own `Trial.between`, or a gray; the task's own by default where it
+declares one, else the background, DISP-35). The screen log (engine build F) will read the same reports. Since demo
 mode (2026-11-14) a demo's world resolves its screen for the page (`pointer.Drawing`), and
 `wl_xcon/demoscreen.py` draws it with the exact drawer for `wlx serve`, never in the rig service's
 process: at a preview of the panel (`viewport.preview`, its size chosen by

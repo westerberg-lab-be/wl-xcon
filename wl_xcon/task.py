@@ -779,13 +779,16 @@ class Trial:
     #: Each eye's own background, stereoscope only; `None` is `background`.
     background_left: "Color | P | None" = None
     background_right: "Color | P | None" = None
-    #: **What the screen shows between trials** (DISP-35; the PI, 2026-11-21, "A setting per task"),
-    #: nothing on it but this light: `None`, the default, is the trial's own background (each eye's
-    #: through the stereoscope), as it always was; or an absolute light, `Gray` or `xyY`, as a
-    #: background is written, shown to both eyes -- a dimmer gray, or black at `Gray(0.0)`. **Written
-    #: with a parameter, it is a console setting** the experimenter changes between trials as any
-    #: other (the PI, 2026-11-07: every number in a task is adjustable in the console), and the load
-    #: check holds it to what it holds a background to (declared, absolute, within the panel).
+    #: **The task's own screen between trials** (DISP-35; the PI, 2026-11-21: "Make the
+    #: between-trials screen a console setting: background only by default, or the task's own
+    #: choice, such as a dimmer gray or a black screen"), nothing on it but this light. **What the
+    #: screen shows is a console setting on every task** (`BETWEEN_TRIALS`, `between_settings`), and
+    #: this is the task's way to choose its default: `None`, the default, leaves it the trial's own
+    #: background (each eye's through the stereoscope), as it always was; an absolute light, `Gray`
+    #: or `xyY`, as a background is written, shown to both eyes -- a dimmer gray, or black at
+    #: `Gray(0.0)` -- is offered as `BETWEEN_OWN` and starts. Written with a parameter, that
+    #: parameter is a console setting too, and the load check holds it to what it holds a
+    #: background to (declared, absolute, within the panel).
     between: "Color | P | None" = None
     #: One of `PERIPHERY`.
     periphery: str = "true_angle"
@@ -3285,6 +3288,65 @@ class Special:
             )
 
 
+#: **The screen between trials, a console setting on every task** (DISP-35; the PI, 2026-11-21,
+#: asked in the UI: "Make the between-trials screen a console setting: background only by default,
+#: or the task's own choice, such as a dimmer gray or a black screen"). Every task's settings
+#: (`Task.params`) end with these two, whatever it declares, each its own box: what the screen
+#: shows between trials, `BETWEEN_TRIALS`, one of its words, and the gray's luminance,
+#: `BETWEEN_TRIALS_GRAY`, in cd/m², 0 black. A task declares neither name (`check`'s
+#: `reserved-setting`); it chooses their starts with `Trial.between` (`between_settings`).
+BETWEEN_TRIALS = "between_trials"
+BETWEEN_TRIALS_GRAY = "between_trials_gray"
+#: `BETWEEN_TRIALS`' words: the trial's background with nothing on it (each eye's through the
+#: stereoscope), exactly the screen between trials before it was a setting; the light the trial's
+#: own `Trial.between` gives, offered only by a task whose structures declare one; and a gray at
+#: `BETWEEN_TRIALS_GRAY`, D65 white at that luminance as `Gray` is, black at 0.
+BETWEEN_BACKGROUND = "background"
+BETWEEN_OWN = "task's own"
+BETWEEN_GRAY = "gray"
+#: Their section (`Param.section`), the builder's: **Stimuli**, beside what else the animal is shown,
+#: not a section of its own, whose header put the pop-out's last setting below a 1280 × 800 screen's
+#: fold (the summary and editor design's goal 1). Each has a box of its own, not one group's: a
+#: group's summary line says every value it holds, which cut its name short at 1024 and 1280 wide.
+BETWEEN_SECTION = "Stimuli"
+#: Every task's own settings, by name: what a task may not declare (`check`'s `reserved-setting`).
+EVERY_TASKS = (BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY)
+
+
+def between_settings(structures: "dict[str, Trial]", default: str | None = None
+                     ) -> "tuple[Param, Param]":
+    """**The two settings of the screen between trials that every task carries** (`EVERY_TASKS`;
+    DISP-35, the PI, 2026-11-21), for a task of `structures`, `default` first. **Their starts are
+    the task's choice**: where a structure declares `Trial.between`, `BETWEEN_OWN` is offered and
+    starts, and the gray starts at the first such light's luminance where that is a `Gray` of a
+    number; otherwise `BETWEEN_BACKGROUND` starts and `BETWEEN_OWN` is not offered, so a task
+    that declares nothing runs exactly as before. The gray otherwise starts at 0, black (the
+    builder's call): a value nobody need set before choosing it. Neither has an upper limit: the
+    panel's reach is the warning `check` gives for a light it cannot show (`unrealizable-color`)."""
+    from wl_xcon.photometry import Gray
+
+    order = [default] if default in structures else []
+    order += [name for name in structures if name not in order]
+    own = [structures[name].between for name in order if structures[name].between is not None]
+    first = own[0] if own else None
+    luminance = getattr(first, "cd_m2", None) if isinstance(first, Gray) else None
+    gray = (float(luminance) if isinstance(luminance, (int, float))
+            and not isinstance(luminance, bool) and math.isfinite(luminance) and luminance >= 0.0
+            else 0.0)
+    choices = (BETWEEN_BACKGROUND, *((BETWEEN_OWN,) if own else ()), BETWEEN_GRAY)
+    return (
+        Param(BETWEEN_TRIALS, unit="", choices=choices,
+              start=BETWEEN_OWN if own else BETWEEN_BACKGROUND, section=BETWEEN_SECTION,
+              label="Between trials",
+              help="The screen between trials, with nothing on it: the trial's background, "
+                   "the task's own light, or a gray."),
+        Param(BETWEEN_TRIALS_GRAY, unit="cd/m2", low=0.0, start=gray, section=BETWEEN_SECTION,
+              label="Gray between trials",
+              help="The gray's luminance when the screen shows a gray between trials; zero is "
+                   "black."),
+    )
+
+
 @dataclass(frozen=True, slots=True)
 class Task:
     """One task (engine spec §3.5): its trial structures by name (§13.3), `default` the one the
@@ -3411,9 +3473,16 @@ class Task:
         """The union of its structures' declared parameters (engine spec §3.5), the default
         structure's first, each name once: what `Session.set` validates against and a run's
         values are held to. A name two structures declare differently is refused at load
-        (`check_task`); here the first declaration stands."""
+        (`check_task`); here the first declaration stands. **Then every task's own two**, the
+        screen between trials (`between_settings`; DISP-35, the PI, 2026-11-21), so a console
+        shows them, a run starts them and a change of them is recorded as any setting's; they are
+        no part of the task's content hash (`declarations.content`), which a property is not. A
+        task declaring one of their names is refused at load (`check`'s `reserved-setting`), and
+        here its own declaration stands."""
         union: dict[str, Param] = {}
         for name in (self.default, *(other for other in self.structures if other != self.default)):
             for param in self.structures[name].params:
                 union.setdefault(param.name, param)
+        for param in between_settings(self.structures, self.default):
+            union.setdefault(param.name, param)
         return list(union.values())

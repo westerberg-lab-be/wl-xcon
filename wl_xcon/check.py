@@ -52,6 +52,10 @@ from wl_xcon.run import LONGEST_TRIAL_S
 from wl_xcon.task import (
     kind_words,
     ANSWERS,
+    BETWEEN_GRAY,
+    BETWEEN_TRIALS,
+    BETWEEN_TRIALS_GRAY,
+    EVERY_TASKS,
     BY_CONDITIONS,
     CHOSEN_BY,
     CLEAR_CUT,
@@ -257,6 +261,7 @@ def check_task(
         + _ambiguous_color_choices(task)
         + _hidden_at_go(task)
         + _meaning_faults(task)
+        + _every_tasks_faults(task)
         + _reaction_time_faults(task)
         + _choice_faults(task)
         + _hash_faults(task)
@@ -1040,8 +1045,77 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
     over = _over_100(task, values)
     if over is not None:
         findings.append(over)
+    findings += [finding for finding in between_screen(task, values, calibration)
+                 if not _among(finding, findings)]
     del deployment  # read by no structure's check: a head's is the task's (`_head_faults`)
     return findings
+
+
+#: **A task declaring one of every task's own settings** (`task.EVERY_TASKS`, the screen between
+#: trials; DISP-35): refused at load, as its code says.
+RESERVED_SETTING = "reserved-setting"
+
+
+def _every_tasks_faults(task: Task) -> list[Finding]:
+    """**Every task's own settings are no task's to declare** (`task.EVERY_TASKS`: what the screen
+    shows between trials and its gray, a console setting on every task; DISP-35, the PI,
+    2026-11-21): a structure declaring a setting of one of their names, a group of the task's
+    naming one, and a meaning the task gives one are each refused, `RESERVED_SETTING`, saying
+    `Trial.between` is how a task chooses their start. Otherwise `Task.params` would hold the
+    task's declaration in their place, and the console's boxes for the screen between trials
+    would be the task's."""
+    findings: list[Finding] = []
+    for name in EVERY_TASKS:
+        where = [structure for structure, trial in task.structures.items()
+                 if any(param.name == name for param in trial.params)]
+        if where:
+            findings.append(Finding(RESERVED_SETTING, (
+                f"setting {name!r} is every task's own (the screen between trials, a console "
+                f"setting on every task), and structure {where[0]!r} declares it; a task chooses "
+                f"what the screen shows between trials by Trial.between, and declares no setting "
+                f"of that name")))
+        for group in task.groups:
+            if name in group.settings:
+                findings.append(Finding(RESERVED_SETTING, (
+                    f"group {group.name!r} names {name!r}, every task's own setting, which has "
+                    f"its own box on every task's console")))
+        if name in task.meanings:
+            findings.append(Finding(RESERVED_SETTING, (
+                f"the task gives {name!r} a meaning, and {name!r} is every task's own setting, "
+                f"whose meaning is every task's (declarations.EVERY_TASKS_MEANINGS)")))
+    return findings
+
+
+def between_screen(task: Task, values: dict, calibration: Calibration | None) -> list[Finding]:
+    """**The gray the screen shows between trials, against the panel** (DISP-35; the PI,
+    2026-11-21): where every task's console setting `BETWEEN_TRIALS` is `BETWEEN_GRAY` at `values`
+    (else at its start), its gray (`BETWEEN_TRIALS_GRAY`, at `values` else its start; a drawn
+    span's two ends) held to the panel's reach as a trial's backgrounds and `Trial.between` are
+    (`_one_color`): **a light the panel cannot show is the task's `unrealizable-color` warning**,
+    accepted in every kind (COL-34; the PI's "warnings over refusals"). The other words show the
+    trial's own lights, which the load check holds already (`_SCREEN_LIGHTS`). Nothing with no
+    calibration, as an absolute luminance is not checked without one. Read by `laid_out`, so a
+    run's start offers it for acceptance (`preflight.laid_out`) and a value set live is warned of
+    where it is set (`taskd.Session._laid_out`). Between trials or before a run, never in a
+    frame."""
+    if calibration is None:
+        return []
+    declared = {param.name: param for param in task.params}
+    chosen = values.get(BETWEEN_TRIALS, declared[BETWEEN_TRIALS].start)
+    if chosen != BETWEEN_GRAY:
+        return []
+    value = values.get(BETWEEN_TRIALS_GRAY, declared[BETWEEN_TRIALS_GRAY].start)
+    findings: list[Finding] = []
+    for end in (value if isinstance(value, tuple) else (value,)):
+        if not (_finite(end) and end >= 0.0):
+            continue  # no luminance: refused as a value of the wrong kind where it is set
+        what = "the trial's screen between trials"
+        # A `Gray` is D65 white at its luminance, as `_lights` reads one for the panel.
+        for finding in _one_color(what, xyY(D65[0], D65[1], float(end)), calibration, [],
+                                  about=f"{what} asking for {Gray(float(end))}"):
+            if not _among(finding, findings):
+                findings.append(finding)
+    return _clips(findings)
 
 
 def _structure_faults(task: Task) -> list[Finding]:
@@ -1080,13 +1154,13 @@ def _meaning_faults(task: Task) -> list[Finding]:
     `declarations.BOUNDED`. A meaning for no setting, an override of nothing, a direction read
     relative to anything on a list of choices, and one read relative to no other setting the task
     declares are refused too."""
-    from wl_xcon.declarations import BOUNDED, COMMON, rewarded_through
+    from wl_xcon.declarations import BOUNDED, COMMON, EVERY_TASKS_MEANINGS, rewarded_through
 
     findings: list[Finding] = []
     declared = {param.name: param for param in task.params}
     for name, param in declared.items():
         own = task.meanings.get(name)
-        meaning = own if own is not None else COMMON.get(name)
+        meaning = own if own is not None else COMMON.get(name, EVERY_TASKS_MEANINGS.get(name))
         if meaning is None:
             findings.append(Finding("undeclared-meaning", (
                 f"setting {name!r} declares no meaning: clear-cut with a direction, expected with "

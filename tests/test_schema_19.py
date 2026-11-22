@@ -201,6 +201,9 @@ def test_each_card_says_where_its_value_comes_from_and_which_conditions_set_or_d
         "target_appearance": ("run", (), None, None),
         "fix_luminance": ("task", (), None, None),
         "target_luminance": ("conditions", ("near", "far"), None, None),
+        # Every task's own (the screen between trials, DISP-35), from their starts.
+        "between_trials": ("task", (), None, None),
+        "between_trials_gray": ("task", (), None, None),
         "reward_correct": (None, (), None, None),
     }
     assert {name: where for name, where in after.items() if where != before[name]} == {

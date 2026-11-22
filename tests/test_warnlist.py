@@ -361,17 +361,38 @@ def test_a_dithered_output_and_an_unchecked_table_are_warnings_of_a_reported_mod
 
 def test_a_noop_display_is_held_to_the_rig_file_in_its_mode_alone():
     """A no-op display draws and presents nothing, so of its mode only what it says of the panel
-    is held to the rig file: never its timing, its table or its graphics."""
+    is held to the rig file: never its timing, its table or its graphics. In a demo, which draws
+    on its page, that is all; in any other session `display-none` follows (below)."""
     from dataclasses import replace
 
     from wl_xcon.display import NO_DISPLAY, NoOp
 
-    assert warnlist.of_display(NoOp.at(RIG).mode(), RIG) == []
+    assert warnlist.of_display(NoOp.at(RIG).mode(), RIG, demo=True) == []
     off = NoOp.at_period(1 / 500).mode()
     assert off.gpu == NO_DISPLAY
     # One at a period alone says nothing of the panel: three parts disagree, its variable
     # refresh not known.
-    assert _codes(warnlist.of_display(off, RIG)) == [warnlist.MODE_MISMATCH] * 3 + [
+    assert _codes(warnlist.of_display(off, RIG, demo=True)) == [warnlist.MODE_MISMATCH] * 3 + [
         warnlist.VARIABLE_REFRESH]
     assert _codes(warnlist.of_display(NoOp.at(replace(RIG, variable_refresh=True)).mode(),
-                                      RIG)) == [warnlist.VARIABLE_REFRESH]
+                                      RIG, demo=True)) == [warnlist.VARIABLE_REFRESH]
+    assert _codes(warnlist.of_display(off, RIG)) == [warnlist.MODE_MISMATCH] * 3 + [
+        warnlist.VARIABLE_REFRESH, warnlist.DISPLAY_NONE]
+
+
+def test_a_session_on_no_display_is_warned_that_the_screen_shows_the_animal_nothing():
+    """**`display-none`** (build E's Task 7's concern 2): a session that is no demo on the no-op
+    display -- `wlx taskd --display noop`, its default -- is warned, accepted in every kind, that
+    the screen shows the animal nothing, naming `wlx taskd --display process`; a demo, which draws
+    on its page, and a real display are not."""
+    from wl_xcon.display import NoOp
+    from wl_xcon.findings import SESSION_KINDS
+
+    (entry,) = warnlist.of_display(NoOp.at(RIG).mode(), RIG)
+    assert entry.code == warnlist.DISPLAY_NONE == "display-none"
+    assert "shows the animal nothing" in entry.detail
+    assert "wlx taskd --display process" in entry.detail
+    assert tuple(entry.accepted_in) == tuple(SESSION_KINDS)
+    assert warnlist.of_display(NoOp.at(RIG).mode(), RIG, demo=True) == []
+    for demo in (False, True):
+        assert warnlist.DISPLAY_NONE not in _codes(warnlist.of_display(_shown(), RIG, demo=demo))

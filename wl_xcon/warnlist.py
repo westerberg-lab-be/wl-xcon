@@ -107,6 +107,10 @@ NO_PRESENT_TIMING = "display-no-present-timing"
 OUTPUT_TABLE_UNCHECKED = "display-output-table-unchecked"
 TIMING_UNVALIDATED = "display-timing-unvalidated"
 DEVELOPMENT = "display-development"
+#: **A session that is no demo on the no-op display** (`of_display`'s `demo`; build E's Task 7's
+#: concern 2): `wlx taskd --display noop`, its default, paces at the rig file's rate and shows the
+#: animal nothing. A warning in every kind (the PI's "warnings over refusals").
+DISPLAY_NONE = "display-none"
 #: **How far a reported refresh may be from the rig file's and still be its rate**, as a share of
 #: the rig's (the plan's Review Focus 4): 0.01%. Above the rounding a report carries (a millihertz
 #: is 0.0008% of 120 Hz), so 119.999 Hz is 120 Hz's; well below the 0.1% of a 1000/1001 rate, so
@@ -336,7 +340,7 @@ def _hz(mhz: int | float) -> str:
     return f"{mhz / 1000:g} Hz"
 
 
-def of_display(mode: Mode, rig: Rig) -> list[Entry]:
+def of_display(mode: Mode, rig: Rig, *, demo: bool = False) -> list[Entry]:
     """**The display's mode as it reports it, against the rig file's** (build E's design §5.6: "a
     mismatch is a warning", the PI, 2026-10-07), each a warning in every kind but the development
     window's, which is accepted in none (the plan's Call 8; spec §11.4: it "serves simulations, demo
@@ -355,8 +359,11 @@ def of_display(mode: Mode, rig: Rig) -> list[Entry]:
 
     **A no-op display** (`display.NoOp`: its GPU `display.NO_DISPLAY`) draws and presents nothing, so
     only what it says of the panel's mode is held to the rig file (the mismatches and variable
-    refresh; none, for `NoOp.at(rig)`), never its timing, its output table or its graphics. Pure:
-    between runs, never in a frame."""
+    refresh; none, for `NoOp.at(rig)`), never its timing, its output table or its graphics; **and
+    in a session that is no demo** (`demo` false) it is `display-none`, accepted in every kind:
+    the screen shows the animal nothing, which `wlx taskd --display process` would draw on (build
+    E's Task 7's concern 2: `--display noop` is `wlx taskd`'s default). A demo draws on its page,
+    so it is not said there. Pure: between runs, never in a frame."""
     entries: list[Entry] = []
 
     def mismatch(what: str, rigs: str, reported: str) -> None:
@@ -389,6 +396,11 @@ def of_display(mode: Mode, rig: Rig) -> list[Entry]:
             f"session is timed by may not be the panel's; turn it off in the panel's settings "
             f"(build E design §5.6)"), SESSION_KINDS))
     if mode.gpu == NO_DISPLAY:
+        if not demo:
+            entries.append(Entry(DISPLAY_NONE, (
+                "no display: the screen shows the animal nothing, each trial paced at the rig "
+                "file's refresh alone; run wlx taskd --display process to draw on it"),
+                SESSION_KINDS))
         return entries
     if mode.dithered:
         entries += of_dither(mode.format)

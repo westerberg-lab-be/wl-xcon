@@ -563,6 +563,9 @@ def test_a_sessions_frame_period_is_its_displays(tmp_path):
     _step(service, _demo())
     session = service.session
     assert session.spec.frame_period == 1 / 500
+    # A demo draws on its page, so the no-op display is not warned of (`display-none`, which a
+    # session that is no demo on it carries; build E's Task 7 follow-up).
+    assert "display-none" not in {e.code for e in session.spec.setup_warnings}
     assert longest_trial_frames(session.spec.frame_period) == 150_000
     service.link.steer()
     _step(service, _start(trials=1))
