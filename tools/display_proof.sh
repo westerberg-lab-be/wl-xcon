@@ -26,15 +26,22 @@
 # back when the program ends. WLX_PROOF_COMMIT, where given, is written into each run's run.json
 # (wh-dws0's copy has no .git).
 #
+# The tool is stopped by its own PID however this script ends (Ctrl+C, SIGTERM, SIGHUP: a trap sends
+# it SIGTERM, never a pattern, pitfall P34), and it stops its display and its nvidia-smi sampler
+# itself (tools/display_proof.py: its `finally`, and on Linux the kernel's PR_SET_PDEATHSIG for a tool
+# killed outright). A run whose display dies ends at once as "the display process exited (exit N):
+# ...; no proof", the first line of its summary.txt (XC-574).
+#
 # WLX_PROOF_DISPLAY (default "direct"), WLX_PROOF_NO_TIMING (default "--no-present-timing"),
 # WLX_PROOF_PATCH_PX (default: the rig file's) and WLX_PROOF_OUT exist so the script itself can be
 # exercised off-screen ("offscreen --paced 120", "", 100 and a scratch folder), never to change what
-# Step 3 runs; WLX_PROOF_CLOCK_LOCK (default 2715,2715) is the lock the PI typed, in MHz. A run on
+# Step 3 runs, and so do WLX_PROOF_BUILD and WLX_PROOF_PY (this repository and its Python, for its
+# tests: tests/test_display_proof_tool.py); WLX_PROOF_CLOCK_LOCK (default 2715,2715) is the lock the PI typed, in MHz. A run on
 # anything but direct goes into a folder named "...-rehearsal", and its summary says "NOT THE PROOF".
 set -uo pipefail
 
-build=~/wl-build-e/wl-xcon
-py=~/wl-build-e/venv/bin/python
+build=${WLX_PROOF_BUILD:-~/wl-build-e/wl-xcon}
+py=${WLX_PROOF_PY:-~/wl-build-e/venv/bin/python}
 display_args=${WLX_PROOF_DISPLAY:-direct}
 no_timing=${WLX_PROOF_NO_TIMING---no-present-timing}
 patch=()
@@ -56,6 +63,14 @@ if [[ ! "$graphics" =~ ^[0-9]+$ ]] || (( graphics < ${lock%%,*} || graphics > ${
   echo "first, or these runs are no valid proof (each summary will say so)"
 fi
 
+tool=""
+stop_tool() {
+  if [[ -n "$tool" ]] && kill -0 "$tool" 2>/dev/null; then kill -TERM "$tool"; wait "$tool"; fi
+}
+trap 'stop_tool; exit 130' INT
+trap 'stop_tool; exit 143' TERM
+trap 'stop_tool; exit 129' HUP
+
 status=0
 for run in present-timing no-present-timing; do
   flags=()
@@ -68,8 +83,11 @@ for run in present-timing no-present-timing; do
   echo "display proof: $label: wlx-display $display_args ${flags[*]}"
   "$py" "$build/tools/display_proof.py" --rig "$build/tools/display_proof_rig.py" --refreshes 7200 \
     --clock-lock "$lock" --out "$folder" --display "$display_args" "${flags[@]}" "${patch[@]}" \
-    --seconds 150 --path /dev/shm/wlx-display-proof >"$folder.out" 2>"$folder.err"
+    --seconds 150 --path /dev/shm/wlx-display-proof >"$folder.out" 2>"$folder.err" &
+  tool=$!
+  wait "$tool"
   code=$?
+  tool=""
   echo "display proof: $label: exit $code"
   [[ -f "$folder/summary.txt" ]] && head -3 "$folder/summary.txt"
   [[ $code -eq 0 ]] || { status=1; tail -5 "$folder.err"; }

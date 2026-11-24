@@ -5,6 +5,7 @@ refresh showed.
 
 ```
 python3 tools/display_first_light.py --out DIR [--path P] [--seconds S] [--patch-px N] [--wait-s W]
+                                     [--display-pid PID]
 ```
 
 It waits up to `--wait-s` (default 20) for a region at `--path` (default `shm.PATH`, where `wlx-display
@@ -30,6 +31,13 @@ blank where it is not known) and `summary.json`: the counts, **every frame writt
 shown at the next refresh** (`on_time_not_shown_next`, which must be 0: the report answering its tick
 names another frame, or is late), and the gaps between successive first-pixel-out times, which are
 **driver timestamps, not light**. It prints the summary.
+
+**A display that dies ends it with a verdict** (XC-574's check here): given `--display-pid` (the
+display process `tools/display_first_light.sh` started), it stops waiting for the region the moment
+that process has ended, rather than after `--wait-s` (a display that ends while streaming stops
+ticking, and a second without a tick ends the stream, as before); a run that answered no tick exits 2 saying "the display posted no refresh ...;
+no first light" (its summary still written), so the script's verdict and the display's stderr say
+why.
 """
 
 from __future__ import annotations
@@ -39,6 +47,7 @@ import csv
 import gc
 import importlib.util
 import json
+import os
 import sys
 import time
 from dataclasses import replace
@@ -85,7 +94,33 @@ def scene(pixels: tuple[int, int], patch_px: int, frame_period: float):
     return setup, shown
 
 
-def attach(path: str, wait_s: float) -> shm.Region:
+def exited(pid: int | None) -> bool:
+    """**Whether the display process `pid` has ended**: gone, or a zombie its parent (the script)
+    has not yet reaped (Linux's `/proc/PID/stat`); never, without a PID."""
+    if pid is None:
+        return False
+    try:
+        stat = Path(f"/proc/{pid}/stat").read_text()
+        return stat[stat.rindex(")") + 2:].startswith(("Z", "X"))
+    except FileNotFoundError:
+        return True
+    except OSError:
+        pass
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except PermissionError:
+        return False
+    return False
+
+
+def died(pid: int) -> SystemExit:
+    return SystemExit(f"display_first_light: the display process {pid} exited before it gave a "
+                      f"region to stream into; no first light (its stderr says why)")
+
+
+def attach(path: str, wait_s: float, display_pid: int | None = None) -> shm.Region:
     until = time.monotonic() + wait_s
     while True:
         if shm.instance_at(path) is not None:
@@ -94,6 +129,8 @@ def attach(path: str, wait_s: float) -> shm.Region:
             except shm.RegionRefused:
                 if time.monotonic() > until:
                     raise
+        elif exited(display_pid):
+            raise died(display_pid)
         elif time.monotonic() > until:
             raise SystemExit(f"display_first_light: no display region at {path} after {wait_s} s")
         time.sleep(0.05)
@@ -127,8 +164,9 @@ class Reports:
         return np.concatenate(self.rows)
 
 
-def run(path: str, seconds: float, patch_px: int, wait_s: float) -> tuple[dict, np.ndarray, np.ndarray]:
-    region = attach(path, wait_s)
+def run(path: str, seconds: float, patch_px: int, wait_s: float,
+        display_pid: int | None = None) -> tuple[dict, np.ndarray, np.ndarray]:
+    region = attach(path, wait_s, display_pid)
     mode = region.mode()
     mhz = region.layout.refresh_mhz
     period_ns = 10**12 // mhz
@@ -233,10 +271,15 @@ def main(argv=None) -> int:
     p.add_argument("--seconds", type=float, default=10.0)
     p.add_argument("--patch-px", type=int, default=100)
     p.add_argument("--wait-s", type=float, default=20.0)
+    p.add_argument("--display-pid", type=int, help="the display process: stop waiting once it has ended")
     a = p.parse_args(argv)
-    summary, log, table = run(a.path, a.seconds, a.patch_px, a.wait_s)
+    summary, log, table = run(a.path, a.seconds, a.patch_px, a.wait_s, a.display_pid)
     write(a.out, summary, log, table)
     print(json.dumps(summary))
+    if summary["ticks_answered"] == 0:
+        print("display_first_light: the display posted no refresh (it exited or stalled before its "
+              "first); no first light (its stderr says why)", file=sys.stderr)
+        return 2
     return 0
 
 

@@ -373,3 +373,268 @@ def test_the_script_runs_end_to_end_on_the_headless_display_and_says_it_is_no_pr
         assert (out / "summary.txt").read_text().splitlines()[1].startswith("clocks: HELD")
     finally:
         Path(path).unlink(missing_ok=True)
+
+
+# ---------------------------------------------------------------------------
+# A display that dies, and the sampler (XC-574: the sitting of 2026-11-24)
+# ---------------------------------------------------------------------------
+
+#: The sentence the display wrote at the sitting when its vblank wait timed out.
+DIED = "wlx-display: Vulkan refused waiting for a vblank: TIMEOUT"
+#: The start line `direct` printed at the sitting (its fields the tool reads), on the stub's stdout.
+START = json.dumps({"region": "/dev/shm/x", "pacing": "vblank counter", "format": "A2B10G10R10_UNORM_PACK32"})
+
+
+def _script(path: Path, body: str) -> Path:
+    """An executable Python script at `path` (this interpreter), so a signal ends it at once."""
+    path.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def _sampler(bin_dir: Path, pid_file: Path) -> None:
+    """**A stand-in `nvidia-smi`** on the tool's PATH: as the sampler (`-lms`), it writes its PID,
+    then a sample at the lock every 100 ms until it is stopped, as the real one's `-lms 100` does;
+    asked once (`display_proof.sh`'s first reading), one sample."""
+    _script(bin_dir / "nvidia-smi", f"""import os, sys, time
+if "-lms" not in sys.argv:
+    print("P0, 2715")
+    sys.exit(0)
+open({str(pid_file)!r}, "w").write(str(os.getpid()))
+while True:
+    print(time.strftime("%Y/%m/%d %H:%M:%S.000") + ", GPU, P0, 2715, 11501", flush=True)
+    time.sleep(0.1)
+""")
+
+
+def _gone(pid: int, within_s: float = 10.0) -> bool:
+    """Whether process `pid` has ended (reaped, by its parent or, orphaned, by init) within `within_s`."""
+    import time
+
+    until = time.monotonic() + within_s
+    while time.monotonic() < until:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        if sys.platform.startswith("linux"):
+            try:
+                if Path(f"/proc/{pid}/stat").read_text().split(") ")[1].startswith("Z"):
+                    return True
+            except (OSError, IndexError):
+                return True
+        time.sleep(0.05)
+    return False
+
+
+def _pid(path: Path, within_s: float = 30.0) -> int:
+    import time
+
+    until = time.monotonic() + within_s
+    while time.monotonic() < until:
+        if path.is_file() and path.read_text().strip():
+            return int(path.read_text())
+        time.sleep(0.05)
+    raise AssertionError(f"{path} was never written")
+
+
+def _kill(*pids: int) -> None:
+    import signal
+
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+
+
+def _proof_command(binary: Path, out: Path, display: str = "direct", **more) -> list[str]:
+    from _demo import XTASKS
+
+    if XTASKS is None:
+        pytest.fail("no wl-xtasks checkout holding the pop-out beside this repository")
+    command = [sys.executable, str(ROOT / "tools" / "display_proof.py"), "--rig",
+               str(ROOT / "tools" / "display_proof_rig.py"), "--out", str(out), "--display", display,
+               "--binary", str(binary), "--xtasks", str(XTASKS), "--clock-lock", "2715,2715",
+               "--path", more.get("path", f"/tmp/wlx-display-proof-{os.getpid()}-{uuid.uuid4().hex[:12]}")]
+    return command + list(more.get("extra", ()))
+
+
+def _env(bin_dir: Path) -> dict:
+    return {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}"}
+
+
+def test_a_display_that_dies_ends_the_run_as_no_proof_and_stops_the_sampler(tmp_path):
+    """**The sitting's display, dying**: a stand-in `wlx-display` that prints its start line, then the
+    sitting's own sentence on its stderr, and exits 1. The tool ends by itself (it hung at the sitting
+    until it was killed by hand), exits 2, says "the display process exited (exit 1): <its stderr>; no
+    proof" on its stderr and as `summary.txt`'s first line, and its stand-in `nvidia-smi` is gone
+    afterwards (it went on running at the sitting)."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    sampler_pid = tmp_path / "sampler.pid"
+    _sampler(bin_dir, sampler_pid)
+    binary = _script(tmp_path / "wlx-display", f"""import os, sys, time
+if sys.argv[1:2] == ["list"]:
+    print('{{"gpus": []}}')
+    sys.exit(0)
+# Dies only once the sampler runs, as at the sitting.
+until = time.monotonic() + 30
+pid_file = {str(sampler_pid)!r}
+while not (os.path.exists(pid_file) and os.path.getsize(pid_file)) and time.monotonic() < until:
+    time.sleep(0.02)
+print({START!r}, flush=True)
+print({DIED!r}, file=sys.stderr, flush=True)
+sys.exit(1)
+""")
+    out = tmp_path / "proof-120hz-no-present-timing"
+    done = subprocess.run(_proof_command(binary, out, extra=["--no-present-timing"]),
+                          capture_output=True, text=True, timeout=120, cwd=ROOT, env=_env(bin_dir))
+    pid = _pid(sampler_pid)
+    try:
+        said = f"the display process exited (exit 1): {DIED}; no proof"
+        assert done.returncode == 2, done.stdout[-2000:] + done.stderr[-4000:]
+        assert said in done.stderr, done.stderr[-4000:]
+        assert (out / "summary.txt").read_text().splitlines()[0] == f"NO PROOF: {said}"
+        assert (out / "display.err").read_text().strip() == DIED
+        assert _gone(pid), "the sampler is still running after the tool ended"
+    finally:
+        _kill(pid)
+
+
+def test_a_tool_ended_by_sigterm_stops_its_display_and_its_sampler(tmp_path):
+    """**However the tool ends**: ended by SIGTERM while it waits for its display's start line (a
+    stand-in that prints nothing and sleeps), the tool stops both children, each by its own process,
+    exits 2 saying it was ended, and neither child is left running."""
+    import signal
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    sampler_pid, display_pid = tmp_path / "sampler.pid", tmp_path / "display.pid"
+    _sampler(bin_dir, sampler_pid)
+    binary = _script(tmp_path / "wlx-display", f"""import os, sys, time
+if sys.argv[1:2] == ["list"]:
+    print('{{"gpus": []}}')
+    sys.exit(0)
+open({str(display_pid)!r}, "w").write(str(os.getpid()))
+time.sleep(600)
+""")
+    out = tmp_path / "proof-120hz-present-timing"
+    tool_proc = subprocess.Popen(_proof_command(binary, out), stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, text=True, cwd=ROOT, env=_env(bin_dir))
+    pids = []
+    try:
+        pids = [_pid(sampler_pid), _pid(display_pid)]
+        tool_proc.send_signal(signal.SIGTERM)
+        _, err = tool_proc.communicate(timeout=60)
+        assert tool_proc.returncode == 2, err[-4000:]
+        assert "ended by SIGTERM; no proof" in err, err[-4000:]
+        assert _gone(pids[0]), "the sampler is still running after the tool ended"
+        assert _gone(pids[1]), "the display is still running after the tool ended"
+    finally:
+        tool_proc.kill()
+        tool_proc.wait()
+        _kill(*pids)
+
+
+@pytest.mark.display
+def test_a_tool_killed_outright_takes_its_display_and_its_sampler_with_it(tmp_path):
+    """**SIGKILL** (Linux, `PR_SET_PDEATHSIG`): a tool that cannot run its `finally` still leaves no
+    child running: the kernel ends each when the tool's process ends."""
+    import signal
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    sampler_pid, display_pid = tmp_path / "sampler.pid", tmp_path / "display.pid"
+    _sampler(bin_dir, sampler_pid)
+    binary = _script(tmp_path / "wlx-display", f"""import os, sys, time
+if sys.argv[1:2] == ["list"]:
+    print('{{"gpus": []}}')
+    sys.exit(0)
+open({str(display_pid)!r}, "w").write(str(os.getpid()))
+time.sleep(600)
+""")
+    tool_proc = subprocess.Popen(_proof_command(binary, tmp_path / "proof"), stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL, cwd=ROOT, env=_env(bin_dir))
+    pids = []
+    try:
+        pids = [_pid(sampler_pid), _pid(display_pid)]
+        tool_proc.send_signal(signal.SIGKILL)
+        tool_proc.wait(30)
+        assert _gone(pids[0]), "the sampler outlived a tool killed outright"
+        assert _gone(pids[1]), "the display outlived a tool killed outright"
+    finally:
+        tool_proc.kill()
+        tool_proc.wait()
+        _kill(*pids)
+
+
+@pytest.mark.display
+def test_a_display_that_dies_mid_session_ends_the_run_as_no_proof(tmp_path):
+    """**The path the sitting took**: the real `wlx-display offscreen --paced 120` (64 × 36 px),
+    killed outright 3 s into the session by a wrapper (the display process the tool started) that
+    exits 1 with a sentence 2 s later. The session pauses for its dead display, as it should (build
+    E's Task 9); the tool, which waited on that pause for ever at the sitting, sees the display
+    process gone at the paused loop's next drain, stops the session, and ends: exit 2, "the display
+    process exited (exit 1): ...; no proof"."""
+    real = ROOT / "display" / "target" / "release" / "wlx-display"
+    binary = _script(tmp_path / "wlx-display", f"""import os, signal, subprocess, sys, time
+if sys.argv[1:2] == ["list"]:
+    os.execv({str(real)!r}, [{str(real)!r}, *sys.argv[1:]])
+child = subprocess.Popen([{str(real)!r}, *sys.argv[1:]])
+time.sleep(3)
+child.send_signal(signal.SIGKILL)
+child.wait()
+# Ends 2 s after its display, so the session has paused for it first, as at the sitting.
+time.sleep(2)
+print("stub: the display was killed 3 s in", file=sys.stderr, flush=True)
+sys.exit(1)
+""")
+    out = tmp_path / "proof-rehearsal"
+    path = f"/dev/shm/wlx-display-proof-{os.getpid()}-{uuid.uuid4().hex[:12]}"
+    try:
+        done = subprocess.run(
+            _proof_command(binary, out, display="offscreen --paced 120 --pixels 64,36", path=path,
+                           extra=["--patch-px", "4", "--refreshes", "100000", "--clock-lock", "1,99999"]),
+            capture_output=True, text=True, timeout=120, cwd=ROOT)
+        assert done.returncode == 2, done.stdout[-2000:] + done.stderr[-4000:]
+        said = "the display process exited (exit 1): stub: the display was killed 3 s in; no proof"
+        assert said in done.stderr, done.stderr[-4000:]
+        assert (out / "summary.txt").read_text().startswith("NO PROOF: the display process exited")
+        runs = (out / "session").rglob("controls.jsonl")
+        assert any('"pause"' in p.read_text() for p in runs), "the session never paused for its display"
+    finally:
+        Path(path).unlink(missing_ok=True)
+
+
+@pytest.mark.display_gpu
+def test_the_proof_script_ended_by_sigterm_stops_its_tool_and_the_sampler(tmp_path):
+    """**`tools/display_proof.sh`, ended mid-run** (SIGTERM, as an SSH session's end or a `kill` by
+    its PID): its trap ends the tool by the tool's PID, which stops its display and its sampler; the
+    script exits 143 within seconds, not after its run (bash waits for a foreground child before it
+    acts on a signal, which is why the tool runs in the background and is waited for)."""
+    import signal
+
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    sampler_pid = tmp_path / "sampler.pid"
+    _sampler(bin_dir, sampler_pid)
+    env = {**_env(bin_dir), "WLX_PROOF_BUILD": str(ROOT), "WLX_PROOF_PY": sys.executable,
+           "WLX_PROOF_DISPLAY": "offscreen --paced 120 --pixels 64,36", "WLX_PROOF_NO_TIMING": "",
+           "WLX_PROOF_PATCH_PX": "4", "WLX_PROOF_OUT": str(tmp_path / "out")}
+    script = subprocess.Popen(["bash", str(ROOT / "tools" / "display_proof.sh")], env=env, cwd=ROOT,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    pid = None
+    try:
+        pid = _pid(sampler_pid, within_s=120)
+        script.send_signal(signal.SIGTERM)
+        said, _ = script.communicate(timeout=60)
+        assert script.returncode == 143, said[-3000:]
+        assert _gone(pid), "the sampler is still running after the script ended"
+        assert not Path("/dev/shm/wlx-display-proof").exists(), "the display's region was left"
+    finally:
+        script.kill()
+        script.wait()
+        if pid is not None:
+            _kill(pid)
+

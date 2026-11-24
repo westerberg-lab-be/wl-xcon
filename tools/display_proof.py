@@ -57,6 +57,17 @@ amended 2026-11-24), and the rest after the session. Once a boundary finds the f
 session is stopped (`Stop`, by the box `tools/display_proof.py`), the display is stopped (SIGINT, as
 Ctrl+C), and the files are written.
 
+**A display that dies ends the run as no proof** (XC-574: at the sitting of 2026-11-24 the
+`--no-present-timing` run's display died and this tool waited on, its session paused for a display
+that never came back, until it was killed by hand). The display process is asked whether it is still
+running at every boundary and in the paused loop (the session's link, `drain`); once it has ended of
+itself the session is stopped, and the tool exits 2 with "the display process exited (exit N): <its
+stderr>; no proof", which is also `summary.txt`'s first line; so with a display that exits before its
+start line, or before the client attaches. **The sampler and the display are always stopped**,
+however the tool ends: by its own `finally` (SIGTERM and SIGHUP end it through the same path as
+Ctrl+C), each child by its own process, never by a pattern; and on Linux each child is started with
+`PR_SET_PDEATHSIG`, so even a tool killed outright (SIGKILL) takes them with it.
+
 **What it writes into `--out`:** `frames.csv` (each trial frame: `FRAME_COLUMNS`), `refreshes.csv`
 (every report read: `shm.ReportBuffer.COLUMNS`, the first pixel blank where it is not known),
 `run.json` (the command, the mode, the display's start and end lines, the formats offered and used,
@@ -131,6 +142,8 @@ CLOCK_GAP_NS = 1_000_000_000
 START_TIMEOUT_S = 60.0
 #: How long a display may take to end once asked.
 STOP_TIMEOUT_S = 30.0
+#: How long a client's refusal waits for the display to end before it is taken as the client's own.
+DIED_WAIT_S = 2.0
 #: The newest reports left for a later read at a boundary, in seconds of refreshes: their first
 #: pixels may not have arrived yet.
 LAG_S = 0.25
@@ -618,11 +631,73 @@ def _first_line(path: Path, proc: subprocess.Popen, timeout_s: float) -> dict:
         if "\n" in text:
             return json.loads(text.splitlines()[0])
         if proc.poll() is not None:
-            break
+            raise DisplayExited(proc.returncode)
         time.sleep(0.05)
     proc.kill() if proc.poll() is None else None
     raise SystemExit(f"display_proof: the display printed no start line in {timeout_s:g} s "
                      f"(exit {proc.poll()})")
+
+
+class DisplayExited(Exception):
+    """The display process ended of itself before the run had its frames."""
+
+    def __init__(self, code: int | None) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def died_text(code: int | None, err: Path) -> str:
+    """**The verdict on a run whose display died**: its exit and the last lines of its stderr."""
+    try:
+        lines = [line.strip() for line in err.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except OSError:
+        lines = []
+    said = " / ".join(lines[-3:]) if lines else "it wrote nothing to its stderr"
+    return f"the display process exited (exit {code}): {said}; no proof"
+
+
+def _children() -> dict:
+    """**How a child of this tool is started** (Linux): tied to this process, so the kernel sends
+    it SIGTERM when the tool ends, however it ends, SIGKILL included (`prctl(PR_SET_PDEATHSIG)`,
+    Linux's prctl(2)); a child whose parent is already gone by then ends at once. `prctl` is looked up
+    here, in the parent, so the child calls it without loading anything between its fork and exec.
+    Elsewhere (the Mac's tests) nothing: the `finally` alone stops the children."""
+    if not sys.platform.startswith("linux"):
+        return {}
+    import ctypes
+
+    prctl = ctypes.CDLL(None, use_errno=True).prctl
+    parent = os.getpid()
+
+    def tied() -> None:
+        prctl(1, int(signal.SIGTERM), 0, 0, 0)  # PR_SET_PDEATHSIG
+        if os.getppid() != parent:
+            os._exit(1)
+
+    return {"preexec_fn": tied}
+
+
+class Ended(SystemExit):
+    """SIGTERM or SIGHUP, raised where the tool is, so its `finally` stops the display and the
+    sampler as for Ctrl+C."""
+
+
+def _end(signum, frame) -> None:
+    raise Ended(f"display_proof: ended by {signal.Signals(signum).name}; no proof")
+
+
+def _hold_signals() -> None:
+    """While the children are stopped: a second signal does not cut the stopping short (each
+    stop is bounded, `STOP_TIMEOUT_S`)."""
+    for sig in (signal.SIGTERM, signal.SIGHUP, signal.SIGINT):
+        signal.signal(sig, signal.SIG_IGN)
+
+
+def _release_signals() -> None:
+    """The children stopped: the signals as they were before the run."""
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, signal.SIG_DFL)
 
 
 def _stop(proc: subprocess.Popen) -> int:
@@ -645,7 +720,7 @@ class Clocks:
     with this host's local time, to the millisecond). Where nvidia-smi is missing, nothing is
     sampled, and `note` says why."""
 
-    def __init__(self, out: Path) -> None:
+    def __init__(self, out: Path, child: dict | None = None) -> None:
         self.raw = out / "nvidia-smi.csv"
         self.command = ["nvidia-smi", f"--query-gpu={','.join(CLOCK_FIELDS)}",
                         "--format=csv,noheader,nounits", "-lms", str(CLOCK_MS)]
@@ -654,13 +729,15 @@ class Clocks:
         self._file = open(self.raw, "w", encoding="utf-8")
         self.anchor = {"wall_ns": time.time_ns(), "monotonic_ns": time.monotonic_ns()}
         try:
-            self.proc = subprocess.Popen(self.command, stdout=self._file, stderr=subprocess.DEVNULL)
+            self.proc = subprocess.Popen(self.command, stdout=self._file, stderr=subprocess.DEVNULL,
+                                         **(child or {}))
         except OSError as failed:
             self._file.close()
             self.raw.unlink(missing_ok=True)
             self.note = f"nvidia-smi did not start: {failed}"
 
     def stop(self) -> None:
+        """The sampler ended, by its own process (never by a pattern, pitfall P34)."""
         if self.proc is None:
             return
         if self.proc.poll() is None:
@@ -670,7 +747,8 @@ class Clocks:
             except subprocess.TimeoutExpired:
                 self.proc.kill()
                 self.proc.wait()
-        self._file.close()
+        if not self._file.closed:
+            self._file.close()
 
     def write(self, out: Path) -> None:
         """`clocks.csv` from `nvidia-smi.csv`: each well-formed sample on CLOCK_MONOTONIC."""
@@ -766,12 +844,23 @@ def run(a: argparse.Namespace) -> int:  # noqa: C901 - one run, in order
     command = [str(binary), *display_args, *(["--no-present-timing"] if a.no_present_timing else []),
                "--seconds", f"{a.seconds:g}", "--path", a.path]
     print("display_proof: " + " ".join(shlex.quote(c) for c in command), flush=True)
-    clocks = Clocks(out)
-    stdout = open(out / "display.jsonl", "w", encoding="utf-8")
-    stderr = open(out / "display.err", "w", encoding="utf-8")
-    proc = subprocess.Popen(command, stdout=stdout, stderr=stderr)
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, _end)
+    # Ctrl+C as KeyboardInterrupt even when started in the background by a script (which starts it
+    # with SIGINT ignored): so the display, which inherits an ignored signal, takes `_stop`'s SIGINT.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    child = _children()
     timed = None
     failure = None
+    died = None
+    clocks = Clocks(out, child)
+    stdout = open(out / "display.jsonl", "w", encoding="utf-8")
+    stderr = open(out / "display.err", "w", encoding="utf-8")
+    try:
+        proc = subprocess.Popen(command, stdout=stdout, stderr=stderr, **child)
+    except BaseException:
+        clocks.stop()
+        raise
     try:
         start = _first_line(out / "display.jsonl", proc, START_TIMEOUT_S)
         client = display.Display(a.path)
@@ -791,12 +880,19 @@ def run(a: argparse.Namespace) -> int:  # noqa: C901 - one run, in order
         warnings = [(e.code, e.detail) for e in warnlist.of_display(mode, rig)]
 
         class Enough(Simulated):
-            """Stops the run at the first boundary that finds the frames asked for."""
+            """Stops the run at the first boundary that finds the frames asked for, or that finds the
+            display process ended of itself (asked at every boundary and in the paused loop, where
+            a session whose display died waits for it to come back)."""
 
             stopped = False
+            died = None
 
             def drain(self) -> list:
-                if not self.stopped and timed.n >= a.refreshes:
+                if not self.stopped and proc.poll() is not None:
+                    self.stopped = True
+                    self.died = proc.returncode
+                    self.queue(Stop(by=Box("tools/display_proof.py")))
+                elif not self.stopped and timed.n >= a.refreshes:
                     self.stopped = True
                     self.queue(Stop(by=Box("tools/display_proof.py")))
                 return super().drain()
@@ -812,7 +908,8 @@ def run(a: argparse.Namespace) -> int:  # noqa: C901 - one run, in order
             trials=10_000, frame_period=mode.frame_period, seed=a.seed, values=values, bounds=bounds,
             already_delivered_today=0.0, deployment=Deployment.RIG_FIXED, geometry=direct_view,
             session_kind="training", calibration=SRGB, plan=PLAN)
-        session = Session(spec, card=Card(), pump=Pump(), link=Enough(), display=timed,
+        link = Enough()
+        session = Session(spec, card=Card(), pump=Pump(), link=link, display=timed,
                           display_setup=setup)
         session.left_cage(at=session.wall_now())
         session.head_fixed(at=session.wall_now())
@@ -834,19 +931,40 @@ def run(a: argparse.Namespace) -> int:  # noqa: C901 - one run, in order
         finally:
             gc.enable()
             taskd.run_trial = real_run_trial
+        if link.died is not None:
+            raise DisplayExited(link.died)
         time.sleep(max(0.5, 30 / hz))
         timed.collect(0)
         client.close()
+    except DisplayExited as ended:
+        died = ended.code
     except SystemExit as refused:
         failure = str(refused)
+    except Exception as broke:
+        # A display gone under the client (its region removed as it ended) refuses in the
+        # client's own words; the verdict is the display's, once it has ended (a moment, at most).
+        try:
+            died = proc.wait(DIED_WAIT_S)
+        except subprocess.TimeoutExpired:
+            raise broke from None
     finally:
-        code = _stop(proc)
-        clocks.stop()
-        stdout.close()
-        stderr.close()
-        # `direct` removes its region as it ends; `offscreen --paced`, ended by the signal, leaves
-        # it. The display this run started on this path has ended, so what is left there is its.
-        Path(a.path).unlink(missing_ok=True)
+        _hold_signals()
+        try:
+            code = _stop(proc)
+        finally:
+            clocks.stop()
+            stdout.close()
+            stderr.close()
+            # `direct` removes its region as it ends; `offscreen --paced`, ended by the signal,
+            # leaves it. The display this run started on this path has ended, so what is left there
+            # is its.
+            Path(a.path).unlink(missing_ok=True)
+    _release_signals()
+    if died is not None:
+        verdict = died_text(died, out / "display.err")
+        (out / "summary.txt").write_text(f"NO PROOF: {verdict}\n", encoding="utf-8")
+        print(f"display_proof: {verdict}", file=sys.stderr)
+        return 2
     if failure is not None or timed is None:
         print(f"display_proof: {failure}", file=sys.stderr)
         return 2
