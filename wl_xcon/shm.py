@@ -237,8 +237,19 @@ def layout(params: Params) -> Layout:
         report_entries_offset=report_entries_offset, report_bytes=REPORT_BYTES)
 
 
+#: **A report's first-pixel-out time that is not yet known** (ADR-0013, amended 2026-11-24): `direct`
+#: pushes each report before the next tick and writes the driver's time into it a few refreshes later,
+#: so a report read before then holds 0 there, as does every report under `NO_TIMING`. Never a time.
+FIRST_PIXEL_UNKNOWN = 0
+
+
 class ReportBuffer:
-    """Reports read back from the ring, into columns made once (`Region.read_reports`)."""
+    """Reports read back from the ring, into columns made once (`Region.read_reports`).
+
+    **`first_pixel_ns` is 0 where the time is not yet known** (`FIRST_PIXEL_UNKNOWN`): the display
+    writes a report's first pixel out after the report, a few refreshes on, so the last few reports a
+    trial's end reads may have none, and a report read is not read again. `first_pixel_known()` says
+    which rows have one; a reader takes a time only from those."""
 
     LATE, NO_TIMING, FLIP, TASK, IDLE, QUIET = LATE, NO_TIMING, FLIP, TASK, IDLE, QUIET
     COLUMNS = ("refresh", "tick", "frame", "generation", "first_pixel_ns", "gpu_ns", "flags")
@@ -260,6 +271,12 @@ class ReportBuffer:
         self.count = 0
         #: Reports the last read found overwritten before it reached them.
         self.lost = 0
+
+    def first_pixel_known(self) -> np.ndarray:
+        """**Which of the last read's rows carry a first-pixel-out time**: `True` where
+        `first_pixel_ns` is one, `False` where it is `FIRST_PIXEL_UNKNOWN` (not yet arrived, or never
+        under `NO_TIMING`). A new array of `count` booleans: between trials, never in a frame."""
+        return self.first_pixel_ns[:self.count] != FIRST_PIXEL_UNKNOWN
 
 
 def _describe(pid: int) -> str:
@@ -709,7 +726,7 @@ class Region:
 
 
 __all__ = [
-    "FLIP", "IDLE", "LATE", "LIVE_FIELDS", "MAGIC", "MODE_BYTES", "MODE_TEXT_BYTES", "MODE_TEXTS",
+    "FIRST_PIXEL_UNKNOWN", "FLIP", "IDLE", "LATE", "LIVE_FIELDS", "MAGIC", "MODE_BYTES", "MODE_TEXT_BYTES", "MODE_TEXTS",
     "NO_TIMING", "PATH", "PEER_MODE", "QUIET", "SCHEMA", "TASK",
     "Layout", "Params", "Region", "RegionRefused", "ReportBuffer", "TooLarge", "Unsupported",
     "instance_at", "layout", "ring_len_for",

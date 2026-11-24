@@ -1091,7 +1091,20 @@ against the rig file's mode (`Rig.refresh_hz`, `bit_depth`, `variable_refresh`, 
 demo on the no-op display is warned that the screen shows the animal nothing (`display-none`). What
 the screen shows between trials is a console setting on every task (`task.between_settings`: the
 trial's background, the task's own `Trial.between`, or a gray; the task's own by default where it
-declares one, else the background, DISP-35). The screen log (engine build F) will read the same reports. Since demo
+declares one, else the background, DISP-35). **Since Task 8 the display process takes an output**
+(`display/wlx-display`): `wlx-display direct` presents through `VK_KHR_display` on a display plane, no
+compositor, at most two images in flight, in the output's 10-bit format where it offers one (else its
+8-bit one, dithered), paced by `VK_EXT_present_timing` where the driver offers it (each frame presented
+for its refresh at an absolute time, its first-pixel-out time written into its report a few refreshes
+later, so 0 there means not yet known: `shm.ReportBuffer.first_pixel_known`, ADR-0013), else by the
+vblank counter (`VK_EXT_display_control`), else by the clock; a held output is refused with "cannot take
+the display: …" and leaves no region; the card's output table is reported "unchecked" (XC-557).
+`direct --dry-run` draws one frame in the output's format without taking it; `wlx-display window` runs
+the same loop in a desktop window labeled "development: not timing-valid" (its mode's `development`
+true); `wlx-display list` names the outputs, their modes and what a surface on each offers. The
+present-timing FFI that `ash` lacks is hand-written (`display/gpu/src/ffi.rs`) and checked at compile time
+against the pinned Khronos `vk.xml` (`display/gpu/src/layout_check.rs`, generated). No on-screen run yet
+(Task 8's Step 5 waits on the PI). The screen log (engine build F) will read the same reports. Since demo
 mode (2026-11-14) a demo's world resolves its screen for the page (`pointer.Drawing`), and
 `wl_xcon/demoscreen.py` draws it with the exact drawer for `wlx serve`, never in the rig service's
 process: at a preview of the panel (`viewport.preview`, its size chosen by

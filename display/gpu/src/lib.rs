@@ -17,7 +17,10 @@
 //!   the image, the read-back buffer, the command buffers), so that a refresh only writes the words
 //!   and submits.
 
+pub mod ffi;
 pub mod layout;
+mod layout_check;
+pub mod output;
 mod pack;
 mod vulkan;
 
@@ -25,7 +28,7 @@ mod vulkan;
 mod tests;
 
 pub use pack::{BOX_MARGIN_PX, Packed, Packer, Patches, Shown, black, bounds, circle_extent_deg, frame_of, pack, phase0, reach_deg, tiles};
-pub use vulkan::{DeviceInfo, Drawn, Format, Gpu, Target, codes_of};
+pub use vulkan::{DeviceInfo, Drawn, Extras, Format, Gpu, Target, Vk, codes_of};
 
 use std::fmt;
 

@@ -310,6 +310,51 @@ def test_reports_are_read_in_order_across_the_rings_wrap(peer, region_path):
 
 
 @display
+def test_a_first_pixel_written_after_its_report_reads_as_not_yet_known_until_it_arrives(peer, region_path):
+    """ADR-0013, amended 2026-11-24 (build E's Task 8): `direct` pushes each report before the next
+    tick and writes its first pixel out into it a few refreshes later (`Region::set_first_pixel`). A
+    report read before then reads 0 there, which `first_pixel_known` says is no time; once written, the
+    time reads in that report alone, every other field and the entry's sequence untouched. A report not
+    yet pushed, or one the ring has moved past, takes no time."""
+    p = _params()
+    ring = p.ring_len
+    _created(peer, region_path, p)
+    with shm.Region.attach(region_path) as region:
+        buf = shm.ReportBuffer(ring)
+        peer("write-reports", "--path", region_path, "--count", 5, "--first-pixel", "false")
+        assert region.read_reports(0, buf) == 5 and (buf.count, buf.lost) == (5, 0)
+        assert buf.first_pixel_known().tolist() == [False] * 5
+        assert buf.first_pixel_ns[:5].tolist() == [shm.FIRST_PIXEL_UNKNOWN] * 5
+        # The driver's times for the first three arrive; the last two are still to come.
+        for n in range(3):
+            assert peer("first-pixel", "--path", region_path, "--report", n,
+                        "--ns", 7_000_000_000 + n) == [{"written": True}]
+        assert region.read_reports(0, buf) == 5 and (buf.count, buf.lost) == (5, 0)
+        assert buf.first_pixel_known().tolist() == [True, True, True, False, False]
+        assert buf.first_pixel_ns[:5].tolist() == [7_000_000_000, 7_000_000_001, 7_000_000_002, 0, 0]
+        assert [row[:4] + row[5:] for row in _rows(buf)] == [
+            r[:4] + r[5:] for r in (_report(n) for n in range(5))]
+        # Not yet pushed: nothing written.
+        assert peer("first-pixel", "--path", region_path, "--report", 5, "--ns", 1) == [{"written": False}]
+        # The ring moves past report 2 (its entry now holds report 2 + ring): nothing written there.
+        peer("write-reports", "--path", region_path, "--count", ring, "--first-pixel", "false")
+        assert peer("first-pixel", "--path", region_path, "--report", 2, "--ns", 1) == [{"written": False}]
+        assert region.read_reports(5, buf) == 5 + ring and (buf.count, buf.lost) == (ring, 0)
+        assert not buf.first_pixel_known().any(), "no time landed in a later report"
+
+
+def test_a_first_pixel_of_0_is_not_yet_known_and_never_a_time():
+    """`ReportBuffer.first_pixel_known`: the last read's rows whose first pixel out is a time; 0
+    (`FIRST_PIXEL_UNKNOWN`) is none, and rows past `count` are not the read's."""
+    buf = shm.ReportBuffer(6)
+    assert shm.FIRST_PIXEL_UNKNOWN == 0
+    assert buf.first_pixel_known().tolist() == [], "nothing read yet"
+    buf.first_pixel_ns[:] = [5, 0, 9, 0, 3, 4]
+    buf.count = 4
+    assert buf.first_pixel_known().tolist() == [True, False, True, False]
+
+
+@display
 def test_a_second_client_is_refused(peer, region_path):
     """Review Focus 3: a second rig service, or a demo, is refused with a sentence naming the one
     that holds the region, and the first goes on untouched. A holder that dies releases it."""

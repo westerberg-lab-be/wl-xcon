@@ -1,5 +1,13 @@
-//! `wlx-display`: the program that owns the animal's screen (build E). This build's mode is
-//! `offscreen`: one frame drawn into an image of the format an output presents, read back.
+//! `wlx-display`: the program that owns the animal's screen (build E). Its modes:
+//!
+//! - **`direct`** (`direct.rs`): an output taken through `VK_KHR_display`, the only timing-valid
+//!   mode; `direct --dry-run` draws one frame in the output's format and takes nothing.
+//! - **`window`** (`window.rs`, Linux): the same loop in a desktop window, labeled "development: not
+//!   timing-valid".
+//! - **`list [--json]`**: every output, its modes, the formats and present stages a surface on it
+//!   offers, and present timing and display control support, without taking any output.
+//! - **`offscreen`**: one frame drawn into an image of the format an output presents, read back;
+//!   `offscreen --paced` is the refresh loop paced by the clock, headless.
 //!
 //! ```text
 //! wlx-display offscreen --input FILE --out FILE [--region X0,Y0,X1,Y1] [--refresh N]
@@ -31,8 +39,14 @@
 //! beside the region, and `--stall-every K` makes every K-th refresh miss its moment (both tests
 //! only).
 
+mod direct;
+// Only the Linux `window` draws the label; its tests run everywhere.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+mod label;
 mod paced;
 mod refresh;
+#[cfg(target_os = "linux")]
+mod window;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::collections::HashMap;
@@ -114,7 +128,7 @@ impl Args {
     }
 }
 
-fn region_of(text: Option<String>, w: u32, h: u32) -> Result<[u32; 4], String> {
+pub(crate) fn region_of(text: Option<String>, w: u32, h: u32) -> Result<[u32; 4], String> {
     let Some(text) = text else { return Ok([0, 0, w, h]) };
     let parts: Vec<_> = text.split(',').map(|p| p.trim().parse::<u32>()).collect();
     let r: Vec<u32> = parts
@@ -241,12 +255,97 @@ fn offscreen(rest: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// The flags (options with no value) of `rest` taken out: whether each was given, and the rest.
+fn flags_of(rest: &[String], names: &[&str]) -> (Vec<bool>, Vec<String>) {
+    let given = names.iter().map(|n| rest.iter().any(|a| a == n)).collect();
+    (given, rest.iter().filter(|a| !names.contains(&a.as_str())).cloned().collect())
+}
+
+fn seconds_of(args: &mut Args) -> Result<Option<f64>, String> {
+    match args.take("seconds") {
+        None => Ok(None),
+        Some(s) => match s.parse::<f64>() {
+            Ok(v) if v.is_finite() && v > 0.0 => Ok(Some(v)),
+            _ => Err(format!("--seconds is a number of seconds above 0, not {s:?}")),
+        },
+    }
+}
+
+/// `direct`, or `direct --dry-run` (`direct.rs`).
+fn direct(rest: &[String]) -> Result<(), String> {
+    let (given, rest) = flags_of(rest, &["--dry-run", "--no-present-timing"]);
+    let mut args = Args::parse(&rest)?;
+    let output = args.take("output");
+    let mode = args.take("mode").map(|m| wlx_gpu::output::parse_mode(&m)).transpose()?;
+    if given[0] {
+        if given[1] {
+            return Err("--no-present-timing is not an option of direct --dry-run, which presents nothing".into());
+        }
+        let input = args.need("input")?;
+        let out = args.need("out")?;
+        let region = args.take("region");
+        let refresh: u64 = args.number("refresh", 0u64, "a refresh count, 0 or more")?;
+        args.done("direct --dry-run")?;
+        return direct::dry_run(direct::DryRun { output, mode, input, out, region, refresh });
+    }
+    let seconds = seconds_of(&mut args)?;
+    let path = args.take("path").unwrap_or_else(|| wlx_shm::PATH.to_string());
+    let slot_bytes = args.number("slot-bytes", 1u64 << 20, "a layout slot's size in bytes")?;
+    let max_items = args.number("max-items", 256u64, "the most items a layout may have")?;
+    args.done("direct")?;
+    direct::run(direct::Direct { output, mode, present_timing: !given[1], seconds, path, slot_bytes, max_items })
+}
+
+/// `window` (`window.rs`): Linux only.
+fn window(rest: &[String]) -> Result<(), String> {
+    let mut args = Args::parse(rest)?;
+    let size = match args.take("size") {
+        None => [1280, 720],
+        Some(text) => {
+            let parts: Vec<_> = text.split('x').map(|p| p.trim().parse::<u32>()).collect();
+            match parts[..] {
+                [Ok(w), Ok(h)] if w >= 640 && h >= 120 => [w, h],
+                _ => return Err(format!("--size is WxH in whole pixels, at least 640x120 (the label's room), not {text:?}")),
+            }
+        }
+    };
+    let refresh_hz = args.number("refresh", 60.0f64, "a refresh rate in hertz")?;
+    let seconds = seconds_of(&mut args)?;
+    let path = args.take("path").unwrap_or_else(|| wlx_shm::PATH.to_string());
+    let slot_bytes = args.number("slot-bytes", 1u64 << 20, "a layout slot's size in bytes")?;
+    let max_items = args.number("max-items", 256u64, "the most items a layout may have")?;
+    args.done("window")?;
+    #[cfg(target_os = "linux")]
+    {
+        window::run(window::Window { size, refresh_hz, seconds, path, slot_bytes, max_items })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (size, refresh_hz, seconds, path, slot_bytes, max_items);
+        Err("the development window runs on Linux only".into())
+    }
+}
+
+/// `list [--json]`: every output, its modes and what a surface on it offers, nothing taken.
+fn list(rest: &[String]) -> Result<(), String> {
+    let json = match rest {
+        [] => false,
+        [flag] if flag == "--json" => true,
+        _ => return Err(format!("list takes --json or nothing, not {}", rest.join(" "))),
+    };
+    println!("{}", wlx_gpu::output::list(json).map_err(|r| r.0)?);
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let result = match args.first().map(String::as_str) {
         Some("offscreen") => offscreen(&args[1..]),
-        Some(other) => Err(format!("{other:?} is not a mode; this build's is offscreen")),
-        None => Err("a mode is required: offscreen --input FILE --out FILE, or offscreen --paced HZ".into()),
+        Some("list") => list(&args[1..]),
+        Some("direct") => direct(&args[1..]),
+        Some("window") => window(&args[1..]),
+        Some(other) => Err(format!("{other:?} is not a mode; the modes are direct, window, list and offscreen")),
+        None => Err("a mode is required: direct, window, list, or offscreen --input FILE --out FILE, or offscreen --paced HZ".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,

@@ -265,6 +265,31 @@ fn the_ring_index_wraps_and_an_overwritten_report_is_gone_not_read_as_old() {
     assert_eq!(r.report(12), None, "not written yet");
 }
 
+#[test]
+fn a_reports_first_pixel_is_written_later_into_its_entry_alone() {
+    // Build E's Task 8: `direct` pushes a report at the present and its first pixel's time when the
+    // driver's timing for it arrives, a few refreshes on.
+    let p = TempPath::new("first-pixel");
+    let r = Region::create(&p.0, params(), &Mode::unreported()).unwrap(); // ring_len 5
+    let pending = |n: u64| Report { first_pixel_ns: 0, ..report(n) };
+    for n in 0..3 {
+        r.push_report(pending(n));
+    }
+    assert!(r.set_first_pixel(1, 777));
+    assert_eq!(r.report(1), Some(Report { first_pixel_ns: 777, ..pending(1) }), "only its first pixel changed");
+    assert_eq!(r.report(0), Some(pending(0)), "its neighbors untouched");
+    assert_eq!(r.report(2), Some(pending(2)));
+    assert!(!r.set_first_pixel(3, 5), "a report not pushed yet is not written");
+    assert_eq!(r.reports_written(), 3);
+    for n in 3..9 {
+        r.push_report(pending(n));
+    }
+    assert!(!r.set_first_pixel(1, 9), "the ring has moved on past report 1");
+    assert_eq!(r.report(6), Some(pending(6)), "and its entry, now report 6's, is untouched");
+    assert!(r.set_first_pixel(8, 42));
+    assert_eq!(Region::attach(&p.0).unwrap().report(8).unwrap().first_pixel_ns, 42, "read by another mapping");
+}
+
 // ---- the heartbeat and the tick ---------------------------------------------------------------
 
 #[test]

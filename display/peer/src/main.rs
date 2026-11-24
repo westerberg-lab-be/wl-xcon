@@ -9,7 +9,8 @@
 //! wlx-peer read-frames --path P --count N [--timeout-s S]
 //! wlx-peer read-layout-bytes --path P [--after G] [--timeout-s S]
 //! wlx-peer post-ticks --path P --hz H --count N [--delay-s S]
-//! wlx-peer write-reports --path P --count N
+//! wlx-peer write-reports --path P --count N [--first-pixel false]   # false: each first pixel 0
+//! wlx-peer first-pixel --path P --report N --ns T   # T into report N, as `direct` does (Task 8)
 //! wlx-peer beat --path P --ns N
 //! wlx-peer decode --input FILE            # a layout message: the scene as canonical JSON
 //! wlx-peer decode --offscreen FILE        # display.offscreen_input's: its live numbers applied
@@ -286,6 +287,7 @@ fn run(command: &str, args: &Args, out: &mut impl Write) -> Result<(), String> {
         "write-reports" => {
             let r = attach(args)?;
             let count = args.u64("count")?;
+            let timed = args.bool_or("first-pixel", true)?;
             let first = r.reports_written();
             for n in first..first + count {
                 r.push_report(Report {
@@ -293,12 +295,17 @@ fn run(command: &str, args: &Args, out: &mut impl Write) -> Result<(), String> {
                     tick: n + 1,
                     frame: n,
                     generation: n / 10 + 1,
-                    first_pixel_ns: 1_000_000 * (n + 1),
+                    first_pixel_ns: if timed { 1_000_000 * (n + 1) } else { 0 },
                     gpu_ns: 1000 + n,
                     flags: n % 64,
                 });
             }
             line(out, format!("{{\"written\":{}}}", r.reports_written()))
+        }
+        "first-pixel" => {
+            let r = attach(args)?;
+            let written = r.set_first_pixel(args.u64("report")?, args.u64("ns")?);
+            line(out, format!("{{\"written\":{written}}}"))
         }
         "beat" => {
             let r = attach(args)?;

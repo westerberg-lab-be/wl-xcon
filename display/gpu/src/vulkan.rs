@@ -52,7 +52,8 @@ impl Format {
         }
     }
 
-    fn vk(self) -> vk::Format {
+    /// The Vulkan format of the image it draws into.
+    pub fn vk(self) -> vk::Format {
         match self {
             Format::A2b10g10r10 => vk::Format::A2B10G10R10_UNORM_PACK32,
             Format::B8g8r8a8Dithered => vk::Format::B8G8R8A8_UNORM,
@@ -114,14 +115,105 @@ fn kind_of(t: vk::PhysicalDeviceType) -> (&'static str, u32) {
     }
 }
 
+/// **A Vulkan instance**, with the instance extensions it was asked for that the loader offers
+/// (`Vk::new`), and the surfaces made on it: each destroyed before the instance, which is destroyed
+/// when this is dropped (on every path, a refusal's too). Build E's Task 8: `direct`, `window` and
+/// `list` need the surface and display extensions; `offscreen` needs none.
+pub struct Vk {
+    pub entry: ash::Entry,
+    pub instance: ash::Instance,
+    enabled: Vec<&'static CStr>,
+    surfaces: Vec<vk::SurfaceKHR>,
+}
+
+impl Vk {
+    /// **An instance at `api`, with each of `wanted` the loader offers**; `required` among them
+    /// refused with a sentence when it does not.
+    pub fn new(api: u32, wanted: &[&'static CStr], required: &[&'static CStr]) -> Result<Vk, Refusal> {
+        unsafe {
+            let entry = ash::Entry::load()
+                .map_err(|e| Refusal(format!("there is no Vulkan loader on this computer to draw with ({e})")))?;
+            let offered = entry.enumerate_instance_extension_properties(None).unwrap_or_default();
+            let has = |n: &CStr| offered.iter().any(|e| e.extension_name_as_c_str() == Ok(n));
+            if let Some(missing) = required.iter().find(|n| !has(n)) {
+                return Err(Refusal(format!("the Vulkan loader offers no {}", missing.to_string_lossy())));
+            }
+            let enabled: Vec<&'static CStr> = wanted.iter().copied().filter(|n| has(n)).collect();
+            let names: Vec<_> = enabled.iter().map(|n| n.as_ptr()).collect();
+            let app = vk::ApplicationInfo::default().application_name(c"wlx-display").api_version(api);
+            let instance = entry
+                .create_instance(&vk::InstanceCreateInfo::default().application_info(&app).enabled_extension_names(&names), None)
+                .map_err(|e| Refusal(format!("Vulkan made no instance to draw with ({e:?}): no driver it can use")))?;
+            Ok(Vk { entry, instance, enabled, surfaces: Vec::new() })
+        }
+    }
+
+    /// Whether the instance extension `name` is enabled.
+    pub fn has(&self, name: &CStr) -> bool {
+        self.enabled.contains(&name)
+    }
+
+    /// Keeps `surface`, made on this instance, to destroy before the instance.
+    pub fn keep_surface(&mut self, surface: vk::SurfaceKHR) -> vk::SurfaceKHR {
+        self.surfaces.push(surface);
+        surface
+    }
+
+    /// Destroys `surface` now (one kept by [`Vk::keep_surface`]).
+    pub fn destroy_surface(&mut self, surface: vk::SurfaceKHR) {
+        if let Some(i) = self.surfaces.iter().position(|&s| s == surface) {
+            self.surfaces.swap_remove(i);
+            unsafe { ash::khr::surface::Instance::new(&self.entry, &self.instance).destroy_surface(surface, None) };
+        }
+    }
+
+    /// The device's properties as `DeviceInfo` names them.
+    pub fn info(&self, gpu: vk::PhysicalDevice) -> DeviceInfo {
+        let props = unsafe { self.instance.get_physical_device_properties(gpu) };
+        let v = props.api_version;
+        DeviceInfo {
+            name: unsafe { CStr::from_ptr(props.device_name.as_ptr()) }.to_string_lossy().into_owned(),
+            kind: kind_of(props.device_type).0,
+            vendor_id: props.vendor_id,
+            device_id: props.device_id,
+            api_version: format!("{}.{}.{}", vk::api_version_major(v), vk::api_version_minor(v), vk::api_version_patch(v)),
+            driver_version: props.driver_version,
+        }
+    }
+}
+
+impl Drop for Vk {
+    fn drop(&mut self) {
+        unsafe {
+            let surface = ash::khr::surface::Instance::new(&self.entry, &self.instance);
+            for s in self.surfaces.drain(..) {
+                surface.destroy_surface(s, None);
+            }
+            self.instance.destroy_instance(None);
+        }
+    }
+}
+
+/// **What a device is opened with beyond drawing** (`Gpu::on`): device extensions, and a chain of
+/// feature structs to enable (`p_next` of `VkDeviceCreateInfo`; null for none). The direct mode's
+/// swapchain, present timing and vblank counter (build E's Task 8).
+pub struct Extras<'a> {
+    pub device_extensions: &'a [&'a CStr],
+    pub features: *mut std::ffi::c_void,
+}
+
+impl Extras<'_> {
+    pub const NONE: Extras<'static> = Extras { device_extensions: &[], features: std::ptr::null_mut() };
+}
+
 /// An open device with the drawer's pipeline built.
 pub struct Gpu {
-    _entry: ash::Entry,
-    instance: ash::Instance,
+    pub vk: Vk,
+    pub physical: vk::PhysicalDevice,
     memory: vk::PhysicalDeviceMemoryProperties,
-    device: ash::Device,
-    queue: vk::Queue,
-    family: u32,
+    pub device: ash::Device,
+    pub queue: vk::Queue,
+    pub family: u32,
     set_layout: vk::DescriptorSetLayout,
     layout: vk::PipelineLayout,
     pipeline: vk::Pipeline,
@@ -142,38 +234,30 @@ impl Gpu {
     }
 
     unsafe fn open_unsafe(format: Format) -> Result<Gpu, Refusal> {
-        let entry = ash::Entry::load().map_err(|e| {
-            Refusal(format!("there is no Vulkan loader on this computer to draw with ({e})"))
-        })?;
-        let app = vk::ApplicationInfo::default().application_name(c"wlx-display").api_version(vk::API_VERSION_1_1);
-        let instance = entry
-            .create_instance(&vk::InstanceCreateInfo::default().application_info(&app), None)
-            .map_err(|e| Refusal(format!("Vulkan made no instance to draw with ({e:?}): no driver it can use")))?;
-        let devices = instance.enumerate_physical_devices().map_err(|e| vk_refusal("the device list", e))?;
+        let vk = Vk::new(vk::API_VERSION_1_1, &[], &[])?;
+        let devices = vk.instance.enumerate_physical_devices().map_err(|e| vk_refusal("the device list", e))?;
         let mut ranked: Vec<_> = devices
             .iter()
-            .map(|&g| (kind_of(instance.get_physical_device_properties(g).device_type).1, g))
+            .map(|&g| (kind_of(vk.instance.get_physical_device_properties(g).device_type).1, g))
             .collect();
         ranked.sort_by_key(|(rank, _)| *rank);
         let Some(&(_, gpu)) = ranked.first() else {
-            instance.destroy_instance(None);
             return Err(Refusal("Vulkan lists no device to draw with on this computer".into()));
         };
+        Self::on(vk, gpu, format, &Extras::NONE)
+    }
+
+    /// **The drawer on the device `gpu` of `vk`**, opened with `extras` (the device extensions and
+    /// features presenting needs: build E's Task 8), refused with a sentence where it cannot write
+    /// `format` from a compute shader.
+    pub fn on(vk: Vk, gpu: vk::PhysicalDevice, format: Format, extras: &Extras) -> Result<Gpu, Refusal> {
+        unsafe { Self::on_unsafe(vk, gpu, format, extras) }
+    }
+
+    unsafe fn on_unsafe(vk: Vk, gpu: vk::PhysicalDevice, format: Format, extras: &Extras) -> Result<Gpu, Refusal> {
+        let instance = &vk.instance;
         let props = instance.get_physical_device_properties(gpu);
-        let v = props.api_version;
-        let info = DeviceInfo {
-            name: CStr::from_ptr(props.device_name.as_ptr()).to_string_lossy().into_owned(),
-            kind: kind_of(props.device_type).0,
-            vendor_id: props.vendor_id,
-            device_id: props.device_id,
-            api_version: format!(
-                "{}.{}.{}",
-                vk::api_version_major(v),
-                vk::api_version_minor(v),
-                vk::api_version_patch(v)
-            ),
-            driver_version: props.driver_version,
-        };
+        let info = vk.info(gpu);
         let features = instance.get_physical_device_features(gpu);
         let props_of = instance.get_physical_device_format_properties(gpu, format.vk());
         let need = vk::FormatFeatureFlags::STORAGE_IMAGE | vk::FormatFeatureFlags::TRANSFER_SRC;
@@ -186,7 +270,6 @@ impl Gpu {
             }
         };
         if feature == 0 || !props_of.optimal_tiling_features.contains(need) {
-            instance.destroy_instance(None);
             return Err(Refusal(format!(
                 "{} cannot write the {}-bit format {} from a compute shader ({feature_name} {feature}, its \
                  features {:?})",
@@ -198,7 +281,6 @@ impl Gpu {
         }
         let families = instance.get_physical_device_queue_family_properties(gpu);
         let Some(family) = families.iter().position(|q| q.queue_flags.contains(vk::QueueFlags::COMPUTE)) else {
-            instance.destroy_instance(None);
             return Err(Refusal(format!("{} has no queue that computes", info.name)));
         };
         let timestamp_bits = families[family].timestamp_valid_bits;
@@ -211,9 +293,13 @@ impl Gpu {
             }
         };
         let queues = [vk::DeviceQueueCreateInfo::default().queue_family_index(family).queue_priorities(&[1.0])];
-        let device = instance
-            .create_device(gpu, &vk::DeviceCreateInfo::default().queue_create_infos(&queues).enabled_features(&enabled), None)
-            .map_err(|e| vk_refusal("a device", e))?;
+        let names: Vec<_> = extras.device_extensions.iter().map(|n| n.as_ptr()).collect();
+        let mut create = vk::DeviceCreateInfo::default()
+            .queue_create_infos(&queues)
+            .enabled_features(&enabled)
+            .enabled_extension_names(&names);
+        create.p_next = extras.features;
+        let device = instance.create_device(gpu, &create, None).map_err(|e| vk_refusal("a device", e))?;
         let queue = device.get_device_queue(family, 0);
 
         let code: Vec<u32> = format.spirv().as_chunks::<4>().0.iter().map(|w| u32::from_le_bytes(*w)).collect();
@@ -245,8 +331,8 @@ impl Gpu {
             .map_err(|(_, e)| vk_refusal("the drawer's pipeline", e))?[0];
         let memory = instance.get_physical_device_memory_properties(gpu);
         Ok(Gpu {
-            _entry: entry,
-            instance,
+            vk,
+            physical: gpu,
             memory,
             device,
             queue,
@@ -262,7 +348,7 @@ impl Gpu {
         })
     }
 
-    fn memory_type(&self, bits: u32, want: &[vk::MemoryPropertyFlags]) -> Option<u32> {
+    pub(crate) fn memory_type(&self, bits: u32, want: &[vk::MemoryPropertyFlags]) -> Option<u32> {
         want.iter().find_map(|&flags| {
             (0..self.memory.memory_type_count)
                 .find(|&i| bits & (1 << i) != 0 && self.memory.memory_types[i as usize].property_flags.contains(flags))
@@ -340,7 +426,7 @@ impl<'g> Target<'g> {
         unsafe { Self::new_unsafe(gpu, pixels, capacity_words) }
     }
 
-    unsafe fn buffer(gpu: &Gpu, size: u64, usage: vk::BufferUsageFlags) -> Result<(vk::Buffer, vk::DeviceMemory, *mut u8), Refusal> {
+    pub(crate) unsafe fn buffer(gpu: &Gpu, size: u64, usage: vk::BufferUsageFlags) -> Result<(vk::Buffer, vk::DeviceMemory, *mut u8), Refusal> {
         let d = &gpu.device;
         let buffer = d
             .create_buffer(&vk::BufferCreateInfo::default().size(size).usage(usage), None)
@@ -541,6 +627,17 @@ impl<'g> Target<'g> {
         self.pixels
     }
 
+    /// The image a draw writes, in `GENERAL` layout after a draw that is not read back (build E's
+    /// Task 8: `Presenter` copies it into the output's image).
+    pub fn image(&self) -> vk::Image {
+        self.image.0
+    }
+
+    /// The device the target draws on.
+    pub fn gpu(&self) -> &'g Gpu {
+        self.gpu
+    }
+
     /// The most words a draw's buffer may hold.
     pub fn capacity_words(&self) -> usize {
         self.capacity_words
@@ -597,7 +694,7 @@ impl Drop for Gpu {
             d.destroy_descriptor_set_layout(self.set_layout, None);
             d.destroy_shader_module(self.shader, None);
             d.destroy_device(None);
-            self.instance.destroy_instance(None);
+            // The instance and its surfaces go with `self.vk`, dropped after this.
         }
     }
 }

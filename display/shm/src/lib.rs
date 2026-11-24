@@ -948,6 +948,21 @@ impl Region {
         self.store(self.layout.reports_offset, n + 1, Ordering::Release);
     }
 
+    /// **Report number `n`'s first pixel out, written once the driver's timing for it arrives**
+    /// (build E's Task 8: `direct` pushes each report when its frame is presented, before the next
+    /// tick, and the driver says when that frame's first pixel went out a few refreshes later). One
+    /// aligned 8-byte store into the entry, which a reader sees whole or not at all, so the entry's
+    /// sequence is left as it is: a report read before the time arrives reads 0 there. False (and
+    /// nothing written) where the ring has moved on past `n`.
+    pub fn set_first_pixel(&self, n: u64, first_pixel_ns: u64) -> bool {
+        let e = self.entry_offset(n);
+        if n >= self.load(self.layout.reports_offset, Ordering::Acquire) || self.load(e, Ordering::Acquire) != n + 1 {
+            return false;
+        }
+        self.store(e + 8 * 5, first_pixel_ns, Ordering::Release);
+        true
+    }
+
     /// Report number `n` if its entry still holds it, read as the Python side reads it.
     pub fn report(&self, n: u64) -> Option<Report> {
         let e = self.entry_offset(n);

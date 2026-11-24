@@ -7,6 +7,8 @@
 - Deciders: PI (the hand-off, approach A); build E's builder (the byte layout, the ring's length, the lock, the
   mode section)
 - Amended 2026-11-21 (build E's Task 7): `SCHEMA` 2, the mode section
+- Amended 2026-11-24 (build E's Task 8): a report's first-pixel-out time is written after the report, a few
+  refreshes on, and 0 there means not yet known
 
 ## Context
 
@@ -94,6 +96,17 @@ The sections, in order:
    it waits for the next tick before writing again, never overwriting a frame not yet read. That relies on
    the display pushing the report of the content it read at refresh *r*'s deadline before it posts tick
    *r* + 1, as the headless loop does (`display/wlx-display/src/paced.rs`); `direct` keeps that order (Task 8).
+   **A report's first-pixel-out time arrives a few refreshes after the report** (build E's Task 8). The
+   report has to be pushed before the next tick, so `direct` pushes it as its frame is presented, with the
+   time 0; the driver reports when that frame's first pixel went out (`IMAGE_FIRST_PIXEL_OUT`) only some
+   refreshes later, and `direct` then writes the time into the entry already in the ring
+   (`Region::set_first_pixel`: one aligned 8-byte store, seen whole or not at all, the entry's sequence left
+   as it is; nothing written once the ring has moved past it). So **a reader at a trial's end may read 0 for
+   the last few refreshes** of that trial, and a report it has read is not read again. **0 is never a time**:
+   it means not yet known (or never, with `NO_TIMING`), and the Python side treats it so
+   (`shm.ReportBuffer.first_pixel_known`). No word's layout or meaning changed, so `SCHEMA` stays 2. How many
+   refreshes late the times arrive on wh-dws0 is not yet measured (UNVERIFIED; the first on-screen run,
+   Task 8's Step 5).
 
 **The Python writer relies on x86-64's store order** (the plan's Call 1). Python has no atomics; on
 x86-64 (total store order) aligned 8-byte stores made through a `memoryview` are seen by another core in
