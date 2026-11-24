@@ -75,6 +75,18 @@ are detected at the display surface.
 | `labhost` | Task PC | Python | The pull-only endpoint wl-works polls — **a surface of `console` since 2026-09-19, not its own process** (S9a §7): same server, separate path, separate auth. Served as `GET /health` by `wlx serve` (`health.py`, P4d-2b b1): `HealthResponse` schema 1, contract-tested against wl-preproc's own model; a bearer token read from a file outside the repository, compared with `hmac.compare_digest`, one `401` for every credential failure — the rules of wl-preproc's `responder/handler.py`. Exactly one reading is featured, the most urgent (PI, 2026-09-26), because wl-works shows only the first | Contract tests |
 | `openiris` | OpenIris PC | (existing C#) | dDPI tracking; UDP 9003; remote API; analog out | UDP replay server |
 
+**`wl_xcon/drawings.py` describes a task for the console's setting drawings** (the setting drawings
+design, 2026-11-20, §5.1-§5.3; its build's Task 4, 2026-11-24): a pure module of `taskd`'s side,
+whose `describe(task, viewports, allocation=, geometry=)` turns a run's task and viewports into
+names and structure, never values: each setting's drawing kinds, placed by the task's structure and
+not by a list (a ceiling is no setting and gets none); each structure's trial timeline, walked from
+its start to its correct outcome with its errors as branches and its marks as the allocation's names
+in words; the screen with each viewport's field as the off-screen check reads it; the looks, the
+pool's colors with each hue's linear sRGB at its set's own luminance, the special trials, the first
+plan; and the relations the page's layout estimate reads, each as the named check reads it. Its key
+hashes the description and, apart, the viewports. Between runs, never in a trial. **Not
+welfare-critical**: nothing it returns reaches reward, the session's clocks or stimulation.
+
 Welfare-critical modules requiring human review: reward scheduling and per-delivery limits,
 fluid and session-duration accounting (a fluid **floor**, an out-of-cage **ceiling**),
 token-to-fluid conversion, stimulation bounds and gating, and the bounded-config loader.
