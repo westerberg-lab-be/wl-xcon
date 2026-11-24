@@ -24,3 +24,22 @@ part 2).
 
 Crates: `ash` 0.38.0 and `naga` 30.0.1 (MIT OR Apache-2.0), listed in ADR-0004's inventory; since build
 E's Task 3 the display process (`display/gpu/`) uses them too (`naga` 30.0.2, at build time).
+
+**What survived into `display/`** (build E, 2026-11-20 to 2026-11-24, each written again test-first, never
+copied as a whole; this folder is kept as the spike's record and is still not built by CI):
+- **The approach**: `wl_xcon/exact.py`'s model drawn by one WGSL compute shader compiled by `naga` at build
+  time, through `ash` (`display/gpu/`, `shaders/draw.wgsl`), and the output taken through `VK_KHR_display`
+  with no compositor (`wlx-display direct`).
+- **The hand-written present-timing FFI checked against Khronos `vk.xml` at compile time**: `timing/src/ffi.rs`
+  became `display/gpu/src/ffi.rs` (`VK_EXT_present_timing` and `VK_KHR_present_id2`), and
+  `timing/tools/gen_layout_check.py` became `display/tools/gen_layout_check.py`, carried over, against a pinned
+  `display/khronos/vk.xml` (Vulkan-Docs v1.4.365, ADR-0004); the layout checks it generates are the spike's.
+- **Its findings**: a desktop that holds the output refuses `direct` (here, `vkCreateSwapchainKHR`), so the
+  proof runs with the desktop logged out, the PI at the text console (`display/RUN-ME.txt`); at most two
+  images in flight.
+- **Its method for match tests**: the GPU's codes against `exact`'s within one level on every channel, and
+  references drawn slightly wrong that must fail (`mac/compare.py` and `mac/sensitivity.py` became
+  `tests/_display_match.py` and `tests/test_display_match.py`'s sensitivity tests).
+- **Not carried over**: `mac/resolve_scene.py`'s text scene (the rig service now hands the display a msgpack
+  layout and per-frame live numbers through shared memory, ADR-0013), the raw f32 output (the display writes
+  output codes), and `mac/count_lines.py`.

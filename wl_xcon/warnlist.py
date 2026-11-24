@@ -68,7 +68,9 @@ for a wait longer than any the task declares, and each warning the task's checks
 to it and not as declared (`overlapping-windows`, `crowded-array`, `unrealizable-color`,
 `wrong-setup` and the rest, each prefixed "with 'x' at v, outside its declared range"); one its
 session's kind does not accept refuses the value instead (`taskd.Session._beyond_range`).
-XC-276 waits on build E, the first that can.
+Build E adds none that can (a display's mode is checked as a session opens, and a display back in
+another mode keeps the session paused); XC-276 is open, and build E's pause by the rig at a
+boundary (`taskd.SYSTEM_DISPLAY`) is the pause it can follow.
 """
 
 from __future__ import annotations
