@@ -628,6 +628,11 @@ def test_the_page_is_served_with_every_pane_and_its_own_nonce():
     # `data:` alone, never fetched from anywhere.
     assert "img-src data:;" in policy and policy.count("img-src") == 1
     assert b'id="strip"' in body and b"2027-01-14_01" in body
+    # No host named but the SVG namespace, once, a name the drawings' library hands
+    # `createElementNS` (the setting drawings plan's Call 6), which nothing fetches.
+    namespace = b'"http://www.w3.org/2000/svg"'
+    assert body.count(namespace) == 1
+    body = body.replace(namespace, b"")
     assert b"http://" not in body and b"https://" not in body
     # The package is wl-xcon since 2026-09-28 (XC-053); the page named it by its old
     # name in the tab and the logo until the PI saw it there (2026-09-30).

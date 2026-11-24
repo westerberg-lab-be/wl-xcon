@@ -2967,7 +2967,7 @@ def _params(frame: Telemetry | None, view: View, training: bool = False) -> str:
             + f'<div class="legend">{_e(SUMMARY_LEGEND)}</div>'
             + f'<div class="editing"><div class="placeholder">{_e(EDITOR_EMPTY)}</div>'
             + f'<div class="findhid" hidden>{_e(FIND_HIDES_OPENED)}</div>'
-            + "".join(shown) + "</div>"
+            + "".join(shown) + DRAWINGS_PANE + "</div>"
             + f'<div class="wdrs" hidden>{declined}</div>')
 
 
@@ -4422,6 +4422,53 @@ def _drawing_values(frame) -> dict:
     }
 
 
+#: **Every word a setting drawing says that the setting drawings design fixes** (its plan's Call 8),
+#: handed to the page's script as JSON (`_SCRIPT`'s `DRAWING_WORDS`; `ensure_ascii` gives Safari
+#: its `\u` escapes) and read by `wl_xcon/drawings.js` as `request.words`: "your edit, not sent"
+#: on a caption while a draft stands (§5.2), the words where a setting has no drawing or the
+#: description is of a version this page cannot draw (§5.4; the plan's Review Focus 1), the
+#: distribution's caption (`_PROFILE_SAID`) and the colored drawings' (`COLOR_APPROXIMATE`, Q4),
+#: what a draft that cannot send is drawn at (Review Focus 2), and each kind's caption where its
+#: drawer gives none (`drawings.KINDS`; a kind's drawer, Tasks 8 to 11, gives its own). Later tasks
+#: add theirs.
+DRAWING_WORDS = {
+    "not_sent": "your edit, not sent",
+    "none": "no drawing for this setting yet",
+    "newer": "the drawings need a newer console",
+    "said": _PROFILE_SAID,
+    "approximate": COLOR_APPROXIMATE,
+    "held": "drawn at the value in force",
+    "captions": {
+        "timeline": "the trial, in seconds",
+        "timeline-catch": "the catch trial, in seconds",
+        "allowance": "what a trial allows",
+        "distribution": _PROFILE_SAID,
+        "screen": "the screen, to scale",
+        "fixation": "the fixation point, close up",
+        "pairings": "the color pairings",
+        "brightness": "the brightness pair",
+        "shares": "the special trials' shares",
+        "answers": "the answers counted",
+        "staircase-rule": "the staircase's rule",
+        "staircase-levels": "the staircase's levels",
+    },
+}
+
+#: **The drawings' pane** (the setting drawings design's §5.6): the last child of a settings tab's
+#: editor (`_params`), outside every box, so `patchCards` keeps it on a frame that changes boxes in
+#: place; hidden until the page's script draws the setting opened into it (`drawPane`).
+DRAWINGS_PANE = '<div class="drawings" hidden></div>'
+
+
+def _script_json(data: object) -> str:
+    """**`data` as a JavaScript literal in the page's one script** (`DRAWING_WORDS`): the JSON of
+    `_json_script`, ASCII alone, with nothing in it that can close the script."""
+    text = json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    for character, escape in _JSON_SCRIPT_ESCAPES:
+        text = text.replace(character, escape)
+    return text
+
+
 def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
     """Every pane of the page for one frame, keyed by the id of the element each one
     fills (`FRAGMENT_IDS`, in that order). `frame` is `None` before any has arrived,
@@ -4552,14 +4599,18 @@ _FONT_FACES = "".join(
 #: while they load. Tabs are radio inputs styled by `:checked`, so they need no script.
 _CSS = """
 :root {
-  --bg: #faf8f3; --surface: #fffefb; --surface-2: #f2f0e9; --ink: #050c19; --muted: #55606f;
-  --rule: rgb(136 148 166 / 0.45); --edge: rgb(5 12 25 / 0.08);
+  --bg: #faf8f3; --surface: #fffefb; --surface-2: #f2f0e9; --ink: #030711; --muted: #55606f;
+  --rule: rgb(136 148 166 / 0.45); --edge: rgb(3 7 17 / 0.08);
   --accent: #0a6e6b; --accent-fg: #faf8f3; --accent-soft: #dfecea;
   --ok: #2e7a4f; --ok-soft: #deefe4; --warn: #9a5b00; --warn-soft: #f6e7cf;
   --crit: #b3261e; --crit-soft: #f6dcda;
   --screen: #081122; --screen-ink: #8ea0bc; --rf: #67b2ea; --mock: #452d81;
   --wl-muted: #55606f; --distract: #c9187b;
-  --shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), inset 0 -1px 0 rgb(5 12 25 / 0.06), 0 1px 2px rgb(5 12 25 / 0.04), 0 8px 28px -12px rgb(5 12 25 / 0.18);
+  /* The setting drawings' tokens (their design's §3; the plan's Global Constraints, "Lab colors"):
+     the lab's hairline, solid, for rules alone, in both themes; a draft in the accent, teal and
+     dashed as the page draws a draft box; the value in force a quiet gray outline; a quiet fill. */
+  --hair: #8894a6; --draw-draft: var(--accent); --draw-force: var(--muted); --draw-fill: var(--surface-2);
+  --shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), inset 0 -1px 0 rgb(3 7 17 / 0.06), 0 1px 2px rgb(3 7 17 / 0.04), 0 8px 28px -12px rgb(3 7 17 / 0.18);
   --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --cond: "IBM Plex Sans Condensed", "IBM Plex Sans", "Arial Narrow", sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -4567,9 +4618,9 @@ _CSS = """
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --bg: #050c19; --surface: #112037; --surface-2: #152743; --ink: #faf8f3; --muted: #8ea0bc;
+    --bg: #030711; --surface: #112037; --surface-2: #152743; --ink: #faf8f3; --muted: #8ea0bc;
     --rule: rgb(136 148 166 / 0.3); --edge: rgb(250 248 243 / 0.1);
-    --accent: #12a5a1; --accent-fg: #050c19; --accent-soft: #0f3a44;
+    --accent: #12a5a1; --accent-fg: #030711; --accent-soft: #0f3a44;
     --ok: #5cba80; --ok-soft: #133427; --warn: #e6a646; --warn-soft: #382a12;
     --crit: #f07166; --crit-soft: #3c1b1a;
     --screen: #02060d; --mock: #b3a2ea; --wl-muted: #8ea0bc; --distract: #d6579c;
@@ -4718,6 +4769,57 @@ body.session-shut .session { display: none !important; }
 .params > .legend { font-size: 11px; color: var(--muted); }
 .params > .editing { border-top: 2px solid var(--ink); padding-top: 8px; min-width: 0; }
 .params > .editing > .placeholder, .params > .editing > .findhid { color: var(--muted); font-size: 13px; padding: 4px 0; }
+/* **The drawings beside the editor** (the setting drawings design's §5.6): while a pane is shown the
+   editor is a grid, the box at minmax(300px, 0.9fr) and the drawings at minmax(0, 1.3fr) up to 640 px,
+   stacked; one column below 900 px, the pane under the box (the shell's own one column). Every other
+   child of the editor keeps the first column, a box with its *more* open too. */
+#params > .editing:has(> .drawings:not([hidden])), #training-params > .editing:has(> .drawings:not([hidden])) { display: grid; grid-template-columns: minmax(300px, 0.9fr) minmax(0, 1.3fr); column-gap: 14px; align-items: start; }
+#params > .editing > *, #training-params > .editing > * { grid-column: 1; }
+#params > .editing > .drawings, #training-params > .editing > .drawings { grid-column: 2; grid-row: 1 / span 3; }
+.drawings { position: relative; display: grid; gap: 12px; align-content: start; min-width: 0; max-width: 640px; border-left: 1px solid var(--hair); padding-left: 12px; }
+@media (max-width: 900px) {
+  #params > .editing:has(> .drawings:not([hidden])), #training-params > .editing:has(> .drawings:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+  #params > .editing > .drawings, #training-params > .editing > .drawings { grid-column: 1; grid-row: auto; }
+  .drawings { max-width: none; border-left: 0; padding-left: 0; border-top: 1px solid var(--hair); padding-top: 8px; margin-top: 6px; }
+}
+.drawings > svg.measure { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; }
+.drawings > .nodrawing, .drawings > .cannot { margin: 0; font-size: 12.5px; color: var(--muted); }
+.drawings > .cannot { color: var(--crit); }
+.drawing { margin: 0; display: grid; gap: 4px; align-content: start; min-width: 0; }
+.drawing > svg { display: block; overflow: hidden; }
+.drawing > svg[height="0"] { display: none; }
+.drawing > figcaption { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; min-width: 0; font-size: 12px; color: var(--muted); }
+.drawing > figcaption .cap { font-family: var(--cond); font-weight: 600; font-size: 11.5px; letter-spacing: 0.06em; text-transform: uppercase; }
+.drawing > figcaption .ns { color: var(--accent); font-style: italic; }
+.drawing > figcaption .key { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 2px 12px; min-width: 0; font-size: 11.5px; }
+.drawing .key .ki { white-space: nowrap; }
+.drawing .key .sw { display: inline-block; width: 12px; height: 10px; margin-right: 4px; vertical-align: -1px; border-radius: 2px; border: 1px solid var(--hair); }
+.drawing .key .sw.draft { border: 1.5px dashed var(--draw-draft); }
+.drawing .key .sw.force { border: 1px dashed var(--draw-force); }
+.drawing .key .sw.fill { background: var(--draw-fill); }
+.drawing .key .mk { font-family: var(--mono); font-weight: 600; color: var(--ink); margin-right: 4px; }
+/* What a drawing draws in, by class (drawings.js names classes, never colors): text in the quiet
+   gray, or ink; numbers in mono; the hairline for rules and leaders; a draft teal and dashed; the
+   value in force a quiet gray dashed outline; a quiet fill. Text is 11 px or more. */
+.drawings svg text { font-family: var(--sans); font-size: 11.5px; fill: var(--muted); }
+.drawings svg text.ink { fill: var(--ink); }
+.drawings svg text.strong { fill: var(--ink); font-weight: 600; }
+.drawings svg text.num { font-family: var(--mono); font-size: 11px; }
+.drawings svg text.marker { font-family: var(--mono); font-size: 11px; font-weight: 600; fill: var(--ink); }
+.drawings svg .hair { stroke: var(--hair); stroke-width: 1; fill: none; }
+.drawings svg .leader { stroke: var(--hair); stroke-width: 1; fill: none; }
+.drawings svg .draft { stroke: var(--draw-draft); stroke-width: 1.5; stroke-dasharray: 4 3; fill: none; }
+.drawings svg .force { stroke: var(--draw-force); stroke-width: 1; stroke-dasharray: 3 2; fill: none; }
+.drawings svg .fill { fill: var(--draw-fill); stroke: none; }
+/* A minimum height per kind, once drawn (§5.6: "keeps the editor's top still"), display choices; a
+   kind drawn empty, its caption only, takes none. */
+.drawing[data-kind="timeline"]:has(> svg:not([height="0"])), .drawing[data-kind="timeline-catch"]:has(> svg:not([height="0"])) { min-height: 170px; }
+.drawing[data-kind="distribution"]:has(> svg:not([height="0"])) { min-height: 160px; }
+.drawing[data-kind="screen"]:has(> svg:not([height="0"])) { min-height: 260px; }
+.drawing[data-kind="fixation"]:has(> svg:not([height="0"])), .drawing[data-kind="shares"]:has(> svg:not([height="0"])) { min-height: 140px; }
+.drawing[data-kind="pairings"]:has(> svg:not([height="0"])), .drawing[data-kind="staircase-rule"]:has(> svg:not([height="0"])) { min-height: 120px; }
+.drawing[data-kind="staircase-levels"]:has(> svg:not([height="0"])) { min-height: 100px; }
+.drawing[data-kind="allowance"]:has(> svg:not([height="0"])), .drawing[data-kind="brightness"]:has(> svg:not([height="0"])), .drawing[data-kind="answers"]:has(> svg:not([height="0"])) { min-height: 90px; }
 .cards { display: grid; gap: 5px; grid-template-columns: repeat(auto-fill, minmax(186px, 1fr)); align-items: start; }
 .nofind { display: none !important; }
 .panel .top.tools { justify-content: flex-start; }
@@ -5024,7 +5126,10 @@ _LOGO = (
 #: none for later; a warning's *confirm* or *amend* re-sends the open or the return this
 #: page sent, with its answer, and a warning this page did not raise is not answered.
 #: A swap keeps a select's chosen option and the ticks. It still renders nothing itself.
-_SCRIPT = """
+#: **It follows `wl_xcon/drawings.js`** (`_DRAWINGS_JS`; the setting drawings plan's Call 6), the
+#: drawings' library under its one global, `WLX_DRAWINGS`, so the page keeps one script under one
+#: nonce; the page's wiring of the drawings (`drawPane`) is here.
+_PAGE_SCRIPT = """
 (function () {
   "use strict";
   var body = document.body;
@@ -5715,8 +5820,10 @@ _SCRIPT = """
       name = null;
       shown = null;
     }
-    // The words find's hiding says are said after, by `sayFindHides`.
+    // The words find's hiding says are said after, by `sayFindHides`; the drawings' pane is
+    // shown or hidden by `drawPane`.
     Array.prototype.forEach.call(editor.children, function (child) {
+      if (child.classList.contains("drawings")) { return; }
       var hide = child.classList.contains("placeholder") ? shown !== null : child !== shown;
       if (child.hidden !== hide) { child.hidden = hide; }
     });
@@ -5734,7 +5841,8 @@ _SCRIPT = """
     var note = editor ? editor.querySelector(":scope > .findhid") : null;
     if (!note) { return; }
     var shown = Array.prototype.filter.call(editor.children, function (child) {
-      return !child.hidden && child !== note && !child.classList.contains("placeholder");
+      return !child.hidden && child !== note && !child.classList.contains("placeholder") &&
+        !child.classList.contains("drawings");
     })[0];
     var hide = !(shown && shown.classList.contains("nofind"));
     if (note.hidden !== hide) { note.hidden = hide; }
@@ -5751,6 +5859,7 @@ _SCRIPT = """
     if (key === null || !editor || !openable(editor, name)) { return; }
     writeOpened(key, name);
     applyOpened(root);
+    queueDraw();
     // A section's New color… panel opens unfolded, and is kept so across frames (`newColors`).
     var panel = name.indexOf(NEW_COLOR_OPEN) === 0 ? openable(editor, name) : null;
     if (panel && !panel.open) {
@@ -6277,6 +6386,8 @@ _SCRIPT = """
     restOf(box);
     mirrorOne(name);
     markLine(name);
+    // Its drafts drawn (§5.4: on every keystroke, −/+ press, switch or tick), in the next frame.
+    queueDraw();
   }
   // **A special trials group's remainder, from its fields** (`web._rest`; the pop-out revision's
   // Amendments, item 4): the shares its span names, as typed, each one counted as the draw counts
@@ -6792,6 +6903,8 @@ _SCRIPT = """
     judge();
     // The opened setting shown again (`applyOpened`), in `settle`.
     settle();
+    // Its pane drawn again: a rebuilt tab has a new one (the setting drawings design's §5.4).
+    queueDraw();
   }
   // **The rig's answers to this page's acts, read off the frame**: an act whose id a box's
   // refusal carries is refused whole, every box of it (the controls' ruling: a frame keeps only
@@ -6922,6 +7035,7 @@ _SCRIPT = """
     applySignIn();
     showBar();
     mirrorPins();
+    queueDraw();
   }
   // **The drafts bar** (the console interface design's goal 2): "N edits not sent: names ·
   // Discard all · Apply all", in the order the boxes stand. A reward size is sent alone, by its
@@ -7555,6 +7669,7 @@ _SCRIPT = """
     if (id === "end-actions") { settleOpen(); }
     if (id === "demo-tag") { demoFrame(); }
     if (id === "dn-demo" || id === "dn-subject") { restoreDemoBox(); }
+    if (id === "drawings" || id === "drawing-values") { queueDraw(); }
   }
   // A press ended: the frames held under it shown, the newest of each; and every box made current.
   function release() {
@@ -8768,7 +8883,8 @@ _SCRIPT = """
   function firstField(root) {
     var editor = root.querySelector(":scope > .editing");
     var shown = editor ? Array.prototype.filter.call(editor.children, function (child) {
-      return !child.hidden && !child.classList.contains("placeholder");
+      return !child.hidden && !child.classList.contains("placeholder") &&
+        !child.classList.contains("drawings");
     })[0] : null;
     if (!shown) { return null; }
     return Array.prototype.filter.call(shown.querySelectorAll("input, select, textarea"), function (one) {
@@ -8921,12 +9037,161 @@ _SCRIPT = """
       setTimeout(recheck, RECHECK_MS);
     }
   }
+  // **The drawings beside the editor** (the setting drawings design's §5.4 and §5.6; its plan's
+  // Task 7): each settings tab's pane (`.editing > .drawings`, `web.DRAWINGS_PANE`) is drawn by
+  // `WLX_DRAWINGS.draw` for the setting opened, from the description (`#drawings-data`) and the
+  // values in force (`#drawing-values-data`), each read in a `try`, a block that does not parse
+  // read as none; merged with what waits for the next trial and then every box's unsent draft,
+  // so the drawings show what Apply all would send. Nothing is sent. One animation frame draws a
+  // burst of calls (`queueDraw`), and a pane is drawn again only when what it is drawn from
+  // moved: the setting, its width, a value, a draft, the description's key, the fonts.
+  // **How long typing must stop before the rig is asked of a draft** (the plan's Call 9), a
+  // display choice and no timing claim; read by the rig's ask of /draft-check, Task 13's, not
+  // built yet.
+  var ASK_QUIET_MS = 400;
+  // The drawings' words (`web.DRAWING_WORDS`, Call 8).
+  var DRAWING_WORDS = __DRAWING_WORDS__;
+  var drawQueued = false;
+  // How many times each tab's pane has been drawn (`data-drawn`), kept across a rebuilt tab.
+  var drawCounts = {};
+  // Bumped by each font load: text is measured again in the page's own fonts (§5.7, rule 1).
+  var fontLoads = 0;
+  // Each pane's width watched: a tab shown, a window resized, the grid going to one column.
+  var paneSizes = typeof ResizeObserver === "function" ?
+    new ResizeObserver(function () { queueDraw(); }) : null;
+  function dataBlock(id) {
+    var node = el(id);
+    if (!node) { return null; }
+    try { return JSON.parse(node.textContent); } catch (e) { return null; }
+  }
+  // **What a pane is drawn from**: the values in force (`in_force`, `shapes`, each row's `drawn`),
+  // then each value waiting for the next trial, then every box's draft -- a `set` its value, a
+  // `form` its shape and numbers, a `range` its numbers over the draw's, a `color` its hue, a
+  // `choice` its words, and a timing box's side, fixed or drawn -- each by the setting it
+  // changes. A draft that cannot send is left at the value in force, its words kept by its box's
+  // name (`refused`). The ceilings are left out: no drawing reads them.
+  function mergedFor(values) {
+    var rows = values && values.rows ? values.rows : {};
+    var given = values && values.in_force ? values.in_force : {};
+    var waiting = values && values.waiting ? values.waiting : {};
+    var shapes = values && values.shapes ? values.shapes : {};
+    var has = function (map, name) { return Object.prototype.hasOwnProperty.call(map, name); };
+    var inForce = { values: {}, shapes: {}, drawn: {} };
+    var merged = { values: {}, shapes: {}, drawn: {} };
+    Object.keys(rows).forEach(function (name) {
+      if (rows[name].ceiling) { return; }
+      inForce.values[name] = has(given, name) ? given[name] : null;
+      inForce.shapes[name] = has(shapes, name) ? shapes[name] : null;
+      inForce.drawn[name] = Boolean(rows[name].drawn);
+      merged.values[name] = has(waiting, name) ? waiting[name] : inForce.values[name];
+      merged.shapes[name] = inForce.shapes[name];
+      merged.drawn[name] = inForce.drawn[name];
+    });
+    var drafted = [];
+    var refused = {};
+    Array.prototype.forEach.call(boxes(), function (box) {
+      var name = nameOf(box);
+      var draft = drafts[name];
+      if (!draft || box.classList.contains("ceiling")) { return; }
+      if (draft.error) { refused[name] = draft.error; return; }
+      draft.changes.forEach(function (change) {
+        var setting = change.name;
+        if (!has(merged.values, setting) && has(rows, setting)) { return; }
+        var was = merged.shapes[setting] || null;
+        if (change.kind === "set") { merged.values[setting] = change.value; }
+        else if (change.kind === "form") {
+          merged.shapes[setting] = { shape: change.shape, numbers: change.numbers || {},
+                                     values: change.values || [], weights: change.weights || [],
+                                     by: "draft" };
+        } else if (change.kind === "range") {
+          var numbers = {};
+          Object.keys(was && was.numbers ? was.numbers : {}).forEach(function (key) { numbers[key] = was.numbers[key]; });
+          Object.keys(change.numbers).forEach(function (key) { numbers[key] = change.numbers[key]; });
+          merged.shapes[setting] = { shape: was ? was.shape : null, numbers: numbers,
+                                     values: was ? was.values : [], weights: was ? was.weights : [],
+                                     by: "draft" };
+        } else if (change.kind === "color") { merged.values[setting] = change.color; }
+        else if (change.kind === "choice") { merged.values[setting] = change.choice; }
+        if (drafted.indexOf(setting) === -1) { drafted.push(setting); }
+      });
+      var side = stateOf(box).side;
+      if (side !== undefined && has(merged.drawn, name)) { merged.drawn[name] = side !== "fixed"; }
+    });
+    return { merged: merged, inForce: inForce, drafted: drafted, refused: refused };
+  }
+  // **One tab's pane drawn** (`root`, `#params` or `#training-params`): hidden where nothing is
+  // opened, a New color… panel or a ceiling is, or find hides the box; not drawn at width 0 (a
+  // hidden tab), which its size watcher draws once shown; else drawn for the setting opened, its
+  // `data-for`, `data-drawn` and `data-merged` set for the tests.
+  function drawPane(root) {
+    var editor = root ? root.querySelector(":scope > .editing") : null;
+    var pane = editor ? editor.querySelector(":scope > .drawings") : null;
+    if (!pane) { return; }
+    if (paneSizes && !pane.wlxWatched) { paneSizes.observe(pane); pane.wlxWatched = true; }
+    var name = openedName(root.id);
+    var values = dataBlock("drawing-values-data");
+    var rows = values && values.rows ? values.rows : {};
+    var shown = name === null ? null : openable(editor, name);
+    var off = !shown || shown.hidden || !shown.classList.contains("box") ||
+      shown.classList.contains("ceiling") || shown.classList.contains("nofind") ||
+      Boolean(rows[name] && rows[name].ceiling);
+    if (pane.hidden !== off) { pane.hidden = off; }
+    if (off) { return; }
+    var style = window.getComputedStyle(pane);
+    var width = Math.floor(pane.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
+    if (!(width > 0)) { return; }
+    var desc = dataBlock("drawings-data");
+    var made = mergedFor(values);
+    var focused = document.activeElement;
+    var focus = focused && shown.contains(focused) && focused.getAttribute("data-param") || name;
+    var said = JSON.stringify([desc ? desc.key : null, desc ? desc.version : null, name, focus, width,
+                               made, fontLoads, WLX_DRAWINGS.registered()]);
+    if (pane.wlxSaid === said) { return; }
+    WLX_DRAWINGS.draw(pane, {
+      desc: desc, merged: made.merged, inForce: made.inForce, rows: rows, drafted: made.drafted,
+      refusedDrafts: made.refused, opened: name, focus: focus, words: DRAWING_WORDS, width: width,
+      fonts: fontLoads
+    });
+    pane.wlxSaid = said;
+    drawCounts[root.id] = (drawCounts[root.id] || 0) + 1;
+    pane.setAttribute("data-for", name);
+    pane.setAttribute("data-drawn", String(drawCounts[root.id]));
+    pane.setAttribute("data-merged", JSON.stringify(made.merged));
+  }
+  function queueDraw() {
+    if (drawQueued) { return; }
+    drawQueued = true;
+    window.requestAnimationFrame(function () {
+      drawQueued = false;
+      CARDS.forEach(function (id) {
+        // A drawing that fails leaves its pane as it was; the editor beside it works on.
+        try { drawPane(document.querySelector(id)); } catch (e) { /* drawn again on the next change */ }
+      });
+    });
+  }
+  // A tab shown, a field focused (the drawing follows the setting typed in), the fonts loaded.
+  document.addEventListener("change", function (e) {
+    if (e.target && e.target.name === "tab") { queueDraw(); }
+  });
+  document.addEventListener("focusin", queueDraw);
+  if (document.fonts) {
+    var fontsIn = function () { fontLoads += 1; queueDraw(); };
+    if (document.fonts.ready) { document.fonts.ready.then(fontsIn); }
+    if (document.fonts.addEventListener) { document.fonts.addEventListener("loadingdone", fontsIn); }
+  }
   showName();
   demoFrame();
   startBoxes();
   open();
 })();
 """
+
+#: **The setting drawings' library** (the setting drawings plan's Call 6): `wl_xcon/drawings.js`,
+#: package data (`pyproject.toml`), ASCII alone, read once.
+_DRAWINGS_JS = resources.files("wl_xcon").joinpath("drawings.js").read_text(encoding="ascii")
+
+#: **The page's one script**: the drawings' library, then the page's own, `DRAWING_WORDS` in it.
+_SCRIPT = _DRAWINGS_JS + _PAGE_SCRIPT.replace("__DRAWING_WORDS__", _script_json(DRAWING_WORDS))
 
 
 def page(

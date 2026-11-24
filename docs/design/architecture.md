@@ -104,6 +104,20 @@ beside it as the `drawing-values` fragment (`web._drawing_values`: each setting'
 value waiting, the draw in force and what its box says of it). Each sits in a `hidden` holder, and
 `_send_frame`'s fragment diff sends each to a browser once per change.
 
+**The page draws them beside the editor** (the build's Task 7, 2026-11-24): `wl_xcon/drawings.js`,
+package data, is the drawings' library -- pure functions under one global, `WLX_DRAWINGS`
+(`register` a kind's drawer, `draw` a pane, `place` labels by §5.7's rules, `figure`, a port of
+`web._figure` held to it by a parity test) -- ASCII only, holding no color (every color a CSS token of
+the page), asking the network for nothing and writing no markup as text; `web._SCRIPT` is that file
+followed by the page's own script, so the page keeps one script under one nonce. Each settings tab's
+editor ends with a pane (`web.DRAWINGS_PANE`) beside the box opened (below it under 900 px), which
+the page's `drawPane` draws from the description, the values, what waits and every box's unsent
+draft, sending nothing; a draft that cannot send is drawn at the value in force with its words, and
+a ceiling opens no pane. The page's light `--ink` and dark `--bg` and `--accent-fg` are the lab's
+navy, `#030711`, since the drawings stand on those tokens. The drawing kinds are registered by the
+build's later tasks (the setting drawings plan's Tasks 8 to 11); until then each kind is drawn
+empty, its caption alone.
+
 Welfare-critical modules requiring human review: reward scheduling and per-delivery limits,
 fluid and session-duration accounting (a fluid **floor**, an out-of-cage **ceiling**),
 token-to-fluid conversion, stimulation bounds and gating, and the bounded-config loader.

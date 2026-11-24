@@ -3717,9 +3717,10 @@ def _open(page, name: str, root: str = "#params") -> None:
 
 def _opened(page, root: str = "#params") -> list:
     """What the editor of `root` shows: each box's or panel's name not hidden, or the
-    placeholder's words."""
+    placeholder's words; the drawings' pane beside them is not one (`_pane_state` reads it)."""
     return page.evaluate("""(root) => { const editor = document.querySelector(root + ' > .editing');
-        return editor === null ? null : Array.from(editor.children).filter((child) => !child.hidden)
+        return editor === null ? null : Array.from(editor.children).filter((child) => !child.hidden &&
+        !child.classList.contains('drawings'))
         .map((child) => child.getAttribute('data-card') || child.getAttribute('data-newc') ||
         child.textContent.trim()); }""", root)
 
@@ -3990,14 +3991,35 @@ _LINE_OVERRUNS = """(root) => {
 }"""
 
 #: **What passes the editor's edge, or its box's, for every setting opened in turn**: each line
-#: of the tab clicked (its own `click()`, so no pointer press holds a frame), then every shown
-#: node in the editor whose right edge passes the editor's, and `_OVERRUNS` on the box shown.
-_EDITOR_OVERRUNS = """(root) => {
+#: of the tab clicked (its own `click()`, so no pointer press holds a frame), two animation frames
+#: let pass so its drawings' pane is drawn beside it (the setting drawings plan's Task 7), then
+#: every shown node in the editor whose right edge passes the editor's -- the pane's SVG and its
+#: text measured too, never skipped -- each text of the pane's drawings inside its drawing, every
+#: caption and word of the pane with no more content than room, and `_OVERRUNS` on the box shown.
+_EDITOR_OVERRUNS = """async (root) => {
   const overruns = """ + _OVERRUNS + """;
   const found = [];
   const editor = document.querySelector(root + ' > .editing');
+  const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
   for (const line of document.querySelectorAll(root + ' > .summary .line[data-open]')) {
     line.click();
+    await frames();
+    const pane = editor.querySelector(':scope > .drawings');
+    if (pane && !pane.hidden) {
+      for (const text of pane.querySelectorAll('svg:not(.measure) text')) {
+        const box = text.getBoundingClientRect();
+        const drawing = text.ownerSVGElement.getBoundingClientRect();
+        if (box.left < drawing.left - 0.5 || box.right > drawing.right + 0.5) {
+          found.push(line.getAttribute('data-open') + ': drawing text past its drawing');
+        }
+      }
+      for (const node of pane.querySelectorAll(':scope > p, figcaption, figcaption *')) {
+        if (node.scrollWidth > node.clientWidth + 1 && node.clientWidth > 0) {
+          found.push(line.getAttribute('data-open') + ': ' + node.tagName.toLowerCase() + '.' +
+            (node.getAttribute('class') || '') + ' cut in the drawings');
+        }
+      }
+    }
     const edge = editor.getBoundingClientRect().right;
     for (const node of editor.querySelectorAll('*')) {
       const rect = node.getBoundingClientRect();
@@ -4023,10 +4045,12 @@ def test_no_text_passes_its_box_at_three_widths(rig, tmp_path):
     longest plain name, not the long refusal, not a drawn box's shapes; and again with every box's
     *more* and every New color panel open. Rewritten for the summary and editor design of
     2026-11-19 from the grid's boxes to the lines and the editor. Through the wire, in a real
-    browser: run with `WLX_BROWSER=webkit` too, for Safari."""
+    browser: run with `WLX_BROWSER=webkit` too, for Safari. **With each setting's drawings beside
+    its box** (the setting drawings plan's Task 7): the frame carries the pop-out's description, so
+    the box is measured at the editor's first column and the pane's SVG is measured with it."""
     from wl_xcon.link import decode, encode
 
-    rig.hub.offer(decode(encode(_popout_frame(tmp_path))))
+    rig.hub.offer(decode(encode(_popout_frame(tmp_path, drawings=_popout_description(tmp_path)))))
     page = rig.browser_page()
     for tab, root in (("t-task", "#params"), ("t-training", "#training-params")):
         page.click(f'label[for="{tab}"]')
@@ -6740,3 +6764,687 @@ def test_a_frame_during_a_press_on_a_line_opens_it_once(rig):
     assert page.input_value(field) == "8" and _marked(page, "set_size")[0] == "●"
     assert page.evaluate("(line) => document.querySelector(line).wlxSame === true", line)
     assert rig.dispatch.seen == []
+
+
+# --- The setting drawings' pane (the setting drawings plan's Task 7; its design's §5.4-§5.7) ------
+
+#: The pop-out's description (`drawings.describe`), made once per rig geometry: it holds names,
+#: never values, so it is the same for every test's rows.
+_DESCRIBED: dict = {}
+
+
+def _popout_description(tmp_path, geometry=DIRECT) -> dict:
+    """**The pop-out search's description** (`drawings.describe`, the run's task and this rig's
+    viewports, as `Session` makes it at a run's start), made once per geometry; a copy each time."""
+    import copy
+
+    from wl_xcon import drawings
+    from wl_xcon.cli import _load_task
+    from wl_xcon.viewport import viewports as viewports_of
+    from _demo import POPOUT, xtasks_or_skip
+
+    key = "stereoscope" if geometry is STEREOSCOPE else "direct"
+    if key not in _DESCRIBED:
+        session = _popout_session(tmp_path)
+        task = _load_task(xtasks_or_skip() / POPOUT)
+        _DESCRIBED[key] = drawings.describe(task, viewports_of(RIG, geometry),
+                                            allocation=session.allocation, geometry=geometry)
+    return copy.deepcopy(_DESCRIBED[key])
+
+
+def _described(tmp_path, description=None, rows=None, **over):
+    """**The pop-out's own rows with its description** (`_popout_own`), as a run's frame carries
+    them (`Telemetry.drawings`): `fix_hold` with its timing switch (`ParamRow.switch`), so a draw
+    can be drafted on it; `rows` maps a setting to the fields its row is given."""
+    made = _popout_own(tmp_path, drawings=(_popout_description(tmp_path) if description is None
+                                           else description), **over)
+    changes = {"fix_hold": {"switch": "drawn"}, **(rows or {})}
+    return dataclasses.replace(made, params=tuple(
+        dataclasses.replace(row, **changes[row.name]) if row.name in changes else row
+        for row in made.params))
+
+
+def _show(rig, made) -> None:
+    from wl_xcon.link import decode, encode
+
+    rig.hub.offer(decode(encode(made)))
+
+
+#: **A settings tab's pane, as the tests read it**: hidden or not, the setting it is drawn for
+#: (`data-for`), how many times it has been drawn (`data-drawn`), what it was drawn from
+#: (`data-merged`), its figures' kinds, captions and drawing widths, and its words.
+_PANE_STATE = """(root) => {
+  const pane = document.querySelector(root + ' > .editing > .drawings');
+  if (!pane) { return null; }
+  const all = (selector) => Array.from(pane.querySelectorAll(selector));
+  return {
+    hidden: pane.hidden, for: pane.getAttribute('data-for'),
+    drawn: Number(pane.getAttribute('data-drawn') || 0),
+    merged: pane.hasAttribute('data-merged') ? JSON.parse(pane.getAttribute('data-merged')) : null,
+    kinds: all(':scope > figure.drawing').map((one) => one.getAttribute('data-kind')),
+    captions: all(':scope > figure.drawing > figcaption').map((one) => one.textContent),
+    widths: all(':scope > figure.drawing > svg').map((one) => Number(one.getAttribute('width'))),
+    viewBoxes: all(':scope > figure.drawing > svg[viewBox]').length,
+    none: all(':scope > p.nodrawing').map((one) => one.textContent),
+    cannot: all(':scope > p.cannot').map((one) => one.textContent),
+    room: pane.clientWidth - parseFloat(getComputedStyle(pane).paddingLeft) -
+      parseFloat(getComputedStyle(pane).paddingRight),
+  };
+}"""
+
+
+def _pane_state(page, root: str = "#params") -> dict:
+    return page.evaluate(_PANE_STATE, root)
+
+
+def _until_drawn(page, name: str, before: int, root: str = "#params") -> None:
+    """Wait until `root`'s pane is shown, drawn for `name`, and drawn more than `before` times."""
+    pane = json.dumps(f"{root} > .editing > .drawings")
+    _until(page, f"(() => {{ const pane = document.querySelector({pane}); return !!pane && "
+                 f"!pane.hidden && pane.getAttribute('data-for') === {json.dumps(name)} && "
+                 f"Number(pane.getAttribute('data-drawn') || 0) > {before}; }})()")
+
+
+def _open_drawn(page, name: str, root: str = "#params") -> None:
+    """**A test opens a setting and waits for its pane to be drawn** (the reference for the
+    drawing tasks): the setting's summary line clicked by its own `click()`, as `_OPEN_ITS_BOX`
+    does, so no pointer press holds a frame; then the pane drawn for it (`_until_drawn`). The
+    setting must not be the one opened already, which draws nothing new."""
+    before = _pane_state(page, root)["drawn"]
+    found = page.evaluate("([root, name]) => { const line = Array.from(document.querySelectorAll("
+                          "root + ' > .summary .line[data-open]')).find((one) => "
+                          "one.getAttribute('data-open') === name); if (line) { line.click(); } "
+                          "return Boolean(line); }", [root, name])
+    assert found, (root, name, "no summary line")
+    _until_drawn(page, name, before, root)
+
+
+def _frames_pass(page, count: int = 2) -> None:
+    """Let `count` of the page's animation frames pass, so any redraw it queued has run."""
+    page.evaluate("(count) => new Promise((done) => { const next = (left) => left ? "
+                  "requestAnimationFrame(() => next(left - 1)) : done(true); next(count); })", count)
+
+
+def _task_tab(page) -> None:
+    page.click('label[for="t-task"]')
+    page.wait_for_selector("#params .box", state="attached")
+
+
+#: **What breaks the polish rules in a settings tab's pane** (the setting drawings design's §5.7;
+#: the plan's Global Constraints, "Polished visuals"), JS evaluated in the page on a root
+#: (`#params` or `#training-params`): every SVG `text` overlapping another, leaving its `svg`, the
+#: pane or the editor (`.editing`), under 11 px, or whose leader (`line.leader`, matched to its
+#: label by `data-label`) does not end on it; and the page scrolling sideways. Each as words. The
+#: drawing tasks' polish test (`test_drawings_never_overlap_or_leave`) runs it on every pane.
+_DRAWING_OVERLAPS = """(root) => {
+  const found = [];
+  const editor = document.querySelector(root + ' > .editing');
+  const pane = editor ? editor.querySelector(':scope > .drawings') : null;
+  if (pane && !pane.hidden) {
+    const rect = (node) => node.getBoundingClientRect();
+    const past = (inner, outer) => inner.left < outer.left - 0.5 || inner.right > outer.right + 0.5 ||
+      inner.top < outer.top - 0.5 || inner.bottom > outer.bottom + 0.5;
+    const meet = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 &&
+      a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+    const said = (text) => {
+      const figure = text.closest('figure');
+      return (figure ? figure.getAttribute('data-kind') : 'the pane') + ' "' + text.textContent + '"';
+    };
+    const texts = Array.from(pane.querySelectorAll('svg:not(.measure) text'))
+      .filter((text) => text.textContent !== '');
+    texts.forEach((text, at) => {
+      const box = rect(text);
+      const size = parseFloat(getComputedStyle(text).fontSize);
+      if (size < 11) { found.push(said(text) + ' is ' + size + ' px'); }
+      if (past(box, rect(text.ownerSVGElement))) { found.push(said(text) + ' leaves its drawing'); }
+      if (past(box, rect(pane))) { found.push(said(text) + ' leaves the pane'); }
+      if (past(box, rect(editor))) { found.push(said(text) + ' leaves the editor'); }
+      for (let other = at + 1; other < texts.length; other += 1) {
+        if (meet(box, rect(texts[other]))) { found.push(said(text) + ' overlaps ' + said(texts[other])); }
+      }
+    });
+    pane.querySelectorAll('svg:not(.measure) line.leader').forEach((line) => {
+      const svg = line.ownerSVGElement;
+      const tag = line.getAttribute('data-label');
+      const label = tag === null ? null : svg.querySelector('text[data-label="' + CSS.escape(tag) + '"]');
+      if (!label) { found.push('a leader with no label'); return; }
+      const into = line.getCTM();
+      const x2 = line.x2.baseVal.value;
+      const y2 = line.y2.baseVal.value;
+      const origin = rect(svg);
+      const x = origin.left + into.a * x2 + into.c * y2 + into.e;
+      const y = origin.top + into.b * x2 + into.d * y2 + into.f;
+      const box = rect(label);
+      if (x < box.left - 1.5 || x > box.right + 1.5 || y < box.top - 1.5 || y > box.bottom + 1.5) {
+        found.push(said(label) + "'s leader does not end on it");
+      }
+    });
+  }
+  if (document.documentElement.scrollWidth > window.innerWidth) { found.push('the page scrolls across'); }
+  return found;
+}"""
+
+#: **Drafts typed before the polish test checks every pane again** (the setting drawings design's
+#: §5.7, "Stress drafts, each checked the same way"), by what each stresses: the settings typed
+#: and what is typed in each -- a setting's own field (`input[data-param]`) by its name, or a
+#: drawn side's field by `box/field` (`input[data-form]`; its box's side switched to drawn first)
+#: -- never sent. Empty until the drawing kinds that each stresses are built (Tasks 8 to 11 add
+#: theirs: `go_delay` 0 and 3 s, `fix_hold` 0.75-1.25, `timeout` 60, `set_size` 36, ...).
+STRESS_DRAFTS: dict[str, dict] = {}
+
+#: The sizes the polish test runs at: the trainer's laptop widths (`WIDTHS`) and a phone's.
+_DRAWING_SIZES = tuple((width, LAPTOP_H) for width in WIDTHS) + ((390, 844),)
+_SETTING_TABS = (("t-task", "#params"), ("t-training", "#training-params"))
+
+#: **Every line of a tab opened in turn, its pane checked** (`_DRAWING_OVERLAPS`): each line's own
+#: `click()`, two animation frames for its pane to be drawn, then the pane drawn for it (or hidden,
+#: for a ceiling or a New color... panel) and the polish rules on it.
+_EVERY_PANE_DRAWN = """async (root) => {
+  const overlaps = """ + _DRAWING_OVERLAPS + """;
+  const found = [];
+  let drawn = 0;
+  const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+  for (const line of document.querySelectorAll(root + ' > .summary .line[data-open]')) {
+    const name = line.getAttribute('data-open');
+    line.click();
+    await frames();
+    const pane = document.querySelector(root + ' > .editing > .drawings');
+    if (pane && !pane.hidden) {
+      drawn += 1;
+      if (pane.getAttribute('data-for') !== name) { found.push(name + ': its pane is not drawn for it'); }
+    }
+    found.push(...overlaps(root).map((said) => name + ': ' + said));
+  }
+  return { found: found, drawn: drawn };
+}"""
+
+
+def _type_drafts(page, typed: dict) -> None:
+    """Type a stress draft (`STRESS_DRAFTS`) into its boxes, sending nothing."""
+    for key, value in typed.items():
+        box, _, field = key.partition("/")
+        if field:
+            page.click(f'.box[data-card="{box}"] [data-switch="drawn"]')
+            page.fill(f'.box[data-card="{box}"] input[data-form="{field}"]', value)
+        else:
+            page.fill(f'#params input[data-param="{key}"], #training-params input[data-param="{key}"]',
+                      value)
+
+
+def test_drawings_never_overlap_or_leave(rig, tmp_path):
+    """The setting drawings design's §5.7 test, and the polish harness every drawing task extends:
+    on the pop-out's own rows and description, at 1024, 1280 and 1440 by 800 and 390 by 844, each
+    summary line of both settings tabs opened in turn, its pane drawn, and no text in any drawing
+    overlapping another, leaving its drawing, its pane or the editor, under 11 px, or off its
+    leader, and nothing scrolling sideways (`_DRAWING_OVERLAPS`); then again with each stress
+    draft typed, not sent (`STRESS_DRAFTS`). Through the wire, in a real browser: the plan's
+    commit chain runs it in WebKit too, for Safari."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    if STRESS_DRAFTS:
+        _sign_in(page)
+    for width, height in _DRAWING_SIZES:
+        page.set_viewport_size({"width": width, "height": height})
+        for tab, root in _SETTING_TABS:
+            page.click(f'label[for="{tab}"]')
+            page.wait_for_selector(f"{root} .box", state="attached")
+            seen = page.evaluate(_EVERY_PANE_DRAWN, root)
+            assert seen["found"] == [], (tab, width)
+            assert seen["drawn"] > 0, (tab, width, "a pane was drawn")
+        for said, typed in STRESS_DRAFTS.items():
+            page.reload()
+            page.wait_for_selector("#params .box", state="attached")
+            _type_drafts(page, typed)
+            for tab, root in _SETTING_TABS:
+                page.click(f'label[for="{tab}"]')
+                assert page.evaluate(_EVERY_PANE_DRAWN, root)["found"] == [], (said, tab, width)
+    assert rig.dispatch.seen == [], "typing sends nothing"
+
+
+def test_the_polish_harness_finds_what_it_must(rig, tmp_path):
+    """The polish harness can fail (the repo's rule, "Prove a test can fail"): a test kind that
+    draws two texts on each other, a text past its drawing's edge, a text at 9 px, and a leader
+    that ends away from its label is found on each count."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    page.evaluate("""() => WLX_DRAWINGS.register('screen', (ctx) => {
+        ctx.text(10, 4, 'one', 'ink');
+        ctx.text(14, 8, 'two', 'ink');
+        ctx.text(ctx.width - 8, 30, 'past the edge', 'ink');
+        ctx.text(10, 60, 'small', 'ink').style.fontSize = '9px';
+        ctx.text(200, 60, 'far away', 'ink').setAttribute('data-label', 'x');
+        ctx.shape('line', { x1: 10, y1: 90, x2: 40, y2: 90 }, 'leader').setAttribute('data-label', 'x');
+        return { height: 100 };
+    })""")
+    _task_tab(page)
+    _open_drawn(page, "ring_radius")
+
+    found = page.evaluate(_DRAWING_OVERLAPS, "#params")
+
+    for words in ('"one" overlaps screen "two"', '"past the edge" leaves its drawing',
+                  '"small" is 9 px', '"far away"\'s leader does not end on it'):
+        assert any(words in said for said in found), (words, found)
+
+
+def test_opening_a_setting_draws_its_pane_beside_the_editor(rig, tmp_path, capsys):
+    """The setting drawings design's §5.6: at 1024, 1280 and 1440 by 800 the pane stands beside the
+    box opened (its left at or past the box's right), at least 360 px wide at 1024 and at most 640
+    at 1440, each drawing at the pane's own width with no scaled viewBox; the widths are printed
+    for the ledger, not held to the design's estimates (about 420, 560 and 640)."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _task_tab(page)
+    widths = {}
+    for width in WIDTHS:
+        # Read before the resize: the pane may be drawn at its new width before the next read.
+        before = _pane_state(page)["drawn"]
+        page.set_viewport_size({"width": width, "height": LAPTOP_H})
+        if before == 0:
+            _open_drawn(page, "set_size")
+        else:
+            _until(page, "Number(document.querySelector('#params > .editing > .drawings')"
+                         f".getAttribute('data-drawn')) > {before}")
+        _frames_pass(page)
+        rects = page.evaluate("""() => {
+            const box = document.querySelector('#params > .editing > .box[data-card="set_size"]');
+            const pane = document.querySelector('#params > .editing > .drawings');
+            return [box.getBoundingClientRect().toJSON(), pane.getBoundingClientRect().toJSON()];
+        }""")
+        state = _pane_state(page)
+        box, pane = rects
+        assert pane["left"] >= box["right"] - 0.5, (width, box, pane)
+        assert state["kinds"] and state["viewBoxes"] == 0, state
+        assert set(state["widths"]) == {math.floor(state["room"])}, state
+        widths[width] = (round(pane["width"]), math.floor(state["room"]))
+    assert widths[1024][0] >= 360 and widths[1440][0] <= 640, widths
+    with capsys.disabled():
+        print(f"\npane widths (pane, drawing) by window width: {widths}")
+
+
+def test_below_900px_the_pane_sits_under_the_box(rig, tmp_path):
+    """The setting drawings design's §5.6: below 900 px the shell is one column and the drawings sit
+    under the box, inside the editor, tested at 390 by 844, with nothing scrolling sideways."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    page.set_viewport_size({"width": 390, "height": 844})
+    _task_tab(page)
+    _open_drawn(page, "set_size")
+
+    box, pane, editor = page.evaluate("""() => [
+        document.querySelector('#params > .editing > .box[data-card="set_size"]'),
+        document.querySelector('#params > .editing > .drawings'),
+        document.querySelector('#params > .editing')].map((one) => one.getBoundingClientRect().toJSON())""")
+
+    assert pane["top"] >= box["bottom"] - 0.5, (box, pane)
+    assert pane["left"] >= editor["left"] - 0.5 and pane["right"] <= editor["right"] + 0.5
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_typing_redraws_and_sends_nothing(rig, tmp_path):
+    """The setting drawings design's §5.4: "They redraw from the draft on every keystroke, −/+
+    press, switch or tick, with nothing sent": in five boxes -- keys typed in `set_size`'s field,
+    `ring_radius`'s +, `fix_hold`'s switch to drawn, a pairing's tick and a look's choice -- the
+    pane is drawn again each time, and no request reaches `/commands`."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    asked = []
+    page.on("request", lambda request: asked.append(request.url))
+    _sign_in(page)
+    _task_tab(page)
+
+    def redraws(name, act):
+        _open_drawn(page, name)
+        before = _pane_state(page)["drawn"]
+        act()
+        _until_drawn(page, name, before)
+
+    def keys():
+        page.fill('#params input[data-param="set_size"]', "")
+        page.keyboard.type("42")
+
+    redraws("set_size", keys)
+    redraws("ring_radius", lambda: page.click('#params .box[data-card="ring_radius"] .stp[data-dir="1"]'))
+    redraws("fix_hold", lambda: page.click('#params .box[data-card="fix_hold"] [data-switch="drawn"]'))
+    redraws("pairings", lambda: page.click('#params .box[data-card="pairings"] input.tick[data-bit]'))
+    redraws("fix_look", lambda: page.click(
+        '#params .box[data-card="fix_look"] .ch[data-choice^="Ring"]'))
+
+    merged = _pane_state(page)["merged"]["values"]
+    assert merged["set_size"] == 42 and merged["ring_radius"] == 8.1
+    assert merged["fix_look"].startswith("Ring")
+    assert rig.dispatch.seen == []
+    assert [url for url in asked if "/commands" in url] == []
+
+
+def test_every_unsent_draft_counts(rig, tmp_path):
+    """The setting drawings design's §5.4 ("Every unsent draft counts, so the drawings show what
+    Apply all would send"): with `set_size`, a draw of `fix_hold`, a hue and a look drafted in their
+    own boxes and none of them opened, the pane of `ring_radius` is drawn from all of them
+    (`data-merged`), each over the value in force."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    hue = page.evaluate("""() => Array.from(document.querySelectorAll(
+        '#params .box[data-card="odd_color"] .hues:not([hidden]) .hue[data-color]')).find((one) =>
+        !one.classList.contains('on')).getAttribute('data-color')""")
+
+    page.fill('#params input[data-param="set_size"]', "12")
+    page.click('#params .box[data-card="fix_hold"] [data-switch="drawn"]')
+    page.fill('#params .box[data-card="fix_hold"] input[data-form="shortest"]', "0.75")
+    page.fill('#params .box[data-card="fix_hold"] input[data-form="longest"]', "1.25")
+    page.click(f'#params .box[data-card="odd_color"] .hue[data-color="{hue}"]')
+    page.click('#params .box[data-card="fix_look"] .ch[data-choice^="Square"]')
+    _open_drawn(page, "ring_radius")
+
+    state = _pane_state(page)
+    values, shapes, drawn = (state["merged"][key] for key in ("values", "shapes", "drawn"))
+    assert values["set_size"] == 12 and values["ring_radius"] == 8.0
+    assert shapes["fix_hold"]["shape"] == "non_aging"
+    assert shapes["fix_hold"]["numbers"] == {"shortest": 0.75, "longest": 1.25}
+    assert drawn["fix_hold"] is True
+    assert values["odd_color"] == hue and values["fix_look"].startswith("Square")
+    assert "reward_correct" not in values, "the ceilings are left out"
+    assert rig.dispatch.seen == []
+
+
+def test_a_draft_that_cannot_send_draws_the_value_in_force_with_its_words(rig, tmp_path):
+    """The plan's Review Focus 2: a half-typed draft is drawn at the value in force, with the box's
+    own *cannot send* words in the pane -- "" and "-" (no number) and 4.5 in a whole setting.
+    "1." is the number 1 to the page's checks, as to the rig's, so it is drawn as the 1 Apply would
+    send, with no such words."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "set_size")
+    field = '#params input[data-param="set_size"]'
+
+    # Each typed draws something new (a pane drawn from the same is not drawn again).
+    for typed, words in (("", "set_size needs a number"), ("4.5", "whole numbers only"),
+                         ("-", "set_size needs a number"), ("1.", None), ("", "set_size needs a number")):
+        before = _pane_state(page)["drawn"]
+        page.fill(field, typed)
+        _until_drawn(page, "set_size", before)
+        state = _pane_state(page)
+        if words is None:
+            assert state["merged"]["values"]["set_size"] == 1 and state["cannot"] == [], state
+        else:
+            assert state["merged"]["values"]["set_size"] == 4, (typed, state["merged"]["values"])
+            assert state["cannot"] == [f"Number of discs: {words} · drawn at the value in force"], (
+                typed, state["cannot"])
+    assert rig.dispatch.seen == []
+
+
+def test_the_pane_survives_a_frame_and_redraws_only_if_its_values_moved(rig, tmp_path):
+    """The setting drawings design's §5.4: the pane sits in the editor, outside the boxes, so a
+    frame that changes boxes in place keeps it -- the same node -- and draws it again only if a
+    value it reads moved: a frame with the same values leaves it as drawn; one moving
+    `ring_radius` draws it again from the new value."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _task_tab(page)
+    _open_drawn(page, "ring_radius")
+    page.evaluate("document.querySelector('#params > .editing > .drawings').wlxSame = true")
+    before = _pane_state(page)["drawn"]
+
+    _show(rig, _described(tmp_path, trial_index=41))
+    _arrived(page, 41)
+    _frames_pass(page, 3)
+    assert _pane_state(page)["drawn"] == before, "the same values draw nothing new"
+
+    _show(rig, _described(tmp_path, trial_index=42, rows={"ring_radius": {"value": 10.0}}))
+    _arrived(page, 42)
+    _until_drawn(page, "ring_radius", before)
+    assert _pane_state(page)["merged"]["values"]["ring_radius"] == 10.0
+    assert page.evaluate("document.querySelector('#params > .editing > .drawings').wlxSame === true")
+
+
+def test_a_rebuilt_tab_draws_its_pane_again(rig, tmp_path):
+    """The setting drawings design's §5.4 and the plan's Review Focus 5: a frame that lays the boxes
+    out anew -- a setting come -- makes `patchCards` rebuild the tab, its pane a new node, which is
+    drawn again for the setting still opened, with its figures."""
+    from wl_xcon.link import ParamRow
+
+    made = _described(tmp_path)
+    _show(rig, made)
+    page = rig.browser_page()
+    _task_tab(page)
+    _open_drawn(page, "ring_radius")
+    page.evaluate("document.querySelector('#params > .editing > .drawings').wlxSame = true")
+    before = _pane_state(page)
+    extra = ParamRow.of("extra_wait", "s", 0.0, 5.0, 1.0, False)
+
+    _show(rig, dataclasses.replace(_described(tmp_path, trial_index=41),
+                                   params=made.params + (extra,)))
+    _arrived(page, 41)
+    _until_drawn(page, "ring_radius", before["drawn"])
+    assert page.evaluate("document.querySelector('#params > .editing > .drawings').wlxSame !== true"), (
+        "the tab was rebuilt")
+    assert _pane_state(page)["kinds"] == before["kinds"] != []
+
+
+def test_a_new_description_redraws_the_open_pane(rig, tmp_path):
+    """The plan's Review Focus 1: a new description while a setting's pane is open (a new run, a new
+    task, the stereoscope's viewports) draws the pane again at once, the rows unchanged; and where
+    the new one lacks the setting, the pane says "no drawing for this setting yet"."""
+    from wl_xcon import web
+
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _task_tab(page)
+    _open_drawn(page, "ring_radius")
+    before = _pane_state(page)["drawn"]
+
+    stereo = _popout_description(tmp_path, STEREOSCOPE)
+    _show(rig, _described(tmp_path, description=stereo, trial_index=41))
+    _until_drawn(page, "ring_radius", before)
+    assert _pane_state(page)["none"] == []
+
+    lacking = _popout_description(tmp_path)
+    del lacking["drawings"]["ring_radius"]
+    lacking["key"] = "0000000000000000:00000000"
+    before = _pane_state(page)["drawn"]
+    _show(rig, _described(tmp_path, description=lacking, trial_index=42))
+    _until_drawn(page, "ring_radius", before)
+    state = _pane_state(page)
+    assert state["none"] == [web.DRAWING_WORDS["none"]] and state["kinds"] == []
+
+
+def test_a_pane_drawn_while_its_tab_is_hidden_is_laid_out_when_shown(rig, tmp_path):
+    """The plan's Review Focus 5: a setting opened in the Training tab while that tab is hidden is
+    not drawn at width 0; shown, its pane is drawn at its real width."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _task_tab(page)
+    page.evaluate("document.querySelector('#training-params > .summary "
+                  ".line[data-open=\"fade_in_step\"]').click()")
+    _frames_pass(page, 3)
+    assert _pane_state(page, "#training-params")["drawn"] == 0, "nothing drawn at width 0"
+
+    page.click('label[for="t-training"]')
+    _until_drawn(page, "fade_in_step", 0, "#training-params")
+    state = _pane_state(page, "#training-params")
+    assert state["room"] > 0 and state["kinds"]
+    assert set(state["widths"]) == {math.floor(state["room"])}, state
+
+
+def test_the_caption_says_your_edit_not_sent_only_while_a_draft_stands(rig, tmp_path):
+    """The setting drawings design's §5.2: each drawing's caption adds "your edit, not sent" while a
+    draft stands, and says it no more once the box holds the value in force again."""
+    from wl_xcon import web
+
+    said = web.DRAWING_WORDS["not_sent"]
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "set_size")
+    field = '#params input[data-param="set_size"]'
+    assert _pane_state(page)["captions"] and not any(said in one for one in _pane_state(page)["captions"])
+
+    for typed, stands in (("6", True), ("4", False)):
+        before = _pane_state(page)["drawn"]
+        page.fill(field, typed)
+        _until_drawn(page, "set_size", before)
+        captions = _pane_state(page)["captions"]
+        assert captions and all((said in one) is stands for one in captions), (typed, captions)
+
+
+def test_a_setting_with_no_kind_says_so(rig, tmp_path):
+    """The setting drawings design's §5.4: a setting the description gives no drawing says "no
+    drawing for this setting yet" in its pane."""
+    from wl_xcon import web
+    from wl_xcon.link import ParamRow
+
+    made = _described(tmp_path)
+    _show(rig, dataclasses.replace(made, params=made.params + (
+        ParamRow.of("extra_wait", "s", 0.0, 5.0, 1.0, False),)))
+    page = rig.browser_page()
+    _task_tab(page)
+    _open_drawn(page, "extra_wait")
+
+    state = _pane_state(page)
+    assert state["none"] == [web.DRAWING_WORDS["none"]] and state["kinds"] == []
+
+
+def test_a_description_of_another_version_says_the_drawings_need_a_newer_console(rig, tmp_path):
+    """The plan's Review Focus 1: a description this page's drawings cannot read (another
+    `version`) is not drawn; the pane says "the drawings need a newer console"."""
+    from wl_xcon import web
+
+    newer = _popout_description(tmp_path)
+    newer["version"] += 1
+    _show(rig, _described(tmp_path, description=newer))
+    page = rig.browser_page()
+    _task_tab(page)
+    _open_drawn(page, "set_size")
+
+    state = _pane_state(page)
+    assert state["none"] == [web.DRAWING_WORDS["newer"]] and state["kinds"] == []
+
+
+def test_a_ceiling_opens_no_pane(rig, tmp_path):
+    """The setting drawings design: "No drawing for the ceilings" (`reward_correct`,
+    `out_of_cage`): a ceiling opened shows no pane; another setting opened after it does."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _task_tab(page)
+    _open_drawn(page, "set_size")
+    page.evaluate("document.querySelector('#params > .summary .line[data-open=\"reward_correct\"]')"
+                  ".click()")
+    _frames_pass(page)
+
+    assert page.is_visible('#params > .editing > .box[data-card="reward_correct"]')
+    assert _pane_state(page)["hidden"] is True
+    _open_drawn(page, "ring_radius")
+
+
+def test_opening_and_drafting_never_moves_the_editors_top(rig, tmp_path):
+    """The setting drawings design's §5.6: "A minimum pane height per kind keeps the editor's top
+    still": at 1280 by 800 and 390 by 844, the editor's top and the opened box's top stay where
+    they were through opening a setting, drafting it, and opening another."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    top = ("[document.querySelector('#params > .editing').getBoundingClientRect().top + "
+           "window.scrollY, Array.from(document.querySelectorAll('#params > .editing > .box'))"
+           ".filter((box) => !box.hidden).map((box) => box.getBoundingClientRect().top + "
+           "window.scrollY)[0]]")
+    for width, height in ((1280, LAPTOP_H), (390, 844)):
+        page.set_viewport_size({"width": width, "height": height})
+        _frames_pass(page)
+        editor = page.evaluate(top)[0]
+        _open_drawn(page, "set_size" if width == 1280 else "fix_window")
+        opened = page.evaluate(top)
+        before = _pane_state(page)["drawn"]
+        page.fill('#params input[data-param="set_size"]' if width == 1280 else
+                  '#params input[data-param="fix_window"]', "6")
+        _until_drawn(page, "set_size" if width == 1280 else "fix_window", before)
+        drafted = page.evaluate(top)
+        _open_drawn(page, "ring_radius" if width == 1280 else "disc_size")
+        assert opened[0] == editor == drafted[0] == page.evaluate(top)[0], width
+        assert opened[1] == drafted[1] == page.evaluate(top)[1], width
+
+
+def _tokens_kind(page) -> None:
+    """**A trivial test kind** for every kind (`drawings.KINDS`), registered before a setting is
+    opened: each draws a quiet fill, a draft's outline, the in-force outline, a hairline, an ink
+    and a quiet text and one placed label, and names two swatches in its key."""
+    from wl_xcon import drawings
+
+    page.evaluate("""(kinds) => kinds.forEach((kind) => WLX_DRAWINGS.register(kind, (ctx) => {
+        ctx.shape('rect', { x: 1, y: 1, width: 60, height: 20 }, 'fill');
+        ctx.shape('rect', { x: 70, y: 1, width: 60, height: 20 }, 'draft');
+        ctx.shape('rect', { x: 140, y: 1, width: 60, height: 20 }, 'force');
+        ctx.shape('line', { x1: 0, y1: 30, x2: ctx.width, y2: 30 }, 'hair');
+        ctx.text(2, 62, ctx.figure(ctx.merged.values[ctx.opened], ctx.rows[ctx.opened]), 'ink num');
+        ctx.text(80, 62, 'quiet', '');
+        ctx.labels([{ words: 'a label too long to fit', cls: 'ink', anchor: { x: 100, y: 21 },
+                      inside: { x0: 70, x1: 130, y0: 1, y1: 21 } }],
+                   { x0: 0, x1: ctx.width, y0: 0, y1: 56 });
+        return { height: 90, key: [{ swatch: 'draft', words: 'your edit' },
+                                   { swatch: 'force', words: 'in force' }] };
+    }))""", list(drawings.KINDS))
+
+
+#: **The colors a pane draws in, against the page's tokens** (the plan's Global Constraints, "Lab
+#: colors"): each token resolved by a probe; every SVG element's fill and stroke never
+#: `--distract`'s; every text's fill `--ink`'s or `--muted`'s; no opacity, fill or stroke opacity
+#: below 1; and the key's swatches never `--distract`'s.
+_PANE_COLORS = """(root) => {
+  const pane = document.querySelector(root + ' > .editing > .drawings');
+  const probe = (token) => {
+    const span = document.createElement('span');
+    span.style.color = 'var(' + token + ')';
+    pane.appendChild(span);
+    const color = getComputedStyle(span).color;
+    span.remove();
+    return color;
+  };
+  const ink = probe('--ink'), muted = probe('--muted'), distract = probe('--distract');
+  const found = [];
+  const nodes = Array.from(pane.querySelectorAll('svg:not(.measure) *'));
+  nodes.forEach((node) => {
+    const style = getComputedStyle(node);
+    const said = node.tagName + '.' + (node.getAttribute('class') || '');
+    if (style.fill === distract || style.stroke === distract) { found.push(said + ' is magenta'); }
+    for (const which of ['opacity', 'fillOpacity', 'strokeOpacity']) {
+      if (parseFloat(style[which]) < 1) { found.push(said + ' ' + which + ' ' + style[which]); }
+    }
+    if (node.tagName === 'text' && style.fill !== ink && style.fill !== muted) {
+      found.push(said + ' text in ' + style.fill);
+    }
+  });
+  pane.querySelectorAll('.key .sw').forEach((swatch) => {
+    const style = getComputedStyle(swatch);
+    if ([style.backgroundColor, style.borderTopColor].includes(distract)) { found.push('a magenta swatch'); }
+  });
+  const strokes = (cls) => nodes.filter((node) => node.classList.contains(cls))
+    .map((node) => getComputedStyle(node).stroke);
+  return { found: found, count: nodes.length, draft: strokes('draft'), hair: strokes('hair'),
+           accent: probe('--accent') };
+}"""
+
+
+def test_the_drawings_use_the_lab_tokens(rig, tmp_path):
+    """The plan's Global Constraints, "Lab colors": in the light and the dark theme, a pane drawn by
+    a trivial test kind (`_tokens_kind`) uses the page's tokens alone -- no magenta, text in ink or
+    the quiet gray, nothing made quiet by opacity, a draft in the accent, the hairline `#8894a6`
+    solid -- and `drawings.js` writes no color of its own (`test_web`'s ASCII test)."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _tokens_kind(page)
+    _task_tab(page)
+    _open_drawn(page, "set_size")
+
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        _frames_pass(page)
+        seen = page.evaluate(_PANE_COLORS, "#params")
+        assert seen["found"] == [], (scheme, seen["found"])
+        assert seen["count"] >= 8, scheme
+        assert set(seen["draft"]) == {seen["accent"]}, (scheme, seen)
+        assert set(seen["hair"]) == {"rgb(136, 148, 166)"}, (scheme, seen)
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []

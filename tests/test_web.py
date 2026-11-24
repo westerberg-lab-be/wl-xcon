@@ -1105,10 +1105,18 @@ def test_a_page_missing_a_pane_is_refused_not_rendered_blank():
         page(parts, stale_after_s=30.0, nonce="n0nce")
 
 
+#: The SVG namespace, as `drawings.js` names it to `createElementNS`: a name, never fetched.
+_SVG_NAMESPACE = '"http://www.w3.org/2000/svg"'
+
+
 def test_the_one_script_carries_the_nonce_and_nothing_loads_from_elsewhere():
     """A lab host renders with no internet: the fonts are the box's own (PI,
-    2026-09-26), and the page names no other host at all."""
+    2026-09-26), and the page names no other host at all. **But the SVG namespace**, once, in the
+    drawings' library (`drawings.js`, the setting drawings plan's Call 6): `createElementNS` takes
+    it as a name, which no browser fetches."""
     document = _document()
+    assert document.count(_SVG_NAMESPACE) == 1 and web._DRAWINGS_JS.count(_SVG_NAMESPACE) == 1
+    document = document.replace(_SVG_NAMESPACE, "")
 
     # One script runs; beside it, the two data blocks no browser runs (`_DATA_BLOCK`).
     assert _without_data(document).count("<script") == 1
@@ -1783,11 +1791,101 @@ def test_the_scripts_top_level_names_are_each_declared_once():
     each passing every test of its own part. Each top-level name is declared once."""
     import collections
 
-    declared = [function or variable for function, variable in re.findall(
-        r"^  (?:function (\w+)\(|var (\w+)\b)", _SCRIPT, re.M)]
-    assert len(declared) > 200, "the script's top level is read"
-    twice = sorted(name for name, count in collections.Counter(declared).items() if count > 1)
-    assert twice == [], twice
+    # The drawings' library, prepended (the setting drawings plan's Call 6), is a closure of its
+    # own under one global: its names are counted in it, the page's in the page's.
+    assert re.findall(r"^var (\w+)\b", _SCRIPT, re.M) == ["WLX_DRAWINGS"]
+    assert _SCRIPT.count("var WLX_DRAWINGS") == 1
+    for part, least in ((web._PAGE_SCRIPT, 200), (web._DRAWINGS_JS, 10)):
+        declared = [function or variable for function, variable in re.findall(
+            r"^  (?:function (\w+)\(|var (\w+)\b)", part, re.M)]
+        assert len(declared) > least, "the script's top level is read"
+        twice = sorted(name for name, count in collections.Counter(declared).items() if count > 1)
+        assert twice == [], twice
+
+
+def test_the_one_script_starts_with_the_drawings():
+    """The setting drawings plan's Call 6: the page's drawing code is `wl_xcon/drawings.js`, package
+    data read as it ships, put first in the page's one script, so it runs under the one nonce; the
+    page's words for it are `DRAWING_WORDS`, as JSON in the script (Call 8); and each settings
+    tab's editor ends with the drawings' pane (§5.6), outside every box."""
+    shipped = resources.files("wl_xcon").joinpath("drawings.js").read_text(encoding="ascii")
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    globs = tomllib.loads(pyproject.read_text(encoding="utf-8"))["tool"]["setuptools"][
+        "package-data"]["wl_xcon"]
+
+    assert any(fnmatch.fnmatch("drawings.js", pattern) for pattern in globs)
+    assert web._DRAWINGS_JS == shipped and _SCRIPT.startswith(shipped)
+    assert _SCRIPT == shipped + web._PAGE_SCRIPT.replace(
+        "__DRAWING_WORDS__", web._script_json(web.DRAWING_WORDS))
+    assert "  var DRAWING_WORDS = " + json.dumps(
+        web.DRAWING_WORDS, ensure_ascii=True, sort_keys=True, separators=(",", ":")) + ";" in _SCRIPT
+    assert web.DRAWING_WORDS["said"] == web._PROFILE_SAID
+    assert web.DRAWING_WORDS["approximate"] == COLOR_APPROXIMATE
+    assert (web.DRAWING_WORDS["not_sent"], web.DRAWING_WORDS["none"], web.DRAWING_WORDS["newer"]) == (
+        "your edit, not sent", "no drawing for this setting yet", "the drawings need a newer console")
+    document = _document()
+    assert _without_data(document).count("<script") == 1
+    params = fragments(frame(), view())["params"]
+    editor = params.partition('<div class="editing">')[2].rpartition('<div class="wdrs"')[0]
+    assert editor.endswith('<div class="drawings" hidden></div></div>')
+    assert editor.count('class="drawings"') == 1
+
+
+def test_the_drawings_script_is_ascii_writes_no_markup_and_fetches_nothing():
+    """The plan's Global Constraints (Safari: "drawings.js is ASCII only") and Call 6 ("pure
+    functions only (no page state, no `fetch`, no `innerHTML`; SVG by `createElementNS` and
+    `textContent`)"); and "drawings.js holds no `#rrggbb` literal" (lab colors: every drawing color
+    is a CSS token of the page)."""
+    text = web._DRAWINGS_JS
+
+    assert text.isascii()
+    for needle in ("innerHTML", "outerHTML", "insertAdjacentHTML", "fetch(", "XMLHttpRequest",
+                   "document.write", "eval(", "new Function"):
+        assert needle not in text, needle
+    assert re.findall(r"#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b", text) == []
+    assert "createElementNS" in text and "textContent" in text
+
+
+def _css_colors(css: str) -> list:
+    """Every hex and `rgb()` color `css` writes, with the custom property it is in (or None)."""
+    found = []
+    for declaration in re.split(r"[;{}]", css):
+        name = declaration.split(":", 1)[0].strip() if ":" in declaration else None
+        for hex_ in re.findall(r"#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b", declaration):
+            full = hex_ if len(hex_) == 6 else "".join(c * 2 for c in hex_)
+            found.append((name, tuple(int(full[i:i + 2], 16) for i in (0, 2, 4)), "#" + hex_))
+        for triple in re.findall(r"rgb\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)", declaration):
+            found.append((name, tuple(int(c) for c in triple), "rgb" + str(triple)))
+    return found
+
+
+def test_the_page_uses_the_lab_navy():
+    """The setting drawings design's §3 and §6, and the plan's Call 13: the page's retired navy
+    (`#050c19`, `rgb(5 12 25)`) goes, since the drawings stand on its tokens: `--ink` in the light
+    theme and `--bg` and `--accent-fg` in the dark are the lab's navy, `#030711`, and every color
+    the page's CSS writes within 12 of it on each channel -- `--screen`'s aside, the panel
+    stand-in, left as it is -- is exactly (3, 7, 17). And the drawings' hairline, `--hair`, is the
+    lab's `#8894a6`, solid, in both themes."""
+    light, _, dark = _CSS.partition("@media (prefers-color-scheme: dark)")
+    light_root = light.partition(":root {")[2].partition("}")[0]
+    dark_root = dark.partition(":root {")[2].partition("}")[0]
+
+    def token(block, name):
+        found = re.search(r"(?:^|[\s;])" + re.escape(name) + r":\s*([^;]+);", block)
+        return found.group(1).strip() if found else None
+
+    assert token(light_root, "--ink") == "#030711"
+    assert token(dark_root, "--bg") == "#030711"
+    assert token(dark_root, "--accent-fg") == "#030711"
+    assert token(light_root, "--hair") == "#8894a6"
+    assert token(dark_root, "--hair") in (None, "#8894a6")
+    near = [(name, said) for name, rgb, said in _css_colors(_CSS)
+            if name != "--screen" and all(abs(a - b) <= 12 for a, b in zip(rgb, (3, 7, 17)))
+            and rgb != (3, 7, 17)]
+    assert near == []
+    assert "050c19" not in _CSS.lower() and "5 12 25" not in _CSS
+    assert any(rgb == (3, 7, 17) and said.startswith("rgb") for name, rgb, said in _css_colors(_CSS)
+               if name in ("--edge", "--shadow"))
 
 
 def test_the_script_sends_one_reward_per_click_and_holds_the_button_until_its_answer():
