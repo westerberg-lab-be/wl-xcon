@@ -1,0 +1,4 @@
+name, driver_version, pstate, clocks.max.graphics [MHz], clocks.max.memory [MHz], persistence_mode
+NVIDIA GeForce RTX 4080 SUPER, 615.71.09, P8, 3105 MHz, 11501 MHz, Disabled
+7.2.8-200.fc44.x86_64
+Tue Nov 24 11:19:43 AM CET 2026

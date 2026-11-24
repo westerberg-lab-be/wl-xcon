@@ -449,14 +449,16 @@ under load, read what the system saw on the failing frame before deciding the te
 
 **P30 — A GPU idle most of each frame is clocked down by its driver, so a short run passes by luck.** Build E's
 headless rehearsals of the desktop proof on wh-dws0 (RTX 4080 SUPER, driver 615.71.09; Task 10, 2026-11-24) gave
-five 1200-refresh runs at 120 Hz whose share of frames inside 4.17 ms ranged from passing to clearly failing, with
-nothing changed between them. The investigation that followed (the build's ledger, `gpu-draw-investigation.md`;
-off-screen, read-only `nvidia-smi` samples, development evidence and not a committed measurement, so this note
-states the mechanism and none of its timings) found the cause: at 120 Hz our drawer leaves the GPU idle most of
-each frame, and the NVIDIA driver steps it from P0 down through P3 and P5 to P8 within the length of such a run,
-then holds it there; the draw lengthens as the clock falls (its time tracks 1/clock closely), and the GPU falls
-back to P8 soon after a run ends, so a warm GPU does not carry over to the next run. A 1200-refresh run (10 s at
-120 Hz) can end partway down the slope, and how much of it fell after the descent decided its result. At 500 Hz the GPU stayed in P0 throughout. A session lasts hours: it would settle in P8.
+1200-refresh runs at 120 Hz whose share of frames inside 4.17 ms differed with nothing changed between them. The
+investigation that followed (off-screen, the clocks unlocked, read-only `nvidia-smi` samples beside each run;
+committed in `docs/measurements/wh-dws0/2026-11-24-gpu-clocks/`, whose README quotes each finding below from its
+file) found the cause: at 120 Hz our drawer leaves the GPU idle most of each frame, and the NVIDIA driver steps it
+from P0 down through P3 and P5 to P8 over seconds, then holds it there; the draw lengthens as the clock falls (its
+time tracks 1/clock closely), and the GPU falls back to P8 soon after a run ends, so a warm GPU does not carry over
+to the next run. Three 1200-refresh runs there, nothing changed between them, read 97.776%, 91.501% and 87.609%
+against the proof's 99.9%: a run that short ends partway down the slope, and how much of it falls after the
+descent decides its result. At 500 Hz the GPU held P0 for the whole 25 s run; at 120 Hz a 60 s run settled in P8.
+A session lasts hours: it would settle in P8.
 Mitigation (the PI, 2026-11-24, in the UI): **"Lock the clocks"** -- the graphics clock is locked with
 `nvidia-smi -lgc` for the proof and for sessions (root; it lasts until a reboot or `-rgc`; on wh-dws0 typed at the
 sitting, `display/RUN-ME.txt`; on the rig a boot setting, XC-561), and **"At least 60 seconds"** -- the proof runs

@@ -370,14 +370,17 @@ def of_display(mode: Mode, rig: Rig, *, demo: bool = False) -> list[Entry]:
     so it is not said there. Pure: between runs, never in a frame."""
     entries: list[Entry] = []
 
-    def mismatch(what: str, rigs: str, reported: str) -> None:
+    def mismatch(what: str, rigs: str, reported: str | None) -> None:
+        """`reported` None: the display reports none."""
+        report = (f"does not report its {what}" if reported is None
+                  else f"reports its {what} as {reported}")
         entries.append(Entry(MODE_MISMATCH, (
-            f"the display reports its {what} as {reported}, and the rig file says "
+            f"the display {report}, and the rig file says "
             f"{rigs}: the session runs in the mode the display reports, drawn and timed in it, "
             f"so check the panel's mode or the rig file (build E design §5.6)"), SESSION_KINDS))
 
-    def counted(n: int, unit: str) -> str:
-        return f"{n} {unit}" if n > 0 else "not reported"
+    def counted(n: int, unit: str) -> str | None:
+        return f"{n} {unit}" if n > 0 else None
 
     width, height = rig.pixels
     if (mode.width_px, mode.height_px) != (width, height):
@@ -385,7 +388,7 @@ def of_display(mode: Mode, rig: Rig, *, demo: bool = False) -> list[Entry]:
         if drawn == (width, height):
             # None reported (a test peer's region): drawn at the rig file's pixels.
             entries.append(Entry(MODE_MISMATCH, (
-                f"the display reports its resolution as not reported, and the rig file says "
+                f"the display does not report its resolution, and the rig file says "
                 f"{width} × {height} px: the session draws at the rig file's, so check the panel's "
                 f"mode or the rig file (build E design §5.6)"), SESSION_KINDS))
         else:

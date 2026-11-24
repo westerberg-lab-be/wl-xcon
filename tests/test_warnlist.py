@@ -266,10 +266,10 @@ def test_a_display_in_the_rig_files_mode_says_only_that_its_timing_is_unvalidate
 
 @pytest.mark.parametrize("change, rig_change, rigs, reported", [
     ({"width_px": 1920, "height_px": 1080}, {}, "3840 × 2160 px", "1920 × 1080 px"),
-    ({"width_px": 0, "height_px": 0}, {}, "3840 × 2160 px", "not reported"),
+    ({"width_px": 0, "height_px": 0}, {}, "3840 × 2160 px", None),
     ({"refresh_mhz": 144_000}, {}, "240 Hz", "144 Hz"),
     ({"bits": 8}, {}, "10 bits a channel", "8 bits a channel"),
-    ({"bits": 0}, {}, "10 bits a channel", "not reported"),
+    ({"bits": 0}, {}, "10 bits a channel", None),
     ({"panel": "DEL U2723QE"}, {"panel_identity": "AUS PG27UCDM 0123"}, "'AUS PG27UCDM 0123'",
      "'DEL U2723QE'"),
     ({"panel": None}, {"panel_identity": "AUS PG27UCDM 0123"}, "'AUS PG27UCDM 0123'", "none"),
@@ -277,13 +277,20 @@ def test_a_display_in_the_rig_files_mode_says_only_that_its_timing_is_unvalidate
 def test_each_mode_mismatch_is_a_warning_naming_both(change, rig_change, rigs, reported):
     """`display-mode-mismatch` (design §5.6: "a mismatch is a warning", the PI, 2026-10-07), one
     for each part of the mode that disagrees, its sentence naming the rig file's and the reported,
-    accepted in every kind."""
+    accepted in every kind. A part the display reports nothing for (`None` here) is said plainly,
+    "does not report its resolution", never "reports its resolution as not reported"."""
     from dataclasses import replace
 
     found = warnlist.of_display(_shown(**change), replace(RIG, **rig_change))
     (entry,) = [e for e in found if e.code == warnlist.MODE_MISMATCH]
     assert entry.code == "display-mode-mismatch" and entry.accepted_in == SESSION_KINDS
-    assert f"as {reported}, and the rig file says {rigs}" in entry.detail
+    if reported is None:
+        what = "resolution" if "width_px" in change else "bit depth"
+        assert entry.detail.startswith(
+            f"the display does not report its {what}, and the rig file says {rigs}:")
+        assert "not reported" not in entry.detail
+    else:
+        assert f"as {reported}, and the rig file says {rigs}" in entry.detail
     assert len(entry.detail) <= NOTE_LIMIT
     for kind in SESSION_KINDS:
         assert warnlist.refused([entry], kind) == []
