@@ -115,6 +115,7 @@ from wl_xcon.dio import Simulated as SimulatedCard
 from wl_xcon.geometry import NOMINAL_HALF_IPD_CM, Rig, stand_in_housings
 from wl_xcon.photometry import SRGB, Calibration
 from wl_xcon.record import XCON_DIRNAME
+from wl_xcon.viewport import viewports as _viewports
 from wl_xcon.taskd import (
     Demo, RunSpec, Session, SessionSpec, bounds_record, ended_said, start_rows,
 )
@@ -1288,6 +1289,9 @@ class Service:
                 subject_settings="" if settings_path is None else str(settings_path),
                 setup_warnings=tuple(setup),
                 demo=record,
+                # The setup's viewports, for the setting drawings' description alone (the setting
+                # drawings plan's Task 6): the stand-ins' rig draws the same panel.
+                viewports=_viewports(rig, geometry),
             ),
             card=card(),
             pump=pump(),

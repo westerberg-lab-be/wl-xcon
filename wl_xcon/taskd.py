@@ -46,6 +46,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar
 
+from wl_xcon import drawings as _drawings
 from wl_xcon import link as _link
 from wl_xcon import variation
 from wl_xcon.actor import Actor, to_map_or_none
@@ -604,6 +605,12 @@ class SessionSpec:
     #: Given by `wlx taskd`'s demo path alone (`Service._build`), which also gives the session
     #: its mouse (`Session.run_world`).
     demo: Demo | None = None
+    #: **The setup's viewports** (`viewport.viewports(rig, geometry)`: one, `both`, in direct view;
+    #: `left` and `right` through the stereoscope), for the setting drawings' description alone
+    #: (`Session.drawings`; the setting drawings plan's Task 6), never recorded: given by
+    #: `Service._build` and `wlx run`, each from the rig file it loaded. Empty when a caller built
+    #: the spec in code, as most tests do; the description then draws no panel.
+    viewports: tuple = ()
     #: Rates per second, not per frame (S9/simulate). Roughly: acquires fixation
     #: within a few hundred ms, saccades to a target at a plausible latency, and
     #: breaks fixation about once every twenty seconds of holding.
@@ -1636,6 +1643,20 @@ class Session:
     #: **The answers every frame carries** (`_publish`; `link.Telemetry.judged`): each asker's
     #: latest `link.Judged`, by asker, oldest answered first, at most `JUDGE_ASKERS`.
     _judgments: dict[str, _link.Judged] = field(init=False, default_factory=dict, repr=False)
+    #: **The run's description for the setting drawings** (`drawings.describe` of the run's task
+    #: with this session's viewports, allocation and geometry; the setting drawings plan's Task 6),
+    #: made at the first `_publish` after a run starts (`_describe_due`), between trials, never in
+    #: one, and on every frame from then (`link.Telemetry.drawings`). `None` before any run, and
+    #: for a task whose description raised, which the changes feed says once (`_describe`).
+    drawings: dict | None = field(init=False, default=None, repr=False)
+    #: Whether the next `_publish` makes the description: set as a run starts (`run`), cleared by
+    #: the publish that makes it.
+    _describe_due: bool = field(init=False, default=False, repr=False)
+    #: The last description made, `(task, viewports, description)`, kept by the task's identity
+    #: and the viewports, so the same task under the same viewports is never described twice.
+    _described: tuple | None = field(init=False, default=None, repr=False)
+    #: The task files whose description raised and was said on the changes feed: each once.
+    _undescribed: set = field(init=False, default_factory=set, repr=False)
     #: The last act `_revert` numbered, counted for the session: an act is only ever told apart
     #: from another offered with it.
     _act: int = field(init=False, default=0, repr=False)
@@ -7888,10 +7909,45 @@ class Session:
             self._judgments[asker] = answer
             while len(self._judgments) > JUDGE_ASKERS:
                 del self._judgments[next(iter(self._judgments))]
+        if self._describe_due:
+            # **The run's description, once, at its first frame** (the setting drawings plan's
+            # Task 6): at a boundary, as the judge is, never in a trial.
+            self._describe_due = False
+            self.drawings = self._describe()
         self.link.publish(
             _link.Telemetry.of(self, self._tally, self._scheduler, self._index,
-                               judged=tuple(self._judgments.values()))
+                               judged=tuple(self._judgments.values()), drawings=self.drawings)
         )
+
+    def _describe(self) -> dict | None:
+        """**The run's description for the setting drawings** (`drawings.describe`; the setting
+        drawings plan's Task 6): of the run's task, with this session's viewports
+        (`SessionSpec.viewports`), allocation and geometry; the last one again where the task is the
+        same object and the viewports the same (`_described`). **One that raises gives `None`**, the
+        run going on with no drawing, and one `warning` on the changes feed naming the error, once
+        for the task's file (`_undescribed`) -- the drawings are a display's, and no fault of
+        theirs stops a run."""
+        task, viewports = self._task, tuple(self.spec.viewports)
+        held = self._described
+        if held is not None and held[0] is task and held[1] == viewports:
+            return held[2]
+        try:
+            made = _drawings.describe(task, viewports, allocation=self.allocation,
+                                      geometry=self.spec.geometry)
+        except Exception as error:  # noqa: BLE001 -- a display's fault never stops a run
+            made = None
+            named = "" if self._run is None else self._run.task
+            if named not in self._undescribed:
+                self._undescribed.add(named)
+                try:
+                    why = f"{type(error).__name__}: {error}"
+                except Exception:  # noqa: BLE001 -- an error whose words cannot be read
+                    why = type(error).__name__
+                self._feed("warning", None, self.wall_now(),
+                           f"drawings-not-made: the drawings beside this task's settings could "
+                           f"not be made ({_printable(why)}), so none is shown; the run goes on")
+        self._described = (task, viewports, made)
+        return made
 
     def run(
         self,
@@ -8051,6 +8107,9 @@ class Session:
         # at this run's first boundary, as a live write always has.
         self._take(task)
         self._run = run
+        # **The run's description for the setting drawings is made at its first frame** (the
+        # setting drawings plan's Task 6; `_publish`, `_describe`), between trials, never in one.
+        self._describe_due = True
         # The starting values under the run's (`starts`, `given`, above). `wlx run`'s one run
         # fills its spec's own dict, as its values always were (`RunSpec.of`).
         if implied:

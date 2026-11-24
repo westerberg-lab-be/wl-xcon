@@ -305,7 +305,11 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: which, the trial it was judged before, its state, the warnings it would give and clear, and the
 #: sentence it would be refused with), each asker's latest on every frame, at most
 #: `taskd.JUDGE_ASKERS`. And a `judge` on the command socket (`Judge`), **not a command**: no `by`,
-#: no `cid`, never recorded, staged or fed. The build's later tasks add their fields to 24 before
+#: no `cid`, never recorded, staged or fed. **And the run's description for the setting drawings**
+#: (`Telemetry.drawings`; the plan's Task 6): names and structure, never values, made once as a run
+#: starts (`taskd.Session.drawings`), on every frame -- Task 5's measured verdict, *every frame*
+#: (docs/measurements/dev-machine/2026-11-24-drawings-size/) -- so a page that joins late has it.
+#: The build's later tasks add their fields to 24 before
 #: it is released. A reader of 23 refuses 24 and 24 refuses 23, by name, for all three shapes.
 SCHEMA = 24
 
@@ -1562,9 +1566,18 @@ class Telemetry:
     #: first, at most `taskd.JUDGE_ASKERS`, on every frame until that asker's next replaces it, so
     #: latest-wins telemetry never loses one. `()` by default: no draft asked.
     judged: tuple = ()
+    #: **The run's description for the setting drawings** (schema 24; the setting drawings design's
+    #: §5.1, its plan's Task 6; `drawings.describe`, made by `taskd.Session.drawings` once as a run
+    #: starts): the run's task's settings' drawings by name and structure, never values, which come
+    #: from `params` and `staged`. On every frame, Task 5's measured verdict (*every frame*;
+    #: docs/measurements/dev-machine/2026-11-24-drawings-size/), the page's fragment diff sending it
+    #: once per change. A mapping with a whole-number `version`, else `None`: before a run, and for
+    #: a task whose description could not be made (the changes feed says why).
+    drawings: dict | None = None
 
     @classmethod
-    def of(cls, session, tally, scheduler, index: int, judged: tuple = ()) -> "Telemetry":
+    def of(cls, session, tally, scheduler, index: int, judged: tuple = (),
+           drawings: dict | None = None) -> "Telemetry":
         """Assemble one trial boundary's telemetry, read and never recomputed.
 
         `session`, `tally` and `scheduler` are deliberately untyped. Later in this
@@ -1815,6 +1828,9 @@ class Telemetry:
             # The setting drawings build's Task 3 (schema 24): the answers `Session._publish`
             # handed in, never read from the session here, since answering one is its to do.
             judged=tuple(judged),
+            # The setting drawings build's Task 6 (schema 24): the run's description, handed in by
+            # `Session._publish`, as its answers are.
+            drawings=drawings,
         )
 
 
@@ -2289,6 +2305,8 @@ def _telemetry_out(telemetry: Telemetry) -> dict:
                     "state": answer.state, "new": list(answer.new),
                     "cleared": list(answer.cleared), "refused": answer.refused}
                    for answer in telemetry.judged],
+        # The run's description for the setting drawings (schema 24; the build's Task 6).
+        "drawings": telemetry.drawings,
     }
 
 
@@ -2685,6 +2703,19 @@ def _judged_in(data: object) -> tuple:
     return tuple(answers)
 
 
+def _drawings_in(data: object) -> dict | None:
+    """**The run's description off the wire** (`Telemetry.drawings`; schema 24): a mapping with a
+    whole-number `version` (not a `bool`), as made; anything else reads as none, never a malformed
+    frame -- the drawings are a display's, read by the page alone, and a frame's welfare numbers
+    are shown whatever its description holds."""
+    if not isinstance(data, dict):
+        return None
+    version = data.get("version")
+    if isinstance(version, bool) or not isinstance(version, int):
+        return None
+    return data
+
+
 def _pooled_in(data: dict | None) -> Pooled | None:
     """The trainer's panel's pool off the wire (schema 20), each field read by name."""
     if data is None:
@@ -2812,6 +2843,7 @@ def _telemetry_from(data: dict) -> Telemetry:
         groups=_groups_in(data["groups"]),
         withdrawals=_cids_of(data["withdrawals"]),
         judged=_judged_in(data["judged"]),
+        drawings=_drawings_in(data["drawings"]),
     )
 
 

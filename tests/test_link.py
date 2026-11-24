@@ -4633,3 +4633,46 @@ def test_judged_round_trips_in_telemetry():
             decode(msgpack.packb({**data, "judged": [bad]}, use_bin_type=True))
     with pytest.raises(FrameError):
         decode(msgpack.packb({**data, "judged": {"a": 1}}, use_bin_type=True))
+
+
+# --- the setting drawings' description on every frame (the setting drawings plan's Task 6) -----
+
+
+def _description() -> dict:
+    """A small description of `drawings.describe`'s shape (its top-level keys, a nested list and
+    dict, a float, a `None`, a non-ASCII word): what the frame carries, never read here."""
+    return {"version": 1, "key": "0123456789abcdef:01234567",
+            "drawings": {"fix_hold": ["timeline", "distribution"]},
+            "labels": {"fix_hold": "Hold on the dot — °"},
+            "screen": {"viewports": [{"eye": "both", "distance_cm": 57.0,
+                                      "ahead_cm": [0.0, -1.5]}], "background": "#000000"},
+            "plan": None, "estimate": {"codes": ["crowded-array"], "relations": []}}
+
+
+def test_drawings_round_trip_in_telemetry():
+    """Task 5's verdict, *every frame* (its measurement, docs/measurements/dev-machine/
+    2026-11-24-drawings-size/): the run's description rides each frame as `Telemetry.drawings`
+    and crosses the wire as made, under schema 24 with `judged`; none by default."""
+    sent = replace(_telemetry(), drawings=_description())
+
+    assert _telemetry().drawings is None
+    assert decode(encode(_telemetry())).drawings is None
+    assert decode(encode(sent)).drawings == _description()
+    assert decode(encode(sent)) == sent
+
+
+def test_a_drawings_field_that_is_no_dict_reads_none():
+    """A `drawings` that is no description -- not a mapping, or one without a whole-number
+    `version` -- reads as none, never a malformed frame: the drawings are a display's, and a frame's
+    welfare numbers must still be shown. A frame without the field at all is malformed, as any
+    schema-24 field's absence is."""
+    import msgpack
+
+    data = msgpack.unpackb(encode(replace(_telemetry(), drawings=_description())), raw=False)
+    for bad in ([1, 2], "drawings", 3, True, {"key": "k"}, {"version": "1"}, {"version": True},
+                {"version": 1.0}):
+        assert decode(msgpack.packb({**data, "drawings": bad}, use_bin_type=True)).drawings is None
+    assert decode(msgpack.packb(data, use_bin_type=True)).drawings == _description()
+    with pytest.raises(FrameError):
+        decode(msgpack.packb({k: v for k, v in data.items() if k != "drawings"},
+                             use_bin_type=True))

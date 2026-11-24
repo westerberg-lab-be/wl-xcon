@@ -37,7 +37,8 @@ def test_the_tool_writes_both_setups_and_a_verdict(tmp_path):
         assert set(got) == {"description", "frame_without", "frame_with"}
         assert got["description"] > 0
         assert got["frame_with"] > got["frame_without"] > 0
-        assert got["frame_with"] >= got["frame_without"] + got["description"]
+        # Less the nil `drawings` holds in the frame without one (`Telemetry.drawings`, Task 6).
+        assert got["frame_with"] >= got["frame_without"] + got["description"] - 1
 
     timings = list(csv.DictReader((tmp_path / "timings.csv").read_text().splitlines()))
     assert {(r["setup"], r["variant"]) for r in timings} == {

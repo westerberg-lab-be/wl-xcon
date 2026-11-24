@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import fnmatch
 import html
+import json
 import re
 import time
 import tomllib
@@ -921,6 +922,9 @@ def test_every_telemetry_string_is_escaped():
     """Review Focus 2: every string a frame carries -- and the refusal `wlx serve`
     adds -- is text on the page, in an element or an attribute, and never markup."""
     evil = frame(
+        # The setting drawings' description and the rows' values, JSON in their data blocks (the
+        # setting drawings plan's Task 6): each holds EVIL, which reads back whole.
+        drawings={"version": 1, "key": EVIL, "labels": {EVIL: EVIL}},
         session_id=EVIL,
         subject=EVIL,
         block=EVIL,
@@ -968,9 +972,107 @@ def test_every_telemetry_string_is_escaped():
     ) + "".join(fragments(evil_idle, view()).values())
     assert "no session kind accepts this" in text and "could not be listed" in text
 
-    assert "<script" not in text
+    # The two data blocks are the only `<script`s, each holding no `<` at all (`_DATA_BLOCK`), and
+    # each gives EVIL back as the JSON it is.
+    shown = fragments(evil, view(rejected=EVIL))
+    # The evil frame's two and the paying frame's values; the idle frame has none.
+    assert len(_DATA_BLOCK.findall(text)) == 3
+    assert _data(shown["drawings"], "drawings-data")["labels"] == {EVIL: EVIL}
+    values = _data(shown["drawing-values"], "drawing-values-data")
+    assert values["in_force"][EVIL] == EVIL and values["rows"][EVIL]["unit"] == EVIL
+    assert values["waiting"] == {EVIL: 0.2}
+    assert "<script" not in _without_data(text)
     assert EVIL not in text
     assert html.escape(EVIL, quote=True) in text
+
+
+#: **The page's two data blocks** (the setting drawings plan's Task 6): JSON in `<script
+#: type="application/json">`, which no browser runs, matched whole and holding no `<` at all, so
+#: any `<script` the text keeps beside them is markup.
+_DATA_BLOCK = re.compile(
+    r'<script type="application/json" id="(?:drawings-data|drawing-values-data)">[^<]*</script>')
+
+
+def _without_data(text: str) -> str:
+    """`text` without the page's two data blocks (`_DATA_BLOCK`)."""
+    return _DATA_BLOCK.sub("", text)
+
+
+def _data(fragment: str, element: str) -> object:
+    """The JSON a data block holds, the block being exactly one, with `element` its id."""
+    opener, closer = f'<script type="application/json" id="{element}">', "</script>"
+    assert fragment.startswith(opener) and fragment.endswith(closer), fragment[:80]
+    assert _DATA_BLOCK.fullmatch(fragment), "a data block holds a < of its own"
+    return json.loads(fragment[len(opener):-len(closer)])
+
+
+def test_the_drawings_fragment_is_json_that_cannot_close_its_script():
+    """**Markup cannot leave a data block** (the setting drawings plan's Task 6): the description
+    and the values are JSON in `<script type="application/json">`, with `<`, `>`, `&` and the two
+    line separators JavaScript once read as line ends (U+2028, U+2029) as `\\u` escapes and every
+    other non-ASCII character too (`ensure_ascii`, for Safari): a label holding `</script><b>`
+    closes nothing, and `json.loads` gives it back whole. With no description the fragment is
+    empty, and before any frame both are."""
+    label = "</script><b>bold</b>\u2028\u2029 & <!-- \u00b0"
+    parts = fragments(frame(drawings={"version": 1, "key": "k:v", "labels": {"fix_hold": label}},
+                            params=(ParamRow("fix_hold", "s", 0.1, 1.0, 0.3, False,
+                                             label=label),)), view())
+
+    for key, element in (("drawings", "drawings-data"), ("drawing-values", "drawing-values-data")):
+        text = parts[key]
+        assert text.lower().count("</script") == 1 and text.endswith("</script>"), key
+        assert text.isascii() and "<b>" not in text and "&" not in text, key
+        assert "\u2028" not in text and "\u2029" not in text, key
+    assert _data(parts["drawings"], "drawings-data")["labels"]["fix_hold"] == label
+    assert _data(parts["drawing-values"], "drawing-values-data")["rows"]["fix_hold"]["label"] == label
+    said = web._json_script({"b": [1, None], "a": "<>&\u2028\u2029"}, "x")
+    assert said == ('<script type="application/json" id="x">'
+                    '{"a":"\\u003c\\u003e\\u0026\\u2028\\u2029","b":[1,null]}</script>')
+    assert fragments(frame(), view())["drawings"] == ""
+    assert fragments(None, view())["drawings"] == fragments(None, view())["drawing-values"] == ""
+
+
+def test_drawing_values_come_from_the_rows():
+    """**The values a drawing reads** (`_drawing_values`; the setting drawings plan's Call 7), from
+    the frame's rows and what waits: each setting's value in force, the value waiting for the next
+    trial where one does (a value or a choice, never a draw's words nor a hand-back to nothing),
+    the draw in force (`ParamRow.shape`), and what its box says of it -- its plain name (its name
+    where it has none), unit, whole, percent, step, whether it is a ceiling and whether each trial
+    draws it."""
+    shape = {"shape": "uniform", "numbers": {"low": 0.2, "high": 0.4}, "values": None,
+             "weights": None, "by": "task"}
+    jake = Box("jake")
+    shown = frame(
+        params=(ParamRow("fix_window", "deg", 0.5, 5.0, 2.0, False, label="Fixation window",
+                         step=0.1),
+                ParamRow("fix_hold", "s", 0.1, 1.0, 0.3, False, source="draw",
+                         draw="uniform from 0.2 to 0.4", shape=shape, label="Hold"),
+                ParamRow("set_size", "", 1.0, 36.0, 8.0, False, whole=True, step=1.0),
+                ParamRow("distractor_fraction", "", 0.0, 1.0, 0.5, False, percent=True),
+                ParamRow("fix_look", "", None, None, "disc", False, choices=("disc", "ring")),
+                ParamRow("gap", "s", 0.0, 1.0, 0.2, False),
+                ParamRow("reward_correct", "mL", 0.0, 0.4, 0.15, True)),
+        staged=(Staged("fix_window", 2.0, 1.5, jake, False),
+                Staged("fix_hold", "uniform from 0.2 to 0.4", "uniform from 0.3 to 0.5", jake,
+                       False, "range"),
+                Staged("fix_look", "disc", "ring", jake, False),
+                Staged("gap", 0.4, None, jake, False, "hand_back", (), True, "draw")))
+
+    values = web._drawing_values(shown)
+
+    assert set(values) == {"in_force", "waiting", "shapes", "rows"}
+    assert values["in_force"]["fix_window"] == 2.0 and values["in_force"]["fix_look"] == "disc"
+    assert values["waiting"] == {"fix_window": 1.5, "fix_look": "ring"}
+    assert values["shapes"]["fix_hold"] == shape and values["shapes"]["fix_window"] is None
+    rows = values["rows"]
+    assert rows["fix_window"] == {"label": "Fixation window", "unit": "deg", "whole": False,
+                                  "percent": False, "step": 0.1, "ceiling": False,
+                                  "drawn": False}
+    assert rows["reward_correct"]["ceiling"] is True
+    assert rows["fix_hold"]["drawn"] is True and rows["fix_hold"]["label"] == "Hold"
+    assert rows["set_size"]["whole"] is True and rows["set_size"]["label"] == "set_size"
+    assert rows["distractor_fraction"]["percent"] is True
+    assert _data(fragments(shown, view())["drawing-values"], "drawing-values-data") == values
 
 
 # --- the page (Task 8) --------------------------------------------------------------
@@ -1008,7 +1110,9 @@ def test_the_one_script_carries_the_nonce_and_nothing_loads_from_elsewhere():
     2026-09-26), and the page names no other host at all."""
     document = _document()
 
-    assert document.count("<script") == 1
+    # One script runs; beside it, the two data blocks no browser runs (`_DATA_BLOCK`).
+    assert _without_data(document).count("<script") == 1
+    assert len(_DATA_BLOCK.findall(document)) == 1, "the values; the frame has no description"
     assert '<script nonce="n0nce">' in document
     assert "<link" not in document
     assert "http://" not in document and "https://" not in document
@@ -1438,7 +1542,7 @@ def test_every_control_string_is_escaped():
 
     text = "".join(fragments(evil, view()).values())
 
-    assert "<script" not in text
+    assert "<script" not in _without_data(text)
     assert EVIL not in text
 
 
@@ -2279,7 +2383,7 @@ def test_every_string_the_session_panes_show_is_escaped():
     )
 
     text = "".join(parts.values()) + "".join(idle_parts.values())
-    assert "<script" not in text
+    assert "<script" not in _without_data(text)
     assert EVIL not in text
 
 

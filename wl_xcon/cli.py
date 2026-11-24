@@ -37,6 +37,7 @@ from wl_xcon.photometry import SRGB, Calibration, read_calibration
 from wl_xcon.actor import Actor, Box
 from wl_xcon.task import Block, Condition, Task, Trial
 from wl_xcon.variation import expanded
+from wl_xcon.viewport import viewports as _viewports
 from wl_xcon.welfare import Deployment
 
 
@@ -2205,6 +2206,8 @@ def main(argv: list[str] | None = None) -> int:
                         session_kind=args.session_kind,
                         calibration=calibration,
                         rig_config=str(args.rig),
+                        # The setup's viewports, for the setting drawings' description alone.
+                        viewports=_viewports(rig, geometry),
                         # None read in direct view, whatever was given (XC-352's H4).
                         subject_settings=(
                             "" if args.subject_settings is None or args.view == "direct"

@@ -19,7 +19,11 @@ published at the run's third boundary as `link.encode` writes it; and of the sam
 description packed as one more field, `drawings`, which is what Task 6's field would be. Then
 `--repeats` timings, interleaved so drift lands on both variants, of `link.encode` followed by
 `link.decode` on that frame, without and with the field (`decode` reads the fields it knows by
-name and ignores the extra key, so the "with" decode does unpack the description). The added time
+name and ignores the extra key, so the "with" decode does unpack the description). **Since Task 6
+built the field** (`Telemetry.drawings`), "without" is the frame with `drawings` `None` (its nil
+the one byte the field then costs) and "with" the same frame carrying the description, each
+through `link.encode` and `link.decode` as the wire does; the results committed at Task 5 were
+taken before, by the script copy beside them. The added time
 is the 99th percentile (nearest rank, rounded up) of the "with" repeats minus that of the
 "without" ones.
 
@@ -167,19 +171,21 @@ def measure_setup(setup: str, rig, checkout: Path, repeats: int) -> tuple[list[d
     import msgpack
 
     with tempfile.TemporaryDirectory() as folder:
-        frame = frame_of(setup, rig, checkout, Path(folder))
+        published = frame_of(setup, rig, checkout, Path(folder))
     description = describe_of(setup, rig, checkout)
     description_bytes = len(msgpack.packb(description, use_bin_type=True))
+    # The frame without a description, and the same frame with this setup's (`Telemetry.drawings`,
+    # Task 6's field; the session here is built with no viewports, so its own is not this one).
+    frame = replace(published, drawings=None)
+    carried = replace(published, drawings=description)
     without = link.encode(frame)
 
     def encode_with() -> bytes:
-        body = link._telemetry_out(frame)
-        body["drawings"] = description
-        return msgpack.packb(body, use_bin_type=True)
+        return link.encode(carried)
 
     with_bytes = encode_with()
-    # The field must not stop `decode` reading the frame: the same frame comes back.
-    if link.decode(with_bytes) != link.decode(without):
+    # Each comes back as sent.
+    if link.decode(with_bytes) != carried or link.decode(without) != frame:
         raise RuntimeError("the frame with the description decoded to a different frame")
     sizes = [{"setup": setup, "measure": "description", "bytes": description_bytes},
              {"setup": setup, "measure": "frame_without", "bytes": len(without)},

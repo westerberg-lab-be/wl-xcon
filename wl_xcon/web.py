@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import html
 import dataclasses
+import json
 import math
 import re
 import string
@@ -135,7 +136,10 @@ class SignIn:
 
 
 #: Every fragment `fragments` renders, in page order. Each is the inner HTML of the
-#: element with that id; the page's script swaps them by the same id.
+#: element with that id; the page's script swaps them by the same id. **The last two are data,
+#: never shown** (the setting drawings plan's Task 6): `drawings`, the run's description in
+#: `<script type="application/json" id="drawings-data">`, and `drawing-values`, the rows' values
+#: in `id="drawing-values-data"` (`_json_script`), each in a `hidden` holder.
 FRAGMENT_IDS = (
     "demo-tag",
     "state",
@@ -170,6 +174,8 @@ FRAGMENT_IDS = (
     "dn-demo",
     "dn-subject",
     "dn-warnings",
+    "drawings",
+    "drawing-values",
 )
 
 # --- a demo (demo mode §4; its plan's Task 9) ---------------------------------------------------
@@ -4361,6 +4367,61 @@ def _idle(frame: Idle, view: View) -> dict[str, str]:
     return panes
 
 
+#: **What a JSON data block escapes beyond `ensure_ascii`** (`_json_script`): `<`, `>` and `&`, so
+#: no `</script`, `<!--` or entity can end or bend the block, and U+2028 and U+2029, which
+#: `ensure_ascii` already escapes, written here so a change to it cannot let them through.
+_JSON_SCRIPT_ESCAPES = (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"),
+                        ("\u2028", "\\u2028"), ("\u2029", "\\u2029"))
+
+
+def _json_script(data: object, element_id: str) -> str:
+    """**`data` as a JSON data block** (the setting drawings plan's Task 6, Calls 7 and 8):
+    `<script type="application/json" id=element_id>`, which no browser runs and the page reads by
+    its `textContent`, holding `json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(",",
+    ":"))` -- ASCII alone, every other character a `\\u` escape, for Safari -- with `<`, `>`, `&`,
+    U+2028 and U+2029 as `\\u` escapes too (`_JSON_SCRIPT_ESCAPES`), so the block holds no `<` at
+    all and nothing in it can close it. The same JSON, read back."""
+    text = json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    for character, escape in _JSON_SCRIPT_ESCAPES:
+        text = text.replace(character, escape)
+    return f'<script type="application/json" id="{_e(element_id)}">{text}</script>'
+
+
+def _waiting_value(change, row) -> bool:
+    """Whether a waiting change's `now` is a value the setting takes at the next trial: a number,
+    or a word among its row's choices -- never a draw's words (a live range, a person's draw, a
+    revert's of either), a position's words, nor a hand-back's `None` (its conditions or its draw
+    giving it again)."""
+    now = change.now
+    if change.kind in ("range", "form") or now is None or isinstance(now, bool):
+        return False
+    if isinstance(now, (int, float)):
+        return math.isfinite(now)
+    return row is not None and now in row.choices
+
+
+def _drawing_values(frame) -> dict:
+    """**The values the setting drawings read** (the setting drawings plan's Task 6, Call 7), from
+    the frame's rows (`ParamRow`) and what waits (`Staged`), formatting nothing: `in_force`, each
+    setting's value by name; `waiting`, the value waiting for the next trial where one does
+    (`_waiting_value`; the last offered wins, as the summary's `staged` does); `shapes`, the draw
+    in force (`ParamRow.shape`) or `None`; and `rows`, what its box says of it -- `label` (its
+    plain name, else its name), `unit`, `whole`, `percent`, `step`, `ceiling` (a welfare ceiling's,
+    `bounded`) and `drawn` (each trial gives it a value, `_drawn`)."""
+    rows = {row.name: row for row in frame.params}
+    latest = {change.name: change for change in frame.staged}
+    return {
+        "in_force": {name: row.value for name, row in rows.items()},
+        "waiting": {name: change.now for name, change in latest.items()
+                    if _waiting_value(change, rows.get(name))},
+        "shapes": {name: row.shape for name, row in rows.items()},
+        "rows": {name: {"label": row.label or name, "unit": row.unit, "whole": row.whole,
+                        "percent": row.percent, "step": row.step, "ceiling": row.bounded,
+                        "drawn": _drawn(row)}
+                 for name, row in rows.items()},
+    }
+
+
 def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
     """Every pane of the page for one frame, keyed by the id of the element each one
     fills (`FRAGMENT_IDS`, in that order). `frame` is `None` before any has arrived,
@@ -4401,6 +4462,12 @@ def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
         "dn-demo": "",
         "dn-subject": _options((), "no animal offered"),
         "dn-warnings": "",
+        # The setting drawings' data (the setting drawings plan's Task 6): the run's description,
+        # none before a run or where it could not be made, and the rows' values.
+        "drawings": ("" if frame is None or frame.drawings is None
+                     else _json_script(frame.drawings, "drawings-data")),
+        "drawing-values": ("" if frame is None
+                           else _json_script(_drawing_values(frame), "drawing-values-data")),
     }
 
 
@@ -9103,6 +9170,7 @@ def page(
     <div class="end"><button class="btn" id="dn-cancel" type="button">cancel</button><button class="btn primary" id="dn-ok" type="button"{off}>open session</button></div>
   </div>
 </div>
+<div id="drawings" hidden>{p['drawings']}</div><div id="drawing-values" hidden>{p['drawing-values']}</div>
 <div class="drafts glass" id="drafts" role="status" aria-label="edits not sent" hidden><span class="say" id="drafts-say"></span><button class="btn small" id="drafts-discard" type="button">Discard all</button><button class="btn small primary" id="drafts-apply" type="button">Apply all</button></div>
 <div class="scrim" id="gone" role="dialog" aria-modal="true" aria-labelledby="gone-h" hidden>
   <div class="dialog glass">
