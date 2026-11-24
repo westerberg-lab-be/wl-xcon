@@ -1079,7 +1079,23 @@ wrapped in `display.Paced`, which on a frame whose screen changed resolves it on
 (`screen.Resolver`, each stimulus's items and each color's light kept for the trial; XC-315) and
 publishes its layout to the display process's region, writes each frame into its seqlock block and
 waits for its tick; a frame with no change builds nothing. A display that stalls past `STALL_S` or
-refuses a layout ends the trial as `Outcome.FAULT` (`run.Fault`). `display.NoOp`, every simulated
+refuses a layout ends the trial as `Outcome.FAULT` (`run.Fault`). **Since Task 9 a display that dies
+pauses the session, and its return resumes it** (the design's §5.7 and §9 item 3, the PI's "Resume by
+itself"): a trial that ended `FAULT` because the display failed (a stall, a region gone; never a
+layout refused as too large, `display.Paced.failed`), or a boundary that finds it dead, between trials
+or at a run's start, pauses the session at that boundary as the rig itself, `actor.System("display")`
+(`taskd.SYSTEM_DISPLAY`, the record's `{"kind": "system", "name": "display"}`, accepted by
+wl-preproc as written on 2026-11-24): `PAUSE` strobed, or the `pause unmarked` warning accepted by the
+rig. Each pass of the paused loop asks, from its per-pass `publish` (the plan's Call 6, so the
+welfare-listed `Session._hold` keeps its bytes), whether the display is alive at the rate the run began
+on (its mode read afresh, `warnlist.REFRESH_WITHIN`), and resumes the session as the rig when it is,
+`RESUME` strobed; back at another rate it stays paused, saying both. `_ends` is asked on every pass as
+before, so the out-of-cage limit and a scheduled stop end a session the rig paused. A person's resume
+while the display is not back is refused with a sentence, and a person's pause during the rig's makes
+the pause the person's (a `pause` row by the person, `event_code` null), never resumed by the display;
+no console can send as the rig (`link._actor` refuses a system actor). This changes what the
+welfare-listed paused loop does, and goes to the PI's numbered welfare review before merge.
+`display.NoOp`, every simulated
 session's display unless it is given another, resolves nothing and shows every frame on time; the
 display's late refreshes reach telemetry at each boundary (`Telemetry.display`, schema 24). **Since
 Task 7 a session runs at its display's reported rate**: the display writes the output's mode into its

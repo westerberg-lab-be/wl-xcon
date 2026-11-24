@@ -3662,11 +3662,24 @@ def _actor(by: object, name: str) -> Actor:
     is refused rather than recorded as written by nobody. **A bare string is refused
     too**: since b2b a name with nothing to say what kind it is is not an actor. `name`
     is what the refusal is filed under -- the parameter for a setting, the command's
-    kind otherwise."""
+    kind otherwise.
+
+    **A command sent as the rig itself is refused** (`actor.System`; build E's Task 9): only the
+    rig acts as the system -- its automatic pause and resume around a display that died -- and it
+    never does so over the wire, so a console that sends as it is refused, and its refusal names
+    nobody (`_sender`'s rule)."""
     try:
         who = actors.from_map(by)
     except actors.NotAnActor:
         who = None
+    if isinstance(who, actors.System):
+        raise CommandRefused(
+            name,
+            None,
+            f"a {name!r} command says it was sent by {who}, and only the rig itself acts as the "
+            f"system, never over the link: a console sends as a box or a wl.works member, so it "
+            f"is refused",
+        )
     if who is None or not who.name.strip():
         raise CommandRefused(
             name,
@@ -3681,10 +3694,13 @@ def _actor(by: object, name: str) -> Actor:
 def _sender(by: object) -> Actor | None:
     """Who a malformed command said it was from, when it said so readably, for its
     refusal's row; `None` otherwise. **Under `_actor`'s rule**: a blank box name, which
-    `actor.from_map` reads because a record can hold one, names nobody here."""
+    `actor.from_map` reads because a record can hold one, names nobody here, and so does the rig
+    itself (`actor.System`), which never sends a command."""
     try:
         who = actors.from_map(by)
     except actors.NotAnActor:
+        return None
+    if isinstance(who, actors.System):
         return None
     return who if who.name.strip() else None
 

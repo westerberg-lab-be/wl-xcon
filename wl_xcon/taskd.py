@@ -49,7 +49,7 @@ from wl_xcon import display as _display
 from wl_xcon import link as _link
 from wl_xcon import shm as _shm
 from wl_xcon import variation
-from wl_xcon.actor import Actor, to_map_or_none
+from wl_xcon.actor import Actor, System, to_map_or_none
 from wl_xcon.bounds import Bounds, Exceeded, _finite
 from wl_xcon.check import (
     IMPOSSIBLE, PAST_LIMIT, _among, _outside, _staircase_levels, _whole_numbers,
@@ -109,7 +109,7 @@ from wl_xcon.task import (
     Background, Distribution, Factorial, Listed,
 )
 from wl_xcon.variation import easier
-from wl_xcon.warnlist import PAUSE_UNMARKED, Entry, of_findings, sentence
+from wl_xcon.warnlist import PAUSE_UNMARKED, REFRESH_WITHIN, Entry, of_findings, sentence
 from wl_xcon.welfare import (
     OUT_OF_CAGE,
     WARN_WITHIN_DEFAULT,
@@ -127,6 +127,17 @@ from wl_xcon.welfare import (
 #: only how long a paused session goes between frames, and between limit checks,
 #: when nothing arrives. A responsiveness choice, not a measurement of this system.
 PAUSE_HOUSEKEEPING_S = 0.5
+
+#: **The rig itself, as the display process** (`actor.System`; build E's Task 9; its design §5.7 and
+#: §9 item 3, the PI's "Resume by itself" of 2026-11-20): who pauses a session whose display died --
+#: a trial that ended `FAULT` on it, or a boundary that found it dead -- and who resumes it when the
+#: display is back in the session's mode. Accepted by wl-preproc as written, 2026-11-24.
+SYSTEM_DISPLAY = System("display")
+
+#: **What a person's resume is told while the display is down and the pause is the rig's** (build E's
+#: Call 7; Review Focus 2): refused, since the next trial would only fault, and the session goes on
+#: by itself once the display is back.
+DISPLAY_NOT_BACK = "the display process is not back; the session resumes by itself when it is"
 
 #: **What the changes feed says while a demo run's next trial waits for its page's pointer**
 #: (`pointer.Worlds.waiting`; demo mode's Task 10, every trial since the whole-build review's I3),
@@ -1626,6 +1637,11 @@ class Session:
     #: between runs nothing is paused (`_after_service_run`; the b3a-1 final review,
     #: Minor 3). Published as `Telemetry.paused_at`.
     paused_at: float | None = field(init=False, default=None)
+    #: **Whether the pause is the rig's own** (`SYSTEM_DISPLAY`; build E's Task 9): set by the
+    #: automatic pause when the display died, cleared by a resume -- the rig's own, when the display
+    #: is back in the session's mode -- and **by a person's pause during it, which makes the pause
+    #: the person's** (Review Focus 2), so it never resumes by itself.
+    system_paused: bool = field(init=False, default=False)
     #: The consoles' changes feed: the last `link.CONTROL_HISTORY` control events as
     #: `(kind, by, at, said)`, oldest first, `by` an `Actor`, or `None` for a mark's
     #: stamp -- see `controls`.
@@ -1668,6 +1684,12 @@ class Session:
     _late_session: int = field(init=False, default=0, repr=False)
     _unread_last_trial: int = field(init=False, default=0, repr=False)
     _unread_session: int = field(init=False, default=0, repr=False)
+    #: **The last trial's display failed** (`display.Paced.failed`): the next boundary pauses the
+    #: session as the rig (`SYSTEM_DISPLAY`), whether or not the display is back by then.
+    _display_failed: bool = field(init=False, default=False, repr=False)
+    #: The refresh, in mHz, of a display back in another mode that the changes feed has said while
+    #: this pause lasts, so each pass of the paused loop does not say it again.
+    _other_mode_said: object = field(init=False, default=None, repr=False)
 
     def __post_init__(self) -> None:
         kind_named(self.spec.session_kind)
@@ -3592,7 +3614,14 @@ class Session:
         refusal** (the PI, 2026-10-11, XC-352's D5; refused until then): the recording
         shows an unexplained gap, `controls.jsonl` says when the pause began and ended,
         and the warning, on the changes feed, is accepted into `warnings.jsonl` by who
-        paused, once a session."""
+        paused, once a session.
+
+        **The rig pauses as `SYSTEM_DISPLAY`** when its display died (build E's Task 9), as a
+        person does: `PAUSE` strobed, the row by the rig, `PAUSE_UNMARKED` accepted by it. **A
+        person's pause during the rig's makes the pause the person's** (Review Focus 2; the
+        controller's ruling, wl-preproc's answer of 2026-11-24, point 4): a `pause` row by the
+        person, `event_code` null and nothing strobed, since the rig's `PAUSE` already marks where
+        the gap began; the session no longer resumes by itself."""
         if self.stopped_because:
             self._refuse(
                 "pause",
@@ -3602,6 +3631,15 @@ class Session:
             )
             return
         if self.paused_at is not None:
+            if self.system_paused and not isinstance(by, System):
+                self.system_paused = False
+                self._control(
+                    "pause", by,
+                    f"paused at trial {index}: the pause the rig made when its display process "
+                    f"died is now {by}'s, and the session no longer resumes by itself when the "
+                    f"display is back",
+                    index, event_code=None)
+                return
             self._refuse(
                 "pause",
                 by,
@@ -3612,8 +3650,15 @@ class Session:
         missing = [name for name, code in codes.items() if code is None]
         if codes["PAUSE"] is not None:
             self.card.emit(codes["PAUSE"])
+        rig = isinstance(by, System)
+        self.system_paused = rig
+        self._other_mode_said = None
         self.paused_at = self._control(
-            "pause", by, f"paused at trial {index}", index, event_code=codes["PAUSE"]
+            "pause", by,
+            f"paused at trial {index}" + (": the display process died, and the session resumes "
+                                          "by itself when it is back in the session's mode"
+                                          if rig else ""),
+            index, event_code=codes["PAUSE"]
         )
         if missing:
             entry = Entry(PAUSE_UNMARKED, (
@@ -3634,7 +3679,12 @@ class Session:
         boundary regardless, and a resume here would strobe `RESUME`, write a
         "resumed" row for a pause that never ended, and clear `paused_at` on a
         session `_hold`'s field contract says should keep it, as the truth of how
-        it ended (Important review item 1)."""
+        it ended (Important review item 1).
+
+        **A person's resume while the display is not back in the session's mode is refused**
+        (build E's Call 7; Review Focus 2), with the sentence, whoever paused: the next trial would
+        only fault. The rig's own resume (`SYSTEM_DISPLAY`) is made by the paused loop's per-pass
+        `publish` once the display is back (`_display_resume`)."""
         if self.stopped_because:
             self._refuse(
                 "resume",
@@ -3645,16 +3695,66 @@ class Session:
         if self.paused_at is None:
             self._refuse("resume", by, "the session is not paused; this resume changes nothing")
             return
+        rig = isinstance(by, System)
+        if not rig:
+            down, _ = self._display_not_back()
+            if down is not None:
+                self._refuse("resume", by, down)
+                return
         code = self._code("RESUME")
         if code is not None:
             # Strobed when the allocation has it; otherwise the pause's warning said so (D5).
             self.card.emit(code)
         held = self.wall_now() - self.paused_at
         self.paused_at = None
+        self.system_paused = False
+        self._other_mode_said = None
         self._control(
-            "resume", by, f"resumed after {_clock(held)} paused", index,
-            event_code=code, paused_s=held,
+            "resume", by,
+            f"resumed after {_clock(held)} paused" + (": the display process is back in the "
+                                                      "session's mode" if rig else ""),
+            index, event_code=code, paused_s=held,
         )
+
+    def _display_not_back(self) -> tuple[str | None, int | None]:
+        """**Whether the display is back in the session's mode** (build E's Task 9; Task 7's concern
+        3): `(None, None)` when it is alive and refreshing at the rate the run began on (within
+        `warnlist.REFRESH_WITHIN`, as a mode mismatch is judged); else why not, as a sentence, with
+        the refresh (mHz) of a display back in another mode, `None` for one not back at all. A
+        display back is asked its mode afresh: a restarted one is a new region with its own mode
+        section, attached and given the layout again as it is asked (`display.Display`). Asked
+        between trials and in the paused loop, never in a frame."""
+        client = self.display
+        down = (DISPLAY_NOT_BACK if self.system_paused
+                else "the display process is not back; resume once it is")
+        if not client.alive():
+            return down, None
+        try:
+            now = client.mode()
+        except (_shm.RegionRefused, _shm.Unsupported, _display.Unwired):
+            return down, None
+        was = self._display_mode
+        if was is None or abs(now.refresh_mhz - was.refresh_mhz) <= REFRESH_WITHIN * was.refresh_mhz:
+            return None, None
+        return (f"the display process is back at {now.refresh_mhz / 1000:g} Hz, and this run's "
+                f"frames are paced at {was.refresh_mhz / 1000:g} Hz, the rate it began on, so the "
+                f"session stays paused rather than resume at another rate: stop it, or bring the "
+                f"display back at {was.refresh_mhz / 1000:g} Hz"), now.refresh_mhz
+
+    def _display_resume(self, index: int) -> None:
+        """**The rig's own resume** (build E's Call 6), asked once a pass of the paused loop from its
+        `publish`, so the welfare-listed `_hold` keeps its bytes: on a pause the rig made, a session
+        not stopping, and the display alive in the session's mode, `_resume(SYSTEM_DISPLAY)`; back
+        in another mode it stays paused, the changes feed saying so, both rates named, once for each
+        mode it comes back in."""
+        if not self.system_paused or self.paused_at is None or self.stopped_because:
+            return
+        down, other = self._display_not_back()
+        if down is None:
+            self._resume(SYSTEM_DISPLAY, index)
+        elif other is not None and other != self._other_mode_said:
+            self._other_mode_said = other
+            self._feed("display", SYSTEM_DISPLAY, self.wall_now(), f"trial {index}: {down}")
 
     def _stamp(self, mark: int, frame: int | None) -> None:
         """**An operator's mark, in the frame it reached the rig** (P4d-2b spec
@@ -7604,6 +7704,7 @@ class Session:
         # wave's re-review, M-c).
         self._withdrawn_cids = []
         self.paused_at = None
+        self.system_paused = False
         self.phase = "between_runs"
 
     def _publish(self) -> None:
@@ -7812,6 +7913,8 @@ class Session:
         run_words = words_for_run(levels.runs, UNALLOCATED_TASK_CODE)
         self.stopped_because, self.stop_kind = "", None
         self.paused_at = None
+        self.system_paused = False
+        self._display_failed = False
         self.scheduled_stop = None
         self._recent.clear()
         self.preflight = None
@@ -8032,7 +8135,15 @@ class Session:
                 The extra frame this costs on a natural stop is free: telemetry is
                 lossy and latest-wins by design (S9a §9), so nothing downstream cares
                 that two frames share a `trial_index`.
+
+                **And the rig's own resume** (build E's Call 6): on a pause the rig made when its
+                display died, each pass asks whether the display is back in the session's mode, and
+                resumes the session as `SYSTEM_DISPLAY` when it is (`_display_resume`), before the
+                frame, so the frame says it. Here, in the paused loop's per-pass callback, so the
+                welfare-listed `_hold` keeps its bytes; `_hold` then asks `_ends` as on every pass,
+                and returns, the pause over, to the top of the loop.
                 """
+                self._display_resume(index)
                 self._index = index
                 self._publish()
 
@@ -8103,6 +8214,13 @@ class Session:
                 if self._ends(index):
                     publish()
                     break
+                # **A display that died pauses the session, as the rig** (build E's Task 9; its
+                # design §5.7): the last trial ended `FAULT` on it (`display.Paced.failed`), or it is
+                # dead at this boundary -- between trials, or at the run's start -- and the session
+                # is not already paused. A person's pause stays the person's.
+                failed, self._display_failed = self._display_failed, False
+                if self.paused_at is None and (failed or not self.display.alive()):
+                    self._pause(SYSTEM_DISPLAY, index)
                 if self.paused_at is not None:
                     # Held here, at the boundary, until a resume or an ending
                     # (P4d-2b spec §5.1). A resume goes back to the top, where
@@ -8411,6 +8529,9 @@ class Session:
                     # 5): the trial it ended `FAULT`, or the boundary's screen it could not show.
                     self._feed("display", None, self.wall_now(),
                                f"trial {index}: {world.fault}")
+                # The next boundary pauses the session as the rig when the display itself failed
+                # (build E's Task 9), never for a screen it refused as too large.
+                self._display_failed = world.failed
                 # The marks this trial's frames stamped, written now that it is over.
                 self._settle_stamps(index)
                 spent = result.frames * self.spec.frame_period + self.spec.iti

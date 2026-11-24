@@ -454,8 +454,15 @@ class NoOp:
         """From now on `wait` raises `run.Fault` and `alive` is false, as a stalled display's."""
         self._failed = True
 
-    def recover(self) -> None:
-        """Undoes `fail`."""
+    def recover(self, mode: Mode | None = None) -> None:
+        """Undoes `fail`; with `mode`, back in that mode instead (a display restarted on an output
+        in another mode, as a real one comes back as a new region with its own mode section). The
+        reports' ring stays the one made at the start: a session never paces trials on a display
+        back in another mode (build E's Task 9)."""
+        if mode is not None:
+            if not isinstance(mode, Mode):
+                raise ValueError(f"a no-op display comes back in a display.Mode, not {mode!r}")
+            self._mode = mode
         self._failed = False
 
     def mode(self) -> Mode:
@@ -748,7 +755,12 @@ class Paced:
     boundary: the between-trials layout published (`screen.Resolver.between`: nothing on it, and the
     trial's background unless its task sets `Trial.between`, a console setting: DISP-35, the PI's
     "A setting per task" of 2026-11-21) and the client told the rig service is idle, then the
-    world's own `ended`, if it has one. Every other `World` method is the world's."""
+    world's own `ended`, if it has one. Every other `World` method is the world's.
+
+    **`failed` says whether the display itself failed in the trial** -- a stall, a region gone, never
+    a screen it refused as too large (`TooLarge`, Review Focus 5: the display is alive): what pauses
+    the session at the trial's boundary (`taskd.Session`, build E's Task 9), as a display found dead
+    there does."""
 
     def __init__(self, world, client: Client, resolver: _screen.Resolver, *,
                  values: dict | None = None) -> None:
@@ -759,6 +771,10 @@ class Paced:
         self.wants = client.wants_screens
         #: The sentence of the fault that ended the trial, or `None`.
         self.fault: str | None = None
+        #: Whether the display itself failed in the trial (a stall, a region gone); never for a
+        #: screen refused as too large, which the display, alive, refused.
+        self.failed = False
+        self._refused = False
         #: Each stimulus shown's first frame, by name (`screen.resolve`'s `onsets`).
         self.onsets: dict = {}
         self._names: list = []
@@ -776,6 +792,7 @@ class Paced:
             client.wait()
         except Fault as fault:
             self.fault = str(fault)
+            self.failed = not self._refused
             raise
         self.world.display(visible, frame)
 
@@ -792,6 +809,7 @@ class Paced:
         try:
             self._generation = self.client.show(screen, change=True)
         except TooLarge as refused:
+            self._refused = True
             raise Fault(f"the trial's screen was not shown: {refused}") from None
         return screen
 

@@ -4520,3 +4520,22 @@ def test_a_frame_says_what_the_display_showed_and_refuses_a_malformed_row():
     assert SCHEMA == 24
     with pytest.raises(SchemaMismatch, match="carried schema 23 and this console reads schema 24"):
         decode(encode(replace(sent, schema=23)))
+
+
+@pytest.mark.parametrize("kind", ["pause", "resume", "stop", "mark"])
+def test_a_command_by_a_system_actor_is_refused(kind):
+    """**No console sends as the rig itself** (build E's Task 9): a command whose `by` is
+    `{"kind": "system", "name": "display"}` -- the actor the rig records its own pause and resume
+    under -- is refused, the sentence saying only the rig itself acts as the system, and its
+    refusal names nobody; a setting's malformed refusal names nobody for it either (`_sender`)."""
+    rig = {"kind": "system", "name": "display"}
+    with pytest.raises(CommandRefused) as refused:
+        _decode_command(_packed(kind=kind, by=rig, mark=1, note="", pressed_at=None,
+                                received_at=None))
+
+    assert refused.value.by is None
+    assert "only the rig itself acts as the system" in refused.value.why
+    assert "the rig (display process)" in refused.value.why
+    with pytest.raises(CommandRefused) as malformed:
+        _decode_command(_packed(kind="set", name="", value=0.4, by=rig))
+    assert malformed.value.by is None

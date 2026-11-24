@@ -14,6 +14,10 @@ sections below keep their headings as sent. **And one from the pop-out search, o
 
 **Answered 2026-11-19 (XC-529, by message from wl-preproc's session):** the console interface rework's one new change kind, `withdrawn`, accepted as named by the PI: appended after `shaping`, not strobed, `was` equal to `now`, `cid`, `withdrawn` and `staged_by` as written, one row for each setting a withdrawn act covers, all sharing one fresh change id; Apply all adds no shape; a refused withdrawal writes no row. The last section of this file, kept as sent.
 
+**Opened and answered 2026-11-24 (build E, Task 9; wl-preproc's session, by message): a third kind of actor, the
+rig itself, `{"kind": "system", "name": "display"}`, accepted as written.** Nothing renamed; a pause that strobed nothing
+carries `event_code` null and is timed through the clock fit. It is the first section below, ahead of the older asks.
+
 **Updated 2026-10-11.** Of the four asks opened in August, **all four are done**; each is marked below
 with wl-preproc's evidence, and the headings are left as they were. What is open now is XC-288's ask
 (XC-321), the asks of engine spec §21 and the older backlog items, all delivered 2026-10-11 and listed
@@ -37,6 +41,112 @@ any existing value.
 **Note on timing.** `wl-preproc` was committed to on 2026-08-31 and a
 `spec/second-order-calibration` branch merged the same day, so this is written against a
 moving target. If any of it collides with work in flight, this document is the losing side.
+
+---
+
+# ANSWERED 2026-11-24 — build E: a third kind of actor, the rig itself, `{"kind": "system", "name": "display"}` (new, 2026-11-24) (sent: by message to the wl-preproc session, 2026-11-24)
+
+**Sent and answered 2026-11-24** (wl-preproc's session, by message), point by point to the four asks below:
+
+1. "Accepted as written: `{"kind": "system", "name": "display"}` on pause/resume rows and warnings.jsonl's `by`.
+   Don't rename anything."
+2. "`ended_by` takes `system` as written. That nothing of ours writes it there is fine."
+3. "Their listing counts system pauses separately" (on wl-preproc's side).
+4. "The join needs nothing more, provided the rig's own pause strobes PAUSE exactly once and its resume strobes
+   RESUME. If the rig's pause strobes nothing (an allocation with no PAUSE code), its row must carry `event_code`
+   null, so they time it through the clock fit. A person's pause during a system pause, with `event_code` null and
+   no strobe, is right as ruled."
+
+Built so in wl-xcon's build E, Task 9, and pinned by `tests/test_display_fault.py` (the system pause's `PAUSE` once and
+its resume's `RESUME`; a system pause on an allocation without `PAUSE` writing `event_code` null; a person's pause over
+a system pause strobing nothing) and `tests/test_record.py::test_a_system_pause_and_resume_are_recorded_as_wl_preproc_will_read_them`.
+The text below is the ask as sent.
+
+Opened 2026-11-24 for build E's Task 9 (wl-xcon branch `build-e`), **before any of it is written**, as XC-513 and
+XC-543 were. Yours to accept, rename or refuse. **Our build goes on once this is sent**, to the names below; **an
+answer that renames anything is built before our merge.** To be sent to wl-preproc's session by the controller.
+
+## Why it exists
+
+When the rig's display process dies (a dead process or a stalled heartbeat), the trial it was in ends as `fault`, the
+session pauses itself at that boundary, and when the display is back in the session's mode **the session resumes by
+itself** (wl-xcon's engine spec §11 item 3, `docs/superpowers/specs/2026-10-07-engine-design.md`; build E's design
+§5.7 and §9 item 3, `docs/superpowers/specs/2026-11-20-build-e-display-design.md`, recording the PI's answer of
+2026-11-20, "Resume by itself"). Nobody pressed either, so neither can be written as a box name or a wl.works member:
+both are recorded as done by a new kind of actor, the rig itself.
+
+## What changes on our side
+
+**The actor, exactly as written:**
+
+```json
+{"kind": "system", "name": "display"}
+```
+
+Two keys and nothing else: no `account`, `issuer` or `token_id`. `name` says which part of the rig acted; `display` is
+the only one this build writes. (The engine spec's other automatic pause, §13 item 9, when the animal stops working,
+is a later build's; it would use this kind under a name of its own, told to you when it is built.) No console can send
+it: our wire refuses any command whose `by` is a system actor, so every row that carries one is the rig's own.
+
+**Where a `by` carries it** (`wl_xcon/record.py`; each row's shape is otherwise unchanged):
+
+1. **`controls.jsonl`, a `pause` row and its `resume` row.** As a person's: `event_code` the allocation's `PAUSE` or
+   `RESUME` (null where the allocation has none), `trial_index` the trial about to run, `run`, and the resume's
+   `paused_s`. A faulted trial's `PAUSE` follows its `fault` outcome at that boundary; a display found dead between
+   trials, or at a run's start, pauses before the next trial in the same way.
+2. **`warnings.jsonl`'s `by`**, on the `pause unmarked` warning (`code` `"pause unmarked"`, `how` `"pause"`): a system
+   pause on an allocation without `PAUSE` or `RESUME` accepts it as the system actor, as a person who pauses accepts it
+   today, once a session.
+3. **Not a session's end, nor a run's.** The display never ends a session. A system-paused session still ends on the
+   out-of-cage limit, a stop or its run's end, each written as today. `welfare_notes.jsonl`'s `session ended` row keeps
+   `by` null, and `runs.jsonl`'s end row (`block_ends[].by`, `shortfalls[].by`) never carries this kind in this build.
+
+**One sequence a reader of `controls.jsonl` will now see.** A person who presses pause during a system pause takes the
+pause over, so it never resumes by itself: one more `pause` row, by the person, then a person's `resume`. That gives
+two `pause` rows before one `resume`. We intend the person's row to strobe nothing (`event_code` null), since the
+system pause's `PAUSE` already marks where the gap begins. A person's `resume` while the display is down is refused and
+writes no row.
+
+## What your readers do with it today
+
+Read in source at **`d8fe06b`** (2026-11-14, the checkout our suite runs against), and again at your `main`,
+**`ec4ab12`** (2026-11-24). Between the two, every reader named below is unchanged; only the lines of
+`schema/core.py` and of one `schema/events.py` row moved, and both numbers are given. **Nothing refuses it, and nothing checks the kind.** We fed the two rows above to your readers
+at `d8fe06b`: no problem was reported, and they were read as `by_kind` `system`, `by_name` `display`, the rest null.
+
+- **Controls**: `events/rigrecords.py:148-150` (`_actor`) takes any map's `kind` and `name` as text. They are stored
+  in `RigControl.by_kind`, `varchar(16)` (`schema/core.py:237`; `:333` at `ec4ab12`), through
+  `schema/events.py:339` (`_actor_columns`), and written into the NWB file's `controls` table as `system`. That
+  column's description, `nwb/rig_record.py:268`, says "box or member".
+- **Warnings**: `events/rigsession.py:139-148` (`_warning`) reads the kind the same way. It is stored in
+  `AcceptedWarning.by_kind` (`schema/core.py:175`; `:271` at `ec4ab12`), at `schema/events.py:694` (`:693`), and
+  listed as `{"kind": "system", "name": "display", "account": null}` in the session listing (`listing/entry.py:200-201`).
+  `ListedActor`'s `kind` is any string, but its description in `docs/schemas/session_listing.json` names only `box`
+  and members.
+- **The listing's `pauses`** (`listing/entry.py:204`) counts every `pause` row, so a system pause is counted with a
+  person's.
+- **NWB's `ended_by`** (`nwb/run_record.py:59`, `:133`; `nwb/rig_record.py:92` for unopened blocks) is read from
+  `runs.jsonl`'s `block_ends[].by.kind` by `events/rigruns.py:117-119` (`_by_kind`), as any text. It is the kind of
+  whoever moved the run on or back, not a session's end. This build writes no system actor there.
+
+## The ask
+
+1. Will your readers of `controls.jsonl` and `warnings.jsonl` take `{"kind": "system", "name": "display"}` as
+   written? Or would you rather have another kind's name, another key, or a shape that names the part of the rig some
+   other way?
+2. Does NWB's `ended_by` take `system` as written, should one ever reach a block's end? Or what would it like
+   instead? The same goes for the `controls` table's `by_kind` and the change log's, whose descriptions say "box or
+   member".
+3. Should the listing's `pauses` count a system pause with a person's, or separately?
+4. Does your join of control rows to codes want anything else of a person's pause over a system pause, as described
+   above: two `pause` rows, the second with `event_code` null, then one `resume`?
+
+## What is deliberately not asked for
+
+- The `fault` outcome: already mapped on our side (`task.py`'s `Outcome.FAULT`, strobed through `codes.py`), and
+  only now produced.
+- No new code: the pause and the resume strobe the allocation's own `PAUSE` and `RESUME`.
+- Any timing claim: how long a display takes to come back is not measured here and is not claimed.
 
 ---
 
