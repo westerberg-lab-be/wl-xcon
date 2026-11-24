@@ -745,6 +745,10 @@ pub struct Presenter<'g> {
     timing: Option<Timing>,
     control: Option<ext::display_control::Device>,
     display: vk::DisplayKHR,
+    /// How many presents the driver took. The vblank counter is read only after one: "The requested
+    /// counters become active when the first presentation command for the associated swapchain is
+    /// processed by the presentation engine" (`vkGetSwapchainCounterEXT`, its VUID-...-01245).
+    pub presents: u64,
     /// What the presenter noticed while it was made, one sentence each.
     pub notes: Vec<String>,
 }
@@ -846,6 +850,7 @@ impl<'g> Presenter<'g> {
             timing: None,
             control: None,
             display: setup.display,
+            presents: 0,
             notes,
         };
         let timing_on = setup.pacing == Pacing::PresentTiming;
@@ -1070,7 +1075,10 @@ impl<'g> Presenter<'g> {
                 pi.p_next = &tis as *const _ as *const c_void;
             }
             match self.swapchain_d.queue_present(self.gpu.queue, &pi) {
-                Ok(_) => Ok(()),
+                Ok(_) => {
+                    self.presents += 1;
+                    Ok(())
+                }
                 Err(e) if e.as_raw() == ERROR_PRESENT_TIMING_QUEUE_FULL_EXT => {
                     Err(Refusal("the driver's queue of timing results is full: they were not read".into()))
                 }
@@ -1120,11 +1128,32 @@ impl<'g> Presenter<'g> {
     }
 
     /// **The vblank counter's next step** (`VK_EXT_display_control`): waits for the driver's fence
-    /// at the next first pixel out, then reads the count of vblanks. Pacing by the counter only.
+    /// at the next first pixel out, then reads the count of vblanks. Pacing by the counter only, and
+    /// only once an image was presented (refused before: [`Presenter::presents`]); `direct` presents
+    /// its black frames first (`wlx-display`'s `VblankWarmUp`).
     pub fn wait_vblank(&mut self) -> Result<u64, Refusal> {
+        if !self.wait_vblank_fence(WAIT_NS)? {
+            return Err(vk_refusal("waiting for a vblank", vk::Result::TIMEOUT));
+        }
+        self.vblank_count()
+    }
+
+    /// **The driver's fence for the next first pixel out** (`vkRegisterDisplayEventEXT`,
+    /// `FIRST_PIXEL_OUT`), registered on this presenter's output and waited for up to `timeout_ns`:
+    /// whether it signaled. Refused before any image was presented: the output may not refresh
+    /// before its first present (build E's sitting of 2026-11-24: both `--no-present-timing` runs
+    /// waited here before presenting anything, and timed out).
+    pub fn wait_vblank_fence(&mut self, timeout_ns: u64) -> Result<bool, Refusal> {
         let Some(c) = self.control.as_ref() else {
             return Err(Refusal("the vblank counter is not on: VK_EXT_display_control is not paced by".into()));
         };
+        if self.presents == 0 {
+            return Err(Refusal(
+                "a vblank was waited for before any image was presented: the output may not refresh, and its counter \
+                 is not active, until the first present"
+                    .into(),
+            ));
+        }
         unsafe {
             let d = &self.gpu.device;
             let info = vk::DisplayEventInfoEXT::default().display_event(vk::DisplayEventTypeEXT::FIRST_PIXEL_OUT);
@@ -1133,16 +1162,31 @@ impl<'g> Presenter<'g> {
             if r != vk::Result::SUCCESS {
                 return Err(vk_refusal("a vblank's fence", r));
             }
-            let waited = d.wait_for_fences(&[fence], true, WAIT_NS);
+            let waited = d.wait_for_fences(&[fence], true, timeout_ns);
             d.destroy_fence(fence, None);
-            waited.map_err(|e| vk_refusal("waiting for a vblank", e))?;
-            let mut count = 0u64;
-            let r = (c.fp().get_swapchain_counter_ext)(d.handle(), self.swapchain, vk::SurfaceCounterFlagsEXT::VBLANK, &mut count);
-            if r != vk::Result::SUCCESS {
-                return Err(vk_refusal("the vblank counter", r));
+            match waited {
+                Ok(()) => Ok(true),
+                Err(vk::Result::TIMEOUT) => Ok(false),
+                Err(e) => Err(vk_refusal("waiting for a vblank", e)),
             }
-            Ok(count)
         }
+    }
+
+    /// **The count of vblanks** (`vkGetSwapchainCounterEXT`, `VBLANK`); refused before any image
+    /// was presented, when the counter is not yet active.
+    pub fn vblank_count(&mut self) -> Result<u64, Refusal> {
+        let Some(c) = self.control.as_ref() else {
+            return Err(Refusal("the vblank counter is not on: VK_EXT_display_control is not paced by".into()));
+        };
+        if self.presents == 0 {
+            return Err(Refusal("the vblank counter was read before any image was presented: it is not active until then".into()));
+        }
+        let mut count = 0u64;
+        let r = unsafe { (c.fp().get_swapchain_counter_ext)(self.gpu.device.handle(), self.swapchain, vk::SurfaceCounterFlagsEXT::VBLANK, &mut count) };
+        if r != vk::Result::SUCCESS {
+            return Err(vk_refusal("the vblank counter", r));
+        }
+        Ok(count)
     }
 }
 

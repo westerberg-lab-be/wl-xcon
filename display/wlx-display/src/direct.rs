@@ -27,10 +27,12 @@
 //! late). When the driver's timing for that present arrives, a few refreshes on, **its first pixel
 //! out is written into its report** (`Region::set_first_pixel`) and `t0` is moved onto it, so the
 //! refreshes stay locked to the output. Without present timing (`--no-present-timing`, or an
-//! output or driver without it), **the vblank counter paces it** (`VK_EXT_display_control`): each
-//! refresh starts when the driver's fence for the next first pixel out signals, the counter says
-//! which refresh that is, and every report's first pixel is 0 with `NO_TIMING`. With neither, the
-//! clock paces it at the mode's refresh, as `offscreen --paced` does.
+//! output or driver without it), **the vblank counter paces it** (`VK_EXT_display_control`): a few
+//! black frames are presented first ([`VblankWarmUp`]: the counter is not active, and the output may
+//! not refresh, before the first present), then each refresh starts when the driver's fence for the
+//! next first pixel out signals, the counter says which refresh that is, and every report's first
+//! pixel is 0 with `NO_TIMING`. With neither, the clock paces it at the mode's refresh, as
+//! `offscreen --paced` does.
 //!
 //! **A held output is refused**: the swapchain is the step that takes it, and where another program
 //! (the desktop, the login screen) holds it the program exits 2 with "cannot take the display: …"
@@ -98,6 +100,94 @@ const WARM_UP_S: f64 = 2.0;
 const LAST_RESULTS_S: f64 = 0.3;
 /// The presents whose timing is awaited, by present id: far more than are ever in flight.
 const PENDING: usize = 64;
+
+// ---------------------------------------------------------------------------------------------
+// The black frames before the vblank counter paces
+// ---------------------------------------------------------------------------------------------
+
+/// **What the start of a run paced by the vblank counter does next** ([`VblankWarmUp::next`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WarmStep {
+    /// Present one more black frame.
+    Present,
+    /// Wait for the driver's fence at the next first pixel out.
+    Wait,
+    /// The black frames are out and the queue is empty: the refreshes begin.
+    Done,
+    /// No vblank came in the time allowed: the run is refused ([`VblankWarmUp::refusal`]).
+    GiveUp,
+}
+
+/// **The start of a run paced by the vblank counter** (`VK_EXT_display_control`): black frames
+/// presented before any vblank is waited for, since "the requested counters become active when the
+/// first presentation command for the associated swapchain is processed by the presentation engine"
+/// (`vkGetSwapchainCounterEXT`, its VUID-...-01245, Vulkan's reference pages, read 2026-11-24), and an
+/// output taken through `VK_KHR_display` may not refresh before its first present at all. At build
+/// E's sitting of 2026-11-24 both `--no-present-timing` runs waited for a vblank before presenting
+/// anything and timed out ("Vulkan refused waiting for a vblank: TIMEOUT"), while present timing,
+/// which presents black frames first, ran; that this was the cause is UNVERIFIED until the next
+/// sitting runs it (display/RUN-ME.txt).
+///
+/// [`IMAGES`](output::IMAGES) black frames, which a FIFO swapchain of that many takes without
+/// blocking, then a vblank waited for each of them and one more, so both have been shown and the
+/// queue is empty when refresh 0 begins (each frame then shows at the refresh after its tick, not
+/// two after). A wait that times out is waited again until the warm-up's time is up; then, short of
+/// its vblanks, the run is refused, the sentence saying how many came (`GiveUp`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VblankWarmUp {
+    pub presented: u32,
+    pub vblanks: u32,
+    pub timeouts: u32,
+}
+
+impl VblankWarmUp {
+    /// The black frames presented before any wait.
+    pub const FRAMES: u32 = output::IMAGES;
+
+    /// What comes next; `expired` once the warm-up's time is up.
+    pub fn next(&self, expired: bool) -> WarmStep {
+        if self.presented < Self::FRAMES {
+            WarmStep::Present
+        } else if self.vblanks > self.presented {
+            WarmStep::Done
+        } else if expired {
+            WarmStep::GiveUp
+        } else {
+            WarmStep::Wait
+        }
+    }
+
+    pub fn presented(&mut self) {
+        self.presented += 1;
+    }
+
+    /// A wait's end: whether the fence signaled.
+    pub fn waited(&mut self, signaled: bool) {
+        if signaled {
+            self.vblanks += 1;
+        } else {
+            self.timeouts += 1;
+        }
+    }
+
+    /// The refusal of a warm-up short of its vblanks, with the counter's two readings (taken
+    /// 100 ms apart where they could be read), which tell a counter that moves while its fence
+    /// never signals from an output that does not refresh.
+    pub fn refusal(&self, waited_s: f64, counts: Option<(u64, u64)>) -> String {
+        format!(
+            "the output gave {} of the {} vblanks waited for in {waited_s} s after {} black frames were presented \
+             (VK_EXT_display_control's fence for the next first pixel out; {} waits timed out); the vblank counter {}",
+            self.vblanks,
+            self.presented + 1,
+            self.presented,
+            self.timeouts,
+            match counts {
+                Some((a, b)) => format!("read {a}, then {b} 100 ms later"),
+                None => "could not be read".to_string(),
+            }
+        )
+    }
+}
 
 // ---------------------------------------------------------------------------------------------
 // The refreshes on the output's clock
@@ -297,6 +387,35 @@ pub fn run(d: Direct) -> Result<(), String> {
         Some((duration, _)) if duration > 0 => duration,
         _ => nominal,
     };
+    if pacing == Pacing::Vblank {
+        let mut w = VblankWarmUp::default();
+        loop {
+            let now = clock::now_ns();
+            match w.next(now >= warm_until || stopped()) {
+                WarmStep::Present => {
+                    presenter.ready().map_err(|r| r.0)?;
+                    target.draw(&blank, false).map_err(|r| r.0)?;
+                    presenter.present(next_id, None).map_err(|r| r.0)?;
+                    next_id += 1;
+                    w.presented();
+                }
+                WarmStep::Wait => {
+                    let signaled = presenter.wait_vblank_fence(warm_until.saturating_sub(now).max(1)).map_err(|r| r.0)?;
+                    w.waited(signaled);
+                }
+                WarmStep::Done => break,
+                WarmStep::GiveUp => {
+                    if stopped() {
+                        return Ok(());
+                    }
+                    let a = presenter.vblank_count().ok();
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                    let b = presenter.vblank_count().ok();
+                    return Err(w.refusal(WARM_UP_S, a.zip(b)));
+                }
+            }
+        }
+    }
     let note_no_anchor = pacing == Pacing::PresentTiming && anchor.is_none();
 
     let info = gpu.vk.info(gpu.physical);
@@ -620,6 +739,62 @@ mod tests {
         let mut early = Timeline { t0: 5000, period_ns: 1000 };
         assert_eq!(early.observe(4000), (0, -1000));
         assert_eq!(early.t0, 5000, "a time before the first refresh moves nothing");
+    }
+
+    /// Drives a warm-up to its end: `vblank` says whether each wait's fence signals; `expire_after`
+    /// waits, the time is up. The steps taken, in order.
+    fn warm_up(vblank: impl Fn(u32) -> bool, expire_after: u32) -> (Vec<WarmStep>, VblankWarmUp) {
+        let mut w = VblankWarmUp::default();
+        let mut steps = Vec::new();
+        let mut waits = 0;
+        loop {
+            let step = w.next(waits >= expire_after);
+            steps.push(step);
+            match step {
+                WarmStep::Present => w.presented(),
+                WarmStep::Wait => {
+                    w.waited(vblank(waits));
+                    waits += 1;
+                }
+                WarmStep::Done | WarmStep::GiveUp => return (steps, w),
+            }
+            assert!(steps.len() < 100, "the warm-up never ends: {steps:?}");
+        }
+    }
+
+    #[test]
+    fn a_run_paced_by_the_vblank_counter_presents_before_it_waits_for_a_vblank() {
+        // The sitting of 2026-11-24: the first wait came before any present, and timed out.
+        use WarmStep::*;
+        let (steps, w) = warm_up(|_| true, 100);
+        assert_eq!(VblankWarmUp::FRAMES, output::IMAGES);
+        assert_eq!(steps, [Present, Present, Wait, Wait, Wait, Done], "the black frames first, then one vblank each and one more");
+        assert_eq!((w.presented, w.vblanks, w.timeouts), (2, 3, 0));
+        let first_wait = steps.iter().position(|&s| s == Wait).unwrap();
+        assert!(steps[..first_wait].iter().filter(|&&s| s == Present).count() as u32 == VblankWarmUp::FRAMES);
+    }
+
+    #[test]
+    fn a_warm_up_waits_again_on_a_timeout_and_gives_up_only_when_its_time_is_up() {
+        use WarmStep::*;
+        // The first two waits time out (an output still being set up), then vblanks come.
+        let (steps, w) = warm_up(|k| k >= 2, 100);
+        assert_eq!(steps, [Present, Present, Wait, Wait, Wait, Wait, Wait, Done]);
+        assert_eq!((w.vblanks, w.timeouts), (3, 2));
+        // No vblank ever: refused once the time is up, never before.
+        let (steps, w) = warm_up(|_| false, 4);
+        assert_eq!(steps, [Present, Present, Wait, Wait, Wait, Wait, GiveUp]);
+        assert_eq!((w.vblanks, w.timeouts), (0, 4));
+        let said = w.refusal(2.0, Some((7, 19)));
+        assert!(said.contains("0 of the 3 vblanks") && said.contains("in 2 s after 2 black frames"), "{said}");
+        assert!(said.contains("4 waits timed out") && said.contains("read 7, then 19 100 ms later"), "{said}");
+        assert!(w.refusal(2.0, None).ends_with("the vblank counter could not be read"));
+        // Done the moment the vblanks are in, even with the time up.
+        let done = VblankWarmUp { presented: 2, vblanks: 3, timeouts: 9 };
+        assert_eq!(done.next(true), Done);
+        // The time up before the black frames are out: they are presented all the same (a wait
+        // before them is what timed out at the sitting).
+        assert_eq!(VblankWarmUp::default().next(true), Present);
     }
 
     #[test]
