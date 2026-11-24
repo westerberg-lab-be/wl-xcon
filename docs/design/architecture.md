@@ -1096,7 +1096,7 @@ or at a run's start, pauses the session at that boundary as the rig itself, `act
 (`taskd.SYSTEM_DISPLAY`, the record's `{"kind": "system", "name": "display"}`, accepted by
 wl-preproc as written on 2026-11-24): `PAUSE` strobed, or the `pause unmarked` warning accepted by the
 rig. Each pass of the paused loop asks, from its per-pass `publish` (the plan's Call 6, so the
-welfare-listed `Session._hold` keeps its bytes), whether the display is alive at the rate the run began
+welfare-listed `Session._hold` keeps its code), whether the display is alive at the rate the run began
 on (its mode read afresh, `warnlist.REFRESH_WITHIN`), and resumes the session as the rig when it is,
 `RESUME` strobed; back at another rate it stays paused, saying both, and **a run does not start on a
 display at another rate than the session's frames are paced at** (the whole-build review, I2: the same

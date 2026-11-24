@@ -3771,7 +3771,7 @@ class Session:
 
     def _display_resume(self, index: int) -> None:
         """**The rig's own resume** (build E's Call 6), asked once a pass of the paused loop from its
-        `publish`, so the welfare-listed `_hold` keeps its bytes: on a pause the rig made, a session
+        `publish`, so the welfare-listed `_hold` keeps its code: on a pause the rig made, a session
         not stopping, and the display alive in the session's mode, `_resume(SYSTEM_DISPLAY)`; back
         in another mode it stays paused, the changes feed saying so, both rates named, once for each
         mode it comes back in.
@@ -5522,9 +5522,10 @@ class Session:
 
         **Nothing is drawn**, because a stimulus is shown only by a trial: the display
         the task's trials draw on shows its background with nothing on it (spec §5.0).
-        There is no display process yet to be told so -- S4's is not built
-        (docs/CHECKPOINT.md: "a frame on screen" is blocked on a panel) -- and when
-        there is, this is the pause it must show: V12 item 3 in `docs/validation.md`.
+        The display process now pauses and resumes the session itself: a pause the
+        rig made when its display died is resumed through this loop's per-pass
+        `publish` once the display is back, and a person's pause is never resumed by
+        it.
 
         Returns when the session resumes, or with `stopped_because` set when it must
         end; `run()` reads which."""
@@ -8195,7 +8196,7 @@ class Session:
                 display died, each pass asks whether the display is back in the session's mode, and
                 resumes the session as `SYSTEM_DISPLAY` when it is (`_display_resume`), before the
                 frame, so the frame says it. Here, in the paused loop's per-pass callback, so the
-                welfare-listed `_hold` keeps its bytes; `_hold` then asks `_ends` as on every pass,
+                welfare-listed `_hold` keeps its code; `_hold` then asks `_ends` as on every pass,
                 and returns, the pause over, to the top of the loop.
                 """
                 self._display_resume(index)
