@@ -1476,8 +1476,9 @@ class Session:
 
     #: **Whether a running rig judges a draft between trials** (`_judge`; the setting drawings
     #: plan's Call 2, the PI, 2026-11-24, "Between trials too"): decided by
-    #: `tools/measure_draft_check.py` against `JUDGE_BUDGET_S` (the plan's Task 2). `False`
-    #: until then: a running rig answers `paused-only`, and a paused one judges.
+    #: `tools/measure_draft_check.py` against `JUDGE_BUDGET_S` (the plan's Task 2). **`False`**,
+    #: by the verdict `over` in `docs/measurements/dev-machine/2026-11-24-draft-check.md`: a
+    #: running rig answers `paused-only`, and a paused one judges.
     JUDGE_WHILE_RUNNING: ClassVar[bool] = False
 
     spec: SessionSpec
