@@ -916,3 +916,165 @@ def test_a_grating_a_quarter_sample_off_fails():
     wrong = replace(shown, items=tuple(off if item is grating else item for item in shown.items))
     with pytest.raises(AssertionError, match="differ by more than one code"):
         match.assert_within_one_level(gpu, match.exact_codes(setup, wrong, region))
+
+
+# ---------------------------------------------------------------------------
+# Empty tiles (Task 10b): a tile no item's bounds touch is written without the canvas
+# ---------------------------------------------------------------------------
+
+
+def _listed(setup, shown) -> np.ndarray:
+    """**How many items each of the drawer's tiles lists** (`pack::tiles`), `(rows, cols)` of tiles:
+    each item's box in each viewport whose eye sees it (`demoscreen._box`, which `pack::bounds` is
+    held to bit for bit), placed at that viewport's first column, counted once in each tile it
+    touches."""
+    across, down = -(-setup.pixels[0] // match.TILE_PX), -(-setup.pixels[1] // match.TILE_PX)
+    counts = np.zeros((down, across), dtype=np.int64)
+    for item in shown.items:
+        touched = np.zeros_like(counts, dtype=bool)
+        x0 = 0
+        for vp in setup.viewports:
+            box = demoscreen._box(item, vp) if demoscreen._sees(item.eye, vp) else None
+            if box is not None:
+                a, b, c, d = box
+                touched[b // match.TILE_PX:(d - 1) // match.TILE_PX + 1,
+                        (a + x0) // match.TILE_PX:(c + x0 - 1) // match.TILE_PX + 1] = True
+            x0 += vp.width_px
+        counts += touched
+    return counts
+
+
+def _paths(setup, shown) -> tuple[np.ndarray, np.ndarray]:
+    """Two pixel masks of the panel, `(rows, cols)`, neither on a patch: **the empty tiles' pixels**
+    (written without the canvas) and **the canvas's background**: pixels of a tile that lists an
+    item but outside every item's box, which the canvas draws with no item reaching them."""
+    rows, cols = setup.pixels[1], setup.pixels[0]
+    listed = _listed(setup, shown) > 0
+    in_listed = np.repeat(np.repeat(listed, match.TILE_PX, axis=0), match.TILE_PX, axis=1)
+    in_listed = in_listed[:rows, :cols]
+    boxed = np.zeros((rows, cols), dtype=bool)
+    x0 = 0
+    for vp in setup.viewports:
+        for item in shown.items:
+            box = demoscreen._box(item, vp) if demoscreen._sees(item.eye, vp) else None
+            if box is not None:
+                a, b, c, d = box
+                boxed[b:d, a + x0:c + x0] = True
+        x0 += vp.width_px
+    patches = match.patch_mask(setup, (0, 0, cols, rows))
+    return ~in_listed & ~patches, in_listed & ~boxed & ~patches
+
+
+def _on_a_tile_edge(item, vp, side: str):
+    """The item moved, along the axis `side` names, until its box's `side` edge lies on a tile's
+    edge: the next pixel past it is a tile no item's bounds touch (where no other item is near)."""
+    for step in range(600):
+        shift = step * 0.02
+        x, y = item.at_left
+        at = (x + shift, y) if side in ("left", "right") else (x, y + shift)
+        moved = replace(item, at_left=at, at_right=at)
+        a, b, c, d = demoscreen._box(moved, vp)
+        if {"left": a, "right": c, "top": b, "bottom": d}[side] % match.TILE_PX == 0:
+            return moved
+    raise AssertionError(f"no place within 12° puts {item.name}'s {side} edge on a tile's edge")
+
+
+def _edge_scene(calibration):
+    """Four discs on the preview's panel, each moved until one side of its box (left, right, top,
+    bottom) lies on a tile's edge, and a grating, through `calibration`."""
+    stimuli = [_flat(side, at, look.Circle(size=2.0), color=Gray(45.0 + 5 * i))
+               for i, (side, at) in enumerate((("left", (-14.0, 6.0)), ("right", (-4.0, -6.0)),
+                                               ("top", (6.0, 6.0)), ("bottom", (14.0, -6.0))))]
+    stimuli.append(_grating("grating", (-20.0, -10.0), look.Circle(size=3.0), sf=1.0, phase=0.0,
+                            tf=0.0, contrast=0.5))
+    shown = _screen(stimuli, calibration=calibration)
+    vp = _setup(calibration=calibration).viewports[0]
+    items = tuple(_on_a_tile_edge(item, vp, item.name) if item.name != "grating" else item
+                  for item in shown.items)
+    return replace(shown, items=items)
+
+
+def _edge_strips(setup, shown) -> dict[str, tuple[int, int, int, int]]:
+    """For each disc, the panel pixels just past its box's edge on a tile's edge, `(x0, y0, x1, y1)`:
+    one column or row of the empty tile next to it, as long as the box's side."""
+    vp = setup.viewports[0]
+    out = {}
+    for item in shown.items:
+        if item.name == "grating":
+            continue
+        a, b, c, d = demoscreen._box(item, vp)
+        out[item.name] = {"left": (a - 1, b, a, d), "right": (c, b, c + 1, d),
+                          "top": (a, b - 1, c, b), "bottom": (a, d, c, d + 1)}[item.name]
+    return out
+
+
+@gpu_mark
+@pytest.mark.parametrize("format", (match.TEN_BIT, match.DITHERED))
+@pytest.mark.parametrize("calibration", CALIBRATIONS)
+def test_an_empty_tile_is_drawn_as_exact_draws_it_up_to_an_items_edge(calibration, format):
+    """**A tile no item's bounds touch is written without the canvas, and it must not show it**
+    (Task 10b): four discs, each with one side of its box on a tile's edge, so the next pixel is an
+    empty tile's; every pixel of the panel but the patches within one code of `exact`'s (the
+    dithered path: `exact.dither`'s, as `assert_dither_matches` holds it), the strips just past each
+    disc's edge included; and every empty tile's pixel **bit for bit the canvas's own background**
+    (the pixels of a listed tile no item reaches; dithered: at the same place in the pattern), so
+    the two paths write one background. The tiles the test counts are the drawer's: their items
+    sum to its `visits`."""
+    cal = CALIBRATIONS[calibration]
+    setup = _setup(calibration=cal)
+    shown = _edge_scene(cal)
+    listed = _listed(setup, shown)
+    panel, info = match.gpu_run(setup, shown, shown.frame, FRAME_PERIOD, format=format)
+    assert info["visits"] == int(listed.sum()), (info["visits"], int(listed.sum()))
+    strips = _edge_strips(setup, shown)
+    assert set(strips) == {"left", "right", "top", "bottom"}
+    for side, (x0, y0, x1, y1) in strips.items():
+        # The strip is an empty tile's, next to the disc's box: what the test is for.
+        assert (listed[y0 // match.TILE_PX:(y1 - 1) // match.TILE_PX + 1,
+                       x0 // match.TILE_PX:(x1 - 1) // match.TILE_PX + 1] == 0).all(), side
+    empty, canvas = _paths(setup, shown)
+    assert empty.sum() > 0.5 * empty.size and canvas.sum() > 0, (empty.sum(), canvas.sum())
+    whole = _whole_eyes(setup)
+    if format == match.TEN_BIT:
+        assert _matches(setup, shown, regions=whole + list(strips.values())) == len(whole) + 4
+        codes = np.unique(panel[canvas], axis=0)
+        assert len(codes) == 1, codes
+        assert (panel[empty] == codes[0]).all(), np.unique(panel[empty], axis=0)
+    else:
+        assert _dither_matches(setup, shown, regions=whole + list(strips.values())) == len(whole) + 4
+        rows, cols = np.indices(empty.shape)
+        phase = (rows % 4) * 4 + cols % 4
+        for p in range(16):
+            codes = np.unique(panel[canvas & (phase == p)], axis=0)
+            assert len(codes) == 1, (p, codes)
+            assert (panel[empty & (phase == p)] == codes[0]).all(), p
+
+
+@gpu_mark
+def test_the_popout_heaviest_screens_empty_tiles_are_its_background():
+    """At the rig's 3840 × 2160, the pop-out's heaviest screen: about 96% of its tiles list no item.
+    Every pixel of those tiles but the patches is bit for bit the canvas's own background (the
+    pixels of a listed tile no item reaches), which is within one code of `exact`'s; and the ring of
+    tiles around the fixation point's, empty, up to its edge, within one code of `exact`'s."""
+    shown, _ = _heaviest()
+    setup = _rig_setup()
+    listed = _listed(setup, shown)
+    panel, info = match.gpu_run(setup, shown, shown.frame, shown.frame_period)
+    assert info["visits"] == int(listed.sum())
+    assert (listed == 0).mean() > 0.9
+    empty, canvas = _paths(setup, shown)
+    codes = np.unique(panel[canvas], axis=0)
+    assert len(codes) == 1, codes
+    assert (panel[empty] == codes[0]).all(), np.unique(panel[empty], axis=0)
+    row, col = np.argwhere(empty)[0]
+    match.assert_within_one_level(panel[row:row + 1, col:col + 1],
+                                  match.exact_codes(setup, shown, (col, row, col + 1, row + 1)))
+    vp = setup.viewports[0]
+    a, b, c, d = demoscreen._box(shown.items[0], vp)
+    assert shown.items[0].name == "fix"
+    t = match.TILE_PX
+    ring = ((a // t - 1) * t, (b // t - 1) * t, ((c - 1) // t + 2) * t, ((d - 1) // t + 2) * t)
+    tiles = listed[ring[1] // t:ring[3] // t, ring[0] // t:ring[2] // t]
+    assert (tiles[0] == 0).all() and (tiles[-1] == 0).all()
+    assert (tiles[:, 0] == 0).all() and (tiles[:, -1] == 0).all()
+    assert _matches(setup, shown, regions=[ring]) == 1

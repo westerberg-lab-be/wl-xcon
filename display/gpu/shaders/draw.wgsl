@@ -363,14 +363,26 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let col = id.x - wu(v + V_X0);
     let row = id.y;
     let background = wv3(v + V_BACKGROUND);
-    var canvas: array<vec3<f32>, 16>;
-    for (var s = 0; s < 16; s++) { canvas[s] = background; }
-    let item0 = wu(H_ITEM0);
     // The items this pixel's tile can show, in drawing order (pack::tiles): an item whose bounds
     // touch no pixel of the tile is never visited here.
     let tile = wu(H_TILE0) + 2u * ((id.y / TILE_PX) * wu(H_TILES_X) + id.x / TILE_PX);
+    let listed = wu(tile + 1u);
+    // **A tile no item's bounds touch** (most of a screen): its pixels are what the canvas below
+    // gives a pixel no item reaches, 16 samples of the background summed and divided as the canvas
+    // is, written without making the canvas, a 16-sample array per pixel (build E, Task 10b). The
+    // match tests hold these pixels to `exact` and to the canvas's own background bit for bit
+    // (`tests/test_display_match.py`'s empty-tile tests).
+    if (listed == 0u) {
+        var flat = vec3<f32>(0.0);
+        for (var s = 0; s < 16; s++) { flat += background; }
+        emit(at, output_levels(flat / 16.0));
+        return;
+    }
+    var canvas: array<vec3<f32>, 16>;
+    for (var s = 0; s < 16; s++) { canvas[s] = background; }
+    let item0 = wu(H_ITEM0);
     let list = wu(tile);
-    for (var e = 0u; e < wu(tile + 1u); e++) {
+    for (var e = 0u; e < listed; e++) {
         let b = item0 + wu(list + e) * ITEM_STRIDE;
         // Its bounds in this viewport: outside them it changes nothing (pack::bounds).
         let r = b + I_BOUNDS + 4u * k;
