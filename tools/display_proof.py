@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """**Build E's desktop proof** (Task 10; the design's §6 item 4 and §9.1): the pop-out, played by the
 simulated eye through `taskd.Session` on `display.Display`, on `wlx-display direct` at 120 Hz, for at
-least 1200 refreshes; every frame's work timed and every refresh's report kept.
+least 60 s (7200 refreshes); every frame's work timed, every refresh's report kept, and the GPU's
+clocks sampled beside them.
 
 ```
-python3 tools/display_proof.py --rig tools/display_proof_rig.py --refreshes 1200 --out DIR
-                               [--no-present-timing] [--display "direct"] [--path P] [--seed N]
-                               [--xtasks DIR] [--binary PATH] [--patch-px N]
+python3 tools/display_proof.py --rig tools/display_proof_rig.py --refreshes 7200 --out DIR
+                               --clock-lock MIN,MAX [--no-present-timing] [--display "direct"]
+                               [--path P] [--seed N] [--xtasks DIR] [--binary PATH] [--patch-px N]
 python3 tools/display_proof.py --summarize DIR
 ```
 
@@ -23,7 +24,17 @@ frame block, and the GPU's draw". Here:
 - **inside 4.17 ms** is inside the rig's 240 Hz frame, 1/240 s: `work_ns × 240 ≤ 10⁹`, so 4 166 666 ns
   fits and 4 166 667 does not;
 - **at least 99.9%**: `fits × 1000 ≥ frames × 999`;
-- **at least 1200 refreshes**: at least 1200 frames of trials.
+- **at least 60 s** (amended by the PI, 2026-11-24: "At least 60 seconds", from "at least 1200
+  refreshes"): at least 60 s of frames of trials at the mode's refresh, 7200 at 120 Hz. The NVIDIA
+  driver lowers a lightly loaded GPU's clocks some seconds into a run (build E's GPU-draw
+  investigation, 2026-11-24, headless, not a committed measurement), and a shorter run can end before
+  they settle;
+- **the clocks held at their lock** (the PI, 2026-11-24: "Lock the clocks"): the GPU's graphics clock
+  is locked for the proof (`sudo nvidia-smi -lgc MIN,MAX`, typed by the PI; `display/RUN-ME.txt`),
+  and `--clock-lock MIN,MAX` names that lock. `nvidia-smi --query-gpu=timestamp,name,pstate,clocks.gr,
+  clocks.mem -lms 100` (read-only) runs beside the run; **every sample from the session's first frame
+  to its last must read a graphics clock inside the lock, none further than 1 s from the next**, or
+  the run is "not a valid proof, whatever its numbers" (`NO PROOF`).
 
 **`PASS` only then, and only on `direct` with present timing, the evidence complete** (every frame
 reported, no report lost, none past the arrays made for them). A run on anything but `direct` -- the
@@ -51,8 +62,10 @@ Ctrl+C), and the files are written.
 `run.json` (the command, the mode, the display's start and end lines, the formats offered and used,
 the warnings `warnlist.of_display` gives, the seed, the values, the sha256 of this script, its rig file
 and the display binary, and `WLX_PROOF_COMMIT` where given), `display.jsonl` and `display.err` (the
-display's own output), `list.json`, `session/` (the session's record), and **`summary.txt`**, its
-first line the verdict. `--summarize DIR` writes `summary.txt` again from the files alone.
+display's own output), `list.json`, `session/` (the session's record), `nvidia-smi.csv` (the samples
+as nvidia-smi wrote them) and `clocks.csv` (each placed on CLOCK_MONOTONIC, `CLOCK_COLUMNS`), and
+**`summary.txt`**, its first line the verdict, its second whether the clocks held.
+`--summarize DIR` writes `summary.txt` again from the files alone.
 
 **Driver timestamps, not light**: every first pixel out here is the driver's report. No number in
 the summary is anything beyond these files (CLAUDE.md).
@@ -79,8 +92,11 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-#: The pass mark's least number of frames (§6 item 4: "at least 1200 refreshes").
-MIN_FRAMES = 1200
+#: The proof's least length (§6 item 4, amended by the PI on 2026-11-24: "At least 60 seconds"):
+#: 60 s of frames at the mode's refresh; 7200 at the proof's 120 Hz, `--refreshes`' default.
+MIN_SECONDS = 60
+PROOF_MHZ = 120_000
+MIN_FRAMES = MIN_SECONDS * PROOF_MHZ // 1000
 #: The pass mark's frame: the rig's 240 Hz frame, 4.17 ms (§9.1).
 PASS_HZ = 240
 #: The stretch's frame: 500 Hz, 2.0 ms (§9.1: reported, not a pass mark).
@@ -104,6 +120,13 @@ REFRESH_COLUMNS = ("refresh", "tick", "frame", "generation", "first_pixel_ns", "
 TASK = "tasks/popout_search.py"
 PLAN = "training"
 VALUES = {"inter_trial": 0.25, "timeout": 0.25}
+#: The GPU's clocks, sampled beside the run by `nvidia-smi` (read-only): its query's fields, how
+#: often, and `clocks.csv`'s columns (the sample placed on CLOCK_MONOTONIC through the wall clock).
+CLOCK_FIELDS = ("timestamp", "name", "pstate", "clocks.gr", "clocks.mem")
+CLOCK_MS = 100
+CLOCK_COLUMNS = ("monotonic_ns", "timestamp", "gpu", "pstate", "graphics_mhz", "memory_mhz")
+#: The widest the samples may leave the session unwatched, from its first frame to its last.
+CLOCK_GAP_NS = 1_000_000_000
 #: How long a display may take to print its start line (direct's warm-up frames included).
 START_TIMEOUT_S = 60.0
 #: How long a display may take to end once asked.
@@ -138,6 +161,73 @@ def _spread(values: list[int]) -> dict:
 
 def _int(text: str) -> int | None:
     return None if text == "" else int(text)
+
+
+def frames_needed(refresh_mhz) -> int:
+    """**The least number of frames a proof needs**: `MIN_SECONDS` of frames at the mode's refresh
+    (`refresh_mhz`, millihertz); at the proof's 120 Hz where the run names no refresh."""
+    return math.ceil(MIN_SECONDS * (refresh_mhz or PROOF_MHZ) / 1000)
+
+
+def clocks_held(run: dict, frames: list[dict], clocks: list[dict] | None) -> dict:
+    """**Whether the GPU's graphics clock was held at the run's lock** (`run["clock_lock"]`, the
+    `MIN,MAX` MHz the PI typed to `nvidia-smi -lgc`) from the session's first frame to its last:
+    every sample in that span (`clocks`, `clocks.csv`'s rows; the mode's GPU's where any sample
+    names it) inside the lock, and no stretch of it longer than `CLOCK_GAP_NS` without one. With no
+    lock named, no samples, or none in the span, it was not held. What it found, and why not."""
+    lock = run.get("clock_lock")
+    gpu = (run.get("mode") or {}).get("gpu")
+    rows = list(clocks or [])
+    if any(c["gpu"] == gpu for c in rows):
+        rows = [c for c in rows if c["gpu"] == gpu]
+    stamps = [f["start_ns"] for f in frames if f["start_ns"] is not None]
+    ends = [f["written_ns"] for f in frames if f["written_ns"] is not None]
+    found = {"lock": lock, "samples": 0, "outside": 0, "lowest": None, "highest": None,
+             "pstates": {}, "memory": None, "widest_gap_ns": None, "held": False,
+             "note": run.get("clocks_note")}
+    if not stamps or clocks is None:
+        found["why"] = ("the clocks were not sampled" + (f" ({found['note']})" if found["note"] else "")
+                        if clocks is None else "no frames to hold them over")
+        return found
+    start, end = min(stamps), max(ends)
+    inside = sorted((c for c in rows if start <= c["monotonic_ns"] <= end),
+                    key=lambda c: c["monotonic_ns"])
+    found["samples"] = len(inside)
+    if inside:
+        graphics = [c["graphics_mhz"] for c in inside]
+        found["lowest"], found["highest"] = min(graphics), max(graphics)
+        memory = [c["memory_mhz"] for c in inside]
+        found["memory"] = (min(memory), max(memory))
+        for c in inside:
+            found["pstates"][c["pstate"]] = found["pstates"].get(c["pstate"], 0) + 1
+        if lock:
+            found["outside"] = sum(1 for c in inside if not lock[0] <= c["graphics_mhz"] <= lock[1])
+    times = [start, *(c["monotonic_ns"] for c in inside), end]
+    found["widest_gap_ns"] = max(b - a for a, b in zip(times, times[1:]))
+    if not lock:
+        found["why"] = "no clock lock was named (--clock-lock): the clocks were not locked"
+    elif not inside:
+        found["why"] = "no sample of the clocks fell inside the session"
+    elif found["outside"]:
+        found["why"] = (f"{found['outside']} of {len(inside)} samples read a graphics clock outside "
+                        f"the lock {lock[0]}-{lock[1]} MHz (lowest {found['lowest']} MHz)")
+    elif found["widest_gap_ns"] > CLOCK_GAP_NS:
+        found["why"] = (f"the samples leave {found['widest_gap_ns'] / 1e9:.1f} s of the session "
+                        f"unwatched, more than {CLOCK_GAP_NS / 1e9:g} s")
+    else:
+        found["held"], found["why"] = True, None
+    return found
+
+
+def _clocks(folder: Path) -> list[dict] | None:
+    """`clocks.csv`'s rows, or `None` where the run wrote none (the clocks were not sampled)."""
+    path = folder / "clocks.csv"
+    if not path.is_file():
+        return None
+    with open(path, newline="") as f:
+        return [{"monotonic_ns": int(r["monotonic_ns"]), "timestamp": r["timestamp"], "gpu": r["gpu"],
+                 "pstate": r["pstate"], "graphics_mhz": int(r["graphics_mhz"]),
+                 "memory_mhz": int(r["memory_mhz"])} for r in csv.DictReader(f)]
 
 
 def summarize(folder: Path) -> dict:
@@ -179,9 +269,12 @@ def summarize(folder: Path) -> dict:
     from_write = [f["first_pixel_ns"] - f["written_ns"] for f in known]
     from_wake = [f["first_pixel_ns"] - f["start_ns"] for f in known if f["kind"] != "first"]
 
+    needed = frames_needed(run.get("refresh_mhz"))
+    clocks = clocks_held(run, frames, _clocks(folder))
     reasons: list[str] = []
-    if n < MIN_FRAMES:
-        reasons.append(f"{n} frames, fewer than the {MIN_FRAMES} the proof needs")
+    if n < needed:
+        reasons.append(f"{n} frames, fewer than the {needed} the proof needs (at least "
+                       f"{MIN_SECONDS} s)")
     if late:
         reasons.append(f"{late} late refresh{'es' if late != 1 else ''} while the rig streamed "
                        f"(the proof allows none)")
@@ -198,6 +291,9 @@ def summarize(folder: Path) -> dict:
         incomplete.append(f"{lost} reports lost before they were read")
     if dropped:
         incomplete.append(f"{dropped} frames past the arrays made for them")
+    if not clocks["held"]:
+        incomplete.append(f"not a valid proof, whatever its numbers: the GPU's clocks were not held "
+                          f"at the lock ({clocks['why']})")
     reasons += incomplete
     direct = bool(run.get("direct"))
     timed = bool(run.get("present_timing_asked")) and bool(run.get("mode", {}).get("present_timing"))
@@ -205,7 +301,7 @@ def summarize(folder: Path) -> dict:
         verdict = "NOT THE PROOF"
     elif not timed:
         verdict = "NO PASS MARK"
-    elif n < MIN_FRAMES or incomplete:
+    elif n < needed or incomplete:
         verdict = "NO PROOF"
     elif reasons:
         verdict = "MISS"
@@ -214,7 +310,8 @@ def summarize(folder: Path) -> dict:
     return {
         "verdict": verdict, "passed": verdict == "PASS", "reasons": reasons,
         "display": run.get("display"), "direct": direct, "present_timing": timed,
-        "refresh_mhz": run.get("refresh_mhz"), "frames": n,
+        "refresh_mhz": run.get("refresh_mhz"), "frames": n, "frames_needed": needed,
+        "clocks": clocks,
         "trials": len({f["trial"] for f in frames}), "late": late,
         "unreported": len(unreported), "lost": lost, "dropped": dropped,
         "shown_next": sum(1 for f in frames if f["reported"] and f["shown_next"]),
@@ -242,6 +339,23 @@ def _pct(share) -> str:
     return "-" if share is None else f"{100 * share:.3f}%"
 
 
+def clocks_text(c: dict) -> str:
+    """The summary's second line: **whether the GPU's clocks stayed locked**, plainly, and what the
+    samples read over the session."""
+    lock = c["lock"]
+    named = f"the lock {lock[0]}-{lock[1]} MHz" if lock else "no lock named"
+    if c["held"]:
+        said = f"clocks: HELD at {named}"
+    else:
+        said = f"clocks: NOT HELD at {named}: {c['why']}"
+    if c["samples"]:
+        states = ", ".join(f"{k} {v}" for k, v in sorted(c["pstates"].items()))
+        said += (f"; {c['samples']} samples over the session (every {CLOCK_MS} ms, nvidia-smi, "
+                 f"read-only): graphics {c['lowest']}-{c['highest']} MHz, memory "
+                 f"{c['memory'][0]}-{c['memory'][1]} MHz, P-states {states}")
+    return said
+
+
 def summary_text(s: dict) -> str:
     """`summary.txt`: the verdict first, then what was run and what it found."""
     run = s["run"]
@@ -251,6 +365,7 @@ def summary_text(s: dict) -> str:
         shown += " --no-present-timing"
     marks = (f"{s['frames']} frames, {s['late']} late, {s['fits_4_17']} of {s['frames']} frames' "
              f"work inside 4.17 ms ({_pct(s['share_4_17'])})")
+    needed = s["frames_needed"]
     if s["verdict"] == "NOT THE PROOF":
         head = (f"NOT THE PROOF: a headless rehearsal on `wlx-display {shown}` at {hz:g} Hz, which "
                 f"shows the tool runs end to end and nothing about the desktop's display: {marks}")
@@ -258,10 +373,13 @@ def summary_text(s: dict) -> str:
         head = (f"NO PASS MARK (reported only: no present timing): `wlx-display {shown}` at {hz:g} "
                 f"Hz: {marks}")
     else:
-        head = (f"{s['verdict']}: the desktop proof on `wlx-display {shown}` at {hz:g} Hz: {marks} "
-                f"(the pass mark: at least {MIN_FRAMES} frames, none late, at least 99.9% inside "
-                f"4.17 ms)")
-    lines = [head]
+        verdict = s["verdict"]
+        if verdict == "NO PROOF" and not s["clocks"]["held"]:
+            verdict += " (the clocks were not held at the lock: not a valid proof, whatever its numbers)"
+        head = (f"{verdict}: the desktop proof on `wlx-display {shown}` at {hz:g} Hz: {marks} "
+                f"(the pass mark: at least {needed} frames ({MIN_SECONDS} s), none late, at least "
+                f"99.9% inside 4.17 ms, the GPU's clocks held at their lock)")
+    lines = [head, clocks_text(s["clocks"])]
     if s["reasons"]:
         lines.append("why: " + "; ".join(s["reasons"]))
     lines.append("")
@@ -283,7 +401,7 @@ def summary_text(s: dict) -> str:
     for code, said in run.get("warnings", []):
         lines.append(f"warning {code}: {said}")
     lines.append("")
-    lines.append(f"frames: {s['frames']} in {s['trials']} trials (at least {MIN_FRAMES} needed); "
+    lines.append(f"frames: {s['frames']} in {s['trials']} trials (at least {needed} needed); "
                  f"refreshes reported: {s['refreshes']}; frames no report showed: {s['unreported']}; "
                  f"reports lost: {s['lost']}; frames past the arrays: {s['dropped']}")
     lines.append(f"late (refreshes flagged late while the rig streamed): {s['late']} late")
@@ -518,6 +636,68 @@ def _stop(proc: subprocess.Popen) -> int:
     return proc.returncode
 
 
+class Clocks:
+    """**The GPU's P-state and clocks, sampled beside the run**: `nvidia-smi --query-gpu=CLOCK_FIELDS
+    --format=csv,noheader,nounits -lms CLOCK_MS`, a process of its own writing `nvidia-smi.csv`
+    (read-only: it sets nothing, needs no root, and nothing of it runs in this process's frames),
+    from before the display starts to after the session; `clocks.csv` then places each sample on
+    CLOCK_MONOTONIC through a wall-clock anchor taken as it starts (nvidia-smi stamps its samples
+    with this host's local time, to the millisecond). Where nvidia-smi is missing, nothing is
+    sampled, and `note` says why."""
+
+    def __init__(self, out: Path) -> None:
+        self.raw = out / "nvidia-smi.csv"
+        self.command = ["nvidia-smi", f"--query-gpu={','.join(CLOCK_FIELDS)}",
+                        "--format=csv,noheader,nounits", "-lms", str(CLOCK_MS)]
+        self.proc = None
+        self.note = None
+        self._file = open(self.raw, "w", encoding="utf-8")
+        self.anchor = {"wall_ns": time.time_ns(), "monotonic_ns": time.monotonic_ns()}
+        try:
+            self.proc = subprocess.Popen(self.command, stdout=self._file, stderr=subprocess.DEVNULL)
+        except OSError as failed:
+            self._file.close()
+            self.raw.unlink(missing_ok=True)
+            self.note = f"nvidia-smi did not start: {failed}"
+
+    def stop(self) -> None:
+        if self.proc is None:
+            return
+        if self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(STOP_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                self.proc.kill()
+                self.proc.wait()
+        self._file.close()
+
+    def write(self, out: Path) -> None:
+        """`clocks.csv` from `nvidia-smi.csv`: each well-formed sample on CLOCK_MONOTONIC."""
+        import datetime
+
+        if self.proc is None:
+            return
+        offset = self.anchor["wall_ns"] - self.anchor["monotonic_ns"]
+        rows = []
+        with open(self.raw, newline="", encoding="utf-8") as f:
+            for fields in csv.reader(f):
+                fields = [x.strip() for x in fields]
+                if len(fields) != len(CLOCK_FIELDS):
+                    continue
+                stamp, name, pstate, graphics, memory = fields
+                try:
+                    when = datetime.datetime.strptime(stamp, "%Y/%m/%d %H:%M:%S.%f")
+                    wall = int(time.mktime(when.timetuple())) * 1_000_000_000 + when.microsecond * 1000
+                    rows.append((wall - offset, stamp, name, pstate, int(graphics), int(memory)))
+                except ValueError:
+                    continue
+        with open(out / "clocks.csv", "w", newline="") as f:
+            w = csv.writer(f)
+            w.writerow(CLOCK_COLUMNS)
+            w.writerows(rows)
+
+
 def _frames_table(timed: Timed, table) -> list[tuple]:
     """Each trial frame joined to the report that showed it: the first report in its trial's window,
     streaming and not late, naming its frame number."""
@@ -586,6 +766,7 @@ def run(a: argparse.Namespace) -> int:  # noqa: C901 - one run, in order
     command = [str(binary), *display_args, *(["--no-present-timing"] if a.no_present_timing else []),
                "--seconds", f"{a.seconds:g}", "--path", a.path]
     print("display_proof: " + " ".join(shlex.quote(c) for c in command), flush=True)
+    clocks = Clocks(out)
     stdout = open(out / "display.jsonl", "w", encoding="utf-8")
     stderr = open(out / "display.err", "w", encoding="utf-8")
     proc = subprocess.Popen(command, stdout=stdout, stderr=stderr)
@@ -660,6 +841,7 @@ def run(a: argparse.Namespace) -> int:  # noqa: C901 - one run, in order
         failure = str(refused)
     finally:
         code = _stop(proc)
+        clocks.stop()
         stdout.close()
         stderr.close()
         # `direct` removes its region as it ends; `offscreen --paced`, ended by the signal, leaves
@@ -684,12 +866,15 @@ def run(a: argparse.Namespace) -> int:  # noqa: C901 - one run, in order
         w = csv.writer(f)
         w.writerow(FRAME_COLUMNS)
         w.writerows(_frames_table(timed, table))
+    clocks.write(out)
     used = start.get("format") or mode.format
     record = {
         "display": a.display, "direct": direct, "present_timing_asked": not a.no_present_timing,
         "command": command, "display_exit": code, "start": start, "end": end,
         "mode": dataclasses.asdict(mode), "refresh_mhz": mode.refresh_mhz,
         "refreshes_asked": a.refreshes, "reports_lost": timed.lost, "frames_dropped": timed.dropped,
+        "clock_lock": a.clock_lock, "clocks_command": clocks.command, "clocks_anchor": clocks.anchor,
+        "clocks_note": clocks.note,
         "formats_offered": offered, "formats_listed_for": listed, "format_used": used,
         "warnings": warnings, "seed": a.seed, "task": f"wl-xtasks {TASK}", "plan": PLAN,
         "values": dict(VALUES), "rig": str(rig_path.relative_to(ROOT)) if rig_path.is_relative_to(ROOT)
@@ -709,11 +894,28 @@ def run(a: argparse.Namespace) -> int:  # noqa: C901 - one run, in order
     return 0
 
 
+def _lock(text: str) -> list[int]:
+    """`--clock-lock`: `MIN,MAX` or one clock, whole MHz above 0, the least first."""
+    try:
+        values = [int(v) for v in text.split(",")]
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"a clock lock is MIN,MAX in whole MHz, not {text!r}") from None
+    if len(values) == 1:
+        values *= 2
+    if len(values) != 2 or values[0] <= 0 or values[0] > values[1]:
+        raise argparse.ArgumentTypeError(f"a clock lock is MIN,MAX in whole MHz above 0, the least "
+                                         f"first, not {text!r}")
+    return values
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--summarize", type=Path, help="write summary.txt again from a run's folder")
     p.add_argument("--rig", type=Path)
     p.add_argument("--refreshes", type=int, default=MIN_FRAMES)
+    p.add_argument("--clock-lock", type=_lock, metavar="MIN,MAX",
+                   help="the graphics clock lock in MHz, as typed to `sudo nvidia-smi -lgc MIN,MAX` "
+                        "before the run (display/RUN-ME.txt); without it the run is no valid proof")
     p.add_argument("--out", type=Path)
     p.add_argument("--no-present-timing", action="store_true")
     p.add_argument("--display", default="direct",
@@ -721,7 +923,7 @@ def main(argv=None) -> int:
                         '"offscreen --paced HZ [--pixels W,H]" (a rehearsal)')
     p.add_argument("--path", default="/dev/shm/wlx-display-proof")
     p.add_argument("--seed", type=int, default=5)
-    p.add_argument("--seconds", type=float, default=120.0,
+    p.add_argument("--seconds", type=float, default=150.0,
                    help="the display's own end, past which it stops by itself (and direct's "
                         "watchdog 15 s later); the run stops it sooner")
     p.add_argument("--xtasks")

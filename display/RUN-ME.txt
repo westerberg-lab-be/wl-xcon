@@ -7,9 +7,22 @@ runs of 10 seconds each, and records when each frame went out, as the NVIDIA dri
 WHAT YOU DO
 
 1. Save your work and log out of the desktop.
-2. At the login screen (plasmalogin) press Ctrl+Alt+F3 and log in on the text console. You do not
-   need to type anything else there unless the controller asks you to (step 5 below).
-3. Tell the controller you are at the text console. The controller starts the runs over SSH.
+2. At the login screen (plasmalogin) press Ctrl+Alt+F3 and log in on the text console.
+3. LOCK THE GPU'S CLOCKS (your decision of 2026-11-24, "Lock the clocks"). Type this one line; it
+   asks for your password (it needs root), changes nothing else, and lasts until the computer
+   restarts or until you reset it (the last line of this sitting, below):
+
+      sudo nvidia-smi -lgc 2715,2715
+
+   It prints a line of what it set; if it prints an error instead, tell the controller before going
+   on (the proof's runs would be no valid proof without the lock). Why 2715 MHz: it is the
+   highest graphics clock this RTX 4080 SUPER held through a whole run of our drawer (the GPU-draw
+   investigation's 500 Hz headless run, 2026-11-24: P0 at 2715 MHz throughout, no power or heat
+   limit active); the 3105 MHz at the top of its table is a boost step it never held under our load.
+   Without the lock the driver lowers the clocks during a 120 Hz run (seen headless, 2026-11-24),
+   and the draw slows with them. You do not need to type anything else unless the controller asks
+   you to (step 6).
+4. Tell the controller you are at the text console. The controller starts the runs over SSH.
 
 WHAT YOU WILL SEE (twice, about 10 s each, a few seconds apart)
 
@@ -30,12 +43,12 @@ GETTING YOUR DESKTOP BACK
 
 Press Ctrl+Alt+F1 (or F2) for the login screen and log in as usual. Nothing on the desktop changed.
 
-4. If the login screen still holds the monitor, the program refuses ("cannot take the display")
+5. If the login screen still holds the monitor, the program refuses ("cannot take the display")
    and nothing appears. Then, only if you choose to, at the text console:
-      sudo systemctl stop plasmalogin      (then the controller runs it again, or step 5)
+      sudo systemctl stop plasmalogin      (then the controller runs it again, or step 6)
       sudo systemctl start plasmalogin     (afterwards, to get the login screen back)
 
-5. IF SSH CANNOT TAKE THE MONITOR, type this one line at the text console yourself:
+6. IF SSH CANNOT TAKE THE MONITOR, type this one line at the text console yourself:
 
       bash ~/wl-build-e/wl-xcon/tools/display_first_light.sh
 
@@ -60,25 +73,28 @@ THE COMMANDS (the controller's, over SSH, from the Mac)
    above 0, at a depth of two images).
 
 
-BUILD E, TASK 10, STEP 3: THE DESKTOP PROOF, RIGHT AFTER FIRST LIGHT (about a minute more)
+BUILD E, TASK 10, STEP 3: THE DESKTOP PROOF, RIGHT AFTER FIRST LIGHT (about three minutes more)
 
 The same sitting: stay at the text console after first light. Only if first light showed every
 frame at the next refresh (the STOP line above) does the controller go on to this.
 
-What it is: two more runs of about 15 s each, a few seconds apart. In each, the display program
-takes the monitor again, and the rig's own software plays the pop-out task on it with a simulated
-monkey's eye (nothing to do for you), until at least 1200 frames have been shown, then gives the
-monitor back by itself. It records how long the rig took to make each frame and when the driver
-says each one went out (driver timestamps, not light). The first run is the proof itself; the
-second is the same with present timing turned off, to see the fallback (it has no pass mark).
-Nothing is installed, nothing runs as a service, no sudo.
+What it is: two more runs of a little over a minute each, a few seconds apart. In each, the display
+program takes the monitor again, and the rig's own software plays the pop-out task on it with a
+simulated monkey's eye (nothing to do for you), for at least 60 seconds of frames (7200 at 120 Hz:
+your decision of 2026-11-24, "At least 60 seconds"), then gives the monitor back by itself. It
+records how long the rig took to make each frame, when the driver says each one went out (driver
+timestamps, not light), and the GPU's clocks every tenth of a second (read only). The first run is
+the proof itself; the second is the same with present timing turned off, to see the fallback (it
+has no pass mark). Nothing is installed, nothing runs as a service, and the runs need no sudo: the
+clock lock you typed in step 3 stays on through both. A run whose clocks left the lock is "not a
+valid proof, whatever its numbers", and its summary says so first.
 
-WHAT YOU WILL SEE (twice, about 15 s each)
+WHAT YOU WILL SEE (twice, a little over a minute each)
 
 - For a moment the monitor goes black: the program has taken it.
 - Then a plain gray screen. A small point appears in the middle; a short while later one colored
   disc appears a little way out from it; after a second or two they go and the gray is plain
-  again for a quarter of a second. This repeats about five times in each run. The disc's
+  again for a quarter of a second. This repeats about thirty times in each run. The disc's
   direction changes from trial to trial.
 - The same two small squares in the bottom corners as in first light: the bottom-right one
   flickers every frame (it may just look gray), the bottom-left one changes whenever the screen
@@ -87,9 +103,16 @@ WHAT YOU WILL SEE (twice, about 15 s each)
   looks the same.
 
 If the screen stays dark after both runs: press Ctrl+Alt+F4, then Ctrl+Alt+F3.
-Each run stops the program itself once its frames are in; the program also ends by itself 60 s
+Each run stops the program itself once its frames are in; the program also ends by itself 150 s
 after it starts, and its watchdog ends it 15 s after that whatever happens. The monitor is given
 back the moment it ends.
+
+UNLOCK THE CLOCKS when the controller says both runs are done, before going back to the desktop.
+Type this one line at the text console; it asks for your password:
+
+      sudo nvidia-smi -rgc
+
+It puts the GPU's clocks back as the driver sets them (a restart would too).
 
 GETTING YOUR DESKTOP BACK: as above, Ctrl+Alt+F1 (or F2) and log in as usual.
 
@@ -98,25 +121,31 @@ IF SSH CANNOT TAKE THE MONITOR, type this one line at the text console yourself:
       bash ~/wl-build-e/wl-xcon/tools/display_proof.sh
 
    It prints "display proof: results in ..." at the end. To stop early: Ctrl+C (twice if nothing
-   happens).
+   happens). It first prints the GPU's clock now, and a WARNING if it is not at the lock: then type
+   the step 3 line, sudo nvidia-smi -lgc 2715,2715, and the script again.
 
 THE COMMANDS (the controller's, over SSH, from the Mac, right after first light's)
 
    ssh wh-dws0 'loginctl show-seat seat0 -p ActiveSession'      # still no graphical session
    ssh wh-dws0 'WLX_PROOF_COMMIT=<the commit rsynced there> bash ~/wl-build-e/wl-xcon/tools/display_proof.sh'
 
-   The first run is `tools/display_proof.py --rig tools/display_proof_rig.py --refreshes 1200`,
-   which starts `wlx-display direct --seconds 60 --path /dev/shm/wlx-display-proof` itself; the
-   second adds --no-present-timing. Results: ~/wl-build-e/proof/<UTC time>/, a folder for each run
-   (frames.csv, refreshes.csv, run.json, summary.txt, the display's own lines, list.json and the
+   The first run is `tools/display_proof.py --rig tools/display_proof_rig.py --refreshes 7200
+   --clock-lock 2715,2715`, which starts `wlx-display direct --seconds 150 --path
+   /dev/shm/wlx-display-proof` itself and samples `nvidia-smi --query-gpu=timestamp,name,pstate,
+   clocks.gr,clocks.mem -lms 100` (read-only) beside it; the second adds --no-present-timing.
+   Results: ~/wl-build-e/proof/<UTC time>/, a folder for each run (frames.csv, refreshes.csv,
+   clocks.csv, nvidia-smi.csv, run.json, summary.txt, the display's own lines, list.json and the
    session's record) and SHA256SUMS. Copy them the same minute:
 
    rsync -a wh-dws0:wl-build-e/proof/ <worktree>/.superpowers/sdd/2026-11-20-build-e/proof/
 
-   Each summary.txt's first line is its verdict. The first run's is PASS only with at least 1200
-   frames, none late, at least 99.9% of the frames' work inside 4.17 ms, every frame reported and
-   shown at the refresh after its tick (design §9.1). The second run's says "NO PASS MARK": its late
-   count and its warning are reported.
+   Each summary.txt's first line is its verdict, its second whether the clocks were HELD at the
+   lock. The first run's is PASS only with at least 7200 frames (60 s), none late, at least 99.9% of
+   the frames' work inside 4.17 ms, every frame reported and shown at the refresh after its tick
+   (design §9.1, amended 2026-11-24), and the graphics clock inside the lock in every sample of the
+   session; a run whose clocks were not held is "NO PROOF ... not a valid proof, whatever its
+   numbers". The second run's says "NO PASS MARK": its late count, its warning and its clocks are
+   reported.
 
    STOP and report to the PI before anything is changed if the first run's verdict is not PASS
    (design §9.1: "A miss of either stops the build and reports before anything is changed").

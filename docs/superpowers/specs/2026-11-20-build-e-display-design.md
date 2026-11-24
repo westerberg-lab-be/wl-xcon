@@ -159,7 +159,8 @@ spec's "updated in place").
 3. **Protocol tests:** the shared-memory layout from both sides (a Python writer against a Rust reader and the reverse),
    torn-write and stale-generation cases, the late-frame repeat, the heartbeat death → FAULT path.
 4. **The desktop proof** (by hand, desktop logged out): a scripted session of the pop-out on `direct` at 120 Hz for at
-   least 1200 refreshes; the report ring shows every frame N at refresh N+1, compared with the driver's timestamps;
+   least 1200 refreshes (at least 60 s since 2026-11-24, with the GPU's clocks locked: §9.1's amendment); the report
+   ring shows every frame N at refresh N+1, compared with the driver's timestamps;
    **passes only with no late frame and each frame's work inside 4.17 ms at least 99.9% of the time (§9.1)**;
    decision → first-pixel latency reported with its distribution; formats offered and used reported. Committed under
    `docs/measurements/wh-dws0/` with the script that made it. Driver timestamps, not light.
@@ -201,6 +202,12 @@ controller's calls from his stated principles, marked as such.
    frame period comes from the reported mode (§5.6), the report ring and every per-frame buffer are sized from it, no
    240 Hz constant survives in the display or the rig service, and the match tests and the protocol tests run at a
    500 Hz frame period as well as 240 and 120. No 500 Hz panel is driven in this build; none is on hand.
+   **Amended 2026-11-24** (the PI, in the UI, after the GPU-draw investigation found the NVIDIA driver lowering the
+   GPU's clocks during a 120 Hz run): **"At least 60 seconds"**: the proof runs at least 60 s (at least 7200
+   refreshes at 120 Hz) in place of 1200 refreshes, its pass mark unchanged; and **"Lock the clocks"**: the GPU's
+   graphics clocks are locked with `nvidia-smi -lgc` for the proof and for sessions (on wh-dws0 the PI types it at the
+   sitting), the proof samples the P-state and the graphics clock beside the run, and a run whose clocks were not held
+   at the lock is not a valid proof, whatever its numbers. §6 item 4's "at least 1200 refreshes" reads accordingly.
 2. **The desktop's use** (the PI: "Install + test while you work"): the build may install the rig software (this
    repository, wl-preproc, wl-xtasks and a Python environment) in its own folder on wh-dws0, and run the GPU's
    off-screen tests over SSH while the PI is logged in (they never touch his screen). Only the on-screen proof needs the
