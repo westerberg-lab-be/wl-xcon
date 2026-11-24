@@ -119,14 +119,20 @@ pub enum WarmStep {
 }
 
 /// **The start of a run paced by the vblank counter** (`VK_EXT_display_control`): black frames
-/// presented before any vblank is waited for, since "the requested counters become active when the
-/// first presentation command for the associated swapchain is processed by the presentation engine"
-/// (`vkGetSwapchainCounterEXT`, its VUID-...-01245, Vulkan's reference pages, read 2026-11-24), and an
-/// output taken through `VK_KHR_display` may not refresh before its first present at all. At build
-/// E's sitting of 2026-11-24 both `--no-present-timing` runs waited for a vblank before presenting
-/// anything and timed out ("Vulkan refused waiting for a vblank: TIMEOUT"), while present timing,
-/// which presents black frames first, ran; that this was the cause is UNVERIFIED until the next
-/// sitting runs it (display/RUN-ME.txt).
+/// presented before any vblank is waited for. At build E's first sitting of 2026-11-24 both
+/// `--no-present-timing` runs registered the `FIRST_PIXEL_OUT` display event and waited on its fence
+/// before presenting anything, and **the fence timed out** ("Vulkan refused waiting for a vblank:
+/// TIMEOUT") before the counter was ever read, while present timing, which presents black frames
+/// first, ran. **What explains the timeout is that an output taken through `VK_KHR_display` may not
+/// be scanned out (no modeset) before its first present**, so no first pixel goes out and the event
+/// never fires (UNVERIFIED against the driver; it fits both sittings and spike S's order, which
+/// presented first). The counter's own rule is a second reason to present first, not the cause of the
+/// timeout: "the requested counters become active when the first presentation command for the
+/// associated swapchain is processed by the presentation engine" (`vkGetSwapchainCounterEXT`, its
+/// VUID-...-01245, Vulkan's reference pages, read 2026-11-24). **With the black frames first the
+/// fallback ran on the G8** at the second sitting the same day (first light, and 60 s of the pop-out
+/// with every frame at the refresh after its tick: `docs/measurements/wh-dws0/2026-11-24-display-proof/`,
+/// driver timestamps, not light).
 ///
 /// [`IMAGES`](output::IMAGES) black frames, which a FIFO swapchain of that many takes without
 /// blocking, then a vblank waited for each of them and one more, so both have been shown and the

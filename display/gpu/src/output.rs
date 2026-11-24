@@ -747,7 +747,9 @@ pub struct Presenter<'g> {
     display: vk::DisplayKHR,
     /// How many presents the driver took. The vblank counter is read only after one: "The requested
     /// counters become active when the first presentation command for the associated swapchain is
-    /// processed by the presentation engine" (`vkGetSwapchainCounterEXT`, its VUID-...-01245).
+    /// processed by the presentation engine" (`vkGetSwapchainCounterEXT`, its VUID-...-01245), and a
+    /// vblank fence is waited on only after one too, since an output taken through `VK_KHR_display`
+    /// may not be scanned out before its first present (`direct`'s `VblankWarmUp`).
     pub presents: u64,
     /// What the presenter noticed while it was made, one sentence each.
     pub notes: Vec<String>,

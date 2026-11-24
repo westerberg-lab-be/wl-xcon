@@ -1,7 +1,8 @@
 THIS FILE: the first sitting's steps (Task 8 Step 5, Task 10 Step 3; run 2026-11-24, the proof
 passed), HOW A SITTING RUNS REMOTELY (the way that sitting actually ran), and THE SHORT SECOND
-SITTING (Task 10c: the fallback without present timing, run again). For the next sitting, read the
-last two sections; the first two are the record of what the first one asked.
+SITTING (Task 10c: the fallback without present timing, run again; run 2026-11-24 at 16:43 UTC, it
+ran). Every section is now a record of what was asked; for a sitting on wh-dws0 again, the last two
+say how one runs.
 
 
 BUILD E, TASK 8, STEP 5: THE DISPLAY'S FIRST RUN ON THE MONITOR (about a minute in all)
@@ -211,9 +212,14 @@ BUILD E, TASK 10c: THE SHORT SECOND SITTING (about two minutes of runs)
 What it is: the display's fallback without present timing (`--no-present-timing`, paced by the
 vblank counter, VK_EXT_display_control) failed in both runs at the first sitting: "Vulkan refused
 waiting for a vblank: TIMEOUT". The likely cause, fixed in Task 10c: that path waited for a vblank
-before it had presented any image, and Vulkan's counter is not active until the first present
-(docs/measurements/wh-dws0/2026-11-24-display-proof/README.md; the fix: `VblankWarmUp` in
-display/wlx-display/src/direct.rs). Only the screen can say whether that was it.
+before it had presented any image, and an output taken through VK_KHR_display may not be scanned
+out before its first present, so the vblank event never fired (the fix: `VblankWarmUp` in
+display/wlx-display/src/direct.rs). Only the screen could say whether that was it.
+
+DONE, 2026-11-24 at 16:43 UTC (the PI's second sitting, remote): it ran. First light without
+present timing, 1201 refreshes, none late, every one at the refresh after its tick; the 60 s
+fallback run, 7294 frames, none late, every one at N+1, the clocks held, reported with no pass mark
+(docs/measurements/wh-dws0/2026-11-24-display-proof/README.md; driver counts, not light).
 
 Steps 1 and 3 of HOW A SITTING RUNS REMOTELY, above, and between them, the controller runs:
 

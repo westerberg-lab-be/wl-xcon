@@ -3,7 +3,9 @@
 Build E's display process, `wlx-display direct`, on the screen for the first time: first light
 (Task 8, Step 5) and the desktop proof at 120 Hz (Task 10, Step 3; the design's §6 item 4 and §9.1),
 at the PI's sitting of 2026-11-24, from 15:42 UTC (the folders are named by their start, UTC). **The proof passed.** The fallback without
-present timing (`--no-present-timing`) failed in both runs that tried it; see below.
+present timing (`--no-present-timing`) failed in both runs that tried it. **At the PI's second sitting the same day,
+from 16:43 UTC, with Task 10c's fix, the fallback ran**: first light and 60 s of the pop-out, every frame at the
+refresh after its tick, reported with no pass mark; see "The second sitting", below.
 
 **Driver timestamps, not light.** Every first-pixel time here is the NVIDIA driver's report of when
 the frame's first pixel left the GPU, not when the panel lit; no photodiode was connected. **No
@@ -23,6 +25,10 @@ named.
 - The build at commit `a32a927c` (`run.json`'s `commit`, `script_sha256`, `rig_sha256` and
   `binary_sha256`; first light used the same copy of the build, rsynced to `~/wl-build-e/wl-xcon`
   before the sitting, and records no commit itself).
+- **The second sitting** ran the copy rsynced by build E's Task 10c chain: its `run.json` records no commit
+  (`commit` null), its `script_sha256` (`638f860d...`) is `tools/display_proof.py` at `0f7111e2`, and its
+  `binary_sha256` (`fc94af08...`) is the `wlx-display` built there by that chain, still in place when the
+  fix wave read it on 2026-11-24.
 
 ## The GPU's clocks: locked (the PI's decision)
 
@@ -88,6 +94,14 @@ shown at the refresh after its tick: "7294 of 7294; exceptions: none". The same 
 spread (p50 0.857 ms, max 1.391 ms; the rig's part p50 0.056 ms, the GPU's draw p50 0.802 ms) and the
 decision to first pixel out (from the frame block written, p50 8.259 ms).
 
+**What "work" spans** (the spec's definition; build E's whole-build review, M7): the rig's part, from its wake at
+the tick to the frame block written, plus "the GPU's draw", the GPU's own time for the drawer's compute dispatch
+of the refresh that showed the frame (`gpu_ns`), **and nothing else**: the display's own packing of the frame, its
+submission, the copy into the swapchain image and the present are outside it. The display counts its own part,
+from the refresh's deadline to its present returned, in each `display.jsonl`'s last line (`work_ns_p50` 881064 ns,
+`work_ns_p99` 1341976 ns for the proof, the GPU's draw inside it). So the 2.0 ms line below
+says the rig's part and the draw fit a 500 Hz frame, not that a whole refresh would.
+
 **The 2.0 ms share is a stretch report, not a pass mark** (a 500 Hz frame; §9.1, "reported, not a
 pass mark"): `summary.txt`, "inside 2.0 ms (1/500 s; the stretch, reported, not a pass mark): 7294 of
 7294 (100.000%)"; no frame was over it, so its "where the time goes" lists none. It decides nothing,
@@ -112,15 +126,48 @@ run's `nvidia-smi.csv` (samples from its start until the tool was killed by hand
 (identical to the passing run's) and its session record (a session opened and paused for its
 display, no trial). The tool itself then hung: its session paused for a display that never came
 back, and it was killed by hand, its `nvidia-smi` sampler too (XC-574, fixed by build E's Task 10c).
-The cause of the timeout and its fix are in `display/wlx-display/src/direct.rs` (`VblankWarmUp`): the
-vblank path waited for a vblank before presenting any image; whether that was the cause waits for
-the next sitting's rerun (display/RUN-ME.txt).
+The fix is in `display/wlx-display/src/direct.rs` (`VblankWarmUp`): the vblank path registered the
+first-pixel-out display event and waited on its fence before presenting any image, and the fence timed out before
+the counter was read. What explains it is that an output taken through `VK_KHR_display` may not be scanned out
+before its first present, so the event never fires (UNVERIFIED against the driver); that the counter is active only
+after the first present is a second reason to present first, not the timeout's cause. With black frames presented
+first, the second sitting ran it (below).
+
+## The second sitting (16:43 UTC): the fallback, run again
+
+The PI typed one `ssh -t wh-dws0 '...'`: the login screen stopped, the clocks locked at 2715 MHz, and the SSH user
+added to `video` (`sudo systemctl stop plasmalogin && sudo nvidia-smi -lgc 2715,2715 && sudo usermod -aG video
+...`); the controller ran display/RUN-ME.txt's last section over `ssh -o BatchMode=yes`, and gave him the
+commands that undo it.
+
+**First light, both runs** (`first-light/20261124T164323Z/`, `tools/display_first_light.sh`): with present timing
+(`peer-timing/summary.json`) 1198 ticks answered, all in time, 1200 reports read, none lost, none late while
+streaming, `refresh_after_tick` {"1": 1200}, 1200 first pixels known, their gaps median 8333344 ns, max 8334030 ns;
+**without it** (`peer-no-timing/summary.json`; `display-no-timing.jsonl`'s start line: `"pacing": "vblank
+counter"`) 1197 ticks answered, all in time, 1201 reports read, none lost, none late while streaming,
+`on_time_not_shown_next_count` 0, `refresh_after_tick` {"1": 1201}, no first pixel known (none under no present
+timing). Its `display-no-timing.err` is empty.
+
+**The fallback's 60 s run, reported only** (`proof/20261124T164402Z/proof-120hz-no-present-timing/`,
+`tools/display_proof.py ... --no-present-timing`, the command in display/RUN-ME.txt). **It has no pass mark**: the
+pass mark is the present-timing proof's, and a run without present timing is reported, never passed or failed (the
+plan's Task 10, Step 3), so its `summary.txt` begins "NO PASS MARK (reported only: no present timing):
+`wlx-display direct --no-present-timing` at 120 Hz: 7294 frames, 0 late, 7294 of 7294 frames' work inside 4.17 ms
+(100.000%)". The same file: 30 trials; "frame N at refresh N+1 ...: 7294 of 7294; exceptions: none"; the work p50
+0.876 ms, max 1.473 ms (the rig's part p50 0.070 ms, the GPU's draw p50 0.805 ms); "clocks: HELD at the lock
+2715-2715 MHz; 609 samples"; "first pixels known: 0 of 7294 frames". When each frame reached the panel is the
+driver's vblank count here, not a timestamp. Its `display.err` is empty, and `display.jsonl`'s last line is the
+display's own count (`late` 0, `shown_at_another_refresh` 0, `steady_allocations` 0). This run is the record that
+the fallback runs on this card and monitor; whether it is the rig's only timing-valid path waits for the January
+rig's card (XC-567).
 
 ## The files and their hashes
 
-`sitting-2026-11-24.sha256` is the sitting's own list (72 files, made on wh-dws0 and checked on the
-Mac the same hour); every file committed here is on it with the same hash (39 files; `shasum -a 256
--c` over those lines), and `tests/test_display_proof_tool.py` holds this folder to it and to its
-verdict. The first-light folders keep their own `SHA256SUMS`, which also list the files left out.
-The proof folder has none: `display_proof.sh` writes it at its end, which the hung run never
-reached.
+`sitting-2026-11-24.sha256` is the first sitting's own list (72 files, made on wh-dws0 and checked on the
+Mac the same hour); every file committed from it is on it with the same hash (39 files; `shasum -a 256
+-c` over those lines). `sitting2-2026-11-24.sha256` is the second sitting's (30 files, made on wh-dws0, checked on
+the Mac), and all 30 are committed (`first-light/20261124T164323Z/`, `proof/20261124T164402Z/`, the latter's
+session record included: the run's 30 trials). `tests/test_display_proof_measurement.py` holds this folder to both
+lists and each run to its verdict. The first-light folders keep their own `SHA256SUMS`, which also list the files
+left out. The proof folders have none: `display_proof.sh` writes it at its end, which the first sitting's hung run
+never reached, and the second sitting ran `tools/display_proof.py` alone.
