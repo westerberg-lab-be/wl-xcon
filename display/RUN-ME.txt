@@ -58,3 +58,65 @@ THE COMMANDS (the controller's, over SSH, from the Mac)
    STOP and report before changing anything if any frame written in time is not shown at the next
    refresh (the peer's on_time_not_shown_next_count above 0, or direct's shown_at_another_refresh
    above 0, at a depth of two images).
+
+
+BUILD E, TASK 10, STEP 3: THE DESKTOP PROOF, RIGHT AFTER FIRST LIGHT (about a minute more)
+
+The same sitting: stay at the text console after first light. Only if first light showed every
+frame at the next refresh (the STOP line above) does the controller go on to this.
+
+What it is: two more runs of about 15 s each, a few seconds apart. In each, the display program
+takes the monitor again, and the rig's own software plays the pop-out task on it with a simulated
+monkey's eye (nothing to do for you), until at least 1200 frames have been shown, then gives the
+monitor back by itself. It records how long the rig took to make each frame and when the driver
+says each one went out (driver timestamps, not light). The first run is the proof itself; the
+second is the same with present timing turned off, to see the fallback (it has no pass mark).
+Nothing is installed, nothing runs as a service, no sudo.
+
+WHAT YOU WILL SEE (twice, about 15 s each)
+
+- For a moment the monitor goes black: the program has taken it.
+- Then a plain gray screen. A small point appears in the middle; a short while later one colored
+  disc appears a little way out from it; after a second or two they go and the gray is plain
+  again for a quarter of a second. This repeats about five times in each run. The disc's
+  direction changes from trial to trial.
+- The same two small squares in the bottom corners as in first light: the bottom-right one
+  flickers every frame (it may just look gray), the bottom-left one changes whenever the screen
+  does.
+- Then the text console comes back by itself, and after a few seconds the second run, which
+  looks the same.
+
+If the screen stays dark after both runs: press Ctrl+Alt+F4, then Ctrl+Alt+F3.
+Each run stops the program itself once its frames are in; the program also ends by itself 60 s
+after it starts, and its watchdog ends it 15 s after that whatever happens. The monitor is given
+back the moment it ends.
+
+GETTING YOUR DESKTOP BACK: as above, Ctrl+Alt+F1 (or F2) and log in as usual.
+
+IF SSH CANNOT TAKE THE MONITOR, type this one line at the text console yourself:
+
+      bash ~/wl-build-e/wl-xcon/tools/display_proof.sh
+
+   It prints "display proof: results in ..." at the end. To stop early: Ctrl+C (twice if nothing
+   happens).
+
+THE COMMANDS (the controller's, over SSH, from the Mac, right after first light's)
+
+   ssh wh-dws0 'loginctl show-seat seat0 -p ActiveSession'      # still no graphical session
+   ssh wh-dws0 'WLX_PROOF_COMMIT=<the commit rsynced there> bash ~/wl-build-e/wl-xcon/tools/display_proof.sh'
+
+   The first run is `tools/display_proof.py --rig tools/display_proof_rig.py --refreshes 1200`,
+   which starts `wlx-display direct --seconds 60 --path /dev/shm/wlx-display-proof` itself; the
+   second adds --no-present-timing. Results: ~/wl-build-e/proof/<UTC time>/, a folder for each run
+   (frames.csv, refreshes.csv, run.json, summary.txt, the display's own lines, list.json and the
+   session's record) and SHA256SUMS. Copy them the same minute:
+
+   rsync -a wh-dws0:wl-build-e/proof/ <worktree>/.superpowers/sdd/2026-11-20-build-e/proof/
+
+   Each summary.txt's first line is its verdict. The first run's is PASS only with at least 1200
+   frames, none late, at least 99.9% of the frames' work inside 4.17 ms, every frame reported and
+   shown at the refresh after its tick (design §9.1). The second run's says "NO PASS MARK": its late
+   count and its warning are reported.
+
+   STOP and report to the PI before anything is changed if the first run's verdict is not PASS
+   (design §9.1: "A miss of either stops the build and reports before anything is changed").
