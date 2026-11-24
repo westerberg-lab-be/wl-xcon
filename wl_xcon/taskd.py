@@ -2736,11 +2736,12 @@ class Session:
         will hold after it, composed as `_laid_out` says, compared with the layout at the values in
         force (`_laid`, which this fills where it is unmade, as a real change does). `new`, each
         finding met at no value in force about something new, as `_laid_out` judges it; `refusing`,
-        those of them refusing this session's kind; and **`cleared`, each finding in force met
-        nowhere in the change's layout**: one it holds no equal of, about the same things
-        (`check._among`). A finding's words carry its numbers, so a set size lowered from 12 to 4
-        on a ring where 4 still crowd the array clears the 12's sentence, and the 4's is not new,
-        being about the same array. **Pure**: it
+        those of them refusing this session's kind; and **`cleared`, each finding in force whose
+        cause the change takes away**: no finding of the change's layout has its code and one of its
+        subjects (one about nothing: its code). A finding's words carry its numbers, so its words
+        alone would say a set size lowered from 12 to 4 on a ring where 4 still crowd the array
+        clears the 12's sentence; it clears nothing, since the array still crowds ("Would clear" is
+        read as "this warning goes away"; the controller's ruling of 2026-11-24). **Pure**: it
         accepts, writes and feeds nothing, so the judge of a draft asks it as a real change does.
         Nothing for a session with no task yet. **Nothing but `Exceeded` leaves here**: a check that
         raises is `Exceeded` saying the layout could not be judged. Between trials, never in a
@@ -2777,7 +2778,12 @@ class Session:
                    and (not finding.subjects
                         or any((finding.code, subject) not in known
                                for subject in finding.subjects))]
-            cleared = [finding for finding in self._laid if not _among(finding, found)]
+            met = {(finding.code, subject) for finding in found for subject in finding.subjects}
+            unsubjected = {finding.code for finding in found if not finding.subjects}
+            cleared = [finding for finding in self._laid
+                       if (finding.code not in unsubjected if not finding.subjects
+                           else not any((finding.code, subject) in met
+                                        for subject in finding.subjects))]
         except Exceeded:
             raise
         except Exception as broken:  # noqa: BLE001 -- see the docstring

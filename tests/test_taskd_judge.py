@@ -44,15 +44,16 @@ AT = 3
 class _Boundary(Simulated):
     """A link that queues `script[n]` as the `n`th drain begins, calls `before(session)` there too
     when `n` is `at`, and `after(session)` on the frame published after the `at`th drain, the
-    boundary's own, once; and a `Stop` two boundaries after `at`, since the pop-out's training plan
-    runs on past any trial count."""
+    boundary's own, once, and `later(session)` on the next boundary's, where what was staged at `at`
+    is in force; and a `Stop` two boundaries after `at`, since the pop-out's training plan runs on
+    past any trial count."""
 
-    def __init__(self, script=None, *, at: int = AT, before=None, after=None):
+    def __init__(self, script=None, *, at: int = AT, before=None, after=None, later=None):
         super().__init__()
         script = dict(script or {})
         script[at + 2] = [*script.get(at + 2, ()), Stop(by=JAKE)]
         self.script, self.at, self.before, self.after = script, at, before, after
-        self.drains, self.session, self.done = 0, None, False
+        self.later, self.drains, self.session, self.done = later, 0, None, set()
 
     def drain(self) -> list:
         self.drains += 1
@@ -64,9 +65,10 @@ class _Boundary(Simulated):
 
     def publish(self, telemetry) -> None:
         super().publish(telemetry)
-        if self.drains == self.at and self.after is not None and not self.done:
-            self.done = True
-            self.after(self.session)
+        for at, then in ((self.at, self.after), (self.at + 1, self.later)):
+            if self.drains == at and then is not None and at not in self.done:
+                self.done.add(at)
+                then(self.session)
 
 
 def _session(tmp_path, link=None) -> Session:
@@ -125,6 +127,7 @@ def _judged_at(tmp_path, changes: tuple, *, script=None, monkeypatch=None, durin
             during(session)
         try:
             got["judged"] = session._judge(_judge(changes))
+            got["laid"] = list(session._laid or ())
         finally:
             if monkeypatch is not None:
                 monkeypatch.undo()
@@ -132,6 +135,7 @@ def _judged_at(tmp_path, changes: tuple, *, script=None, monkeypatch=None, durin
     link = _Boundary(script, after=after)
     session = _session(tmp_path, link)
     assert "judged" in got, "the run never reached the boundary the judge was asked at"
+    session.judged_laid = got.get("laid", [])
     return got["judged"], session
 
 
@@ -190,20 +194,28 @@ def _values(*pairs):
     return lambda by: _draft(*pairs, by=by)
 
 
+#: Twelve discs on a 2-degree ring, applied ahead of a draft: the array crowds.
+_CROWDED = ApplyMany(changes=_draft(("set_size", 12), ("ring_radius", 2), by=JAKE), cid="first",
+                     by=JAKE)
+
 #: The drafts (the plan's Task 1): D1 a crowded array; D2 a set size past its declared highest
 #: (36, `past-limit`), the builder's pick; D3 the special trials past 100%; D4 a pool naming no
-#: pairing; D5 a set size lowered back to 4 after 12 on a 2-degree ring was applied. And, the
-#: builder's, the ranges' ends judged over every value of the draft: D6 a draw of `fix_hold` reaching
-#: below its 0 (`past-limit`); D7 a crowded array with a draw of `fix_hold` inside its range.
+#: pairing; D5 the ring raised to 6 degrees after 12 discs on a 2-degree ring were applied, which
+#: clears the crowding: `check._crowded`'s rule, adjacent centers `2 asin(sin R sin(pi/n))` apart
+#: against twice the windows' 1.5-degree radius, gives 12 discs 3.10 degrees apart at 6 (they crowd
+#: below about 5.8). And, the builder's: D6 a draw of `fix_hold` reaching below its 0
+#: (`past-limit`), the ranges' ends judged over every value of the draft; D7 a crowded array with a
+#: draw of `fix_hold` inside its range; D8 the set size lowered to 4 on that 2-degree ring, where 4
+#: discs still crowd the array (2.83 degrees apart), so nothing is cleared.
 DRAFTS = {
     "D1": ([_values(("set_size", 36))], {}),
     "D2": ([_values(("set_size", 40))], {}),
     "D3": ([_values(*((name, 30) for name in SHARES))], {}),
     "D4": ([_values(("pairings", 0))], {}),
-    "D5": ([_values(("set_size", 4))], {1: [ApplyMany(
-        changes=_draft(("set_size", 12), ("ring_radius", 2), by=JAKE), cid="first", by=JAKE)]}),
+    "D5": ([_values(("ring_radius", 6))], {1: [_CROWDED]}),
     "D6": ([_drawn("fix_hold", -0.1, 0.5)], {}),
     "D7": ([_values(("set_size", 36)), _drawn("fix_hold", 0.3, 0.6)], {}),
+    "D8": ([_values(("set_size", 4))], {1: [_CROWDED]}),
 }
 
 
@@ -215,18 +227,25 @@ def _changes(draft: str, by) -> tuple:
 def test_a_judge_finds_what_a_real_change_would(tmp_path, monkeypatch, draft):
     """Each draft judged in session A, and sent as one `ApplyMany` to an identical session B at the
     same boundary: the judge refuses exactly where B refuses, with B's own sentence where the draft
-    is one change, and its new warnings are those B wrote to `warnings.jsonl`."""
+    is one change, its new warnings are those B wrote to `warnings.jsonl`, and **each warning it
+    says the draft clears is gone from B's layout once B's change is in force**: no finding there
+    has its code and one of its subjects (or, about nothing, its code)."""
     monkeypatch.setattr(Session, "JUDGE_WHILE_RUNNING", True)
     script = DRAFTS[draft][1]
     changes = _changes(draft, DRAFT)
-    judged, _ = _judged_at(tmp_path / "a", changes, script=script)
+    judged, judging = _judged_at(tmp_path / "a", changes, script=script)
     assert judged.state == "judged", judged
     assert judged.at_trial == AT - 1
 
     rows = {}
+
+    def later(session):
+        session._layout_change()
+        rows["in force"] = list(session._laid)
+
     link = _Boundary({**script, AT: [ApplyMany(changes=_changes(draft, JAKE), cid="draft",
                                                by=JAKE)]},
-                     before=lambda s: rows.__setitem__("before", len(_warned(s))))
+                     before=lambda s: rows.__setitem__("before", len(_warned(s))), later=later)
     real = _session(tmp_path / "b", link)
     refusals = [why for (_, _, why), (cid, _) in zip(real.refusals, real.answers)
                 if cid == "draft"]
@@ -236,6 +255,15 @@ def test_a_judge_finds_what_a_real_change_would(tmp_path, monkeypatch, draft):
     if refusals and len(changes) == 1:
         assert judged.refused == refusals[0]
     assert sorted(said.split(":")[0] for said in judged.new) == sorted(written)
+    cleared = [f for f in judging.judged_laid if f"{f.code}: {f.detail}" in judged.cleared]
+    assert len(cleared) == len(judged.cleared)
+    if not refusals:
+        stands = {(f.code, subject) for f in rows["in force"] for subject in f.subjects}
+        about_nothing = {f.code for f in rows["in force"] if not f.subjects}
+        for finding in cleared:
+            assert (finding.code not in about_nothing if not finding.subjects else
+                    not any((finding.code, subject) in stands for subject in finding.subjects)), (
+                f"'{finding.code}' is said cleared and stands once the change is in force")
     if draft == "D2":
         assert "past-limit" in judged.refused
     if draft == "D3":
@@ -243,6 +271,9 @@ def test_a_judge_finds_what_a_real_change_would(tmp_path, monkeypatch, draft):
     if draft == "D5":
         assert "crowded-array" in [said.split(":")[0] for said in judged.cleared]
         assert not judged.new
+    if draft == "D8":
+        assert "crowded-array" not in [said.split(":")[0] for said in judged.cleared]
+        assert "crowded-array" in [f.code for f in rows["in force"]]
     if draft == "D6":
         assert judged.refused.startswith("'fix_hold' is not drawn as asked: ")
         assert "past-limit" in judged.refused
