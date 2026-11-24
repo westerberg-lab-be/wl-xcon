@@ -1,0 +1,1 @@
+display_proof: /home/jakewesterberg/wl-build-e/wl-xcon/display/target/release/wlx-display direct --no-present-timing --seconds 150 --path /dev/shm/wlx-display-proof

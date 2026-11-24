@@ -1,3 +1,9 @@
+THIS FILE: the first sitting's steps (Task 8 Step 5, Task 10 Step 3; run 2026-11-24, the proof
+passed), HOW A SITTING RUNS REMOTELY (the way that sitting actually ran), and THE SHORT SECOND
+SITTING (Task 10c: the fallback without present timing, run again). For the next sitting, read the
+last two sections; the first two are the record of what the first one asked.
+
+
 BUILD E, TASK 8, STEP 5: THE DISPLAY'S FIRST RUN ON THE MONITOR (about a minute in all)
 
 What it is: the new display program takes the monitor directly (no desktop in between) for two
@@ -149,3 +155,97 @@ THE COMMANDS (the controller's, over SSH, from the Mac, right after first light'
 
    STOP and report to the PI before anything is changed if the first run's verdict is not PASS
    (design §9.1: "A miss of either stops the build and reports before anything is changed").
+
+
+HOW A SITTING RUNS REMOTELY (as the sitting of 2026-11-24 ran; nobody at the console)
+
+The PI types each command in his own terminal on his laptop, as one `ssh -t` command (sudo asks
+for his password through it). The controller runs the scripts from the Mac over
+`ssh -o BatchMode=yes wh-dws0 '...'`. Two things an SSH login lacks, learned that day:
+
+- An SSH login has no seat's device access. The cards' device nodes, /dev/dri/card0 and card1, are
+  root:video 0660, and logind gives the seat's own login an ACL on them, never an SSH one. Without
+  either, `direct` is refused with "cannot take the display: vkCreateSwapchainKHR:
+  ERROR_INITIALIZATION_FAILED", the same sentence as a held output (pitfall P33, XC-575).
+  (/dev/dri/renderD* are 0666 already: the off-screen tests never needed this.)
+- A manual ACL does not last: taking the output removed card1's ACL entry after one run, so the next
+  was refused again. The `video` group lasts. Each `ssh` command is a fresh login, so the group
+  applies from the controller's next command on; nothing else is needed.
+
+1. THE PI, ONE COMMAND (stop the login screen, lock the clocks, join `video` for the sitting):
+
+      ssh -t wh-dws0 'sudo systemctl stop plasmalogin && sudo nvidia-smi -lgc 2715,2715 && sudo usermod -aG video jakewesterberg'
+
+   nvidia-smi prints: GPU clocks set to "(gpuClkMin 2715, gpuClkMax 2715)" for GPU 00000000:01:00.0,
+   and a warning that persistence mode is disabled; the lock held anyway at the first sitting (2715
+   MHz in every sample, even idle in P5). The screen goes to the text console or dark: fine.
+   (On 2026-11-24 these were three commands, and a `sudo setfacl -m u:jakewesterberg:rw
+   /dev/dri/card0 /dev/dri/card1` in between, which the group makes unnecessary.)
+
+2. THE CONTROLLER checks, then runs, each from the Mac:
+
+      ssh -o BatchMode=yes wh-dws0 'id -nG | tr " " "\n" | grep -x video; systemctl is-active plasmalogin; loginctl show-seat seat0 -p ActiveSession; nvidia-smi --query-gpu=pstate,clocks.gr --format=csv,noheader'
+          # video; inactive; ActiveSession= (empty); a clock of 2715
+      ssh -o BatchMode=yes wh-dws0 'bash ~/wl-build-e/wl-xcon/tools/display_first_light.sh'
+      ssh -o BatchMode=yes wh-dws0 'WLX_PROOF_COMMIT=<the commit rsynced there> bash ~/wl-build-e/wl-xcon/tools/display_proof.sh'
+      rsync -a wh-dws0:wl-build-e/first-light/ wh-dws0:wl-build-e/proof/ ...   (as each section says)
+
+   Each script ends by itself; a display that dies now ends its run at once with "the display
+   process exited (exit N): ...; no proof" (or "no first light"), and stops its sampler (XC-574).
+   To stop a script early, kill it by the PID `pgrep -f` prints from the Mac side's own shell,
+   never `ssh wh-dws0 'pkill -f ...'`: the remote shell's own command line holds the pattern and is
+   killed with it (pitfall P34).
+
+3. THE PI, THE AFTER-COMMAND, once the controller says the runs are done and copied (it undoes
+   step 1; the setfacl part matters only if a manual ACL was set, and may say card1 has no such
+   entry):
+
+      ssh -t wh-dws0 'sudo gpasswd -d jakewesterberg video; sudo setfacl -x u:jakewesterberg /dev/dri/card0 /dev/dri/card1; sudo nvidia-smi -rgc; sudo systemctl start plasmalogin'
+
+   The controller then checks: plasmalogin active, seat0's session back, no user ACL entry on the
+   cards (getfacl), the GPU back in P8 at its idle clock, `video` without him (getent group video).
+
+
+BUILD E, TASK 10c: THE SHORT SECOND SITTING (about two minutes of runs)
+
+What it is: the display's fallback without present timing (`--no-present-timing`, paced by the
+vblank counter, VK_EXT_display_control) failed in both runs at the first sitting: "Vulkan refused
+waiting for a vblank: TIMEOUT". The likely cause, fixed in Task 10c: that path waited for a vblank
+before it had presented any image, and Vulkan's counter is not active until the first present
+(docs/measurements/wh-dws0/2026-11-24-display-proof/README.md; the fix: `VblankWarmUp` in
+display/wlx-display/src/direct.rs). Only the screen can say whether that was it.
+
+Steps 1 and 3 of HOW A SITTING RUNS REMOTELY, above, and between them, the controller runs:
+
+   a. first light, both runs (the second is the fallback; about 30 s in all):
+
+      ssh -o BatchMode=yes wh-dws0 'bash ~/wl-build-e/wl-xcon/tools/display_first_light.sh'
+
+   b. only if a's no-timing run streamed (its peer's summary.json: ticks_answered above 1000 and
+      on_time_not_shown_next_count 0), the proof's fallback run alone (a little over a minute; no
+      pass mark, its late count and its warning reported):
+
+      ssh -o BatchMode=yes wh-dws0 'cd ~/wl-build-e/wl-xcon && ~/wl-build-e/venv/bin/python tools/display_proof.py --rig tools/display_proof_rig.py --refreshes 7200 --clock-lock 2715,2715 --display direct --no-present-timing --seconds 150 --path /dev/shm/wlx-display-proof --out ~/wl-build-e/proof/$(date -u +%Y%m%dT%H%M%SZ)/proof-120hz-no-present-timing'
+
+   c. copy both the same minute:
+
+      rsync -a wh-dws0:wl-build-e/first-light/ <worktree>/.superpowers/sdd/2026-11-20-build-e/first-light/
+      rsync -a wh-dws0:wl-build-e/proof/ <worktree>/.superpowers/sdd/2026-11-20-build-e/proof/
+
+   What each outcome says, from display-no-timing.err (first light) or display.err (the proof):
+   - it ran (the start line's "pacing": "vblank counter", the peer's ticks answered, its frames shown
+     at the next refresh): the cause was the missing first present. Commit the folders as a
+     measurement (driver counts, not light; without present timing no first pixel is known).
+   - "a vblank was waited for before any image was presented": the fix is not in the build that ran
+     (rsync the branch's head and run again).
+   - "the output gave N of the 3 vblanks waited for in 2 s after 2 black frames were presented ...;
+     the vblank counter read A, then B 100 ms later": the cause was not (only) the first present.
+     B above A (the counter moves, about 12 a tenth of a second at 120 Hz) says the output refreshes
+     but VK_EXT_display_control's fence never signals on this driver for an output taken through
+     VK_KHR_display: the next design paces by FIFO's own blocking and reads the counter, as spike S
+     did (tools/spike_vulkan/timing/). B equal to A says the output does not refresh at all under
+     this path. Either way: STOP, copy the files, and report; change nothing on the screen.
+   - "cannot take the display": step 1's group or the login screen (above).
+
+   Nothing here needs the clock lock to be valid (the fallback has no pass mark), but keep step 1 as
+   it is, so its numbers sit beside the proof's under the same clocks.

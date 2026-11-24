@@ -23,7 +23,7 @@ from then). **Hardware verified: none.**
 |---|---|
 | DIO out | `dio.py`: the card's protocol, `Simulated` and `Absent` (refuses); no driver until the card is on the bench (pitfall P10). |
 | Gaze in | UDP ingest, replay, calibration and online saccade detection (version 11, in step with wl-preproc's), no hardware. |
-| Frame on screen | **Built (build E, this branch), and the 120 Hz desktop proof passed on the PI's Samsung G8** at wh-dws0, 2026-11-24, with the GPU's clocks locked (driver timestamps, not light; its measurement folder under `docs/measurements/wh-dws0/` is committed by its own commit, pending). **The fallback without present timing is broken** (`--no-present-timing`: "Vulkan refused waiting for a vblank: TIMEOUT"), its fix next. The rig's own panel waits for January (XC-564). |
+| Frame on screen | **Built (build E, this branch), and the 120 Hz desktop proof passed on the PI's Samsung G8** at wh-dws0, 2026-11-24, with the GPU's clocks locked (driver timestamps, not light; `docs/measurements/wh-dws0/2026-11-24-display-proof/`). **The fallback without present timing failed there** (`--no-present-timing`: "Vulkan refused waiting for a vblank: TIMEOUT"); its likely cause is fixed (Task 10c: it waited for a vblank before presenting any image), unverified until a short second sitting (XC-576). The rig's own panel waits for January (XC-564). |
 | Reward out | End to end to a simulated pump, the day's total and its floor accounted; no pump calibration until the rig. |
 
 ## Build E, the display process: what is built (Tasks 1 to 10b, 18 commits from `08beec89`)
@@ -45,16 +45,16 @@ from then). **Hardware verified: none.**
 
 ## What waits for the PI, and what is next
 1. **The sitting at wh-dws0: done, 2026-11-24, remotely** (its files in `.superpowers/sdd/2026-11-20-build-e/sitting-2026-11-24/`,
-   git-ignored until the measurement commit). He stopped the login screen, gave the SSH user the cards' device access
+   git-ignored; the measurement, `docs/measurements/wh-dws0/2026-11-24-display-proof/`, committed). He stopped the login screen, gave the SSH user the cards' device access
    (pitfall P33) and locked the clocks (`sudo nvidia-smi -lgc 2715,2715`, "Lock the clocks", pitfall P30); then over
    SSH, **first light** with present timing: no frame late, every frame at the next refresh; **the desktop proof**
    (`tools/display_proof.sh`, present timing): **PASS**, the clocks HELD at the lock. The pass mark (design §9.1,
    amended 2026-11-24): at least 7200 frames (60 s at 120 Hz), none late, every frame reported and shown at the
    refresh after its tick, each frame's work inside 4.17 ms at least 99.9% of the time, the graphics clock inside the
-   lock in every sample. **Next**: the measurement folder under `docs/measurements/wh-dws0/` (Task 10 Step 4,
-   committed separately, pending); **the fallback's fix** (both `--no-present-timing` runs, first light's and the
-   proof's, stopped on a vblank wait that timed out) and the proof tool's hang when its display dies (XC-574), then
-   the fallback run again at a sitting; the refusal's sentence (XC-575). Every step: `display/RUN-ME.txt`.
+   lock in every sample. **Next**: **the short second sitting** (XC-576, `display/RUN-ME.txt`'s last section, remote as
+   the first): the fallback run again, its likely cause fixed in Task 10c (both `--no-present-timing` runs had waited
+   for a vblank before presenting any image), and the proof tool now ends when its display dies (XC-574 closed);
+   the refusal's sentence (XC-575). Every step: `display/RUN-ME.txt`.
 2. **The whole-build review** (Task 11 Step 2), then **his welfare review**: ten numbered items, drafted
    in Task 9's report, to be written for him as `.superpowers/sdd/2026-11-20-build-e/welfare-summary.md` (Step 3),
    XC-559's docstring among them.

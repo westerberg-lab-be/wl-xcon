@@ -463,8 +463,8 @@ sitting, `display/RUN-ME.txt`; on the rig a boot setting, XC-561), and **"At lea
 at least 60 s (7200 refreshes at 120 Hz), its pass mark unchanged; the proof samples the P-state and the clocks
 beside the run (`tools/display_proof.py`'s `clocks.csv`) and a run whose graphics clock left the lock in any sample
 is "not a valid proof, whatever its numbers". At the PI's sitting of 2026-11-24 the proof on `direct` passed with
-the lock held in every sample, while the P-state and the memory clock still moved (its `clocks.csv`; the measurement
-folder is committed by its own commit): the lock holds the graphics clock only. Nothing tells a session the lock is
+the lock held in every sample, while the P-state and the memory clock still moved (its `clocks.csv`, in
+`docs/measurements/wh-dws0/2026-11-24-display-proof/`): the lock holds the graphics clock only. Nothing tells a session the lock is
 off yet (XC-562). A timing run on a
 GPU is as long as the thing it stands for, or it samples the driver's mood, not the program.
 

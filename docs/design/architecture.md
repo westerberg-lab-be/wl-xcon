@@ -1126,13 +1126,15 @@ the same loop in a desktop window labeled "development: not timing-valid" (its m
 true); `wlx-display list` names the outputs, their modes and what a surface on each offers. The
 present-timing FFI that `ash` lacks is hand-written (`display/gpu/src/ffi.rs`) and checked at compile time
 against the pinned Khronos `vk.xml` (`display/gpu/src/layout_check.rs`, generated). **On a screen since 2026-11-24** (the PI's sitting at wh-dws0; driver timestamps, not light;
-its measurement folder under `docs/measurements/wh-dws0/` is committed by its own commit, pending): `direct`'s first
+its measurement folder `docs/measurements/wh-dws0/2026-11-24-display-proof/`): `direct`'s first
 light (`tools/display_first_light.sh`) showed every frame at the refresh after its tick, and **the desktop proof**
 (`tools/display_proof.sh`, Task 10: the pop-out on `direct` at 120 Hz on the Samsung G8 for at least 60 s, 7200
 refreshes; its pass mark no late frame, every frame shown at the refresh after its tick, and each frame's work inside
 4.17 ms at least 99.9% of the time, with the GPU's graphics clock held at its lock in every sample, design §9.1 as
-amended 2026-11-24) **passed**, with present timing. **The fallback without it does not run yet**: on the G8
-`--no-present-timing` stops with "Vulkan refused waiting for a vblank: TIMEOUT" (its fix follows in this build). Every
+amended 2026-11-24) **passed**, with present timing. **The fallback without it did not run there**: on the G8
+`--no-present-timing` stopped with "Vulkan refused waiting for a vblank: TIMEOUT"; it now presents black frames
+before its first vblank wait (Task 10c; the counter is not active before the first present), unverified on a screen
+until the next sitting (XC-576). Every
 GPU match passes on wh-dws0's NVIDIA card (RTX 4080 SUPER, off-screen). The proof is repeated on the rig's own panel in
 January (XC-564). **The GPU's clocks are locked for the proof and for sessions** (the PI, 2026-11-24, "Lock the
 clocks": pitfall P30; `nvidia-smi -lgc`, by hand on wh-dws0, at boot on the rig, XC-561). `direct` needs the cards'
