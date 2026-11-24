@@ -398,6 +398,15 @@ withdrawal naming a reward size's change is refused, so a staged reward is never
 never sent beside other settings (XC-527: a reward size in either would need the listed refusal
 recording repeated and a staged reward withdrawn, which is the PI's to approve, and is not built).
 Neither changes `_schedule`, `_hold`, `_ends` or `_manual_reward`.
+Since the setting drawings build's Task 1 (2026-11-24) **an unsent draft can be judged, writing
+nothing** (`Session._judge`, off this list, answering a `link.Judge` with a `link.Judged`; on the
+wire from its Task 3): the judging halves of `_apply_many`, `_beyond_range` and `_laid_out` are
+pure methods of their own (`_composed`, `_beyond_findings` with `_beyond_refused`, and
+`_layout_change`), each called by its original, which keeps its refusals, acceptance and feed and
+says what it always said; the judge asks the same halves in `_apply_many`'s order, never `set` and
+never `bounds`, and refuses a reward size among a draft's changes before asking anything of it.
+What `set` refuses of an ordinary setting's value it asks through `_set_faults`, a copy of `set`'s
+sentences held to them by `tests/test_taskd_judge.py`; `set` is unchanged.
 Since the pop-out revision's Task 5b (2026-11-19) one more branch beside `SetColor`'s, off this list,
 the listed first statement and `except` line unchanged, hands `SetChoice` (wire kind `choice`) to
 `Session._choice`, between the answering calls: **one of a setting's declared choices picked by its

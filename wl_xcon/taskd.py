@@ -44,6 +44,7 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import ClassVar
 
 from wl_xcon import link as _link
 from wl_xcon import variation
@@ -824,6 +825,82 @@ REWARD_SENT_ALONE = ("is a reward size, a welfare ceiling, which is sent alone w
                      "and never applied with other settings (XC-527)")
 
 
+#: **The longest a draft's check may take at a boundary for a running rig to answer it** (the setting
+#: drawings plan's Call 2): an engineering default, a twentieth of the pop-out's starting
+#: `inter_trial`, since boundary work lengthens the gap between trials, and no measurement.
+#: `tools/measure_draft_check.py` (the plan's Task 2) holds `Session._judge` to it and decides
+#: `Session.JUDGE_WHILE_RUNNING`.
+JUDGE_BUDGET_S = 0.05
+
+
+class ComposeRefused(Exceeded):
+    """**An apply of several refused by one of its changes on its own** (`Session._composed`): the
+    sentence that change's box would hear, and `place`, its place in the changes as sent, which
+    `_apply_many` names as the culprit (`_refuse_together`)."""
+
+    place: int
+
+    def __init__(self, why: str, place: int) -> None:
+        super().__init__(why)
+        self.place = place
+
+
+@dataclass(frozen=True)
+class Composed:
+    """**What each change of an apply of several asks for, each judged on its own**
+    (`Session._composed`): the values it sets by name (`values`), the draws it changes by key
+    (`ranges`), the person's draws it gives by name (`forms`), and each range and draw offered as
+    `(place, kind, name, declared, key, drawn, new)` (`offers`), in the order sent."""
+
+    values: dict
+    ranges: dict
+    forms: dict
+    offers: tuple
+
+
+@dataclass(frozen=True)
+class LayoutChange:
+    """**What a change does to the layout, judged and not yet accepted** (`Session._layout_change`):
+    each `Finding` it newly gives (`new`), each in force it would clear (`cleared`), and those of
+    `new` that refuse the session's kind (`refusing`)."""
+
+    new: tuple
+    cleared: tuple
+    refusing: tuple
+
+
+def _beyond_refused(name: str, value: float, found: list, kind: str) -> str | None:
+    """**Why a value outside its declared range is refused, or `None`** (`Session._beyond_range`, and
+    the judge of a draft, `Session._judge`): a finding past a hard limit (`past-limit`) first, saying
+    the limit's reason, then a finding that refuses this session's `kind`, each in the sentence a box
+    hears. Pure."""
+    past = [f for f in found if f.code == PAST_LIMIT]
+    if past:
+        # **A hard limit** (the console settings design's §4; the PI, 2026-11-16, "Hard
+        # limits only where impossible"): refused with the limit's reason, nothing accepted.
+        return (f"{name!r} at {value:g} is refused, and the previous value stands: "
+                + "; ".join(f"{f.code}: {f.detail}" for f in past))
+    refusing = [f for f in found if f.refuses(kind)]
+    if refusing:
+        return (f"{name!r} at {value:g} is outside its declared range, and with the range widened "
+                f"to it the load-time checks refuse it: "
+                + "; ".join(f"{f.code}: {f.detail}" for f in refusing)
+                + "; the previous value stands")
+    return None
+
+
+def _layout_refused(refusing) -> str:
+    """**The sentence a change is refused with when the layout it leaves refuses it**
+    (`Session._laid_out`, and the judge of a draft, `Session._judge`). Pure."""
+    return "the layout it leaves refuses it: " + "; ".join(
+        f"{finding.code}: {finding.detail}" for finding in refusing)
+
+
+def _said_finding(finding) -> str:
+    """A finding or a warning's entry as the changes feed says it, `code: detail`."""
+    return f"{finding.code}: {finding.detail}"
+
+
 def _about(name: str, warnings: tuple, names: list) -> tuple:
     """**The warnings of an apply of several that a row of `name` carries** (`Staged.warnings`; the
     console interface plan's Task 4, the controller's ruling): each that names it, `'name'` as the
@@ -1396,6 +1473,12 @@ class Session:
     silently accepted every delivery would work an animal for nothing. Both failures
     are invisible in every artifact the session produces.
     """
+
+    #: **Whether a running rig judges a draft between trials** (`_judge`; the setting drawings
+    #: plan's Call 2, the PI, 2026-11-24, "Between trials too"): decided by
+    #: `tools/measure_draft_check.py` against `JUDGE_BUDGET_S` (the plan's Task 2). `False`
+    #: until then: a running rig answers `paused-only`, and a paused one judges.
+    JUDGE_WHILE_RUNNING: ClassVar[bool] = False
 
     spec: SessionSpec
     card: object = field(default_factory=NoCard)
@@ -2275,42 +2358,15 @@ class Session:
         it accepted (`accept`), in `warnings.jsonl` though the value was refused: each says what
         was asked, and is not asked again this session. Run between trials, as the command is
         drained, never in a frame. Not welfare-critical: `set` calls it only for a task's own
-        setting, never a ceiling."""
-        values = {**self._ahead()[0], name: value}
-        try:
-            seen: list = []
-            found: list = []
-            for these, places in self._outside_sets(name, values):
-                for finding in beyond_range(self._task, these, self.allocation,
-                                            geometry=self.spec.geometry,
-                                            calibration=self.spec.calibration,
-                                            deployment=self.spec.deployment):
-                    if finding in seen:
-                        continue
-                    seen.append(finding)
-                    found.append(finding if not places else dataclasses.replace(
-                        finding, detail=f"{finding.detail} (on the trials of {'; '.join(places)})"))
-        except Exception as broken:  # noqa: BLE001 -- see the docstring
-            raise Exceeded(
-                f"{name!r} at {value:g} is outside its declared range, and the load-time checks "
-                f"could not be run again with the range widened ({type(broken).__name__}: "
-                f"{broken}), so it is refused and the previous value stands"
-            ) from broken
-        past = [f for f in found if f.code == PAST_LIMIT]
-        if past:
-            # **A hard limit** (the console settings design's §4; the PI, 2026-11-16, "Hard
-            # limits only where impossible"): refused with the limit's reason, nothing accepted.
-            raise Exceeded(
-                f"{name!r} at {value:g} is refused, and the previous value stands: "
-                + "; ".join(f"{f.code}: {f.detail}" for f in past))
-        refusing = [f for f in found if f.refuses(self.spec.session_kind)]
-        if refusing:
-            raise Exceeded(
-                f"{name!r} at {value:g} is outside its declared range, and with the range widened "
-                f"to it the load-time checks refuse it: "
-                + "; ".join(f"{f.code}: {f.detail}" for f in refusing)
-                + "; the previous value stands"
-            )
+        setting, never a ceiling.
+
+        **Its judging is `_beyond_findings`, pure, and its refusals `_beyond_refused`** (the setting
+        drawings plan's Task 1), which the judge of a draft asks too (`_judge`); what is left here
+        is the acceptance, a real change's alone."""
+        found = self._beyond_findings(name, value)
+        why = _beyond_refused(name, value, found, self.spec.session_kind)
+        if why is not None:
+            raise Exceeded(why)
         try:
             entries = of_findings(found)
             new = [entry for entry in entries if entry.key not in self._warnings]
@@ -2326,7 +2382,40 @@ class Session:
         for entry in new:
             self._feed("warning", by, at, f"{entry.code}: {entry.detail}")
 
-    def _outside_sets(self, name: str, values: dict) -> list[tuple[dict, list[str]]]:
+    def _beyond_findings(self, name: str, value: float, *, ahead: tuple | None = None) -> list:
+        """**What the load-time checks find, with the range widened to `name` at `value`**
+        (`_beyond_range`'s judging; the setting drawings plan's Task 1): `check.beyond_range` over
+        each set of values outside their ranges a trial can hold with it (`_outside_sets`), each
+        finding once, naming where it is met. **Pure**: it accepts, writes and feeds nothing, so the
+        judge of a draft asks it as a real change does (`_judge`). Over what every change offered
+        leaves (`_ahead`), or `ahead`, that tuple as `_ahead` gives it, where the judge has a draft's
+        values ahead of this one that are not staged. **Nothing but `Exceeded` leaves here**: a
+        check that raises refuses the value, saying so. Between trials, never in a frame."""
+        ahead = self._ahead() if ahead is None else ahead
+        values = {**ahead[0], name: value}
+        try:
+            seen: list = []
+            found: list = []
+            for these, places in self._outside_sets(name, values, ahead=ahead):
+                for finding in beyond_range(self._task, these, self.allocation,
+                                            geometry=self.spec.geometry,
+                                            calibration=self.spec.calibration,
+                                            deployment=self.spec.deployment):
+                    if finding in seen:
+                        continue
+                    seen.append(finding)
+                    found.append(finding if not places else dataclasses.replace(
+                        finding, detail=f"{finding.detail} (on the trials of {'; '.join(places)})"))
+        except Exception as broken:  # noqa: BLE001 -- see the docstring
+            raise Exceeded(
+                f"{name!r} at {value:g} is outside its declared range, and the load-time checks "
+                f"could not be run again with the range widened ({type(broken).__name__}: "
+                f"{broken}), so it is refused and the previous value stands"
+            ) from broken
+        return found
+
+    def _outside_sets(self, name: str, values: dict, *,
+                      ahead: tuple | None = None) -> list[tuple[dict, list[str]]]:
         """**Each distinct set of values outside their ranges a trial of the run can hold, with
         `name` at its value in `values`** (`_beyond_range`; engine build C3's spec §11 and call 27),
         with the places it is met. First `values`, the session's own, with none. Then, for each
@@ -2341,9 +2430,9 @@ class Session:
         distinct set** (the outline review's M-11): `check.beyond_range`'s result depends only on
         the values outside their ranges, so a set met in several places is listed once, naming
         each, and one the session's own values already hold names none. Before a run has a plan,
-        the session's own alone."""
+        the session's own alone. Over `_ahead`, or `ahead` as `_beyond_findings` is handed it."""
         declared = self._declared
-        _, ahead, ranges, formed = self._ahead()
+        _, ahead, ranges, formed = self._ahead() if ahead is None else ahead
         # **A person's draw beats the conditions and the draws, as a held value does**, and is
         # judged at its extremes (the console settings design's §3): its setting takes its first
         # extreme in every set, and each set again at its other.
@@ -2613,9 +2702,51 @@ class Session:
         offered leaves (`_shaping_ahead`): at `"full"` the full task's block is laid out beside the
         plan's (`_full_judged`). **Nothing but `Exceeded` leaves here**: a check that raises, or a warning that
         cannot be written, refuses the change. Between trials, never in a frame. Not
-        welfare-critical: no reward size is a task setting, so none is laid out."""
+        welfare-critical: no reward size is a task setting, so none is laid out.
+
+        **Its composition and comparison are `_layout_change`, pure** (the setting drawings plan's
+        Task 1), which the judge of a draft asks too (`_judge`); what is left here is the refusal
+        and the acceptance, a real change's alone."""
         if self._task is None:
             return
+        change = self._layout_change(changed, handed=handed, ranges=ranges, forms=forms,
+                                     shaping=shaping)
+        if change.refusing:
+            raise Exceeded(_layout_refused(change.refusing))
+        new = list(change.new)
+        if not new:
+            return
+        try:
+            entries = of_findings(new)
+            fresh = [entry for entry in entries if entry.key not in self._warnings]
+            self.accept(entries, by=by, how="set", run=self.run_index)
+        except Exception as broken:  # noqa: BLE001 -- see the docstring
+            raise Exceeded(f"the layout's warning could not be recorded "
+                           f"({type(broken).__name__}: {broken})") from broken
+        self._carry(entries)
+        at = self.wall_now()
+        for entry in fresh:
+            self._feed("warning", by, at, f"{entry.code}: {entry.detail}")
+
+    def _layout_change(self, changed: dict | None = None, *, handed: frozenset = frozenset(),
+                       ranges: dict | None = None, forms: dict | None = None,
+                       shaping=None) -> LayoutChange:
+        """**What a change does to the layout, judged and written nowhere** (`_laid_out`'s
+        composition and comparison; the setting drawings plan's Task 1): the layout at what the run
+        will hold after it, composed as `_laid_out` says, compared with the layout at the values in
+        force (`_laid`, which this fills where it is unmade, as a real change does). `new`, each
+        finding met at no value in force about something new, as `_laid_out` judges it; `refusing`,
+        those of them refusing this session's kind; and **`cleared`, each finding in force met
+        nowhere in the change's layout**: one it holds no equal of, about the same things
+        (`check._among`). A finding's words carry its numbers, so a set size lowered from 12 to 4
+        on a ring where 4 still crowd the array clears the 12's sentence, and the 4's is not new,
+        being about the same array. **Pure**: it
+        accepts, writes and feeds nothing, so the judge of a draft asks it as a real change does.
+        Nothing for a session with no task yet. **Nothing but `Exceeded` leaves here**: a check that
+        raises is `Exceeded` saying the layout could not be judged. Between trials, never in a
+        frame."""
+        if self._task is None:
+            return LayoutChange((), (), ())
         try:
             if self._laid is None:
                 self._laid = self._layouts(
@@ -2646,28 +2777,14 @@ class Session:
                    and (not finding.subjects
                         or any((finding.code, subject) not in known
                                for subject in finding.subjects))]
+            cleared = [finding for finding in self._laid if not _among(finding, found)]
         except Exceeded:
             raise
         except Exception as broken:  # noqa: BLE001 -- see the docstring
             raise Exceeded(f"the layout it leaves could not be judged ({type(broken).__name__}: "
                            f"{broken})") from broken
         refusing = [finding for finding in new if finding.refuses(self.spec.session_kind)]
-        if refusing:
-            raise Exceeded("the layout it leaves refuses it: " + "; ".join(
-                f"{finding.code}: {finding.detail}" for finding in refusing))
-        if not new:
-            return
-        try:
-            entries = of_findings(new)
-            fresh = [entry for entry in entries if entry.key not in self._warnings]
-            self.accept(entries, by=by, how="set", run=self.run_index)
-        except Exception as broken:  # noqa: BLE001 -- see the docstring
-            raise Exceeded(f"the layout's warning could not be recorded "
-                           f"({type(broken).__name__}: {broken})") from broken
-        self._carry(entries)
-        at = self.wall_now()
-        for entry in fresh:
-            self._feed("warning", by, at, f"{entry.code}: {entry.detail}")
+        return LayoutChange(tuple(new), tuple(cleared), tuple(refusing))
 
     def _carry(self, entries: list) -> None:
         """**The warnings a box command's change will carry** (`Staged.warnings`; telemetry schema
@@ -5564,46 +5681,19 @@ class Session:
         unchanged. Between trials, never in a frame. Not welfare-critical: the branch handing to it
         is `_command`'s."""
         changes, by = tuple(command.changes), command.by
-        names = [change.name for change in changes]
+        # Each change's name read here, ahead of the `try`, as it always was (`_composed` reads them
+        # again inside it).
+        [change.name for change in changes]
         staged, pending = len(self._staged), len(self._pending)
         culprit = None
         try:
-            values, ranges, forms, offers = {}, {}, {}, []
-            for place, change in enumerate(changes):
-                culprit, name = place, change.name
-                if not isinstance(change, (_link.SetParameter, _link.SetRange, _link.SetForm,
-                                           _link.SetColor, _link.SetChoice)):
-                    raise Exceeded(f"a {change.KIND!r} is sent on its own, never in an apply of "
-                                   f"several")
-                if name in names[:place]:
-                    raise Exceeded(f"{name!r} is sent twice in one apply, so which of the two "
-                                   f"stands cannot be said")
-                if name in self.spec.bounds.ceilings:
-                    raise Exceeded(f"{name!r} {REWARD_SENT_ALONE}")
-                if isinstance(change, _link.SetParameter):
-                    self._value_faults(name, change.value)
-                    values[name] = change.value
-                elif isinstance(change, _link.SetColor):
-                    values[name] = self._color_choice(change)
-                    self._value_faults(name, values[name])
-                elif isinstance(change, _link.SetChoice):
-                    values[name] = self._chosen(change)
-                    self._value_faults(name, values[name])
-                elif isinstance(change, _link.SetRange):
-                    try:
-                        declared, key, drawn, new = self._range_new(change)
-                    except Exceeded as refused:
-                        raise Exceeded(f"the range of {name!r} is not changed: {refused}") from refused
-                    ranges[key] = new
-                    offers.append((place, "range", name, declared, key, drawn, new))
-                else:
-                    how = "scaled" if change.shape == "scaled" else "drawn"
-                    try:
-                        declared, form = self._form_new(change)
-                    except Exceeded as refused:
-                        raise Exceeded(f"{name!r} is not {how} as asked: {refused}") from refused
-                    forms[name] = form
-                    offers.append((place, "form", name, declared, None, None, form))
+            try:
+                composed = self._composed(changes)
+            except ComposeRefused as refused:
+                culprit = refused.place
+                raise
+            values, ranges, forms, offers = (composed.values, composed.ranges, composed.forms,
+                                             composed.offers)
             for place, change in enumerate(changes):
                 if change.name in values:
                     culprit = place
@@ -5643,6 +5733,210 @@ class Session:
             self._refuse_together(changes, None, (
                 f"it could not be checked ({type(broken).__name__}: {broken}), so it is refused "
                 f"and the session runs on"), by, index)
+
+    def _composed(self, changes: tuple) -> Composed:
+        """**Each change of an apply of several judged on its own, in the order sent**
+        (`_apply_many`'s first pass; the setting drawings plan's Task 1, which the judge of a draft
+        asks too, `_judge`): a change of a kind sent only on its own; a setting sent twice; **a
+        reward size**, a welfare ceiling's name, never applied with others (`REWARD_SENT_ALONE`;
+        XC-527); then what each refuses alone -- a value's (`_value_faults`), a color's pick
+        (`_color_choice`), a choice's pick by its words (`_chosen`), a range's (`_range_new`) and
+        a draw's (`_form_new`). Returns what they ask for (`Composed`). **The first refusal is
+        `ComposeRefused`**, its sentence the box's and its `place` the change's; any other
+        exception leaves as raised. It stages, writes and feeds nothing, and passes no reward size
+        anywhere. Between trials, never in a frame."""
+        names = [change.name for change in changes]
+        values, ranges, forms, offers = {}, {}, {}, []
+        for place, change in enumerate(changes):
+            try:
+                name = change.name
+                if not isinstance(change, (_link.SetParameter, _link.SetRange, _link.SetForm,
+                                           _link.SetColor, _link.SetChoice)):
+                    raise Exceeded(f"a {change.KIND!r} is sent on its own, never in an apply of "
+                                   f"several")
+                if name in names[:place]:
+                    raise Exceeded(f"{name!r} is sent twice in one apply, so which of the two "
+                                   f"stands cannot be said")
+                if name in self.spec.bounds.ceilings:
+                    raise Exceeded(f"{name!r} {REWARD_SENT_ALONE}")
+                if isinstance(change, _link.SetParameter):
+                    self._value_faults(name, change.value)
+                    values[name] = change.value
+                elif isinstance(change, _link.SetColor):
+                    values[name] = self._color_choice(change)
+                    self._value_faults(name, values[name])
+                elif isinstance(change, _link.SetChoice):
+                    values[name] = self._chosen(change)
+                    self._value_faults(name, values[name])
+                elif isinstance(change, _link.SetRange):
+                    try:
+                        declared, key, drawn, new = self._range_new(change)
+                    except Exceeded as refused:
+                        raise Exceeded(f"the range of {name!r} is not changed: {refused}") from refused
+                    ranges[key] = new
+                    offers.append((place, "range", name, declared, key, drawn, new))
+                else:
+                    how = "scaled" if change.shape == "scaled" else "drawn"
+                    try:
+                        declared, form = self._form_new(change)
+                    except Exceeded as refused:
+                        raise Exceeded(f"{name!r} is not {how} as asked: {refused}") from refused
+                    forms[name] = form
+                    offers.append((place, "form", name, declared, None, None, form))
+            except Exceeded as refused:
+                raise ComposeRefused(str(refused), place) from refused
+        return Composed(values, ranges, forms, tuple(offers))
+
+    def _judge(self, ask) -> _link.Judged:
+        """**An unsent draft checked as a real change would be, writing nothing** (`link.Judge`; the
+        setting drawings design's §5.5; its plan's Calls 4 and 5). At the boundary before trial
+        `_index`, `at_trial`:
+        - **no run in progress**, or one whose loop has ended (`stopped_because`): `no-run`;
+        - **trials running, not paused, and `JUDGE_WHILE_RUNNING` false**: `paused-only`;
+        - **otherwise judged**, in `_apply_many`'s order and words (`_judged`), the first refusal
+          ending it, `refused` its sentence as the change's box would hear it: `new`, the warnings
+          applying it would newly give, and `cleared`, those in force its layout would clear, each
+          `code: detail`.
+
+        **Never through `Session.set`, never through `bounds`**: a reward size among the changes is
+        refused at once, with `REWARD_SENT_ALONE`'s words, before anything else is asked of the
+        draft, so no ceiling is ever judged. **It never raises**: a check that raises gives
+        `refused` "the draft could not be judged (...)". It stages, records, feeds and accepts
+        nothing (filling the `_laid` memo is allowed: a real change computes it). Between trials,
+        never in a frame. Not welfare-critical: it calls no listed item but `_finite`, called
+        unchanged."""
+        at = self._index
+
+        def answer(state: str, new=(), cleared=(), refused: str | None = None) -> _link.Judged:
+            return _link.Judged(asker=ask.asker, seq=ask.seq, at_trial=at, state=state,
+                                new=tuple(new), cleared=tuple(cleared), refused=refused)
+
+        if self.phase != "running" or self.stopped_because:
+            return answer("no-run")
+        if self.paused_at is None and not self.JUDGE_WHILE_RUNNING:
+            return answer("paused-only")
+        try:
+            new, cleared, refused = self._judged(tuple(ask.changes))
+        except Exception as broken:  # noqa: BLE001 -- see the docstring
+            return answer("judged", refused=(f"the draft could not be judged "
+                                             f"({type(broken).__name__}: {broken})"))
+        return answer("judged", new, cleared, refused)
+
+    def _judged(self, changes: tuple) -> tuple[list, list, str | None]:
+        """**`_judge`'s checks, in `_apply_many`'s order and words**: `(new, cleared, refused)`.
+        A reward size first (`REWARD_SENT_ALONE`); then each change on its own (`_composed`); then
+        each value as `set` would judge it over what the draft offers ahead of it (`_set_faults`,
+        then a value outside its declared range by `_beyond_findings` and `_beyond_refused`); then
+        each range's and draw's ends outside their range, over all the draft's values; then the run
+        with all of it (`_possible`), and the layout it leaves (`_layout_change`). `new` holds each
+        range finding not yet accepted this session (`_warnings`) and the layout's new findings,
+        each once; `cleared` the layout's. Writes nothing."""
+        ceiling = next((change.name for change in changes
+                        if change.name in self.spec.bounds.ceilings), None)
+        if ceiling is not None:
+            return [], [], f"{ceiling!r} {REWARD_SENT_ALONE}"
+        try:
+            composed = self._composed(changes)
+        except ComposeRefused as refused:
+            return [], [], str(refused)
+        values, ranges, forms = composed.values, composed.ranges, composed.forms
+        kind = self.spec.session_kind
+        new: list[str] = []
+
+        def note(found: list) -> None:
+            for entry in of_findings(found):
+                said = _said_finding(entry)
+                if entry.key not in self._warnings and said not in new:
+                    new.append(said)
+
+        changed: dict = {}
+        for change in changes:
+            name = change.name
+            if name not in values:
+                continue
+            value = values[name]
+            try:
+                declared = self._set_faults(name, value)
+                low, high = declared.low, declared.high
+                if not declared.choices and (
+                        (low is not None and value < low) or (high is not None and value > high)):
+                    found = self._beyond_findings(name, value, ahead=self._ahead_with(changed))
+                    why = _beyond_refused(name, value, found, kind)
+                    if why is not None:
+                        return [], [], why
+                    note(found)
+            except Exceeded as refused:
+                return [], [], str(refused)
+            changed[name] = value
+        full = self._ahead_with(values)
+        for _, how, name, declared, _, _, drawn in composed.offers:
+            if how == "form" and isinstance(drawn, Scaled):
+                continue
+            said = (f"the range of {name!r} is not changed" if how == "range"
+                    else f"{name!r} is not drawn as asked")
+            for end in variation.extremes(drawn, declared):
+                if _outside(declared, end):
+                    try:
+                        found = self._beyond_findings(name, end, ahead=full)
+                    except Exceeded as refused:
+                        return [], [], f"{said}: {refused}"
+                    why = _beyond_refused(name, end, found, kind)
+                    if why is not None:
+                        return [], [], f"{said}: {why}"
+                    note(found)
+        why = self._possible(values, ranges=ranges, forms=forms)
+        if why is not None:
+            return [], [], why
+        try:
+            layout = self._layout_change(values, ranges=ranges, forms=forms)
+        except Exceeded as refused:
+            return [], [], str(refused)
+        if layout.refusing:
+            return [], [], _layout_refused(layout.refusing)
+        for finding in layout.new:
+            said = _said_finding(finding)
+            if said not in new:
+                new.append(said)
+        return new, [_said_finding(finding) for finding in layout.cleared], None
+
+    def _ahead_with(self, values: dict) -> tuple[dict, set, dict, dict]:
+        """**`_ahead` with `values` set by a person as well**, as `set` staging each would leave it
+        (`_judged`): each value over the run's, held, and its draw ended. Writes nothing."""
+        ahead, held, ranges, forms = self._ahead()
+        for name, value in values.items():
+            ahead[name] = value
+            held.add(name)
+            forms.pop(name, None)
+        return ahead, held, ranges, forms
+
+    def _set_faults(self, name: str, value: object) -> Param:
+        """**What `Session.set` refuses of an ordinary setting's value, asked without calling it**
+        (`_judged`): a name the task does not declare, or declares not live-editable; a choice it
+        does not offer; for a setting of numbers, a value that is no number, or no finite one
+        (`bounds._finite`, called unchanged). Each `Exceeded` with `set`'s own sentence, which
+        `tests/test_taskd_judge.py` holds to `set`'s; returns the setting's declaration. **Never for
+        a reward size**: `_judged` refuses one before this is reached. `set` is welfare-listed and
+        unchanged; this copies its sentences, never its ceiling branch. Writes nothing."""
+        declared = self._params().get(name)
+        if declared is None:
+            raise Exceeded(
+                f"{name!r} is not a parameter this task declares, so it is refused "
+                f"rather than created; a typo accepted here runs the old value while "
+                f"the console shows the new one"
+            )
+        if not declared.live:
+            raise Exceeded(f"{name!r} is declared not live-editable by this task")
+        if declared.choices:
+            if value not in declared.choices:
+                raise Exceeded(f"{name!r} may only be one of {declared.choices}")
+            return declared
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise Exceeded(
+                f"{name!r} takes a number ({declared.unit}); {value!r} is not "
+                f"one, so it is refused and the previous value stands"
+            )
+        _finite(f"{name!r}", value)
+        return declared
 
     def _refuse_together(self, changes: tuple, culprit: int | None, why: str, by: Actor,
                          index: int) -> None:

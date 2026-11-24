@@ -53,7 +53,7 @@ from typing import ClassVar, Protocol
 
 from wl_xcon import actor as actors
 from wl_xcon import screen as screens
-from wl_xcon.actor import Actor
+from wl_xcon.actor import Actor, Box
 from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.geometry import Housing
 from wl_xcon.scheduler import DRUM_SCOPES, TRAINING
@@ -3232,6 +3232,57 @@ class ApplyMany:
     changes: tuple
     cid: str
     by: Actor
+
+
+#: **Who a draft's changes are by** (the setting drawings design's §5.5): a draft is no one's act, and
+#: a `Judge` is never staged, recorded, fed or written to `warnings.jsonl`, so this actor is never
+#: recorded either; it stands where a change's `by` must, for the session's checks to read.
+DRAFT: Box = Box("draft, not sent")
+
+#: **A page's asker id** (the setting drawings plan's Call 4): sixteen lowercase hex digits, which a
+#: `Judge` carries and its `Judged` answers by, so two pages drafting at once each get their own words.
+ASKER = re.compile(r"[0-9a-f]{16}")
+
+
+@dataclass(frozen=True, slots=True)
+class Judge:
+    """**An unsent draft, to be checked as a real change would be, writing nothing** (the setting
+    drawings design's §5.5; its plan's Calls 3 to 5). **Not a command**: it carries no `by`, and the
+    session answers it (`taskd.Session._judge`) through the pure halves of the checks a real
+    `ApplyMany` meets, never through `Session.set`, so nothing it carries is staged, recorded, put on
+    the changes feed or accepted into `warnings.jsonl`. `asker` is the page's id (`ASKER`), `seq` the
+    page's count of its drafts, which the answer echoes so a stale one is dropped; `changes` are as
+    `ApplyMany.changes`, 1 to `APPLY_LIMIT`, each by `DRAFT`. The wire for it is the plan's Task 3."""
+
+    KIND: ClassVar[str] = "judge"
+
+    asker: str
+    seq: int
+    changes: tuple
+
+
+#: **The states of a `Judged`** (the setting drawings plan's Task 1): `judged`, the draft checked,
+#: `refused` saying whether the rig would refuse it; `no-run`, no run in progress to judge it against;
+#: `paused-only`, a run in progress that judges drafts only while paused
+#: (`taskd.Session.JUDGE_WHILE_RUNNING`).
+JUDGED_STATES = ("judged", "no-run", "paused-only")
+
+
+@dataclass(frozen=True, slots=True)
+class Judged:
+    """**The rig's answer to a `Judge`** (the setting drawings design's §5.5, "Answer"): for asker
+    `asker`'s draft `seq`, at the boundary before trial `at_trial`, in state `state`
+    (`JUDGED_STATES`): the warnings applying it would newly give (`new`), those in force it would
+    clear (`cleared`), and the sentence the rig would refuse it with, or `None` (`refused`); each
+    finding as the changes feed says it, `"code: detail"`."""
+
+    asker: str
+    seq: int
+    at_trial: int
+    state: str
+    new: tuple[str, ...]
+    cleared: tuple[str, ...]
+    refused: str | None
 
 
 @dataclass(frozen=True, slots=True)
