@@ -17,6 +17,7 @@ import weakref
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from _calibrations import BACKGROUND, LINEAR, OBSERVER, PRIMARIES, SPECTRA, measured, promptly
@@ -623,6 +624,80 @@ def test_a_sessions_frame_period_display_and_mode_warnings_are_its_displays(tmp_
     checked = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
     item = {i.name: i for i in checked.preflight.items}["warnings"]
     assert "display-mode-mismatch" in item.said and "display-timing-unvalidated" in item.said
+
+
+def _disc_width_px(setup, shown) -> int:
+    """How many of the panel's pixels the disc in `shown` covers, more than half, along the row
+    through its center: `exact.draw` over that one row, at one sample a pixel."""
+    from wl_xcon import exact
+
+    (vp,) = setup.viewports
+    row = vp.height_px // 2
+    image = exact.draw(shown, vp, region=(0, row, vp.width_px, row + 1), supersample=1)
+    luminance = image[0, :, 1]
+    background, disc = shown.background_left[1], shown.items[0].fill.xyz[1]
+    return int((np.abs(luminance - disc) < np.abs(luminance - background)).sum())
+
+
+def test_a_display_at_another_resolution_draws_at_its_own_and_sizes_stay_in_degrees(tmp_path):
+    """**The PI's decision of 2026-11-24, "Draw at the display's"** (build E's whole-build review,
+    I1): a display that reports 1920 × 1080 px where the rig file says 3840 × 2160 px is given a
+    setup at its own pixels, so its layouts are drawn, not refused: the viewports' pitch the rig
+    file's panel over the reported pixels, the light-sensor patches scaled to keep their size on the
+    panel (100 px to 50 px), and the warning saying the session draws at the display's. **A
+    stimulus keeps its size in degrees**: a 2° disc drawn at the center covers half as many pixels
+    across at half the pixels, and 2° of the field at either."""
+    import math
+    from dataclasses import replace
+
+    from wl_xcon import display, look, screen, viewport
+    from wl_xcon.geometry import Patch
+    from wl_xcon.photometry import Gray
+    from wl_xcon.task import Show, State, Stimulus, Trial
+
+    class Drawing(display.NoOp):
+        wants_screens = True
+
+    service = _service(tmp_path)
+    at_rig = replace(display.NoOp.at(RIG).mode(), gpu="GPU", driver="1", format="a2b10g10r10",
+                     present_timing=True, output_table="identity")
+    half = replace(at_rig, width_px=1920, height_px=1080)
+    service.display = Drawing(half)
+    _step(service, _open())
+    session = service.session
+    setup, geometry = session.display_setup, session.spec.geometry
+
+    assert setup.pixels == (1920, 1080)
+    assert setup == display.Setup(
+        viewports=viewport.viewports(RIG, geometry, pixels=(1920, 1080)),
+        calibration=service.calibration, task_patch=Patch("bottom-left", 50, 50),
+        flip_patch=Patch("bottom-right", 50, 50), pixels=(1920, 1080))
+    (vp,) = setup.viewports
+    assert vp.pitch_cm == (RIG.panel_width_cm / 1920, RIG.panel_height_cm / 1080)
+    (said,) = [e.detail for e in session.spec.setup_warnings if e.code == warnlist.MODE_MISMATCH]
+    assert said.startswith("the display reports its resolution as 1920 × 1080 px, and the rig "
+                           "file says 3840 × 2160 px: the session draws at the display's.")
+    assert "keeps its size in degrees" in said and "now 50 × 50 and 50 × 50 px" in said
+    _step(service, _end())
+
+    # The same session's setup at the rig file's own pixels, as a display in its mode is given.
+    service.display = Drawing(at_rig)
+    _step(service, _open(session_id="2027-01-14_02"))
+    full = service.session.display_setup
+    assert full.pixels == RIG.pixels and full.task_patch == RIG.task_patch
+
+    disc = Stimulus("disc", at=(0.0, 0.0), looks=look.Look(shape=look.Circle(size=2.0),
+                                                           fill=look.Flat(color=Gray(60.0))))
+    trial = Trial(start="s", background=Gray(20.0), states=[State("s", enter=[Show(disc)])])
+    shown = screen.Resolver(trial, geometry, service.calibration, 1 / 240).resolve(
+        {"disc": disc}, {}, 1, {"disc": 1})
+    wide = {pixels: _disc_width_px(drawn, shown) for pixels, drawn in ((1920, setup), (3840, full))}
+    assert abs(wide[3840] - 2 * wide[1920]) <= 2, wide
+    for pixels, drawn in ((1920, setup), (3840, full)):
+        (vp,) = drawn.viewports
+        degrees = 2 * math.degrees(math.atan(wide[pixels] * vp.pitch_cm[0] / 2 / vp.distance_cm))
+        one = math.degrees(math.atan(vp.pitch_cm[0] / vp.distance_cm))
+        assert abs(degrees - 2.0) <= 1.5 * one, (pixels, degrees, one)
 
 
 def test_a_display_in_its_development_window_refuses_every_run(tmp_path):

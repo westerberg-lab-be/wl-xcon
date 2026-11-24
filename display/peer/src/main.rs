@@ -10,6 +10,7 @@
 //! wlx-peer read-layout-bytes --path P [--after G] [--timeout-s S]
 //! wlx-peer post-ticks --path P --hz H --count N [--delay-s S]
 //! wlx-peer write-reports --path P --count N [--first-pixel false]   # false: each first pixel 0
+//!                       [--frame F] [--generation G] [--flags B]  # each report naming these
 //! wlx-peer first-pixel --path P --report N --ns T   # T into report N, as `direct` does (Task 8)
 //! wlx-peer beat --path P --ns N
 //! wlx-peer decode --input FILE            # a layout message: the scene as canonical JSON
@@ -288,16 +289,21 @@ fn run(command: &str, args: &Args, out: &mut impl Write) -> Result<(), String> {
             let r = attach(args)?;
             let count = args.u64("count")?;
             let timed = args.bool_or("first-pixel", true)?;
+            // A refusal to script (`--frame F --generation G --flags B`): every report written
+            // names that frame and generation, with those flags; otherwise each its own numbers.
+            let frame = args.values.get("frame").map(|_| args.u64("frame")).transpose()?;
+            let generation = args.values.get("generation").map(|_| args.u64("generation")).transpose()?;
+            let flags = args.values.get("flags").map(|_| args.u64("flags")).transpose()?;
             let first = r.reports_written();
             for n in first..first + count {
                 r.push_report(Report {
                     refresh: n + 1,
                     tick: n + 1,
-                    frame: n,
-                    generation: n / 10 + 1,
+                    frame: frame.unwrap_or(n),
+                    generation: generation.unwrap_or(n / 10 + 1),
                     first_pixel_ns: if timed { 1_000_000 * (n + 1) } else { 0 },
                     gpu_ns: 1000 + n,
-                    flags: n % 64,
+                    flags: flags.unwrap_or(n % 64),
                 });
             }
             line(out, format!("{{\"written\":{}}}", r.reports_written()))

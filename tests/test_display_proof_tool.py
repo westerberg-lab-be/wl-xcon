@@ -171,6 +171,9 @@ def test_the_2ms_share_is_reported_and_never_decides(tmp_path):
     assert stretch and any("not a pass mark" in line for line in stretch), text
     assert any(f"0 of {NEEDED}" in line for line in stretch), stretch
     assert "where the time goes" in text and "rig" in text and "GPU" in text
+    # What the work leaves out, said beside it (build E's whole-build review, M7).
+    assert "the GPU's draw is the GPU's own time for the drawer's compute dispatch alone" in text
+    assert "present are not in the work" in text and "work_ns_p50" in text
 
     quick, _ = _summary(_write(tmp_path / "quick", [QUICK_NS] * NEEDED))
     assert quick["verdict"] == "PASS" and quick["fits_2_0"] == NEEDED

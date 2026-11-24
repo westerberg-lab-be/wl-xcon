@@ -260,7 +260,12 @@ def _peaks(build, visible, frames: int) -> tuple[int, int, list]:
     `display.py` for one. A full collection empties the freelists (`_PyGC_ClearAllFreeLists` in
     `Python/gc.c` at v3.14.0), so each snapshot holds only what is live. A frame that keeps
     anything, numbers included, still reads as kept: what it keeps is live, and traced where it was
-    made."""
+    made.
+
+    **What it holds is nothing kept and a bounded peak** (build E's whole-build review, M8), which is
+    the plan's chosen measure ("peak unchanged"), not "no allocation": an allocation made and freed
+    inside one frame, in C, reads the same over 200 frames as over 2000, so neither this nor
+    `built_on` sees it."""
     gc.collect()
     gc.disable()
     tracemalloc.start()
@@ -361,6 +366,70 @@ def test_late_frames_reach_telemetry_at_the_boundary(tmp_path):
         240_000, display.NO_DISPLAY, False, True)
     last = frames[-1].display
     assert (last.late_last_trial, last.late_session, last.unread_session) == (0, 2, 0)
+
+
+class _Missing(display.NoOp):
+    """**A display that does not take some frames in time**: at each of its waits `at`, the frame
+    is counted missed, as `Display.wait` counts a frame the display had not taken `CATCH_UP` ticks
+    past the first."""
+
+    def __init__(self, mode: display.Mode, *at: int) -> None:
+        super().__init__(mode)
+        self.at, self.waits, self.missed = frozenset(at), 0, 0
+
+    def wait(self) -> int:
+        self.waits += 1
+        if self.waits in self.at:
+            self.missed += 1
+        return super().wait()
+
+
+def test_frames_the_display_never_took_reach_telemetry_at_the_boundary(tmp_path):
+    """**Build E's whole-build review, I1 (2)**: frames a display never took (`Client.missed`) are
+    counted, read at each boundary, never in a frame: two in the first trial, so the frame after it
+    says 2 in the last trial and 2 in the session; after the second, 0 and still 2."""
+    link = Simulated()
+    session = _opened(_spec(tmp_path), link=link,
+                      display=_Missing(display.NoOp.at_period(FRAME).mode(), 3, 7))
+
+    session.run()
+
+    frames = [frame for frame in link.published if frame.display is not None]
+    (row, *_) = [frame.display for frame in frames if frame.trial_index == 1]
+    assert (row.missed_last_trial, row.missed_session) == (2, 2)
+    last = frames[-1].display
+    assert (last.missed_last_trial, last.missed_session) == (0, 2)
+
+
+class _Restarting(display.NoOp):
+    """**A display found restarted at the boundaries `at`** (counted as `Display` counts a new
+    region attached in the place of the one it mapped), its old region's unread reports lost."""
+
+    def __init__(self, mode: display.Mode, *at: int) -> None:
+        super().__init__(mode)
+        self.at, self.idles, self.restarts = frozenset(at), 0, 0
+
+    def idle(self) -> None:
+        self.idles += 1
+        if self.idles in self.at:
+            self.restarts += 1
+        super().idle()
+
+
+def test_a_display_restarted_between_trials_is_said_on_the_changes_feed(tmp_path):
+    """**Build E's whole-build review, M3**: a display that restarted between trials -- found at the
+    boundary, where the client attaches its new region and gives it the layout again -- is said on
+    the changes feed, once, at the boundary that read it, naming the trial; a boundary with none
+    says nothing."""
+    session = _opened(_spec(tmp_path, trials=3), link=Simulated(),
+                      display=_Restarting(display.NoOp.at_period(FRAME).mode(), 1))
+
+    session.run()
+
+    said = [said for kind, by, at, said in session.controls if kind == "display"]
+    assert len(said) == 1, said
+    assert said[0].startswith("trial 0: the display process is a new one since the last boundary")
+    assert "counted lost" in said[0]
 
 
 class _Pausing(display.NoOp):
@@ -664,6 +733,85 @@ def test_display_refuses_a_layout_too_large_for_its_slot_with_both_sizes(region_
     finally:
         client.close()
         made.close()
+
+
+def _reports(path: str, peer: str, count: int, **named) -> None:
+    """`wlx-peer write-reports`: `count` reports, each naming the `frame`, `generation` and `flags`
+    given (the display's part, scripted)."""
+    extra = [arg for name, value in named.items() for arg in (f"--{name}", str(value))]
+    subprocess.run([peer, "write-reports", "--path", path, "--count", str(count), *extra],
+                   check=True, capture_output=True)
+
+
+@display_mark
+def test_a_frame_never_taken_is_counted_and_a_refused_layout_raises(region_path, ticking,
+                                                                    display_binary):
+    """**Build E's whole-build review, I1, on `Display`**: the newest report naming another frame
+    than the one written, `wait` waits `CATCH_UP` ticks more and, the frame still not taken, counts
+    it (`missed`) and returns; a report naming another generation's refusal is no refusal of this
+    one (counted the same); and the newest report saying the display drew this layout's generation
+    black, `REFUSED`, raises `display.Refused` naming it, a `run.Fault`."""
+    made = shm.Region.create(region_path, _params(hz=1000.0))
+    ticking(region_path, 1000.0, 100_000)
+    peer = str(display_binary("wlx-peer"))
+    client = _begun(region_path)
+    try:
+        generation = client.show(_resolver(STILL).resolve({"disc": DISC}, {}, 1, {"disc": 1}),
+                                 change=True)
+        _reports(region_path, peer, 1, frame=0, generation=generation, flags=0)
+        client.frame(1, generation, None)
+        client.wait()
+        assert client.missed == 1
+
+        _reports(region_path, peer, 1, frame=0, generation=generation + 7, flags=shm.REFUSED)
+        client.frame(2, generation, None)
+        client.wait()
+        assert client.missed == 2
+
+        _reports(region_path, peer, 1, frame=0, generation=generation, flags=shm.REFUSED)
+        client.frame(3, generation, None)
+        with pytest.raises(display.Refused, match=rf"refused to draw its layout \(generation "
+                                                  rf"{generation}\)") as refused:
+            client.wait()
+        assert isinstance(refused.value, Fault) and client.missed == 2
+    finally:
+        client.close()
+        made.close()
+
+
+@display_mark
+def test_a_display_restarted_between_trials_is_counted_and_its_unread_reports_lost(
+        region_path, ticking, display_binary):
+    """**Build E's whole-build review, M3, on `Display`**: a display replaced between trials (a new
+    region at the path) is counted once at the boundary that attaches it (`restarts`), and the four
+    reports the old region held unread are counted lost by the next read, with that read's own."""
+    old = shm.Region.create(region_path, _params())
+    ticking(region_path, 240.0, 100_000)
+    peer = str(display_binary("wlx-peer"))
+    client = _begun(region_path)
+    new = None
+    try:
+        client.show(_resolver(STILL).resolve({"disc": DISC}, {}, 1, {"disc": 1}), change=True)
+        _reports(region_path, peer, 2)
+        assert client.reports(shm.ReportBuffer(64)) == 2
+        _reports(region_path, peer, 4)
+        client.idle()
+        assert client.restarts == 0, "the same region is no restart"
+        new = shm.Region.create(region_path, _params())
+        _reports(region_path, peer, 3)
+
+        client.idle()
+
+        assert client.restarts == 1
+        into = shm.ReportBuffer(64)
+        assert client.reports(into) == 0 and into.lost == 4
+        client.idle()
+        assert client.restarts == 1 and client.reports(into) == 0 and into.lost == 0
+    finally:
+        client.close()
+        old.close()
+        if new is not None:
+            new.close()
 
 
 # ---------------------------------------------------------------------------
@@ -1108,3 +1256,74 @@ def test_a_python_session_drives_the_headless_display_frame_for_frame(display_bi
         print(f"500 Hz stretch: {line}")
         return
     assert not late.any(), f"{int(late.sum())} of {result.frames} frames late at {hz:g} Hz"
+
+
+def _drawn_values() -> dict:
+    """The fixation task's values on a display that draws, its trials short: the target's look set
+    (the task gives it no start; a no-op display never resolves it), its first choice."""
+    from wl_xcon.cli import _load_task
+
+    task = _load_task(Path("tasks/fixation_detection.py"))
+    (appearance,) = [param for param in task.params if param.name == "target_appearance"]
+    return {**_spec(Path(".")).values, "fix_acquisition": 0.25,
+            "target_appearance": appearance.choices[0]}
+
+
+@gpu_mark
+def test_a_session_draws_at_the_resolution_the_display_reports_and_faults_on_a_refused_layout(
+        display_binary, region_path, tmp_path):
+    """**The PI's "Draw at the display's" (2026-11-24) and the whole-build review's I1, on
+    `wlx-display offscreen --paced` itself**: a rig file that says 128 × 72 px, the display drawing
+    64 × 36. A session given the setup `display.setup_for` makes from the display's reported mode
+    (`service.Service._build`'s) draws: its trial is no fault, no refresh is `REFUSED`, its frames
+    are shown. A session given the rig file's own pixels, as every session was before, has each
+    layout refused by the display: the trial ends `FAULT` at once with the refusal on the changes
+    feed, the display alive and the session not paused."""
+    rig = replace(RIG, pixels=(128, 72), task_patch=Patch("bottom-left", 8, 8),
+                  flip_patch=Patch("bottom-right", 8, 8))
+    headless = _Headless(display_binary, region_path, 240.0)
+    try:
+        client = display.Display(region_path)
+        drawn = display.setup_for(rig, DIRECT, SRGB, client.mode())
+        assert drawn.pixels == PIXELS and drawn.task_patch == Patch("bottom-left", 4, 4)
+        reads: list[dict] = []
+        real_reports = client.reports
+
+        def kept(into):
+            rows = real_reports(into)
+            reads.append({name: getattr(into, name)[:rows].copy()
+                          for name in shm.ReportBuffer.COLUMNS})
+            return rows
+
+        client.reports = kept
+        session = _opened(_spec(tmp_path / "drawn", trials=1, values=_drawn_values()),
+                          display=client, display_setup=drawn, link=Simulated())
+        session.run()
+        client.close()
+
+        lines = [json.loads(line) for line in
+                 (session.directory / "trials.jsonl").read_text().splitlines()]
+        assert [line["outcome"] for line in lines] != ["fault"], lines
+        flags = np.concatenate([read["flags"] for read in reads])
+        frames = np.concatenate([read["frame"] for read in reads])
+        assert not (flags & shm.REFUSED).any() and (frames >= 1).any()
+        assert not [s for kind, by, at, s in session.controls if kind == "display"]
+
+        client = display.Display(region_path)
+        at_rig = display.Setup(viewports=viewport.viewports(rig, DIRECT), calibration=SRGB,
+                               task_patch=rig.task_patch, flip_patch=rig.flip_patch,
+                               pixels=rig.pixels)
+        session = _opened(_spec(tmp_path / "rig", trials=1, values=_drawn_values()),
+                          display=client, display_setup=at_rig, link=Simulated())
+        session.run()
+        alive = client.alive()
+        client.close()
+
+        lines = [json.loads(line) for line in
+                 (session.directory / "trials.jsonl").read_text().splitlines()]
+        assert [line["outcome"] for line in lines] == ["fault"], lines
+        (said,) = [s for kind, by, at, s in session.controls if kind == "display"]
+        assert "refused to draw its layout" in said, said
+        assert alive and session.paused_at is None and not session.system_paused
+    finally:
+        headless.close()

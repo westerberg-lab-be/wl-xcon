@@ -39,6 +39,7 @@ import numpy as np
 
 from wl_xcon import screen as _screen
 from wl_xcon import shm
+from wl_xcon import viewport as _viewport
 from wl_xcon.geometry import Patch, check_patches
 from wl_xcon.photometry import Calibration, to_xyz
 from wl_xcon.run import Fault
@@ -92,6 +93,45 @@ class Setup:
         if width > self.pixels[0] or any(vp.height_px > self.pixels[1] for vp in self.viewports):
             raise ValueError(f"the viewports, {width} px wide side by side, do not fit a panel of "
                              f"{self.pixels[0]} × {self.pixels[1]} px")
+
+
+def drawn_pixels(rig, mode: Mode) -> tuple[int, int]:
+    """**The pixels a session draws at**: the display's, as it reports them (the PI's decision of
+    2026-11-24, "Draw at the display's"), or the rig file's (`geometry.Rig.pixels`) where it reports
+    none (0: a test peer's region, `shm.PEER_MODE`)."""
+    if mode.width_px > 0 and mode.height_px > 0:
+        return (mode.width_px, mode.height_px)
+    return tuple(rig.pixels)
+
+
+def scaled_patch(patch: Patch, rig_pixels: tuple[int, int], pixels: tuple[int, int]) -> Patch:
+    """**A light-sensor patch at `pixels`, keeping its size on the panel**: each side the rig file's
+    (`patch`, on a panel of `rig_pixels`) scaled by the drawn pixels over the rig file's, rounded, at
+    least one pixel, in the same corner, so a patch under a sensor's housing still covers what it
+    covered there (the PI's "Draw at the display's", 2026-11-24). At the rig file's own pixels, the
+    patch itself."""
+    if tuple(pixels) == tuple(rig_pixels):
+        return patch
+    width = max(1, round(patch.width_px * pixels[0] / rig_pixels[0]))
+    height = max(1, round(patch.height_px * pixels[1] / rig_pixels[1]))
+    return Patch(patch.corner, width, height)
+
+
+def setup_for(rig, geometry, calibration: Calibration, mode: Mode) -> Setup:
+    """**The setup a session draws on a display in `mode`** (`taskd.Session.display_setup`, made by
+    `service.Service._build`): **at the pixels the display reports** (`drawn_pixels`; the PI's
+    decision of 2026-11-24, "Draw at the display's", on build E's whole-build review's I1), with the
+    rig file's physical panel. Each viewport's pitch is the rig file's panel, in centimeters, over
+    those pixels (`viewport.viewports(..., pixels=)`), and every size and position is forward-
+    calculated in degrees at its location, so **a stimulus keeps its size in degrees** and takes as
+    many pixels as the reported pitch gives it; **the light-sensor patches keep their size on the
+    panel** (`scaled_patch`). The calibration is the panel's and is read per level, never per pixel,
+    so it is the same at any resolution. At the rig file's pixels it is the setup the rig file
+    alone gives."""
+    pixels = drawn_pixels(rig, mode)
+    return Setup(viewports=_viewport.viewports(rig, geometry, pixels=pixels), calibration=calibration,
+                 task_patch=scaled_patch(rig.task_patch, rig.pixels, pixels),
+                 flip_patch=scaled_patch(rig.flip_patch, rig.pixels, pixels), pixels=pixels)
 
 
 def _floats(values) -> list[float]:
@@ -230,7 +270,9 @@ NO_DISPLAY = "no display"
 #: frame written after its refresh's deadline is taken at the next one, so the wait goes on to that
 #: tick, never letting the next frame overwrite one the display has not read (the design's §2 item
 #: 6: "never skips a frame number"). Bounded, so a display that never takes it costs a frame at most
-#: this many refreshes before the trial goes on (and stalls past `STALL_S`, which faults).
+#: this many refreshes before the trial goes on (and stalls past `STALL_S`, which faults); **a frame
+#: still not taken then is counted** (`Display.missed`; telemetry's `missed_last_trial` and
+#: `missed_session`, build E's whole-build review, I1), never let go unsaid.
 CATCH_UP = 3
 
 #: `TooLarge`, from `show`: a layout larger than its slot, or with more items than the frame block
@@ -240,6 +282,15 @@ TooLarge = shm.TooLarge
 
 class Unwired(RuntimeError):
     """A display the session has none of (`Absent`): every use refuses, with its sentence."""
+
+
+class Refused(Fault):
+    """**The display, alive, refused to draw the trial's layout** and showed black in its place (the
+    report's `shm.REFUSED`; build E's whole-build review, I1): a layout for another panel than the one
+    it draws, a kind or field its build does not read, more viewports than it draws. A `run.Fault`,
+    so the trial ends `FAULT` with the sentence on the changes feed, as `TooLarge` ends one; and, as
+    for `TooLarge`, **not the display failing** (`Paced.failed` stays false): the session is not
+    paused, since the display is there and refreshing."""
 
 
 def _whole(value, low: int) -> bool:
@@ -304,11 +355,19 @@ class Client(Protocol):
     a screen's layout and returns its generation; `frame(frame, generation, screen)` writes a frame,
     its live numbers only when `screen` is given (a change, or a live value); `wait()` returns the
     next tick, and **raises `run.Fault`** when the display stalls past `STALL_S` or its region is
-    gone. `idle()` says the rig service is between trials. `reports(into)` reads the refreshes' reports
-    since the last call into a `shm.ReportBuffer` (between trials, never in a frame), returning how
-    many. `alive()`, whether the display is there and refreshing. `close()`."""
+    gone, and **raises `Refused`** (a `run.Fault`) when the display reports it drew the frame's layout
+    black, refused. `idle()` says the rig service is between trials. `reports(into)` reads the
+    refreshes' reports since the last call into a `shm.ReportBuffer` (between trials, never in a
+    frame), returning how many. `alive()`, whether the display is there and refreshing. `close()`.
+
+    Two counts, read at a boundary, never in a frame, each since the client was made: `missed`, the
+    frames the display had not taken `CATCH_UP` ticks past the first (`wait` gave up on them and the
+    trial went on), and `restarts`, how often a boundary found the display restarted and attached its
+    new region (build E's whole-build review, I1 and M3)."""
 
     wants_screens: bool
+    missed: int
+    restarts: int
 
     def mode(self) -> Mode: ...
 
@@ -346,6 +405,14 @@ class Absent:
     def wants_screens(self) -> bool:
         self._refuse("no display to draw for")
 
+    @property
+    def missed(self) -> int:
+        self._refuse("no display to have missed a frame")
+
+    @property
+    def restarts(self) -> int:
+        self._refuse("no display to have restarted")
+
     def mode(self) -> Mode:
         self._refuse("no display mode")
 
@@ -376,6 +443,9 @@ class Absent:
 
 #: `NoOp.wait`'s fault, made once.
 _NOOP_FAILED = "the no-op display was told to fail (NoOp.fail), as a display that stalls does"
+#: `NoOp.wait`'s refusal, made once.
+_NOOP_REFUSED = ("the trial's screen was not shown: the no-op display was told to refuse it "
+                 "(NoOp.refuse), as a display that draws a layout it cannot read black does")
 
 
 class NoOp:
@@ -389,11 +459,15 @@ class NoOp:
     For the tests: `late_at(*refreshes)` makes each of those refreshes late (the previous frame
     shown again, `LATE`, and the frame shown the refresh after); `fail()` makes `wait` raise
     `run.Fault` and `alive` false, as a display that stalls; `recover()` undoes it (build E's Task 9's
-    fault tests). `NoOp.at_period(frame_period)`: one at a session's frame period; `NoOp.at(rig)`:
+    fault tests); `refuse()` makes `wait` raise `Refused`, `alive` still true, as a display that
+    refuses a layout (the whole-build review's I1). It misses no frame and never restarts
+    (`missed`, `restarts` 0). `NoOp.at_period(frame_period)`: one at a session's frame period; `NoOp.at(rig)`:
     one in the mode the rig file says its panel runs in (build E's Task 7), what `wlx taskd --display
     noop` and `wlx run` pace their sessions on."""
 
     wants_screens = False
+    missed = 0
+    restarts = 0
 
     def __init__(self, mode: Mode) -> None:
         if not isinstance(mode, Mode):
@@ -415,6 +489,7 @@ class NoOp:
         self._shown_generation = 0
         self._streaming = False
         self._failed = False
+        self._refusing = False
         self._late: frozenset = frozenset()
 
     @classmethod
@@ -453,6 +528,11 @@ class NoOp:
     def fail(self) -> None:
         """From now on `wait` raises `run.Fault` and `alive` is false, as a stalled display's."""
         self._failed = True
+
+    def refuse(self) -> None:
+        """From now on `wait` raises `Refused` and `alive` stays true, as a display that draws a
+        layout it cannot read black, refreshing as it does."""
+        self._refusing = True
 
     def recover(self, mode: Mode | None = None) -> None:
         """Undoes `fail`; with `mode`, back in that mode instead (a display restarted on an output
@@ -497,6 +577,8 @@ class NoOp:
     def wait(self) -> int:
         if self._failed:
             raise Fault(_NOOP_FAILED)
+        if self._refusing:
+            raise Refused(_NOOP_REFUSED)
         tick = self._tick + 1
         if tick in self._late:
             self._push(tick, self._shown_frame, self._shown_generation, shm.LATE)
@@ -567,8 +649,16 @@ class Display:
     tick, and **for the display to take the frame written**: the newest report naming another frame
     than the one written says the write missed its refresh's deadline (that refresh repeated the one
     before, `LATE`), so it waits to the next tick, up to `CATCH_UP`, rather than let the next frame
-    overwrite one not yet read (the design's §2 item 6, "never skips a frame number"). A display that
-    posts no tick for `STALL_S` raises `run.Fault`. Nothing a frame does builds anything."""
+    overwrite one not yet read (the design's §2 item 6, "never skips a frame number"), and counts one
+    still not taken then (`missed`). **A newest report saying the display drew the layout written
+    black, refused** (`shm.REFUSED`, that generation), raises `Refused` (build E's whole-build
+    review, I1). A display that posts no tick for `STALL_S` raises `run.Fault`. Nothing a frame does
+    builds anything.
+
+    **A display that restarted between trials is counted** (`restarts`, the whole-build review's
+    M3): a boundary that finds another region at the path counts it, and the reports the old region
+    held that were never read are counted lost by the next `reports` (`into.lost`), never dropped
+    unsaid."""
 
     wants_screens = True
 
@@ -587,6 +677,13 @@ class Display:
         self._since = 0
         #: A trial stalled on this region: the next boundary asks whether it is still the display's.
         self._suspect = False
+        #: Frames `wait` gave up on, not taken `CATCH_UP` ticks past the first; restarts found at a
+        #: boundary; an attached region let go whose successor is not yet attached; and the reports
+        #: the regions let go held unread, for the next `reports` to count lost.
+        self.missed = 0
+        self.restarts = 0
+        self._replaced = False
+        self._lost_unread = 0
         self._stalled = (f"the display process posted no refresh for {STALL_S} s "
                          f"(display.STALL_S): it stalled, or died, or restarted (its region {path})")
         self._unattached = (f"the display process is not attached (its region {path}): it was not "
@@ -606,6 +703,10 @@ class Display:
     def _attach(self) -> shm.Region:
         region = shm.Region.attach(self.path)
         self._region = region
+        if self._replaced:
+            # A restarted display (M3): said at the boundary, by the session that reads `restarts`.
+            self._replaced = False
+            self.restarts += 1
         self._tick = 0
         self._since = region.reports_written()
         self._suspect = False
@@ -626,7 +727,10 @@ class Display:
                 if self._suspect and self._beating(region):
                     self._suspect = False
                 return region
-            # Gone or replaced: never written into again.
+            # Gone or replaced: never written into again. What it reported and was never read is
+            # counted lost (M3), and the region attached next is a restarted display's.
+            self._lost_unread += max(0, region.reports_written() - self._since)
+            self._replaced = True
             region.close()
             self._region = None
         try:
@@ -701,10 +805,16 @@ class Display:
             raise Fault(self._stalled)
         frame = self._frame
         more = 0
-        while more < CATCH_UP:
+        while True:
             seen = region.newest_report_frame()
             # No report yet (a peer that pushes none), or the frame taken.
             if seen < 0 or seen == frame:
+                break
+            if region.newest_refused(self._generation):
+                raise Refused(self._refused_sentence())
+            if more == CATCH_UP:
+                # Not taken: the trial goes on without it, and the boundary counts it.
+                self.missed += 1
                 break
             later = region.wait_tick(tick, STALL_S)
             if later < 0:
@@ -714,6 +824,13 @@ class Display:
             more += 1
         self._tick = tick
         return tick
+
+    def _refused_sentence(self) -> str:
+        """`Refused`'s sentence, built only as it is raised (the trial is over)."""
+        return (f"the trial's screen was not shown: the display process refused to draw its layout "
+                f"(generation {self._generation}) and showed black in its place -- a layout for "
+                f"another panel than the one it draws, or a kind or field its build does not read; "
+                f"its own sentence is on the display process's stderr (its region {self.path})")
 
     def idle(self) -> None:
         region = self._recheck()
@@ -726,6 +843,10 @@ class Display:
             into.count = into.lost = 0
             return 0
         self._since = region.read_reports(self._since, into)
+        if self._lost_unread:
+            # What a region let go at a restart held unread (M3): lost, said with this read's own.
+            into.lost += self._lost_unread
+            self._lost_unread = 0
         return into.count
 
     def alive(self) -> bool:
@@ -758,9 +879,10 @@ class Paced:
     world's own `ended`, if it has one. Every other `World` method is the world's.
 
     **`failed` says whether the display itself failed in the trial** -- a stall, a region gone, never
-    a screen it refused as too large (`TooLarge`, Review Focus 5: the display is alive): what pauses
-    the session at the trial's boundary (`taskd.Session`, build E's Task 9), as a display found dead
-    there does."""
+    a screen refused as too large (`TooLarge`, Review Focus 5) or a layout the display refused to draw
+    (`Refused`, the whole-build review's I1): in both the display is alive. It is what pauses the
+    session at the trial's boundary (`taskd.Session`, build E's Task 9), as a display found dead there
+    does."""
 
     def __init__(self, world, client: Client, resolver: _screen.Resolver, *,
                  values: dict | None = None) -> None:
@@ -791,6 +913,8 @@ class Paced:
             self._frame = frame
             client.wait()
         except Fault as fault:
+            if isinstance(fault, Refused):
+                self._refused = True
             self.fault = str(fault)
             self.failed = not self._refused
             raise
@@ -873,6 +997,7 @@ class Paced:
 
 __all__ = [
     "CATCH_UP", "FRAME_FIELDS", "LIVE_SOURCES", "NO_DISPLAY", "STALL_S", "UNREPORTED", "WIRE_SCHEMA",
-    "Absent", "Client", "Display", "Mode", "NoOp", "Paced", "Setup", "TooLarge", "Unwired",
-    "encode_setup", "layout_message", "layout_wire", "live_numbers", "offscreen_input",
+    "Absent", "Client", "Display", "Mode", "NoOp", "Paced", "Refused", "Setup", "TooLarge", "Unwired",
+    "drawn_pixels", "encode_setup", "layout_message", "layout_wire", "live_numbers", "offscreen_input",
+    "scaled_patch", "setup_for",
 ]

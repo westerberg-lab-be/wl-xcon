@@ -962,8 +962,10 @@ class DisplayRow:
     ("development: not timing-valid"), from its mode as the run began on it; the refreshes it showed
     late (`shm.LATE`: the frame before repeated, never an idle one) in the last trial and in the
     session; the reports its ring wrote over before the boundary read them, in the last trial and in
-    the session, so a count lost never reads as none late; and whether it is alive now. The screen
-    log that keeps every report is build F's."""
+    the session, so a count lost never reads as none late; the frames it never took (`missed`: not
+    taken `display.CATCH_UP` refreshes past the first, so the trial went on without them; build E's
+    whole-build review, I1), in the last trial and in the session; and whether it is alive now. The
+    screen log that keeps every report is build F's."""
 
     refresh_mhz: int
     format: str
@@ -972,6 +974,8 @@ class DisplayRow:
     late_session: int
     unread_last_trial: int
     unread_session: int
+    missed_last_trial: int
+    missed_session: int
     alive: bool
 
 
@@ -2640,7 +2644,7 @@ def _display_in(data: object) -> DisplayRow | None:
         raise TypeError(f"the display's row carries {', '.join(_DISPLAY_FIELDS)}, not "
                         f"{_quoted(data)}")
     for name in ("refresh_mhz", "late_last_trial", "late_session", "unread_last_trial",
-                 "unread_session"):
+                 "unread_session", "missed_last_trial", "missed_session"):
         value = data[name]
         if isinstance(value, bool) or not isinstance(value, int) or value < (
                 1 if name == "refresh_mhz" else 0):
@@ -4413,16 +4417,25 @@ class Absent:
         return 0
 
     def idle(self, timeout: float) -> int:
-        """Nothing can arrive, so the wait is the whole of it. A session with no
-        console is never paused -- nothing can send `Pause` -- so this is not
-        reached; it waits rather than returning at once so that, if it ever were,
-        a paused loop would not spin."""
+        """Nothing can arrive, so the wait is the whole of it. **A session with no
+        console is paused only by the rig itself** (`taskd.SYSTEM_DISPLAY`, since build
+        E's Task 9: its display process died): no console can send `Pause`, and none can
+        send `Resume` or `Stop` either, so the paused loop waits here, pass after pass,
+        until the display is back in the session's mode and the rig resumes it, or the
+        out-of-cage limit (or a scheduled stop) ends it. It waits rather than returning
+        at once, so that loop does not spin."""
         time.sleep(timeout)
         return 0
 
     def gaze_into(self, buffer: bytearray) -> int:
         """Nothing ever arrives: `-1`, none waiting."""
         return -1
+
+
+#: **How many idles in a row `Simulated` hands nothing over before it raises** (build E's whole-build
+#: review, M1): far past any test's script of a pause (`tests/test_display_fault.py`'s budget is 60)
+#: and a few seconds of a spinning paused loop, so a session nothing can end fails its test.
+IDLE_LIMIT = 5000
 
 
 @dataclass
@@ -4451,8 +4464,12 @@ class Simulated:
     #: A name for the gaze channel `gazes` is, so a simulated link is one a demo can be steered
     #: on; `None` for a test of a link with none.
     gaze_endpoint: "str | None" = "simulated"
+    #: Consecutive `idle` calls with nothing handed over since (no command queued or drained, no
+    #: mark): `idle`'s guard against a session held paused that nothing can end.
+    _idle_run: int = field(default=0, repr=False)
 
     def queue(self, command) -> None:
+        self._idle_run = 0
         self._queued.append(command)
 
     def publish(self, telemetry: Telemetry | Idle | Drawn) -> None:
@@ -4460,6 +4477,8 @@ class Simulated:
 
     def drain(self) -> list[Command]:
         taken, self._queued = self._queued, []
+        if taken:
+            self._idle_run = 0
         return taken
 
     def mark_signal(self) -> int:
@@ -4467,8 +4486,25 @@ class Simulated:
 
     def idle(self, timeout: float) -> int:
         """Never waits: a simulated session's clocks are the test's, not this
-        host's. A test that scripts what arrives while paused overrides this."""
-        return self.mark_signal()
+        host's. A test that scripts what arrives while paused overrides this.
+
+        **Bounded** (build E's whole-build review, M1): since the rig pauses a session
+        itself when its display dies (`taskd.SYSTEM_DISPLAY`), a simulated session can be
+        held paused with nothing to end it -- a no-op display failed and never recovered,
+        no command queued, a wall clock that never reaches the out-of-cage limit -- and a
+        paused loop on a link that never waits spins a core. After `IDLE_LIMIT`
+        consecutive idles with nothing handed over it raises, so such a test fails rather
+        than hangs."""
+        mark = self.mark_signal()
+        if mark:
+            self._idle_run = 0
+            return mark
+        self._idle_run += 1
+        if self._idle_run > IDLE_LIMIT:
+            raise RuntimeError(
+                f"a simulated session was held paused with nothing to end it: {IDLE_LIMIT} "
+                f"idles in a row with no command and no mark (link.IDLE_LIMIT)")
+        return 0
 
     def gaze_into(self, buffer: bytearray) -> int:
         """The oldest report a test sent, read into `buffer` as `recv_into` reads one, cut to the

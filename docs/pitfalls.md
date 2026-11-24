@@ -451,12 +451,12 @@ under load, read what the system saw on the failing frame before deciding the te
 headless rehearsals of the desktop proof on wh-dws0 (RTX 4080 SUPER, driver 615.71.09; Task 10, 2026-11-24) gave
 five 1200-refresh runs at 120 Hz whose share of frames inside 4.17 ms ranged from passing to clearly failing, with
 nothing changed between them. The investigation that followed (the build's ledger, `gpu-draw-investigation.md`;
-off-screen, read-only `nvidia-smi` samples, development evidence and not a committed measurement) found the cause:
-at 120 Hz our drawer leaves the GPU idle most of each frame, and the NVIDIA driver steps it from P0 down through P3
-and P5 to P8 over about 13 s, then holds it there; the draw lengthens as the clock falls (its time tracks 1/clock
-closely), and the GPU is back in P8 within about a second of a run ending, so a warm GPU does not carry over to the
-next run. A 1200-refresh run lasts about 10 s, so it ends partway down the slope, and how much of it fell after the
-descent decided its result. At 500 Hz the GPU stayed in P0 throughout. A session lasts hours: it would settle in P8.
+off-screen, read-only `nvidia-smi` samples, development evidence and not a committed measurement, so this note
+states the mechanism and none of its timings) found the cause: at 120 Hz our drawer leaves the GPU idle most of
+each frame, and the NVIDIA driver steps it from P0 down through P3 and P5 to P8 within the length of such a run,
+then holds it there; the draw lengthens as the clock falls (its time tracks 1/clock closely), and the GPU falls
+back to P8 soon after a run ends, so a warm GPU does not carry over to the next run. A 1200-refresh run (10 s at
+120 Hz) can end partway down the slope, and how much of it fell after the descent decided its result. At 500 Hz the GPU stayed in P0 throughout. A session lasts hours: it would settle in P8.
 Mitigation (the PI, 2026-11-24, in the UI): **"Lock the clocks"** -- the graphics clock is locked with
 `nvidia-smi -lgc` for the proof and for sessions (root; it lasts until a reboot or `-rgc`; on wh-dws0 typed at the
 sitting, `display/RUN-ME.txt`; on the rig a boot setting, XC-561), and **"At least 60 seconds"** -- the proof runs
@@ -477,9 +477,11 @@ already traced it (`Python/tracemalloc.c`): a counter made before tracing starte
 new at the second snapshot, and a freed int waiting in the freelist is counted where it was last used (Task 7c).
 Mitigation: the measurement, not the code, was fixed -- tracing starts before anything measured is built, 600
 traced warm-up frames, `gc.collect()` before each snapshot; sabotages that keep one int a frame still fail on both
-3.13 and 3.14. The same run found a second difference, in the kernel, not Python: on wh-dws0 a killed process with
-many threads (numpy's) released its `flock` a few milliseconds after it was reaped, so a test that attached the
-moment `wait()` returned was refused; the test now retries for up to 2 s, only on that refusal. CI runs 3.11 to
+3.13 and 3.14. **What the measure holds is nothing kept and a bounded peak**, not "no allocation": an allocation
+made and freed inside one frame, in C, is seen neither by the peaks nor by `built_on` (the peak over 2000 frames is
+the peak over 200 either way); the hot-path rule's "no allocation" is held as far as that. The same run found a second difference, in the kernel, not Python: on wh-dws0 a killed process with
+many threads (numpy's) released its `flock` only after it was reaped (by how long, not measured), so a test that
+attached the moment `wait()` returned was refused; the test now retries for up to 2 s, only on that refusal. CI runs 3.11 to
 3.13, so only `tools/display_remote.sh` on wh-dws0 catches a regression of either until CI has a 3.14 leg
 (XC-558). Test on every interpreter and kernel the rig may run, not only the one on the desk; which Python the rig
 runs is chosen at its bring-up (the task PC is to run Ubuntu 24.04, architecture.md's Platform).

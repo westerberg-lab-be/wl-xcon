@@ -5,8 +5,11 @@
 //! Per refresh `r`, [`Refresh::tick`] beats and posts tick `r`; at the draw deadline,
 //! [`Refresh::show`] reads the frame block and draws the content for refresh `r + 1`:
 //!
-//! - **No session** (no layout published since the display started or since the last client went,
-//!   or the layout refused): black, no patches.
+//! - **No session** (no layout published since the display started or since the last client went):
+//!   black, no patches.
+//! - **The layout refused** (it did not decode, or the drawer would not pack it): black, no patches,
+//!   the report naming the refused generation and flagged `REFUSED`, so the rig service faults the
+//!   trial rather than run it on a black screen (build E's whole-build review, I1).
 //! - **Not streaming** (between trials, paused; or no frame written yet): the current layout as it
 //!   stands, with the last live numbers written for it, `IDLE`, never `LATE`.
 //! - **Streaming, a new frame**: that frame, its live numbers applied to its generation's layout.
@@ -202,6 +205,9 @@ impl<'g> Refresh<'g> {
                 content = Content::Black;
                 if self.generation <= self.floor {
                     generation = 0;
+                } else {
+                    // A generation of this session whose layout was refused (`load`).
+                    f |= flags::REFUSED;
                 }
             }
             Some(scene) => {

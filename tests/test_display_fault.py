@@ -326,6 +326,73 @@ def test_a_screen_too_large_faults_its_trial_and_never_pauses(tmp_path):
     assert _controls(session) == [] and PAUSE_CODE not in session.card.codes and link.waits == 0
 
 
+def test_a_layout_the_display_refuses_to_draw_faults_its_trial_and_never_pauses(tmp_path):
+    """**Build E's whole-build review, I1**: a display that reports it drew the trial's layout
+    black, refused (`display.Refused`, raised by `Display.wait` on `shm.REFUSED`), ends the trial
+    `FAULT` with the sentence on the changes feed, and the display, alive and refreshing, pauses
+    nothing (`display.Paced.failed` false): no `PAUSE`, no row, the run goes on to its next trial,
+    which faults the same way."""
+    client = _noop()
+    client.refuse()
+    link = _Paused()
+    session = _session(tmp_path, link, client, trials=2)
+
+    session.run()
+
+    assert _outcomes(session) == ["fault", "fault"]
+    assert _controls(session) == [] and PAUSE_CODE not in session.card.codes and link.waits == 0
+    assert session.paused_at is None and not session.system_paused and client.alive()
+    said = [s for kind, by, at, s in session.controls if kind == "display"]
+    assert len(said) == 2 and all("not shown" in s and "NoOp.refuse" in s for s in said), said
+    assert said[0].startswith("trial 0: ")
+
+
+def test_a_run_whose_display_runs_at_another_rate_than_its_session_is_refused(tmp_path):
+    """**Build E's whole-build review, I2** (the reviewer's probe): a session whose frames are paced
+    at 240 Hz, its display back at 120 Hz between runs, is refused the run, naming both rates, as a
+    person's resume at another rate is refused in a run (Call 7), before anything of the run is
+    numbered, strobed or written; within `warnlist.REFRESH_WITHIN` (239.999 Hz) it runs."""
+    link = _Paused()
+    slow = display.NoOp.at_period(1 / 120)
+    session = _session(tmp_path, link, slow, frame_period=1 / 240)
+    strobed = list(session.card.codes)
+
+    with pytest.raises(SystemExit) as refused:
+        session.run()
+
+    said = str(refused.value)
+    assert said.startswith("task refused, session not started: the display process is back at "
+                           "120 Hz, and this session's frames are paced at 240 Hz"), said
+    assert "does not start at another rate" in said
+    assert _outcomes(session) == [] and session.card.codes == strobed
+    assert session.display_state is None and session.run_index is None
+
+    near = display.NoOp(replace(display.NoOp.at_period(FRAME).mode(), refresh_mhz=239_999))
+    session = _session(tmp_path / "near", _Paused(), near, trials=1)
+    session.run()
+    assert len(_outcomes(session)) == 1
+
+
+def test_a_simulated_session_held_paused_with_nothing_to_end_it_fails_rather_than_hangs(tmp_path):
+    """**Build E's whole-build review, M1**: a no-op display that dies and never comes back, on the
+    simulated link, with a wall clock that never reaches the out-of-cage limit: nothing ends the
+    rig's pause, and the simulated link, which never waits, raises after `link.IDLE_LIMIT` idles in
+    a row rather than spin a core for ever."""
+    from wl_xcon import link as _link
+    from wl_xcon.link import Simulated
+
+    client = _noop(at=40)
+    session = Session(_spec(tmp_path), card=Card(), pump=Pump(), link=Simulated(), display=client,
+                      wall_clock=lambda: WALL_NOW)
+    session.left_cage(at=WALL_NOW)
+    session.head_fixed(at=WALL_NOW)
+
+    with pytest.raises(RuntimeError, match="held paused with nothing to end it"):
+        session.run()
+    assert session.paused_at is not None and session.system_paused
+    assert _link.IDLE_LIMIT >= 50 * WAIT_BUDGET
+
+
 # ---------------------------------------------------------------------------
 # A person while the rig holds the pause (Review Focus 2)
 # ---------------------------------------------------------------------------

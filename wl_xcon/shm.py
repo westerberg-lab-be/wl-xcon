@@ -7,11 +7,20 @@ changes (`publish_layout`), writes each frame's number and live numbers into the
 (`read_reports`) and watches the heartbeat (`heartbeat_ns`). `display/shm/` (`wlx_shm`) is the other
 side, and `tests/test_display_region.py` holds the two to one layout through the test peer `wlx-peer`.
 
-**Linux on x86-64 only.** Python has no atomics, so this writer relies on x86-64's total store order:
-it writes only aligned 8-byte words through `memoryview` casts (one `mov` each) and copies the live
-numbers inside the seqlock, and another core sees those stores in program order, which is all the
-seqlock and the generation publish need from the writer (ADR-0013; the plan's Call 1). On any other
-platform or architecture `Region.attach` and `Region.create` refuse with `Unsupported`. The module
+**Linux on x86-64 only.** Python has no atomics, so this writer relies on x86-64's total store order.
+**Every word the protocol orders** -- a frame block's sequence and head, a layout slot's generation and
+length -- **is one aligned 8-byte store** through a `memoryview` cast (one `mov`), and
+another core sees those in program order. **The bulk copies between them are not word stores**: a
+layout's bytes into its slot (`publish_layout`) and the live numbers into the frame block
+(`write_frame`) are each one `memoryview` assignment, a `memcpy`, which glibc may do with vector stores
+or a fast string store (`rep movsb`), whose stores within the one copy may complete out of order. The
+protocol holds because each copy sits between discrete 8-byte stores of the sequence (or the slot's
+generation): the reader takes nothing until the store after the copy, and checks the one before it
+again. That is the pattern Intel's manual gives for fast string stores, a discrete semaphore written
+after the string operation (Intel SDM Vol. 3, "Fast-String Operation and Out-of-Order Stores"; cited
+from the whole-build review of 2026-11-24, UNVERIFIED against the current manual). ADR-0013; the plan's
+Call 1. On any other platform or architecture `Region.attach` and `Region.create` refuse with
+`Unsupported`. The module
 itself imports everywhere: its layout arithmetic is platform-neutral, and `wl_xcon/display.py`'s no-op
 display runs on every computer.
 
@@ -94,6 +103,10 @@ FLIP = 1 << 2  #: the flip patch's state at this refresh
 TASK = 1 << 3  #: the task patch's state at this refresh
 IDLE = 1 << 4  #: the rig service was not streaming (between trials, paused)
 QUIET = 1 << 5  #: the rig service had gone quiet, so the background was shown
+#: the report's generation's layout was refused (it did not decode, or the drawer would not pack it),
+#: so the refresh was drawn black; the display's sentence is on its stderr (build E's whole-build
+#: review, I1): `display.Display.wait` faults the trial on it
+REFUSED = 1 << 6
 
 # The header's fields: byte offsets.
 _H_MAGIC, _H_SCHEMA, _H_HEADER_BYTES, _H_REGION_BYTES, _H_INSTANCE = 0, 8, 12, 16, 24
@@ -251,7 +264,8 @@ class ReportBuffer:
     trial's end reads may have none, and a report read is not read again. `first_pixel_known()` says
     which rows have one; a reader takes a time only from those."""
 
-    LATE, NO_TIMING, FLIP, TASK, IDLE, QUIET = LATE, NO_TIMING, FLIP, TASK, IDLE, QUIET
+    LATE, NO_TIMING, FLIP, TASK, IDLE, QUIET, REFUSED = (
+        LATE, NO_TIMING, FLIP, TASK, IDLE, QUIET, REFUSED)
     COLUMNS = ("refresh", "tick", "frame", "generation", "first_pixel_ns", "gpu_ns", "flags")
 
     def __init__(self, capacity: int):
@@ -667,6 +681,19 @@ class Region:
             return -1
         return self._entries[((written - 1) % self.layout.ring_len) * 8 + 3]
 
+    def newest_refused(self, generation: int) -> bool:
+        """**Whether the newest report says the display refused `generation`'s layout**: drew that
+        refresh black for it, flagged `REFUSED` (build E's whole-build review, I1;
+        `display.Display.wait` asks it when the frame it wrote was not taken). False before any
+        report, and for a refusal of another generation (an older layout the display has not yet
+        moved on from). Three words read; nothing made but the answer."""
+        written = self._written[0]
+        if written == 0:
+            return False
+        base = ((written - 1) % self.layout.ring_len) * 8
+        entries = self._entries
+        return bool(entries[base + 7] & REFUSED) and entries[base + 4] == generation
+
     def read_reports(self, since: int, into: ReportBuffer) -> int:
         """Copies the reports after the first `since` into `into` (as many as it holds), keeping an
         entry only if its sequence reads the same before and after the copy; a report overwritten
@@ -727,7 +754,7 @@ class Region:
 
 __all__ = [
     "FIRST_PIXEL_UNKNOWN", "FLIP", "IDLE", "LATE", "LIVE_FIELDS", "MAGIC", "MODE_BYTES", "MODE_TEXT_BYTES", "MODE_TEXTS",
-    "NO_TIMING", "PATH", "PEER_MODE", "QUIET", "SCHEMA", "TASK",
+    "NO_TIMING", "PATH", "PEER_MODE", "QUIET", "REFUSED", "SCHEMA", "TASK",
     "Layout", "Params", "Region", "RegionRefused", "ReportBuffer", "TooLarge", "Unsupported",
     "instance_at", "layout", "ring_len_for",
 ]

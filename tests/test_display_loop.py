@@ -891,7 +891,9 @@ def test_a_frame_read_before_its_layout_is_shown_with_its_numbers_when_the_layou
 @gpu_mark
 def test_a_layout_the_display_cannot_draw_is_black_and_said_once(paced):
     """A layout for another panel than the display's is refused: the screen is black with no
-    patches, the sentence is on stderr once, and the next good layout is shown."""
+    patches, **each of its refreshes flagged `REFUSED`** naming the refused generation (build E's
+    whole-build review, I1: what `display.Display.wait` faults the trial on), the sentence is on
+    stderr once, and the next good layout is shown, never flagged."""
     hz = 240.0
     run = paced(hz, seconds=1.2, dump_every=4)
     other = display.Setup(viewports=viewport.viewports(RIG, DIRECT, pixels=(96, 54)), calibration=SRGB,
@@ -909,6 +911,9 @@ def test_a_layout_the_display_cannot_draw_is_black_and_said_once(paced):
     refused = reports["generation"] == bad
     assert refused.sum() >= 24
     assert not (reports["flags"][refused] & (shm.FLIP | shm.TASK)).any()
+    assert (reports["flags"][refused] & shm.REFUSED).all()
+    assert (reports["frame"][refused] == 0).all()
+    assert not (reports["flags"][~refused] & shm.REFUSED).any()
     for r in reports["refresh"][refused]:
         if run.has_dump(int(r)):
             assert not run.dump(int(r)).any()

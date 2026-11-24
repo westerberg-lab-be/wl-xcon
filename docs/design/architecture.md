@@ -1085,17 +1085,23 @@ wrapped in `display.Paced`, which on a frame whose screen changed resolves it on
 (`screen.Resolver`, each stimulus's items and each color's light kept for the trial; XC-315) and
 publishes its layout to the display process's region, writes each frame into its seqlock block and
 waits for its tick; a frame with no change builds nothing. A display that stalls past `STALL_S` or
-refuses a layout ends the trial as `Outcome.FAULT` (`run.Fault`). **Since Task 9 a display that dies
+refuses a layout ends the trial as `Outcome.FAULT` (`run.Fault`): one too large for its slot
+(`TooLarge`), or one the display drew black because it could not draw it (`display.Refused`, on the
+report's `shm.REFUSED`; build E's whole-build review, I1); a frame the display has not taken
+`CATCH_UP` refreshes on is counted (`missed_*` in `Telemetry.display`). **Since Task 9 a display that dies
 pauses the session, and its return resumes it** (the design's §5.7 and §9 item 3, the PI's "Resume by
 itself"): a trial that ended `FAULT` because the display failed (a stall, a region gone; never a
-layout refused as too large, `display.Paced.failed`), or a boundary that finds it dead, between trials
+layout refused, `display.Paced.failed`), or a boundary that finds it dead, between trials
 or at a run's start, pauses the session at that boundary as the rig itself, `actor.System("display")`
 (`taskd.SYSTEM_DISPLAY`, the record's `{"kind": "system", "name": "display"}`, accepted by
 wl-preproc as written on 2026-11-24): `PAUSE` strobed, or the `pause unmarked` warning accepted by the
 rig. Each pass of the paused loop asks, from its per-pass `publish` (the plan's Call 6, so the
 welfare-listed `Session._hold` keeps its bytes), whether the display is alive at the rate the run began
 on (its mode read afresh, `warnlist.REFRESH_WITHIN`), and resumes the session as the rig when it is,
-`RESUME` strobed; back at another rate it stays paused, saying both. `_ends` is asked on every pass as
+`RESUME` strobed; back at another rate it stays paused, saying both, and **a run does not start on a
+display at another rate than the session's frames are paced at** (the whole-build review, I2: the same
+sentence, refused). A display found restarted at a boundary is said on the changes feed, its old
+region's unread reports counted lost (M3). `_ends` is asked on every pass as
 before, so the out-of-cage limit and a scheduled stop end a session the rig paused. A person's resume
 while the display is not back is refused with a sentence, and a person's pause during the rig's makes
 the pause the person's (a `pause` row by the person, `event_code` null), never resumed by the display;
@@ -1107,7 +1113,10 @@ display's late refreshes reach telemetry at each boundary (`Telemetry.display`, 
 Task 7 a session runs at its display's reported rate**: the display writes the output's mode into its
 region (`shm.SCHEMA` 2, ADR-0013), `wlx taskd` takes each session's frame period from it and checks it
 against the rig file's mode (`Rig.refresh_hz`, `bit_depth`, `variable_refresh`, `panel_identity`;
-`warnlist.of_display`, a mismatch a warning), and refuses an open while it cannot be had; `wlx taskd
+`warnlist.of_display`, a mismatch a warning), and refuses an open while it cannot be had; **a session
+draws at the resolution its display reports** (the PI, 2026-11-24, "Draw at the display's";
+`display.setup_for`): every size and position in degrees on the rig file's panel in centimeters, the
+light-sensor patches scaled to keep their size on the panel, the mismatch warning saying so; `wlx taskd
 --display noop` (the default) and `wlx run` run on a no-op display in the rig file's mode
 (`display.NoOp.at`), `--display process` on the display process, Linux only; a session that is no
 demo on the no-op display is warned that the screen shows the animal nothing (`display-none`). What
@@ -1131,10 +1140,11 @@ light (`tools/display_first_light.sh`) showed every frame at the refresh after i
 (`tools/display_proof.sh`, Task 10: the pop-out on `direct` at 120 Hz on the Samsung G8 for at least 60 s, 7200
 refreshes; its pass mark no late frame, every frame shown at the refresh after its tick, and each frame's work inside
 4.17 ms at least 99.9% of the time, with the GPU's graphics clock held at its lock in every sample, design §9.1 as
-amended 2026-11-24) **passed**, with present timing. **The fallback without it did not run there**: on the G8
-`--no-present-timing` stopped with "Vulkan refused waiting for a vblank: TIMEOUT"; it now presents black frames
-before its first vblank wait (Task 10c; the counter is not active before the first present), unverified on a screen
-until the next sitting (XC-576). Every
+amended 2026-11-24) **passed**, with present timing. **The fallback without it** (`--no-present-timing`, paced by
+the vblank counter) stopped at that sitting with "Vulkan refused waiting for a vblank: TIMEOUT", having waited for a
+vblank before presenting any image; it now presents black frames first (Task 10c), and at the PI's second sitting
+the same day it ran: first light 1201 refreshes, none late, every one at the refresh after its tick, and the 60 s
+pop-out 7294 frames, none late, every one at N+1, reported with no pass mark (the same measurement folder). Every
 GPU match passes on wh-dws0's NVIDIA card (RTX 4080 SUPER, off-screen). The proof is repeated on the rig's own panel in
 January (XC-564). **The GPU's clocks are locked for the proof and for sessions** (the PI, 2026-11-24, "Lock the
 clocks": pitfall P30; `nvidia-smi -lgc`, by hand on wh-dws0, at boot on the rig, XC-561). `direct` needs the cards'

@@ -533,9 +533,9 @@ def test_a_report_buffer_is_made_once_with_its_columns():
         column = getattr(buf, name)
         assert column.shape == (5,) and column.dtype == np.int64, name
     assert (buf.count, buf.lost) == (0, 0)
-    flags = [shm.LATE, shm.NO_TIMING, shm.FLIP, shm.TASK, shm.IDLE, shm.QUIET]
-    assert flags == [1, 2, 4, 8, 16, 32]
-    assert shm.ReportBuffer.QUIET == shm.QUIET
+    flags = [shm.LATE, shm.NO_TIMING, shm.FLIP, shm.TASK, shm.IDLE, shm.QUIET, shm.REFUSED]
+    assert flags == [1, 2, 4, 8, 16, 32, 64]
+    assert shm.ReportBuffer.QUIET == shm.QUIET and shm.ReportBuffer.REFUSED == shm.REFUSED
     with pytest.raises(ValueError):
         shm.ReportBuffer(0)
 

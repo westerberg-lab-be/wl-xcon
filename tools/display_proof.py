@@ -424,6 +424,10 @@ def summary_text(s: dict) -> str:
     lines.append("")
     lines.append("work (the rig's decision and write, tick wake to frame block written, plus the GPU's "
                  "draw of the refresh that showed it):")
+    lines.append("  (the GPU's draw is the GPU's own time for the drawer's compute dispatch alone; the "
+                 "display's packing, submission, copy into the swapchain image and present are not in "
+                 "the work: its own count, deadline to present returned, is display.jsonl's last line, "
+                 "work_ns_p50 and work_ns_p99)")
     lines.append(f"  inside 4.17 ms (1/240 s; the pass mark, at least 99.9%): {s['fits_4_17']} of "
                  f"{s['frames']} ({_pct(s['share_4_17'])})")
     lines.append(f"  inside 2.0 ms (1/500 s; the stretch, reported, not a pass mark): {s['fits_2_0']} "
@@ -584,6 +588,14 @@ class Timed:
 
     def alive(self) -> bool:
         return self.inner.alive()
+
+    @property
+    def missed(self) -> int:
+        return self.inner.missed
+
+    @property
+    def restarts(self) -> int:
+        return self.inner.restarts
 
     def close(self) -> None:
         self.inner.close()

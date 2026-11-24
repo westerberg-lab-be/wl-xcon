@@ -345,6 +345,9 @@ def test_no_present_timing_is_a_warning_accepted_everywhere():
     (entry,) = [e for e in found if e.code == warnlist.NO_PRESENT_TIMING]
     assert entry.code == "display-no-present-timing" and entry.accepted_in == SESSION_KINDS
     assert "VK_EXT_present_timing" in entry.detail and "vblank" in entry.detail
+    # `direct` paces by the clock on an output with no vblank counter either (`pacing_for`), and the
+    # mode does not say which, so the sentence names both (build E's whole-build review, M9).
+    assert "or, on an output without one, by the clock" in entry.detail
     for kind in SESSION_KINDS:
         assert warnlist.refused(found, kind) == []
 

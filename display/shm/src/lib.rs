@@ -190,6 +190,11 @@ pub mod flags {
     pub const IDLE: u64 = 1 << 4;
     /// The rig service had gone quiet, so the background was shown.
     pub const QUIET: u64 = 1 << 5;
+    /// **The layout of the report's generation was refused** (it did not decode, or the drawer
+    /// would not pack it: another panel's pixels, a kind or field this build does not read, more
+    /// viewports than it draws), so the refresh was drawn black, no patches; the sentence is on the
+    /// display's stderr. The rig service faults the trial on it (`display.Display.wait`).
+    pub const REFUSED: u64 = 1 << 6;
 }
 
 /// What a region is computed from.

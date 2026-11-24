@@ -98,7 +98,6 @@ from wl_xcon import marks as _marks
 from wl_xcon import pointer
 from wl_xcon import preflight as _preflight
 from wl_xcon import shm as _shm
-from wl_xcon import viewport as _viewport
 from wl_xcon import resume as _resume_mod
 from wl_xcon import stranded as _stranded
 from wl_xcon import warnlist
@@ -1254,7 +1253,10 @@ class Service:
         (and a resume) with "the display process is not running: ..." and nothing written (the
         plan's Call 7); the mode against the rig file's joins the setup's warnings
         (`warnlist.of_display`), asked with the first run's. A display that draws is given the
-        session's `display.Setup`: the field's viewports, the calibration, the rig file's patches."""
+        session's `display.Setup` (`display.setup_for`): the field's viewports, the calibration, the
+        rig file's patches, **drawn at the pixels the display reports** (the PI's decision of
+        2026-11-24, "Draw at the display's"): at another resolution than the rig file's, every size
+        stays the same in degrees and the patches the same on the panel, and the warning says so."""
         try:
             mode = self.display.mode()
         except (_display.Unwired, _shm.RegionRefused, _shm.Unsupported) as down:
@@ -1300,9 +1302,7 @@ class Service:
         setup += warnlist.of_display(mode, self.rig, demo=demo)
         display_setup = None
         if self.display.wants_screens:
-            display_setup = _display.Setup(
-                viewports=_viewport.viewports(rig, geometry), calibration=self.calibration,
-                task_patch=rig.task_patch, flip_patch=rig.flip_patch, pixels=rig.pixels)
+            display_setup = _display.setup_for(rig, geometry, self.calibration, mode)
         record = Demo(stand_in_housings=stand_in) if demo else None
         routed = _Routed(self.link, self)
         session = Session(

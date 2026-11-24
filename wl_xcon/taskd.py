@@ -139,6 +139,14 @@ SYSTEM_DISPLAY = System("display")
 #: by itself once the display is back.
 DISPLAY_NOT_BACK = "the display process is not back; the session resumes by itself when it is"
 
+
+def _other_rate(now_mhz: float, paced_mhz: float, whose: str, which: str) -> str:
+    """**The display at another rate than the frames are paced at**, the clause both refusals share
+    (build E's Task 9's paused loop, `Session._display_not_back`; the whole-build review's I2, a run's
+    start): `"the display process is back at X Hz, and <whose> frames are paced at Y Hz, <which>"`."""
+    return (f"the display process is back at {now_mhz / 1000:g} Hz, and {whose} frames are paced at "
+            f"{paced_mhz / 1000:g} Hz, {which}")
+
 #: **What the changes feed says while a demo run's next trial waits for its page's pointer**
 #: (`pointer.Worlds.waiting`; demo mode's Task 10, every trial since the whole-build review's I3),
 #: once each time it begins to wait: why nothing goes on, and what begins it.
@@ -1684,6 +1692,14 @@ class Session:
     _late_session: int = field(init=False, default=0, repr=False)
     _unread_last_trial: int = field(init=False, default=0, repr=False)
     _unread_session: int = field(init=False, default=0, repr=False)
+    #: **The frames the display never took** (`display.Client.missed`: not taken `CATCH_UP` ticks
+    #: past the first, so the trial went on without them), in the last trial and in the session, and
+    #: the client's count at the last read (build E's whole-build review, I1).
+    _missed_last_trial: int = field(init=False, default=0, repr=False)
+    _missed_session: int = field(init=False, default=0, repr=False)
+    _missed_seen: int = field(init=False, default=0, repr=False)
+    #: The display's restarts the changes feed has said (`display.Client.restarts`; the review's M3).
+    _restarts_seen: int = field(init=False, default=0, repr=False)
     #: **The last trial's display failed** (`display.Paced.failed`): the next boundary pauses the
     #: session as the rig (`SYSTEM_DISPLAY`), whether or not the display is back by then.
     _display_failed: bool = field(init=False, default=False, repr=False)
@@ -3736,17 +3752,35 @@ class Session:
         was = self._display_mode
         if was is None or abs(now.refresh_mhz - was.refresh_mhz) <= REFRESH_WITHIN * was.refresh_mhz:
             return None, None
-        return (f"the display process is back at {now.refresh_mhz / 1000:g} Hz, and this run's "
-                f"frames are paced at {was.refresh_mhz / 1000:g} Hz, the rate it began on, so the "
-                f"session stays paused rather than resume at another rate: stop it, or bring the "
-                f"display back at {was.refresh_mhz / 1000:g} Hz"), now.refresh_mhz
+        return (_other_rate(now.refresh_mhz, was.refresh_mhz, "this run's", "the rate it began on")
+                + ", so the session stays paused rather than resume at another rate: stop it, or "
+                  f"bring the display back at {was.refresh_mhz / 1000:g} Hz"), now.refresh_mhz
+
+    def _display_restarted(self, index: int) -> None:
+        """**A display that restarted between trials, said on the changes feed** (build E's
+        whole-build review, M3), at the boundary that read its reports: the client found another
+        region at its path and attached it, giving it the layout again; what the old one held unread
+        is counted in the reports lost (`display_state`'s `unread_*`). Never in a frame."""
+        restarts = self.display.restarts
+        if restarts != self._restarts_seen:
+            self._restarts_seen = restarts
+            self._feed("display", None, self.wall_now(),
+                       f"trial {index}: the display process is a new one since the last "
+                       f"boundary (it restarted); the rig attached its region and gave it the "
+                       f"screen again, and the reports the old one held unread are counted lost")
 
     def _display_resume(self, index: int) -> None:
         """**The rig's own resume** (build E's Call 6), asked once a pass of the paused loop from its
         `publish`, so the welfare-listed `_hold` keeps its bytes: on a pause the rig made, a session
         not stopping, and the display alive in the session's mode, `_resume(SYSTEM_DISPLAY)`; back
         in another mode it stays paused, the changes feed saying so, both rates named, once for each
-        mode it comes back in."""
+        mode it comes back in.
+
+        **On a pass where the display is back and the out-of-cage limit (or a scheduled stop) falls
+        due too**, this resume is written and strobed first, and `_hold`'s `_ends` then ends the
+        session on the same pass: the record holds `resume` (and `RESUME`) straight before the end,
+        no trial between (build E's whole-build review, M4; nothing reaches the animal between them,
+        and the welfare summary's item 8 says so)."""
         if not self.system_paused or self.paused_at is None or self.stopped_because:
             return
         down, other = self._display_not_back()
@@ -4228,8 +4262,9 @@ class Session:
         """**What telemetry says of the display** (schema 24; build E's Task 6; the design's §5.2
         item 4): the refresh, format and whether it is the development window, from its mode as the
         run began on it; the refreshes it showed late in the last trial and in the session, and the
-        reports lost before the boundary read them; and whether it is alive now. `None` before any
-        run. Read between trials, at each boundary's frame."""
+        reports lost before the boundary read them, the frames it never took (`missed_*`, the
+        whole-build review's I1); and whether it is alive now. `None` before any run. Read between
+        trials, at each boundary's frame."""
         mode = self._display_mode
         if mode is None:
             return None
@@ -4237,14 +4272,20 @@ class Session:
             refresh_mhz=mode.refresh_mhz, format=mode.format, development=mode.development,
             late_last_trial=self._late_last_trial, late_session=self._late_session,
             unread_last_trial=self._unread_last_trial, unread_session=self._unread_session,
+            missed_last_trial=self._missed_last_trial, missed_session=self._missed_session,
             alive=bool(self.display.alive()))
 
     def _display_read(self, counting: bool) -> None:
         """**The display's reports since the last read, at a trial's boundary** (never in a
         frame): read into the buffer made as the run began; when `counting` (the trial just ended),
         the refreshes it showed late, never an idle one, and the reports the ring lost before this
-        read, as the last trial's and added to the session's; otherwise (before a trial) read and let
-        go, so the trial's count is its own."""
+        read, and the frames it never took (`Client.missed`), as the last trial's and added to the
+        session's; otherwise (before a trial) read and let go, so the trial's count is its own."""
+        missed = self.display.missed
+        if counting:
+            self._missed_last_trial = missed - self._missed_seen
+            self._missed_session += self._missed_last_trial
+        self._missed_seen = missed
         into = self._reports
         late = lost = 0
         while True:
@@ -7867,6 +7908,18 @@ class Session:
         client = self.display
         try:
             mode = client.mode()
+            # **A display at another rate than the session's frames are paced at refuses the run**
+            # (build E's whole-build review, I2), as a person's resume is refused in a run (Call 7):
+            # every duration of the run is turned into frames at the session's frame period, which
+            # cannot change under it, so a display restarted at another rate between runs would pace
+            # each trial at that rate and record it at this one.
+            paced = 1000 / self.spec.frame_period
+            if abs(mode.refresh_mhz - paced) > REFRESH_WITHIN * paced:
+                raise SystemExit(
+                    "task refused, session not started: "
+                    + _other_rate(mode.refresh_mhz, paced, "this session's", "the rate it opened on")
+                    + ", so the run does not start at another rate: end the session, or bring the "
+                      f"display back at {paced / 1000:g} Hz")
             if client.wants_screens:
                 if self.display_setup is None:
                     raise SystemExit(
@@ -7878,7 +7931,9 @@ class Session:
                 f"task refused, session not started: {_printable(str(refused))}") from None
         self._display_mode = mode
         self._reports = _shm.ReportBuffer(_shm.ring_len_for(mode.refresh_mhz))
-        self._late_last_trial = self._unread_last_trial = 0
+        self._late_last_trial = self._unread_last_trial = self._missed_last_trial = 0
+        # A restart before this run is no trial's: the feed says those found between its trials.
+        self._restarts_seen = client.restarts
         # **What the start accepted, written as the run starts** (engine spec §19.3; the
         # engine B plan, call 23): after both refusals above, so a refused run leaves no row of
         # a warning accepted for it, and before the run's numbers are taken, so a fault here is
@@ -8507,6 +8562,7 @@ class Session:
                     self.card.emit(word)
                 # The display's reports since the last trial, let go, so this trial's are its own.
                 self._display_read(counting=False)
+                self._display_restarted(index)
                 result = run_trial(
                     trial,
                     world,
@@ -8524,6 +8580,7 @@ class Session:
                 # **What the display showed of it**, read at its boundary, never in a frame (the
                 # design's §5.2 item 4): its late refreshes, for telemetry (`display_state`).
                 self._display_read(counting=True)
+                self._display_restarted(index)
                 if world.fault is not None:
                     # **A display that failed, said on the changes feed** (the plan's Review Focus
                     # 5): the trial it ended `FAULT`, or the boundary's screen it could not show.

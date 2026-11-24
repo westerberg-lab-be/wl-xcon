@@ -81,7 +81,7 @@ from dataclasses import dataclass
 from datetime import date
 
 from wl_xcon import link as _link
-from wl_xcon.display import NO_DISPLAY, Mode
+from wl_xcon.display import NO_DISPLAY, Mode, drawn_pixels, scaled_patch
 from wl_xcon.findings import SESSION_KINDS, kind_named
 from wl_xcon.geometry import Rig, SubjectSettings
 from wl_xcon.photometry import SRGB_WHITE_CD_M2, Calibration
@@ -350,7 +350,9 @@ def of_display(mode: Mode, rig: Rig, *, demo: bool = False) -> list[Entry]:
 
     - `display-mode-mismatch`, one for each of the resolution, the refresh (beyond
       `REFRESH_WITHIN`), the bit depth and, when the rig file names one, the panel's identity, its
-      sentence naming the rig file's and the reported;
+      sentence naming the rig file's and the reported; **the resolution's says the session draws at
+      the display's** (the PI's decision of 2026-11-24, "Draw at the display's"; `display.setup_for`),
+      every size the same in degrees and the patches the same on the panel;
     - `display-variable-refresh`: variable refresh on, or not known;
     - `display-dithered` (`of_dither`): an output with no 10-bit format, drawn dithered to 8 bits;
     - `display-no-present-timing`: no first-pixel times (no `VK_EXT_present_timing`);
@@ -379,9 +381,25 @@ def of_display(mode: Mode, rig: Rig, *, demo: bool = False) -> list[Entry]:
 
     width, height = rig.pixels
     if (mode.width_px, mode.height_px) != (width, height):
-        reported = (f"{mode.width_px} × {mode.height_px} px" if mode.width_px and mode.height_px
-                    else "not reported")
-        mismatch("resolution", f"{width} × {height} px", reported)
+        drawn = drawn_pixels(rig, mode)
+        if drawn == (width, height):
+            # None reported (a test peer's region): drawn at the rig file's pixels.
+            entries.append(Entry(MODE_MISMATCH, (
+                f"the display reports its resolution as not reported, and the rig file says "
+                f"{width} × {height} px: the session draws at the rig file's, so check the panel's "
+                f"mode or the rig file (build E design §5.6)"), SESSION_KINDS))
+        else:
+            task = scaled_patch(rig.task_patch, rig.pixels, drawn)
+            flip = scaled_patch(rig.flip_patch, rig.pixels, drawn)
+            entries.append(Entry(MODE_MISMATCH, (
+                f"the display reports its resolution as {drawn[0]} × {drawn[1]} px, and the rig "
+                f"file says {width} × {height} px: the session draws at the display's. Sizes are "
+                f"worked out in degrees on the rig file's {rig.panel_width_cm:g} × "
+                f"{rig.panel_height_cm:g} cm panel, so each stimulus keeps its size in degrees (its "
+                f"pixels scale with the display's), and the light-sensor patches keep their size on "
+                f"the panel (now {task.width_px} × {task.height_px} and {flip.width_px} × "
+                f"{flip.height_px} px); check the panel's mode or the rig file (build E design "
+                f"§5.6)"), SESSION_KINDS))
     rig_mhz = rig.refresh_hz * 1000
     if abs(mode.refresh_mhz - rig_mhz) > REFRESH_WITHIN * rig_mhz:
         mismatch("refresh", _hz(rig_mhz), _hz(mode.refresh_mhz))
@@ -409,8 +427,9 @@ def of_display(mode: Mode, rig: Rig, *, demo: bool = False) -> list[Entry]:
     if not mode.present_timing:
         entries.append(Entry(NO_PRESENT_TIMING, (
             "the display has no present timing (VK_EXT_present_timing), so it paces by the vblank "
-            "counter and records no first-pixel time for any refresh: when each frame reached the "
-            "panel is the driver's count, not a timestamp (build E design §5.3)"), SESSION_KINDS))
+            "counter or, on an output without one, by the clock, and records no first-pixel time "
+            "for any refresh: when each frame reached the panel is the driver's count, or the "
+            "clock's, not a timestamp (build E design §5.3)"), SESSION_KINDS))
     if mode.output_table != "identity":
         entries.append(Entry(OUTPUT_TABLE_UNCHECKED, (
             f"the card's output table is {mode.output_table}, not checked to be the identity: a "

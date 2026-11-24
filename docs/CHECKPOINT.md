@@ -23,7 +23,7 @@ from then). **Hardware verified: none.**
 |---|---|
 | DIO out | `dio.py`: the card's protocol, `Simulated` and `Absent` (refuses); no driver until the card is on the bench (pitfall P10). |
 | Gaze in | UDP ingest, replay, calibration and online saccade detection (version 11, in step with wl-preproc's), no hardware. |
-| Frame on screen | **Built (build E, this branch), and the 120 Hz desktop proof passed on the PI's Samsung G8** at wh-dws0, 2026-11-24, with the GPU's clocks locked (driver timestamps, not light; `docs/measurements/wh-dws0/2026-11-24-display-proof/`). **The fallback without present timing failed there** (`--no-present-timing`: "Vulkan refused waiting for a vblank: TIMEOUT"); its likely cause is fixed (Task 10c: it waited for a vblank before presenting any image), unverified until a short second sitting (XC-576). The rig's own panel waits for January (XC-564). |
+| Frame on screen | **Built (build E, this branch), and the 120 Hz desktop proof passed on the PI's Samsung G8** at wh-dws0, 2026-11-24, with the GPU's clocks locked (driver timestamps, not light; `docs/measurements/wh-dws0/2026-11-24-display-proof/`). **The fallback without present timing** (`--no-present-timing`) failed at that sitting ("Vulkan refused waiting for a vblank: TIMEOUT"), was fixed (Task 10c: black frames presented before the first vblank wait) and **ran at the second sitting the same day**: every frame at the refresh after its tick, reported with no pass mark (the same folder). The rig's own panel waits for January (XC-564). |
 | Reward out | End to end to a simulated pump, the day's total and its floor accounted; no pump calibration until the rig. |
 
 ## Build E, the display process: what is built (Tasks 1 to 10b, 18 commits from `08beec89`)
@@ -51,13 +51,15 @@ from then). **Hardware verified: none.**
    (`tools/display_proof.sh`, present timing): **PASS**, the clocks HELD at the lock. The pass mark (design §9.1,
    amended 2026-11-24): at least 7200 frames (60 s at 120 Hz), none late, every frame reported and shown at the
    refresh after its tick, each frame's work inside 4.17 ms at least 99.9% of the time, the graphics clock inside the
-   lock in every sample. **Next**: **the short second sitting** (XC-576, `display/RUN-ME.txt`'s last section, remote as
-   the first): the fallback run again, its likely cause fixed in Task 10c (both `--no-present-timing` runs had waited
-   for a vblank before presenting any image), and the proof tool now ends when its display dies (XC-574 closed);
-   the refusal's sentence (XC-575). Every step: `display/RUN-ME.txt`.
-2. **The whole-build review** (Task 11 Step 2), then **his welfare review**: ten numbered items, drafted
-   in Task 9's report, to be written for him as `.superpowers/sdd/2026-11-20-build-e/welfare-summary.md` (Step 3),
-   XC-559's docstring among them.
+   lock in every sample. **The second sitting, done the same day** (16:43 UTC, remote): the fallback without present
+   timing ran (first light 1201 refreshes, none late, every one at N+1; 60 s of the pop-out, 7294 frames, none late,
+   every one at N+1, the clocks held; reported, no pass mark). Its files are in the same measurement folder.
+2. **The whole-build review: done** (APPROVE WITH FIXES), **and its fix wave** (the ledger's `fix-report.md`): a
+   layout the display refuses now faults its trial (`display.Refused`); a frame never taken is counted (`missed_*`);
+   **a session draws at the resolution its display reports** (the PI, 2026-11-24, "Draw at the display's"); a run
+   does not start on a display at another rate than the session's; a restart between trials is said. Then **his
+   welfare review**: ten numbered items, drafted in Task 9's report, to be written for him as
+   `.superpowers/sdd/2026-11-20-build-e/welfare-summary.md` (Step 3), XC-559's docstring among them.
 3. **The merge**: `main` merged in, the push, clean CI read shard by shard (XC-572), his "merge" by name.
 
 ## What waits for January (the rig)
@@ -71,8 +73,9 @@ photodiode's timing, needs the NI card (XC-069).
 - **`build-e`** (this worktree, `.claude/worktrees/build-e`): from `console-build-2026-11-17` at `08beec89`, which
   `main` has since merged; **not pushed**. Its ledger: `.superpowers/sdd/2026-11-20-build-e/` (git-ignored:
   `progress.md`, a report per task, `gpu-draw-investigation.md`).
-- **Numbers this branch took that others may also take**: pitfalls P30 to P34 (`nightly-flakes` takes P30 at its
-  merge), backlog XC-557 to XC-575, `link.SCHEMA` 24 (`rig-readings` too; the second to merge renumbers).
+- **Numbers this branch took that others may also take**: pitfalls P30 to P34 (`nightly-flakes` and `ci-time` each
+  take P30 at their merge), backlog XC-557 to XC-579, `link.SCHEMA` 24 (`rig-readings` too; the second to merge
+  renumbers).
 - **wh-dws0** holds the build's own folder `~/wl-build-e/` (wl-xcon, wl-preproc `d8fe06b`, wl-xtasks `3de82c2`, a
   Python 3.14.8 venv); nothing is installed as a service; off-screen tests over SSH only while his desktop or login
   screen is up.
@@ -83,8 +86,8 @@ photodiode's timing, needs the NI card (XC-069).
   display's Linux tests are deselected there. **Linux**: `WLX_DISPLAY_HOST=wh-dws0 tools/display_remote.sh`
   (cargo, then the `display` and `display_gpu` tests under `WLX_REQUIRE_DISPLAY=1`); never while seat0 is at a
   text console, and never on OrbStack for timing (pitfall P32). **Cargo**: `cd display && cargo test --locked`.
-  **6862 passed on the Mac** (172 display tests deselected there, need Linux); **172 passed, 2 skipped on wh-dws0**
-  at Task 10b (`a32a927c`; the 2 skips are module-level, no `signin` extra).
+  **6875 passed on the Mac** (179 display tests deselected there, need Linux); **179 passed, 2 skipped on wh-dws0**
+  at the whole-build review's fix wave (the 2 skips are module-level, no `signin` extra).
 - **CI**: each push sweeps the changed modules with mutants, the nightly all, in 36 shards; read every shard's log
   to its closing line. **The welfare diff**: `tools/welfare_diff.py 89f7b94 HEAD`, at every commit of this build.
 - **How the work is run** (the PI, 2026-11-07): a plan is a design and a list of tests, built once; one review of

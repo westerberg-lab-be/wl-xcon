@@ -84,7 +84,9 @@ The sections, in order:
    sequence, then the refresh count, the tick, the frame number shown, the generation shown, the
    first-pixel-out time (CLOCK_MONOTONIC, from `VK_EXT_present_timing`), the GPU's time, and flags
    (`LATE`, `NO_TIMING`, the flip and task patches' states, `IDLE` when the rig service was not streaming,
-   `QUIET` when it had gone quiet). Each entry is written fields first and its sequence last; the reader
+   `QUIET` when it had gone quiet, and `REFUSED` when the layout of the generation it names was refused and
+   the refresh drawn black: added 2026-11-24, build E's whole-build review, I1; a new bit in an existing
+   word, which a reader of an older build ignores, so `SCHEMA` stays 2). Each entry is written fields first and its sequence last; the reader
    keeps an entry only if its sequence reads the same before and after the copy. A reader that fell more
    than `ring_len` behind counts what it lost rather than reading overwritten entries as old ones.
    **`ring_len` is sized from the refresh rate to hold 4 seconds** (`ring_len_for`, the builder's choice):
@@ -93,7 +95,10 @@ The sections, in order:
    **The newest report also tells the rig service whether the frame it wrote was taken** (build E's Task 6,
    `display.Display.wait`): after each tick it reads the newest report's frame, and one other than the frame
    it wrote says the write missed that refresh's deadline (the refresh repeated the one before, `LATE`), so
-   it waits for the next tick before writing again, never overwriting a frame not yet read. That relies on
+   it waits for the next tick before writing again, never overwriting a frame not yet read; **a frame still
+   not taken `CATCH_UP` (3) ticks past the first is counted** (`Display.missed`, telemetry's `missed_*`), and
+   **a newest report flagged `REFUSED` for the generation written faults the trial** (`display.Refused`;
+   the display alive, the session not paused), both added 2026-11-24 (the whole-build review, I1). That relies on
    the display pushing the report of the content it read at refresh *r*'s deadline before it posts tick
    *r* + 1, as the headless loop does (`display/wlx-display/src/paced.rs`); `direct` keeps that order (Task 8).
    **A report's first-pixel-out time arrives a few refreshes after the report** (build E's Task 8). The
@@ -110,9 +115,17 @@ The sections, in order:
 
 **The Python writer relies on x86-64's store order** (the plan's Call 1). Python has no atomics; on
 x86-64 (total store order) aligned 8-byte stores made through a `memoryview` are seen by another core in
-program order, which is all the seqlock and the generation publish need from the writer's side. So
-`wl_xcon/shm.py` writes only aligned 8-byte words through `memoryview` casts, and **refuses to open a region
-on any other platform or architecture** (`Unsupported`, with the sentence). The rig and wh-dws0 are x86-64.
+program order. `wl_xcon/shm.py` makes **every word the protocol orders** (a frame block's sequence and
+head, a slot's generation and length) one aligned 8-byte store through a `memoryview`
+cast. **The bulk copies are not word stores** (amended 2026-11-24, build E's whole-build review, M5): a
+layout's bytes into its slot and a frame's live numbers into the block are each one `memoryview`
+assignment, a `memcpy`, which glibc may do with vector stores or a fast string store (`rep movsb`), whose
+stores within the one copy may complete out of order. The protocol holds because each copy sits between
+discrete 8-byte stores of the sequence or generation, which a reader checks before and after: Intel's
+pattern for fast string stores, a discrete semaphore written after the string operation (Intel SDM Vol. 3,
+"Fast-String Operation and Out-of-Order Stores"; cited from the review, UNVERIFIED against the current
+manual). The writer **refuses to open a region on any other platform or architecture** (`Unsupported`,
+with the sentence). The rig and wh-dws0 are x86-64.
 The Rust side uses `Acquire`/`Release` atomics for every word the protocol orders, so its side holds on any
 architecture.
 

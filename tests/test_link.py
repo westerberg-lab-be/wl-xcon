@@ -4492,14 +4492,15 @@ def test_a_frame_says_what_the_display_showed_and_refuses_a_malformed_row():
     """Schema 24 (build E's Task 6; the display design's §5.2 item 4): `Telemetry.display`, what the
     display showed as `taskd.Session.display_state` reads it at a boundary, crosses the wire whole
     -- its refresh, format and development flag, the late refreshes of the last trial and of the
-    session, the reports lost, whether it is alive -- and `None` before any run; a row missing a
+    session, the reports lost, the frames never taken, whether it is alive -- and `None` before any
+    run; a row missing a
     field or carrying one it has not, a count that is no whole number, or a flag that is no bool is
     a malformed frame, refused by name; and a reader of 23 refuses 24."""
     from wl_xcon.link import DisplayRow
 
     row = DisplayRow(refresh_mhz=119_999, format="A2B10G10R10_UNORM_PACK32", development=False,
                      late_last_trial=2, late_session=5, unread_last_trial=0, unread_session=1,
-                     alive=True)
+                     missed_last_trial=1, missed_session=3, alive=True)
     sent = _telemetry(display=row)
 
     assert decode(encode(sent)).display == row
@@ -4509,6 +4510,8 @@ def test_a_frame_says_what_the_display_showed_and_refuses_a_malformed_row():
         (lambda data: data["display"].update(extra=1), "the display's row carries"),
         (lambda data: data["display"].update(late_session=-1), "late_session is a whole number"),
         (lambda data: data["display"].update(late_last_trial=1.5), "late_last_trial is a whole"),
+        (lambda data: data["display"].update(missed_session=-1), "missed_session is a whole number"),
+        (lambda data: data["display"].pop("missed_last_trial"), "the display's row carries"),
         (lambda data: data["display"].update(refresh_mhz=0), "refresh_mhz is a whole number"),
         (lambda data: data["display"].update(alive=1), "a flag is true or false"),
         (lambda data: data["display"].update(format=None), "format is a word"),

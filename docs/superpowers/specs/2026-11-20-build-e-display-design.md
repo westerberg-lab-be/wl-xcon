@@ -133,6 +133,11 @@ At start the display reports the output's mode: resolution, refresh rate, the su
 The rig service checks it against new `Rig` fields (panel identity, resolution, refresh, bit depth, care features); a
 mismatch is a warning (the PI, 2026-10-07). **The session's frame period comes from the reported mode**, replacing
 the constant `service.FRAME_PERIOD = 1/240` (`wl_xcon/service.py:136`); tasks are checked at that rate.
+**Amended 2026-11-24** (the whole-build review's I1; the PI, "Draw at the display's"): **the session draws at the
+resolution the display reports**, the rig file's panel in centimeters kept, so every size and position, worked out
+in degrees at its location, keeps its size in degrees and its pixels scale with the display's; the light-sensor
+patches keep their size on the panel (`display.setup_for`); the resolution's mismatch warning says so. And a run
+does not start on a display at another rate than the session's frame period (I2), as a resume is refused in a run.
 
 ### 5.7 Faults
 A stalled heartbeat or a dead process ends the trial as `Outcome.FAULT` (mapped today, produced nowhere:

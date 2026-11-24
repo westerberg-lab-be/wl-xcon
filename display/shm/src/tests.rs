@@ -457,3 +457,10 @@ fn attach_refuses_a_mode_section_this_build_did_not_write() {
     let err = Region::attach(&p.0).err().expect("a moved mode section attached");
     assert!(err.to_string().contains("byte 144"), "{err}");
 }
+
+#[test]
+fn the_report_flags_are_one_bit_each_as_the_python_side_reads_them() {
+    // `wl_xcon/shm.py`'s LATE..REFUSED, 1 to 64 (`tests/test_display_region.py` holds those).
+    let bits = [flags::LATE, flags::NO_TIMING, flags::FLIP, flags::TASK, flags::IDLE, flags::QUIET, flags::REFUSED];
+    assert_eq!(bits, [1, 2, 4, 8, 16, 32, 64]);
+}
