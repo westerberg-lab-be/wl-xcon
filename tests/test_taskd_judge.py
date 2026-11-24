@@ -414,3 +414,234 @@ def test_laid_out_accepts_exactly_what_layout_change_finds_new(tmp_path):
     assert written == [f"{finding.code}: {finding.detail}" for finding in change.new]
     fed = [said for kind, _, _, said in session.controls if kind == "warning"]
     assert [said for said in written if said in fed] == written
+
+
+# --- on the wire, answered at the boundary (the plan's Task 3; Calls 3 and 4) -----------------------
+#
+# A `Judge` reaches the session through its link as a console's command does and is answered in
+# `Session._publish`, which every frame path calls: the run loop's `publish` at each boundary, the
+# paused loop's inside `_hold`, and the service's between runs. One judge per publish, newest per
+# asker, askers served oldest-asked first; each asker's latest answer rides every frame.
+
+
+class _Wired(_Boundary):
+    """`_Boundary`, keeping each frame with the drain it followed (`frames[n]`, those published
+    after the `n`th drain), its `Stop` at drain `stop_at`."""
+
+    def __init__(self, script=None, *, stop_at: int):
+        super().__init__(script, at=stop_at - 2)
+        self.frames: dict[int, list] = {}
+
+    def publish(self, telemetry) -> None:
+        super().publish(telemetry)
+        self.frames.setdefault(self.drains, []).append(telemetry)
+
+
+def _wired(tmp_path, script, *, stop_at: int) -> _Wired:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    link = _Wired(script, stop_at=stop_at)
+    _session(tmp_path, link)
+    return link
+
+
+def _ask(asker: str = ASKER, seq: int = 1, changes: tuple | None = None) -> Judge:
+    return Judge(asker=asker, seq=seq, changes=changes or _draft(("fix_hold", 0.4)))
+
+
+def _said(frame) -> tuple:
+    """Whose draft, and which, each answer on `frame` is, in the frame's order."""
+    return tuple((answer.asker, answer.seq) for answer in getattr(frame, "judged", ()))
+
+
+def _at(link: _Wired, drain: int):
+    """The boundary's frame published after `drain`."""
+    return link.frames[drain][0]
+
+
+A, B = "a" * 16, "b" * 16
+
+
+def test_one_judge_per_boundary_newest_per_asker(tmp_path, monkeypatch):
+    """Asker A's drafts 1, 2 and 3 and B's draft 1 in one drain: that boundary's frame holds A's 3
+    alone, judged; the next adds B's 1; A's 1 and 2 are never answered."""
+    monkeypatch.setattr(Session, "JUDGE_WHILE_RUNNING", True)
+    link = _wired(tmp_path, {AT: [_ask(A, 1), _ask(A, 2), _ask(A, 3), _ask(B, 1)]}, stop_at=6)
+
+    assert _said(_at(link, AT)) == ((A, 3),)
+    assert _said(_at(link, AT + 1)) == ((A, 3), (B, 1))
+    assert {answer.state for answer in _at(link, AT + 1).judged} == {"judged"}
+    every = {said for frames in link.frames.values() for frame in frames for said in _said(frame)}
+    assert (A, 1) not in every and (A, 2) not in every
+
+
+def test_two_askers_are_answered_in_turn(tmp_path, monkeypatch):
+    """Two pages drafting at once (Review Focus 3): A and B ask, and A asks again at the next
+    boundary; B is answered there and A's newest after it, one judge a boundary, so A asking on
+    never keeps B waiting. Each answer is its own draft's: A's set size past its limit is refused,
+    B's is not."""
+    monkeypatch.setattr(Session, "JUDGE_WHILE_RUNNING", True)
+    script = {AT: [_ask(A, 1, _draft(("set_size", 40))), _ask(B, 1, _draft(("set_size", 6)))],
+              AT + 1: [_ask(A, 2, _draft(("set_size", 40)))]}
+    link = _wired(tmp_path, script, stop_at=8)
+
+    assert [_said(_at(link, n)) for n in (AT, AT + 1, AT + 2)] == [
+        ((A, 1),), ((A, 1), (B, 1)), ((B, 1), (A, 2))]
+    answers = {(answer.asker, answer.seq): answer for answer in _at(link, AT + 2).judged}
+    assert "set_size" in answers[A, 2].refused
+    assert answers[B, 1].refused is None
+
+
+def test_the_judged_answer_rides_every_frame_until_replaced(tmp_path, monkeypatch):
+    """Latest-wins telemetry never loses an answer: draft 1's rides every frame after it, the same
+    answer, through the wire too, until draft 2's replaces it."""
+    monkeypatch.setattr(Session, "JUDGE_WHILE_RUNNING", True)
+    from wl_xcon.link import decode, encode
+
+    link = _wired(tmp_path, {AT: [_ask(seq=1)], AT + 3: [_ask(seq=2)]}, stop_at=8)
+
+    first = _at(link, AT).judged
+    assert _said(_at(link, AT)) == ((ASKER, 1),)
+    assert all(_at(link, n).judged == first for n in (AT + 1, AT + 2))
+    assert decode(encode(_at(link, AT + 2))).judged == first
+    assert _said(_at(link, AT + 3)) == _said(_at(link, AT + 4)) == ((ASKER, 2),)
+
+
+def test_a_fifth_asker_drops_the_oldest_answer(tmp_path, monkeypatch):
+    """Five askers, one a boundary: the frame keeps at most `JUDGE_ASKERS` (4) answers, the
+    oldest-answered dropped for the fifth."""
+    monkeypatch.setattr(Session, "JUDGE_WHILE_RUNNING", True)
+    from wl_xcon.taskd import JUDGE_ASKERS
+
+    askers = [f"{n:016x}" for n in range(1, 6)]
+    link = _wired(tmp_path, {AT + n: [_ask(asker)] for n, asker in enumerate(askers)}, stop_at=10)
+
+    assert JUDGE_ASKERS == 4
+    assert [len(_said(_at(link, AT + n))) for n in range(5)] == [1, 2, 3, 4, 4]
+    assert [asker for asker, _ in _said(_at(link, AT + 4))] == askers[1:]
+
+
+def test_at_most_four_askers_wait(tmp_path, monkeypatch):
+    """Five askers in one drain: at most `JUDGE_ASKERS` wait, the oldest-asked dropped unanswered,
+    so a peer inventing askers grows nothing without bound; the four are answered in turn."""
+    monkeypatch.setattr(Session, "JUDGE_WHILE_RUNNING", True)
+    askers = [f"{n:016x}" for n in range(1, 6)]
+    link = _wired(tmp_path, {AT: [_ask(asker) for asker in askers]}, stop_at=9)
+
+    assert [asker for asker, _ in _said(_at(link, AT + 3))] == askers[1:]
+    every = {said for frames in link.frames.values() for frame in frames for said in _said(frame)}
+    assert (askers[0], 1) not in every
+
+
+def test_a_judge_is_answered_at_the_boundary_never_in_a_frame(tmp_path, monkeypatch):
+    """`run.run_trial` marked while it runs, and the judge failing if it runs then: three drafts
+    asked across three trials are each answered, at the boundary after the trial they arrived in."""
+    monkeypatch.setattr(Session, "JUDGE_WHILE_RUNNING", True)
+    import wl_xcon.taskd as taskd
+
+    inside, judged = [], []
+    real_trial, real_judge = taskd.run_trial, Session._judge
+
+    def trial(*args, **kwargs):
+        inside.append(True)
+        try:
+            return real_trial(*args, **kwargs)
+        finally:
+            inside.pop()
+
+    def judge(self, ask):
+        assert not inside, "a draft was judged inside a trial"
+        judged.append(ask.seq)
+        return real_judge(self, ask)
+
+    monkeypatch.setattr(taskd, "run_trial", trial)
+    monkeypatch.setattr(Session, "_judge", judge)
+    link = _wired(tmp_path, {AT: [_ask(seq=1)], AT + 1: [_ask(seq=2)], AT + 2: [_ask(seq=3)]},
+                  stop_at=7)
+
+    assert judged == [1, 2, 3]
+    assert [_said(_at(link, AT + n)) for n in range(3)] == [
+        ((ASKER, 1),), ((ASKER, 2),), ((ASKER, 3),)]
+    assert [_at(link, AT + n).judged[0].at_trial for n in range(3)] == [
+        _at(link, AT + n).trial_index for n in range(3)]
+
+
+def test_a_judge_while_paused_is_answered_at_the_next_pass(tmp_path):
+    """Paused, with judging while running off as measured: a draft drained by the paused loop
+    (`_hold`, unchanged) is judged at that pass's frame, and rides the next pass's."""
+    assert Session.JUDGE_WHILE_RUNNING is False
+    link = _wired(tmp_path, {AT: [Pause(by=JAKE)],
+                             AT + 1: [_ask(seq=1, changes=_draft(("set_size", 36)))]}, stop_at=7)
+
+    held = _at(link, AT + 1)
+    assert held.paused_at is not None
+    assert _said(_at(link, AT)) == ()
+    assert _said(held) == ((ASKER, 1),)
+    assert held.judged[0].state == "judged"
+    assert held.judged[0].new, "36 discs on the 8-degree ring crowd the array"
+    assert _at(link, AT + 2).judged == held.judged
+
+
+def test_a_running_rig_answers_paused_only_through_the_wire(tmp_path):
+    """With judging while running off, as measured (`JUDGE_WHILE_RUNNING` False): a draft sent
+    through the wire's codec to a running, unpaused rig is answered `paused-only`, on a frame that
+    crosses the wire."""
+    from wl_xcon.link import _decode_command, _encode_command, decode, encode
+
+    assert Session.JUDGE_WHILE_RUNNING is False
+    sent = _decode_command(_encode_command(_ask(seq=5)))
+    link = _wired(tmp_path, {AT: [sent]}, stop_at=5)
+
+    frame = decode(encode(_at(link, AT)))
+    assert [(answer.asker, answer.seq, answer.state) for answer in frame.judged] == [
+        (ASKER, 5, "paused-only")]
+
+
+def test_a_judge_between_runs_says_no_run(tmp_path):
+    """A `wlx taskd` service with a session open and no run: a draft is answered `no-run` on the
+    next frame, and nothing is refused."""
+    from test_service import _folders, _made, _open, _step
+
+    from wl_xcon.link import Telemetry
+
+    service = _made(_folders(tmp_path))
+    opened = _step(service, _open())
+    assert isinstance(opened, Telemetry) and opened.phase == "between_runs"
+
+    frame = _step(service, _ask(seq=4))
+    assert [(answer.asker, answer.seq, answer.state)
+            for answer in getattr(frame, "judged", ())] == [(ASKER, 4, "no-run")]
+    assert frame.refusals == opened.refusals
+
+
+def test_a_judge_with_no_session_is_dropped_unrefused(tmp_path):
+    """No session open: a draft is dropped, the idle frame's refusals as they were."""
+    from test_service import _folders, _made, _step
+
+    from wl_xcon.link import Idle
+
+    service = _made(_folders(tmp_path))
+    before = _step(service)
+    after = _step(service, _ask())
+
+    assert isinstance(after, Idle)
+    assert (after.refusals, after.refusals_dropped) == (before.refusals, before.refusals_dropped)
+
+
+def test_a_judge_never_delays_a_command(tmp_path, monkeypatch):
+    """A draft ahead of a real `SetParameter` in one drain: the set is staged at that boundary, and
+    in force at the next, exactly as with no draft beside it; the draft is answered too."""
+    monkeypatch.setattr(Session, "JUDGE_WHILE_RUNNING", True)
+    change = SetParameter(name="fix_hold", value=0.4, by=JAKE)
+    alone = _wired(tmp_path / "alone", {AT: [change]}, stop_at=6)
+    beside = _wired(tmp_path / "beside",
+                    {AT: [_ask(changes=_draft(("fix_hold", 0.5))), change]}, stop_at=6)
+
+    def values(frame) -> dict:
+        return {row.name: row.value for row in frame.params}
+
+    assert _at(beside, AT).staged, "the set is staged at the boundary that drained it"
+    for n in (AT, AT + 1):
+        assert _at(beside, n).staged == _at(alone, n).staged
+        assert values(_at(beside, n)) == values(_at(alone, n))
+    assert values(_at(beside, AT + 1))["fix_hold"] == 0.4
+    assert _said(_at(beside, AT)) == ((ASKER, 1),)

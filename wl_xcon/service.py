@@ -868,6 +868,12 @@ class Service:
                 self.closed = None
         elif isinstance(command, _link.DefineColor):
             self._define_color(command)
+        elif isinstance(command, _link.Judge):
+            # **Not a command** (the setting drawings plan's Call 3): a draft to judge goes to the
+            # open session, which answers it on its next frame, and with none open it is dropped,
+            # with no refusal row, since nothing was asked of a run and no one sent it.
+            if self.session is not None:
+                self.session.receive(command)
         elif self.session is not None:
             self.session.receive(command)
         elif isinstance(command, _link.ManualReward):

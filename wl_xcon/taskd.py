@@ -832,6 +832,13 @@ REWARD_SENT_ALONE = ("is a reward size, a welfare ceiling, which is sent alone w
 #: `Session.JUDGE_WHILE_RUNNING`.
 JUDGE_BUDGET_S = 0.05
 
+#: **The most askers a session keeps** (`Session._asked`, `Session._publish`; the setting drawings
+#: plan's Call 4): drafts waiting to be judged, one per asker, and answers on every frame, one per
+#: asker, each at most this many, the oldest dropped. A bound on work a peer inventing askers can
+#: cause, as `link.REFUSAL_HISTORY` is, and room for two people with two tabs each; an engineering
+#: default, not a measurement.
+JUDGE_ASKERS = 4
+
 
 class ComposeRefused(Exceeded):
     """**An apply of several refused by one of its changes on its own** (`Session._composed`): the
@@ -1623,6 +1630,12 @@ class Session:
     #: Each revert offered and not yet applied, by its act, to the change id it goes back to (its
     #: rows' `moment`; 0 for the run's start). Cleared with `_acts`.
     _act_moments: dict[int, int] = field(init=False, default_factory=dict, repr=False)
+    #: **The drafts waiting to be judged** (`_asked`; the setting drawings plan's Call 4): each
+    #: asker's newest `link.Judge`, by asker, oldest asked first, at most `JUDGE_ASKERS`.
+    _asks: dict[str, _link.Judge] = field(init=False, default_factory=dict, repr=False)
+    #: **The answers every frame carries** (`_publish`; `link.Telemetry.judged`): each asker's
+    #: latest `link.Judged`, by asker, oldest answered first, at most `JUDGE_ASKERS`.
+    _judgments: dict[str, _link.Judged] = field(init=False, default_factory=dict, repr=False)
     #: The last act `_revert` numbered, counted for the session: an act is only ever told apart
     #: from another offered with it.
     _act: int = field(init=False, default=0, repr=False)
@@ -6168,6 +6181,13 @@ class Session:
             # followed until then.
             self._manual_reward(command.by, index, held)
             return
+        if isinstance(command, _link.Judge):
+            # **Not a command** (the setting drawings design's §5.5; its plan's Call 3): a draft,
+            # kept to be judged at this boundary's frame (`_publish`), in any phase, refused for
+            # none and recorded, staged or fed nowhere. Beside the listed pass-through above, which
+            # is unchanged and still first.
+            self._asked(command)
+            return
         if isinstance(command, _link.Mark) and self.service and self.phase != "running":
             # A mark's note, between runs or awaiting the return: joined to its stamp
             # (`stamp`), since a mark is never refused once pressed.
@@ -7838,12 +7858,39 @@ class Session:
         self.paused_at = None
         self.phase = "between_runs"
 
+    def _asked(self, ask: _link.Judge) -> None:
+        """**A draft to judge, kept for the next frame** (`_command`'s `Judge` branch; the setting
+        drawings plan's Call 4): the asker's newest only, a draft it sent before and not yet judged
+        replaced, and the asker moved last, so a page that keeps asking waits behind those that
+        asked since and never keeps another waiting. At most `JUDGE_ASKERS` wait, the oldest asked
+        dropped unanswered. Nothing is judged here: `_publish` judges, one a frame."""
+        self._asks.pop(ask.asker, None)
+        self._asks[ask.asker] = ask
+        while len(self._asks) > JUDGE_ASKERS:
+            del self._asks[next(iter(self._asks))]
+
     def _publish(self) -> None:
         """One frame from the state the loop last left -- the body of `run()`'s
         `publish`, kept callable after the loop so `await_return` publishes the same
-        shape rather than a second one."""
+        shape rather than a second one.
+
+        **First, one draft judged** (the setting drawings plan's Call 4): the oldest-asked asker's
+        waiting draft (`_asked`), if any, answered by `_judge`, which never raises, into
+        `_judgments`, that asker moved last and the oldest answer dropped past `JUDGE_ASKERS`; then
+        the frame carries every asker's latest answer (`Telemetry.judged`). Every frame path calls
+        this -- the run loop's `publish` at each boundary, the paused loop's inside `_hold`
+        (unchanged), a service's between runs and `await_return`'s -- so a draft is judged at the
+        next boundary or pass after its drain's commands, never inside a trial, one a frame."""
+        if self._asks:
+            asker = next(iter(self._asks))
+            answer = self._judge(self._asks.pop(asker))
+            self._judgments.pop(asker, None)
+            self._judgments[asker] = answer
+            while len(self._judgments) > JUDGE_ASKERS:
+                del self._judgments[next(iter(self._judgments))]
         self.link.publish(
-            _link.Telemetry.of(self, self._tally, self._scheduler, self._index)
+            _link.Telemetry.of(self, self._tally, self._scheduler, self._index,
+                               judged=tuple(self._judgments.values()))
         )
 
     def run(

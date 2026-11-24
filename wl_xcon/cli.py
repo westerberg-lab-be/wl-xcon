@@ -1567,7 +1567,8 @@ def main(argv: list[str] | None = None) -> int:
         "note), `clear`, `drum`, `training`, `shaping`, `next_block`, `back_block`, `decline`, "
         "`hand_back`, `range`, `form`, `color`, `choice` (one of a setting's choices, by its "
         "words), `apply_many` (several settings together), "
-        "`withdraw` (a waiting change taken back) and `revert` (the run's counts, blocks, "
+        "`withdraw` (a waiting change taken back), `judge` (whether a draft would warn or be "
+        "refused, changing nothing) and `revert` (the run's counts, blocks, "
         "settings and draws), and the "
         "six only `wlx taskd` acts on, which a `wlx run` session refuses: `open` (open "
         "a session, recording the departure time and the fluid the animal has already "
@@ -1775,7 +1776,7 @@ def main(argv: list[str] | None = None) -> int:
         "settings), `stop` and `pause` (of the run), `resume`, `reward` (a manual "
         "reward, also while the animal's return is awaited), `schedule`, `cancel`, "
         "`mark`, `clear`, `drum`, `training`, `shaping`, `next_block`, `back_block`, `decline`, "
-        "`hand_back`, `range`, `form`, `color`, `choice`, `apply_many`, `withdraw` and `revert`; "
+        "`hand_back`, `range`, `form`, `color`, `choice`, `apply_many`, `withdraw`, `judge` and `revert`; "
         "see `wlx run "
         "--link-allow-remote` for the rest of what it exposes",
     )
