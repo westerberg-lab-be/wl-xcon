@@ -266,7 +266,8 @@ var WLX_DRAWINGS = (function () {
       svg: svg, width: request.width, kind: kind, desc: request.desc, merged: request.merged,
       inForce: request.inForce, rows: request.rows || {}, drafted: request.drafted,
       opened: request.opened,
-      focus: request.focus, words: request.words, place: place, figure: figure,
+      focus: request.focus, members: request.members || [], words: request.words, place: place,
+      figure: figure,
       answers: request.answers || {}, key: []
     };
     // {w, h, ascent} of `words` in class `cls`, as the page's fonts set it.
@@ -2540,6 +2541,613 @@ var WLX_DRAWINGS = (function () {
     return { height: bottom + 2, key: key, reads: reads };
   }
 
+  // --- Kinds 7 to 9: the special trials' shares, the answers counted, the staircase -----------
+
+  // Display choices (the design's section 7), not task numbers: a share's cell and the gap
+  // between cells; the legend's swatch, its gap from the grid, and the narrowest legend column
+  // kept beside the grid; the most cells past 100 drawn (the words say the whole of it).
+  var GRID = 10;
+  var CELL = 14;
+  var CELL_GAP = 2;
+  var SWATCH = 12;
+  var LEGEND_GAP = 16;
+  var LEGEND_MIN = 170;
+  var OVER_GAP = 8;
+  var MOST_OVER = 300;
+  // Each special kind's fill and pattern, in the description's order (section 5.2, item 7):
+  // the share of ink in each falls from solid through holes, lines and dots, so each reads apart
+  // in grayscale as well as by its pattern; a sixth kind and beyond take them again.
+  var SHARE_PATTERNS = ["solid", "holes", "lines", "dots"];
+  var shareDefs = 0;
+
+  // check.special_share: a finite number above 0 as it is, anything else 0.
+  function shareOf(value) { return finiteNumber(value) ? Math.max(value, 0) : 0; }
+  // A percent or a share as its box shows it, with its "%": a fraction by figure's x100.
+  function percentWords(ctx, value, name) {
+    var row = typeof name === "string" ? ctx.rows[name] : null;
+    if (row && (row.percent || row.unit === "percent")) { return figure(value, row) + "%"; }
+    return said(ctx, value, name);
+  }
+  // The patterns a shares drawing fills its cells with, once per drawing, each id its own on the
+  // page (two panes may be drawn at once). Returns {pattern: "url(#id)"}.
+  function shareFills(ctx) {
+    shareDefs += 1;
+    var tag = "wlx-share-" + shareDefs + "-";
+    var defs = ctx.shape("defs", {});
+    var fills = { solid: null };
+    var make = function (name, size, transform, parts) {
+      var pattern = svgNode("pattern", { id: tag + name, width: size, height: size,
+                                         patternUnits: "userSpaceOnUse" });
+      if (transform) { pattern.setAttribute("patternTransform", transform); }
+      parts.forEach(function (part) { pattern.appendChild(svgNode(part[0], part[1])); });
+      defs.appendChild(pattern);
+      fills[name] = "url(#" + tag + name + ")";
+    };
+    make("holes", 5, null, [["rect", { x: 0, y: 0, width: 5, height: 5, "class": "sh-ink" }],
+                            ["circle", { cx: 2.5, cy: 2.5, r: 1.5, "class": "sh-paper" }]]);
+    make("lines", 4, "rotate(45)", [["rect", { x: 0, y: 0, width: 4, height: 4, "class": "sh-paper" }],
+                                     ["rect", { x: 0, y: 0, width: 1.8, height: 4, "class": "sh-ink" }]]);
+    make("dots", 5, null, [["rect", { x: 0, y: 0, width: 5, height: 5, "class": "sh-paper" }],
+                           ["circle", { cx: 2.5, cy: 2.5, r: 1.25, "class": "sh-ink" }]]);
+    return fills;
+  }
+  // A cell (or a legend's swatch) of special kind `index`, filled with its pattern.
+  function shareCell(ctx, fills, index, x, y, size, attrs) {
+    var pattern = SHARE_PATTERNS[index % SHARE_PATTERNS.length];
+    var cell = ctx.shape("rect", { x: x, y: y, width: size, height: size }, "sh-cell sh-" + pattern);
+    if (fills[pattern]) { cell.style.fill = fills[pattern]; }
+    cell.setAttribute("data-pattern", pattern);
+    Object.keys(attrs || {}).forEach(function (name) { cell.setAttribute(name, attrs[name]); });
+    return cell;
+  }
+
+  // **The special trials' shares** (section 5.2, item 7; Q5): a 10 x 10 grid, a cell a percent,
+  // each special kind's cells in the description's order, each with its own fill and pattern,
+  // the rest "normal search". **Past 100 the overflow is drawn**: the 100 cells, then the cells
+  // past them outlined beyond the grid, and the words of what past 100 means
+  // (check.IN_PROPORTION). The share focused is ringed teal. A legend beside the grid (below it
+  // where the drawing is narrow) names each kind with its percent.
+  function drawShares(ctx) {
+    var specials = ctx.desc.specials || [];
+    if (!specials.length) { return { height: 0 }; }
+    var want = ctx.focus || ctx.opened;
+    var plan = ctx.words.plan || {};
+    var shares = specials.map(function (special) {
+      return { name: special.share, label: special.label || labelOf(ctx, special.share),
+               value: shareOf(numberIn(special.share, ctx.merged)), kind: special.kind };
+    });
+    var total = shares.reduce(function (sum, share) { return sum + share.value; }, 0);
+    var cells = [];
+    var reached = 0;
+    shares.forEach(function (share, index) {
+      var from = Math.round(reached);
+      reached += share.value;
+      var to = Math.min(Math.round(reached), GRID * GRID + MOST_OVER);
+      for (var at = from; at < to; at += 1) { cells.push(index); }
+    });
+    var fills = shareFills(ctx);
+    var pitch = CELL + CELL_GAP;
+    var gridW = GRID * pitch - CELL_GAP;
+    var x0 = INSET;
+    var y0 = INSET;
+    for (var at = 0; at < GRID * GRID; at += 1) {
+      var cx = x0 + (at % GRID) * pitch;
+      var cy = y0 + Math.floor(at / GRID) * pitch;
+      if (at < cells.length) {
+        var index = cells[at];
+        var made = shareCell(ctx, fills, index, cx, cy, CELL, { "data-cell": at + 1, "data-share": shares[index].name });
+        if (shares[index].name === want) { made.setAttribute("class", made.getAttribute("class") + " sh-open"); }
+      } else {
+        ctx.shape("rect", { x: cx, y: cy, width: CELL, height: CELL, "data-cell": at + 1, "data-share": "" }, "sh-cell sh-normal");
+      }
+    }
+    var bottom = y0 + GRID * pitch - CELL_GAP;
+    var over = cells.slice(GRID * GRID);
+    if (over.length) {
+      var top = bottom + OVER_GAP;
+      over.forEach(function (index, n) {
+        var ox = x0 + (n % GRID) * pitch;
+        var oy = top + Math.floor(n / GRID) * pitch;
+        ctx.shape("rect", { x: ox + 0.5, y: oy + 0.5, width: CELL - 1, height: CELL - 1,
+                            "data-over": GRID * GRID + n + 1, "data-share": shares[index].name },
+                  "sh-over" + (shares[index].name === want ? " sh-open" : ""));
+      });
+      bottom = top + Math.ceil(over.length / GRID) * pitch - CELL_GAP;
+    }
+    // The legend: beside the grid where a column of LEGEND_MIN fits, else under it.
+    var beside = ctx.width - INSET - (x0 + gridW + LEGEND_GAP) >= LEGEND_MIN;
+    var lx = beside ? x0 + gridW + LEGEND_GAP : INSET;
+    var ly = beside ? y0 : bottom + LEGEND_GAP;
+    var textX = lx + SWATCH + 6;
+    var col = ctx.width - INSET - textX;
+    var lineH = ctx.measure("Ag", "ink").h;
+    var entry = function (swatch, words, cls, attrs) {
+      swatch(lx, ly + Math.max(0, (lineH - SWATCH) / 2));
+      linesOf(ctx, [words], " ", cls, col).forEach(function (line) {
+        var text = ctx.text(textX, ly, line, cls);
+        Object.keys(attrs).forEach(function (name) { text.setAttribute(name, attrs[name]); });
+        ly += lineH + 1;
+      });
+      ly += 3;
+    };
+    shares.forEach(function (share, index) {
+      entry(function (x, y) { shareCell(ctx, fills, index, x, y, SWATCH, { "data-swatch": share.name }); },
+            share.label + " " + percentWords(ctx, share.value, share.name),
+            share.name === want ? "strong" : "ink", { "data-legend": share.name });
+    });
+    var first = shares[0].name;
+    var rest = total < 100 ? figure(100 - total, ctx.rows[first]) + " " + ctx.words.normal :
+      plan.none + " " + ctx.words.normal;
+    entry(function (x, y) {
+      ctx.shape("rect", { x: x, y: y, width: SWATCH, height: SWATCH, "data-swatch": "" }, "sh-cell sh-normal");
+    }, rest, "ink", { "data-legend": "" });
+    if (total > 100) {
+      var past = ctx.words.past_100.replace("{n}", figure(total - 100, ctx.rows[first]));
+      entry(function (x, y) {
+        ctx.shape("rect", { x: x + 0.5, y: y + 0.5, width: SWATCH - 1, height: SWATCH - 1, "data-swatch": "over" }, "sh-over");
+      }, past, "ink", { "data-past": "1" });
+    }
+    var key = [{ plain: true, words: plan.cell }];
+    var names = shares.map(function (share) { return share.name; });
+    var typed = names.some(function (name) { return (ctx.drafted || []).indexOf(name) !== -1; });
+    if (typed) {
+      key.push({ plain: true, wrap: true, words: ctx.words.timeline.in_force + ": " + shares.map(function (share) {
+        return share.label + " " + percentWords(ctx, shareOf(numberIn(share.name, ctx.inForce)), share.name);
+      }).join(", ") });
+    }
+    return { height: Math.max(bottom, ly - 3) + INSET, key: key, reads: names };
+  }
+
+  // **The least right answers of `window` meeting `bar`, as the scheduler compares them**
+  // (scheduler.Scheduler._met_up: `right / of >= proportion`, the window full; a move back where
+  // `right / of < proportion`, so below this count): window + 1 where no count meets it (a bar
+  // past 1); null for a bar or a window that is no number, or a window that is no whole number
+  // of at least 1 (task.rule_at reads a window so). Held to that comparison by
+  // tests/test_drawings_js.py.
+  function needed(bar, window) {
+    if (!finiteNumber(bar) || !finiteNumber(window) || window < 1 || Math.floor(window) !== window) {
+      return null;
+    }
+    for (var right = 0; right <= window; right += 1) {
+      if (right / window >= bar) { return right; }
+    }
+    return window + 1;
+  }
+  // task.rule_at's window: a setting's value read as the nearest whole number, at least 1; null
+  // for no number.
+  function windowOf(value) { return finiteNumber(value) ? Math.max(1, Math.floor(value + 0.5)) : null; }
+  // scheduler._margin: the nearest whole number from 0, 0 where it gives none.
+  function marginOf(value) { return finiteNumber(value) ? Math.max(0, Math.trunc(value + 0.5)) : 0; }
+
+  // Display choices: an answer's cell, the gap between cells, how many to a row (25 where they
+  // fit, else 10), the margin's band under its row, and the gap between the two bars.
+  var ANSWER = 10;
+  var ANSWER_GAP = 2;
+  var ANSWER_ROWS = [25, 10];
+  var BAND = 3;
+  var BAR_GAP = 14;
+
+  // **The answers counted** (section 5.2, item 8): for each bar the plan suggests by (move up,
+  // move back), its window's answers as cells, the right answers its bar counts filled up to the
+  // bar's cell, marked ("at least 40 of the last 50"; "fewer than 25 of the last 50" to move
+  // back), and the margin as a band under the counts a suggestion standing still holds at: below
+  // the bar to move up, from it to move back (scheduler.holds). The opened bar's cell is teal;
+  // under a draft, the bar's cell in force a quiet dashed outline.
+  function drawAnswers(ctx) {
+    var plan = ctx.desc.plan;
+    if (!plan) { return { height: 0 }; }
+    var words = ctx.words.plan || {};
+    var want = ctx.focus || ctx.opened;
+    var margin = marginOf(numberIn(plan.margin, ctx.merged));
+    var marginWas = marginOf(numberIn(plan.margin, ctx.inForce));
+    var marginOpen = want === plan.margin;
+    var typed = function (name) { return (ctx.drafted || []).indexOf(name) !== -1; };
+    var avail = ctx.width - 2 * INSET;
+    var pitch = ANSWER + ANSWER_GAP;
+    var cols = ANSWER_ROWS.filter(function (n) { return n * pitch - ANSWER_GAP <= avail; })[0] || ANSWER_ROWS[ANSWER_ROWS.length - 1];
+    var lineH = ctx.measure("Ag", "ink").h;
+    var y = INSET;
+    var key = [];
+    var reads = [];
+    var moves = [["up", plan.up], ["back", plan.back]].filter(function (pair) { return pair[1] && pair[1].length === 2; });
+    moves.forEach(function (pair, at) {
+      var move = pair[0];
+      var barRef = pair[1][0];
+      var windowRef = pair[1][1];
+      reads.push(barRef, windowRef);
+      var bar = numberIn(barRef, ctx.merged);
+      var window = windowOf(numberIn(windowRef, ctx.merged));
+      var need = window === null ? null : needed(bar, window);
+      var open = want === barRef || want === windowRef ||
+        (want === ctx.opened && ctx.members.indexOf(barRef) !== -1 && ctx.members.indexOf(windowRef) !== -1);
+      var group = ctx.shape("g", { "class": "an-row", "data-move": move, "data-needed": need === null ? "" : need,
+                                   "data-window": window === null ? "" : window });
+      var said = labelOf(ctx, barRef) + " " + (bar === null ? figure(null) : percentWords(ctx, bar, barRef)) + ": ";
+      if (need === null) {
+        said += figure(null);
+      } else if (need > window) {
+        said += words.never.replace("{w}", figure(window, ctx.rows[windowRef]));
+      } else {
+        said += (move === "up" ? words.at_least : words.fewer) + " " + figure(need, ctx.rows[windowRef]) + " " +
+          words.of_last + " " + figure(window, ctx.rows[windowRef]);
+      }
+      linesOf(ctx, [said], " ", open ? "strong" : "ink", avail).forEach(function (line) {
+        var text = ctx.text(INSET, y, line, open ? "strong" : "ink");
+        text.setAttribute("data-says", move);
+        group.appendChild(text);
+        y += lineH + 1;
+      });
+      y += 3;
+      if (window === null) { return; }
+      var rowPitch = ANSWER + BAND + 3;
+      var cellAt = function (k) {
+        return { x: INSET + ((k - 1) % cols) * pitch, y: y + Math.floor((k - 1) / cols) * rowPitch };
+      };
+      // The margin's band: the counts a suggestion standing still holds at (scheduler.holds).
+      var lo = move === "up" ? need - margin : need;
+      var hi = move === "up" ? need - 1 : need + margin - 1;
+      lo = Math.max(1, lo);
+      hi = Math.min(window, hi);
+      if (need !== null && need <= window && margin > 0 && lo <= hi) {
+        group.setAttribute("data-band", lo + " " + hi);
+        for (var k = lo; k <= hi; k += 1) {
+          var spot = cellAt(k);
+          var end = k === hi || k % cols === 0;
+          var band = svgNode("rect", { x: spot.x, y: spot.y + ANSWER + 1, width: ANSWER + (end ? 0 : ANSWER_GAP),
+                                       height: BAND, "class": "an-band" + (marginOpen ? " an-open" : "") });
+          group.appendChild(band);
+        }
+      }
+      for (var cell = 1; cell <= window; cell += 1) {
+        var at2 = cellAt(cell);
+        var cls = cell === need ? "an-bar" + (open ? " an-open" : "") : need !== null && cell < need ? "an-right" : "an-empty";
+        var rect = svgNode("rect", { x: at2.x, y: at2.y, width: ANSWER, height: ANSWER, "data-cell": cell, "class": cls });
+        if (cell === need) { rect.setAttribute("data-bar", "1"); }
+        group.appendChild(rect);
+      }
+      // The bar's cell in force, under a draft of what this bar reads.
+      if (typed(barRef) || typed(windowRef)) {
+        var was = needed(numberIn(barRef, ctx.inForce), windowOf(numberIn(windowRef, ctx.inForce)));
+        if (was !== null && was >= 1 && was <= window && was !== need) {
+          var old = cellAt(was);
+          group.appendChild(svgNode("rect", { x: old.x - 1.5, y: old.y - 1.5, width: ANSWER + 3, height: ANSWER + 3,
+                                              "class": "force", "data-force": was }));
+        }
+      }
+      y += Math.ceil(window / cols) * rowPitch - BAND - 3 + (margin > 0 ? BAND + 1 : 0);
+      if (at < moves.length - 1) { y += BAR_GAP; }
+    });
+    reads.push(plan.margin);
+    key.push({ swatch: "an-right", words: words.right });
+    key.push({ swatch: "an-bar", words: words.bar });
+    if (margin > 0) {
+      key.push({ swatch: "an-band", wrap: true, words: words.band.replace("{m}", figure(margin, ctx.rows[plan.margin])) });
+    }
+    if (reads.some(typed)) {
+      var parts = moves.map(function (pair) {
+        var need = needed(numberIn(pair[1][0], ctx.inForce), windowOf(numberIn(pair[1][1], ctx.inForce)));
+        var window = windowOf(numberIn(pair[1][1], ctx.inForce));
+        return need === null ? figure(null) : figure(need) + " " + words.of_last + " " + figure(window);
+      });
+      key.push({ swatch: "force", wrap: true, words: ctx.words.timeline.in_force + ": " + parts.join(", ") +
+        (marginWas !== margin ? ", " + labelOf(ctx, plan.margin) + " " + figure(marginWas) : "") });
+    }
+    return { height: y + INSET, key: key, reads: reads.filter(function (name) { return typeof name === "string"; }) };
+  }
+
+  // task.STEPS_LIMIT: the most levels a staircase's steps make.
+  var STEPS_LIMIT = 1000;
+  // Python's round(x, 10): the exact binary value rounded half to even at ten decimals (fixed),
+  // read back as the nearest number.
+  function round10(x) { return Number(fixed(x, 10)); }
+  // **A staircase's levels by a step: a port of task.Steps.levels** (held to it by
+  // tests/test_drawings_js.py): from `start`, the easiest, toward `end`, the hardest, `by` apart,
+  // `end` the last whether or not a step lands on it, each rounded to 10 decimals, the nearest
+  // whole number each where `whole` (a setting an array reads as a whole number), repeats
+  // dropped. Null where Python raises: a step that is no positive finite number, a start or an
+  // end that is no finite number, more than STEPS_LIMIT levels. (Steps' `exact` makes whole
+  // levels ints in Python; they are already whole, so their values are the same.)
+  function levels(start, end, by, whole) {
+    if (!finiteNumber(by) || by <= 0 || !finiteNumber(start) || !finiteNumber(end)) { return null; }
+    var span = Math.abs(end - start);
+    var count = Math.floor(span / by + 1e-9);
+    if (count + 1 > STEPS_LIMIT) { return null; }
+    var sign = end >= start ? 1.0 : -1.0;
+    var made = [];
+    for (var k = 0; k <= count; k += 1) { made.push(round10(start + sign * k * by)); }
+    if (!made.length || Math.abs(made[made.length - 1] - end) > 1e-9) { made.push(end); }
+    else { made[made.length - 1] = end; }
+    if (whole) { made = made.map(function (level) { return Math.floor(level + 0.5); }); }
+    var found = [];
+    made.forEach(function (level) { if (found.indexOf(level) === -1) { found.push(level); } });
+    return found;
+  }
+  // The settings an array reads as a whole number (check._whole_numbers): each array's count and
+  // its target's place, as the description's screen names them.
+  function wholeSettings(desc) {
+    var found = [];
+    ((desc.screen && desc.screen.stimuli) || []).forEach(function (stim) {
+      if (!stim.array) { return; }
+      [stim.array.n, stim.array.target].forEach(function (ref) { if (typeof ref === "string") { found.push(ref); } });
+    });
+    return found;
+  }
+  // The staircase the opened setting belongs to: its step's, its floor's, its counts', else the
+  // first.
+  function staircaseOf(ctx, parts) {
+    var stairs = ctx.desc.plan && ctx.desc.plan.staircases ? ctx.desc.plan.staircases : [];
+    var want = ctx.focus || ctx.opened;
+    return stairs.filter(function (one) {
+      return parts.some(function (part) { return one[part] === want; });
+    })[0] || stairs[0] || null;
+  }
+  // A staircase's levels in `made`: from its floor's value (or its literal), its step's, its
+  // end, whole where an array reads its setting.
+  function levelsIn(ctx, stair, made) {
+    if (stair.levels) { return stair.levels.slice(); }
+    return levels(numberIn(stair.floor, made), stair.end, numberIn(stair.step, made),
+                  wholeSettings(ctx.desc).indexOf(stair.setting) !== -1);
+  }
+  // task._count_now: a count read as the nearest whole number, at least 1; null for none.
+  function countOf(value) { return finiteNumber(value) ? Math.max(1, Math.floor(value + 0.5)) : null; }
+
+  // Display choices: an example trial's cell (narrower where many trials must fit), the step
+  // between levels in the walk, and how many levels the example climbs.
+  var TRIAL_MOST = 16;
+  var TRIAL_LEAST = 5;
+  var LEVEL_STEP = 14;
+  var WALK_LEVELS = 3;
+
+  // **The staircase's rule, walked once as an example** (section 5.2, item 9; the spec's table,
+  // "right in a row, wrong in a row"): trials as cells, right filled and wrong struck through,
+  // and above them the level each leaves the staircase at, by taskd._Climb.step's rule -- one
+  // level harder after `down` right in a row, one easier after `up` wrong in a row, a right
+  // ending a run of wrongs and a wrong a run of rights, never past either end. The walk is `down`
+  // right twice, `up` wrong, then `down` right again, labeled "an example". The runs the opened
+  // count ends are teal.
+  function drawRule(ctx) {
+    var stair = staircaseOf(ctx, ["down", "up"]);
+    if (!stair) { return { height: 0 }; }
+    var words = ctx.words.plan || {};
+    var want = ctx.focus || ctx.opened;
+    var down = countOf(numberIn(stair.down, ctx.merged));
+    var up = countOf(numberIn(stair.up, ctx.merged));
+    if (down === null || up === null) { return { height: 0 }; }
+    var answers = [];
+    var run = function (right, n) { for (var i = 0; i < n; i += 1) { answers.push(right); } };
+    run(true, down);
+    run(true, down);
+    run(false, up);
+    run(true, down);
+    // taskd._Climb.step, over WALK_LEVELS levels from the easiest.
+    var level = 0;
+    var rights = 0;
+    var wrongs = 0;
+    var walk = answers.map(function (right) {
+      var stepped = null;
+      if (right) {
+        rights += 1; wrongs = 0;
+        if (rights >= down) { level = Math.min(level + 1, WALK_LEVELS - 1); rights = 0; stepped = "harder"; }
+      } else {
+        rights = 0; wrongs += 1;
+        if (wrongs >= up) { level = Math.max(level - 1, 0); wrongs = 0; stepped = "easier"; }
+      }
+      return { right: right, level: level, stepped: stepped };
+    });
+    var example = ctx.text(INSET, INSET, ctx.words.example, "strong");
+    example.setAttribute("data-example", "1");
+    var lineH = ctx.measure("Ag", "ink").h;
+    var top = INSET + lineH + 8;
+    var harder = ctx.measure(words.harder, "").w;
+    var easier = ctx.measure(words.easier, "").w;
+    var x0 = INSET + Math.max(harder, easier) + 8;
+    var avail = ctx.width - INSET - x0;
+    var cell = clamp(Math.floor(avail / walk.length), TRIAL_LEAST, TRIAL_MOST);
+    var levelY = function (n) { return top + (WALK_LEVELS - 1 - n) * LEVEL_STEP + lineH / 2; };
+    var hi = ctx.text(INSET, levelY(WALK_LEVELS - 1) - lineH / 2, words.harder, "");
+    hi.setAttribute("data-axis", "harder");
+    var lo = ctx.text(INSET, levelY(0) - lineH / 2, words.easier, "");
+    lo.setAttribute("data-axis", "easier");
+    for (var n = 0; n < WALK_LEVELS; n += 1) {
+      ctx.shape("line", { x1: x0, y1: levelY(n), x2: x0 + walk.length * cell, y2: levelY(n) }, "st-level");
+    }
+    var points = [[x0, levelY(0)]];
+    var before = 0;
+    walk.forEach(function (one, at) {
+      var x = x0 + (at + 1) * cell;
+      points.push([x, levelY(before)]);
+      if (one.level !== before) { points.push([x, levelY(one.level)]); }
+      before = one.level;
+    });
+    ctx.shape("polyline", { points: points.map(function (p) { return p[0] + "," + p[1]; }).join(" ") }, "st-walk");
+    var cellsY = levelY(0) + lineH / 2 + 8;
+    var size = cell - 2;
+    var runOpen = function (one) { return one.right ? want === stair.down : want === stair.up; };
+    walk.forEach(function (one, at) {
+      var x = x0 + at * cell + 1;
+      var cls = (one.right ? "st-right" : "st-wrong") + (runOpen(one) ? " st-open" : "");
+      var made = ctx.shape("rect", { x: x, y: cellsY, width: size, height: size, "data-trial": at + 1,
+                                     "data-right": one.right ? "1" : "0", "data-level": one.level }, cls);
+      if (one.stepped) { made.setAttribute("data-stepped", one.stepped); }
+      if (!one.right) {
+        ctx.shape("line", { x1: x + 1, y1: cellsY + size - 1, x2: x + size - 1, y2: cellsY + 1 }, "st-strike");
+      }
+      if (one.stepped) {
+        var sx = x0 + (at + 1) * cell;
+        ctx.shape("line", { x1: sx, y1: levelY(Math.max(one.level, 0)), x2: sx, y2: cellsY + size },
+                  "st-step" + (runOpen(one) ? " st-open" : ""));
+      }
+    });
+    var key = [
+      { swatch: "st-right", words: words.right_cell },
+      { swatch: "st-wrong", words: words.wrong_cell },
+      { plain: true, wrap: true, words: words.harder_after + " " + figure(down, ctx.rows[stair.down]) + " " + words.right_row },
+      { plain: true, wrap: true, words: words.easier_after + " " + figure(up, ctx.rows[stair.up]) + " " + words.wrong_row }
+    ];
+    var reads = [stair.down, stair.up].filter(function (name) { return typeof name === "string"; });
+    if (reads.some(function (name) { return (ctx.drafted || []).indexOf(name) !== -1; })) {
+      key.push({ plain: true, words: ctx.words.timeline.in_force + ": " +
+        figure(countOf(numberIn(stair.down, ctx.inForce))) + " " + words.right_row + ", " +
+        figure(countOf(numberIn(stair.up, ctx.inForce))) + " " + words.wrong_row });
+    }
+    return { height: cellsY + size + INSET, key: key, reads: reads };
+  }
+
+  // Display choices: a level's sketch (a brightness pair's ground and discs; a ring's square,
+  // radius and largest disc), the gap between levels, and the most levels drawn (the first and
+  // the last halves, the count of those between said).
+  var LEVEL_PAIR_W = 40;
+  var LEVEL_PAIR_H = 22;
+  var LEVEL_PAIR_DISC = 6;
+  var LEVEL_RING_SIDE = 36;
+  var LEVEL_RING_R = 12;
+  var LEVEL_RING_DISC = 3;
+  var LEVEL_GAP = 10;
+  var MOST_LEVELS = 40;
+
+  // **The staircase's levels, floor to hardest** (section 5.2, item 9; Steps): each level a
+  // small sketch in order -- a brightness pair (the odd disc and a distractor at the level) for a
+  // staircase on the distractors' share, a tiny ring of that many discs for one on an array's
+  // count, else the number alone -- with its value under it, the first marked as the floor and the
+  // last as the hardest. The opened floor's level is framed teal; the opened step's values are
+  // teal; dashed under a draft, the levels in force said in the key.
+  function drawLevels(ctx) {
+    var stair = staircaseOf(ctx, ["step", "floor"]);
+    if (!stair) { return { height: 0 }; }
+    var words = ctx.words.plan || {};
+    var want = ctx.focus || ctx.opened;
+    var made = levelsIn(ctx, stair, ctx.merged);
+    var colors = colorsOf(ctx);
+    var asPairs = Boolean(colors && stair.setting === colors.fraction);
+    var asRings = !asPairs && wholeSettings(ctx.desc).indexOf(stair.setting) !== -1;
+    var reads = [stair.floor, stair.step].filter(function (name) { return typeof name === "string"; });
+    if (asPairs) { reads = reads.concat(poolReads(colors)); }
+    var typed = reads.some(function (name) { return (ctx.drafted || []).indexOf(name) !== -1; });
+    var lineH = ctx.measure("Ag", "ink").h;
+    var key = [];
+    if (!made) {
+      ctx.text(INSET, INSET, words.no_levels, "ink").setAttribute("data-no-levels", "1");
+      return { height: INSET * 2 + lineH, reads: reads };
+    }
+    var shown = made.map(function (value, at) { return { value: value, at: at }; });
+    if (shown.length > MOST_LEVELS) {
+      var half = Math.floor(MOST_LEVELS / 2);
+      shown = shown.slice(0, half).concat([{ more: made.length - 2 * half + 1 }], shown.slice(made.length - half + 1));
+    }
+    var ground = groundOf(ctx);
+    var lit = colors ? litBy(ctx, colors) : null;
+    var member = null;
+    var lv = null;
+    if (asPairs) {
+      var now = numberIn(colors.pool, ctx.merged);
+      var was = numberIn(colors.pool, ctx.inForce);
+      member = colors.members.filter(function (one) { return holds(now, one[0]); })[0] ||
+        colors.members.filter(function (one) { return holds(was, one[0]); })[0] || colors.members[0];
+      lv = levelsOf(colors, ctx.merged);
+    }
+    var sketchW = asPairs ? LEVEL_PAIR_W : asRings ? LEVEL_RING_SIDE : 0;
+    var sketchH = asPairs ? LEVEL_PAIR_H : asRings ? LEVEL_RING_SIDE : 0;
+    // A level's value as its setting's box shows it, a percent with its "%", a count bare (the
+    // key names the setting).
+    var settingRow = ctx.rows[stair.setting];
+    var valueWords = function (value) {
+      return settingRow && (settingRow.percent || settingRow.unit === "percent") ? figure(value, settingRow) + "%" :
+        figure(value, settingRow || { step: 0.01 });
+    };
+    var label = function (item) {
+      return item.more ? "+" + figure(item.more) + " " + words.more : valueWords(item.value);
+    };
+    var tileW = shown.reduce(function (most, item) {
+      return Math.max(most, ctx.measure(label(item), "num ink").w);
+    }, Math.max(sketchW, ctx.measure(words.floor, "").w, ctx.measure(words.hardest, "").w));
+    var avail = ctx.width - 2 * INSET;
+    var cols = Math.max(1, Math.floor((avail + LEVEL_GAP) / (tileW + LEVEL_GAP)));
+    if (tileW > avail) { tileW = avail; }
+    var y = INSET;
+    var clipped = false;
+    var stepOpen = want === stair.step;
+    var floorOpen = want === stair.floor;
+    for (var start = 0; start < shown.length; start += cols) {
+      var row = shown.slice(start, start + cols);
+      var ends = row.some(function (item) { return item.at === 0 || item.at === made.length - 1; });
+      row.forEach(function (item, column) {
+        var cx = INSET + column * (tileW + LEVEL_GAP) + tileW / 2;
+        var group = ctx.shape("g", { "class": "lv-tile" });
+        if (item.more) {
+          group.setAttribute("data-more", item.more);
+          var said = label(item);
+          var size = ctx.measure(said, "");
+          group.appendChild(ctx.text(cx - size.w / 2, y + Math.max(0, (sketchH - size.h) / 2), said, ""));
+          return;
+        }
+        group.setAttribute("data-level", item.value);
+        group.setAttribute("data-at", item.at);
+        if (item.at === 0) { group.setAttribute("data-floor", "1"); }
+        if (item.at === made.length - 1) { group.setAttribute("data-hardest", "1"); }
+        var gx = cx - sketchW / 2;
+        if (asPairs) {
+          var rect = svgNode("rect", { x: gx, y: y, width: sketchW, height: sketchH, "class": "pr-ground" });
+          if (ground) { rect.style.fill = ground; }
+          group.appendChild(rect);
+          [["odd", String(member[1]), 1], ["among", String(member[2]), item.value]].forEach(function (one, side) {
+            var swatch = swatchAt(colors, one[1], lv, Math.max(0, one[2]));
+            clipped = clipped || Boolean(swatch && swatch.clipped);
+            poolDisc(group, { cx: cx + (side === 0 ? -1 : 1) * sketchW / 4, cy: y + sketchH / 2,
+                              r: LEVEL_PAIR_DISC, "data-role": one[0] }, swatch, ground, false, false);
+          });
+        } else if (asRings) {
+          group.appendChild(svgNode("rect", { x: gx, y: y, width: sketchW, height: sketchH, "class": "lv-ground" }));
+          var n = clamp(Math.floor(item.value), 1, MOST_OBJECTS);
+          var r = n > 1 ? Math.min(LEVEL_RING_DISC, LEVEL_RING_R * Math.sin(Math.PI / n) * 0.8) : LEVEL_RING_DISC;
+          r = Math.max(r, 1.2);
+          for (var i = 0; i < n; i += 1) {
+            var angle = 2 * Math.PI * i / n;
+            group.appendChild(svgNode("circle", { cx: cx + LEVEL_RING_R * Math.cos(angle),
+                                                  cy: y + sketchH / 2 - LEVEL_RING_R * Math.sin(angle), r: r,
+                                                  "class": "lv-disc" }));
+          }
+        }
+        if (floorOpen && item.at === 0 && sketchW > 0) {
+          group.appendChild(svgNode("rect", { x: gx - 2.5, y: y - 2.5, width: sketchW + 5, height: sketchH + 5,
+                                              "class": "lv-frame " + (typed ? "draft" : "lv-open") }));
+        }
+        var text = label(item);
+        var cls = stepOpen || (floorOpen && item.at === 0) ? "num strong lv-open" : "num ink";
+        var size2 = ctx.measure(text, cls);
+        var ty = y + sketchH + (sketchH ? CAP_GAP : 0);
+        var made2 = ctx.text(cx - size2.w / 2, ty, text, cls);
+        made2.setAttribute("data-value", item.value);
+        group.appendChild(made2);
+        var end = item.at === 0 ? words.floor : item.at === made.length - 1 ? words.hardest : null;
+        if (end) {
+          var size3 = ctx.measure(end, "");
+          var tag = ctx.text(cx - size3.w / 2, ty + lineH + 1, end, "");
+          tag.setAttribute("data-end", item.at === 0 ? "floor" : "hardest");
+          group.appendChild(tag);
+        }
+      });
+      y += sketchH + (sketchH ? CAP_GAP : 0) + lineH + (ends ? lineH + 1 : 0) + LEVEL_GAP;
+    }
+    y -= LEVEL_GAP;
+    key.push({ plain: true, words: labelOf(ctx, stair.setting) + ": " + words.easiest_first.replace("{n}", figure(made.length)) });
+    if (asPairs) {
+      if (clipped || setClips(colors, lv)) { key.push(clipWords(ctx, colors, lv)); }
+      key.push({ plain: true, words: ctx.words.pairings.sketch });
+      key.push({ plain: true, wrap: true, words: ctx.words.approximate });
+    } else if (asRings) {
+      key.push({ plain: true, words: ctx.words.pairings.sketch });
+    }
+    if (typed) {
+      var before = levelsIn(ctx, stair, ctx.inForce);
+      if (before && before.length) {
+        key.push({ swatch: "force", wrap: true, words: ctx.words.timeline.in_force + ": " +
+          words.easiest_first.replace("{n}", figure(before.length)) + ", " +
+          valueWords(before[0]) + "\u2013" + valueWords(before[before.length - 1]) });
+      }
+    }
+    return { height: y + INSET, key: key, reads: reads };
+  }
+
   register("timeline", function (ctx) { return drawTimeline(ctx, false, "errors"); });
   register("timeline-catch", function (ctx) { return drawTimeline(ctx, true, "errors"); });
   register("allowance", function (ctx) { return drawTimeline(ctx, false, "allowance"); });
@@ -2548,12 +3156,17 @@ var WLX_DRAWINGS = (function () {
   register("fixation", drawFixation);
   register("pairings", drawPairings);
   register("brightness", drawBrightness);
+  register("shares", drawShares);
+  register("answers", drawAnswers);
+  register("staircase-rule", drawRule);
+  register("staircase-levels", drawLevels);
 
   return {
     VERSION: VERSION, SPARE: SPARE, CLEAR: CLEAR, LANES: LANES, LEAD_GAP: LEAD_GAP,
     PROFILE_BINS: PROFILE_BINS, UNCUT: UNCUT, NONAGING_DECAY: NONAGING_DECAY, FAR: FAR,
     register: register, registered: registered, draw: draw, place: place, figure: figure,
     profile: profile, ends: ends, CIRCLE_POINTS: CIRCLE_POINTS, cmOf: cmOf, degreesOf: degreesOf,
-    onCircleDeg: onCircleDeg, circle: circle, srgbHex: srgbHex
+    onCircleDeg: onCircleDeg, circle: circle, srgbHex: srgbHex, needed: needed, levels: levels,
+    STEPS_LIMIT: STEPS_LIMIT
   };
 })();

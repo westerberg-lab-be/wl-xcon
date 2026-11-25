@@ -55,6 +55,7 @@ from pathlib import PurePath
 
 from wl_xcon import health as _health
 from wl_xcon.actor import Actor, Member
+from wl_xcon.check import IN_PROPORTION as _IN_PROPORTION
 from wl_xcon.cli import _clock, _moment, _setup_words
 from wl_xcon.demoscreen import GAZE_EVERY_MS
 from wl_xcon.link import RECENT_OUTCOMES, ConditionRow, Counts, Idle, Question, Telemetry
@@ -4505,6 +4506,40 @@ DRAWING_WORDS = {
         "distractor": "distractor",
         "of_odd": "of the odd disc",
     },
+    # The shares', the answers counted's and the staircase's (Task 11): what a special trials
+    # group leaves normal (`NORMAL_REST`), what shares past 100 do (`check.IN_PROPORTION`, after
+    # how far past; Q5), and the walk of a staircase's rule, labeled as the example it is.
+    "normal": NORMAL_REST,
+    "past_100": "past 100 by {n}: " + _IN_PROPORTION,
+    "example": "an example",
+    # Their own words beside those: the shares' key; each bar's sentence ("at least 40 of the last
+    # 50", "fewer than 25 of the last 50"; `{w}` its window where no count meets it), the key's
+    # and the margin's (`{m}` its answers); the walk's axis, cells and rule; and the levels' ends,
+    # count (`{n}`), the levels not drawn, and where a step makes none.
+    "plan": {
+        "none": "none",
+        "cell": "each cell one trial in a hundred",
+        "at_least": "at least",
+        "fewer": "fewer than",
+        "of_last": "of the last",
+        "never": "no count of the last {w} meets it",
+        "right": "filled: the right answers the bar counts",
+        "bar": "marked: the bar's cell",
+        "band": "band: the margin, where a suggestion made still stands, {m} answers from the bar",
+        "harder": "harder",
+        "easier": "easier",
+        "right_cell": "filled: right",
+        "wrong_cell": "struck: wrong",
+        "harder_after": "one level harder after",
+        "easier_after": "one level easier after",
+        "right_row": "right in a row",
+        "wrong_row": "wrong in a row",
+        "floor": "floor",
+        "hardest": "hardest",
+        "more": "more",
+        "no_levels": "no levels at these values",
+        "easiest_first": "{n} levels, easiest first",
+    },
     "captions": {
         "timeline": "the trial, in seconds",
         "timeline-catch": "the catch trial, in seconds",
@@ -4949,6 +4984,45 @@ body.session-shut .session { display: none !important; }
 .drawings svg .pr-disc.pr-lit.pr-dash { stroke-dasharray: 3 2; }
 .drawings svg .pr-strike { stroke: var(--muted); stroke-width: 1; }
 .drawing .key .sw.sc-win { border: 1px dashed var(--muted); }
+/* The special trials' shares (§5.2, item 7): each kind's cells filled with its own pattern, the share
+   of ink in each falling from solid through holes, lines and dots, so each reads apart in grayscale;
+   the rest, normal search, an empty cell; the cells past 100 outlined; the share focused ringed teal. */
+.drawings svg .sh-ink, .drawings svg .sh-solid { fill: var(--ink); }
+.drawings svg .sh-paper { fill: var(--draw-soft); }
+.drawings svg .sh-cell { stroke: none; }
+.drawings svg .sh-cell.sh-normal { fill: var(--draw-soft); stroke: var(--hair); stroke-width: 1; }
+.drawings svg .sh-cell.sh-open { stroke: var(--accent); stroke-width: 1.5; }
+.drawings svg .sh-over { fill: none; stroke: var(--ink); stroke-width: 1; }
+.drawings svg .sh-over.sh-open { stroke: var(--accent); stroke-width: 1.5; }
+/* The answers counted (§5.2, item 8): the right answers a bar counts filled quietly up to its cell,
+   marked in ink (teal for the bar opened); the margin a band under its counts. */
+.drawings svg .an-empty { fill: var(--draw-soft); stroke: var(--hair); stroke-width: 1; }
+.drawings svg .an-right { fill: var(--muted); stroke: none; }
+.drawings svg .an-bar { fill: var(--ink); stroke: none; }
+.drawings svg .an-bar.an-open { fill: var(--accent); }
+.drawings svg .an-band { fill: var(--muted); stroke: none; }
+.drawings svg .an-band.an-open { fill: var(--accent); }
+.drawing .key .sw.an-right { background: var(--muted); }
+.drawing .key .sw.an-bar { background: var(--ink); }
+.drawing .key .sw.an-band { height: 3px; border: 0; border-radius: 0; background: var(--muted); vertical-align: 2px; }
+/* The staircase (§5.2, item 9): the example's levels as hairline rules, its walk in ink, right trials
+   filled, wrong ones struck through, the runs the opened count ends in teal; each level a sketch, its
+   value under it, the opened floor framed teal and the opened step's values teal. */
+.drawings svg .st-level { stroke: var(--hair); stroke-width: 1; }
+.drawings svg .st-walk { stroke: var(--ink); stroke-width: 1.5; fill: none; }
+.drawings svg .st-right { fill: var(--muted); stroke: none; }
+.drawings svg .st-wrong { fill: var(--draw-soft); stroke: var(--hair); stroke-width: 1; }
+.drawings svg .st-strike { stroke: var(--muted); stroke-width: 1; }
+.drawings svg .st-right.st-open { fill: var(--accent); }
+.drawings svg .st-wrong.st-open { stroke: var(--accent); stroke-width: 1.5; }
+.drawings svg .st-step { stroke: var(--hair); stroke-width: 1; }
+.drawings svg .st-step.st-open { stroke: var(--accent); }
+.drawing .key .sw.st-right { background: var(--muted); }
+.drawing .key .sw.st-wrong { background: linear-gradient(to top right, var(--draw-soft) 45%, var(--muted) 45% 55%, var(--draw-soft) 55%); }
+.drawings svg .lv-ground { fill: var(--draw-soft); stroke: var(--hair); stroke-width: 1; }
+.drawings svg .lv-disc { fill: var(--ink); stroke: none; }
+.drawings svg .lv-frame.lv-open { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.drawings svg text.lv-open { fill: var(--accent); }
 .drawing .key .sw.sc-band, .drawing .key .sw.sc-mask { background: var(--draw-fill); }
 .drawing .key .sw.sc-dir { height: 0; border: 0; border-top: 1.5px solid var(--muted); border-radius: 0; vertical-align: 3px; }
 /* A minimum height per kind, once drawn (§5.6: "keeps the editor's top still"), display choices; a
@@ -9284,13 +9358,19 @@ _PAGE_SCRIPT = """
     var made = mergedFor(values);
     var focused = document.activeElement;
     var focus = focused && shown.contains(focused) && focused.getAttribute("data-param") || name;
+    // The settings the opened box holds (a group's members), so a kind can light a group's part.
+    var members = [];
+    Array.prototype.forEach.call(shown.querySelectorAll("[data-param]"), function (field) {
+      var one = field.getAttribute("data-param");
+      if (members.indexOf(one) === -1) { members.push(one); }
+    });
     var said = JSON.stringify([desc ? desc.key : null, desc ? desc.version : null, name, focus, width,
                                made, fontLoads, WLX_DRAWINGS.registered(), lookAnswered]);
     if (pane.wlxSaid === said) { return; }
     var drew = WLX_DRAWINGS.draw(pane, {
       desc: desc, merged: made.merged, inForce: made.inForce, rows: rows, drafted: made.drafted,
-      refusedDrafts: made.refused, opened: name, focus: focus, words: DRAWING_WORDS, width: width,
-      fonts: fontLoads, answers: lookAnswers
+      refusedDrafts: made.refused, opened: name, focus: focus, members: members, words: DRAWING_WORDS,
+      width: width, fonts: fontLoads, answers: lookAnswers
     });
     wantLooks(root.id, drew && drew.asks ? drew.asks : []);
     pane.wlxSaid = said;

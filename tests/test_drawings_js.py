@@ -401,3 +401,69 @@ def test_srgb_matches_photometry_srgb_hex(bare):
     assert wrong == []
     assert len(cases) == 4 * 5 * 3 and unmoved == 4 * 2 * 3
     assert {got["clipped"] for got in said} == {True, False}
+
+
+def _met(bar: float, window: int, right: int) -> bool:
+    """**Whether `right` of `window` answers meet `bar`, by the scheduler's own comparison**:
+    `Scheduler._met_up` called on a stand-in that holds only what it reads (a confirmed
+    progression, not still, a criterion `(bar, window)`, a window as long, and `bar(move)` giving
+    `right` of `window`), so the test holds the port to the scheduler's code, not to a copy."""
+    from types import SimpleNamespace
+
+    from wl_xcon.scheduler import MOVE_UP, Scheduler
+
+    held = SimpleNamespace(_confirming=True, _still=False, block=SimpleNamespace(criterion=(bar, window)),
+                           _up=SimpleNamespace(maxlen=window), _criterion=(bar, window),
+                           bar=lambda move: (right, window, True))
+    return Scheduler._met_up(held, MOVE_UP) is not None
+
+
+def test_needed_matches_the_schedulers_rule(bare):
+    """§5.2, item 8 (the plan's Task 11): the bar's cell is the least count of right answers in a
+    full window that the scheduler finds meets the bar (`Scheduler._met_up`, `right / of >=
+    proportion`), and one past the window where none does; and a move back's comparison
+    (`suggestion`, `right / of < proportion`) holds for exactly the counts below it. Every bar
+    from 0 to 1 by 0.01 (as k / 100 and as k * 0.01, which differ in their last bits) by windows
+    of 1, 2, 3, 7, 50, 199 and 200 answers (`move_up_window`'s whole range's ends and between)."""
+    bars = sorted({k / 100 for k in range(101)} | {k * 0.01 for k in range(101)})
+    windows = (1, 2, 3, 7, 50, 199, 200)
+
+    got = bare.evaluate("([bars, windows]) => bars.map((bar) => windows.map((window) => "
+                        "WLX_DRAWINGS.needed(bar, window)))", [bars, windows])
+
+    want = [[next((right for right in range(window + 1) if _met(bar, window, right)), window + 1)
+             for window in windows] for bar in bars]
+    assert len(bars) > 101
+    assert got == want
+    for bar, row in zip(bars, got):
+        for window, need in zip(windows, row):
+            assert all((right / window < bar) == (right < need) for right in range(window + 1)), (bar, window)
+    assert bare.evaluate("[WLX_DRAWINGS.needed(1.5, 50), WLX_DRAWINGS.needed(0.8, 0), "
+                         "WLX_DRAWINGS.needed(null, 50)]") == [51, None, None]
+
+
+def test_levels_match_steps(bare):
+    """§5.2, item 9 (the plan's Task 11): a staircase's levels in the page are `task.Steps.levels`'
+    to the last bit: the fade-in's (to 1.0) and the crowd's (to 12) from floors 0, 0.1 and 1 at
+    steps 0.05, 0.1 and 1, each whole and not, and where Python refuses (a step of 0, below 0, or
+    one making more than `STEPS_LIMIT` levels) the page has none."""
+    from wl_xcon.task import STEPS_LIMIT, Steps
+
+    cases = [(floor, end, step, whole) for end in (1.0, 12) for floor in (0, 0.1, 1)
+             for step in (0.05, 0.1, 1) for whole in (False, True)]
+    cases += [(0.1, 1.0, 0, False), (0.1, 1.0, -0.1, False), (0, 12, 1e-4, True), (0, 1.0, 1e-3, False)]
+
+    def python(floor, end, step, whole):
+        try:
+            return list(Steps(floor, end, 1).levels(step, whole=whole, start=floor))
+        except ValueError:
+            return None
+
+    got = bare.evaluate("(cases) => cases.map(([floor, end, step, whole]) => "
+                        "WLX_DRAWINGS.levels(floor, end, step, whole))", [list(case) for case in cases])
+
+    wrong = [(case, mine, python(*case)) for case, mine in zip(cases, got) if mine != python(*case)]
+    assert wrong == []
+    assert bare.evaluate("WLX_DRAWINGS.STEPS_LIMIT") == STEPS_LIMIT
+    assert sum(1 for mine in got if mine is None) == 4
+    assert any(mine and any(level != round(level) for level in mine) for mine in got)

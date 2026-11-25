@@ -6967,6 +6967,15 @@ STRESS_DRAFTS: dict[str, dict] = {
     "distractor_fraction 1.0": {"distractor_fraction": "100"},
     "distractor_fraction 0": {"distractor_fraction": "0"},
     "color_luminance 80": {"color_luminance": "80"},
+    # Task 11's, the shares', the answers counted's and the staircase's: every special kind at 30%
+    # (120 in all: 20 cells drawn past the grid, the words of what past 100 does); the window to
+    # move up at its longest, 200 answers; the crowd stepping one disc from one (twelve rings);
+    # and the fade-in at its finest step, 5% (nineteen brightness pairs).
+    "every share 30": {"target_absent_percent": "30", "odd_place_empty_percent": "30",
+                       "distractor_alone_percent": "30", "odd_one_alone_percent": "30"},
+    "move_up_window 200": {"move_up_window": "200"},
+    "crowd_step 1 crowd_floor 1": {"crowd_step": "1", "crowd_floor": "1"},
+    "fade_in_step 0.05": {"fade_in_step": "5"},
 }
 
 #: The sizes the polish test runs at: the trainer's laptop widths (`WIDTHS`) and a phone's.
@@ -8516,4 +8525,401 @@ def test_the_brightness_pair_says_each_cd_m2(rig, tmp_path):
     assert shown["among"]["disc"]["srgb"] == _pool_hex("red", 15.0, 0.5)
     assert web.DRAWING_WORDS["not_sent"] in _colored(page, "brightness")["caption"]
     assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    assert rig.dispatch.seen == []
+
+
+
+# --- Kinds 7, 8 and 9: the shares, the answers counted, the staircase (the plan's Task 11) ------
+
+#: **A drawing of kinds 7 to 9, as the tests read it**: each cell of the shares' grid and past it,
+#: the legend's lines, the answers' rows and their cells, the walk's trials and texts, and the
+#: levels' tiles.
+_PLANNED = """([root, kind]) => {
+  const figure = document.querySelector(root + ' > .editing > .drawings > figure.drawing[data-kind="' + kind + '"]');
+  if (!figure) { return null; }
+  const svg = figure.querySelector(':scope > svg');
+  const all = (selector, from) => Array.from((from || svg).querySelectorAll(selector));
+  const at = (node, name) => node.getAttribute(name);
+  return {
+    caption: figure.querySelector('figcaption').textContent,
+    height: Number(at(svg, 'height')),
+    grid: all('rect.sh-cell[data-cell]').map((cell) => ({ cell: Number(at(cell, 'data-cell')),
+      share: at(cell, 'data-share'), pattern: at(cell, 'data-pattern'), cls: at(cell, 'class') })),
+    over: all('rect.sh-over[data-over]').map((cell) => ({ cell: Number(at(cell, 'data-over')),
+      share: at(cell, 'data-share') })),
+    legend: all('text[data-legend]').map((text) => [at(text, 'data-legend'), text.textContent]),
+    past: all('text[data-past]').map((text) => text.textContent).join(' '),
+    rows: all('g.an-row').map((g) => ({ move: at(g, 'data-move'), needed: Number(at(g, 'data-needed')),
+      window: Number(at(g, 'data-window')), band: at(g, 'data-band'),
+      says: all('text[data-says]', g).map((text) => text.textContent).join(' '),
+      cells: all('rect[data-cell]', g).map((cell) => at(cell, 'class')),
+      bar: all('rect[data-bar]', g).map((cell) => Number(at(cell, 'data-cell'))),
+      bands: all('rect.an-band', g).map((band) => at(band, 'class')),
+      force: all('rect.force[data-force]', g).map((cell) => Number(at(cell, 'data-force'))) })),
+    example: all('text[data-example]').map((text) => text.textContent),
+    trials: all('rect[data-trial]').map((cell) => ({ right: at(cell, 'data-right') === '1',
+      level: Number(at(cell, 'data-level')), stepped: at(cell, 'data-stepped'), cls: at(cell, 'class') })),
+    tiles: all('g.lv-tile[data-level]').map((g) => ({ level: Number(at(g, 'data-level')),
+      floor: at(g, 'data-floor') === '1', hardest: at(g, 'data-hardest') === '1',
+      value: (g.querySelector('text[data-value]') || {}).textContent,
+      valueCls: g.querySelector('text[data-value]') ? at(g.querySelector('text[data-value]'), 'class') : null,
+      end: (g.querySelector('text[data-end]') || {}).textContent || null,
+      discs: all('circle', g).map((disc) => ({ role: at(disc, 'data-role'), srgb: at(disc, 'data-srgb') })),
+      frame: g.querySelector('rect.lv-frame') ? at(g.querySelector('rect.lv-frame'), 'class') : null })),
+    more: all('g.lv-tile[data-more]').map((g) => Number(at(g, 'data-more'))),
+  };
+}"""
+
+
+def _planned(page, kind: str, root: str = "#params") -> dict:
+    return page.evaluate(_PLANNED, [root, kind])
+
+
+def _training_tab(page) -> None:
+    page.click('label[for="t-training"]')
+    page.wait_for_selector("#training-params .box", state="attached")
+
+
+#: The pop-out's special kinds' shares, in the order its description gives them.
+_SHARES = ("target_absent_percent", "odd_place_empty_percent", "distractor_alone_percent",
+           "odd_one_alone_percent")
+
+
+def _type_shares(page, values: dict) -> None:
+    """Type each share into its field in the special trials' box, the box opened already."""
+    for name, value in values.items():
+        page.fill(f'#params .box[data-card="Special trials"] input[data-param="{name}"]', value)
+
+
+def test_shares_fill_a_ten_by_ten_grid_with_normal_search_the_rest(rig, tmp_path):
+    """§5.2, item 7: the special trials' shares are a 10 x 10 grid, a cell a percent, each kind's
+    cells in the description's order and the rest "normal search" (`NORMAL_REST`), said as the box
+    says its remainder (`_rest_said`): all 100 normal in force; with 10% target absent and 5% odd
+    place empty drafted, cells 1-10 and 11-15 theirs, 85 normal, nothing past the grid; the share
+    focused ringed teal; nothing sent."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "Special trials")
+
+    shown = _planned(page, "shares")
+    assert [cell["cell"] for cell in shown["grid"]] == list(range(1, 101))
+    assert {cell["share"] for cell in shown["grid"]} == {""}
+    assert ["", f"100 {web.NORMAL_REST}"] in shown["legend"]
+    assert shown["over"] == [] and shown["past"] == ""
+
+    before = _pane_state(page)["drawn"]
+    _type_shares(page, {"target_absent_percent": "10", "odd_place_empty_percent": "5"})
+    _until(page, "document.querySelectorAll('#params figure.drawing[data-kind=\"shares\"] "
+                 "rect.sh-cell[data-share=\"odd_place_empty_percent\"]').length === 5")
+    assert _pane_state(page)["drawn"] > before
+    shown = _planned(page, "shares")
+    owners = [cell["share"] for cell in shown["grid"]]
+    assert owners == ["target_absent_percent"] * 10 + ["odd_place_empty_percent"] * 5 + [""] * 85
+    assert len({cell["pattern"] for cell in shown["grid"] if cell["share"]}) == 2
+    assert ["", web._rest_said(15)] in shown["legend"] and web._rest_said(15) == f"85 {web.NORMAL_REST}"
+    legend = dict(shown["legend"])
+    assert legend["target_absent_percent"].endswith(" 10%") and legend["odd_place_empty_percent"].endswith(" 5%")
+    focused = [cell for cell in shown["grid"] if "sh-open" in cell["cls"]]
+    assert focused and {cell["share"] for cell in focused} == {"odd_place_empty_percent"}
+    assert shown["over"] == [] and shown["past"] == ""
+    assert web.DRAWING_WORDS["not_sent"] in shown["caption"]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    assert rig.dispatch.seen == []
+
+
+def test_shares_past_100_draw_the_overflow(rig, tmp_path):
+    """§5.2, item 7, Q5 ("Draw the overflow"): every kind at 30% makes 120: the 100 cells filled in
+    order (30, 30, 30, then 10 of the last kind), none normal, and the 20 past them drawn as
+    outlined cells beyond the grid (101 to 120, the last kind's), with "past 100 by 20: " and what
+    shares past 100 do (`check.IN_PROPORTION`), word for word."""
+    from wl_xcon.check import IN_PROPORTION
+
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "Special trials")
+    _type_shares(page, {name: "30" for name in _SHARES})
+    _until(page, "document.querySelectorAll('#params figure.drawing[data-kind=\"shares\"] "
+                 "rect.sh-over[data-over]').length === 20")
+
+    shown = _planned(page, "shares")
+    owners = [cell["share"] for cell in shown["grid"]]
+    assert len(owners) == 100
+    assert owners == [_SHARES[0]] * 30 + [_SHARES[1]] * 30 + [_SHARES[2]] * 30 + [_SHARES[3]] * 10
+    assert [cell["cell"] for cell in shown["over"]] == list(range(101, 121))
+    assert {cell["share"] for cell in shown["over"]} == {_SHARES[3]}
+    assert shown["past"] == "past 100 by 20: " + IN_PROPORTION
+    assert web.DRAWING_WORDS["past_100"] == "past 100 by {n}: " + IN_PROPORTION
+    assert ["", f"none {web.NORMAL_REST}"] in shown["legend"]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    assert rig.dispatch.seen == []
+
+
+def _png_gray(png: bytes) -> float:
+    """**The mean gray of a PNG screenshot**, 0 (black) to 1 (white): Rec. 601 luma of each pixel's
+    8-bit sRGB values, averaged. Decoded here, by the PNG standard's filters, so the test needs no
+    imaging library: 8-bit RGB or RGBA, not interlaced, as the browser writes it."""
+    import struct
+    import zlib
+
+    assert png[:8] == b"\x89PNG\r\n\x1a\n"
+    at, data, width = 8, b"", 0
+    while at < len(png):
+        length, kind = struct.unpack(">I4s", png[at:at + 8])
+        body = png[at + 8:at + 8 + length]
+        if kind == b"IHDR":
+            width, height, depth, color, _, _, laced = struct.unpack(">IIBBBBB", body)
+            assert depth == 8 and color in (2, 6) and not laced, (depth, color, laced)
+            channels = 4 if color == 6 else 3
+        elif kind == b"IDAT":
+            data += body
+        at += 12 + length
+    raw = zlib.decompress(data)
+    stride = width * channels
+    rows, prior, total = [], bytearray(stride), 0.0
+    for y in range(height):
+        kind, line = raw[y * (stride + 1)], bytearray(raw[y * (stride + 1) + 1:(y + 1) * (stride + 1)])
+        for x in range(stride):
+            left = line[x - channels] if x >= channels else 0
+            up = prior[x]
+            corner = prior[x - channels] if x >= channels else 0
+            if kind == 1:
+                line[x] = (line[x] + left) & 255
+            elif kind == 2:
+                line[x] = (line[x] + up) & 255
+            elif kind == 3:
+                line[x] = (line[x] + (left + up) // 2) & 255
+            elif kind == 4:
+                guess = left + up - corner
+                near = min((abs(guess - left), 0, left), (abs(guess - up), 1, up),
+                           (abs(guess - corner), 2, corner))[2]
+                line[x] = (line[x] + near) & 255
+        for x in range(0, stride, channels):
+            total += (0.299 * line[x] + 0.587 * line[x + 1] + 0.114 * line[x + 2]) / 255
+        rows.append(line)
+        prior = line
+    return total / (width * height)
+
+
+def test_share_fills_differ_in_grayscale(rig, tmp_path):
+    """§5.2, item 7, "each kind with its own fill and pattern": every special kind's cells, and the
+    normal search's, read apart in grayscale as the browser draws them -- each cell's inside
+    screenshot and its mean gray at least 0.08 from every other's, in light and in dark -- each
+    kind with a pattern of its own, and no cell in the lab's magenta."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "Special trials")
+    _type_shares(page, {name: "10" for name in _SHARES})
+    _until(page, "document.querySelectorAll('#params figure.drawing[data-kind=\"shares\"] "
+                 "rect.sh-cell[data-share=\"odd_one_alone_percent\"]').length === 10")
+    page.evaluate("() => document.activeElement && document.activeElement.blur()")
+    shown = _planned(page, "shares")
+    patterns = {cell["share"]: cell["pattern"] for cell in shown["grid"] if cell["share"]}
+    assert sorted(patterns) == sorted(_SHARES) and len(set(patterns.values())) == 4
+
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        _frames_pass(page)
+        boxes = page.evaluate("""() => {
+          const svg = document.querySelector('#params figure.drawing[data-kind="shares"] > svg');
+          const first = {};
+          svg.querySelectorAll('rect.sh-cell[data-cell]').forEach((cell) => {
+            const name = cell.getAttribute('data-share');
+            if (!(name in first)) {
+              const r = cell.getBoundingClientRect();
+              first[name] = { x: r.left + 3, y: r.top + 3, width: r.width - 6, height: r.height - 6 };
+            }
+          });
+          const colors = Array.from(svg.querySelectorAll('*')).map((node) => {
+            const style = getComputedStyle(node);
+            return [style.fill, style.stroke];
+          }).flat();
+          return { first: first, magenta: colors.filter((c) => /201, 24, 123|214, 87, 156/.test(c)) };
+        }""")
+        assert boxes["magenta"] == [], scheme
+        assert sorted(boxes["first"]) == sorted(("",) + _SHARES), scheme
+        grays = {}
+        for name, clip in boxes["first"].items():
+            page.mouse.move(0, 0)
+            grays[name] = _png_gray(page.screenshot(clip=clip, type="png"))
+        names = sorted(grays)
+        apart = [(a, b, round(abs(grays[a] - grays[b]), 3)) for at, a in enumerate(names)
+                 for b in names[at + 1:] if abs(grays[a] - grays[b]) < 0.08]
+        assert apart == [], (scheme, grays)
+    page.emulate_media(color_scheme="light")
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+
+
+def test_answers_counted_marks_the_bars_cell(rig, tmp_path):
+    """§5.2, item 8: each bar's window as cells, the bar's cell marked by the scheduler's rule
+    (`WLX_DRAWINGS.needed`): to move up "at least 40 of the last 50" at 80% of 50 (cells 1-39
+    the right answers before it, 41-50 empty), to move back "fewer than 25 of the last 50" at 50%;
+    the opened bar's cell teal; the window drafted at 200, 200 cells and the bar's cell 160, the one
+    in force (40) a quiet dashed outline."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _training_tab(page)
+    _open_drawn(page, "Move up", "#training-params")
+
+    rows = {row["move"]: row for row in _planned(page, "answers", "#training-params")["rows"]}
+    assert sorted(rows) == ["back", "up"], rows
+    up, back = rows["up"], rows["back"]
+    assert (up["needed"], up["window"], len(up["cells"]), up["bar"]) == (40, 50, 50, [40])
+    assert up["cells"][:39] == ["an-right"] * 39 and up["cells"][40:] == ["an-empty"] * 10
+    assert "an-open" in up["cells"][39]
+    assert up["says"].endswith("80%: at least 40 of the last 50"), up["says"]
+    assert (back["needed"], back["window"], back["bar"]) == (25, 50, [25])
+    assert back["says"].endswith("50%: fewer than 25 of the last 50"), back["says"]
+    assert "an-open" not in back["cells"][24]
+
+    # Filling a field focuses it first, which may redraw before the value lands: wait on the count.
+    page.fill('#training-params .box[data-card="Move up"] input[data-param="move_up_window"]', "200")
+    _until(page, "(() => { const row = document.querySelector('#training-params figure.drawing"
+                 "[data-kind=\"answers\"] g.an-row[data-move=\"up\"]'); "
+                 "return !!row && row.getAttribute('data-window') === '200'; })()")
+    up = next(row for row in _planned(page, "answers", "#training-params")["rows"] if row["move"] == "up")
+    assert (up["needed"], up["window"], len(up["cells"]), up["bar"], up["force"]) == (160, 200, 200, [160], [40])
+    assert up["says"].endswith("at least 160 of the last 200"), up["says"]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#training-params") == []
+    assert rig.dispatch.seen == []
+
+
+def test_the_margin_is_a_band(rig, tmp_path):
+    """§5.2, item 8, "the margin as a band": the suggestion margin's answers under the counts a
+    suggestion standing still holds at (`Scheduler.holds`): 3 below the bar to move up (37-39)
+    and 3 from the bar to move back (25-27), teal with the margin opened; drafted at 5, 35-39 and
+    25-29; drafted at 0, no band."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _training_tab(page)
+    _open_drawn(page, "suggestion_margin", "#training-params")
+
+    def rows():
+        return {row["move"]: row for row in _planned(page, "answers", "#training-params")["rows"]}
+
+    shown = rows()
+    assert sorted(shown) == ["back", "up"], shown
+    assert (shown["up"]["band"], shown["back"]["band"]) == ("37 39", "25 27")
+    assert shown["up"]["bands"] == ["an-band an-open"] * 3 and len(shown["back"]["bands"]) == 3
+    field = '#training-params .box[data-card="suggestion_margin"] input[data-param="suggestion_margin"]'
+    for typed, up, back in (("5", "35 39", "25 29"), ("0", None, None)):
+        before = _pane_state(page, "#training-params")["drawn"]
+        page.fill(field, typed)
+        _until_drawn(page, "suggestion_margin", before, "#training-params")
+        shown = rows()
+        assert (shown["up"]["band"], shown["back"]["band"]) == (up, back), typed
+        assert len(shown["up"]["bands"]) == (0 if up is None else 5), typed
+    assert page.evaluate(_DRAWING_OVERLAPS, "#training-params") == []
+    assert rig.dispatch.seen == []
+
+
+def test_the_staircase_levels_run_floor_to_hardest(rig, tmp_path):
+    """§5.2, item 9: a staircase's levels from its floor to its hardest, `task.Steps.levels`' own:
+    the fade-in's ten (10% to 100% by 10%) as brightness pairs, each distractor at its level of the
+    odd disc's brightness (`photometry.srgb_hex`'s swatch), the floor's framed teal with the floor
+    opened; at a 5% step nineteen, every value teal with the step opened; the crowd's from 4 to 12
+    discs as tiny rings of that many, from 1 with the floor drafted at 1."""
+    from wl_xcon.task import Steps
+
+    made = _described(tmp_path)
+    values = {row.name: row.value for row in made.params}
+    _show(rig, made)
+    page = rig.browser_page()
+    _sign_in(page)
+    _training_tab(page)
+    _open_drawn(page, "fade_in_floor", "#training-params")
+
+    def tiles():
+        return _planned(page, "staircase-levels", "#training-params")["tiles"]
+
+    shown = tiles()
+    want = list(Steps(values["fade_in_floor"], 1.0, 1).levels(values["fade_in_step"], start=values["fade_in_floor"]))
+    assert [tile["level"] for tile in shown] == want and len(want) == 10
+    assert (shown[0]["floor"], shown[-1]["hardest"], shown[0]["end"], shown[-1]["end"]) == (True, True, "floor", "hardest")
+    assert [tile["value"] for tile in shown][:2] == ["10%", "20%"] and shown[-1]["value"] == "100%"
+    assert shown[0]["frame"] is not None and "lv-open" in shown[0]["frame"]
+    assert all(tile["frame"] is None for tile in shown[1:])
+    lum = values["color_luminance"]
+    for tile in shown:
+        roles = {disc["role"]: disc["srgb"] for disc in tile["discs"]}
+        assert roles == {"odd": _pool_hex("blue", lum, 1.0), "among": _pool_hex("red", lum, tile["level"])}, tile
+
+    _open_drawn(page, "fade_in_step", "#training-params")
+    before = _pane_state(page, "#training-params")["drawn"]
+    page.fill('#training-params .box[data-card="fade_in_step"] input[data-param="fade_in_step"]', "5")
+    _until_drawn(page, "fade_in_step", before, "#training-params")
+    shown = tiles()
+    want = list(Steps(values["fade_in_floor"], 1.0, 1).levels(0.05, start=values["fade_in_floor"]))
+    assert [tile["level"] for tile in shown] == want and len(want) == 19
+    assert all("lv-open" in tile["valueCls"] for tile in shown)
+
+    _open_drawn(page, "crowd_floor", "#training-params")
+    shown = tiles()
+    assert [tile["level"] for tile in shown] == list(range(int(values["crowd_floor"]), 13))
+    assert all(len(tile["discs"]) == tile["level"] for tile in shown)
+    before = _pane_state(page, "#training-params")["drawn"]
+    page.fill('#training-params .box[data-card="crowd_floor"] input[data-param="crowd_floor"]', "1")
+    _until_drawn(page, "crowd_floor", before, "#training-params")
+    shown = tiles()
+    assert [tile["level"] for tile in shown] == list(range(1, 13))
+    assert [len(tile["discs"]) for tile in shown] == list(range(1, 13))
+    assert "draft" in shown[0]["frame"]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#training-params") == []
+    assert rig.dispatch.seen == []
+
+
+def test_the_example_walk_is_labeled_an_example(rig, tmp_path):
+    """§5.2, item 9, "an example walk of the rule, labeled as an example": the staircase's counts
+    walked as `down` right twice, `up` wrong, `down` right again, each trial's level as the run's
+    own staircase steps it (`taskd._Climb.step`, over three levels), and the words "an example";
+    the right runs teal with the count to step harder opened; drafted at 2 right and 2 wrong,
+    walked again."""
+    from wl_xcon.task import RIGHT, STAIRCASE_FAILURES, Outcome, Staircase
+    from wl_xcon.taskd import _Climb
+
+    right, wrong = next(iter(RIGHT)), sorted(STAIRCASE_FAILURES, key=lambda one: one.value)[0]
+    assert isinstance(right, Outcome)
+
+    def walked(down, up):
+        answers = [True] * down * 2 + [False] * up + [True] * down
+        climb = _Climb(Staircase("set_size", (1, 2, 3), down, up), 0)
+        levels = []
+        for answer in answers:
+            climb.step(right if answer else wrong, True)
+            levels.append(climb.level)
+        return answers, levels
+
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _training_tab(page)
+    _open_drawn(page, "Staircase", "#training-params")
+
+    for typed in (None, ("2", "2")):
+        if typed:
+            before = _pane_state(page, "#training-params")["drawn"]
+            for name, value in zip(("staircase_down", "staircase_up"), typed):
+                page.fill(f'#training-params .box[data-card="Staircase"] input[data-param="{name}"]', value)
+            _until(page, "document.querySelectorAll('#training-params figure.drawing[data-kind=\"staircase-rule\"] "
+                         "rect[data-trial]').length === 8")
+            assert _pane_state(page, "#training-params")["drawn"] > before
+        shown = _planned(page, "staircase-rule", "#training-params")
+        down, up = (3, 1) if typed is None else (2, 2)
+        answers, levels = walked(down, up)
+        assert shown["example"] == [web.DRAWING_WORDS["example"]] == ["an example"]
+        assert [trial["right"] for trial in shown["trials"]] == answers
+        assert [trial["level"] for trial in shown["trials"]] == levels
+        assert [trial["stepped"] for trial in shown["trials"]].count("harder") == 3
+        assert [trial["stepped"] for trial in shown["trials"]].count("easier") == 1
+    focused = page.evaluate("() => document.activeElement && document.activeElement.getAttribute('data-param')")
+    opened = [trial for trial in shown["trials"] if "st-open" in trial["cls"]]
+    assert opened and {trial["right"] for trial in opened} == {focused == "staircase_down"}
+    assert page.evaluate(_DRAWING_OVERLAPS, "#training-params") == []
     assert rig.dispatch.seen == []

@@ -130,6 +130,12 @@ scaled by the draft's luminance and fraction and encoded by `WLX_DRAWINGS.srgbHe
 `photometry.srgb_hex` in both engines. Where any hue of the set leaves what the sRGB standard shows at
 that luminance, `photometry.realize` would make the whole set paler together (or refuse), so the page's
 clipped swatches are only near and the drawing's key says so.
+**The shares, the answers counted and the staircase** (Task 11) carry two more ports, each held to
+its Python in both engines: `WLX_DRAWINGS.needed`, the least right answers of a window meeting a bar
+by the scheduler's own comparison (`Scheduler._met_up`, called in the test), and
+`WLX_DRAWINGS.levels`, `task.Steps.levels` to the last bit. Which staircase levels are whole is read
+from the description's arrays (`check._whole_numbers`' rule); the opened box's settings reach the
+kinds as `members`, so a group opened with no field focused lights its own part.
 
 Welfare-critical modules requiring human review: reward scheduling and per-delivery limits,
 fluid and session-duration accounting (a fluid **floor**, an out-of-cage **ceiling**),
