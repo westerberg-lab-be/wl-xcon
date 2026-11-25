@@ -2545,14 +2545,15 @@ var WLX_DRAWINGS = (function () {
 
   // Display choices (the design's section 7), not task numbers: a share's cell and the gap
   // between cells; the legend's swatch, its gap from the grid, and the narrowest legend column
-  // kept beside the grid; the most cells past 100 drawn (the words say the whole of it).
+  // kept beside the grid; the gap that sets the cells past 100 apart, its rule in the middle; the
+  // most cells past 100 drawn (the words say the whole of it).
   var GRID = 10;
   var CELL = 14;
   var CELL_GAP = 2;
   var SWATCH = 12;
   var LEGEND_GAP = 16;
   var LEGEND_MIN = 170;
-  var OVER_GAP = 8;
+  var OVER_GAP = 16;
   var MOST_OVER = 300;
   // Each special kind's fill and pattern, in the description's order (section 5.2, item 7):
   // the share of ink in each falls from solid through holes, lines and dots, so each reads apart
@@ -2644,6 +2645,9 @@ var WLX_DRAWINGS = (function () {
     var bottom = y0 + GRID * pitch - CELL_GAP;
     var over = cells.slice(GRID * GRID);
     if (over.length) {
+      // The cells past 100 stand apart from the grid: a hairline rule across it, in the gap between.
+      var ruleY = bottom + OVER_GAP / 2;
+      ctx.shape("line", { x1: x0, y1: ruleY, x2: x0 + gridW, y2: ruleY }, "sh-rule");
       var top = bottom + OVER_GAP;
       over.forEach(function (index, n) {
         var ox = x0 + (n % GRID) * pitch;

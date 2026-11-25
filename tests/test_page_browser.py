@@ -8923,3 +8923,54 @@ def test_the_example_walk_is_labeled_an_example(rig, tmp_path):
     assert opened and {trial["right"] for trial in opened} == {focused == "staircase_down"}
     assert page.evaluate(_DRAWING_OVERLAPS, "#training-params") == []
     assert rig.dispatch.seen == []
+
+
+def test_the_overflow_reads_apart_from_normal_search(rig, tmp_path):
+    """§5.2, item 7, Q5: the cells past 100 are unmistakable beside normal search's -- a dashed
+    outline in a color no normal-search cell uses, in light and in dark, its legend swatch drawn the
+    same -- and set apart from the 10 x 10 grid by a rule in a visible gap."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "Special trials")
+    _type_shares(page, {name: "30" for name in _SHARES[:3]})
+    page.fill('#params .box[data-card="Special trials"] input[data-param="odd_one_alone_percent"]', "0")
+    _type_shares(page, {"target_absent_percent": "50"})
+    _until(page, "document.querySelectorAll('#params figure.drawing[data-kind=\"shares\"] "
+                 "rect.sh-over[data-over]').length === 10")
+    looks = """() => {
+      const svg = document.querySelector('#params figure.drawing[data-kind="shares"] > svg');
+      const look = (node) => { const s = getComputedStyle(node);
+        return { stroke: s.stroke, dash: s.strokeDasharray, fill: s.fill }; };
+      const box = (node) => node.getBoundingClientRect();
+      const grid = Array.from(svg.querySelectorAll('rect.sh-cell[data-cell]'));
+      const over = Array.from(svg.querySelectorAll('rect.sh-over[data-over]'));
+      const rule = svg.querySelector('line.sh-rule');
+      return {
+        over: over.map(look), normal: look(svg.querySelector('rect.sh-normal[data-swatch]')),
+        overSwatch: look(svg.querySelector('rect.sh-over[data-swatch="over"]')),
+        normalCells: grid.filter((cell) => cell.getAttribute('data-share') === '').map(look),
+        gap: Math.min(...over.map((cell) => box(cell).top)) - Math.max(...grid.map((cell) => box(cell).bottom)),
+        rule: rule ? { top: box(rule).top, bottom: box(rule).bottom } : null,
+        gridBottom: Math.max(...grid.map((cell) => box(cell).bottom)),
+        overTop: Math.min(...over.map((cell) => box(cell).top)),
+      };
+    }"""
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        _frames_pass(page)
+        seen = page.evaluate(looks)
+        assert seen["normalCells"] == [], scheme  # 120 in all: no normal cell in the grid
+        normal = seen["normal"]
+        assert normal["dash"] in ("none", ""), (scheme, normal)
+        for one in seen["over"] + [seen["overSwatch"]]:
+            assert one["dash"] not in ("none", ""), (scheme, one)
+            assert one["stroke"] != normal["stroke"], (scheme, one, normal)
+        assert seen["overSwatch"] == seen["over"][0], scheme
+        assert seen["gap"] >= 10, (scheme, seen["gap"])
+        assert seen["rule"] is not None, scheme
+        assert seen["gridBottom"] < seen["rule"]["top"] and seen["rule"]["bottom"] < seen["overTop"], (scheme, seen)
+    page.emulate_media(color_scheme="light")
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    assert rig.dispatch.seen == []

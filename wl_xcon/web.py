@@ -4986,13 +4986,15 @@ body.session-shut .session { display: none !important; }
 .drawing .key .sw.sc-win { border: 1px dashed var(--muted); }
 /* The special trials' shares (§5.2, item 7): each kind's cells filled with its own pattern, the share
    of ink in each falling from solid through holes, lines and dots, so each reads apart in grayscale;
-   the rest, normal search, an empty cell; the cells past 100 outlined; the share focused ringed teal. */
+   the rest, normal search, an empty cell in the hairline; the cells past 100 a dashed ink outline (a
+   color and a dash no normal cell has), under a rule that sets them apart; the share focused ringed teal. */
 .drawings svg .sh-ink, .drawings svg .sh-solid { fill: var(--ink); }
 .drawings svg .sh-paper { fill: var(--draw-soft); }
 .drawings svg .sh-cell { stroke: none; }
 .drawings svg .sh-cell.sh-normal { fill: var(--draw-soft); stroke: var(--hair); stroke-width: 1; }
 .drawings svg .sh-cell.sh-open { stroke: var(--accent); stroke-width: 1.5; }
-.drawings svg .sh-over { fill: none; stroke: var(--ink); stroke-width: 1; }
+.drawings svg .sh-over { fill: none; stroke: var(--ink); stroke-width: 1.25; stroke-dasharray: 2.5 1.5; }
+.drawings svg .sh-rule { stroke: var(--hair); stroke-width: 1; }
 .drawings svg .sh-over.sh-open { stroke: var(--accent); stroke-width: 1.5; }
 /* The answers counted (§5.2, item 8): the right answers a bar counts filled quietly up to its cell,
    marked in ink (teal for the bar opened); the margin a band under its counts. */
