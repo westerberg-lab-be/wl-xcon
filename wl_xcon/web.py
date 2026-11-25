@@ -2787,10 +2787,11 @@ def _box(row, frame, view: View, value: str, editor: str, change, refusal,
                                waits for the next trial after an arrow
           <div class="editor"> the field with − and + and its unit, or the fixed/drawn switch and
                                its sides, or a color's set and swatches
-          <div class="status"> one line (`_status`) and, at its right, *withdraw* for a change
+          <div class="status"> one status (`_status`), wrapped inside the box where it is long,
+                               never cut, and, at its right, *withdraw* for a change
                                waiting under a command id (`_withdraw`), Discard and Apply, hidden
                                by `visibility` until the script marks the box `draft` (or the box
-                               is `staged`), so its height never jumps; Apply and Discard are
+                               is `staged`), so showing them never moves it; Apply and Discard are
                                in the Tab order, Safari's too (`tabindex="0"`)
           <details class="more"> opened in place: what it is (`ParamRow.help`), its limits and
                                why (`_range`), where its value comes from and *hand back*
@@ -4505,6 +4506,9 @@ DRAWING_WORDS = {
         "odd": "odd disc",
         "distractor": "distractor",
         "of_odd": "of the odd disc",
+        # The arrays an opened color names (section 5.3, "the pairing named"), before its hue.
+        "named_odd": "teal: each array whose odd disc is",
+        "named_among": "teal: each array whose distractors are",
     },
     # The shares', the answers counted's and the staircase's (Task 11): what a special trials
     # group leaves normal (`NORMAL_REST`), what shares past 100 do (`check.IN_PROPORTION`, after
@@ -5065,6 +5069,8 @@ body.session-shut .session { display: none !important; }
 .drawings svg .pr-disc.pr-edge { stroke: var(--hair); stroke-width: 1; }
 .drawings svg .pr-disc.pr-lit { stroke: var(--accent); stroke-width: 1.5; }
 .drawings svg .pr-disc.pr-lit.pr-dash { stroke-dasharray: 3 2; }
+.drawings svg .pr-disc.pr-was { stroke: var(--draw-force); stroke-width: 1.5; stroke-dasharray: 3 2; }
+.drawings svg .pr-cap.pr-named { fill: var(--accent); }
 .drawings svg .pr-strike { stroke: var(--muted); stroke-width: 1; }
 .drawing .key .sw.sc-win { border: 1px dashed var(--muted); }
 /* The special trials' shares (§5.2, item 7): each kind's cells filled with its own pattern, the share
@@ -5153,9 +5159,13 @@ body.session-shut .session { display: none !important; }
 .box .now .to { font-family: var(--mono); font-size: 13px; color: var(--accent); }
 .box > .editor { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; min-width: 0; }
 .box > .editor > * { min-width: 0; max-width: 100%; }
-.box > .status { position: relative; display: flex; align-items: center; min-height: 22px; min-width: 0; font-size: 12px; color: var(--muted); }
+.box > .status { position: relative; display: flex; align-items: baseline; min-height: 22px; min-width: 0; font-size: 12px; color: var(--muted); }
 .box .btn.small { padding: 1px 8px; }
-.box .status .say { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The status line wraps inside its box, never cut (the setting drawings plan's Task 14: beside the
+   pane at 1024 the box is about 307 px wide); its whole stays in its title. Its first line and the
+   buttons beside it share a baseline (`.box > .status`), so a wrap grows the box at its foot and
+   moves neither Apply nor anything above it. */
+.box .status .say { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .box .status .acts { position: absolute; right: 0; top: 0; bottom: 0; display: flex; gap: 4px; align-items: center; padding-left: 6px; background: inherit; visibility: hidden; }
 .box.draft .status .acts, .box.sending .status .acts, .box.staged .status .acts:has([data-withdraw]) { position: static; flex: none; visibility: visible; }
 .box:not(.draft):not(.sending) .status .acts [data-apply], .box:not(.draft):not(.sending) .status .acts [data-discard] { display: none; }

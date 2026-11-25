@@ -5088,8 +5088,9 @@ def test_a_box_keeps_its_reasons_behind_more():
     long"): the limits with their reasons, where the value comes from, the conditions and the
     draw, *hand back*, the whole of what is staged and the whole refusal sit inside the box's
     *more*, a `<details>` that opens in place, and nowhere else on the box. The status line is one
-    line: one span, never wrapped (cut short with its whole text in its `title`), the refusal's
-    gist in it, its whole sentence in *more*."""
+    span, its whole text in its `title`, the refusal's gist in it, its whole sentence in *more*;
+    since the setting drawings plan's Task 14 it wraps inside the box rather than being cut with an
+    ellipsis (beside the drawings at 1024 the box is about 307 px wide)."""
     why = ("'fix_hold' at 30 is refused, and the previous value stands: the trial ends "
            "NO_FIXATION after 10 s, while the hold can take up to 30 s, so some trials could "
            "never be answered; shorten the hold or lengthen the timeout (XC-343)")
@@ -5122,7 +5123,7 @@ def test_a_box_keeps_its_reasons_behind_more():
     assert len(_said(say)) < len(why) and say.attrs["title"] == _said(say)
     assert "refused" in box.classes()
     rule = re.search(r"\.box \.status \.say \{([^}]*)\}", _CSS).group(1)
-    assert "white-space: nowrap" in rule and "text-overflow: ellipsis" in rule
+    assert "nowrap" not in rule and "ellipsis" not in rule and "overflow-wrap: anywhere" in rule
     # Apply and Discard sit at the status line's right, hidden by `visibility` until a draft, so
     # the box's height never jumps (the design's anti-goals).
     acts = status.find("acts")[0]

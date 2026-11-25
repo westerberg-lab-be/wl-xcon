@@ -5901,7 +5901,10 @@ def test_a_box_keeps_its_height_as_its_status_changes(rig):
     only while it differs from the field, and a plain name wraps rather than being cut, so a box
     must keep its height and its field's place as it goes from rest to *not sent* (its head now
     saying the value in force), *sending…*, *waiting* (the head saying what waits, *withdraw*
-    offered) and *refused*. At 1280 × 800, a box with the longest plain name and one without."""
+    offered) and *refused*. At 1280 × 800, a box with the longest plain name and one without.
+    **Since the setting drawings plan's Task 14** a status line wraps inside its box rather than
+    being cut, so a long one (the refusal's) may grow the box at its foot: what is held is that
+    nothing above the status line moves: the field and the status line keep their places."""
     from wl_xcon.actor import Box
     from wl_xcon.link import Refused, Staged
 
@@ -5921,7 +5924,7 @@ def test_a_box_keeps_its_height_as_its_status_changes(rig):
         found = []
         for name in ("fix_hold", "response_deadline"):
             _open(page, name)
-            found.append((round(_rect(page, _b(name))["height"], 1),
+            found.append((round(_rect(page, f"{_b(name)} > .status")["top"], 1),
                           round(_rect(page, f'{_b(name)} input[data-param="{name}"]')["top"], 1)))
         return found
 
@@ -7012,29 +7015,147 @@ STRESS_DRAFTS: dict[str, dict] = {
 _DRAWING_SIZES = tuple((width, LAPTOP_H) for width in WIDTHS) + ((390, 844),)
 _SETTING_TABS = (("t-task", "#params"), ("t-training", "#training-params"))
 
-#: **Every line of a tab opened in turn, its pane checked** (`_DRAWING_OVERLAPS`): each line's own
-#: `click()`, two animation frames for its pane to be drawn, then the pane drawn for it (or hidden,
-#: for a ceiling or a New color... panel) and the polish rules on it.
-_EVERY_PANE_DRAWN = """async (root) => {
-  const overlaps = """ + _DRAWING_OVERLAPS + """;
+#: Who the status states below name: the longest a sign-in says of a person.
+_STATUS_WHO = "Jake Westerberg (wl.works)"
+
+#: **Every state a box's status line can be in, at its longest words** (the setting drawings
+#: plan's Task 14: beside the pane at 1024 the box is about 307 px wide, and its line wraps inside
+#: it, never cut with an ellipsis): the classes the box takes in that state, its words (`{name}`
+#: the box's own name), and whether *withdraw* stands beside them. The rig's words are `web`'s
+#: (`_status`, `_under`, `_gist` of the long refusal); the page's are its script's, each piece held
+#: to `web._SCRIPT` by `test_the_status_states_say_the_pages_own_words`.
+STATUS_STATES: tuple = (
+    ("draft", f"not sent · {_STATUS_WHO} changed this from trial 12345", False),
+    ("draft ceiling", "not sent · sent alone · cannot be withdrawn", False),
+    ("draft staged", "not sent · 0.75 to 1.25 s is waiting", True),
+    ("draft cannot", "cannot send · a value over {name}'s draw and its range go one at a time", False),
+    ("draft cannot", "cannot send · {name}'s shortest needs a number", False),
+    ("sending", "sending…", False),
+    ("staged", "withdrawing…", True),
+    ("staged", f"{web.WAITING} · {_STATUS_WHO}", True),
+    ("staged", "waiting · you", True),
+    ("refused", "refused 30.00 · " + web._gist(_LONG_WHY), False),
+    ("refused", "refused · with the changes applied together", False),
+    ("warned", "in force, with a warning · from trial 12345", False),
+    ("applied", "in force from trial 12345", False),
+    ("", "not confirmed by the rig · check the value in force", False),
+    ("", "withdrawn · it never applied", False),
+    ("", web.POOL_REST, False),
+    ("", "approximate on this screen", False),
+)
+
+#: **What cuts a box's status line or lets it leave its box** (JS, `(root, states) => [words]`),
+#: for every box shown in `root`'s editor: its line as it stands, then -- where `states` is given
+#: (`STATUS_STATES`) -- in each state in turn, the box given that state's classes and words (and
+#: *withdraw* beside them where the state has it), then put back as it was. Found: a line whose
+#: words are more than its room across or down (cut, as an ellipsis cuts it), a line or its
+#: status leaving the box, the buttons beside it leaving the box or lying over it.
+_STATUS_CUT = """(root, states) => {
   const found = [];
-  let drawn = 0;
-  const frames = () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
-  for (const line of document.querySelectorAll(root + ' > .summary .line[data-open]')) {
-    const name = line.getAttribute('data-open');
-    line.click();
-    await frames();
-    const pane = document.querySelector(root + ' > .editing > .drawings');
-    if (pane && !pane.hidden) {
-      drawn += 1;
-      if (pane.getAttribute('data-for') !== name) { found.push(name + ': its pane is not drawn for it'); }
+  const editor = document.querySelector(root + ' > .editing');
+  if (!editor) { return found; }
+  const STATES = ['draft', 'sending', 'cannot', 'staged', 'refused', 'warned', 'applied'];
+  const past = (inner, outer) => inner.left < outer.left - 0.5 || inner.right > outer.right + 0.5 ||
+    inner.top < outer.top - 0.5 || inner.bottom > outer.bottom + 0.5;
+  const meet = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 &&
+    a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+  for (const box of editor.querySelectorAll(':scope > .box')) {
+    if (box.hidden || box.getClientRects().length === 0) { continue; }
+    const status = box.querySelector(':scope > .status');
+    const say = status ? status.querySelector(':scope > .say') : null;
+    if (!say) { continue; }
+    const acts = status.querySelector(':scope > .acts');
+    const name = box.getAttribute('data-card');
+    const check = (label) => {
+      const said = name + ': the status line "' + say.textContent + '" (' + label + ')';
+      const edge = box.getBoundingClientRect();
+      const line = say.getBoundingClientRect();
+      if (say.scrollWidth > say.clientWidth + 1 || say.scrollHeight > say.clientHeight + 1) {
+        found.push(said + ' is cut');
+      }
+      if (past(line, edge)) { found.push(said + ' leaves its box'); }
+      if (past(status.getBoundingClientRect(), edge)) { found.push(said + ': its status leaves its box'); }
+      if (acts && getComputedStyle(acts).visibility === 'visible') {
+        const buttons = acts.getBoundingClientRect();
+        if (buttons.width > 0 && past(buttons, edge)) { found.push(said + ': its buttons leave its box'); }
+        if (buttons.width > 0 && meet(buttons, line)) { found.push(said + ' lies under its buttons'); }
+      }
+    };
+    check('as it stands');
+    if (!states) { continue; }
+    const kept = { cls: box.className, html: say.innerHTML, title: say.title };
+    const base = kept.cls.split(/\\s+/).filter((one) => one && STATES.indexOf(one) === -1);
+    for (const [classes, words, withdraw] of states) {
+      box.className = base.concat(classes.split(' ').filter(Boolean)).join(' ');
+      say.textContent = words.split('{name}').join(name);
+      let added = null;
+      if (withdraw && acts && !acts.querySelector('[data-withdraw]')) {
+        added = document.createElement('span');
+        added.className = 'wd';
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn small';
+        button.setAttribute('data-withdraw', 'polish');
+        button.textContent = 'withdraw all 3';
+        added.appendChild(button);
+        acts.prepend(added);
+      }
+      check(classes || 'at rest');
+      if (added) { added.remove(); }
     }
-    found.push(...overlaps(root).map((said) => name + ': ' + said));
+    box.className = kept.cls;
+    say.innerHTML = kept.html;
+    say.title = kept.title;
   }
-  return { found: found, drawn: drawn };
+  return found;
 }"""
 
-
+#: **Every line of a tab opened in turn, its pane checked** (`[root, states]`): each line's own
+#: `click()`, then its pane waited for -- drawn for it, and drawn again since the click -- or, for a
+#: ceiling or a New color... line, two animation frames; then the polish rules on the pane
+#: (`_DRAWING_OVERLAPS`) and the box's status line (`_STATUS_CUT`, in every state of `states`
+#: where given). Returns what was found, how many panes were drawn, and `read`: each setting a
+#: drawing shown drew a draft of (its figure's `data-drafted`), so a stress draft no drawing reads
+#: is found by its caller.
+_EVERY_PANE_DRAWN = """async ([root, states]) => {
+  const overlaps = """ + _DRAWING_OVERLAPS + """;
+  const statuses = """ + _STATUS_CUT + """;
+  const found = [];
+  const read = new Set();
+  let drawn = 0;
+  const frame = () => new Promise((done) => requestAnimationFrame(done));
+  const pane = () => document.querySelector(root + ' > .editing > .drawings');
+  let values = null;
+  try { values = JSON.parse(document.getElementById('drawing-values-data').textContent); } catch (e) { values = null; }
+  const ceiling = (name) => Boolean(values && values.rows[name] && values.rows[name].ceiling);
+  for (const line of document.querySelectorAll(root + ' > .summary .line[data-open]')) {
+    const name = line.getAttribute('data-open');
+    const quiet = ceiling(name) || line.classList.contains('newcolor');
+    const was = pane();
+    const before = was ? Number(was.getAttribute('data-drawn') || 0) : 0;
+    const again = Boolean(was && !was.hidden && was.getAttribute('data-for') === name);
+    line.click();
+    let shown = false;
+    for (let waited = 1; waited <= 300; waited += 1) {
+      await frame();
+      const now = pane();
+      shown = Boolean(now && !now.hidden && now.getAttribute('data-for') === name &&
+        (again || Number(now.getAttribute('data-drawn') || 0) > before));
+      if (shown ? waited >= 2 : (quiet || again) && waited >= 2) { break; }
+    }
+    if (shown) {
+      drawn += 1;
+      pane().querySelectorAll(':scope > figure.drawing[data-drafted]').forEach((figure) => {
+        figure.getAttribute('data-drafted').split(' ').filter(Boolean).forEach((one) => read.add(one));
+      });
+    } else if (!quiet) {
+      found.push(name + ': its pane is never drawn for it');
+    }
+    found.push(...overlaps(root).map((said) => name + ': ' + said));
+    found.push(...statuses(root, states).map((said) => name + ': ' + said));
+  }
+  return { found: found, drawn: drawn, read: Array.from(read) };
+}"""
 def _type_drafts(page, typed: dict) -> None:
     """Type a stress draft (`STRESS_DRAFTS`) into its boxes, sending nothing: each in the tab that
     holds it, that tab shown first (a reload shows the page's first). A key `choice:<setting>`
@@ -7085,34 +7206,201 @@ def _type_drafts(page, typed: dict) -> None:
                       value)
 
 
-def test_drawings_never_overlap_or_leave(rig, tmp_path):
-    """The setting drawings design's §5.7 test, and the polish harness every drawing task extends:
-    on the pop-out's own rows and description, at 1024, 1280 and 1440 by 800 and 390 by 844, each
-    summary line of both settings tabs opened in turn, its pane drawn, and no text in any drawing
-    overlapping another, leaving its drawing, its pane or the editor, under 11 px, or off its
-    leader, and nothing scrolling sideways (`_DRAWING_OVERLAPS`); then again with each stress
-    draft typed, not sent (`STRESS_DRAFTS`). Through the wire, in a real browser: the plan's
-    commit chain runs it in WebKit too, for Safari."""
-    _show(rig, _described(tmp_path))
+def _typed_setting(key: str) -> str:
+    """The setting a `STRESS_DRAFTS` key types into: `box/field`'s box, `choice:`'s and `ticks:`'s
+    setting, else the key itself."""
+    return key.partition(":")[2] if ":" in key else key.partition("/")[0]
+
+
+def _already_in_force(made, key: str, typed: str) -> bool:
+    """Whether a `STRESS_DRAFTS` field types the value its setting holds in force (the pop-out's
+    `go_delay` 0, `blink_grace` 0, `crowd_step` 1): no draft, then, but the value every pane is
+    drawn at, so the matrix's pass at rest already draws that stress. A drawn side's field, a
+    choice or a tick is always a draft."""
+    if ":" in key or "/" in key:
+        return False
+    row = next((row for row in made.params if row.name == key), None)
+    if row is None or not isinstance(row.value, (int, float)):
+        return False
+    try:
+        number = float(typed)
+    except ValueError:
+        return False
+    return math.isclose(number, row.value * 100 if row.percent else row.value, abs_tol=1e-9)
+
+
+def _run_matrix(rig, tmp_path) -> dict:
+    """**The whole polish matrix** (the setting drawings design's §5.7; the plan's Task 14), on the
+    pop-out's own rows and description, signed in, every request the page makes heard: at each size
+    of `_DRAWING_SIZES`, every line of both settings tabs opened in turn at rest (`_EVERY_PANE_DRAWN`)
+    with the box's status line in every state of `STATUS_STATES`; then, for each stress draft of
+    `STRESS_DRAFTS`, the page reloaded, the draft typed into its boxes (`_type_drafts`), and every
+    line of both tabs opened again. What is found is kept, never raised, so every test of it reads
+    the whole run: `found`, each polish finding with its size, tab and draft; `unread`, each stress
+    setting no drawing shown drew a draft of (one typed at its value in force is drawn at rest,
+    `_already_in_force`); `rest`, the panes drawn at rest by size and tab;
+    `typed`, the stress drafts typed; `requests`, every URL the page asked for; `seen`, every
+    command the rig was handed."""
+    made = _described(tmp_path)
+    _show(rig, made)
     page = rig.browser_page()
-    if STRESS_DRAFTS:
-        _sign_in(page)
+    requests: list = []
+    page.on("request", lambda request: requests.append(request.url))
+    _sign_in(page)
+    found, unread, rest, typed = [], [], {}, 0
     for width, height in _DRAWING_SIZES:
         page.set_viewport_size({"width": width, "height": height})
         for tab, root in _SETTING_TABS:
             page.click(f'label[for="{tab}"]')
             page.wait_for_selector(f"{root} .box", state="attached")
-            seen = page.evaluate(_EVERY_PANE_DRAWN, root)
-            assert seen["found"] == [], (tab, width)
-            assert seen["drawn"] > 0, (tab, width, "a pane was drawn")
-        for said, typed in STRESS_DRAFTS.items():
+            seen = page.evaluate(_EVERY_PANE_DRAWN, [root, [list(state) for state in STATUS_STATES]])
+            found += [(width, tab, "at rest", said) for said in seen["found"]]
+            rest[(width, tab)] = seen["drawn"]
+        for said, drafts in STRESS_DRAFTS.items():
             page.reload()
             page.wait_for_selector("#params .box", state="attached")
-            _type_drafts(page, typed)
+            _type_drafts(page, drafts)
+            typed += 1
+            read: set = set()
             for tab, root in _SETTING_TABS:
                 page.click(f'label[for="{tab}"]')
-                assert page.evaluate(_EVERY_PANE_DRAWN, root)["found"] == [], (said, tab, width)
-    assert rig.dispatch.seen == [], "typing sends nothing"
+                page.wait_for_selector(f"{root} .box", state="attached")
+                seen = page.evaluate(_EVERY_PANE_DRAWN, [root, None])
+                found += [(width, tab, said, words) for words in seen["found"]]
+                read.update(seen["read"])
+            drafted = {_typed_setting(key) for key, typed in drafts.items()
+                       if not _already_in_force(made, key, typed)}
+            unread += [(width, said, name) for name in sorted(drafted - read)]
+    return {"found": found, "unread": unread, "rest": rest, "typed": typed, "requests": requests,
+            "seen": list(rig.dispatch.seen)}
+
+
+@pytest.fixture(scope="module")
+def polish_matrix(tmp_path_factory):
+    """**The whole polish matrix, run once for the tests that read it** (`_run_matrix`): what it
+    found and every request the page made, so the matrix is walked once, not once per test. Its
+    browser is closed before the result is handed on: Playwright's sync API allows one at a time,
+    and the module's other tests each start their own."""
+    tmp_path = tmp_path_factory.mktemp("matrix")
+    with browser() as launched:
+        made = _Rig(tmp_path, launched)
+        try:
+            return _run_matrix(made, tmp_path)
+        finally:
+            made.close()
+
+
+def test_drawings_never_overlap_or_leave(polish_matrix):
+    """The setting drawings design's §5.7 test, the polish harness every drawing task extends, over
+    the whole matrix (`_run_matrix`): on the pop-out's own rows and description, at 1024, 1280 and
+    1440 by 800 and 390 by 844, in both settings tabs, each summary line opened in turn and its pane
+    waited for, no text in any drawing overlapping another, leaving its drawing, its pane or the
+    editor, under 11 px, or off its leader, nothing scrolling sideways (`_DRAWING_OVERLAPS`), and no
+    box's status line cut or leaving its box in any of its states (`STATUS_STATES`, `_STATUS_CUT`);
+    then again with each stress draft typed, not sent (`STRESS_DRAFTS`), each drawn by a drawing
+    shown with its own line opened -- a stress no drawing reads stresses nothing. Through the wire,
+    in a real browser: the plan's commit chain runs it in WebKit too, for Safari."""
+    assert polish_matrix["found"] == []
+    assert polish_matrix["unread"] == [], "each stress draft is drawn by a drawing its lines open"
+    assert len(polish_matrix["rest"]) == len(_DRAWING_SIZES) * len(_SETTING_TABS)
+    assert all(drawn > 0 for drawn in polish_matrix["rest"].values()), polish_matrix["rest"]
+
+
+def test_nothing_in_the_matrix_was_sent(polish_matrix):
+    """The setting drawings design's "nothing sent", over the whole polish matrix: every stress
+    draft typed at every size, every line of both tabs opened, and in the whole run the page asked
+    for no `/commands` and the rig was handed no command. The page was heard (its own page and
+    fonts are among its requests), so an empty list is not a deaf one."""
+    from urllib.parse import urlsplit
+
+    paths = [urlsplit(url).path for url in polish_matrix["requests"]]
+    assert polish_matrix["typed"] == len(STRESS_DRAFTS) * len(_DRAWING_SIZES)
+    assert "/" in paths and any(path.startswith("/fonts/") for path in paths), "the page was heard"
+    assert [path for path in paths if path.startswith("/commands")] == []
+    assert polish_matrix["seen"] == [], "typing sends nothing"
+
+
+def test_the_status_states_say_the_pages_own_words():
+    """`STATUS_STATES` says what the page says: each piece of the page's own words it uses is in the
+    page's script, so the polish matrix measures the words a box can show, not made-up ones."""
+    import inspect
+
+    source = inspect.getsource(web)
+    for piece in ("not sent", "sent alone · cannot be withdrawn", " is waiting", "cannot send · ",
+                  "'s draw and its range go one at a time", " needs a number", "sending…",
+                  "withdrawing…", "waiting · you", "refused · with the changes applied together",
+                  "not confirmed by the rig · check the value in force", "withdrawn · it never applied",
+                  " changed this from trial ", "withdraw all "):
+        assert piece in web._SCRIPT or piece in source, piece
+
+
+#: **Every summary line of a tab opened in turn, what its pane shows** (`root`): its setting, whether
+#: it is a ceiling's or a New color... line, and the pane after it -- hidden, drawn for whom, its
+#: "no drawing" words, and each figure's kind and drawn height -- waited for as `_EVERY_PANE_DRAWN`
+#: waits.
+_EVERY_LINE_OPENED = """async (root) => {
+  const frame = () => new Promise((done) => requestAnimationFrame(done));
+  const pane = () => document.querySelector(root + ' > .editing > .drawings');
+  const values = JSON.parse(document.getElementById('drawing-values-data').textContent);
+  const opened = [];
+  for (const line of document.querySelectorAll(root + ' > .summary .line[data-open]')) {
+    const name = line.getAttribute('data-open');
+    const ceiling = Boolean(values.rows[name] && values.rows[name].ceiling);
+    const newcolor = line.classList.contains('newcolor');
+    const was = pane();
+    const before = was ? Number(was.getAttribute('data-drawn') || 0) : 0;
+    const again = Boolean(was && !was.hidden && was.getAttribute('data-for') === name);
+    line.click();
+    for (let waited = 1; waited <= 300; waited += 1) {
+      await frame();
+      const now = pane();
+      const shown = Boolean(now && !now.hidden && now.getAttribute('data-for') === name &&
+        (again || Number(now.getAttribute('data-drawn') || 0) > before));
+      if (shown ? waited >= 2 : (ceiling || newcolor || again) && waited >= 2) { break; }
+    }
+    const now = pane();
+    opened.push({ name: name, ceiling: ceiling, newcolor: newcolor, hidden: now.hidden,
+      for: now.getAttribute('data-for'),
+      none: Array.from(now.querySelectorAll(':scope > p.nodrawing')).map((one) => one.textContent),
+      figures: Array.from(now.querySelectorAll(':scope > figure.drawing')).map((one) => [
+        one.getAttribute('data-kind'), Number(one.querySelector(':scope > svg').getAttribute('height'))]) });
+  }
+  return opened;
+}"""
+
+
+def test_every_popout_line_opens_a_drawing_but_the_ceilings(rig, tmp_path):
+    """The setting drawings design's §5.3 ("a test fails if any pop-out setting" says "no drawing for
+    this setting yet") and its "No drawing for the ceilings": on the pop-out's own rows and
+    description, every summary line of both settings tabs opened in turn draws its pane for it, with
+    no "no drawing" words and every figure in it a drawing (an SVG of some height); a ceiling's line
+    (`reward_correct`; `out_of_cage` is the session's clock, no row) and a New color... line leave
+    the pane hidden; and every one of the pop-out's settings but the ceilings is opened by a line,
+    its own or its group's."""
+    made = _described(tmp_path)
+    _show(rig, made)
+    page = rig.browser_page()
+    page.set_viewport_size({"width": 1280, "height": LAPTOP_H})
+    opened = []
+    for tab, root in _SETTING_TABS:
+        page.click(f'label[for="{tab}"]')
+        page.wait_for_selector(f"{root} .box", state="attached")
+        opened += page.evaluate(_EVERY_LINE_OPENED, root)
+
+    # The pop-out's one ceiling row; the time out of the cage is the session's clock, not a row.
+    ceilings = {row.name for row in made.params if row.bounded}
+    assert "reward_correct" in ceilings and ceilings <= {"reward_correct", "out_of_cage"}, ceilings
+    for line in opened:
+        if line["ceiling"] or line["newcolor"]:
+            assert line["hidden"], line
+            continue
+        assert not line["hidden"] and line["for"] == line["name"], line
+        assert line["none"] == [] and line["figures"], line
+        assert all(height > 0 for _, height in line["figures"]), line
+    names = {line["name"] for line in opened if not line["newcolor"]}
+    assert {line["name"] for line in opened if line["ceiling"]} == ceilings
+    members = {name for group in made.groups if group.name in names for name in group.settings}
+    assert {row.name for row in made.params} - ceilings - names - members == set()
 
 
 def test_the_polish_harness_finds_what_it_must(rig, tmp_path):
@@ -8381,6 +8669,7 @@ _COLORED = """([root, kind]) => {
         frame: frame ? frame.getAttribute('class') : null,
         discs: Array.from(g.querySelectorAll('circle.pr-disc')).map(disc),
         caption: caption ? caption.textContent : null, captionBox: caption ? box(caption) : null,
+        captionCls: caption ? caption.getAttribute('class') : null, named: g.getAttribute('data-named'),
         strike: strike ? box(strike) : null };
     }),
     pair: Array.from(svg.querySelectorAll('g.br-one')).map((g) => ({
@@ -8483,6 +8772,57 @@ def test_added_pairings_are_framed_and_removed_struck_through(rig, tmp_path):
     assert web.DRAWING_WORDS["not_sent"] in drawn["caption"]
     assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
     assert rig.dispatch.seen == [], "ticking sends nothing"
+
+
+def _hues_in_force(tmp_path, **hues):
+    """The pop-out's own rows with its description, each color setting of `hues` holding that hue
+    of its set in force (`ParamRow.color`'s `set` and `hue`, as a run's frame says the trial's)."""
+    made = _described(tmp_path)
+    return dataclasses.replace(made, params=tuple(
+        dataclasses.replace(row, color={**row.color, "set": "isohue", "hue": hues[row.name]})
+        if row.name in hues else row for row in made.params))
+
+
+def test_opening_a_color_singles_out_the_pairings_it_names(rig, tmp_path):
+    """§5.3's "the pairing named" for `odd_color` and `distractor_color`: opening the odd disc's
+    color lights, teal, the odd disc of each array whose odd disc is its hue, and opening the
+    distractors' color the distractors of each array whose distractors are its hue, the caption of
+    each array named teal and the key saying which; every other array stays as it was. A hue
+    drafted on the card moves the light to the arrays it names, dashed as a draft is, and the arrays
+    named in force are ringed in the quiet in-force outline. Nothing is sent."""
+    _show(rig, _hues_in_force(tmp_path, odd_color="blue", distractor_color="blue"))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+
+    def lit(tile, role, cls):
+        return [cls in disc["cls"].split() for disc in tile["discs"] if disc["role"] == role]
+
+    for name, role, other, bit, quiet in (("odd_color", "odd", "among", 2, 64),
+                                          ("distractor_color", "among", "odd", 64, 2)):
+        _open_drawn(page, name)
+        tiles = {tile["bit"]: tile for tile in _colored(page, "pairings")["tiles"]}
+        named, rest = tiles[bit], tiles[quiet]
+        assert named["named"] == "now" and all(lit(named, role, "pr-lit")), (name, named)
+        assert not any(lit(named, role, "pr-dash")) and not any(lit(named, other, "pr-lit")), named
+        assert "pr-named" in named["captionCls"].split(), named
+        assert rest["named"] is None and not any("pr-lit" in disc["cls"] for disc in rest["discs"]), rest
+        assert "pr-named" not in rest["captionCls"].split(), rest
+        keys = _colored(page, "pairings")["keys"]
+        assert any(key.endswith(" blue") for key in keys), keys
+        assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+
+    _open_drawn(page, "odd_color")
+    before = _pane_state(page)["drawn"]
+    page.click('#params .box[data-card="odd_color"] .hues:not([hidden]) .hue[data-color="red"]')
+    _until_drawn(page, "odd_color", before)
+    _frames_pass(page)
+    tiles = {tile["bit"]: tile for tile in _colored(page, "pairings")["tiles"]}
+    assert tiles[64]["named"] == "now" and all(lit(tiles[64], "odd", "pr-dash")), tiles[64]
+    assert tiles[2]["named"] == "was" and all(lit(tiles[2], "odd", "pr-was")), tiles[2]
+    assert not any(lit(tiles[2], "odd", "pr-lit")), tiles[2]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    assert rig.dispatch.seen == [], "drawing sends nothing"
 
 
 def test_every_colored_drawing_says_approximate(rig, tmp_path):

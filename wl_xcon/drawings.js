@@ -396,9 +396,13 @@ var WLX_DRAWINGS = (function () {
       var captions = words.captions || {};
       caption.appendChild(htmlNode("span", "cap", drew.caption || captions[kind] || kind));
       var reads = drew.reads;
-      var stands = reads ? reads.some(function (name) {
-        return (request.drafted || []).indexOf(name) !== -1;
-      }) : drafted;
+      // The drafts this figure draws (the settings it reads that a sendable draft stands for, or
+      // every draft where it says nothing of what it reads), for the tests: `data-drafted`.
+      var standing = (request.drafted || []).filter(function (name) {
+        return !reads || reads.indexOf(name) !== -1;
+      });
+      var stands = reads ? standing.length > 0 : drafted;
+      if (standing.length) { holder.setAttribute("data-drafted", standing.join(" ")); }
       if (stands) { caption.appendChild(htmlNode("span", "ns", words.not_sent)); }
       var key = (drew.key || []).concat(ctx.key);
       if (key.length) { caption.appendChild(keyLine(key)); }
@@ -2358,6 +2362,21 @@ var WLX_DRAWINGS = (function () {
     return { odd: want === colors.luminance, among: want === colors.luminance || want === colors.fraction,
              typed: (ctx.drafted || []).indexOf(want) !== -1 };
   }
+  // **The arrays a color setting names** (section 5.3, "the pairing named"): opening the array's
+  // odd look's setting (`array.looks`) names each array whose odd disc is its hue, opening its
+  // distractors' (`array.among`) each array whose distractors are; the hue in the draft (`now`)
+  // and, where a draft of it stands (`typed`), the hue in force (`was`). Null for any other setting.
+  function namedBy(ctx, array) {
+    var want = ctx.focus || ctx.opened;
+    var role = array && want === array.looks ? "odd" : array && want === array.among ? "among" : null;
+    if (!role) { return null; }
+    var hue = function (made) {
+      var value = made && made.values ? made.values[want] : null;
+      return typeof value === "string" ? value : null;
+    };
+    var typed = (ctx.drafted || []).indexOf(want) !== -1;
+    return { role: role, now: hue(ctx.merged), was: typed ? hue(ctx.inForce) : null, typed: typed };
+  }
   function poolReads(colors, extra) {
     return [colors.pool, colors.luminance, colors.fraction].concat(extra || [])
       .filter(function (name) { return typeof name === "string"; });
@@ -2368,9 +2387,11 @@ var WLX_DRAWINGS = (function () {
   // sketch, not to scale: the screen drawing has the sizes), the odd one where the target stands,
   // at the lights' luminance, the rest at its fraction, each swatch from the hue's linear sRGB
   // (srgbHex). A pairing the draft adds is framed teal and dashed, one it takes off is drawn in its
-  // place framed by the quiet in-force outline, its caption struck through. Every array as wide as
-  // the widest caption, as many to a row as fit, the rows centered. Every colored drawing says
-  // COLOR_APPROXIMATE.
+  // place framed by the quiet in-force outline, its caption struck through. With the odd disc's or
+  // the distractors' color opened, the arrays it names (namedBy) have those discs ringed teal and
+  // their caption teal, dashed under its draft, the ones named in force ringed in the in-force
+  // outline. Every array as wide as the widest caption, as many to a row as fit, the rows
+  // centered. Every colored drawing says COLOR_APPROXIMATE.
   function drawPairings(ctx) {
     var colors = colorsOf(ctx);
     if (!colors) { return { height: 0 }; }
@@ -2394,6 +2415,7 @@ var WLX_DRAWINGS = (function () {
     var levels = levelsOf(colors, ctx.merged);
     var ground = groundOf(ctx);
     var lit = litBy(ctx, colors);
+    var named = namedBy(ctx, array);
     var avail = ctx.width - 2 * INSET;
     var colW = Math.min(avail, tiles.reduce(function (most, tile) {
       tile.words = tile.odd + " " + words.among + " " + tile.among;
@@ -2418,6 +2440,12 @@ var WLX_DRAWINGS = (function () {
         var gx = cx - side / 2;
         var group = ctx.shape("g", { "class": "pr-tile", "data-pairing": tile.bit, "data-odd": tile.odd,
                                      "data-among": tile.among, "data-state": tile.state });
+        // Named by the opened color: its hue in the draft (teal), else its hue in force under a
+        // draft of another (the quiet in-force outline).
+        var hueOf = named ? (named.role === "odd" ? tile.odd : tile.among) : null;
+        var tileNamed = !named ? null : named.now !== null && hueOf === named.now ? "now" :
+          named.was !== null && named.was !== named.now && hueOf === named.was ? "was" : null;
+        if (tileNamed) { group.setAttribute("data-named", tileNamed); }
         var rect = svgNode("rect", { x: gx, y: top, width: side, height: side, "class": "pr-ground" });
         if (ground) { rect.style.fill = ground; }
         group.appendChild(rect);
@@ -2431,10 +2459,13 @@ var WLX_DRAWINGS = (function () {
         for (var i = 0; i < n; i += 1) {
           var angle = (phase + 360.0 * i / n) * RAD;
           var role = i === target ? "odd" : "among";
-          poolDisc(group, { cx: cx + R * Math.cos(angle), cy: top + side / 2 - R * Math.sin(angle), r: r,
-                            "data-role": role }, role === "odd" ? odd : among, ground, lit[role], lit.typed);
+          var mine = tileNamed !== null && role === named.role;
+          var ringed = poolDisc(group, { cx: cx + R * Math.cos(angle), cy: top + side / 2 - R * Math.sin(angle), r: r,
+                                       "data-role": role }, role === "odd" ? odd : among, ground,
+                              lit[role] || (mine && tileNamed === "now"), lit.typed);
+          if (mine && tileNamed === "was") { ringed.setAttribute("class", ringed.getAttribute("class") + " pr-was"); }
         }
-        var cls = tile.state === "removed" ? "pr-cap" : "ink pr-cap";
+        var cls = tileNamed === "now" ? "pr-cap pr-named" : tile.state === "removed" ? "pr-cap" : "ink pr-cap";
         tile.lines.forEach(function (line, at) {
           var size = ctx.measure(line, cls);
           var tx = cx - size.w / 2;
@@ -2455,10 +2486,16 @@ var WLX_DRAWINGS = (function () {
     var states = tiles.map(function (tile) { return tile.state; });
     if (states.indexOf("added") !== -1) { key.push({ swatch: "draft", words: words.added }); }
     if (states.indexOf("removed") !== -1) { key.push({ swatch: "force", words: words.removed }); }
+    if (named && named.now !== null) {
+      key.push({ plain: true, words: (named.role === "odd" ? words.named_odd : words.named_among) + " " + named.now });
+    }
+    if (named && named.was !== null && named.was !== named.now) {
+      key.push({ swatch: "force", words: ctx.words.timeline.in_force + ": " + named.was });
+    }
     if (clipped || setClips(colors, levels)) { key.push(clipWords(ctx, colors, levels)); }
     key.push({ plain: true, words: words.sketch });
     key.push({ plain: true, wrap: true, words: ctx.words.approximate });
-    var extra = array ? [array.n, array.phase, array.target] : [];
+    var extra = array ? [array.n, array.phase, array.target, array.looks, array.among] : [];
     return { height: tiles.length ? bottom + 2 : 0, key: key, reads: poolReads(colors, extra) };
   }
 
