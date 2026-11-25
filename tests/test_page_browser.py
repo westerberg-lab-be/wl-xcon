@@ -4013,7 +4013,7 @@ _EDITOR_OVERRUNS = """async (root) => {
           found.push(line.getAttribute('data-open') + ': drawing text past its drawing');
         }
       }
-      for (const node of pane.querySelectorAll(':scope > p, figcaption, figcaption *')) {
+      for (const node of pane.querySelectorAll(':scope > p, figcaption, figcaption *, :scope > .words, :scope > .words *')) {
         if (node.scrollWidth > node.clientWidth + 1 && node.clientWidth > 0) {
           found.push(line.getAttribute('data-open') + ': ' + node.tagName.toLowerCase() + '.' +
             (node.getAttribute('class') || '') + ' cut in the drawings');
@@ -6926,6 +6926,17 @@ _DRAWING_OVERLAPS = """(root) => {
         found.push(said(label) + "'s leader does not end on it");
       }
     });
+    // The words atop the pane (the estimate's, Task 12): each line inside the pane and the editor,
+    // never cut, never under 11 px.
+    pane.querySelectorAll(':scope > .words, :scope > .words *').forEach((node) => {
+      const box = rect(node);
+      const words = 'the words "' + node.textContent.slice(0, 60) + '"';
+      if (box.width === 0 && box.height === 0) { return; }
+      if (parseFloat(getComputedStyle(node).fontSize) < 11) { found.push(words + ' under 11 px'); }
+      if (past(box, rect(pane))) { found.push(words + ' leave the pane'); }
+      if (past(box, rect(editor))) { found.push(words + ' leave the editor'); }
+      if (node.scrollWidth > node.clientWidth + 1 && node.clientWidth > 0) { found.push(words + ' are cut'); }
+    });
   }
   if (document.documentElement.scrollWidth > window.innerWidth) { found.push('the page scrolls across'); }
   return found;
@@ -7088,7 +7099,8 @@ def test_drawings_never_overlap_or_leave(rig, tmp_path):
 def test_the_polish_harness_finds_what_it_must(rig, tmp_path):
     """The polish harness can fail (the repo's rule, "Prove a test can fail"): a test kind that
     draws two texts on each other, a text past its drawing's edge, a text at 9 px, and a leader
-    that ends away from its label is found on each count."""
+    that ends away from its label is found on each count; and so are words atop the pane at 9 px,
+    and words there that are cut."""
     _show(rig, _described(tmp_path))
     page = rig.browser_page()
     page.evaluate("""() => WLX_DRAWINGS.register('screen', (ctx) => {
@@ -7108,6 +7120,23 @@ def test_the_polish_harness_finds_what_it_must(rig, tmp_path):
     for words in ('"one" overlaps screen "two"', '"past the edge" leaves its drawing',
                   '"small" is 9 px', '"far away"\'s leader does not end on it'):
         assert any(words in said for said in found), (words, found)
+    # The words atop the pane (Task 12): a line at 9 px, and one that cannot wrap, cut.
+    page.evaluate("""() => {
+        const area = document.querySelector('#params > .editing > .drawings > .words');
+        const small = document.createElement('p');
+        small.textContent = 'tiny words';
+        small.style.fontSize = '9px';
+        const long = document.createElement('p');
+        long.textContent = 'x'.repeat(400);
+        long.style.whiteSpace = 'nowrap';
+        long.style.overflow = 'hidden';
+        long.style.overflowWrap = 'normal';
+        area.append(small, long);
+    }""")
+    found = page.evaluate(_DRAWING_OVERLAPS, "#params")
+    for words in ('the words "tiny words" under 11 px', 'the words "xxxxxxxx'):
+        assert any(said.startswith(words) for said in found), (words, found)
+    assert any(said.startswith('the words "xxxx') and said.endswith(" are cut") for said in found), found
 
 
 def test_opening_a_setting_draws_its_pane_beside_the_editor(rig, tmp_path, capsys):
@@ -8973,4 +9002,138 @@ def test_the_overflow_reads_apart_from_normal_search(rig, tmp_path):
         assert seen["gridBottom"] < seen["rule"]["top"] and seen["rule"]["bottom"] < seen["overTop"], (scheme, seen)
     page.emulate_media(color_scheme="light")
     assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    assert rig.dispatch.seen == []
+
+
+# --- The estimate's words atop the pane (the setting drawings plan's Task 12; its design's §5.5) --
+
+#: **The words area atop a settings tab's pane, as the tests read it**: whether it is the pane's
+#: first child, where its words come from (`data-from`), and each line's kind, source and words,
+#: with each finding it names, by code and the subjects `check.laid_out` gives it.
+_WORDS = """(root) => {
+  const area = document.querySelector(root + ' > .editing > .drawings > .words');
+  if (!area) { return null; }
+  return {
+    first: area.parentElement.firstElementChild === area,
+    from: area.getAttribute('data-from'),
+    lines: Array.from(area.querySelectorAll(':scope > p')).map((line) => ({
+      kind: line.getAttribute('data-kind'), source: line.getAttribute('data-source'),
+      text: line.textContent,
+      items: Array.from(line.querySelectorAll('.w-item')).map((one) => ({
+        code: one.getAttribute('data-code'), subjects: JSON.parse(one.getAttribute('data-subjects')),
+        text: one.textContent })),
+    })),
+  };
+}"""
+
+#: The kinds of line that name findings, or none (the estimate's own lines).
+_FINDING_LINES = ("warn", "clear", "already", "none")
+
+
+def _words(page, root: str = "#params") -> dict:
+    return page.evaluate(_WORDS, root)
+
+
+def _codes(words: dict, kind: str) -> list:
+    return [item["code"] for line in words["lines"] if line["kind"] == kind for item in line["items"]]
+
+
+def _type_set_size(page, value: str) -> None:
+    """Type `value` into the set size's own field and wait for the pane to be drawn from it."""
+    before = _pane_state(page)["drawn"]
+    page.fill('#params .box[data-card="set_size"] input[data-param="set_size"]', value)
+    _until_drawn(page, "set_size", before)
+
+
+def test_estimate_lines_are_marked_estimate(rig, tmp_path):
+    """The design's §5.5: the estimate is shown at once, atop the pane, **marked "estimate"**:
+    with the ring at 2 degrees in force and 36 discs typed, not sent, each line naming a finding
+    starts "estimate, from the layout alone · ", says "would warn:" of the discs touching (new)
+    and "already warned of:" of the windows crowding and the fixation window reaching them (found
+    in force too), each finding by its plain words and what it is about; and nothing is sent."""
+    words = web.DRAWING_WORDS
+    _show(rig, _described(tmp_path, rows={"ring_radius": {"value": 2.0}}))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "set_size")
+    _type_set_size(page, "36")
+
+    shown = _words(page)
+
+    assert shown["first"] and shown["from"] == "estimate"
+    named = [line for line in shown["lines"] if line["kind"] in _FINDING_LINES]
+    assert named and [line["kind"] for line in named] == ["warn", "already"]
+    for line in named:
+        assert line["source"] == "estimate"
+        assert line["text"].startswith(words["estimate"] + " · "), line["text"]
+    warn, already = named
+    assert _codes(shown, "warn") == ["objects-touch"]
+    assert warn["text"] == (words["estimate"] + " · " + words["would_warn"] + ": "
+                            + words["codes"]["objects-touch"] + " (search)")
+    assert warn["items"][0]["subjects"] == ["odd_place_empty: array 'search'",
+                                            "search: array 'search'", "target_absent: array 'search'"]
+    assert sorted(_codes(shown, "already")) == ["answer-window-reaches-objects", "crowded-array"]
+    assert already["text"].startswith(words["estimate"] + " · " + words["already"] + ": ")
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    assert rig.dispatch.seen == []
+
+
+def test_the_estimate_says_what_it_checked_and_never_nothing_to_warn_of(rig, tmp_path):
+    """The design's §5.5: "With nothing to estimate it never says 'nothing to warn of': it says
+    what it checked", and it says outright what it does not judge. At the pop-out's starts with
+    nothing typed, and with 5 discs typed, it says "none of these found", then what it checked and
+    its limits; with 36 discs typed (crowded at 8 degrees) it says "would warn:" instead of "none
+    of these found", and still what it checked and its limits, last. Never "nothing to warn of"."""
+    words = web.DRAWING_WORDS
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "set_size")
+    seen = [_words(page)]
+    _type_set_size(page, "5")
+    seen.append(_words(page))
+    _type_set_size(page, "36")
+    seen.append(_words(page))
+
+    for at, shown in enumerate(seen):
+        texts = [line["text"] for line in shown["lines"]]
+        assert texts[-2:] == [words["checked"], words["limits"]], at
+        assert [line["kind"] for line in shown["lines"][-2:]] == ["checked", "limits"], at
+        assert all("nothing to warn of" not in text.lower() for text in texts), at
+    for shown in seen[:2]:
+        assert [line["text"] for line in shown["lines"]][:-2] == [
+            words["estimate"] + " · " + words["none_found"]]
+    assert [line["kind"] for line in seen[2]["lines"]][:-2] == ["warn"]
+    assert _codes(seen[2], "warn") == ["crowded-array"]
+    assert rig.dispatch.seen == []
+
+
+def test_the_estimate_compares_with_the_layout_in_force(rig, tmp_path):
+    """The design's §5.5: "It compares the draft with the layout in force, as the rig does", by
+    Task 1's rule (cleared only where no finding of the draft has the same code and subject). With
+    36 discs on a 6 degree ring in force, their windows crowd: that is no new warning at rest, nor
+    with 30 discs typed (still crowded); lowering the set size to 4 says "would clear:" of it, and
+    no longer that it was already warned of."""
+    words = web.DRAWING_WORDS
+    _show(rig, _described(tmp_path, rows={"set_size": {"value": 36}, "ring_radius": {"value": 6.0}}))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "set_size")
+    at_rest = _words(page)
+    _type_set_size(page, "30")
+    still = _words(page)
+    _type_set_size(page, "4")
+    lowered = _words(page)
+
+    for shown in (at_rest, still):
+        assert _codes(shown, "warn") == [] and _codes(shown, "clear") == []
+        assert _codes(shown, "already") == ["crowded-array"]
+    assert _codes(lowered, "clear") == ["crowded-array"]
+    assert _codes(lowered, "warn") == [] and _codes(lowered, "already") == []
+    (cleared,) = [line for line in lowered["lines"] if line["kind"] == "clear"]
+    assert cleared["text"] == (words["estimate"] + " · " + words["would_clear"] + ": "
+                               + words["codes"]["crowded-array"] + " (search)")
     assert rig.dispatch.seen == []

@@ -136,6 +136,16 @@ by the scheduler's own comparison (`Scheduler._met_up`, called in the test), and
 `WLX_DRAWINGS.levels`, `task.Steps.levels` to the last bit. Which staircase levels are whole is read
 from the description's arrays (`check._whole_numbers`' rule); the opened box's settings reach the
 kinds as `members`, so a group opened with no field focused lights its own part.
+**The estimate** (Task 12; the design's §5.5, the PI's "Layout only") is a JavaScript copy, in the
+page, of the layout checks alone: `WLX_DRAWINGS.estimate(desc, values)` reads the description's
+`estimate` relations at a value for every setting (a draw at its ends) and gives each finding by the
+code and subject `check.laid_out` gives it, held to `laid_out` (every value given, both setups) at 40
+named and 100 drawn drafts in both engines. The words atop each pane (`wordsArea`, `div.words`)
+compare it at the merged values with it at the values in force by Task 1's rule (cleared only where no
+finding of the draft has its code and subject), each line marked "estimate", and always say what it
+checked and that it does not judge whether trials can be completed or colors shown, never "nothing
+to warn of". It is no verdict: the rig's own words (Task 13) replace it, and while a run runs, the
+rig judging only while paused, it is all the page shows.
 
 Welfare-critical modules requiring human review: reward scheduling and per-delivery limits,
 fluid and session-duration accounting (a fluid **floor**, an out-of-cage **ceiling**),

@@ -408,6 +408,7 @@ var WLX_DRAWINGS = (function () {
     });
     made.push(measurer(pane));
     pane.replaceChildren.apply(pane, made);
+    wordsArea(pane, request);
     return { asks: asks };
   }
 
@@ -3152,6 +3153,384 @@ var WLX_DRAWINGS = (function () {
     return { height: y + INSET, key: key, reads: reads };
   }
 
+  // --- The estimate: the layout checks, from the description alone (section 5.5) ------------
+  //
+  // The PI's Q1, "Layout only": a copy in the page of check.laid_out's layout checks and nothing
+  // else -- off screen, crowding, gaze windows reaching or overlapping, touching, shares past 100
+  // -- read from the description's `estimate` relations (drawings.relations) and a value for
+  // every setting, each relation computed as its check computes it, a span (a draw's ends) read
+  // at its worst as the check reads a range. Held to check.laid_out, code and subject, by
+  // tests/test_drawings_js.py in both engines. Marked "estimate" wherever it is said; it never
+  // says "nothing to warn of", only what it checked.
+
+  // geometry.ring_spacing_deg: n objects on a true circle of `radius` degrees, neighbors apart.
+  function ringSpacingDeg(radius, n) {
+    return 2.0 * Math.asin(Math.sin(radius * RAD) * Math.sin(Math.PI / n)) * DEG;
+  }
+  // geometry.circle_extent_deg: how far a true circle of `radius` about (x, y) reaches per axis.
+  function circleExtentDeg(x, y, radius) {
+    var ax = x * RAD;
+    var ay = y * RAD;
+    var cx = Math.sin(ax) * Math.cos(ay);
+    var cy = Math.cos(ax) * Math.sin(ay);
+    var cz = Math.cos(ax) * Math.cos(ay);
+    var norm2 = cx * cx + cy * cy + cz * cz;
+    var reach = Math.abs(Math.sin(radius * RAD));
+    var side = function (share) {
+      var ratio = reach / Math.sqrt(1.0 - share * share / norm2);
+      return ratio >= 1.0 ? 90.0 : Math.asin(ratio) * DEG;
+    };
+    return [side(cy), side(cx)];
+  }
+  // geometry.separation_deg: the true angle between two per-axis positions.
+  function separationDeg(x1, y1, x2, y2) {
+    var ax = x1 * RAD, ay = y1 * RAD, bx = x2 * RAD, by = y2 * RAD;
+    var ux = Math.sin(ax) * Math.cos(ay), uy = Math.cos(ax) * Math.sin(ay), uz = Math.cos(ax) * Math.cos(ay);
+    var vx = Math.sin(bx) * Math.cos(by), vy = Math.cos(bx) * Math.sin(by), vz = Math.cos(bx) * Math.cos(by);
+    var across = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+    return Math.atan2(across, ux * vx + uy * vy + uz * vz) * DEG;
+  }
+  // geometry.polar_deg: `eccentricity` from straight ahead, `direction` counter-clockwise.
+  function polarDeg(eccentricity, direction) {
+    var e = eccentricity * RAD, t = direction * RAD;
+    var vx = Math.sin(e) * Math.cos(t), vy = Math.sin(e) * Math.sin(t), vz = Math.cos(e);
+    if (vz > 0.0) { return [Math.atan2(vx, vz) * DEG, Math.atan2(vy, vz) * DEG]; }
+    if (Math.abs(vx) >= Math.abs(vy)) {
+      return [Math.atan2(vx, vz) * DEG, vz ? Math.atan(vy / vz) * DEG : 0.0];
+    }
+    return [vz ? Math.atan(vx / vz) * DEG : 0.0, Math.atan2(vy, vz) * DEG];
+  }
+  // A name as Python's repr writes it in a finding's subject ('search', or "it's").
+  function quoted(name) {
+    var text = String(name);
+    if (text.indexOf("'") !== -1 && text.indexOf('"') === -1) { return '"' + text + '"'; }
+    return "'" + text.replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'";
+  }
+  // **A reference's span at `values`** [least, most]: a literal as itself; a setting's finite
+  // number; a draw's two ends (a pair); null where it holds neither, which no check is read at
+  // (check.at_values leaves such a setting at its declared range, which the page does not hold).
+  function spanOf(ref, values) {
+    var value = typeof ref === "string" ? (own(values, ref) ? values[ref] : undefined) : ref;
+    if (finiteNumber(value)) { return [value, value]; }
+    if (value && value.length === 2 && finiteNumber(value[0]) && finiteNumber(value[1])) {
+      return [Math.min(value[0], value[1]), Math.max(value[0], value[1])];
+    }
+    return null;
+  }
+  // Every choice of one end of each span (the corners a range can reach), or null.
+  function corners(spans) {
+    if (spans.some(function (one) { return one === null; })) { return null; }
+    var made = [[]];
+    spans.forEach(function (span) {
+      var ends2 = span[0] === span[1] ? [span[0]] : span;
+      var next = [];
+      made.forEach(function (picked) {
+        ends2.forEach(function (end) { next.push(picked.concat([end])); });
+      });
+      made = next;
+    });
+    return made;
+  }
+  // The greatest of several sizes' greatest (check._widest), or null where any holds none.
+  function widestOf(refs, values) {
+    if (!refs || !refs.length) { return null; }
+    var most = null;
+    for (var at = 0; at < refs.length; at += 1) {
+      var span = spanOf(refs[at], values);
+      if (span === null) { return null; }
+      most = most === null ? span[1] : Math.max(most, span[1]);
+    }
+    return most;
+  }
+  // The greatest radius of an array's object windows (check._window_reach's most): a radius's
+  // most, or a scale's most times half the widest object.
+  function objectReach(windows, values) {
+    if (!windows) { return null; }
+    if (own(windows, "radius")) {
+      var radius = spanOf(windows.radius, values);
+      return radius === null ? null : radius[1];
+    }
+    var scale = spanOf(windows.scale, values);
+    var widest = widestOf(windows.sizes, values);
+    return scale === null || widest === null ? null : scale[1] * widest / 2.0;
+  }
+  // A position the description gives ([x, y], {eccentricity, direction}, or a setting holding a
+  // point) as the spans of its parts, with how to turn one choice of them into per-axis degrees.
+  function placeOf(at, values) {
+    if (typeof at === "string") {
+      var point = own(values, at) ? values[at] : null;
+      return point && point.length === 2 ? placeOf([point[0], point[1]], values) : null;
+    }
+    if (at && !Array.isArray(at) && typeof at === "object") {
+      return { spans: [spanOf(at.eccentricity, values), spanOf(at.direction, values)],
+               at: function (e, t) { return polarDeg(e, t); } };
+    }
+    if (at && at.length === 2) {
+      return { spans: [spanOf(at[0], values), spanOf(at[1], values)],
+               at: function (x, y) { return [x, y]; } };
+    }
+    return null;
+  }
+  // Whether per-axis (x, y) is inside a viewport's field (Geometry.can_show): within its half
+  // field on each axis and in no housing (D tan per axis, edges inclusive).
+  function inField(vp, x, y) {
+    var field = vp.field;
+    if (Math.abs(x) > field.half_deg[0] || Math.abs(y) > field.half_deg[1]) { return false; }
+    var at = cmOf(vp, x, y);
+    return !(field.housings_cm || []).some(function (box) {
+      return box[0] <= at[0] && at[0] <= box[2] && box[1] <= at[1] && at[1] <= box[3];
+    });
+  }
+  // **Each relation as its check reads it**: true where it would warn, false where not, null
+  // where a value it reads is not held (it is then said neither way).
+  var RELATIONS = {
+    // check._offscreen_stimuli: each eye's image of the stimulus, an array's ring as the nine
+    // points of its box, outside the field or on a housing.
+    field: function (rel, values, desc) {
+      var vp = (desc.screen.viewports || []).filter(function (one) { return one.eye === rel.eye; })[0];
+      var shift = rel.shift_deg;
+      if (!vp || !finiteNumber(shift)) { return null; }
+      var off = false;
+      for (var s = 0; s < rel.signs.length; s += 1) {
+        var sign = rel.signs[s];
+        var place = placeOf(rel.at !== null && rel.at !== undefined ? rel.at :
+          (sign < 0 ? rel.at_left : rel.at_right), values);
+        if (!place) { return null; }
+        var rest = [spanOf(rel.disparity, values)];
+        if (rel.radius !== null && rel.radius !== undefined) { rest.push(spanOf(rel.radius, values)); }
+        var picks = corners(place.spans.concat(rest));
+        if (picks === null) { return null; }
+        for (var p = 0; p < picks.length; p += 1) {
+          var pick = picks[p];
+          var center = place.at(pick[0], pick[1]);
+          var points = [center];
+          if (pick.length > 3) {
+            var extent = circleExtentDeg(center[0], center[1], pick[3]);
+            points = [];
+            [1, -1, 0].forEach(function (sx) {
+              [1, -1, 0].forEach(function (sy) {
+                points.push([center[0] + sx * extent[0], center[1] + sy * extent[1]]);
+              });
+            });
+          }
+          var moved = sign * (pick[2] / 2 - shift);
+          if (points.some(function (one) { return !inField(vp, one[0] + moved, one[1]); })) { off = true; }
+        }
+      }
+      return off;
+    },
+    // check._crowded (crowded-array) and check._objects_touch (objects-touch): the most objects
+    // on the smallest ring, against twice the widest window, or the largest mean of neighbors.
+    ring_spacing: function (rel, values) {
+      var count = spanOf(rel.n, values);
+      var ring = spanOf(rel.radius, values);
+      if (count === null || ring === null) { return null; }
+      var most = Math.trunc(count[1]);
+      var neighbors = rel.among_drawn && (rel.target_drawn || most >= 3);
+      if (rel.code === "crowded-array") {
+        var widest = objectReach(rel.windows, values);
+        if (widest === null) { return null; }
+        if (most < 2 || !neighbors) { return false; }
+        return ringSpacingDeg(ring[0], most) < 2.0 * widest;
+      }
+      var least = ring[0] <= 0.0 && 0.0 <= ring[1] ? 0.0 : Math.min(Math.abs(ring[0]), Math.abs(ring[1]));
+      if (!(most >= 2) || !neighbors) { return false; }
+      var among = widestOf(rel.among_sizes, values);
+      var mean;
+      if (rel.target_drawn) {
+        var target = widestOf(rel.target_sizes, values);
+        if (target === null || among === null) { return null; }
+        mean = (target + among) / 2.0;
+        if (most >= 3) { mean = Math.max(mean, among); }
+      } else {
+        if (among === null) { return null; }
+        mean = among;
+      }
+      return ringSpacingDeg(least, most) < mean;
+    },
+    // check.answer_reaches: the window whose exit starts the answer, at its widest, against the
+    // nearest the ring comes to its center, plus the objects' windows at their widest.
+    window_reach: function (rel, values) {
+      var ring = spanOf(rel.ring, values);
+      var window = spanOf(rel.window_radius, values);
+      var reach = objectReach(rel.windows, values);
+      if (ring === null || window === null || reach === null || !finiteNumber(rel.apart_deg)) { return null; }
+      var apart = rel.apart_deg;
+      var nearest = ring[0] <= apart && apart <= ring[1] ? 0.0 :
+        Math.min(Math.abs(ring[0] - apart), Math.abs(ring[1] - apart));
+      return nearest < window[1] + reach;
+    },
+    // check._overlapping_windows: two hand-written windows one state scores, nearer than their
+    // radii's sum.
+    windows_meet: function (rel, values) {
+      var first = placeOf(rel.first.at, values);
+      var second = placeOf(rel.second.at, values);
+      var a = spanOf(rel.first.radius, values);
+      var b = spanOf(rel.second.radius, values);
+      if (!first || !second || a === null || b === null) { return null; }
+      var one = corners(first.spans);
+      var other = corners(second.spans);
+      if (one === null || other === null) { return null; }
+      var gap = Infinity;
+      one.forEach(function (p) {
+        other.forEach(function (q) {
+          var u = first.at(p[0], p[1]);
+          var v = second.at(q[0], q[1]);
+          gap = Math.min(gap, separationDeg(u[0], u[1], v[0], v[1]));
+        });
+      });
+      return gap < a[1] + b[1];
+    },
+    // check._over_100: the special kinds' shares (check.special_share: a finite number above 0,
+    // anything else none) adding past 100.
+    sum_over: function (rel, values) {
+      var total = 0;
+      for (var at = 0; at < rel.shares.length; at += 1) {
+        if (!own(values, rel.shares[at])) { return null; }
+        var share = values[rel.shares[at]];
+        total += finiteNumber(share) ? Math.max(share, 0.0) : 0.0;
+      }
+      return total > rel.over;
+    }
+  };
+  // **What a finding of `rel` is about, as check.laid_out says it** (`Finding.subjects`): an
+  // array, a window or a state's two windows, each in each structure it holds in where the task
+  // has several (check.in_structures); a stimulus off screen about nothing (""); the shares past
+  // 100 about each share's setting, never by structure.
+  function subjectsOf(rel, several) {
+    var own2;
+    if (rel.kind === "sum_over") {
+      return rel.shares.map(function (name) { return "setting " + quoted(name); });
+    }
+    if (rel.kind === "field") { return [""]; }
+    if (rel.kind === "ring_spacing") { own2 = "array " + quoted(rel.subject); }
+    else if (rel.kind === "window_reach") { own2 = "window " + quoted(rel.window); }
+    else { own2 = "state " + quoted(rel.state) + ": " + quoted(rel.first.name) + " and " + quoted(rel.second.name); }
+    return several ? rel.structures.map(function (name) { return name + ": " + own2; }) : [own2];
+  }
+  // **The estimate in full** at `values` ({name: value}, a draw as its two ends): what it found,
+  // each {code, subject, about} (`about` the relation's plain subject, for the words), and the
+  // relations it could not read (by index).
+  function judged(desc, values) {
+    var found = [];
+    var unread = [];
+    var relations = desc && desc.estimate ? desc.estimate.relations || [] : [];
+    var several = desc && desc.timelines ? Object.keys(desc.timelines).length > 1 : false;
+    var seen = {};
+    relations.forEach(function (rel, at) {
+      var rule = RELATIONS[rel.kind];
+      var said = rule ? rule(rel, values || {}, desc) : null;
+      if (said === null) { unread.push(at); return; }
+      if (!said) { return; }
+      subjectsOf(rel, several).forEach(function (subject) {
+        var key = JSON.stringify([rel.code, subject]);
+        if (seen[key]) { return; }
+        seen[key] = true;
+        found.push({ code: rel.code, subject: subject, about: rel.kind === "sum_over" ? null : rel.subject });
+      });
+    });
+    return { found: found, unread: unread };
+  }
+  // **The estimate** (`[{code, subject}]`), each finding by its code and subject as
+  // check.laid_out gives them, at `values`: a value for every setting ({name: value}, a draw as
+  // its [least, most]); a setting with no value is read by no relation.
+  function estimate(desc, values) {
+    return judged(desc, values).found.map(function (one) { return { code: one.code, subject: one.subject }; });
+  }
+  // The page's merged or in-force values ({values, shapes, drawn}) as the estimate reads them:
+  // a setting drawn each trial at its draw's ends; a size scaled by eccentricity at no value (the
+  // estimate does not place each object to size it, so it judges nothing a scaled size reads).
+  function valuesOf(made) {
+    var values = {};
+    if (!made || !made.values) { return values; }
+    Object.keys(made.values).forEach(function (name) {
+      var shape = made.shapes ? made.shapes[name] : null;
+      if (shape && shape.shape === "scaled") { return; }
+      var pair = made.drawn && made.drawn[name] ? ends(shape) : null;
+      values[name] = pair || made.values[name];
+    });
+    return values;
+  }
+  // One line of the words: the estimate's mark, then what follows.
+  function wordsLine(kind, words, said, items) {
+    var line = htmlNode("p", "w-line");
+    line.setAttribute("data-source", "estimate");
+    line.setAttribute("data-kind", kind);
+    line.appendChild(htmlNode("span", "w-est", words.estimate));
+    line.appendChild(document.createTextNode(" \u00b7 " + said + (items ? ": " : "")));
+    (items || []).forEach(function (item, at) {
+      if (at) { line.appendChild(document.createTextNode(", ")); }
+      var codes = words.codes || {};
+      var made = htmlNode("span", "w-item", (codes[item.code] || item.code) +
+        (item.about ? " (" + item.about + ")" : ""));
+      made.setAttribute("data-code", item.code);
+      made.setAttribute("data-subjects", JSON.stringify(item.subjects));
+      line.appendChild(made);
+    });
+    return line;
+  }
+  // Findings grouped for the words: one item per code and plain subject, holding every subject
+  // check.laid_out gives it (one per structure).
+  function grouped(findings) {
+    var items = [];
+    findings.forEach(function (one) {
+      var item = items.filter(function (seen) { return seen.code === one.code && seen.about === one.about; })[0];
+      if (!item) {
+        item = { code: one.code, about: one.about, subjects: [] };
+        items.push(item);
+      }
+      if (item.subjects.indexOf(one.subject) === -1) { item.subjects.push(one.subject); }
+    });
+    items.forEach(function (item) { item.subjects.sort(); });
+    return items;
+  }
+  // **The words atop the pane** (`div.words`, its first child; the design's section 5.5): the
+  // estimate at the merged values (in force, then waiting, then every sendable draft) compared
+  // with the estimate at the values in force, by Task 1's rule -- a finding counts as cleared only
+  // where no finding of the draft has its code and subject: "would warn: ..." of each new one,
+  // "would clear: ..." of each cleared, "already warned of: ..." of each found at both, or "none
+  // of these found"; each line marked "estimate, from the layout alone"; and, always last, what it
+  // checked and what it does not judge. A relation the draft or the values in force cannot read
+  // is said neither way. Nothing where the description has no estimate.
+  function wordsArea(pane, request) {
+    var desc = request ? request.desc : null;
+    var old = pane.querySelector(":scope > .words");
+    if (old) { old.parentNode.removeChild(old); }
+    if (!desc || desc.version !== VERSION || !desc.estimate) { return null; }
+    var words = request.words || {};
+    var draft = judged(desc, valuesOf(request.merged));
+    var force = judged(desc, valuesOf(request.inForce));
+    var blind = draft.unread.concat(force.unread);
+    var relations = desc.estimate.relations || [];
+    var readable = function (one) {
+      return !blind.some(function (at) { return relations[at] && relations[at].code === one.code; });
+    };
+    var keyOf = function (one) { return one.code + "\u0000" + one.subject; };
+    var inForce = {};
+    force.found.forEach(function (one) { inForce[keyOf(one)] = true; });
+    var drafted = {};
+    draft.found.forEach(function (one) { drafted[keyOf(one)] = true; });
+    var warn = draft.found.filter(function (one) { return !inForce[keyOf(one)] && readable(one); });
+    var clear = force.found.filter(function (one) { return !drafted[keyOf(one)] && readable(one); });
+    var already = draft.found.filter(function (one) { return inForce[keyOf(one)]; });
+    var area = htmlNode("div", "words");
+    area.setAttribute("data-from", "estimate");
+    if (warn.length) { area.appendChild(wordsLine("warn", words, words.would_warn, grouped(warn))); }
+    if (clear.length) { area.appendChild(wordsLine("clear", words, words.would_clear, grouped(clear))); }
+    if (already.length) { area.appendChild(wordsLine("already", words, words.already, grouped(already))); }
+    if (!draft.found.length && !clear.length) { area.appendChild(wordsLine("none", words, words.none_found, null)); }
+    var checked = htmlNode("p", "w-checked", words.checked);
+    checked.setAttribute("data-kind", "checked");
+    checked.setAttribute("data-source", "estimate");
+    var limits = htmlNode("p", "w-limits", words.limits);
+    limits.setAttribute("data-kind", "limits");
+    limits.setAttribute("data-source", "estimate");
+    area.appendChild(checked);
+    area.appendChild(limits);
+    pane.insertBefore(area, pane.firstChild);
+    return area;
+  }
+
   register("timeline", function (ctx) { return drawTimeline(ctx, false, "errors"); });
   register("timeline-catch", function (ctx) { return drawTimeline(ctx, true, "errors"); });
   register("allowance", function (ctx) { return drawTimeline(ctx, false, "allowance"); });
@@ -3171,6 +3550,6 @@ var WLX_DRAWINGS = (function () {
     register: register, registered: registered, draw: draw, place: place, figure: figure,
     profile: profile, ends: ends, CIRCLE_POINTS: CIRCLE_POINTS, cmOf: cmOf, degreesOf: degreesOf,
     onCircleDeg: onCircleDeg, circle: circle, srgbHex: srgbHex, needed: needed, levels: levels,
-    STEPS_LIMIT: STEPS_LIMIT
+    STEPS_LIMIT: STEPS_LIMIT, estimate: estimate, wordsArea: wordsArea, valuesOf: valuesOf
   };
 })();

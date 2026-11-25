@@ -467,3 +467,224 @@ def test_levels_match_steps(bare):
     assert bare.evaluate("WLX_DRAWINGS.STEPS_LIMIT") == STEPS_LIMIT
     assert sum(1 for mine in got if mine is None) == 4
     assert any(mine and any(level != round(level) for level in mine) for mine in got)
+
+
+# --- The estimate: the layout checks in the page (the plan's Task 12; the design's §5.5) ---------
+
+#: The six codes the page estimates (the plan's Call 10), written here so no test reads them from
+#: the module it holds.
+ESTIMATED = ("stimulus-off-screen", "crowded-array", "answer-window-reaches-objects",
+             "overlapping-windows", "objects-touch", "specials-over-100")
+#: The special kinds' shares, in the pop-out's order.
+SHARES = ("target_absent_percent", "odd_place_empty_percent", "distractor_alone_percent",
+          "odd_one_alone_percent")
+#: How far past or short of a check's threshold a named draft sits, relative to it.
+JUST = 1e-6
+
+
+def _apart_at(spacing: float, n: int) -> float:
+    """The ring radius at which `n` objects on a true circle are `spacing` degrees apart
+    (`geometry.ring_spacing_deg` read back)."""
+    import math
+
+    return math.degrees(math.asin(math.sin(math.radians(spacing / 2.0)) / math.sin(math.pi / n)))
+
+
+def _off_screen_from(task, starts, allocation, geometry) -> float:
+    """The ring radius past which the pop-out's ring leaves the field, found by halving with
+    `check.laid_out` itself."""
+    from wl_xcon.check import laid_out
+
+    def off(radius: float) -> bool:
+        return any(finding.code == "stimulus-off-screen" for finding in laid_out(
+            task, {**starts, "ring_radius": radius}, allocation=allocation, geometry=geometry))
+
+    near, far = 8.0, 30.0
+    assert not off(near) and off(far)
+    for _ in range(60):
+        middle = (near + far) / 2.0
+        near, far = (near, middle) if off(middle) else (middle, far)
+    return far
+
+
+def _named_drafts(off_from: float) -> list:
+    """**The 40 named drafts**, each just on or just off one check's threshold (`JUST`) or at one
+    of its edges: windows crowding (`object_window` 3, discs 1, so each window 1.5 degrees),
+    discs touching (windows 0.25 degrees, so only their sizes meet), the fixation window
+    reaching the discs' windows, the ring leaving the field (`off_from`), and the shares' sum."""
+    def shares(*each):
+        return dict(zip(SHARES, each))
+
+    crowd = {"object_window": 3.0, "disc_size": 1.0}
+    touch = {"object_window": 0.5, "disc_size": 1.0}
+    drafts = []
+    for n in (4, 12, 36):
+        at = _apart_at(2.0 * 1.5, n)
+        drafts += [(f"crowded at {n}, just inside", {**crowd, "set_size": n, "ring_radius": at * (1 - JUST)}),
+                   (f"crowded at {n}, just outside", {**crowd, "set_size": n, "ring_radius": at * (1 + JUST)})]
+    for n in (3, 12, 36):
+        at = _apart_at(1.0, n)
+        drafts += [(f"touching at {n}, just inside", {**touch, "set_size": n, "ring_radius": at * (1 - JUST)}),
+                   (f"touching at {n}, just outside", {**touch, "set_size": n, "ring_radius": at * (1 + JUST)})]
+    at = _apart_at(2.0 * 1.5, 2)
+    drafts += [("crowded at 2, the odd one beside one", {**crowd, "set_size": 2, "ring_radius": at * (1 - JUST)}),
+               ("not crowded at 2", {**crowd, "set_size": 2, "ring_radius": at * (1 + JUST)})]
+    for ring in (4.0, 8.0, 15.0):
+        edge = ring - 1.5
+        drafts += [(f"fixation window reaching at {ring:g}", {**crowd, "ring_radius": ring, "fix_window": edge * (1 + JUST)}),
+                   (f"fixation window short at {ring:g}", {**crowd, "ring_radius": ring, "fix_window": edge * (1 - JUST)})]
+    for past in (1e-3, JUST):
+        drafts += [(f"off screen, {past:g} past", {"ring_radius": off_from * (1 + past)}),
+                   (f"on screen, {past:g} short", {"ring_radius": off_from * (1 - past)})]
+    drafts += [("shares at 100", shares(25, 25, 25, 25)),
+               ("shares just past 100", shares(25, 25, 25, 25.000001)),
+               ("one share at 100", shares(100, 0, 0, 0)),
+               ("two shares past 100", shares(60, 40.001, 0, 0)),
+               ("a share below 0 counts none", shares(-5, 60, 46, 0)),
+               ("two halves", shares(50, 50.0, 0, 0)),
+               ("one disc on a small ring", {"set_size": 1, "ring_radius": 0.5}),
+               ("a ring of no radius", {"ring_radius": 0.0}),
+               ("windows of no width", {"object_window": 0.0, "set_size": 12, "ring_radius": 2.0}),
+               ("discs six degrees across", {"disc_size": 6.0, "set_size": 12}),
+               ("a narrow fixation window on a small ring", {"fix_window": 0.5, "ring_radius": 1.0}),
+               ("the most discs on a small ring", {"set_size": 36, "ring_radius": 2.0}),
+               ("the most discs on the widest ring", {"set_size": 36, "ring_radius": 30.0}),
+               ("every share 30", shares(30, 30, 30, 30)),
+               ("two tiny discs close in", {"set_size": 2, "ring_radius": 0.5, "disc_size": 0.1}),
+               ("the widest fixation window", {"fix_window": 12.0})]
+    return drafts
+
+
+def _drawn_values(count: int = 100) -> list:
+    """**The 100 drawn drafts** (`random.Random(20261120)`): a set size from 1 to 36, a ring from
+    0.5 to 30 degrees, discs 0.1 to 6, their windows 0.5 to 6 radii, the fixation window 0.5 to 12,
+    and each share 0 to 60."""
+    import random
+
+    draw = random.Random(20261120)
+    return [{"set_size": draw.randint(1, 36), "ring_radius": draw.uniform(0.5, 30.0),
+             "disc_size": draw.uniform(0.1, 6.0), "object_window": draw.uniform(0.5, 6.0),
+             "fix_window": draw.uniform(0.5, 12.0), **{name: draw.uniform(0.0, 60.0) for name in SHARES}}
+            for _ in range(count)]
+
+
+def _said(task, values, allocation, geometry) -> set:
+    """What `check.laid_out` says of the estimated codes at `values`, each finding by its code and
+    each of its subjects (the structures' merged as `check.in_structures` merges them)."""
+    from wl_xcon.check import laid_out
+
+    return {(finding.code, subject)
+            for finding in laid_out(task, values, allocation=allocation, geometry=geometry)
+            if finding.code in ESTIMATED for subject in (finding.subjects or ("",))}
+
+
+def _estimated(page, description, cases) -> list:
+    found = page.evaluate("([desc, cases]) => cases.map((values) => WLX_DRAWINGS.estimate(desc, "
+                          "values))", [description, cases])
+    return [{(one["code"], one["subject"]) for one in each} for each in found]
+
+
+def test_the_estimate_matches_check_laid_out(bare):
+    """**The estimate is the layout checks, held to Python** (the design's §5.5; the plan's Task
+    12): `WLX_DRAWINGS.estimate(desc, values)` over the description's `estimate` relations says,
+    by code and subject, exactly what `check.laid_out` says of the six estimated codes at the same
+    values, on both setups: at 40 named drafts each just on or just off one check, and at 100
+    drawn. **Every setting is given its value**, as the page's merged rows hold them: a setting
+    `laid_out` is not given is read over its whole declared range (Task 4's finding). A draw's two
+    ends are read as `laid_out` reads a span, at eight more. And on a small task whose one state scores two hand-written windows, `overlapping-windows`, which the
+    pop-out never gives."""
+    from _demo import ALLOCATION, POPOUT, xtasks_or_skip
+    from _rig import DIRECT, RIG, STEREOSCOPE
+    from wl_xcon.cli import _load_allocation, _load_task
+    from wl_xcon.task import After, Disc, Entered, On, Outcome, P, Param, Show, State, Stimulus
+    from wl_xcon.task import Task, Trial, Window
+    from wl_xcon.viewport import viewports as viewports_of
+
+    from pathlib import Path
+
+    task = _load_task(xtasks_or_skip() / POPOUT)
+    allocation = _load_allocation(Path(ALLOCATION))
+    starts = {param.name: param.start for param in task.params}
+    drawn = _drawn_values()
+    seen = set()
+    for geometry in (DIRECT, STEREOSCOPE):
+        description = drawings.describe(task, viewports_of(RIG, geometry), allocation=allocation,
+                                        geometry=geometry)
+        named = _named_drafts(_off_screen_from(task, starts, allocation, geometry))
+        assert len(named) == 40 and len({name for name, _ in named}) == 40
+        cases = [{**starts, **case} for _, case in named] + [{**starts, **case} for case in drawn]
+        labels = [name for name, _ in named] + [f"drawn {at}" for at in range(len(drawn))]
+        estimated = _estimated(bare, description, cases)
+        wrong = []
+        for label, values, mine in zip(labels, cases, estimated):
+            want = _said(task, values, allocation, geometry)
+            if mine != want:
+                wrong.append((geometry.view, label, sorted(mine ^ want)))
+            seen |= {code for code, _ in want}
+        assert wrong == []
+        # Not vacuous: each named threshold is met on one side and missed on the other.
+        on_off = dict(zip(labels, estimated))
+        assert ("crowded-array", "search: array 'search'") in on_off["crowded at 12, just inside"]
+        assert ("crowded-array", "search: array 'search'") not in on_off["crowded at 12, just outside"]
+        assert ("stimulus-off-screen", "") in on_off["off screen, 1e-06 past"]
+        assert ("stimulus-off-screen", "") not in on_off["on screen, 1e-06 short"]
+    assert seen == set(ESTIMATED) - {"overlapping-windows"}
+
+    # A draw's two ends (the page reads a setting drawn each trial at `ends`), each read at its
+    # worst as `check.laid_out` reads a span: the most objects, the smallest ring, the widest
+    # windows and discs.
+    spans = [{"ring_radius": (2.0, 8.0)}, {"set_size": (4, 12)}, {"set_size": (2, 36), "ring_radius": (6.0, 9.0)},
+             {"disc_size": (0.5, 2.5), "ring_radius": (3.0, 4.0)}, {"fix_window": (1.0, 7.0)},
+             {"ring_radius": (8.0, 30.0)}, {"object_window": (0.5, 4.0), "set_size": (8, 12)},
+             {"ring_radius": (-1.0, 1.0)}]
+    for geometry in (DIRECT, STEREOSCOPE):
+        description = drawings.describe(task, viewports_of(RIG, geometry), allocation=allocation,
+                                        geometry=geometry)
+        cases = [{**starts, **case} for case in spans]
+        estimated = _estimated(bare, description, cases)
+        wrong = [(geometry.view, case, sorted(mine ^ _said(task, values, allocation, geometry)))
+                 for case, values, mine in zip(spans, cases, estimated)
+                 if mine != _said(task, values, allocation, geometry)]
+        assert wrong == []
+        assert any(each for each in estimated) and not all(each for each in estimated)
+
+    # Two hand-written windows one state scores: they overlap when their radii pass their centers'
+    # 3 degrees apart.
+    trial = Trial(
+        start="between",
+        params=[Param("iti", unit="s", low=0.0, start=1.0), Param("acq", unit="s", start=2.0),
+                Param("dot", unit="deg", start=0.3), Param("win", unit="deg", start=2.0)],
+        windows=[Window("fix", at=(0.0, 0.0), radius=P("win"), on="fix"),
+                 Window("near", at=(3.0, 0.0), radius=1.0, on="fix")],
+        states=[State("between", go=[On(After(P("iti")), "find")]),
+                State("find", enter=[Show(Stimulus("fix", at=(0.0, 0.0), looks=Disc(size=P("dot"))))],
+                      go=[On(Entered("fix"), Outcome.CORRECT),
+                          On(Entered("near"), Outcome.WRONG_TARGET),
+                          On(After(P("acq")), Outcome.NO_FIXATION)])])
+    small = Task(structures={"main": trial}, default="main")
+    description = drawings.describe(small, viewports_of(RIG, DIRECT), allocation=allocation,
+                                    geometry=DIRECT)
+    cases = [{"iti": 1.0, "acq": 2.0, "dot": 0.3, "win": win}
+             for win in (0.5, 2.0 * (1 - JUST), 2.0 * (1 + JUST), 2.5, 40.0)]
+    estimated = _estimated(bare, description, cases)
+    wanted = [_said(small, values, allocation, DIRECT) for values in cases]
+    assert estimated == wanted
+    assert wanted[3] == {("overlapping-windows", "state 'find': 'fix' and 'near'")}
+    assert wanted[1] == set()
+
+
+def test_the_estimates_words_are_plain_and_name_every_code():
+    """The estimate's words (`web.DRAWING_WORDS`; the plan's Task 12): marked "estimate", saying
+    what it checked and what it does not judge, and one short phrase for each estimated code, with
+    no number in it."""
+    words = web.DRAWING_WORDS
+    assert words.get("estimate") == "estimate, from the layout alone"
+    assert words.get("checked") == ("checked: off screen, crowding, gaze windows reaching or overlapping, "
+                                "discs touching, special trials past 100%")
+    assert words.get("limits") == ("it does not judge whether trials can still be completed or colors "
+                               "shown; the rig's own checks say that")
+    assert words.get("none_found") == "none of these found"
+    assert sorted(words.get("codes", {})) == sorted(ESTIMATED) == sorted(drawings.ESTIMATED)
+    for code, phrase in words["codes"].items():
+        assert phrase and not any(ch.isdigit() for ch in phrase), code
+        assert "nothing to warn of" not in phrase.lower()

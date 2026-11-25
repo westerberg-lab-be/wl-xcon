@@ -4540,6 +4540,28 @@ DRAWING_WORDS = {
         "no_levels": "no levels at these values",
         "easiest_first": "{n} levels, easiest first",
     },
+    # The estimate's (Task 12; the design's §5.5, the PI's Q1, "Layout only"): what marks each of
+    # its lines; what it checked and what it does not judge, said after every estimate, so it
+    # never says "nothing to warn of"; what it says where it found none of them; a finding new in
+    # the draft, one the draft clears, one found in force too (by Task 1's rule: the same code and
+    # subject); and one short phrase per estimated code (`drawings.ESTIMATED`), no number in any.
+    "estimate": "estimate, from the layout alone",
+    "checked": ("checked: off screen, crowding, gaze windows reaching or overlapping, discs "
+                "touching, special trials past 100%"),
+    "limits": ("it does not judge whether trials can still be completed or colors shown; the "
+               "rig's own checks say that"),
+    "none_found": "none of these found",
+    "would_warn": "would warn",
+    "would_clear": "would clear",
+    "already": "already warned of",
+    "codes": {
+        "stimulus-off-screen": "off the screen",
+        "crowded-array": "neighboring discs' windows overlap",
+        "answer-window-reaches-objects": "a gaze window reaches the discs' windows",
+        "overlapping-windows": "two gaze windows overlap",
+        "objects-touch": "neighboring discs touch",
+        "specials-over-100": "special trials' shares add up to more than all trials",
+    },
     "captions": {
         "timeline": "the trial, in seconds",
         "timeline-catch": "the catch trial, in seconds",
@@ -4889,6 +4911,13 @@ body.session-shut .session { display: none !important; }
 .drawings > svg.measure { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; }
 .drawings > .nodrawing, .drawings > .cannot { margin: 0; font-size: 12.5px; color: var(--muted); }
 .drawings > .cannot { color: var(--crit); }
+/* The words atop the pane (the setting drawings plan's Task 12): the estimate's lines in ink, each
+   marked "estimate" in the quiet gray, then what it checked and what it does not judge, quiet; a
+   hairline under them. Words wrap; nothing is cut or under 11 px. */
+.drawings > .words { display: grid; gap: 3px; min-width: 0; padding-bottom: 8px; border-bottom: 1px solid var(--hair); }
+.drawings > .words > p { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.4; color: var(--ink); }
+.drawings > .words .w-est { color: var(--muted); font-style: italic; }
+.drawings > .words > .w-checked, .drawings > .words > .w-limits { font-size: 11.5px; color: var(--muted); }
 .drawing { margin: 0; display: grid; gap: 4px; align-content: start; min-width: 0; }
 .drawing > svg { display: block; overflow: hidden; }
 .drawing > svg[height="0"] { display: none; }
