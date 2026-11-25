@@ -4438,6 +4438,21 @@ DRAWING_WORDS = {
     "said": _PROFILE_SAID,
     "approximate": COLOR_APPROXIMATE,
     "held": "drawn at the value in force",
+    # The trial timeline's and the distribution's own words (Task 8): an "up to" wait's, the
+    # axis's unit, what an error ends in, the key's, and the profile's (`_profile`'s, word for
+    # word).
+    "timeline": {
+        "up_to": "up to",
+        "seconds": "s",
+        "timeout": "timeout",
+        "hatched": "hatched: up to, ends sooner when the animal acts",
+        "drawn": "lighter: drawn each trial, up to its longest",
+        "in_force": "in force",
+        "share": "share of draws",
+        "hazard": "chance it ends, given it has not, against flat",
+        "flat": "flat",
+        "marks": "event codes, left to right:",
+    },
     "captions": {
         "timeline": "the trial, in seconds",
         "timeline-catch": "the catch trial, in seconds",
@@ -4610,6 +4625,8 @@ _CSS = """
      the lab's hairline, solid, for rules alone, in both themes; a draft in the accent, teal and
      dashed as the page draws a draft box; the value in force a quiet gray outline; a quiet fill. */
   --hair: #8894a6; --draw-draft: var(--accent); --draw-force: var(--muted); --draw-fill: var(--surface-2);
+  /* A drawn wait's rest past its least, quieter than the fill: the lighter surface in either theme. */
+  --draw-soft: var(--surface);
   --shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), inset 0 -1px 0 rgb(3 7 17 / 0.06), 0 1px 2px rgb(3 7 17 / 0.04), 0 8px 28px -12px rgb(3 7 17 / 0.18);
   --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --cond: "IBM Plex Sans Condensed", "IBM Plex Sans", "Arial Narrow", sans-serif;
@@ -4811,6 +4828,37 @@ body.session-shut .session { display: none !important; }
 .drawings svg .draft { stroke: var(--draw-draft); stroke-width: 1.5; stroke-dasharray: 4 3; fill: none; }
 .drawings svg .force { stroke: var(--draw-force); stroke-width: 1; stroke-dasharray: 3 2; fill: none; }
 .drawings svg .fill { fill: var(--draw-fill); stroke: none; }
+/* The trial timeline (§5.2, item 1): a state's segment in the quiet fill, ruled by the hairline; a
+   drawn wait's rest past its least quieter; the setting opened teal, its rest the accent's soft
+   tint; an "up to" wait hatched (a pattern of hairlines, teal when opened); a mark's tick and a
+   limit's in ink, teal when opened; an error's drop in the quiet gray; an axis break's slants. */
+.drawings svg .seg { fill: var(--draw-fill); stroke: var(--hair); stroke-width: 1; }
+.drawings svg .seg.rest { fill: var(--draw-soft); }
+.drawings svg .seg.open { fill: var(--accent); stroke: var(--accent); }
+.drawings svg .seg.rest.open { fill: var(--accent-soft); }
+.drawings svg .hatch-ground { fill: var(--draw-fill); stroke: none; }
+.drawings svg .hatch-ground.open { fill: var(--accent-soft); }
+.drawings svg .hatch { stroke: var(--hair); stroke-width: 1.5; }
+.drawings svg .hatch.open { stroke: var(--accent); }
+.drawings svg .tick { stroke: var(--ink); stroke-width: 1; }
+.drawings svg .tick.zero { stroke-width: 1.5; }
+.drawings svg .tick.open { stroke: var(--accent); stroke-width: 2; }
+.drawings svg .limit { stroke: var(--ink); stroke-width: 1.5; }
+.drawings svg .limit.open { stroke: var(--accent); stroke-width: 2; }
+.drawings svg .drop { stroke: var(--muted); stroke-width: 1; fill: none; }
+.drawings svg .drop.open { stroke: var(--accent); }
+.drawings svg .break { stroke: var(--muted); stroke-width: 1.2; }
+.drawings svg .gap { fill: var(--muted); stroke: none; }
+.drawings svg .gap.open { fill: var(--accent); }
+/* The declared distribution (§5.2, item 2), as the card's profile draws it: teal bars, the hazard
+   in ink against a dashed flat line. */
+.drawings svg .dbar { fill: var(--accent); stroke: none; }
+.drawings svg .haz { stroke: var(--ink); stroke-width: 1.5; fill: none; }
+.drawings svg .flat { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+.drawing .key .sw.hatch { background: repeating-linear-gradient(45deg, var(--hair) 0 1.5px, var(--draw-fill) 1.5px 4px); }
+.drawing .key .sw.rest { background: var(--draw-soft); }
+.drawing .key .sw.tick, .drawing .key .sw.limit { width: 2px; border: 0; border-radius: 0; background: var(--ink); }
+.drawing .key .sw.limit { width: 3px; }
 /* A minimum height per kind, once drawn (§5.6: "keeps the editor's top still"), display choices; a
    kind drawn empty, its caption only, takes none. */
 .drawing[data-kind="timeline"]:has(> svg:not([height="0"])), .drawing[data-kind="timeline-catch"]:has(> svg:not([height="0"])) { min-height: 170px; }

@@ -6928,9 +6928,21 @@ _DRAWING_OVERLAPS = """(root) => {
 #: §5.7, "Stress drafts, each checked the same way"), by what each stresses: the settings typed
 #: and what is typed in each -- a setting's own field (`input[data-param]`) by its name, or a
 #: drawn side's field by `box/field` (`input[data-form]`; its box's side switched to drawn first)
-#: -- never sent. Empty until the drawing kinds that each stresses are built (Tasks 8 to 11 add
-#: theirs: `go_delay` 0 and 3 s, `fix_hold` 0.75-1.25, `timeout` 60, `set_size` 36, ...).
-STRESS_DRAFTS: dict[str, dict] = {}
+#: -- never sent. Each drawing task adds the drafts its kinds are stressed by (Tasks 9 to 11:
+#: `set_size` 36, ...). Task 8's, the timeline's and the distribution's: the go's delay at 0 (one
+#: tick, its marks joined) and 3 s; the fixation hold drawn 0.75-1.25; a 60 s timeout (an axis
+#: break); no time between trials (a tick at the very start); the graces at 0 and at 0.5; and a
+#: catch hold of 3 s.
+STRESS_DRAFTS: dict[str, dict] = {
+    "go_delay 0": {"go_delay": "0"},
+    "go_delay 3": {"go_delay": "3"},
+    "fix_hold drawn 0.75-1.25": {"fix_hold/shortest": "0.75", "fix_hold/longest": "1.25"},
+    "timeout 60": {"timeout": "60"},
+    "inter_trial 0": {"inter_trial": "0"},
+    "graces 0": {"blink_grace": "0", "tracker_lost_grace": "0"},
+    "graces 0.5": {"blink_grace": "0.5", "tracker_lost_grace": "0.5"},
+    "catch_hold 3": {"catch_hold": "3"},
+}
 
 #: The sizes the polish test runs at: the trainer's laptop widths (`WIDTHS`) and a phone's.
 _DRAWING_SIZES = tuple((width, LAPTOP_H) for width in WIDTHS) + ((390, 844),)
@@ -6960,15 +6972,20 @@ _EVERY_PANE_DRAWN = """async (root) => {
 
 
 def _type_drafts(page, typed: dict) -> None:
-    """Type a stress draft (`STRESS_DRAFTS`) into its boxes, sending nothing."""
+    """Type a stress draft (`STRESS_DRAFTS`) into its boxes, sending nothing: each in the tab that
+    holds it, that tab shown first (a reload shows the page's first)."""
     for key, value in typed.items():
         box, _, field = key.partition("/")
+        found = (f'.box[data-card="{box}"]' if field else f'input[data-param="{key}"]')
+        tab, root = next((tab, root) for tab, root in _SETTING_TABS
+                         if page.query_selector(f"{root} {found}") is not None)
+        page.click(f'label[for="{tab}"]')
+        page.wait_for_selector(f"{root} .box", state="attached")
         if field:
-            page.click(f'.box[data-card="{box}"] [data-switch="drawn"]')
-            page.fill(f'.box[data-card="{box}"] input[data-form="{field}"]', value)
+            page.click(f'{root} .box[data-card="{box}"] [data-switch="drawn"]')
+            page.fill(f'{root} .box[data-card="{box}"] input[data-form="{field}"]', value)
         else:
-            page.fill(f'#params input[data-param="{key}"], #training-params input[data-param="{key}"]',
-                      value)
+            page.fill(f'{root} input[data-param="{key}"]', value)
 
 
 def test_drawings_never_overlap_or_leave(rig, tmp_path):
@@ -7448,3 +7465,385 @@ def test_the_drawings_use_the_lab_tokens(rig, tmp_path):
         assert set(seen["draft"]) == {seen["accent"]}, (scheme, seen)
         assert set(seen["hair"]) == {"rgb(136, 148, 166)"}, (scheme, seen)
     assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+
+
+# --- Kinds 1 and 2: the trial timeline and the distribution (the setting drawings plan's Task 8) --
+
+#: **A drawn figure of one kind, as the timeline tests read it** (`[root, kind]`): its segments
+#: (`rect.seg[data-state]`, each part of a drawn wait apart), its texts with their boxes, its
+#: ticks, limits, outlines in force, error words, blanks, grace marks, axis breaks and patterns,
+#: its caption and key items, the bar's top and bottom, and the page's accent and its soft tint
+#: resolved, all in the figure's own pixels.
+_FIGURE = """([root, kind]) => {
+  const figure = document.querySelector(root + ' > .editing > .drawings > figure.drawing[data-kind="' + kind + '"]');
+  if (!figure) { return null; }
+  const svg = figure.querySelector(':scope > svg');
+  const all = (selector) => Array.from(svg.querySelectorAll(selector));
+  const num = (node, name) => Number(node.getAttribute(name));
+  const probe = (token) => {
+    const span = document.createElement('span');
+    span.style.color = 'var(' + token + ')';
+    figure.appendChild(span);
+    const color = getComputedStyle(span).color;
+    span.remove();
+    return color;
+  };
+  const rect = (node) => ({ state: node.getAttribute('data-state'), part: node.getAttribute('data-part'),
+    x: num(node, 'x'), y: num(node, 'y'), w: num(node, 'width'), h: num(node, 'height'),
+    cls: node.getAttribute('class'), fill: getComputedStyle(node).fill, style: node.style.fill,
+    grace: node.getAttribute('data-grace'), blank: node.getAttribute('data-blank'),
+    force: node.getAttribute('data-force') });
+  const line = (node) => ({ state: node.getAttribute('data-state'), limit: node.getAttribute('data-limit'),
+    far: node.getAttribute('data-far'), grace: node.getAttribute('data-grace'), cls: node.getAttribute('class'),
+    x1: num(node, 'x1'), y1: num(node, 'y1'), x2: num(node, 'x2'), y2: num(node, 'y2'),
+    stroke: getComputedStyle(node).stroke, force: node.getAttribute('data-force') });
+  const segments = all('rect.seg[data-state]').map(rect);
+  return {
+    segments: segments.filter((one) => one.grace === null && one.blank === null && !one.state.includes(' ') &&
+                                       one.h > 10),
+    strips: all('rect[data-grace], line[data-grace]').map((node) => node.tagName === 'rect' ? rect(node) : line(node)),
+    texts: all('text').map((node) => { const box = node.getBBox(); return {
+      words: node.textContent, cls: node.getAttribute('class'), state: node.getAttribute('data-state'),
+      zero: node.getAttribute('data-zero'), error: node.getAttribute('data-error'),
+      limit: node.getAttribute('data-limit'), open: node.getAttribute('data-open'),
+      blank: node.getAttribute('data-blank'), grace: node.getAttribute('data-grace'),
+      x: box.x, y: box.y, w: box.width, h: box.height }; }),
+    ticks: all('line.tick').map(line),
+    limits: all('line.limit').map(line),
+    forces: all('[data-force]').map((node) => node.tagName === 'rect' ? rect(node) : line(node)),
+    blanks: all('rect[data-blank]').map(rect),
+    breaks: all('line.break').length,
+    patterns: all('pattern').length,
+    bars: all('rect.dbar').length,
+    caption: figure.querySelector(':scope > figcaption .cap').textContent,
+    keys: Array.from(figure.querySelectorAll(':scope > figcaption .key .ki')).map((one) => one.textContent),
+    barTop: segments.length ? Math.min(...segments.filter((one) => one.h > 10).map((one) => one.y)) : null,
+    barBottom: segments.length ? Math.max(...segments.filter((one) => one.h > 10).map((one) => one.y + one.h)) : null,
+    accent: probe('--accent'), soft: probe('--accent-soft'),
+  };
+}"""
+
+
+def _figure(page, kind: str = "timeline", root: str = "#params") -> dict:
+    return page.evaluate(_FIGURE, [root, kind])
+
+
+def _per_second(drawn: dict) -> float:
+    """The figure's pixels per second, from the time between trials (1 s in force)."""
+    between = [one for one in drawn["segments"] if one["state"] == "between"]
+    assert len(between) == 1, drawn["segments"]
+    return between[0]["w"]
+
+
+def _named(drawn: dict, state: str) -> list:
+    """The words naming `state` on the timeline: its label above the bar, or the key's words for
+    the number standing in its segment."""
+    said = [one["words"] for one in drawn["texts"] if one["state"] == state and one["cls"] != "marker"]
+    numbers = [one["words"] for one in drawn["texts"] if one["state"] == state and one["cls"] == "marker"]
+    for number in numbers:
+        said += [item[len(number):] for item in drawn["keys"] if item.startswith(number) and
+                 not item[len(number):len(number) + 1].isdigit()]
+    return said
+
+
+def test_the_timeline_names_each_state_by_its_setting_left_to_right(rig, tmp_path):
+    """The setting drawings design's §5.2, item 1, and §6 ("Segments are named by the settings that
+    time them"): opened on the time between trials, the timeline is one correct trial, its
+    segments the path's states left to right (the go's delay, 0 s, a tick), each named by its
+    setting's label -- above the bar, or by a number in its segment and the key."""
+    description = _popout_description(tmp_path)
+    path = description["timelines"]["search"]["path"]
+    labels = description["labels"]
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _task_tab(page)
+
+    for width in (1024, 390):
+        page.set_viewport_size({"width": width, "height": 844 if width < 900 else LAPTOP_H})
+        _open_drawn(page, "inter_trial" if width == 1024 else "target_hold")
+        drawn = _figure(page)
+
+        lasting = [step["state"] for step in path if step["state"] != "delay"]
+        ordered = sorted(drawn["segments"], key=lambda one: one["x"])
+        assert [one["state"] for one in ordered] == lasting, width
+        assert all(a["x"] + a["w"] <= b["x"] + 0.5 for a, b in zip(ordered, ordered[1:])), width
+        for step in path:
+            if step["state"] == "delay":
+                continue
+            label = labels[step["time"]["setting"]]
+            assert any(said.startswith(label) for said in _named(drawn, step["state"])), (
+                width, step["state"], _named(drawn, step["state"]), drawn["keys"])
+        assert drawn["caption"] == description["timelines"]["search"]["title"]
+        assert [one["state"] for one in drawn["ticks"] if "zero" in one["cls"]] == ["delay"]
+
+
+def test_the_opened_segment_is_teal_and_the_value_in_force_an_outline_only_under_a_draft(rig, tmp_path):
+    """The setting drawings design's §5.2, item 1, and §6: the setting opened is teal (the page's
+    accent), labeled with its value; the value in force is drawn as a quiet dashed outline only
+    while a draft stands, at its own length: the odd disc's hold, 0.30 s, drafted 0.60 s."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "target_hold")
+
+    drawn = _figure(page)
+    held = [one for one in drawn["segments"] if one["state"] == "on_target"]
+    assert len(held) == 1 and "open" in held[0]["cls"] and held[0]["fill"] == drawn["accent"], held
+    assert all("open" not in one["cls"] for one in drawn["segments"] if one["state"] != "on_target")
+    assert drawn["forces"] == []
+    assert [one["words"] for one in drawn["texts"] if one["open"]] == ["Hold on the odd disc 0.30 s"]
+
+    before = _pane_state(page)["drawn"]
+    page.fill('#params input[data-param="target_hold"]', "0.6")
+    _until_drawn(page, "target_hold", before)
+    drawn = _figure(page)
+    second = _per_second(drawn)
+    held = [one for one in drawn["segments"] if one["state"] == "on_target"][0]
+    assert held["w"] == pytest.approx(0.6 * second, abs=0.01)
+    assert [(one["state"], one["force"]) for one in drawn["forces"]] == [(None, "on_target")]
+    assert drawn["forces"][0]["w"] == pytest.approx(0.3 * second, abs=0.01)
+    assert drawn["forces"][0]["x"] == pytest.approx(held["x"], abs=0.01)
+    assert any("in force 0.30 s" in item for item in drawn["keys"]), drawn["keys"]
+    assert [one["words"] for one in drawn["texts"] if one["open"]] == ["Hold on the odd disc 0.60 s"]
+    assert rig.dispatch.seen == []
+
+
+def test_a_zero_go_delay_is_one_tick_in_an_upper_lane(rig, tmp_path):
+    """The setting drawings design's §5.3 (`go_delay`: "at 0, 'array on · go cue' as one tick"):
+    the go's delay in force, 0 s, is no segment but one tick through the bar, teal when opened,
+    labeled above the bar with its value and every mark struck there joined by a middle dot; at
+    3 s it is a segment again, three seconds long."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "go_delay")
+
+    drawn = _figure(page)
+    assert "delay" not in [one["state"] for one in drawn["segments"]]
+    ticks = [one for one in drawn["ticks"] if one["state"] == "delay"]
+    assert len(ticks) == 1 and "open" in ticks[0]["cls"] and ticks[0]["stroke"] == drawn["accent"], ticks
+    hold = [one for one in drawn["segments"] if one["state"] == "hold_fix"][0]
+    assert ticks[0]["x1"] == pytest.approx(hold["x"] + hold["w"], abs=0.01)
+    assert ticks[0]["y2"] >= drawn["barBottom"] - 0.01 and ticks[0]["y1"] < drawn["barTop"]
+    zero = [one for one in drawn["texts"] if one["zero"]]
+    assert [one["words"] for one in zero] == ["Delay before the go 0.00 s \u00b7 array on \u00b7 go cue"]
+    assert zero[0]["y"] + zero[0]["h"] < drawn["barTop"]
+
+    before = _pane_state(page)["drawn"]
+    page.fill('#params input[data-param="go_delay"]', "3")
+    _until_drawn(page, "go_delay", before)
+    drawn = _figure(page)
+    delay = [one for one in drawn["segments"] if one["state"] == "delay"]
+    assert len(delay) == 1 and delay[0]["w"] == pytest.approx(3 * _per_second(drawn), abs=0.01)
+    assert [one for one in drawn["ticks"] if one["state"] == "delay"] == []
+    assert [one["words"] for one in drawn["texts"] if one["open"]] == ["Delay before the go 3.00 s"]
+
+
+def test_an_up_to_wait_is_hatched_and_a_drawn_wait_shows_its_range(rig, tmp_path):
+    """The setting drawings design's §5.2, item 1: an "up to" wait (the time to find the fixation
+    point) is hatched, by a pattern, teal when opened, and the key says what hatching means; a
+    drawn wait (the fixation hold drafted non-aging 0.75-1.25 s) is solid to its least and the
+    accent's soft tint to its most, each part to scale."""
+    from wl_xcon import web
+
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "fix_acquisition")
+
+    drawn = _figure(page)
+    finding = [one for one in drawn["segments"] if one["state"] == "await_fix"]
+    assert len(finding) == 1 and "hatched" in finding[0]["cls"] and "open" in finding[0]["cls"]
+    assert finding[0]["style"].startswith("url(") and drawn["patterns"] >= 3
+    assert web.DRAWING_WORDS["timeline"]["hatched"] in drawn["keys"]
+    assert [one["words"] for one in drawn["texts"] if one["open"]] == [
+        "Time to find the fixation point up to 2.00 s"]
+
+    _open_drawn(page, "fix_hold")
+    page.click('#params .box[data-card="fix_hold"] [data-switch="drawn"]')
+    page.fill('#params .box[data-card="fix_hold"] input[data-form="shortest"]', "0.75")
+    page.fill('#params .box[data-card="fix_hold"] input[data-form="longest"]', "1.25")
+    _until(page, "document.querySelectorAll('#params > .editing > .drawings > figure[data-kind=\"timeline\"] "
+                 "rect.seg[data-state=\"hold_fix\"][data-part=\"rest\"]').length === 1 && "
+                 "document.querySelector('#params > .editing > .drawings > figure[data-kind=\"timeline\"] "
+                 "text[data-open]').textContent.endsWith('1.25 s')")
+    drawn = _figure(page)
+    second = _per_second(drawn)
+    parts = {one["part"]: one for one in drawn["segments"] if one["state"] == "hold_fix"}
+    assert set(parts) == {"least", "rest"}
+    assert parts["least"]["w"] == pytest.approx(0.75 * second, abs=0.01)
+    assert parts["rest"]["w"] == pytest.approx(0.5 * second, abs=0.01)
+    assert parts["least"]["fill"] == drawn["accent"] and parts["rest"]["fill"] == drawn["soft"]
+    assert [one["words"] for one in drawn["texts"] if one["open"]] == ["Fixation hold 0.75\u20131.25 s"]
+    assert web.DRAWING_WORDS["timeline"]["drawn"] in drawn["keys"]
+    assert rig.dispatch.seen == []
+
+
+def test_errors_drop_below_to_their_timeout(rig, tmp_path):
+    """The setting drawings design's §5.2, item 1 ("Errors drop below to 'timeout 2.00 s'") and
+    §5.3 (`timeout`: every error branch's blank, together): each error off a lasting state is words
+    under the bar, "<outcome> → timeout <figure> s"; opened on the timeout drafted at 60 s, every
+    error says 60.00 s and the blank they share is one teal bar, behind an axis break."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "fix_hold")
+
+    drawn = _figure(page)
+    errors = {one["error"]: one["words"] for one in drawn["texts"] if one["error"]}
+    assert errors == {"hold_fix": "fixation break \u2192 timeout 2.00 s",
+                      "flight": "wrong target \u00b7 abort \u2192 timeout 2.00 s",
+                      "on_target": "target break \u2192 timeout 2.00 s"}
+    assert all(one["y"] > drawn["barBottom"] for one in drawn["texts"] if one["error"])
+    assert drawn["blanks"] == [] and drawn["breaks"] == 2, "the far fixation limit's break alone"
+
+    _open_drawn(page, "timeout")
+    before = _pane_state(page)["drawn"]
+    page.fill('#params input[data-param="timeout"]', "60")
+    _until_drawn(page, "timeout", before)
+    drawn = _figure(page)
+    errors = [one["words"] for one in drawn["texts"] if one["error"]]
+    assert len(errors) == 3 and all(said.endswith("\u2192 timeout 60.00 s") for said in errors), errors
+    assert len(drawn["blanks"]) == 2 and all("open" in one["cls"] for one in drawn["blanks"])
+    assert drawn["breaks"] == 2, "the blank's own break"
+    assert [one["words"] for one in drawn["texts"] if one["blank"]] == ["Timeout after an error 60.00 s"]
+    assert any("in force 2.00 s" in item for item in drawn["keys"]), drawn["keys"]
+
+
+def test_a_limit_is_a_tick_past_its_hold(rig, tmp_path):
+    """The setting drawings design's §5.2, item 1 ("A limit is a tick past its hold, behind an axis
+    break when it is far off scale"): the odd disc's hold limit drafted at 1 s is a teal tick 1 s
+    past that hold's start, to scale; the fixation hold's, 10 s, lies further than FAR times the
+    trial and stands behind an axis break."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "target_hold_limit")
+    before = _pane_state(page)["drawn"]
+    page.fill('#params input[data-param="target_hold_limit"]', "1")
+    _until_drawn(page, "target_hold_limit", before)
+
+    drawn = _figure(page)
+    held = [one for one in drawn["segments"] if one["state"] == "on_target"]
+    assert len(held) == 1, drawn["segments"]
+    held = held[0]
+    limit = [one for one in drawn["limits"] if one["limit"] == "target_hold_limit"]
+    assert len(limit) == 1 and "open" in limit[0]["cls"] and limit[0]["far"] == "false", limit
+    assert limit[0]["x1"] == pytest.approx(held["x"] + _per_second(drawn), abs=0.01)
+    assert limit[0]["stroke"] == drawn["accent"] and drawn["breaks"] == 0
+    assert [one["words"] for one in drawn["texts"] if one["limit"]] == ["Odd disc hold limit 1.00 s"]
+
+    _open_drawn(page, "fix_hold_limit")
+    drawn = _figure(page)
+    limit = [one for one in drawn["limits"] if one["limit"] == "fix_hold_limit"]
+    assert len(limit) == 1 and limit[0]["far"] == "true" and drawn["breaks"] == 2, (limit, drawn["breaks"])
+    last = max(one["x"] + one["w"] for one in drawn["segments"])
+    assert limit[0]["x1"] > last + 10
+    assert [one["words"] for one in drawn["texts"] if one["limit"]] == ["Fixation hold limit 10.00 s"]
+    assert rig.dispatch.seen == []
+
+
+def test_the_catch_settings_show_the_catch_trial(rig, tmp_path):
+    """The setting drawings design's Q2 ("the catch settings show the catch trial") and §5.3: the
+    special trials' box draws the catch trial -- its states the target-absent trial's, its caption
+    that trial's title -- with the catch hold teal once its field is focused; the time between
+    trials draws the correct search trial, no catch."""
+    description = _popout_description(tmp_path)
+    catch = description["timelines"]["target_absent"]
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "Special trials")
+
+    assert _pane_state(page)["kinds"] == ["shares", "timeline-catch"]
+    drawn = _figure(page, "timeline-catch")
+    assert [one["state"] for one in sorted(drawn["segments"], key=lambda one: one["x"])] == [
+        step["state"] for step in catch["path"] if step["state"] != "delay"]
+    assert drawn["caption"] == catch["title"]
+
+    before = _pane_state(page)["drawn"]
+    page.focus('#params input[data-param="catch_hold"]')
+    _until_drawn(page, "Special trials", before)
+    drawn = _figure(page, "timeline-catch")
+    held = [one for one in drawn["segments"] if one["state"] == "go"]
+    assert len(held) == 1 and "open" in held[0]["cls"], held
+    assert [one["words"] for one in drawn["texts"] if one["open"]] == ["Catch hold 0.50 s"]
+
+    _open_drawn(page, "inter_trial")
+    assert _pane_state(page)["kinds"] == ["timeline"]
+    assert _figure(page)["caption"] == description["timelines"]["search"]["title"]
+
+
+def test_the_graces_show_the_allowance_strip(rig, tmp_path):
+    """The setting drawings design's §5.2, item 1 ("an allowance strip for the graces") and §5.3
+    ("the gap a grace lets pass"): under each hold, a strip for each grace, named by its setting
+    with its value; the blink's, 0 s, a tick, teal when opened; the tracker's 0.05 s gap to scale;
+    the blink's drafted at 0.5 s a teal gap half a second long."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "blink_grace")
+
+    assert _pane_state(page)["kinds"] == ["allowance"]
+    drawn = _figure(page, "allowance")
+    second = _per_second(drawn)
+    blink = [one for one in drawn["strips"] if one["grace"] == "blink_grace"]
+    lost = [one for one in drawn["strips"] if one["grace"] == "tracker_lost_grace"]
+    assert sorted(one["state"] for one in blink) == sorted(one["state"] for one in lost) == ["hold_fix", "on_target"]
+    assert all("tick" in one["cls"] and "open" in one["cls"] for one in blink), blink
+    assert all(one["w"] == pytest.approx(0.05 * second, abs=0.01) and "open" not in one["cls"] for one in lost)
+    assert {one["grace"]: one["words"] for one in drawn["texts"] if one["grace"]} == {
+        "blink_grace": "Blink allowance 0.00 s", "tracker_lost_grace": "Tracker dropout allowance 0.05 s"}
+    assert all(one.get("y", one.get("y1")) > drawn["barBottom"] for one in drawn["strips"])
+
+    before = _pane_state(page)["drawn"]
+    page.fill('#params input[data-param="blink_grace"]', "0.5")
+    _until_drawn(page, "blink_grace", before)
+    drawn = _figure(page, "allowance")
+    blink = [one for one in drawn["strips"] if one["grace"] == "blink_grace"]
+    assert all("gap" in one["cls"] and "open" in one["cls"] for one in blink), blink
+    assert all(one["w"] == pytest.approx(0.5 * _per_second(drawn), abs=0.01) for one in blink)
+    assert rig.dispatch.seen == []
+
+
+def test_the_distribution_shows_only_on_the_drawn_side_and_says_it_is_declared(rig, tmp_path):
+    """The setting drawings design's §5.2, item 2: the declared distribution is drawn only while
+    the setting is drawn each trial -- not for the fixation hold held fixed, nor for the time
+    between trials; drafted drawn 0.75-1.25 s, its twenty bars and hazard, captioned "the declared
+    distribution, not a measurement", from the draft; switched back to fixed, gone again."""
+    from wl_xcon import web
+
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "fix_hold")
+    assert _pane_state(page)["kinds"] == ["timeline"]
+
+    page.click('#params .box[data-card="fix_hold"] [data-switch="drawn"]')
+    page.fill('#params .box[data-card="fix_hold"] input[data-form="shortest"]', "0.75")
+    page.fill('#params .box[data-card="fix_hold"] input[data-form="longest"]', "1.25")
+    _until(page, "document.querySelectorAll('#params > .editing > .drawings rect.dbar').length === 20 && "
+                 "Array.from(document.querySelectorAll('#params > .editing > .drawings > figure[data-kind=\"distribution\"] "
+                 "text')).some((one) => one.textContent === '1.25 s')")
+    state = _pane_state(page)
+    assert state["kinds"] == ["timeline", "distribution"]
+    drawn = _figure(page, "distribution")
+    assert drawn["caption"] == web.DRAWING_WORDS["said"] == web._PROFILE_SAID and drawn["bars"] == 20
+    words = [one["words"] for one in drawn["texts"]]
+    assert words[:1] == [web.DRAWING_WORDS["timeline"]["share"]] and "0.75 s" in words and "1.25 s" in words
+    assert web.DRAWING_WORDS["not_sent"] in state["captions"][1]
+
+    page.click('#params .box[data-card="fix_hold"] [data-switch="fixed"]')
+    _until(page, "document.querySelectorAll('#params > .editing > .drawings > figure.drawing').length === 1")
+    assert _pane_state(page)["kinds"] == ["timeline"]
+    _open_drawn(page, "inter_trial")
+    assert _pane_state(page)["kinds"] == ["timeline"]
+    assert rig.dispatch.seen == []

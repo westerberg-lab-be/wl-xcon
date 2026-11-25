@@ -158,6 +158,51 @@ def test_place_falls_back_to_a_numbered_marker_and_never_shrinks(bare):
         assert tight["y0"] <= box["y0"] and box["y1"] <= tight["y1"], box
 
 
+
+def _crosses(line, box, gap):
+    """Whether the segment `line` passes through `box` grown by `gap` (Liang and Barsky)."""
+    (x1, y1, x2, y2), enter, leave = line, 0.0, 1.0
+    dx, dy = x2 - x1, y2 - y1
+    for p, q in ((-dx, x1 - (box["x0"] - gap)), (dx, box["x1"] + gap - x1),
+                 (-dy, y1 - (box["y0"] - gap)), (dy, box["y1"] + gap - y1)):
+        if p == 0:
+            if q < 0:
+                return False
+        elif p < 0:
+            enter = max(enter, q / p)
+        else:
+            leave = min(leave, q / p)
+        if enter > leave:
+            return False
+    return enter < leave - 1e-9
+
+
+def test_place_apart_keeps_leaders_off_labels(bare):
+    """The timeline's labels (the plan's Task 8, under §5.7's rules 2-4): with `apart`, no label's
+    leader passes through another label and no label is crossed by another's leader -- a label in
+    a lane may stand beside its anchor instead, and one marked `high` tries the highest lane
+    first; without it, the same crowd at a drawing's right edge has a leader through a label."""
+    crowd = [{"text": "a wide name", "w": 120, "h": 14, "anchor": {"x": 100, "y": 100}, "inside": None},
+             {"text": "its neighbour", "w": 100, "h": 14, "anchor": {"x": 150, "y": 100}, "inside": None},
+             {"text": "high", "w": 30, "h": 14, "anchor": {"x": 330, "y": 100}, "inside": None, "high": True}]
+    bounds = {"x0": 0, "x1": 400, "y0": 0, "y1": 200}
+
+    def crossings(spots):
+        boxes = [_box(label, spot) for label, spot in zip(crowd, spots)]
+        return [(a, b) for a, spot in enumerate(spots) if spot["leader"]
+                for b, box in enumerate(boxes) if a != b and _crosses(spot["leader"], box, 2)]
+
+    apart = bare.evaluate("([labels, bounds]) => WLX_DRAWINGS.place(labels, bounds, { apart: true })",
+                          [crowd, bounds])
+    plain = _place(bare, crowd, bounds)
+
+    assert crossings(plain) == [(1, 0)] and crossings(apart) == []
+    assert [spot["lane"] for spot in plain] == [1, 2, 1]
+    assert [spot["lane"] for spot in apart] == [1, 4, 3]
+    assert all(spot["marker"] is None for spot in apart + plain)
+    assert bare.evaluate("WLX_DRAWINGS.LEAD_GAP") == 2
+
+
 def _popout_rows(tmp_path):
     """The pop-out search's own rows, as its session makes them (`Session.parameters`)."""
     from _demo import ALLOCATION, POPOUT, xtasks_or_skip
@@ -214,3 +259,55 @@ def test_the_library_draws_the_descriptions_version():
     found = re.search(r"\n  var VERSION = (\d+);\n", web._DRAWINGS_JS)
 
     assert found and int(found.group(1)) == drawings.DRAWINGS_VERSION
+
+
+def _distributions():
+    """The draws the profile's port is held to Python at (the plan's Task 8): the pop-out's
+    non-aging fixation hold and a longer one, a uniform, truncated normals (cut both sides, one
+    side, deep in a tail, uncut), a list with a repeat, a weighted set with a weight of 0, and the
+    draws that give one bar or none."""
+    from wl_xcon.task import Listed, NonAging, TruncatedNormal, Uniform, Weighted
+
+    return (NonAging.between(0.75, 1.25), NonAging.between(0.5, 3.0), Uniform(1.0, 3.5),
+            TruncatedNormal(1.0, 0.4, 0.5, 2.0), TruncatedNormal(2.0, 0.5, 1.2, None),
+            TruncatedNormal(0.0, 1.0, 3.0, 5.0), TruncatedNormal(2.0, 0.5),
+            Listed((0.5, 1.0, 1.0, 2.0, 0.25)), Weighted((0.25, 0.5, 1.0, 2.0), (1, 0, 3, 0.5)),
+            Uniform(1.0, 1.0), Listed(()), Weighted((1.0, 2.0), (0, 0)), TruncatedNormal(1.0, 0.0, 0.5, 2.0))
+
+
+def test_profile_matches_variation_profile(bare):
+    """The setting drawings design's §5.2, item 2: the distribution is drawn by a JS port of
+    `variation.profile` and `_build`, held to Python within 1e-9 -- edges, density and hazard --
+    for every draw `_distributions` names, each as a card's drawn side gives it
+    (`variation.shaped`), at the card's 20 bins and at 7 (relative to each number past 1: a
+    hazard deep in a normal's tail runs to thousands); and `ends` is each draw's least and most
+    (`variation.extremes` where both are finite). The constants it reads are Python's."""
+    from wl_xcon import task, variation
+
+    cases = [(distribution, variation.shaped(distribution), bins) for distribution in _distributions()
+             for bins in (variation.PROFILE_BINS, 7)]
+    shapes = [shape for _, shape, _ in cases]
+    shown = bare.evaluate("([shapes, bins]) => shapes.map((shape, at) => WLX_DRAWINGS.profile(shape, bins[at]))",
+                          [shapes, [bins for _, _, bins in cases]])
+    ends = bare.evaluate("(shapes) => shapes.map((shape) => WLX_DRAWINGS.ends(shape))", shapes)
+
+    assert bare.evaluate("[WLX_DRAWINGS.PROFILE_BINS, WLX_DRAWINGS.UNCUT, WLX_DRAWINGS.NONAGING_DECAY]") == [
+        variation.PROFILE_BINS, variation._UNCUT, task.NONAGING_DECAY]
+    wrong = []
+    for (distribution, shape, bins), said in zip(cases, shown):
+        want = variation.profile(distribution, bins=bins).as_dict()
+        for part in ("edges", "density", "hazard"):
+            if len(said[part]) != len(want[part]) or any(
+                    abs(a - b) > 1e-9 * max(1.0, abs(b)) for a, b in zip(said[part], want[part])):
+                wrong.append((shape, bins, part, len(said[part]), len(want[part]),
+                              max((abs(a - b) / max(1.0, abs(b)) for a, b in zip(said[part], want[part])),
+                                  default=None)))
+    assert wrong == []
+    assert sum(len(one["density"]) for one in shown) > 0
+    assert [one["density"] for one in shown[-8:]] == [[1.0], [1.0], [], [], [], [], [], []]
+    for distribution, end in zip(_distributions(), ends[::2]):
+        least_most = variation.extremes(distribution)
+        if len(least_most) == 2:
+            assert end == pytest.approx(list(least_most), abs=1e-12), distribution
+    assert ends[18] == [1.0, 1.0] and ends[20] is None and ends[22] is None
+    assert ends[12] == pytest.approx([0.0, 4.0]), "an uncut normal's ends are its profile's"
