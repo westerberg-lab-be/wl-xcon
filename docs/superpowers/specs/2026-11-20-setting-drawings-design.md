@@ -257,7 +257,12 @@ waiting**: "checking… the rig answers between trials", under the estimate. Old
 edit)". **Timing.** Paused or idle, the rig answers at its next poll. During a trial, at the trial's end. **Cost.**
 `tools/measure_draft_check.py` times the heaviest drafts on the sim, with results in `docs/measurements/`, before the
 code that answers during a run is built. If a judge would eat into the gap between trials, the rig answers only while
-paused, the page says so, and the estimate stands until then.
+paused, the page says so, and the estimate stands until then. **The same budget binds the paused pass** (the PI,
+2026-11-25, "Make it fast or turn it off"): a judge there lengthens a pause's response to Stop, Resume and a manual
+reward just as it lengthens the gap between trials. If a judge would not fit there either, the rig judges no draft
+(`estimate-only`) and the page says plainly that the rig's checks of drafts are off for now and only the estimate is
+shown. Measured over on 2026-11-25 (`docs/measurements/dev-machine/2026-11-25-draft-check.md`), that is how it
+ships until XC-559.
 
 ### 5.6 Layout beside the editor
 

@@ -3355,8 +3355,10 @@ class Judge:
 #: **The states of a `Judged`** (the setting drawings plan's Task 1): `judged`, the draft checked,
 #: `refused` saying whether the rig would refuse it; `no-run`, no run in progress to judge it against;
 #: `paused-only`, a run in progress that judges drafts only while paused
-#: (`taskd.Session.JUDGE_WHILE_RUNNING`).
-JUDGED_STATES = ("judged", "no-run", "paused-only")
+#: (`taskd.Session.JUDGE_WHILE_RUNNING`); `estimate-only`, a rig that judges no draft at all, paused
+#: or running (`taskd.Session.JUDGE_WHILE_PAUSED` and `JUDGE_WHILE_RUNNING` both false; the PI,
+#: 2026-11-25, "Make it fast or turn it off"), the page's estimate all it shows.
+JUDGED_STATES = ("judged", "no-run", "paused-only", "estimate-only")
 
 
 @dataclass(frozen=True, slots=True)

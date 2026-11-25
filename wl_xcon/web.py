@@ -4585,6 +4585,9 @@ DRAWING_WORDS = {
         "stale": " (before your last edit)",
         "paused_only": "the rig checks drafts while paused; the estimate stands until then",
         "no_run": "the rig checks drafts during a run",
+        # A rig that judges no draft at all (`taskd.Session.JUDGE_WHILE_PAUSED` and
+        # `JUDGE_WHILE_RUNNING` false; the PI, 2026-11-25, "Make it fast or turn it off").
+        "estimate_only": "the rig's checks of drafts are off for now; only the estimate is shown",
     },
     "captions": {
         "timeline": "the trial, in seconds",
@@ -4610,15 +4613,16 @@ def judged_words(j: Judged) -> dict:
     sentence the rig would refuse the draft with (`refused`), then each warning it would newly
     give (`new`), each it would clear (`cleared`), each finding the rig's own `"code: detail"` cut
     by `_gist`; or, with none of those, "Nothing new to warn of" (`nothing`), the rig's words
-    alone. `paused-only` and `no-run` are one `state` line, the estimate standing."""
+    alone. `paused-only`, `no-run` and `estimate-only` are one `state` line, the estimate
+    standing."""
     words = DRAWING_WORDS["rig"]
     lines: list[dict] = []
 
     def line(kind: str, lead: str, said: str) -> None:
         lines.append({"kind": kind, "gist": lead + _gist(said), "whole": lead + said})
 
-    if j.state == "paused-only" or j.state == "no-run":
-        said = words["paused_only" if j.state == "paused-only" else "no_run"]
+    if j.state in ("paused-only", "no-run", "estimate-only"):
+        said = words[j.state.replace("-", "_")]
         lines.append({"kind": "state", "gist": said, "whole": said})
     else:
         if j.refused is not None:
@@ -9619,7 +9623,8 @@ _PAGE_SCRIPT = """
   }
   function reask() {
     reaskTimer = null;
-    if (!askChanges || (rigAnswer && rigAnswer.seq === askSeq && rigAnswer.state === "judged")) {
+    if (!askChanges || (rigAnswer && rigAnswer.seq === askSeq &&
+        (rigAnswer.state === "judged" || rigAnswer.state === "estimate-only"))) {
       return;
     }
     askedSeq = null;
@@ -9636,7 +9641,9 @@ _PAGE_SCRIPT = """
       queueDraw();
       if (answer.seq === askSeq) {
         if (reaskTimer !== null) { clearTimeout(reaskTimer); }
-        reaskTimer = answer.state === "judged" ? null : setTimeout(reask, REASK_MS);
+        // A rig that judges no draft (`estimate-only`) is not asked the same draft again.
+        reaskTimer = answer.state === "judged" || answer.state === "estimate-only" ? null :
+          setTimeout(reask, REASK_MS);
       }
     }
     if (ended && askSeq > answer.seq && askTimer === null) { askRig(); }

@@ -4615,6 +4615,8 @@ def test_judged_round_trips_in_telemetry():
                cleared=(), refused=None),
         Judged(asker="00000000000000fe", seq=1, at_trial=0, state="no-run", new=(), cleared=(),
                refused=None),
+        Judged(asker="00000000000000fd", seq=2, at_trial=7, state="estimate-only", new=(),
+               cleared=(), refused=None),
     )
     assert {answer.state for answer in answers} == set(JUDGED_STATES)
     sent = replace(_telemetry(), judged=answers)

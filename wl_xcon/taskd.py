@@ -1491,9 +1491,19 @@ class Session:
     #: **Whether a running rig judges a draft between trials** (`_judge`; the setting drawings
     #: plan's Call 2, the PI, 2026-11-24, "Between trials too"): decided by
     #: `tools/measure_draft_check.py` against `JUDGE_BUDGET_S` (the plan's Task 2). **`False`**,
-    #: by the verdict `over` in `docs/measurements/dev-machine/2026-11-24-draft-check.md`: a
-    #: running rig answers `paused-only`, and a paused one judges.
+    #: by the verdict `over` in `docs/measurements/dev-machine/2026-11-24-draft-check.md`, and
+    #: again, the judge made about eight times faster (XC-559), in
+    #: `docs/measurements/dev-machine/2026-11-25-draft-check.md`.
     JUDGE_WHILE_RUNNING: ClassVar[bool] = False
+    #: **Whether a paused rig judges a draft in its pass** (`_publish`; the PI, 2026-11-25, in the
+    #: UI: "Make it fast or turn it off"): the same budget binds the paused pass, since boundary
+    #: work lengthens a pause's response to Stop, Resume and a manual reward just as it lengthens
+    #: the gap between trials. Decided by the same rule from `tools/measure_draft_check.py`:
+    #: **`False`**, by the verdict `over` in `docs/measurements/dev-machine/2026-11-25-draft-check.md`
+    #: (every judge about 0.04 s, its 99th percentile past `JUDGE_BUDGET_S` in both setups).
+    #: **With both this and `JUDGE_WHILE_RUNNING` false the rig judges no draft at all**: every
+    #: ask is answered `estimate-only` and `_judge` is never called.
+    JUDGE_WHILE_PAUSED: ClassVar[bool] = False
 
     spec: SessionSpec
     card: object = field(default_factory=NoCard)
@@ -5842,7 +5852,9 @@ class Session:
         setting drawings design's §5.5; its plan's Calls 4 and 5). At the boundary before trial
         `_index`, `at_trial`:
         - **no run in progress**, or one whose loop has ended (`stopped_because`): `no-run`;
-        - **trials running, not paused, and `JUDGE_WHILE_RUNNING` false**: `paused-only`;
+        - **trials running, not paused, and `JUDGE_WHILE_RUNNING` false**: `paused-only`, or
+          `estimate-only` where `JUDGE_WHILE_PAUSED` is false too; **paused, and
+          `JUDGE_WHILE_PAUSED` false**: `estimate-only`;
         - **otherwise judged**, in `_apply_many`'s order and words (`_judged`), the first refusal
           ending it, `refused` its sentence as the change's box would hear it: `new`, the warnings
           applying it would newly give, and `cleared`, those in force its layout would clear, each
@@ -5864,7 +5876,9 @@ class Session:
         if self.phase != "running" or self.stopped_because:
             return answer("no-run")
         if self.paused_at is None and not self.JUDGE_WHILE_RUNNING:
-            return answer("paused-only")
+            return answer("paused-only" if self.JUDGE_WHILE_PAUSED else "estimate-only")
+        if self.paused_at is not None and not self.JUDGE_WHILE_PAUSED:
+            return answer("estimate-only")
         try:
             new, cleared, refused = self._judged(tuple(ask.changes))
         except Exception as broken:  # noqa: BLE001 -- see the docstring
@@ -7913,7 +7927,11 @@ class Session:
         next boundary or pass after its drain's commands, never inside a trial, one a frame."""
         if self._asks:
             asker = next(iter(self._asks))
-            answer = self._judge(self._asks.pop(asker))
+            ask = self._asks.pop(asker)
+            # A rig that may judge no draft, paused or running, answers without judging.
+            answer = (self._judge(ask) if self.JUDGE_WHILE_PAUSED or self.JUDGE_WHILE_RUNNING
+                      else _link.Judged(asker=ask.asker, seq=ask.seq, at_trial=self._index,
+                                        state="estimate-only", new=(), cleared=(), refused=None))
             self._judgments.pop(asker, None)
             self._judgments[asker] = answer
             while len(self._judgments) > JUDGE_ASKERS:

@@ -9942,6 +9942,28 @@ def test_paused_only_and_no_run_are_said_and_the_estimate_kept(rig, tmp_path, mo
     assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
 
 
+def test_a_rig_whose_checks_are_off_says_so_and_is_not_asked_again(rig, tmp_path):
+    """The PI, 2026-11-25, "Make it fast or turn it off", and the measurement over budget: a rig
+    that judges no draft answers `estimate-only`, and the page says plainly, under the estimate,
+    which stands, that the rig's checks of drafts are off for now and only the estimate is shown
+    (`DRAWING_WORDS["rig"]["estimate_only"]`), with no "checking…"; it does not ask the same draft
+    again after `REASK_MS` (5 s, a display choice)."""
+    made, page = _drafting(rig, tmp_path, typed="36")
+    ask = _asked(rig, page)
+    _answer(rig, made, _judged(ask, state="estimate-only"))
+    words = _until_words(page, "w.lines.some((line) => line.kind === 'state')")
+
+    kinds = [(line["source"], line["kind"]) for line in words["lines"]]
+    assert words["from"] == "estimate" and ("estimate", "checked") in kinds
+    assert kinds[-1] == ("rig", "state") and ("rig", "checking") not in kinds
+    assert words["lines"][-1]["text"] == RIG_WORDS["estimate_only"]
+    assert RIG_WORDS["estimate_only"] == (
+        "the rig's checks of drafts are off for now; only the estimate is shown")
+    page.wait_for_timeout(6500)  # housekeeping: past the page's re-ask of 5 s
+    assert len(_asks(page)) == 1 and len(rig.dispatch.asked) == 1
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+
+
 def test_a_dropped_ask_is_asked_again_and_gets_its_words(rig, tmp_path):
     """Task 3's carry: the rig keeps at most four asks waiting and drops the oldest unanswered,
     so a page whose ask was dropped hears nothing. It keeps "checking…" and asks its newest draft

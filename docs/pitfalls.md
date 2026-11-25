@@ -36,6 +36,7 @@ the moment it becomes someone's active job. Review this file at every milestone 
 | **P29** | **A rule for a stream applied to a coincidence** | Medium | A rule keyed on how close two reports arrive says whether they *are* the regular stream it was made for, not only whether these two came close: a flick's report the frame after a still pointer's was taken as a one-a-frame report, in one frame, a jump no saccade detector confirms -- see expanded note |
 | **P30** | **A message that is not a command, queued with the commands** | Medium | A REQ socket holds each request until the rig acknowledges it at its next boundary, so anything queued ahead of a command on it delays the command a trial; a page's draft to check (`/draft-check`) has its own socket and thread (`serve.Server._drafts`) |
 | **P31** | **Text flush with a drawing's side, read as cut** | Medium | A label a pixel or two from the edge of what it sits in reads as cut, though nothing is clipped; a layout test asks for a margin (the harness fails text within 1.5 px of a drawing's side, drawings keep 6 px inside), never mere containment |
+| **P32** | **A timing of repeats that measures a cache** | Medium | Once a result is kept, every repeat after the first of the same input reads the keep, so a p99 of fifty repeats is one cold run and forty-nine look-ups; a tool timing something that keeps results forgets the keep before each repeat, or times inputs the keep has never seen |
 
 ## Expanded notes
 
@@ -467,3 +468,11 @@ test: a box inside by 0 to 1 px is contained and looks clipped. Mitigation: the 
 sides and the browser harness fails any text within 1.5 px of a drawing's side (Task 8's fix, `3a23f668`), for
 every kind. A test of how text sits in a frame asks for a margin, and is found by looking at the picture, since
 the containment check was green.
+
+**P32 — A timing of repeats that measures a cache.** The setting drawings' fix wave made the rig's judge of a draft
+fast by keeping what the layout checks had asked (`check._CHECKED`, `check._SHOWN`). Timed as before, fifty repeats
+of each draft, its median looked well inside the budget: every repeat after the first read the keep. A person's next
+keystroke is a new draft that pins every structure anew, so the honest figure is a draft never asked before, about
+0.044 s (`docs/measurements/dev-machine/2026-11-25-draft-check/`), its tail over the budget. Mitigation: `tools/measure_draft_check.py` forgets the kept checks before each
+repeat and says so in its summary. Before trusting a repeat-timing of code that keeps results, ask which repeats a
+real user's input would make cold.

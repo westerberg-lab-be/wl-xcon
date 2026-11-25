@@ -153,8 +153,8 @@ named and 100 drawn drafts in both engines. The words atop each pane (`wordsArea
 compare it at the merged values with it at the values in force by Task 1's rule (cleared only where no
 finding of the draft has its code and subject), each line marked "estimate", and always say what it
 checked and that it does not judge whether trials can be completed or colors shown, never "nothing
-to warn of". It is no verdict: the rig's own words (Task 13) replace it, and while a run runs, the
-rig judging only while paused, it is all the page shows.
+to warn of". It is no verdict: the rig's own words (Task 13) replace it where the rig judges drafts;
+while it judges none (`estimate-only`, XC-559), it is all the page shows.
 **The rig's words** (Task 13; the design's §5.5) are asked by `POST /draft-check`, beside `GET
 /color-preview` and `GET /look-preview` as the paths that write nothing: any page this console serves
 may ask -- no sign-in and no `may_write`, so a LAN viewer and the https page unsigned may -- but only
@@ -180,13 +180,21 @@ is never asked again, the estimate standing (M5). Another page's answer, one fro
 description, and one older than the answer shown are dropped. An answer to the newest draft replaces
 the estimate's lines, its "checked" and "does not judge" lines too; meanwhile "checking…" stands
 under the estimate, an older draft's answer quiet beneath it, "(before your last edit)";
-`paused-only` and `no-run` are said under the estimate, which stands.
-**The judge's time, and why a running rig answers paused-only** (Task 2): `Session._judge` was timed between
-trials on simulators, direct view and the stereoscope, by `docs/measurements/dev-machine/2026-11-24-draft-check/`
-(a dev machine, not a rig): about 0.39 s a judge whatever the draft, against `taskd.JUDGE_BUDGET_S` (an engineering
-default), the verdict *over*, so `taskd.JUDGE_WHILE_RUNNING` is false and the rig judges at a boundary only while
-paused. It is a cost per judge, not per change (all four drafts at once cost about a third of one each); what
-dominates it, and a rig PC's figure, are open (backlog XC-559).
+`paused-only`, `no-run` and `estimate-only` are said under the estimate, which stands.
+**The judge's time, and why the rig judges no draft for now** (Task 2; the fix wave, the PI, 2026-11-25, "Make it
+fast or turn it off"): `taskd.JUDGE_BUDGET_S` (an engineering default) binds the paused pass as it binds the gap
+between trials, since a judge there lengthens a pause's response to Stop, Resume and a manual reward. Task 2 timed
+`Session._judge` at about 0.39 s a judge whatever the draft (`docs/measurements/dev-machine/2026-11-24-draft-check/`,
+a dev machine, not a rig). Its fixed part was the layout checks asking the same things again: each color set's
+reach on the panel realized afresh per structure, place and draft, and each structure's whole check asked again;
+both are pure, so each is now asked once and kept, bounded (`check._SHOWN`, `check._CHECKED`), and the layout in
+force is made at the run's first boundary, beside the description. A draft never asked before then took about
+0.044 s, its 99th percentile still past the budget in both setups
+(`docs/measurements/dev-machine/2026-11-25-draft-check/`), so **`Session.JUDGE_WHILE_PAUSED` and
+`JUDGE_WHILE_RUNNING` are false**: `_publish` answers each ask `estimate-only` without calling `_judge`, and the page
+says, under the estimate, that the rig's checks of drafts are off for now and only the estimate is shown, and does
+not ask that draft again. What is left, and a rig PC's figure, are backlog XC-559. Whatever the rig may judge, a
+command drained in a pass is acted on in that pass, before any judge (`tests/test_taskd_judge.py`).
 
 Welfare-critical modules requiring human review: reward scheduling and per-delivery limits,
 fluid and session-duration accounting (a fluid **floor**, an out-of-cage **ceiling**),
@@ -522,8 +530,9 @@ What `set` refuses of an ordinary setting's value it asks through `_set_faults`,
 sentences held to them by `tests/test_taskd_judge.py`; `set` is unchanged. **On the wire since its
 Task 3**: a `link.Judge` reaches `Session._command` as a command does, and a branch of its own, off
 this list, right after the listed held pass-through, which is unchanged and still first, keeps it
-(`_asked`) and returns, ahead of every refusal; `_publish`, off this list, judges one draft a frame
-and publishes the answers (`Telemetry.judged`), so the paused loop's frame inside `_hold`, unchanged,
+(`_asked`) and returns, ahead of every refusal; `_publish`, off this list, judges one draft a frame,
+where the rig may judge (`JUDGE_WHILE_PAUSED`, `JUDGE_WHILE_RUNNING`; else it answers `estimate-only`
+without judging), and publishes the answers (`Telemetry.judged`), so the paused loop's frame inside `_hold`, unchanged,
 answers a draft drained there. The listed `except` line is not reached by a `Judge`.
 Since the pop-out revision's Task 5b (2026-11-19) one more branch beside `SetColor`'s, off this list,
 the listed first statement and `except` line unchanged, hands `SetChoice` (wire kind `choice`) to

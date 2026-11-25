@@ -49,16 +49,17 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
     SSH for off-screen tests; ask him again before any on-screen run. Next: Task 8, `direct` and `window` on
     wh-dws0.
   - **`drawings`** (the setting drawings, plan `docs/superpowers/plans/2026-11-24-setting-drawings.md`; spec status
-    "built, awaiting review"): **built through Task 14** (a small schematic beside each pop-out setting opened,
-    with the rig's or an estimated word of what a draft would warn; suite 6821, WebKit 257; ledger
-    `.superpowers/sdd/2026-11-24-setting-drawings/`, git-ignored). The description rides every frame (measured,
-    `docs/measurements/dev-machine/2026-11-24-drawings-size/`); the rig judges a draft only while paused
-    (`JUDGE_WHILE_RUNNING` false, measured over, `.../2026-11-24-draft-check/`; XC-559); drafts have their own REQ
-    thread (pitfall P30). **Next**: the whole-build review and its fix wave (known: group box heads still ellipsize
-    beside the pane, wrap the head value under the title; three stress drafts equal the values in force, so set a
-    different value in force first), then the branch's CI sweep (`gh workflow run ci.yml --ref drawings`, the PI's
-    push; read each shard to its closing line), then his try-out and his "merge". **At merge**: the telemetry schema
-    renumbered one past main's; pitfall P30/P31 and backlog XC-555 (and this build's XC-556 to XC-563) renumbered
+    "built, awaiting review"): **built, reviewed (approve with fixes) and its fix wave done** (a small schematic
+    beside each pop-out setting opened, with an estimated word of what a draft would warn; ledger
+    `.superpowers/sdd/2026-11-24-setting-drawings/`, git-ignored, its `fix-report.md` the wave's). The description
+    rides every frame (measured, `docs/measurements/dev-machine/2026-11-25-drawings-size/`). **The rig judges no
+    draft for now** (the PI, 2026-11-25, "Make it fast or turn it off": the 0.05 s budget binds the paused pass
+    too): the judge was made about eight times faster, yet its 99th percentile is still over the budget
+    (`.../2026-11-25-draft-check/`), so `JUDGE_WHILE_PAUSED` and `JUDGE_WHILE_RUNNING` are false, the rig answers
+    `estimate-only` and the page shows the estimate alone, saying so (XC-559). Drafts have their own REQ thread
+    (pitfall P30). **Next**: the branch's CI sweep (`gh workflow run ci.yml --ref drawings`, the PI's push; read
+    each shard to its closing line), then his try-out and his "merge". **At merge**: the telemetry schema
+    renumbered one past main's; pitfall P30/P31 and backlog XC-555 (and this build's XC-556 to XC-564) renumbered
     against rig-readings, build-e and nightly-flakes, which take P30 or XC-555 first if they merge first;
     `tools/mutation_gate.py` reconciled with the CI-time build's edit; `tools/welfare_diff.py 89f7b94 HEAD` read.
   - **Telemetry schema**: build-e and rig-readings each take `link.SCHEMA` 24; `drawings` too, so whichever merges

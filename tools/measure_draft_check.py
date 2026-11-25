@@ -3,24 +3,36 @@
 Call 2 and Task 2; `taskd.Session._judge`, `taskd.JUDGE_BUDGET_S`).
 
 CLAUDE.md: no timing claim without a measurement. The page asks the rig, with `link.Judge`, what an
-unsent draft would do; a running rig answers it at a boundary, between trials, and so lengthens the
-gap between two trials by what the judge takes. Whether a running rig may do that at all
-(`Session.JUDGE_WHILE_RUNNING`) is decided by the plan's written rule from this tool's verdict:
-true if every draft's 99th percentile, in both setups, is at most `JUDGE_BUDGET_S`, else false.
+unsent draft would do; the rig answers it at a boundary -- between trials, lengthening the gap
+between two trials by what the judge takes, or in a pause's pass, lengthening a pause's response to
+Stop, Resume and a manual reward just as much (the PI, 2026-11-25: "Make it fast or turn it off").
+Whether a rig may do either (`Session.JUDGE_WHILE_PAUSED`, `Session.JUDGE_WHILE_RUNNING`) is
+decided by the written rule from this tool's verdict: true if every draft's 99th percentile, in both
+setups, is at most `JUDGE_BUDGET_S`, else false, and the rig answers `estimate-only`.
 
 It measures, per setup (direct view, stereoscope), on a sim pop-out session (the wl-xtasks pop-out
 search on the simulators, the training plan, a run started, paused nowhere): `Session._judge` of
 each of the heaviest drafts, `--repeats` times each, timed by `time.perf_counter_ns` at one boundary
-of the run, the drafts interleaved so drift lands on every one. The repeats are one boundary's:
-the first repeat of a draft pays for the layout memo `_laid`, which a real boundary's first judge
-pays as well, and it is kept in every statistic, so a p99 includes it.
+of the run, the drafts interleaved so drift lands on every one. **Every repeat is judged as a draft
+never asked before**: the structures' kept checks (`check._CHECKED`) are forgotten ahead of each,
+since a person's next keystroke is a new draft whose settings pin every structure anew. The layout
+at the values in force (`_laid`) stays made, as the run's first boundary leaves it, and so do the
+panel's reach probes (`check._SHOWN`), whose luminances are those in force for every draft here.
+
+It times too, per setup: **the layout in force made at the run's first boundary**
+(`Session._in_force_laid`, the kept checks forgotten, `repeats` times), before trial 0, a cost no
+judge pays; and **a paused pass's command latency with an ask waiting and without**: in a pause, a
+manual reward queued the moment a pass's drain returns is drained by the next pass, and the time
+from that drain's return to the next drain's start -- the pass's commands, its frame (with a draft
+judged in it, one never asked before, or none) and `_ends` -- is what such a press waits beyond the
+pause's housekeeping wait (`taskd.PAUSE_HOUSEKEEPING_S`, which the simulator's link does not wait).
 
 **What this is not.** It is the judge's own time on this machine's CPU, on a simulator, with the
 cyclic collector on as it is between trials. It is not the boundary's time (the drain, the frame,
 the publish) and not a rig measurement; the boundary's effect on a real trial gap is not measured
 here.
 
-    python3 tools/measure_draft_check.py --out docs/measurements/dev-machine/2026-11-24-draft-check
+    python3 tools/measure_draft_check.py --out docs/measurements/dev-machine/2026-11-25-draft-check
 """
 
 from __future__ import annotations
@@ -45,13 +57,16 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from wl_xcon import taskd  # noqa: E402 -- after the path, so the checkout's package is measured
+from wl_xcon import check, taskd  # noqa: E402 -- after the path, so the checkout's package is
+# measured
 from wl_xcon.actor import Box  # noqa: E402
 from wl_xcon.bounds import Bounds, Ceiling, Floor  # noqa: E402
 from wl_xcon.cli import _load_rig  # noqa: E402
 from wl_xcon.dio import Simulated as Card  # noqa: E402
 from wl_xcon.geometry import stand_in_housings  # noqa: E402
-from wl_xcon.link import DRAFT, Judge, SetForm, SetParameter, Simulated, Stop  # noqa: E402
+from wl_xcon.link import (  # noqa: E402
+    DRAFT, Judge, ManualReward, Pause, SetForm, SetParameter, Simulated, Stop,
+)
 from wl_xcon.photometry import SRGB  # noqa: E402
 from wl_xcon.run import Scripted  # noqa: E402
 from wl_xcon.taskd import Session, SessionSpec  # noqa: E402
@@ -139,6 +154,7 @@ class _Timing(Simulated):
         self.repeats, self.setup, self.drains = repeats, setup, 0
         self.session = None
         self.rows: list[dict] = []
+        self.first: list[dict] = []
         self.done = False
 
     def drain(self) -> list:
@@ -155,12 +171,23 @@ class _Timing(Simulated):
 
     def _measure(self) -> None:
         session = self.session
-        # The judge answers a running rig `paused-only` while the setting is false; the setting is
-        # what the measurement decides, so it is held true for this session alone.
+        # The judge answers a running rig `paused-only` or `estimate-only` while the settings are
+        # false; they are what the measurement decides, so they are held true for this session.
         session.JUDGE_WHILE_RUNNING = True
+        session.JUDGE_WHILE_PAUSED = True
         asks = {name: Judge(asker=ASKER, seq=1, changes=changes) for name, changes in DRAFTS.items()}
+        laid = session._laid
+        for repeat in range(self.repeats):
+            check._CHECKED.clear()
+            session._laid = None
+            started = time.perf_counter_ns()
+            session._in_force_laid()
+            took = time.perf_counter_ns() - started
+            self.first.append({"setup": self.setup, "repeat": repeat, "ns": took})
+        session._laid = laid if laid is not None else session._laid
         for repeat in range(self.repeats):
             for name, ask in asks.items():
+                check._CHECKED.clear()
                 started = time.perf_counter_ns()
                 answer = session._judge(ask)
                 took = time.perf_counter_ns() - started
@@ -173,9 +200,51 @@ class _Timing(Simulated):
                 })
 
 
-def run_setup(setup: str, repeats: int, checkout: Path, root: Path) -> list[dict]:
-    """`repeats` timed judges of every draft on a sim pop-out run in `setup`; the rows."""
-    link = _Timing(repeats, setup)
+class _Paused(Simulated):
+    """A link that pauses the run at the `AT`th drain, then, pass by pass of the pause, queues a
+    `ManualReward` the moment a pass's drain returns, times until the next pass's drain begins, and
+    on every other pass hands that drain a draft never asked before (the drafts in turn, the kept
+    checks forgotten), so it is judged in that pass's frame; a `Stop` after `2 * passes` passes."""
+
+    def __init__(self, passes: int, setup: str):
+        super().__init__()
+        self.passes, self.setup, self.drains = passes, setup, 0
+        self.session = None
+        self.rows: list[dict] = []
+        self.returned: int | None = None
+        self.case: tuple[str, str] | None = None
+        self.order = list(DRAFTS)
+
+    def drain(self) -> list:
+        began = time.perf_counter_ns()
+        self.drains += 1
+        held = self.drains - AT - 1
+        if self.returned is not None:
+            self.rows.append({"setup": self.setup, "pass": held - 1, "case": self.case[0],
+                              "draft": self.case[1], "ns": began - self.returned})
+            self.returned = None
+        if self.drains == AT:
+            self.queue(Pause(by=Box("measure")))
+        elif held >= 2 * self.passes:
+            self.queue(Stop(by=Box("measure")))
+        elif held >= 0:
+            session = self.session
+            session.JUDGE_WHILE_PAUSED = True
+            if held % 2 == 0:
+                name = self.order[(held // 2) % len(self.order)]
+                check._CHECKED.clear()
+                self.queue(Judge(asker=ASKER, seq=held + 1, changes=DRAFTS[name]))
+                self.case = ("with_ask", name)
+            else:
+                self.case = ("without", "")
+            taken = super().drain()
+            self.queue(ManualReward(by=Box("measure")))
+            self.returned = time.perf_counter_ns()
+            return taken
+        return super().drain()
+
+
+def _session(link, setup: str, checkout: Path, root: Path) -> Session:
     spec = SessionSpec(
         task=str(checkout / TASK), allocation=str(ALLOCATION), root=root,
         session_id="2027-01-14_01", subject="A", trials=6, frame_period=1 / 240, seed=1,
@@ -189,8 +258,27 @@ def run_setup(setup: str, repeats: int, checkout: Path, root: Path) -> list[dict
     session.head_fixed(at=session.wall_now())
     session.world = lambda trial, values, index: Scripted({})
     session.run()
+    return session
+
+
+def run_setup(setup: str, repeats: int, checkout: Path, root: Path) -> tuple[list, list]:
+    """`repeats` timed judges of every draft on a sim pop-out run in `setup`, and `repeats` timed
+    makings of the layout in force; the two sets of rows."""
+    link = _Timing(repeats, setup)
+    _session(link, setup, checkout, root)
     if not link.done:
         raise RuntimeError("the run ended before the boundary the judges are timed at")
+    return link.rows, link.first
+
+
+def run_paused(setup: str, passes: int, checkout: Path, root: Path) -> list[dict]:
+    """`passes` paused passes with a draft judged in them and `passes` without, interleaved, on a
+    sim pop-out run in `setup`, each timed from its drain's return to the next drain; the rows."""
+    link = _Paused(passes, setup)
+    session = _session(link, setup, checkout, root)
+    if len(link.rows) < 2 * passes:
+        raise RuntimeError(f"the pause ended after {len(link.rows)} passes, not {2 * passes}: "
+                           f"{session.stopped_because!r}")
     return link.rows
 
 
@@ -219,13 +307,30 @@ def verdicts(rows: list[dict], budget: float) -> dict:
     return found
 
 
-def csv_text(rows: list[dict]) -> str:
+def csv_text(rows: list[dict], fields=("setup", "draft", "repeat", "ns", "new", "cleared",
+                                        "refused")) -> str:
     out = io.StringIO()
-    writer = csv.DictWriter(out, fieldnames=["setup", "draft", "repeat", "ns", "new", "cleared",
-                                             "refused"], lineterminator="\n")
+    writer = csv.DictWriter(out, fieldnames=list(fields), lineterminator="\n")
     writer.writeheader()
     writer.writerows(rows)
     return out.getvalue()
+
+
+FIRST_FIELDS = ("setup", "repeat", "ns")
+PAUSED_FIELDS = ("setup", "pass", "case", "draft", "ns")
+CASES = ("with_ask", "without")
+
+
+def paused_spreads(rows: list[dict]) -> dict:
+    """Per (setup, case): the spread of a paused pass's command latency; per setup, `added`: the
+    p99 with an ask waiting less the p99 without."""
+    found: dict = {}
+    for setup in SETUPS:
+        for case in CASES:
+            found[(setup, case)] = spread([row["ns"] for row in rows
+                                           if row["setup"] == setup and row["case"] == case])
+        found[(setup, "added")] = found[(setup, "with_ask")]["p99"] - found[(setup, "without")]["p99"]
+    return found
 
 
 def _git(*args: str, where: Path = ROOT) -> str:
@@ -241,14 +346,17 @@ def _sha256(path: Path) -> str:
 
 
 def summary_text(found: dict, *, budget: float, repeats: int, started: str, finished: str,
-                 load_before, load_after, checkout: Path | None) -> str:
+                 load_before, load_after, checkout: Path | None, first: dict | None = None,
+                 paused: dict | None = None, passes: int = 0) -> str:
     lines = [
-        "the rig's judge of an unsent draft, Session._judge, timed between trials",
+        "the rig's judge of an unsent draft, Session._judge, timed at a boundary",
         "not a rig measurement; the judge's own time on this machine, on simulators",
         "",
         f"budget (taskd.JUDGE_BUDGET_S, an engineering default): {budget:g} s",
-        "rule: JUDGE_WHILE_RUNNING is true if every p99 below is within the budget, else false",
-        f"repeats per draft and setup: {repeats}",
+        "rule (the PI, 2026-11-25): JUDGE_WHILE_PAUSED and JUDGE_WHILE_RUNNING are true if every "
+        "p99 below is within the budget, else false",
+        f"repeats per draft and setup: {repeats}, each a draft never asked before "
+        f"(the kept checks forgotten)",
         "",
         "setup | draft | median (s) | p99 (s) | max (s) | verdict",
     ]
@@ -257,10 +365,28 @@ def summary_text(found: dict, *, budget: float, repeats: int, started: str, fini
             got = found[(setup, draft)]
             lines.append(f"{setup} | {draft} | {got['median']:.6f} | {got['p99']:.6f} | "
                          f"{got['max']:.6f} | {got['verdict']}")
+    lines += ["", f"verdict: {found['all']}", ""]
+    if first is not None:
+        lines += ["the layout in force, made at the run's first boundary (before trial 0; no "
+                  "judge pays it), the kept checks forgotten", "setup | median (s) | p99 (s) | max (s)"]
+        for setup in SETUPS:
+            got = first[setup]
+            lines.append(f"{setup} | {got['median']:.6f} | {got['p99']:.6f} | {got['max']:.6f}")
+        lines.append("")
+    if paused is not None:
+        lines += [f"a paused pass's command latency: a manual reward queued as a pass's drain "
+                  f"returns, timed to the next drain's start ({passes} passes each, interleaved; "
+                  f"the pause's housekeeping wait, taskd.PAUSE_HOUSEKEEPING_S = "
+                  f"{taskd.PAUSE_HOUSEKEEPING_S:g} s on a rig, not waited by the simulator's "
+                  f"link, comes on top)", "setup | case | median (s) | p99 (s) | max (s)"]
+        for setup in SETUPS:
+            for case in CASES:
+                got = paused[(setup, case)]
+                lines.append(f"{setup} | {case} | {got['median']:.6f} | {got['p99']:.6f} | "
+                             f"{got['max']:.6f}")
+            lines.append(f"{setup} | added by an ask (p99 less p99) | {paused[(setup, 'added')]:.6f}")
+        lines.append("")
     lines += [
-        "",
-        f"verdict: {found['all']}",
-        "",
         f"machine: {platform.platform()}, {platform.machine()}, {os.cpu_count()} CPUs, "
         f"Python {platform.python_version()}",
         f"load average before: {', '.join(f'{x:.2f}' for x in load_before)}",
@@ -283,11 +409,13 @@ def main(argv=None) -> int:
     parser.add_argument("--out", type=Path, required=True,
                         help="the folder judge.csv, summary.txt and the script go in")
     parser.add_argument("--repeats", type=int, default=REPEATS)
+    parser.add_argument("--passes", type=int, default=REPEATS,
+                        help="paused passes with an ask waiting, and as many without")
     parser.add_argument("--tasks", type=Path, default=None,
                         help="a wl-xtasks checkout (default: the link here, then beside it)")
     args = parser.parse_args(argv)
-    if args.repeats < 1:
-        parser.error("--repeats must be at least 1")
+    if args.repeats < 1 or args.passes < 1:
+        parser.error("--repeats and --passes must each be at least 1")
     checkout = args.tasks or xtasks()
     if checkout is None or not (checkout / TASK).is_file():
         parser.error(f"no wl-xtasks checkout holding {TASK} was found; name one with --tasks")
@@ -295,18 +423,29 @@ def main(argv=None) -> int:
     started = datetime.now().astimezone().isoformat(timespec="seconds")
     load_before = os.getloadavg()
     rows: list[dict] = []
+    firsts: list[dict] = []
+    held: list[dict] = []
     for setup in SETUPS:
         with tempfile.TemporaryDirectory() as folder:
-            rows += run_setup(setup, args.repeats, checkout, Path(folder))
+            judged, made = run_setup(setup, args.repeats, checkout, Path(folder))
+            rows += judged
+            firsts += made
+        with tempfile.TemporaryDirectory() as folder:
+            held += run_paused(setup, args.passes, checkout, Path(folder))
     load_after = os.getloadavg()
     finished = datetime.now().astimezone().isoformat(timespec="seconds")
 
     found = verdicts(rows, taskd.JUDGE_BUDGET_S)
+    first = {setup: spread([row["ns"] for row in firsts if row["setup"] == setup])
+             for setup in SETUPS}
+    paused = paused_spreads(held)
     text = summary_text(found, budget=taskd.JUDGE_BUDGET_S, repeats=args.repeats, started=started,
                         finished=finished, load_before=load_before, load_after=load_after,
-                        checkout=checkout)
+                        checkout=checkout, first=first, paused=paused, passes=args.passes)
     args.out.mkdir(parents=True, exist_ok=True)
     (args.out / "judge.csv").write_text(csv_text(rows), encoding="utf-8")
+    (args.out / "first.csv").write_text(csv_text(firsts, FIRST_FIELDS), encoding="utf-8")
+    (args.out / "paused.csv").write_text(csv_text(held, PAUSED_FIELDS), encoding="utf-8")
     (args.out / "summary.txt").write_text(text, encoding="utf-8")
     shutil.copyfile(Path(__file__), args.out / "measure_draft_check.py")
     print(text)

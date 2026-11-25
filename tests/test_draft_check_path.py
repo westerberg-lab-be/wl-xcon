@@ -104,6 +104,9 @@ def test_a_page_draft_reaches_the_rig_and_its_words_come_back(tmp_path, monkeypa
     judged at the paused loop's pass, with `crowded-array` among what it would newly warn of, in
     the page's words; the session's record holds no row of the draft."""
     assert Session.JUDGE_WHILE_RUNNING is False, "this test pauses: the measured value stands"
+    # The path with the rig judging while paused (`JUDGE_WHILE_PAUSED`, false as measured on
+    # 2026-11-25, so a rig as shipped answers `estimate-only`; `tests/test_taskd_judge.py`).
+    monkeypatch.setattr(Session, "JUDGE_WHILE_PAUSED", True)
     _paced(monkeypatch)
     pub, rep = free_endpoints(2)
     server = Server(sub=pub, req=rep, http=("127.0.0.1", 0), token=TOKEN)

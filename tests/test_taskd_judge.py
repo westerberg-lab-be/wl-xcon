@@ -335,8 +335,9 @@ def test_a_ceiling_is_never_judged(tmp_path, monkeypatch):
 
 
 def test_paused_only_when_judging_while_running_is_off(tmp_path, monkeypatch):
-    """With `JUDGE_WHILE_RUNNING` false: a running rig answers `paused-only`, judging nothing; a
-    paused one judges."""
+    """With `JUDGE_WHILE_RUNNING` false and `JUDGE_WHILE_PAUSED` true: a running rig answers
+    `paused-only`, judging nothing; a paused one judges."""
+    monkeypatch.setattr(Session, "JUDGE_WHILE_PAUSED", True)
     monkeypatch.setattr(Session, "JUDGE_WHILE_RUNNING", False)
     changes = _draft(("set_size", 36))
     got = {}
@@ -565,10 +566,12 @@ def test_a_judge_is_answered_at_the_boundary_never_in_a_frame(tmp_path, monkeypa
         _at(link, AT + n).trial_index for n in range(3)]
 
 
-def test_a_judge_while_paused_is_answered_at_the_next_pass(tmp_path):
-    """Paused, with judging while running off as measured: a draft drained by the paused loop
-    (`_hold`, unchanged) is judged at that pass's frame, and rides the next pass's."""
+def test_a_judge_while_paused_is_answered_at_the_next_pass(tmp_path, monkeypatch):
+    """Paused, with judging while running off as measured and judging while paused on: a draft
+    drained by the paused loop (`_hold`, unchanged) is judged at that pass's frame, and rides the
+    next pass's."""
     assert Session.JUDGE_WHILE_RUNNING is False
+    monkeypatch.setattr(Session, "JUDGE_WHILE_PAUSED", True)
     link = _wired(tmp_path, {AT: [Pause(by=JAKE)],
                              AT + 1: [_ask(seq=1, changes=_draft(("set_size", 36)))]}, stop_at=7)
 
@@ -581,13 +584,14 @@ def test_a_judge_while_paused_is_answered_at_the_next_pass(tmp_path):
     assert _at(link, AT + 2).judged == held.judged
 
 
-def test_a_running_rig_answers_paused_only_through_the_wire(tmp_path):
-    """With judging while running off, as measured (`JUDGE_WHILE_RUNNING` False): a draft sent
-    through the wire's codec to a running, unpaused rig is answered `paused-only`, on a frame that
-    crosses the wire."""
+def test_a_running_rig_answers_paused_only_through_the_wire(tmp_path, monkeypatch):
+    """With judging while running off, as measured (`JUDGE_WHILE_RUNNING` False), and judging while
+    paused on: a draft sent through the wire's codec to a running, unpaused rig is answered
+    `paused-only`, on a frame that crosses the wire."""
     from wl_xcon.link import _decode_command, _encode_command, decode, encode
 
     assert Session.JUDGE_WHILE_RUNNING is False
+    monkeypatch.setattr(Session, "JUDGE_WHILE_PAUSED", True)
     sent = _decode_command(_encode_command(_ask(seq=5)))
     link = _wired(tmp_path, {AT: [sent]}, stop_at=5)
 
@@ -596,9 +600,10 @@ def test_a_running_rig_answers_paused_only_through_the_wire(tmp_path):
         (ASKER, 5, "paused-only")]
 
 
-def test_a_judge_between_runs_says_no_run(tmp_path):
-    """A `wlx taskd` service with a session open and no run: a draft is answered `no-run` on the
-    next frame, and nothing is refused."""
+def test_a_judge_between_runs_says_no_run(tmp_path, monkeypatch):
+    """A `wlx taskd` service with a session open and no run, the rig judging drafts: a draft is
+    answered `no-run` on the next frame, and nothing is refused."""
+    monkeypatch.setattr(Session, "JUDGE_WHILE_PAUSED", True)
     from test_service import _folders, _made, _open, _step
 
     from wl_xcon.link import Telemetry
@@ -645,3 +650,67 @@ def test_a_judge_never_delays_a_command(tmp_path, monkeypatch):
         assert values(_at(beside, n)) == values(_at(alone, n))
     assert values(_at(beside, AT + 1))["fix_hold"] == 0.4
     assert _said(_at(beside, AT)) == ((ASKER, 1),)
+
+
+# --- the paused pass, a person's press, and the budget (the PI, 2026-11-25) ----------------------
+#
+# "Make it fast or turn it off": the judge's budget (`JUDGE_BUDGET_S`) binds the paused pass, since
+# a judge there lengthens a pause's response to Stop, Resume and a manual reward. Whatever the rig
+# may judge, a press drained in a pass is acted on in that pass, before any draft is judged.
+
+
+def _given_at(link: _Wired, before: int) -> int | None:
+    """The drain after which a frame first shows more fluid given today than the frame after drain
+    `before`."""
+    was = _at(link, before).fluid_today_ml
+    return next((n for n in sorted(link.frames) if n > before
+                 and link.frames[n][0].fluid_today_ml > was), None)
+
+
+def test_a_manual_reward_in_a_pause_is_given_in_the_same_pass_with_asks_waiting(
+        tmp_path, monkeypatch):
+    """Paused, judging on (the costliest case), four pages' drafts waiting and one judged each
+    pass: a manual reward drained in a pass is given in that same pass, as with no draft waiting,
+    and the drafts still waiting are judged in the passes after it."""
+    from wl_xcon.link import ManualReward
+
+    monkeypatch.setattr(Session, "JUDGE_WHILE_PAUSED", True)
+    asks = [_ask(f"{n:016x}", 1, _draft(("set_size", 30 + n))) for n in range(1, 5)]
+    alone = _wired(tmp_path / "alone", {AT: [Pause(by=JAKE)], AT + 1: [ManualReward(by=JAKE)]},
+                   stop_at=AT + 5)
+    beside = _wired(tmp_path / "beside",
+                    {AT: [Pause(by=JAKE), *asks[:2]], AT + 1: [*asks[2:], ManualReward(by=JAKE)]},
+                    stop_at=AT + 5)
+
+    assert _at(alone, AT + 1).paused_at is not None and _at(beside, AT + 1).paused_at is not None
+    assert _given_at(alone, AT) == AT + 1
+    assert _given_at(beside, AT) == AT + 1, "the reward waited behind the drafts"
+    assert _at(beside, AT + 1).fluid_today_ml == _at(alone, AT + 1).fluid_today_ml
+    answered = [len(_said(_at(beside, n))) for n in (AT, AT + 1, AT + 2, AT + 3)]
+    assert answered == [1, 2, 3, 4], "one draft judged a pass, the rest waiting"
+
+
+def test_a_rig_that_may_not_judge_answers_estimate_only_and_never_judges(tmp_path, monkeypatch):
+    """The PI, 2026-11-25, "Make it fast or turn it off", and the measurement that followed
+    (`docs/measurements/dev-machine/2026-11-25-draft-check.md`, verdict over): the rig as shipped
+    judges no draft, paused or running (`JUDGE_WHILE_PAUSED` and `JUDGE_WHILE_RUNNING` false). A
+    draft asked while trials run and one asked in a pause are each answered `estimate-only`, on a
+    frame that crosses the wire, and `_judge` is never called."""
+    from wl_xcon.link import _decode_command, _encode_command, decode, encode
+
+    assert Session.JUDGE_WHILE_PAUSED is False and Session.JUDGE_WHILE_RUNNING is False
+
+    def judged(self, ask):
+        raise AssertionError("a rig that may not judge judged a draft")
+
+    monkeypatch.setattr(Session, "_judge", judged)
+    sent = _decode_command(_encode_command(_ask(seq=5)))
+    link = _wired(tmp_path, {AT: [sent], AT + 1: [Pause(by=JAKE)], AT + 2: [_ask(seq=6)]},
+                  stop_at=AT + 4)
+
+    running = decode(encode(_at(link, AT)))
+    paused = decode(encode(_at(link, AT + 2)))
+    assert running.paused_at is None and paused.paused_at is not None
+    assert [(a.seq, a.state) for a in running.judged] == [(5, "estimate-only")]
+    assert [(a.seq, a.state) for a in paused.judged] == [(6, "estimate-only")]
+    assert all((a.new, a.cleared, a.refused) == ((), (), None) for a in paused.judged)

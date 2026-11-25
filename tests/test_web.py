@@ -5907,7 +5907,8 @@ def test_judged_words_say_the_rigs_answer_in_the_pages_words():
     """`web.judged_words`: an answer's asker, count, trial and state, and its lines, each a gist
     (`_gist`, the code dropped, cut at `GIST_LIMIT`) and the whole, led by the design's own words
     (§5.5, "Answer"), copied here verbatim: the refusal first, then each new warning, then each
-    cleared; "Nothing new to warn of" with none; `paused-only` and `no-run` one line each."""
+    cleared; "Nothing new to warn of" with none; `paused-only`, `no-run` and `estimate-only` (the
+    PI, 2026-11-25, "Make it fast or turn it off": a rig that judges no draft) one line each."""
     from wl_xcon.link import Judged
 
     assert web.DRAWING_WORDS["rig"] == {
@@ -5916,7 +5917,8 @@ def test_judged_words_say_the_rigs_answer_in_the_pages_words():
         "checking": "checking… the rig answers between trials",
         "stale": " (before your last edit)",
         "paused_only": "the rig checks drafts while paused; the estimate stands until then",
-        "no_run": "the rig checks drafts during a run"}
+        "no_run": "the rig checks drafts during a run",
+        "estimate_only": "the rig's checks of drafts are off for now; only the estimate is shown"}
     long = "crowded-array: " + " ".join(["the windows overlap"] * 8)
     answer = Judged(asker="0123456789abcdef", seq=7, at_trial=40, state="judged",
                     new=(long, "objects-touch: discs touch"), cleared=("specials-over-100: past",),
@@ -5941,7 +5943,8 @@ def test_judged_words_say_the_rigs_answer_in_the_pages_words():
                                       cleared=(), refused=None))
     assert nothing["lines"] == [{"kind": "nothing", "gist": "Nothing new to warn of",
                                  "whole": "Nothing new to warn of"}]
-    for state, key in (("paused-only", "paused_only"), ("no-run", "no_run")):
+    for state, key in (("paused-only", "paused_only"), ("no-run", "no_run"),
+                       ("estimate-only", "estimate_only")):
         shown = web.judged_words(Judged(asker="a" * 16, seq=1, at_trial=3, state=state, new=(),
                                         cleared=(), refused=None))
         words = web.DRAWING_WORDS["rig"][key]
