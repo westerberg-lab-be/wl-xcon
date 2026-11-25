@@ -124,6 +124,12 @@ look's color at a saturation is CAM16-UCS arithmetic the page does not hold, so 
 serve` for its swatch, `GET /look-preview` (`serve.look_preview`: the light as the rig computes it on
 the sRGB standard), which writes nothing and any viewer may ask, as `/color-preview` is, once the
 drawings have stood unchanged for `ASK_QUIET_MS`, one ask in flight, each answer kept by its query.
+**The color pairings and the brightness pair** (Task 10) compute a pool's swatches in the page, with
+nothing asked: each hue's linear sRGB at its set's own luminance (the description's `colors.linear`)
+scaled by the draft's luminance and fraction and encoded by `WLX_DRAWINGS.srgbHex`, held to
+`photometry.srgb_hex` in both engines. Where any hue of the set leaves what the sRGB standard shows at
+that luminance, `photometry.realize` would make the whole set paler together (or refuse), so the page's
+clipped swatches are only near and the drawing's key says so.
 
 Welfare-critical modules requiring human review: reward scheduling and per-delivery limits,
 fluid and session-duration accounting (a fluid **floor**, an out-of-cage **ceiling**),

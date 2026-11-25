@@ -2242,18 +2242,318 @@ var WLX_DRAWINGS = (function () {
     return { height: bottom + 2, key: key, reads: fixationReads(ctx, stim), asks: asks };
   }
 
+  // --- Kinds 5 and 6: the color pairings and the brightness pair (section 5.2, items 5 and 6) ---
+
+  // Display choices, not task numbers: each small array's ground (a square), its ring and its
+  // largest disc as shares of that side, the room between arrays across and down and under a
+  // ground before its caption; the brightness pair's ground and disc.
+  var ARRAY_SIDE = 76;
+  var ARRAY_RING = 0.34;
+  var ARRAY_DISC = 0.09;
+  var TILE_GAP = 12;
+  var TILE_ROW_GAP = 10;
+  var CAP_GAP = 4;
+  var PAIR_GROUND = 64;
+  var PAIR_DISC = 18;
+
+  // Python's round(): to the nearest whole number, a half to the even one.
+  function roundHalfEven(x) {
+    var near = Math.round(x);
+    return near - x === 0.5 && near % 2 !== 0 ? near - 1 : near;
+  }
+  // **A swatch from a hue's linear sRGB** (the plan's Task 10, held to photometry.srgb_hex by
+  // tests/test_drawings_js.py): each weight times `scale`, clipped to [0, 1] (none, NaN, as 0),
+  // encoded by the sRGB curve to 8 bits, as `srgb_hex` encodes; `clipped` where any weight left
+  // [0, 1] before its clip. Null for no three weights.
+  function srgbHex(linear, scale) {
+    if (!linear || linear.length !== 3) { return null; }
+    var hex = "#";
+    var clipped = false;
+    for (var at = 0; at < 3; at += 1) {
+      var weight = Number(linear[at]) * Number(scale);
+      if (!(weight >= 0 && weight <= 1)) { clipped = true; }
+      weight = weight === weight ? Math.min(Math.max(weight, 0), 1) : 0;
+      var level = weight <= 0.0031308 ? 12.92 * weight : 1.055 * Math.pow(weight, 1.0 / 2.4) - 0.055;
+      var byte = Math.min(Math.max(roundHalfEven(level * 255.0), 0), 255);
+      hex += (byte < 16 ? "0" : "") + byte.toString(16);
+    }
+    return { hex: hex, clipped: clipped };
+  }
+  // The pool's colors as the description gives them (drawings._colors), or null for no pool.
+  function colorsOf(ctx) {
+    var colors = ctx.desc && ctx.desc.colors ? ctx.desc.colors : null;
+    return colors && colors.members && colors.members.length ? colors : null;
+  }
+  // The array the pool colors: the one whose look is a setting drawn as the pairings, else the
+  // first array; null for none.
+  function poolArray(ctx) {
+    var drawn = ctx.desc.drawings || {};
+    var arrays = (ctx.desc.screen && ctx.desc.screen.stimuli ? ctx.desc.screen.stimuli : [])
+      .filter(function (stim) { return stim.array; }).map(function (stim) { return stim.array; });
+    return arrays.filter(function (a) {
+      return typeof a.looks === "string" && (drawn[a.looks] || []).indexOf("pairings") !== -1;
+    })[0] || arrays[0] || null;
+  }
+  // Whether a pool's value holds the pairing numbered `bit` (task.Pool: its pairings' numbers
+  // summed), by arithmetic, so no pool is bounded by 32 bits.
+  function holds(value, bit) {
+    return finiteNumber(value) && value >= 1 && Math.floor(value) === value && Math.floor(value / bit) % 2 === 1;
+  }
+  // The levels `made` sets: the set's own luminance, the lights' luminance (the set's where no
+  // setting reads it) and the distractors' fraction (1 where none does); null where unknown.
+  function levelsOf(colors, made) {
+    var set = finiteNumber(colors.set_cd_m2) && colors.set_cd_m2 > 0 ? colors.set_cd_m2 : null;
+    var given = function (ref, otherwise) {
+      return ref === null || ref === undefined ? otherwise : numberIn(ref, made);
+    };
+    return { set: set, luminance: given(colors.luminance, set), fraction: given(colors.fraction, 1) };
+  }
+  // A hue's swatch at `luminance` cd/m2 times `fraction` (scaled as luminance / set x fraction);
+  // null where a number or the hue's linear sRGB is unknown.
+  function swatchAt(colors, hue, levels, fraction) {
+    var linear = own(colors.linear, hue) ? colors.linear[hue] : null;
+    if (!linear || levels.set === null || levels.luminance === null || fraction === null) { return null; }
+    return srgbHex(linear, levels.luminance / levels.set * fraction);
+  }
+  // **Whether the set is past what an sRGB screen shows at the lights' luminance**: any hue at
+  // full leaves [0, 1]. The rig then realizes every color of the set paler together (or refuses),
+  // photometry.realize, so each swatch at that luminance is only near, and the key says so.
+  function setClips(colors, levels) {
+    return Object.keys(colors.linear || {}).some(function (hue) {
+      var swatch = swatchAt(colors, hue, levels, 1);
+      return Boolean(swatch && swatch.clipped);
+    });
+  }
+  function clipWords(ctx, colors, levels) {
+    return { plain: true, wrap: true, words: ctx.words.pairings.clipped + " " +
+      said(ctx, levels.luminance, colors.luminance) };
+  }
+  // A disc filled with its swatch (from data, the one color not a token), marked for the tests;
+  // outlined where none is known or where it is the ground's own color; ringed teal where the
+  // opened setting sets it, dashed under a draft.
+  function poolDisc(parent, attrs, swatch, ground, lit, typed) {
+    var cls = "pr-disc" + (swatch ? "" : " pr-bare") +
+      (swatch && ground && swatch.hex === ground.toLowerCase() ? " pr-edge" : "") +
+      (lit ? " pr-lit" + (typed ? " pr-dash" : "") : "");
+    var disc = svgNode("circle", attrs);
+    disc.setAttribute("class", cls);
+    if (swatch) {
+      disc.style.fill = swatch.hex;
+      disc.setAttribute("data-srgb", swatch.hex);
+      if (swatch.clipped) { disc.setAttribute("data-clipped", "1"); }
+    }
+    parent.appendChild(disc);
+    return disc;
+  }
+  function groundOf(ctx) {
+    var screen = ctx.desc.screen || {};
+    return typeof screen.background === "string" && HEX.test(screen.background) ? screen.background : null;
+  }
+  // Which discs the opened setting lights: every one for the lights' luminance, the distractors
+  // for their fraction (section 5.3's "every color together; the distractors only").
+  function litBy(ctx, colors) {
+    var want = ctx.focus || ctx.opened;
+    return { odd: want === colors.luminance, among: want === colors.luminance || want === colors.fraction,
+             typed: (ctx.drafted || []).indexOf(want) !== -1 };
+  }
+  function poolReads(colors, extra) {
+    return [colors.pool, colors.luminance, colors.fraction].concat(extra || [])
+      .filter(function (name) { return typeof name === "string"; });
+  }
+
+  // **The color pairings** (section 5.2, item 5): one small array per pairing the pool holds, in
+  // the pool's order, captioned "<odd> among <distractor>": `Number of discs` discs on a ring (a
+  // sketch, not to scale: the screen drawing has the sizes), the odd one where the target stands,
+  // at the lights' luminance, the rest at its fraction, each swatch from the hue's linear sRGB
+  // (srgbHex). A pairing the draft adds is framed teal and dashed, one it takes off is drawn in its
+  // place framed by the quiet in-force outline, its caption struck through. Every array as wide as
+  // the widest caption, as many to a row as fit, the rows centered. Every colored drawing says
+  // COLOR_APPROXIMATE.
+  function drawPairings(ctx) {
+    var colors = colorsOf(ctx);
+    if (!colors) { return { height: 0 }; }
+    var words = ctx.words.pairings || {};
+    var now = numberIn(colors.pool, ctx.merged);
+    var was = numberIn(colors.pool, ctx.inForce);
+    var tiles = colors.members.map(function (member) {
+      var inNow = holds(now, member[0]);
+      var inWas = holds(was, member[0]);
+      return { bit: member[0], odd: String(member[1]), among: String(member[2]),
+               state: inNow && inWas ? "kept" : inNow ? "added" : inWas ? "removed" : null };
+    }).filter(function (tile) { return tile.state !== null; });
+    var array = poolArray(ctx);
+    var n = array ? numberIn(array.n, ctx.merged) : null;
+    n = n === null ? 1 : clamp(Math.floor(n), 1, MOST_OBJECTS);
+    var phase = array && !(typeof array.phase === "string" && ctx.merged.drawn[array.phase]) ?
+      numberIn(array.phase, ctx.merged) : null;
+    phase = phase === null ? 0 : phase;
+    var target = array ? numberIn(array.target, ctx.merged) : null;
+    target = target === null ? 0 : clamp(Math.floor(target), 0, n - 1);
+    var levels = levelsOf(colors, ctx.merged);
+    var ground = groundOf(ctx);
+    var lit = litBy(ctx, colors);
+    var avail = ctx.width - 2 * INSET;
+    var colW = Math.min(avail, tiles.reduce(function (most, tile) {
+      tile.words = tile.odd + " " + words.among + " " + tile.among;
+      return Math.max(most, ctx.measure(tile.words, "ink").w);
+    }, ARRAY_SIDE));
+    var side = Math.min(ARRAY_SIDE, colW);
+    var cols = Math.max(1, Math.min(tiles.length, Math.floor((avail + TILE_GAP) / (colW + TILE_GAP))));
+    var left = INSET + Math.max(0, (avail - cols * colW - (cols - 1) * TILE_GAP) / 2);
+    var lineH = ctx.measure("Ag", "ink").h;
+    tiles.forEach(function (tile) { tile.lines = linesOf(ctx, [tile.words], " ", "ink", colW); });
+    var R = side * ARRAY_RING;
+    var r = n > 1 ? Math.min(side * ARRAY_DISC, R * Math.sin(Math.PI / n) * 0.8) : side * ARRAY_DISC;
+    r = Math.max(r, 1.5);
+    var top = INSET;
+    var bottom = INSET;
+    var clipped = false;
+    for (var start = 0; start < tiles.length; start += cols) {
+      var row = tiles.slice(start, start + cols);
+      var rows = row.reduce(function (most, tile) { return Math.max(most, tile.lines.length); }, 1);
+      row.forEach(function (tile, column) {
+        var cx = left + column * (colW + TILE_GAP) + colW / 2;
+        var gx = cx - side / 2;
+        var group = ctx.shape("g", { "class": "pr-tile", "data-pairing": tile.bit, "data-odd": tile.odd,
+                                     "data-among": tile.among, "data-state": tile.state });
+        var rect = svgNode("rect", { x: gx, y: top, width: side, height: side, "class": "pr-ground" });
+        if (ground) { rect.style.fill = ground; }
+        group.appendChild(rect);
+        if (tile.state !== "kept") {
+          group.appendChild(svgNode("rect", { x: gx - 2, y: top - 2, width: side + 4, height: side + 4,
+            "class": "pr-frame " + (tile.state === "added" ? "draft" : "force") }));
+        }
+        var odd = swatchAt(colors, tile.odd, levels, 1);
+        var among = swatchAt(colors, tile.among, levels, levels.fraction);
+        clipped = clipped || Boolean(odd && odd.clipped) || Boolean(among && among.clipped);
+        for (var i = 0; i < n; i += 1) {
+          var angle = (phase + 360.0 * i / n) * RAD;
+          var role = i === target ? "odd" : "among";
+          poolDisc(group, { cx: cx + R * Math.cos(angle), cy: top + side / 2 - R * Math.sin(angle), r: r,
+                            "data-role": role }, role === "odd" ? odd : among, ground, lit[role], lit.typed);
+        }
+        var cls = tile.state === "removed" ? "pr-cap" : "ink pr-cap";
+        tile.lines.forEach(function (line, at) {
+          var size = ctx.measure(line, cls);
+          var tx = cx - size.w / 2;
+          var ty = top + side + CAP_GAP + at * (lineH + 1);
+          var made = ctx.text(tx, ty, line, cls);
+          made.setAttribute("data-caption", tile.bit);
+          group.appendChild(made);
+          if (tile.state === "removed") {
+            var y = ty + size.ascent * 0.68;
+            group.appendChild(svgNode("line", { x1: tx - 1, y1: y, x2: tx + size.w + 1, y2: y, "class": "pr-strike" }));
+          }
+        });
+      });
+      bottom = top + side + CAP_GAP + rows * (lineH + 1);
+      top = bottom + TILE_ROW_GAP;
+    }
+    var key = [];
+    var states = tiles.map(function (tile) { return tile.state; });
+    if (states.indexOf("added") !== -1) { key.push({ swatch: "draft", words: words.added }); }
+    if (states.indexOf("removed") !== -1) { key.push({ swatch: "force", words: words.removed }); }
+    if (clipped || setClips(colors, levels)) { key.push(clipWords(ctx, colors, levels)); }
+    key.push({ plain: true, words: words.sketch });
+    key.push({ plain: true, wrap: true, words: ctx.words.approximate });
+    var extra = array ? [array.n, array.phase, array.target] : [];
+    return { height: tiles.length ? bottom + 2 : 0, key: key, reads: poolReads(colors, extra) };
+  }
+
+  // **The brightness pair** (section 5.2, item 6): the odd disc and a distractor of the first
+  // pairing the pool holds (in the draft, else in force, else its first), side by side on the
+  // screen's ground at the draft's levels, each saying its cd/m2 (figure, by the lights'
+  // luminance setting), the distractor its share of the odd disc's; under a draft the levels in
+  // force in the key. Every colored drawing says COLOR_APPROXIMATE.
+  function drawBrightness(ctx) {
+    var colors = colorsOf(ctx);
+    if (!colors) { return { height: 0 }; }
+    var words = ctx.words.pairings || {};
+    var now = numberIn(colors.pool, ctx.merged);
+    var was = numberIn(colors.pool, ctx.inForce);
+    var member = colors.members.filter(function (one) { return holds(now, one[0]); })[0] ||
+      colors.members.filter(function (one) { return holds(was, one[0]); })[0] || colors.members[0];
+    var levels = levelsOf(colors, ctx.merged);
+    var ground = groundOf(ctx);
+    var lit = litBy(ctx, colors);
+    var fractionRow = typeof colors.fraction === "string" ? ctx.rows[colors.fraction] : null;
+    var levelOf = function (made, fraction) {
+      var at = levelsOf(colors, made);
+      return at.luminance === null || fraction === null ? null : at.luminance * fraction;
+    };
+    var shareWords = function (fraction) {
+      if (fraction === null) { return null; }
+      var shown = fractionRow ? figure(fraction, fractionRow) : figure(fraction, { step: 0.01 });
+      return (fractionRow && fractionRow.percent ? shown + "%" : shown) + " " + words.of_odd;
+    };
+    var discs = [
+      { role: "odd", hue: String(member[1]), fraction: 1, name: words.odd },
+      { role: "among", hue: String(member[2]), fraction: levels.fraction, name: words.distractor }
+    ];
+    var colW = (ctx.width - 2 * INSET - LOOK_GAP) / 2;
+    var side = Math.min(PAIR_GROUND, colW);
+    var lineH = ctx.measure("Ag", "ink").h;
+    var bottom = 0;
+    var clipped = false;
+    discs.forEach(function (one, index) {
+      var x0 = INSET + index * (colW + LOOK_GAP);
+      var cx = x0 + colW / 2;
+      var group = ctx.shape("g", { "class": "br-one", "data-role": one.role, "data-hue": one.hue });
+      var rect = svgNode("rect", { x: cx - side / 2, y: INSET, width: side, height: side, "class": "pr-ground" });
+      if (ground) { rect.style.fill = ground; }
+      group.appendChild(rect);
+      var swatch = swatchAt(colors, one.hue, levels, one.fraction);
+      clipped = clipped || Boolean(swatch && swatch.clipped);
+      var level = levelOf(ctx.merged, one.fraction);
+      var disc = poolDisc(group, { cx: cx, cy: INSET + side / 2, r: Math.min(PAIR_DISC, side / 2 - 4),
+                                   "data-role": one.role }, swatch, ground, lit[one.role], lit.typed);
+      if (level !== null) { disc.setAttribute("data-cd-m2", level); }
+      var says = [[one.name, "ink"], [one.hue, ""],
+                  [level === null ? figure(null) : said(ctx, level, colors.luminance), lit[one.role] ? "num strong" : "num ink"]];
+      if (one.role === "among" && one.fraction !== null) { says.push([shareWords(one.fraction), ""]); }
+      var y = INSET + side + CAP_GAP;
+      says.forEach(function (pair) {
+        linesOf(ctx, [pair[0]], " ", pair[1], colW).forEach(function (line) {
+          var size = ctx.measure(line, pair[1]);
+          var made = ctx.text(cx - size.w / 2, y, line, pair[1]);
+          made.setAttribute("data-says", one.role);
+          group.appendChild(made);
+          y += Math.max(size.h, lineH) + 1;
+        });
+      });
+      bottom = Math.max(bottom, y);
+    });
+    var key = [];
+    if (clipped || setClips(colors, levels)) { key.push(clipWords(ctx, colors, levels)); }
+    key.push({ plain: true, wrap: true, words: ctx.words.approximate });
+    var reads = poolReads(colors);
+    var drafted = reads.some(function (name) { return (ctx.drafted || []).indexOf(name) !== -1; });
+    if (drafted) {
+      var before = levelsOf(colors, ctx.inForce);
+      var oddWas = levelOf(ctx.inForce, 1);
+      var amongWas = levelOf(ctx.inForce, before.fraction);
+      if (oddWas !== null && amongWas !== null) {
+        key.push({ plain: true, words: ctx.words.timeline.in_force + ": " + words.odd + " " +
+          said(ctx, oddWas, colors.luminance) + ", " + words.distractor + " " + said(ctx, amongWas, colors.luminance) });
+      }
+    }
+    return { height: bottom + 2, key: key, reads: reads };
+  }
+
   register("timeline", function (ctx) { return drawTimeline(ctx, false, "errors"); });
   register("timeline-catch", function (ctx) { return drawTimeline(ctx, true, "errors"); });
   register("allowance", function (ctx) { return drawTimeline(ctx, false, "allowance"); });
   register("distribution", drawDistribution);
   register("screen", drawScreen);
   register("fixation", drawFixation);
+  register("pairings", drawPairings);
+  register("brightness", drawBrightness);
 
   return {
     VERSION: VERSION, SPARE: SPARE, CLEAR: CLEAR, LANES: LANES, LEAD_GAP: LEAD_GAP,
     PROFILE_BINS: PROFILE_BINS, UNCUT: UNCUT, NONAGING_DECAY: NONAGING_DECAY, FAR: FAR,
     register: register, registered: registered, draw: draw, place: place, figure: figure,
     profile: profile, ends: ends, CIRCLE_POINTS: CIRCLE_POINTS, cmOf: cmOf, degreesOf: degreesOf,
-    onCircleDeg: onCircleDeg, circle: circle
+    onCircleDeg: onCircleDeg, circle: circle, srgbHex: srgbHex
   };
 })();

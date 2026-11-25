@@ -359,3 +359,45 @@ def test_geometry_ports_match_python_on_both_setups(bare):
                 checked += len(want)
             assert wrong == [], (vp.eye, wrong[:5])
     assert checked > 3 * len(rings) * demoscreen.CIRCLE_POINTS // 2
+
+
+def test_srgb_matches_photometry_srgb_hex(bare):
+    """§5.2, items 5 and 6 (the plan's Task 10): a pool's swatch is each hue's linear sRGB as the
+    description gives it (`colors.linear`, at the set's own luminance), scaled by the draft's
+    luminance over the set's and by the fraction, then encoded (`WLX_DRAWINGS.srgbHex`), held to
+    `photometry.srgb_hex` of the set's own light scaled the same way, hex for hex, and its
+    `clipped` to whether a weight of that light leaves [0, 1] on the sRGB standard: every pop-out
+    hue at 0.5, 10, 40, 80 and 120 cd/m2, each at fraction 0, 0.3 and 1. And a light the set
+    shows unmoved is the very swatch the rig's own light (`colorset_xyz`) gives."""
+    from _demo import POPOUT, xtasks_or_skip
+    from wl_xcon.cli import _load_task
+    from wl_xcon.declarations import color_set_lights
+    from wl_xcon.photometry import SRGB, ColorSetLight, colorset_xyz, realized, srgb_hex
+
+    task = _load_task(xtasks_or_skip() / POPOUT)
+    colors = drawings._colors(task)
+    colorset = color_set_lights(task)[0].colorset
+    shown = realized(colorset, SRGB).xyz
+    cases = [(hue, luminance, fraction) for hue in sorted(colors["linear"])
+             for luminance in (0.5, 10.0, 40.0, 80.0, 120.0) for fraction in (0.0, 0.3, 1.0)]
+    scales = [luminance / colors["set_cd_m2"] * fraction for _, luminance, fraction in cases]
+
+    said = bare.evaluate("([linear, cases, scales]) => cases.map(([hue], at) => "
+                         "WLX_DRAWINGS.srgbHex(linear[hue], scales[at]))",
+                         [colors["linear"], cases, scales])
+
+    wrong, unmoved = [], 0
+    for (hue, luminance, fraction), scale, got in zip(cases, scales, said):
+        light = tuple(scale * value for value in shown[hue])
+        want = {"hex": srgb_hex(light),
+                "clipped": any(not 0.0 <= weight <= 1.0 for weight in SRGB.weights_of(light))}
+        if got != want:
+            wrong.append(((hue, luminance, fraction), got, want))
+        if luminance <= 10.0:
+            rig = colorset_xyz(ColorSetLight(colorset, hue, luminance=luminance, fraction=fraction), SRGB)
+            assert realized(colorset, SRGB, luminance).desaturation == 0.0
+            assert got.get("hex") == srgb_hex(rig), (hue, luminance, fraction)
+            unmoved += 1
+    assert wrong == []
+    assert len(cases) == 4 * 5 * 3 and unmoved == 4 * 2 * 3
+    assert {got["clipped"] for got in said} == {True, False}

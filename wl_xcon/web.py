@@ -4491,6 +4491,20 @@ DRAWING_WORDS = {
         "asking": "asking wlx serve",
         "unreached": "not previewed: this page could not reach wlx serve",
     },
+    # The color pairings' and the brightness pair's own (Task 10): the word between a pairing's
+    # two hues, the key's for a pairing the draft adds or takes off, the sketch's scale, the gamut
+    # clip's (followed by the level), and each disc of the pair; "of the odd disc" follows the
+    # distractors' share.
+    "pairings": {
+        "among": "among",
+        "added": "dashed teal: added by your edit",
+        "removed": "struck through: taken off by your edit",
+        "sketch": "each array a sketch, not to scale",
+        "clipped": "clipped: an sRGB screen cannot show every color of the set at",
+        "odd": "odd disc",
+        "distractor": "distractor",
+        "of_odd": "of the odd disc",
+    },
     "captions": {
         "timeline": "the trial, in seconds",
         "timeline-catch": "the catch trial, in seconds",
@@ -4922,6 +4936,18 @@ body.session-shut .session { display: none !important; }
 .drawings svg .fx-look.fx-open { stroke: var(--accent); stroke-width: 1.5; }
 .drawings svg .fx-look.fx-draft { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 4 3; }
 .drawings svg .fx-bar { stroke: var(--hair); stroke-width: 1.5; }
+/* The color pairings and the brightness pair (§5.2, items 5 and 6): each small array on the screen's
+   background (the description's color, else the panel's stand-in), each disc filled with its swatch
+   (from data) and outlined by the hairline where none is known or it is the ground's own color; the
+   discs the opened setting sets ringed teal, dashed under a draft; a pairing taken off has its
+   caption struck through in the quiet gray. */
+.drawings svg .pr-ground { fill: var(--screen); stroke: var(--hair); stroke-width: 1; }
+.drawings svg .pr-disc { stroke: none; }
+.drawings svg .pr-disc.pr-bare { fill: none; stroke: var(--hair); stroke-width: 1; }
+.drawings svg .pr-disc.pr-edge { stroke: var(--hair); stroke-width: 1; }
+.drawings svg .pr-disc.pr-lit { stroke: var(--accent); stroke-width: 1.5; }
+.drawings svg .pr-disc.pr-lit.pr-dash { stroke-dasharray: 3 2; }
+.drawings svg .pr-strike { stroke: var(--muted); stroke-width: 1; }
 .drawing .key .sw.sc-win { border: 1px dashed var(--muted); }
 .drawing .key .sw.sc-band, .drawing .key .sw.sc-mask { background: var(--draw-fill); }
 .drawing .key .sw.sc-dir { height: 0; border: 0; border-top: 1.5px solid var(--muted); border-radius: 0; vertical-align: 3px; }

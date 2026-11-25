@@ -6960,6 +6960,13 @@ STRESS_DRAFTS: dict[str, dict] = {
     "fix_window 12": {"fix_window": "12"},
     "object_window 6": {"object_window": "6"},
     "fix_hole at fix_size": {"choice:fix_look": "Ring", "fix_hole": "0.3"},
+    # Task 10's, the pairings' and the brightness pair's: every pairing ticked (twelve small
+    # arrays); the distractors as bright as the odd disc and at none (black on the ground); and
+    # the color brightness at its highest, 80 cd/m2, past what an sRGB screen shows.
+    "pairings all 12": {"ticks:pairings": "all"},
+    "distractor_fraction 1.0": {"distractor_fraction": "100"},
+    "distractor_fraction 0": {"distractor_fraction": "0"},
+    "color_luminance 80": {"color_luminance": "80"},
 }
 
 #: The sizes the polish test runs at: the trainer's laptop widths (`WIDTHS`) and a phone's.
@@ -6992,8 +6999,27 @@ _EVERY_PANE_DRAWN = """async (root) => {
 def _type_drafts(page, typed: dict) -> None:
     """Type a stress draft (`STRESS_DRAFTS`) into its boxes, sending nothing: each in the tab that
     holds it, that tab shown first (a reload shows the page's first). A key `choice:<setting>`
-    presses that box's choice whose words begin with the value (`.ch[data-choice]`)."""
+    presses that box's choice whose words begin with the value (`.ch[data-choice]`); a key
+    `ticks:<setting>` with "all" ticks every pairing of that pool's grid not ticked yet. A field
+    is the setting's own box's where it has one (a color card's level field may carry the same
+    `data-param` earlier on the page)."""
     for key, value in typed.items():
+        if key.startswith("ticks:"):
+            name = key.partition(":")[2]
+            tab, root = next((tab, root) for tab, root in _SETTING_TABS
+                             if page.query_selector(f'{root} .box[data-card="{name}"]') is not None)
+            page.click(f'label[for="{tab}"]')
+            page.wait_for_selector(f"{root} .box", state="attached")
+            page.evaluate("([root, name]) => { const line = Array.from(document.querySelectorAll(root + "
+                          "' > .summary .line[data-open]')).find((one) => one.getAttribute('data-open') "
+                          "=== name); if (line) { line.click(); } }", [root, name])
+            assert value == "all", value
+            ticks = f'{root} .box[data-card="{name}"] input.tick[data-bit]'
+            for at in range(page.locator(ticks).count()):
+                tick = page.locator(ticks).nth(at)
+                if not tick.is_checked():
+                    tick.click()
+            continue
         if key.startswith("choice:"):
             name = key.partition(":")[2]
             tab, root = next((tab, root) for tab, root in _SETTING_TABS
@@ -7015,7 +7041,9 @@ def _type_drafts(page, typed: dict) -> None:
             page.click(f'{root} .box[data-card="{box}"] [data-switch="drawn"]')
             page.fill(f'{root} .box[data-card="{box}"] input[data-form="{field}"]', value)
         else:
-            page.fill(f'{root} input[data-param="{key}"]', value)
+            own = f'{root} .box[data-card="{key}"] input[data-param="{key}"]'
+            page.fill(own if page.query_selector(own) is not None else f'{root} input[data-param="{key}"]',
+                      value)
 
 
 def test_drawings_never_overlap_or_leave(rig, tmp_path):
@@ -8270,3 +8298,222 @@ def test_a_saturation_draft_asks_once_and_says_approximate(rig, tmp_path):
     page.wait_for_timeout(900)
     assert len(asked) == 2, "an answer is kept by its query"
     assert rig.dispatch.seen == [], "typing sends nothing"
+
+
+# --- Kinds 5 and 6: the color pairings and the brightness pair (the setting drawings plan's Task 10) -
+
+#: **A colored figure as the tests read it** (`[root, kind]`): the pairings' tiles (`g.pr-tile`,
+#: each with its pairing's number, its hues, whether the draft keeps, adds or takes it off, its
+#: frame's class, its discs, its caption and the strike through it), the brightness pair's discs
+#: (`g.br-one`), every text, the key's items and the caption.
+_COLORED = """([root, kind]) => {
+  const figure = document.querySelector(root + ' > .editing > .drawings > figure.drawing[data-kind="' + kind + '"]');
+  if (!figure) { return null; }
+  const svg = figure.querySelector(':scope > svg');
+  const box = (node) => { const r = node.getBoundingClientRect(); return { x0: r.left, x1: r.right, y0: r.top, y1: r.bottom }; };
+  const disc = (node) => ({ role: node.getAttribute('data-role'), srgb: node.getAttribute('data-srgb'),
+    clipped: node.getAttribute('data-clipped') === '1', cd: node.getAttribute('data-cd-m2'),
+    cls: node.getAttribute('class') });
+  return {
+    tiles: Array.from(svg.querySelectorAll('g.pr-tile')).map((g) => {
+      const frame = g.querySelector('.pr-frame');
+      const caption = g.querySelector('text.pr-cap');
+      const strike = g.querySelector('line.pr-strike');
+      return { bit: Number(g.getAttribute('data-pairing')), odd: g.getAttribute('data-odd'),
+        among: g.getAttribute('data-among'), state: g.getAttribute('data-state'),
+        frame: frame ? frame.getAttribute('class') : null,
+        discs: Array.from(g.querySelectorAll('circle.pr-disc')).map(disc),
+        caption: caption ? caption.textContent : null, captionBox: caption ? box(caption) : null,
+        strike: strike ? box(strike) : null };
+    }),
+    pair: Array.from(svg.querySelectorAll('g.br-one')).map((g) => ({
+      role: g.getAttribute('data-role'), hue: g.getAttribute('data-hue'),
+      disc: disc(g.querySelector('circle.pr-disc')),
+      says: Array.from(g.querySelectorAll('text')).map((one) => one.textContent) })),
+    texts: Array.from(svg.querySelectorAll('text')).map((one) => one.textContent),
+    keys: Array.from(figure.querySelectorAll('figcaption .key .ki')).map((one) => one.textContent),
+    caption: figure.querySelector('figcaption').textContent,
+  };
+}"""
+
+
+def _colored(page, kind: str, root: str = "#params") -> dict:
+    return page.evaluate(_COLORED, [root, kind])
+
+
+def _pool_hex(hue: str, luminance: float, fraction: float) -> str:
+    """**A pool light's swatch as Python makes it**: the pop-out's color set as the sRGB standard
+    shows it at its own luminance (`realized`), scaled by `luminance` over the set's and by
+    `fraction`, as `photometry.srgb_hex` encodes it."""
+    from wl_xcon.cli import _load_task
+    from wl_xcon.declarations import color_set_lights
+    from wl_xcon.photometry import realized, srgb_hex
+    from _demo import POPOUT, xtasks_or_skip
+
+    colorset = color_set_lights(_load_task(xtasks_or_skip() / POPOUT))[0].colorset
+    scale = luminance / colorset.luminance_cd_m2 * fraction
+    return srgb_hex(tuple(scale * value for value in realized(colorset, SRGB).xyz[hue]))
+
+
+def test_pairings_draw_one_array_per_ticked_pairing_named(rig, tmp_path):
+    """§5.2, item 5: one small array per pairing ticked, in the pool's order, each captioned
+    "<odd> among <distractor>": the run's pool (66, blue among red and red among blue) draws two,
+    each of `set_size` discs, one the odd one at the color brightness and the rest at the
+    distractors' share of it, each swatch `photometry.srgb_hex`'s; a set size drafted in its own
+    box redraws every array at its count; and nothing is sent."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "pairings")
+
+    drawn = _colored(page, "pairings")
+
+    assert [(tile["bit"], tile["caption"]) for tile in drawn["tiles"]] == [
+        (2, "blue among red"), (64, "red among blue")]
+    for tile in drawn["tiles"]:
+        assert tile["state"] == "kept" and tile["frame"] is None
+        roles = [disc["role"] for disc in tile["discs"]]
+        assert len(roles) == 4 and roles.count("odd") == 1, roles
+        for disc in tile["discs"]:
+            hue, fraction = (tile["odd"], 1.0) if disc["role"] == "odd" else (tile["among"], 0.1)
+            assert disc["srgb"] == _pool_hex(hue, 15.0, fraction), (tile["caption"], disc)
+            assert not disc["clipped"]
+    assert drawn["caption"].lower().startswith(web.DRAWING_WORDS["captions"]["pairings"])
+
+    _type_drafts(page, {"set_size": "6"})
+    _open_drawn(page, "distractor_fraction")
+    _open_drawn(page, "pairings")
+    assert [len(tile["discs"]) for tile in _colored(page, "pairings")["tiles"]] == [6, 6]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    assert rig.dispatch.seen == [], "drawing sends nothing"
+
+
+def test_added_pairings_are_framed_and_removed_struck_through(rig, tmp_path):
+    """§5.2, item 5: a pairing the draft ticks is drawn framed, teal and dashed as a draft is; one
+    it takes off is drawn in its place, its frame the quiet in-force outline and its caption struck
+    through; the one kept is drawn plain; the key says which is which, and the caption says the
+    edit is not sent."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "pairings")
+    before = _pane_state(page)["drawn"]
+    page.click('#params .box[data-card="pairings"] input.tick[data-bit="1"]')
+    _until_drawn(page, "pairings", before)
+    before = _pane_state(page)["drawn"]
+    page.click('#params .box[data-card="pairings"] input.tick[data-bit="2"]')
+    _until_drawn(page, "pairings", before)
+
+    drawn = _colored(page, "pairings")
+
+    states = {tile["bit"]: (tile["caption"], tile["state"]) for tile in drawn["tiles"]}
+    assert states == {1: ("blue among purple", "added"), 2: ("blue among red", "removed"),
+                      64: ("red among blue", "kept")}
+    framed = {tile["bit"]: tile["frame"] for tile in drawn["tiles"]}
+    assert "draft" in framed[1].split() and "force" in framed[2].split() and framed[64] is None
+    for tile in drawn["tiles"]:
+        if tile["bit"] == 2:
+            strike, words = tile["strike"], tile["captionBox"]
+            assert strike is not None
+            assert strike["x0"] <= words["x0"] + 0.5 and strike["x1"] >= words["x1"] - 0.5
+            assert words["y0"] < strike["y0"] <= strike["y1"] < words["y1"]
+        else:
+            assert tile["strike"] is None, tile
+    words = web.DRAWING_WORDS["pairings"]
+    assert words["added"] in drawn["keys"] and words["removed"] in drawn["keys"]
+    assert web.DRAWING_WORDS["not_sent"] in drawn["caption"]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    assert rig.dispatch.seen == [], "ticking sends nothing"
+
+
+def test_every_colored_drawing_says_approximate(rig, tmp_path):
+    """The design's Q4 ("drawn in color, marked approximate"): every drawing in color -- the
+    pairings, the brightness pair and the fixation close-up -- says `COLOR_APPROXIMATE` in its key,
+    for every setting that draws one."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _task_tab(page)
+    description = _popout_description(tmp_path)
+    colored = {"pairings", "brightness", "fixation"}
+    names = [name for name, kinds in description["drawings"].items() if colored & set(kinds)]
+    lines = page.evaluate("() => Array.from(document.querySelectorAll('#params > .summary .line[data-open]'))"
+                          ".map((one) => one.getAttribute('data-open'))")
+    seen = set()
+    for name in [name for name in lines if name in names]:
+        _open_drawn(page, name)
+        for kind in [kind for kind in _pane_state(page)["kinds"] if kind in colored]:
+            assert web.COLOR_APPROXIMATE in _colored(page, kind)["keys"], (name, kind)
+            seen.add(kind)
+    assert seen == colored
+
+
+def test_a_clipped_swatch_is_flagged(rig, tmp_path):
+    """§5.2, item 5: "exact up to a flagged gamut clip". At the run's 15 cd/m2 no swatch is
+    clipped and the key says nothing of it; at 80 (the color brightness's highest) the odd discs
+    leave what an sRGB screen shows, each such disc is marked, its swatch is `srgb_hex`'s clipped
+    one, and both colored drawings' keys say the set is clipped at 80 cd/m2."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "color_luminance")
+    clipped = web.DRAWING_WORDS["pairings"]["clipped"]
+    for kind in ("brightness", "pairings"):
+        assert not any(clipped in key for key in _colored(page, kind)["keys"]), kind
+
+    before = _pane_state(page)["drawn"]
+    page.fill('#params .box[data-card="color_luminance"] input[data-param="color_luminance"]', "80")
+    _until_drawn(page, "color_luminance", before)
+
+    for kind in ("brightness", "pairings"):
+        drawn = _colored(page, kind)
+        flagged = [key for key in drawn["keys"] if clipped in key]
+        assert len(flagged) == 1 and "80" in flagged[0], (kind, drawn["keys"])
+    tiles = _colored(page, "pairings")["tiles"]
+    odd = [(tile["odd"], disc) for tile in tiles for disc in tile["discs"] if disc["role"] == "odd"]
+    assert odd and all(disc["clipped"] for _, disc in odd)
+    assert all(disc["srgb"] == _pool_hex(hue, 80.0, 1.0) for hue, disc in odd)
+    pair = {one["role"]: one["disc"] for one in _colored(page, "brightness")["pair"]}
+    assert pair["odd"]["clipped"] and pair["odd"]["srgb"] == _pool_hex("blue", 80.0, 1.0)
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    assert rig.dispatch.seen == []
+
+
+def test_the_brightness_pair_says_each_cd_m2(rig, tmp_path):
+    """§5.2, item 6: the odd disc and a distractor of the first pairing ticked (blue among red), at
+    the draft's levels, each saying its cd/m2 as its box writes numbers (`web._figure` of the color
+    brightness's row): 15 and 1.5 in force; with the distractors' share drafted at 50%, 7.5, the
+    distractor's swatch redrawn at it."""
+    made = _described(tmp_path)
+    row = next(one for one in made.params if one.name == "color_luminance")
+    _show(rig, made)
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "color_luminance")
+
+    def pair():
+        return {one["role"]: one for one in _colored(page, "brightness")["pair"]}
+
+    unit = " " + row.unit
+    shown = pair()
+    assert sorted(shown) == ["among", "odd"], shown
+    assert (shown["odd"]["hue"], shown["among"]["hue"]) == ("blue", "red")
+    assert web._figure(row, 15.0) + unit in shown["odd"]["says"]
+    assert web._figure(row, 15.0 * 0.1) + unit in shown["among"]["says"]
+    assert shown["odd"]["disc"]["srgb"] == _pool_hex("blue", 15.0, 1.0)
+    assert shown["among"]["disc"]["srgb"] == _pool_hex("red", 15.0, 0.1)
+
+    _open_drawn(page, "distractor_fraction")
+    before = _pane_state(page)["drawn"]
+    page.fill('#params .box[data-card="distractor_fraction"] input[data-param="distractor_fraction"]', "50")
+    _until_drawn(page, "distractor_fraction", before)
+    shown = pair()
+    assert web._figure(row, 15.0) + unit in shown["odd"]["says"]
+    assert web._figure(row, 15.0 * 0.5) + unit in shown["among"]["says"]
+    assert shown["among"]["disc"]["srgb"] == _pool_hex("red", 15.0, 0.5)
+    assert web.DRAWING_WORDS["not_sent"] in _colored(page, "brightness")["caption"]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    assert rig.dispatch.seen == []
