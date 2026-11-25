@@ -1,6 +1,6 @@
 # Setting drawings beside the editor (2026-11-20)
 
-Status: **approved by the PI, 2026-11-20** (in the UI: "C", then his answers to Q1-Q5 and Q1's refinement, "Layout
+Status: **built, 2026-11-24/25, awaiting review** (approved by the PI, 2026-11-20) (in the UI: "C", then his answers to Q1-Q5 and Q1's refinement, "Layout
 only"); the rest is marked as our call in §6 and §7. Committed 2026-11-24 on branch `drawings`, cut from `main` at
 `293a66e1` (the console build's merge, "Merge first, then drawings"). Line references are to that commit's files;
 `popout:` stands for wl-xtasks' `tasks/popout_search.py` at its main, `3de82c2`. This builds on the summary-and-editor

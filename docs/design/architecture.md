@@ -168,6 +168,12 @@ description, and one older than the answer shown are dropped. An answer to the n
 the estimate's lines, its "checked" and "does not judge" lines too; meanwhile "checking…" stands
 under the estimate, an older draft's answer quiet beneath it, "(before your last edit)";
 `paused-only` and `no-run` are said under the estimate, which stands.
+**The judge's time, and why a running rig answers paused-only** (Task 2): `Session._judge` was timed between
+trials on simulators, direct view and the stereoscope, by `docs/measurements/dev-machine/2026-11-24-draft-check/`
+(a dev machine, not a rig): about 0.39 s a judge whatever the draft, against `taskd.JUDGE_BUDGET_S` (an engineering
+default), the verdict *over*, so `taskd.JUDGE_WHILE_RUNNING` is false and the rig judges at a boundary only while
+paused. It is a cost per judge, not per change (all four drafts at once cost about a third of one each); what
+dominates it, and a rig PC's figure, are open (backlog XC-559).
 
 Welfare-critical modules requiring human review: reward scheduling and per-delivery limits,
 fluid and session-duration accounting (a fluid **floor**, an out-of-cage **ceiling**),

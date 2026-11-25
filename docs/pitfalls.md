@@ -35,6 +35,7 @@ the moment it becomes someone's active job. Review this file at every milestone 
 | **P28** | **A zero wait that lasts a frame** | Medium | A state whose wait is 0 lasted a frame, so the pop-out's array and its go fell a frame apart at `go_delay` 0; a zero wait is now passed on the frame its entering edge is taken (TSK-78) |
 | **P29** | **A rule for a stream applied to a coincidence** | Medium | A rule keyed on how close two reports arrive says whether they *are* the regular stream it was made for, not only whether these two came close: a flick's report the frame after a still pointer's was taken as a one-a-frame report, in one frame, a jump no saccade detector confirms -- see expanded note |
 | **P30** | **A message that is not a command, queued with the commands** | Medium | A REQ socket holds each request until the rig acknowledges it at its next boundary, so anything queued ahead of a command on it delays the command a trial; a page's draft to check (`/draft-check`) has its own socket and thread (`serve.Server._drafts`) |
+| **P31** | **Text flush with a drawing's side, read as cut** | Medium | A label a pixel or two from the edge of what it sits in reads as cut, though nothing is clipped; a layout test asks for a margin (the harness fails text within 1.5 px of a drawing's side, drawings keep 6 px inside), never mere containment |
 
 ## Expanded notes
 
@@ -458,3 +459,11 @@ draft and a command waiting at once are read by the same drain;
 `tests/test_serve.py::test_a_draft_waiting_for_the_rig_never_holds_a_command` fails on the shared thread
 (`assert ['Judge'] == ['Judge', 'Pause']`). Before putting a new message on an existing channel, ask what it
 waits for there, and what waits behind it.
+
+**P31 — Text flush with a drawing's side, read as cut.** The setting drawings' first check of the timeline passed:
+every label's box lay inside the drawing's. At 1024 px the PI-facing screenshot still showed "Hold on the odd disc"
+and "flat" touching the right edge, which reads as cut text whether or not a pixel is lost. Containment is the wrong
+test: a box inside by 0 to 1 px is contained and looks clipped. Mitigation: the drawings keep 6 px inside their
+sides and the browser harness fails any text within 1.5 px of a drawing's side (Task 8's fix, `3a23f668`), for
+every kind. A test of how text sits in a frame asks for a margin, and is found by looking at the picture, since
+the containment check was green.
