@@ -34,6 +34,7 @@ the moment it becomes someone's active job. Review this file at every milestone 
 | **P27** | **An answer read from absence** | Medium | A page says an outcome only on the rig's word for it -- a refusal carrying the act's command id, the act's id in `Telemetry.withdrawals` -- never because something stopped being on the frame, which a change applied does too; and an act answered *sent* the rig never answers is let go after a bound, saying so. Each end of the withdraw button passed its tests while the run loop read every press after the boundary had applied its change (the console interface rework's whole-build review, C1 and I1): test a two-ended feature through `Session.run` with the press a frame later, as a page makes it |
 | **P28** | **A zero wait that lasts a frame** | Medium | A state whose wait is 0 lasted a frame, so the pop-out's array and its go fell a frame apart at `go_delay` 0; a zero wait is now passed on the frame its entering edge is taken (TSK-78) |
 | **P29** | **A rule for a stream applied to a coincidence** | Medium | A rule keyed on how close two reports arrive says whether they *are* the regular stream it was made for, not only whether these two came close: a flick's report the frame after a still pointer's was taken as a one-a-frame report, in one frame, a jump no saccade detector confirms -- see expanded note |
+| **P30** | **A message that is not a command, queued with the commands** | Medium | A REQ socket holds each request until the rig acknowledges it at its next boundary, so anything queued ahead of a command on it delays the command a trial; a page's draft to check (`/draft-check`) has its own socket and thread (`serve.Server._drafts`) |
 
 ## Expanded notes
 
@@ -442,3 +443,18 @@ session's own record says only `abort`). Mitigation: a report is taken exactly o
 frame since the eye was found (`pointer.Source._adopt`); `tests/test_pointer.py`'s
 `test_a_flick_reported_the_frame_after_a_still_pointers_report_is_still_a_saccade`. When a test flakes only
 under load, read what the system saw on the failing frame before deciding the test is what is wrong.
+
+**P30 — A message that is not a command, queued with the commands.** The setting drawings' `Judge` (a page's
+unsent draft, checked by the rig and writing nothing) travels on the rig's command socket, and the plan's
+brief had `wlx serve` deliver it on the command thread, "like any command". That thread owns one ZeroMQ REQ
+socket, which holds each request until the rig acknowledges it, and the rig acknowledges only when it drains,
+at its next trial boundary; its drain reads what is waiting and stops (`link.ZmqLink.drain`). A draft asked
+during a trial therefore held every command queued behind it until that boundary, and the command sent the
+moment the draft was acknowledged arrived after the drain had ended: an Apply all pressed while the page's ask
+was out went a trial late, which the design's §5.5 forbids ("never delays a command"). Every link was tested
+alone and passed. Found by asking what the socket does with two requests, not by a failing test. Mitigation:
+drafts go on a draft thread with a REQ socket of its own to the same endpoint (`serve.Server._drafts`), so a
+draft and a command waiting at once are read by the same drain;
+`tests/test_serve.py::test_a_draft_waiting_for_the_rig_never_holds_a_command` fails on the shared thread
+(`assert ['Judge'] == ['Judge', 'Pause']`). Before putting a new message on an existing channel, ask what it
+waits for there, and what waits behind it.

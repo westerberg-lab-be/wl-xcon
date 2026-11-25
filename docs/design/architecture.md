@@ -146,6 +146,28 @@ finding of the draft has its code and subject), each line marked "estimate", and
 checked and that it does not judge whether trials can be completed or colors shown, never "nothing
 to warn of". It is no verdict: the rig's own words (Task 13) replace it, and while a run runs, the
 rig judging only while paused, it is all the page shows.
+**The rig's words** (Task 13; the design's §5.5) are asked by `POST /draft-check`, beside `GET
+/color-preview` and `GET /look-preview` as the paths that write nothing: any page this console serves
+may ask -- no sign-in and no `may_write`, so a LAN viewer and the https page unsigned may -- but only
+the console's own page (`Origin` and JSON, `_own_page`, else `FROM_THE_PAGE`), past the `Host` check
+and `BODY_LIMIT`. Its body is exactly `{asker, seq, changes}` (`serve.parse_draft`, built by
+`link._command_from`, so the rig's rules check it), sent as a `link.Judge` to the rig's command
+endpoint on **a draft thread with a REQ socket of its own** (`Server._drafts`, `DRAFT_QUEUE_DEPTH`),
+not the command thread's: a REQ socket holds a request until the rig acknowledges it at its next
+boundary, so a draft there would hold every command queued behind it, and the one sent just after
+would miss that boundary's drain (P30). Answered *asked*, *busy* or *not delivered*. The answers ride
+every frame (`Telemetry.judged`); `_send_frame` sends each to a stream once, in the page's words
+(`web.judged_words`: each finding's gist by `_gist` and its whole, led by `DRAWING_WORDS["rig"]`).
+The page (`askRig`, `rigHeard`) asks with its own `asker` (16 hex digits from
+`crypto.getRandomValues`, per load) `ASK_QUIET_MS` after the sendable drafts last changed (none that
+cannot send, no ceiling's), its count `seq` raised by each change and by a new description, one ask
+out at a time and the newest asked as each answer comes, and asks again after `REASK_MS` (a display
+choice) when no answer came -- the rig drops the oldest of more than `taskd.JUDGE_ASKERS` waiting --
+or the answer was `paused-only` or `no-run`. Another page's answer, one from before a new
+description, and one older than the answer shown are dropped. An answer to the newest draft replaces
+the estimate's lines, its "checked" and "does not judge" lines too; meanwhile "checking…" stands
+under the estimate, an older draft's answer quiet beneath it, "(before your last edit)";
+`paused-only` and `no-run` are said under the estimate, which stands.
 
 Welfare-critical modules requiring human review: reward scheduling and per-delivery limits,
 fluid and session-duration accounting (a fluid **floor**, an out-of-cage **ceiling**),

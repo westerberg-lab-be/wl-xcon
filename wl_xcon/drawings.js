@@ -3484,6 +3484,34 @@ var WLX_DRAWINGS = (function () {
     items.forEach(function (item) { item.subjects.sort(); });
     return items;
   }
+  // **The rig's lines** (Task 13; the design's section 5.5, "Answer"): one `p.w-line.w-rig` per
+  // line of the answer (`web.judged_words`), its gist shown and its whole on a click where they
+  // differ (`span.w-gist`, `role=button`, `data-at` "seq:index", which the page keeps open across
+  // redraws in `rig.opened`); quiet and marked "(before your last edit)" where `stale`.
+  function rigLines(area, answer, rig, stale) {
+    var words = rig.words || {};
+    (answer.lines || []).forEach(function (one, index) {
+      var line = htmlNode("p", "w-line w-rig" + (one.kind === "refused" ? " w-refused" : "") +
+        (stale ? " w-stale" : ""));
+      line.setAttribute("data-source", "rig");
+      line.setAttribute("data-kind", one.kind);
+      if (stale) { line.setAttribute("data-stale", "1"); }
+      var at = answer.seq + ":" + index;
+      if (one.gist === one.whole) {
+        line.appendChild(document.createTextNode(one.gist));
+      } else {
+        var open = Boolean(rig.opened && rig.opened[at]);
+        var gist = htmlNode("span", "w-gist", open ? one.whole : one.gist);
+        gist.setAttribute("role", "button");
+        gist.setAttribute("tabindex", "0");
+        gist.setAttribute("data-at", at);
+        gist.setAttribute("aria-expanded", open ? "true" : "false");
+        line.appendChild(gist);
+      }
+      if (stale) { line.appendChild(document.createTextNode(words.stale)); }
+      area.appendChild(line);
+    });
+  }
   // **The words atop the pane** (`div.words`, its first child; the design's section 5.5): the
   // estimate at the merged values (in force, then waiting, then every sendable draft) compared
   // with the estimate at the values in force, by Task 1's rule -- a finding counts as cleared only
@@ -3492,11 +3520,26 @@ var WLX_DRAWINGS = (function () {
   // of these found"; each line marked "estimate, from the layout alone"; and, always last, what it
   // checked and what it does not judge. A relation the draft or the values in force cannot read
   // is said neither way. Nothing where the description has no estimate.
+  // **Then the rig's words** (Task 13; `request.rig`, the page's: `{answer, stale, checking,
+  // words, opened}`, or null with no draft to ask of): the rig's answer to the newest draft,
+  // checked, replaces every line of the estimate, its "checked" and "it does not judge" lines
+  // too, which describe the estimate alone; otherwise the estimate stands, and under it the
+  // rig's "paused-only" or "no-run", "checking..." while the newest draft waits, and an older
+  // draft's answer, quiet, "(before your last edit)".
   function wordsArea(pane, request) {
     var desc = request ? request.desc : null;
     var old = pane.querySelector(":scope > .words");
     if (old) { old.parentNode.removeChild(old); }
     if (!desc || desc.version !== VERSION || !desc.estimate) { return null; }
+    var rig = request.rig || null;
+    var answer = rig && rig.answer ? rig.answer : null;
+    if (answer && !rig.stale && answer.state === "judged") {
+      var said = htmlNode("div", "words");
+      said.setAttribute("data-from", "rig");
+      rigLines(said, answer, rig, false);
+      pane.insertBefore(said, pane.firstChild);
+      return said;
+    }
     var words = request.words || {};
     var draft = judged(desc, valuesOf(request.merged));
     var force = judged(desc, valuesOf(request.inForce));
@@ -3527,6 +3570,14 @@ var WLX_DRAWINGS = (function () {
     limits.setAttribute("data-source", "estimate");
     area.appendChild(checked);
     area.appendChild(limits);
+    if (answer && !rig.stale) { rigLines(area, answer, rig, false); }
+    if (rig && rig.checking) {
+      var checking = htmlNode("p", "w-line w-rig w-checking", (rig.words || {}).checking);
+      checking.setAttribute("data-source", "rig");
+      checking.setAttribute("data-kind", "checking");
+      area.appendChild(checking);
+    }
+    if (answer && rig.stale) { rigLines(area, answer, rig, true); }
     pane.insertBefore(area, pane.firstChild);
     return area;
   }

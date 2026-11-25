@@ -58,7 +58,7 @@ from wl_xcon.actor import Actor, Member
 from wl_xcon.check import IN_PROPORTION as _IN_PROPORTION
 from wl_xcon.cli import _clock, _moment, _setup_words
 from wl_xcon.demoscreen import GAZE_EVERY_MS
-from wl_xcon.link import RECENT_OUTCOMES, ConditionRow, Counts, Idle, Question, Telemetry
+from wl_xcon.link import RECENT_OUTCOMES, ConditionRow, Counts, Idle, Judged, Question, Telemetry
 # The segments' bound, said where a choice is said in short (`link.choice_label`).
 from wl_xcon.link import CHOICE_LABEL_LIMIT, choice_label  # noqa: F401
 from wl_xcon.pointer import KEYS as _KEYS
@@ -4562,6 +4562,23 @@ DRAWING_WORDS = {
         "objects-touch": "neighboring discs touch",
         "specials-over-100": "special trials' shares add up to more than all trials",
     },
+    # The rig's own words (Task 13; the design's §5.5, "Answer"), which replace the estimate's
+    # once the rig has checked the newest draft: what leads each finding it would newly give,
+    # each it would clear, and the sentence it would refuse the draft with; what it says where it
+    # finds none of those, which only the rig says; what stands while the page waits; what an
+    # older draft's answer is marked; and what a rig judging only while paused, or with no run,
+    # says, the estimate standing. Each finding is the rig's own `"code: detail"`, its gist
+    # (`_gist`) shown and its whole on a click (`judged_words`).
+    "rig": {
+        "if_applied": "If applied: \u26a0 ",
+        "would_clear": "Would clear: ",
+        "would_refuse": "The rig would refuse this: ",
+        "nothing_new": "Nothing new to warn of",
+        "checking": "checking\u2026 the rig answers between trials",
+        "stale": " (before your last edit)",
+        "paused_only": "the rig checks drafts while paused; the estimate stands until then",
+        "no_run": "the rig checks drafts during a run",
+    },
     "captions": {
         "timeline": "the trial, in seconds",
         "timeline-catch": "the catch trial, in seconds",
@@ -4577,6 +4594,38 @@ DRAWING_WORDS = {
         "staircase-levels": "the staircase's levels",
     },
 }
+
+def judged_words(j: Judged) -> dict:
+    """**The rig's answer to a page's draft in the page's words** (the setting drawings design's
+    §5.5, "Answer"; its plan's Task 13): whose draft (`asker`) and which (`seq`), the trial it was
+    judged before and its state, and its lines, each `{kind, gist, whole}`, `gist` shown and
+    `whole` on a click, both led by `DRAWING_WORDS["rig"]`'s words. Checked (`judged`): the
+    sentence the rig would refuse the draft with (`refused`), then each warning it would newly
+    give (`new`), each it would clear (`cleared`), each finding the rig's own `"code: detail"` cut
+    by `_gist`; or, with none of those, "Nothing new to warn of" (`nothing`), the rig's words
+    alone. `paused-only` and `no-run` are one `state` line, the estimate standing."""
+    words = DRAWING_WORDS["rig"]
+    lines: list[dict] = []
+
+    def line(kind: str, lead: str, said: str) -> None:
+        lines.append({"kind": kind, "gist": lead + _gist(said), "whole": lead + said})
+
+    if j.state == "paused-only" or j.state == "no-run":
+        said = words["paused_only" if j.state == "paused-only" else "no_run"]
+        lines.append({"kind": "state", "gist": said, "whole": said})
+    else:
+        if j.refused is not None:
+            line("refused", words["would_refuse"], j.refused)
+        for finding in j.new:
+            line("new", words["if_applied"], finding)
+        for finding in j.cleared:
+            line("cleared", words["would_clear"], finding)
+        if not lines:
+            said = words["nothing_new"]
+            lines.append({"kind": "nothing", "gist": said, "whole": said})
+    return {"asker": j.asker, "seq": j.seq, "at_trial": j.at_trial, "state": j.state,
+            "lines": lines}
+
 
 #: **The drawings' pane** (the setting drawings design's §5.6): the last child of a settings tab's
 #: editor (`_params`), outside every box, so `patchCards` keeps it on a frame that changes boxes in
@@ -4918,6 +4967,11 @@ body.session-shut .session { display: none !important; }
 .drawings > .words > p { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.4; color: var(--ink); }
 .drawings > .words .w-est { color: var(--muted); font-style: italic; }
 .drawings > .words > .w-checked, .drawings > .words > .w-limits { font-size: 11.5px; color: var(--muted); }
+.drawings > .words > .w-refused { color: var(--crit); }
+.drawings > .words > .w-checking { font-size: 11.5px; color: var(--muted); font-style: italic; }
+.drawings > .words > .w-stale { color: var(--muted); }
+.drawings > .words .w-gist[role="button"] { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.drawings > .words .w-gist[role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .drawing { margin: 0; display: grid; gap: 4px; align-content: start; min-width: 0; }
 .drawing > svg { display: block; overflow: hidden; }
 .drawing > svg[height="0"] { display: none; }
@@ -8396,6 +8450,12 @@ _PAGE_SCRIPT = """
     var payload = JSON.parse(event.data);
     framesSeen += 1;
     Object.keys(payload.frags).forEach(function (id) { swap(id, payload.frags[id]); });
+    // The rig's answers to drafts (`judged`, `wlx serve`'s `_send_frame`), each read after this
+    // frame's description and boxes, so one from before a new description is dropped.
+    if (payload.judged && payload.judged.length) {
+      noteDrafts();
+      payload.judged.forEach(rigHeard);
+    }
     // A frame whose boxes are as the last drew them sends none (`wlx serve` sends what changed), and
     // is still one of the frames an act waits on for the rig's word (`ANSWER_FRAMES`).
     if (!("params" in payload.frags) && !("training-params" in payload.frags) && !pressing() &&
@@ -9292,7 +9352,7 @@ _PAGE_SCRIPT = """
   // moved: the setting, its width, a value, a draft, the description's key, the fonts.
   // **How long typing must stop before the rig is asked of a draft** (the plan's Call 9), a
   // display choice and no timing claim; read by a look's swatch's ask of /look-preview (Task 9,
-  // `wantLooks`) and by the rig's ask of /draft-check, Task 13's, not built yet.
+  // `wantLooks`) and by the rig's ask of /draft-check (Task 13, `askRig`).
   var ASK_QUIET_MS = 400;
   // The drawings' words (`web.DRAWING_WORDS`, Call 8).
   var DRAWING_WORDS = __DRAWING_WORDS__;
@@ -9396,12 +9456,12 @@ _PAGE_SCRIPT = """
       if (members.indexOf(one) === -1) { members.push(one); }
     });
     var said = JSON.stringify([desc ? desc.key : null, desc ? desc.version : null, name, focus, width,
-                               made, fontLoads, WLX_DRAWINGS.registered(), lookAnswered]);
+                               made, fontLoads, WLX_DRAWINGS.registered(), lookAnswered, rigShown]);
     if (pane.wlxSaid === said) { return; }
     var drew = WLX_DRAWINGS.draw(pane, {
       desc: desc, merged: made.merged, inForce: made.inForce, rows: rows, drafted: made.drafted,
       refusedDrafts: made.refused, opened: name, focus: focus, members: members, words: DRAWING_WORDS,
-      width: width, fonts: fontLoads, answers: lookAnswers
+      width: width, fonts: fontLoads, answers: lookAnswers, rig: rigFor()
     });
     wantLooks(root.id, drew && drew.asks ? drew.asks : []);
     pane.wlxSaid = said;
@@ -9452,11 +9512,140 @@ _PAGE_SCRIPT = """
       askLook();
     });
   }
+  // **The rig's words, asked of /draft-check** (the setting drawings design's §5.5; its plan's Task
+  // 13): every sendable draft's changes (`rigChanges`: no draft that cannot send, no ceiling's, and
+  // none past what Apply all sends) counted by `askSeq`, raised by each change of them and by a new
+  // description (`noteDrafts`); asked ASK_QUIET_MS after the last change (`askRig`), with this
+  // page's own `asker`, one ask out at a time, the newest asked as each answer comes. The answers
+  // ride the frames (`rigHeard`): another page's, an answer from before the description changed,
+  // or one older than the answer shown, are dropped; an answer to the newest draft replaces the
+  // estimate's words, an older one stays, quiet, until the newer comes. **How long an ask may go
+  // unanswered, or stand answered "paused-only" or "no-run", before the newest draft is asked
+  // again** (`REASK_MS`): a display choice, no timing claim. The rig keeps at most
+  // `taskd.JUDGE_ASKERS` asks waiting and drops the oldest unanswered, and checks drafts only
+  // while paused (`Session.JUDGE_WHILE_RUNNING`), so without it such a page would never hear.
+  var REASK_MS = 5000;
+  var asker = (function () {
+    var bytes = new Uint8Array(8);
+    window.crypto.getRandomValues(bytes);
+    return Array.prototype.map.call(bytes, function (byte) {
+      return (byte + 256).toString(16).slice(1);
+    }).join("");
+  })();
+  var askSeq = 0;
+  var askKeySeq = 0;
+  var askKey;
+  var askChanges = "";
+  var askedSeq = null;
+  var askRefused = null;
+  var askTimer = null;
+  var reaskTimer = null;
+  var rigAnswer = null;
+  var rigOpened = {};
+  var rigShown = 0;
+  function rigChanges() {
+    var changes = [];
+    Array.prototype.forEach.call(boxes(), function (box) {
+      var draft = drafts[nameOf(box)];
+      if (!draft || draft.error || box.classList.contains("ceiling")) { return; }
+      draft.changes.forEach(function (change) { changes.push(change); });
+    });
+    return changes.length <= APPLY_ALL_LIMIT ? changes : [];
+  }
+  function noteDrafts() {
+    var desc = dataBlock("drawings-data");
+    var key = JSON.stringify(desc ? [desc.key, desc.version] : null);
+    var changes = rigChanges();
+    var said = changes.length ? JSON.stringify(changes) : "";
+    var newTask = askKey !== undefined && key !== askKey;
+    askKey = key;
+    if (!newTask && said === askChanges) { return; }
+    askChanges = said;
+    askSeq += 1;
+    if (newTask) { askKeySeq = askSeq; }
+    if (newTask || !said) { rigAnswer = null; }
+    rigShown += 1;
+    if (askTimer !== null) { clearTimeout(askTimer); }
+    askTimer = said ? setTimeout(askRig, ASK_QUIET_MS) : null;
+  }
+  function askRig() {
+    askTimer = null;
+    if (!askChanges || askRefused === askSeq) { return; }
+    // One ask out: the newest goes when its answer comes (`rigHeard`), or after REASK_MS. An ask
+    // of a draft already answered (asked again, `reask`) holds back no newer one.
+    if (askedSeq !== null && !(rigAnswer && rigAnswer.seq >= askedSeq)) { return; }
+    var seq = askSeq;
+    askedSeq = seq;
+    if (reaskTimer !== null) { clearTimeout(reaskTimer); }
+    reaskTimer = setTimeout(reask, REASK_MS);
+    fetch("/draft-check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ asker: asker, seq: seq, changes: JSON.parse(askChanges) }),
+      cache: "no-store"
+    }).then(function (response) {
+      // wlx serve refused the draft itself (it says so at once): it is not asked again, and
+      // the estimate stands. Anything else is asked again after REASK_MS if no answer comes.
+      if (response.status === 400 && askedSeq === seq) {
+        askRefused = seq;
+        askedSeq = null;
+        rigShown += 1;
+        queueDraw();
+      }
+    }, function () { /* asked again after REASK_MS */ });
+  }
+  function reask() {
+    reaskTimer = null;
+    if (!askChanges || (rigAnswer && rigAnswer.seq === askSeq && rigAnswer.state === "judged")) {
+      return;
+    }
+    askedSeq = null;
+    askRig();
+  }
+  function rigHeard(answer) {
+    if (!answer || answer.asker !== asker) { return; }
+    var ended = askedSeq !== null && answer.seq >= askedSeq;
+    if (ended) { askedSeq = null; }
+    if (askChanges && answer.seq >= askKeySeq && answer.seq <= askSeq &&
+        !(rigAnswer && answer.seq < rigAnswer.seq)) {
+      rigAnswer = answer;
+      rigShown += 1;
+      queueDraw();
+      if (answer.seq === askSeq) {
+        if (reaskTimer !== null) { clearTimeout(reaskTimer); }
+        reaskTimer = answer.state === "judged" ? null : setTimeout(reask, REASK_MS);
+      }
+    }
+    if (ended && askSeq > answer.seq && askTimer === null) { askRig(); }
+  }
+  // What the words area shows of the rig (`WLX_DRAWINGS.wordsArea`'s `request.rig`).
+  function rigFor() {
+    if (!askChanges) { return null; }
+    var fresh = Boolean(rigAnswer) && rigAnswer.seq === askSeq;
+    return { answer: rigAnswer, stale: Boolean(rigAnswer) && !fresh,
+             checking: !fresh && askRefused !== askSeq, words: DRAWING_WORDS.rig, opened: rigOpened };
+  }
+  // A line's whole on a click (or Enter or Space), its gist on the next, kept across redraws.
+  function rigOpen(e) {
+    var gist = e.target && e.target.closest ? e.target.closest(".words .w-gist[data-at]") : null;
+    if (!gist) { return; }
+    if (e.type === "keydown") {
+      if (e.key !== "Enter" && e.key !== " ") { return; }
+      e.preventDefault();
+    }
+    var at = gist.getAttribute("data-at");
+    if (rigOpened[at]) { delete rigOpened[at]; } else { rigOpened[at] = true; }
+    rigShown += 1;
+    queueDraw();
+  }
+  document.addEventListener("click", rigOpen);
+  document.addEventListener("keydown", rigOpen);
   function queueDraw() {
     if (drawQueued) { return; }
     drawQueued = true;
     window.requestAnimationFrame(function () {
       drawQueued = false;
+      try { noteDrafts(); } catch (e) { /* asked again on the next change */ }
       CARDS.forEach(function (id) {
         // A drawing that fails leaves its pane as it was; the editor beside it works on.
         try { drawPane(document.querySelector(id)); } catch (e) { /* drawn again on the next change */ }

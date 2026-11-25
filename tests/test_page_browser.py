@@ -69,10 +69,19 @@ class _Clock:
 
 
 class _Dispatch:
-    """What `Server.dispatch` would be. A `ManualReward` waits on `gate` when one is set."""
+    """What `Server.dispatch` would be. A `ManualReward` waits on `gate` when one is set.
+
+    **A page's draft to check** (`link.Judge`, `POST /draft-check`; the setting drawings plan's
+    Task 13) is no command: it is kept in `asked`, never in `seen`, so every test of what the page
+    sends reads only its commands, and answered *asked* (`serve.ASKED`) -- after `judge_gate`, when
+    one is set, as the rig holds a draft until its next boundary."""
 
     def __init__(self) -> None:
         self.seen: list = []
+        #: Each `Judge` the page asked, with this host's monotonic clock when it came.
+        self.asked: list = []
+        self.asked_at: list = []
+        self.judge_gate: threading.Event | None = None
         self.gate: threading.Event | None = None
         self.entered = threading.Event()
         #: A server fault after the command was handed over (XC-042): the backstop answers 500.
@@ -83,6 +92,14 @@ class _Dispatch:
         self.delay = 0.0
 
     def __call__(self, request):
+        from wl_xcon.link import Judge
+
+        if isinstance(request, Judge):
+            self.asked.append(request)
+            self.asked_at.append(time.monotonic())
+            if self.judge_gate is not None:
+                self.judge_gate.wait(timeout=20.0)  # bounded, as `gate`
+            return serve.ASKED
         self.seen.append(request)
         if self.delay:
             time.sleep(self.delay)
@@ -245,6 +262,8 @@ class _Rig:
         try:
             if self.dispatch.gate is not None:
                 self.dispatch.gate.set()
+            if self.dispatch.judge_gate is not None:
+                self.dispatch.judge_gate.set()
             self.hub.close()
         finally:
             try:
@@ -8756,6 +8775,8 @@ def test_share_fills_differ_in_grayscale(rig, tmp_path):
         _frames_pass(page)
         boxes = page.evaluate("""() => {
           const svg = document.querySelector('#params figure.drawing[data-kind="shares"] > svg');
+          // In view, whatever the words above it say (the rig's "checking..." among them).
+          svg.scrollIntoView({ block: 'center' });
           const first = {};
           svg.querySelectorAll('rect.sh-cell[data-cell]').forEach((cell) => {
             const name = cell.getAttribute('data-share');
@@ -9098,14 +9119,19 @@ def test_the_estimate_says_what_it_checked_and_never_nothing_to_warn_of(rig, tmp
     seen.append(_words(page))
 
     for at, shown in enumerate(seen):
-        texts = [line["text"] for line in shown["lines"]]
+        # The estimate's own lines; the rig's (Task 13: "checking…" while a draft's ask is out)
+        # come after them.
+        own = [line for line in shown["lines"] if line["source"] == "estimate"]
+        assert shown["lines"][:len(own)] == own, at
+        texts = [line["text"] for line in own]
         assert texts[-2:] == [words["checked"], words["limits"]], at
-        assert [line["kind"] for line in shown["lines"][-2:]] == ["checked", "limits"], at
-        assert all("nothing to warn of" not in text.lower() for text in texts), at
+        assert [line["kind"] for line in own[-2:]] == ["checked", "limits"], at
+        assert all("nothing to warn of" not in line["text"].lower() for line in shown["lines"]), at
     for shown in seen[:2]:
-        assert [line["text"] for line in shown["lines"]][:-2] == [
+        assert [line["text"] for line in shown["lines"] if line["source"] == "estimate"][:-2] == [
             words["estimate"] + " · " + words["none_found"]]
-    assert [line["kind"] for line in seen[2]["lines"]][:-2] == ["warn"]
+    assert [line["kind"] for line in seen[2]["lines"] if line["source"] == "estimate"][:-2] == [
+        "warn"]
     assert _codes(seen[2], "warn") == ["crowded-array"]
     assert rig.dispatch.seen == []
 
@@ -9137,3 +9163,391 @@ def test_the_estimate_compares_with_the_layout_in_force(rig, tmp_path):
     assert cleared["text"] == (words["estimate"] + " · " + words["would_clear"] + ": "
                                + words["codes"]["crowded-array"] + " (search)")
     assert rig.dispatch.seen == []
+
+
+# --- The rig's words (the setting drawings plan's Task 13; its design's §5.5) --------------------
+
+#: **What the page asks and when** (an init script, before the page's own): each `POST
+#: /draft-check`'s time on the page's clock and its body, each `POST /commands`, and each key
+#: pressed, so a test reads the quiet interval on one clock.
+_ASKS = """
+window.__asks = [];
+window.__commands = 0;
+window.__keys = [];
+(function () {
+  var real = window.fetch;
+  window.fetch = function (url, init) {
+    var path = String(url);
+    if (path.indexOf("/draft-check") === 0) {
+      window.__asks.push({ at: performance.now(), body: JSON.parse(init.body) });
+    }
+    if (path.indexOf("/commands") === 0) { window.__commands += 1; }
+    return real.apply(this, arguments);
+  };
+})();
+window.addEventListener("keydown", function () { window.__keys.push(performance.now()); }, true);
+"""
+
+#: **The words area as the rig's tests read it**: where its words come from, and each line's kind,
+#: source, text, whether it is quiet (`stale`) and its color beside the page's quiet token, and
+#: each gist's opened state.
+_RIG_WORDS = """(root) => {
+  const area = document.querySelector(root + ' > .editing > .drawings > .words');
+  if (!area) { return null; }
+  const muted = getComputedStyle(document.body).getPropertyValue('--muted').trim();
+  const probe = document.createElement('span');
+  probe.style.color = muted;
+  document.body.appendChild(probe);
+  const quiet = getComputedStyle(probe).color;
+  probe.remove();
+  return {
+    from: area.getAttribute('data-from'),
+    lines: Array.from(area.querySelectorAll(':scope > p')).map((line) => ({
+      kind: line.getAttribute('data-kind'), source: line.getAttribute('data-source'),
+      text: line.textContent, stale: line.getAttribute('data-stale') === '1',
+      quiet: getComputedStyle(line).color === quiet,
+      opened: Array.from(line.querySelectorAll('.w-gist')).map((one) => one.getAttribute('aria-expanded')),
+    })),
+  };
+}"""
+
+RIG_WORDS = web.DRAWING_WORDS["rig"]
+CROWDED = "crowded-array: the windows of 36 discs on the 8 deg ring overlap their neighbors'"
+TOUCHING = "objects-touch: neighboring discs touch on the 8 deg ring"
+
+
+def _asking_page(rig):
+    """`rig.browser_page()` with `_ASKS` installed before the page's own script."""
+    context = rig._browser.new_context(ignore_https_errors=True)
+    rig._contexts.append(context)
+    raw = context.new_page()
+    raw.add_init_script(_ASKS)
+    page = _Opening(raw)
+    page.set_default_timeout(WAIT_S * 1000)
+    page.goto(rig.page_url)
+    return page
+
+
+def _asks(page) -> list:
+    return page.evaluate("window.__asks")
+
+
+def _rig_words(page, root: str = "#params") -> dict:
+    return page.evaluate(_RIG_WORDS, root)
+
+
+def _drafting(rig, tmp_path, typed: str = "36", **over):
+    """The pop-out's rows and description shown, a page signed in on the task's tab with the set
+    size opened, and `typed` typed into it, not sent: the frame shown and the page."""
+    made = _described(tmp_path, **over)
+    _show(rig, made)
+    page = _asking_page(rig)
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "set_size")
+    if typed:
+        _type_set_size(page, typed)
+    return made, page
+
+
+def _asked(rig, page, count: int = 1):
+    """Wait until the page has asked `count` drafts; the newest asked."""
+    _until(page, f"window.__asks.length >= {count}")
+    rig.wait_for(lambda: len(rig.dispatch.asked) >= count)
+    return rig.dispatch.asked[-1]
+
+
+def _answer(rig, made, *answers, trial: int = 40) -> None:
+    """The rig's frame `made`, carrying `answers` (`Telemetry.judged`)."""
+    _show(rig, dataclasses.replace(made, trial_index=trial, judged=tuple(answers)))
+
+
+def _judged(ask, *, seq=None, state="judged", new=(), cleared=(), refused=None, asker=None):
+    from wl_xcon.link import Judged
+
+    return Judged(asker=asker or ask.asker, seq=ask.seq if seq is None else seq, at_trial=40,
+                  state=state, new=tuple(new), cleared=tuple(cleared), refused=refused)
+
+
+def _until_words(page, predicate: str, root: str = "#params") -> dict:
+    """Wait until the words area satisfies `predicate` (JS over `_RIG_WORDS`' result, `w`)."""
+    _until(page, f"(() => {{ const w = ({_RIG_WORDS})({json.dumps(root)}); "
+                 f"return !!w && ({predicate}); }})()")
+    return _rig_words(page, root)
+
+
+def test_typing_asks_the_rig_once_after_typing_stops(rig, tmp_path):
+    """The design's §5.5, "sent after typing stops": ten keystrokes in about 300 ms into the set
+    size make one ask of `POST /draft-check`, at least `ASK_QUIET_MS` (400 ms, a display choice)
+    after the last keystroke, holding this page's asker, a count, and the draft's change; nothing
+    goes to `/commands`."""
+    _, page = _drafting(rig, tmp_path, typed="")
+    page.fill('#params .box[data-card="set_size"] input[data-param="set_size"]', "")
+    page.type('#params .box[data-card="set_size"] input[data-param="set_size"]', "1234567890",
+              delay=30)
+    ask = _asked(rig, page)
+    page.wait_for_timeout(1200)  # housekeeping: room for a second ask, which must not come
+
+    asks, keys = _asks(page), page.evaluate("window.__keys")
+    assert len(asks) == 1 and len(rig.dispatch.asked) == 1
+    assert len(keys) >= 10 and asks[0]["at"] - keys[-1] >= 400, (asks[0]["at"], keys[-10:])
+    assert set(asks[0]["body"]) == {"asker", "seq", "changes"}
+    assert re.fullmatch(r"[0-9a-f]{16}", ask.asker) and ask.asker == asks[0]["body"]["asker"]
+    assert asks[0]["body"]["changes"] == [{"kind": "set", "name": "set_size", "value": 1234567890}]
+    assert [(change.name, change.value) for change in ask.changes] == [("set_size", 1234567890)]
+    assert page.evaluate("window.__commands") == 0 and rig.dispatch.seen == []
+
+
+def test_one_ask_in_flight_while_the_rig_is_in_a_trial(rig, tmp_path):
+    """Review Focus 4: the rig deep in a long trial while a person keeps typing. The first draft
+    is asked; three more, each after typing stops, are not (one ask out), the words saying
+    "checking…" meanwhile; when the rig answers the first, the newest draft is asked at once, its
+    count the newest, and the first's words stand quiet, "(before your last edit)"."""
+    made, page = _drafting(rig, tmp_path, typed="36")
+    first = _asked(rig, page)
+    for typed in ("30", "24", "12"):
+        _type_set_size(page, typed)
+        page.wait_for_timeout(600)  # housekeeping: past the quiet interval
+    words = _rig_words(page)
+    assert len(_asks(page)) == 1 and len(rig.dispatch.asked) == 1
+    assert [line["text"] for line in words["lines"] if line["kind"] == "checking"] == [
+        RIG_WORDS["checking"]]
+
+    _answer(rig, made, _judged(first, new=(CROWDED,)))
+    newest = _asked(rig, page, 2)
+    assert newest.seq > first.seq and newest.asker == first.asker
+    assert [(change.name, change.value) for change in newest.changes] == [("set_size", 12)]
+    words = _until_words(page, "w.lines.some((line) => line.stale)")
+    (stale,) = [line for line in words["lines"] if line["source"] == "rig" and line["stale"]]
+    assert stale["kind"] == "new" and stale["quiet"]
+    assert stale["text"] == (RIG_WORDS["if_applied"] + web._gist(CROWDED) + RIG_WORDS["stale"])
+    assert len(_asks(page)) == 2 and rig.dispatch.seen == []
+
+
+def test_the_rigs_words_replace_the_estimate(rig, tmp_path):
+    """The design's §5.5: the rig's answer to the newest draft replaces the estimate's words,
+    its "checked" and "does not judge" lines too: "If applied: ⚠ …" of each new warning, "Would
+    clear: …" of each it clears, each the gist of the rig's own sentence, its whole on a click
+    (and kept open through a redraw), and on a second click the gist again; nothing cut or
+    overlapping; nothing sent."""
+    made, page = _drafting(rig, tmp_path, typed="36", rows={"ring_radius": {"value": 2.0}})
+    ask = _asked(rig, page)
+    assert _rig_words(page)["from"] == "estimate"
+    _answer(rig, made, _judged(ask, new=(CROWDED,), cleared=(TOUCHING,)))
+    words = _until_words(page, "w.from === 'rig'")
+
+    assert [(line["kind"], line["source"]) for line in words["lines"]] == [
+        ("new", "rig"), ("cleared", "rig")]
+    assert [line["text"] for line in words["lines"]] == [
+        RIG_WORDS["if_applied"] + web._gist(CROWDED), RIG_WORDS["would_clear"] + web._gist(TOUCHING)]
+    assert not any(line["stale"] or line["quiet"] for line in words["lines"])
+    page.click("#params .drawings > .words .w-gist[data-at$=':0']")
+    opened = _until_words(page, "w.lines[0].opened[0] === 'true'")
+    assert opened["lines"][0]["text"] == RIG_WORDS["if_applied"] + CROWDED
+    page.focus('#params .box[data-card="set_size"] input[data-param="set_size"]')
+    _frames_pass(page, 3)
+    assert _rig_words(page)["lines"][0]["text"] == RIG_WORDS["if_applied"] + CROWDED
+    page.click("#params .drawings > .words .w-gist[data-at$=':0']")
+    closed = _until_words(page, "w.lines[0].opened[0] === 'false'")
+    assert closed["lines"][0]["text"] == RIG_WORDS["if_applied"] + web._gist(CROWDED)
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    assert rig.dispatch.seen == [] and page.evaluate("window.__commands") == 0
+
+
+def test_older_words_turn_quiet_before_your_last_edit(rig, tmp_path):
+    """The design's §5.5, "Older words turn quiet, '(before your last edit)'": the rig's words for
+    36 discs, then 30 typed: the estimate is back, with "checking…" under it and the 36's words
+    quiet in `--muted`, marked; once the rig answers the 30, its words replace them all."""
+    made, page = _drafting(rig, tmp_path, typed="36")
+    first = _asked(rig, page)
+    _answer(rig, made, _judged(first, new=(CROWDED,)))
+    _until_words(page, "w.from === 'rig'")
+    _type_set_size(page, "30")
+    words = _until_words(page, "w.from === 'estimate' && w.lines.some((line) => line.stale)")
+
+    kinds = [(line["source"], line["kind"]) for line in words["lines"]]
+    assert ("estimate", "checked") in kinds and ("estimate", "limits") in kinds
+    assert kinds[-2:] == [("rig", "checking"), ("rig", "new")]
+    stale = words["lines"][-1]
+    assert stale["stale"] and stale["quiet"]
+    assert stale["text"].endswith(RIG_WORDS["stale"])
+
+    second = _asked(rig, page, 2)
+    _answer(rig, made, _judged(second, new=(CROWDED,)), trial=41)
+    fresh = _until_words(page, "w.from === 'rig'")
+    assert [(line["kind"], line["stale"], line["quiet"]) for line in fresh["lines"]] == [
+        ("new", False, False)]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+
+
+def test_nothing_new_to_warn_of_only_from_the_rig(rig, tmp_path):
+    """The design's §5.5: "Nothing new to warn of" is the rig's words alone: the estimate never
+    says it (it says what it checked), and the rig's answer with no finding says exactly that."""
+    made, page = _drafting(rig, tmp_path, typed="5")
+    ask = _asked(rig, page)
+    before = _rig_words(page)
+    assert all(RIG_WORDS["nothing_new"].lower() not in line["text"].lower()
+               for line in before["lines"])
+    _answer(rig, made, _judged(ask))
+    words = _until_words(page, "w.from === 'rig'")
+    assert [(line["kind"], line["source"], line["text"]) for line in words["lines"]] == [
+        ("nothing", "rig", RIG_WORDS["nothing_new"])]
+
+
+def test_the_rig_would_refuse_this(rig, tmp_path):
+    """The design's §5.5: a draft the rig would refuse is said so, "The rig would refuse this: …",
+    the gist of its sentence, its whole on a click; words, not a lock: Apply and Apply all stay
+    live (warnings over refusals)."""
+    refused = ("set_size: 40 is refused, and the previous value stands: the search array has 36 "
+               "places on its ring, and 40 discs cannot each have one, so no trial could be shown")
+    made, page = _drafting(rig, tmp_path, typed="40")
+    ask = _asked(rig, page)
+    _answer(rig, made, _judged(ask, refused=refused))
+    words = _until_words(page, "w.from === 'rig'")
+
+    assert [(line["kind"], line["text"]) for line in words["lines"]] == [
+        ("refused", RIG_WORDS["would_refuse"] + web._gist(refused))]
+    page.click("#params .drawings > .words .w-gist")
+    opened = _until_words(page, "w.lines[0].opened[0] === 'true'")
+    assert opened["lines"][0]["text"] == RIG_WORDS["would_refuse"] + refused
+    assert not page.is_disabled('#params .box[data-card="set_size"] [data-apply="set_size"]')
+    assert not page.is_disabled("#drafts-apply")
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+
+
+def test_paused_only_and_no_run_are_said_and_the_estimate_kept(rig, tmp_path, monkeypatch):
+    """Task 2's measured `JUDGE_WHILE_RUNNING` False: a running rig answers `paused-only`, and the
+    page says so under the estimate, which stands, with no "checking…"; the page asks again after
+    `REASK_MS` (a display choice) and, the rig now paused, its words replace the estimate. A rig
+    with no run says `no-run`, the estimate standing."""
+    made, page = _drafting(rig, tmp_path, typed="36")
+    ask = _asked(rig, page)
+    _answer(rig, made, _judged(ask, state="paused-only"))
+    words = _until_words(page, "w.lines.some((line) => line.kind === 'state')")
+
+    kinds = [(line["source"], line["kind"]) for line in words["lines"]]
+    assert words["from"] == "estimate" and ("estimate", "checked") in kinds
+    assert kinds[-1] == ("rig", "state") and ("rig", "checking") not in kinds
+    assert words["lines"][-1]["text"] == RIG_WORDS["paused_only"]
+    again = _asked(rig, page, 2)
+    assert again.seq == ask.seq
+    _answer(rig, made, _judged(again, new=(CROWDED,)), trial=41)
+    assert _until_words(page, "w.from === 'rig'")["lines"][0]["kind"] == "new"
+
+    _type_set_size(page, "30")
+    later = _asked(rig, page, 3)
+    _answer(rig, made, _judged(later, state="no-run"), trial=42)
+    words = _until_words(page, f"w.lines.some((line) => line.text === {json.dumps(RIG_WORDS['no_run'])})")
+    assert words["from"] == "estimate"
+    assert [line["kind"] for line in words["lines"] if line["source"] == "rig"] == ["state"]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+
+
+def test_a_dropped_ask_is_asked_again_and_gets_its_words(rig, tmp_path):
+    """Task 3's carry: the rig keeps at most four asks waiting and drops the oldest unanswered,
+    so a page whose ask was dropped hears nothing. It keeps "checking…" and asks its newest draft
+    again after `REASK_MS` (a display choice), and gets its words then."""
+    made, page = _drafting(rig, tmp_path, typed="36")
+    ask = _asked(rig, page)
+    others = [_judged(ask, asker=f"{n:016x}", seq=1) for n in range(1, 5)]
+    _answer(rig, made, *others)  # four other pages answered; this one's ask was dropped
+    _frames_pass(page, 3)
+    assert [line["kind"] for line in _rig_words(page)["lines"] if line["source"] == "rig"] == [
+        "checking"]
+    again = _asked(rig, page, 2)
+    assert (again.asker, again.seq) == (ask.asker, ask.seq)
+    assert rig.dispatch.asked_at[1] - rig.dispatch.asked_at[0] >= 1.0
+    _answer(rig, made, *others[1:], _judged(again, new=(CROWDED,)), trial=41)
+    words = _until_words(page, "w.from === 'rig'")
+    assert words["lines"][0]["text"] == RIG_WORDS["if_applied"] + web._gist(CROWDED)
+
+
+def test_another_pages_answer_is_ignored(rig, tmp_path):
+    """Review Focus 3: an answer for another page's asker, even at this page's count, is never
+    shown here: the estimate and "checking…" stand."""
+    made, page = _drafting(rig, tmp_path, typed="36")
+    ask = _asked(rig, page)
+    _answer(rig, made, _judged(ask, asker="f" * 16, new=(CROWDED,)))
+    _frames_pass(page, 3)
+    page.wait_for_timeout(300)  # housekeeping: the frame has been read
+    words = _rig_words(page)
+    assert words["from"] == "estimate"
+    assert [line["kind"] for line in words["lines"] if line["source"] == "rig"] == ["checking"]
+
+
+def test_an_answer_from_before_a_new_task_is_dropped(rig, tmp_path):
+    """Review Focus 1: a new description (a new run, a new task) while a draft's ask is out: the
+    page counts its draft anew and asks again; the answer to the ask made under the old
+    description -- arriving on the very frame that brings the new one -- is dropped, and the answer
+    to the new ask is shown."""
+    made, page = _drafting(rig, tmp_path, typed="36")
+    ask = _asked(rig, page)
+    described = dict(made.drawings)
+    described["key"] = "another-task"
+    renewed = dataclasses.replace(made, drawings=described)
+    _answer(rig, renewed, _judged(ask, new=(CROWDED,)))
+    again = _asked(rig, page, 2)
+    assert again.seq > ask.seq
+    words = _rig_words(page)
+    assert words["from"] == "estimate"
+    assert [line["kind"] for line in words["lines"] if line["source"] == "rig"] == ["checking"]
+    _answer(rig, renewed, _judged(again, new=(TOUCHING,)), trial=41)
+    words = _until_words(page, "w.from === 'rig'")
+    assert [line["text"] for line in words["lines"]] == [RIG_WORDS["if_applied"] + web._gist(TOUCHING)]
+
+
+def test_a_draft_that_cannot_send_is_never_asked(rig, tmp_path):
+    """Review Focus 2: a half-typed draft ("", "-", a fraction in a whole setting) is never asked
+    of the rig, and with nothing sendable no ask goes; beside a sendable draft of another setting,
+    the ask carries that one alone."""
+    _, page = _drafting(rig, tmp_path, typed="")
+    for typed in ("", "-", "4.5"):
+        page.fill('#params .box[data-card="set_size"] input[data-param="set_size"]', typed)
+        page.wait_for_timeout(600)  # housekeeping: past the quiet interval
+    assert _asks(page) == [] and rig.dispatch.asked == []
+    assert all(line["source"] != "rig" for line in _rig_words(page)["lines"])
+
+    before = _pane_state(page)["drawn"]
+    page.fill('#params .box[data-card="ring_radius"] input[data-param="ring_radius"]', "6")
+    _until_drawn(page, "ring_radius", before)
+    ask = _asked(rig, page)
+    assert [(change.name, change.value) for change in ask.changes] == [("ring_radius", 6.0)]
+
+
+def test_two_pages_each_get_their_own_words(rig, tmp_path):
+    """Review Focus 3: two pages (two browser contexts) drafting at once, each with its own asker;
+    one frame holds both answers, and each page shows its own words alone."""
+    made, first = _drafting(rig, tmp_path, typed="36")
+    one = _asked(rig, first)
+    second = _asking_page(rig)
+    _sign_in(second)
+    _task_tab(second)
+    _open_drawn(second, "set_size")
+    _type_set_size(second, "5")
+    _until(second, "window.__asks.length >= 1")
+    rig.wait_for(lambda: len(rig.dispatch.asked) >= 2)
+    other = rig.dispatch.asked[-1]
+    assert other.asker != one.asker
+    _answer(rig, made, _judged(one, new=(CROWDED,)), _judged(other))
+
+    mine = _until_words(first, "w.from === 'rig'")
+    theirs = _until_words(second, "w.from === 'rig'")
+    assert [line["kind"] for line in mine["lines"]] == ["new"]
+    assert [line["kind"] for line in theirs["lines"]] == ["nothing"]
+
+
+def test_apply_all_is_never_held_by_an_ask(rig, tmp_path):
+    """The design's §5.5, "It never delays a command" (and warnings over refusals): an ask out and
+    unanswered, the rig holding it, then Apply all: the change is sent at once, as one act."""
+    from wl_xcon.link import ApplyMany
+
+    rig.dispatch.judge_gate = threading.Event()
+    _, page = _drafting(rig, tmp_path, typed="36")
+    _asked(rig, page)
+    page.click("#drafts-apply")
+    rig.wait_for(lambda: len(rig.dispatch.seen) == 1, seconds=5.0)
+    (sent,) = rig.dispatch.seen
+    assert isinstance(sent, ApplyMany)
+    assert [(change.name, change.value) for change in sent.changes] == [("set_size", 36.0)]
+    assert not rig.dispatch.judge_gate.is_set(), "the ask was still held as Apply all went"
+    rig.dispatch.judge_gate.set()

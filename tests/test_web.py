@@ -1224,7 +1224,9 @@ def test_the_page_writes_only_by_posting_json_to_commands():
     its plan's Task 9): one more `fetch`, a JSON `POST` to `/gaze`, the demo's eye, no command. **And
     a new color's preview** (the console settings build's Task 8): a `GET` of `/color-preview`, which
     writes nothing; its *save* is a command, through `/commands`. **And a look's swatch** (the
-    setting drawings plan's Task 9, Call 12): a `GET` of `/look-preview`, which writes nothing."""
+    setting drawings plan's Task 9, Call 12): a `GET` of `/look-preview`, which writes nothing.
+    **And a draft to check** (its Task 13): a JSON `POST` to `/draft-check`, which writes nothing
+    and carries no command, no name and no token."""
     document = _document()
 
     assert "<form" not in document and "<textarea" not in document
@@ -1232,8 +1234,10 @@ def test_the_page_writes_only_by_posting_json_to_commands():
     # page's recheck, `POST /whoami` with no token (b2b-ready §4.6); one a demo's pointer
     # reports and its release (`/gaze`); one a new color's preview, a `GET` that writes nothing
     # (`/color-preview`), and one a look's swatch, a `GET` that writes nothing too
-    # (`/look-preview`); only `/commands` carries a command.
-    assert _SCRIPT.count("fetch(") == 8
+    # (`/look-preview`), and one the rig's words, a draft to check (`/draft-check`); only
+    # `/commands` carries a command.
+    assert _SCRIPT.count("fetch(") == 9
+    assert _SCRIPT.count('fetch("/draft-check", {') == 1
     assert _SCRIPT.count('fetch("/color-preview?" + query.toString(), { cache: "no-store" })') == 1
     assert _SCRIPT.count('fetch("/look-preview?" + query, { cache: "no-store" })') == 1
     assert _SCRIPT.count('fetch("/whoami", {') == 2
@@ -5894,3 +5898,52 @@ def test_a_looks_line_says_its_segment_and_its_words_in_its_title():
     short = ParamRow.of("side", "word", None, None, "left", False, choices=("left", "right"),
                         source="task")
     assert web._summary_value(short) == "left"
+
+
+# --- The rig's words (the setting drawings plan's Task 13) ---------------------------------------
+
+def test_judged_words_say_the_rigs_answer_in_the_pages_words():
+    """`web.judged_words`: an answer's asker, count, trial and state, and its lines, each a gist
+    (`_gist`, the code dropped, cut at `GIST_LIMIT`) and the whole, led by the design's own words
+    (§5.5, "Answer"), copied here verbatim: the refusal first, then each new warning, then each
+    cleared; "Nothing new to warn of" with none; `paused-only` and `no-run` one line each."""
+    from wl_xcon.link import Judged
+
+    assert web.DRAWING_WORDS["rig"] == {
+        "if_applied": "If applied: ⚠ ", "would_clear": "Would clear: ",
+        "would_refuse": "The rig would refuse this: ", "nothing_new": "Nothing new to warn of",
+        "checking": "checking… the rig answers between trials",
+        "stale": " (before your last edit)",
+        "paused_only": "the rig checks drafts while paused; the estimate stands until then",
+        "no_run": "the rig checks drafts during a run"}
+    long = "crowded-array: " + " ".join(["the windows overlap"] * 8)
+    answer = Judged(asker="0123456789abcdef", seq=7, at_trial=40, state="judged",
+                    new=(long, "objects-touch: discs touch"), cleared=("specials-over-100: past",),
+                    refused="set_size: 40 is refused, and the previous value stands: no room")
+    said = web.judged_words(answer)
+    assert {key: said[key] for key in ("asker", "seq", "at_trial", "state")} == {
+        "asker": "0123456789abcdef", "seq": 7, "at_trial": 40, "state": "judged"}
+    assert [line["kind"] for line in said["lines"]] == ["refused", "new", "new", "cleared"]
+    refused, crowded, touch, cleared = said["lines"]
+    assert refused == {"kind": "refused",
+                       "gist": "The rig would refuse this: 40 is refused, and the previous value "
+                               "stands: no room",
+                       "whole": "The rig would refuse this: " + answer.refused}
+    assert crowded["whole"] == "If applied: ⚠ " + long
+    assert crowded["gist"] == "If applied: ⚠ " + web._gist(long) and crowded["gist"].endswith("…")
+    assert len(web._gist(long)) <= web.GIST_LIMIT + 1
+    assert touch["gist"] == "If applied: ⚠ discs touch"
+    assert cleared == {"kind": "cleared", "gist": "Would clear: past",
+                       "whole": "Would clear: specials-over-100: past"}
+
+    nothing = web.judged_words(Judged(asker="a" * 16, seq=1, at_trial=3, state="judged", new=(),
+                                      cleared=(), refused=None))
+    assert nothing["lines"] == [{"kind": "nothing", "gist": "Nothing new to warn of",
+                                 "whole": "Nothing new to warn of"}]
+    for state, key in (("paused-only", "paused_only"), ("no-run", "no_run")):
+        shown = web.judged_words(Judged(asker="a" * 16, seq=1, at_trial=3, state=state, new=(),
+                                        cleared=(), refused=None))
+        words = web.DRAWING_WORDS["rig"][key]
+        assert shown["state"] == state
+        assert shown["lines"] == [{"kind": "state", "gist": words, "whole": words}]
+    assert json.dumps(said, ensure_ascii=True).isascii()

@@ -474,9 +474,12 @@ MAX_EVENT_STREAMS = 16
 _FONTS = {f"/fonts/{font.file}": font for font in _web.FONTS}
 # `/whoami` and `/signout` are not here: they answer 404 to every method on the http
 # listener (b2b spec §3). Task 9 of the b2b plan routes them on https.
-_ROUTES = frozenset({"/", "/events", "/health", "/commands", "/gaze", *_FONTS})
-#: The paths a `POST` writes to, which a 405 names as allowing `POST` alone.
+_ROUTES = frozenset({"/", "/events", "/health", "/commands", "/gaze", "/draft-check", *_FONTS})
+#: The paths a `POST` writes to.
 _WRITES = frozenset({"/commands", "/gaze"})
+#: The paths that take a `POST` alone, which a 405 names: the writes, and `/draft-check`, which
+#: writes nothing (the setting drawings design's §5.5).
+_POSTS = _WRITES | {"/draft-check"}
 #: What a command carrying a token to the plain-http listener is told (b2b spec §3).
 TOKEN_OVER_HTTP = "sign-in works only on the rig's https page"
 #: What the https page hears for a write that did not come from its own page (b2b spec §3).
@@ -672,6 +675,11 @@ MARKS_REMEMBERED = 256
 #: before `POST /commands` answers *busy* (spec §5.3). Housekeeping, not a
 #: measurement: a person's clicks, debounced, do not fill them; a flood does.
 COMMAND_QUEUE_DEPTH = 4
+#: How many drafts to check may wait for the draft thread before `POST /draft-check` answers
+#: *busy* (the setting drawings plan's Task 13): as many as the rig keeps waiting
+#: (`taskd.JUDGE_ASKERS`, 4), each page holding one out at a time. Housekeeping, not a
+#: measurement; a page answered *busy* asks again (`REASK_MS` in the page's script).
+DRAFT_QUEUE_DEPTH = 4
 MARK_QUEUE_DEPTH = 8
 #: How long an outbox thread waits for work before it looks again at whether to
 #: stop, so `Server.close` returns promptly. A responsiveness choice, not a
@@ -693,6 +701,14 @@ BUSY = (
             "busy: wlx serve is still sending earlier commands, so this one was not "
             "sent; try again"
         ),
+    },
+)
+#: What a page is told when the draft thread's queue is full (the setting drawings plan's Task 13).
+DRAFT_BUSY = (
+    503,
+    {
+        "status": "busy",
+        "said": "busy: wlx serve is still sending other pages' drafts; this one is asked again",
     },
 )
 #: What the page is told when the rig has a manual reward (PI, 2026-09-28). Whether
@@ -1113,6 +1129,43 @@ def parse_command(data: object, actor: Member | None = None):
     }[kind](by=by)
 
 
+#: The fields a `POST /draft-check` body holds, every one and nothing more (the setting drawings
+#: plan's Task 13): the page's asker id, its count of its drafts, and their changes.
+_DRAFT_FIELDS = frozenset({"asker", "seq", "changes"})
+
+
+def parse_draft(data: object) -> _link.Judge:
+    """**One `POST /draft-check` body as the `link.Judge` it asks** (the setting drawings design's
+    §5.5; its plan's Call 3): a JSON object of exactly `asker`, `seq` and `changes` -- each change
+    by its own kind's fields, as an `apply_many`'s are (`_APPLIED`) -- built by the wire's own
+    function (`link._command_from`), so the page's body is checked by exactly the rules the rig
+    checks the packet by: the asker, the count, 1 to `link.APPLY_LIMIT` changes, each value through
+    `link._setting`. **A draft is no one's act**: a `by` (or a `kind`, a `cid` or any other field)
+    is refused, not ignored. Raises `BadCommand`, its message the sentence; nothing is queued."""
+    if not isinstance(data, dict):
+        raise BadCommand("a draft to check is one JSON object")
+    extra = sorted(str(key) for key in set(data) - _DRAFT_FIELDS)
+    if extra:
+        raise BadCommand(f"a draft to check holds its asker, seq and changes alone, and takes no "
+                         f"{', '.join(extra)}")
+    if isinstance(data.get("changes"), list):
+        for change in data["changes"]:
+            named = change.get("kind") if isinstance(change, dict) else None
+            taken = _APPLIED.get(named) if isinstance(named, str) else None
+            if taken is not None and set(change) - taken:
+                raise BadCommand(f"a {change['kind']} change in a draft takes no "
+                                 f"{', '.join(sorted(set(change) - taken))}")
+    try:
+        return _link._command_from({**data, "kind": _link.Judge.KIND})
+    except _link.CommandRefused as refused:
+        raise BadCommand(refused.why) from refused
+
+
+#: What the page is told when the rig has its draft to check (the setting drawings plan's Task 13):
+#: the rig's words come on a frame, after its next boundary.
+ASKED = (200, {"status": "asked"})
+
+
 def not_delivered(why: str) -> tuple[int, dict]:
     """The answer for a command or a mark that did not reach the rig (spec §5.3)."""
     said = why if why.startswith("not delivered") else f"not delivered: {why}"
@@ -1245,6 +1298,22 @@ def _delivered(command, said: str = SENT) -> Callable[[object], tuple[int, dict]
         except _link.NotDelivered as exc:
             return not_delivered(str(exc))
         return 200, {"status": "sent", "said": said}
+
+    return work
+
+
+def _asked(ask: _link.Judge) -> Callable[[object], tuple[int, dict]]:
+    """The draft thread's work for a draft to check (the setting drawings design's §5.5): sent
+    to the rig's command endpoint as any command is, on the draft thread's own REQ socket
+    (`Server._drafts`), and answered `ASKED` once the rig has it, or *not delivered*. What the
+    rig says of it comes on a frame (`Telemetry.judged`)."""
+
+    def work(commands) -> tuple[int, dict]:
+        try:
+            commands.deliver(ask)
+        except _link.NotDelivered as exc:
+            return not_delivered(str(exc))
+        return ASKED
 
     return work
 
@@ -1775,7 +1844,7 @@ def make_handler(
             elif status == 405:
                 # RFC 9110 §15.5.6: a 405 names the methods the path does answer. `HEAD`
                 # is refused (`do_HEAD`), so it is not among them.
-                self.send_header("Allow", "POST" if self._path() in _WRITES else "GET")
+                self.send_header("Allow", "POST" if self._path() in _POSTS else "GET")
             for name, value in headers:
                 self.send_header(name, value)
             self.end_headers()
@@ -1872,6 +1941,8 @@ def make_handler(
                 return
             if self.path == "/commands":
                 self._command()
+            elif self.path == "/draft-check":
+                self._draft_check()
             elif self.path == "/gaze":
                 self._gaze()
             elif self._remote is not None and self.path in ("/whoami", "/signout"):
@@ -2026,6 +2097,54 @@ def make_handler(
                 code, answer = not_delivered("this console has no command path")
             else:
                 code, answer = self._dispatch(request)
+            self._send_json(code, answer)
+
+        def _own_page(self) -> bool:
+            """**This console's own page sent it**: on the https listener, `_from_the_page`; on
+            the plain-http one, `Origin` is the page this console serves under the request's own
+            `Host` and the body is JSON (`_from_the_box`'s last two checks, without its first two,
+            which make a write the box's alone). A browser asks a preflight for JSON across
+            origins, which this server never approves."""
+            if self._remote is not None:
+                return self._from_the_page()
+            host = self.headers.get("Host") or ""
+            origin = (self.headers.get("Origin") or "").strip().lower()
+            content = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+            return origin == f"http://{host}".lower() and content == "application/json"
+
+        def _draft_check(self) -> None:
+            """`POST /draft-check` (the setting drawings design's §5.5; its plan's Task 13): a
+            page's unsent drafts, asked of the rig as a `link.Judge`. **Not a write**: it changes
+            nothing and is recorded nowhere, so any page showing the settings may ask, as for
+            `/color-preview` -- no sign-in and no `may_write` -- but only this console's own page
+            (`_own_page`, else `FROM_THE_PAGE`), past the `Host` check `do_POST` made, and at most
+            `BODY_LIMIT` bytes (`_length`). Checked (`parse_draft`), then delivered to the rig's
+            command endpoint as any command is, on the draft thread's socket so that it never
+            holds a command up (`Server.dispatch`, `Server._drafts`), and answered *asked*, *busy*
+            or *not delivered*."""
+            if not self._own_page():
+                self._refuse_after_reading(403, {"status": "refused", "said": FROM_THE_PAGE})
+                return
+            length = self._length("a draft to check")
+            if length is None:
+                return
+            try:
+                ask = parse_draft(json.loads(self.rfile.read(length).decode("utf-8")))
+            except (UnicodeDecodeError, ValueError) as exc:
+                # `BadCommand` is a `ValueError`, and so is `json`'s own error.
+                said = (str(exc) if isinstance(exc, BadCommand)
+                        else "a draft to check is one JSON object")
+                self._send_json(400, {"status": "refused", "said": f"not asked: {said}"})
+                return
+            except Exception:  # noqa: BLE001 -- answered, never a dead thread (`_command`'s)
+                self._send_json(400, {
+                    "status": "refused",
+                    "said": "not asked: this request could not be read as a draft"})
+                return
+            if self._dispatch is None:
+                code, answer = not_delivered("this console has no command path")
+            else:
+                code, answer = self._dispatch(ask)
             self._send_json(code, answer)
 
         def _gaze(self) -> None:
@@ -2245,18 +2364,19 @@ def make_handler(
                 self.end_headers()
                 self.wfile.write(f"retry: {RETRY_MS}\n\n".encode("ascii"))
                 sent: dict[str, str] = {}
-                self._send_frame(box, can_write, sent)
+                answered: dict = {}
+                self._send_frame(box, can_write, sent, answered)
                 drawn = self._send_drawing(0)
                 while True:
                     try:
                         item = self._hub.take(subscriber, timeout=self._keepalive_s)
                     except queue.Empty:
-                        self._send_frame(box, can_write, sent)
+                        self._send_frame(box, can_write, sent, answered)
                         continue
                     if item is CLOSED:
                         return
                     if item is not DRAWN:
-                        self._send_frame(box, can_write, sent)
+                        self._send_frame(box, can_write, sent, answered)
                     drawn = self._send_drawing(drawn)
             except OSError:
                 # A broken pipe, a reset, or a write that timed out: the browser went
@@ -2265,7 +2385,8 @@ def make_handler(
             finally:
                 self._hub.unsubscribe(subscriber)
 
-        def _send_frame(self, box: bool, can_write: bool, sent: dict) -> None:
+        def _send_frame(self, box: bool, can_write: bool, sent: dict,
+                        answered: dict | None = None) -> None:
             """One event: the fragments that differ from what this browser holds --
             all of them on connect -- whether more frames are due (`live`), which is
             when the page's stale timer runs, and `age`, the seconds this process
@@ -2284,6 +2405,12 @@ def make_handler(
             working, unpaid animal. Telemetry is latest-wins, so reading both from
             one snapshot is always safe: whatever is newest when this runs is what
             is sent, never a stale value carried in from `take`.
+
+            **The rig's answers to drafts** (`judged`; the setting drawings plan's Task 13): each
+            of the frame's answers (`Telemetry.judged`) this stream has not been sent, in the
+            page's words (`web.judged_words`); `answered` holds, by asker, the last sent, so an
+            answer riding every frame until replaced goes to each browser once (again only after
+            a frame without it).
             """
             latest, view = self._hub.snapshot(
                 on_box=box,
@@ -2296,12 +2423,20 @@ def make_handler(
             parts = _web.fragments(latest, view)
             changed = {key: html for key, html in parts.items() if sent.get(key) != html}
             sent.update(changed)
+            answered = {} if answered is None else answered
+            riding = tuple(getattr(latest, "judged", ()))
+            judged = [answer for answer in riding if answered.get(answer.asker) != answer]
+            # Only the answers this frame holds are kept (at most `taskd.JUDGE_ASKERS`), so a
+            # stream's memory is bounded however many pages have asked.
+            answered.clear()
+            answered.update((answer.asker, answer) for answer in riding)
             self.wfile.write(
                 event(
                     {
                         "frags": changed,
                         "live": _health.expects_frames(latest),
                         "age": view.frame_age_s,
+                        "judged": [_web.judged_words(answer) for answer in judged],
                     }
                 )
             )
@@ -2372,7 +2507,8 @@ class Server:
     use is refused before anything else happens -- then the https listener, if asked for:
     one that will not bind turns the https page off (`https_off`), never the rig PC's
     page. It starts its threads in `start`: the telemetry thread (`_listen`), the command
-    thread and, given a mark endpoint, the mark thread (each an `Outbox`, P4d-2b b2a),
+    thread, the draft thread (the setting drawings plan's Task 13) and, given a mark endpoint,
+    the mark thread (each an `Outbox`, P4d-2b b2a),
     the HTTP server's loop, the https listener's loop and the keys thread, which asks
     wl.works only then (b2b-ready §3.2).
 
@@ -2428,6 +2564,20 @@ class Server:
             lambda: _link.ZmqCommands(req, reply_timeout_s, connect_timeout_s),
             COMMAND_QUEUE_DEPTH,
             self._stop,
+        )
+        #: **The draft thread** (the setting drawings plan's Task 13): it alone owns a REQ socket
+        #: of its own to the rig's command endpoint, on which `POST /draft-check`'s `Judge`s go. A
+        #: REQ socket holds one request until the rig acknowledges it, at its next boundary, so a
+        #: draft on the command thread's socket would hold every command queued behind it until
+        #: then, and one sent just after the acknowledgment would miss that boundary's drain: a
+        #: draft would delay a command, which the design's §5.5 forbids. On a socket of its own,
+        #: a draft and a command waiting at once are drained at the same boundary.
+        self._drafts = Outbox(
+            "wlx-serve-drafts",
+            lambda: _link.ZmqCommands(req, reply_timeout_s, connect_timeout_s),
+            DRAFT_QUEUE_DEPTH,
+            self._stop,
+            busy=DRAFT_BUSY,
         )
         #: The mark thread: it alone owns the PUSH socket to the mark endpoint, so a
         #: mark's signal never waits behind a command (spec §5.3). `None` without a
@@ -2554,6 +2704,7 @@ class Server:
         self._started = True
         self._telemetry.start()
         self._commands.start()
+        self._drafts.start()
         if self._marks is not None:
             self._marks.start()
         if self._gaze is not None:
@@ -2587,6 +2738,10 @@ class Server:
             ),
         ):
             return self._commands.submit(_delivered(request, SERVICE_SENT))
+        if isinstance(request, _link.Judge):
+            # A draft to check (`parse_draft`): not a command, answered *asked* (`_asked`), on the
+            # draft thread, so it never holds a command up (`_drafts`).
+            return self._drafts.submit(_asked(request))
         if isinstance(request, MarkNote):
             pressed_at, received_at = self._recall(request.mark)
             request = _link.Mark(
@@ -2754,7 +2909,7 @@ class Server:
             self._telemetry.join(timeout=5)
         # The outboxes stop on `_stop` too, answering anything still queued, and
         # close their sockets on their own threads (P4d-2b b2a; demo mode's gaze thread).
-        for outbox in (self._commands, self._marks, self._gaze):
+        for outbox in (self._commands, self._drafts, self._marks, self._gaze):
             if outbox is not None and outbox.thread.ident is not None:
                 outbox.thread.join(timeout=5)
 

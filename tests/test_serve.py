@@ -812,7 +812,7 @@ def test_a_stream_on_the_box_says_so():
 def test_a_quiet_stream_is_refreshed_each_keepalive_not_sent_a_comment():
     """Ruling 12 (2026-09-27) replaced Task 10's `: keepalive` comment with an event:
     each keepalive interval re-renders from a fresh snapshot and sends the fragments
-    that changed -- none here, since nothing moved -- with `live` and `age`. An event
+    that changed -- none here, since nothing moved -- with `live`, `age` and `judged`. An event
     with nothing changed is still a write, so a browser that went away is still
     found at the next one."""
     hub = _hub()
@@ -826,7 +826,7 @@ def test_a_quiet_stream_is_refreshed_each_keepalive_not_sent_a_comment():
     ]
     assert len(payloads) >= 10
     assert tuple(payloads[0]["frags"]) == FRAGMENT_IDS
-    assert all(p == {"frags": {}, "live": True, "age": 0.0} for p in payloads[1:])
+    assert all(p == {"frags": {}, "live": True, "age": 0.0, "judged": []} for p in payloads[1:])
 
 
 def _since_last_reward(payload: dict) -> str:
@@ -6792,7 +6792,7 @@ def test_drawings_reach_the_stream_as_their_own_event_apart_from_frames():
     with _served(hub) as port, _stream(port) as response:
         events = _named_events(response)
         name, payload = next(events)
-        assert (name, sorted(payload)) == ("frame", ["age", "frags", "live"])
+        assert (name, sorted(payload)) == ("frame", ["age", "frags", "judged", "live"])
         hub.offer(frame(demo=True))
         name, payload = next(events)
         assert name == "frame" and "svg" not in payload
@@ -7091,3 +7091,198 @@ def test_look_preview_refuses_a_bad_field():
     assert status == 400 and json.loads(body) == {
         "srgb": None, "in_srgb": None, "said": "a look preview takes at most 8 fields"}
     assert refused[0] == 400 and json.loads(refused[2])["srgb"] is None
+
+
+# --- the rig's words: POST /draft-check (the setting drawings plan's Task 13) ------------------
+
+#: A page's asker id (`link.ASKER`), and another's.
+ASKER = "0123456789abcdef"
+OTHER = "fedcba9876543210"
+
+
+def _draft_body(**over) -> dict:
+    body = {"asker": ASKER, "seq": 3, "changes": [{"kind": "set", "name": "set_size", "value": 36}]}
+    body.update(over)
+    return body
+
+
+def _drafted(seq: int = 3, value=36.0):
+    from wl_xcon.link import DRAFT, Judge
+
+    return Judge(asker=ASKER, seq=seq,
+                 changes=(SetParameter(name="set_size", value=value, by=DRAFT),))
+
+
+def test_draft_check_sends_a_judge_and_nothing_else(zmq_cleanup, server_cleanup):
+    """A page's drafts, posted to a real `Server`, reach the rig's own command socket (a real
+    `ZmqLink`) as one `link.Judge` and nothing else -- no `by`, nothing refused -- and the page is
+    answered *asked*."""
+    rig = _rig(zmq_cleanup)
+    server = server_cleanup(
+        Server(sub=rig.pub_endpoint, req=rig.rep_endpoint, http=("127.0.0.1", 0), token=TOKEN)
+    )
+    server.start()
+    try:
+        thread, got = _drained(rig, _drafted())
+        status, answer = _post(server.address[1], _draft_body(), path="/draft-check")
+        thread.join(timeout=15)
+        later = rig.drain()
+    finally:
+        server.close()
+
+    assert (status, answer) == (200, {"status": "asked"})
+    assert got == [_drafted()] and later == []
+    assert rig.refused == []
+
+
+def test_a_draft_waiting_for_the_rig_never_holds_a_command(zmq_cleanup, server_cleanup):
+    """**A draft never delays a command** (the setting drawings design's §5.5): a draft posted
+    while the rig is in a trial, unacknowledged until its next boundary, and then a pause: both
+    wait for that one boundary, and its one drain reads both, so the pause applies there."""
+    rig = _rig(zmq_cleanup)
+    server = server_cleanup(
+        Server(sub=rig.pub_endpoint, req=rig.rep_endpoint, http=("127.0.0.1", 0), token=TOKEN)
+    )
+    server.start()
+    answers: list = []
+    try:
+        asking = threading.Thread(
+            target=lambda: answers.append(_post(server.address[1], _draft_body(),
+                                                path="/draft-check")), daemon=True)
+        asking.start()
+        pausing = threading.Thread(
+            target=lambda: answers.append(_post(server.address[1], {"kind": "pause", "by": "jake"})),
+            daemon=True)
+        time.sleep(0.3)  # housekeeping: the draft is out before the pause is posted
+        pausing.start()
+        time.sleep(0.5)  # housekeeping: both are waiting at the rig, in its trial
+        drained = rig.drain()
+        asking.join(timeout=15)
+        pausing.join(timeout=15)
+    finally:
+        server.close()
+
+    assert sorted(type(one).__name__ for one in drained) == ["Judge", "Pause"], drained
+    assert sorted(status for status, _ in answers) == [200, 200]
+
+
+def test_draft_check_needs_the_page_but_no_sign_in(tmp_path):
+    """**Not a write** (the design's §5.5): any page this console serves may ask, as for
+    `/color-preview` -- a LAN viewer of the plain-http page, whose `Host` names no loopback and
+    who may not write, and the https page with no sign-in -- but only this console's own page:
+    another origin, or a body that is not JSON, is refused `FROM_THE_PAGE`, and a `Host` this
+    console does not answer to is 421. A `GET` is 405, allowing `POST`. Nothing refused is
+    dispatched."""
+    from wl_xcon.serve import ASKED, FROM_THE_PAGE
+
+    dispatch = _Dispatch(answer=ASKED)
+    with _served(_hub(), hosts=LOOPBACK_NAMES | {"rig3.lab"}, dispatch=dispatch) as port:
+        lan = {"Host": "rig3.lab", "Origin": "http://rig3.lab"}
+        viewer = _post(port, _draft_body(), lan, path="/draft-check")
+        boxed = _post(port, _draft_body(seq=4), path="/draft-check")
+        refused = [
+            _post(port, _draft_body(), {**lan, **headers}, path="/draft-check")
+            for headers in ({"Origin": "http://evil.example"}, {"Origin": None},
+                            {"Origin": "http://rig3.lab:1"}, {"Content-Type": "text/plain"},
+                            {"Content-Type": None})
+        ]
+        foreign = _post(port, _draft_body(), {"Host": "evil.example",
+                                              "Origin": "http://evil.example"},
+                        path="/draft-check")
+        got, headers, _ = _request(port, "GET", "/draft-check")
+    assert viewer == boxed == (200, {"status": "asked"})
+    assert [answer for answer in refused] == [
+        (403, {"status": "refused", "said": FROM_THE_PAGE})] * 5
+    assert foreign[0] == 421
+    assert (got, headers.get("Allow")) == (405, "POST")
+    assert dispatch.seen == [_drafted(), _drafted(seq=4)]
+
+    hub = _hub()
+    https_dispatch = _Dispatch(answer=ASKED)
+    server, thread, port, page, _issuer, context = _page_served(tmp_path, hub,
+                                                                 dispatch=https_dispatch)
+    body = json.dumps(_draft_body()).encode("utf-8")
+    try:
+        unsigned = _https(port, context, "POST", "/draft-check",
+                          {"Origin": page.origin, "Content-Type": "application/json"}, body)
+        elsewhere = _https(port, context, "POST", "/draft-check",
+                           {"Origin": "https://evil.example", "Content-Type": "application/json"},
+                           body)
+    finally:
+        _stop_page(server, thread, hub)
+    assert (unsigned[0], json.loads(unsigned[2])) == (200, {"status": "asked"})
+    assert (elsewhere[0], json.loads(elsewhere[2])) == (
+        403, {"status": "refused", "said": FROM_THE_PAGE})
+    assert https_dispatch.seen == [_drafted()]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _draft_body(changes=[]),
+        _draft_body(changes=[{"kind": "set", "name": f"s{n}", "value": n} for n in range(65)]),
+        _draft_body(by="jake"),
+        _draft_body(asker="ABCDEF0123456789"),
+        _draft_body(asker="0123"),
+        _draft_body(seq=-1),
+        _draft_body(seq=True),
+        _draft_body(kind="judge"),
+        _draft_body(cid="c1"),
+        _draft_body(changes=[{"kind": "set", "name": "set_size", "value": 36, "by": "jake"}]),
+        _draft_body(changes=[{"kind": "pause"}]),
+        ["not", "an", "object"],
+    ],
+    ids=["no-changes", "65-changes", "a-by", "upper-asker", "short-asker", "negative-seq",
+         "bool-seq", "a-kind", "a-cid", "a-changes-by", "not-a-change", "not-an-object"],
+)
+def test_draft_check_refuses_a_bad_body(body):
+    """A body that is not exactly a draft -- no changes, more than `APPLY_LIMIT`, a `by` (a draft
+    is no one's), an asker that is not sixteen lowercase hex digits, a count that is not a whole
+    number from 0, any other field, a change that is not one -- is refused 400 with
+    `parse_draft`'s sentence, and nothing is dispatched."""
+    from wl_xcon.serve import ASKED, parse_draft
+
+    with pytest.raises(BadCommand) as sentence:
+        parse_draft(body)
+    dispatch = _Dispatch(answer=ASKED)
+    with _served(_hub(), dispatch=dispatch) as port:
+        status, answer = _post(port, body, path="/draft-check")
+    assert (status, answer) == (400, {"status": "refused", "said": f"not asked: {sentence.value}"})
+    assert dispatch.seen == []
+
+
+def test_a_frame_event_carries_each_answer_once_per_stream():
+    """The rig's answers ride every frame until replaced (`Telemetry.judged`); a stream sends
+    each once, in the page's words (`web.judged_words`): a frame holding the same answer again
+    sends none, a newer answer and another page's are sent, and a second stream gets every
+    answer the frame holds."""
+    from wl_xcon.link import Judged
+
+    first = Judged(asker=ASKER, seq=3, at_trial=40, state="judged",
+                   new=("crowded-array: the discs crowd",), cleared=(), refused=None)
+    newer = Judged(asker=ASKER, seq=4, at_trial=41, state="paused-only", new=(), cleared=(),
+                   refused=None)
+    other = Judged(asker=OTHER, seq=1, at_trial=41, state="judged", new=(), cleared=(),
+                   refused=None)
+    hub = _hub()
+    hub.offer(frame(judged=(first,)))
+    with _served(hub) as port:
+        with _stream(port) as response:
+            events = _events(response, deadline_s=10)
+            on_connect = next(events)["judged"]
+            hub.offer(frame(trial_index=41, judged=(first,)))
+            again = next(events)["judged"]
+            hub.offer(frame(trial_index=42, judged=(newer, other)))
+            replaced = next(events)["judged"]
+            hub.offer(frame(trial_index=43, judged=(newer, other)))
+            held = next(events)["judged"]
+        with _stream(port) as response:
+            second = next(_events(response, deadline_s=10))["judged"]
+
+    assert on_connect == [web.judged_words(first)]
+    assert again == [] and held == []
+    assert replaced == [web.judged_words(newer), web.judged_words(other)]
+    assert second == replaced
+    assert on_connect[0]["lines"] == [{
+        "kind": "new", "gist": "If applied: ⚠ the discs crowd",
+        "whole": "If applied: ⚠ crowded-array: the discs crowd"}]
