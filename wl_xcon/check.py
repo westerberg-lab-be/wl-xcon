@@ -991,6 +991,46 @@ def _scaled_sizes(task: Task, values: dict, fixed: dict) -> tuple[dict, list[Fin
     return read, findings
 
 
+#: **One structure's checks at the values set, by what they were asked of** (`_checked`,
+#: `laid_out`): the structure as the task declares it, held, and its settings as `at_values` and
+#: `_at_start` pinned them, with the allocation, geometry and calibration held and the unstarted
+#: names; at most `_CHECKED_KEPT`, the oldest forgotten first. `check` is pure and every one of
+#: these is frozen, so a structure whose settings a change leaves as they were is judged as it was
+#: (XC-559: a draft's judge, `taskd.Session._judge`, asked the same structures again for every
+#: block, condition and draft). What it holds is handed out as a new list.
+_CHECKED: dict = {}
+#: An engineering default, not a measurement: room for every structure of a task at several
+#: blocks' and drafts' values.
+_CHECKED_KEPT = 256
+
+
+def _checked(declared: Trial, structure: Trial, allocation: Allocation,
+             geometry: Geometry | None, calibration: Calibration | None,
+             unstarted: frozenset[str]) -> list[Finding]:
+    """**`check` of `structure`, `declared` with its settings pinned** (`at_values`, `_at_start`:
+    the same structure, only its settings' `low`, `high` and `start` set), once for each way they
+    are pinned (`_CHECKED`). A structure that is not `declared` with its settings replaced in
+    order (every other field the same object) is checked afresh and kept nowhere."""
+    held = declared.params
+    if (type(structure) is not type(declared) or len(held) != len(structure.params)
+            or any(getattr(structure, field.name) is not getattr(declared, field.name)
+                   for field in dataclasses.fields(declared) if field.name != "params")
+            or any(param.name != own.name for param, own in zip(structure.params, held))):
+        return check(structure, allocation, None, geometry, calibration, unstarted)
+    pins = tuple(None if param is own else repr((param.low, param.high, param.start))
+                 for param, own in zip(structure.params, held))
+    key = (id(declared), pins, id(allocation), id(geometry), id(calibration), unstarted)
+    kept = _CHECKED.get(key)
+    if kept is not None and all(one is other for one, other in zip(
+            kept[0], (declared, allocation, geometry, calibration))):
+        return list(kept[1])
+    found = check(structure, allocation, None, geometry, calibration, unstarted)
+    if len(_CHECKED) >= _CHECKED_KEPT:
+        _CHECKED.pop(next(iter(_CHECKED)))
+    _CHECKED[key] = ((declared, allocation, geometry, calibration), tuple(found))
+    return found
+
+
 def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
              geometry: Geometry | None = None, calibration: Calibration | None = None,
              deployment: Deployment | None = None, fixed: dict | None = None) -> list[Finding]:
@@ -1019,11 +1059,12 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
     several = len(pinned.structures) > 1
     each: list[tuple[str, Finding]] = []
     for name, structure in pinned.structures.items():
-        found = check(structure, allocation, None, geometry, calibration, unstarted)
+        found = _checked(task.structures[name], structure, allocation, geometry, calibration,
+                         unstarted)
         found = [finding for finding in found if finding.code in LAYOUT or finding.blocking]
         if any(finding.blocking and finding.code not in LAYOUT for finding in found):
-            given = check(own.structures[name], allocation, None, geometry, calibration,
-                          unstarted)
+            given = _checked(task.structures[name], own.structures[name], allocation, geometry,
+                             calibration, unstarted)
             found = [finding for finding in found if finding.code in LAYOUT
                      or not _among(finding, given)]
         each += [(name, finding) for finding in found]
@@ -5407,6 +5448,37 @@ def _desaturated_range(colorset, panel: Calibration, values: list[float], names:
         blocking=False, accepted_in=SESSION_KINDS, subjects=(f"color set {colorset.name!r}",))]
 
 
+#: **Whether a panel shows a color set at a luminance at all**, by the two objects' identities and
+#: the luminance, holding both objects (`_shows`, `reachable_top`): at most `_SHOWN_KEPT`, the oldest
+#: forgotten first. `photometry.realize` is pure, and a set and a calibration are frozen, so a probe
+#: asked again answers as it did; the layout checks ask the same probes for every structure, block and
+#: draft (XC-559: a draft's judge spent most of its time in them). Holds a yes or a no, never what
+#: `realize` returns, so no probe fills `photometry.realized`'s store.
+_SHOWN: dict = {}
+#: An engineering default, not a measurement: room for every set, panel and probed luminance of a
+#: session several times over.
+_SHOWN_KEPT = 4096
+
+
+def _shows(colorset, panel: Calibration, luminance: float) -> bool:
+    """**Whether `panel` shows `colorset` at `luminance` at all** (`photometry.realize` does not
+    raise there), once per set, panel and luminance (`_SHOWN`)."""
+    key = (id(colorset), id(panel), float(luminance))
+    kept = _SHOWN.get(key)
+    if kept is not None and kept[0] is colorset and kept[1] is panel:
+        return kept[2]
+    try:
+        realize(colorset, panel, luminance)
+    except ValueError:
+        shown = False
+    else:
+        shown = True
+    if len(_SHOWN) >= _SHOWN_KEPT:
+        _SHOWN.pop(next(iter(_SHOWN)))
+    _SHOWN[key] = (colorset, panel, shown)
+    return shown
+
+
 def reachable_top(colorset, panel: Calibration, low: float, high: float) -> float | None:
     """**The highest luminance from `low` to `high` at which `panel` can show color set
     `colorset` at all**, even its apex alone (`photometry.realize` raises above it): `high` where
@@ -5418,11 +5490,7 @@ def reachable_top(colorset, panel: Calibration, low: float, high: float) -> floa
     probe fills `photometry.realized`'s store."""
 
     def shows(luminance: float) -> bool:
-        try:
-            realize(colorset, panel, luminance)
-        except ValueError:
-            return False
-        return True
+        return _shows(colorset, panel, luminance)
 
     if shows(high):
         return high

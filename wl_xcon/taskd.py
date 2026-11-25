@@ -2784,11 +2784,7 @@ class Session:
         if self._task is None:
             return LayoutChange((), (), ())
         try:
-            if self._laid is None:
-                self._laid = self._layouts(
-                    dict(self.spec.values), set(self._edited),
-                    {key: draw for key, (draw, _) in self._ranges.items()}, dict(self._forms),
-                    shaping=self._shaped)
+            self._in_force_laid()
             values, held, drawn, formed = self._ahead()
             for name in handed:
                 held.discard(name)
@@ -2826,6 +2822,19 @@ class Session:
                            f"{broken})") from broken
         refusing = [finding for finding in new if finding.refuses(self.spec.session_kind)]
         return LayoutChange(tuple(new), tuple(cleared), tuple(refusing))
+
+    def _in_force_laid(self) -> list:
+        """**The layout at the values in force** (`_laid`), made where it is unmade: the session's
+        values, those a person holds, the ranges and draws changed and the training switch's
+        position (`_layouts`). `_layout_change` compares a change with it; the run's first
+        boundary makes it (`_publish`), so a draft's judge does not. What a check raises leaves
+        here, `_laid` unmade. Between trials, never in a frame."""
+        if self._laid is None:
+            self._laid = self._layouts(
+                dict(self.spec.values), set(self._edited),
+                {key: draw for key, (draw, _) in self._ranges.items()}, dict(self._forms),
+                shaping=self._shaped)
+        return self._laid
 
     def _carry(self, entries: list) -> None:
         """**The warnings a box command's change will carry** (`Staged.warnings`; telemetry schema
@@ -7911,9 +7920,18 @@ class Session:
                 del self._judgments[next(iter(self._judgments))]
         if self._describe_due:
             # **The run's description, once, at its first frame** (the setting drawings plan's
-            # Task 6): at a boundary, as the judge is, never in a trial.
+            # Task 6): at the run's first boundary, before trial 0, never in a trial.
             self._describe_due = False
             self.drawings = self._describe()
+            # **And the layout at the values in force** (`_in_force_laid`; XC-559, the fix wave's
+            # I1): made here, at the run's first boundary, so the first draft judged in a pause or
+            # between trials does not make it. A real change makes it where this could not: a
+            # check that raises here leaves it unmade, and the run goes on.
+            if self._task is not None:
+                try:
+                    self._in_force_laid()
+                except Exception:  # noqa: BLE001 -- a display's aid; no fault of it stops a run
+                    self._laid = None
         self.link.publish(
             _link.Telemetry.of(self, self._tally, self._scheduler, self._index,
                                judged=tuple(self._judgments.values()), drawings=self.drawings)
