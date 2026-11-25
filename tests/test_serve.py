@@ -6983,3 +6983,111 @@ def test_parse_link_takes_a_fourth_endpoint(tmp_path, monkeypatch, capsys):
     with pytest.raises(SystemExit, match="stopped here by the test"):
         main(_serve_args(tmp_path, link=four))
     assert (seen["mark"], seen["gaze"]) == ("tcp://127.0.0.1:3", "tcp://127.0.0.1:4")
+
+
+# --- A look's swatch, asked of wlx serve (the setting drawings plan's Task 9) -------------------
+
+#: The color set a look's preview is asked of: the test fixtures' isohue with its design frame.
+_ISOHUE_FILE = Path(__file__).parent / "fixtures" / "isohue_design.json"
+
+
+def _look_frame():
+    """A frame whose fixation hue's card describes isohue (`ParamRow.color`'s `sets`), as the rig
+    makes one (`Session._color_card`): every hue's chromaticity as the set writes it."""
+    from wl_xcon.link import ParamRow, decode, encode
+    from wl_xcon.photometry import ColorSet
+
+    colorset = ColorSet.load(_ISOHUE_FILE)
+    card = {"sets": {colorset.name: {
+        "apex": list(colorset.apex), "luminance_cd_m2": colorset.luminance_cd_m2,
+        "design": None if colorset.design is None else dict(colorset.design),
+        "hues": {hue: {"xy": list(xy), "srgb": None} for hue, xy in colorset.colors.items()}}},
+        "set": None, "hue": None, "approximate": True,
+        "saturation": {"setting": "fix_saturation", "value": 0.0, "cd_m2": 40.0},
+        "luminance": {"setting": "fix_luminance", "value": 40.0, "cd_m2": 40.0, "set_wide": True}}
+    rows = (ParamRow.of("fix_color", "appearance", None, None, None, False, source="task",
+                        color=card),)
+    return colorset, decode(encode(frame(params=rows)))
+
+
+def _look_query(**given) -> dict:
+    return {key: [str(value)] for key, value in given.items()}
+
+
+def test_look_preview_answers_a_swatch_and_writes_nothing():
+    """**`GET /look-preview`** (the setting drawings design's §5.2, item 4; the plan's Call 12): a
+    look's swatch on the sRGB standard, from the latest frame's color set (`serve.look_preview`):
+    the light the rig computes for that hue at that saturation and macaque luminance
+    (`photometry.colorset_xyz` on the sRGB standard, CAM16-UCS chroma scaled at a fixed hue), and
+    whether the standard shows it without moving it toward the set's gray; `said` ends as a new
+    color's preview's does. **Served as `/color-preview` is**: on a real socket, with no sign-in and
+    no token, any viewer asks; it dispatches nothing and leaves the frame as it was."""
+    from wl_xcon.photometry import (SRGB, ColorSetLight, colorset_xy, colorset_xyz, realized,
+                                    srgb_hex)
+
+    colorset, frame_ = _look_frame()
+    for hue, saturation, luminance in (("blue", 0.0, 40.0), ("blue", 0.5, 40.0),
+                                       ("red", 1.0, 15.0), ("green", 0.25, 70.0)):
+        code, answer = serve.look_preview(frame_, _look_query(
+            set="isohue", color=hue, saturation=saturation, luminance=luminance))
+        light = ColorSetLight(colorset, hue, luminance=luminance, saturation=saturation)
+        assert code == 200, answer
+        assert set(answer) == {"srgb", "in_srgb", "said"}
+        assert answer["srgb"] == srgb_hex(colorset_xyz(light, SRGB)), (hue, saturation)
+        moved = colorset_xy(light, SRGB)[1] > 0 or realized(colorset, SRGB, luminance).desaturation > 0
+        assert answer["in_srgb"] is (not moved)
+        assert answer["said"].startswith(f"{hue} in isohue at saturation {saturation:g}")
+        assert answer["said"].endswith("; the swatch is approximate: this screen is not measured")
+    gray = serve.look_preview(frame_, _look_query(set="isohue", color="blue", saturation=0,
+                                                  luminance=40))[1]["srgb"]
+    assert gray == serve.look_preview(frame_, _look_query(set="isohue", color="red", saturation=0,
+                                                          luminance=40))[1]["srgb"], "no hue at 0"
+
+    hub = _hub()
+    hub.offer(frame_)
+    sent = []
+    latest = hub.snapshot(on_box=True, stale_after_s=30.0)[0]
+    with _served(hub, dispatch=lambda command: sent.append(command) or (200, {})) as port:
+        status, headers, body = _request(
+            port, "GET", "/look-preview?set=isohue&color=blue&saturation=0.5&luminance=40")
+        after = hub.snapshot(on_box=True, stale_after_s=30.0)[0]
+    assert (status, headers["Content-Type"]) == (200, "application/json")
+    assert json.loads(body) == serve.look_preview(latest, _look_query(
+        set="isohue", color="blue", saturation="0.5", luminance="40"))[1]
+    assert sent == [] and after == latest
+
+
+def test_look_preview_refuses_a_bad_field():
+    """A look preview that names no swatch is a 400 whose `srgb` and `in_srgb` are null and whose
+    `said` says why: a field missing, given twice or holding no finite number, a field it does not
+    take, a saturation outside 0 to 1, a set the frame does not describe or a color its set does
+    not hold; and, served, a query of more than 8 fields is refused before it is read."""
+    _, frame_ = _look_frame()
+    good = {"set": "isohue", "color": "blue", "saturation": "0.5", "luminance": "40"}
+    cases = (
+        ({k: v for k, v in good.items() if k != "luminance"}, "luminance"),
+        ({**good, "saturation": ["0.5", "0.6"]}, "given once"),
+        ({**good, "saturation": "half"}, "not a number"),
+        ({**good, "luminance": "nan"}, "not a finite number"),
+        ({**good, "luminance": "inf"}, "not a finite number"),
+        ({**good, "method": "xy"}, "method"),
+        ({**good, "saturation": "1.5"}, "0 to 1"),
+        ({**good, "set": "warm"}, "'warm'"),
+        ({**good, "color": "cyan"}, "'cyan'"),
+    )
+    for given, said in cases:
+        query = {k: (v if isinstance(v, list) else [v]) for k, v in given.items()}
+        code, answer = serve.look_preview(frame_, query)
+        assert code == 400 and answer["srgb"] is None and answer["in_srgb"] is None, (given, answer)
+        assert said in answer["said"], (said, answer)
+    assert serve.look_preview(None, {k: [v] for k, v in good.items()})[0] == 400
+
+    hub = _hub()
+    hub.offer(frame_)
+    with _served(hub) as port:
+        many = "&".join(f"f{n}=1" for n in range(9))
+        status, _, body = _request(port, "GET", f"/look-preview?{many}")
+        refused = _request(port, "GET", "/look-preview?set=isohue&color=blue&saturation=2&luminance=40")
+    assert status == 400 and json.loads(body) == {
+        "srgb": None, "in_srgb": None, "said": "a look preview takes at most 8 fields"}
+    assert refused[0] == 400 and json.loads(refused[2])["srgb"] is None

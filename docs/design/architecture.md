@@ -116,7 +116,14 @@ draft, sending nothing; a draft that cannot send is drawn at the value in force 
 a ceiling opens no pane. The page's light `--ink` and dark `--bg` and `--accent-fg` are the lab's
 navy, `#030711`, since the drawings stand on those tokens. The drawing kinds are registered by the
 build's later tasks (the setting drawings plan's Tasks 8 to 11); until then each kind is drawn
-empty, its caption alone.
+empty, its caption alone. **The screen to scale and the fixation close-up** (Task 9) draw every
+position `D·tan` per axis and every disc, window and ring as a true-angle circle of its own size
+about its own place, by JS ports of `demoscreen.cm_of`, `degrees_of` and `_circle` and
+`geometry.on_circle_deg` held to Python on a grid in both engines; no average pixels-per-degree. A
+look's color at a saturation is CAM16-UCS arithmetic the page does not hold, so the page asks `wlx
+serve` for its swatch, `GET /look-preview` (`serve.look_preview`: the light as the rig computes it on
+the sRGB standard), which writes nothing and any viewer may ask, as `/color-preview` is, once the
+drawings have stood unchanged for `ASK_QUIET_MS`, one ask in flight, each answer kept by its query.
 
 Welfare-critical modules requiring human review: reward scheduling and per-delivery limits,
 fluid and session-duration accounting (a fluid **floor**, an out-of-cage **ceiling**),

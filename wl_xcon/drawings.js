@@ -253,7 +253,7 @@ var WLX_DRAWINGS = (function () {
   }
 
   // **A kind's drawer**: `draw(ctx) -> {height, caption?, key?: [{swatch, words} | {marker,
-  // words}], reads?}`, drawing into `ctx.svg` at `ctx.width`. Registered once per kind (the
+  // words}], reads?, asks?}`, drawing into `ctx.svg` at `ctx.width`. Registered once per kind (the
   // design's section 5.2 list, drawings.KINDS); a kind with none is drawn empty, its caption only.
   function register(kind, drawer) {
     kinds[kind] = drawer;
@@ -267,7 +267,7 @@ var WLX_DRAWINGS = (function () {
       inForce: request.inForce, rows: request.rows || {}, drafted: request.drafted,
       opened: request.opened,
       focus: request.focus, words: request.words, place: place, figure: figure,
-      key: []
+      answers: request.answers || {}, key: []
     };
     // {w, h, ascent} of `words` in class `cls`, as the page's fonts set it.
     ctx.measure = function (words, cls) { return measureIn(pane, String(words), cls); };
@@ -324,7 +324,8 @@ var WLX_DRAWINGS = (function () {
   function keyLine(items) {
     var line = htmlNode("span", "key");
     items.forEach(function (item) {
-      var one = htmlNode("span", "ki");
+      // A key item of a sentence's length (`wrap`) wraps within the pane; any other stays whole.
+      var one = htmlNode("span", item.wrap ? "ki ki-long" : "ki");
       if (item.marker !== undefined && item.marker !== null) {
         one.appendChild(htmlNode("b", "mk", String(item.marker)));
       } else if (!item.plain) {
@@ -349,9 +350,13 @@ var WLX_DRAWINGS = (function () {
   // `width` px (never a scaled viewBox) and a figcaption (its caption, "your edit, not sent"
   // while a draft stands, and one key line); `p.nodrawing` where the setting has none, or the
   // description is of another version; a draft that cannot send said above them. Nothing at
-  // width 0. The old drawing stays until the new one is made.
+  // width 0. The old drawing stays until the new one is made. **Returns what the kinds would
+  // have `wlx serve` asked** ({asks: [query]}: a look's swatch, `GET /look-preview`), which the
+  // page asks, this library asking the network for nothing; their answers come back as
+  // `request.answers` ({query: answer}).
   function draw(pane, request) {
-    if (!pane || !(request.width > 0)) { return; }
+    var asks = [];
+    if (!pane || !(request.width > 0)) { return { asks: asks }; }
     if (measuredFor !== request.fonts) {
       measured = {};
       measuredFor = request.fonts;
@@ -384,6 +389,7 @@ var WLX_DRAWINGS = (function () {
       var ctx = contextFor(pane, svg, request, kind);
       var drawer = kinds[kind];
       var drew = drawer ? (drawer(ctx) || {}) : {};
+      (drew.asks || []).forEach(function (query) { if (asks.indexOf(query) === -1) { asks.push(query); } });
       svg.setAttribute("height", Math.max(0, Math.ceil(Number(drew.height) || 0)));
       var caption = htmlNode("figcaption");
       var captions = words.captions || {};
@@ -401,6 +407,7 @@ var WLX_DRAWINGS = (function () {
     });
     made.push(measurer(pane));
     pane.replaceChildren.apply(pane, made);
+    return { asks: asks };
   }
 
   // --- The declared distribution: a port of variation.profile, _build and _hazards -----------
@@ -1346,15 +1353,907 @@ var WLX_DRAWINGS = (function () {
     return { height: endsY + firstSize.h + 2, caption: ctx.words.said, key: key, reads: [name] };
   }
 
+  // --- The screen to scale and the fixation close-up (section 5.2, items 3 and 4) -----------
+  //
+  // **No average pixels per degree** (the PI, 2026-10-19): every position is D tan per axis
+  // (cmOf, demoscreen.cm_of), every disc, window and ring a true-angle circle of its own size
+  // about its own place (circle, demoscreen._circle, at onCircleDeg's places,
+  // geometry.on_circle_deg), each size forward-calculated at its own place; the only scale is
+  // centimeters to pixels, one for the whole panel. Each port is held to Python on a grid in both
+  // engines (tests/test_drawings_js.py).
+
+  // demoscreen.CIRCLE_POINTS, held equal by tests/test_drawings_js.py.
+  var CIRCLE_POINTS = 64;
+  // math.radians' and math.degrees' own factors, so each port rounds as Python does.
+  var RAD = Math.PI / 180;
+  var DEG = 180 / Math.PI;
+  // Display choices, not task numbers: a square's or a cross's side drawn as this many true-angle
+  // steps; the most objects an array is drawn with (a draft past a setting's highest still draws,
+  // within this); a close-up's gap between its looks and its ground's padding and room for the
+  // scale bar; how far a dimension's label is looked for along it, and how far it keeps from
+  // every line drawn.
+  var EDGE_STEPS = 8;
+  var MOST_OBJECTS = 360;
+  var LOOK_GAP = 12;
+  var GROUND_PAD = 10;
+  var BAR_ROOM = 14;
+  var LABEL_REACH = 240;
+  var LABEL_CLEAR = 4;
+  var HEX = /^#[0-9a-fA-F]{6}$/;
+
+  // **A position in per-axis degrees, as centimeters on `vp`'s panel** from its eye's
+  // straight-ahead point, +y up: D tan per axis (demoscreen.cm_of).
+  function cmOf(vp, x, y) {
+    var d = vp.distance_cm;
+    return [d * Math.tan(x * RAD), d * Math.tan(y * RAD)];
+  }
+  // **cmOf read back**: centimeters from `vp`'s straight-ahead point as per-axis degrees, atan of
+  // each over D (demoscreen.degrees_of).
+  function degreesOf(vp, xCm, yCm) {
+    var d = vp.distance_cm;
+    return [Math.atan(xCm / d) * DEG, Math.atan(yCm / d) * DEG];
+  }
+  // **The position `radius` degrees of true visual angle from (x, y)**, `angle` degrees
+  // counter-clockwise from its local rightward axis (geometry.on_circle_deg, line for line): the
+  // center's direction, its local rightward and upward axes, the point on the sphere, then
+  // per-axis degrees.
+  function onCircleDeg(x, y, radius, angle) {
+    var ax = x * RAD;
+    var ay = y * RAD;
+    var cx = Math.sin(ax) * Math.cos(ay);
+    var cy = Math.cos(ax) * Math.sin(ay);
+    var cz = Math.cos(ax) * Math.cos(ay);
+    var norm = Math.sqrt(cx * cx + cy * cy + cz * cz);
+    cx = cx / norm; cy = cy / norm; cz = cz / norm;
+    var ex = 1.0 - cx * cx;
+    var ey = -cx * cy;
+    var ez = -cx * cz;
+    norm = Math.sqrt(ex * ex + ey * ey + ez * ez);
+    ex = ex / norm; ey = ey / norm; ez = ez / norm;
+    var ux = cy * ez - cz * ey;
+    var uy = cz * ex - cx * ez;
+    var uz = cx * ey - cy * ex;
+    var r = radius * RAD;
+    var t = angle * RAD;
+    var along = Math.cos(r);
+    var across = Math.sin(r);
+    var vx = along * cx + across * (Math.cos(t) * ex + Math.sin(t) * ux);
+    var vy = along * cy + across * (Math.cos(t) * ey + Math.sin(t) * uy);
+    var vz = along * cz + across * (Math.cos(t) * ez + Math.sin(t) * uz);
+    return [Math.atan2(vx, vz) * DEG, Math.atan2(vy, vz) * DEG];
+  }
+  // **A true circle of `radius` degrees about (x, y)**, its CIRCLE_POINTS points in centimeters on
+  // `vp`'s panel (demoscreen._circle); a point 90 degrees or more off the eye's axis meets no
+  // panel ahead and is left out.
+  function circle(vp, x, y, radius) {
+    var points = [];
+    for (var k = 0; k < CIRCLE_POINTS; k += 1) {
+      var at = onCircleDeg(x, y, radius, 360.0 * k / CIRCLE_POINTS);
+      if (Math.abs(at[0]) < 90.0 && Math.abs(at[1]) < 90.0) { points.push(cmOf(vp, at[0], at[1])); }
+    }
+    return points;
+  }
+  // A point (u, v) degrees of true angle in the frame a shape is drawn in about (x, y)
+  // (viewport.local_true_angle, azimuthal-equidistant): `hypot(u, v)` from it, toward atan2(v, u).
+  function localAt(x, y, u, v) {
+    var r = Math.sqrt(u * u + v * v);
+    return r === 0 ? [x, y] : onCircleDeg(x, y, r, Math.atan2(v, u) * DEG);
+  }
+  // A position's true eccentricity from straight ahead, degrees (geometry.polar_of_deg's first).
+  function eccentricity(x, y) {
+    var ax = x * RAD;
+    var ay = y * RAD;
+    var ux = Math.sin(ax) * Math.cos(ay);
+    var uy = Math.cos(ax) * Math.sin(ay);
+    var uz = Math.cos(ax) * Math.cos(ay);
+    return Math.atan2(Math.hypot(ux, uy), uz) * DEG;
+  }
+
+  // A pair of references' numbers in `made` (a position the description gives), else null.
+  function pairIn(at, made) {
+    if (!at || at.length !== 2) { return null; }
+    var x = numberIn(at[0], made);
+    var y = numberIn(at[1], made);
+    return x === null || y === null ? null : [x, y];
+  }
+  // **A size at the place it is drawn** (task.size_at): a number as itself; a size scaled by
+  // eccentricity (a `scaled` draw, its factor) that factor times the place's true eccentricity.
+  function sizeAt(ref, made, at) {
+    var shape = typeof ref === "string" && made && made.shapes ? made.shapes[ref] : null;
+    if (shape && shape.shape === "scaled" && shape.numbers && finiteNumber(shape.numbers.factor)) {
+      return shape.numbers.factor * eccentricity(at[0], at[1]);
+    }
+    return numberIn(ref, made);
+  }
+  // Whether `vp`'s eye sees what is shown to `eye`.
+  function seenBy(vp, eye) { return vp.eye === "both" || !eye || eye === "both" || eye === vp.eye; }
+  // The stereoscope's vergence offset for `eye`, a rig number the description's layout relations
+  // carry (drawings.relations' `shift_deg`); 0 in direct view.
+  function vergenceOf(ctx, eye) {
+    var relations = ctx.desc && ctx.desc.estimate && ctx.desc.estimate.relations ? ctx.desc.estimate.relations : [];
+    for (var at = 0; at < relations.length; at += 1) {
+      var one = relations[at];
+      if (one && one.code === "stimulus-off-screen" && one.eye === eye && finiteNumber(one.shift_deg)) {
+        return one.shift_deg;
+      }
+    }
+    return 0;
+  }
+  // **Where `vp`'s eye sees a direction x** (screen._eyes): the left eye's image at x - d/2 + v,
+  // the right's at x + d/2 - v, d the disparity, v the vergence offset; x itself in direct view.
+  function eyeX(ctx, vp, x, disparity, made) {
+    if (vp.eye !== "left" && vp.eye !== "right") { return x; }
+    var d = numberIn(disparity, made) || 0;
+    var v = vergenceOf(ctx, vp.eye);
+    return vp.eye === "left" ? x - d / 2 + v : x + d / 2 - v;
+  }
+  // The choice a look setting holds in `made`: its words among its row's choices (the box's), else
+  // its first.
+  function choiceAt(ctx, made, name, count) {
+    var row = ctx.rows[name];
+    var listed = row && row.choices ? row.choices : [];
+    var at = made && typeof made.values[name] === "string" ? listed.indexOf(made.values[name]) : -1;
+    return at >= 0 && at < count ? at : 0;
+  }
+  // **A look as a shape** (the description's `looks`): a look setting's choice held in `made`, or
+  // a shape written in the task; null for none.
+  function shapeOf(ctx, made, ref) {
+    if (ref && typeof ref === "object" && typeof ref.shape === "string") { return ref; }
+    var looks = ctx.desc && ctx.desc.looks ? ctx.desc.looks : {};
+    var choices = typeof ref === "string" && own(looks, ref) ? looks[ref] : null;
+    if (!choices || !choices.length) { return null; }
+    var shape = choices[choiceAt(ctx, made, ref, choices.length)];
+    return shape && typeof shape.shape === "string" ? shape : null;
+  }
+  // The size settings a shape reads.
+  function sizesOf(shape) {
+    return shape ? [shape.size, shape.outer, shape.inner, shape.thickness].filter(function (ref) {
+      return ref !== undefined && ref !== null;
+    }) : [];
+  }
+  // A rectangle of half sides `hu` by `hv` degrees about (x, y) in the shape's own frame, its sides
+  // in EDGE_STEPS true-angle steps each, in centimeters.
+  function rectLoop(vp, x, y, hu, hv) {
+    var corners = [[hu, hv], [-hu, hv], [-hu, -hv], [hu, -hv]];
+    var points = [];
+    for (var side = 0; side < 4; side += 1) {
+      var a = corners[side];
+      var b = corners[(side + 1) % 4];
+      for (var k = 0; k < EDGE_STEPS; k += 1) {
+        var f = k / EDGE_STEPS;
+        var at = localAt(x, y, a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]));
+        if (Math.abs(at[0]) < 90.0 && Math.abs(at[1]) < 90.0) { points.push(cmOf(vp, at[0], at[1])); }
+      }
+    }
+    return points;
+  }
+  // **A look's outline, as true-angle loops about (x, y)** in centimeters: a disc a circle of half
+  // its size; a ring its outer and inner circles (filled even-odd); a square its four sides; a
+  // cross its two bars. Null for a shape it cannot outline or a size it holds no number for.
+  function lookLoops(vp, x, y, shape, made) {
+    var at = [x, y];
+    var half = function (ref) { var size = sizeAt(ref, made, at); return size === null ? null : Math.abs(size) / 2; };
+    if (shape.shape === "disc") {
+      var r = half(shape.size);
+      return r === null ? null : [circle(vp, x, y, r)];
+    }
+    if (shape.shape === "ring") {
+      var outer = half(shape.outer);
+      var inner = half(shape.inner);
+      if (outer === null) { return null; }
+      return inner === null || inner === 0 ? [circle(vp, x, y, outer)] : [circle(vp, x, y, outer), circle(vp, x, y, inner)];
+    }
+    if (shape.shape === "square") {
+      var side = half(shape.size);
+      return side === null ? null : [rectLoop(vp, x, y, side, side)];
+    }
+    if (shape.shape === "cross") {
+      var arm = half(shape.size);
+      var bar = half(shape.thickness);
+      return arm === null || bar === null ? null : [rectLoop(vp, x, y, arm, bar), rectLoop(vp, x, y, bar, arm)];
+    }
+    return null;
+  }
+  // The words of a value, as its box writes it: a drawn direction its range, a number its figure
+  // and unit, a word as written.
+  function valueWords(ctx, made, name, span) {
+    if (span) {
+      var row = ctx.rows[name] || { step: 0.01 };
+      return figure(span[0], row) + "\u2013" + figure(span[1], row) + unitOf(ctx, name);
+    }
+    var value = made && own(made.values, name) ? made.values[name] : null;
+    if (finiteNumber(value)) { return said(ctx, value, name); }
+    return typeof value === "string" ? value : null;
+  }
+
+  // **An array as `made` lays it**: its count, ring, size, the direction it turns to (`phase`)
+  // and, where each trial draws it, the band it is drawn over (a draw's ends, the whole circle for
+  // a draw that gives none), its places on its true circle (task.Array.positions), cyclopean;
+  // null where it holds no number for its count or its ring. A direction a draft types is that
+  // one direction, what Apply would send.
+  function arrayIn(ctx, stim, made, typed) {
+    var a = stim.array;
+    var n = numberIn(a.n, made);
+    var radius = numberIn(a.radius, made);
+    var at = pairIn(stim.at, made);
+    if (n === null || radius === null || !at) { return null; }
+    n = Math.min(Math.floor(n), MOST_OBJECTS);
+    if (!(n >= 1)) { return null; }
+    var band = null;
+    var phase;
+    if (typeof a.phase === "string" && made.drawn && made.drawn[a.phase] && !typed) {
+      var pair = ends(made.shapes ? made.shapes[a.phase] : null);
+      band = pair ? [pair[0], pair[1]] : [0, 360];
+      phase = band[0];
+    } else {
+      phase = numberIn(a.phase, made);
+      if (phase === null) { phase = 0; }
+    }
+    var target = numberIn(a.target, made);
+    target = target === null ? 0 : Math.min(Math.max(0, Math.floor(target)), n - 1);
+    var places = [];
+    for (var i = 0; i < n; i += 1) {
+      var angle = phase + 360.0 * i / n;
+      var place = onCircleDeg(at[0], at[1], radius, angle);
+      places.push({ index: i, angle: angle, at: place, size: sizeAt(a.size, made, place) });
+    }
+    return { n: n, radius: radius, at: at, phase: phase, band: band, target: target, places: places };
+  }
+  // **The widest gap between an array's objects**, from its target counter-clockwise, the first
+  // of the widest where several are as wide: the angle at its middle and the object it starts at.
+  function widestGap(laid) {
+    if (laid.n === 1) { return { mid: laid.places[0].angle + 180, from: 0 }; }
+    var best = null;
+    for (var k = 0; k < laid.n; k += 1) {
+      var from = laid.places[(laid.target + k) % laid.n];
+      var to = laid.places[(laid.target + k + 1) % laid.n];
+      var gap = ((to.angle - from.angle) % 360 + 360) % 360;
+      if (best === null || gap > best.gap + 1e-9) { best = { gap: gap, mid: from.angle + gap / 2, from: from.index }; }
+    }
+    return best;
+  }
+
+  // **One eye's screen as `made` sets it, in centimeters** from the eye's straight-ahead point:
+  // each array's ring, its band or its one direction, each object a true-angle circle of its own
+  // size at its own place, each object window of its own radius about it; each other stimulus's
+  // look (its look at the go where a setting of that look is opened); each hand-written window.
+  // Each item names what it is, the settings that set it (`marks`, which light it when opened)
+  // and its center and radius in degrees, as this eye sees it. And the opened setting's dimension.
+  function sceneOf(ctx, vp, made, want, typed) {
+    var screen = ctx.desc.screen;
+    var items = [];
+    var arrays = {};
+    var disparities = {};
+    var dim = null;
+    var gapOf = null;
+    (screen.stimuli || []).forEach(function (stim) {
+      disparities[stim.name] = stim.disparity;
+      if (!seenBy(vp, stim.eye)) { return; }
+      var at = pairIn(stim.at, made);
+      if (!at) { return; }
+      var x = eyeX(ctx, vp, at[0], stim.disparity, made);
+      var y = at[1];
+      if (stim.array) {
+        var a = stim.array;
+        var laid = arrayIn(ctx, stim, made, typed && want === a.phase);
+        if (!laid) { return; }
+        arrays[stim.name] = laid;
+        var gap = widestGap(laid);
+        if (gapOf === null) { gapOf = gap.mid; }
+        items.push({ what: "ring", marks: [a.radius], loops: [circle(vp, x, y, laid.radius)], x: x, y: y, r: laid.radius });
+        var reach = laid.places.reduce(function (most, place) { return Math.max(most, place.size === null ? 0 : place.size / 2); }, 0);
+        if (laid.band) {
+          var least = laid.band[0];
+          var most = laid.band[1];
+          var whole = most - least >= 360;
+          var steps = Math.max(2, Math.ceil(Math.min(360, Math.abs(most - least)) / (360 / CIRCLE_POINTS)));
+          var outerR = laid.radius + reach;
+          var innerR = Math.max(0, laid.radius - reach);
+          var outer = [];
+          var inner = [];
+          for (var k = 0; k <= steps; k += 1) {
+            var turn = least + (whole ? 360 : most - least) * k / steps;
+            var o = onCircleDeg(x, y, outerR, turn);
+            var w = onCircleDeg(x, y, innerR, turn);
+            outer.push(cmOf(vp, o[0], o[1]));
+            inner.push(cmOf(vp, w[0], w[1]));
+          }
+          items.push({ what: "band", marks: [a.phase], band: laid.band,
+                       loops: whole ? [outer, inner] : [outer.concat(inner.reverse())] });
+        } else {
+          var aim = laid.places[laid.target];
+          var tip = onCircleDeg(x, y, laid.radius + reach, aim.angle);
+          items.push({ what: "direction", marks: [a.phase], angle: aim.angle,
+                       line: [cmOf(vp, x, y), cmOf(vp, tip[0], tip[1])] });
+        }
+        laid.places.forEach(function (place) {
+          var px = eyeX(ctx, vp, place.at[0], stim.disparity, made);
+          place.eye = [px, place.at[1]];
+          if (place.size === null) { return; }
+          items.push({ what: "disc", index: place.index, marks: [a.size, a.n],
+                       loops: [circle(vp, px, place.at[1], Math.abs(place.size) / 2)],
+                       x: px, y: place.at[1], r: Math.abs(place.size) / 2 });
+        });
+        if (dim === null && (want === a.radius || want === a.n || want === a.phase || want === a.size)) {
+          var mid = onCircleDeg(x, y, laid.radius, gap.mid);
+          if (want === a.radius) { dim = { line: [[x, y], mid] }; }
+          else if (want === a.n) { dim = { anchor: mid }; }
+          else if (want === a.phase) {
+            var turned = laid.band ? (laid.band[0] + laid.band[1]) / 2 : laid.places[laid.target].angle;
+            dim = { anchor: onCircleDeg(x, y, laid.radius / 2, turned) };
+          } else {
+            var side = laid.places[gap.from];
+            if (side.size !== null) {
+              dim = { line: [onCircleDeg(side.eye[0], side.eye[1], Math.abs(side.size) / 2, side.angle - 90),
+                             onCircleDeg(side.eye[0], side.eye[1], Math.abs(side.size) / 2, side.angle + 90)] };
+            }
+          }
+        }
+      } else {
+        var looks = stim.looks;
+        if (typeof stim.act_looks === "string" || (stim.act_looks && stim.act_looks.shape)) {
+          var later = shapeOf(ctx, made, stim.act_looks);
+          if (want === stim.act_looks || sizesOf(later).indexOf(want) !== -1) { looks = stim.act_looks; }
+        }
+        var shape = shapeOf(ctx, made, looks);
+        var loops = shape ? lookLoops(vp, x, y, shape, made) : null;
+        if (!loops) { return; }
+        var marks = [looks].concat(sizesOf(shape));
+        var half = sizeAt(shape.size !== undefined ? shape.size : shape.outer, made, at);
+        items.push({ what: "look", name: stim.name, shape: shape.shape, marks: marks, loops: loops,
+                     x: x, y: y, r: half === null ? 0 : Math.abs(half) / 2 });
+        if (dim === null && marks.indexOf(want) !== -1) {
+          var opened = sizesOf(shape).indexOf(want) !== -1 ? sizeAt(want, made, at) : half;
+          var across = opened === null ? 0 : Math.abs(opened) / 2;
+          dim = { line: [localAt(x, y, -across, 0), localAt(x, y, across, 0)], look: shape.shape, shape: shape };
+        }
+      }
+    });
+    (screen.windows || []).forEach(function (window_) {
+      if (!seenBy(vp, window_.eye)) { return; }
+      if (window_.of) {
+        var laid = arrays[window_.of];
+        if (!laid) { return; }
+        laid.places.forEach(function (place) {
+          var r = numberIn(window_.radius, made);
+          if (r === null) {
+            var scale = numberIn(window_.scale, made);
+            r = scale === null || place.size === null ? null : scale * place.size / 2.0;
+          }
+          if (r === null || !place.eye) { return; }
+          items.push({ what: "disc-window", index: place.index, marks: [window_.radius, window_.scale],
+                       loops: [circle(vp, place.eye[0], place.eye[1], Math.abs(r))],
+                       x: place.eye[0], y: place.eye[1], r: Math.abs(r) });
+          if (dim === null && (want === window_.scale || want === window_.radius) && place.index === widestGap(laid).from) {
+            dim = { line: [place.eye, onCircleDeg(place.eye[0], place.eye[1], Math.abs(r), place.angle + 90)] };
+          }
+        });
+        return;
+      }
+      var at = pairIn(window_.at, made);
+      var radius = numberIn(window_.radius, made);
+      if (!at || radius === null) { return; }
+      var shown = typeof window_.on === "string" && own(disparities, window_.on) ? disparities[window_.on] : 0;
+      var x = eyeX(ctx, vp, at[0], shown, made);
+      items.push({ what: "window", name: window_.name, marks: [window_.radius],
+                   loops: [circle(vp, x, at[1], Math.abs(radius))], x: x, y: at[1], r: Math.abs(radius) });
+      if (dim === null && want === window_.radius) {
+        dim = { line: [[x, at[1]], onCircleDeg(x, at[1], Math.abs(radius), gapOf === null ? 45 : gapOf)] };
+      }
+    });
+    return { items: items, dim: dim };
+  }
+  // Every setting the screen reads, for "your edit, not sent".
+  function screenReads(ctx) {
+    var names = [];
+    var add = function (ref) { if (typeof ref === "string" && names.indexOf(ref) === -1) { names.push(ref); } };
+    var screen = ctx.desc.screen;
+    var looks = ctx.desc.looks || {};
+    (screen.stimuli || []).forEach(function (stim) {
+      add(stim.disparity);
+      (stim.at || []).forEach(add);
+      if (stim.array) { [stim.array.n, stim.array.radius, stim.array.size, stim.array.phase].forEach(add); }
+      [stim.looks, stim.act_looks].forEach(function (ref) {
+        add(ref);
+        (typeof ref === "string" && own(looks, ref) ? looks[ref] : []).forEach(function (shape) { sizesOf(shape).forEach(add); });
+      });
+    });
+    (screen.windows || []).forEach(function (window_) { add(window_.radius); add(window_.scale); });
+    return names;
+  }
+  function pathOf(loops, to) {
+    return loops.filter(function (loop) { return loop.length; }).map(function (loop) {
+      return "M" + loop.map(function (p) { var at = to(p); return at[0] + "," + at[1]; }).join("L") + "Z";
+    }).join("");
+  }
+  function pointsOf(loop, to) {
+    return loop.map(function (p) { var at = to(p); return at[0] + "," + at[1]; }).join(" ");
+  }
+  // The lines a scene's items draw, in pixels: what a label must not cross.
+  function segmentsOf(items, to) {
+    var found = [];
+    items.forEach(function (item) {
+      (item.loops || []).forEach(function (loop) {
+        for (var k = 0; k < loop.length; k += 1) {
+          var a = to(loop[k]);
+          var b = to(loop[(k + 1) % loop.length]);
+          found.push([a[0], a[1], b[0], b[1]]);
+        }
+      });
+      if (item.line) {
+        var p = to(item.line[0]);
+        var q = to(item.line[1]);
+        found.push([p[0], p[1], q[0], q[1]]);
+      }
+    });
+    return found;
+  }
+  // Whether any of `segments` passes through `box` grown by `gap` (a quick box test first).
+  function struck(segments, box, gap) {
+    return segments.some(function (seg) {
+      if (Math.max(seg[0], seg[2]) < box.x0 - gap || Math.min(seg[0], seg[2]) > box.x1 + gap ||
+          Math.max(seg[1], seg[3]) < box.y0 - gap || Math.min(seg[1], seg[3]) > box.y1 + gap) { return false; }
+      return crosses(seg, box, gap);
+    });
+  }
+  // **Where a dimension's label stands inside its eye's panel**: the nearest spot to `anchor`,
+  // along the dimension (`along`, a unit vector) and to either side of it, whose box stays in
+  // `room` and is crossed by nothing drawn; null where none is.
+  function spotFor(w, h, anchor, along, room, segments) {
+    var sideways = [0, h / 2 + 5, -(h / 2 + 5), h + 10, -(h + 10)];
+    var normal = [-along[1], along[0]];
+    for (var t = 0; t <= LABEL_REACH; t += 8) {
+      var reaches = t === 0 ? [0] : [t, -t];
+      for (var r = 0; r < reaches.length; r += 1) {
+        for (var o = 0; o < sideways.length; o += 1) {
+          var cx = anchor[0] + along[0] * reaches[r] + normal[0] * sideways[o];
+          var cy = anchor[1] + along[1] * reaches[r] + normal[1] * sideways[o];
+          var box = boxAt(cx - w / 2, cy - h / 2, w, h);
+          if (within(box, room) && !struck(segments, box, LABEL_CLEAR)) { return box; }
+        }
+      }
+    }
+    return null;
+  }
+  function f1(value) { return finiteNumber(value) ? value.toFixed(1) : "?"; }
+
+  // **The screen, to scale** (section 5.2, item 3): the panel in centimeters, each viewport side by
+  // side as the panel holds it (both eyes through the stereoscope), one centimeters-to-pixels scale
+  // for all of it at the drawing's own width; what lies outside the field (the stereoscope's mask)
+  // and the light sensors' housings quiet; each ring, object, window and look by `sceneOf`, each a
+  // true-angle circle of its own; a drawn direction a band around the ring, a fixed one a single
+  // line. Objects neutral, in ink outlines. **Only the opened setting is lit and dimensioned**,
+  // along the widest gap between the objects, its label in clear space beside its dimension (or
+  // above the panel where none is), under a draft its value in force a quiet outline. Each eye a
+  // `g.eye` carrying its scale and straight-ahead point for the tests.
+  function drawScreen(ctx) {
+    var screen = ctx.desc && ctx.desc.screen ? ctx.desc.screen : null;
+    var vps = (screen && screen.viewports ? screen.viewports : []).filter(function (vp) {
+      return finiteNumber(vp.width_cm) && vp.width_cm > 0 && finiteNumber(vp.height_cm) && vp.height_cm > 0 &&
+        finiteNumber(vp.distance_cm) && vp.distance_cm > 0;
+    });
+    if (!vps.length) { return { height: 0 }; }
+    var words = ctx.words.screen || {};
+    var want = ctx.focus || ctx.opened;
+    var typed = (ctx.drafted || []).indexOf(want) !== -1;
+    var total = vps.reduce(function (sum, vp) { return sum + vp.width_cm; }, 0);
+    var tallest = vps.reduce(function (most, vp) { return Math.max(most, vp.height_cm); }, 0);
+    var s = (ctx.width - 2 * INSET) / total;
+    var panelH = tallest * s;
+    var scenes = vps.map(function (vp) { return sceneOf(ctx, vp, ctx.merged, want, typed); });
+    var before = typed ? vps.map(function (vp) { return sceneOf(ctx, vp, ctx.inForce, want, false); }) : null;
+    var left = INSET;
+    var eyes = vps.map(function (vp) {
+      var ahead = vp.ahead_cm && vp.ahead_cm.length === 2 ? vp.ahead_cm : [0, 0];
+      var eye = { vp: vp, left: left, ox: left + s * (vp.width_cm / 2 + ahead[0]), oy: s * (tallest / 2 - ahead[1]),
+                  ahead: ahead };
+      left += s * vp.width_cm;
+      return eye;
+    });
+    var masked = false;
+    var toPx = function (eye, top) {
+      return function (p) { return [eye.ox + s * p[0], top + eye.oy - s * p[1]]; };
+    };
+    // The opened dimension's label: in clear space inside its eye's panel, else above the panel.
+    var label = null;
+    var dimAt = null;
+    scenes.forEach(function (scene, at) { if (dimAt === null && scene.dim) { dimAt = at; } });
+    if (dimAt !== null) {
+      var dim = scenes[dimAt].dim;
+      var vpd = vps[dimAt];
+      var span = null;
+      (screen.stimuli || []).forEach(function (stim) {
+        if (stim.array && stim.array.phase === want && ctx.merged.drawn && ctx.merged.drawn[want] && !typed) {
+          span = ends(ctx.merged.shapes ? ctx.merged.shapes[want] : null) || [0, 360];
+        }
+      });
+      var value = dim.look && sizesOf(dim.shape).indexOf(want) === -1 ? dim.look :
+        valueWords(ctx, ctx.merged, want, span);
+      var words_ = value === null ? labelOf(ctx, want) : labelOf(ctx, want) + " " + value;
+      var size = ctx.measure(words_, "strong");
+      var to0 = toPx(eyes[dimAt], 0);
+      var ends_ = dim.line ? dim.line.map(function (p) { return to0(cmOf(vpd, p[0], p[1])); }) : null;
+      var anchor = ends_ ? [(ends_[0][0] + ends_[1][0]) / 2, (ends_[0][1] + ends_[1][1]) / 2] :
+        to0(cmOf(vpd, dim.anchor[0], dim.anchor[1]));
+      var along = [1, 0];
+      if (ends_) {
+        var dx = ends_[1][0] - ends_[0][0];
+        var dy = ends_[1][1] - ends_[0][1];
+        var length = Math.sqrt(dx * dx + dy * dy);
+        if (length > 0) { along = [dx / length, dy / length]; }
+      }
+      var drawnThere = scenes[dimAt].items.concat(before ? before[dimAt].items : []);
+      var segments = segmentsOf(drawnThere.concat(ends_ ? [{ line: dim.line.map(function (p) {
+        return cmOf(vpd, p[0], p[1]); }) }] : []), to0);
+      var room = { x0: Math.max(eyes[dimAt].left + 3, INSET), x1: Math.min(eyes[dimAt].left + s * vpd.width_cm - 3, ctx.width - INSET),
+                   y0: s * (tallest - vpd.height_cm) / 2 + 3, y1: s * (tallest + vpd.height_cm) / 2 - 3 };
+      anchor = [clamp(anchor[0], room.x0, room.x1), clamp(anchor[1], room.y0, room.y1)];
+      label = { words: words_, size: size, anchor: anchor, ends: ends_,
+                box: size.w <= room.x1 - room.x0 ? spotFor(size.w, size.h, anchor, along, room, segments) : null };
+    }
+    var band = label && !label.box ? label.size.h + 2 * SPARE : 0;
+    var top = INSET + band;
+    // The panel, each eye's group, its quiet parts, then what the scene draws.
+    eyes.forEach(function (eye, at) {
+      var vp = eye.vp;
+      var to = toPx(eye, top);
+      var group = ctx.shape("g", { "class": "eye", "data-eye": vp.eye, "data-px-per-cm": s, "data-ox": eye.ox,
+                                   "data-oy": top + eye.oy, "data-distance-cm": vp.distance_cm });
+      var add = function (tag, attrs, cls) {
+        var made = svgNode(tag, attrs);
+        if (cls) { made.setAttribute("class", cls); }
+        group.appendChild(made);
+        return made;
+      };
+      var x0 = -vp.width_cm / 2 - eye.ahead[0];
+      var y1 = vp.height_cm / 2 - eye.ahead[1];
+      var corner = to([x0, y1]);
+      var panel = add("rect", { x: corner[0], y: corner[1], width: s * vp.width_cm, height: s * vp.height_cm,
+                                "data-panel": "1" }, "sc-panel");
+      var clip = "wlx-clip-" + (patterns += 1);
+      var defs = add("defs", {});
+      var held = svgNode("clipPath", { id: clip });
+      held.appendChild(svgNode("rect", { x: panel.getAttribute("x"), y: panel.getAttribute("y"),
+                                         width: panel.getAttribute("width"), height: panel.getAttribute("height") }));
+      defs.appendChild(held);
+      var inside = add("g", { "clip-path": "url(#" + clip + ")" });
+      var put = function (tag, attrs, cls) {
+        var made = svgNode(tag, attrs);
+        if (cls) { made.setAttribute("class", cls); }
+        inside.appendChild(made);
+        return made;
+      };
+      var field = vp.field && vp.field.box_cm && vp.field.box_cm.length === 4 ? vp.field.box_cm : null;
+      if (field && (field[0] > x0 || field[2] < x0 + vp.width_cm || field[1] > y1 - vp.height_cm || field[3] < y1)) {
+        var outer = [[x0, y1], [x0 + vp.width_cm, y1], [x0 + vp.width_cm, y1 - vp.height_cm], [x0, y1 - vp.height_cm]];
+        var hole = [[field[0], field[3]], [field[2], field[3]], [field[2], field[1]], [field[0], field[1]]];
+        put("path", { d: pathOf([outer, hole], to), "data-mask": "field" }, "sc-mask");
+        masked = true;
+      }
+      (vp.field && vp.field.housings_cm ? vp.field.housings_cm : []).forEach(function (box) {
+        // A housing in the panel's own frame, about its center (drawings._field).
+        var mid = [ctx.width / 2, top + panelH / 2];
+        put("rect", { x: mid[0] + s * box[0], y: mid[1] - s * box[3], width: s * (box[2] - box[0]),
+                      height: s * (box[3] - box[1]), "data-mask": "housing" }, "sc-mask sc-housing");
+      });
+      var lit = function (item) { return item.marks.indexOf(want) !== -1; };
+      var drawItem = function (item, cls, extra) {
+        var attrs = { "data-what": item.what };
+        if (item.index !== undefined) { attrs["data-index"] = item.index; }
+        if (item.r !== undefined) { attrs["data-x-deg"] = item.x; attrs["data-y-deg"] = item.y; attrs["data-r-deg"] = item.r; }
+        Object.keys(extra || {}).forEach(function (key) { attrs[key] = extra[key]; });
+        if (item.line) {
+          var p = to(item.line[0]);
+          var q = to(item.line[1]);
+          attrs.x1 = p[0]; attrs.y1 = p[1]; attrs.x2 = q[0]; attrs.y2 = q[1];
+          attrs["data-direction"] = item.angle;
+          return put("line", attrs, cls);
+        }
+        if (item.what === "band" || item.loops.length !== 1) {
+          attrs.d = pathOf(item.loops, to);
+          if (item.band) { attrs["data-band"] = item.band.join(" "); }
+          return put("path", attrs, cls);
+        }
+        attrs.points = pointsOf(item.loops[0], to);
+        return put("polygon", attrs, cls);
+      };
+      var base = { ring: "sc-ring", band: "sc-band", direction: "sc-dir", disc: "sc-disc", "disc-window": "sc-win",
+                   window: "sc-win", look: "sc-look" };
+      var order = ["band", "ring", "direction", "window", "disc-window", "look", "disc"];
+      var sorted = scenes[at].items.slice().sort(function (a, b) { return order.indexOf(a.what) - order.indexOf(b.what); });
+      sorted.forEach(function (item) {
+        var cls = base[item.what];
+        if (lit(item)) {
+          cls = item.what === "band" ? "sc-band sc-open" : typed ? "draft" : cls + " sc-open";
+        }
+        drawItem(item, cls);
+      });
+      if (before) {
+        before[at].items.filter(lit).forEach(function (item) {
+          if (item.what !== "band") { drawItem(item, "force", { "data-force": "1" }); }
+        });
+      }
+      if (at === dimAt && label && label.ends) {
+        var shift = function (p) { return [p[0], p[1] + top]; };
+        var a = shift(label.ends[0]);
+        var b = shift(label.ends[1]);
+        put("line", { x1: a[0], y1: a[1], x2: b[0], y2: b[1], "data-dim": want }, "sc-dim");
+      }
+    });
+    // The label, and its leader where it stands off its dimension.
+    if (label) {
+      var tag = String(ctx.svg.querySelectorAll("text[data-label]").length);
+      var box = label.box ? boxAt(label.box.x0, label.box.y0 + top, label.size.w, label.size.h) :
+        boxAt(clamp(label.anchor[0] - label.size.w / 2, INSET, ctx.width - INSET - label.size.w), INSET + SPARE,
+              label.size.w, label.size.h);
+      var anchorAt = [label.anchor[0], label.anchor[1] + top];
+      var text = ctx.text(box.x0, box.y0, label.words, "strong");
+      text.setAttribute("data-dim", want);
+      text.setAttribute("data-label", tag);
+      var endX = clamp(anchorAt[0], box.x0, box.x1);
+      var endY = clamp(anchorAt[1], box.y0, box.y1);
+      if (Math.abs(endX - anchorAt[0]) + Math.abs(endY - anchorAt[1]) > 3) {
+        ctx.shape("line", { x1: anchorAt[0], y1: anchorAt[1], x2: endX, y2: endY, "data-label": tag }, "leader");
+      }
+    }
+    // Under the panel: each eye named through the stereoscope, then the panel's size and distance.
+    var y = top + panelH + 4;
+    if (vps.length > 1) {
+      var rowH = 0;
+      eyes.forEach(function (eye) {
+        var named_ = words[eye.vp.eye] || eye.vp.eye;
+        var size_ = ctx.measure(named_, "");
+        var x = clamp(eye.left + s * eye.vp.width_cm / 2 - size_.w / 2, INSET, ctx.width - INSET - size_.w);
+        ctx.text(x, y, named_, "").setAttribute("data-eye-name", eye.vp.eye);
+        rowH = Math.max(rowH, size_.h);
+      });
+      y += rowH + 2;
+    }
+    var first = vps[0];
+    var sizeWords = (vps.length > 1 ? words.halves : words.panel) + " " + f1(first.width_cm) + " \u00d7 " +
+      f1(first.height_cm) + " cm";
+    var away = f1(first.distance_cm) + " " + words.away;
+    var lines = ctx.measure(sizeWords + ", " + away, "").w <= ctx.width - 2 * INSET ? [sizeWords + ", " + away] : [sizeWords + ",", away];
+    lines.forEach(function (line) {
+      var size_ = ctx.measure(line, "");
+      ctx.text(INSET, y, line, "").setAttribute("data-panel-size", "1");
+      y += size_.h + 2;
+    });
+    var key = [{ swatch: "sc-win", words: words.windows }];
+    var stims = (screen.stimuli || []).filter(function (stim) { return stim.array; });
+    if (stims.length) {
+      var shown = scenes[0].items.filter(function (item) { return item.what === "band"; }).length > 0;
+      key.push(shown ? { swatch: "sc-band", words: words.band } : { swatch: "sc-dir", words: words.direction });
+    }
+    if (vps.some(function (vp) { return vp.field && vp.field.housings_cm && vp.field.housings_cm.length; })) {
+      key.push({ swatch: "sc-mask", words: words.housings });
+    }
+    if (masked) { key.push({ swatch: "sc-mask", words: words.mask }); }
+    if (typed) {
+      var was = valueWords(ctx, ctx.inForce, want, null);
+      if (was !== null) { key.push({ swatch: "force", words: ctx.words.timeline.in_force + " " + was }); }
+    }
+    return { height: y + 2, key: key, reads: screenReads(ctx) };
+  }
+
+  // The lines `words` fill at `width` in class `cls`: phrases joined by `joiner` while they fit,
+  // a phrase too wide alone broken at its spaces.
+  function linesOf(ctx, phrases, joiner, cls, width) {
+    var lines = [];
+    var line = "";
+    var push = function (part, glue) {
+      var tried = line === "" ? part : line + glue + part;
+      if (line === "" || ctx.measure(tried, cls).w <= width) { line = tried; return; }
+      lines.push(line + (glue === ", " ? "," : ""));
+      line = part;
+    };
+    phrases.forEach(function (phrase) {
+      if (ctx.measure(phrase, cls).w <= width) { push(phrase, joiner); return; }
+      phrase.split(" ").forEach(function (word, at) { push(word, at === 0 ? joiner : " "); });
+    });
+    if (line !== "") { lines.push(line); }
+    return lines;
+  }
+  // **A look's light, as the description names it**: its color setting's hue held in `made` (a
+  // draft's, else the one in force), else its first; or a light written in the task.
+  function lightOf(ctx, made, shape) {
+    var ref = shape ? shape.color : null;
+    if (ref && typeof ref === "object" && typeof ref.light === "string") { return { light: ref, setting: null }; }
+    var looks = ctx.desc && ctx.desc.looks ? ctx.desc.looks : {};
+    var lights = typeof ref === "string" && own(looks, ref) ? looks[ref] : null;
+    if (!lights || !lights.length) { return null; }
+    var hue = made && typeof made.values[ref] === "string" ? made.values[ref] : null;
+    var found = lights.filter(function (light) { return light && light.light === hue; })[0] || lights[0];
+    return found && typeof found.light === "string" ? { light: found, setting: ref } : null;
+  }
+  // **What `GET /look-preview` is asked of a light** (the plan's Call 12): its set, its hue, its
+  // saturation and its macaque luminance (its fraction times its luminance), each in `made`; null
+  // where one holds no number.
+  function lookQuery(light, made) {
+    var saturation = numberIn(light.saturation, made);
+    var luminance = numberIn(light.luminance, made);
+    var fraction = numberIn(light.fraction, made);
+    if (saturation === null || luminance === null || fraction === null || typeof light.set !== "string") { return null; }
+    return "set=" + encodeURIComponent(light.set) + "&color=" + encodeURIComponent(light.light) +
+      "&saturation=" + encodeURIComponent(String(saturation)) + "&luminance=" + encodeURIComponent(String(fraction * luminance));
+  }
+  // A look's shape and sizes as its box says them: "ring 0.30 deg, hole 0.15 deg".
+  function shapeWords(ctx, made, shape) {
+    var named = function (ref) {
+      var value = numberIn(ref, made);
+      return value === null ? ctx.figure(null) : said(ctx, value, ref);
+    };
+    if (shape.shape === "ring") { return [shape.shape + " " + named(shape.outer), ctx.words.fixation.hole + " " + named(shape.inner)]; }
+    if (shape.shape === "cross") { return [shape.shape + " " + named(shape.size), ctx.words.fixation.bar + " " + named(shape.thickness)]; }
+    return [shape.shape + (shape.size !== undefined ? " " + named(shape.size) : "")];
+  }
+  // Every setting a close-up reads: each look setting, each of its shapes' sizes, each color
+  // setting they name and each of its lights' levels.
+  function fixationReads(ctx, stim) {
+    var names = [];
+    var add = function (ref) { if (typeof ref === "string" && names.indexOf(ref) === -1) { names.push(ref); } };
+    var looks = ctx.desc.looks || {};
+    [stim.looks, stim.act_looks].forEach(function (ref) {
+      add(ref);
+      var shapes = typeof ref === "string" && own(looks, ref) ? looks[ref] : ref && ref.shape ? [ref] : [];
+      shapes.forEach(function (shape) {
+        sizesOf(shape).forEach(add);
+        add(shape.color);
+        var lights = typeof shape.color === "string" && own(looks, shape.color) ? looks[shape.color] :
+          shape.color && shape.color.light ? [shape.color] : [];
+        lights.forEach(function (light) { if (light) { add(light.saturation); add(light.luminance); add(light.fraction); } });
+      });
+    });
+    return names;
+  }
+
+  // **The fixation close-up** (section 5.2, item 4): the stimulus's looks -- as it is shown, and
+  // as its change makes it -- side by side, each magnified at true angle: its outline the
+  // true-angle loops at its own place in the first eye that sees it, every look at one
+  // magnification, on the screen's own background, with a 1 degree scale bar at the look's place
+  // (half a degree of true angle either side of it, D tan). Each look is filled with its color's
+  // swatch as `wlx serve` answers for it (`GET /look-preview`; `asks` names each query, the page
+  // asks, `ctx.answers` holds what it said); until then, outlined. The opened look is lit, under
+  // a draft its value in force a quiet outline. Every colored drawing says COLOR_APPROXIMATE.
+  function drawFixation(ctx) {
+    var screen = ctx.desc && ctx.desc.screen ? ctx.desc.screen : null;
+    var vps = screen && screen.viewports ? screen.viewports.filter(function (vp) {
+      return finiteNumber(vp.distance_cm) && vp.distance_cm > 0; }) : [];
+    if (!vps.length) { return { height: 0 }; }
+    var words = ctx.words.fixation || {};
+    var want = ctx.focus || ctx.opened;
+    var typed = (ctx.drafted || []).indexOf(want) !== -1;
+    var looked = (screen.stimuli || []).filter(function (stim) {
+      return !stim.array && (shapeOf(ctx, ctx.merged, stim.looks) || shapeOf(ctx, ctx.merged, stim.act_looks));
+    });
+    var stim = looked.filter(function (one) { return fixationReads(ctx, one).indexOf(want) !== -1; })[0] || looked[0];
+    if (!stim) { return { height: 0 }; }
+    var vp = vps.filter(function (one) { return seenBy(one, stim.eye); })[0] || vps[0];
+    var at = pairIn(stim.at, ctx.merged) || [0, 0];
+    var x = eyeX(ctx, vp, at[0], stim.disparity, ctx.merged);
+    var y = at[1];
+    var center = cmOf(vp, x, y);
+    var refs = [stim.looks, stim.act_looks].filter(function (ref) { return shapeOf(ctx, ctx.merged, ref); });
+    var answers = ctx.answers || {};
+    var asks = [];
+    var panels = refs.map(function (ref) {
+      var shape = shapeOf(ctx, ctx.merged, ref);
+      var light = lightOf(ctx, ctx.merged, shape);
+      var query = light ? lookQuery(light.light, ctx.merged) : null;
+      if (query !== null && asks.indexOf(query) === -1) { asks.push(query); }
+      var reads = [ref].concat(sizesOf(shape));
+      if (light) { reads.push(light.setting, light.light.saturation, light.light.luminance, light.light.fraction); }
+      var was = typed ? shapeOf(ctx, ctx.inForce, ref) : null;
+      return { ref: ref, shape: shape, loops: lookLoops(vp, x, y, shape, ctx.merged) || [],
+               was: was ? lookLoops(vp, x, y, was, ctx.inForce) || [] : null, light: light, query: query,
+               answer: query !== null && own(answers, query) ? answers[query] : null,
+               lit: reads.indexOf(want) !== -1 };
+    });
+    var reach = 0;
+    panels.forEach(function (panel) {
+      panel.loops.concat(panel.was || []).forEach(function (loop) {
+        loop.forEach(function (p) { reach = Math.max(reach, Math.abs(p[0] - center[0]), Math.abs(p[1] - center[1])); });
+      });
+    });
+    var west = onCircleDeg(x, y, 0.5, 180);
+    var east = onCircleDeg(x, y, 0.5, 0);
+    var barFrom = cmOf(vp, west[0], west[1]);
+    var barTo = cmOf(vp, east[0], east[1]);
+    var barHalf = Math.max(Math.abs(barFrom[0] - center[0]), Math.abs(barTo[0] - center[0]));
+    var count = panels.length;
+    var colW = (ctx.width - 2 * INSET - LOOK_GAP * (count - 1)) / count;
+    var ground = clamp(Math.round(colW * 0.62), 76, 140);
+    var byWidth = (colW - 2 * GROUND_PAD) / (2 * Math.max(reach, barHalf));
+    var byHeight = reach > 0 ? (ground - 2 * GROUND_PAD - BAR_ROOM) / (2 * reach) : Infinity;
+    var M = Math.min(byWidth, byHeight);
+    if (!(M > 0 && isFinite(M))) { M = byWidth > 0 && isFinite(byWidth) ? byWidth : 1; }
+    var titles = panels.map(function (panel) { return linesOf(ctx, [labelOf(ctx, panel.ref)], ", ", "ink", colW); });
+    var lineH = ctx.measure("Ag", "ink").h;
+    var titleRows = titles.reduce(function (most, lines) { return Math.max(most, lines.length); }, 0);
+    var groundTop = INSET + titleRows * (lineH + 1) + 4;
+    var background = typeof screen.background === "string" && HEX.test(screen.background) ? screen.background : null;
+    var bottom = 0;
+    var key = [];
+    panels.forEach(function (panel, index) {
+      var x0 = INSET + index * (colW + LOOK_GAP);
+      var cx = x0 + colW / 2;
+      var cy = groundTop + GROUND_PAD + (ground - 2 * GROUND_PAD - BAR_ROOM) / 2;
+      var to = function (p) { return [cx + M * (p[0] - center[0]), cy - M * (p[1] - center[1])]; };
+      var group = ctx.shape("g", { "class": "fx", "data-look": panel.ref, "data-px-per-cm": M, "data-cx": cx,
+                                   "data-cy": cy, "data-x-deg": x, "data-y-deg": y, "data-shape": panel.shape.shape });
+      var add = function (tag, attrs, cls) {
+        var made = svgNode(tag, attrs);
+        if (cls) { made.setAttribute("class", cls); }
+        group.appendChild(made);
+        return made;
+      };
+      titles[index].forEach(function (line, row) {
+        var size = ctx.measure(line, "ink");
+        ctx.text(cx - size.w / 2, INSET + row * (lineH + 1), line, "ink").setAttribute("data-title", panel.ref);
+      });
+      var rect = add("rect", { x: x0, y: groundTop, width: colW, height: ground }, "fx-ground");
+      if (background) { rect.style.fill = background; }
+      var srgb = panel.answer && typeof panel.answer.srgb === "string" && HEX.test(panel.answer.srgb) ? panel.answer.srgb : null;
+      var cls = "fx-look" + (srgb ? "" : " fx-bare") + (panel.lit ? (typed ? " fx-draft" : " fx-open") : "");
+      var look = add("path", { d: pathOf(panel.loops, to), "data-look": panel.ref }, cls);
+      if (srgb) { look.style.fill = srgb; look.setAttribute("data-srgb", srgb.toLowerCase()); }
+      if (panel.was && panel.lit) {
+        add("path", { d: pathOf(panel.was, to), "data-force": "1" }, "force");
+      }
+      var barY = groundTop + ground - GROUND_PAD - 2;
+      var a = to(barFrom);
+      var b = to(barTo);
+      add("line", { x1: a[0], y1: barY, x2: b[0], y2: barY, "data-bar": "1" }, "fx-bar");
+      add("line", { x1: a[0], y1: barY - 3, x2: a[0], y2: barY + 3 }, "fx-bar");
+      add("line", { x1: b[0], y1: barY - 3, x2: b[0], y2: barY + 3 }, "fx-bar");
+      var y_ = groundTop + ground + 3;
+      var degree = ctx.measure(words.degree, "num");
+      ctx.text(clamp((a[0] + b[0]) / 2 - degree.w / 2, x0, x0 + colW - degree.w), y_, words.degree, "num")
+        .setAttribute("data-bar-words", panel.ref);
+      y_ += degree.h + 3;
+      linesOf(ctx, shapeWords(ctx, ctx.merged, panel.shape), ", ", panel.lit ? "ink" : "", colW).forEach(function (line) {
+        var size = ctx.measure(line, panel.lit ? "ink" : "");
+        ctx.text(cx - size.w / 2, y_, line, panel.lit ? "ink" : "").setAttribute("data-says", panel.ref);
+        y_ += size.h + 1;
+      });
+      bottom = Math.max(bottom, y_);
+      if (panel.light) {
+        var light = panel.light.light;
+        var saturation = numberIn(light.saturation, ctx.merged);
+        var luminance = numberIn(light.luminance, ctx.merged);
+        var fraction = numberIn(light.fraction, ctx.merged);
+        var satRow = typeof light.saturation === "string" ? ctx.rows[light.saturation] : null;
+        var colorWords = light.light + ", " + (saturation === null ? ctx.figure(null) :
+          satRow && satRow.percent ? figure(saturation, satRow) + "%" : figure(saturation, { step: 0.01 })) +
+          " " + words.saturation + ", " + (luminance === null || fraction === null ? ctx.figure(null) :
+          said(ctx, fraction * luminance, light.luminance));
+        var item = { swatch: "fx-sw", words: labelOf(ctx, panel.ref) + ": " + colorWords, wrap: true };
+        if (srgb) { item.color = srgb; }
+        else if (panel.answer) { item.words += " (" + panel.answer.said + ")"; }
+        else if (panel.query !== null) { item.words += " (" + words.asking + ")"; }
+        key.push(item);
+      }
+    });
+    key.push({ plain: true, words: ctx.words.approximate, wrap: true });
+    if (typed) {
+      var was = valueWords(ctx, ctx.inForce, want, null);
+      if (was !== null) { key.push({ swatch: "force", words: ctx.words.timeline.in_force + " " + was }); }
+    }
+    return { height: bottom + 2, key: key, reads: fixationReads(ctx, stim), asks: asks };
+  }
+
   register("timeline", function (ctx) { return drawTimeline(ctx, false, "errors"); });
   register("timeline-catch", function (ctx) { return drawTimeline(ctx, true, "errors"); });
   register("allowance", function (ctx) { return drawTimeline(ctx, false, "allowance"); });
   register("distribution", drawDistribution);
+  register("screen", drawScreen);
+  register("fixation", drawFixation);
 
   return {
     VERSION: VERSION, SPARE: SPARE, CLEAR: CLEAR, LANES: LANES, LEAD_GAP: LEAD_GAP,
     PROFILE_BINS: PROFILE_BINS, UNCUT: UNCUT, NONAGING_DECAY: NONAGING_DECAY, FAR: FAR,
     register: register, registered: registered, draw: draw, place: place, figure: figure,
-    profile: profile, ends: ends
+    profile: profile, ends: ends, CIRCLE_POINTS: CIRCLE_POINTS, cmOf: cmOf, degreesOf: degreesOf,
+    onCircleDeg: onCircleDeg, circle: circle
   };
 })();

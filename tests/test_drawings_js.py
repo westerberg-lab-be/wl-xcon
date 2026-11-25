@@ -311,3 +311,51 @@ def test_profile_matches_variation_profile(bare):
             assert end == pytest.approx(list(least_most), abs=1e-12), distribution
     assert ends[18] == [1.0, 1.0] and ends[20] is None and ends[22] is None
     assert ends[12] == pytest.approx([0.0, 4.0]), "an uncut normal's ends are its profile's"
+
+
+def test_geometry_ports_match_python_on_both_setups(bare):
+    """The plan's Global Constraints, "No average pixels-per-degree" (the plan's Task 9): the screen
+    is drawn by JS ports of `demoscreen.cm_of`, `degrees_of` and `_circle` and of
+    `geometry.on_circle_deg`, each held to Python within 1e-9 (cm or degrees) on every viewport of
+    the direct view and the stereoscope, as the description gives each (`drawings.describe`), on a
+    grid: x and y each at -30, -12, 0, 7.5 and 25 degrees, a circle's radius at 0.1, 1 and 6
+    degrees, at five angles; and its points are `demoscreen.CIRCLE_POINTS`."""
+    from _rig import DIRECT, RIG, STEREOSCOPE
+    from wl_xcon import demoscreen, geometry
+    from wl_xcon.viewport import viewports as viewports_of
+
+    grid = (-30.0, -12.0, 0.0, 7.5, 25.0)
+    radii = (0.1, 1.0, 6.0)
+    angles = (0.0, 37.5, 90.0, 222.0, 359.0)
+    places = [(x, y) for x in grid for y in grid]
+    rings = [(x, y, r) for x, y in places for r in radii]
+    turns = [(x, y, r, a) for x, y, r in rings for a in angles]
+    checked = 0
+    assert bare.evaluate("WLX_DRAWINGS.CIRCLE_POINTS") == demoscreen.CIRCLE_POINTS
+    for geometry_ in (DIRECT, STEREOSCOPE):
+        for vp in viewports_of(RIG, geometry_):
+            given = {"eye": vp.eye, "distance_cm": vp.distance_cm}
+            cms = [demoscreen.cm_of(vp, x, y) for x, y in places]
+            shown = bare.evaluate("""([vp, places, cms, rings, turns]) => ({
+                cm: places.map(([x, y]) => WLX_DRAWINGS.cmOf(vp, x, y)),
+                deg: cms.map(([x, y]) => WLX_DRAWINGS.degreesOf(vp, x, y)),
+                on: turns.map(([x, y, r, a]) => WLX_DRAWINGS.onCircleDeg(x, y, r, a)),
+                circle: rings.map(([x, y, r]) => WLX_DRAWINGS.circle(vp, x, y, r)),
+            })""", [given, places, cms, rings, turns])
+
+            def near(said, want):
+                return len(said) == len(want) and all(abs(a - b) <= 1e-9 for a, b in zip(said, want))
+
+            wrong = [("cm", place, said) for place, said, want in zip(places, shown["cm"], cms)
+                     if not near(said, want)]
+            wrong += [("deg", cm, said) for cm, said in zip(cms, shown["deg"])
+                      if not near(said, demoscreen.degrees_of(vp, *cm))]
+            wrong += [("on", turn, said) for turn, said in zip(turns, shown["on"])
+                      if not near(said, geometry.on_circle_deg(*turn))]
+            for ring, said in zip(rings, shown["circle"]):
+                want = demoscreen._circle(vp, *ring)
+                if len(said) != len(want) or not all(near(a, b) for a, b in zip(said, want)):
+                    wrong.append(("circle", ring, len(said), len(want)))
+                checked += len(want)
+            assert wrong == [], (vp.eye, wrong[:5])
+    assert checked > 3 * len(rings) * demoscreen.CIRCLE_POINTS // 2

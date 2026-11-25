@@ -4407,19 +4407,34 @@ def _drawing_values(frame) -> dict:
     (`_waiting_value`; the last offered wins, as the summary's `staged` does); `shapes`, the draw
     in force (`ParamRow.shape`) or `None`; and `rows`, what its box says of it -- `label` (its
     plain name, else its name), `unit`, `whole`, `percent`, `step`, `ceiling` (a welfare ceiling's,
-    `bounded`) and `drawn` (each trial gives it a value, `_drawn`)."""
+    `bounded`) and `drawn` (each trial gives it a value, `_drawn`), and, for a setting a box picks
+    by words, its `choices`. **A look or a color in force** (whose `value` the wire leaves `None`,
+    `ParamRow.of`) as its draft would be (the plan's Task 9): a color its hue on its card
+    (`ParamRow.color`'s `hue`), a look its words (`ParamRow.words`), which its `choices` hold."""
     rows = {row.name: row for row in frame.params}
     latest = {change.name: change for change in frame.staged}
     return {
-        "in_force": {name: row.value for name, row in rows.items()},
+        "in_force": {name: _drawn_value(row) for name, row in rows.items()},
         "waiting": {name: change.now for name, change in latest.items()
                     if _waiting_value(change, rows.get(name))},
         "shapes": {name: row.shape for name, row in rows.items()},
         "rows": {name: {"label": row.label or name, "unit": row.unit, "whole": row.whole,
                         "percent": row.percent, "step": row.step, "ceiling": row.bounded,
-                        "drawn": _drawn(row)}
+                        "drawn": _drawn(row), **({"choices": list(row.choices)} if row.choices
+                                                 else {})}
                  for name, row in rows.items()},
     }
+
+
+def _drawn_value(row) -> object:
+    """A row's value as a drawing reads it (`_drawing_values`): its `value`; where the wire leaves
+    that `None` for a color, the hue its card holds; for a look, its words."""
+    if row.value is not None:
+        return row.value
+    hue = row.color.get("hue") if isinstance(row.color, dict) else None
+    if isinstance(hue, str):
+        return hue
+    return row.words
 
 
 #: **Every word a setting drawing says that the setting drawings design fixes** (its plan's Call 8),
@@ -4452,6 +4467,29 @@ DRAWING_WORDS = {
         "hazard": "chance it ends, given it has not, against flat",
         "flat": "flat",
         "marks": "event codes, left to right:",
+    },
+    # The screen's and the close-up's own (Task 9): what lies under the panel, each eye's name
+    # through the stereoscope, the key's, and each look's parts, its scale bar and its swatch's ask
+    # ("not previewed" as a new color's preview says it).
+    "screen": {
+        "panel": "the panel",
+        "halves": "each eye's half",
+        "away": "cm from the eye",
+        "left": "left eye",
+        "right": "right eye",
+        "windows": "dashed: gaze windows",
+        "band": "shaded: where the target may stand, drawn each trial",
+        "direction": "line: the target's direction",
+        "mask": "shaded: outside the field",
+        "housings": "shaded: the light sensors' housings",
+    },
+    "fixation": {
+        "degree": "1\u00b0",
+        "hole": "hole",
+        "bar": "bar",
+        "saturation": "saturation",
+        "asking": "asking wlx serve",
+        "unreached": "not previewed: this page could not reach wlx serve",
     },
     "captions": {
         "timeline": "the trial, in seconds",
@@ -4810,6 +4848,7 @@ body.session-shut .session { display: none !important; }
 .drawing > figcaption .ns { color: var(--accent); font-style: italic; }
 .drawing > figcaption .key { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 2px 12px; min-width: 0; font-size: 11.5px; }
 .drawing .key .ki { white-space: nowrap; }
+.drawing .key .ki.ki-long { white-space: normal; min-width: 0; }
 .drawing .key .sw { display: inline-block; width: 12px; height: 10px; margin-right: 4px; vertical-align: -1px; border-radius: 2px; border: 1px solid var(--hair); }
 .drawing .key .sw.draft { border: 1.5px dashed var(--draw-draft); }
 .drawing .key .sw.force { border: 1px dashed var(--draw-force); }
@@ -4859,6 +4898,33 @@ body.session-shut .session { display: none !important; }
 .drawing .key .sw.rest { background: var(--draw-soft); }
 .drawing .key .sw.tick, .drawing .key .sw.limit { width: 2px; border: 0; border-radius: 0; background: var(--ink); }
 .drawing .key .sw.limit { width: 3px; }
+/* The screen to scale (§5.2, item 3): the panel the lighter surface ruled by the hairline; what lies
+   outside the field and the light sensors' housings quiet; the ring a hairline; each object an ink
+   outline and no fill; each window a quiet dashed outline; a drawn direction a quiet band, a fixed one
+   a quiet line; the opened setting's parts and its dimension teal. */
+.drawings svg .sc-panel { fill: var(--draw-soft); stroke: var(--hair); stroke-width: 1; }
+.drawings svg .sc-mask { fill: var(--draw-fill); stroke: none; fill-rule: evenodd; }
+.drawings svg .sc-housing { stroke: var(--hair); stroke-width: 1; }
+.drawings svg .sc-ring { fill: none; stroke: var(--hair); stroke-width: 1; }
+.drawings svg .sc-disc, .drawings svg .sc-look { fill: none; stroke: var(--ink); stroke-width: 1; }
+.drawings svg .sc-win { fill: none; stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 2; }
+.drawings svg .sc-band { fill: var(--draw-fill); stroke: none; fill-rule: evenodd; }
+.drawings svg .sc-dir { stroke: var(--muted); stroke-width: 1; }
+.drawings svg .sc-open { stroke: var(--accent); stroke-width: 1.5; }
+.drawings svg .sc-band.sc-open { fill: var(--accent-soft); stroke: none; }
+.drawings svg .sc-dim { stroke: var(--accent); stroke-width: 1.5; }
+/* The fixation close-up (§5.2, item 4): each look on the screen's background (the description's color,
+   else the panel's stand-in), filled with its swatch once wlx serve answers and until then a hairline
+   outline; the opened look ringed teal, dashed under a draft; the scale bar a hairline. */
+.drawings svg .fx-ground { fill: var(--screen); stroke: var(--hair); stroke-width: 1; }
+.drawings svg .fx-look { fill: none; stroke: none; fill-rule: evenodd; }
+.drawings svg .fx-look.fx-bare { stroke: var(--hair); stroke-width: 1; }
+.drawings svg .fx-look.fx-open { stroke: var(--accent); stroke-width: 1.5; }
+.drawings svg .fx-look.fx-draft { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.drawings svg .fx-bar { stroke: var(--hair); stroke-width: 1.5; }
+.drawing .key .sw.sc-win { border: 1px dashed var(--muted); }
+.drawing .key .sw.sc-band, .drawing .key .sw.sc-mask { background: var(--draw-fill); }
+.drawing .key .sw.sc-dir { height: 0; border: 0; border-top: 1.5px solid var(--muted); border-radius: 0; vertical-align: 3px; }
 /* A minimum height per kind, once drawn (§5.6: "keeps the editor's top still"), display choices; a
    kind drawn empty, its caption only, takes none. */
 .drawing[data-kind="timeline"]:has(> svg:not([height="0"])), .drawing[data-kind="timeline-catch"]:has(> svg:not([height="0"])) { min-height: 170px; }
@@ -9094,8 +9160,8 @@ _PAGE_SCRIPT = """
   // burst of calls (`queueDraw`), and a pane is drawn again only when what it is drawn from
   // moved: the setting, its width, a value, a draft, the description's key, the fonts.
   // **How long typing must stop before the rig is asked of a draft** (the plan's Call 9), a
-  // display choice and no timing claim; read by the rig's ask of /draft-check, Task 13's, not
-  // built yet.
+  // display choice and no timing claim; read by a look's swatch's ask of /look-preview (Task 9,
+  // `wantLooks`) and by the rig's ask of /draft-check, Task 13's, not built yet.
   var ASK_QUIET_MS = 400;
   // The drawings' words (`web.DRAWING_WORDS`, Call 8).
   var DRAWING_WORDS = __DRAWING_WORDS__;
@@ -9193,18 +9259,61 @@ _PAGE_SCRIPT = """
     var focused = document.activeElement;
     var focus = focused && shown.contains(focused) && focused.getAttribute("data-param") || name;
     var said = JSON.stringify([desc ? desc.key : null, desc ? desc.version : null, name, focus, width,
-                               made, fontLoads, WLX_DRAWINGS.registered()]);
+                               made, fontLoads, WLX_DRAWINGS.registered(), lookAnswered]);
     if (pane.wlxSaid === said) { return; }
-    WLX_DRAWINGS.draw(pane, {
+    var drew = WLX_DRAWINGS.draw(pane, {
       desc: desc, merged: made.merged, inForce: made.inForce, rows: rows, drafted: made.drafted,
       refusedDrafts: made.refused, opened: name, focus: focus, words: DRAWING_WORDS, width: width,
-      fonts: fontLoads
+      fonts: fontLoads, answers: lookAnswers
     });
+    wantLooks(root.id, drew && drew.asks ? drew.asks : []);
     pane.wlxSaid = said;
     drawCounts[root.id] = (drawCounts[root.id] || 0) + 1;
     pane.setAttribute("data-for", name);
     pane.setAttribute("data-drawn", String(drawCounts[root.id]));
     pane.setAttribute("data-merged", JSON.stringify(made.merged));
+  }
+  // **A look's swatch, asked of wlx serve** (the setting drawings plan's Call 12 and Task 9): a
+  // look's color at a saturation is CAM16-UCS arithmetic the page does not hold, so a drawing names
+  // each swatch it needs by its query (`draw`'s `asks`) and the page asks `GET /look-preview`, which
+  // writes nothing, as a new color's preview does: once the drawings have stood unchanged for
+  // ASK_QUIET_MS, one ask in flight, the next as each answer comes; each answer kept by its query
+  // for the page's life and handed back to the drawings (`answers`), which are drawn again.
+  var lookAnswers = {};
+  var lookWanted = {};
+  var lookTimer = null;
+  var lookAsking = false;
+  var lookAnswered = 0;
+  function lookKnown(query) { return Object.prototype.hasOwnProperty.call(lookAnswers, query); }
+  function wantLooks(id, asks) {
+    var fresh = asks.filter(function (query) { return !lookKnown(query); });
+    if (JSON.stringify(lookWanted[id] || []) === JSON.stringify(fresh)) { return; }
+    lookWanted[id] = fresh;
+    if (lookTimer !== null) { clearTimeout(lookTimer); }
+    lookTimer = fresh.length ? setTimeout(askLook, ASK_QUIET_MS) : null;
+  }
+  function askLook() {
+    lookTimer = null;
+    if (lookAsking) { return; }
+    var query = null;
+    Object.keys(lookWanted).some(function (id) {
+      query = lookWanted[id].filter(function (one) { return !lookKnown(one); })[0] || null;
+      return query !== null;
+    });
+    if (query === null) { return; }
+    lookAsking = true;
+    fetch("/look-preview?" + query, { cache: "no-store" }).then(function (response) {
+      return response.json();
+    }).then(function (answer) {
+      lookAnswers[query] = answer;
+    }, function () {
+      lookAnswers[query] = { srgb: null, in_srgb: null, said: DRAWING_WORDS.fixation.unreached };
+    }).then(function () {
+      lookAsking = false;
+      lookAnswered += 1;
+      queueDraw();
+      askLook();
+    });
   }
   function queueDraw() {
     if (drawQueued) { return; }

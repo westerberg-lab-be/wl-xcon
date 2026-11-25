@@ -1075,6 +1075,30 @@ def test_drawing_values_come_from_the_rows():
     assert _data(fragments(shown, view())["drawing-values"], "drawing-values-data") == values
 
 
+def test_drawing_values_carry_a_looks_words_and_a_colors_hue():
+    """**A look or a color in force** (the setting drawings plan's Task 9): the wire leaves its
+    `value` `None` (`ParamRow.of`), so the drawings read it as a draft of it would be -- a look its
+    words (`ParamRow.words`), found among its row's `choices`, which the values carry; a color its
+    hue on its card (`ParamRow.color`'s `hue`) -- and a setting with no choices carries none."""
+    card = {"sets": {}, "set": "isohue", "hue": "red", "approximate": True,
+            "saturation": None, "luminance": None}
+    shown = frame(params=(
+        ParamRow("fix_look", "appearance", None, None, None, False,
+                 choices=("Disc: size fix_size", "Ring: inner fix_hole, outer fix_size"),
+                 words="Ring: inner fix_hole, outer fix_size"),
+        ParamRow("fix_color", "appearance", None, None, None, False, color=card,
+                 words="isohue red"),
+        ParamRow("fix_window", "deg", 0.5, 5.0, 2.0, False)))
+
+    values = web._drawing_values(shown)
+
+    assert values["in_force"] == {"fix_look": "Ring: inner fix_hole, outer fix_size",
+                                  "fix_color": "red", "fix_window": 2.0}
+    assert values["rows"]["fix_look"]["choices"] == ["Disc: size fix_size",
+                                                     "Ring: inner fix_hole, outer fix_size"]
+    assert "choices" not in values["rows"]["fix_window"]
+
+
 # --- the page (Task 8) --------------------------------------------------------------
 
 
@@ -1199,16 +1223,19 @@ def test_the_page_writes_only_by_posting_json_to_commands():
     anyway). Its radio inputs still only choose a tab. **And a demo's pointer** (demo mode §4.5,
     its plan's Task 9): one more `fetch`, a JSON `POST` to `/gaze`, the demo's eye, no command. **And
     a new color's preview** (the console settings build's Task 8): a `GET` of `/color-preview`, which
-    writes nothing; its *save* is a command, through `/commands`."""
+    writes nothing; its *save* is a command, through `/commands`. **And a look's swatch** (the
+    setting drawings plan's Task 9, Call 12): a `GET` of `/look-preview`, which writes nothing."""
     document = _document()
 
     assert "<form" not in document and "<textarea" not in document
     # b2b spec §4: four are the sign-in's (the token endpoint, `/whoami`, `/signout`) and the
     # page's recheck, `POST /whoami` with no token (b2b-ready §4.6); one a demo's pointer
     # reports and its release (`/gaze`); one a new color's preview, a `GET` that writes nothing
-    # (`/color-preview`); only `/commands` carries a command.
-    assert _SCRIPT.count("fetch(") == 7
+    # (`/color-preview`), and one a look's swatch, a `GET` that writes nothing too
+    # (`/look-preview`); only `/commands` carries a command.
+    assert _SCRIPT.count("fetch(") == 8
     assert _SCRIPT.count('fetch("/color-preview?" + query.toString(), { cache: "no-store" })') == 1
+    assert _SCRIPT.count('fetch("/look-preview?" + query, { cache: "no-store" })') == 1
     assert _SCRIPT.count('fetch("/whoami", {') == 2
     assert _SCRIPT.count('fetch("/commands", {') == 1
     assert _SCRIPT.count('fetch("/gaze", {') == 1

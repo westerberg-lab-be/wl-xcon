@@ -6949,6 +6949,17 @@ STRESS_DRAFTS: dict[str, dict] = {
     "graces 0": {"blink_grace": "0", "tracker_lost_grace": "0"},
     "graces 0.5": {"blink_grace": "0.5", "tracker_lost_grace": "0.5"},
     "catch_hold 3": {"catch_hold": "3"},
+    # Task 9's, the screen's and the close-up's: the most discs a run builds; a ring past the
+    # panel's top and bottom; discs a tenth of a degree and six degrees across (windows overlapping
+    # every neighbour's and the fixation window's); a fixation window 12 degrees out; discs'
+    # windows six times their radius; and the hold look a ring whose hole is as wide as it is.
+    "set_size 36": {"set_size": "36"},
+    "ring_radius 30": {"ring_radius": "30"},
+    "disc_size 0.1": {"disc_size": "0.1"},
+    "disc_size 6": {"disc_size": "6"},
+    "fix_window 12": {"fix_window": "12"},
+    "object_window 6": {"object_window": "6"},
+    "fix_hole at fix_size": {"choice:fix_look": "Ring", "fix_hole": "0.3"},
 }
 
 #: The sizes the polish test runs at: the trainer's laptop widths (`WIDTHS`) and a phone's.
@@ -6980,8 +6991,20 @@ _EVERY_PANE_DRAWN = """async (root) => {
 
 def _type_drafts(page, typed: dict) -> None:
     """Type a stress draft (`STRESS_DRAFTS`) into its boxes, sending nothing: each in the tab that
-    holds it, that tab shown first (a reload shows the page's first)."""
+    holds it, that tab shown first (a reload shows the page's first). A key `choice:<setting>`
+    presses that box's choice whose words begin with the value (`.ch[data-choice]`)."""
     for key, value in typed.items():
+        if key.startswith("choice:"):
+            name = key.partition(":")[2]
+            tab, root = next((tab, root) for tab, root in _SETTING_TABS
+                             if page.query_selector(f'{root} .box[data-card="{name}"]') is not None)
+            page.click(f'label[for="{tab}"]')
+            page.wait_for_selector(f"{root} .box", state="attached")
+            page.evaluate("([root, name]) => { const line = Array.from(document.querySelectorAll(root + "
+                          "' > .summary .line[data-open]')).find((one) => one.getAttribute('data-open') "
+                          "=== name); if (line) { line.click(); } }", [root, name])
+            page.click(f'{root} .box[data-card="{name}"] .ch[data-choice^="{value}"]')
+            continue
         box, _, field = key.partition("/")
         found = (f'.box[data-card="{box}"]' if field else f'input[data-param="{key}"]')
         tab, root = next((tab, root) for tab, root in _SETTING_TABS
@@ -7854,3 +7877,396 @@ def test_the_distribution_shows_only_on_the_drawn_side_and_says_it_is_declared(r
     _open_drawn(page, "inter_trial")
     assert _pane_state(page)["kinds"] == ["timeline"]
     assert rig.dispatch.seen == []
+
+
+# --- Kinds 3 and 4: the screen to scale and the fixation close-up (the setting drawings plan's Task 9) --
+
+#: **A screen or close-up figure, as these tests read it** (`[root, kind]`): each eye's group
+#: (`g.eye`: its eye, its centimeters-to-pixels scale, its straight-ahead point in pixels, its
+#: panel, its quiet parts and its items -- each ring, band, direction, disc, window and look with
+#: what it is, its center and radius in degrees, its class, whether it is the value in force, and
+#: its points in pixels, read from the attribute so nothing is rounded to a float32), each
+#: dimension; each look of a close-up (`g.fx`: its scale, center, look's points and swatch, scale
+#: bar); every text with its box; the caption and key; the accent resolved.
+_SCALED = """([root, kind]) => {
+  const figure = document.querySelector(root + ' > .editing > .drawings > figure.drawing[data-kind="' + kind + '"]');
+  if (!figure) { return null; }
+  const svg = figure.querySelector(':scope > svg');
+  const num = (node, name) => node.hasAttribute(name) ? Number(node.getAttribute(name)) : null;
+  const pairs = (text) => text.trim().split(/\\s+/).map((pair) => pair.split(',').map(Number));
+  const loops = (d) => d.split('Z').filter((part) => part.trim()).map((part) =>
+    part.replace('M', '').split('L').map((pair) => pair.split(',').map(Number)));
+  const line = (node) => [num(node, 'x1'), num(node, 'y1'), num(node, 'x2'), num(node, 'y2')];
+  const item = (node) => ({ what: node.getAttribute('data-what'), index: num(node, 'data-index'),
+    x: num(node, 'data-x-deg'), y: num(node, 'data-y-deg'), r: num(node, 'data-r-deg'),
+    cls: node.getAttribute('class'), force: node.getAttribute('data-force'), band: node.getAttribute('data-band'),
+    direction: num(node, 'data-direction'), stroke: getComputedStyle(node).stroke,
+    loops: node.tagName === 'polygon' ? [pairs(node.getAttribute('points'))] :
+      node.tagName === 'path' ? loops(node.getAttribute('d')) : [],
+    line: node.tagName === 'line' ? line(node) : null });
+  const box = (node) => { const b = node.getBBox(); return { x: b.x, y: b.y, w: b.width, h: b.height }; };
+  const probe = (token) => {
+    const span = document.createElement('span');
+    span.style.color = 'var(' + token + ')';
+    figure.appendChild(span);
+    const color = getComputedStyle(span).color;
+    span.remove();
+    return color;
+  };
+  return {
+    width: Number(svg.getAttribute('width')), height: Number(svg.getAttribute('height')),
+    eyes: Array.from(svg.querySelectorAll('g.eye')).map((eye) => ({
+      eye: eye.getAttribute('data-eye'), s: num(eye, 'data-px-per-cm'), ox: num(eye, 'data-ox'), oy: num(eye, 'data-oy'),
+      panel: box(eye.querySelector('rect[data-panel]')),
+      masks: Array.from(eye.querySelectorAll('[data-mask]')).map((one) => one.getAttribute('data-mask')),
+      items: Array.from(eye.querySelectorAll('[data-what]')).map(item),
+      dims: Array.from(eye.querySelectorAll('line[data-dim]')).map((one) => ({ dim: one.getAttribute('data-dim'), line: line(one) })),
+    })),
+    looks: Array.from(svg.querySelectorAll('g.fx')).map((one) => ({
+      look: one.getAttribute('data-look'), shape: one.getAttribute('data-shape'), m: num(one, 'data-px-per-cm'),
+      cx: num(one, 'data-cx'), cy: num(one, 'data-cy'), x: num(one, 'data-x-deg'), y: num(one, 'data-y-deg'),
+      ground: box(one.querySelector('rect.fx-ground')),
+      outline: loops(one.querySelector('path.fx-look').getAttribute('d')),
+      cls: one.querySelector('path.fx-look').getAttribute('class'),
+      stroke: getComputedStyle(one.querySelector('path.fx-look')).stroke,
+      srgb: one.querySelector('path.fx-look').getAttribute('data-srgb'),
+      fill: getComputedStyle(one.querySelector('path.fx-look')).fill,
+      bar: line(one.querySelector('line[data-bar]')),
+      forces: one.querySelectorAll('[data-force]').length })),
+    texts: Array.from(svg.querySelectorAll('text')).map((node) => ({ words: node.textContent,
+      dim: node.getAttribute('data-dim'), eye: node.getAttribute('data-eye-name'),
+      title: node.getAttribute('data-title'), bar: node.getAttribute('data-bar-words'),
+      says: node.getAttribute('data-says'), ...box(node) })),
+    caption: figure.querySelector(':scope > figcaption .cap').textContent,
+    keys: Array.from(figure.querySelectorAll(':scope > figcaption .key .ki')).map((one) => one.textContent),
+    swatches: Array.from(figure.querySelectorAll(':scope > figcaption .key .sw')).map((one) => one.style.background),
+    accent: probe('--accent'),
+  };
+}"""
+
+
+def _scaled(page, kind: str = "screen", root: str = "#params") -> dict:
+    return page.evaluate(_SCALED, [root, kind])
+
+
+def _to_cm(eye: dict, point) -> tuple:
+    """A pixel of an eye's group as centimeters from its straight-ahead point, +y up."""
+    return ((point[0] - eye["ox"]) / eye["s"], (eye["oy"] - point[1]) / eye["s"])
+
+
+def _same_points(eye: dict, drawn: list, want: list) -> bool:
+    got = [_to_cm(eye, point) for point in drawn]
+    return len(got) == len(want) and all(abs(a - b) <= 1e-9 for p, q in zip(got, want)
+                                         for a, b in zip(p, q))
+
+
+def _row_of(made, name: str):
+    return next(row for row in made.params if row.name == name)
+
+
+def _started_looks() -> dict:
+    """**Each fixation look as a run starts it** (the pop-out's `Param.start`, in the rig's words,
+    `review.appearance_words`), a row's `words` (`ParamRow.of`): the hold look a disc, the act look
+    a ring."""
+    import importlib.util
+
+    from wl_xcon.review import appearance_words
+    from _demo import POPOUT, xtasks_or_skip
+
+    spec = importlib.util.spec_from_file_location("popout_looks", xtasks_or_skip() / POPOUT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    starts = {param.name: param.start for param in module.TASK.params}
+    return {name: {"words": appearance_words(starts[name])} for name in ("fix_look", "fix_act_look")}
+
+
+def test_the_screen_draws_the_panel_in_cm_with_each_circle_its_own(rig, tmp_path):
+    """The setting drawings design's §5.2, item 3, and the plan's "No average pixels-per-degree":
+    the panel is drawn in centimeters (its width and height over the drawing's one scale are the
+    viewport's), and **each circle is its own** -- the ring, each disc at its place on the ring
+    (`task.Array.positions`), each disc's window of its own radius, the fixation window and the
+    fixation point, each at its own center and of its own size, its points `demoscreen._circle`'s
+    for exactly that center and radius. So no two circles of one size share a radius in
+    centimeters unless they stand at one eccentricity: the fixation window made as wide as a disc's
+    window (1.5 degrees) is drawn smaller on the panel than each disc's, at 8 degrees out."""
+    from itertools import combinations
+
+    from wl_xcon.demoscreen import _circle, cm_of
+    from wl_xcon.geometry import on_circle_deg, polar_of_deg
+    from wl_xcon.viewport import viewports as viewports_of
+
+    _show(rig, _described(tmp_path, rows={"fix_window": {"value": 1.5}}))
+    page = rig.browser_page()
+    _task_tab(page)
+    _open_drawn(page, "fix_window")
+    drawn = _scaled(page)
+
+    vp = viewports_of(RIG, DIRECT)[0]
+    assert len(drawn["eyes"]) == 1, drawn["eyes"]
+    (eye,) = drawn["eyes"]
+    assert eye["eye"] == "both"
+    assert eye["panel"]["w"] / eye["s"] == pytest.approx(vp.width_px * vp.pitch_cm[0], abs=1e-6)
+    assert eye["panel"]["h"] / eye["s"] == pytest.approx(vp.height_px * vp.pitch_cm[1], abs=1e-6)
+    places = [on_circle_deg(0.0, 0.0, 8.0, 0.0 + 360.0 * i / 4) for i in range(4)]
+    want = {("ring", None): (0.0, 0.0, 8.0), ("window", None): (0.0, 0.0, 1.5),
+            ("look", None): (0.0, 0.0, 0.15)}
+    for at, (x, y) in enumerate(places):
+        want[("disc", at)] = (x, y, 0.5)
+        want[("disc-window", at)] = (x, y, 3.0 * 1.0 / 2.0)
+    circles = [item for item in eye["items"] if item["r"] is not None and item["force"] is None]
+    assert sorted(((one["what"], one["index"]) for one in circles), key=str) == sorted(want, key=str)
+    for one in circles:
+        assert (one["x"], one["y"], one["r"]) == pytest.approx(want[(one["what"], one["index"])], abs=1e-9)
+        assert len(one["loops"]) == 1, one["what"]
+        assert _same_points(eye, one["loops"][0], _circle(vp, one["x"], one["y"], one["r"])), one["what"]
+    lit = [one for one in circles if "sc-open" in (one["cls"] or "")]
+    assert [one["what"] for one in lit] == ["window"] and lit[0]["stroke"] == drawn["accent"]
+
+    def across(one) -> float:
+        cx, cy = cm_of(vp, one["x"], one["y"])
+        points = [_to_cm(eye, point) for point in one["loops"][0]]
+        return sum(((px - cx) ** 2 + (py - cy) ** 2) ** 0.5 for px, py in points) / len(points)
+
+    apart = 0
+    for a, b in combinations(circles, 2):
+        if abs(a["r"] - b["r"]) > 1e-12:
+            continue
+        if abs(polar_of_deg(a["x"], a["y"])[0] - polar_of_deg(b["x"], b["y"])[0]) < 1e-9:
+            assert across(a) == pytest.approx(across(b), abs=1e-9), (a["what"], b["what"])
+        else:
+            apart += 1
+            assert abs(across(a) - across(b)) > 1e-3, (a["what"], b["what"])
+    assert apart == 4, "the fixation window against each disc's window, at one size"
+
+
+def test_the_screen_labels_only_the_opened_dimension_along_the_widest_gap(rig, tmp_path):
+    """§5.7, rule 5: the screen labels only the opened setting's dimension, along the widest gap
+    between the discs: with five discs turned 30 degrees, the ring's distance a line from the
+    array's center to the ring at the middle of the first widest gap from the odd disc (30 + 36
+    degrees), a disc's size a line across the odd disc, square to the ring, and the count a label
+    in that gap with no line; each label its setting's name and its value as its box writes it, and
+    no other text is a dimension's."""
+    from wl_xcon import web
+    from wl_xcon.demoscreen import cm_of
+    from wl_xcon.geometry import on_circle_deg
+    from wl_xcon.viewport import viewports as viewports_of
+
+    made = _described(tmp_path, rows={"set_size": {"value": 5}, "array_rotation": {"value": 30.0}})
+    _show(rig, made)
+    page = rig.browser_page()
+    _task_tab(page)
+    vp = viewports_of(RIG, DIRECT)[0]
+    odd = on_circle_deg(0.0, 0.0, 8.0, 30.0)
+    cases = (
+        ("ring_radius", "Ring distance from center", 8, [(0.0, 0.0), on_circle_deg(0.0, 0.0, 8.0, 30.0 + 36.0)]),
+        ("disc_size", "Disc size", 1, [on_circle_deg(*odd, 0.5, 30.0 - 90), on_circle_deg(*odd, 0.5, 30.0 + 90)]),
+        ("set_size", "Number of discs", 5, None),
+    )
+    for name, label, value, ends in cases:
+        _open_drawn(page, name)
+        drawn = _scaled(page)
+        assert len(drawn["eyes"]) == 1, drawn["eyes"]
+        (eye,) = drawn["eyes"]
+        dims = [one for one in drawn["texts"] if one["dim"] is not None]
+        row = _row_of(made, name)
+        assert [(one["dim"], one["words"]) for one in dims] == [
+            (name, f"{label} {web._figure(row, value)}{' ' + row.unit if row.unit else ''}")], name
+        if ends is None:
+            assert eye["dims"] == [], name
+            continue
+        (line,) = eye["dims"]
+        assert line["dim"] == name
+        x1, y1, x2, y2 = line["line"]
+        for (px, py), (x, y) in zip(((x1, y1), (x2, y2)), ends):
+            assert _to_cm(eye, (px, py)) == pytest.approx(cm_of(vp, x, y), abs=1e-6), name
+
+
+def test_a_drawn_direction_is_a_band(rig, tmp_path):
+    """§5.2, item 3: a direction each trial draws (`array_rotation`, from 30 to 120 degrees here)
+    is a band around the ring, from the ring less half a disc to the ring plus half a disc, over
+    the draw's ends, lit while its setting is opened, with the discs at its least; a direction a
+    draft types (90) is a single line from the array's center past the odd disc, the band gone,
+    teal and dashed as a draft is, and the key says the value in force."""
+    from wl_xcon.demoscreen import cm_of
+    from wl_xcon.geometry import on_circle_deg
+    from wl_xcon.viewport import viewports as viewports_of
+
+    shape = {"shape": "uniform", "numbers": {"low": 30.0, "high": 120.0}, "values": [],
+             "weights": [], "by": "task"}
+    _show(rig, _described(tmp_path, rows={"array_rotation": {
+        "source": "draw", "shape": shape, "draw": "uniform from 30 to 120 deg"}}))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "array_rotation")
+    drawn = _scaled(page)
+    vp = viewports_of(RIG, DIRECT)[0]
+    assert len(drawn["eyes"]) == 1, drawn["eyes"]
+    (eye,) = drawn["eyes"]
+
+    (band,) = [one for one in eye["items"] if one["what"] == "band"]
+    assert band["band"] == "30 120" and "sc-open" in band["cls"]
+    assert [one for one in eye["items"] if one["what"] == "direction"] == []
+    (outline,) = band["loops"]
+    steps = len(outline) // 2 - 1
+    for at, turn, reach in ((0, 30.0, 8.5), (steps, 120.0, 8.5), (steps + 1, 120.0, 7.5),
+                            (len(outline) - 1, 30.0, 7.5)):
+        assert _to_cm(eye, outline[at]) == pytest.approx(
+            cm_of(vp, *on_circle_deg(0.0, 0.0, reach, turn)), abs=1e-6), at
+    (odd,) = [one for one in eye["items"] if one["what"] == "disc" and one["index"] == 0]
+    assert (odd["x"], odd["y"]) == pytest.approx(on_circle_deg(0.0, 0.0, 8.0, 30.0), abs=1e-9)
+
+    before = _pane_state(page)["drawn"]
+    page.fill('#params input[data-param="array_rotation"]', "90")
+    _until_drawn(page, "array_rotation", before)
+    drawn = _scaled(page)
+    assert len(drawn["eyes"]) == 1, drawn["eyes"]
+    (eye,) = drawn["eyes"]
+    assert [one for one in eye["items"] if one["what"] == "band"] == []
+    (aim,) = [one for one in eye["items"] if one["what"] == "direction"]
+    assert aim["direction"] == 90 and aim["cls"] == "draft" and aim["stroke"] == drawn["accent"]
+    x1, y1, x2, y2 = aim["line"]
+    assert _to_cm(eye, (x1, y1)) == pytest.approx((0.0, 0.0), abs=1e-6)
+    assert _to_cm(eye, (x2, y2)) == pytest.approx(cm_of(vp, *on_circle_deg(0.0, 0.0, 8.5, 90.0)), abs=1e-6)
+    assert any(key.startswith("in force") for key in drawn["keys"]), drawn["keys"]
+    assert rig.dispatch.seen == [], "typing sends nothing"
+
+
+def test_a_stereoscope_shows_both_eyes(rig, tmp_path):
+    """§5.2, item 3: through the stereoscope the screen shows both eyes, side by side as the panel
+    holds them, each its own viewport in centimeters (half the panel), each named under it, each
+    with what lies outside its field quiet; each eye's discs and windows where that eye sees them
+    (`screen._eyes`: the left eye's image moved right by the vergence offset, the right's left),
+    each circle `demoscreen._circle`'s on that eye's viewport."""
+    from wl_xcon.demoscreen import _circle
+    from wl_xcon.geometry import on_circle_deg
+    from wl_xcon.viewport import viewports as viewports_of
+
+    _show(rig, _described(tmp_path, description=_popout_description(tmp_path, STEREOSCOPE)))
+    page = rig.browser_page()
+    _task_tab(page)
+    _open_drawn(page, "set_size")
+    drawn = _scaled(page)
+
+    vps = viewports_of(RIG, STEREOSCOPE)
+    v = STEREOSCOPE.vergence_half_deg
+    assert v > 1.0
+    assert [eye["eye"] for eye in drawn["eyes"]] == ["left", "right"]
+    left, right = drawn["eyes"]
+    assert left["panel"]["x"] + left["panel"]["w"] == pytest.approx(right["panel"]["x"], abs=1e-6)
+    for eye, vp, shift in zip(drawn["eyes"], vps, (v, -v)):
+        assert eye["panel"]["w"] / eye["s"] == pytest.approx(vp.width_px * vp.pitch_cm[0], abs=1e-6)
+        assert eye["masks"] == ["field"], eye["eye"]
+        discs = [one for one in eye["items"] if one["what"] == "disc" and one["force"] is None]
+        assert len(discs) == 4
+        for one in discs:
+            x, y = on_circle_deg(0.0, 0.0, 8.0, 360.0 * one["index"] / 4)
+            assert (one["x"], one["y"]) == pytest.approx((x + shift, y), abs=1e-9), eye["eye"]
+            assert _same_points(eye, one["loops"][0], _circle(vp, one["x"], one["y"], one["r"]))
+        (fix_window,) = [one for one in eye["items"] if one["what"] == "window"]
+        assert (fix_window["x"], fix_window["y"]) == pytest.approx((0.0 + shift, 0.0), abs=1e-9)
+        (named,) = [one for one in drawn["texts"] if one["eye"] == eye["eye"]]
+        assert named["words"] == f"{eye['eye']} eye"
+        assert eye["panel"]["x"] <= named["x"] and named["x"] + named["w"] <= eye["panel"]["x"] + eye["panel"]["w"]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+
+
+def test_the_fixation_close_up_shows_both_looks_with_a_1_degree_bar(rig, tmp_path):
+    """§5.2, item 4: the fixation point's two looks side by side -- its hold look, a disc, and its
+    look at the go, a ring -- each magnified at true angle: its outline `demoscreen._circle`'s at
+    its own place (a ring's outer and inner circles) at one magnification, on the screen's
+    background, with a scale bar the length 1 degree of true angle is at the look's place
+    (`cm_of` of half a degree either side), labeled; each titled by its setting; the opened look
+    lit; each filled with the swatch `wlx serve` answers for it (`GET /look-preview`), and the key
+    says the colors are approximate."""
+    from wl_xcon import web
+    from wl_xcon.demoscreen import _circle, cm_of
+    from wl_xcon.geometry import on_circle_deg
+    from wl_xcon.serve import look_preview
+    from wl_xcon.viewport import viewports as viewports_of
+
+    _show(rig, _described(tmp_path, rows=_started_looks()))
+    page = rig.browser_page()
+    _task_tab(page)
+    _open_drawn(page, "fix_size")
+    _until(page, "(() => { const look = document.querySelector('#params .drawings figure[data-kind=\"fixation\"] "
+                 "g.fx[data-look=\"fix_look\"] path.fx-look'); return !!look && look.hasAttribute('data-srgb'); })()")
+    drawn = _scaled(page, "fixation")
+
+    vp = viewports_of(RIG, DIRECT)[0]
+    hold, act = drawn["looks"]
+    assert (hold["look"], hold["shape"], act["look"], act["shape"]) == ("fix_look", "disc", "fix_act_look", "ring")
+    assert hold["ground"]["x"] + hold["ground"]["w"] < act["ground"]["x"], "side by side"
+    assert hold["m"] == act["m"] and hold["m"] > 0
+    degree = cm_of(vp, *on_circle_deg(0.0, 0.0, 0.5, 0.0))[0] - cm_of(vp, *on_circle_deg(0.0, 0.0, 0.5, 180.0))[0]
+    for look, circles in ((hold, [0.15]), (act, [0.15, 0.075])):
+        x1, _, x2, _ = look["bar"]
+        assert (x2 - x1) / look["m"] == pytest.approx(degree, abs=1e-9)
+        assert len(look["outline"]) == len(circles)
+        for loop, radius in zip(look["outline"], circles):
+            got = [((px - look["cx"]) / look["m"], (look["cy"] - py) / look["m"]) for px, py in loop]
+            want = _circle(vp, 0.0, 0.0, radius)
+            assert len(got) == len(want) and all(abs(a - b) <= 1e-9 for p, q in zip(got, want)
+                                                 for a, b in zip(p, q)), (look["look"], radius)
+    assert "fx-open" in hold["cls"] and hold["stroke"] == drawn["accent"] and "fx-open" not in act["cls"]
+    assert [one["words"] for one in drawn["texts"] if one["bar"]] == [web.DRAWING_WORDS["fixation"]["degree"]] * 2
+    assert [one["words"] for one in drawn["texts"] if one["title"]] == ["Fixation point shape", "Fixation shape at go"]
+    snapshot = rig.hub.snapshot(on_box=False, stale_after_s=5.0)[0]
+    _, answer = look_preview(snapshot, {"set": ["isohue"], "color": ["blue"], "saturation": ["0"],
+                                        "luminance": ["40"]})
+    assert hold["srgb"] == answer["srgb"]
+    assert web.COLOR_APPROXIMATE in drawn["keys"]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+
+
+def test_a_saturation_draft_asks_once_and_says_approximate(rig, tmp_path):
+    """The plan's Call 12: a look's color at a saturation is asked of `wlx serve`
+    (`GET /look-preview`), which writes nothing: once typing has stopped for `ASK_QUIET_MS`, one ask
+    in flight, each answer kept by its query. Opened, the close-up asks once for the two looks'
+    one color; a draft typed "5" then "50" within a quiet interval asks once more, for 50%, never
+    for 5%; the hold look is filled with that answer's swatch; drawing it again asks nothing; the
+    key says the colors are approximate; and nothing is sent."""
+    from wl_xcon import web
+    from wl_xcon.serve import look_preview
+
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    asked = []
+    page.on("request", lambda request: asked.append(request.url) if "/look-preview" in request.url else None)
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "fix_saturation")
+    filled = ("(srgb) => { const look = document.querySelector('#params .drawings figure[data-kind=\"fixation\"] "
+              "g.fx[data-look=\"fix_look\"] path.fx-look'); return !!look && look.getAttribute('data-srgb') === srgb; }")
+    snapshot = rig.hub.snapshot(on_box=False, stale_after_s=5.0)[0]
+    query = {"set": ["isohue"], "color": ["blue"], "luminance": ["40"]}
+    at_zero = look_preview(snapshot, {**query, "saturation": ["0"]})[1]["srgb"]
+    at_half = look_preview(snapshot, {**query, "saturation": ["0.5"]})[1]["srgb"]
+    assert at_zero != at_half
+    page.wait_for_function(filled, arg=at_zero, timeout=WAIT_S * 1000)
+    assert len(asked) == 1 and "saturation=0&" in asked[0], asked
+
+    page.evaluate("""() => new Promise((done) => {
+        const input = document.querySelector('#params .box[data-card="fix_saturation"] input[data-param="fix_saturation"]');
+        input.focus();
+        input.value = '5';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+        requestAnimationFrame(() => requestAnimationFrame(() => {
+          input.value = '50';
+          input.dispatchEvent(new Event('input', { bubbles: true }));
+          done(true);
+        }));
+    })""")
+    page.wait_for_function(filled, arg=at_half, timeout=WAIT_S * 1000)
+    page.wait_for_timeout(900)
+    _frames_pass(page, 4)
+    later = asked[1:]
+    assert len(later) == 1 and "saturation=0.5&" in later[0], asked
+    assert not any("saturation=0.05&" in url for url in asked)
+    drawn = _scaled(page, "fixation")
+    assert web.COLOR_APPROXIMATE in drawn["keys"]
+    assert any(key.startswith("in force") for key in drawn["keys"]), drawn["keys"]
+    page.set_viewport_size({"width": 1280, "height": 800})
+    page.wait_for_timeout(900)
+    assert len(asked) == 2, "an answer is kept by its query"
+    assert rig.dispatch.seen == [], "typing sends nothing"

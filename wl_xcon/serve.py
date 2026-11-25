@@ -934,6 +934,83 @@ def color_preview(frame, query: dict) -> tuple[int, dict]:
     return 200, {"x": x, "y": y, "srgb": srgb, "in_srgb": inside, "said": said}
 
 
+#: The query fields `GET /look-preview` reads, each given once.
+_LOOK_FIELDS = ("set", "color", "saturation", "luminance")
+#: **At most 8 fields** (TSK-75: a fixed number says its reason): any viewer may ask for a look's
+#: swatch, so the parse is bounded rather than left to the query's length, as a new color's preview
+#: is; a well-formed one names four (`_LOOK_FIELDS`), and 8 is twice that, a margin (the setting
+#: drawings plan's Task 9, the builder's).
+LOOK_PREVIEW_FIELDS = 8
+
+
+def look_preview(frame, query: dict) -> tuple[int, dict]:
+    """**`GET /look-preview`'s answer** (the setting drawings design's §5.2, item 4; its plan's Call
+    12): a look's swatch, which the page's fixation close-up fills each look with -- hue `color` of
+    the color set the latest frame's cards describe by `set` (`_frame_sets`), at `saturation` (its
+    CAM16-UCS chroma scaled at a fixed hue, 0 the set's gray to 1 the color) and `luminance` cd/m²
+    of macaque luminance, each a query field given once -- computed as the rig computes that light
+    on the sRGB standard (`photometry.colorset_xyz`, the set realized at that luminance and the
+    light moved toward the set's apex where the standard cannot show it, its luminance held), so a
+    page needs no CAM16 of its own. `{"srgb", "in_srgb", "said"}`: the swatch's `#rrggbb`
+    (`photometry.srgb_hex`); whether the standard shows it as asked, nothing moved; and a
+    sentence, ending as `color_preview`'s does, approximate on any screen not measured. **Refused**
+    (400, `srgb` and `in_srgb` `None` and `said` why) for a field missing, given twice, not taken,
+    or holding no finite number, or a set or color the frame does not describe, or a light the
+    rig's own arithmetic refuses (a saturation outside 0 to 1). It writes nothing, so any viewer
+    may ask, as for a new color's preview."""
+    from wl_xcon.photometry import (SRGB, ColorSet, ColorSetLight, colorset_xy, colorset_xyz,
+                                    realized, srgb_hex)
+
+    def refused(why: str) -> tuple[int, dict]:
+        return 400, {"srgb": None, "in_srgb": None, "said": why}
+
+    if any(len(values) != 1 for values in query.values()):
+        return refused("each field of a look preview is given once")
+    missing = [key for key in _LOOK_FIELDS if key not in query]
+    if missing:
+        return refused(f"a look preview names its {' and '.join(missing)}")
+    extra = sorted(set(query) - set(_LOOK_FIELDS))
+    if extra:
+        return refused(f"a look preview takes set, color, saturation and luminance, not "
+                       f"{', '.join(extra)}")
+    given = {key: values[0] for key, values in query.items()}
+    numbers = {}
+    for key in ("saturation", "luminance"):
+        try:
+            number = float(given[key])
+        except ValueError:
+            return refused(f"a look's {key} is {given[key]!r}, not a number")
+        if not math.isfinite(number):
+            return refused(f"a look's {key} is {given[key]!r}, not a finite number")
+        numbers[key] = number
+    named, hue = given["set"], given["color"]
+    described = _frame_sets(frame).get(named)
+    if described is None:
+        return refused(f"the latest frame describes no color set {named!r}")
+    if hue not in described.colors:
+        return refused(f"color set {named!r}, as the latest frame describes it, has no color "
+                       f"{hue!r}")
+    saturation, luminance = numbers["saturation"], numbers["luminance"]
+    try:
+        colorset = ColorSet(name=described.name, colors=dict(described.colors),
+                            apex=described.apex, luminance_cd_m2=described.luminance_cd_m2,
+                            design=described.design)
+        light = ColorSetLight(colorset, hue, luminance=luminance, saturation=saturation)
+        xyz = colorset_xyz(light, SRGB)
+        (x, y), moved = colorset_xy(light, SRGB)
+        whole = realized(colorset, SRGB, light.at()).desaturation
+        srgb = srgb_hex(xyz)
+    except (ValueError, KeyError, TypeError, ZeroDivisionError) as why:
+        return refused(str(why))
+    inside = moved == 0.0 and whole == 0.0
+    outside = "" if inside else (", moved toward the set's gray to fit the sRGB standard at that "
+                                 "luminance, as a panel like it shows it")
+    said = (f"{hue} in {named} at saturation {saturation:g} and {luminance:g} cd/m\u00b2: "
+            f"x {x:.5f}, y {y:.5f}{outside}; the swatch is approximate: this screen is not "
+            f"measured")
+    return 200, {"srgb": srgb, "in_srgb": inside, "said": said}
+
+
 def parse_command(data: object, actor: Member | None = None):
     """One `POST /commands` body -- a JSON object with a `kind` and the person's
     name, `by` -- as what `Server.dispatch` sends: a `link` command, a `MarkSignal`
@@ -1998,8 +2075,12 @@ def make_handler(
                 # A new color's preview (the console settings build's Task 8): it writes nothing,
                 # so any viewer may ask, and its fields are its query string.
                 self._color_preview()
+            elif path == "/look-preview":
+                # A look's swatch (the setting drawings build's Task 9), as a new color's preview:
+                # it writes nothing, so any viewer may ask, and its fields are its query string.
+                self._look_preview()
             elif "?" in self.path:
-                self._refuse_method()  # only the page and a preview take a query string
+                self._refuse_method()  # only the page and the previews take a query string
             elif path == "/events":
                 self._events()
             elif path == "/health":
@@ -2034,6 +2115,24 @@ def make_handler(
                                      "said": "a color preview takes at most 16 fields"}
             else:
                 code, answer = color_preview(latest, query)
+            self._send_json(code, answer)
+
+        def _look_preview(self) -> None:
+            """`look_preview` on the latest frame, its fields the query string's, at most
+            `LOOK_PREVIEW_FIELDS`."""
+            from urllib.parse import parse_qs, urlsplit
+
+            latest, _ = self._hub.snapshot(on_box=on_box(self.client_address[0]),
+                                           stale_after_s=self._stale_after_s)
+            try:
+                query = parse_qs(urlsplit(self.path).query, keep_blank_values=True,
+                                 max_num_fields=LOOK_PREVIEW_FIELDS)
+            except ValueError:
+                code, answer = 400, {"srgb": None, "in_srgb": None,
+                                     "said": f"a look preview takes at most {LOOK_PREVIEW_FIELDS} "
+                                             f"fields"}
+            else:
+                code, answer = look_preview(latest, query)
             self._send_json(code, answer)
 
         def _font(self, font) -> None:
