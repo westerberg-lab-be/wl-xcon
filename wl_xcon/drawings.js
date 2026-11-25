@@ -595,6 +595,9 @@ var WLX_DRAWINGS = (function () {
   // at most FAR times the trial's own, past that behind an axis break, BREAK px wide, with STUB px
   // of what lies beyond it; and the hatching's pitch.
   var BAR_H = 18;
+  // Every drawing's side margin: nothing it writes stands flush with its sides, where it would read
+  // as cut at the pane's edge.
+  var INSET = CLEAR;
   var BLANK_H = 10;
   var STRIP_H = 8;
   var TICK = 5;
@@ -749,8 +752,8 @@ var WLX_DRAWINGS = (function () {
     var drafted = (ctx.drafted || []).indexOf(want) !== -1;
     var made = ctx.merged;
     var W = ctx.width;
-    var L = 1;
-    var R = W - 1;
+    var L = INSET;
+    var R = W - INSET;
     var key = [];
 
     // The states, in seconds from the trial's start; a state that holds no number is drawn a
@@ -896,7 +899,7 @@ var WLX_DRAWINGS = (function () {
     // leaves out the fewest words, the focused and zero-length ones counting most, then the
     // lowest; then the drawing moved up to its highest label.
     var BASE = 1000;
-    var reach = { x0: 0, x1: W, y0: BASE - 12 * (lineH + CLEAR), y1: BASE - 1 };
+    var reach = { x0: L, x1: R, y0: BASE - 12 * (lineH + CLEAR), y1: BASE - 1 };
     var orders = [["limit", "focus", "name", "zero", "marks"], ["limit", "focus", "zero", "name", "marks"],
                   ["limit", "focus", "zero", "name", "marks"], ["limit", "focus", "marks", "zero", "name"],
                   ["limit", "focus", "marks", "zero", "name"]];
@@ -924,7 +927,7 @@ var WLX_DRAWINGS = (function () {
     var barTop = BASE - best.top + 1;
     var barBottom = barTop + BAR_H;
     var items = upper(barTop, chipped, best.order);
-    var spots = place(sizedOf(items), { x0: 0, x1: W, y0: 0, y1: barTop - 1 }, options);
+    var spots = place(sizedOf(items), { x0: L, x1: R, y0: 0, y1: barTop - 1 }, options);
     // The numbers, left to right: every label drawn as a marker, every name in its segment.
     var numbered = [];
     spots.forEach(function (spot, at) {
@@ -1054,7 +1057,7 @@ var WLX_DRAWINGS = (function () {
     var numberTop = axisY + AXIS_TICK + 1;
     var numberBottom = axisY + AXIS_TICK;
     var clears = function (box, last) {
-      return box.x0 >= 0 && box.x1 <= W && (!last || box.x0 >= last.x1 + CLEAR) &&
+      return box.x0 >= L && box.x1 <= R && (!last || box.x0 >= last.x1 + CLEAR) &&
         !drops.some(function (dropX) { return dropX >= box.x0 - 3 && dropX <= box.x1 + 3; });
     };
     var numbers = [];
@@ -1063,7 +1066,7 @@ var WLX_DRAWINGS = (function () {
       ctx.shape("line", { x1: tx, y1: axisY, x2: tx, y2: axisY + AXIS_TICK }, "hair");
       var text = figure(n * step, { step: step });
       var size = ctx.measure(text, "num");
-      var left = clamp(tx - size.w / 2, 0, W - size.w);
+      var left = clamp(tx - size.w / 2, L, R - size.w);
       var box = boxAt(left, numberTop, size.w, size.h);
       if (clears(box, numbers[numbers.length - 1])) { numbers.push({ text: text, x: tx, x0: box.x0, x1: box.x1 }); }
     }
@@ -1072,7 +1075,7 @@ var WLX_DRAWINGS = (function () {
     if (lastShown) {
       var unit = lastShown.text + " " + words.seconds;
       var wide = ctx.measure(unit, "num");
-      var at = clamp(lastShown.x - wide.w / 2, 0, W - wide.w);
+      var at = clamp(lastShown.x - wide.w / 2, L, R - wide.w);
       if (clears(boxAt(at, numberTop, wide.w, wide.h), numbers[numbers.length - 2])) {
         numbers[numbers.length - 1] = { text: unit, x: lastShown.x, x0: at, x1: at + wide.w };
       }
@@ -1137,7 +1140,7 @@ var WLX_DRAWINGS = (function () {
   // error is numbered at its drops and its words a row, numbered.
   function drawErrors(ctx, errors, barBottom, top, want) {
     if (!errors.length) { return top - ROW_GAP; }
-    var W = ctx.width;
+    var W = ctx.width - INSET;
     var most = function (error) { return Math.max.apply(null, error.xs); };
     var least = function (error) { return Math.min.apply(null, error.xs); };
     errors.sort(function (a, b) { return most(a) - most(b); });
@@ -1147,22 +1150,22 @@ var WLX_DRAWINGS = (function () {
                states: error.steps.map(function (step) { return step.state; }).join(" ") };
     });
     var fits = rows.every(function (row, at) {
-      if (1 + row.w > W) { return false; }
-      if (row.error.xs.length > 1 && least(row.error) <= 1 + row.w - 1) { return false; }
-      var reach = Math.max(1 + row.w, most(row.error));
+      if (INSET + row.w > W) { return false; }
+      if (row.error.xs.length > 1 && least(row.error) <= INSET + row.w - 1) { return false; }
+      var reach = Math.max(INSET + row.w, most(row.error));
       return rows.slice(at + 1).every(function (deeper) { return least(deeper.error) > reach + CLEAR; });
     });
     var open = errors.some(function (error) { return error.then === want; });
     var cls = "drop" + (open ? " open" : "");
     if (fits) {
       rows.forEach(function (row) {
-        var made = ctx.text(1, row.y, row.error.words, open ? "ink" : "");
+        var made = ctx.text(INSET, row.y, row.error.words, open ? "ink" : "");
         made.setAttribute("data-error", row.states);
         var middle = row.y + row.h / 2;
         var far = most(row.error);
-        if (least(row.error) > 1 + row.w - 1) {
+        if (least(row.error) > INSET + row.w - 1) {
           var d = row.error.xs.map(function (dropX) { return "M " + dropX + " " + barBottom + " V " + middle; }).join(" ");
-          ctx.shape("path", { d: d + " M " + far + " " + middle + " H " + Math.min(far, 1 + row.w + 3),
+          ctx.shape("path", { d: d + " M " + far + " " + middle + " H " + Math.min(far, INSET + row.w + 3),
                               "data-error": row.states }, cls);
         } else {
           var on = ctx.shape("line", { x1: far, y1: barBottom, x2: far, y2: row.y, "data-error": row.states },
@@ -1181,14 +1184,14 @@ var WLX_DRAWINGS = (function () {
       var size = ctx.measure(number, "marker");
       row.error.xs.forEach(function (dropX) {
         ctx.shape("line", { x1: dropX, y1: barBottom, x2: dropX, y2: numbersY, "data-error": row.states }, cls);
-        ctx.text(clamp(dropX - size.w / 2, 0, W - size.w), numbersY + 1, number, "marker");
+        ctx.text(clamp(dropX - size.w / 2, INSET, W - size.w), numbersY + 1, number, "marker");
       });
     });
     var y = numbersY + digit.h + ROW_GAP;
     rows.forEach(function (row, at) {
       var listed = String(counted + at + 1) + "  " + row.error.words;
       var size = ctx.measure(listed, "");
-      var made = ctx.text(1, y, listed, open ? "ink" : "");
+      var made = ctx.text(INSET, y, listed, open ? "ink" : "");
       made.setAttribute("data-error", row.states);
       y += size.h + ROW_GAP;
     });
@@ -1199,23 +1202,23 @@ var WLX_DRAWINGS = (function () {
   function drawBlank(ctx, ref, seconds, x, axis, plotEnd, R, top, drafted, key) {
     var words = labelOf(ctx, ref) + " " + said(ctx, seconds, ref);
     var size = ctx.measure(words, "strong");
-    var label = ctx.text(1, top, words, "strong");
+    var label = ctx.text(INSET, top, words, "strong");
     label.setAttribute("data-blank", ref);
     var y = top + size.h + 3;
     var tall = BLANK_H;
     if (seconds > axis) {
-      ctx.shape("rect", { x: 1, y: y, width: Math.max(0, plotEnd - 1), height: tall, "data-blank": ref }, "seg open");
+      ctx.shape("rect", { x: INSET, y: y, width: Math.max(0, plotEnd - INSET), height: tall, "data-blank": ref }, "seg open");
       breakAt(ctx, plotEnd + BREAK / 2 - 2, y + tall / 2, tall / 2 + 3);
       ctx.shape("rect", { x: plotEnd + BREAK, y: y, width: Math.max(0, R - plotEnd - BREAK), height: tall,
                           "data-blank": ref }, "seg open");
     } else {
-      ctx.shape("rect", { x: 1, y: y, width: Math.max(0, x(seconds) - 1), height: tall, "data-blank": ref }, "seg open");
+      ctx.shape("rect", { x: INSET, y: y, width: Math.max(0, x(seconds) - INSET), height: tall, "data-blank": ref }, "seg open");
     }
     if (drafted) {
       var was = numberIn(ref, ctx.inForce);
       if (was !== null) {
         var to = was > axis ? R : x(was);
-        ctx.shape("rect", { x: 1, y: y, width: Math.max(0, to - 1), height: tall, "data-force": ref }, "force");
+        ctx.shape("rect", { x: INSET, y: y, width: Math.max(0, to - INSET), height: tall, "data-force": ref }, "force");
         key.push({ swatch: "force", words: ctx.words.timeline.in_force + " " + said(ctx, was, ref) });
       }
     }
@@ -1234,7 +1237,7 @@ var WLX_DRAWINGS = (function () {
       var open = ref === want;
       var words = labelOf(ctx, ref) + " " + (value === null ? figure(null) : said(ctx, value, ref));
       var size = ctx.measure(words, open ? "strong" : "");
-      var label = ctx.text(1, y, words, open ? "strong" : "");
+      var label = ctx.text(INSET, y, words, open ? "strong" : "");
       label.setAttribute("data-grace", ref);
       var rowY = y + size.h + 4;
       holds.forEach(function (step) {
@@ -1248,8 +1251,8 @@ var WLX_DRAWINGS = (function () {
           ctx.shape("line", { x1: centre, y1: rowY - 2, x2: centre, y2: rowY + STRIP_H + 2, "data-grace": ref,
                               "data-state": step.state }, "tick" + (open ? " open" : ""));
         } else {
-          ctx.shape("rect", { x: clamp(centre - length / 2, x(0), Math.max(x(0), ctx.width - 1 - length)), y: rowY,
-                              width: Math.min(length, ctx.width - 1 - x(0)), height: STRIP_H, "data-grace": ref,
+          ctx.shape("rect", { x: clamp(centre - length / 2, x(0), Math.max(x(0), ctx.width - INSET - length)), y: rowY,
+                              width: Math.min(length, ctx.width - INSET - x(0)), height: STRIP_H, "data-grace": ref,
                               "data-state": step.state }, "gap" + (open ? " open" : ""));
         }
       });
@@ -1274,8 +1277,8 @@ var WLX_DRAWINGS = (function () {
     var shown = profile(shape);
     if (!shown.density.length) { return { height: 0, reads: [name] }; }
     var W = ctx.width;
-    var L = 1;
-    var R = W - 1;
+    var L = INSET;
+    var R = W - INSET;
     var count = shown.density.length;
     var discrete = shown.edges.length === count;
     var slot = (R - L) / count;

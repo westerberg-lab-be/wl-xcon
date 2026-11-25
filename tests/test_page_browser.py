@@ -6872,7 +6872,8 @@ def _task_tab(page) -> None:
 
 #: **What breaks the polish rules in a settings tab's pane** (the setting drawings design's §5.7;
 #: the plan's Global Constraints, "Polished visuals"), JS evaluated in the page on a root
-#: (`#params` or `#training-params`): every SVG `text` overlapping another, leaving its `svg`, the
+#: (`#params` or `#training-params`): every SVG `text` overlapping another, leaving its `svg` or
+#: within 1.5 px of its left or right side (flush text reads as cut at the pane's edge), leaving the
 #: pane or the editor (`.editing`), under 11 px, or whose leader (`line.leader`, matched to its
 #: label by `data-label`) does not end on it; and the page scrolling sideways. Each as words. The
 #: drawing tasks' polish test (`test_drawings_never_overlap_or_leave`) runs it on every pane.
@@ -6884,6 +6885,8 @@ _DRAWING_OVERLAPS = """(root) => {
     const rect = (node) => node.getBoundingClientRect();
     const past = (inner, outer) => inner.left < outer.left - 0.5 || inner.right > outer.right + 0.5 ||
       inner.top < outer.top - 0.5 || inner.bottom > outer.bottom + 0.5;
+    // Text flush with a drawing's side reads as cut at the pane's edge: it keeps this much clear.
+    const SIDE = 1.5;
     const meet = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 &&
       a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
     const said = (text) => {
@@ -6896,7 +6899,11 @@ _DRAWING_OVERLAPS = """(root) => {
       const box = rect(text);
       const size = parseFloat(getComputedStyle(text).fontSize);
       if (size < 11) { found.push(said(text) + ' is ' + size + ' px'); }
-      if (past(box, rect(text.ownerSVGElement))) { found.push(said(text) + ' leaves its drawing'); }
+      const drawing = rect(text.ownerSVGElement);
+      if (past(box, drawing)) { found.push(said(text) + ' leaves its drawing'); }
+      else if (box.left < drawing.left + SIDE || box.right > drawing.right - SIDE) {
+        found.push(said(text) + ' touches a side of its drawing');
+      }
       if (past(box, rect(pane))) { found.push(said(text) + ' leaves the pane'); }
       if (past(box, rect(editor))) { found.push(said(text) + ' leaves the editor'); }
       for (let other = at + 1; other < texts.length; other += 1) {
