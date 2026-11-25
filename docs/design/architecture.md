@@ -93,8 +93,8 @@ it against the plan's rule (Call 2: at most 64 KiB of msgpack and 1 ms added to 
 of the pop-out frame's `link.encode` plus `link.decode`, both engineering defaults) in direct view
 and through the stereoscope, and both passed; the numbers are in
 `docs/measurements/dev-machine/2026-11-24-drawings-size/` (a dev machine, not a rig). So no key and
-fetch was built. `taskd.Session` makes the description at the first `_publish` after a run starts,
-between trials, from the run's task with its spec's viewports (`SessionSpec.viewports`, which
+fetch was built. `taskd.Session` makes the description at the first `_publish` after a run starts
+-- the run's first boundary, before trial 0, between runs, never in a trial -- from the run's task with its spec's viewports (`SessionSpec.viewports`, which
 `Service._build` and `wlx run` take from the rig file they load) and keeps it by the task's identity
 and the viewports. One that raises leaves `None` on every frame and puts one `warning` on the changes
 feed for the task's file, and the run goes on. `wlx serve` renders it as the `drawings` fragment,
@@ -119,7 +119,13 @@ build's later tasks (the setting drawings plan's Tasks 8 to 11); until then each
 empty, its caption alone. **The screen to scale and the fixation close-up** (Task 9) draw every
 position `D·tan` per axis and every disc, window and ring as a true-angle circle of its own size
 about its own place, by JS ports of `demoscreen.cm_of`, `degrees_of` and `_circle` and
-`geometry.on_circle_deg` held to Python on a grid in both engines; no average pixels-per-degree. A
+`geometry.on_circle_deg` held to Python on a grid in both engines; no average pixels-per-degree.
+Through the stereoscope each eye's half draws what that eye sees, its images the vergence offset
+away, read from the screen's own `vergence_half_deg` (a rig number, as the viewports are; never from
+one stimulus's estimate relation, the whole-build review's M3); a window seen by one eye is drawn
+where the rig scores that eye, its center the vergence offset away (M2), and one both eyes are
+scored in about each eye's image of what it is on, which the demo screen draws at the cyclopean
+center instead (XC-564, with XC-005). A
 look's color at a saturation is CAM16-UCS arithmetic the page does not hold, so the page asks `wlx
 serve` for its swatch, `GET /look-preview` (`serve.look_preview`: the light as the rig computes it on
 the sRGB standard), which writes nothing and any viewer may ask, as `/color-preview` is, once the
@@ -135,7 +141,10 @@ its Python in both engines: `WLX_DRAWINGS.needed`, the least right answers of a 
 by the scheduler's own comparison (`Scheduler._met_up`, called in the test), and
 `WLX_DRAWINGS.levels`, `task.Steps.levels` to the last bit. Which staircase levels are whole is read
 from the description's arrays (`check._whole_numbers`' rule); the opened box's settings reach the
-kinds as `members`, so a group opened with no field focused lights its own part.
+kinds as `members`, so a group opened with no field focused lights its own part. Shares asked
+past 100 are drawn as the rig draws them (`check.IN_PROPORTION`; the whole-build review's I2): the
+hundred cells each kind's `value / total` of them, by largest remainder, and what was asked past 100
+as outlined cells of no kind beyond the grid, keyed "asked past 100", never lit by an opened share.
 **The estimate** (Task 12; the design's §5.5, the PI's "Layout only") is a JavaScript copy, in the
 page, of the layout checks alone: `WLX_DRAWINGS.estimate(desc, values)` reads the description's
 `estimate` relations at a value for every setting (a draw at its ends) and gives each finding by the
@@ -150,7 +159,10 @@ rig judging only while paused, it is all the page shows.
 /color-preview` and `GET /look-preview` as the paths that write nothing: any page this console serves
 may ask -- no sign-in and no `may_write`, so a LAN viewer and the https page unsigned may -- but only
 the console's own page (`Origin` and JSON, `_own_page`, else `FROM_THE_PAGE`), past the `Host` check
-and `BODY_LIMIT`. Its body is exactly `{asker, seq, changes}` (`serve.parse_draft`, built by
+and `BODY_LIMIT`. **That a page needs no sign-in to ask is the design's** ("any page showing the
+settings may ask"; the whole-build review's M6, accepted): a LAN client forging `Origin` with fresh
+askers can push a page's ask out of the rig's `JUDGE_ASKERS` places, so that page's words may never
+come, but it reaches nothing written; the page then keeps its estimate and asks again. Its body is exactly `{asker, seq, changes}` (`serve.parse_draft`, built by
 `link._command_from`, so the rig's rules check it), sent as a `link.Judge` to the rig's command
 endpoint on **a draft thread with a REQ socket of its own** (`Server._drafts`, `DRAFT_QUEUE_DEPTH`),
 not the command thread's: a REQ socket holds a request until the rig acknowledges it at its next
@@ -163,7 +175,8 @@ The page (`askRig`, `rigHeard`) asks with its own `asker` (16 hex digits from
 cannot send, no ceiling's), its count `seq` raised by each change and by a new description, one ask
 out at a time and the newest asked as each answer comes, and asks again after `REASK_MS` (a display
 choice) when no answer came -- the rig drops the oldest of more than `taskd.JUDGE_ASKERS` waiting --
-or the answer was `paused-only` or `no-run`. Another page's answer, one from before a new
+or the answer was `paused-only` or `no-run`; a draft `wlx serve` refuses outright (400, 403 or 413)
+is never asked again, the estimate standing (M5). Another page's answer, one from before a new
 description, and one older than the answer shown are dropped. An answer to the newest draft replaces
 the estimate's lines, its "checked" and "does not judge" lines too; meanwhile "checking…" stands
 under the estimate, an older draft's answer quiet beneath it, "(before your last edit)";

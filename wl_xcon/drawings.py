@@ -658,8 +658,12 @@ def _screen(task: Task, viewports, geometry: Geometry) -> dict:
                          "eye": window.eye}
             if entry not in windows:
                 windows.append(entry)
+    # The stereoscope's vergence offset, a rig number as the viewports are (the whole-build
+    # review's M3): each eye's image of a stimulus is shifted by it (`screen._eyes`), whatever the
+    # estimate's relations say of any one stimulus; 0 in direct view, `None` where it cannot be read.
     return {"viewports": screen_viewports, "background": _background(task.trial),
-            "stimuli": list(stimuli.values()), "windows": windows}
+            "stimuli": list(stimuli.values()), "windows": windows,
+            "vergence_half_deg": _vergence(geometry)}
 
 
 def _looks(task: Task, declared: dict) -> dict:

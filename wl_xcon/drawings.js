@@ -1473,17 +1473,13 @@ var WLX_DRAWINGS = (function () {
   }
   // Whether `vp`'s eye sees what is shown to `eye`.
   function seenBy(vp, eye) { return vp.eye === "both" || !eye || eye === "both" || eye === vp.eye; }
-  // The stereoscope's vergence offset for `eye`, a rig number the description's layout relations
-  // carry (drawings.relations' `shift_deg`); 0 in direct view.
+  // The stereoscope's vergence offset for an eye's half, a rig number the screen carries
+  // (drawings._screen's `vergence_half_deg`, the whole-build review's M3), never one stimulus's
+  // relation; 0 in direct view and where the screen holds none.
   function vergenceOf(ctx, eye) {
-    var relations = ctx.desc && ctx.desc.estimate && ctx.desc.estimate.relations ? ctx.desc.estimate.relations : [];
-    for (var at = 0; at < relations.length; at += 1) {
-      var one = relations[at];
-      if (one && one.code === "stimulus-off-screen" && one.eye === eye && finiteNumber(one.shift_deg)) {
-        return one.shift_deg;
-      }
-    }
-    return 0;
+    var screen = ctx.desc && ctx.desc.screen ? ctx.desc.screen : {};
+    if ((eye !== "left" && eye !== "right") || !finiteNumber(screen.vergence_half_deg)) { return 0; }
+    return screen.vergence_half_deg;
   }
   // **Where `vp`'s eye sees a direction x** (screen._eyes): the left eye's image at x - d/2 + v,
   // the right's at x + d/2 - v, d the disparity, v the vergence offset; x itself in direct view.
@@ -1739,7 +1735,11 @@ var WLX_DRAWINGS = (function () {
       var at = pairIn(window_.at, made);
       var radius = numberIn(window_.radius, made);
       if (!at || radius === null) { return; }
-      var shown = typeof window_.on === "string" && own(disparities, window_.on) ? disparities[window_.on] : 0;
+      // A window both eyes are scored in is drawn about each eye's image of what it is on; one
+      // seen by one eye is drawn where the rig scores that eye, its center the vergence offset
+      // away and no disparity (gaze.py; the whole-build review's M2).
+      var oneEyed = window_.eye === "left" || window_.eye === "right";
+      var shown = !oneEyed && typeof window_.on === "string" && own(disparities, window_.on) ? disparities[window_.on] : 0;
       var x = eyeX(ctx, vp, at[0], shown, made);
       items.push({ what: "window", name: window_.name, marks: [window_.radius],
                    loops: [circle(vp, x, at[1], Math.abs(radius))], x: x, y: at[1], r: Math.abs(radius) });
@@ -2657,13 +2657,34 @@ var WLX_DRAWINGS = (function () {
     });
     var total = shares.reduce(function (sum, share) { return sum + share.value; }, 0);
     var cells = [];
-    var reached = 0;
-    shares.forEach(function (share, index) {
-      var from = Math.round(reached);
-      reached += share.value;
-      var to = Math.min(Math.round(reached), GRID * GRID + MOST_OVER);
-      for (var at = from; at < to; at += 1) { cells.push(index); }
-    });
+    var overCount = 0;
+    if (total > GRID * GRID) {
+      // **Past 100 the rig draws each kind in proportion** (check.IN_PROPORTION; the whole-build
+      // review's I2): the hundred cells are each kind's value / total of them, by largest
+      // remainder so they sum to 100 (ties to the kind listed first), and what was asked past 100
+      // is drawn apart, as cells of no kind.
+      var exact = shares.map(function (share) { return share.value / total * GRID * GRID; });
+      var counts = exact.map(function (one) { return Math.floor(one); });
+      var left = GRID * GRID - counts.reduce(function (sum, one) { return sum + one; }, 0);
+      var order = exact.map(function (one, index) { return index; });
+      order.sort(function (a, b) {
+        var by = (exact[b] - counts[b]) - (exact[a] - counts[a]);
+        return by !== 0 ? by : a - b;
+      });
+      for (var n = 0; n < left; n += 1) { counts[order[n % order.length]] += 1; }
+      counts.forEach(function (count, index) {
+        for (var at = 0; at < count; at += 1) { cells.push(index); }
+      });
+      overCount = Math.min(Math.round(total - GRID * GRID), MOST_OVER);
+    } else {
+      var reached = 0;
+      shares.forEach(function (share, index) {
+        var from = Math.round(reached);
+        reached += share.value;
+        var to = Math.min(Math.round(reached), GRID * GRID);
+        for (var at = from; at < to; at += 1) { cells.push(index); }
+      });
+    }
     var fills = shareFills(ctx);
     var pitch = CELL + CELL_GAP;
     var gridW = GRID * pitch - CELL_GAP;
@@ -2681,20 +2702,18 @@ var WLX_DRAWINGS = (function () {
       }
     }
     var bottom = y0 + GRID * pitch - CELL_GAP;
-    var over = cells.slice(GRID * GRID);
-    if (over.length) {
+    if (overCount > 0) {
       // The cells past 100 stand apart from the grid: a hairline rule across it, in the gap between.
       var ruleY = bottom + OVER_GAP / 2;
       ctx.shape("line", { x1: x0, y1: ruleY, x2: x0 + gridW, y2: ruleY }, "sh-rule");
       var top = bottom + OVER_GAP;
-      over.forEach(function (index, n) {
-        var ox = x0 + (n % GRID) * pitch;
-        var oy = top + Math.floor(n / GRID) * pitch;
+      for (var k = 0; k < overCount; k += 1) {
+        var ox = x0 + (k % GRID) * pitch;
+        var oy = top + Math.floor(k / GRID) * pitch;
         ctx.shape("rect", { x: ox + 0.5, y: oy + 0.5, width: CELL - 1, height: CELL - 1,
-                            "data-over": GRID * GRID + n + 1, "data-share": shares[index].name },
-                  "sh-over" + (shares[index].name === want ? " sh-open" : ""));
-      });
-      bottom = top + Math.ceil(over.length / GRID) * pitch - CELL_GAP;
+                            "data-over": GRID * GRID + k + 1, "data-share": "" }, "sh-over");
+      }
+      bottom = top + Math.ceil(overCount / GRID) * pitch - CELL_GAP;
     }
     // The legend: beside the grid where a column of LEGEND_MIN fits, else under it.
     var beside = ctx.width - INSET - (x0 + gridW + LEGEND_GAP) >= LEGEND_MIN;
@@ -2729,7 +2748,7 @@ var WLX_DRAWINGS = (function () {
         ctx.shape("rect", { x: x + 0.5, y: y + 0.5, width: SWATCH - 1, height: SWATCH - 1, "data-swatch": "over" }, "sh-over");
       }, past, "ink", { "data-past": "1" });
     }
-    var key = [{ plain: true, words: plan.cell }];
+    var key = [{ plain: true, wrap: total > 100, words: total > 100 ? plan.cell_over : plan.cell }];
     var names = shares.map(function (share) { return share.name; });
     var typed = names.some(function (name) { return (ctx.drafted || []).indexOf(name) !== -1; });
     if (typed) {

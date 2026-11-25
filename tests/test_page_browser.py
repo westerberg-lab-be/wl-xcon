@@ -3947,10 +3947,12 @@ def _popout_frame(tmp_path, **over):
 #: (both engines still lay it out). Each found as `name: tag.class (why)`.
 _OVERRUNS = """(root) => {
   const found = [];
+  // A group box's head is never excepted (the whole-build review's I3): its code names and value
+  // wrap, so one cut there is an overrun.
   const cut = (node) => {
     const style = getComputedStyle(node);
     return style.textOverflow === 'ellipsis' && style.overflowX === 'hidden' &&
-      Boolean(node.getAttribute('title'));
+      Boolean(node.getAttribute('title')) && !node.closest('.box.group > .head');
   };
   const clipped = (node, box) => {
     for (let at = node.parentElement; at && at !== box; at = at.parentElement) {
@@ -7229,6 +7231,23 @@ def _already_in_force(made, key: str, typed: str) -> bool:
     return math.isclose(number, row.value * 100 if row.percent else row.value, abs_tol=1e-9)
 
 
+#: **The values in force the polish matrix runs at** (the whole-build review's M4): the pop-out's
+#: own, but where a stress draft types the pop-out's own value -- `go_delay` 0, `blink_grace` 0,
+#: `crowd_step` 1 -- another value is in force, so each stress is a real draft, drawn teal and
+#: dashed beside the in-force outline.
+MATRIX_IN_FORCE = {"go_delay": {"value": 0.2}, "blink_grace": {"value": 0.1},
+                   "crowd_step": {"value": 2}}
+
+
+def test_every_stress_draft_is_a_draft(tmp_path):
+    """The whole-build review's M4: at the polish matrix's values in force (`MATRIX_IN_FORCE`), no
+    field a stress draft types holds the value already in force, so every stress draws a draft."""
+    made = _described(tmp_path, rows=MATRIX_IN_FORCE)
+    same = [(said, key) for said, drafts in STRESS_DRAFTS.items() for key, typed in drafts.items()
+            if _already_in_force(made, key, typed)]
+    assert same == []
+
+
 def _run_matrix(rig, tmp_path) -> dict:
     """**The whole polish matrix** (the setting drawings design's §5.7; the plan's Task 14), on the
     pop-out's own rows and description, signed in, every request the page makes heard: at each size
@@ -7237,11 +7256,10 @@ def _run_matrix(rig, tmp_path) -> dict:
     `STRESS_DRAFTS`, the page reloaded, the draft typed into its boxes (`_type_drafts`), and every
     line of both tabs opened again. What is found is kept, never raised, so every test of it reads
     the whole run: `found`, each polish finding with its size, tab and draft; `unread`, each stress
-    setting no drawing shown drew a draft of (one typed at its value in force is drawn at rest,
-    `_already_in_force`); `rest`, the panes drawn at rest by size and tab;
+    setting no drawing shown drew a draft of (each a real draft at `MATRIX_IN_FORCE`); `rest`, the panes drawn at rest by size and tab;
     `typed`, the stress drafts typed; `requests`, every URL the page asked for; `seen`, every
     command the rig was handed."""
-    made = _described(tmp_path)
+    made = _described(tmp_path, rows=MATRIX_IN_FORCE)
     _show(rig, made)
     page = rig.browser_page()
     requests: list = []
@@ -7268,8 +7286,7 @@ def _run_matrix(rig, tmp_path) -> dict:
                 seen = page.evaluate(_EVERY_PANE_DRAWN, [root, None])
                 found += [(width, tab, said, words) for words in seen["found"]]
                 read.update(seen["read"])
-            drafted = {_typed_setting(key) for key, typed in drafts.items()
-                       if not _already_in_force(made, key, typed)}
+            drafted = {_typed_setting(key) for key in drafts}
             unread += [(width, said, name) for name in sorted(drafted - read)]
     return {"found": found, "unread": unread, "rest": rest, "typed": typed, "requests": requests,
             "seen": list(rig.dispatch.seen)}
@@ -8544,6 +8561,54 @@ def test_a_stereoscope_shows_both_eyes(rig, tmp_path):
     assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
 
 
+def test_the_stereoscope_reads_its_vergence_from_the_screen(rig, tmp_path):
+    """The whole-build review's M3: the vergence offset is a rig number the screen carries
+    (`screen.vergence_half_deg`, as it carries the viewports), never read from the estimate's
+    relations, so a first stimulus with per-eye positions (whose relation carries no vergence), or
+    no relations at all, leaves every other stimulus in each eye where that eye sees it."""
+    description = _popout_description(tmp_path, STEREOSCOPE)
+    v = STEREOSCOPE.vergence_half_deg
+    assert description["screen"]["vergence_half_deg"] == pytest.approx(v)
+    description["estimate"]["relations"] = [
+        {"code": "stimulus-off-screen", "subject": "elsewhere", "kind": "field", "eye": eye,
+         "signs": [], "at": None, "at_left": [0.0, 0.0], "at_right": [0.0, 0.0],
+         "disparity": None, "shift_deg": 0.0, "radius": None, "structures": []}
+        for eye in ("left", "right")]
+    _show(rig, _described(tmp_path, description=description))
+    page = rig.browser_page()
+    _task_tab(page)
+    _open_drawn(page, "set_size")
+    drawn = _scaled(page)
+
+    for eye, shift in zip(drawn["eyes"], (v, -v)):
+        (fix_window,) = [one for one in eye["items"] if one["what"] == "window"]
+        assert (fix_window["x"], fix_window["y"]) == pytest.approx((0.0 + shift, 0.0), abs=1e-9), eye["eye"]
+
+
+def test_a_one_eyed_window_is_drawn_where_that_eye_is_scored(rig, tmp_path):
+    """The whole-build review's M2: the rig scores a window seen by one eye in that eye's own
+    degrees, the vergence offset away, against the window's center (`gaze.py`), so the window is
+    drawn there -- x plus v in the left eye's half -- and not about that eye's image of a stimulus
+    with disparity d (x - d/2 + v); the other eye's half has no such window."""
+    description = _popout_description(tmp_path, STEREOSCOPE)
+    v = STEREOSCOPE.vergence_half_deg
+    (fix,) = [one for one in description["screen"]["windows"] if one.get("name") == "fix"]
+    fix["eye"] = "left"
+    for stimulus in description["screen"]["stimuli"]:
+        if stimulus["name"] == fix["on"]:
+            stimulus["disparity"] = 0.4
+    _show(rig, _described(tmp_path, description=description))
+    page = rig.browser_page()
+    _task_tab(page)
+    _open_drawn(page, "fix_window")
+    drawn = _scaled(page)
+
+    left, right = drawn["eyes"]
+    (window,) = [one for one in left["items"] if one["what"] == "window"]
+    assert (window["x"], window["y"]) == pytest.approx((0.0 + v, 0.0), abs=1e-9)
+    assert [one for one in right["items"] if one["what"] == "window"] == []
+
+
 def test_the_fixation_close_up_shows_both_looks_with_a_1_degree_bar(rig, tmp_path):
     """§5.2, item 4: the fixation point's two looks side by side -- its hold look, a disc, and its
     look at the go, a ring -- each magnified at true angle: its outline `demoscreen._circle`'s at
@@ -9018,10 +9083,14 @@ def test_shares_fill_a_ten_by_ten_grid_with_normal_search_the_rest(rig, tmp_path
 
 
 def test_shares_past_100_draw_the_overflow(rig, tmp_path):
-    """§5.2, item 7, Q5 ("Draw the overflow"): every kind at 30% makes 120: the 100 cells filled in
-    order (30, 30, 30, then 10 of the last kind), none normal, and the 20 past them drawn as
-    outlined cells beyond the grid (101 to 120, the last kind's), with "past 100 by 20: " and what
-    shares past 100 do (`check.IN_PROPORTION`), word for word."""
+    """§5.2, item 7, Q5 ("Draw the overflow"), drawn as the rig draws it (the whole-build review's
+    I2): every kind at 30% makes 120, and the rig draws each kind in proportion
+    (`check.IN_PROPORTION`), so the 100 cells are each kind's `value / total` of them, 25 each
+    (largest remainder, summing to 100), none normal; the 20 asked past 100 are neutral outlined
+    cells beyond the grid (101 to 120) naming no kind, never lit when a share is opened, keyed
+    "asked past 100 by 20: " and what shares past 100 do, word for word; and the cell key says the
+    grid shows the proportions. Uneven shares (50, 30, 20, 10: 110) are split by
+    their remainders: 46, 27, 18 and 9."""
     from wl_xcon.check import IN_PROPORTION
 
     _show(rig, _described(tmp_path))
@@ -9036,14 +9105,71 @@ def test_shares_past_100_draw_the_overflow(rig, tmp_path):
     shown = _planned(page, "shares")
     owners = [cell["share"] for cell in shown["grid"]]
     assert len(owners) == 100
-    assert owners == [_SHARES[0]] * 30 + [_SHARES[1]] * 30 + [_SHARES[2]] * 30 + [_SHARES[3]] * 10
+    assert owners == [_SHARES[0]] * 25 + [_SHARES[1]] * 25 + [_SHARES[2]] * 25 + [_SHARES[3]] * 25
     assert [cell["cell"] for cell in shown["over"]] == list(range(101, 121))
-    assert {cell["share"] for cell in shown["over"]} == {_SHARES[3]}
-    assert shown["past"] == "past 100 by 20: " + IN_PROPORTION
-    assert web.DRAWING_WORDS["past_100"] == "past 100 by {n}: " + IN_PROPORTION
+    assert {cell["share"] for cell in shown["over"]} == {""}
+    assert not page.query_selector('#params figure.drawing[data-kind="shares"] rect.sh-over.sh-open')
+    assert shown["past"] == "asked past 100 by 20: " + IN_PROPORTION
+    assert web.DRAWING_WORDS["past_100"] == "asked past 100 by {n}: " + IN_PROPORTION
+    assert web.DRAWING_WORDS["plan"]["cell_over"] in shown["caption"]
     assert ["", f"none {web.NORMAL_REST}"] in shown["legend"]
     assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+
+    _type_shares(page, dict(zip(_SHARES, ("50", "30", "20", "10"))))
+    _until(page, "document.querySelectorAll('#params figure.drawing[data-kind=\"shares\"] "
+                 "rect.sh-over[data-over]').length === 10")
+    owners = [cell["share"] for cell in _planned(page, "shares")["grid"]]
+    assert [owners.count(name) for name in _SHARES] == [46, 27, 18, 9]
     assert rig.dispatch.seen == []
+
+
+#: **A group box's head as the tests read it**: its title's, code names' and value's boxes, each
+#: one's text-overflow and whether its text passes its box.
+_GROUP_HEAD = """([root, card]) => {
+  const box = document.querySelector(root + ' .box.group[data-card="' + card + '"]');
+  if (!box) { return null; }
+  const one = (selector) => {
+    const node = box.querySelector(':scope > .head ' + selector);
+    if (!node) { return null; }
+    const rect = node.getBoundingClientRect();
+    const style = getComputedStyle(node);
+    return { top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right,
+             ellipsis: style.textOverflow === 'ellipsis',
+             cut: node.scrollWidth > node.clientWidth + 1, text: node.textContent };
+  };
+  return { box: box.getBoundingClientRect().right, lbl: one('.lbl'), code: one('.code'), now: one('.now') };
+}"""
+
+
+@pytest.mark.parametrize("width,height", [(1024, 800), (390, 844)])
+def test_a_group_heads_value_wraps_under_its_title_never_cut(rig, tmp_path, width, height):
+    """The whole-build review's I3 and the controller's ruling: beside the pane a group box is
+    narrow, and its head's code names and value in force are never cut with an ellipsis: the value
+    wraps under the title, as the status line wraps, and the code names wrap too, each inside the
+    box. The Special trials group and the Move up group, each drafted, at 1024 and 390."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    page.set_viewport_size({"width": width, "height": height})
+    _sign_in(page)
+    for tab, card, typed in (("task", "Special trials", {name: "30" for name in _SHARES}),
+                             ("training", "Move up", {"move_up_window": "200"})):
+        root = "#params" if tab == "task" else "#training-params"
+        if tab == "task":
+            _task_tab(page)
+        else:
+            _training_tab(page)
+        _open_drawn(page, card, root=root)
+        # Drafted, as the PI's shots 04 and 06 are: a draft's box says its value in its head.
+        for name, value in typed.items():
+            page.fill(f'{root} .box[data-card="{card}"] input[data-param="{name}"]', value)
+        _until(page, f"!!document.querySelector('{root} .box.group.draft[data-card=\"{card}\"]')")
+        head = page.evaluate(_GROUP_HEAD, [root, card])
+        assert head is not None, card
+        for part in ("lbl", "code", "now"):
+            assert not head[part]["ellipsis"], (card, part, head[part]["text"])
+            assert not head[part]["cut"], (card, part, head[part]["text"])
+            assert head[part]["right"] <= head["box"] + 0.5, (card, part)
+        assert head["now"]["top"] >= head["lbl"]["bottom"] - 0.5, (card, "the value sits under the title")
 
 
 def _png_gray(png: bytes) -> float:
@@ -9552,8 +9678,30 @@ _RIG_WORDS = """(root) => {
 }"""
 
 RIG_WORDS = web.DRAWING_WORDS["rig"]
+#: **Scripted findings**, for the tests of how the page shows an answer, whatever it says: never
+#: the words a screenshot of the rig's words is taken from, which are the real judge's
+#: (`_real_answer`; the whole-build review's M1).
 CROWDED = "crowded-array: the windows of 36 discs on the 8 deg ring overlap their neighbors'"
 TOUCHING = "objects-touch: neighboring discs touch on the 8 deg ring"
+
+
+def _real_answer(tmp_path, monkeypatch, ask, force: dict, draft: dict):
+    """**The rig's own answer to `draft`**, `force` in force (the whole-build review's M1): the
+    pop-out run on the simulators (`tests/test_taskd_judge._judged_at`), `force` set by a person
+    and applied ahead of the boundary, then `draft` judged there by `Session._judge`, its answer
+    readdressed to the page's `ask`."""
+    from test_taskd_judge import JAKE, _draft, _judged_at
+
+    from wl_xcon.link import SetParameter
+    from wl_xcon.taskd import Session
+
+    monkeypatch.setattr(Session, "JUDGE_WHILE_RUNNING", True)
+    if hasattr(Session, "JUDGE_WHILE_PAUSED"):
+        monkeypatch.setattr(Session, "JUDGE_WHILE_PAUSED", True)
+    script = {1: [SetParameter(name=name, value=value, by=JAKE) for name, value in force.items()]}
+    judged, _ = _judged_at(tmp_path / "judged", _draft(*draft.items()), script=script)
+    assert judged.state == "judged", judged
+    return dataclasses.replace(judged, asker=ask.asker, seq=ask.seq, at_trial=40)
 
 
 def _asking_page(rig):
@@ -9664,32 +9812,43 @@ def test_one_ask_in_flight_while_the_rig_is_in_a_trial(rig, tmp_path):
     assert len(_asks(page)) == 2 and rig.dispatch.seen == []
 
 
-def test_the_rigs_words_replace_the_estimate(rig, tmp_path):
+def test_the_rigs_words_replace_the_estimate(rig, tmp_path, monkeypatch):
     """The design's §5.5: the rig's answer to the newest draft replaces the estimate's words,
     its "checked" and "does not judge" lines too: "If applied: ⚠ …" of each new warning, "Would
     clear: …" of each it clears, each the gist of the rig's own sentence, its whole on a click
     (and kept open through a redraw), and on a second click the gist again; nothing cut or
-    overlapping; nothing sent."""
-    made, page = _drafting(rig, tmp_path, typed="36", rows={"ring_radius": {"value": 2.0}})
+    overlapping; nothing sent. **The answer is the real judge's** (`_real_answer`; the whole-build
+    review's M1): the ring at 2 degrees in force, 36 discs on a 4-degree ring drafted, which the
+    rig says makes neighbors touch and clears the fixation window reaching the discs' windows."""
+    in_force = {"ring_radius": 2.0}
+    made, page = _drafting(rig, tmp_path, typed="", rows={"ring_radius": {"value": 2.0}})
+    page.fill('#params .box[data-card="ring_radius"] input[data-param="ring_radius"]', "4")
+    _type_set_size(page, "36")
     ask = _asked(rig, page)
+    while dict((change.name, change.value) for change in ask.changes) != {
+            "ring_radius": 4.0, "set_size": 36}:
+        ask = _asked(rig, page, len(rig.dispatch.asked) + 1)
     assert _rig_words(page)["from"] == "estimate"
-    _answer(rig, made, _judged(ask, new=(CROWDED,), cleared=(TOUCHING,)))
+    real = _real_answer(tmp_path, monkeypatch, ask, in_force, {"set_size": 36, "ring_radius": 4.0})
+    (touch,), (reach,) = real.new, real.cleared
+    assert touch.startswith("objects-touch: ") and reach.startswith("answer-window-reaches-objects: ")
+    _answer(rig, made, real)
     words = _until_words(page, "w.from === 'rig'")
 
     assert [(line["kind"], line["source"]) for line in words["lines"]] == [
         ("new", "rig"), ("cleared", "rig")]
     assert [line["text"] for line in words["lines"]] == [
-        RIG_WORDS["if_applied"] + web._gist(CROWDED), RIG_WORDS["would_clear"] + web._gist(TOUCHING)]
+        RIG_WORDS["if_applied"] + web._gist(touch), RIG_WORDS["would_clear"] + web._gist(reach)]
     assert not any(line["stale"] or line["quiet"] for line in words["lines"])
     page.click("#params .drawings > .words .w-gist[data-at$=':0']")
     opened = _until_words(page, "w.lines[0].opened[0] === 'true'")
-    assert opened["lines"][0]["text"] == RIG_WORDS["if_applied"] + CROWDED
+    assert opened["lines"][0]["text"] == RIG_WORDS["if_applied"] + touch
     page.focus('#params .box[data-card="set_size"] input[data-param="set_size"]')
     _frames_pass(page, 3)
-    assert _rig_words(page)["lines"][0]["text"] == RIG_WORDS["if_applied"] + CROWDED
+    assert _rig_words(page)["lines"][0]["text"] == RIG_WORDS["if_applied"] + touch
     page.click("#params .drawings > .words .w-gist[data-at$=':0']")
     closed = _until_words(page, "w.lines[0].opened[0] === 'false'")
-    assert closed["lines"][0]["text"] == RIG_WORDS["if_applied"] + web._gist(CROWDED)
+    assert closed["lines"][0]["text"] == RIG_WORDS["if_applied"] + web._gist(touch)
     assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
     assert rig.dispatch.seen == [] and page.evaluate("window.__commands") == 0
 
@@ -9800,6 +9959,29 @@ def test_a_dropped_ask_is_asked_again_and_gets_its_words(rig, tmp_path):
     _answer(rig, made, *others[1:], _judged(again, new=(CROWDED,)), trial=41)
     words = _until_words(page, "w.from === 'rig'")
     assert words["lines"][0]["text"] == RIG_WORDS["if_applied"] + web._gist(CROWDED)
+
+
+@pytest.mark.parametrize("status", [413, 403])
+def test_a_draft_wlx_serve_refuses_is_not_asked_again(rig, tmp_path, monkeypatch, status):
+    """The whole-build review's M5: `wlx serve` refusing a draft outright -- 413, a body past
+    `serve.BODY_LIMIT` (an Apply-all draft of many drawn forms), or 403, an origin it does not
+    take (here answered for it) -- is final, as a 400 is: the estimate stands with no "checking…",
+    and the page does not post the same draft again after `REASK_MS` (5 s, a display choice)."""
+    from wl_xcon import serve
+
+    if status == 413:
+        monkeypatch.setattr(serve, "BODY_LIMIT", 40)
+    _, page = _drafting(rig, tmp_path, typed="")
+    if status == 403:
+        page.route("**/draft-check", lambda route: route.fulfill(status=403, body="{}"))
+    _type_set_size(page, "36")
+    _until(page, "window.__asks.length >= 1")
+    words = _until_words(page, "!w.lines.some((line) => line.kind === 'checking')")
+    assert words["from"] == "estimate"
+    assert all(line["source"] != "rig" for line in words["lines"])
+    page.wait_for_timeout(6500)  # housekeeping: past the page's re-ask of 5 s
+    assert len(_asks(page)) == 1
+    assert rig.dispatch.asked == []
 
 
 def test_another_pages_answer_is_ignored(rig, tmp_path):

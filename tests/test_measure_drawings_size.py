@@ -55,6 +55,15 @@ def test_the_tool_writes_both_setups_and_a_verdict(tmp_path):
     assert "commit: " in summary and "machine: " in summary
     assert (tmp_path / "measure_drawings_size.py").is_file()
 
+    # `drawings.describe` itself, timed as the run's first boundary makes it (the whole-build
+    # review's M7), `repeats` times in each setup.
+    described = list(csv.DictReader((tmp_path / "describe.csv").read_text().splitlines()))
+    assert sorted(r["setup"] for r in described) == sorted(list(tool.SETUPS) * 3)
+    assert all(int(r["ns"]) > 0 for r in described)
+    for setup in tool.SETUPS:
+        (line,) = [l for l in summary.splitlines() if l.startswith(f"describe | {setup} | ")]
+        assert len(line.split(" | ")) == 5
+
 
 def _found(setup_bytes, adds_s):
     return {s: {"description": setup_bytes, "added_p99_s": adds_s} for s in tool.SETUPS}

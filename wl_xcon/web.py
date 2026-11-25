@@ -4514,7 +4514,7 @@ DRAWING_WORDS = {
     # group leaves normal (`NORMAL_REST`), what shares past 100 do (`check.IN_PROPORTION`, after
     # how far past; Q5), and the walk of a staircase's rule, labeled as the example it is.
     "normal": NORMAL_REST,
-    "past_100": "past 100 by {n}: " + _IN_PROPORTION,
+    "past_100": "asked past 100 by {n}: " + _IN_PROPORTION,
     "example": "an example",
     # Their own words beside those: the shares' key; each bar's sentence ("at least 40 of the last
     # 50", "fewer than 25 of the last 50"; `{w}` its window where no count meets it), the key's
@@ -4523,6 +4523,9 @@ DRAWING_WORDS = {
     "plan": {
         "none": "none",
         "cell": "each cell one trial in a hundred",
+        # Past 100 the grid is what the rig draws (`check.IN_PROPORTION`; the whole-build review's
+        # I2), each kind's share of the hundred in proportion to what was asked.
+        "cell_over": "each cell one trial in a hundred, each kind in proportion to what was asked",
         "at_least": "at least",
         "fewer": "fewer than",
         "of_last": "of the last",
@@ -5166,6 +5169,13 @@ body.session-shut .session { display: none !important; }
    buttons beside it share a baseline (`.box > .status`), so a wrap grows the box at its foot and
    moves neither Apply nor anything above it. */
 .box .status .say { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+/* A group box's head is never cut either (the setting drawings build's whole-build review, I3; the
+   controller's ruling): beside the pane the box is about 307 px wide, and its code names and its
+   value in force wrap inside it, the value on a row of its own under the title, as the status line
+   wraps; their whole stays in their titles. */
+.box.group > .head, .box.group.staged > .head { grid-template-columns: minmax(0, 1fr) auto; }
+.box.group > .head .code, .box.group > .head > .now { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; height: auto; }
+.box.group > .head > .now { grid-column: 1 / -1; text-align: left; }
 .box .status .acts { position: absolute; right: 0; top: 0; bottom: 0; display: flex; gap: 4px; align-items: center; padding-left: 6px; background: inherit; visibility: hidden; }
 .box.draft .status .acts, .box.sending .status .acts, .box.staged .status .acts:has([data-withdraw]) { position: static; flex: none; visibility: visible; }
 .box:not(.draft):not(.sending) .status .acts [data-apply], .box:not(.draft):not(.sending) .status .acts [data-discard] { display: none; }
@@ -9594,9 +9604,12 @@ _PAGE_SCRIPT = """
       body: JSON.stringify({ asker: asker, seq: seq, changes: JSON.parse(askChanges) }),
       cache: "no-store"
     }).then(function (response) {
-      // wlx serve refused the draft itself (it says so at once): it is not asked again, and
-      // the estimate stands. Anything else is asked again after REASK_MS if no answer comes.
-      if (response.status === 400 && askedSeq === seq) {
+      // wlx serve refused the draft itself (it says so at once): a draft it cannot read (400),
+      // one past its body limit (413) or from an origin it does not take (403) is not asked again,
+      // and the estimate stands (the whole-build review's M5). Anything else is asked again after
+      // REASK_MS if no answer comes.
+      if ((response.status === 400 || response.status === 403 || response.status === 413) &&
+          askedSeq === seq) {
         askRefused = seq;
         askedSeq = null;
         rigShown += 1;

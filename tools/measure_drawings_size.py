@@ -27,11 +27,15 @@ taken before, by the script copy beside them. The added time
 is the 99th percentile (nearest rank, rounded up) of the "with" repeats minus that of the
 "without" ones.
 
+**And `drawings.describe` itself** (the whole-build review's M7), timed `--repeats` times per
+setup on the task loaded once, as `Session._describe` makes it at a run's first boundary, before
+trial 0 (between runs, a run's first `_publish`); a cost no trial pays, now in a measurement.
+
 **What this is not.** It is this machine's CPU on one frame of a simulator run, the cyclic
 collector on as it is between trials. It is not a rig measurement, and not the wire's or the
 page's time (the page gets the description once per change through the fragment diff either way).
 
-    python3 tools/measure_drawings_size.py --out docs/measurements/dev-machine/2026-11-24-drawings-size
+    python3 tools/measure_drawings_size.py --out docs/measurements/dev-machine/2026-11-25-drawings-size
 """
 
 from __future__ import annotations
@@ -203,6 +207,34 @@ def measure_setup(setup: str, rig, checkout: Path, repeats: int) -> tuple[list[d
     return sizes, rows
 
 
+def time_describe(setup: str, rig, checkout: Path, repeats: int) -> list[dict]:
+    """`repeats` timings of `drawings.describe` of the pop-out in `setup`, the task, its allocation
+    and the viewports made once, as a session holds them."""
+    geometry = geometry_of(rig, setup)
+    task = _load_task(checkout / "tasks" / "popout_search.py")
+    allocation = _load_allocation(ALLOCATION)
+    shown = viewports(rig, geometry)
+    rows = []
+    for repeat in range(repeats):
+        started = time.perf_counter_ns()
+        drawings.describe(task, shown, allocation=allocation, geometry=geometry)
+        rows.append({"setup": setup, "repeat": repeat, "ns": time.perf_counter_ns() - started})
+    return rows
+
+
+def describe_lines(rows: list[dict]) -> list[str]:
+    """The summary's lines for `describe`: per setup, its median, p99 and maximum, in seconds."""
+    import statistics
+
+    lines = ["drawings.describe, at a run's first boundary (before trial 0): "
+             "describe | setup | median (s) | p99 (s) | max (s)"]
+    for setup in SETUPS:
+        ns = [r["ns"] for r in rows if r["setup"] == setup]
+        lines.append(f"describe | {setup} | {statistics.median(ns) / 1e9:.6f} | {p99(ns):.6f} | "
+                     f"{max(ns) / 1e9:.6f}")
+    return lines
+
+
 def p99(values: list[int]) -> float:
     """99th percentile (nearest rank, rounded up) in seconds."""
     ordered = sorted(values)
@@ -251,7 +283,7 @@ def _sha256(path: Path) -> str:
 
 
 def summary_text(found: dict, *, repeats: int, started: str, finished: str, load_before,
-                 load_after, checkout: Path | None) -> str:
+                 load_after, checkout: Path | None, described: list[dict] | None = None) -> str:
     lines = [
         "the drawings description's size, and what it adds to the pop-out's telemetry frame",
         "not a rig measurement; this machine's CPU on one simulator frame",
@@ -276,6 +308,7 @@ def summary_text(found: dict, *, repeats: int, started: str, finished: str, load
         "",
         f"verdict: {verdict(found)}",
         "",
+        *(describe_lines(described) + [""] if described else []),
         f"machine: {platform.platform()}, {platform.machine()}, {os.cpu_count()} CPUs, "
         f"Python {platform.python_version()}",
         f"load average before: {', '.join(f'{x:.2f}' for x in load_before)}",
@@ -296,7 +329,8 @@ def summary_text(found: dict, *, repeats: int, started: str, finished: str, load
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--out", type=Path, required=True,
-                        help="the folder sizes.csv, timings.csv, summary.txt and the script go in")
+                        help="the folder sizes.csv, timings.csv, describe.csv, summary.txt and the "
+                             "script go in")
     parser.add_argument("--repeats", type=int, default=REPEATS)
     parser.add_argument("--tasks", type=Path, default=None,
                         help="a wl-xtasks checkout (default: the link here, then beside it)")
@@ -312,17 +346,21 @@ def main(argv=None) -> int:
     load_before = os.getloadavg()
     sizes: list[dict] = []
     rows: list[dict] = []
+    described: list[dict] = []
     for setup in SETUPS:
         got_sizes, got_rows = measure_setup(setup, rig, checkout, args.repeats)
         sizes += got_sizes
         rows += got_rows
+        described += time_describe(setup, rig, checkout, args.repeats)
     load_after = os.getloadavg()
     finished = datetime.now().astimezone().isoformat(timespec="seconds")
 
     text = summary_text(found_of(sizes, rows), repeats=args.repeats, started=started,
                         finished=finished, load_before=load_before, load_after=load_after,
-                        checkout=checkout)
+                        checkout=checkout, described=described)
     args.out.mkdir(parents=True, exist_ok=True)
+    (args.out / "describe.csv").write_text(_csv(described, ["setup", "repeat", "ns"]),
+                                           encoding="utf-8")
     (args.out / "sizes.csv").write_text(_csv(sizes, ["setup", "measure", "bytes"]), encoding="utf-8")
     (args.out / "timings.csv").write_text(_csv(rows, ["setup", "variant", "repeat", "ns"]),
                                           encoding="utf-8")

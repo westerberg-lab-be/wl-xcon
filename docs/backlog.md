@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-564.**
+**Next free ID: XC-565.**
 
 ## Brainstorms queued for the PI
 
@@ -258,6 +258,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 - **XC-542** A box's three-frame bound on an act the rig has not answered (`web.ANSWER_FRAMES`) counts `wlx serve`'s keepalives, one every 15 s between boundaries, so an act answered early in a trial longer than about 45 s is said "not confirmed by the rig" before its own boundary shows it waiting (the fix wave's re-review, M-d); count boundary frames, or bound it by the trial. — 2026-11-19, [console interface plan, Task 6](superpowers/plans/2026-11-19-console-interface.md#task-6-drafts-apply-apply-all-withdraw-and-a-frame-that-never-eats-a-press) — waits on: nothing
 - **XC-555** The setting drawings draw a non-aging draw from its shortest and longest alone, its decay derived as `NonAging.between` derives it, since a draw's shape (`variation.shaped`, `ParamRow.shape`) carries no mean; a task's own `NonAging` whose mean is not that one is drawn (timeline range right, distribution wrong) unlike the card's profile, which the rig computes (the setting drawings plan's Task 8 report). Carrying the mean in the shape, or the rig's profile in the drawing values, would close it; the pop-out's is `between`'s. — 2026-11-24, [setting drawings design, the drawing kinds](superpowers/specs/2026-11-20-setting-drawings-design.md#52-the-drawing-kinds) — waits on: nothing
 - **XC-562** The shares drawing's four patterns (solid, holed, lines, dots) repeat at five or more special kinds, so two kinds can look alike; the fifth kind and on are told apart by their words and numbers alone (the setting drawings plan's Task 11 report). — 2026-11-25, [setting drawings design](superpowers/specs/2026-11-20-setting-drawings-design.md) — waits on: a task with five special kinds
+- **XC-564** Through the stereoscope the setting drawings draw a window both eyes are scored in about each eye's image of what it is on (`drawings.js` `sceneOf`, x ∓ d/2 ± v), while the demo screen (`demoscreen._windows`) draws it at the cyclopean x in each half, so one console shows one window two ways, `v` apart; tie both to the frame XC-005 settles for each eye's gaze map (a one-eyed window is drawn where the rig scores it since the fix wave's M2). — 2026-11-25, [setting drawings whole-build review, M2](superpowers/specs/2026-11-20-setting-drawings-design.md) — waits on: XC-005
 
 ## Debt
 
