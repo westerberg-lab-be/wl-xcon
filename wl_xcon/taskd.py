@@ -99,7 +99,7 @@ from wl_xcon.run import LONGEST_TRIAL_S, run_trial
 from wl_xcon.task import (
     COUNTED, OWED, SPENT, UNPAID, ByCriterion, Entered, Exited, ObjectWindows, Outcome, P, Param,
     NORMAL, Plan, SaccadeTo, Scaled, Show, Special, Staircase,
-    Task, Trial, actions_of, at_hardest, color_choices, limit_reason, place_targets,
+    Task, Trial, actions_of, at_hardest, chosen_places, color_choices, limit_reason, place_targets,
     position_of, set_light,
     size_at, size_settings, sized_places, staircase_verdict, section_of, step_of, turn_settings,
     CEILINGS,
@@ -1332,9 +1332,12 @@ def went_on(task: Task, last) -> _WentOn | None:
             climb.step(outcome, shown)
         # With the values the line ran at, so its boundary is judged as the run judged it
         # (`_carried`; the re-review 2, M-1: a person's margin, say, not carried to the next run).
-        state["bars"].append(("trial", outcome, shown, not row.get("drummed"),
-                              bool(row.get("eased")), hardest,
-                              {**live, **resolved, **current, **params}))
+        # **A line at a chosen target position fed no bar** (`task.chosen_places`; TRN-15), so
+        # none is replayed: it stepped its staircase, above, as the run did.
+        if not chosen_places(task.params, params):
+            state["bars"].append(("trial", outcome, shown, not row.get("drummed"),
+                                  bool(row.get("eased")), hardest,
+                                  {**live, **resolved, **current, **params}))
         # What a person held, but the pool, whose value the run carries (a widening is a `set`).
         state["held"] = tuple(name for name in row.get("live") or ()
                               if pool is None or name != pool.setting)
@@ -2884,7 +2887,8 @@ class Session:
         as `drawn` changed it (`None` restoring the one declared); the block's staircase's levels
         (`check._staircase_levels`); and a person's draw (`formed`), which beats them all. **With
         `shaping` `"full"`, the full task's block too** (`_full_judged`), its pool's value over
-        the values. **Once per
+        the values. **With `held`, a look a person holds on the pool's colors** is judged against
+        each ticked pairing (`check._held_one_color`, `pairing-one-color`). **Once per
         distinct set of values**; a finding met in several places is listed once, naming the
         first. Before a run has a plan, the session's own values alone, naming none."""
         task, declared = self._task, self._declared
@@ -2945,7 +2949,8 @@ class Session:
             for finding in laid_out(task, these, allocation=self.allocation,
                                     geometry=self.spec.geometry,
                                     calibration=self.spec.calibration,
-                                    deployment=self.spec.deployment, fixed=fixed):
+                                    deployment=self.spec.deployment, fixed=fixed,
+                                    held=frozenset(held)):
                 if any(_among(finding, [one]) for one, _ in found):
                     continue
                 found.append((finding, where))
@@ -3456,8 +3461,8 @@ class Session:
         own draws (`Task.draws`) or a block's of any of its plans (`Block.draws`; the drawings'
         try-out revision, Ruling 4) -- **or a ring's turn** (`task.turn_settings`, an array's
         `phase`), whatever the task gives it, so "Array layouts" holds a list of turns a person
-        sets though the task starts it at one fixed turn (the PI's answer 1 of 2026-11-28) --
-        the switch its card offers (`parameters`), and what `_form` asks first."""
+        sets whether the task draws it or fixes it -- the switch its card offers (`parameters`),
+        and what `_form` asks first."""
         if not (declared.live and not declared.choices
                 and declared.name not in self.spec.bounds.ceilings):
             return False
@@ -5077,8 +5082,8 @@ class Session:
                            f"{', '.join(SHAPES)}")
         if not self._drawable(declared):
             unit = declared.unit or "no unit"
-            raise Exceeded(f"it is in {unit}, and only a timing setting, in s, is drawn from "
-                           f"its card")
+            raise Exceeded(f"it is in {unit}; a card offers a draw only for a timing setting, a "
+                           f"setting the task draws, or a ring's turn")
         timing = declared.unit == "s"
         if command.shape == "non_aging" and not timing:
             raise Exceeded(f"non-aging is a wait's shape; draw {name} as uniform, normal, a "
@@ -8815,6 +8820,11 @@ class Session:
                 # it runs (`_eased`). An eased trial is left out of moving up and still counts
                 # toward moving back and toward its condition (`Scheduler.record`).
                 eased = self._eased(condition, values, sources, drawn.number)
+                # **At a chosen target position** (`task.chosen_places`; the PI, 2026-11-28, on
+                # the drawings' try-out revision's review: "Don't count them"; TRN-15): it runs
+                # and is recorded, and counts toward neither moving up nor moving back
+                # (`Scheduler.record`'s `aside`); its staircase still steps.
+                aside = bool(chosen_places(task.params, values))
                 # **At its stage's hardest step** (the PI, 2026-11-07, "Hardest step reached, 80%
                 # there"): the block's staircase at its last level as the trial is drawn -- **or,
                 # while a person holds its setting, the value held nearest that level** (the PI,
@@ -8925,7 +8935,7 @@ class Session:
                 shown = _appeared(trial, result)
                 written = len(scheduler.shortfalls)
                 counted = scheduler.record(condition.name, result.outcome, shown=shown,
-                                           eased=bool(eased), hardest=hardest)
+                                           eased=bool(eased), hardest=hardest, aside=aside)
                 # **Whether it counted on its block's staircase**, its line's `stepped` (XC-543):
                 # `None` where no staircase runs.
                 stepped = None if climb is None else False

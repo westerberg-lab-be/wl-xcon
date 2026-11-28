@@ -14,12 +14,14 @@
 
 ## The PI's answers (2026-11-28, in the UI) — these override the Rulings and tests below where they differ
 
-1. **Array layouts start as 0° alone** (not the whole circle): `array_rotation`'s start is the fixed turn 0, so every
-   trial's ring sits at 0° until a person sets a list (e.g. 0 and 45) or a range on the card. Ruling 3 and
-   `test_layouts_and_place_start_as_the_whole_circle` change accordingly: the test becomes
-   `test_layouts_start_at_0_and_the_place_at_any` (the start is 0, no draw; over 400 sim trials at `set_size` 4 the
-   target sits at each of the four positions 70 to 130 times). This IS an animal-facing change from today (the ring
-   no longer turns at random by default): the commit body says so, and TSK-81 in decisions.md records it as the PI's.
+1. **Array layouts start as the whole circle** (his answer on the whole-build review, "Whole circle to start", which
+   takes back this answer's first form, "0° alone"): `array_rotation` is drawn `Uniform(0.0, 360.0, repeat=SAME)` each
+   trial in every stage, as before this revision, and Ruling 3 stands. The first form, built in Task 3, left the
+   Alone stage's one disc, and the lone kinds', at the same spot every trial (the review's C1); the fix wave put the
+   draw back, its commits saying so. The test is `test_layouts_start_as_the_whole_circle_and_the_place_at_any`
+   (over 400 sim trials at `set_size` 4 the target at each of the four positions 70 to 130 times, and over 400 Alone
+   trials the one disc spread over the four quadrants). The PI sets a list such as 0 and 45 on the card when he
+   wants one. No animal-facing change comes from the layouts; TSK-81 records both answers.
 2. **A chosen position past the ring falls back to "any", with a warning** (not `p mod n`): that trial draws the
    place among its own discs with equal chance, exactly as "any" does, and the rig warns once per change of state
    (a warning on the feed, `target-place-past-ring`, naming the position and the ring's size, accepted as any

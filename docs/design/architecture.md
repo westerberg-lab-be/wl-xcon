@@ -949,7 +949,9 @@ names, `blue among red`, where each look's color is a color-set light, else by i
 (`Pool.named`; the build's final fixes); each trial draws one of the
 pairings it holds, each as likely, into the odd one's look and the distractors', each line marking
 both `drawn` `"pool"`, a repeat keeping its pairing and a person's value on either look holding
-it; under a confirmed progression the stage's bar to move up, judged over every pairing pooled,
+it -- **a held look that leaves a ticked pairing one color is a warning** naming each such pairing,
+never a refusal (`pairing-one-color`, one of `check.LAYOUT`, `check._held_one_color`, judged with
+what a person holds, `laid_out`'s `held`; the PI, 2026-11-28, "Warn"); under a confirmed progression the stage's bar to move up, judged over every pairing pooled,
 also suggests widening it (`Scheduler.widening`, a `suggested` row of move `"widen"`, the frame's
 `widen`), the stage's move offered first in one prompt that one hold answers whole, the trainer
 widening with a `set`, which, as any change to the pool, starts both bars afresh and leaves the
@@ -1017,7 +1019,14 @@ the position chosen. The layout warns `target-place-past-ring` (one of `check.LA
 place set, a set size lowered, a staircase's or a block's smaller ring -- once while it stays so,
 its subject the position's setting; the load refuses no placed array as `target-outside-array`, and
 refuses a place that is no place or a placed target that is no setting (`bad-block`). The census
-resolves a place as a run does, its seed 0 (`simulate._placed`).
+resolves a place as a run does, its seed 0 (`simulate._placed`). **A trial run at a chosen position
+counts toward no bar** (the PI, 2026-11-28, "Don't count them"; TRN-15): `task.chosen_places` names
+each place setting at "chosen" in its values, and `Scheduler.record`'s `aside` keeps it out of moving
+up and out of moving back alike -- the criterion's window, the fall-back's, a confirmed progression's
+bars and the panel's last answers, and a stage's number of trials and its targets -- while it runs,
+is recorded and steps its staircase; `went_on` replays no such line toward a bar, and the Training
+pane says so under the stage (`web._not_counting`). One predicate says what a place setting is,
+its choices exactly "any" and "chosen" (`task.is_place`), for the load, the console and the count.
 **Each special kind's structure is judged for what no animal can get right** (TSK-69 revised;
 `check.impossible`'s `specials`) on every condition playing the default structure: each kind at
 load, whatever its percentage; at a run's start and live (`Session._possible`), each kind above 0,

@@ -69,6 +69,7 @@ from wl_xcon.web import (
     LEGEND,
     NO_MARK_ENDPOINT,
     PLAIN_RUN,
+    PLAIN_RUN_LABEL,
     REWARD_ONLY_PAUSED,
     RUN_TRIALS,
     SIGN_IN_FIRST,
@@ -3392,19 +3393,22 @@ def test_the_plan_picker_offers_the_tasks_plans_then_the_plain_run_the_shown_pre
     planned = fragments(_between(preflight=PLANNED), view())["plan-sel"]
     plain = fragments(_between(preflight=PREFLIGHT), view())["plan-sel"]
 
+    # The plain run short, as a plan is, its sentence its title (XC-567, the drawings' try-out
+    # revision's review M4: at a phone's width the sentence was cut).
+    titled = f'title="{PLAIN_RUN}">{PLAIN_RUN_LABEL}</option>'
     assert planned == (
         '<option value="train" data-for="planned.py" selected>plan train</option>'
         '<option value="test" data-for="planned.py">plan test</option>'
-        f'<option value="" data-for="planned.py">{PLAIN_RUN}</option>'
+        f'<option value="" data-for="planned.py" {titled}'
     )
     assert plain == (
         # The frame's run (run_index 0, plain) was of this task: repeated, so marked `data-last`.
-        f'<option value="" data-for="fixation_detection.py" data-last selected>'
-        f"{PLAIN_RUN}</option>")
-    assert fragments(_between(), view())["plan-sel"] == f'<option value="">{PLAIN_RUN}</option>'
+        f'<option value="" data-for="fixation_detection.py" data-last selected {titled}')
+    assert fragments(_between(), view())["plan-sel"] == f'<option value="" {titled}'
     # The science review, I8: "every trial paying" read as "every trial rewarded".
     assert PLAIN_RUN == "plain run: the trials below, each counted once, none shown again"
-    assert fragments(idle(), view())["plan-sel"] == f'<option value="">{PLAIN_RUN}</option>'
+    assert PLAIN_RUN_LABEL == "plain run"
+    assert fragments(idle(), view())["plan-sel"] == f'<option value="" {titled}'
     assert 'data-plan="train"' in fragments(_between(preflight=PLANNED), view())["controls"]
     assert "for planned.py · plan train · a fail blocks" in fragments(
         _between(preflight=PLANNED), view())["preflight"]
@@ -3529,14 +3533,14 @@ def test_the_picker_shows_the_plan_that_runs_not_the_plain_runs_label():
     running = fragments(frame(plan="train", block="easy"), view())["plan-sel"]
 
     assert running == '<option value="train" selected>plan train</option>'
-    assert fragments(frame(), view())["plan-sel"] == f'<option value="">{PLAIN_RUN}</option>'
-    assert fragments(_between(), view())["plan-sel"] == f'<option value="">{PLAIN_RUN}</option>'
+    assert fragments(frame(), view())["plan-sel"] == f'<option value="" title="{PLAIN_RUN}">{PLAIN_RUN_LABEL}</option>'
+    assert fragments(_between(), view())["plan-sel"] == f'<option value="" title="{PLAIN_RUN}">{PLAIN_RUN_LABEL}</option>'
     # Between runs, and while a run stops, the frame still carries the last run's plan (taskd's
     # `Session.plan`), which is not the next run's: the plain run is shown.
     for over in (dict(phase="between_runs", service=True, stop_kind="completed"),
                  dict(stop_kind="completed")):
         assert fragments(frame(plan="train", block="easy", **over), view())["plan-sel"] == (
-            f'<option value="">{PLAIN_RUN}</option>')
+            f'<option value="" title="{PLAIN_RUN}">{PLAIN_RUN_LABEL}</option>')
 
 
 def test_the_option_for_the_plan_last_run_is_marked_when_it_is_the_same_tasks_and_still_offered():
@@ -3557,8 +3561,8 @@ def test_the_option_for_the_plan_last_run_is_marked_when_it_is_the_same_tasks_an
     # A plain last run is repeated: the plain run's option is the marked one. No run yet -- the
     # session's first -- marks none.
     plain = picker(plan=None, task="tasks/planned.py", run_index=1)
-    assert (f'<option value="" data-for="planned.py" data-last selected>{PLAIN_RUN}</option>'
-            in plain)
+    assert (f'<option value="" data-for="planned.py" data-last selected title="{PLAIN_RUN}">'
+            f'{PLAIN_RUN_LABEL}</option>' in plain)
     assert plain.count("data-last") == 1
     assert "data-last" not in picker(plan=None, task="tasks/planned.py", run_index=None)
     assert "data-last" not in picker(plan="test", task="tasks/planned.py", run_index=None)
@@ -4049,6 +4053,27 @@ def test_the_pane_names_the_stage_and_its_level():
     assert ('<span class="nm">plan train · the plan&#x27;s last stage</span>'
             in _train(_training(next_block=None)))
     assert "<span>stage <b>Fade-in</b></span></div>" in _train(_training(plan=None))
+
+
+def test_the_pane_says_trials_at_a_chosen_position_count_toward_no_move():
+    """The PI, 2026-11-28, on the drawings' try-out revision's review (I1): **"Don't count them"**,
+    and the console says so plainly where the stage's progress shows: while a place setting
+    (`task.is_place`) is "chosen", the Training pane says under the stage, by its label, that
+    these trials are recorded and count toward neither moving up nor moving back (TRN-15), and how
+    to count them again; at "any", or with no place setting, it says nothing of it."""
+    place = ParamRow("target_place", "place", None, None, "chosen", False, source="run",
+                     choices=("any", "chosen"), label="Target position")
+    chosen = _train(_training(params=(*_training().params, place)))
+    said = ('<div class="kv"><span>not counting: Target position is chosen, so these trials '
+            "are recorded but count toward neither moving up nor moving back; set it to any to "
+            "count them</span></div>")
+    assert said in chosen
+    assert chosen.index("stage <b>Fade-in</b>") < chosen.index(said)
+    anywhere = _train(_training(params=(*_training().params, replace(place, value="any"))))
+    assert "not counting" not in anywhere and "not counting" not in _train(_training())
+    # Only a place setting: a choice of other words at "chosen" is not one.
+    other = replace(place, name="mode", choices=("chosen", "other"), label="Mode")
+    assert "not counting" not in _train(_training(params=(*_training().params, other)))
 
 
 def test_the_pane_shows_the_last_answers_their_errors_by_kind_and_those_left_out():
@@ -4820,6 +4845,46 @@ _COLOR = {
     "luminance": {"setting": "distractor_fraction", "value": 0.5, "cd_m2": 7.5,
                   "set_wide": False},
 }
+
+
+def test_a_color_cards_percent_level_is_typed_as_its_box_types_it():
+    """The whole-build review's M3 (the try-out revision's Task 8 report): **a color card's level
+    read from a percent setting** -- the pop-out's target card from "Target brightness"
+    (`target_fraction`), its distractors' from "Distractor brightness" -- is typed as that
+    setting's own box types it, ×100 with "%" and marked `data-percent` (the script sends the
+    fraction typed), never "1 fraction" beside a box saying 100 %; a level of a setting that is no
+    percent is typed in its own unit, as before."""
+    target = {**_COLOR, "hue": "red",
+              "luminance": {"setting": "target_fraction", "value": 1.0, "cd_m2": 15.0,
+                            "set_wide": False}}
+    among = {**_COLOR, "luminance": {"setting": "distractor_fraction", "value": 0.1,
+                                     "cd_m2": 1.5, "set_wide": False}}
+    rows = (
+        ParamRow.of("odd_color", "appearance", None, None, None, False, source="pool",
+                    color=target),
+        ParamRow.of("distractor_color", "appearance", None, None, None, False, source="pool",
+                    color=among),
+        replace(ParamRow.of("target_fraction", "fraction", 0.0, 1.0, 1.0, False), percent=True),
+        replace(ParamRow.of("distractor_fraction", "fraction", 0.0, 1.0, 0.1, False),
+                percent=True),
+        ParamRow.of("distractor_saturation", "fraction", 0.0, 1.0, 0.25, False),
+    )
+    cards = _cards(fragments(frame(params=rows), view())["params"])
+
+    for card, name, typed, lit in (("odd_color", "target_fraction", "100", "15.00"),
+                                   ("distractor_color", "distractor_fraction", "10", "1.50")):
+        level = re.search(r'<label class="rn lvl">luminance .*?</label>', cards[card]).group(0)
+        assert (f'<input class="field mono" data-param="{name}" inputmode="decimal" '
+                f'value="{typed}" data-percent="1"') in level, level
+        assert '<span class="unit">%</span>' in level and "fraction" not in re.sub(
+            r'"[^"]*"|<span class="mono">[^<]*</span>', "", level), level
+        assert f"{lit} cd/m²" in level, level
+    # A level of no percent, as before: the saturation in its own unit.
+    saturation = re.search(r'<label class="rn lvl">saturation .*?</label>',
+                           cards["distractor_color"]).group(0)
+    assert 'value="0.25" aria-label' in saturation and '<span class="unit">fraction</span>' in (
+        saturation)
+    assert "data-percent" not in saturation
 
 
 def test_the_color_card_offers_set_hue_and_two_levels_and_says_approximate():

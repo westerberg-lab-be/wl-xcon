@@ -64,7 +64,8 @@ from wl_xcon.link import CHOICE_LABEL_LIMIT, choice_label  # noqa: F401
 from wl_xcon.pointer import KEYS as _KEYS
 from wl_xcon.pointer import LIVE_S as _LIVE_S
 from wl_xcon.task import (
-    ANY_PLACE, PLACES, BELOW_ZERO, CEILINGS, OTHER, SPECIAL_UNIT, TRAINING_SECTION, Family, Outcome, at_hardest,
+    ANY_PLACE, BELOW_ZERO, CEILINGS, OTHER, SPECIAL_UNIT, TRAINING_SECTION, Family, Outcome, at_hardest,
+    chosen_places, is_place,
 )
 from wl_xcon.warnlist import HEAD_FREE, UNLISTED
 
@@ -335,6 +336,11 @@ RUN_TRIALS = 1000
 #: The plain run as the plan picker offers it (the PI, 2026-10-19, "Preselect first, keep plain":
 #: "the plain run stays as one more labeled choice").
 PLAIN_RUN = "plain run: the trials below, each counted once, none shown again"
+#: **The plain run's words in the picker** (XC-567, the drawings' try-out revision's review M4: at a
+#: phone's width the sentence was cut, "plain run: the trials below, ea"), short as a plan's
+#: "plan training" is, `PLAIN_RUN` its option's title.
+PLAIN_RUN_LABEL = "plain run"
+_PLAIN_OPTION = f'title="{html.escape(PLAIN_RUN, quote=True)}">{html.escape(PLAIN_RUN_LABEL)}'
 #: What *end session* asks before it is sent (the mockup's `end-confirm`, P4d-2b spec
 #: §6.2): what ending does here, the head's release now and the return now or later (the
 #: b3a-1 plan, decision 6) -- not the mockup's "the in-session clock stops, and the code
@@ -864,7 +870,7 @@ def _plans(frame: Telemetry | Idle | None) -> str:
         if (frame is not None and not isinstance(frame, Idle) and frame.plan is not None
                 and frame.phase == "running" and frame.stop_kind is None):
             return f'<option value="{_e(frame.plan)}" selected>plan {_e(frame.plan)}</option>'
-        return f'<option value="">{_e(PLAIN_RUN)}</option>'
+        return f'<option value="" {_PLAIN_OPTION}</option>'
     task = _e(preflight.task)
     # The frame's task is the run's file path, the pre-flight's the name the page offered it by.
     ran = (frame.run_index is not None and frame.task is not None
@@ -873,9 +879,11 @@ def _plans(frame: Telemetry | Idle | None) -> str:
     def option(value: str, label: str) -> str:
         chosen = " selected" if (preflight.plan or "") == value else ""
         again = " data-last" if ran and (frame.plan or "") == value else ""
+        if not value:
+            return f'<option value="" data-for="{task}"{again}{chosen} {_PLAIN_OPTION}</option>'
         return f'<option value="{_e(value)}" data-for="{task}"{again}{chosen}>{_e(label)}</option>'
 
-    return "".join(option(name, f"plan {name}") for name in preflight.plans) + option("", PLAIN_RUN)
+    return "".join(option(name, f"plan {name}") for name in preflight.plans) + option("", "")
 
 
 def _options(names, none: str, choose: str | None = None) -> str:
@@ -1751,6 +1759,22 @@ def _prompts(frame: Telemetry, view: View) -> list[str]:
     return prompts
 
 
+def _not_counting(frame: Telemetry) -> list[str]:
+    """**Under the stage, while a place setting is chosen** (`task.chosen_places`; the PI,
+    2026-11-28, on the drawings' try-out revision's review: "Don't count them", and the console
+    says so where the stage's progress shows; TRN-15): its trials are recorded and count toward
+    neither moving up nor moving back, by the setting's label, and how to count them again. The
+    value each row holds, read, never judged here."""
+    rows = tuple(getattr(frame, "params", ()) or ())
+    values = {row.name: row.value for row in rows}
+    labels = {row.name: row.label or row.name for row in rows}
+    # One span, so it wraps as a sentence at a phone's width, never a word cut in a narrow column.
+    return [f'<div class="kv"><span>not counting: {_e(labels[name])} is chosen, so these trials '
+            f"are recorded but count toward neither moving up nor moving back; set it to "
+            f"{ANY_PLACE} to count them</span></div>"
+            for name in chosen_places(rows, values)]
+
+
 def _trainer(frame: Telemetry | None, view: View) -> str:
     """**The trainer's panel** (the pop-out search build's Task 7; its design §3.5, the PI's sketch
     of the trainer's screen, accepted with short stage names on 2026-11-07): while a run runs, the
@@ -1773,6 +1797,7 @@ def _trainer(frame: Telemetry | None, view: View) -> str:
     rows = ['<div class="top"><h2>Training</h2></div>',
             f'<div class="kv"><span>stage <b>{_e(frame.block)}</b></span>'
             + (f'<span class="nm">{_e(" · ".join(said))}</span>' if said else "") + "</div>"]
+    rows.extend(_not_counting(frame))
     if frame.staircase is not None:
         rows.append(_ladder(frame, view))
     if frame.bars is not None:
@@ -2241,7 +2266,7 @@ def _drawn_side(row, view: View) -> str:
     fields, only the selected shape's shown, each filled from the shape in force where it is that
     shape, each with its unit beside it (a weighted list's weights `WEIGHTS_UNIT`); the box's Apply
     sends them as `form` (`link.SetForm`), staged until the next trial. Its profile is in the
-    box's *more* (`_profile`). Greyed away from the box.
+    box's *more* (`_profile`). Grayed away from the box.
 
     **A setting the task draws that is not in seconds** (the drawings' try-out revision, Ruling 4:
     "Array layouts", a list of ring turns) is offered every shape but non-aging, a wait's shape,
@@ -2353,8 +2378,9 @@ def _swatch(hex_: object) -> str:
 
 def _color_level(said: str, level: object, frame, view: View, note: str = "") -> str:
     """**One of a color card's two levels** (`ParamRow.color`'s `saturation` or `luminance`): typed in
-    its setting's own unit, as that setting's card types it (`set`, the setting's name), the cd/m²
-    of the light beside it; or, where the task file writes a number, shown as fixed there."""
+    its setting's own unit, as that setting's card types it (`set`, the setting's name) -- a
+    percent setting's ×100 with "%" (`ParamRow.percent`) -- the cd/m² of the light beside it; or,
+    where the task file writes a number, shown as fixed there."""
     level = level if isinstance(level, dict) else {}
     setting, value, cd_m2 = level.get("setting"), level.get("value"), level.get("cd_m2")
     lit = (f' <span class="unit">· {_e(_num(cd_m2))} cd/m²</span>'
@@ -2365,10 +2391,17 @@ def _color_level(said: str, level: object, frame, view: View, note: str = "") ->
                 f'{" cd/m²" if said == "luminance" else ""}, fixed in the task file{lit}</span>')
     row = next((other for other in getattr(frame, "params", ()) if other.name == setting), None)
     unit = row.unit if row is not None else ""
-    typed = "" if not isinstance(value, (int, float)) or isinstance(value, bool) else f"{value:g}"
+    number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    typed = "" if not number else f"{value:g}"
+    percent = ""
+    if row is not None and row.percent:
+        # **A percent setting's level, as its own box types it** (`_field`; the whole-build
+        # review's M3): ×100 with "%", marked `data-percent`, so the script sends the fraction.
+        typed = "" if not number else f"{_hundred(value):g}"
+        unit, percent = "%", ' data-percent="1"'
     return (f'<label class="rn lvl">{_e(said)} <span class="mono">{_e(setting)}</span>'
             f'<input class="field mono" data-param="{_e(setting)}" inputmode="decimal" '
-            f'value="{_e(typed)}" aria-label="{_e(setting)}: {_e(said)}"{_gate(view)}>'
+            f'value="{_e(typed)}"{percent} aria-label="{_e(setting)}: {_e(said)}"{_gate(view)}>'
             f'<span class="unit">{_e(unit)}</span>{lit}{note}</label>')
 
 
@@ -3432,7 +3465,7 @@ PLACED_AT_ANY = "unused at any position: each trial draws where the target is"
 def _place_of(members: list):
     """**A group's place setting** (choices `task.PLACES`), its one; `None` for a group holding
     none, or more than one."""
-    places = [member for member in members if set(member.choices or ()) == set(PLACES)]
+    places = [member for member in members if is_place(member)]
     return places[0] if len(places) == 1 else None
 
 
@@ -3452,7 +3485,7 @@ def _placed_said(members: list, staged: dict) -> "tuple[str, str] | None":
     place each trial drew), else the position, "2"; what waits after an arrow, "2 → any", where it
     says otherwise. `None` for a group holding no place setting (choices `task.PLACES`).
     Formatting, not derivation."""
-    places = [member for member in members if set(member.choices or ()) == set(PLACES)]
+    places = [member for member in members if is_place(member)]
     if len(places) != 1:
         return None
     (place,) = places
@@ -4647,8 +4680,11 @@ DRAWING_WORDS = {
         "named_odd": "teal: each array whose target is",
         "named_among": "teal: each array whose distractors are",
         # A hue drafted or held plays instead of the pool's on every trial (the drawings' try-out
-        # revision, Ruling 8): an array it leaves with one color, and a hue a person holds.
-        "no_target": "no target: both colors one",
+        # revision, Ruling 8): an array it leaves with one color -- told by its brightness alone
+        # where the target's share and the distractors' differ, as the rig's `pairing-one-color`
+        # warning says (the whole-build review's M2), else no target -- and a hue a person holds.
+        "one_color": "one color: the target differs in brightness only",
+        "no_target": "one color, one brightness: no target",
         "held": "held by a person",
     },
     # The shares', the answers counted's and the staircase's (Task 11): what a special trials

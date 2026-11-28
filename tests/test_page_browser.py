@@ -9239,7 +9239,8 @@ def test_opening_a_color_singles_out_the_pairings_it_names(rig, tmp_path):
     assert tiles[64]["named"] == "now" and all(lit(tiles[64], "odd", "pr-dash")), tiles[64]
     assert tiles[64]["said"] == "red among blue", tiles[64]
     assert (tiles[2]["odd"], tiles[2]["among"]) == ("red", "red"), tiles[2]
-    assert tiles[2]["said"] == web.DRAWING_WORDS["pairings"]["no_target"], tiles[2]
+    # One color at the starts' two brightnesses, 100% against 10%: told by brightness only.
+    assert tiles[2]["said"] == web.DRAWING_WORDS["pairings"]["one_color"], tiles[2]
     assert all(lit(tiles[2], "odd", "pr-was")) and not any(lit(tiles[2], "odd", "pr-lit")), tiles[2]
     assert "in force: blue" in drawn["keys"], drawn["keys"]
     assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
@@ -9335,7 +9336,8 @@ def test_choosing_a_color_redraws_the_pairings(rig, tmp_path):
 
     def none_plays(tile, hue, role):
         assert (tile["odd"], tile["among"]) == (hue, hue), tile
-        assert tile["said"] == words["no_target"], tile
+        # One color at 100% against 10%: the target told by its brightness only (M2).
+        assert tile["said"] == words["one_color"], tile
         (odd,) = _role_discs(tile, "odd")
         assert "pr-was" in odd["cls"].split() and "pr-lit" not in odd["cls"].split(), odd
         for disc in tile["discs"]:
@@ -9372,12 +9374,12 @@ def test_choosing_a_color_redraws_the_pairings(rig, tmp_path):
         else:
             plays(tiles[2], "blue", "red", role)
             none_plays(tiles[64], "red", role)
-        assert words["no_target"] in " ".join(_colored(page, "pairings")["texts"])
+        assert words["one_color"] in " ".join(_colored(page, "pairings")["texts"])
         assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
         # The widest caption, on a phone's width: nothing overlaps, nothing leaves.
         page.set_viewport_size({"width": 390, "height": 844})
         _frames_pass(page, 4)
-        assert words["no_target"] in [tile["said"] for tile in _tiles(page).values()]
+        assert words["one_color"] in [tile["said"] for tile in _tiles(page).values()]
         assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
         page.set_viewport_size({"width": 1280, "height": 800})
         _frames_pass(page, 4)
@@ -9428,14 +9430,48 @@ def test_a_held_color_draws_the_pairings_as_they_play(rig, tmp_path):
     assert not any("pr-lit" in disc["cls"].split() for tile in tiles.values()
                    for disc in tile["discs"]), tiles
 
+    # **The brightness pair and the staircase's levels draw the hue that plays too** (the
+    # whole-build review's M1): the held green target beside the first pairing's red distractors,
+    # never the pool's blue.
+    _open_drawn(page, "target_fraction")
+    pair = {one["role"]: one for one in _colored(page, "brightness")["pair"]}
+    assert (pair["odd"]["hue"], pair["among"]["hue"]) == ("green", "red"), pair
+    assert pair["odd"]["disc"]["srgb"] == _pool_hex("green", 15.0, 1.0), pair
+    assert web.DRAWING_WORDS["not_sent"] not in _colored(page, "brightness")["caption"]
+    _training_tab(page)
+    _open_drawn(page, "fade_in_floor", "#training-params")
+    levels = _planned(page, "staircase-levels", "#training-params")["tiles"]
+    assert levels, "no levels drawn"
+    for tile in levels:
+        roles = {disc["role"]: disc["srgb"] for disc in tile["discs"]}
+        assert roles["odd"] == _pool_hex("green", 15.0, 1.0), tile
+        assert roles["among"] == _pool_hex("red", 15.0, tile["level"]), tile
+    _task_tab(page)
+
     _open_drawn(page, "odd_color")
     _pick_hue(page, "odd_color", "red")
     drawn = _colored(page, "pairings")
     tiles = {tile["bit"]: tile for tile in drawn["tiles"]}
-    assert tiles[2]["said"] == words["no_target"] and tiles[64]["said"] == "red among blue"
+    # Red among red at 100% against 10%: one color, the target told by brightness only (M2).
+    assert tiles[2]["said"] == words["one_color"] and tiles[64]["said"] == "red among blue"
     (odd,) = _role_discs(tiles[64], "odd")
     assert "pr-dash" in odd["cls"].split(), odd
     assert held in drawn["keys"], drawn["keys"]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    # The drafted red is the pair's too.
+    _open_drawn(page, "target_fraction")
+    pair = {one["role"]: one for one in _colored(page, "brightness")["pair"]}
+    assert pair["odd"]["hue"] == "red", pair
+    assert web.DRAWING_WORDS["not_sent"] in _colored(page, "brightness")["caption"]
+
+    # **One color and one brightness leave no target** (M2): the distractors drafted at 100%.
+    _open_drawn(page, "distractor_fraction")
+    before = _pane_state(page)["drawn"]
+    page.fill('#params .box[data-card="distractor_fraction"] input[data-param="distractor_fraction"]',
+              "100")
+    _until_drawn(page, "distractor_fraction", before)
+    tiles = _tiles(page)
+    assert tiles[2]["said"] == words["no_target"] and tiles[64]["said"] == "red among blue", tiles
     assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
     assert rig.dispatch.seen == [], "drawing sends nothing"
 
@@ -11357,6 +11393,85 @@ def test_runtime_never_scrolls_sideways(rig, tmp_path, size):
     _frames_pass(page)
     assert page.evaluate(_ACROSS) == []
     assert page.evaluate(_PAST_ITS_PANEL) == []
+
+
+#: **Each word of a node's text broken across lines** (a Range per word, more than one line box).
+_WORDS_BROKEN = """(selector) => {
+  const broken = [];
+  for (const node of document.querySelectorAll(selector)) {
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+      const re = /\\S+/g;
+      let found;
+      while ((found = re.exec(text.data)) !== null) {
+        const range = document.createRange();
+        range.setStart(text, found.index);
+        range.setEnd(text, found.index + found[0].length);
+        const lines = new Set(Array.from(range.getClientRects()).map((r) => Math.round(r.top)));
+        if (lines.size > 1) { broken.push(found[0]); }
+      }
+    }
+  }
+  return broken;
+}"""
+
+
+@pytest.mark.parametrize("size", [(390, 844), (1280, 800)])
+def test_the_training_pane_says_not_counting_unbroken(rig, tmp_path, size):
+    """The PI's "Don't count them" (TRN-15), as the console says it where the stage's progress
+    shows, at a phone's width and a laptop's: **the row reads whole, no word broken across lines**
+    (the PI, 2026-11-20: "i hate unpolished elements"), and nothing scrolls sideways."""
+    from wl_xcon.link import Bars
+
+    played = _popout_played(tmp_path)
+    rows = tuple(dataclasses.replace(row, value="chosen") if row.name == "target_place" else row
+                 for row in played.params)
+    _show(rig, dataclasses.replace(played, params=rows, phase="running", plan="training",
+                                   block="Alone", next_block="Fade-in",
+                                   bars=Bars(0, 0, 50, {}, {}, 0, 0, 50, 0.8, 0.5)))
+    page = rig.browser_page()
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    _sign_in(page)
+    page.click('label[for="t-training"]')
+    page.wait_for_selector("#rt-train .kv", state="visible")
+    _frames_pass(page)
+    text = page.inner_text("#rt-train")
+    assert "not counting: Target position is chosen" in text, text
+    assert page.evaluate(_WORDS_BROKEN, "#rt-train .kv") == []
+    assert page.evaluate(_ACROSS) == []
+
+
+#: **A select's own width against what its widest option needs** (`flex: none`, `width: auto`, no
+#: `max-width`), restored after: `[needs, has, the chosen option's words]`.
+_SELECT_FITS = """(id) => {
+  const s = document.getElementById(id);
+  const has = s.getBoundingClientRect().width;
+  const kept = [s.style.maxWidth, s.style.width, s.style.flex];
+  s.style.maxWidth = 'none'; s.style.width = 'auto'; s.style.flex = 'none';
+  const needs = s.getBoundingClientRect().width;
+  [s.style.maxWidth, s.style.width, s.style.flex] = kept;
+  return [needs, has, s.options[s.selectedIndex] ? s.options[s.selectedIndex].text : null];
+}"""
+
+
+@pytest.mark.parametrize("size", [(390, 844), (1024, 800)])
+def test_the_plan_picker_is_never_cut(rig, tmp_path, size):
+    """The whole-build review's M4 (XC-567): **the Runtime plan picker's words are never cut**, at
+    a phone's width and a laptop's: its options are short ("plain run", "plan training"), the plain
+    run's sentence its option's title (`web.PLAIN_RUN`), so the select is as wide as its widest
+    option needs."""
+    from wl_xcon.link import decode, encode
+
+    rig.hub.offer(decode(encode(_popout_frame(tmp_path, trial_index=9))))
+    page = rig.browser_page()
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    _sign_in(page)
+    page.wait_for_selector("#bar [data-cmd='stop']", state="visible")
+    needs, has, chosen = page.evaluate(_SELECT_FITS, "plan-sel")
+    assert chosen == web.PLAIN_RUN_LABEL
+    assert page.evaluate("document.querySelector('#plan-sel option').title") == web.PLAIN_RUN
+    assert needs <= has + 0.5, (needs, has)
+    assert page.evaluate(_ACROSS) == []
 
 
 #: **What passes the side of its panel in the session's details** (`#session`'s `.glass` panels):

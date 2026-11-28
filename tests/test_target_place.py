@@ -373,6 +373,74 @@ def test_a_repeat_keeps_its_place(tmp_path):
     assert first_at_4["outcome"] == "correct"
 
 
+#: Two conditions drawn in turn at random and the ring's turn drawn each trial, so a run has draws
+#: beside its place: Engine test material.
+MIXED = ("from wl_xcon.task import SAME, Uniform\n"
+         "TASK = _dataclasses.replace(TASK, draws={'array_rotation': Uniform(0.0, 360.0, "
+         "repeat=SAME)}, plans={'p': Plan([Block('mixed', [Condition('four', {'set_size': 4}, "
+         "target=20), Condition('eight', {'set_size': 8}, target=20)])])})\n")
+
+
+def test_a_place_draw_is_reproducible_and_moves_no_other_draw(tmp_path):
+    """The whole-build review's M9: **a place drawn at "any" is the run's seed's**
+    (`variation.unit(seed, trial, setting, 0)`, off the scheduler's generators): two runs at one
+    seed place every target alike, trial by trial; and **adding a place moves no other draw** --
+    the same run with its array unplaced draws the same conditions, in the same order, and the
+    same ring turns."""
+    _engine()
+    placed = _written(tmp_path / "placed", _source(MIXED))
+    unplaced = _written(tmp_path / "unplaced", _source(MIXED, placed=False, target="0"))
+
+    def run(folder: str, path: Path) -> list[dict]:
+        session = _session(tmp_path / folder, path, 40, plan="p")
+        session.run()
+        return _lines(session)
+
+    first, again, plain = run("first", placed), run("again", placed), run("plain", unplaced)
+    assert len(first) == len(again) == len(plain) == 40
+
+    targets = [_array(line)["target"] for line in first]
+    assert targets == [_array(line)["target"] for line in again]
+    assert len(set(targets)) >= 4, targets
+    assert all(line["drawn"]["target_position"] == "place" for line in first)
+    assert all("target_position" not in line["drawn"] for line in plain)
+
+    def others(lines: list[dict]) -> list[tuple]:
+        return [(line["condition"], line["params"]["set_size"],
+                 line["params"]["array_rotation"]) for line in lines]
+
+    assert others(first) == others(again) == others(plain)
+    assert len({line["condition"] for line in first}) == 2
+    assert len({line["params"]["array_rotation"] for line in first}) == 40
+
+
+def test_one_predicate_says_what_a_place_setting_is(tmp_path):
+    """The whole-build review's M8: **one definition of a place setting** (`task.is_place`, its
+    choices exactly "any" and "chosen") answers for the load's check of an array's place, the
+    console's place group (`web._place_of`) and what a run counts (`task.chosen_places`), so they
+    cannot drift: a setting offering "any", "chosen" and a third word, or "any" alone, is none of
+    them anywhere."""
+    _engine()
+    from wl_xcon import web
+
+    for choices, place in ((("any", "chosen"), True), (("chosen", "any"), True),
+                           (("any", "chosen", "none"), False), (("any",), False),
+                           (("chosen", "other"), False), ((), False)):
+        row = link.ParamRow("target_place", "place", None, None, "chosen", False,
+                            choices=choices)
+        assert task_module.is_place(row) is place, choices
+        assert (web._place_of([row]) is not None) is place, choices
+        assert bool(task_module.chosen_places((row,), {"target_place": "chosen"})) is place
+        if not choices:
+            continue
+        written = "(" + ", ".join(repr(choice) for choice in choices) + ",)"
+        source = _source().replace("choices=(ANY_PLACE, CHOSEN_PLACE)", f"choices={written}")
+        source = source.replace("start=ANY_PLACE", f"start={choices[0]!r}")
+        found = check_task(_load_task(_written(tmp_path / "-".join(choices), source)))
+        refused = [f for f in found if f.code == "bad-block" and "Array.place" in f.detail]
+        assert (not refused) is place, (choices, [f.detail for f in refused])
+
+
 # --- The windows and the record ----------------------------------------------------------------
 
 

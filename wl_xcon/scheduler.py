@@ -1937,7 +1937,7 @@ class Scheduler:
         return condition
 
     def record(self, condition: str, outcome: Outcome | None, shown: bool = True,
-               eased: bool = False, hardest: bool = True) -> str:
+               eased: bool = False, hardest: bool = True, aside: bool = False) -> str:
         """Count one trial of `condition` by its table (engine spec §16.1-16.2), and return what it
         did to the count: `COUNTED`, `SPENT`, `OWED` or `UNPAID`. `outcome` `None` is a trial that
         reached the longest trial (`task.HANG_COUNTS_AS`); `shown`, whether its stimulus had
@@ -1966,7 +1966,16 @@ class Scheduler:
         **`hardest`, whether the trial was at its stage's hardest step** (the pop-out search build,
         2026-11-07; the PI, "Hardest step reached, 80% there"): its block's staircase at its last
         level, true for a block with none. Read only under a confirmed progression, by the bars
-        of what the rig suggests (`_bar`, `suggestion`)."""
+        of what the rig suggests (`_bar`, `suggestion`).
+
+        **`aside`, a trial run at a chosen target position** (`task.chosen_places`; the PI,
+        2026-11-28, on the drawings' try-out revision's review: "Don't count them"; TRN-15): **it
+        counts toward no bar**, as a frozen trial does -- not the criterion's window, the
+        fall-back's, a confirmed progression's bars nor the panel's last answers -- and, in a
+        training progression, neither its stage's number of trials nor its targets; still counted
+        toward its condition, and still recorded. Unlike a frozen trial it moves the rest of the
+        run as any trial does: a suggestion standing is judged on as before, and the stage's
+        staircase steps (`taskd.Session.run`)."""
         counts = self._counts[condition]
         self._fit()
         kind = self._class(outcome, shown, condition)
@@ -1975,7 +1984,7 @@ class Scheduler:
         # **A frozen trial, or one of the full task, counts toward no bar** (the console settings
         # design's §8; the PI, 2026-11-16, "They don't count"): in a training progression it pays
         # nothing toward its stage's number of trials or its targets, as an eased one does not.
-        still = self._still
+        still = self._still or aside
         kept = (eased or still) and isinstance(self.order, ByCriterion)
         # A try recorded: a presentation, and a trial unless a drum brought it back (the PI,
         # 2026-10-18, "200 trials; drummed repeats inside them"); an ordinary repeat, shown again a

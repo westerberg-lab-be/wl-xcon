@@ -2439,8 +2439,9 @@ def test_pairings_sit_with_the_colors(task, tmp_path):
 # The PI's six edits of 2026-11-27 (docs/superpowers/specs/2026-11-27-drawings-tryout-revision-
 # design.md, approved "Go ahead"), the pop-out's half (its plan's Task 3), with his answers of
 # 2026-11-28 in the UI (the plan's header): the labels and help say "target" where they said "odd
-# disc" or "odd one", the setting names kept; "Array layouts" (`array_rotation`) starts at the fixed
-# turn 0, a person setting a list of turns on its card; "Target position" is two settings, the
+# disc" or "odd one", the setting names kept; "Array layouts" (`array_rotation`) starts as the whole
+# circle, drawn each trial (the PI's "Whole circle to start" of 2026-11-28, on the revision's
+# review), a person setting a list of turns on its card; "Target position" is two settings, the
 # place (`target_place`, "any" or "chosen") and the position (`target_position`), read by all five
 # arrays (`Array.place`); and "Target brightness" (`target_fraction`) twins "Distractor brightness",
 # each a percent of "Color brightness".
@@ -2559,33 +2560,68 @@ def test_the_labels_say_target(task):
         assert name in declared, name
 
 
-def test_layouts_start_at_0_and_the_place_at_any(task, tmp_path):
-    """The PI's answer 1 of 2026-11-28: **"Array layouts" starts as 0° alone**, no draw, so every
-    trial's ring sits at 0° until a person sets a list (0 and 45) or a range on its card; "Target
-    position" starts at "any". Over 400 simulated trials at four discs the target sits at each of
-    the four positions 70 to 130 times, the place drawn among the trial's own discs (`drawn`
-    `"place"`), its direction 90° times its position from the ring's 0°."""
-    assert "array_rotation" not in task.draws
-    starts = {param.name: param.start for param in task.params}
-    assert (starts["array_rotation"], starts["target_place"], starts["target_position"]) == (
-        0.0, "any", 0)
+def _quadrants(directions) -> Counter:
+    """How many of `directions` fall in each 90-degree quadrant from 0."""
+    return Counter(int(_turned(direction) // 90.0) % 4 for direction in directions)
 
-    _, lines = _placed_run(tmp_path, stop=401)
+
+def test_layouts_start_as_the_whole_circle_and_the_place_at_any(task, tmp_path):
+    """The PI's answer of 2026-11-28 on the revision's review, **"Whole circle to start"** (taking
+    back his answer 1's fixed turn 0°, which left the Alone stage's one disc at the same spot every
+    trial): **"Array layouts" is drawn over the whole circle each trial in every stage**,
+    `Uniform(0, 360)`, a repeat keeping its layout, as before the revision; "Target position"
+    starts at "any". Over 400 simulated Fade-in trials (four discs) each line's turn is the task's
+    draw, the target at each of the four positions 70 to 130 times (`drawn` `"place"`), its
+    direction the turn plus 90° times its position, and those directions in each quadrant 70 to
+    130 times; **over 400 Alone trials the one disc's direction is in each quadrant 70 to 130
+    times**, never one fixed spot. A person's list (0 and 45) is set on the card
+    (`test_the_pis_example_layouts_0_and_45_any_place`)."""
+    from wl_xcon import variation
+    from wl_xcon.task import SAME, Uniform
+
+    whole = Uniform(0.0, 360.0, repeat=SAME)
+    assert task.draws.get("array_rotation") == whole
+    for block in task.plans["training"].blocks:
+        given = variation.in_force(task, block).get("array_rotation", (None,))[0]
+        assert given == whole, block.name
+    starts = {param.name: param.start for param in task.params}
+    assert (starts["target_place"], starts["target_position"]) == ("any", 0)
+
+    _, lines = _placed_run(tmp_path / "fade", stop=401)
 
     assert len(lines) >= 400
     lines = lines[:400]
     assert {line["params"]["set_size"] for line in lines} == {4}
-    assert {line["params"]["array_rotation"] for line in lines} == {0.0}
-    assert all("array_rotation" not in line["drawn"] for line in lines)
+    assert all("array_rotation" in line["drawn"] for line in lines)
+    assert len({line["params"]["array_rotation"] for line in lines}) >= 390
     assert {line["drawn"]["target_position"] for line in lines} == {"place"}
     counts = Counter(line["params"]["target_position"] for line in lines)
     assert set(counts) == {0, 1, 2, 3} and all(70 <= n <= 130 for n in counts.values()), counts
     shown = [(line, _search(line)) for line in lines if _search(line) is not None]
     assert len(shown) >= 200
+    targets = []
     for line, array in shown:
         target = array["target"]
         assert target == line["params"]["target_position"]
-        assert _turned(array["objects"][target]["direction"]) == _turned(90.0 * target)
+        direction = array["objects"][target]["direction"]
+        assert _turned(direction) == pytest.approx(
+            _turned(line["params"]["array_rotation"] + 90.0 * target), abs=1e-6)
+        targets.append(direction)
+    quarters = _quadrants(targets)
+    assert set(quarters) == {0, 1, 2, 3}, quarters
+    assert all(len(targets) * 0.175 <= n <= len(targets) * 0.325 for n in quarters.values()), (
+        quarters)
+
+    _, alone = _placed_run(tmp_path / "alone", stop=401, start_block="Alone")
+
+    alone = alone[:400]
+    assert len(alone) == 400 and {line["params"]["set_size"] for line in alone} == {1}
+    discs = [_search(line)["objects"][0]["direction"] for line in alone
+             if _search(line) is not None]
+    assert len(discs) >= 200
+    spread = _quadrants(discs)
+    assert set(spread) == {0, 1, 2, 3}, spread
+    assert all(len(discs) * 0.175 <= n <= len(discs) * 0.325 for n in spread.values()), spread
 
 
 def test_the_pis_example_layouts_0_and_45_any_place(task, tmp_path):
@@ -2642,6 +2678,116 @@ def test_a_chosen_place_holds_the_target_there(task, tmp_path):
     assert past({**chosen, "target_position": 2, "set_size": (4, 12)}) == []
     (said,) = past({**chosen, "target_position": 6, "set_size": 4})
     assert "position 6 ('target_position') is past a ring of 4 discs" in said, said
+
+
+class _Watches(Simulated):
+    """**A trainer who only watches**: each suggestion the rig makes, by drain, and a stop at drain
+    `stop`."""
+
+    def __init__(self, stop: int) -> None:
+        super().__init__()
+        self.stop, self.drains, self.seen = stop, 0, []
+        self.session: Session | None = None
+
+    def drain(self) -> list:
+        self.drains += 1
+        offered = self.session.suggestion
+        if offered is not None:
+            self.seen.append((self.drains, offered[1]))
+        if self.drains == self.stop:
+            self.queue(Stop(by=JAKE))
+        return super().drain()
+
+
+def _watched(root: Path, *, stage: str, accuracy: float, values: dict) -> tuple[Session, _Watches]:
+    """A simulated training session from `stage`, its eye right at `accuracy`, run at `values`,
+    watched for 120 trials."""
+    watcher = _Watches(121)
+    spec = replace(_spec(root, seed=5, start_block=stage), accuracy=accuracy,
+                   values=dict(values))
+    session = _opened(spec, watcher)
+    watcher.session = session
+    session.run()
+    return session, watcher
+
+
+CHOSEN = {"target_place": "chosen", "target_position": 0}
+
+
+@pytest.mark.parametrize("stage, accuracy, move", [("Alone", 0.95, "up"),
+                                                   ("Fade-in", 0.1, "back")])
+def test_trials_at_a_chosen_position_count_toward_no_move(task, tmp_path, stage, accuracy, move):
+    """The PI, 2026-11-28, on the revision's review (I1): **"Don't count them"** -- while "Target
+    position" is chosen, trials run and are recorded but count toward neither moving up a stage
+    nor moving back (TRN-15): the animal could answer by place rather than by color. **Alone at
+    95% right**, whose bar is met at "any" (the rig suggests moving up to Fade-in), **suggests
+    nothing at a chosen position over 120 trials, each run and recorded**; nor does **Fade-in at
+    10% right**, whose fall-back is met at "any" (the rig suggests moving back). The panel's bar
+    counts none of them (`bars.up_of`, and the last answers shown), and a run gone on from the
+    record (`taskd.went_on`) replays none toward a bar."""
+    from wl_xcon import resume
+    from wl_xcon.taskd import went_on
+
+    anywhere, seen = _watched(tmp_path / "any", stage=stage, accuracy=accuracy, values={})
+    assert move in {said for _, said in seen.seen}, seen.seen
+    assert [row for row in _rows(anywhere, "parameter_changes.jsonl")
+            if row["kind"] == "suggested" and row["move"] == move]
+
+    chosen, watched = _watched(tmp_path / "chosen", stage=stage, accuracy=accuracy, values=CHOSEN)
+
+    lines = _rows(chosen, "trials.jsonl")
+    assert len(lines) >= 115 and {line["block"] for line in lines} == {stage}
+    assert all(line["params"]["target_place"] == "chosen" for line in lines)
+    answered = [line for line in lines if line["outcome"] in ("correct", "wrong_target")]
+    assert len(answered) >= 60, Counter(line["outcome"] for line in lines)
+    assert watched.seen == []
+    assert not [row for row in _rows(chosen, "parameter_changes.jsonl")
+                if row["kind"] == "suggested"]
+    last = chosen.link.published[-1]
+    assert last.bars is not None and last.bars.up_of == 0 and last.bars.of == 0, last.bars
+    restored = resume.read(chosen.directory, departure=1_700_000_000.0)
+    assert [event for event in went_on(task, restored.last_run).bars if event[0] == "trial"] == []
+
+
+@pytest.mark.parametrize("name, hue, first, then, added", [
+    ("odd_color", "red", "blue among red", "green among red", 2048),
+    ("distractor_color", "blue", "blue among red", "blue among purple", 1),
+])
+def test_a_held_color_making_a_pairing_one_color_warns_once_naming_it(tmp_path, name, hue,
+                                                                      first, then, added):
+    """The PI, 2026-11-28, on the revision's review: **"Warn"** when a held target or distractor
+    color makes a ticked pairing one color -- "red among red", the target then differing from the
+    distractors in brightness only -- naming the pairings, and nothing refused
+    (`check.PAIRING_ONE_COLOR`). Crowd's pool at its start (blue among red, red among blue): the
+    color applied on its card warns once, naming the one pairing it leaves one color, accepted as
+    any live warning is (`warnings.jsonl`, `how` `set`) and said on the feed; **a pool widened by
+    a second such pairing warns again, naming both**, a change of state; the color handed back
+    warns nothing new; and every trial runs."""
+    from wl_xcon.check import PAIRING_ONE_COLOR
+    from wl_xcon.link import HandBack, SetColor
+
+    commands = {2: [SetColor(name=name, colorset="isohue", color=hue, by=JAKE)],
+                5: [SetParameter("pairings", 66 + added, by=JAKE)],
+                8: [SetColor(name=name, colorset="isohue", color=hue, by=JAKE)],
+                11: [HandBack(name, by=JAKE)]}
+    session, lines = _placed_run(tmp_path, stop=14, start_block="Crowd", commands=commands)
+
+    assert session.refusals == []
+    assert len(lines) >= 12
+    warned = [row for row in _rows(session, "warnings.jsonl") if row["code"] == PAIRING_ONE_COLOR]
+    assert [row["how"] for row in warned] == ["set", "set"], warned
+    said = (f"with {name!r} held at {hue}, the ticked pairing")
+    # Met first in the plan's first stage, as every layout warning names where it is met.
+    assert warned[0]["detail"].startswith(
+        f"{said} {first} plays {hue} among {hue}: one color, so the target differs from the "
+        f"distractors in brightness only; tick other pairings or hand the color back to play "
+        f"them as ticked"), warned[0]["detail"]
+    assert warned[1]["detail"].startswith(f"{said}s "), warned[1]["detail"]
+    assert all(one in warned[1]["detail"] for one in (first, then)), warned[1]["detail"]
+    assert f"play {hue} among {hue}" in warned[1]["detail"]
+    fed = [text for kind, _, _, text in session.controls
+           if kind == "warning" and text.startswith(f"{PAIRING_ONE_COLOR}:")]
+    assert fed == [f"{PAIRING_ONE_COLOR}: {row['detail']}" for row in warned]
 
 
 def test_the_target_brightness_twins_the_distractors(task, tmp_path):

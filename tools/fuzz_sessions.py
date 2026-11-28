@@ -688,7 +688,9 @@ def _next(self):
     return _orig_next(self)
 
 
-def _record(self, condition, outcome, shown=True, eased=False, hardest=True):
+def _record(self, condition, outcome, shown=True, eased=False, hardest=True, aside=False):
+    # `aside` (a trial at a chosen target position, TRN-15) is passed on as given: no fuzzed task
+    # declares a place setting, so it is always false here.
     first_try = self.drawn is None or not self.drawn.drummed
     judged = self._answer(outcome, condition) or self._scored(outcome)
     if not hasattr(self, "_shadow"):
@@ -702,7 +704,7 @@ def _record(self, condition, outcome, shown=True, eased=False, hardest=True):
     # C11: what the rule window and the fall-back window held before this trial.
     window, back = list(self._window), list(self._back)
     told = False if CONTROL == "eased" else eased
-    kind = _orig_record(self, condition, outcome, shown, told, hardest)
+    kind = _orig_record(self, condition, outcome, shown, told, hardest, aside)
     if self.drawn is not None:
         EASED[self.drawn.number] = bool(eased)
     if eased and judged:

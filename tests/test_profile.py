@@ -133,8 +133,8 @@ def test_a_session_gives_a_drawn_card_its_profile_computed_once(tmp_path, monkey
     assert all(row[13] is None for row in cards if row[12] is None)
     # The person's non-aging draw's profile, once; the fixture's ring turn, which its task draws
     # uniform (`test_forms._plain`), is profiled on its own card, warm or not in this process as
-    # other tests ran here before (the drawings' try-out revision: the pop-out no longer draws
-    # its ring's turn, so no earlier pop-out session warms that one).
+    # other tests ran here before (an earlier pop-out session, whose task draws its ring's turn
+    # over the whole circle, warms that one).
     waits = [key for key in calls if key[0] == "non_aging"]
     assert len(waits) == 1, f"{len(waits)} computations across {len(drawn)} drawn cards"
 

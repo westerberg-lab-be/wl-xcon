@@ -1164,13 +1164,30 @@ def place_index(value: object, n: int) -> int:
 
 
 def is_place(param: object) -> bool:
-    """**Whether `param` is a place setting**: one whose choices hold `ANY_PLACE`, which an array's
-    `place` names (`Array.place`), so a run draws the target's place on the trials it says "any"."""
-    choices = getattr(param, "choices", ())
+    """**Whether `param` is a place setting**: one whose choices are `PLACES`, "any" and "chosen",
+    which an array's `place` names (`Array.place`), so a run draws the target's place on the
+    trials it says "any". **The one definition** (the drawings' try-out revision's review, M8):
+    the load's check of an array's place (`check._block_faults`), the console's place group
+    (`web._place_of`, `web._placed_said`) and what a run counts (`chosen_places`) each ask it, a
+    task's `Param` or a frame's `ParamRow` alike."""
+    choices = getattr(param, "choices", None)
     try:
-        return ANY_PLACE in choices
+        return bool(choices) and set(choices) == set(PLACES)
     except Exception:  # noqa: BLE001 -- choices that cannot be compared name no place
         return False
+
+
+def chosen_places(params, values: dict) -> "tuple[str, ...]":
+    """**The place settings at a chosen position in `values`** (`is_place`, `CHOSEN_PLACE`), in
+    `params`' order: **a trial run at one counts toward neither moving up nor moving back** (the
+    PI, 2026-11-28, on the drawings' try-out revision's review: "Don't count them"; TRN-15), since
+    with its target held at one place the animal could answer by place rather than by color. It
+    still runs and is recorded, its line keeping the place chosen. Read between trials, by the run
+    as it hands a trial to its scheduler (`taskd.Session.run`, `scheduler.Scheduler.record`'s
+    `aside`), by a run going on from its record (`taskd.went_on`, from each line's `params`) and by
+    the console, which says so where the stage's progress shows (`web._trainer`). Pure."""
+    return tuple(param.name for param in params
+                 if is_place(param) and values.get(param.name) == CHOSEN_PLACE)
 
 
 @dataclass(frozen=True, slots=True)

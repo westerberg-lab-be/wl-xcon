@@ -445,7 +445,9 @@ def test_the_drawn_switch_is_a_timing_settings_alone(tmp_path):
 
     ((name, _, why),) = session.refusals
     assert name == "target_window"
-    assert "it is in deg, and only a timing setting, in s, is drawn from its card" in why
+    # The rule as it is since the drawings' try-out revision (the whole-build review's M7).
+    assert ("it is in deg; a card offers a draw only for a timing setting, a setting the task "
+            "draws, or a ring's turn") in why
     card = link.seen[2][0]
     assert (card["fix_hold"][11], card["target_window"][11]) == ("drawn", None)
     assert (card["fix_hold"][12], card["target_window"][12]) == (None, None)

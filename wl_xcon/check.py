@@ -119,10 +119,12 @@ from wl_xcon.task import (
     WithReplacement,
     actions_of,
     array_actions,
+    is_place,
     is_point,
     limit_reason,
     rule_at,
     section_of,
+    set_light,
     shared_color_choices,
     size_at,
     sized_places,
@@ -914,7 +916,20 @@ def at_values(task: Task, values) -> Task:
 LAYOUT = ("stimulus-off-screen", "overlapping-windows", "crowded-array",
           "answer-window-reaches-objects", "window-inside-object", "objects-touch",
           "scaled-small", "color-set-desaturated", "color-set-unreachable", "specials-over-100",
-          "target-place-past-ring")  # `PLACE_PAST_RING`, below
+          "target-place-past-ring",  # `PLACE_PAST_RING`, below
+          "pairing-one-color")  # `PAIRING_ONE_COLOR`, below
+
+#: **A held color making a ticked pairing one color** (`task.Pool`; the PI, 2026-11-28, on the
+#: drawings' try-out revision's review: "Warn"): a look a person holds on the pool's target or
+#: distractor color plays on every trial instead of the pairing's own (`taskd.Session.run`'s
+#: pairing step), so a ticked pairing whose other color is the held one plays "red among red", the
+#: target then differing from the distractors in brightness only. One of `LAYOUT`, a warning in
+#: every kind and never a refusal, naming each such pairing (`_held_one_color`); judged at the
+#: values set with what a person holds (`laid_out`'s `held`), so it is said as a hold or a pool's
+#: change makes a pairing so, once while it stays so, its subjects the pairings
+#: (`taskd.Session._laid_out`). The drawings say it in its words (`web.DRAWING_WORDS`' pairings
+#: `one_color`).
+PAIRING_ONE_COLOR = "pairing-one-color"
 
 #: **A chosen target position past its ring** (`task.Array.place`; the PI's answer of 2026-11-28 in
 #: the UI: "a chosen position past the ring falls back to 'any', with a warning"), one of `LAYOUT`,
@@ -924,6 +939,55 @@ LAYOUT = ("stimulus-off-screen", "overlapping-windows", "crowded-array",
 #: staircase or a block reaching a smaller ring -- once while it stays so, its subject the
 #: position's setting (`taskd.Session._laid_out`); and at load at the task's starts.
 PLACE_PAST_RING = "target-place-past-ring"
+
+
+def _hue_of(look: object):
+    """**What a look's color is, its brightness aside**: a color-set light's set and hue
+    (`task.set_light`), or the look's `color` as written; `None` for a look with neither."""
+    light = set_light(look)
+    if light is not None:
+        return ("set", getattr(light.colorset, "name", None), light.color)
+    color = getattr(look, "color", None)
+    return None if color is None else ("color", color)
+
+
+def _held_one_color(task: Task, values: dict, held: "frozenset[str]") -> "Finding | None":
+    """`PAIRING_ONE_COLOR` where a look a person holds (`held`, at its value in `values`) on the
+    pool's target or distractor color leaves a ticked pairing -- the pool's value in `values`, or
+    its start -- with one color, its target's and its distractors' the same hue (`_hue_of`), each
+    such pairing named; else `None`, as for a task with no pool, nothing held on it, or a pool's
+    value naming no pool (`Pool.unpooled`, refused elsewhere). Between trials, never in a frame."""
+    pool = getattr(task, "pool", None)
+    if not isinstance(pool, Pool) or not held:
+        return None
+    holding = {at: name for at, name in enumerate((pool.odd, pool.distractor)) if name in held}
+    if not holding:
+        return None
+    declared = {param.name: param for param in task.params}
+    value = values.get(pool.setting, getattr(declared.get(pool.setting), "start", None))
+    if pool.unpooled(value) is not None:
+        return None
+    named, hue = [], None
+    for at, pairing in enumerate(pool.choices):
+        if not int(value) >> at & 1:
+            continue
+        plays = [values.get(holding[role]) if role in holding else pairing[role]
+                 for role in (0, 1)]
+        hues = [_hue_of(look) for look in plays]
+        if hues[0] is not None and hues[0] == hues[1]:
+            named.append(pool.named(at))
+            hue = hues[0][-1]
+    if not named:
+        return None
+    said = (", ".join(named[:-1]) + " and " + named[-1]) if len(named) > 1 else named[0]
+    holds = " and ".join(f"{holding[role]!r}" for role in sorted(holding))
+    return Finding(PAIRING_ONE_COLOR, (
+        f"with {holds} held at {hue}, the ticked pairing{'s' if len(named) > 1 else ''} {said} "
+        f"play{'' if len(named) > 1 else 's'} {hue} among {hue}: one color, so the target "
+        f"differs from the distractors in brightness only; tick other pairings or hand the "
+        f"color back to play them as ticked"),
+        blocking=False, accepted_in=SESSION_KINDS,
+        subjects=tuple(f"pairing {name!r}" for name in named))
 
 
 def _past_ring(task: Task, values: dict) -> list[Finding]:
@@ -1095,7 +1159,8 @@ def _checked(declared: Trial, structure: Trial, allocation: Allocation,
 
 def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
              geometry: Geometry | None = None, calibration: Calibration | None = None,
-             deployment: Deployment | None = None, fixed: dict | None = None) -> list[Finding]:
+             deployment: Deployment | None = None, fixed: dict | None = None,
+             held: "frozenset[str]" = frozenset()) -> list[Finding]:
     """**The layout checks at the values set** (`LAYOUT`; the console settings design's §4): each
     structure's, on `task` with each setting `values` names pinned there (`at_values`: a number,
     or a draw's or a staircase's `(least, most)`) and every other open side at its start
@@ -1114,7 +1179,9 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
     read as the sizes it gives at each place it is drawn, its center and nearness warned and a size
     past its bound refused (`_scaled_sizes`), `fixed` giving each such setting's fixed value. **And
     the special trials' percentages past 100** at the values (`_over_100`; `specials-over-100`), a
-    warning. Run between trials, never in a frame."""
+    warning. **And a ticked pairing a held color makes one color** (`_held_one_color`;
+    `pairing-one-color`), `held` naming the settings a person holds, a warning. Run between
+    trials, never in a frame."""
     values, scaled = _scaled_sizes(task, dict(values), fixed or {})
     pinned, unstarted = _at_start(at_values(task, values))
     own, _ = _at_start(task)
@@ -1145,6 +1212,11 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
         findings.append(over)
     # **A chosen target position past its ring** (`_past_ring`; the PI, 2026-11-28), a warning.
     findings += _past_ring(task, values)
+    # **A ticked pairing a held color makes one color** (`_held_one_color`; the PI, 2026-11-28),
+    # a warning.
+    one = _held_one_color(task, values, held)
+    if one is not None:
+        findings.append(one)
     del deployment  # read by no structure's check: a head's is the task's (`_head_faults`)
     return findings
 
@@ -6736,9 +6808,11 @@ def _block_faults(trial: Trial) -> list[Finding]:
             if part.place is not None:
                 place = part.place
                 if isinstance(place, P) and not (place.name in params
-                                                 and params[place.name].choices):
-                    bad(f"Array.place is parameter {place.name!r}, which offers no places as "
-                        f"choices; a place setting's choices are {' and '.join(map(repr, PLACES))}")
+                                                 and is_place(params[place.name])):
+                    offered = tuple(params[place.name].choices) if place.name in params else ()
+                    bad(f"Array.place is parameter {place.name!r}, which is no place setting "
+                        f"(its choices {offered!r}); a place setting's choices are exactly "
+                        f"{' and '.join(map(repr, PLACES))} (`task.is_place`)")
                 else:
                     kind("Array.place", place, lambda v: isinstance(v, str) and v in PLACES,
                          f"a place, {' or '.join(map(repr, PLACES))}")

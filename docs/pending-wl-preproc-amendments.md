@@ -1447,9 +1447,10 @@ its error, one frame sooner than before.
 
 Opened 2026-11-28 on the PI's approved design (`docs/superpowers/specs/2026-11-27-drawings-tryout-revision-design.md`,
 its Goal 2) and his answers of 2026-11-28 in the UI, **as the engine's half is built** (the drawings' try-out revision's
-Task 1; its plan's Ruling 10). Read against your source at the git-ignored `wl-preproc` link (`de004dbf`) on 2026-11-28:
+Task 1; its plan's Ruling 10). Read against your source at the git-ignored `wl-preproc` link (a snapshot of your `d8fe06b`) and at your `main`
+(`bd4788f`), both on 2026-11-28:
 `events/rigfields.py`'s `_source` takes any string as a `drawn` source, `nwb/conditions.py`'s `_apart` and its summary
-keep `drawn` keys generic (a drawn setting's values summarised from `params`), `events/rigtrials.py` reads
+keep `drawn` keys generic (a drawn setting's values summarized from `params`), `events/rigtrials.py` reads
 `stimuli[].target` as a whole number, and `events/rigruns.py` keeps a block's `varied` as text. So nothing below breaks
 your reader; it is told so a reader names it, and asked where a name is yours to choose. Yours to accept, rename or
 refuse; until your answer we write these names. To be sent to wl-preproc's session by message, by the controller.
@@ -1483,10 +1484,10 @@ told, not asked:
 - `target_place` ("any" to start) and `target_position` (0 to 35, 0 to start), read by its three rings of `set_size`
   discs. Its two lone kinds (`distractor_alone`, `odd_one_alone`) leave their one disc unplaced, `target` 0, so their
   lines carry `target_position` as set and no `drawn` entry for it; their `stimuli[].target` (or `odd_place`) is 0.
-- **`array_rotation` is no longer drawn by the task** (the PI's answer of 2026-11-28: the layouts start at the fixed
-  turn 0°). A line has no `drawn["array_rotation"]` and a block's `varied` no `"draw"` way for it unless a person sets a
-  list or a range on its card, where its source is that change's id, as any person's draw is (TSK-83). Your
-  `nwb/conditions.py` then reads it as the condition's own value, 0.
+- **`array_rotation` is still drawn by the task over the whole circle each trial**, as before (the PI's answer of
+  2026-11-28 on the revision's review, "Whole circle to start", taking back the fixed turn 0° this item first told
+  you of). A line's `drawn["array_rotation"]` and a block's `varied` are as today, but where a person sets a list or a
+  range on its card: then its source is that change's id, as any person's draw is (TSK-83).
 - **The target's look names its fraction by reference** (`target_fraction`, "Target brightness", 1.0 to start), as the
   distractors' has named `distractor_fraction`: `{"class": "P", "fields": {"name": "target_fraction"}}` in the look's
   `fraction` where `1.0` was written, the value in `params`. No module of your `main` at the link reads a look's

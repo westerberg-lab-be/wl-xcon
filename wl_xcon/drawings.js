@@ -2628,7 +2628,9 @@ var WLX_DRAWINGS = (function () {
   // (playsInstead; the drawings' try-out revision, Ruling 8): every array with that role's discs in
   // that hue, captioned as it plays (`data-odd` and `data-among` the hues drawn), and, where that
   // card is opened, every array named by it, those discs ringed teal, dashed under its draft; an
-  // array the hue leaves with one color says `no_target`, its target disc in the in-force outline.
+  // array the hue leaves with one color says so, its target disc in the in-force outline: by
+  // brightness alone where the target's share and the distractors' differ (`one_color`, the
+  // rig's `pairing-one-color` warning's words; the whole-build review's M2), else `no_target`.
   // Every array as wide as the widest caption, as many to a row as fit, the rows centered. Every
   // colored drawing says COLOR_APPROXIMATE.
   function drawPairings(ctx) {
@@ -2655,6 +2657,9 @@ var WLX_DRAWINGS = (function () {
     var phase = layouts && !layouts.band ? layouts.turns[0] : 0;
     var target = 0;
     var levels = levelsOf(colors, ctx.merged);
+    // One color and one brightness leave no target; one color alone, a target told by its
+    // brightness only (the two shares unknown read as differing: never "no target" on doubt).
+    var oneLevel = levels.odd !== null && levels.fraction !== null && levels.odd === levels.fraction;
     var ground = groundOf(ctx);
     var lit = litBy(ctx, colors);
     var named = namedBy(ctx, array);
@@ -2662,7 +2667,8 @@ var WLX_DRAWINGS = (function () {
     var every = Boolean(named && named.now !== null && instead[named.role] !== null);
     var avail = ctx.width - 2 * INSET;
     var colW = Math.min(avail, tiles.reduce(function (most, tile) {
-      tile.words = tile.none ? words.no_target : tile.odd + " " + words.among + " " + tile.among;
+      tile.words = tile.none ? (oneLevel ? words.no_target : words.one_color) :
+        tile.odd + " " + words.among + " " + tile.among;
       return Math.max(most, ctx.measure(tile.words, "ink").w);
     }, ARRAY_SIDE));
     var side = Math.min(ARRAY_SIDE, colW);
@@ -2749,7 +2755,9 @@ var WLX_DRAWINGS = (function () {
   }
 
   // **The brightness pair** (section 5.2, item 6): the target and a distractor of the first
-  // pairing the pool holds (in the draft, else in force, else its first), side by side on the
+  // pairing the pool holds (in the draft, else in force, else its first), **each in the hue that
+  // plays** -- a hue drafted or held on either color's card in place of the pairing's own, as the
+  // pairings drawing draws it (playsInstead; the whole-build review's M1) -- side by side on the
   // screen's ground at the draft's levels, each saying its cd/m2 (figure, by the lights'
   // luminance setting) and its share of the color brightness (the drawings' try-out revision:
   // "Target brightness" and "Distractor brightness", each a percent of "Color brightness"); under
@@ -2762,6 +2770,8 @@ var WLX_DRAWINGS = (function () {
     var was = numberIn(colors.pool, ctx.inForce);
     var member = colors.members.filter(function (one) { return holds(now, one[0]); })[0] ||
       colors.members.filter(function (one) { return holds(was, one[0]); })[0] || colors.members[0];
+    var array = poolArray(ctx);
+    var instead = playsInstead(ctx, array);
     var levels = levelsOf(colors, ctx.merged);
     var ground = groundOf(ctx);
     var lit = litBy(ctx, colors);
@@ -2776,8 +2786,10 @@ var WLX_DRAWINGS = (function () {
       return (row && row.percent ? shown + "%" : shown) + " " + words.of_full;
     };
     var discs = [
-      { role: "odd", hue: String(member[1]), fraction: levels.odd, ref: colors.odd_fraction, name: words.odd },
-      { role: "among", hue: String(member[2]), fraction: levels.fraction, ref: colors.fraction, name: words.distractor }
+      { role: "odd", hue: instead.odd !== null ? instead.odd : String(member[1]), fraction: levels.odd,
+        ref: colors.odd_fraction, name: words.odd },
+      { role: "among", hue: instead.among !== null ? instead.among : String(member[2]), fraction: levels.fraction,
+        ref: colors.fraction, name: words.distractor }
     ];
     var colW = (ctx.width - 2 * INSET - LOOK_GAP) / 2;
     var side = Math.min(PAIR_GROUND, colW);
@@ -2815,8 +2827,9 @@ var WLX_DRAWINGS = (function () {
     var key = [];
     if (clipped || setClips(colors, levels)) { key.push(clipWords(ctx, colors, levels)); }
     key.push({ plain: true, wrap: true, keep: true, words: ctx.words.approximate });
-    var reads = poolReads(colors);
-    var drafted = reads.some(function (name) { return (ctx.drafted || []).indexOf(name) !== -1; });
+    var reads = poolReads(colors, array ? [array.looks, array.among] : []);
+    // The levels in force beside a draft of a level; a drafted hue moves no level.
+    var drafted = poolReads(colors).some(function (name) { return (ctx.drafted || []).indexOf(name) !== -1; });
     if (drafted) {
       var before = levelsOf(colors, ctx.inForce);
       var oddWas = levelOf(ctx.inForce, before.odd);
@@ -3350,12 +3363,22 @@ var WLX_DRAWINGS = (function () {
     var lit = colors ? litBy(ctx, colors) : null;
     var member = null;
     var lv = null;
+    var hues = null;
     if (asPairs) {
       var now = numberIn(colors.pool, ctx.merged);
       var was = numberIn(colors.pool, ctx.inForce);
       member = colors.members.filter(function (one) { return holds(now, one[0]); })[0] ||
         colors.members.filter(function (one) { return holds(was, one[0]); })[0] || colors.members[0];
       lv = levelsOf(colors, ctx.merged);
+      // Each in the hue that plays, as the pairings and the brightness pair draw it (playsInstead;
+      // the whole-build review's M1); a drafted hue is this drawing's draft too, never a level's.
+      var pooled = poolArray(ctx);
+      var instead = playsInstead(ctx, pooled);
+      hues = { odd: instead.odd !== null ? instead.odd : String(member[1]),
+               among: instead.among !== null ? instead.among : String(member[2]) };
+      if (pooled) {
+        reads = reads.concat([pooled.looks, pooled.among].filter(function (name) { return typeof name === "string"; }));
+      }
     }
     var sketchW = asPairs ? LEVEL_PAIR_W : asRings ? LEVEL_RING_SIDE : 0;
     var sketchH = asPairs ? LEVEL_PAIR_H : asRings ? LEVEL_RING_SIDE : 0;
@@ -3402,8 +3425,8 @@ var WLX_DRAWINGS = (function () {
           if (ground) { rect.style.fill = ground; }
           group.appendChild(rect);
           // The target at its fraction and the distractors at theirs, the stepped one at the level.
-          [["odd", String(member[1]), stair.setting === colors.odd_fraction ? item.value : lv.odd],
-           ["among", String(member[2]), stair.setting === colors.fraction ? item.value : lv.fraction]].forEach(function (one, side) {
+          [["odd", hues.odd, stair.setting === colors.odd_fraction ? item.value : lv.odd],
+           ["among", hues.among, stair.setting === colors.fraction ? item.value : lv.fraction]].forEach(function (one, side) {
             var swatch = one[2] === null ? null : swatchAt(colors, one[1], lv, Math.max(0, one[2]));
             clipped = clipped || Boolean(swatch && swatch.clipped);
             poolDisc(group, { cx: cx + (side === 0 ? -1 : 1) * sketchW / 4, cy: y + sketchH / 2,
