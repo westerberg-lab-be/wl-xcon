@@ -306,8 +306,9 @@ SESSION_SAID = ("the session's details: who, which run and block, the animal's f
                 "the next run's task and plan, a scheduled stop")
 FIND_SAID = "find a setting or section"
 #: **The Log's closed line** (the drawings' try-out revision's Task 6; the PI, 2026-11-28, "make it
-#: collapsable"): what a closed Log says beside its name, in place of its open line.
-LOG_HINT = "closed: the moments are kept"
+#: collapsable"): what a closed Log says beside its name, in place of its open line -- that closing
+#: it loses nothing, in words that no longer name the "moments" the PI renamed away (Task 8).
+LOG_HINT = "closed; nothing is lost"
 #: **The Explanations switch's title** (the drawings' try-out revision, its plan's Task 5 and Ruling
 #: 7; the PI, 2026-11-27: "a toggle near the top that turns on/off explanatory/tutorial text", off at
 #: first): what the bar's *Explanations* shows or hides. Its choice is this browser's, kept under
@@ -2791,6 +2792,21 @@ def _whole_say(state: str, said: str) -> str:
     return plain
 
 
+def _said_in_words(row) -> bool:
+    """**Whether a box's head says its value in words** (the drawings' try-out revision's Task 8,
+    the controller's polish item i: "no ellipsis: wrap it, as the status line and group heads
+    do"): what each trial gives it ("drawn each trial from its pool", `_PER_TRIAL`), a size scaled
+    by eccentricity, a position, or a choice, an appearance or a color in the rig's words ("Disc:
+    size fix_size, color fix_color") -- words too long for the head's last column
+    beside the pane. Such a head (`.now.said`) puts its value on a row of its own under the
+    names, wrapped, never cut. Formatting, not derivation."""
+    scaled = (row.switch == "scaled" and row.shape is not None
+              and row.shape.get("shape") == "scaled")
+    return (_PER_TRIAL.get(row.source) is not None or (scaled and row.source == "form")
+            or row.position is not None
+            or row.words is not None)
+
+
 def _box(row, frame, view: View, value: str, editor: str, change, refusal,
          together: tuple = ()) -> str:
     """**One setting's box** (the console interface design's goal 1; the PI, 2026-11-19, "Small
@@ -2884,8 +2900,8 @@ def _box(row, frame, view: View, value: str, editor: str, change, refusal,
         rest = f' data-rest="{_e(_plain(rest_said))}" data-rest-state="{rest_state}"'
     return (
         f'<div class="{classes}" data-card="{name}"{"".join(marks)}>'
-        f'<div class="head">{names}{flag}<span class="now" title="{_e(_plain(now))}">{now}</span>'
-        f"</div>"
+        f'<div class="head">{names}{flag}<span class="{"now said" if _said_in_words(row) else "now"}" '
+        f'title="{_e(_plain(now))}">{now}</span></div>'
         f'<div class="editor">{editor}</div>'
         f'<div class="status"><span class="say" title="{_e(_whole_say(state, said))}"{rest}>'
         f'{said}</span><span class="acts">'
@@ -3407,6 +3423,27 @@ def _share_words(members: list) -> dict:
     return short
 
 
+#: **What a place group's *more* says of its position at "any"** (the drawings' try-out revision's
+#: Task 8; XC-565): in place of where its value comes from, which plays on no trial while each
+#: draws where the target is.
+PLACED_AT_ANY = "unused at any position: each trial draws where the target is"
+
+
+def _place_of(members: list):
+    """**A group's place setting** (choices `task.PLACES`), its one; `None` for a group holding
+    none, or more than one."""
+    places = [member for member in members if set(member.choices or ()) == set(PLACES)]
+    return places[0] if len(places) == 1 else None
+
+
+def _held_choice(row):
+    """**The choice a setting's segments press** (`_choice_segments`): its words in force, or its
+    value; none where each trial gives its own."""
+    if _PER_TRIAL.get(row.source) is not None:
+        return None
+    return row.words if row.words is not None else row.value
+
+
 def _placed_said(members: list, staged: dict) -> "tuple[str, str] | None":
     """**A group holding a place setting, said so the position never misleads** (the drawings'
     try-out revision, the controller's ruling on its Task 3: "say the position only when
@@ -3636,8 +3673,7 @@ def _choice_segments(row, view: View) -> str:
     which the box's Apply sends as `choice`, `link.SetChoice`, by the words, staged until the next
     trial. Greyed away from the box."""
     name, off = _e(row.name), _gate(view)
-    held = (None if _PER_TRIAL.get(row.source) is not None
-            else row.words if row.words is not None else row.value)
+    held = _held_choice(row)
     buttons = []
     for words in row.choices:
         on = words == held
@@ -3774,18 +3810,32 @@ def _group_box(group, rows: list, frame, view: View, staged: dict, acts: dict) -
     if placed is not None:
         # A place's group says its position only where it is chosen, as its line does.
         now = _e(placed[1])
+    place = _place_of(rows)
+    # **At "any" the position plays nowhere** (the drawings' try-out revision's Task 8; XC-565):
+    # each trial draws where the target is, so the position's field is hidden while the place's
+    # choice pressed is "any" (`data-placed-by`, shown again by the script as "chosen" is pressed),
+    # a field of the box all along, so pressing "chosen" sends no position it was not given.
+    anywhere = place is not None and _held_choice(place) == ANY_PLACE
+
+    def placed_field(row, entry: str) -> str:
+        if place is None or row is place:
+            return entry
+        return (f'<span class="gp{" off" if anywhere else ""}" data-placed-by="{_e(place.name)}" '
+                f'data-hide-at="{_e(ANY_PLACE)}">{entry}</span>')
+
     if group.sentence:
         pieces = []
         for literal, field, _, _ in string.Formatter().parse(group.sentence):
             if literal:
                 pieces.append(f'<span class="gs">{_e(literal)}</span>')
             if field is not None:
-                pieces.append(entries[field][1] if field in by_name
+                pieces.append(placed_field(by_name[field], entries[field][1]) if field in by_name
                               else f'<span class="gs code">{_e(field)}</span>')
         editor = f'<div class="sentence">{"".join(pieces)}</div>{_rest(rows)}'
     else:
-        editor = "".join(f'<div class="gm"><span class="gl">{_e(row.label or row.name)}</span>'
-                         f"{entries[row.name][1]}</div>" for row in rows)
+        editor = "".join(placed_field(row, f'<div class="gm"><span class="gl">'
+                                           f'{_e(row.label or row.name)}</span>'
+                                           f"{entries[row.name][1]}</div>") for row in rows)
     changes = [staged[row.name] for row in rows if row.name in staged]
     change = changes[0] if changes else None
     refusal = None
@@ -3817,7 +3867,13 @@ def _group_box(group, rows: list, frame, view: View, staged: dict, acts: dict) -
         if row.help:
             bits.append(f'<span class="what">{_e(row.help)}</span>')
         bits.append(f'<span class="range">{_range(row)}</span>')
-        bits.append(_whence(row, view, _beneath(row, frame), ranges=False))
+        whence = _whence(row, view, _beneath(row, frame), ranges=False)
+        if anywhere and row is not place:
+            # Not "from the task's start" as if that played (XC-565): each trial draws it.
+            if row.source in ("task", "run"):
+                whence = whence.replace(f'<span class="src">{_SOURCES[row.source]}</span>', "", 1)
+            whence = f'<span class="src placed">{_e(PLACED_AT_ANY)}</span>' + whence
+        bits.append(whence)
         if row.gives is not None:
             bits.append(f'<span class="src gives">gives {_e(row.gives)}</span>')
         waiting = staged.get(row.name)
@@ -4644,6 +4700,9 @@ DRAWING_WORDS = {
     "checked": "checked: off screen, crowding, gaze windows, discs touching, shares past 100%",
     "limits": "not judged: whether trials can be completed or colors shown",
     "none_found": "none of these found",
+    # And what that line says with Explanations off (Task 8), when the list "these" names, the
+    # "checked" line, is hidden: words that stand alone.
+    "none_short": "no layout warnings",
     "would_warn": "would warn",
     "would_clear": "would clear",
     "already": "already warned of",
@@ -4926,7 +4985,13 @@ h3 { margin: 0; font-family: var(--cond); font-weight: 600; font-size: 11.5px; l
 .topbar .ctlrow .btn { padding: 3px 10px; font-size: 13px; }
 .topbar .ctlrow .nm { font-size: 12px; }
 .topbar .sent { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.session { display: grid; gap: 8px; }
+/* The bar's end -- Explanations, session, close -- one group at the right of its row (Task 8): at
+   1280 the switch's width had wrapped *session* and close alone onto a row of their own, at its left. */
+.topbar .barend { display: inline-flex; align-items: center; gap: 4px 12px; flex: none; margin-left: auto; }
+/* One column no wider than the window (the drawings' try-out revision's Task 8): an implicit
+   column takes its widest child's min-content, and the strip's and the head's ran it to 628 px at
+   390, so Runtime scrolled sideways; held to the window, the head and the strip wrap inside it. */
+.session { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 body:has(#t-task:checked) .session, body:has(#t-training:checked) .session { display: none; }
 body.session-open .session { display: grid !important; }
 body.session-shut .session { display: none !important; }
@@ -5089,6 +5154,10 @@ body[data-explain="off"] .drawings figcaption .key .ki:not(.ki-keep),
 body[data-explain="off"] .drawings .words .w-checked,
 body[data-explain="off"] .drawings .words .w-limits,
 body[data-explain="off"] .drawings .words .w-more { display: none; }
+/* The estimate's line of none found, with the list it names hidden, says what it means alone
+   (Task 8): its words swapped for the line's `data-short`, its `textContent` kept whole. */
+body[data-explain="off"] .drawings .words .w-line[data-kind="none"] .w-none { display: none; }
+body[data-explain="off"] .drawings .words .w-line[data-kind="none"]::after { content: attr(data-short); }
 body[data-explain="off"] .drawings figcaption .key:not(:has(> .ki-keep)),
 body[data-explain="off"] .drawings figcaption:not(:has(> .ns, .ki-keep)),
 body[data-explain="off"] .drawings > .words:not(:has(> p:not(.w-checked, .w-limits))) { display: none; }
@@ -5154,6 +5223,9 @@ body[data-explain="off"] .drawings > .words:not(:has(> p:not(.w-checked, .w-limi
 .drawings svg .sc-band { fill: var(--draw-fill); stroke: none; fill-rule: evenodd; }
 .drawings svg .sc-dir { stroke: var(--muted); stroke-width: 1; }
 .drawings svg .sc-open { stroke: var(--accent); stroke-width: 1.5; }
+/* A chosen place's halo (Task 8): heavier than every outline, a draft's dashes or solid in force. */
+.drawings svg .sc-halo { fill: none; stroke: var(--accent); stroke-width: 2.5; }
+.drawings svg .sc-halo.draft { stroke: var(--draw-draft); stroke-dasharray: 3 2; }
 .drawings svg .sc-band.sc-open { fill: var(--accent-soft); stroke: none; }
 .drawings svg .sc-dim { stroke: var(--accent); stroke-width: 1.5; }
 /* The fixation close-up (§5.2, item 4): each look on the screen's background (the description's color,
@@ -5284,6 +5356,9 @@ body[data-explain="off"] .drawings > .words:not(:has(> p:not(.w-checked, .w-limi
 .box.group > .head, .box.group.staged > .head { grid-template-columns: minmax(0, 1fr) auto; }
 .box.group > .head .code, .box.group > .head > .now { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; height: auto; }
 .box.group > .head > .now { grid-column: 1 / -1; text-align: left; }
+/* A head whose value is words (`_said_in_words`; Task 8): on a row of its own under the names,
+   wrapped inside the box as a group's is, never cut with an ellipsis; its whole stays in its title. */
+.box > .head > .now.said, .box.staged > .head > .now.said { grid-column: 1 / -1; text-align: left; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; height: auto; }
 .box .status .acts { position: absolute; right: 0; top: 0; bottom: 0; display: flex; gap: 4px; align-items: center; padding-left: 6px; background: inherit; visibility: hidden; }
 .box.draft .status .acts, .box.sending .status .acts, .box.staged .status .acts:has([data-withdraw]) { position: static; flex: none; visibility: visible; }
 .box:not(.draft):not(.sending) .status .acts [data-apply], .box:not(.draft):not(.sending) .status .acts [data-discard] { display: none; }
@@ -5360,6 +5435,10 @@ body.drafted > .wrap { padding-bottom: 56px; }
 .inline { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 12px; border-radius: 6px; font-size: 13px; background: var(--surface-2); }
 .inline.crit { background: var(--crit-soft); } .inline.info { background: var(--accent-soft); }
 .inline input, .inline select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--rule); border-radius: 3px; padding: 1px 4px; }
+/* The scheduled stop's form inside the next run's bar at a phone's width (Task 8): its select's
+   longest choice had run it past the bar's side; it shrinks, clipped as the plan's select is. */
+#sched-form { min-width: 0; max-width: 100%; box-sizing: border-box; overflow: hidden; }
+#sched-form select { min-width: 0; max-width: 100%; }
 #mark-note { width: min(34em, 60vw); }
 #sched-value { width: 7em; }
 .fu { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; max-width: 100%; }
@@ -5426,6 +5505,9 @@ body.drafted > .wrap { padding-bottom: 56px; }
 .box .pairs .tick { width: 16px; height: 16px; margin: 0; cursor: pointer; }
 .box.group .sentence { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 5px; min-width: 0; font-size: 13px; }
 .box.group .sentence .gs { overflow-wrap: anywhere; min-width: 0; }
+/* A place group's position, hidden while the place pressed is "any" (Task 8; XC-565). */
+.box.group .gp { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
+.box.group .gp.off { display: none; }
 .box.group .gr { margin-top: 4px; overflow-wrap: anywhere; min-width: 0; font-size: 13px; }
 .box.group .gm { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; flex: 1 1 100%; min-width: 0; }
 .box.group .gl { font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }
@@ -5443,7 +5525,12 @@ body.drafted > .wrap { padding-bottom: 56px; }
 #moments .rv { font-size: 11.5px; color: var(--muted); margin: -2px 0 6px; overflow-wrap: anywhere; }
 .ev.ctl .kind { color: var(--accent); }
 .controlbar .sep { width: 1px; align-self: stretch; background: var(--rule); margin: 0 4px; }
-.tsel { display: inline-flex; align-items: center; gap: 6px; }
+/* A select no wider than its bar (Task 8): the plain run's words would run the plan's past the
+   window at a phone's width; the control shows what fits and opens on the whole. WebKit counts a
+   select's own words past its box as the page's overflow, so the label clips it, with 3 px of room
+   kept for the focus ring (the padding the margin takes back). */
+.tsel { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; overflow: hidden; padding: 3px; margin: -3px; }
+.tsel select { min-width: 0; max-width: 100%; }
 .tsel .k { font-family: var(--cond); font-weight: 600; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .tsel select { font-family: var(--mono); font-size: 13.5px; padding: 4px 6px; }
 .tsel .field { width: 5em; border-radius: 3px; }
@@ -6563,6 +6650,14 @@ _PAGE_SCRIPT = """
       var on = words !== null && segment.getAttribute("data-choice") === words;
       segment.classList.toggle("on", on);
       segment.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    // A place group's position shows only while its place is chosen (`_group_box`; the drawings'
+    // try-out revision's Task 8): hidden by a class, so it stays a field of the box.
+    var box = group.closest(".box");
+    var setting = group.getAttribute("data-choices");
+    if (!box || !setting) { return; }
+    Array.prototype.forEach.call(box.querySelectorAll(':scope > .editor [data-placed-by="' + CSS.escape(setting) + '"]'), function (span) {
+      span.classList.toggle("off", words === span.getAttribute("data-hide-at"));
     });
   }
   function stateOf(box) {
@@ -10000,9 +10095,9 @@ def page(
       <div class="ctlrow" id="controls">{p['controls']}</div>
       {who}
       <span class="sent" id="sent" role="status"></span>
-      <button class="btn small" id="explain" type="button" role="switch" aria-checked="false" title="{_e(EXPLAIN_SAID)}">Explanations</button>
+      <span class="barend"><button class="btn small" id="explain" type="button" role="switch" aria-checked="false" title="{_e(EXPLAIN_SAID)}">Explanations</button>
       <button class="btn small" id="session-btn" type="button" aria-controls="session" aria-expanded="false" title="{_e(SESSION_SAID)}">session ▾</button>
-      <button class="xbtn" id="close" type="button" aria-label="close this page's stream" title="close this page's stream · the session keeps running on the box"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <button class="xbtn" id="close" type="button" aria-label="close this page's stream" title="close this page's stream · the session keeps running on the box"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></span>
     </div>
     <div class="banner" id="stream" role="status" hidden></div>
     <div class="inline crit" id="stop-confirm" role="alertdialog" aria-label="confirm stop" hidden><span>stop at a trial boundary, after any commands already sent?</span><button class="btn danger" id="stop-yes" type="button">stop</button><button class="btn" id="stop-no" type="button">cancel</button></div>

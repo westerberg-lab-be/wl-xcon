@@ -132,7 +132,11 @@ turn as `geometry.shown_direction` gives it, a turn listed twice or at 0 and 360
 discs true-angle circles of their own, the first in ink and the rest quiet; "Target position" lit
 lights where the target may stand in every layout and numbers the first layout's positions from 0,
 counterclockwise, as the record numbers `stimuli[].objects` (`placesOf`, `task.place_index`'s
-reading, a chosen position past the ring drawn as any, the rig's fall-back, with its words). A
+reading, a chosen position past the ring drawn as any, the rig's fall-back, with its words); one
+chosen position is ringed by a halo set out from each layout's disc there, drawn over the in-force
+outlines (Task 8), and the group's box shows the position's field only while "chosen" is pressed,
+its *more* saying of it at "any" that each trial draws where the target is (`PLACED_AT_ANY`;
+XC-565). A
 look's color at a saturation is CAM16-UCS arithmetic the page does not hold, so the page asks `wlx
 serve` for its swatch, `GET /look-preview` (`serve.look_preview`: the light as the rig computes it on
 the sRGB standard), which writes nothing and any viewer may ask, as `/color-preview` is, once the
@@ -171,7 +175,8 @@ to warn of". **The bar's *Explanations* switch** (the drawings' try-out revision
 7; off at first, kept per browser under `wlx.explanations` in guarded storage) hides by CSS alone
 (`body[data-explain="off"]`) each figure's caption, every key item not marked `keep` (`ki-keep`:
 `COLOR_APPROXIMATE`, the gamut clip, the value in force, a label moved to the key, a warning), those
-two lines, and the estimate's mark past "estimate"; a press sends and redraws nothing. It is no verdict: the rig's own words (Task 13) replace it where the rig judges drafts;
+two lines, and the estimate's mark past "estimate", whose line of none found then says "no layout
+warnings" (`none_short`, the line's `::after`; Task 8); a press sends and redraws nothing. It is no verdict: the rig's own words (Task 13) replace it where the rig judges drafts;
 while it judges none (`estimate-only`, XC-559), it is all the page shows.
 **The rig's words** (Task 13; the design's §5.5) are asked by `POST /draft-check`, beside `GET
 /color-preview` and `GET /look-preview` as the paths that write nothing: any page this console serves

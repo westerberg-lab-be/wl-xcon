@@ -1848,6 +1848,8 @@ var WLX_DRAWINGS = (function () {
       return "M" + loop.map(function (p) { var at = to(p); return at[0] + "," + at[1]; }).join("L") + "Z";
     }).join("");
   }
+  // How far a chosen place's halo stands out from its disc, in pixels (Task 8; a display choice).
+  var HALO_GAP = 3.5;
   function pointsOf(loop, to) {
     return loop.map(function (p) { var at = to(p); return at[0] + "," + at[1]; }).join(" ");
   }
@@ -2086,6 +2088,29 @@ var WLX_DRAWINGS = (function () {
       if (before) {
         before[at].items.filter(lit).forEach(function (item) {
           if (item.what !== "band") { drawItem(item, "force", { "data-force": "1" }); }
+        });
+      }
+      // **A chosen place, heavier than the outlines over it** (the drawings' try-out revision's
+      // Task 8): at a 1-degree disc a lit place's own dashes are small, and the in-force outlines
+      // drawn over a draft lie on them, so where one position is chosen each layout's disc there
+      // is ringed by a halo, its own true circle set out HALO_GAP px past its outline, drawn last,
+      // dashed teal under a draft and solid in force. "Any" lights every disc and rings none.
+      var laidHere = scenes[at].ring ? scenes[at].ring.laid : null;
+      if (placeOpen && laidHere && laidHere.place && !laidHere.place.any) {
+        scenes[at].items.filter(function (item) {
+          return item.what === "disc" && item.target === true && item.loops.length === 1;
+        }).forEach(function (item) {
+          var px = item.loops[0].map(to);
+          var cx = px.reduce(function (sum, p) { return sum + p[0]; }, 0) / px.length;
+          var cy = px.reduce(function (sum, p) { return sum + p[1]; }, 0) / px.length;
+          var out = px.map(function (p) {
+            var d = Math.sqrt((p[0] - cx) * (p[0] - cx) + (p[1] - cy) * (p[1] - cy)) || 1;
+            var k = (d + HALO_GAP) / d;
+            return (cx + (p[0] - cx) * k) + "," + (cy + (p[1] - cy) * k);
+          }).join(" ");
+          var attrs = { points: out, "data-halo": "1", "data-index": item.index };
+          if (item.layout !== undefined) { attrs["data-layout"] = item.layout; }
+          put("polygon", attrs, (typed ? "draft" : "sc-open") + " sc-halo");
         });
       }
       if (placeOpen && numberedAt === null && scenes[at].ring) {
@@ -3764,6 +3789,20 @@ var WLX_DRAWINGS = (function () {
     });
     return line;
   }
+  // The line where the estimate found none of its findings: its words in `span.w-none`, and with
+  // Explanations off -- the "checked" line they refer to hidden -- the page's CSS shows the words
+  // that stand alone, `data-short` (`none_short`), in their place (the drawings' try-out
+  // revision's Task 8). Its `textContent` stays the whole words.
+  function noneLine(words) {
+    var line = htmlNode("p", "w-line");
+    line.setAttribute("data-source", "estimate");
+    line.setAttribute("data-kind", "none");
+    if (words.none_short) { line.setAttribute("data-short", words.none_short); }
+    line.appendChild(estimateMark(words));
+    line.appendChild(document.createTextNode(" \u00b7 "));
+    line.appendChild(htmlNode("span", "w-none", words.none_found));
+    return line;
+  }
   // Findings grouped for the words: one item per code and plain subject, holding every subject
   // check.laid_out gives it (one per structure).
   function grouped(findings) {
@@ -3856,7 +3895,7 @@ var WLX_DRAWINGS = (function () {
     if (warn.length) { area.appendChild(wordsLine("warn", words, words.would_warn, grouped(warn))); }
     if (clear.length) { area.appendChild(wordsLine("clear", words, words.would_clear, grouped(clear))); }
     if (already.length) { area.appendChild(wordsLine("already", words, words.already, grouped(already))); }
-    if (!draft.found.length && !clear.length) { area.appendChild(wordsLine("none", words, words.none_found, null)); }
+    if (!draft.found.length && !clear.length) { area.appendChild(noneLine(words)); }
     var checked = htmlNode("p", "w-checked", words.checked);
     checked.setAttribute("data-kind", "checked");
     checked.setAttribute("data-source", "estimate");

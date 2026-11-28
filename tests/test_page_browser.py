@@ -3684,7 +3684,7 @@ def test_target_position_is_one_box_whose_choice_and_position_ride_one_apply(rig
         "parts => parts.map((p) => p.matches('.gs') ? p.textContent : p.matches('.chs') ?"
         " '[' + Array.from(p.querySelectorAll('.ch')).map((b) => b.textContent).join('|') + ']' :"
         " '[' + p.querySelector('input').value + ']')"
-    ) == ["The target at ", "[any|chosen]", " position; when chosen, position ", "[0]"]
+    ) == ["The target at ", "[any|chosen]", " position ", "[0]"]
 
     page.click(f'{box} [data-choices="target_place"] .ch[data-choice="chosen"]')
     page.fill(f'{box} input[data-param="target_position"]', "2")
@@ -7192,6 +7192,42 @@ _STATUS_CUT = """(root, states) => {
   return found;
 }"""
 
+#: **What passes the window's right side on the page as it stands** (Runtime and every tab): each
+#: shown node past it, by tag, id and class, the first eight; and the page scrolling across.
+_ACROSS = """() => {
+  const found = [];
+  for (const node of document.querySelectorAll('body *')) {
+    if (found.length >= 8) { break; }
+    const r = node.getBoundingClientRect();
+    if (r.width === 0 && r.height === 0) { continue; }
+    if (r.right > window.innerWidth + 0.5) {
+      found.push(node.tagName.toLowerCase() + (node.id ? '#' + node.id : '') + '.' +
+        (node.getAttribute('class') || '').split(' ').join('.') + ' to ' + Math.round(r.right));
+    }
+  }
+  if (document.documentElement.scrollWidth > window.innerWidth) { found.push('the page scrolls across'); }
+  return found;
+}"""
+
+
+#: **Every box head shown in `root` whose words are cut** (more words than room across, as an
+#: ellipsis cuts them): its setting, the node's class and words.
+_HEAD_CUT = """(root) => {
+  const found = [];
+  for (const box of document.querySelectorAll(root + ' > .editing > .box')) {
+    if (box.hidden || box.getClientRects().length === 0) { continue; }
+    for (const node of box.querySelectorAll(':scope > .head, :scope > .head *')) {
+      if (node.getClientRects().length === 0) { continue; }
+      if (node.scrollWidth > node.clientWidth + 1 && node.clientWidth > 0) {
+        found.push(box.getAttribute('data-card') + ': its head\\'s ' + node.className + ' "' +
+          node.textContent.slice(0, 60) + '" is cut');
+      }
+    }
+  }
+  return found;
+}"""
+
+
 #: **Every line of a tab opened in turn, its pane checked** (`[root, states]`): each line's own
 #: `click()`, then its pane waited for -- drawn for it, and drawn again since the click -- or, for a
 #: ceiling or a New color... line, two animation frames; then the polish rules on the pane
@@ -7202,6 +7238,7 @@ _STATUS_CUT = """(root, states) => {
 _EVERY_PANE_DRAWN = """async ([root, states]) => {
   const overlaps = """ + _DRAWING_OVERLAPS + """;
   const statuses = """ + _STATUS_CUT + """;
+  const heads = """ + _HEAD_CUT + """;
   const found = [];
   const read = new Set();
   let drawn = 0;
@@ -7235,6 +7272,7 @@ _EVERY_PANE_DRAWN = """async ([root, states]) => {
     }
     found.push(...overlaps(root).map((said) => name + ': ' + said));
     found.push(...statuses(root, states).map((said) => name + ': ' + said));
+    found.push(...heads(root).map((said) => name + ': ' + said));
   }
   return { found: found, drawn: drawn, read: Array.from(read) };
 }"""
@@ -7347,11 +7385,14 @@ def _run_matrix(rig, tmp_path) -> dict:
     """**The whole polish matrix** (the setting drawings design's §5.7; the plan's Task 14), on the
     pop-out's own rows and description, signed in, every request the page makes heard: at each size
     of `_DRAWING_SIZES`, every line of both settings tabs opened in turn at rest (`_EVERY_PANE_DRAWN`)
-    with the box's status line in every state of `STATUS_STATES`; then, for each stress draft of
-    `STRESS_DRAFTS`, the page reloaded, the draft typed into its boxes (`_type_drafts`), and every
-    line of both tabs opened again. What is found is kept, never raised, so every test of it reads
+    with the box's status line in every state of `STATUS_STATES` and each box's head uncut
+    (`_HEAD_CUT`), with Explanations off and then on (the drawings' try-out revision's Task 8);
+    Runtime, nothing past the window's side (`_ACROSS`); then, Explanations on (the longer words),
+    for each stress draft of `STRESS_DRAFTS`, the page reloaded, the draft typed into its boxes
+    (`_type_drafts`), and every line of both tabs opened again. What is found is kept, never raised, so every test of it reads
     the whole run: `found`, each polish finding with its size, tab and draft; `unread`, each stress
-    setting no drawing shown drew a draft of (each a real draft at `MATRIX_IN_FORCE`); `rest`, the panes drawn at rest by size and tab;
+    setting no drawing shown drew a draft of (each a real draft at `MATRIX_IN_FORCE`); `rest`, the
+    panes drawn at rest by size, tab and Explanations;
     `typed`, the stress drafts typed; `requests`, every URL the page asked for; `seen`, every
     command the rig was handed."""
     made = _described(tmp_path, rows=MATRIX_IN_FORCE)
@@ -7363,15 +7404,27 @@ def _run_matrix(rig, tmp_path) -> dict:
     found, unread, rest, typed = [], [], {}, 0
     for width, height in _DRAWING_SIZES:
         page.set_viewport_size({"width": width, "height": height})
-        for tab, root in _SETTING_TABS:
-            page.click(f'label[for="{tab}"]')
-            page.wait_for_selector(f"{root} .box", state="attached")
-            seen = page.evaluate(_EVERY_PANE_DRAWN, [root, [list(state) for state in STATUS_STATES]])
-            found += [(width, tab, "at rest", said) for said in seen["found"]]
-            rest[(width, tab)] = seen["drawn"]
+        # At rest with Explanations off, as the page opens, then on (Task 8 of the drawings'
+        # try-out revision): every line of both tabs in each.
+        for explain in ("off", "on"):
+            if page.get_attribute("body", "data-explain") != explain:
+                _press_explain(page)
+            assert page.get_attribute("body", "data-explain") == explain
+            for tab, root in _SETTING_TABS:
+                page.click(f'label[for="{tab}"]')
+                page.wait_for_selector(f"{root} .box", state="attached")
+                seen = page.evaluate(_EVERY_PANE_DRAWN, [root, [list(state) for state in STATUS_STATES]])
+                found += [(width, tab, f"at rest, explanations {explain}", said) for said in seen["found"]]
+                rest[(width, tab, explain)] = seen["drawn"]
+        # Runtime too, as the page stands at this size: nothing past the window's side.
+        page.click('label[for="t-runtime"]')
+        _frames_pass(page)
+        found += [(width, "t-runtime", "at rest", said) for said in page.evaluate(_ACROSS)]
+        # The stress drafts with Explanations on, the longer words (kept through each reload).
         for said, drafts in STRESS_DRAFTS.items():
             page.reload()
             page.wait_for_selector("#params .box", state="attached")
+            assert page.get_attribute("body", "data-explain") == "on"
             _type_drafts(page, drafts)
             typed += 1
             read: set = set()
@@ -7383,6 +7436,7 @@ def _run_matrix(rig, tmp_path) -> dict:
                 read.update(seen["read"])
             drafted = {_typed_setting(key) for key in drafts}
             unread += [(width, said, name) for name in sorted(drafted - read)]
+        _press_explain(page)
     return {"found": found, "unread": unread, "rest": rest, "typed": typed, "requests": requests,
             "seen": list(rig.dispatch.seen)}
 
@@ -7405,16 +7459,16 @@ def polish_matrix(tmp_path_factory):
 def test_drawings_never_overlap_or_leave(polish_matrix):
     """The setting drawings design's §5.7 test, the polish harness every drawing task extends, over
     the whole matrix (`_run_matrix`): on the pop-out's own rows and description, at 1024, 1280 and
-    1440 by 800 and 390 by 844, in both settings tabs, each summary line opened in turn and its pane
-    waited for, no text in any drawing overlapping another, leaving its drawing, its pane or the
+    1440 by 800 and 390 by 844, in both settings tabs, with Explanations off and on, each summary
+    line opened in turn and its pane waited for, no text in any drawing overlapping another, leaving its drawing, its pane or the
     editor, under 11 px, or off its leader, nothing scrolling sideways (`_DRAWING_OVERLAPS`), and no
-    box's status line cut or leaving its box in any of its states (`STATUS_STATES`, `_STATUS_CUT`);
-    then again with each stress draft typed, not sent (`STRESS_DRAFTS`), each drawn by a drawing
+    box's status line cut or leaving its box in any of its states (`STATUS_STATES`, `_STATUS_CUT`),
+    no box's head cut (`_HEAD_CUT`), and Runtime never scrolling sideways (`_ACROSS`); then again with each stress draft typed, not sent (`STRESS_DRAFTS`), each drawn by a drawing
     shown with its own line opened -- a stress no drawing reads stresses nothing. Through the wire,
     in a real browser: the plan's commit chain runs it in WebKit too, for Safari."""
     assert polish_matrix["found"] == []
     assert polish_matrix["unread"] == [], "each stress draft is drawn by a drawing its lines open"
-    assert len(polish_matrix["rest"]) == len(_DRAWING_SIZES) * len(_SETTING_TABS)
+    assert len(polish_matrix["rest"]) == len(_DRAWING_SIZES) * len(_SETTING_TABS) * 2
     assert all(drawn > 0 for drawn in polish_matrix["rest"].values()), polish_matrix["rest"]
 
 
@@ -11090,3 +11144,287 @@ def test_the_log_head_fits_open_and_closed(rig, size):
     assert page.evaluate(_LOG_CROWDED) == []
     page.click("#log-fold")
     assert page.evaluate(_LOG_CROWDED) == []
+
+
+# --- The polish items the try-out's screenshots showed (the drawings' try-out revision's Task 8) -
+
+#: **Each place's halo in the screen drawing** (`root`'s pane): its layout and index, its class,
+#: its stroke's width and dashes, how far its disc stands inside it on its nearest side, in pixels,
+#: and whether it is drawn over every in-force overlay (after it, in the drawing's order).
+_HALOS = """(root) => {
+  const svg = document.querySelector(root + ' > .editing > .drawings > figure.drawing[data-kind="screen"] > svg');
+  const all = Array.from(svg.querySelectorAll('*'));
+  const force = all.map((node, at) => node.hasAttribute('data-force') ? at : -1).filter((at) => at >= 0);
+  return Array.from(svg.querySelectorAll('[data-halo]')).map((halo) => {
+    const disc = svg.querySelector('[data-what="disc"][data-layout="' + halo.getAttribute('data-layout') +
+      '"][data-index="' + halo.getAttribute('data-index') + '"]:not([data-force])');
+    const a = halo.getBoundingClientRect();
+    const b = disc.getBoundingClientRect();
+    const style = getComputedStyle(halo);
+    return { layout: Number(halo.getAttribute('data-layout')), index: Number(halo.getAttribute('data-index')),
+      cls: halo.getAttribute('class'), width: parseFloat(style.strokeWidth), dash: style.strokeDasharray,
+      stroke: style.stroke, disc: getComputedStyle(disc).stroke,
+      margin: Math.min(b.left - a.left, a.right - b.right, b.top - a.top, a.bottom - b.bottom),
+      over: force.every((at) => all.indexOf(halo) > at) };
+  });
+}"""
+
+
+def test_a_chosen_place_reads_at_a_glance_at_1_degree(rig, tmp_path):
+    """The drawings' try-out revision's Task 8 (the controller's polish item a, seen in Task 4's
+    shots): **a chosen place is drawn heavier than the outlines over it**. At the pop-out's 1-degree
+    discs, the layouts 0 and 45 at 4 discs, "any" in force: opening "Target position" draws no
+    halo; position 2 drafted rings each layout's disc at 2 with a halo of its own outline set out
+    from it (`data-halo`), dashed teal as a draft is, at least 2.5 px wide, its disc at least 2 px
+    inside it, and drawn over every in-force overlay, so no quiet outline lies on it. Position 2 in
+    force rings them solid (`sc-open`). Nothing is sent."""
+    rows = {**_RUN_ROWS, "set_size": {"value": 4}, "array_rotation": _listed([0.0, 45.0])}
+    made = _described(tmp_path, rows=rows)
+    assert {row.name: row.value for row in made.params}["disc_size"] == 1.0
+    _show(rig, made)
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "Target position")
+    assert page.evaluate(_HALOS, "#params") == [], "at any every disc is lit, none ringed"
+
+    box = _b("Target position")
+    before = _pane_state(page)["drawn"]
+    page.click(f'{box} [data-choices="target_place"] .ch[data-choice="chosen"]')
+    page.fill(f'{box} input[data-param="target_position"]', "2")
+    _until(page, "(() => { const merged = JSON.parse(document.querySelector('#params > .editing > .drawings')"
+                 ".getAttribute('data-merged') || '{}'); return merged.values && merged.values.target_place === "
+                 "'chosen' && merged.values.target_position === 2; })()")
+    _until_drawn(page, "Target position", before)
+    halos = page.evaluate(_HALOS, "#params")
+    assert sorted((one["layout"], one["index"]) for one in halos) == [(0, 2), (1, 2)], halos
+    for one in halos:
+        assert one["cls"].split() == ["draft", "sc-halo"], one
+        assert one["width"] >= 2.5 and one["dash"] not in ("none", ""), one
+        assert one["margin"] >= 2 and one["over"], one
+        assert one["stroke"] == one["disc"], "the draft's own teal"
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+
+    chosen = {**rows, "target_place": {"value": "chosen", "words": "chosen"},
+              "target_position": {"value": 2}}
+    _show(rig, _described(tmp_path, rows=chosen))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "Target position")
+    halos = page.evaluate(_HALOS, "#params")
+    assert sorted((one["layout"], one["index"]) for one in halos) == [(0, 2), (1, 2)], halos
+    for one in halos:
+        assert one["cls"].split() == ["sc-open", "sc-halo"], one
+        assert one["width"] >= 2.5 and one["dash"] in ("none", ""), one
+        assert one["margin"] >= 2, one
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    assert rig.dispatch.seen == [], "typing sends nothing"
+
+
+#: **How "Target position"'s sentence lies** in its box (`box`, a selector): its shown pieces in
+#: order (each literal's words, "choices" or "field"), how many rows they lie on (pieces whose
+#: heights overlap share a row), any literal wrapped inside itself, and whether the position's
+#: field is shown.
+_PLACED_SENTENCE = """(box) => {
+  const sentence = document.querySelector(box + ' > .editor .sentence');
+  const shown = (node) => node.getClientRects().length > 0 && node.offsetParent !== null;
+  const parts = Array.from(sentence.children).filter(shown);
+  const rows = [];
+  parts.forEach((part) => {
+    const r = part.getBoundingClientRect();
+    const row = rows.find((one) => r.top < one.bottom - 2 && one.top < r.bottom - 2);
+    if (row) { row.top = Math.min(row.top, r.top); row.bottom = Math.max(row.bottom, r.bottom); }
+    else { rows.push({ top: r.top, bottom: r.bottom }); }
+  });
+  const lineHeight = (node) => parseFloat(getComputedStyle(node).lineHeight) || 18;
+  const field = sentence.querySelector('input[data-param="target_position"]');
+  return {
+    said: parts.map((part) => part.matches('.gs') ? part.textContent.trim() : part.matches('.chs') ? 'choices' : 'field'),
+    rows: rows.length,
+    broken: parts.filter((part) => part.matches('.gs') && part.getBoundingClientRect().height > 1.5 * lineHeight(part))
+      .map((part) => part.textContent),
+    field: Boolean(field) && shown(field),
+    past: parts.filter((part) => part.getBoundingClientRect().right > sentence.getBoundingClientRect().right + 0.5).length,
+  };
+}"""
+
+
+@pytest.mark.parametrize("size", tuple((width, LAPTOP_H) for width in WIDTHS) + ((390, 844),))
+def test_the_target_position_box_reads_cleanly(rig, tmp_path, size):
+    """The drawings' try-out revision's Task 8 (the controller's polish items b and c, XC-565):
+    **"Target position"'s box reads as one sentence**, beside the pane at the laptop widths and
+    alone at a phone's. At "any", "The target at [any|chosen] position", on one row, the position's
+    field not shown: each trial draws where the target is, so no value stands there as if it
+    played. Pressing "chosen" shows the field after "position", the sentence on at most two rows,
+    no literal wrapped inside itself, nothing past the box; pressing "any" hides it again. Nothing
+    is sent."""
+    _show(rig, _described(tmp_path, rows=_RUN_ROWS))
+    page = rig.browser_page()
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    _sign_in(page)
+    _task_tab(page)
+    _open(page, "Target position")
+    box = _b("Target position")
+    page.wait_for_selector(f"{box} .sentence", state="visible")
+    at_any = page.evaluate(_PLACED_SENTENCE, box)
+    assert at_any == {"said": ["The target at", "choices", "position"], "rows": 1, "broken": [],
+                      "field": False, "past": 0}, at_any
+
+    page.click(f'{box} [data-choices="target_place"] .ch[data-choice="chosen"]')
+    chosen = page.evaluate(_PLACED_SENTENCE, box)
+    assert chosen["said"] == ["The target at", "choices", "position", "field"], chosen
+    assert chosen["field"] and chosen["rows"] <= 2 and chosen["broken"] == [] and chosen["past"] == 0, chosen
+
+    page.click(f'{box} [data-choices="target_place"] .ch[data-choice="any"]')
+    assert page.evaluate(_PLACED_SENTENCE, box) == at_any
+    assert rig.dispatch.seen == []
+
+
+def test_choosing_a_place_sends_no_position_it_was_not_given(rig, tmp_path):
+    """The drawings' try-out revision's Task 8: the position's field, hidden at "any" and shown at
+    "chosen", is a field of the box all along, so pressing "chosen" and *Apply* with the position
+    untouched sends the place alone (`SetChoice`), never the position's own value back as a change
+    a person made."""
+    from wl_xcon.link import ApplyMany, SetChoice
+
+    _show(rig, _described(tmp_path, rows=_RUN_ROWS))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open(page, "Target position")
+    box = _b("Target position")
+    page.click(f'{box} [data-choices="target_place"] .ch[data-choice="chosen"]')
+    page.click(f"{box} [data-apply]")
+    rig.wait_for(lambda: rig.dispatch.seen)
+    time.sleep(0.3)  # housekeeping: room for a wrong second send to arrive
+    (sent,) = rig.dispatch.seen
+    assert type(sent) is ApplyMany
+    assert [(type(change).__name__, change.name, change.choice) for change in sent.changes] == [
+        (SetChoice.__name__, "target_place", "chosen")]
+
+
+def test_with_explanations_off_the_estimates_none_line_stands_alone(rig, tmp_path):
+    """The drawings' try-out revision's Task 8 (the controller's polish item e): with Explanations
+    off, the estimate's line where it found none of its findings says "estimate · no layout
+    warnings" (`DRAWING_WORDS["none_short"]`, the line's `::after`), the words "none of these
+    found" hidden with the list they refer to; on, the line is as it was. Its `textContent` stays
+    the whole words, and the switch redraws nothing."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "set_size")
+    read = """() => {
+      const line = document.querySelector('#params > .editing > .drawings > .words > .w-line[data-kind="none"]');
+      const none = line.querySelector('.w-none');
+      return { text: line.textContent, none: none ? getComputedStyle(none).display : null,
+               after: getComputedStyle(line, '::after').content, mark: line.querySelector('.w-est').innerText,
+               drawn: document.querySelector('#params > .editing > .drawings').getAttribute('data-drawn') };
+    }"""
+    words = web.DRAWING_WORDS
+    off = page.evaluate(read)
+    assert off["text"] == words["estimate"] + " · " + words["none_found"]
+    assert off["none"] == "none" and off["after"] == json.dumps(words["none_short"]), off
+    assert off["mark"] == words["estimate_short"]
+    _press_explain(page)
+    on = page.evaluate(read)
+    assert on["none"] != "none" and on["after"] in ("none", "normal"), on
+    assert on["drawn"] == off["drawn"]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+
+
+@pytest.mark.parametrize("size", tuple((width, LAPTOP_H) for width in WIDTHS) + ((390, 844),))
+def test_runtime_never_scrolls_sideways(rig, tmp_path, size):
+    """The drawings' try-out revision's Task 8 (the controller's polish item g; Task 5's report):
+    **Runtime at the laptop widths and a phone's never scrolls sideways**, a run's frame shown
+    (signed in, trial 9), the session's details as the page opens and after *session* folds and
+    unfolds them: the session's head (session, subject, deployment, ...) and its strip wrap inside
+    the window, nothing past its right side."""
+    from wl_xcon.link import decode, encode
+
+    rig.hub.offer(decode(encode(_popout_frame(tmp_path, trial_index=9))))
+    page = rig.browser_page()
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    _sign_in(page)
+    page.wait_for_selector("#bar [data-cmd='stop']", state="visible")
+    assert page.evaluate(_ACROSS) == []
+    assert page.evaluate(_PAST_ITS_PANEL) == []
+    page.click("#session-btn")
+    _frames_pass(page)
+    assert page.evaluate(_ACROSS) == []
+    page.click("#session-btn")
+    _frames_pass(page)
+    assert page.evaluate(_ACROSS) == []
+    assert page.evaluate(_PAST_ITS_PANEL) == []
+
+
+#: **What passes the side of its panel in the session's details** (`#session`'s `.glass` panels):
+#: each shown node past its panel's left or right side -- the scheduled stop's form past the next
+#: run's bar at a phone's width, say.
+_PAST_ITS_PANEL = """() => {
+  const found = [];
+  for (const panel of document.querySelectorAll('#session > .glass')) {
+    if (panel.getClientRects().length === 0) { continue; }
+    const edge = panel.getBoundingClientRect();
+    for (const node of panel.querySelectorAll('*')) {
+      const r = node.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) { continue; }
+      if (r.right > edge.right + 0.5 || r.left < edge.left - 0.5) {
+        found.push((node.id || node.className || node.tagName) + ' past ' + panel.className);
+      }
+    }
+  }
+  return found;
+}"""
+
+
+def test_no_box_head_is_cut_on_a_runs_rows(rig, tmp_path):
+    """The drawings' try-out revision's Task 8 (the controller's polish item i; Task 7's shots):
+    **no box's head line is cut with an ellipsis**. On a pop-out run's own rows past its first
+    trial (`_popout_played`: the colors "drawn each trial from its pool", the looks and the
+    fixation colors in the rig's words, the set size "set or drawn by its conditions"), at the
+    laptop widths and a phone's, every line of both settings tabs opened in turn: each box's head
+    wraps inside it, as the status line and a group's head do."""
+    _show(rig, _popout_played(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    found = []
+    for width, height in _DRAWING_SIZES:
+        page.set_viewport_size({"width": width, "height": height})
+        for tab, root in _SETTING_TABS:
+            page.click(f'label[for="{tab}"]')
+            page.wait_for_selector(f"{root} .box", state="attached")
+            for name in page.eval_on_selector_all(f"{root} > .summary .line[data-open]",
+                                                  "lines => lines.map((one) => one.getAttribute('data-open'))"):
+                page.evaluate("([root, name]) => Array.from(document.querySelectorAll(root + ' > .summary "
+                              ".line[data-open]')).find((one) => one.getAttribute('data-open') === name).click()",
+                              [root, name])
+                _frames_pass(page)
+                found += [(width, tab, said) for said in page.evaluate(_HEAD_CUT, root)]
+    assert found == []
+
+
+@pytest.mark.parametrize("size", tuple((width, LAPTOP_H) for width in WIDTHS) + ((390, 844),))
+def test_the_bars_end_stays_together_at_its_right(rig, tmp_path, size):
+    """The drawings' try-out revision's Task 8 (seen in its top bar's shots at 1280): **the bar's
+    end -- *Explanations*, *session* and close -- stays one group on one row, at the bar's right**,
+    a run's bar full (signed in, trial 9), at the laptop widths and a phone's: never *session* and
+    close wrapped alone onto a row of their own at its left."""
+    from wl_xcon.link import decode, encode
+
+    rig.hub.offer(decode(encode(_popout_frame(tmp_path, trial_index=9))))
+    page = rig.browser_page()
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    _sign_in(page)
+    page.wait_for_selector("#bar [data-cmd='stop']", state="visible")
+    seen = page.evaluate("""() => {
+      const box = (id) => document.getElementById(id).getBoundingClientRect();
+      const line = document.querySelector('#bar .barline').getBoundingClientRect();
+      const [a, b, c] = ['explain', 'session-btn', 'close'].map(box);
+      const mid = (r) => (r.top + r.bottom) / 2;
+      return { rows: Math.max(mid(a), mid(b), mid(c)) - Math.min(mid(a), mid(b), mid(c)),
+               order: a.right <= b.left && b.right <= c.left, gap: line.right - c.right };
+    }""")
+    assert seen["rows"] < 4 and seen["order"], seen
+    assert 0 <= seen["gap"] < 2, seen

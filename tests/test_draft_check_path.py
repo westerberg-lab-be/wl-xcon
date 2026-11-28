@@ -22,6 +22,8 @@ import json
 import threading
 import time
 
+import pytest
+
 import _sessions
 from _demo import ALLOCATION, POPOUT, xtasks_or_skip
 from _ports import endpoints as free_endpoints
@@ -97,24 +99,19 @@ def _paced(monkeypatch) -> None:
     monkeypatch.setattr(taskd, "run_trial", run_trial)
 
 
-def test_a_page_draft_reaches_the_rig_and_its_words_come_back(tmp_path, monkeypatch):
-    """The pop-out's session runs on a real `ZmqLink`, with a real `Server` beside it; the page
-    pauses it (`POST /commands`), then posts its draft of 36 discs (`POST /draft-check`), answered
-    *asked*. The next event on the page's stream that holds an answer holds this asker's draft,
-    judged at the paused loop's pass, with `crowded-array` among what it would newly warn of, in
-    the page's words; the session's record holds no row of the draft."""
-    assert Session.JUDGE_WHILE_RUNNING is False, "this test pauses: the measured value stands"
-    # The path with the rig judging while paused (`JUDGE_WHILE_PAUSED`, false as measured on
-    # 2026-11-25, so a rig as shipped answers `estimate-only`; `tests/test_taskd_judge.py`).
-    monkeypatch.setattr(Session, "JUDGE_WHILE_PAUSED", True)
-    _paced(monkeypatch)
+def _draft_answered(tmp_path, *, pause: bool, trials: int) -> tuple[list, list]:
+    """**The pop-out's session on a real `ZmqLink` with a real `Server` beside it, asked of a
+    page's draft**: once it runs -- and, where `pause`, once the page has paused it (`POST
+    /commands`) -- the page posts its draft of 36 discs (`POST /draft-check`), answered *asked*,
+    and the next event on the page's stream holding an answer is read; then the page stops the
+    run. Returns that event's answers, in the page's words, and the session."""
     pub, rep = free_endpoints(2)
     server = Server(sub=pub, req=rep, http=("127.0.0.1", 0), token=TOKEN)
     server.start()
     port = server.address[1]
     spec = SessionSpec(
         task=str(xtasks_or_skip() / POPOUT), allocation=ALLOCATION, root=tmp_path,
-        session_id="2027-01-14_01", subject="A", trials=6, frame_period=1 / 240, seed=1,
+        session_id="2027-01-14_01", subject="A", trials=trials, frame_period=1 / 240, seed=1,
         values={"pairings": 66}, bounds=_sessions.bounds(), already_delivered_today=0.0,
         deployment=Deployment.RIG_FIXED, geometry=DIRECT, session_kind="training",
         calibration=SRGB, plan="training")
@@ -144,13 +141,14 @@ def test_a_page_draft_reaches_the_rig_and_its_words_come_back(tmp_path, monkeypa
             if getattr(latest, "phase", None) == "running":
                 break
             time.sleep(0.01)
-        assert _post(port, "/commands", {"kind": "pause", "by": "jake"})[0] == 200
-        while time.monotonic() < deadline:
-            latest = server.hub.snapshot(on_box=True, stale_after_s=30.0)[0]
-            if getattr(latest, "paused_at", None) is not None:
-                break
-            time.sleep(0.01)
-        assert getattr(latest, "paused_at", None) is not None, "the session never paused"
+        if pause:
+            assert _post(port, "/commands", {"kind": "pause", "by": "jake"})[0] == 200
+            while time.monotonic() < deadline:
+                latest = server.hub.snapshot(on_box=True, stale_after_s=30.0)[0]
+                if getattr(latest, "paused_at", None) is not None:
+                    break
+                time.sleep(0.01)
+            assert getattr(latest, "paused_at", None) is not None, "the session never paused"
 
         connection = http.client.HTTPConnection("127.0.0.1", port, timeout=WAIT_S)
         connection.request("GET", "/events")
@@ -171,6 +169,21 @@ def test_a_page_draft_reaches_the_rig_and_its_words_come_back(tmp_path, monkeypa
             server.close()
     assert not failed, failed
     assert not rig.is_alive(), "the session did not stop"
+    return answer, sessions
+
+
+def test_a_page_draft_reaches_the_rig_and_its_words_come_back(tmp_path, monkeypatch):
+    """The pop-out's session runs on a real `ZmqLink`, with a real `Server` beside it; the page
+    pauses it (`POST /commands`), then posts its draft of 36 discs (`POST /draft-check`), answered
+    *asked*. The next event on the page's stream that holds an answer holds this asker's draft,
+    judged at the paused loop's pass, with `crowded-array` among what it would newly warn of, in
+    the page's words; the session's record holds no row of the draft."""
+    assert Session.JUDGE_WHILE_RUNNING is False, "this test pauses: the measured value stands"
+    # The path with the rig judging while paused (`JUDGE_WHILE_PAUSED`, false as measured on
+    # 2026-11-25, so a rig as shipped answers `estimate-only`; `tests/test_taskd_judge.py`).
+    monkeypatch.setattr(Session, "JUDGE_WHILE_PAUSED", True)
+    _paced(monkeypatch)
+    answer, sessions = _draft_answered(tmp_path, pause=True, trials=6)
 
     assert [(one["asker"], one["seq"], one["state"]) for one in answer] == [(ASKER, 7, "judged")]
     new = [line for line in answer[0]["lines"] if line["kind"] == "new"]
@@ -178,3 +191,25 @@ def test_a_page_draft_reaches_the_rig_and_its_words_come_back(tmp_path, monkeypa
     assert all(line["gist"].startswith("If applied: ⚠ ") for line in new), new
     record = b"".join(path.read_bytes() for path in sessions[0].directory.rglob("*.jsonl"))
     assert b"draft, not sent" not in record
+
+
+@pytest.mark.parametrize("pause", (False, True), ids=("running", "paused"))
+def test_a_rig_as_shipped_tells_the_page_its_checks_are_off(tmp_path, monkeypatch, pause):
+    """The drawings' try-out revision's Task 8 (the controller's polish item d): **where the PI
+    tries the page, the rig as shipped answers its drafts `estimate-only`**, and the page's stream
+    carries the rig's own words for it (`web.DRAWING_WORDS["rig"]["estimate_only"]`), not
+    "checking…": both of `Session.JUDGE_WHILE_RUNNING` and `JUDGE_WHILE_PAUSED` as measured
+    (false), trials running or paused, the draft posted by `POST /draft-check` to a real `wlx
+    serve` and answered by the pop-out's own session over a real link -- the path `wlx demo` runs
+    too, its two children the rig's own commands. Only a page with no rig behind it (the browser
+    tests' stand-in) waits on "checking…"."""
+    from wl_xcon import web
+
+    assert (Session.JUDGE_WHILE_RUNNING, Session.JUDGE_WHILE_PAUSED) == (False, False)
+    _paced(monkeypatch)
+    answer, _ = _draft_answered(tmp_path, pause=pause, trials=6 if pause else 1500)
+
+    said = web.DRAWING_WORDS["rig"]["estimate_only"]
+    assert said == "the rig's checks of drafts are off for now; only the estimate is shown"
+    assert [(one["asker"], one["seq"], one["state"], one["lines"]) for one in answer] == [
+        (ASKER, 7, "estimate-only", [{"kind": "state", "gist": said, "whole": said}])]

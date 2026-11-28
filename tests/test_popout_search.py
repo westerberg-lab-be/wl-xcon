@@ -2257,9 +2257,10 @@ GROUPS = (
      "target place empty, {distractor_alone_percent} a distractor alone, {odd_one_alone_percent} "
      "the target alone; a catch is held {catch_hold}"),
     # "Target position", one idea in one box (the drawings' try-out revision, the controller's
-    # ruling on its Task 3): the place and the position chosen, the position said "when chosen".
+    # ruling on its Task 3): the place and the position chosen, the position's field shown only
+    # when chosen (its Task 8: "The target at any position", "The target at chosen position 2").
     ("Target position", ("target_place", "target_position"),
-     "The target at {target_place} position; when chosen, position {target_position}"),
+     "The target at {target_place} position {target_position}"),
     ("Move up", ("move_up_bar", "move_up_window"),
      "Move up when at least {move_up_bar} of the last {move_up_window} answers at the hardest "
      "step are right"),
@@ -2362,7 +2363,7 @@ def test_the_popouts_training_rules_read_as_sentences(task, tmp_path):
     assert [group.sentence.format(**starts) for group in task.groups] == [
         "Of every 100 trials: 0 target absent, 0 target place empty, 0 a distractor alone, 0 the "
         "target alone; a catch is held 0.5",
-        "The target at any position; when chosen, position 0",
+        "The target at any position 0",
         "Move up when at least 80% of the last 50 answers at the hardest step are right",
         "Move back when fewer than 50% of the last 50 answers are right",
         "One level harder after 3 right in a row, one level easier after 1 wrong in a row"]

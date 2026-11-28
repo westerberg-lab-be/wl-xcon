@@ -5655,8 +5655,12 @@ def test_a_box_says_its_value_in_its_head_only_where_its_field_does_not():
     assert echoed == {"fix_hold", "rule"}
     assert ('.box[data-echo]:not(.draft):not(.staged):not(.sending) > .head > .now '
             '{ display: none; }') in _CSS
-    # The head's value is still made for every box: the script and a draft read it.
-    assert all('<span class="now"' in card for card in cards.values())
+    # The head's value is still made for every box: the script and a draft read it. One said in
+    # words stands on a row of its own, wrapped, never cut (`now said`; the drawings' try-out
+    # revision's Task 8).
+    assert all(re.search(r'<span class="now( said)?"', card) for card in cards.values())
+    assert {name for name, card in cards.items() if '<span class="now said"' in card} == {
+        "wait", "place", "look", "disc_size"}
 
 
 def test_every_box_has_a_pin_and_a_mark_for_more_in_its_head():
@@ -6051,6 +6055,74 @@ def test_the_moments_are_the_log():
     assert "Moments of this run" not in document and "moments of this run" not in document.lower()
     assert "Moments of this run" not in _SCRIPT
     assert '  var LOG_KEY = "wlx.log-open";' in _SCRIPT
+
+
+def test_the_closed_log_says_nothing_is_lost():
+    """The drawings' try-out revision's Task 8 (the controller's polish item h): the Log's closed
+    hint no longer names the moments the PI renamed away; it says plainly that closing it loses
+    nothing."""
+    assert web.LOG_HINT == "closed; nothing is lost"
+    assert "moment" not in web.LOG_HINT.lower()
+    document = page(fragments(frame(), view()), stale_after_s=30.0, nonce="n0nce", can_write=True)
+    assert f'<span class="sub hint" id="log-hint" hidden>{web.LOG_HINT}</span>' in document
+
+
+def test_the_estimates_none_line_stands_alone_with_explanations_off():
+    """The drawings' try-out revision's Task 8 (the controller's polish item e): with Explanations
+    off, the list "none of these found" refers to is hidden, so the line says what it means on its
+    own, "no layout warnings"; the page's CSS swaps the words, sending and redrawing nothing."""
+    assert web.DRAWING_WORDS["none_found"] == "none of these found"
+    assert web.DRAWING_WORDS["none_short"] == "no layout warnings"
+    assert ('body[data-explain="off"] .drawings .words .w-line[data-kind="none"] .w-none '
+            '{ display: none; }') in web._CSS
+    assert ('body[data-explain="off"] .drawings .words .w-line[data-kind="none"]::after '
+            '{ content: attr(data-short); }') in web._CSS
+
+
+def _placed_rows(place="any", position=0):
+    """The pop-out's "Target position" group's two rows, the place `place` and the position."""
+    return (
+        ParamRow.of("target_place", "place", None, None, place, False, choices=("any", "chosen"),
+                    source="task", label="Target position", group="Target position",
+                    section="Stimuli/array"),
+        ParamRow.of("target_position", "position", 0.0, 35.0, position, False, source="task",
+                    whole=True, step=1.0, label="Chosen position", group="Target position",
+                    section="Stimuli/array"),
+    )
+
+
+_PLACED = "The target at {target_place} position {target_position}"
+
+
+def test_a_place_group_shows_its_position_only_when_chosen():
+    """The drawings' try-out revision's Task 8 (the controller's polish items b and c; XC-565): in
+    "Target position"'s box the position's field stands in a span the place's choice shows
+    (`data-placed-by`, `data-hide-at` the place "any"), hidden at "any" -- where each trial draws
+    the place, so the field's value plays nowhere -- and shown at "chosen"; and the box's *more*
+    says of the position at "any" that each trial draws it (`web.PLACED_AT_ANY`), never "from the
+    task's start" as if that played."""
+    from wl_xcon.link import GroupRow
+
+    group = GroupRow("Target position", ("target_place", "target_position"), _PLACED,
+                     "Stimuli/array")
+    anywhere = _cards(fragments(frame(params=_placed_rows("any"), groups=(group,)),
+                                view())["params"])["Target position"]
+    field = re.search(r'<span class="gp( off)?" data-placed-by="target_place" '
+                      r'data-hide-at="any">(.*?)</span></div>', anywhere)
+    assert field is not None and field.group(1) == " off", anywhere
+    assert 'data-param="target_position"' in field.group(2)
+    more = anywhere.partition('<span class="gn">Chosen position</span>')[2]
+    assert web.PLACED_AT_ANY in more
+    assert web.PLACED_AT_ANY == "unused at any position: each trial draws where the target is"
+    assert "from the task&#x27;s start" not in more and "from the task's start" not in more
+
+    chosen = _cards(fragments(frame(params=_placed_rows("chosen", 2), groups=(group,)),
+                              view())["params"])["Target position"]
+    field = re.search(r'<span class="gp( off)?" data-placed-by="target_place" '
+                      r'data-hide-at="any">', chosen)
+    assert field is not None and field.group(1) is None, chosen
+    assert web.PLACED_AT_ANY not in chosen
+    assert ".box.group .gp.off { display: none; }" in web._CSS
 
 
 def test_the_trimmed_words_are_the_plans():
