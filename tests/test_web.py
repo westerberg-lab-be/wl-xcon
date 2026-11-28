@@ -1067,7 +1067,7 @@ def test_drawing_values_come_from_the_rows():
     rows = values["rows"]
     assert rows["fix_window"] == {"label": "Fixation window", "unit": "deg", "whole": False,
                                   "percent": False, "step": 0.1, "ceiling": False,
-                                  "drawn": False}
+                                  "drawn": False, "held": False}
     assert rows["reward_correct"]["ceiling"] is True
     assert rows["fix_hold"]["drawn"] is True and rows["fix_hold"]["label"] == "Hold"
     assert rows["set_size"]["whole"] is True and rows["set_size"]["label"] == "set_size"
@@ -1097,6 +1097,27 @@ def test_drawing_values_carry_a_looks_words_and_a_colors_hue():
     assert values["rows"]["fix_look"]["choices"] == ["Disc: size fix_size",
                                                      "Ring: inner fix_hole, outer fix_size"]
     assert "choices" not in values["rows"]["fix_window"]
+
+
+def test_drawing_values_say_which_settings_a_person_holds():
+    """**A setting a person holds** (the drawings' try-out revision, Task 7; its Ruling 8): its row
+    says `held` (`ParamRow.source` `"person"`), so the pairings draw a held color as it plays, on
+    every trial instead of the pool's; a color the pool gives, or any other source, is not held."""
+    card = {"sets": {}, "set": "isohue", "hue": "green", "approximate": True,
+            "saturation": None, "luminance": None}
+    pooled = {**card, "set": None, "hue": None}
+    shown = frame(params=(
+        ParamRow("odd_color", "appearance", None, None, None, False, color=card, source="person"),
+        ParamRow("distractor_color", "appearance", None, None, None, False, color=pooled,
+                 source="pool"),
+        ParamRow("fix_window", "deg", 0.5, 5.0, 2.0, False, source="person"),
+        ParamRow("set_size", "", 1.0, 36.0, 8.0, False, source="conditions")))
+
+    rows = web._drawing_values(shown)["rows"]
+
+    assert {name: row.get("held") for name, row in rows.items()} == {
+        "odd_color": True, "distractor_color": False, "fix_window": True, "set_size": False}
+    assert web._drawing_values(shown)["in_force"]["odd_color"] == "green"
 
 
 # --- the page (Task 8) --------------------------------------------------------------
@@ -5311,7 +5332,7 @@ def _pool_row(value=66, **fields):
 
 def test_a_pool_box_draws_its_pairs_as_a_grid():
     """The design's goal 7 (the PI, 2026-11-19: "4 × 4 grid, add or remove"): the pool's box draws
-    its pairs as a grid -- the odd one's color down, the distractors' across, each with the rig's
+    its pairs as a grid -- the target's color down, the distractors' across, each with the rig's
     swatch, the diagonal empty -- a tick for each pair the row lists, ticked as its `on` says,
     named for a screen reader and carrying its bit, never worked out on the page; two columns wide,
     its head saying how many pairs the pool holds, and no number field. A staged change says what
@@ -5327,7 +5348,11 @@ def test_a_pool_box_draws_its_pairs_as_a_grid():
     grid = re.search(r'<table class="pairs" data-pool="pairings".*?</table>', box).group(0)
     heads = re.findall(r'<th scope="(col|row)"[^>]*>(.*?)</th>', grid)
     assert [re.sub(r"<[^>]+>", "", said) for scope, said in heads if scope == "col"] == [
-        "odd ↓among →", "blue", "purple", "red", "green"]
+        "target ↓among →", "blue", "purple", "red", "green"]
+    # The PI's edit 1 of 2026-11-27: "target" everywhere, never "odd", in the box's words.
+    assert 'aria-label="pairings: pairs, target color down, distractor across"' in grid
+    words = re.sub(r"<[^>]+>", " ", re.sub(r'data-[\w-]+="[^"]*"', "", box))
+    assert not re.search(r"\bodd\b", words + " " + web.POOL_REST), words
     assert [re.sub(r"<[^>]+>", "", said) for scope, said in heads if scope == "row"] == [
         "blue", "purple", "red", "green"]
     for color, hex_ in _POOL_COLORS.items():

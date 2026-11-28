@@ -2553,20 +2553,39 @@ var WLX_DRAWINGS = (function () {
              among: want === colors.luminance || want === colors.fraction,
              typed: (ctx.drafted || []).indexOf(want) !== -1 };
   }
+  // A color setting's hue in `made` (a draft's or the value in force), null for none.
+  function hueIn(made, name) {
+    var value = made && made.values && typeof name === "string" ? made.values[name] : null;
+    return typeof value === "string" ? value : null;
+  }
   // **The arrays a color setting names** (section 5.3, "the pairing named"): opening the array's
   // odd look's setting (`array.looks`) names each array whose odd disc is its hue, opening its
   // distractors' (`array.among`) each array whose distractors are; the hue in the draft (`now`)
-  // and, where a draft of it stands (`typed`), the hue in force (`was`). Null for any other setting.
+  // and, where a draft of it stands (`typed`), the hue in force (`was`); `held` where a person
+  // holds it (`rows[name].held`, web._drawing_values), so it plays instead of the pool's on every
+  // trial. Null for any other setting.
   function namedBy(ctx, array) {
     var want = ctx.focus || ctx.opened;
     var role = array && want === array.looks ? "odd" : array && want === array.among ? "among" : null;
     if (!role) { return null; }
-    var hue = function (made) {
-      var value = made && made.values ? made.values[want] : null;
-      return typeof value === "string" ? value : null;
-    };
     var typed = (ctx.drafted || []).indexOf(want) !== -1;
-    return { role: role, now: hue(ctx.merged), was: typed ? hue(ctx.inForce) : null, typed: typed };
+    var row = ctx.rows ? ctx.rows[want] : null;
+    return { role: role, now: hueIn(ctx.merged, want), was: typed ? hueIn(ctx.inForce, want) : null,
+             typed: typed, held: Boolean(row && row.held) };
+  }
+  // **The hues that play instead of the pool's** (the drawings' try-out revision, Ruling 8): a
+  // look a person holds plays on every trial instead of the pairing's own (taskd's pairing step,
+  // "a look a person holds, whose value plays instead"), so a hue drafted on a color's card, or
+  // held, is drawn on every pooled array as it would play: `odd` and `among`, each that role's hue
+  // in the draft where its setting is drafted or held, else null (the pairing's own hue plays).
+  function playsInstead(ctx, array) {
+    var role = function (name) {
+      if (typeof name !== "string") { return null; }
+      var row = ctx.rows ? ctx.rows[name] : null;
+      var given = (ctx.drafted || []).indexOf(name) !== -1 || Boolean(row && row.held);
+      return given ? hueIn(ctx.merged, name) : null;
+    };
+    return array ? { odd: role(array.looks), among: role(array.among) } : { odd: null, among: null };
   }
   function poolReads(colors, extra) {
     return [colors.pool, colors.luminance, colors.odd_fraction, colors.fraction].concat(extra || [])
@@ -2574,28 +2593,35 @@ var WLX_DRAWINGS = (function () {
   }
 
   // **The color pairings** (section 5.2, item 5): one small array per pairing the pool holds, in
-  // the pool's order, captioned "<odd> among <distractor>": `Number of discs` discs on a ring (a
-  // sketch, not to scale: the screen drawing has the sizes), the odd one where the target stands,
-  // at the lights' luminance, the rest at its fraction, each swatch from the hue's linear sRGB
+  // the pool's order, captioned "<target> among <distractor>": `Number of discs` discs on a ring (a
+  // sketch, not to scale: the screen drawing has the sizes), the target where it stands, at the
+  // lights' luminance, the rest at its fraction, each swatch from the hue's linear sRGB
   // (srgbHex). A pairing the draft adds is framed teal and dashed, one it takes off is drawn in its
-  // place framed by the quiet in-force outline, its caption struck through. With the odd disc's or
+  // place framed by the quiet in-force outline, its caption struck through. With the target's or
   // the distractors' color opened, the arrays it names (namedBy) have those discs ringed teal and
-  // their caption teal, dashed under its draft, the ones named in force ringed in the in-force
-  // outline. Every array as wide as the widest caption, as many to a row as fit, the rows
-  // centered. Every colored drawing says COLOR_APPROXIMATE.
+  // their caption teal. **A hue drafted or held on either color's card is drawn as it would play**
+  // (playsInstead; the drawings' try-out revision, Ruling 8): every array with that role's discs in
+  // that hue, captioned as it plays (`data-odd` and `data-among` the hues drawn), and, where that
+  // card is opened, every array named by it, those discs ringed teal, dashed under its draft; an
+  // array the hue leaves with one color says `no_target`, its target disc in the in-force outline.
+  // Every array as wide as the widest caption, as many to a row as fit, the rows centered. Every
+  // colored drawing says COLOR_APPROXIMATE.
   function drawPairings(ctx) {
     var colors = colorsOf(ctx);
     if (!colors) { return { height: 0 }; }
     var words = ctx.words.pairings || {};
     var now = numberIn(colors.pool, ctx.merged);
     var was = numberIn(colors.pool, ctx.inForce);
+    var array = poolArray(ctx);
+    var instead = playsInstead(ctx, array);
     var tiles = colors.members.map(function (member) {
       var inNow = holds(now, member[0]);
       var inWas = holds(was, member[0]);
-      return { bit: member[0], odd: String(member[1]), among: String(member[2]),
+      var odd = instead.odd !== null ? instead.odd : String(member[1]);
+      var among = instead.among !== null ? instead.among : String(member[2]);
+      return { bit: member[0], odd: odd, among: among, none: odd === among,
                state: inNow && inWas ? "kept" : inNow ? "added" : inWas ? "removed" : null };
     }).filter(function (tile) { return tile.state !== null; });
-    var array = poolArray(ctx);
     var n = array ? numberIn(array.n, ctx.merged) : null;
     n = n === null ? 1 : clamp(Math.floor(n), 1, MOST_OBJECTS);
     // A sketch: the ring at the first layout (0 where a range draws it), the target at place 0
@@ -2607,9 +2633,11 @@ var WLX_DRAWINGS = (function () {
     var ground = groundOf(ctx);
     var lit = litBy(ctx, colors);
     var named = namedBy(ctx, array);
+    // The opened color plays instead of the pool's: it names every array, as it would play.
+    var every = Boolean(named && named.now !== null && instead[named.role] !== null);
     var avail = ctx.width - 2 * INSET;
     var colW = Math.min(avail, tiles.reduce(function (most, tile) {
-      tile.words = tile.odd + " " + words.among + " " + tile.among;
+      tile.words = tile.none ? words.no_target : tile.odd + " " + words.among + " " + tile.among;
       return Math.max(most, ctx.measure(tile.words, "ink").w);
     }, ARRAY_SIDE));
     var side = Math.min(ARRAY_SIDE, colW);
@@ -2631,11 +2659,10 @@ var WLX_DRAWINGS = (function () {
         var gx = cx - side / 2;
         var group = ctx.shape("g", { "class": "pr-tile", "data-pairing": tile.bit, "data-odd": tile.odd,
                                      "data-among": tile.among, "data-state": tile.state });
-        // Named by the opened color: its hue in the draft (teal), else its hue in force under a
-        // draft of another (the quiet in-force outline).
+        // Named by the opened color: every array where its hue plays instead of the pool's, else
+        // each whose own hue it is.
         var hueOf = named ? (named.role === "odd" ? tile.odd : tile.among) : null;
-        var tileNamed = !named ? null : named.now !== null && hueOf === named.now ? "now" :
-          named.was !== null && named.was !== named.now && hueOf === named.was ? "was" : null;
+        var tileNamed = named && (every || (named.now !== null && hueOf === named.now)) ? "now" : null;
         if (tileNamed) { group.setAttribute("data-named", tileNamed); }
         var rect = svgNode("rect", { x: gx, y: top, width: side, height: side, "class": "pr-ground" });
         if (ground) { rect.style.fill = ground; }
@@ -2647,14 +2674,17 @@ var WLX_DRAWINGS = (function () {
         var odd = swatchAt(colors, tile.odd, levels, levels.odd);
         var among = swatchAt(colors, tile.among, levels, levels.fraction);
         clipped = clipped || Boolean(odd && odd.clipped) || Boolean(among && among.clipped);
+        if (tile.none) { group.setAttribute("data-none", "1"); }
         for (var i = 0; i < n; i += 1) {
           var angle = (phase + 360.0 * i / n) * RAD;
           var role = i === target ? "odd" : "among";
           var mine = tileNamed !== null && role === named.role;
+          // No target: where the target would stand, the in-force outline, never teal.
+          var lost = tile.none && role === "odd";
           var ringed = poolDisc(group, { cx: cx + R * Math.cos(angle), cy: top + side / 2 - R * Math.sin(angle), r: r,
                                        "data-role": role }, role === "odd" ? odd : among, ground,
-                              lit[role] || (mine && tileNamed === "now"), lit.typed);
-          if (mine && tileNamed === "was") { ringed.setAttribute("class", ringed.getAttribute("class") + " pr-was"); }
+                              !lost && (lit[role] || mine), lit.typed);
+          if (lost) { ringed.setAttribute("class", ringed.getAttribute("class") + " pr-was"); }
         }
         var cls = tileNamed === "now" ? "pr-cap pr-named" : tile.state === "removed" ? "pr-cap" : "ink pr-cap";
         tile.lines.forEach(function (line, at) {
@@ -2681,7 +2711,10 @@ var WLX_DRAWINGS = (function () {
       key.push({ plain: true, words: (named.role === "odd" ? words.named_odd : words.named_among) + " " + named.now });
     }
     if (named && named.was !== null && named.was !== named.now) {
-      key.push({ swatch: "force", keep: true, words: ctx.words.timeline.in_force + ": " + named.was });
+      key.push({ swatch: "force", keep: true, words: ctx.words.timeline.in_force + ": " + named.was +
+                 (named.held ? ", " + words.held : "") });
+    } else if (named && named.held && named.now !== null) {
+      key.push({ plain: true, keep: true, words: ctx.words.timeline.in_force + ": " + named.now + ", " + words.held });
     }
     if (clipped || setClips(colors, levels)) { key.push(clipWords(ctx, colors, levels)); }
     key.push({ plain: true, words: words.sketch });

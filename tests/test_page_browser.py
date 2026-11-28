@@ -9030,6 +9030,7 @@ _COLORED = """([root, kind]) => {
         discs: Array.from(g.querySelectorAll('circle.pr-disc')).map(disc),
         caption: caption ? caption.textContent : null, captionBox: caption ? box(caption) : null,
         captionCls: caption ? caption.getAttribute('class') : null, named: g.getAttribute('data-named'),
+        said: Array.from(g.querySelectorAll('text.pr-cap')).map((one) => one.textContent).join(' '),
         strike: strike ? box(strike) : null };
     }),
     pair: Array.from(svg.querySelectorAll('g.br-one')).map((g) => ({
@@ -9148,8 +9149,10 @@ def test_opening_a_color_singles_out_the_pairings_it_names(rig, tmp_path):
     color lights, teal, the odd disc of each array whose odd disc is its hue, and opening the
     distractors' color the distractors of each array whose distractors are its hue, the caption of
     each array named teal and the key saying which; every other array stays as it was. A hue
-    drafted on the card moves the light to the arrays it names, dashed as a draft is, and the arrays
-    named in force are ringed in the quiet in-force outline. Nothing is sent."""
+    drafted on the card plays instead of the pool's on every array (the drawings' try-out revision,
+    Ruling 8, which changed this part): each is drawn as it would play, its target red and ringed
+    dashed as a draft is, and the array the draft leaves red among red says it has no target, its
+    target disc in the quiet in-force outline; the key says the hue in force. Nothing is sent."""
     _show(rig, _hues_in_force(tmp_path, odd_color="blue", distractor_color="blue"))
     page = rig.browser_page()
     _sign_in(page)
@@ -9177,10 +9180,208 @@ def test_opening_a_color_singles_out_the_pairings_it_names(rig, tmp_path):
     page.click('#params .box[data-card="odd_color"] .hues:not([hidden]) .hue[data-color="red"]')
     _until_drawn(page, "odd_color", before)
     _frames_pass(page)
-    tiles = {tile["bit"]: tile for tile in _colored(page, "pairings")["tiles"]}
+    drawn = _colored(page, "pairings")
+    tiles = {tile["bit"]: tile for tile in drawn["tiles"]}
     assert tiles[64]["named"] == "now" and all(lit(tiles[64], "odd", "pr-dash")), tiles[64]
-    assert tiles[2]["named"] == "was" and all(lit(tiles[2], "odd", "pr-was")), tiles[2]
-    assert not any(lit(tiles[2], "odd", "pr-lit")), tiles[2]
+    assert tiles[64]["said"] == "red among blue", tiles[64]
+    assert (tiles[2]["odd"], tiles[2]["among"]) == ("red", "red"), tiles[2]
+    assert tiles[2]["said"] == web.DRAWING_WORDS["pairings"]["no_target"], tiles[2]
+    assert all(lit(tiles[2], "odd", "pr-was")) and not any(lit(tiles[2], "odd", "pr-lit")), tiles[2]
+    assert "in force: blue" in drawn["keys"], drawn["keys"]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    assert rig.dispatch.seen == [], "drawing sends nothing"
+
+
+def _popout_played(tmp_path, commands=None, stop: int = 4):
+    """**The pop-out's own rows from a run past its first trial** (the drawings' try-out revision's
+    Task 7: the PI picked a color on a run's page, not on a hand-made frame): its session on the
+    simulators, as `test_popout_search._opened` opens one, the pool at 66 (blue among red, red among
+    blue), `commands` a person's, queued at the drains they key, stopped at drain `stop`; the frame
+    its rows (`Session.parameters`) and groups make, with the pop-out's description. **The pool
+    gives each trial its colors**: `odd_color`'s and `distractor_color`'s source is `"pool"` and
+    their cards hold no hue (`ParamRow.color`'s `hue` `None`), unless a person holds one."""
+    from wl_xcon.actor import Box
+    from wl_xcon.dio import Simulated as Card
+    from wl_xcon.link import GroupRow, ParamRow, Simulated, Stop
+    from wl_xcon.taskd import Session
+    from wl_xcon.welfare import Simulated as Pump
+
+    class Played(Simulated):
+        def __init__(self) -> None:
+            super().__init__()
+            self.drains = 0
+
+        def drain(self) -> list:
+            self.drains += 1
+            for command in (commands or {}).get(self.drains, ()):
+                self.queue(command)
+            if self.drains == stop:
+                self.queue(Stop(by=Box("Jake Westerberg")))
+            return super().drain()
+
+    spec = _popout_session(tmp_path).spec
+    session = Session(spec, card=Card(), pump=Pump(), link=Played())
+    session.wall_clock = lambda: 1_700_000_000.0 + session.now()
+    session.left_cage(at=session.wall_now())
+    session.head_fixed(at=session.wall_now())
+    session.run()
+    lines = (session.directory / "trials.jsonl").read_text().splitlines()
+    assert len(lines) >= 2, "the run is past its first trial"
+    return frame(params=tuple(ParamRow.of(*row) for row in session.parameters),
+                 groups=tuple(GroupRow(*group) for group in session.groups),
+                 drawings=_popout_description(tmp_path), task="tasks/popout_search.py")
+
+
+def _pick_hue(page, name: str, hue: str) -> None:
+    """A hue picked on `name`'s card, not applied, and the pane drawn again for it."""
+    before = _pane_state(page)["drawn"]
+    page.click(f'#params .box[data-card="{name}"] .hues:not([hidden]) .hue[data-color="{hue}"]')
+    _until_drawn(page, name, before)
+    _frames_pass(page)
+
+
+def _tiles(page) -> dict:
+    return {tile["bit"]: tile for tile in _colored(page, "pairings")["tiles"]}
+
+
+def _role_discs(tile, role: str) -> list:
+    return [disc for disc in tile["discs"] if disc["role"] == role]
+
+
+def test_choosing_a_color_redraws_the_pairings(rig, tmp_path):
+    """**The PI's try-out** (2026-11-27, "choosing disc color doesnt seem to update the
+    visualization"), on a run's own rows: a hue picked on the target's color card, not applied, is
+    drawn as it would play once applied -- a person's color plays instead of the pool's on every
+    trial (`Session.run`'s pairing step) -- so every pooled array is drawn with that role's discs in
+    that hue (`swatchAt`), ringed teal and dashed as a draft is, captioned "<target> among
+    <distractor>" as it would play, and an array whose two colors the pick makes one says it has no
+    target, its target disc in the in-force outline. Green is in no ticked pairing; red is in one.
+    The same for the distractors' color. Nothing is sent."""
+    made = _popout_played(tmp_path)
+    rows = {row.name: row for row in made.params}
+    assert rows["odd_color"].source == "pool" and rows["odd_color"].color["hue"] is None
+    assert rows["pairings"].value == 66
+    _show(rig, made)
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    words = web.DRAWING_WORDS["pairings"]
+    fractions = {"odd": 1.0, "among": 0.1}
+
+    def plays(tile, odd, among, role):
+        assert (tile["odd"], tile["among"]) == (odd, among), tile
+        assert tile["said"] == f"{odd} among {among}", tile
+        assert tile["named"] == "now" and "pr-named" in tile["captionCls"].split(), tile
+        for disc in tile["discs"]:
+            hue = odd if disc["role"] == "odd" else among
+            assert disc["srgb"] == _pool_hex(hue, 15.0, fractions[disc["role"]]), (tile["said"], disc)
+            ringed = disc["role"] == role
+            assert ("pr-lit" in disc["cls"].split()) is ringed, (tile["said"], disc)
+            assert ("pr-dash" in disc["cls"].split()) is ringed, (tile["said"], disc)
+
+    def none_plays(tile, hue, role):
+        assert (tile["odd"], tile["among"]) == (hue, hue), tile
+        assert tile["said"] == words["no_target"], tile
+        (odd,) = _role_discs(tile, "odd")
+        assert "pr-was" in odd["cls"].split() and "pr-lit" not in odd["cls"].split(), odd
+        for disc in tile["discs"]:
+            assert disc["srgb"] == _pool_hex(hue, 15.0, fractions[disc["role"]]), disc
+        for disc in _role_discs(tile, "among"):
+            assert ("pr-lit" in disc["cls"].split()) is (role == "among"), disc
+
+    for name, role in (("odd_color", "odd"), ("distractor_color", "among")):
+        if role == "among":
+            # The target's draft left behind: a page loaded afresh, still signed in.
+            page.reload()
+            page.wait_for_selector(SIGNED_IN, timeout=WAIT_S * 1000)
+            _task_tab(page)
+        _open_drawn(page, name)
+        rest = _tiles(page)
+        assert [(t["bit"], t["said"]) for t in rest.values()] == [
+            (2, "blue among red"), (64, "red among blue")]
+
+        _pick_hue(page, name, "green")
+        tiles = _tiles(page)
+        if role == "odd":
+            plays(tiles[2], "green", "red", role)
+            plays(tiles[64], "green", "blue", role)
+        else:
+            plays(tiles[2], "blue", "green", role)
+            plays(tiles[64], "red", "green", role)
+        assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+
+        _pick_hue(page, name, "red")
+        tiles = _tiles(page)
+        if role == "odd":
+            none_plays(tiles[2], "red", role)
+            plays(tiles[64], "red", "blue", role)
+        else:
+            plays(tiles[2], "blue", "red", role)
+            none_plays(tiles[64], "red", role)
+        assert words["no_target"] in " ".join(_colored(page, "pairings")["texts"])
+        assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+        # The widest caption, on a phone's width: nothing overlaps, nothing leaves.
+        page.set_viewport_size({"width": 390, "height": 844})
+        _frames_pass(page, 4)
+        assert words["no_target"] in [tile["said"] for tile in _tiles(page).values()]
+        assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+        page.set_viewport_size({"width": 1280, "height": 800})
+        _frames_pass(page, 4)
+    assert rig.dispatch.seen == [], "choosing a color sends nothing"
+
+
+def test_a_held_color_draws_the_pairings_as_they_play(rig, tmp_path):
+    """**A color a person holds plays on every trial** (the drawings' try-out revision, Ruling 8;
+    `Session.run`'s pairing step, "a look a person holds, whose value plays instead"): green applied
+    on the target's card, in a run, is in force on its row (`source` `"person"`, `held`), and at
+    rest, with no draft, every pooled array is drawn green among its own distractors -- green is in
+    no ticked pairing -- its target ringed teal, solid, and the key saying the hue in force is held
+    by a person; opened on the pairings' own card, the arrays are drawn as they play, unringed. A
+    hue drafted over it (red) is drawn as it would play, dashed, the key keeping the held hue. Nothing
+    is sent."""
+    from wl_xcon.actor import Box
+    from wl_xcon.link import SetColor
+
+    made = _popout_played(tmp_path, commands={2: [SetColor(
+        name="odd_color", colorset="isohue", color="green", by=Box("Jake Westerberg"))]}, stop=6)
+    row = {row.name: row for row in made.params}["odd_color"]
+    assert (row.source, row.color["hue"]) == ("person", "green")
+    _show(rig, made)
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    words = web.DRAWING_WORDS["pairings"]
+    held = f"in force: green, {words['held']}"
+
+    _open_drawn(page, "odd_color")
+    drawn = _colored(page, "pairings")
+    tiles = {tile["bit"]: tile for tile in drawn["tiles"]}
+    assert [(bit, tile["said"]) for bit, tile in tiles.items()] == [
+        (2, "green among red"), (64, "green among blue")]
+    for tile in tiles.values():
+        assert tile["named"] == "now", tile
+        (odd,) = _role_discs(tile, "odd")
+        assert "pr-lit" in odd["cls"].split() and "pr-dash" not in odd["cls"].split(), odd
+        assert odd["srgb"] == _pool_hex("green", 15.0, 1.0), odd
+        assert not any("pr-lit" in disc["cls"].split() for disc in _role_discs(tile, "among")), tile
+    assert held in drawn["keys"], drawn["keys"]
+    assert web.DRAWING_WORDS["not_sent"] not in drawn["caption"], "nothing is drafted"
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+
+    _open_drawn(page, "pairings")
+    tiles = _tiles(page)
+    assert [tile["said"] for tile in tiles.values()] == ["green among red", "green among blue"]
+    assert not any("pr-lit" in disc["cls"].split() for tile in tiles.values()
+                   for disc in tile["discs"]), tiles
+
+    _open_drawn(page, "odd_color")
+    _pick_hue(page, "odd_color", "red")
+    drawn = _colored(page, "pairings")
+    tiles = {tile["bit"]: tile for tile in drawn["tiles"]}
+    assert tiles[2]["said"] == words["no_target"] and tiles[64]["said"] == "red among blue"
+    (odd,) = _role_discs(tiles[64], "odd")
+    assert "pr-dash" in odd["cls"].split(), odd
+    assert held in drawn["keys"], drawn["keys"]
     assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
     assert rig.dispatch.seen == [], "drawing sends nothing"
 

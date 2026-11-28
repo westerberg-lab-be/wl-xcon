@@ -2502,7 +2502,7 @@ def _new_colors(rows: list, view: View) -> dict:
 
 
 #: **What a pool's box says at rest** (the console interface design's goal 7), its status line.
-POOL_REST = "odd color down, distractor across · each trial draws one pair ticked"
+POOL_REST = "target color down, distractor across · each trial draws one pair ticked"
 
 
 def _pooled(row, value: object) -> str:
@@ -2519,7 +2519,7 @@ def _pooled(row, value: object) -> str:
 
 def _pairings(row, view: View) -> str:
     """**A pool's grid** (`ParamRow.members`; the console interface design's goal 7; the PI,
-    2026-11-19: "4 × 4 grid, add or remove"): the odd one's color down, the distractors' across,
+    2026-11-19: "4 × 4 grid, add or remove"): the target's color down, the distractors' across,
     each color with its swatch (`PoolMember.odd_hex`, `among_hex`, the rig's, written only where
     it is a `#rrggbb`), a tick for each pair the pool offers, ticked where the value holds it
     (`on`), named "blue among red" for a screen reader, carrying its number (`data-bit`); the
@@ -2558,9 +2558,9 @@ def _pairings(row, view: View) -> str:
                     f'<td><input type="checkbox" class="tick" data-bit="{member.bit}"'
                     f'{" checked" if member.on else ""} aria-label="{said}" title="{said}"{off}></td>')
         lines.append(f'<tr><th scope="row">{color(odd)}</th>{"".join(cells)}</tr>')
-    return (f'<table class="pairs" data-pool="{name}" aria-label="{name}: pairs, odd color down, '
+    return (f'<table class="pairs" data-pool="{name}" aria-label="{name}: pairs, target color down, '
             f'distractor across"><thead><tr><th scope="col" class="corner">'
-            f'<span>odd ↓</span><span>among →</span></th>{head}</tr></thead>'
+            f'<span>target ↓</span><span>among →</span></th>{head}</tr></thead>'
             f'<tbody>{"".join(lines)}</tbody></table>')
 
 
@@ -4472,9 +4472,11 @@ def _drawing_values(frame) -> dict:
     (`_waiting_value`; the last offered wins, as the summary's `staged` does); `shapes`, the draw
     in force (`ParamRow.shape`) or `None`; and `rows`, what its box says of it -- `label` (its
     plain name, else its name), `unit`, `whole`, `percent`, `step`, `ceiling` (a welfare ceiling's,
-    `bounded`) and `drawn` (each trial gives it a value, `_drawn`), and, for a setting a box picks
-    by words, its `choices`. **A look or a color in force** (whose `value` the wire leaves `None`,
-    `ParamRow.of`) as its draft would be (the plan's Task 9): a color its hue on its card
+    `bounded`), `drawn` (each trial gives it a value, `_drawn`) and `held` (a person holds it,
+    `ParamRow.source` `"person"`, so a color plays instead of the pool's on every trial: the
+    drawings' try-out revision, Ruling 8), and, for a setting a box picks by words, its `choices`.
+    **A look or a color in force** (whose `value` the wire leaves `None`, `ParamRow.of`) as its
+    draft would be (the plan's Task 9): a color its hue on its card
     (`ParamRow.color`'s `hue`), a look its words (`ParamRow.words`), which its `choices` hold."""
     rows = {row.name: row for row in frame.params}
     latest = {change.name: change for change in frame.staged}
@@ -4485,8 +4487,8 @@ def _drawing_values(frame) -> dict:
         "shapes": {name: row.shape for name, row in rows.items()},
         "rows": {name: {"label": row.label or name, "unit": row.unit, "whole": row.whole,
                         "percent": row.percent, "step": row.step, "ceiling": row.bounded,
-                        "drawn": _drawn(row), **({"choices": list(row.choices)} if row.choices
-                                                 else {})}
+                        "drawn": _drawn(row), "held": row.source == "person",
+                        **({"choices": list(row.choices)} if row.choices else {})}
                  for name, row in rows.items()},
     }
 
@@ -4588,6 +4590,10 @@ DRAWING_WORDS = {
         # The arrays an opened color names (section 5.3, "the pairing named"), before its hue.
         "named_odd": "teal: each array whose target is",
         "named_among": "teal: each array whose distractors are",
+        # A hue drafted or held plays instead of the pool's on every trial (the drawings' try-out
+        # revision, Ruling 8): an array it leaves with one color, and a hue a person holds.
+        "no_target": "no target: both colors one",
+        "held": "held by a person",
     },
     # The shares', the answers counted's and the staircase's (Task 11): what a special trials
     # group leaves normal (`NORMAL_REST`), what shares past 100 do (`check.IN_PROPORTION`, after

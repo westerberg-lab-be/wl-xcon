@@ -143,7 +143,13 @@ scaled by the draft's luminance and each disc's fraction (the target's, "Target 
 distractors') and encoded by `WLX_DRAWINGS.srgbHex`, held to
 `photometry.srgb_hex` in both engines. Where any hue of the set leaves what the sRGB standard shows at
 that luminance, `photometry.realize` would make the whole set paler together (or refuse), so the page's
-clipped swatches are only near and the drawing's key says so.
+clipped swatches are only near and the drawing's key says so. Since the drawings' try-out revision
+(its plan's Task 7, Ruling 8) the pairings draw a target's or distractors' color as it would play: a
+look a person holds plays instead of the pool's on every trial (`Session.run`'s pairing step), so a
+hue drafted on either color's card, or held (`drawing-values`' `rows[name].held`, a row whose source
+is a person's), is drawn on every pooled array, captioned as it plays, and an array the hue leaves
+with one color says so; with no draft and the pool's own hue in force the pairings are drawn as the
+pool holds them.
 **The shares, the answers counted and the staircase** (Task 11) carry two more ports, each held to
 its Python in both engines: `WLX_DRAWINGS.needed`, the least right answers of a window meeting a bar
 by the scheduler's own comparison (`Scheduler._met_up`, called in the test), and
