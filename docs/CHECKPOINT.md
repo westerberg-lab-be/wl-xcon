@@ -27,7 +27,11 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 
 ## Where the branches are
 **The repositories moved** to the `westerberg-lab-be` organization on 2026-11-21 (`f637bc99`; old URLs redirect).
-- **`main` is xc505-warning's merge** (this page's commit), on the PI's "Merge it" (2026-11-28): the warning that
+- **`main` is nightly-flakes' merge** (this page's commit), on the PI's "Merge it" (2026-11-28): `ZmqLink.close`
+  closes its PUB with a bounded linger, so a session's last frame reaches the console (pitfall P31; the other sockets
+  are XC-561). Evidence: push CI 46137007646 on `b9951ab7`, tests and its 12 mutation jobs read clean; welfare diff
+  against `89f7b94`: nothing to read.
+  Before it, **xc505-warning's merge** (`40a24d4a`, "Merge it", 2026-11-28): the warning that
   an answer can come inside the saccade detector's first frames (XC-505; `answer-inside-saccade-warmup`), its two
   follow-ups XC-559 and XC-560. Evidence: push CI 45975481312 on `516d6c96`, tests on 3.11-3.13 and its 12
   mutation jobs read to their closing lines, all clean; welfare diff against `89f7b94`: nothing to read.
@@ -43,8 +47,6 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 - **Built, unmerged, local, each already up to date with `293a66e1`** (merged 2026-11-24, each behind a full suite;
   ledgers in each worktree's `.superpowers/sdd/`). Each merges this main in, is pushed for CI, and merges on the PI's
   yes by name:
-  - **`nightly-flakes`** (`2e164ef8`; at its merge its pitfall P30 is
-    renumbered after this main's P30, and its backlog line added).
   - **`rig-readings`** (XC-434/435; `ba7ee97d`): animal ID and Nickname, `/health` readings for wl.works. At its
     merge: `out_since` to the PI as a numbered welfare item, the REFERENCE/demo line, M7 as a question, and the
     dialog's screenshots (`.superpowers/sdd/2026-11-21-rig-readings/merge-ask-shots/` in its worktree).
@@ -79,7 +81,7 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 
 ## What is next (the PI, 2026-11-07 to 2026-11-21)
 In order:
-1. **The merges**, each on his yes by name after clean CI: nightly-flakes, rig-readings, build-e,
+1. **The merges**, each on his yes by name after clean CI: rig-readings, build-e,
    then the drawings once its fix wave and re-review are done and he has tried it.
 2. **Lab time: XC-391, XC-392, XC-393** (design approved, `.superpowers/brainstorm/lab-time-draft.md` in the main
    checkout).

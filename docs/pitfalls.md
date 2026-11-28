@@ -35,6 +35,7 @@ the moment it becomes someone's active job. Review this file at every milestone 
 | **P28** | **A zero wait that lasts a frame** | Medium | A state whose wait is 0 lasted a frame, so the pop-out's array and its go fell a frame apart at `go_delay` 0; a zero wait is now passed on the frame its entering edge is taken (TSK-78) |
 | **P29** | **A rule for a stream applied to a coincidence** | Medium | A rule keyed on how close two reports arrive says whether they *are* the regular stream it was made for, not only whether these two came close: a flick's report the frame after a still pointer's was taken as a one-a-frame report, in one frame, a jump no saccade detector confirms -- see expanded note |
 | **P30** | **A subset is not the suite** | **High** | A test that passes in file order can fail on its own, and one that fails on its own can pass in file order. A selected catch is confirmed on the unbroken code, so a quick catch fails with the mutant and passes without it, in the same selected order; every other outcome runs the full suite (`tools/mutate.py --map`). That is all it guarantees: a test whose catch the full order masks is a leaky test, which the full suite would not flag either, and through it a quick catch can be a mutant the full suite calls a survivor. The PI accepted that (2026-11-22, "Accept, and look for leaks"): a mutant that falls through has each selected test's two results compared, and a test that disagrees is listed under `QUICK AND FULL DISAGREE`, to fix (XC-556) |
+| **P31** | **The last message of a lossy stream, thrown away at the close** | Medium | "Latest wins, the next frame supersedes it" is true of every frame but the last, so the close of a stream says what becomes of what is still queued: `ZmqLink.close` closes its PUB with a bounded linger (`PUBLISH_LINGER_S`), not `linger=0`, so the frame that says how a session ended reaches the console; and a test helper that holds a socket open (a grace) is asked which paths it does not cover -- see expanded note |
 
 ## Expanded notes
 
@@ -443,3 +444,31 @@ session's own record says only `abort`). Mitigation: a report is taken exactly o
 frame since the eye was found (`pointer.Source._adopt`); `tests/test_pointer.py`'s
 `test_a_flick_reported_the_frame_after_a_still_pointers_report_is_still_a_saccade`. When a test flakes only
 under load, read what the system saw on the failing frame before deciding the test is what is wrong.
+
+**P31 — The last message of a lossy stream, thrown away at the close.** Telemetry is lossy by
+design (S9a §9): `ZmqLink.publish` never blocks, and a frame lost costs nothing because the next
+boundary's supersedes it. The last frame a session publishes has no next: it is the one that says
+how the session ended. `wlx run` closes its link right after it, and the PUB socket was closed with
+`linger=0`, which discards whatever libzmq's I/O thread has not yet written to the connection
+("Pending messages shall be discarded immediately", zmq_setsockopt(3), `ZMQ_LINGER`, read
+2026-11-20). On a loaded runner, where that thread had not run in time, the console was left
+holding a frame of a session still running, for one that had ended on its out-of-cage limit or a
+scheduled stop: main's nightly CI failed so on four nights (2026-11-17 to 2026-11-20, run
+`44731148524` the last), in `wlx serve`'s end-to-end tests of the limit and of a clock-time stop,
+each saying "wlx run had ended, exit code 0" with `stop_kind` `None` on the console. Reproduced in
+six two-CPU Linux containers on one loaded development host: 7 of 960 runs of those tests (the
+limit 4 of 240, a fluid-total stop 2, a clock-time stop 1, a trial-count stop none), and none of
+1,920 with the fix below. **The pattern named the cause before any probe did**: a session stopped by a command just before its close never
+lost the frame, because XC-429's reply grace (`REPLY_GRACE_S`) held every socket open, the PUB too,
+for 100 ms after the last reply; only the endings no command precedes lost it. So the grace had
+been masking this in every operator-stop test, and the tests that could see it were the ones that
+flaked. Mitigation: `close` closes the PUB with a linger bounded by `PUBLISH_LINGER_S` (the
+finalizer keeps `linger=0`, since it may run in the cyclic collector), and
+`test_the_frames_published_just_before_close_reach_the_console` publishes a burst and closes at
+once, twenty rounds over: with the linger undone it failed in all 30 of its runs in those
+containers, by its 17th round at the latest, and with it passed 300 of 300. **What the
+linger does not do**, read in libzmq 4.3.5's `src/session_base.cpp`: it holds the connection until
+the socket's queue has been taken by the connection's engine, not until the engine has written it,
+so a console so far behind that the connection's buffers are full still loses the tail (an unrecorded probe, not in `tools/`,
+with the console's socket made to hold one message lost the last of 160 frames of 64 KB with a 10 s
+linger). A console that reads keeps up; the record, not the console, is the session's truth.
