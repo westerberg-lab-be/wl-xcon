@@ -3072,8 +3072,8 @@ def test_the_sign_in_script_uses_pkce_and_keeps_its_tokens_in_session_storage_on
     # settings tab's editor (three: read, kept, dropped; the summary and editor design's goal 5,
     # which retired the sections' last-left state), the pins and the demo keys' first visit (two
     # each, the console interface rework's Task 8), and the Explanations switch (three: read, kept,
-    # dropped; the drawings' try-out revision's Task 5); the sign-in never touches it.
-    assert _SCRIPT.count("localStorage") == 12
+    # dropped; the drawings' try-out revision's Task 5) and the Log's fold (three, Task 6); the sign-in never touches it.
+    assert _SCRIPT.count("localStorage") == 15
     assert "console.log" not in _SCRIPT
     # The authorization code leaves the address bar before anything else is done with it.
     assert _SCRIPT.index("history.replaceState") < _SCRIPT.index("tokenRequest({")
@@ -6009,6 +6009,23 @@ def test_the_page_starts_with_explanations_off():
     between = bar.partition(button)[2].partition('<button class="btn small" id="session-btn"')
     assert button in bar and between[1] and between[0].strip() == ""
     assert '  var EXPLAIN_KEY = "wlx.explanations";' in _SCRIPT
+
+
+def test_the_moments_are_the_log():
+    """The drawings' try-out revision's Task 6 (the PI, 2026-11-28: "can we make the 'moments of the
+    run' box called something else? eg Log? and make it collapsable"): the panel is the Log, its
+    heading a fold button open at first, controlling `#moments`; the old name is nowhere, and the
+    script keeps the fold under `wlx.log-open`."""
+    document = page(fragments(frame(), view()), stale_after_s=30.0, nonce="n0nce", can_write=True)
+
+    assert ('<section class="panel glass log" id="log"><div class="top"><h2><button type="button" '
+            'class="fold" id="log-fold" aria-expanded="true" aria-controls="moments">Log</button>'
+            '</h2><span class="sub">a revert takes the task\'s settings and drawn ranges back to one'
+            '</span>') in document
+    assert document.count('id="moments"') == 1
+    assert "Moments of this run" not in document and "moments of this run" not in document.lower()
+    assert "Moments of this run" not in _SCRIPT
+    assert '  var LOG_KEY = "wlx.log-open";' in _SCRIPT
 
 
 def test_the_trimmed_words_are_the_plans():

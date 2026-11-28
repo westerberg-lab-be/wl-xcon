@@ -305,6 +305,9 @@ APPLY_ALL_LIMIT = 50
 SESSION_SAID = ("the session's details: who, which run and block, the animal's fluid and time out, "
                 "the next run's task and plan, a scheduled stop")
 FIND_SAID = "find a setting or section"
+#: **The Log's closed line** (the drawings' try-out revision's Task 6; the PI, 2026-11-28, "make it
+#: collapsable"): what a closed Log says beside its name, in place of its open line.
+LOG_HINT = "closed: the moments are kept"
 #: **The Explanations switch's title** (the drawings' try-out revision, its plan's Task 5 and Ruling
 #: 7; the PI, 2026-11-27: "a toggle near the top that turns on/off explanatory/tutorial text", off at
 #: first): what the bar's *Explanations* shows or hides. Its choice is this browser's, kept under
@@ -5426,6 +5429,11 @@ body.drafted > .wrap { padding-bottom: 56px; }
 .fu:has(> .over) { display: flex; flex-wrap: nowrap; width: 100%; }
 .field.over { flex: 1 1 auto; width: auto; min-width: 0; max-width: 100%; }
 .box select.field, .box .rn select.field { width: auto; max-width: 100%; }
+.fold { appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 2px 4px 2px 0; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; white-space: nowrap; }
+.fold::before { content: ""; flex: none; width: 6px; height: 6px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg) translate(-2px, -2px); }
+.fold[aria-expanded="false"]::before { transform: rotate(-45deg); }
+.fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.log > .top > .sub { min-width: 0; overflow-wrap: anywhere; }
 #moments .rv { font-size: 11.5px; color: var(--muted); margin: -2px 0 6px; overflow-wrap: anywhere; }
 .ev.ctl .kind { color: var(--accent); }
 .controlbar .sep { width: 1px; align-self: stretch; background: var(--rule); margin: 0 4px; }
@@ -8078,6 +8086,33 @@ _PAGE_SCRIPT = """
       else { window.localStorage.removeItem(EXPLAIN_KEY); }
     } catch (e) { /* kept for this page only */ }
   });
+  // **The Log, folded** (the drawings' try-out revision's Task 6; the PI, 2026-11-28: "make it
+  // collapsable"): open at first. This browser's choice is kept under `wlx.log-open` ("0" when
+  // closed, nothing when open), read once here and written on each press, the guarded way, every
+  // access inside `try`: a store that throws leaves it open at each load, the fold working for the
+  // page's life. Closed hides `#moments` and the head's sentence and shows the short hint; the
+  // frames keep patching `#moments` meanwhile (the held-moments logic is untouched), so nothing
+  // is lost and a revert works the moment it is opened.
+  var LOG_KEY = "wlx.log-open";
+  function showLog(open) {
+    el("log-fold").setAttribute("aria-expanded", open ? "true" : "false");
+    el("moments").hidden = !open;
+    el("log").querySelector(".top > .sub:not(.hint)").hidden = !open;
+    el("log-hint").hidden = open;
+  }
+  (function () {
+    var open = true;
+    try { open = window.localStorage.getItem(LOG_KEY) !== "0"; } catch (e) { open = true; }
+    showLog(open);
+  })();
+  el("log-fold").addEventListener("click", function () {
+    var open = el("log-fold").getAttribute("aria-expanded") !== "true";
+    showLog(open);
+    try {
+      if (open) { window.localStorage.removeItem(LOG_KEY); }
+      else { window.localStorage.setItem(LOG_KEY, "0"); }
+    } catch (e) { /* kept for this page only */ }
+  });
   // **The demo's keys and limits, folded** (the console interface design's call: "fold to one line
   // ("keys and demo limits"), open on the first visit only"): open the first time this browser
   // shows a demo screen, remembered under `wlx.demo-keys-seen` the guarded way, every access
@@ -10018,9 +10053,7 @@ def page(
           </div>
         </div>
         <div class="tabpanel" id="tp-task"><section class="panel glass"><div class="top tools"><input type="search" class="field find" id="pfind" placeholder="{_e(FIND_SAID)}" aria-label="{_e(FIND_SAID)}"><span class="nomatch" id="pfind-none" role="status" hidden>{_e(NO_MATCH)}</span><span class="sub">each box sends nothing until its Apply · staged until the next trial</span></div><div class="params" id="params">{p['params']}</div></section>
-          <section class="panel glass"><div class="top"><h2>Moments of this run</h2>
-            <span class="sub">a revert takes the task's settings and drawn ranges back to one</span>
-            </div><div id="moments">{p['moments']}</div></section></div>
+          <section class="panel glass log" id="log"><div class="top"><h2><button type="button" class="fold" id="log-fold" aria-expanded="true" aria-controls="moments">Log</button></h2><span class="sub">a revert takes the task's settings and drawn ranges back to one</span><span class="sub hint" id="log-hint" hidden>{_e(LOG_HINT)}</span></div><div id="moments">{p['moments']}</div></section></div>
         <div class="tabpanel" id="tp-training">
           <section class="panel glass"><div class="top"><h2>Training</h2><span class="sub">on, frozen or the full task, staged until the next trial</span></div><div id="shaping">{p['shaping']}</div></section>
           <section class="panel glass train" id="rt-train" aria-label="training">{p['rt-train']}</section>

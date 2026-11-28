@@ -10756,3 +10756,136 @@ def test_the_switch_fits_the_top_bar(rig, tmp_path, size):
     assert page.evaluate("(() => { const bar = document.getElementById('bar'); return "
                          "bar.scrollWidth <= bar.clientWidth + 1 && "
                          "bar.getBoundingClientRect().right <= window.innerWidth + 0.5; })()")
+
+
+# --- The Log (the drawings' try-out revision's Task 6) ------------------------------------------
+
+def _log_rows():
+    from wl_xcon.link import ParamRow
+
+    return (ParamRow("fix_hold", "s", 0.1, 1.0, 0.4, False, None, "person", ("near",)),
+            ParamRow("gain", "", None, None, 2.0, False, None, "run"))
+
+
+def _log_frame(rig, trial, *moments):
+    from wl_xcon.link import decode, encode
+
+    rig.hub.offer(decode(encode(frame(trial_index=trial, params=_log_rows(), moments=moments))))
+
+
+def _log_open(page) -> bool:
+    shown = page.evaluate("(() => { const node = document.getElementById('moments'); "
+                          "return node.offsetParent !== null; })()")
+    said = page.get_attribute("#log-fold", "aria-expanded")
+    assert said == ("true" if shown else "false")
+    return shown
+
+
+def test_the_log_folds_and_is_remembered(rig):
+    """Open at first; a press hides `#moments` and the head's sentence and shows the hint; a reload
+    keeps it closed; a press opens it, and a revert button in it still works."""
+    from wl_xcon.link import Revert
+
+    _log_frame(rig, 40, _moment(3, "fix_hold 0.30 to 0.40"), _moment(0, "the run's start"))
+    page = rig.browser_page()
+    _sign_in(page)
+    page.click('label[for="t-task"]')
+    assert page.text_content("#log-fold") == "Log"
+    assert _log_open(page) is True
+    assert page.is_hidden("#log-hint") and page.is_visible("#log > .top > .sub:not(.hint)")
+
+    page.click("#log-fold")
+    assert _log_open(page) is False
+    assert page.is_visible("#log-hint") and page.is_hidden("#log > .top > .sub:not(.hint)")
+    page.reload()
+    page.wait_for_selector(SIGNED_IN)
+    page.click('label[for="t-task"]')
+    assert _log_open(page) is False
+
+    page.click("#log-fold")
+    assert _log_open(page) is True
+    page.click('#moments [data-cmd="revert"][data-change="3"]')
+    rig.wait_for(lambda: rig.dispatch.seen)
+    assert (type(rig.dispatch.seen[0]), rig.dispatch.seen[0].change) == (Revert, 3)
+    page.reload()
+    page.wait_for_selector(SIGNED_IN)
+    assert page.get_attribute("#log-fold", "aria-expanded") == "true"
+    assert page.evaluate("window.localStorage.getItem('wlx.log-open')") is None
+
+
+def test_a_closed_log_is_patched_by_frames(rig):
+    """Closed, two frames with new moments arrive; opened, the newest are shown and none is lost."""
+    _log_frame(rig, 40, _moment(0, "the run's start"))
+    page = rig.browser_page()
+    _sign_in(page)
+    page.click('label[for="t-task"]')
+    page.click("#log-fold")
+    assert _log_open(page) is False
+    _log_frame(rig, 41, _moment(4, "gain 2.00 to 3.00"), _moment(0, "the run's start"))
+    _arrived(page, 41)
+    _log_frame(rig, 42, _moment(5, "gain 3.00 to 4.00"), _moment(4, "gain 2.00 to 3.00"),
+               _moment(0, "the run's start"))
+    _arrived(page, 42)
+    assert _log_open(page) is False
+    page.click("#log-fold")
+    assert _log_open(page) is True
+    text = page.inner_text("#moments")
+    assert "gain 3.00 to 4.00" in text and "gain 2.00 to 3.00" in text and "the run's start" in text
+
+
+@pytest.mark.parametrize("blocked", ("throwing", "unreachable"))
+def test_the_log_survives_storage_that_throws(rig, blocked):
+    """Review Focus 4: with the store throwing (or out of reach) the Log is open at first, folds,
+    opens again, and the page throws nothing."""
+    _log_frame(rig, 40, _moment(0, "the run's start"))
+    page = rig.browser_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script(_THROWING_LOCAL_STORE if blocked == "throwing" else _NO_LOCAL_STORE)
+    page.reload()
+    _sign_in(page)
+    page.click('label[for="t-task"]')
+    assert _log_open(page) is True
+    page.click("#log-fold")
+    assert _log_open(page) is False
+    page.click("#log-fold")
+    assert _log_open(page) is True
+    assert errors == []
+
+
+_LOG_CROWDED = """() => {
+  const found = [];
+  const panel = document.getElementById('log').getBoundingClientRect();
+  const top = document.querySelector('#log > .top');
+  const fold = document.getElementById('log-fold');
+  const meet = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 &&
+    a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+  const kids = Array.from(top.querySelectorAll('h2, .sub')).filter((n) => n.getClientRects().length);
+  kids.concat([fold]).forEach((node) => {
+    const box = node.getBoundingClientRect();
+    if (box.left < panel.left - 0.5 || box.right > panel.right + 0.5) { found.push('past the panel: ' + node.className); }
+    if (node.scrollWidth > node.clientWidth + 1) { found.push('cut: ' + (node.id || node.className)); }
+  });
+  for (let i = 0; i < kids.length; i += 1) {
+    for (let j = i + 1; j < kids.length; j += 1) {
+      if (meet(kids[i].getBoundingClientRect(), kids[j].getBoundingClientRect())) { found.push('overlap'); }
+    }
+  }
+  if (fold.getBoundingClientRect().height < 20) { found.push('control too short'); }
+  if (document.documentElement.scrollWidth > window.innerWidth + 1) { found.push('page scrolls sideways'); }
+  return found;
+}"""
+
+
+@pytest.mark.parametrize("size", tuple((width, LAPTOP_H) for width in WIDTHS) + ((390, 844),))
+def test_the_log_head_fits_open_and_closed(rig, size):
+    """The Log's head inside its panel at the laptop widths and a phone's, open and closed: the
+    heading, its control and its sentence or hint whole, over nothing and past nothing."""
+    _log_frame(rig, 40, _moment(3, "fix_hold 0.30 to 0.40"), _moment(0, "the run's start"))
+    page = rig.browser_page()
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    _sign_in(page)
+    page.click('label[for="t-task"]')
+    assert page.evaluate(_LOG_CROWDED) == []
+    page.click("#log-fold")
+    assert page.evaluate(_LOG_CROWDED) == []
