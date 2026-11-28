@@ -125,14 +125,22 @@ away, read from the screen's own `vergence_half_deg` (a rig number, as the viewp
 one stimulus's estimate relation, the whole-build review's M3); a window seen by one eye is drawn
 where the rig scores that eye, its center the vergence offset away (M2), and one both eyes are
 scored in about each eye's image of what it is on, which the demo screen draws at the cyclopean
-center instead (XC-564, with XC-005). A
+center instead (XC-564, with XC-005). Since the drawings' try-out revision (its plan's Task 4;
+the description's version 2, with an array's `place` and `colors.odd_fraction`), the screen draws
+every layout of "Array layouts" (`array_rotation`; `WLX_DRAWINGS.layoutsOf`: a person's list each
+turn as `geometry.shown_direction` gives it, a turn listed twice or at 0 and 360 once), each layout's
+discs true-angle circles of their own, the first in ink and the rest quiet; "Target position" lit
+lights where the target may stand in every layout and numbers the first layout's positions from 0,
+counterclockwise, as the record numbers `stimuli[].objects` (`placesOf`, `task.place_index`'s
+reading, a chosen position past the ring drawn as any, the rig's fall-back, with its words). A
 look's color at a saturation is CAM16-UCS arithmetic the page does not hold, so the page asks `wlx
 serve` for its swatch, `GET /look-preview` (`serve.look_preview`: the light as the rig computes it on
 the sRGB standard), which writes nothing and any viewer may ask, as `/color-preview` is, once the
 drawings have stood unchanged for `ASK_QUIET_MS`, one ask in flight, each answer kept by its query.
 **The color pairings and the brightness pair** (Task 10) compute a pool's swatches in the page, with
 nothing asked: each hue's linear sRGB at its set's own luminance (the description's `colors.linear`)
-scaled by the draft's luminance and fraction and encoded by `WLX_DRAWINGS.srgbHex`, held to
+scaled by the draft's luminance and each disc's fraction (the target's, "Target brightness", and the
+distractors') and encoded by `WLX_DRAWINGS.srgbHex`, held to
 `photometry.srgb_hex` in both engines. Where any hue of the set leaves what the sRGB standard shows at
 that luminance, `photometry.realize` would make the whole set paler together (or refuse), so the page's
 clipped swatches are only near and the drawing's key says so.

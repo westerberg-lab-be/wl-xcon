@@ -77,8 +77,9 @@ from wl_xcon.task import (
 )
 from wl_xcon.viewport import Viewport
 
-#: The description's own version: a page reading another draws nothing from it.
-DRAWINGS_VERSION = 1
+#: The description's own version: a page reading another draws nothing from it. 2 since the
+#: drawings' try-out revision (2026-11-27): an array's `place`, and `colors.odd_fraction`.
+DRAWINGS_VERSION = 2
 
 #: **Every drawing kind** (§5.2), the words `drawings` maps each setting to, in its order.
 KINDS = ("timeline", "timeline-catch", "allowance", "distribution", "screen", "fixation",
@@ -584,12 +585,22 @@ def _look_ref(looks: object) -> object:
     return looks.name if isinstance(looks, P) else _shape(looks)
 
 
+def _place_ref(place: object) -> object:
+    """**An array's place** (`task.Array.place`): a place setting by its name; a literal place
+    (`"any"` or `"chosen"`) as `{"literal": it}`, so no word is read as a setting's name; `None`
+    for an array whose target is its `target` alone."""
+    if isinstance(place, P):
+        return place.name
+    return {"literal": place} if isinstance(place, str) else None
+
+
 def _array(array: Array, declared: dict) -> dict:
     sizes = [size for objects in (array.looks, array.among)
              for look in _each_choice(objects, declared)
              for size in (_ref(getattr(look, "size", None)),) if size is not None]
     return {"n": _ref(array.n), "radius": _ref(array.radius), "size": sizes[0] if sizes else None,
             "phase": _ref(array.phase), "target": _ref(array.target),
+            "place": _place_ref(array.place),
             "looks": _look_ref(array.looks), "among": _look_ref(array.among),
             "found_by": array.found_by}
 
@@ -696,13 +707,15 @@ def _hue(look: object) -> "str | None":
 
 def _colors(task: Task) -> dict:
     """**The pool's colors** (§5.2's drawings 5 and 6): the pool's setting, the settings its
-    lights' luminance and the distractors' fraction are read from, each pairing as
+    lights' luminance, the target's fraction (`odd_fraction`, the drawings' try-out revision's
+    "Target brightness") and the distractors' (`fraction`) are read from, each a setting's name or
+    a literal number (`None` where no light gives one), each pairing as
     `[its bit, the odd one's hue, the distractors' hue]`; and **each hue's linear sRGB** at its
     set's own luminance, `set_cd_m2` (`photometry.SRGB.weights_of` of its light as the set is
     realized on the sRGB standard), which the page scales by the draft's luminance and fraction.
     A hue whose set the standard cannot show is left out. Two sets naming one hue: the first's."""
     pool = task.pool
-    luminance = fraction = None
+    luminance = fraction = odd_fraction = None
     members = []
     if pool is not None:
         for at, (odd, among) in enumerate(pool.choices):
@@ -710,6 +723,8 @@ def _colors(task: Task) -> dict:
             odd_light, among_light = getattr(odd, "color", None), getattr(among, "color", None)
             if luminance is None and isinstance(odd_light, ColorSetLight):
                 luminance = _ref(odd_light.luminance)
+            if odd_fraction is None and isinstance(odd_light, ColorSetLight):
+                odd_fraction = _ref(odd_light.fraction)
             if fraction is None and isinstance(among_light, ColorSetLight):
                 fraction = _ref(among_light.fraction)
     linear: dict[str, list] = {}
@@ -728,7 +743,8 @@ def _colors(task: Task) -> dict:
             if hue not in linear:
                 linear[hue] = [_number(float(w)) for w in SRGB.weights_of(xyz)]
     return {"pool": None if pool is None else pool.setting, "luminance": luminance,
-            "fraction": fraction, "members": members, "linear": linear, "set_cd_m2": set_cd_m2}
+            "odd_fraction": odd_fraction, "fraction": fraction, "members": members,
+            "linear": linear, "set_cd_m2": set_cd_m2}
 
 
 def _plan(task: Task) -> "dict | None":

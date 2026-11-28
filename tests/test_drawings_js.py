@@ -261,6 +261,84 @@ def test_the_library_draws_the_descriptions_version():
     assert found and int(found.group(1)) == drawings.DRAWINGS_VERSION
 
 
+def test_the_version_is_the_descriptions(bare):
+    """The drawings' try-out revision (its plan's Task 4): the description and the library both go
+    to version 2 together (an array's place, the target's fraction), the library in the page saying
+    the version `drawings.describe` writes."""
+    assert bare.evaluate("WLX_DRAWINGS.VERSION") == drawings.DRAWINGS_VERSION == 2
+
+
+def test_layouts_and_places_match_the_rigs_rules(bare):
+    """**"Array layouts" and "Target position" as the rig reads them** (the drawings' try-out
+    revision, its plan's Task 4; the PI's answers of 2026-11-28): `layoutsOf` gives a person's list
+    of ring turns as `geometry.shown_direction` gives each, a turn listed twice or at both 0 and 360
+    once, in the list's order, and a fixed turn as itself; `placesOf` gives "any" as any place, a
+    chosen position the ring has as `task.place_index` reads it, and a chosen position past the ring
+    as "any", the rig's fall-back (`check.PLACE_PAST_RING`), marked past. Every pairing of the
+    turns `[0]`, `[0, 45]`, `[0, 0, 360]`, `[350, 10]` with 1, 4 and 12 discs and the place "any",
+    0, 6 and 11."""
+    from wl_xcon.geometry import shown_direction
+    from wl_xcon.task import ANY_PLACE, CHOSEN_PLACE, place_index
+
+    assert bare.evaluate("[typeof WLX_DRAWINGS.layoutsOf, typeof WLX_DRAWINGS.placesOf]") == [
+        "function", "function"]
+    array = {"n": "set_size", "phase": "array_rotation", "target": "target_position",
+             "place": "target_place"}
+    lists = ([0.0], [0.0, 45.0], [0.0, 0.0, 360.0], [350.0, 10.0])
+    places = (ANY_PLACE, 0, 6, 11)
+    cases = []
+    for turns in lists:
+        for n in (1, 4, 12):
+            for place in places:
+                chosen = place != ANY_PLACE
+                cases.append({"turns": turns, "n": n, "place": place, "made": {
+                    "values": {"set_size": n, "array_rotation": 30.0,
+                               "target_place": CHOSEN_PLACE if chosen else ANY_PLACE,
+                               "target_position": place if chosen else 3},
+                    "shapes": {"array_rotation": {"shape": "list", "numbers": {}, "values": turns,
+                                                  "weights": [], "by": "draft"}},
+                    "drawn": {"array_rotation": True}}})
+    got = bare.evaluate("([array, cases]) => cases.map((one) => [WLX_DRAWINGS.layoutsOf(array, one.made), "
+                        "WLX_DRAWINGS.placesOf(array, one.made, one.n)])", [array, cases])
+    wrong = []
+    for case, (layouts, where) in zip(cases, got):
+        want = []
+        for turn in case["turns"]:
+            if shown_direction(turn) not in want:
+                want.append(shown_direction(turn))
+        if layouts != {"turns": want, "band": None}:
+            wrong.append(("layouts", case["turns"], layouts))
+        n, place = case["n"], case["place"]
+        past = place != ANY_PLACE and not 0 <= place < n
+        if where["any"] != (place == ANY_PLACE or past) or where["past"] != past:
+            wrong.append(("place", n, place, where))
+        if not where["any"] and where["index"] != place_index(place, n):
+            wrong.append(("index", n, place, where))
+    assert wrong == []
+    # Not vacuous: a list of two turns gives two layouts, 0 and 360 one, and each place is seen.
+    assert {len(layouts["turns"]) for layouts, _ in got} == {1, 2}
+    assert any(where["past"] for _, where in got) and any(where["index"] == 11 for _, where in got)
+
+    # A fixed turn is itself, one layout; a range its band, the discs at its least; a weight of 0
+    # is never drawn; an array with no place its target's index, 0 past the ring.
+    fixed = {"values": {"array_rotation": 30.0, "target_position": 2}, "shapes": {}, "drawn": {}}
+    ranged = {"values": {"array_rotation": 30.0}, "drawn": {"array_rotation": True}, "shapes": {
+        "array_rotation": {"shape": "uniform", "numbers": {"low": 20.0, "high": 80.0}, "by": "task"}}}
+    weighted = {"values": {"array_rotation": 30.0}, "drawn": {"array_rotation": True}, "shapes": {
+        "array_rotation": {"shape": "weights", "values": [-45.0, 90.0, 15.0], "weights": [1, 0, 2],
+                           "by": "draft"}}}
+    unplaced = {**array, "place": None}
+    assert bare.evaluate("([array, unplaced, fixed, ranged, weighted]) => ["
+                         "WLX_DRAWINGS.layoutsOf(array, fixed), WLX_DRAWINGS.layoutsOf(array, ranged), "
+                         "WLX_DRAWINGS.layoutsOf(array, weighted), WLX_DRAWINGS.placesOf(unplaced, fixed, 4), "
+                         "WLX_DRAWINGS.placesOf(unplaced, fixed, 2)]",
+                         [array, unplaced, fixed, ranged, weighted]) == [
+        {"turns": [30.0], "band": None}, {"turns": [20.0], "band": [20.0, 80.0]},
+        {"turns": [shown_direction(-45.0), 15.0], "band": None},
+        {"any": False, "index": place_index(2, 4), "past": False},
+        {"any": False, "index": place_index(2, 2), "past": False}]
+
+
 def _distributions():
     """The draws the profile's port is held to Python at (the plan's Task 8): the pop-out's
     non-aging fixation hold and a longer one, a uniform, truncated normals (cut both sides, one
@@ -610,7 +688,8 @@ def test_the_estimate_matches_check_laid_out(bare):
     for geometry in (DIRECT, STEREOSCOPE):
         description = drawings.describe(task, viewports_of(RIG, geometry), allocation=allocation,
                                         geometry=geometry)
-        named = _named_drafts(_off_screen_from(task, starts, allocation, geometry))
+        off_from = _off_screen_from(task, starts, allocation, geometry)
+        named = _named_drafts(off_from)
         assert len(named) == 40 and len({name for name, _ in named}) == 40
         cases = [{**starts, **case} for _, case in named] + [{**starts, **case} for case in drawn]
         labels = [name for name, _ in named] + [f"drawn {at}" for at in range(len(drawn))]
@@ -622,6 +701,25 @@ def test_the_estimate_matches_check_laid_out(bare):
                 wrong.append((geometry.view, label, sorted(mine ^ want)))
             seen |= {code for code, _ in want}
         assert wrong == []
+        # The drawings' try-out revision (its plan's Task 4): a turn of "Array layouts" and a place
+        # of "Target position" each held to Python too, and a place moves nothing the estimate
+        # says (it moves only which disc is the target).
+        turned = [{**starts, "array_rotation": turn, "set_size": n, "ring_radius": radius}
+                  for turn in (0.0, 15.0, 45.0, 350.0)
+                  for n, radius in ((4, 8.0), (12, 2.4), (4, off_from * (1 - 1e-3)))]
+        placed = [{**case, "target_place": place, "target_position": position}
+                  for case in turned for place, position in (("any", 0), ("chosen", 2), ("chosen", 11))]
+        assert len(turned) == 12 and len(placed) == 36
+        for values, mine in zip(turned + placed, _estimated(bare, description, turned + placed)):
+            want = _said(task, values, allocation, geometry)
+            if mine != want:
+                wrong.append((geometry.view, "turned or placed", values["array_rotation"],
+                              values.get("target_position"), sorted(mine ^ want)))
+        assert wrong == []
+        by_place = _estimated(bare, description, placed)
+        for at in range(0, len(placed), 3):
+            assert by_place[at] == by_place[at + 1] == by_place[at + 2], placed[at]
+        assert any(by_place) and not all(by_place)
         # Not vacuous: each named threshold is met on one side and missed on the other.
         on_off = dict(zip(labels, estimated))
         assert ("crowded-array", "search: array 'search'") in on_off["crowded at 12, just inside"]
@@ -636,7 +734,9 @@ def test_the_estimate_matches_check_laid_out(bare):
     spans = [{"ring_radius": (2.0, 8.0)}, {"set_size": (4, 12)}, {"set_size": (2, 36), "ring_radius": (6.0, 9.0)},
              {"disc_size": (0.5, 2.5), "ring_radius": (3.0, 4.0)}, {"fix_window": (1.0, 7.0)},
              {"ring_radius": (8.0, 30.0)}, {"object_window": (0.5, 4.0), "set_size": (8, 12)},
-             {"ring_radius": (-1.0, 1.0)}]
+             {"ring_radius": (-1.0, 1.0)},
+             # A person's list of layouts (the drawings' try-out revision): read at its ends.
+             {"array_rotation": (0.0, 45.0)}, {"array_rotation": (0.0, 45.0), "ring_radius": (8.0, 30.0)}]
     for geometry in (DIRECT, STEREOSCOPE):
         description = drawings.describe(task, viewports_of(RIG, geometry), allocation=allocation,
                                         geometry=geometry)

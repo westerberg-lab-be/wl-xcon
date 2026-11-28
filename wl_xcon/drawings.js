@@ -9,7 +9,8 @@ var WLX_DRAWINGS = (function () {
   var SVG = "http://www.w3.org/2000/svg";
   // The description's version this library draws (drawings.DRAWINGS_VERSION, held equal by
   // tests/test_drawings_js.py); a description of another says the drawings need a newer console.
-  var VERSION = 1;
+  // 2 since the drawings' try-out revision: an array's place and the target's own fraction.
+  var VERSION = 2;
   // Display choices (the design's section 7, "lane, padding and pane sizes"), not task numbers:
   // a label inside its segment keeps this much room on each side (section 5.7, rule 2), and one
   // in a lane clears every placed label by this much (rule 3), in one of this many lanes above,
@@ -1385,6 +1386,12 @@ var WLX_DRAWINGS = (function () {
   var BAR_ROOM = 14;
   var LABEL_REACH = 240;
   var LABEL_CLEAR = 4;
+  // The drawings' try-out revision's: the most layouts of "Array layouts" drawn (the key says how
+  // many more), how far a ring's position number stands out from its disc or its window, and the
+  // further step a crowded ring's every other number is set out by.
+  var MOST_LAYOUTS = 36;
+  var NUMBER_GAP = 3;
+  var NUMBER_STEP = 14;
   var HEX = /^#[0-9a-fA-F]{6}$/;
 
   // **A position in per-axis degrees, as centimeters on `vp`'s panel** from its eye's
@@ -1568,11 +1575,67 @@ var WLX_DRAWINGS = (function () {
     return typeof value === "string" ? value : null;
   }
 
-  // **An array as `made` lays it**: its count, ring, size, the direction it turns to (`phase`)
-  // and, where each trial draws it, the band it is drawn over (a draw's ends, the whole circle for
-  // a draw that gives none), its places on its true circle (task.Array.positions), cyclopean;
-  // null where it holds no number for its count or its ring. A direction a draft types is that
-  // one direction, what Apply would send.
+  // **A direction as a person or a file sees it, from 0 to 360** (geometry.shown_direction): the
+  // direction mod 360 as Python's float mod gives it, 0 where that is 360 (or -0).
+  function shownDirection(degrees) {
+    var turned = degrees % 360;
+    if (turned < 0) { turned += 360; }
+    return turned === 360 || turned === 0 ? 0 : turned;
+  }
+  // **An array's layouts as `made` gives them** (the drawings' try-out revision, "Array layouts"):
+  // the ring turns its trials take and the band a range draws over. A fixed turn is [itself]; a
+  // drawn list's or weighted list's values each a layout (a weight of 0 is never drawn), each as
+  // geometry.shown_direction gives it, so a turn listed twice, or at both 0 and 360, is one
+  // layout, in the list's order; a range's band its ends (the whole circle where its draw gives
+  // none), its discs at its least. `typed`: a value a draft types over a draw in force, what
+  // Apply would send, one layout.
+  function layoutsOf(array, made, typed) {
+    var ref = array ? array.phase : null;
+    var shape = typeof ref === "string" && made && made.shapes ? made.shapes[ref] || null : null;
+    var drawn = typeof ref === "string" && Boolean(made && made.drawn && made.drawn[ref]) &&
+      !(typed && !(shape && shape.by === "draft"));
+    if (drawn) {
+      if (shape && (shape.shape === "list" || shape.shape === "weights")) {
+        var turns = [];
+        var weights = shape.weights || [];
+        (shape.values || []).forEach(function (value, at) {
+          if (!finiteNumber(value) || (shape.shape === "weights" && !(weights[at] > 0))) { return; }
+          var turn = shownDirection(value);
+          if (turns.indexOf(turn) === -1) { turns.push(turn); }
+        });
+        if (turns.length) { return { turns: turns, band: null }; }
+      }
+      var pair = ends(shape);
+      var band = pair ? [pair[0], pair[1]] : [0, 360];
+      return { turns: [band[0]], band: band };
+    }
+    var phase = numberIn(ref, made);
+    return { turns: [phase === null ? 0 : phase], band: null };
+  }
+  // **Where an array's target may stand as `made` gives it** (the drawings' try-out revision,
+  // "Target position"; task.Array.place, task.place_index): at "any" any of its `n` places; at
+  // "chosen" its position setting's (`target`) whole position where the ring has it, and any
+  // place where it does not (`past`, the position kept), the rig's fall-back
+  // (check.PLACE_PAST_RING); an array with no place, or its place or position unset, its target's
+  // index as place_index reads it, 0 past the ring.
+  function placesOf(array, made, n) {
+    var place = array ? array.place : null;
+    var said = place && typeof place === "object" ? place.literal :
+      typeof place === "string" && made && own(made.values, place) ? made.values[place] : null;
+    var position = array ? numberIn(array.target, made) : null;
+    var index = position === null ? null : (position < 0 ? Math.ceil(position) : Math.floor(position)) + 0;
+    var inside = index !== null && index >= 0 && index < n;
+    if (said === "any") { return { any: true, index: null, past: false }; }
+    if (said === "chosen" && position !== null && !inside) {
+      return { any: true, index: null, past: true, position: position };
+    }
+    return { any: false, index: inside ? index : 0, past: false };
+  }
+  // **An array as `made` lays it**: its count, ring, size, its layouts (layoutsOf: each turn its
+  // first disc stands at, and the band a range draws over), where its target may be (placesOf),
+  // each layout's places on its true circle (task.Array.positions), cyclopean, each marked where
+  // the target may stand there; `places` the first layout's. Null where it holds no number for
+  // its count or its ring. A direction a draft types is that one direction, what Apply would send.
   function arrayIn(ctx, stim, made, typed) {
     var a = stim.array;
     var n = numberIn(a.n, made);
@@ -1581,25 +1644,21 @@ var WLX_DRAWINGS = (function () {
     if (n === null || radius === null || !at) { return null; }
     n = Math.min(Math.floor(n), MOST_OBJECTS);
     if (!(n >= 1)) { return null; }
-    var band = null;
-    var phase;
-    if (typeof a.phase === "string" && made.drawn && made.drawn[a.phase] && !typed) {
-      var pair = ends(made.shapes ? made.shapes[a.phase] : null);
-      band = pair ? [pair[0], pair[1]] : [0, 360];
-      phase = band[0];
-    } else {
-      phase = numberIn(a.phase, made);
-      if (phase === null) { phase = 0; }
-    }
-    var target = numberIn(a.target, made);
-    target = target === null ? 0 : Math.min(Math.max(0, Math.floor(target)), n - 1);
-    var places = [];
-    for (var i = 0; i < n; i += 1) {
-      var angle = phase + 360.0 * i / n;
-      var place = onCircleDeg(at[0], at[1], radius, angle);
-      places.push({ index: i, angle: angle, at: place, size: sizeAt(a.size, made, place) });
-    }
-    return { n: n, radius: radius, at: at, phase: phase, band: band, target: target, places: places };
+    var shown = layoutsOf(a, made, typed);
+    var where = placesOf(a, made, n);
+    var layouts = shown.turns.slice(0, MOST_LAYOUTS).map(function (phase, k) {
+      var places = [];
+      for (var i = 0; i < n; i += 1) {
+        var angle = phase + 360.0 * i / n;
+        var spot = onCircleDeg(at[0], at[1], radius, angle);
+        places.push({ index: i, layout: k, angle: angle, at: spot, size: sizeAt(a.size, made, spot),
+                      target: where.any || i === where.index });
+      }
+      return { turn: phase, places: places };
+    });
+    return { n: n, radius: radius, at: at, phase: shown.turns[0], band: shown.band, turns: shown.turns,
+             more: shown.turns.length - layouts.length, target: where.any ? 0 : where.index, place: where,
+             layouts: layouts, places: layouts[0].places };
   }
   // **The widest gap between an array's objects**, from its target counter-clockwise, the first
   // of the widest where several are as wide: the angle at its middle and the object it starts at.
@@ -1628,6 +1687,7 @@ var WLX_DRAWINGS = (function () {
     var disparities = {};
     var dim = null;
     var gapOf = null;
+    var ring = null;
     (screen.stimuli || []).forEach(function (stim) {
       disparities[stim.name] = stim.disparity;
       if (!seenBy(vp, stim.eye)) { return; }
@@ -1663,25 +1723,34 @@ var WLX_DRAWINGS = (function () {
           items.push({ what: "band", marks: [a.phase], band: laid.band,
                        loops: whole ? [outer, inner] : [outer.concat(inner.reverse())] });
         } else {
-          var aim = laid.places[laid.target];
-          var tip = onCircleDeg(x, y, laid.radius + reach, aim.angle);
-          items.push({ what: "direction", marks: [a.phase], angle: aim.angle,
-                       line: [cmOf(vp, x, y), cmOf(vp, tip[0], tip[1])] });
+          // Each layout's first disc's direction (its turn).
+          laid.layouts.forEach(function (layout) {
+            var aim = layout.places[0];
+            var tip = onCircleDeg(x, y, laid.radius + reach, aim.angle);
+            items.push({ what: "direction", layout: layout.places[0].layout, marks: [a.phase], angle: aim.angle,
+                         line: [cmOf(vp, x, y), cmOf(vp, tip[0], tip[1])] });
+          });
         }
-        laid.places.forEach(function (place) {
-          var px = eyeX(ctx, vp, place.at[0], stim.disparity, made);
-          place.eye = [px, place.at[1]];
-          if (place.size === null) { return; }
-          items.push({ what: "disc", index: place.index, marks: [a.size, a.n],
-                       loops: [circle(vp, px, place.at[1], Math.abs(place.size) / 2)],
-                       x: px, y: place.at[1], r: Math.abs(place.size) / 2 });
+        // Every layout's discs, each a true-angle circle of its own, each marked where the target
+        // may stand there; the first layout's in ink, the others quiet (drawScreen).
+        laid.layouts.forEach(function (layout) {
+          layout.places.forEach(function (place) {
+            var px = eyeX(ctx, vp, place.at[0], stim.disparity, made);
+            place.eye = [px, place.at[1]];
+            if (place.size === null) { return; }
+            items.push({ what: "disc", index: place.index, layout: place.layout, target: place.target,
+                         marks: [a.size, a.n, a.phase],
+                         loops: [circle(vp, px, place.at[1], Math.abs(place.size) / 2)],
+                         x: px, y: place.at[1], r: Math.abs(place.size) / 2 });
+          });
         });
+        if (!ring) { ring = { laid: laid, x: x, y: y, array: a }; }
         if (dim === null && (want === a.radius || want === a.n || want === a.phase || want === a.size)) {
           var mid = onCircleDeg(x, y, laid.radius, gap.mid);
           if (want === a.radius) { dim = { line: [[x, y], mid] }; }
           else if (want === a.n) { dim = { anchor: mid }; }
           else if (want === a.phase) {
-            var turned = laid.band ? (laid.band[0] + laid.band[1]) / 2 : laid.places[laid.target].angle;
+            var turned = laid.band ? (laid.band[0] + laid.band[1]) / 2 : laid.places[0].angle;
             dim = { anchor: onCircleDeg(x, y, laid.radius / 2, turned) };
           } else {
             var side = laid.places[gap.from];
@@ -1747,7 +1816,7 @@ var WLX_DRAWINGS = (function () {
         dim = { line: [[x, at[1]], onCircleDeg(x, at[1], Math.abs(radius), gapOf === null ? 45 : gapOf)] };
       }
     });
-    return { items: items, dim: dim };
+    return { items: items, dim: dim, ring: ring };
   }
   // Every setting the screen reads, for "your edit, not sent".
   function screenReads(ctx) {
@@ -1758,7 +1827,10 @@ var WLX_DRAWINGS = (function () {
     (screen.stimuli || []).forEach(function (stim) {
       add(stim.disparity);
       (stim.at || []).forEach(add);
-      if (stim.array) { [stim.array.n, stim.array.radius, stim.array.size, stim.array.phase].forEach(add); }
+      if (stim.array) {
+        [stim.array.n, stim.array.radius, stim.array.size, stim.array.phase, stim.array.target,
+         stim.array.place].forEach(add);
+      }
       [stim.looks, stim.act_looks].forEach(function (ref) {
         add(ref);
         (typeof ref === "string" && own(looks, ref) ? looks[ref] : []).forEach(function (shape) { sizesOf(shape).forEach(add); });
@@ -1841,7 +1913,23 @@ var WLX_DRAWINGS = (function () {
     if (!vps.length) { return { height: 0 }; }
     var words = ctx.words.screen || {};
     var want = ctx.focus || ctx.opened;
-    var typed = (ctx.drafted || []).indexOf(want) !== -1;
+    var drafted = ctx.drafted || [];
+    var typed = drafted.indexOf(want) !== -1;
+    // "Target position" opened (its place, its position, or the box that holds them): the places
+    // the target may stand lit in every layout and the first layout's positions numbered; dashed
+    // under a draft of either.
+    var placeRefs = [];
+    (screen.stimuli || []).forEach(function (stim) {
+      if (stim.array && typeof stim.array.place === "string") {
+        [stim.array.place, stim.array.target].forEach(function (ref) {
+          if (typeof ref === "string" && placeRefs.indexOf(ref) === -1) { placeRefs.push(ref); }
+        });
+      }
+    });
+    var placeOpen = placeRefs.some(function (ref) {
+      return want === ref || (want === ctx.opened && (ctx.members || []).indexOf(ref) !== -1);
+    });
+    if (placeOpen && placeRefs.some(function (ref) { return drafted.indexOf(ref) !== -1; })) { typed = true; }
     var total = vps.reduce(function (sum, vp) { return sum + vp.width_cm; }, 0);
     var tallest = vps.reduce(function (most, vp) { return Math.max(most, vp.height_cm); }, 0);
     var s = (ctx.width - 2 * INSET) / total;
@@ -1857,6 +1945,8 @@ var WLX_DRAWINGS = (function () {
       return eye;
     });
     var masked = false;
+    var numberedAt = null;
+    var numbered = false;
     var toPx = function (eye, top) {
       return function (p) { return [eye.ox + s * p[0], top + eye.oy - s * p[1]]; };
     };
@@ -1868,13 +1958,19 @@ var WLX_DRAWINGS = (function () {
       var dim = scenes[dimAt].dim;
       var vpd = vps[dimAt];
       var span = null;
+      var listed = null;
       (screen.stimuli || []).forEach(function (stim) {
-        if (stim.array && stim.array.phase === want && ctx.merged.drawn && ctx.merged.drawn[want] && !typed) {
-          span = ends(ctx.merged.shapes ? ctx.merged.shapes[want] : null) || [0, 360];
+        if (stim.array && stim.array.phase === want) {
+          var shown = layoutsOf(stim.array, ctx.merged, typed);
+          if (shown.band) { span = shown.band; }
+          else if (shown.turns.length > 1) {
+            var row = ctx.rows[want] || { step: 0.01 };
+            listed = shown.turns.map(function (turn) { return figure(turn, row); }).join(", ") + unitOf(ctx, want);
+          }
         }
       });
       var value = dim.look && sizesOf(dim.shape).indexOf(want) === -1 ? dim.look :
-        valueWords(ctx, ctx.merged, want, span);
+        listed !== null ? listed : valueWords(ctx, ctx.merged, want, span);
       var words_ = value === null ? labelOf(ctx, want) : labelOf(ctx, want) + " " + value;
       var size = ctx.measure(words_, "strong");
       var to0 = toPx(eyes[dimAt], 0);
@@ -1942,10 +2038,14 @@ var WLX_DRAWINGS = (function () {
         put("rect", { x: mid[0] + s * box[0], y: mid[1] - s * box[3], width: s * (box[2] - box[0]),
                       height: s * (box[3] - box[1]), "data-mask": "housing" }, "sc-mask sc-housing");
       });
-      var lit = function (item) { return item.marks.indexOf(want) !== -1; };
+      var lit = function (item) {
+        return item.marks.indexOf(want) !== -1 || (placeOpen && item.what === "disc" && item.target === true);
+      };
       var drawItem = function (item, cls, extra) {
         var attrs = { "data-what": item.what };
         if (item.index !== undefined) { attrs["data-index"] = item.index; }
+        if (item.layout !== undefined) { attrs["data-layout"] = item.layout; }
+        if (item.what === "disc" && item.target) { attrs["data-target"] = "1"; }
         if (item.r !== undefined) { attrs["data-x-deg"] = item.x; attrs["data-y-deg"] = item.y; attrs["data-r-deg"] = item.r; }
         Object.keys(extra || {}).forEach(function (key) { attrs[key] = extra[key]; });
         if (item.line) {
@@ -1966,11 +2066,16 @@ var WLX_DRAWINGS = (function () {
       var base = { ring: "sc-ring", band: "sc-band", direction: "sc-dir", disc: "sc-disc", "disc-window": "sc-win",
                    window: "sc-win", look: "sc-look" };
       var order = ["band", "ring", "direction", "window", "disc-window", "look", "disc"];
-      var sorted = scenes[at].items.slice().sort(function (a, b) { return order.indexOf(a.what) - order.indexOf(b.what); });
+      // Each kind in its order; a later layout's under the first's, which stands on top.
+      var sorted = scenes[at].items.slice().sort(function (a, b) {
+        return order.indexOf(a.what) - order.indexOf(b.what) || (b.layout || 0) - (a.layout || 0);
+      });
       sorted.forEach(function (item) {
-        var cls = base[item.what];
+        // A layout past the first is drawn in the quiet in-force outline until it is lit.
+        var cls = item.layout > 0 && item.what === "disc" ? "force" : item.layout > 0 && item.what === "direction" ?
+          "sc-dir sc-alt" : base[item.what];
         if (lit(item)) {
-          cls = item.what === "band" ? "sc-band sc-open" : typed ? "draft" : cls + " sc-open";
+          cls = item.what === "band" ? "sc-band sc-open" : typed ? "draft" : base[item.what] + " sc-open";
         }
         drawItem(item, cls);
       });
@@ -1978,6 +2083,12 @@ var WLX_DRAWINGS = (function () {
         before[at].items.filter(lit).forEach(function (item) {
           if (item.what !== "band") { drawItem(item, "force", { "data-force": "1" }); }
         });
+      }
+      if (placeOpen && numberedAt === null && scenes[at].ring) {
+        numberedAt = at;
+        numbered = numberRing(ctx, vp, to, scenes[at], { x0: Math.max(eye.left + 3, INSET),
+          x1: Math.min(eye.left + s * vp.width_cm - 3, ctx.width - INSET),
+          y0: top + s * (tallest - vp.height_cm) / 2 + 3, y1: top + s * (tallest + vp.height_cm) / 2 - 3 });
       }
       if (at === dimAt && label && label.ends) {
         var shift = function (p) { return [p[0], p[1] + top]; };
@@ -2031,15 +2142,87 @@ var WLX_DRAWINGS = (function () {
       var shown = scenes[0].items.filter(function (item) { return item.what === "band"; }).length > 0;
       key.push(shown ? { swatch: "sc-band", words: words.band } : { swatch: "sc-dir", words: words.direction });
     }
+    var rings = scenes.filter(function (scene) { return scene.ring; }).map(function (scene) { return scene.ring.laid; });
+    if (rings.length && rings[0].layouts.length > 1) {
+      key.push({ swatch: "force", words: words.layouts });
+      if (rings[0].more > 0) { key.push({ plain: true, words: words.more_layouts.replace("{k}", figure(rings[0].more)) }); }
+    }
+    if (placeOpen && rings.length) { key.push({ swatch: "sc-open", words: words.places }); }
+    if (numbered) { key.push({ plain: true, words: words.numbered }); }
+    if (rings.length && rings[0].place.past) {
+      var placed = scenes.filter(function (scene) { return scene.ring; })[0].ring.array;
+      key.push({ plain: true, wrap: true, words: words.past_ring.replace("{p}", figure(rings[0].place.position,
+        ctx.rows[placed.target] || { step: 1 })).replace("{n}", figure(rings[0].n, { whole: true }) + " " +
+        (rings[0].n === 1 ? words.disc : words.discs)) });
+    }
     if (vps.some(function (vp) { return vp.field && vp.field.housings_cm && vp.field.housings_cm.length; })) {
       key.push({ swatch: "sc-mask", words: words.housings });
     }
     if (masked) { key.push({ swatch: "sc-mask", words: words.mask }); }
-    if (typed) {
+    if (typed && placeOpen && rings.length) {
+      var placedNow = scenes.filter(function (scene) { return scene.ring; })[0].ring.array;
+      var then = placesOf(placedNow, ctx.inForce, rings[0].n);
+      key.push({ swatch: "force", words: ctx.words.timeline.in_force + " " +
+        (then.any ? words.any : words.position + " " + figure(then.index, { whole: true })) });
+    } else if (typed) {
       var was = valueWords(ctx, ctx.inForce, want, null);
       if (was !== null) { key.push({ swatch: "force", words: ctx.words.timeline.in_force + " " + was }); }
     }
     return { height: y + 2, key: key, reads: screenReads(ctx) };
+  }
+  // **A ring's positions numbered, 0 to n - 1** (the drawings' try-out revision, "Target
+  // position"; counted from the first disc, counterclockwise, as the record numbers
+  // stimuli[].objects): each number of the first layout set out from its disc along the ring's
+  // direction, past every disc and window of the ring, inside `room`, clear of every other number
+  // and of every line drawn; where the ring is too crowded for that, every other number set out a
+  // step further; then crossing lines if it must; and where even that leaves numbers touching,
+  // every second, third ... position numbered from 0, so no number ever meets another. A number
+  // the panel's room cannot hold (a disc at its edge, or past it) is left out. Returns whether
+  // any number was drawn.
+  function numberRing(ctx, vp, to, scene, room) {
+    var ring = scene.ring;
+    var reach = 0;
+    scene.items.forEach(function (item) {
+      if ((item.what === "disc" && item.layout === 0) || item.what === "disc-window") {
+        reach = Math.max(reach, item.r || 0);
+      }
+    });
+    var segments = segmentsOf(scene.items, to);
+    var shown = ring.laid.places.filter(function (place) { return Boolean(place.eye); }).map(function (place) {
+      var words = String(place.index);
+      var size = ctx.measure(words, "num ink");
+      var c = to(cmOf(vp, place.eye[0], place.eye[1]));
+      var edge = onCircleDeg(place.eye[0], place.eye[1], reach, place.angle);
+      var e = to(cmOf(vp, edge[0], edge[1]));
+      var dx = Math.cos(place.angle * RAD);
+      var dy = -Math.sin(place.angle * RAD);
+      var out = Math.sqrt((e[0] - c[0]) * (e[0] - c[0]) + (e[1] - c[1]) * (e[1] - c[1]));
+      return { place: place, words: words, size: size, c: c, out: out, dx: dx, dy: dy };
+    });
+    var lay = function (every, stagger, lines) {
+      var boxes = [];
+      var kept = [];
+      for (var k = 0; k < shown.length; k += every) {
+        var one = shown[k];
+        var half = Math.abs(one.dx) * one.size.w / 2 + Math.abs(one.dy) * one.size.h / 2;
+        var far = one.out + NUMBER_GAP + half + (stagger && (k / every) % 2 === 1 ? NUMBER_STEP : 0);
+        var box = boxAt(one.c[0] + one.dx * far - one.size.w / 2, one.c[1] + one.dy * far - one.size.h / 2,
+                        one.size.w, one.size.h);
+        if (!within(box, room)) { continue; }
+        if ((lines && struck(segments, box, 1)) || !clearOf(box, boxes, 2)) { return null; }
+        boxes.push(box);
+        kept.push(one);
+      }
+      return { boxes: boxes, kept: kept };
+    };
+    var laid = lay(1, false, true) || lay(1, true, true) || lay(1, true, false);
+    for (var every = 2; !laid && every <= shown.length; every += 1) { laid = lay(every, true, false); }
+    if (!laid || !laid.boxes.length) { return false; }
+    laid.boxes.forEach(function (box, k) {
+      var made = ctx.text(box.x0, box.y0, laid.kept[k].words, "num ink");
+      made.setAttribute("data-position", laid.kept[k].place.index);
+    });
+    return true;
   }
 
   // The lines `words` fill at `width` in class `cls`: phrases joined by `joiner` while they fit,
@@ -2306,13 +2489,15 @@ var WLX_DRAWINGS = (function () {
     return finiteNumber(value) && value >= 1 && Math.floor(value) === value && Math.floor(value / bit) % 2 === 1;
   }
   // The levels `made` sets: the set's own luminance, the lights' luminance (the set's where no
-  // setting reads it) and the distractors' fraction (1 where none does); null where unknown.
+  // setting reads it), the target's fraction (`odd`) and the distractors' (each 1 where none
+  // does); null where unknown.
   function levelsOf(colors, made) {
     var set = finiteNumber(colors.set_cd_m2) && colors.set_cd_m2 > 0 ? colors.set_cd_m2 : null;
     var given = function (ref, otherwise) {
       return ref === null || ref === undefined ? otherwise : numberIn(ref, made);
     };
-    return { set: set, luminance: given(colors.luminance, set), fraction: given(colors.fraction, 1) };
+    return { set: set, luminance: given(colors.luminance, set), odd: given(colors.odd_fraction, 1),
+             fraction: given(colors.fraction, 1) };
   }
   // A hue's swatch at `luminance` cd/m2 times `fraction` (scaled as luminance / set x fraction);
   // null where a number or the hue's linear sRGB is unknown.
@@ -2355,11 +2540,13 @@ var WLX_DRAWINGS = (function () {
     var screen = ctx.desc.screen || {};
     return typeof screen.background === "string" && HEX.test(screen.background) ? screen.background : null;
   }
-  // Which discs the opened setting lights: every one for the lights' luminance, the distractors
-  // for their fraction (section 5.3's "every color together; the distractors only").
+  // Which discs the opened setting lights: every one for the lights' luminance, the target for
+  // its fraction, the distractors for theirs (section 5.3's "every color together; the
+  // distractors only", and the drawings' try-out revision's twin).
   function litBy(ctx, colors) {
     var want = ctx.focus || ctx.opened;
-    return { odd: want === colors.luminance, among: want === colors.luminance || want === colors.fraction,
+    return { odd: want === colors.luminance || want === colors.odd_fraction,
+             among: want === colors.luminance || want === colors.fraction,
              typed: (ctx.drafted || []).indexOf(want) !== -1 };
   }
   // **The arrays a color setting names** (section 5.3, "the pairing named"): opening the array's
@@ -2378,7 +2565,7 @@ var WLX_DRAWINGS = (function () {
     return { role: role, now: hue(ctx.merged), was: typed ? hue(ctx.inForce) : null, typed: typed };
   }
   function poolReads(colors, extra) {
-    return [colors.pool, colors.luminance, colors.fraction].concat(extra || [])
+    return [colors.pool, colors.luminance, colors.odd_fraction, colors.fraction].concat(extra || [])
       .filter(function (name) { return typeof name === "string"; });
   }
 
@@ -2407,11 +2594,11 @@ var WLX_DRAWINGS = (function () {
     var array = poolArray(ctx);
     var n = array ? numberIn(array.n, ctx.merged) : null;
     n = n === null ? 1 : clamp(Math.floor(n), 1, MOST_OBJECTS);
-    var phase = array && !(typeof array.phase === "string" && ctx.merged.drawn[array.phase]) ?
-      numberIn(array.phase, ctx.merged) : null;
-    phase = phase === null ? 0 : phase;
-    var target = array ? numberIn(array.target, ctx.merged) : null;
-    target = target === null ? 0 : clamp(Math.floor(target), 0, n - 1);
+    // A sketch: the ring at the first layout (0 where a range draws it), the target at place 0
+    // whatever "Target position" says (the screen drawing shows where it may stand).
+    var layouts = array ? layoutsOf(array, ctx.merged, false) : null;
+    var phase = layouts && !layouts.band ? layouts.turns[0] : 0;
+    var target = 0;
     var levels = levelsOf(colors, ctx.merged);
     var ground = groundOf(ctx);
     var lit = litBy(ctx, colors);
@@ -2453,7 +2640,7 @@ var WLX_DRAWINGS = (function () {
           group.appendChild(svgNode("rect", { x: gx - 2, y: top - 2, width: side + 4, height: side + 4,
             "class": "pr-frame " + (tile.state === "added" ? "draft" : "force") }));
         }
-        var odd = swatchAt(colors, tile.odd, levels, 1);
+        var odd = swatchAt(colors, tile.odd, levels, levels.odd);
         var among = swatchAt(colors, tile.among, levels, levels.fraction);
         clipped = clipped || Boolean(odd && odd.clipped) || Boolean(among && among.clipped);
         for (var i = 0; i < n; i += 1) {
@@ -2495,15 +2682,16 @@ var WLX_DRAWINGS = (function () {
     if (clipped || setClips(colors, levels)) { key.push(clipWords(ctx, colors, levels)); }
     key.push({ plain: true, words: words.sketch });
     key.push({ plain: true, wrap: true, words: ctx.words.approximate });
-    var extra = array ? [array.n, array.phase, array.target, array.looks, array.among] : [];
+    var extra = array ? [array.n, array.phase, array.looks, array.among] : [];
     return { height: tiles.length ? bottom + 2 : 0, key: key, reads: poolReads(colors, extra) };
   }
 
-  // **The brightness pair** (section 5.2, item 6): the odd disc and a distractor of the first
+  // **The brightness pair** (section 5.2, item 6): the target and a distractor of the first
   // pairing the pool holds (in the draft, else in force, else its first), side by side on the
   // screen's ground at the draft's levels, each saying its cd/m2 (figure, by the lights'
-  // luminance setting), the distractor its share of the odd disc's; under a draft the levels in
-  // force in the key. Every colored drawing says COLOR_APPROXIMATE.
+  // luminance setting) and its share of the color brightness (the drawings' try-out revision:
+  // "Target brightness" and "Distractor brightness", each a percent of "Color brightness"); under
+  // a draft the levels in force in the key. Every colored drawing says COLOR_APPROXIMATE.
   function drawBrightness(ctx) {
     var colors = colorsOf(ctx);
     if (!colors) { return { height: 0 }; }
@@ -2515,19 +2703,19 @@ var WLX_DRAWINGS = (function () {
     var levels = levelsOf(colors, ctx.merged);
     var ground = groundOf(ctx);
     var lit = litBy(ctx, colors);
-    var fractionRow = typeof colors.fraction === "string" ? ctx.rows[colors.fraction] : null;
     var levelOf = function (made, fraction) {
       var at = levelsOf(colors, made);
       return at.luminance === null || fraction === null ? null : at.luminance * fraction;
     };
-    var shareWords = function (fraction) {
+    var shareWords = function (fraction, ref) {
       if (fraction === null) { return null; }
-      var shown = fractionRow ? figure(fraction, fractionRow) : figure(fraction, { step: 0.01 });
-      return (fractionRow && fractionRow.percent ? shown + "%" : shown) + " " + words.of_odd;
+      var row = typeof ref === "string" ? ctx.rows[ref] : null;
+      var shown = row ? figure(fraction, row) : figure(fraction * 100, { step: 1 }) + "%";
+      return (row && row.percent ? shown + "%" : shown) + " " + words.of_full;
     };
     var discs = [
-      { role: "odd", hue: String(member[1]), fraction: 1, name: words.odd },
-      { role: "among", hue: String(member[2]), fraction: levels.fraction, name: words.distractor }
+      { role: "odd", hue: String(member[1]), fraction: levels.odd, ref: colors.odd_fraction, name: words.odd },
+      { role: "among", hue: String(member[2]), fraction: levels.fraction, ref: colors.fraction, name: words.distractor }
     ];
     var colW = (ctx.width - 2 * INSET - LOOK_GAP) / 2;
     var side = Math.min(PAIR_GROUND, colW);
@@ -2549,7 +2737,7 @@ var WLX_DRAWINGS = (function () {
       if (level !== null) { disc.setAttribute("data-cd-m2", level); }
       var says = [[one.name, "ink"], [one.hue, ""],
                   [level === null ? figure(null) : said(ctx, level, colors.luminance), lit[one.role] ? "num strong" : "num ink"]];
-      if (one.role === "among" && one.fraction !== null) { says.push([shareWords(one.fraction), ""]); }
+      if (one.fraction !== null) { says.push([shareWords(one.fraction, one.ref), ""]); }
       var y = INSET + side + CAP_GAP;
       says.forEach(function (pair) {
         linesOf(ctx, [pair[0]], " ", pair[1], colW).forEach(function (line) {
@@ -2569,7 +2757,7 @@ var WLX_DRAWINGS = (function () {
     var drafted = reads.some(function (name) { return (ctx.drafted || []).indexOf(name) !== -1; });
     if (drafted) {
       var before = levelsOf(colors, ctx.inForce);
-      var oddWas = levelOf(ctx.inForce, 1);
+      var oddWas = levelOf(ctx.inForce, before.odd);
       var amongWas = levelOf(ctx.inForce, before.fraction);
       if (oddWas !== null && amongWas !== null) {
         key.push({ plain: true, words: ctx.words.timeline.in_force + ": " + words.odd + " " +
@@ -3067,8 +3255,9 @@ var WLX_DRAWINGS = (function () {
   var MOST_LEVELS = 40;
 
   // **The staircase's levels, floor to hardest** (section 5.2, item 9; Steps): each level a
-  // small sketch in order -- a brightness pair (the odd disc and a distractor at the level) for a
-  // staircase on the distractors' share, a tiny ring of that many discs for one on an array's
+  // small sketch in order -- a brightness pair (the target and a distractor, the one the
+  // staircase steps at the level, the other at its own share) for a staircase on either's share,
+  // a tiny ring of that many discs for one on an array's
   // count, else the number alone -- with its value under it, the first marked as the floor and the
   // last as the hardest. The opened floor's level is framed teal; the opened step's values are
   // teal; dashed under a draft, the levels in force said in the key.
@@ -3079,7 +3268,7 @@ var WLX_DRAWINGS = (function () {
     var want = ctx.focus || ctx.opened;
     var made = levelsIn(ctx, stair, ctx.merged);
     var colors = colorsOf(ctx);
-    var asPairs = Boolean(colors && stair.setting === colors.fraction);
+    var asPairs = Boolean(colors && (stair.setting === colors.fraction || stair.setting === colors.odd_fraction));
     var asRings = !asPairs && wholeSettings(ctx.desc).indexOf(stair.setting) !== -1;
     var reads = [stair.floor, stair.step].filter(function (name) { return typeof name === "string"; });
     if (asPairs) { reads = reads.concat(poolReads(colors)); }
@@ -3150,8 +3339,10 @@ var WLX_DRAWINGS = (function () {
           var rect = svgNode("rect", { x: gx, y: y, width: sketchW, height: sketchH, "class": "pr-ground" });
           if (ground) { rect.style.fill = ground; }
           group.appendChild(rect);
-          [["odd", String(member[1]), 1], ["among", String(member[2]), item.value]].forEach(function (one, side) {
-            var swatch = swatchAt(colors, one[1], lv, Math.max(0, one[2]));
+          // The target at its fraction and the distractors at theirs, the stepped one at the level.
+          [["odd", String(member[1]), stair.setting === colors.odd_fraction ? item.value : lv.odd],
+           ["among", String(member[2]), stair.setting === colors.fraction ? item.value : lv.fraction]].forEach(function (one, side) {
+            var swatch = one[2] === null ? null : swatchAt(colors, one[1], lv, Math.max(0, one[2]));
             clipped = clipped || Boolean(swatch && swatch.clipped);
             poolDisc(group, { cx: cx + (side === 0 ? -1 : 1) * sketchW / 4, cy: y + sketchH / 2,
                               r: LEVEL_PAIR_DISC, "data-role": one[0] }, swatch, ground, false, false);
@@ -3653,6 +3844,7 @@ var WLX_DRAWINGS = (function () {
 
   return {
     VERSION: VERSION, SPARE: SPARE, CLEAR: CLEAR, LANES: LANES, LEAD_GAP: LEAD_GAP,
+    layoutsOf: layoutsOf, placesOf: placesOf, MOST_LAYOUTS: MOST_LAYOUTS,
     PROFILE_BINS: PROFILE_BINS, UNCUT: UNCUT, NONAGING_DECAY: NONAGING_DECAY, FAR: FAR,
     register: register, registered: registered, draw: draw, place: place, figure: figure,
     profile: profile, ends: ends, CIRCLE_POINTS: CIRCLE_POINTS, cmOf: cmOf, degreesOf: degreesOf,

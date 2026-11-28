@@ -4535,10 +4535,25 @@ DRAWING_WORDS = {
         "left": "left eye",
         "right": "right eye",
         "windows": "dashed: gaze windows",
-        "band": "shaded: where the target may stand, drawn each trial",
-        "direction": "line: the target's direction",
+        "band": "shaded: where the discs may stand, drawn each trial",
+        "direction": "line: the first disc's direction",
         "mask": "shaded: outside the field",
         "housings": "shaded: the light sensors' housings",
+        # The drawings' try-out revision (its plan's Task 4): every layout of "Array layouts"
+        # drawn, the places "Target position" lights, the first layout's positions numbered, and
+        # a chosen position the ring does not have (`check.PLACE_PAST_RING`'s fall-back), `{p}`
+        # the position and `{n}` the ring's discs.
+        "layouts": "outlined: each layout's discs",
+        "places": "teal: where the target may be",
+        "numbered": "numbered: the ring's positions",
+        "past_ring": "position {p} is not on a ring of {n}: each such trial places the target "
+                     "at any position",
+        "disc": "disc",
+        "discs": "discs",
+        "any": "any position",
+        "position": "position",
+        # A list longer than the drawing draws (`drawings.js`' MOST_LAYOUTS), `{k}` the rest.
+        "more_layouts": "{k} more layouts, not drawn",
     },
     "fixation": {
         "degree": "1\u00b0",
@@ -4550,19 +4565,20 @@ DRAWING_WORDS = {
     },
     # The color pairings' and the brightness pair's own (Task 10): the word between a pairing's
     # two hues, the key's for a pairing the draft adds or takes off, the sketch's scale, the gamut
-    # clip's (followed by the level), and each disc of the pair; "of the odd disc" follows the
-    # distractors' share.
+    # clip's (followed by the level), and each disc of the pair; "of the color brightness" follows
+    # each disc's share (the drawings' try-out revision: the target and the distractors each a
+    # percent of "Color brightness", and the pop-out's labels say "target").
     "pairings": {
         "among": "among",
         "added": "dashed teal: added by your edit",
         "removed": "struck through: taken off by your edit",
         "sketch": "each array a sketch, not to scale",
         "clipped": "clipped: an sRGB screen cannot show every color of the set at",
-        "odd": "odd disc",
+        "odd": "target",
         "distractor": "distractor",
-        "of_odd": "of the odd disc",
+        "of_full": "of the color brightness",
         # The arrays an opened color names (section 5.3, "the pairing named"), before its hue.
-        "named_odd": "teal: each array whose odd disc is",
+        "named_odd": "teal: each array whose target is",
         "named_among": "teal: each array whose distractors are",
     },
     # The shares', the answers counted's and the staircase's (Task 11): what a special trials
@@ -5135,6 +5151,10 @@ body.session-shut .session { display: none !important; }
 .drawings svg .pr-cap.pr-named { fill: var(--accent); }
 .drawings svg .pr-strike { stroke: var(--muted); stroke-width: 1; }
 .drawing .key .sw.sc-win { border: 1px dashed var(--muted); }
+/* The drawings' try-out revision: a layout past the first quiet and dashed, its direction too; the
+   places the target may stand teal, as the screen lights them. */
+.drawings svg .sc-dir.sc-alt { stroke-dasharray: 3 2; }
+.drawing .key .sw.sc-open { border: 1.5px solid var(--accent); }
 /* The special trials' shares (§5.2, item 7): each kind's cells filled with its own pattern, the share
    of ink in each falling from solid through holes, lines and dots, so each reads apart in grayscale;
    the rest, normal search, an empty cell in the hairline; the cells past 100 a dashed ink outline (a

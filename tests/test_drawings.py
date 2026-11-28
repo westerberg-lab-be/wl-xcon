@@ -116,7 +116,7 @@ def test_every_popout_setting_has_a_drawing_but_the_ceilings(popout, direct):
     assert list(direct)[:3] == ["version", "key", "drawings"]
     assert set(direct) == {"version", "key", "drawings", "labels", "timelines", "screen", "looks",
                            "colors", "specials", "plan", "estimate"}
-    assert direct["version"] == drawings.DRAWINGS_VERSION == 1
+    assert direct["version"] == drawings.DRAWINGS_VERSION == 2
     assert direct["labels"] == {param.name: param.label for param in popout.params}
 
 
@@ -340,8 +340,8 @@ def test_the_screen_carries_each_viewport(direct, stereoscope):
                                     "act_looks": "fix_act_look", "array": None}
     assert screen["stimuli"][1]["array"] == {
         "n": "set_size", "radius": "ring_radius", "size": "disc_size", "phase": "array_rotation",
-        "target": "target_position", "looks": "odd_color", "among": "distractor_color",
-        "found_by": "look"}
+        "target": "target_position", "place": "target_place", "looks": "odd_color",
+        "among": "distractor_color", "found_by": "look"}
     assert screen["windows"] == [
         {"name": "fix", "at": [0.0, 0.0], "radius": "fix_window", "on": "fix", "eye": "both"},
         {"of": "search", "radius": None, "scale": "object_window", "eye": "both"}]
@@ -375,6 +375,31 @@ def test_the_colors_linear_are_each_hues_at_its_sets_luminance(popout, direct):
                                      "floor": "crowd_floor", "end": 12, "step": "crowd_step",
                                      "levels": None, "down": "staircase_down",
                                      "up": "staircase_up"}
+
+
+def test_the_description_names_the_targets_fraction(popout, direct):
+    """The drawings' try-out revision (its plan's Task 4): **the description's version 2** names
+    the target's light's fraction (`colors.odd_fraction`, "Target brightness", a percent of "Color
+    brightness") beside the distractors' (`fraction`), and the pop-out's array its place setting
+    (`place`, "Target position"'s switch) beside its position (`target`); "Array layouts" and
+    "Target position" are each drawn on the screen. A literal place is no setting's name, and an
+    array with no place says none."""
+    from wl_xcon.task import Array, Disc
+
+    assert direct["version"] == drawings.DRAWINGS_VERSION == 2
+    colors = direct["colors"]
+    assert colors["odd_fraction"] == "target_fraction"
+    assert colors["fraction"] == "distractor_fraction"
+    assert colors["luminance"] == "color_luminance"
+    array = direct["screen"]["stimuli"][1]["array"]
+    assert (array["place"], array["target"], array["phase"]) == (
+        "target_place", "target_position", "array_rotation")
+    for name in ("target_position", "target_place", "array_rotation", "Target position"):
+        assert direct["drawings"][name][0] == "screen", name
+    declared = {param.name: param for param in popout.params}
+    ring = Array(n=4, radius=8.0, looks=Disc(size=1.0), among=Disc(size=1.0), target=0)
+    assert drawings._array(ring, declared)["place"] is None
+    assert drawings._array(replace(ring, place="any"), declared)["place"] == {"literal": "any"}
 
 
 def test_the_key_changes_with_the_viewports_and_not_otherwise(popout, allocation, direct,

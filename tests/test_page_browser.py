@@ -7083,6 +7083,14 @@ STRESS_DRAFTS: dict[str, dict] = {
     "move_up_window 200": {"move_up_window": "200"},
     "crowd_step 1 crowd_floor 1": {"crowd_step": "1", "crowd_floor": "1"},
     "fade_in_step 0.05": {"fade_in_step": "5"},
+    # Task 4 of the drawings' try-out revision, "Array layouts" and "Target position": the PI's
+    # two layouts (eight discs at 4); three layouts of the crowd's hardest ring (36 discs, every
+    # position numbered); a chosen position past a 4-disc ring, drawn as any with its words; and
+    # the target at none of the color brightness (black on the ground).
+    "layouts 0 45": {"array_rotation/values": "0, 45"},
+    "layouts 0 15 30 at 12": {"array_rotation/values": "0, 15, 30", "set_size": "12"},
+    "place 11 at 4": {"choice:target_place": "chosen", "target_position": "11"},
+    "target_fraction 0": {"target_fraction": "0"},
 }
 
 #: The sizes the polish test runs at: the trainer's laptop widths (`WIDTHS`) and a phone's.
@@ -7255,15 +7263,21 @@ def _type_drafts(page, typed: dict) -> None:
                     tick.click()
             continue
         if key.startswith("choice:"):
+            # The setting's own box, or the group's box that holds its choices (Task 4 of the
+            # drawings' try-out revision: "Target position"'s place).
             name = key.partition(":")[2]
-            tab, root = next((tab, root) for tab, root in _SETTING_TABS
-                             if page.query_selector(f'{root} .box[data-card="{name}"]') is not None)
+            tab, root, card = next(
+                (tab, root, found.get_attribute("data-card")) for tab, root in _SETTING_TABS
+                for found in (page.query_selector(f'{root} .box[data-card="{name}"]') or page.query_selector(
+                    f'{root} .box:has([data-choices="{name}"])'),) if found is not None)
             page.click(f'label[for="{tab}"]')
             page.wait_for_selector(f"{root} .box", state="attached")
             page.evaluate("([root, name]) => { const line = Array.from(document.querySelectorAll(root + "
                           "' > .summary .line[data-open]')).find((one) => one.getAttribute('data-open') "
-                          "=== name); if (line) { line.click(); } }", [root, name])
-            page.click(f'{root} .box[data-card="{name}"] .ch[data-choice^="{value}"]')
+                          "=== name); if (line) { line.click(); } }", [root, card])
+            choices = (f'{root} .box[data-card="{card}"] [data-choices="{name}"]' if card != name
+                       else f'{root} .box[data-card="{card}"]')
+            page.click(f'{choices} .ch[data-choice^="{value}"]')
             continue
         box, _, field = key.partition("/")
         found = (f'.box[data-card="{box}"]' if field else f'input[data-param="{key}"]')
@@ -7272,8 +7286,15 @@ def _type_drafts(page, typed: dict) -> None:
         page.click(f'label[for="{tab}"]')
         page.wait_for_selector(f"{root} .box", state="attached")
         if field:
-            page.click(f'{root} .box[data-card="{box}"] [data-switch="drawn"]')
-            page.fill(f'{root} .box[data-card="{box}"] input[data-form="{field}"]', value)
+            # The drawn side, on the first shape whose fields hold this one (a list's `values`
+            # before a weighted list's), picked where another is (Task 4 of the drawings' try-out
+            # revision: "Array layouts" opens on uniform).
+            card = f'{root} .box[data-card="{box}"]'
+            page.click(f'{card} [data-switch="drawn"]')
+            shape = page.get_attribute(f'{card} [data-fields]:has(input[data-form="{field}"])', "data-fields")
+            if page.input_value(f'{card} select[data-shape]') != shape:
+                page.select_option(f'{card} select[data-shape]', shape)
+            page.fill(f'{card} [data-fields="{shape}"] input[data-form="{field}"]', value)
         else:
             own = f'{root} .box[data-card="{key}"] input[data-param="{key}"]'
             page.fill(own if page.query_selector(own) is not None else f'{root} input[data-param="{key}"]',
@@ -7308,7 +7329,9 @@ def _already_in_force(made, key: str, typed: str) -> bool:
 #: `crowd_step` 1 -- another value is in force, so each stress is a real draft, drawn teal and
 #: dashed beside the in-force outline.
 MATRIX_IN_FORCE = {"go_delay": {"value": 0.2}, "blink_grace": {"value": 0.1},
-                   "crowd_step": {"value": 2}}
+                   "crowd_step": {"value": 2},
+                   # And the rows a run gives "Array layouts" and "Target position" (`_RUN_ROWS`).
+                   "array_rotation": {"switch": "drawn"}, "target_place": {"value": "any"}}
 
 
 def test_every_stress_draft_is_a_draft(tmp_path):
@@ -8360,6 +8383,7 @@ _SCALED = """([root, kind]) => {
     part.replace('M', '').split('L').map((pair) => pair.split(',').map(Number)));
   const line = (node) => [num(node, 'x1'), num(node, 'y1'), num(node, 'x2'), num(node, 'y2')];
   const item = (node) => ({ what: node.getAttribute('data-what'), index: num(node, 'data-index'),
+    layout: num(node, 'data-layout'), target: node.getAttribute('data-target') === '1',
     x: num(node, 'data-x-deg'), y: num(node, 'data-y-deg'), r: num(node, 'data-r-deg'),
     cls: node.getAttribute('class'), force: node.getAttribute('data-force'), band: node.getAttribute('data-band'),
     direction: num(node, 'data-direction'), stroke: getComputedStyle(node).stroke,
@@ -8398,7 +8422,7 @@ _SCALED = """([root, kind]) => {
     texts: Array.from(svg.querySelectorAll('text')).map((node) => ({ words: node.textContent,
       dim: node.getAttribute('data-dim'), eye: node.getAttribute('data-eye-name'),
       title: node.getAttribute('data-title'), bar: node.getAttribute('data-bar-words'),
-      says: node.getAttribute('data-says'), ...box(node) })),
+      says: node.getAttribute('data-says'), position: num(node, 'data-position'), ...box(node) })),
     caption: figure.querySelector(':scope > figcaption .cap').textContent,
     keys: Array.from(figure.querySelectorAll(':scope > figcaption .key .ki')).map((one) => one.textContent),
     swatches: Array.from(figure.querySelectorAll(':scope > figcaption .key .sw')).map((one) => one.style.background),
@@ -8591,6 +8615,205 @@ def test_a_drawn_direction_is_a_band(rig, tmp_path):
     assert _to_cm(eye, (x1, y1)) == pytest.approx((0.0, 0.0), abs=1e-6)
     assert _to_cm(eye, (x2, y2)) == pytest.approx(cm_of(vp, *on_circle_deg(0.0, 0.0, 8.5, 90.0)), abs=1e-6)
     assert any(key.startswith("in force") for key in drawn["keys"]), drawn["keys"]
+    assert rig.dispatch.seen == [], "typing sends nothing"
+
+
+def _listed(turns) -> dict:
+    """**"Array layouts" set to a person's list in force** (a `ParamRow`'s fields): each trial one
+    of `turns`, as the rig's frame carries a drawn card's shape, its card offering its drawn side
+    as a run's does (a ring's turn, `task.turn_settings`)."""
+    return {"source": "form", "draw": "a list of " + ", ".join(f"{turn:g}" for turn in turns) + " deg",
+            "switch": "drawn",
+            "shape": {"shape": "list", "numbers": {}, "values": list(turns), "weights": [], "by": "person"}}
+
+
+#: **The rows a run gives "Array layouts" and "Target position"** that the pop-out's rows before a
+#: run do not (`_popout_own`): the ring's turn's card offering its drawn side (Task 2 of the
+#: drawings' try-out revision), and the place at its start, "any", a word a run's row holds.
+_RUN_ROWS = {"array_rotation": {"switch": "drawn"}, "target_place": {"value": "any"}}
+
+
+def _discs(eye: dict, force: bool = False) -> list:
+    return [one for one in eye["items"] if one["what"] == "disc" and (one["force"] is not None) == force]
+
+
+def _type_layouts(page, typed: str) -> None:
+    """Draft "Array layouts" as a list on its card's drawn side, sending nothing, and wait until the
+    pane is drawn from that list (`data-merged`, set as it is drawn): the switch and the shape each
+    redraw it first, so a count of draws alone may stop at one of those."""
+    card = '#params .box[data-card="array_rotation"]'
+    page.click(f'{card} [data-switch="drawn"]')
+    page.select_option(f"{card} select[data-shape]", "list")
+    page.fill(f'{card} [data-fields="list"] input[data-form="values"]', typed)
+    values = [float(one) for one in typed.split(",")]
+    _until(page, "((values) => { const merged = JSON.parse(document.querySelector('#params > .editing > "
+                 ".drawings').getAttribute('data-merged') || '{}'); const shape = merged.shapes && "
+                 "merged.shapes.array_rotation; return Boolean(shape && shape.by === 'draft' && "
+                 "shape.shape === 'list' && JSON.stringify(shape.values) === JSON.stringify(values)); })("
+                 + json.dumps(values) + ")")
+
+
+def test_the_screen_draws_every_layout_with_the_opened_one_lit(rig, tmp_path):
+    """The drawings' try-out revision (its plan's Task 4; the spec's Goal 2, the PI's example):
+    **"Array layouts" at 0 and 45 with 4 discs draws both layouts**, eight discs, each a
+    true-angle circle of its own at `turn + 90 i` on the ring (its points `demoscreen._circle`'s),
+    the first layout in ink and the second in the quiet in-force outline, each layout's first disc's
+    direction a line, and no band; opened, every layout's discs are lit teal. A list drafted on the
+    card's drawn side (0 and 15) draws its eight discs teal and dashed, the eight in force quiet
+    outlines beside them, the label saying the list; nothing is sent."""
+    from wl_xcon.demoscreen import _circle
+    from wl_xcon.geometry import on_circle_deg
+    from wl_xcon.viewport import viewports as viewports_of
+
+    made = _described(tmp_path, rows={**_RUN_ROWS, "set_size": {"value": 4},
+                                      "array_rotation": _listed([0.0, 45.0])})
+    _show(rig, made)
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    vp = viewports_of(RIG, DIRECT)[0]
+    words = web.DRAWING_WORDS["screen"]
+
+    def placed(eye, discs, turns):
+        assert sorted((one["layout"], one["index"]) for one in discs) == [
+            (k, i) for k in range(len(turns)) for i in range(4)]
+        for one in discs:
+            x, y = on_circle_deg(0.0, 0.0, 8.0, turns[one["layout"]] + 90.0 * one["index"])
+            assert (one["x"], one["y"], one["r"]) == pytest.approx((x, y, 0.5), abs=1e-9), one
+            assert len(one["loops"]) == 1 and _same_points(eye, one["loops"][0], _circle(vp, x, y, 0.5))
+
+    _open_drawn(page, "ring_radius")
+    (eye,) = _scaled(page)["eyes"]
+    discs = _discs(eye)
+    placed(eye, discs, [0.0, 45.0])
+    assert {one["cls"] for one in discs if one["layout"] == 0} == {"sc-disc"}
+    assert {one["cls"] for one in discs if one["layout"] == 1} == {"force"}
+    assert sorted(one["direction"] for one in eye["items"] if one["what"] == "direction") == [0.0, 45.0]
+    assert [one for one in eye["items"] if one["what"] == "band"] == []
+    assert words["layouts"] in _scaled(page)["keys"]
+
+    _open_drawn(page, "array_rotation")
+    drawn = _scaled(page)
+    (eye,) = drawn["eyes"]
+    discs = _discs(eye)
+    placed(eye, discs, [0.0, 45.0])
+    assert all("sc-open" in one["cls"] for one in discs) and len(discs) == 8
+    assert all(one["stroke"] == drawn["accent"] for one in discs)
+    turned = _row_of(made, "array_rotation")
+    listed = ", ".join(web._figure(turned, turn) for turn in (0.0, 45.0))
+    assert [one["words"] for one in drawn["texts"] if one["dim"] == "array_rotation"] == [
+        f"Array layouts {listed} deg"]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+
+    _type_layouts(page, "0, 15")
+    drawn = _scaled(page)
+    (eye,) = drawn["eyes"]
+    placed(eye, _discs(eye), [0.0, 15.0])
+    assert {one["cls"] for one in _discs(eye)} == {"draft"}
+    placed(eye, _discs(eye, force=True), [0.0, 45.0])
+    listed = ", ".join(web._figure(turned, turn) for turn in (0.0, 15.0))
+    assert [one["words"] for one in drawn["texts"] if one["dim"] == "array_rotation"] == [
+        f"Array layouts {listed} deg"]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    assert rig.dispatch.seen == [], "typing sends nothing"
+
+
+def test_opening_the_place_lights_where_the_target_may_be(rig, tmp_path):
+    """The drawings' try-out revision (its plan's Task 4; the PI's answers 2 and 4 of 2026-11-28):
+    **opening "Target position" lights where the target may stand, in every layout**: at "any"
+    all eight discs of the layouts 0 and 45 at 4 discs, and the first layout's positions numbered
+    0 to 3 from its first disc counterclockwise (as the record numbers `stimuli[].objects`), each
+    number beside its own disc; a chosen position 2 drafted lights the two discs at 180 and 225
+    degrees, teal and dashed, the in-force places quiet beside them and the key saying "in force:
+    any"; a chosen position 6, past the 4-disc ring, is drawn as any, with the words of the rig's
+    fall-back (`check.PLACE_PAST_RING`). Nothing is sent."""
+    import math
+
+    from wl_xcon.geometry import on_circle_deg
+
+    _show(rig, _described(tmp_path, rows={**_RUN_ROWS, "set_size": {"value": 4},
+                                          "array_rotation": _listed([0.0, 45.0])}))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    words = web.DRAWING_WORDS["screen"]
+    _open_drawn(page, "Target position")
+    drawn = _scaled(page)
+    (eye,) = drawn["eyes"]
+    discs = _discs(eye)
+    assert len(discs) == 8 and all(one["target"] and "sc-open" in one["cls"] for one in discs)
+    numbers = sorted((one for one in drawn["texts"] if one["position"] is not None), key=lambda one: one["position"])
+    assert [(one["position"], one["words"]) for one in numbers] == [(i, str(i)) for i in range(4)]
+    firsts = {one["index"]: one for one in discs if one["layout"] == 0}
+
+    def nearest(number) -> int:
+        cx, cy = number["x"] + number["w"] / 2, number["y"] + number["h"] / 2
+        return min(firsts, key=lambda i: math.dist((cx, cy), _px(eye, firsts[i])))
+
+    assert [nearest(one) for one in numbers] == [0, 1, 2, 3]
+    assert words["places"] in drawn["keys"] and words["numbered"] in drawn["keys"]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+
+    box = _b("Target position")
+    before = _pane_state(page)["drawn"]
+    page.click(f'{box} [data-choices="target_place"] .ch[data-choice="chosen"]')
+    page.fill(f'{box} input[data-param="target_position"]', "2")
+    _until(page, "(() => { const merged = JSON.parse(document.querySelector('#params > .editing > .drawings')"
+                 ".getAttribute('data-merged') || '{}'); return merged.values && merged.values.target_place === "
+                 "'chosen' && merged.values.target_position === 2; })()")
+    _until_drawn(page, "Target position", before)
+    drawn = _scaled(page)
+    (eye,) = drawn["eyes"]
+    lit = [one for one in _discs(eye) if one["cls"] == "draft"]
+    assert sorted((one["layout"], one["index"]) for one in lit) == [(0, 2), (1, 2)]
+    for one in lit:
+        turn = (0.0, 45.0)[one["layout"]] + 180.0
+        assert (one["x"], one["y"]) == pytest.approx(on_circle_deg(0.0, 0.0, 8.0, turn), abs=1e-9)
+    assert sorted(math.degrees(math.atan2(one["y"], one["x"])) % 360 for one in lit) == pytest.approx([180.0, 225.0])
+    assert len(_discs(eye, force=True)) == 8, "the places in force, any, quiet beside them"
+    assert f"{web.DRAWING_WORDS['timeline']['in_force']} {words['any']}" in drawn["keys"]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+
+    before = _pane_state(page)["drawn"]
+    page.fill(f'{box} input[data-param="target_position"]', "6")
+    _until_drawn(page, "Target position", before)
+    drawn = _scaled(page)
+    (eye,) = drawn["eyes"]
+    assert len([one for one in _discs(eye) if one["cls"] == "draft"]) == 8
+    past = words["past_ring"].replace("{p}", "6").replace("{n}", "4 " + words["discs"])
+    assert past in drawn["keys"], drawn["keys"]
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    assert rig.dispatch.seen == [], "typing sends nothing"
+
+
+def _px(eye: dict, one: dict) -> tuple:
+    """A circle's center (its degrees) as the drawing's pixels, from its loop's mean."""
+    loop = one["loops"][0]
+    return (sum(p[0] for p in loop) / len(loop), sum(p[1] for p in loop) / len(loop))
+
+
+def test_layouts_listed_twice_or_at_360_are_drawn_once(rig, tmp_path):
+    """The drawings' try-out revision's Review Focus 3 (its plan's Task 4): **a list of layouts as a
+    person types it**. The same turn twice (0, 0, 45) draws two layouts, eight discs; 0 and 360 one
+    layout, four; one value (45) one; a value past 360 (405) is its turn on the circle, 45, as the
+    rig shows a direction, and drawn once beside 45. Each is a draft, drawn teal and dashed; none
+    is sent."""
+    _show(rig, _described(tmp_path, rows={**_RUN_ROWS, "set_size": {"value": 4}}))
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "array_rotation")
+    for typed, turns in (("0, 0, 45", [0.0, 45.0]), ("0, 360", [0.0]), ("45", [45.0]), ("45, 405", [45.0])):
+        _type_layouts(page, typed)
+        (eye,) = _scaled(page)["eyes"]
+        discs = _discs(eye)
+        assert len(discs) == 4 * len(turns), (typed, len(discs))
+        assert sorted({(one["layout"], round(one["x"], 9), round(one["y"], 9)) for one in discs}) == sorted(
+            (one["layout"], round(one["x"], 9), round(one["y"], 9)) for one in discs), typed
+        assert sorted(one["direction"] for one in eye["items"] if one["what"] == "direction"
+                      and one["force"] is None) == turns, typed
+        assert {one["cls"] for one in discs} == {"draft"}, typed
+        assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
     assert rig.dispatch.seen == [], "typing sends nothing"
 
 
@@ -9053,6 +9276,113 @@ def test_the_brightness_pair_says_each_cd_m2(rig, tmp_path):
     assert rig.dispatch.seen == []
 
 
+
+def test_the_brightness_pair_puts_the_target_at_its_percent(rig, tmp_path):
+    """The drawings' try-out revision (its plan's Task 4; the spec's Goal 3, "Base plus two
+    percents"): **"Target brightness" twins "Distractor brightness"**. At 60%, drafted, the
+    brightness pair's target is `figure(0.6 x 15)` cd/m2 and "60% of the color brightness", its
+    swatch `photometry.srgb_hex`'s at that level, the distractor still 1.5 and "10% of the color
+    brightness"; every pairing's target is redrawn at the same level, the targets lit; the in-force
+    levels in the key; nothing sent."""
+    made = _described(tmp_path)
+    row = _row_of(made, "color_luminance")
+    _show(rig, made)
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    _open_drawn(page, "target_fraction")
+    of_full = web.DRAWING_WORDS["pairings"].get("of_full")
+    assert of_full == "of the color brightness"
+
+    def pair():
+        return {one["role"]: one for one in _colored(page, "brightness")["pair"]}
+
+    unit = " " + row.unit
+    shown = pair()
+    assert web._figure(row, 15.0) + unit in shown["odd"]["says"] and f"100% {of_full}" in shown["odd"]["says"]
+    assert f"10% {of_full}" in shown["among"]["says"]
+    before = _pane_state(page)["drawn"]
+    page.fill('#params .box[data-card="target_fraction"] input[data-param="target_fraction"]', "60")
+    _until_drawn(page, "target_fraction", before)
+    shown = pair()
+    assert web._figure(row, 0.6 * 15.0) + unit in shown["odd"]["says"], shown["odd"]["says"]
+    assert f"60% {of_full}" in shown["odd"]["says"]
+    assert float(shown["odd"]["disc"]["cd"]) == pytest.approx(0.6 * 15.0, abs=1e-12)
+    assert shown["odd"]["disc"]["srgb"] == _pool_hex("blue", 15.0, 0.6)
+    assert "pr-lit" in shown["odd"]["disc"]["cls"] and "pr-lit" not in shown["among"]["disc"]["cls"]
+    assert web._figure(row, 15.0 * 0.1) + unit in shown["among"]["says"]
+    assert shown["among"]["disc"]["srgb"] == _pool_hex("red", 15.0, 0.1)
+    keys = _colored(page, "brightness")["keys"]
+    assert any(key.startswith(web.DRAWING_WORDS["timeline"]["in_force"]) and web._figure(row, 15.0) in key
+               for key in keys), keys
+    tiles = _colored(page, "pairings")["tiles"]
+    targets = [(tile["odd"], disc) for tile in tiles for disc in tile["discs"] if disc["role"] == "odd"]
+    assert targets and all(disc["srgb"] == _pool_hex(hue, 15.0, 0.6) for hue, disc in targets)
+    assert all("pr-lit" in disc["cls"] for _, disc in targets)
+    assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
+    assert rig.dispatch.seen == []
+
+
+#: **Every word a settings tab's panes say**, each line opened in turn (as `_EVERY_PANE_DRAWN`
+#: opens them): each pane's figures' texts, captions and keys and its other words, the measuring
+#: SVG left out, by the line that drew them.
+_EVERY_PANE_SAYS = """async (root) => {
+  const said = [];
+  const frame = () => new Promise((done) => requestAnimationFrame(done));
+  const pane = () => document.querySelector(root + ' > .editing > .drawings');
+  for (const line of document.querySelectorAll(root + ' > .summary .line[data-open]')) {
+    const name = line.getAttribute('data-open');
+    const was = pane();
+    const before = was ? Number(was.getAttribute('data-drawn') || 0) : 0;
+    line.click();
+    for (let waited = 1; waited <= 120; waited += 1) {
+      await frame();
+      const now = pane();
+      if (now && (now.hidden || Number(now.getAttribute('data-drawn') || 0) > before) && waited >= 2) { break; }
+    }
+    const now = pane();
+    if (!now || now.hidden) { continue; }
+    Array.from(now.children).filter((child) => !child.matches('svg.measure')).forEach((child) => {
+      child.querySelectorAll('text, .cap, .ki, .ns').forEach((one) => said.push([name, one.textContent]));
+      if (child.matches('p')) { said.push([name, child.textContent]); }
+    });
+  }
+  return said;
+}"""
+
+
+def test_the_drawings_say_target_not_odd_disc(rig, tmp_path):
+    """The drawings' try-out revision (its plan's Task 4; the spec's Goal 1, the PI's "too task
+    specific"): **no drawing says "odd"**: every pane of both settings tabs, every line opened in
+    turn, at rest and with "Target brightness", "Distractor brightness" and "Target position"
+    drafted, its texts, captions and keys holding the word nowhere; and the drawings' own words
+    (`web.DRAWING_WORDS`) hold it nowhere either. The event codes the timeline names are the
+    allocation's (`wl-preproc`'s frozen codec), not the drawings' words: none of them is said on a
+    trial a pane draws."""
+    def words_of(value) -> list:
+        if isinstance(value, dict):
+            return [one for each in value.values() for one in words_of(each)]
+        return [value] if isinstance(value, str) else []
+
+    assert [one for one in words_of(web.DRAWING_WORDS) if "odd" in one.lower()] == []
+    _show(rig, _described(tmp_path, rows=_RUN_ROWS))
+    page = rig.browser_page()
+    _sign_in(page)
+    seen = 0
+    for drafted in (False, True):
+        if drafted:
+            page.reload()
+            page.wait_for_selector("#params .box", state="attached")
+            _type_drafts(page, {"target_fraction": "50", "distractor_fraction": "20",
+                                "choice:target_place": "chosen", "target_position": "2"})
+        for tab, root in _SETTING_TABS:
+            page.click(f'label[for="{tab}"]')
+            page.wait_for_selector(f"{root} .box", state="attached")
+            said = page.evaluate(_EVERY_PANE_SAYS, root)
+            seen += len(said)
+            assert [(name, words) for name, words in said if "odd" in words.lower()] == [], (drafted, tab)
+    assert seen > 200, "the panes said something to read"
+    assert rig.dispatch.seen == []
 
 # --- Kinds 7, 8 and 9: the shares, the answers counted, the staircase (the plan's Task 11) ------
 
