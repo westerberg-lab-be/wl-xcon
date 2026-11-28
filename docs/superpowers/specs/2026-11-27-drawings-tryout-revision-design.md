@@ -1,6 +1,6 @@
 # The drawings' try-out revision (short design, 2026-11-27)
 
-Status: **approved by the PI, 2026-11-27 ("Go ahead", in the UI).** Builds on the setting drawings (`2026-11-20-setting-drawings-design.md`, built on
+Status: **built 2026-11-28, awaiting review** (approved by the PI, 2026-11-27, "Go ahead", in the UI; built on `drawings`, with wl-xtasks `drawings-revision`). Builds on the setting drawings (`2026-11-20-setting-drawings-design.md`, built on
 `drawings` at `6190af59`) and on wl-xtasks' pop-out search (`tasks/popout_search.py`, main `3de82c2`).
 
 ## Why

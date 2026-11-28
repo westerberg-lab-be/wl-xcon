@@ -1,6 +1,6 @@
 # Where this build is
 
-**Last updated 2026-11-25**, at the commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page
+**Last updated 2026-11-28**, at the commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page
 is the current state only, and stays one page** (the PI, 2026-11-07, after a whole-project audit). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`, unchanged: read one
 there only when this page or a backlog line sends you to it. A session ends by updating this page (CLAUDE.md).
@@ -48,20 +48,26 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
     1-7 done on OrbStack's Linux (lavapipe), standing in for wh-dws0. The PI, 2026-11-21: wh-dws0 may be used over
     SSH for off-screen tests; ask him again before any on-screen run. Next: Task 8, `direct` and `window` on
     wh-dws0.
-  - **`drawings`** (the setting drawings, plan `docs/superpowers/plans/2026-11-24-setting-drawings.md`; spec status
-    "built, awaiting review"): **built, reviewed (approve with fixes) and its fix wave done** (a small schematic
-    beside each pop-out setting opened, with an estimated word of what a draft would warn; ledger
-    `.superpowers/sdd/2026-11-24-setting-drawings/`, git-ignored, its `fix-report.md` the wave's). The description
-    rides every frame (measured, `docs/measurements/dev-machine/2026-11-25-drawings-size/`). **The rig judges no
-    draft for now** (the PI, 2026-11-25, "Make it fast or turn it off": the 0.05 s budget binds the paused pass
-    too): the judge was made about eight times faster, yet its 99th percentile is still over the budget
-    (`.../2026-11-25-draft-check/`), so `JUDGE_WHILE_PAUSED` and `JUDGE_WHILE_RUNNING` are false, the rig answers
-    `estimate-only` and the page shows the estimate alone, saying so (XC-559). Drafts have their own REQ thread
-    (pitfall P30). **Next**: the branch's CI sweep (`gh workflow run ci.yml --ref drawings`, the PI's push; read
-    each shard to its closing line), then his try-out and his "merge". **At merge**: the telemetry schema
-    renumbered one past main's; pitfall P30/P31 and backlog XC-555 (and this build's XC-556 to XC-564) renumbered
-    against rig-readings, build-e and nightly-flakes, which take P30 or XC-555 first if they merge first;
-    `tools/mutation_gate.py` reconciled with the CI-time build's edit; `tools/welfare_diff.py 89f7b94 HEAD` read.
+  - **`drawings`** (the setting drawings, plan `docs/superpowers/plans/2026-11-24-setting-drawings.md`, reviewed, its
+    fix wave done; then the try-out revision, spec `docs/superpowers/specs/2026-11-27-drawings-tryout-revision-design.md`,
+    status "built 2026-11-28, awaiting review"): a small schematic beside each pop-out setting opened, with an
+    estimated word of what a draft would warn. **The revision is built through Task 8** from the PI's six edits of his
+    2026-11-27 Safari try-out and his answers of 2026-11-28 (ledger `.superpowers/sdd/2026-11-27-drawings-tryout-revision/`,
+    git-ignored; `questions.md` there holds three asks for him, below): "Target position" is a place setting (any or
+    chosen, a position from 0), layouts start at 0, a ring's turn offers the drawn side, the drawings show every
+    layout and the target's own brightness, the bar has an Explanations switch (off at first) and the run page a
+    folding Log, and a chosen color is drawn on every pairing. Description version 2. It merges with **wl-xtasks
+    `drawings-revision`** (head `0b292d3`; local, from main `3de82c2`). **The rig judges no draft for now** (the PI,
+    2026-11-25; XC-559): the page shows the estimate alone, saying so. **Next**: the whole-build review (Task 10) and
+    its fix wave (the target color card's "1 fraction"; XC-566, XC-567 are backlog), the branch's CI sweep
+    (`gh workflow run ci.yml --ref drawings`, the PI's push; read each shard to its closing line), then his try-out
+    and his "merge". **To ask him at the try-out** (`questions.md`): does a repeated trial keep its layout (built: it
+    does); is "Target position" with no distractor twin right (built: no twin); should an applied target color equal
+    to a ticked pair's distractor warn (built: no); show positions from 1 instead of 0 (built: from 0, as the record
+    counts). **At merge**: the telemetry schema renumbered one past main's; pitfall P30/P31 and backlog XC-555 (and
+    this build's XC-556 to XC-569) renumbered against rig-readings, build-e and nightly-flakes, which take P30 or
+    XC-555 first if they merge first; wl-xtasks merged first; `tools/mutation_gate.py` reconciled with the CI-time
+    build's edit; `tools/welfare_diff.py 89f7b94 HEAD` read (nothing to read at Task 8).
   - **Telemetry schema**: build-e and rig-readings each take `link.SCHEMA` 24; `drawings` too, so whichever merges
     second and third renumbers (25, then 26).
 - **The CI-time build** (the PI, 2026-11-21: "holding up other repos"; he chose likely tests first, a cap on machines
@@ -94,7 +100,7 @@ In order:
    merge on his yes by name after clean CI.
 2. **Build E, the display**: Task 8 onward (`direct` on wh-dws0, the fault path with its welfare review, the desktop
    proof at 120 Hz); "done" includes a real screen.
-3. **The setting drawings**: built on `drawings` (above); review, CI sweep, his try-out, merge. Then **lab time: XC-391, XC-392, XC-393**.
+3. **The setting drawings**: built on `drawings` (above), revision through Task 8; whole-build review, CI sweep, his try-out, merge. Then **lab time: XC-391, XC-392, XC-393**.
 4. **Paradigms above tasks**, designed with wl.works.
 5. **Side work on the January path**: the sync-box client (XC-460), the operator's guide (XC-014), the default limits
    file (XC-459, a welfare design with the PI), wl-preproc's C3 fixture (XC-510).

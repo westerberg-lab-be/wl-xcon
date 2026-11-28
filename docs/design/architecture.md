@@ -176,7 +176,7 @@ to warn of". **The bar's *Explanations* switch** (the drawings' try-out revision
 (`body[data-explain="off"]`) each figure's caption, every key item not marked `keep` (`ki-keep`:
 `COLOR_APPROXIMATE`, the gamut clip, the value in force, a label moved to the key, a warning), those
 two lines, and the estimate's mark past "estimate", whose line of none found then says "no layout
-warnings" (`none_short`, the line's `::after`; Task 8); a press sends and redraws nothing. It is no verdict: the rig's own words (Task 13) replace it where the rig judges drafts;
+warnings" (`none_short`, the line's `::after`; Task 8); a press sends and redraws nothing. **The Log** (the run page's section of the moments, formerly "Moments of this run"; Task 6) folds under its heading: open at first, this browser's choice kept under `wlx.log-open` in guarded storage (`"0"` when closed), its closed hint "closed; nothing is lost" -- the moments are kept whether it shows them or not. It is no verdict: the rig's own words (Task 13) replace it where the rig judges drafts;
 while it judges none (`estimate-only`, XC-559), it is all the page shows.
 **The rig's words** (Task 13; the design's §5.5) are asked by `POST /draft-check`, beside `GET
 /color-preview` and `GET /look-preview` as the paths that write nothing: any page this console serves
