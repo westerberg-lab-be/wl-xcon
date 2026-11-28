@@ -452,7 +452,8 @@ def _roles(task: Task, declared: dict, timelines: dict) -> dict:
             arrays = _arrays_of(looks, declared)
             if arrays:
                 for array in arrays:
-                    for part in (array.n, array.radius, array.phase, array.target):
+                    for part in (array.n, array.radius, array.phase, array.target,
+                                 array.place):
                         add(part, "screen")
                     for objects in (array.looks, array.among):
                         if isinstance(objects, P) and not (pool is not None and objects.name in (

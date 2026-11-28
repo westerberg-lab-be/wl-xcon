@@ -99,7 +99,8 @@ from wl_xcon.run import LONGEST_TRIAL_S, run_trial
 from wl_xcon.task import (
     COUNTED, OWED, SPENT, UNPAID, ByCriterion, Entered, Exited, ObjectWindows, Outcome, P, Param,
     NORMAL, Plan, SaccadeTo, Scaled, Show, Special, Staircase,
-    Task, Trial, actions_of, at_hardest, color_choices, limit_reason, position_of, set_light,
+    Task, Trial, actions_of, at_hardest, color_choices, limit_reason, place_targets,
+    position_of, set_light,
     size_at, size_settings, sized_places, staircase_verdict, section_of, step_of, CEILINGS,
     OTHER, OTHER_STEP, UNIT_STEPS,
 )
@@ -340,9 +341,10 @@ def _varied_written(varied: dict) -> dict:
     """**What varied in one block, as its end row writes it** (`block_ends`' `varied`; engine build
     C3's spec §10; XC-344): each setting's ways in one order whatever order its trials met them,
     its conditions' first, then its draws in the order its trials first named them, then a
-    person's scaling of a size (`"scaled"`; the console settings design's §5), then a person's
-    held value (`Session._vary`)."""
-    order = ("condition", "draw", "scaled", "person")
+    target's place the rig drew (`PLACE`; the drawings' try-out revision), then a person's scaling
+    of a size (`"scaled"`; the console settings design's §5), then a person's held value
+    (`Session._vary`)."""
+    order = ("condition", "draw", PLACE, "scaled", "person")
     return {name: sorted(ways, key=lambda way: order.index(way["by"]))
             for name, ways in varied.items()}
 
@@ -782,6 +784,14 @@ POOL = "pool"
 #: `values` and its block's staircase held at its hardest level, and what each such card says
 #: gives it (`Session._source`).
 FULL = "full"
+
+#: **The source a trial's line names for a target's place it drew** (`drawn`; `task.Array.place`;
+#: the drawings' try-out revision, its plan's Ruling 10): the index the rig drew among the trial's
+#: own objects for a place at `task.ANY_PLACE`, written into the array's `target` setting
+#: (`Session._place`), and `{"by": "place"}` among what varied in its block (`_vary`). A chosen
+#: position is no draw: inside the ring it is its own value, and past it the trial's place falls
+#: back to "any" while its line keeps the position chosen, unnamed here.
+PLACE = "place"
 
 #: **What a card says gives a setting while training is frozen** (`Session._source`; the console
 #: settings design's §8: "each frozen value shows on its card"): the open block's staircase's
@@ -6990,6 +7000,10 @@ class Session:
     #: pop-out revision's Task 3), kept while a repeat of it waits and pruned with `_paired`; empty
     #: as each run starts.
     _specials: dict[int, "Special | None"] = field(init=False, default_factory=dict, repr=False)
+    #: **Each trial's places**, by its number: each target setting's index its arrays were drawn
+    #: at (`_place`; the drawings' try-out revision), kept while a repeat of it waits and pruned
+    #: with `_paired`; empty as each run starts.
+    _placed: dict[int, dict[str, int]] = field(init=False, default_factory=dict, repr=False)
     #: **A resumed session's last run, as its record left it** (`resume.LastRun`; the pop-out
     #: search build's Task 6), which its first run may go on from (`_going_on`), `None` once that
     #: run has started and for a session never resumed.
@@ -7238,6 +7252,38 @@ class Session:
             kept = pooled[min(int(share * len(pooled)), len(pooled) - 1)]
         self._paired[draw.number] = kept
         return kept
+
+    def _place(self, trial: Trial, values: dict, draw: Draw) -> tuple[dict, dict]:
+        """**One trial's target places** (`task.Array.place`; the drawings' try-out revision, its
+        spec's Goal 2 and the PI's answers of 2026-11-28), between trials, never in a frame, at
+        `values`, the trial's own -- after the staircase, a condition, the full task and a person
+        have given its set size: for each array the trial's structure shows whose place needs one
+        (`task.place_targets`, the first shown deciding where two read one setting), **an index
+        among its own `n` objects, each as likely**, the place its run's seed, the trial's number in
+        the run and the setting give (`variation.unit`), apart from the scheduler's generators, as
+        a pairing's is; **on a repeat, the index the trial it repeats was drawn at** (a drum's try
+        or a trial again at once, as its pairing and its layout are kept; the plan's Review Focus
+        2), where it is below this trial's `n`, else drawn afresh. Kept while a repeat of it waits
+        (`_placed`). Returns `(drawn, fell)`, each setting's name to its index: `drawn` for a place
+        at "any", written into the setting and named `PLACE` on the line; `fell` for a chosen
+        position past the ring, which falls back to "any" for this trial (never wrapped, never
+        refused), its index given to the trial's screen, windows and record of where the target
+        was, its line keeping the position chosen. A chosen position inside the ring is neither."""
+        if self._run is None:
+            return {}, {}
+        kept = {} if draw.repeat_of is None else self._placed.get(draw.repeat_of, {})
+        seed = self._run.seed
+
+        def drawn(name: str, n: int) -> int:
+            index = kept.get(name)
+            if index is None or not 0 <= index < n:
+                index = min(int(variation.unit(seed, draw.number, name, 0) * n), n - 1)
+            return index
+
+        found = place_targets(trial, values, drawn)
+        self._placed[draw.number] = {name: index for name, (index, _) in found.items()}
+        return ({name: index for name, (index, fell) in found.items() if not fell},
+                {name: index for name, (index, fell) in found.items() if fell})
 
     def _special(self, task: Task, draw: Draw) -> "Special | None":
         """**One trial's special kind, or `None` for a normal trial** (`task.Special`; the pop-out
@@ -7614,7 +7660,8 @@ class Session:
         self._kept[draw.number] = mine
         return taken, sources
 
-    def _vary(self, condition: Condition, number: int, turned: frozenset) -> None:
+    def _vary(self, condition: Condition, number: int, turned: frozenset,
+              placed: frozenset = frozenset()) -> None:
         """**What one trial adds to what varied in its block** (engine build C3's spec §10;
         XC-344: how much a setting varies is recorded beside its values), as the trial is drawn,
         between trials, for its block's end row (`_varied`, `block_ends`' `varied`). Read from
@@ -7633,7 +7680,9 @@ class Session:
           outlives its block, named its draw already, so a range changed since never stands for
           it;
         - **each setting a person holds on it** (its line's `live`, `_edited`), `{"by":
-          "person"}`.
+          "person"}`;
+        - **each target's place it drew** (`placed`, `_place`'s at "any"; the drawings' try-out
+          revision), `{"by": "place"}`.
 
         A block that ran no trial has no entry, and its end writes `{}`."""
         scheduler = self._scheduler
@@ -7672,6 +7721,10 @@ class Session:
             ways = varied.setdefault(name, [])
             if {"by": "person"} not in ways:
                 ways.append({"by": "person"})
+        for name in sorted(placed):
+            ways = varied.setdefault(name, [])
+            if {"by": PLACE} not in ways:
+                ways.append({"by": PLACE})
 
     def _agent(self, run: RunSpec):
         """The default world: the simulated animal, told about each trial (`simulate.agent`). **A
@@ -8196,8 +8249,8 @@ class Session:
         self._shaped, self._rejoin, self._stage_spent = "on", None, 0.0
         # Nor offered to widen its pool, which it has not looked at yet, nor paired a trial.
         self._widening, self._pool_was, self._paired = None, None, {}
-        # Nor drawn a trial's special kind.
-        self._specials = {}
+        # Nor drawn a trial's special kind, nor a target's place.
+        self._specials, self._placed = {}, {}
         # Each color set's luminances realized and written in this run (`_realize`).
         self._lights, self._realized_at = color_set_lights(task), set()
         self._reaching = frozenset()
@@ -8642,10 +8695,6 @@ class Session:
                     for name, look in zip((task.pool.odd, task.pool.distractor), paired):
                         if name not in self._edited and name not in self._forms:
                             taken[name], sources[name] = look, POOL
-                # **What varied in its block** (engine build C3's spec §10; XC-344): what its
-                # conditions set apart, as the block's first trial is drawn, and this trial's
-                # draws and a person's holds, for the block's end row (`_vary`).
-                self._vary(condition, drawn.number, turned)
                 # **A live edit to a value a condition sets wins** (engine spec §14.7; §17.1's
                 # order: the task's start, the run's value, the condition's or a drawn value, a
                 # live edit), and the trial still counts toward its condition; its row names each
@@ -8660,6 +8709,19 @@ class Session:
                        if name not in self._edited},
                     **taken,
                 }
+                # **Its target's places** (`task.Array.place`; the drawings' try-out revision),
+                # here between trials, on the trial's own values: a place at "any" drawn among the
+                # trial's own objects into its setting, its line naming it `PLACE`; a chosen
+                # position past the ring falling back to "any", given to what the trial shows and
+                # records of where its target was (`shown_values`) while its line keeps the
+                # position chosen.
+                placed, fell = self._place(trial, values, drawn)
+                for name, at in placed.items():
+                    values[name], sources[name] = at, PLACE
+                # **What varied in its block** (engine build C3's spec §10; XC-344): what its
+                # conditions set apart, as the block's first trial is drawn, and this trial's
+                # draws, its places and a person's holds, for the block's end row (`_vary`).
+                self._vary(condition, drawn.number, turned, frozenset(placed))
                 # **Whether a live change eased it** (engine build C3's spec §7; the PI, Q8,
                 # "Merge; fix eased trials in C3", and "No, after any change"): judged here, before
                 # it runs (`_eased`). An eased trial is left out of moving up and still counts
@@ -8692,7 +8754,8 @@ class Session:
                 if spelled:
                     params = {**values,
                               **{name: shown_direction(values[name]) for name in spelled}}
-                world = make_world(trial, values, index)
+                shown_values = {**values, **fell} if fell else values
+                world = make_world(trial, shown_values, index)
                 # **The trial opens in the stream at the boundary, never in a frame**
                 # (XC-155; S1 §4's between-trial surface): `TRIAL_START`, then its number
                 # (`position.trial_number`, taken as it starts (`Levels.start_trial`)) in
@@ -8737,7 +8800,7 @@ class Session:
                     trial,
                     world,
                     self.spec.frame_period,
-                    values=values,
+                    values=shown_values,
                     effects=self.rig,
                     each_frame=each_frame,
                 )
@@ -8797,6 +8860,8 @@ class Session:
                     del self._paired[number]
                 for number in [number for number in self._specials if number not in waiting]:
                     del self._specials[number]
+                for number in [number for number in self._placed if number not in waiting]:
+                    del self._placed[number]
                 if result.outcome is None:
                     # **A warning on the changes feed** (the engine C2a plan, its science review's
                     # D4): five minutes with no outcome is a loop that failed or an animal that
@@ -8864,6 +8929,8 @@ class Session:
                     # Where each stimulus it showed was (XC-399), turned into positions as the
                     # line is written, between trials.
                     placed=result.placed,
+                    # Where a chosen position past the ring put the target (`_place`).
+                    places=fell,
                     # Each array's object windows, for each object's window in degrees (the
                     # console settings design's §5).
                     object_windows=tuple(window for window in trial.windows
@@ -8904,7 +8971,7 @@ class Session:
                     self._unresolved_said |= {(e["name"], e["unresolved"]) for e in new}
                     self._feed("warning", None, self.wall_now(), _unresolved(index, new))
                 if self.observe is not None:
-                    self.observe(condition, values, result)
+                    self.observe(condition, shown_values, result)
                 index += 1
             # **A run that ends by design closes its open block first** (spec §4):
             # `BLOCK_END`, then wl-preproc's `RUN_END` marker (4; XC-205), then the

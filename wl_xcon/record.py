@@ -520,7 +520,9 @@ def _stimuli(placed: tuple, values: dict, windows: tuple = (), calibration=None)
                 reasons.append(why(unset(looks.target)))
             else:
                 try:
-                    entry[place] = int(value(looks.target))
+                    # Read as every reader of the target reads it (`Array.target_index`): a placed
+                    # array's (`Array.place`) is the index its trial resolved.
+                    entry[place] = looks.target_index(values)
                 except _UNREADABLE as fault:
                     reasons.append(f"its target could not be read ({fault})")
         entry["unresolved"] = "; ".join(dict.fromkeys(reasons)) or None
@@ -610,6 +612,7 @@ class SessionRecord:
         calibration=None,
         trial_kind: str | None = None,
         stepped: bool | None = None,
+        places: dict | None = None,
     ) -> list[dict]:
         """One trial's record, flushed before returning.
 
@@ -684,10 +687,16 @@ class SessionRecord:
         null in one declaring none, its `structure` the structure it played; `stepped`, whether its
         outcome counted on its block's staircase, a success or a failure on a trial whose value the
         staircase gave -- false where it moved nothing on it (a special trial, a value a person
-        held, an outcome that is neither, a frozen trial), null where no staircase runs. **Returns the line's `stimuli`**, so the session can say on the changes feed
+        held, an outcome that is neither, a frozen trial), null where no staircase runs. **And
+        where a placed array's target was, where its line keeps another position** (`places`;
+        `task.Array.place`, the drawings' try-out revision): each position setting's index a
+        chosen position past the ring fell back to, read over `params` for `stimuli` alone, its
+        search entry's `target` that index while `params` keeps the position chosen (the PI,
+        2026-11-28). **Returns the line's `stimuli`**, so the session can say on the changes feed
         that one could not be resolved (`taskd`, once a run).
         """
-        stimuli = _stimuli(placed, params, object_windows, calibration)
+        stimuli = _stimuli(placed, {**params, **places} if places else params, object_windows,
+                           calibration)
         if self._trials is None:
             self._trials = (self.directory / "trials.jsonl").open("a", encoding="utf-8")
         self._trials.write(

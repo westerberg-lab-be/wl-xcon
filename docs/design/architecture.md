@@ -969,6 +969,30 @@ alike, and a structure scoring a `SaccadeTo` or a `Hold` on its family's target 
 (`screen._items`), no object to the layout checks (`check._neighbors`) and recorded `drawn: false`
 on its `objects[]` entry. Each array entry writes `found_by`, and a `"none"` array `target: null`
 with the declared place as `odd_place` (null on every other array; XC-543, wl-preproc 2026-11-19).
+**An array may place its target** (`Array.place`; the drawings' try-out revision's Task 1, 2026-11-28;
+its spec's Goal 2 and the PI's answers of 2026-11-28): a *place setting* (`task.is_place`, its
+choices `task.ANY_PLACE` `"any"` and `task.CHOSEN_PLACE` `"chosen"`; two segments on the console)
+beside the array's `target`, then a whole-number setting holding the chosen position, numbered from
+0 at the first object, counterclockwise, as `stimuli[].objects` and the windows `<of>.<i>` number
+them (a field on the console: a box shows at most `link.CHOICES_LIMIT` segments, and every position
+up to the largest ring is allowed). Every reader of the target -- the looks, the object windows,
+the record -- reads `Array.target_index`, which reads an unresolved place, or a position past the
+ring, as 0 (`task.place_index`). **Resolved between trials, at the run loop's composition of the
+trial's values** (`Session._place`, by `task.place_targets`), after the staircase, a condition, the
+full task and a person have given `n` and before `_eased` and the world: at `"any"` an index among
+the trial's own objects, each as likely, keyed by the run's seed, the trial's number and the setting
+(`variation.unit`), written into the position setting and marked `drawn` `"place"` (`taskd.PLACE`;
+`{"by": "place"}` in its block's `varied`), a repeat keeping the index of the trial it shows again
+where its ring still holds it (`_placed`, pruned with `_paired`); a chosen position inside the ring
+is its own value; **a chosen position past the ring falls back to "any"** for that trial, never
+wrapped and never refused: the index drawn goes to the trial's screen, windows and record of where
+its target was (the line's `stimuli[].target`, `record.trial`'s `places`), while its `params` keep
+the position chosen. The layout warns `target-place-past-ring` (one of `check.LAYOUT`,
+`check._past_ring`) as the values come to put a chosen position past the ring -- a position or a
+place set, a set size lowered, a staircase's or a block's smaller ring -- once while it stays so,
+its subject the position's setting; the load refuses no placed array as `target-outside-array`, and
+refuses a place that is no place or a placed target that is no setting (`bad-block`). The census
+resolves a place as a run does, its seed 0 (`simulate._placed`).
 **Each special kind's structure is judged for what no animal can get right** (TSK-69 revised;
 `check.impossible`'s `specials`) on every condition playing the default structure: each kind at
 load, whatever its percentage; at a run's start and live (`Session._possible`), each kind above 0,

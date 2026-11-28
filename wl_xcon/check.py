@@ -54,6 +54,7 @@ from wl_xcon.task import (
     ANSWERS,
     BY_CONDITIONS,
     CHOSEN_BY,
+    CHOSEN_PLACE,
     CLEAR_CUT,
     COUNTED,
     FOUND_BY,
@@ -88,6 +89,7 @@ from wl_xcon.task import (
     Outcome,
     NOT_DIFFICULTY,
     P,
+    PLACES,
     Param,
     Polar,
     Pool,
@@ -270,6 +272,7 @@ def check_task(
         + _pool_faults(task)
         + _full_task_faults(task)
         + _special_faults(task)
+        + _past_ring(task, {})
         + _impossible_faults(task)
         + _found_by_faults(task)
         + _condition_spellings(task)
@@ -910,7 +913,66 @@ def at_values(task: Task, values) -> Task:
 #: past 100 live are warned when a change makes them so (`_over_100`).
 LAYOUT = ("stimulus-off-screen", "overlapping-windows", "crowded-array",
           "answer-window-reaches-objects", "window-inside-object", "objects-touch",
-          "scaled-small", "color-set-desaturated", "color-set-unreachable", "specials-over-100")
+          "scaled-small", "color-set-desaturated", "color-set-unreachable", "specials-over-100",
+          "target-place-past-ring")  # `PLACE_PAST_RING`, below
+
+#: **A chosen target position past its ring** (`task.Array.place`; the PI's answer of 2026-11-28 in
+#: the UI: "a chosen position past the ring falls back to 'any', with a warning"), one of `LAYOUT`,
+#: a warning in every kind and never a refusal: each trial whose ring the position is past places
+#: the target as "any" does (`taskd.Session._place`). Judged at the values set (`laid_out`), so it
+#: is said as a change puts the position past the ring -- a position chosen, a set size lowered, a
+#: staircase or a block reaching a smaller ring -- once while it stays so, its subject the
+#: position's setting (`taskd.Session._laid_out`); and at load at the task's starts.
+PLACE_PAST_RING = "target-place-past-ring"
+
+
+def _past_ring(task: Task, values: dict) -> list[Finding]:
+    """`PLACE_PAST_RING` for each placed array whose place is `CHOSEN_PLACE` at `values`, over the
+    task's starts, and whose position can be past its ring there -- its most at or past the
+    fewest objects the ring can hold, or its least below 0 -- each position setting once, the
+    first array shown naming it. A value is a number or a draw's or a staircase's `(least, most)`,
+    as `laid_out` reads one; one that is neither names nothing. Between trials, never in a
+    frame."""
+    declared = {param.name: param for param in task.params}
+
+    def read(field):
+        if isinstance(field, P):
+            return values.get(field.name, getattr(declared.get(field.name), "start", None))
+        return field
+
+    def span(value):
+        if isinstance(value, tuple) and len(value) == 2 and all(_finite(v) for v in value):
+            return min(value), max(value)
+        return (value, value) if _finite(value) else None
+
+    findings: list[Finding] = []
+    named: set[str] = set()
+    for structure in task.structures.values():
+        for _, name, _, array in array_actions(structure):
+            target = array.target
+            if array.place is None or not isinstance(target, P) or target.name in named:
+                continue
+            place = read(array.place)
+            position, size = span(read(target)), span(read(array.n))
+            if not isinstance(place, str) or place != CHOSEN_PLACE or None in (position, size):
+                continue
+            fewest = int(size[0])
+            past = (position[1] if position[1] >= fewest else position[0] if position[0] < 0
+                    else None)
+            if past is None or fewest < 1:
+                continue
+            named.add(target.name)
+            ring = (f"a ring of {'as few as ' if size[0] != size[1] else ''}{fewest} "
+                    f"disc{'s' if fewest != 1 else ''}, positions 0 to {fewest - 1}")
+            findings.append(Finding(PLACE_PAST_RING, (
+                f"array {name!r}: its target position {past:g} ({target.name!r}) is past {ring}; "
+                f"each trial whose ring it is past places its target as at 'any', among its own "
+                f"discs with equal chance, its line keeping {target.name!r} at the position "
+                f"chosen; choose a position on the ring, or 'any'"),
+                blocking=False, accepted_in=SESSION_KINDS,
+                subjects=(f"setting {target.name!r}",)))
+    return findings
+
 
 #: **A size scaled by eccentricity that the center leaves small** (the console settings design's
 #: §5: "eccentricity 0 gives size 0, so the load check warns for a scaled stimulus at or near the
@@ -1081,6 +1143,8 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
     over = _over_100(task, values)
     if over is not None:
         findings.append(over)
+    # **A chosen target position past its ring** (`_past_ring`; the PI, 2026-11-28), a warning.
+    findings += _past_ring(task, values)
     del deployment  # read by no structure's check: a head's is the task's (`_head_faults`)
     return findings
 
@@ -6666,6 +6730,22 @@ def _block_faults(trial: Trial) -> list[Finding]:
             for attr in ("n", "target"):
                 kind(f"Array.{attr}", getattr(part, attr), _whole_number, "a whole number", _said)
             kind("Array.radius", part.radius, _finite, "a finite number of degrees", _said)
+            # **Its target's place** (`task.Array.place`; the drawings' try-out revision): a
+            # place, "any" or "chosen", as written or among a place setting's choices; and its
+            # target then a setting, which the place a trial draws is written to.
+            if part.place is not None:
+                place = part.place
+                if isinstance(place, P) and not (place.name in params
+                                                 and params[place.name].choices):
+                    bad(f"Array.place is parameter {place.name!r}, which offers no places as "
+                        f"choices; a place setting's choices are {' and '.join(map(repr, PLACES))}")
+                else:
+                    kind("Array.place", place, lambda v: isinstance(v, str) and v in PLACES,
+                         f"a place, {' or '.join(map(repr, PLACES))}")
+                if not isinstance(part.target, P):
+                    bad(f"Array.target is {_said(part.target)} on an array whose place is set "
+                        f"(Array.place): it names its target's position by a setting, which the "
+                        f"place each trial draws is written to")
         if isinstance(part, Michelson):
             first([(v, f"{said}, outside [0, 1]") for v, said in values(part, "value")],
                   lambda v: not 0.0 <= v <= 1.0)
@@ -6917,6 +6997,11 @@ def _array_faults(trial: Trial) -> list[Finding]:
     for state, name, updated, looks in array_actions(trial):
         if not (_counted(looks.n) and _counted(looks.target)):
             continue  # refused by its kind (`_block_faults`; XC-273)
+        if looks.place is not None:
+            # **A placed target is always one of the objects** (`task.Array.place`; the PI,
+            # 2026-11-28): "any" is drawn among them, and a chosen position past the ring falls
+            # back to "any", warned at the values (`_past_ring`), never refused.
+            continue
         lowest_n = _whole(_span(looks.n, params, 0.0)[0])
         lowest_t, highest_t = (_whole(v) for v in _span(looks.target, params))
         if lowest_t < 0 or highest_t >= lowest_n:

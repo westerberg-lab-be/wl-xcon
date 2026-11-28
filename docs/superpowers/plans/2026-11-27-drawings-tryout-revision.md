@@ -12,6 +12,28 @@
 
 **Where:** wl-xcon branch `drawings`, worktree `.claude/worktrees/drawings`, head `6190af59` when planned. wl-xtasks branch `drawings-revision`, worktree `/Users/jakewesterberg/GitHub/wl-xtasks-worktrees/drawings-revision`, from main `3de82c2`; wl-xcon's git-ignored `wl-xtasks` link points at it. wl-xtasks has no tests of its own: the pop-out is tested by wl-xcon's `tests/test_popout_search.py`, `tests/test_popout_revision.py` and the browser tests, through that link (`_demo.xtasks_or_skip`). wl-preproc is read at the git-ignored `wl-preproc` link. Ledger, git-ignored: `.superpowers/sdd/2026-11-27-drawings-tryout/` (`progress.md`, a report per task, logs, welfare-diff outputs, `questions.md`, `shots/`). Dates written in the repo are `TZ=America/New_York date +%F` (`tests/test_references.py` fails a future one). Functions are named, never line numbers.
 
+## The PI's answers (2026-11-28, in the UI) — these override the Rulings and tests below where they differ
+
+1. **Array layouts start as 0° alone** (not the whole circle): `array_rotation`'s start is the fixed turn 0, so every
+   trial's ring sits at 0° until a person sets a list (e.g. 0 and 45) or a range on the card. Ruling 3 and
+   `test_layouts_and_place_start_as_the_whole_circle` change accordingly: the test becomes
+   `test_layouts_start_at_0_and_the_place_at_any` (the start is 0, no draw; over 400 sim trials at `set_size` 4 the
+   target sits at each of the four positions 70 to 130 times). This IS an animal-facing change from today (the ring
+   no longer turns at random by default): the commit body says so, and TSK-81 in decisions.md records it as the PI's.
+2. **A chosen position past the ring falls back to "any", with a warning** (not `p mod n`): that trial draws the
+   place among its own discs with equal chance, exactly as "any" does, and the rig warns once per change of state
+   (a warning on the feed, `target-place-past-ring`, naming the position and the ring's size, accepted as any
+   warning is; never a refusal). Ruling 2's "counts on around", Review Focus 1 and
+   `test_a_chosen_place_past_the_ring_counts_on_around` change: the test becomes
+   `test_a_chosen_place_past_the_ring_falls_back_to_any_and_warns` (position 6 at `set_size` 4: targets spread over
+   0-3, the warning given once, the record's `params["target_position"] == 6`).
+3. **"Target hold" keeps no distractor twin** (as planned, Ruling 6).
+4. **Every position**: a chosen position may be any up to the largest ring the settings allow (`set_size`'s
+   declared top, 36), not only 0-11. Since a box shows at most `link.CHOICES_LIMIT` (30) segments, "Target position"
+   is not a 37-choice switch: the builder gives it "any" plus a whole-number position (e.g. a switch "any / chosen"
+   with a number box, or a form), numbered for people as the console numbers positions elsewhere and as the record
+   numbers `stimuli[].objects` (say which in the report). Ruling 2's "Why 12" and its cost line no longer hold.
+
 ## Global Constraints
 
 Every rule of the drawings plan's Global Constraints holds; those this build touches, restated:

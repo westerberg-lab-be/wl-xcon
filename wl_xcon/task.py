@@ -1133,6 +1133,45 @@ class RDS(Appearance):
 #: answer is no look at any object (the pop-out revision design's §8; its plan's Task 4).
 FOUND_BY = ("look", "cue", "none")
 
+#: **The target's place drawn among the trial's own objects** (`Array.place`; the drawings'
+#: try-out revision, its spec's Goal 2: "either 'any', meaning each trial the target is placed among
+#: the ring's positions with equal chance, or one chosen position"). Between trials the rig draws
+#: the index among that trial's own `n` objects, each as likely, after the staircase, a condition,
+#: the full task and a person have given `n` (`taskd.Session._place`), and writes it into the
+#: array's `target` setting, its line naming it `drawn: "place"` (`taskd.PLACE`).
+ANY_PLACE = "any"
+#: **The target at the position its `target` setting holds** (`Array.place`). **A chosen position
+#: past the ring falls back to `ANY_PLACE`** for that trial (the PI, 2026-11-28, in the UI: never
+#: wrapped, never refused): drawn among its own objects as "any" is, its line keeping the setting
+#: at the position chosen, and the layout warns once as the values come to put it there
+#: (`check.PLACE_PAST_RING`).
+CHOSEN_PLACE = "chosen"
+#: **What a place says** (`Array.place`): a place setting's choices, each one of these.
+PLACES = (ANY_PLACE, CHOSEN_PLACE)
+
+
+def place_index(value: object, n: int) -> int:
+    """**Where a placed array's target is, read between trials** (`Array.target_index`): a whole
+    number `0 <= p < n` as itself; `ANY_PLACE` and a position past the ring (or below 0) as 0, the
+    reading of a place a run has not resolved -- a layout check, a drawing -- since a run resolves
+    every such place first (`taskd.Session._place`), "any" to the index it drew and a position past
+    the ring to the one it falls back to. `n >= 1`. Pure; it allocates nothing, so `object_looks`
+    may ask it in a frame."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return 0
+    index = int(value)
+    return index if 0 <= index < n else 0
+
+
+def is_place(param: object) -> bool:
+    """**Whether `param` is a place setting**: one whose choices hold `ANY_PLACE`, which an array's
+    `place` names (`Array.place`), so a run draws the target's place on the trials it says "any"."""
+    choices = getattr(param, "choices", ())
+    try:
+        return ANY_PLACE in choices
+    except Exception:  # noqa: BLE001 -- choices that cannot be compared name no place
+        return False
+
 
 @dataclass(frozen=True, slots=True)
 class Array(Appearance):
@@ -1181,6 +1220,16 @@ class Array(Appearance):
     #: no object there, the record writes that object `drawn: false`, and the layout checks read no
     #: object there.
     found_by: str = "look"
+    #: **Where the target is placed** (the drawings' try-out revision, its spec's Goal 2): `None`,
+    #: the default, at `target` as written, every reader as before; else a place, `ANY_PLACE` or
+    #: `CHOSEN_PLACE`, or a place setting whose choices are those (`is_place`). At `"any"` the rig
+    #: draws the target's index among the trial's own objects between trials and writes it into the
+    #: `target` setting, which is then a setting (`check`'s `bad-block`); at `"chosen"` the target
+    #: is at that setting's position, numbered from 0 at the first object, counterclockwise, as the
+    #: record numbers `stimuli[].objects` and the windows `<of>.<i>`, **a position past the ring
+    #: falling back to "any"** for that trial (`CHOSEN_PLACE`). Every reader of the target reads it
+    #: through `target_index`.
+    place: "str | P | None" = None
 
     def positions(
         self, values: dict, at: "tuple[float, float]" = (0.0, 0.0)
@@ -1198,8 +1247,19 @@ class Array(Appearance):
         phase = float(_value(self.phase, values))
         return [on_circle_deg(at[0], at[1], radius, phase + 360.0 * i / n) for i in range(n)]
 
-    def object_looks(self, index: int, values: dict) -> "Appearance | P":
+    def target_index(self, values: dict) -> int:
+        """**Which object is the target**, at `values`: `target` as a whole number; for a placed
+        array (`place`) read by `place_index` against its own `n`, so a place a run has not
+        resolved, and a position past the ring, read as 0, never past the objects. For an ordinary
+        target nothing changes. Every reader of the target asks it: the looks (`object_looks`),
+        the windows (`ObjectWindows`), the record (`record._stimuli`)."""
         target = int(_value(self.target, values))
+        if self.place is None:
+            return target
+        return place_index(target, int(_value(self.n, values)))
+
+    def object_looks(self, index: int, values: dict) -> "Appearance | P":
+        target = self.target_index(values)
         return self.looks if index == target else self.among
 
 
@@ -1273,7 +1333,7 @@ class ObjectWindows:
         window was on the ring about (0°, 0°) wherever the array was), **each of its own radius**
         (`radius_at`: by `scale`, each object's own size at its own place)."""
         at = array.positions(values, position_of(at, values))
-        target = int(_value(array.target, values))
+        target = array.target_index(values)
         radii = [self.radius_at(array, i, xy, values) for i, xy in enumerate(at)]
         windows = [
             Window(f"{self.of}.{i}", at=xy, radius=radii[i], on=self.of, eye=self.eye)
@@ -1305,7 +1365,7 @@ class ObjectWindows:
     def members(self, array: Array, values: dict) -> "dict[str, tuple[str, ...]]":
         """Alias name to the concrete object windows that satisfy it."""
         n = int(_value(array.n, values))
-        target = int(_value(array.target, values))
+        target = array.target_index(values)
         return {
             f"{self.of}.target": (f"{self.of}.{target}",),
             f"{self.of}.distractor": tuple(
@@ -1583,6 +1643,41 @@ def array_actions(trial: Trial) -> "list[tuple[str, str, bool, Array]]":
             walk(state, action.stimulus.name, False, action.stimulus.looks, frozenset())
         elif isinstance(action, Update) and "looks" in action.changes():
             walk(state, action.stimulus, True, action.looks, frozenset())
+    return found
+
+
+def place_targets(trial: Trial, values: dict, draw) -> "dict[str, tuple[int, bool]]":
+    """**Each place a trial resolves before it runs** (`Array.place`; the drawings' try-out
+    revision), at `values`, the trial's own: for each array it shows or updates to (`array_actions`)
+    whose place is `ANY_PLACE`, or `CHOSEN_PLACE` at a position past its ring or below 0, **the
+    first shown deciding where two read one `target` setting**, that setting's name to `(index,
+    fell)`: `index` from `draw(name, n)`, an index in `[0, n)` among the array's own `n` objects,
+    and `fell` true where a chosen position fell back to "any". A chosen position inside the ring
+    is left out, being its own value; so is a place, a set size or a position not bound in `values`,
+    for the trial to meet as it would (`_value`). Between trials, never in a frame:
+    `taskd.Session._place` (its draw keyed by the run's seed, the trial's number and the setting, a
+    repeat keeping its place) and the simulator's census (`simulate.simulate`) ask it."""
+    found: dict[str, tuple[int, bool]] = {}
+    seen: set[str] = set()
+    for _, _, _, array in array_actions(trial):
+        if array.place is None or not isinstance(array.target, P):
+            continue
+        name = array.target.name
+        if name in seen or name not in values:
+            continue
+        seen.add(name)
+        try:
+            n = int(_value(array.n, values))
+            place = _value(array.place, values)
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if n < 1:
+            continue
+        chosen = values[name]
+        inside = (isinstance(chosen, (int, float)) and not isinstance(chosen, bool)
+                  and math.isfinite(chosen) and 0 <= int(chosen) < n)
+        if place == ANY_PLACE or not inside:
+            found[name] = (draw(name, n), place != ANY_PLACE)
     return found
 
 
