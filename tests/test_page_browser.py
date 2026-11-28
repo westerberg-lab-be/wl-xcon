@@ -3654,6 +3654,72 @@ def test_a_choice_in_a_group_box_follows_the_frame_and_rides_its_apply(rig):
         (SetChoice.__name__, "fix_look", ring), (SetParameter.__name__, "fix_luminance", 30)]
 
 
+def test_target_position_is_one_box_whose_choice_and_position_ride_one_apply(rig, tmp_path):
+    """The drawings' try-out revision (its plan's Task 3, the controller's ruling B): **"Target
+    position" is one idea, so one box** -- the pop-out's group of its place (`target_place`, "any"
+    or "chosen") and its position (`target_position`) -- its sentence with the segments and the
+    position's field in their places, one summary line, one Apply. Switching to "chosen" and typing
+    a position sends both under the box's one `apply_many`; switching back to "any" sends the
+    place alone, the position left as it is. Its line says the position only where it is chosen:
+    "any" at any, the position at chosen, "2 → any" while any waits. In a real browser: run with
+    `WLX_BROWSER=webkit` too, for Safari."""
+    from wl_xcon.actor import Box
+    from wl_xcon.link import ApplyMany, SetChoice, SetParameter, Staged
+
+    made = _popout_own(tmp_path)
+    (group,) = [group for group in made.groups if group.name == "Target position"]
+    assert group.settings == ("target_place", "target_position")
+    _show(rig, made)
+    page = rig.browser_page()
+    _sign_in(page)
+    _task_tab(page)
+    line = '#params > .summary .line[data-open="Target position"]'
+    assert page.text_content(f"{line} .lv").strip() == "any"
+    for name in group.settings:
+        assert page.locator(f'#params > .summary .line[data-open="{name}"]').count() == 0, name
+    _open(page, "Target position")
+    box = _b("Target position")
+    assert page.eval_on_selector_all(
+        f"{box} .editor .sentence > *",
+        "parts => parts.map((p) => p.matches('.gs') ? p.textContent : p.matches('.chs') ?"
+        " '[' + Array.from(p.querySelectorAll('.ch')).map((b) => b.textContent).join('|') + ']' :"
+        " '[' + p.querySelector('input').value + ']')"
+    ) == ["The target at ", "[any|chosen]", " position; when chosen, position ", "[0]"]
+
+    page.click(f'{box} [data-choices="target_place"] .ch[data-choice="chosen"]')
+    page.fill(f'{box} input[data-param="target_position"]', "2")
+    page.click(f"{box} [data-apply]")
+    rig.wait_for(lambda: rig.dispatch.seen)
+    time.sleep(0.3)  # housekeeping: room for a wrong second send to arrive
+    (sent,) = rig.dispatch.seen
+    assert type(sent) is ApplyMany
+    assert sorted((type(change).__name__, change.name, getattr(change, "choice", None)
+                   or getattr(change, "value", None)) for change in sent.changes) == [
+        (SetChoice.__name__, "target_place", "chosen"),
+        (SetParameter.__name__, "target_position", 2)]
+
+    chosen = dataclasses.replace(made, trial_index=41, params=tuple(
+        dataclasses.replace(row, value="chosen", words="chosen") if row.name == "target_place"
+        else dataclasses.replace(row, value=2) if row.name == "target_position" else row
+        for row in made.params))
+    _show(rig, chosen)
+    _until(page, "document.querySelector('" + line + " .lv').textContent.trim() === '2'")
+    page.click(f'{box} [data-choices="target_place"] .ch[data-choice="any"]')
+    assert page.input_value(f'{box} input[data-param="target_position"]') == "2"
+    page.click(f"{box} [data-apply]")
+    rig.wait_for(lambda: len(rig.dispatch.seen) == 2)
+    time.sleep(0.3)  # housekeeping: room for a wrong second send to arrive
+    assert len(rig.dispatch.seen) == 2
+    back = rig.dispatch.seen[-1]
+    assert type(back) is ApplyMany
+    assert [(type(change).__name__, change.name, change.choice) for change in back.changes] == [
+        (SetChoice.__name__, "target_place", "any")]
+    waiting = dataclasses.replace(chosen, trial_index=42, staged=(
+        Staged("target_place", "chosen", "any", Box("Jake Westerberg"), False, cid=back.cid),))
+    _show(rig, waiting)
+    _until(page, "document.querySelector('" + line + " .lv').textContent.trim() === '2 → any'")
+
+
 def test_defining_a_color_by_hue_angle_previews_and_saves(rig):
     """A section's New color… panel (the console settings design's §6; the PI, 2026-11-16: "1,2,or
     3. you select an option and then enter the info", "Saved into a color set file"): by hue angle,
@@ -3916,7 +3982,13 @@ def _popout_frame(tmp_path, **over):
     from wl_xcon.task import LABEL_LIMIT, NonAging
     from wl_xcon.variation import profile
 
-    rows = {row[0]: ParamRow.of(*row) for row in _popout_session(tmp_path).parameters}
+    from wl_xcon.link import GroupRow
+
+    session = _popout_session(tmp_path)
+    rows = {row[0]: ParamRow.of(*row) for row in session.parameters}
+    # The task's groups, as the real page has them (the drawings' try-out revision, the
+    # controller's ruling on its Task 3): each group one line and one box.
+    over.setdefault("groups", tuple(GroupRow(*group) for group in session.groups))
     shape = {"shape": "non_aging", "numbers": {"shortest": 0.5, "longest": 1.25},
              "values": [], "weights": [], "by": "person"}
     drawn = profile(NonAging(minimum=0.5, mean=0.25, maximum=1.25)).as_dict()
@@ -8000,7 +8072,7 @@ def test_the_timeline_names_each_state_by_its_setting_left_to_right(rig, tmp_pat
 def test_the_opened_segment_is_teal_and_the_value_in_force_an_outline_only_under_a_draft(rig, tmp_path):
     """The setting drawings design's §5.2, item 1, and §6: the setting opened is teal (the page's
     accent), labeled with its value; the value in force is drawn as a quiet dashed outline only
-    while a draft stands, at its own length: the odd disc's hold, 0.30 s, drafted 0.60 s."""
+    while a draft stands, at its own length: the target's hold, 0.30 s, drafted 0.60 s."""
     _show(rig, _described(tmp_path))
     page = rig.browser_page()
     _sign_in(page)
@@ -8012,7 +8084,7 @@ def test_the_opened_segment_is_teal_and_the_value_in_force_an_outline_only_under
     assert len(held) == 1 and "open" in held[0]["cls"] and held[0]["fill"] == drawn["accent"], held
     assert all("open" not in one["cls"] for one in drawn["segments"] if one["state"] != "on_target")
     assert drawn["forces"] == []
-    assert [one["words"] for one in drawn["texts"] if one["open"]] == ["Hold on the odd disc 0.30 s"]
+    assert [one["words"] for one in drawn["texts"] if one["open"]] == ["Target hold 0.30 s"]
 
     before = _pane_state(page)["drawn"]
     page.fill('#params input[data-param="target_hold"]', "0.6")
@@ -8025,7 +8097,7 @@ def test_the_opened_segment_is_teal_and_the_value_in_force_an_outline_only_under
     assert drawn["forces"][0]["w"] == pytest.approx(0.3 * second, abs=0.01)
     assert drawn["forces"][0]["x"] == pytest.approx(held["x"], abs=0.01)
     assert any("in force 0.30 s" in item for item in drawn["keys"]), drawn["keys"]
-    assert [one["words"] for one in drawn["texts"] if one["open"]] == ["Hold on the odd disc 0.60 s"]
+    assert [one["words"] for one in drawn["texts"] if one["open"]] == ["Target hold 0.60 s"]
     assert rig.dispatch.seen == []
 
 
@@ -8136,7 +8208,7 @@ def test_errors_drop_below_to_their_timeout(rig, tmp_path):
 
 def test_a_limit_is_a_tick_past_its_hold(rig, tmp_path):
     """The setting drawings design's §5.2, item 1 ("A limit is a tick past its hold, behind an axis
-    break when it is far off scale"): the odd disc's hold limit drafted at 1 s is a teal tick 1 s
+    break when it is far off scale"): the target's hold limit drafted at 1 s is a teal tick 1 s
     past that hold's start, to scale; the fixation hold's, 10 s, lies further than FAR times the
     trial and stands behind an axis break."""
     _show(rig, _described(tmp_path))
@@ -8156,7 +8228,7 @@ def test_a_limit_is_a_tick_past_its_hold(rig, tmp_path):
     assert len(limit) == 1 and "open" in limit[0]["cls"] and limit[0]["far"] == "false", limit
     assert limit[0]["x1"] == pytest.approx(held["x"] + _per_second(drawn), abs=0.01)
     assert limit[0]["stroke"] == drawn["accent"] and drawn["breaks"] == 0
-    assert [one["words"] for one in drawn["texts"] if one["limit"]] == ["Odd disc hold limit 1.00 s"]
+    assert [one["words"] for one in drawn["texts"] if one["limit"]] == ["Target hold limit 1.00 s"]
 
     _open_drawn(page, "fix_hold_limit")
     drawn = _figure(page)

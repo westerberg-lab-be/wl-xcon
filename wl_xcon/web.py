@@ -64,7 +64,7 @@ from wl_xcon.link import CHOICE_LABEL_LIMIT, choice_label  # noqa: F401
 from wl_xcon.pointer import KEYS as _KEYS
 from wl_xcon.pointer import LIVE_S as _LIVE_S
 from wl_xcon.task import (
-    BELOW_ZERO, CEILINGS, OTHER, SPECIAL_UNIT, TRAINING_SECTION, Family, Outcome, at_hardest,
+    ANY_PLACE, PLACES, BELOW_ZERO, CEILINGS, OTHER, SPECIAL_UNIT, TRAINING_SECTION, Family, Outcome, at_hardest,
 )
 from wl_xcon.warnlist import HEAD_FREE, UNLISTED
 
@@ -3321,6 +3321,9 @@ def _summary(frame, view: View, training: bool) -> str:
         now = " · ".join(values)
         shown = " · ".join(_waits(member, staged.get(member.name), value)
                            for member, value in zip(members, values))
+        placed = _placed_said(members, staged)
+        if placed is not None:
+            now, shown = placed
         drawn = [member for member in members if _drawn(member)]
         words = "; ".join(f"{member.label or member.name} {_plain(_PER_TRIAL[member.source][0])}"
                           for member in drawn)
@@ -3376,7 +3379,7 @@ _MONO_CH = 7.2 / 8.4
 def _share_words(members: list) -> dict:
     """**Each special trials' share by its short words** (`_shares_said`): its plain name, less a
     closing "trials", lower case, cut to its last words that tell it from every other share of the
-    group -- the pop-out's "absent", "empty", "distractor alone" and "disc alone". Formatting, not
+    group -- the pop-out's "absent", "empty", "distractor alone" and "target alone". Formatting, not
     derivation."""
     named = {}
     for member in members:
@@ -3394,6 +3397,46 @@ def _share_words(members: list) -> dict:
                 break
         short[name] = " ".join(tail)
     return short
+
+
+def _placed_said(members: list, staged: dict) -> "tuple[str, str] | None":
+    """**A group holding a place setting, said so the position never misleads** (the drawings'
+    try-out revision, the controller's ruling on its Task 3: "say the position only when
+    'chosen'"): `(now, shown)` for the group's line and its box's head -- "any" while the place is
+    `task.ANY_PLACE`, whatever its position setting holds (at "any" the rig writes there the
+    place each trial drew), else the position, "2"; what waits after an arrow, "2 → any", where it
+    says otherwise. `None` for a group holding no place setting (choices `task.PLACES`).
+    Formatting, not derivation."""
+    places = [member for member in members if set(member.choices or ()) == set(PLACES)]
+    if len(places) != 1:
+        return None
+    (place,) = places
+    rest = [member for member in members if member is not place]
+
+    def said(where, at) -> str:
+        if where == ANY_PLACE:
+            return _plain(_choice_label(ANY_PLACE, place.choices))
+        return " · ".join(_number_said(member, value) if isinstance(value, (int, float))
+                          and not isinstance(value, bool) else _plain(str(value))
+                          for member, value in zip(rest, at))
+
+    def held(member):
+        # Before a run's first trial a row holds no value yet: its declared start is what plays.
+        if member is place and member.words is not None:
+            return member.words
+        return member.start if member.value is None else member.value
+
+    def becomes(member):
+        change = staged.get(member.name)
+        if change is None:
+            return held(member)
+        if not change.hands_back:
+            return change.now
+        return _plain(_becomes(change, member))
+
+    now = said(held(place), [held(member) for member in rest])
+    new = said(becomes(place), [becomes(member) for member in rest])
+    return now, (now if new == now else f"{now} → {new}")
 
 
 def _shares_said(name: str, members: list, staged: dict, width: float) -> tuple[str, str]:
@@ -3719,6 +3762,10 @@ def _group_box(group, rows: list, frame, view: View, staged: dict, acts: dict) -
     for row in rows:
         shown.append(_awaited(entries[row.name][0], staged.get(row.name), row))
     now = " · ".join(shown)
+    placed = _placed_said(rows, staged)
+    if placed is not None:
+        # A place's group says its position only where it is chosen, as its line does.
+        now = _e(placed[1])
     if group.sentence:
         pieces = []
         for literal, field, _, _ in string.Formatter().parse(group.sentence):

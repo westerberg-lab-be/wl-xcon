@@ -1478,6 +1478,21 @@ two agree.
 **5. Told, not asked:** an `Array` written as a setting's value in REC-27's every-field form gains one field, `place`,
 `null` by default; and the layout warns `target-place-past-ring` (a value of `warnings.jsonl`'s `code`, not a shape).
 
+**6. The pop-out declares them** (wl-xtasks' `tasks/popout_search.py`, the revision plan's Task 3, 2026-11-28; TSK-81),
+told, not asked:
+- `target_place` ("any" to start) and `target_position` (0 to 35, 0 to start), read by its three rings of `set_size`
+  discs. Its two lone kinds (`distractor_alone`, `odd_one_alone`) leave their one disc unplaced, `target` 0, so their
+  lines carry `target_position` as set and no `drawn` entry for it; their `stimuli[].target` (or `odd_place`) is 0.
+- **`array_rotation` is no longer drawn by the task** (the PI's answer of 2026-11-28: the layouts start at the fixed
+  turn 0°). A line has no `drawn["array_rotation"]` and a block's `varied` no `"draw"` way for it unless a person sets a
+  list or a range on its card, where its source is that change's id, as any person's draw is (TSK-83). Your
+  `nwb/conditions.py` then reads it as the condition's own value, 0.
+- **The target's look names its fraction by reference** (`target_fraction`, "Target brightness", 1.0 to start), as the
+  distractors' has named `distractor_fraction`: `{"class": "P", "fields": {"name": "target_fraction"}}` in the look's
+  `fraction` where `1.0` was written, the value in `params`. No module of your `main` at the link reads a look's
+  `fraction` (read 2026-11-28), and a look's macaque luminance is `fraction × luminance` as REC-27's rule already says,
+  so nothing breaks.
+
 ## The ask
 
 1. Accept `"place"` as a `drawn` source and a `varied` way, or rename it before the pop-out ships with it.

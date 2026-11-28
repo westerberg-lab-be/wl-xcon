@@ -56,7 +56,7 @@ ALLOCATION = Path("tasks/allocation.py")
 #: The two ceilings' rows on the page, which are no setting of the task and have no drawing.
 CEILINGS = ("reward_correct", "out_of_cage")
 #: The pop-out's four groups (popout:957-970).
-GROUPS = ("Special trials", "Move up", "Move back", "Staircase")
+GROUPS = ("Special trials", "Target position", "Move up", "Move back", "Staircase")
 #: The codes the page estimates (the plan's Call 10), written here so no test reads them from the
 #: module it holds.
 ESTIMATED = ("stimulus-off-screen", "crowded-array", "answer-window-reaches-objects",
@@ -105,7 +105,8 @@ def _branches(description: dict, state: str, structure: str = "search") -> list:
 
 def test_every_popout_setting_has_a_drawing_but_the_ceilings(popout, direct):
     names = [param.name for param in popout.params]
-    assert len(names) == 52
+    # 55 since the drawings' try-out revision: "Target position"'s two and "Target brightness".
+    assert len(names) == 55
     assert set(direct["drawings"]) == {*names, *GROUPS}
     for name in CEILINGS:
         assert name not in direct["drawings"]
@@ -136,6 +137,10 @@ def test_the_kinds_follow_the_design_table(direct):
         "object_window": ("screen",),
         "set_size": ("screen",),
         "array_rotation": ("screen",),
+        # "Target position"'s two (the drawings' try-out revision; `Array.place` opens the screen).
+        "target_place": ("screen",),
+        "target_position": ("screen",),
+        "Target position": ("screen",),
         "disc_size": ("screen",),
         "ring_radius": ("screen",),
         "fix_look": ("fixation", "screen"),
@@ -148,6 +153,8 @@ def test_the_kinds_follow_the_design_table(direct):
         "odd_color": ("pairings",),
         "color_luminance": ("brightness", "pairings"),
         "distractor_fraction": ("brightness", "pairings"),
+        # The distractors' twin (the drawings' try-out revision).
+        "target_fraction": ("brightness", "pairings"),
         "Move up": ("answers",),
         "Move back": ("answers",),
         "move_up_bar": ("answers",),
@@ -333,7 +340,8 @@ def test_the_screen_carries_each_viewport(direct, stereoscope):
                                     "act_looks": "fix_act_look", "array": None}
     assert screen["stimuli"][1]["array"] == {
         "n": "set_size", "radius": "ring_radius", "size": "disc_size", "phase": "array_rotation",
-        "target": 0, "looks": "odd_color", "among": "distractor_color", "found_by": "look"}
+        "target": "target_position", "looks": "odd_color", "among": "distractor_color",
+        "found_by": "look"}
     assert screen["windows"] == [
         {"name": "fix", "at": [0.0, 0.0], "radius": "fix_window", "on": "fix", "eye": "both"},
         {"of": "search", "radius": None, "scale": "object_window", "eye": "both"}]
