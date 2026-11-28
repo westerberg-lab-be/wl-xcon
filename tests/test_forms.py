@@ -142,9 +142,53 @@ def _held(line: dict) -> float:
     return line["params"]["fix_hold"]
 
 
+#: **Why a ring's turn is bounded where it is** (`_plain`'s `array_rotation`), which a turn past it
+#: is refused saying (`past-limit`).
+TURN_WHY = "a ring's turn, written from 0 to 360"
+#: **The task's own draw of the ring's turn** (`_plain`), the whole circle, kept on a repeat: a
+#: degree setting the task draws, so its card offers its drawn side (the drawings' try-out
+#: revision, Ruling 4), whatever start a real task gives its layouts.
+TURN = Uniform(0.0, 360.0, repeat=SAME)
+
+
+def _turned_task(tmp_path, *, drawn: bool = True, name: str = "plain") -> Path:
+    """The reference detection task with a ring of four discs at (-8°, -6°), turned by
+    `array_rotation` (`Array.phase`, in degrees, 0 to 360), which the task draws (`TURN`), or,
+    not `drawn`, starts at the fixed turn 0, written into `tmp_path`. Engine test material, run
+    only in the simulator: no reference task draws."""
+    text = Path("tasks/fixation_detection.py").read_text()
+    shade = 'color=Gray(P("fix_luminance"))'
+    for old, new in (
+        ("from wl_xcon.task import (\n", "from wl_xcon.task import (\n    Array,\n    SAME,\n"
+                                         "    Uniform,\n"),
+        ("\ndetection = Trial(\n", (
+            f'\nRING = Stimulus("ring", at=(-8.0, -6.0), looks=Array(\n'
+            f'    n=4, radius=3.0, phase=P("array_rotation"), looks=Disc(size=0.5, {shade}),\n'
+            f'    among=Disc(size=0.4, {shade})))\n'
+            "\ndetection = Trial(\n")),
+        ("            enter=[Show(FIX), Mark(4096)],",
+         "            enter=[Show(FIX), Show(RING), Mark(4096)],"),
+        ('        Param("target_y", unit="deg", start=0.0),\n',
+         '        Param("target_y", unit="deg", start=0.0),\n'
+         '        Param("array_rotation", unit="deg", low=0.0, high=360.0, start=0.0,\n'
+         f'              why={TURN_WHY!r}),\n'),
+        ("    needs_fixed_head=True,\n)",
+         "    needs_fixed_head=True,\n"
+         + ('    draws={"array_rotation": Uniform(0.0, 360.0, repeat=SAME)},\n)' if drawn
+            else ")")),
+    ):
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    path = Path(tmp_path) / f"{name}.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    return path
+
+
 def _plain(tmp_path, **over) -> Session:
-    """The reference detection task, its fixation hold the task's start, 0.3 s."""
-    return _spec(tmp_path, "tasks/fixation_detection.py", **over)
+    """The reference detection task, its fixation hold the task's start, 0.3 s, and a ring whose
+    turn the task draws (`_turned_task`)."""
+    return _spec(tmp_path, _turned_task(tmp_path), **over)
 
 
 # --- The decay's live numbers ---------------------------------------------------------------
@@ -616,3 +660,188 @@ def test_a_draw_of_an_expected_setting_keeps_its_trials_out_and_of_no_difficulty
     assert session.refusals == []
     assert [(line["drawn"].get("fix_hold"), line["eased"]) for line in _lines(session)] == [
         (None, []), (None, []), (1, eased), (1, eased)]
+
+
+# --- A setting the task draws: its card's drawn side (the drawings' try-out revision) --------
+#
+# Ruling 4 of the plan (docs/superpowers/plans/2026-11-27-drawings-tryout-revision.md): a setting
+# the task or a block of its plans draws offers its card's drawn side, beside every timing setting,
+# so "Array layouts" (`array_rotation`) holds a list of ring turns a person sets; `non_aging` is a
+# wait's shape, offered in seconds alone; and a person's draw keeps the repeat of the draw it
+# replaces, a timing setting's fresh whatever its task declares.
+
+#: The PI's example of a list of layouts (the revision's spec, Goal 2): turns 0 and 45.
+TURNS = (0.0, 45.0)
+
+
+def _turns(*values: float) -> SetForm:
+    return _form("list", {}, name="array_rotation", values=tuple(values))
+
+
+def test_a_setting_the_task_draws_offers_its_drawn_side(tmp_path):
+    """Ruling 4: `array_rotation`, in degrees, which the task draws, has the switch, `drawn`, its
+    shape the task's draw in force, uniform; `target_window`, in degrees and never drawn, still has
+    none (`test_the_drawn_switch_is_a_timing_settings_alone` holds as it was)."""
+    link = _Drained({})
+    session = _session(_plain(tmp_path, trials=3), link)
+
+    session.run()
+
+    card = link.seen[2][0]
+    assert card["array_rotation"][11] == "drawn"
+    assert card["array_rotation"][12]["shape"] == "uniform"
+    assert card["array_rotation"][12]["by"] == "task"
+    assert (card["target_window"][11], card["target_window"][12]) == (None, None)
+
+
+def test_a_list_of_turns_is_drawn_one_each_trial(tmp_path):
+    """The PI's example: a list of turns 0 and 45, staged before trial 2; each of the next 40
+    trials is turned 0 or 45, both seen, every pass of two holding both (a list is drawn in
+    shuffled passes), each line naming the `form` row's id as its source."""
+    link = _Drained({2: [_turns(*TURNS)]})
+    session = _session(_plain(tmp_path, trials=42), link)
+
+    session.run()
+
+    assert session.refusals == []
+    (row,) = [row for row in _changes(session) if row["kind"] == "form"]
+    assert row["name"] == "array_rotation" and row["shape"] == "list"
+    later = _lines(session)[2:42]
+    assert len(later) == 40
+    turns = [line["params"]["array_rotation"] for line in later]
+    assert set(turns) == set(TURNS)
+    for at in range(0, 40, 2):
+        assert sorted(turns[at:at + 2]) == list(TURNS), (at, turns[at:at + 2])
+    assert {line["drawn"]["array_rotation"] for line in later} == {row["change"]}
+
+
+def test_a_list_of_turns_is_refused_only_where_it_cannot_be(tmp_path):
+    """Review Focus 3, as a person types a list of layouts: an empty list is refused with the
+    sentence a draw of no values is; a turn past 360 is refused `past-limit`, saying its why; one
+    turn, the same turn twice, and 0 and 360 are each accepted (a list is the box's own words, not
+    a fixed value); and non-aging, a wait's shape, is refused for a setting in degrees."""
+    wait = _form("non_aging", {"shortest": 10.0, "longest": 20.0}, name="array_rotation")
+    link = _Drained({2: [_turns(), _turns(400.0), _turns(45.0), _turns(0.0, 0.0),
+                         _turns(0.0, 360.0), wait]})
+    session = _session(_plain(tmp_path, trials=4), link)
+
+    session.run()
+
+    refused = [why for name, _, why in session.refusals if name == "array_rotation"]
+    assert len(session.refusals) == len(refused) == 3, session.refusals
+    empty, past, aging = refused
+    assert "it has no values" in empty, empty
+    assert "past-limit" in past and TURN_WHY in past, past
+    assert ("non-aging is a wait's shape; draw array_rotation as uniform, normal, a list or a "
+            "weighted list") in aging, aging
+    assert [row["now"]["fields"]["values"] for row in _changes(session)
+            if row["kind"] == "form"] == [
+        [45.0], [0.0, 0.0], [0.0, 360.0]]
+    assert {line["params"]["array_rotation"] for line in _lines(session)[2:]} <= {0.0, 360.0}
+
+
+def test_a_persons_list_of_turns_follows_same_on_a_repeat(tmp_path):
+    """Ruling 4 ("Follow same/fresh"): a person's list of turns replaces the task's draw, declared
+    `same`, so a drummed broken trial's try keeps its turn, as it keeps it under the task's draw;
+    the person's draw of `fix_hold`, a wait, is still drawn fresh on the try."""
+
+    def world(trial, values, index):
+        return BREAK if index in (3, 6) else _right(values)
+
+    link = _Drained({2: [_turns(*TURNS), _form(), Drum(scope="block", by=JAKE)]})
+    session = _session(_plain(tmp_path, trials=12), link, world=world)
+
+    session.run()
+
+    assert session.refusals == []
+    lines = _lines(session)
+    by_index = {line["index"]: line for line in lines}
+    repeats = [line for line in lines if line["repeat_of"] is not None]
+    assert len(repeats) >= 2, "each broken trial was shown again"
+    for line in repeats:
+        first = by_index[line["repeat_of"]]
+        assert line["params"]["array_rotation"] == first["params"]["array_rotation"]
+        assert _held(line) == variation.draw(WAIT, SEED, line["index"], PERSON)
+        assert _held(line) != _held(first)
+    form = next(row for row in _changes(session) if row["name"] == "array_rotation")
+    assert form["now"]["fields"]["repeat"] == SAME
+    assert next(row for row in _changes(session) if row["name"] == "fix_hold")["now"]["fields"][
+        "repeat"] == FRESH
+
+
+def test_a_ring_turn_the_task_fixes_offers_its_drawn_side_too(tmp_path):
+    """The PI's answer 1 of 2026-11-28: "Array layouts" may start at one fixed turn, no draw, and
+    its card still offers the drawn side, a ring's turn (`task.turn_settings`) whatever gives it:
+    the trials before a person's list turn at 0, drawn by nothing; a list of 0 and 45 is then drawn
+    one each trial, and a drummed broken trial's try keeps its turn, as a repeat shows its layout
+    again (asked of the PI)."""
+
+    def world(trial, values, index):
+        return BREAK if index == 4 else _right(values)
+
+    link = _Drained({2: [_turns(*TURNS), Drum(scope="block", by=JAKE)]})
+    path = _turned_task(tmp_path, drawn=False, name="fixed")
+    session = _session(_spec(tmp_path, path, trials=10), link, world=world)
+
+    session.run()
+
+    assert session.refusals == []
+    card = link.seen[2][0]["array_rotation"]
+    assert (card[11], card[12]) == ("drawn", None)
+    lines = _lines(session)
+    assert [(line["params"]["array_rotation"], "array_rotation" in line["drawn"])
+            for line in lines[:2]] == [(0.0, False)] * 2
+    assert {line["params"]["array_rotation"] for line in lines[2:]} == set(TURNS)
+    (repeat,) = [line for line in lines if line["repeat_of"] is not None]
+    first = next(line for line in lines if line["index"] == repeat["repeat_of"])
+    assert repeat["params"]["array_rotation"] == first["params"]["array_rotation"]
+    (form,) = [row for row in _changes(session) if row["kind"] == "form"]
+    assert form["now"]["fields"]["repeat"] == SAME
+
+
+def _directed(tmp_path) -> Path:
+    """The reference detection task with its target placed by a direction the task draws,
+    `target_direction`, declared from -180 to 180 and drawn from -45 to 45: a direction setting
+    (`variation.directions`), written from 0 to 360."""
+    path = _sessions.varied_task(
+        tmp_path, name="directed",
+        draws='{"target_direction": Uniform(-45.0, 45.0, repeat=FRESH)}')
+    text = path.read_text()
+    assert text.count('at=(P("target_x"), P("target_y"))') == 2
+    text = text.replace('at=(P("target_x"), P("target_y"))',
+                        'at=Polar(10.0, P("target_direction"))')
+    text = text.replace(
+        '        Param("target_y", unit="deg", start=0.0),\n',
+        '        Param("target_y", unit="deg", start=0.0),\n'
+        '        Param("target_direction", unit="deg", low=-180.0, high=180.0, start=0.0),\n', 1)
+    text = text.replace("from wl_xcon.task import (\n    After,",
+                        "from wl_xcon.task import (\n    Polar,\n    After,", 1)
+    path.write_text(text + (
+        "from wl_xcon.task import NOT_DIFFICULTY, STIMULUS, Meaning\n"
+        "TASK = _dataclasses.replace(TASK, meanings={**TASK.meanings, 'target_direction': "
+        "Meaning(NOT_DIFFICULTY, STIMULUS, note='where the target is')})\n"))
+    return path
+
+
+def test_a_persons_draw_of_a_direction_is_written_from_0_to_360(tmp_path):
+    """A drawn direction's values and record follow the rig's 0 to 360, as a declared draw's do
+    (engine build C3's call 11): a person's list of -45 and 30 against a direction declared from
+    -180 to 180 is accepted, and so is 315 and 30, the same directions as the console says them;
+    each trial's line writes 315 or 30, the `form` row and the block's end the list as 315 and
+    30."""
+    link = _Drained({2: [_form("list", {}, name="target_direction", values=(-45.0, 30.0))],
+                     5: [_form("list", {}, name="target_direction", values=(315.0, 30.0))]})
+    session = _session(_spec(tmp_path, _directed(tmp_path), trials=8), link)
+
+    session.run()
+
+    assert session.refusals == []
+    assert link.seen[2][0]["target_direction"][11] == "drawn"
+    rows = [row for row in _changes(session) if row["kind"] == "form"]
+    assert [row["now"]["fields"]["values"] for row in rows] == [[315.0, 30.0]] * 2
+    assert {line["params"]["target_direction"] for line in _lines(session)[2:]} == {315.0, 30.0}
+    (end,) = next(row for row in _rows(session, "runs.jsonl")
+                  if row["event"] == "end")["block_ends"]
+    assert [way["distribution"]["fields"]["values"] for way in end["varied"]["target_direction"]
+            if way["by"] == "draw" and way["from"] in (rows[0]["change"], rows[1]["change"])] == [
+        [315.0, 30.0]] * 2

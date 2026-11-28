@@ -5133,6 +5133,44 @@ def test_a_box_keeps_its_reasons_behind_more():
     assert re.search(r"\.box\.draft \.status \.acts[^{]*\{[^}]*visibility: visible", _CSS)
 
 
+def test_a_drawn_direction_card_offers_no_non_aging():
+    """The drawings' try-out revision, Ruling 4: a setting the task draws, in degrees, gets the
+    drawn side, but non-aging is a wait's shape, offered in seconds alone. "Array layouts" with no
+    shape in force opens on its first shape, uniform; a person's list of turns opens on the list,
+    its values typed between commas, the unit beside them; a timing card still offers non-aging
+    first."""
+    listed = {"shape": "list", "numbers": {}, "values": [0.0, 45.0], "weights": [],
+              "by": "person"}
+    task = {"shape": "uniform", "numbers": {"low": 0.0, "high": 360.0}, "values": [],
+            "weights": [], "by": "task"}
+    rows = (
+        ParamRow.of("array_rotation", "deg", 0.0, 360.0, 0.0, False, (), "form", (), None, None,
+                    "drawn", listed),
+        ParamRow.of("ring_turn", "deg", 0.0, 360.0, 0.0, False, (), "draw", (), None, None,
+                    "drawn", task),
+        ParamRow.of("target_direction", "deg", -180.0, 180.0, 0.0, False, (), "draw", (), None,
+                    None, "drawn"),
+        ParamRow.of("fix_hold", "s", 0.05, 2.0, 0.3, False, (), "task", (), None, None, "drawn"),
+    )
+    cards = _cards(fragments(frame(params=rows), view())["params"])
+
+    for name in ("array_rotation", "ring_turn", "target_direction"):
+        assert 'value="non_aging"' not in cards[name] and "non-aging" not in cards[name], name
+        assert 'data-fields="non_aging"' not in cards[name], name
+        assert 'data-switch="drawn" data-name="' + name + '"' in cards[name], name
+    assert '<option value="list" selected>a list, in shuffled passes</option>' in (
+        cards["array_rotation"])
+    values = cards["array_rotation"].split('data-fields="list"')[1].split("</div>")[0]
+    assert 'data-form="values" inputmode="decimal" value="0.0, 45.0"' in values
+    assert '<span class="unit">deg</span>' in values
+    assert '<option value="uniform" selected>uniform</option>' in cards["ring_turn"]
+    assert ('<select class="field" data-shape="target_direction" '
+            'aria-label="target_direction: shape"><option value="uniform" selected>uniform'
+            '</option>') in cards["target_direction"]
+    assert 'data-fields="uniform">' in cards["target_direction"]
+    assert '<option value="non_aging" selected>non-aging</option>' in cards["fix_hold"]
+
+
 def test_every_field_says_its_unit_the_drawn_side_too():
     """The design's call (the PI's units, "Seconds stay seconds, the unit beside every field, the
     drawn side's fields included"; the controls review's F9: "no unit on any of them"): every

@@ -619,7 +619,9 @@ class ParamRow:
     more: int = 0
     #: **Whether the card offers the drawn side** (schema 22; the console settings design's §3, the
     #: PI, 2026-11-16: "every timing setting gets the switch on its card"): `"drawn"` on a live
-    #: setting in seconds while a run goes, whose card is *fixed* or *drawn* (`SetForm`);
+    #: setting in seconds while a run goes, or one of numbers the task or a block of its plans
+    #: draws (the drawings' try-out revision, Ruling 4; `taskd.Session._drawable`), whose card is
+    #: *fixed* or *drawn* (`SetForm`);
     #: **`"scaled"` on a live size setting** (`task.size_settings`; the design's §5), whose card is
     #: *fixed* or *scaled* by a factor; `None` on every other card, a ceiling's, and between runs.
     switch: str | None = None
@@ -3227,7 +3229,8 @@ class SetRange:
 class SetForm:
     """**A person asks that a timing setting be drawn each trial, from a shape they give** (the
     console settings design's §3; the PI, 2026-11-16: every timing setting "fixed or drawn",
-    staged until the next trial like any change): setting `name` drawn from `shape`, one of
+    staged until the next trial like any change), or a setting the task draws (the drawings'
+    try-out revision, Ruling 4: "Array layouts", a list of ring turns): setting `name` drawn from `shape`, one of
     `task.SHAPES` -- or `"scaled"`, a size's scaling by eccentricity (the design's §5) -- from the next
     trial, recorded as a change, over what the block gives it until a typed value, a hand-back or
     a revert ends it. **Its own command, never a `SetParameter` or a `SetRange`**: `numbers` are

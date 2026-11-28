@@ -2158,11 +2158,12 @@ _PER_TRIAL = {
 #: for.
 _SCALED = ("scaled by eccentricity, by a person", "a value over this scaling")
 
-#: **The shapes a timing card's drawn side offers, in the trainer's words** (`task.SHAPES`; the
+#: **The shapes a drawn card's drawn side offers, in the trainer's words** (`task.SHAPES`; the
 #: console settings design's §3, the PI, 2026-11-16), each with the fields its numbers are typed in,
 #: by the names a `form` command sends them under (`variation.FORM_NUMBERS`; a list's and a weighted
-#: list's typed as numbers between commas). A size's scaling is not offered here: a size's card
-#: takes it, *fixed* or *scaled* (`_scaled_side`; the design's §5).
+#: list's typed as numbers between commas), non-aging in seconds alone (`_drawn_side`). A size's
+#: scaling is not offered here: a size's card takes it, *fixed* or *scaled* (`_scaled_side`; the
+#: design's §5).
 _SHAPES = (
     ("non_aging", "non-aging", ("shortest", "longest")),
     ("uniform", "uniform", ("low", "high")),
@@ -2231,15 +2232,22 @@ def _drawn_side(row, view: View) -> str:
     fields, only the selected shape's shown, each filled from the shape in force where it is that
     shape, each with its unit beside it (a weighted list's weights `WEIGHTS_UNIT`); the box's Apply
     sends them as `form` (`link.SetForm`), staged until the next trial. Its profile is in the
-    box's *more* (`_profile`). Greyed away from the box."""
+    box's *more* (`_profile`). Greyed away from the box.
+
+    **A setting the task draws that is not in seconds** (the drawings' try-out revision, Ruling 4:
+    "Array layouts", a list of ring turns) is offered every shape but non-aging, a wait's shape,
+    which the rig refuses outside seconds (`Session._form_new`); with no shape in force it opens
+    on uniform, the first it offers."""
     off, name = _gate(view), _e(row.name)
+    shapes = _SHAPES if row.unit == "s" else tuple(
+        each for each in _SHAPES if each[0] != "non_aging")
     shape = row.shape or {}
-    chosen = shape.get("shape", "non_aging")
+    chosen = shape.get("shape", shapes[0][0])
     options = "".join(
         f'<option value="{key}"{" selected" if key == chosen else ""}>{_e(said)}</option>'
-        for key, said, _ in _SHAPES)
+        for key, said, _ in shapes)
     groups = []
-    for key, _, fields in _SHAPES:
+    for key, _, fields in shapes:
         mine = shape if key == chosen else {}
         numbers = mine.get("numbers") or {}
         typed = {field: _typed(mine.get(field) if field in ("values", "weights")

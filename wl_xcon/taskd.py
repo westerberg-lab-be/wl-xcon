@@ -101,7 +101,8 @@ from wl_xcon.task import (
     NORMAL, Plan, SaccadeTo, Scaled, Show, Special, Staircase,
     Task, Trial, actions_of, at_hardest, color_choices, limit_reason, place_targets,
     position_of, set_light,
-    size_at, size_settings, sized_places, staircase_verdict, section_of, step_of, CEILINGS,
+    size_at, size_settings, sized_places, staircase_verdict, section_of, step_of, turn_settings,
+    CEILINGS,
     OTHER, OTHER_STEP, UNIT_STEPS,
 )
 from wl_xcon.task import (
@@ -1727,6 +1728,9 @@ class Session:
     #: The loop's own state, kept so a frame can still be built after it returns.
     _tally: Tally | None = field(init=False, default=None, repr=False)
     _scheduler: Scheduler | None = field(init=False, default=None, repr=False)
+    #: **The settings whose card offers the drawn side though not in seconds** (`_drawn_settings`),
+    #: with the task they were read from, read again only when the run's task is another.
+    _drawn_names: tuple | None = field(init=False, default=None, repr=False)
     _index: int = field(init=False, default=0, repr=False)
     #: The session's anchored wall clock, created with it: what `wall_now` reads when
     #: no `wall_clock` is injected. A `welfare.SessionClock`, and in the reviewed file
@@ -2493,7 +2497,9 @@ class Session:
         # extreme in every set, and each set again at its other.
         formed = {n: form for n, form in formed.items() if n != name}
         held = {name, *ahead, *formed}
-        ends = {n: variation.extremes(form, declared.get(n)) for n, form in formed.items()}
+        turned = variation.directions(self._task) if formed else frozenset()
+        ends = {n: variation.extremes(form, declared.get(n), direction=n in turned)
+                for n, form in formed.items()}
         values = {**values, **{n: at[0] for n, at in ends.items() if at}}
 
         def outside(these: dict) -> frozenset:
@@ -3446,10 +3452,58 @@ class Session:
     def _drawable(self, declared: Param) -> bool:
         """**Whether a person may draw `declared` from its card** (the console settings design's
         §3; the PI, 2026-11-16: "every timing setting", whatever the task file declares): a live
-        setting in seconds, of numbers, never a ceiling's name -- the switch its card offers
-        (`parameters`), and what `_form` asks first."""
-        return (declared.live and declared.unit == "s" and not declared.choices
-                and declared.name not in self.spec.bounds.ceilings)
+        setting of numbers, never a ceiling's name, **in seconds, drawn by the task** -- its
+        own draws (`Task.draws`) or a block's of any of its plans (`Block.draws`; the drawings'
+        try-out revision, Ruling 4) -- **or a ring's turn** (`task.turn_settings`, an array's
+        `phase`), whatever the task gives it, so "Array layouts" holds a list of turns a person
+        sets though the task starts it at one fixed turn (the PI's answer 1 of 2026-11-28) --
+        the switch its card offers (`parameters`), and what `_form` asks first."""
+        if not (declared.live and not declared.choices
+                and declared.name not in self.spec.bounds.ceilings):
+            return False
+        return declared.unit == "s" or declared.name in self._drawn_settings()
+
+    def _drawn_settings(self) -> frozenset:
+        """**The settings the run's task draws or turns a ring by** (`_drawable`): each its own
+        draws name (`Task.draws`), each a block of any of its plans draws (`Block.draws`, a
+        distribution; one a block gives to its conditions, `BY_CONDITIONS`, is not drawn by it),
+        and each an array's turn names (`task.turn_settings`). Read from the task as loaded, once
+        a task (`_drawn_names`), between trials, never in a frame."""
+        task = self._task
+        if task is None:
+            return frozenset()
+        if self._drawn_names is not None and self._drawn_names[0] is task:
+            return self._drawn_names[1]
+        found = {name for name, drawn in task.draws.items() if isinstance(drawn, Distribution)}
+        for plan in task.plans.values():
+            for block in plan.blocks:
+                if isinstance(block.draws, dict):
+                    found.update(name for name, drawn in block.draws.items()
+                                 if isinstance(drawn, Distribution))
+        names = frozenset(found | turn_settings(task))
+        self._drawn_names = (task, names)
+        return names
+
+    def _replaced_repeat(self, declared: Param) -> str:
+        """**What a person's draw of `declared` takes on a repeat** (the drawings' try-out revision,
+        Ruling 4; the PI's "Follow same/fresh"): **a timing setting's is fresh**, whatever its task
+        declares (the controller's call: "the wait is new"); any other's is the repeat of the draw
+        it replaces -- the open block's in force (`variation.in_force`), else the task's own.
+        Where none draws it, **a ring's turn is kept** (`same`): a repeat shows the trial's layout
+        again, as a fixed turn does, as the pop-out's own draw of it did before the PI's answer 1
+        of 2026-11-28 fixed its start (asked of the PI, the revision's questions); any other
+        fresh. Between trials, never in a frame."""
+        if declared.unit == "s" or self._task is None:
+            return FRESH
+        drawn = None
+        if self._scheduler is not None and self._scheduler.block is not None:
+            drawn = variation.in_force(self._task, self._scheduler.block).get(
+                declared.name, (None, None))[0]
+        if drawn is None:
+            drawn = self._task.draws.get(declared.name)
+        if isinstance(drawn, Distribution):
+            return drawn.repeat
+        return SAME if declared.name in turn_settings(self._task) else FRESH
 
     def _source(self, name: str, in_force: dict) -> str | None:
         """**Where `name`'s value comes from in the open block** (telemetry schema 19; engine build
@@ -4937,9 +4991,12 @@ class Session:
         at the next boundary among the values staged (`Pending`, `_apply_staged`): from then on
         each trial draws the setting from the person's draw (`_forms`, `_draw`), over the block's
         conditions, its draw and its staircase, as a held value is, until a value typed on the
-        card, a hand-back or a revert ends it. **It is drawn fresh on a repeat** (`FRESH`; the
-        controller's call on the PI's "Follow same/fresh": "the wait is new"), and **a non-aging
-        draw derives its decay from its two ends** (`NonAging.between`; TSK-15's revision).
+        card, a hand-back or a revert ends it. **A timing setting's is drawn fresh on a repeat**
+        (`FRESH`; the controller's call on the PI's "Follow same/fresh": "the wait is new"), **any
+        other's as the draw it replaces** (`_replaced_repeat`; the drawings' try-out revision,
+        Ruling 4), and **a non-aging draw derives its decay from its two ends**
+        (`NonAging.between`; TSK-15's revision). **A setting the task draws is drawn from its card
+        too** (`_drawable`), "Array layouts" a list of turns a person sets.
         `index`, the trial about to run, is every branch's.
 
         **Refused, with the sentence and nothing staged**, in this order:
@@ -4947,11 +5004,14 @@ class Session:
           setting declared not live-editable;
         - a shape that is none of `task.SHAPES` and not a size's scaling, which `_scale` judges
           (the console settings design's §5);
-        - a setting that is no timing setting (`_drawable`: in seconds, of numbers);
+        - a setting that is neither a timing setting nor one the task draws (`_drawable`: in
+          seconds or drawn, of numbers), and non-aging, a wait's shape, outside seconds;
         - numbers its shape does not take, and a shortest not below its longest
           (`variation.formed`);
         - a draw that cannot be drawn (`check.undrawable`), or that gives one value only, which is
-          the card's fixed side, and for a whole setting one an end of which is no whole number
+          the card's fixed side (a list of a setting not in seconds excepted: one turn, or the
+          same turn twice, is the box's own words), and for a whole setting one an end of which
+          is no whole number
           (`_whole_ends`; the console interface plan's Task 4) -- each judged alone (`_form_new`,
           which an apply of several asks too);
         - a draw that would leave trials no animal can get right, judged at what it can give
@@ -4975,7 +5035,10 @@ class Session:
             if why is not None:
                 raise Exceeded(why)
             if not isinstance(form, Scaled):
-                for end in variation.extremes(form, declared):
+                # A direction is judged on the circle (`variation.extremes`), as the console says
+                # it, from 0 to 360, against the arc its task declares.
+                for end in variation.extremes(
+                        form, declared, direction=name in variation.directions(self._task)):
                     if _outside(declared, end):
                         self._beyond_range(name, end, command.by)
             # And the layout it leaves, judged at both its ends (`_laid_out`; the console settings
@@ -5016,17 +5079,26 @@ class Session:
             unit = declared.unit or "no unit"
             raise Exceeded(f"it is in {unit}, and only a timing setting, in s, is drawn from "
                            f"its card")
+        timing = declared.unit == "s"
+        if command.shape == "non_aging" and not timing:
+            raise Exceeded(f"non-aging is a wait's shape; draw {name} as uniform, normal, a "
+                           f"list or a weighted list")
         try:
             form = variation.formed(command.shape, dict(command.numbers),
                                     tuple(command.values), tuple(command.weights),
-                                    repeat=FRESH)
+                                    repeat=self._replaced_repeat(declared))
         except ValueError as wrong:
             raise Exceeded(str(wrong)) from wrong
-        said = variation.words(form, declared.unit)
+        direction = name in variation.directions(self._task)
+        said = variation.words(form, declared.unit, direction=direction)
         cannot = undrawable(form, declared)
         if cannot is not None:
             raise Exceeded(f"{said} cannot be drawn: {cannot}")
-        if len(variation.extremes(form, declared)) < 2:
+        # A list a setting the task draws is given is the box's own words, one turn or the same
+        # turn twice among them (the drawings' try-out revision, Review Focus 3); a timing
+        # setting's draw of one value is its card's fixed side, as ever.
+        if (timing or command.shape != "list") and len(
+                variation.extremes(form, declared, direction=direction)) < 2:
             raise Exceeded(f"{said} gives one value only; make the card fixed at that value "
                            f"instead")
         self._whole_ends(declared, form)
@@ -5038,13 +5110,17 @@ class Session:
         value a person holds, else the run's, or none where a draw or the conditions give it."""
         values, held, _, formed = self._ahead()
         before = formed.get(name)
+        # A direction's draw is written from 0 to 360, as a declared one's is (engine build C3's
+        # call 11).
+        direction = name in variation.directions(self._task)
         if before is not None:
-            was = variation.recorded(before, declared)
+            was = variation.recorded(before, declared, direction=direction)
         elif name in held:
             was = values.get(name)
         else:
             was = None if self._given_by(name, self._scheduler.block) else values.get(name)
-        return Pending("form", name, was=was, now=variation.recorded(form, declared), by=by,
+        return Pending("form", name, was=was,
+                       now=variation.recorded(form, declared, direction=direction), by=by,
                        after=len(self._staged), form=form)
 
     def _scale(self, command, declared: Param) -> Scaled:
@@ -5948,7 +6024,9 @@ class Session:
                 continue
             said = (f"the range of {name!r} is not changed" if how == "range"
                     else f"{name!r} is not drawn as asked")
-            for end in variation.extremes(drawn, declared):
+            # A person's draw of a direction is judged on the circle, as `_form` judges it.
+            direction = how == "form" and name in variation.directions(self._task)
+            for end in variation.extremes(drawn, declared, direction=direction):
                 if _outside(declared, end):
                     try:
                         found = self._beyond_findings(name, end, ahead=full)
@@ -7609,8 +7687,10 @@ class Session:
         **A person's draw comes first, after a person's value** (`_forms`; the console settings
         build, its design §3): each setting it gives is drawn from it, keyed `("person", name)`,
         its source the id of the `form` row that put it in force (`_form_ids`), over the block's
-        draw and the condition's own range, which it is not drawn from, and **fresh on a repeat**,
-        as its `FRESH` says. The order: a person's value, a person's draw, then the staircase, the
+        draw and the condition's own range, which it is not drawn from, and **on a repeat as the
+        draw it replaced is** (`_replaced_repeat`; the drawings' try-out revision, Ruling 4):
+        fresh for a timing setting, whatever its task declares, and a list of turns kept, as the
+        task's `SAME` draw of the layout is. The order: a person's value, a person's draw, then the staircase, the
         pool (the run loop's), a condition's own range, the block's or the task's draw, the
         conditions, the run."""
         kept = {} if draw.repeat_of is None else self._kept.get(draw.repeat_of, {})
@@ -7623,6 +7703,14 @@ class Session:
         mine: dict = {}
         for name, form in self._forms.items():
             if name in self._edited:
+                continue
+            if getattr(form, "repeat", FRESH) == SAME and name in kept:
+                # A person's draw that keeps the repeat of the draw it replaced (`_replaced_repeat`;
+                # the drawings' try-out revision, Ruling 4): a repeat keeps what the trial it shows
+                # again drew, as under a declared `SAME`, its list's place not advanced.
+                value, source, original = kept[name]
+                taken[name], sources[name] = value, source
+                mine[name] = (value, source, original)
                 continue
             key = ("person", name)
             ordinal = 0
@@ -7708,7 +7796,7 @@ class Session:
             elif name in self._forms and source == self._form_ids.get(name):
                 # A person's draw (the console settings build), named by its `form` row's id.
                 way = {"by": "draw", "from": source, "distribution": variation.recorded(
-                    self._forms[name], self._declared.get(name))}
+                    self._forms[name], self._declared.get(name), direction=name in turned)}
             else:
                 declaration, key = draws[name]
                 way = {"by": "draw", "from": source, "distribution": variation.recorded(

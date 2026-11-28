@@ -2353,6 +2353,34 @@ def size_settings(task: "Task") -> "frozenset[str]":
     return frozenset(found)
 
 
+def _turns_in(looks: object, params: dict, inside: frozenset = frozenset()) -> "set[str]":
+    """The ring-turn settings `looks` draws by (`turn_settings`): an array's `phase` setting, and
+    each choice's of a look setting, each setting read once."""
+    if isinstance(looks, P):
+        param = params.get(looks.name)
+        if param is None or looks.name in inside:
+            return set()
+        return {name for choice in param.choices
+                for name in _turns_in(choice, params, inside | {looks.name})}
+    if isinstance(looks, Array) and isinstance(looks.phase, P):
+        return {looks.phase.name}
+    return set()
+
+
+def turn_settings(task: "Task") -> "frozenset[str]":
+    """**The settings an array's turn names** (`Array.phase`, where object 0 sits; the drawings'
+    try-out revision, Goal 2: "Array layouts", a list of ring turns, one taken each trial), in any
+    appearance a `Show` or an `Update` of any structure gives, a look setting's choices among them.
+    Each offers its card's drawn side whatever the task gives it, a fixed turn or a draw
+    (`taskd.Session._drawable`)."""
+    found: set[str] = set()
+    for structure in task.structures.values():
+        params = {param.name: param for param in structure.params}
+        for _, looks in _looks_of(structure):
+            found |= _turns_in(looks, params)
+    return frozenset(found)
+
+
 def sized_places(trial: "Trial", values: dict, name: str) -> "list[tuple[str, tuple[float, float]]]":
     """**Every place `trial` draws a look whose size is the setting `name`, at `values`**: each
     stimulus a `Show` gives (an `Update` changing a stimulus's look, at the place its `Show`
