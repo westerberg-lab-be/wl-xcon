@@ -305,6 +305,11 @@ APPLY_ALL_LIMIT = 50
 SESSION_SAID = ("the session's details: who, which run and block, the animal's fluid and time out, "
                 "the next run's task and plan, a scheduled stop")
 FIND_SAID = "find a setting or section"
+#: **The Explanations switch's title** (the drawings' try-out revision, its plan's Task 5 and Ruling
+#: 7; the PI, 2026-11-27: "a toggle near the top that turns on/off explanatory/tutorial text", off at
+#: first): what the bar's *Explanations* shows or hides. Its choice is this browser's, kept under
+#: `EXPLAIN_KEY` in the page's script.
+EXPLAIN_SAID = "show or hide the drawings' keys and explanations"
 #: **What the find box says where nothing matches** (the summary and editor plan's Review Focus 4:
 #: "Find with no match / Enter on no match dims everything and opens nothing, saying 'no setting
 #: matches'").
@@ -2315,7 +2320,7 @@ def _profile(row) -> str:
         f'<text class="ax" x="{_PROFILE_LEFT}" y="10">share of draws</text>{bars}'
         f'<line class="base" x1="{_PROFILE_LEFT}" y1="{base_a}" x2="{_PROFILE_RIGHT}" '
         f'y2="{base_a}"/>'
-        f'<text class="ax" x="{_PROFILE_LEFT}" y="72">chance it ends, given it has not, against flat'
+        f'<text class="ax" x="{_PROFILE_LEFT}" y="72">chance it ends, against flat'
         f'</text>'
         f'<line class="flat" x1="{_PROFILE_LEFT}" y1="{flat:.2f}" x2="{_PROFILE_RIGHT}" '
         f'y2="{flat:.2f}" stroke-dasharray="4 3"/>'
@@ -4517,13 +4522,13 @@ DRAWING_WORDS = {
         "up_to": "up to",
         "seconds": "s",
         "timeout": "timeout",
-        "hatched": "hatched: up to, ends sooner when the animal acts",
-        "drawn": "lighter: drawn each trial, up to its longest",
+        "hatched": "hatched: up to",
+        "drawn": "lighter: drawn each trial",
         "in_force": "in force",
         "share": "share of draws",
-        "hazard": "chance it ends, given it has not, against flat",
+        "hazard": "chance it ends, against flat",
         "flat": "flat",
-        "marks": "event codes, left to right:",
+        "marks": "event codes:",
     },
     # The screen's and the close-up's own (Task 9): what lies under the panel, each eye's name
     # through the stereoscope, the key's, and each look's parts, its scale bar and its swatch's ask
@@ -4570,9 +4575,9 @@ DRAWING_WORDS = {
     # percent of "Color brightness", and the pop-out's labels say "target").
     "pairings": {
         "among": "among",
-        "added": "dashed teal: added by your edit",
-        "removed": "struck through: taken off by your edit",
-        "sketch": "each array a sketch, not to scale",
+        "added": "dashed: added",
+        "removed": "struck: taken off",
+        "sketch": "sketches, not to scale",
         "clipped": "clipped: an sRGB screen cannot show every color of the set at",
         "odd": "target",
         "distractor": "distractor",
@@ -4593,17 +4598,17 @@ DRAWING_WORDS = {
     # count (`{n}`), the levels not drawn, and where a step makes none.
     "plan": {
         "none": "none",
-        "cell": "each cell one trial in a hundred",
+        "cell": "a cell: 1 trial in 100",
         # Past 100 the grid is what the rig draws (`check.IN_PROPORTION`; the whole-build review's
         # I2), each kind's share of the hundred in proportion to what was asked.
-        "cell_over": "each cell one trial in a hundred, each kind in proportion to what was asked",
+        "cell_over": "a cell: 1 trial in 100, each kind in proportion",
         "at_least": "at least",
         "fewer": "fewer than",
         "of_last": "of the last",
         "never": "no count of the last {w} meets it",
-        "right": "filled: the right answers the bar counts",
+        "right": "filled: right answers needed",
         "bar": "marked: the bar's cell",
-        "band": "band: the margin, where a suggestion made still stands, {m} answers from the bar",
+        "band": "band: the margin, {m} answers",
         "harder": "harder",
         "easier": "easier",
         "right_cell": "filled: right",
@@ -4623,11 +4628,12 @@ DRAWING_WORDS = {
     # never says "nothing to warn of"; what it says where it found none of them; a finding new in
     # the draft, one the draft clears, one found in force too (by Task 1's rule: the same code and
     # subject); and one short phrase per estimated code (`drawings.ESTIMATED`), no number in any.
+    # Its mark's shortest form (`estimate_short`, the words it starts with) is what a line shows
+    # with Explanations off (the drawings' try-out revision's Task 5).
     "estimate": "estimate, from the layout alone",
-    "checked": ("checked: off screen, crowding, gaze windows reaching or overlapping, discs "
-                "touching, special trials past 100%"),
-    "limits": ("it does not judge whether trials can still be completed or colors shown; the "
-               "rig's own checks say that"),
+    "estimate_short": "estimate",
+    "checked": "checked: off screen, crowding, gaze windows, discs touching, shares past 100%",
+    "limits": "not judged: whether trials can be completed or colors shown",
     "none_found": "none of these found",
     "would_warn": "would warn",
     "would_clear": "would clear",
@@ -5063,6 +5069,20 @@ body.session-shut .session { display: none !important; }
 .drawing > figcaption .key { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 2px 12px; min-width: 0; font-size: 11.5px; }
 .drawing .key .ki { white-space: nowrap; }
 .drawing .key .ki.ki-long { white-space: normal; min-width: 0; }
+/* **Explanations off** (the drawings' try-out revision's Ruling 7; the PI, 2026-11-27, off at first):
+   the drawings pane alone loses each figure's caption, every key item but those that stay
+   (`ki-keep`: what the colors are, the value in force, a label moved to the key, a warning), and the
+   estimate's "checked" and "limits" lines, its mark cut to its shortest form; a caption, key line or
+   words area left with nothing shown is not displayed, so no gap or rule stands where they were.
+   CSS alone: a press redraws nothing, and every SVG keeps its height. */
+body[data-explain="off"] .drawings figcaption .cap,
+body[data-explain="off"] .drawings figcaption .key .ki:not(.ki-keep),
+body[data-explain="off"] .drawings .words .w-checked,
+body[data-explain="off"] .drawings .words .w-limits,
+body[data-explain="off"] .drawings .words .w-more { display: none; }
+body[data-explain="off"] .drawings figcaption .key:not(:has(> .ki-keep)),
+body[data-explain="off"] .drawings figcaption:not(:has(> .ns, .ki-keep)),
+body[data-explain="off"] .drawings > .words:not(:has(> p:not(.w-checked, .w-limits))) { display: none; }
 .drawing .key .sw { display: inline-block; width: 12px; height: 10px; margin-right: 4px; vertical-align: -1px; border-radius: 2px; border: 1px solid var(--hair); }
 .drawing .key .sw.draft { border: 1.5px dashed var(--draw-draft); }
 .drawing .key .sw.force { border: 1px dashed var(--draw-force); }
@@ -5310,6 +5330,12 @@ body.session-shut .session { display: none !important; }
 .ctlrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .controlbar .spacer { flex: 1; }
 .btn.small { padding: 2px 8px; font-size: 12.5px; }
+/* **The Explanations switch** (the drawings' try-out revision's Task 5): a small button in the bar,
+   a track before its word that is quiet and empty off, the accent and its knob to the right on. */
+#explain { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
+#explain::before { content: ""; flex: none; width: 20px; height: 11px; box-sizing: border-box; border-radius: 6px; border: 1px solid var(--muted); background: radial-gradient(circle at 5px 50%, var(--muted) 2.5px, transparent 3px); }
+#explain[aria-checked="true"]::before { border-color: var(--accent); background: radial-gradient(circle at 14px 50%, var(--accent-fg) 2.5px, transparent 3px), var(--accent); }
+#explain:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .btn.danger { border-color: var(--crit); color: var(--crit); }
 .btn:disabled, .field:disabled, .stp:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
 .who { font-size: 12.5px; color: var(--muted); }
@@ -8027,6 +8053,31 @@ _PAGE_SCRIPT = """
     });
   });
   showSession();
+  // **The Explanations switch** (the drawings' try-out revision's Task 5 and Ruling 7; the PI,
+  // 2026-11-27, off at first): each press flips `body[data-explain]` and the switch's
+  // `aria-checked`, the page's CSS showing or hiding the drawings' captions, keys and the
+  // estimate's "checked" and "limits" lines; it sends nothing and redraws nothing. This browser's
+  // choice is kept under `wlx.explanations` ("on", or nothing for off), read once here and written
+  // on each press, the guarded way, every access inside `try`: a store that throws leaves it off at
+  // each load, the switch working for the page's life.
+  var EXPLAIN_KEY = "wlx.explanations";
+  function showExplain(on) {
+    body.setAttribute("data-explain", on ? "on" : "off");
+    el("explain").setAttribute("aria-checked", on ? "true" : "false");
+  }
+  (function () {
+    var on = false;
+    try { on = window.localStorage.getItem(EXPLAIN_KEY) === "on"; } catch (e) { on = false; }
+    showExplain(on);
+  })();
+  el("explain").addEventListener("click", function () {
+    var on = body.getAttribute("data-explain") !== "on";
+    showExplain(on);
+    try {
+      if (on) { window.localStorage.setItem(EXPLAIN_KEY, "on"); }
+      else { window.localStorage.removeItem(EXPLAIN_KEY); }
+    } catch (e) { /* kept for this page only */ }
+  });
   // **The demo's keys and limits, folded** (the console interface design's call: "fold to one line
   // ("keys and demo limits"), open on the first visit only"): open the first time this browser
   // shows a demo screen, remembered under `wlx.demo-keys-seen` the guarded way, every access
@@ -9897,7 +9948,7 @@ def page(
 <title>xcon console</title>
 <style>{_FONT_FACES}{_CSS}</style>
 </head>
-<body data-stale-after="{stale_after_s:g}" data-can-write="{int(can_write)}" data-apply-all-limit="{APPLY_ALL_LIMIT}" data-can-gaze="{int(can_gaze)}" data-gaze-every-ms="{GAZE_EVERY_MS}"{attrs}>
+<body data-explain="off" data-stale-after="{stale_after_s:g}" data-can-write="{int(can_write)}" data-apply-all-limit="{APPLY_ALL_LIMIT}" data-can-gaze="{int(can_gaze)}" data-gaze-every-ms="{GAZE_EVERY_MS}"{attrs}>
 <div class="wrap">
   <header class="topbar glass" id="bar" aria-label="the run">
     <div class="barline">
@@ -9908,6 +9959,7 @@ def page(
       <div class="ctlrow" id="controls">{p['controls']}</div>
       {who}
       <span class="sent" id="sent" role="status"></span>
+      <button class="btn small" id="explain" type="button" role="switch" aria-checked="false" title="{_e(EXPLAIN_SAID)}">Explanations</button>
       <button class="btn small" id="session-btn" type="button" aria-controls="session" aria-expanded="false" title="{_e(SESSION_SAID)}">session ▾</button>
       <button class="xbtn" id="close" type="button" aria-label="close this page's stream" title="close this page's stream · the session keeps running on the box"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
     </div>

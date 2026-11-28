@@ -161,7 +161,11 @@ named and 100 drawn drafts in both engines. The words atop each pane (`wordsArea
 compare it at the merged values with it at the values in force by Task 1's rule (cleared only where no
 finding of the draft has its code and subject), each line marked "estimate", and always say what it
 checked and that it does not judge whether trials can be completed or colors shown, never "nothing
-to warn of". It is no verdict: the rig's own words (Task 13) replace it where the rig judges drafts;
+to warn of". **The bar's *Explanations* switch** (the drawings' try-out revision's Task 5 and Ruling
+7; off at first, kept per browser under `wlx.explanations` in guarded storage) hides by CSS alone
+(`body[data-explain="off"]`) each figure's caption, every key item not marked `keep` (`ki-keep`:
+`COLOR_APPROXIMATE`, the gamut clip, the value in force, a label moved to the key, a warning), those
+two lines, and the estimate's mark past "estimate"; a press sends and redraws nothing. It is no verdict: the rig's own words (Task 13) replace it where the rig judges drafts;
 while it judges none (`estimate-only`, XC-559), it is all the page shows.
 **The rig's words** (Task 13; the design's §5.5) are asked by `POST /draft-check`, beside `GET
 /color-preview` and `GET /look-preview` as the paths that write nothing: any page this console serves

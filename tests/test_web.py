@@ -1199,7 +1199,7 @@ def test_the_nonce_is_escaped_into_its_attribute():
 def test_the_page_tells_its_script_when_a_stream_is_stale():
     document = page(fragments(frame(), view()), stale_after_s=45.0, nonce="n0nce")
 
-    assert ('<body data-stale-after="45" data-can-write="0" data-apply-all-limit="50" '
+    assert ('<body data-explain="off" data-stale-after="45" data-can-write="0" data-apply-all-limit="50" '
             'data-can-gaze="0" data-gaze-every-ms="100">') in document
 
 
@@ -1600,9 +1600,9 @@ def test_the_page_tells_its_script_whether_it_may_write_and_apply_alls_limit():
 
     assert APPLY_ALL_LIMIT == 50 == REFUSAL_HISTORY < APPLY_LIMIT
     assert "data-debounce-ms" not in box
-    assert ('<body data-stale-after="30" data-can-write="1" data-apply-all-limit="50" '
+    assert ('<body data-explain="off" data-stale-after="30" data-can-write="1" data-apply-all-limit="50" '
             'data-can-gaze="0" data-gaze-every-ms="100">') in box
-    assert ('<body data-stale-after="30" data-can-write="0" data-apply-all-limit="50" '
+    assert ('<body data-explain="off" data-stale-after="30" data-can-write="0" data-apply-all-limit="50" '
             'data-can-gaze="0" data-gaze-every-ms="100">') in lan
     for control in ('id="sched-kind"', 'id="sched-value"', 'id="sched-set"'):
         assert re.search(control + r"[^>]* disabled", lan), control
@@ -3071,8 +3071,9 @@ def test_the_sign_in_script_uses_pkce_and_keeps_its_tokens_in_session_storage_on
     # The box's name keeps its `localStorage` (two uses), and so do the setting opened in each
     # settings tab's editor (three: read, kept, dropped; the summary and editor design's goal 5,
     # which retired the sections' last-left state), the pins and the demo keys' first visit (two
-    # each, the console interface rework's Task 8); the sign-in never touches it.
-    assert _SCRIPT.count("localStorage") == 9
+    # each, the console interface rework's Task 8), and the Explanations switch (three: read, kept,
+    # dropped; the drawings' try-out revision's Task 5); the sign-in never touches it.
+    assert _SCRIPT.count("localStorage") == 12
     assert "console.log" not in _SCRIPT
     # The authorization code leaves the address bar before anything else is done with it.
     assert _SCRIPT.index("history.replaceState") < _SCRIPT.index("tokenRequest({")
@@ -5989,3 +5990,45 @@ def test_judged_words_say_the_rigs_answer_in_the_pages_words():
         assert shown["state"] == state
         assert shown["lines"] == [{"kind": "state", "gist": words, "whole": words}]
     assert json.dumps(said, ensure_ascii=True).isascii()
+
+
+def test_the_page_starts_with_explanations_off():
+    """The drawings' try-out revision's Task 5 (the PI, 2026-11-27: "a toggle near the top that
+    turns on/off explanatory/tutorial text", Off at first; its plan's Ruling 7): the page is
+    rendered with `data-explain="off"` on `<body>`, and the bar holds the *Explanations* switch,
+    unchecked, just before *session*; the script keeps the choice under `wlx.explanations`."""
+    document = page(fragments(frame(), view()), stale_after_s=30.0, nonce="n0nce", can_write=True)
+
+    assert re.search(r'<body data-explain="off"[ >]', document)
+    assert getattr(web, "EXPLAIN_SAID", None) == "show or hide the drawings' keys and explanations"
+    button = ('<button class="btn small" id="explain" type="button" role="switch" '
+              f'aria-checked="false" title="{html.escape(web.EXPLAIN_SAID, quote=True)}">'
+              'Explanations</button>')
+    assert document.count('id="explain"') == 1 and button in document
+    bar = document.partition('<div class="barline">')[2].partition('<button class="xbtn" id="close"')[0]
+    between = bar.partition(button)[2].partition('<button class="btn small" id="session-btn"')
+    assert button in bar and between[1] and between[0].strip() == ""
+    assert '  var EXPLAIN_KEY = "wlx.explanations";' in _SCRIPT
+
+
+def test_the_trimmed_words_are_the_plans():
+    """The drawings' try-out revision's Task 5 (the PI: "there is a lot of explanatory text
+    occupying space. reduce or remove"): each drawing's words trimmed to the plan's, one short line
+    where there were long ones."""
+    words = web.DRAWING_WORDS
+    assert {key: words["timeline"][key] for key in ("hatched", "drawn", "hazard", "marks")} == {
+        "hatched": "hatched: up to", "drawn": "lighter: drawn each trial",
+        "hazard": "chance it ends, against flat", "marks": "event codes:"}
+    assert {key: words["pairings"][key] for key in ("added", "removed", "sketch")} == {
+        "added": "dashed: added", "removed": "struck: taken off", "sketch": "sketches, not to scale"}
+    assert {key: words["plan"][key] for key in ("cell", "cell_over", "right", "band")} == {
+        "cell": "a cell: 1 trial in 100",
+        "cell_over": "a cell: 1 trial in 100, each kind in proportion",
+        "right": "filled: right answers needed", "band": "band: the margin, {m} answers"}
+    assert words["checked"] == ("checked: off screen, crowding, gaze windows, discs touching, "
+                                "shares past 100%")
+    assert words["limits"] == "not judged: whether trials can be completed or colors shown"
+    # The estimate's mark, and its shortest form, shown with Explanations off.
+    assert words["estimate"] == "estimate, from the layout alone"
+    assert words["estimate_short"] == "estimate" and words["estimate"].startswith(
+        words["estimate_short"] + ",")

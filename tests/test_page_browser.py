@@ -10497,3 +10497,262 @@ def test_apply_all_is_never_held_by_an_ask(rig, tmp_path):
     assert [(change.name, change.value) for change in sent.changes] == [("set_size", 36.0)]
     assert not rig.dispatch.judge_gate.is_set(), "the ask was still held as Apply all went"
     rig.dispatch.judge_gate.set()
+
+
+# **The drawings' try-out revision's Task 5: the Explanations switch** (the PI, 2026-11-27: "a
+# toggle near the top that turns on/off explanatory/tutorial text so that people who already know
+# what things are can just turn off the distracting text", Off at first; its plan's Ruling 7).
+
+#: **What a settings tab's pane shows of its tutorial lines and of what always stays** (JS, on a
+#: root): the switch's state; each caption's words (`.cap`), each key item that hides
+#: (`.ki:not(.ki-keep)`) and each that stays (`.ki-keep`), each "your edit, not sent", and each
+#: line of the words atop the pane, with whether it is shown (`offsetParent`, null inside anything
+#: not displayed) and, for a line, the words a person sees (`innerText`); and every caption or key
+#: line or words area that shows nothing yet takes room (a gap where hidden lines were).
+_EXPLAINED = """(root) => {
+  const pane = document.querySelector(root + ' > .editing > .drawings');
+  const shown = (node) => node.offsetParent !== null;
+  const all = (selector) => Array.from(pane.querySelectorAll(selector));
+  const each = (selector) => all(selector).map((node) => ({ text: node.textContent, shown: shown(node) }));
+  const empty = all(':scope > figure.drawing > figcaption, :scope > figure.drawing > figcaption .key, :scope > .words')
+    .filter((node) => Array.from(node.children).every((child) => !shown(child)) &&
+      node.getBoundingClientRect().height > 0)
+    .map((node) => node.className || node.tagName);
+  return {
+    explain: document.body.getAttribute('data-explain'),
+    checked: document.getElementById('explain').getAttribute('aria-checked'),
+    caps: each(':scope > figure.drawing > figcaption .cap'),
+    tutorial: each(':scope > figure.drawing > figcaption .key .ki:not(.ki-keep)'),
+    kept: each(':scope > figure.drawing > figcaption .key .ki.ki-keep'),
+    notSent: each(':scope > figure.drawing > figcaption .ns'),
+    lines: all(':scope > .words > p').map((line) => ({
+      kind: line.getAttribute('data-kind'), text: line.textContent, seen: line.innerText,
+      shown: shown(line) })),
+    empty: empty,
+  };
+}"""
+
+
+def _explained(page, root: str = "#params") -> dict:
+    return page.evaluate(_EXPLAINED, root)
+
+
+def _has_switch(page) -> None:
+    assert page.query_selector("#bar #explain") is not None, "no Explanations switch in the bar"
+
+
+def _press_explain(page) -> None:
+    """Press *Explanations* and let the frames after it pass."""
+    _has_switch(page)
+    page.click("#explain")
+    _frames_pass(page, 2)
+
+
+def _check_hidden(seen: dict, opened: str) -> None:
+    """With Explanations off: no caption, no tutorial key item, and neither the estimate's
+    "checked" nor its "limits" line shown; no gap where they were; the estimate's verdict lines
+    shown, each led by "estimate", in their shortest form."""
+    words = web.DRAWING_WORDS
+    assert (seen["explain"], seen["checked"]) == ("off", "false"), opened
+    assert seen["caps"] and not any(one["shown"] for one in seen["caps"]), (opened, seen["caps"])
+    assert not any(one["shown"] for one in seen["tutorial"]), (opened, seen["tutorial"])
+    hidden = [line for line in seen["lines"] if line["kind"] in ("checked", "limits")]
+    assert [line["text"] for line in hidden] == [words["checked"], words["limits"]], opened
+    assert not any(line["shown"] for line in hidden), opened
+    assert seen["empty"] == [], (opened, seen["empty"])
+    warn = [line for line in seen["lines"] if line["kind"] == "warn"]
+    assert len(warn) == 1 and warn[0]["shown"], (opened, seen["lines"])
+    assert warn[0]["text"].startswith(words["estimate"] + " · " + words["would_warn"]), warn
+    assert warn[0]["seen"].startswith(words["estimate_short"] + " · " + words["would_warn"] + ": "), warn
+
+
+def _check_shown(seen: dict, opened: str) -> None:
+    """With Explanations on: every caption, key item and line of the words shown, the estimate's
+    lines led by its whole mark."""
+    words = web.DRAWING_WORDS
+    assert (seen["explain"], seen["checked"]) == ("on", "true"), opened
+    assert seen["caps"] and all(one["shown"] for one in seen["caps"]), (opened, seen["caps"])
+    assert seen["tutorial"] and all(one["shown"] for one in seen["tutorial"]), (opened, seen["tutorial"])
+    assert all(one["shown"] for one in seen["kept"]), opened
+    assert seen["lines"] and all(line["shown"] for line in seen["lines"]), (opened, seen["lines"])
+    warn = [line for line in seen["lines"] if line["kind"] == "warn"]
+    assert len(warn) == 1 and warn[0]["seen"].startswith(words["estimate"] + " · "), warn
+
+
+#: The settings opened in turn: the set size (the screen), the ring's radius (the screen, a draft
+#: of another setting standing), and the pairings (colored: `COLOR_APPROXIMATE`, which stays).
+_EXPLAINED_OPENED = ("set_size", "ring_radius", "pairings")
+
+
+def _drafted_36(page) -> None:
+    """The set size drafted at 36 (crowded on the pop-out's 8 degree ring: the estimate would
+    warn) and opened, on the Task parameters tab."""
+    _task_tab(page)
+    _open_drawn(page, "set_size")
+    _type_set_size(page, "36")
+
+
+def _each_opened(page, check) -> None:
+    """`check` each pane of `_EXPLAINED_OPENED` in turn, and what stays in every one: "your edit,
+    not sent" on each figure the draft reaches, and `COLOR_APPROXIMATE` on the pairings."""
+    for name in _EXPLAINED_OPENED:
+        if _pane_state(page)["for"] != name:
+            _open_drawn(page, name)
+        seen = _explained(page)
+        check(seen, name)
+        if name != "pairings":
+            assert seen["notSent"] and all(one["shown"] for one in seen["notSent"]), name
+        else:
+            kept = [one["text"] for one in seen["kept"] if one["shown"]]
+            assert web.COLOR_APPROXIMATE in kept, (name, seen["kept"])
+
+
+def test_explanations_are_off_at_first_and_hide_the_tutorial_lines(rig, tmp_path):
+    """Ruling 7: in a fresh browser the switch is off; with `set_size` 36 drafted and opened, then
+    `ring_radius` and the pairings opened in turn, no caption, no key item but those that stay,
+    and neither the estimate's "checked" nor its "limits" line is shown, none leaving a gap; the
+    pictures' `COLOR_APPROXIMATE`, "your edit, not sent" and the estimate's "would warn" line,
+    led by "estimate", are shown."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _has_switch(page)
+    assert page.get_attribute("#explain", "aria-checked") == "false"
+    _drafted_36(page)
+    _each_opened(page, _check_hidden)
+    assert rig.dispatch.seen == []
+
+
+def test_explanations_on_shows_every_line_and_is_remembered(rig, tmp_path):
+    """A press shows every line `test_explanations_are_off_at_first_and_hide_the_tutorial_lines`
+    hides; a reload in the same browser keeps it on; a second press and a reload, off."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _drafted_36(page)
+    _press_explain(page)
+    _each_opened(page, _check_shown)
+
+    page.reload()
+    page.wait_for_selector(SIGNED_IN)
+    assert page.get_attribute("body", "data-explain") == "on"
+    assert page.get_attribute("#explain", "aria-checked") == "true"
+    _drafted_36(page)
+    _each_opened(page, _check_shown)
+
+    _press_explain(page)
+    page.reload()
+    page.wait_for_selector(SIGNED_IN)
+    assert page.get_attribute("body", "data-explain") == "off"
+    _drafted_36(page)
+    _each_opened(page, _check_hidden)
+    assert rig.dispatch.seen == []
+
+
+#: **A browser store whose every read and write throws** (Review Focus 4: a Safari private window
+#: can): `localStorage` is a store whose `getItem`, `setItem` and `removeItem` each throw.
+_THROWING_LOCAL_STORE = """(() => {
+  const fail = () => { throw new Error('storage is blocked'); };
+  const store = { getItem: fail, setItem: fail, removeItem: fail, clear: fail, key: fail, length: 0 };
+  Object.defineProperty(window, 'localStorage', { configurable: true, get() { return store; } });
+})();"""
+
+
+@pytest.mark.parametrize("blocked", ("throwing", "unreachable"))
+def test_explanations_survive_storage_that_throws(rig, tmp_path, blocked):
+    """Review Focus 4: with the browser's store throwing at every read and write (or at its very
+    reach, `_NO_LOCAL_STORE`), the switch is off at first, a press turns the explanations on for
+    the page's life and a second off, and the page throws nothing."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.add_init_script(_THROWING_LOCAL_STORE if blocked == "throwing" else _NO_LOCAL_STORE)
+    page.reload()
+    _sign_in(page)
+    assert page.get_attribute("body", "data-explain") == "off"
+    _drafted_36(page)
+    _check_hidden(_explained(page), "set_size")
+    _press_explain(page)
+    _check_shown(_explained(page), "set_size")
+    _press_explain(page)
+    _check_hidden(_explained(page), "set_size")
+    assert errors == []
+
+
+def test_toggling_explanations_sends_nothing_and_keeps_the_pane(rig, tmp_path):
+    """Review Focus 5: with a draft standing and its pane open, three presses ask the network for
+    nothing and redraw nothing (`data-drawn` as it was); the draft and the opened setting are kept,
+    the SVGs keep their heights, and the polish rules hold after each press."""
+    _show(rig, _described(tmp_path))
+    page = rig.browser_page()
+    _sign_in(page)
+    _drafted_36(page)
+    _has_switch(page)
+    _frames_pass(page, 4)
+    before = _pane_state(page)
+    heights = page.evaluate("Array.from(document.querySelectorAll('#params > .editing > .drawings "
+                            "> figure.drawing > svg')).map((svg) => svg.getAttribute('height'))")
+    field = '#params .box[data-card="set_size"] input[data-param="set_size"]'
+    asked = []
+    page.on("request", lambda request: asked.append(request.url))
+    for press in range(3):
+        _press_explain(page)
+        now = _pane_state(page)
+        assert now["drawn"] == before["drawn"] and now["for"] == "set_size", press
+        assert now["merged"] == before["merged"], press
+        assert page.evaluate("Array.from(document.querySelectorAll('#params > .editing > .drawings "
+                             "> figure.drawing > svg')).map((svg) => svg.getAttribute('height'))") == heights
+        assert page.input_value(field) == "36", press
+        assert page.evaluate(_DRAWING_OVERLAPS, "#params") == [], press
+    assert page.get_attribute("body", "data-explain") == "on"
+    assert asked == [] and rig.dispatch.seen == []
+
+
+#: **What crowds the switch in the top bar** (JS): the switch outside `#bar`, its words cut or
+#: wrapped onto a second line, or any other control of the bar (each child of its line, and each
+#: button of the run's) lying over it.
+_SWITCH_CROWDED = """() => {
+  const found = [];
+  const button = document.getElementById('explain');
+  const box = button.getBoundingClientRect();
+  const bar = document.getElementById('bar').getBoundingClientRect();
+  if (box.left < bar.left || box.right > bar.right || box.top < bar.top || box.bottom > bar.bottom) {
+    found.push('outside the bar');
+  }
+  if (button.scrollWidth > button.clientWidth + 1) { found.push('its words are cut'); }
+  const line = parseFloat(getComputedStyle(button).lineHeight) || 18;
+  if (box.height > 2 * line) { found.push('its words wrap: ' + box.height); }
+  if (box.width === 0 || getComputedStyle(button).visibility !== 'visible') { found.push('not shown'); }
+  const meet = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 &&
+    a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+  const others = Array.from(document.querySelectorAll('#bar .barline > *, #bar .barline button'))
+    .filter((node) => node !== button && !node.contains(button) && node.getClientRects().length);
+  others.forEach((node) => {
+    if (meet(box, node.getBoundingClientRect())) { found.push('lies over ' + (node.id || node.className || node.tagName)); }
+  });
+  return found;
+}"""
+
+
+@pytest.mark.parametrize("size", tuple((width, LAPTOP_H) for width in WIDTHS) + ((390, 844),))
+def test_the_switch_fits_the_top_bar(rig, tmp_path, size):
+    """The switch in the top bar at the trainer's laptop widths and a phone's, a run's bar full
+    (signed in, trial 9): inside the bar, its words whole on one line, over no other control of
+    the bar, on or off."""
+    from wl_xcon.link import decode, encode
+
+    rig.hub.offer(decode(encode(_popout_frame(tmp_path, trial_index=9))))
+    page = rig.browser_page()
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    _sign_in(page)
+    page.wait_for_selector("#bar [data-cmd='stop']", state="visible")
+    _has_switch(page)
+    assert page.evaluate(_SWITCH_CROWDED) == []
+    _press_explain(page)
+    assert page.evaluate(_SWITCH_CROWDED) == []
+    # The bar itself never runs past the window (the session's details below it are not the
+    # switch's to fit).
+    assert page.evaluate("(() => { const bar = document.getElementById('bar'); return "
+                         "bar.scrollWidth <= bar.clientWidth + 1 && "
+                         "bar.getBoundingClientRect().right <= window.innerWidth + 0.5; })()")

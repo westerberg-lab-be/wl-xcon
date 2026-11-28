@@ -779,10 +779,10 @@ def test_the_estimates_words_are_plain_and_name_every_code():
     no number in it."""
     words = web.DRAWING_WORDS
     assert words.get("estimate") == "estimate, from the layout alone"
-    assert words.get("checked") == ("checked: off screen, crowding, gaze windows reaching or overlapping, "
-                                "discs touching, special trials past 100%")
-    assert words.get("limits") == ("it does not judge whether trials can still be completed or colors "
-                               "shown; the rig's own checks say that")
+    # Its "checked" and "limits" lines, trimmed by the drawings' try-out revision (its Task 5), are
+    # held word for word by tests/test_web.py's test_the_trimmed_words_are_the_plans.
+    assert words.get("checked", "").startswith("checked: off screen, crowding, gaze windows")
+    assert words.get("limits", "").startswith("not judged: whether trials can be completed")
     assert words.get("none_found") == "none of these found"
     assert sorted(words.get("codes", {})) == sorted(ESTIMATED) == sorted(drawings.ESTIMATED)
     for code, phrase in words["codes"].items():

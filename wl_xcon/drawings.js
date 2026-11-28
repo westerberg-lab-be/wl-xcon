@@ -323,11 +323,15 @@ var WLX_DRAWINGS = (function () {
     };
     return ctx;
   }
+  // **A drawing's key line**: one `span.ki` per item. A key item of a sentence's length (`wrap`)
+  // wraps within the pane; any other stays whole. An item that stays with Explanations off (`keep`,
+  // the drawings' try-out revision's Ruling 7: what the colors are, the value in force, a label the
+  // picture moved to its key, a warning) is `ki-keep`; the page's CSS hides every other.
   function keyLine(items) {
     var line = htmlNode("span", "key");
     items.forEach(function (item) {
-      // A key item of a sentence's length (`wrap`) wraps within the pane; any other stays whole.
-      var one = htmlNode("span", item.wrap ? "ki ki-long" : "ki");
+      var keep = item.keep || (item.marker !== undefined && item.marker !== null);
+      var one = htmlNode("span", (item.wrap ? "ki ki-long" : "ki") + (keep ? " ki-keep" : ""));
       if (item.marker !== undefined && item.marker !== null) {
         one.appendChild(htmlNode("b", "mk", String(item.marker)));
       } else if (!item.plain) {
@@ -975,7 +979,7 @@ var WLX_DRAWINGS = (function () {
       if (number) { drawLabel(String(number.number), "marker", spot, item.attrs); }
       else if (spot.marker === null && item.role !== "chip") { drawLabel(item.words, item.cls, spot, item.attrs); }
       else {
-        key.push({ swatch: item.role === "zero" || item.role === "marks" ? "tick" : "",
+        key.push({ swatch: item.role === "zero" || item.role === "marks" ? "tick" : "", keep: true,
                    words: item.role === "chip" ? nameOf(item.step) : item.words });
       }
     });
@@ -1042,18 +1046,18 @@ var WLX_DRAWINGS = (function () {
       } else {
         ctx.shape("rect", { x: from, y: barTop, width: to - from, height: BAR_H, "data-force": step.state }, "force");
       }
-      key.push({ swatch: "force", words: words.in_force + " " + spanWords(ctx, was, step.setting, step.kind === "up_to") });
+      key.push({ swatch: "force", keep: true, words: words.in_force + " " + spanWords(ctx, was, step.setting, step.kind === "up_to") });
     });
     // Each limit: a tick past its hold, through the bar's height and above it.
     limits.forEach(function (limit) {
       var at = placeAt(limit.at);
       ctx.shape("line", { x1: at, y1: barTop - TICK, x2: at, y2: barBottom, "data-limit": limit.ref,
                           "data-far": limit.at > axis ? "true" : "false" }, "limit" + (limit.open ? " open" : ""));
-      if (!limit.open) { key.push({ swatch: "limit", words: labelOf(ctx, limit.ref) + " " + said(ctx, limit.value, limit.ref) }); }
+      if (!limit.open) { key.push({ swatch: "limit", keep: true, words: labelOf(ctx, limit.ref) + " " + said(ctx, limit.value, limit.ref) }); }
       if (limit.open && drafted && limit.was !== null) {
         var was = placeAt(limit.step.start + Math.max(0, limit.was));
         ctx.shape("line", { x1: was, y1: barTop - TICK, x2: was, y2: barBottom, "data-force": limit.ref }, "force");
-        key.push({ swatch: "force", words: words.in_force + " " + said(ctx, limit.was, limit.ref) });
+        key.push({ swatch: "force", keep: true, words: words.in_force + " " + said(ctx, limit.was, limit.ref) });
       }
     });
 
@@ -1233,7 +1237,7 @@ var WLX_DRAWINGS = (function () {
       if (was !== null) {
         var to = was > axis ? R : x(was);
         ctx.shape("rect", { x: INSET, y: y, width: Math.max(0, to - INSET), height: tall, "data-force": ref }, "force");
-        key.push({ swatch: "force", words: ctx.words.timeline.in_force + " " + said(ctx, was, ref) });
+        key.push({ swatch: "force", keep: true, words: ctx.words.timeline.in_force + " " + said(ctx, was, ref) });
       }
     }
     return y + tall;
@@ -1272,7 +1276,7 @@ var WLX_DRAWINGS = (function () {
       });
       if (open && (ctx.drafted || []).indexOf(ref) !== -1) {
         var was = numberIn(ref, ctx.inForce);
-        if (was !== null) { key.push({ swatch: "force", words: ctx.words.timeline.in_force + " " + said(ctx, was, ref) }); }
+        if (was !== null) { key.push({ swatch: "force", keep: true, words: ctx.words.timeline.in_force + " " + said(ctx, was, ref) }); }
       }
       y = rowY + STRIP_H + 2 + ROW_GAP;
     });
@@ -1355,7 +1359,7 @@ var WLX_DRAWINGS = (function () {
       var value = numberIn(name, ctx.inForce);
       var inForce = was ? spanWords(ctx, { least: was[0], most: was[1], drawn: true }, name, false) :
         value === null ? null : said(ctx, value, name);
-      if (inForce !== null) { key.push({ swatch: "force", words: words.in_force + " " + inForce }); }
+      if (inForce !== null) { key.push({ swatch: "force", keep: true, words: words.in_force + " " + inForce }); }
     }
     return { height: endsY + firstSize.h + 2, caption: ctx.words.said, key: key, reads: [name] };
   }
@@ -2145,13 +2149,13 @@ var WLX_DRAWINGS = (function () {
     var rings = scenes.filter(function (scene) { return scene.ring; }).map(function (scene) { return scene.ring.laid; });
     if (rings.length && rings[0].layouts.length > 1) {
       key.push({ swatch: "force", words: words.layouts });
-      if (rings[0].more > 0) { key.push({ plain: true, words: words.more_layouts.replace("{k}", figure(rings[0].more)) }); }
+      if (rings[0].more > 0) { key.push({ plain: true, keep: true, words: words.more_layouts.replace("{k}", figure(rings[0].more)) }); }
     }
     if (placeOpen && rings.length) { key.push({ swatch: "sc-open", words: words.places }); }
     if (numbered) { key.push({ plain: true, words: words.numbered }); }
     if (rings.length && rings[0].place.past) {
       var placed = scenes.filter(function (scene) { return scene.ring; })[0].ring.array;
-      key.push({ plain: true, wrap: true, words: words.past_ring.replace("{p}", figure(rings[0].place.position,
+      key.push({ plain: true, wrap: true, keep: true, words: words.past_ring.replace("{p}", figure(rings[0].place.position,
         ctx.rows[placed.target] || { step: 1 })).replace("{n}", figure(rings[0].n, { whole: true }) + " " +
         (rings[0].n === 1 ? words.disc : words.discs)) });
     }
@@ -2162,11 +2166,11 @@ var WLX_DRAWINGS = (function () {
     if (typed && placeOpen && rings.length) {
       var placedNow = scenes.filter(function (scene) { return scene.ring; })[0].ring.array;
       var then = placesOf(placedNow, ctx.inForce, rings[0].n);
-      key.push({ swatch: "force", words: ctx.words.timeline.in_force + " " +
+      key.push({ swatch: "force", keep: true, words: ctx.words.timeline.in_force + " " +
         (then.any ? words.any : words.position + " " + figure(then.index, { whole: true })) });
     } else if (typed) {
       var was = valueWords(ctx, ctx.inForce, want, null);
-      if (was !== null) { key.push({ swatch: "force", words: ctx.words.timeline.in_force + " " + was }); }
+      if (was !== null) { key.push({ swatch: "force", keep: true, words: ctx.words.timeline.in_force + " " + was }); }
     }
     return { height: y + 2, key: key, reads: screenReads(ctx) };
   }
@@ -2416,17 +2420,17 @@ var WLX_DRAWINGS = (function () {
           satRow && satRow.percent ? figure(saturation, satRow) + "%" : figure(saturation, { step: 0.01 })) +
           " " + words.saturation + ", " + (luminance === null || fraction === null ? ctx.figure(null) :
           said(ctx, fraction * luminance, light.luminance));
-        var item = { swatch: "fx-sw", words: labelOf(ctx, panel.ref) + ": " + colorWords, wrap: true };
+        var item = { swatch: "fx-sw", words: labelOf(ctx, panel.ref) + ": " + colorWords, wrap: true, keep: true };
         if (srgb) { item.color = srgb; }
         else if (panel.answer) { item.words += " (" + panel.answer.said + ")"; }
         else if (panel.query !== null) { item.words += " (" + words.asking + ")"; }
         key.push(item);
       }
     });
-    key.push({ plain: true, words: ctx.words.approximate, wrap: true });
+    key.push({ plain: true, words: ctx.words.approximate, wrap: true, keep: true });
     if (typed) {
       var was = valueWords(ctx, ctx.inForce, want, null);
-      if (was !== null) { key.push({ swatch: "force", words: ctx.words.timeline.in_force + " " + was }); }
+      if (was !== null) { key.push({ swatch: "force", keep: true, words: ctx.words.timeline.in_force + " " + was }); }
     }
     return { height: bottom + 2, key: key, reads: fixationReads(ctx, stim), asks: asks };
   }
@@ -2516,7 +2520,7 @@ var WLX_DRAWINGS = (function () {
     });
   }
   function clipWords(ctx, colors, levels) {
-    return { plain: true, wrap: true, words: ctx.words.pairings.clipped + " " +
+    return { plain: true, wrap: true, keep: true, words: ctx.words.pairings.clipped + " " +
       said(ctx, levels.luminance, colors.luminance) };
   }
   // A disc filled with its swatch (from data, the one color not a token), marked for the tests;
@@ -2677,11 +2681,11 @@ var WLX_DRAWINGS = (function () {
       key.push({ plain: true, words: (named.role === "odd" ? words.named_odd : words.named_among) + " " + named.now });
     }
     if (named && named.was !== null && named.was !== named.now) {
-      key.push({ swatch: "force", words: ctx.words.timeline.in_force + ": " + named.was });
+      key.push({ swatch: "force", keep: true, words: ctx.words.timeline.in_force + ": " + named.was });
     }
     if (clipped || setClips(colors, levels)) { key.push(clipWords(ctx, colors, levels)); }
     key.push({ plain: true, words: words.sketch });
-    key.push({ plain: true, wrap: true, words: ctx.words.approximate });
+    key.push({ plain: true, wrap: true, keep: true, words: ctx.words.approximate });
     var extra = array ? [array.n, array.phase, array.looks, array.among] : [];
     return { height: tiles.length ? bottom + 2 : 0, key: key, reads: poolReads(colors, extra) };
   }
@@ -2752,7 +2756,7 @@ var WLX_DRAWINGS = (function () {
     });
     var key = [];
     if (clipped || setClips(colors, levels)) { key.push(clipWords(ctx, colors, levels)); }
-    key.push({ plain: true, wrap: true, words: ctx.words.approximate });
+    key.push({ plain: true, wrap: true, keep: true, words: ctx.words.approximate });
     var reads = poolReads(colors);
     var drafted = reads.some(function (name) { return (ctx.drafted || []).indexOf(name) !== -1; });
     if (drafted) {
@@ -2760,7 +2764,7 @@ var WLX_DRAWINGS = (function () {
       var oddWas = levelOf(ctx.inForce, before.odd);
       var amongWas = levelOf(ctx.inForce, before.fraction);
       if (oddWas !== null && amongWas !== null) {
-        key.push({ plain: true, words: ctx.words.timeline.in_force + ": " + words.odd + " " +
+        key.push({ plain: true, keep: true, words: ctx.words.timeline.in_force + ": " + words.odd + " " +
           said(ctx, oddWas, colors.luminance) + ", " + words.distractor + " " + said(ctx, amongWas, colors.luminance) });
       }
     }
@@ -2940,7 +2944,7 @@ var WLX_DRAWINGS = (function () {
     var names = shares.map(function (share) { return share.name; });
     var typed = names.some(function (name) { return (ctx.drafted || []).indexOf(name) !== -1; });
     if (typed) {
-      key.push({ plain: true, wrap: true, words: ctx.words.timeline.in_force + ": " + shares.map(function (share) {
+      key.push({ plain: true, wrap: true, keep: true, words: ctx.words.timeline.in_force + ": " + shares.map(function (share) {
         return share.label + " " + percentWords(ctx, shareOf(numberIn(share.name, ctx.inForce)), share.name);
       }).join(", ") });
     }
@@ -3078,7 +3082,7 @@ var WLX_DRAWINGS = (function () {
         var window = windowOf(numberIn(pair[1][1], ctx.inForce));
         return need === null ? figure(null) : figure(need) + " " + words.of_last + " " + figure(window);
       });
-      key.push({ swatch: "force", wrap: true, words: ctx.words.timeline.in_force + ": " + parts.join(", ") +
+      key.push({ swatch: "force", wrap: true, keep: true, words: ctx.words.timeline.in_force + ": " + parts.join(", ") +
         (marginWas !== margin ? ", " + labelOf(ctx, plan.margin) + " " + figure(marginWas) : "") });
     }
     return { height: y + INSET, key: key, reads: reads.filter(function (name) { return typeof name === "string"; }) };
@@ -3230,12 +3234,12 @@ var WLX_DRAWINGS = (function () {
     var key = [
       { swatch: "st-right", words: words.right_cell },
       { swatch: "st-wrong", words: words.wrong_cell },
-      { plain: true, wrap: true, words: words.harder_after + " " + figure(down, ctx.rows[stair.down]) + " " + words.right_row },
-      { plain: true, wrap: true, words: words.easier_after + " " + figure(up, ctx.rows[stair.up]) + " " + words.wrong_row }
+      { plain: true, wrap: true, keep: true, words: words.harder_after + " " + figure(down, ctx.rows[stair.down]) + " " + words.right_row },
+      { plain: true, wrap: true, keep: true, words: words.easier_after + " " + figure(up, ctx.rows[stair.up]) + " " + words.wrong_row }
     ];
     var reads = [stair.down, stair.up].filter(function (name) { return typeof name === "string"; });
     if (reads.some(function (name) { return (ctx.drafted || []).indexOf(name) !== -1; })) {
-      key.push({ plain: true, words: ctx.words.timeline.in_force + ": " +
+      key.push({ plain: true, keep: true, words: ctx.words.timeline.in_force + ": " +
         figure(countOf(numberIn(stair.down, ctx.inForce))) + " " + words.right_row + ", " +
         figure(countOf(numberIn(stair.up, ctx.inForce))) + " " + words.wrong_row });
     }
@@ -3385,14 +3389,14 @@ var WLX_DRAWINGS = (function () {
     if (asPairs) {
       if (clipped || setClips(colors, lv)) { key.push(clipWords(ctx, colors, lv)); }
       key.push({ plain: true, words: ctx.words.pairings.sketch });
-      key.push({ plain: true, wrap: true, words: ctx.words.approximate });
+      key.push({ plain: true, wrap: true, keep: true, words: ctx.words.approximate });
     } else if (asRings) {
       key.push({ plain: true, words: ctx.words.pairings.sketch });
     }
     if (typed) {
       var before = levelsIn(ctx, stair, ctx.inForce);
       if (before && before.length) {
-        key.push({ swatch: "force", wrap: true, words: ctx.words.timeline.in_force + ": " +
+        key.push({ swatch: "force", wrap: true, keep: true, words: ctx.words.timeline.in_force + ": " +
           words.easiest_first.replace("{n}", figure(before.length)) + ", " +
           valueWords(before[0]) + "\u2013" + valueWords(before[before.length - 1]) });
       }
@@ -3698,12 +3702,23 @@ var WLX_DRAWINGS = (function () {
     });
     return values;
   }
+  // The estimate's mark (`span.w-est`, its words `words.estimate` whole): where they start with its
+  // shortest form (`estimate_short`), the rest in `span.w-more`, which Explanations off hides (the
+  // drawings' try-out revision's Task 5), so a line is led by "estimate" alone.
+  function estimateMark(words) {
+    var whole = String(words.estimate || "");
+    var short = String(words.estimate_short || "");
+    if (!short || short === whole || whole.indexOf(short) !== 0) { return htmlNode("span", "w-est", whole); }
+    var mark = htmlNode("span", "w-est", short);
+    mark.appendChild(htmlNode("span", "w-more", whole.slice(short.length)));
+    return mark;
+  }
   // One line of the words: the estimate's mark, then what follows.
   function wordsLine(kind, words, said, items) {
     var line = htmlNode("p", "w-line");
     line.setAttribute("data-source", "estimate");
     line.setAttribute("data-kind", kind);
-    line.appendChild(htmlNode("span", "w-est", words.estimate));
+    line.appendChild(estimateMark(words));
     line.appendChild(document.createTextNode(" \u00b7 " + said + (items ? ": " : "")));
     (items || []).forEach(function (item, at) {
       if (at) { line.appendChild(document.createTextNode(", ")); }
