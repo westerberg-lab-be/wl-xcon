@@ -1,0 +1,282 @@
+"""The host clock's synchronization state, read three ways and never raising (lab-time spec
+§3.4).
+
+The clock rows of `xcon/clock.jsonl` (spec §3.3) and the open's host-clock warning (spec §4) each
+carry a `Reading` of this computer's clock: who said so (`source`), whether it is synchronized,
+its offset and an error bound, and the anchored instant it was read. The rows' writer is the
+lab-time build's Task 4 (`CLOCK` and the rows are not in this module yet; grep "lab-time Task 4").
+
+**Three readers, none of which ever raises.** A fault of any kind is an unknown reading
+(`synchronized` None) with its source named, because lab time never refuses an animal's session:
+- `chrony` runs `chronyc -n tracking`, bounded by `CHRONY_TIMEOUT_S`;
+- `kernel` makes one read-only `adjtimex(2)` call, on Linux only;
+- `unread` reads nothing: source `"none"`, everything unknown.
+
+**Two entry points name the order**, so that no Stop or reward ever waits on a subprocess
+(the plan's Global Constraints): `for_row("pair", ...)` never runs chrony, and only the open, the
+close and the warning do, outside any run. Callers use them as `hostclock.for_row(...)` and
+`hostclock.for_warning(...)`, never imported by name, so the suite's fixture can replace them.
+
+**The seams (spec §3.4).** `WLX_HOST_CLOCK=unread` (`ENV`) makes both entry points return
+`unread` and call no reader; it can only make a reading less certain, and no value of it makes a
+clock read as synchronized. `tests/conftest.py` sets it for the suite's subprocesses and replaces
+both entry points in the suite's own process with a synchronized reading whose source is
+`"test"`, a source no rig row can carry (`SOURCES` does not hold it).
+
+**UNVERIFIED, to be measured on a chronyd host (the lab-time build's Task 7,
+`tools/measure_lab_time.py`; spec §6):**
+- the units chronyc prints each `tracking` field in (its documentation's example shows seconds;
+  a field in any other unit is not read here);
+- the sign of "slow" and "fast" in `System time` (read here as the plain words say);
+- whether an unprivileged user may run `chronyc tracking` on the rig's configuration;
+- whether chronyd keeps the kernel's `STA_UNSYNC`, `offset` and `esterror` current, so whether
+  the kernel's reading agrees with chrony's, and whether `offset` means under chrony what it means
+  under the kernel's own PLL.
+"""
+
+from __future__ import annotations
+
+import ctypes
+import math
+import os
+import subprocess
+import sys
+from dataclasses import dataclass
+
+#: **How long `chronyc tracking` may take** before its reading is unknown, in seconds. An
+#: engineering default, not a measurement. It bounds the open's and the close's wait on chronyc.
+CHRONY_TIMEOUT_S = 1.0
+
+#: The environment variable whose value `"unread"` makes both entry points return `unread`.
+ENV = "WLX_HOST_CLOCK"
+
+#: Every source a rig's reading can name. `"test"` is the suite fixture's alone.
+SOURCES = ("chrony", "kernel", "none")
+
+#: The row kinds of `clock.jsonl` (spec §3.3) that `for_row` takes.
+_KINDS = ("open", "pair", "close")
+
+
+@dataclass(frozen=True, slots=True)
+class Reading:
+    """One reading of the host clock's state: the `sync` map of a clock row (spec §3.3).
+
+    `synchronized`, `offset` and `error` are None when unknown, which wl-preproc reads as not
+    synchronized. `offset` is the host clock's offset from its source's clock in seconds,
+    positive when the host is fast. `error` is a bound on the host clock's error in seconds, as
+    its source gives one. `read_at` is the anchored instant the state was read.
+    """
+
+    source: str
+    synchronized: bool | None
+    offset: float | None
+    error: float | None
+    read_at: float
+
+    def as_row(self) -> dict:
+        """The `sync` map, its keys in the spec's order."""
+        return {"source": self.source, "synchronized": self.synchronized,
+                "offset": self.offset, "error": self.error, "read_at": self.read_at}
+
+
+def unread(read_at: float) -> Reading:
+    """Nothing read: source `"none"`, everything unknown."""
+    return Reading("none", None, None, None, read_at)
+
+
+# --- chrony ------------------------------------------------------------------------------------
+
+#: `Leap status`'s values as chronyc 4.6 documents them, each to `synchronized`.
+_LEAP = {"Normal": True, "Insert second": True, "Delete second": True,
+         "Not synchronised": False}
+
+
+def chrony(read_at: float, timeout: float = CHRONY_TIMEOUT_S, run=subprocess.run) -> Reading:
+    """chrony's own report of the host clock, from `chronyc -n tracking`, never raising.
+
+    **Source:** chronyc 4.6's documentation, `chronyc.html`, "Last updated 2024-08-29", read at
+    chrony-project.org/doc/4.6 on 2026-11-29. The report is parsed by label, with `LC_ALL=C`:
+    - `Leap status`: "This is the leap status, which can be Normal, Insert second, Delete second
+      or Not synchronised." The first three read as synchronized and the last as not; any other
+      value as unknown. A report without the label is not chrony's report, and reads wholly
+      unknown.
+    - `System time`: "This is the current offset between the NTP clock and system clock." Its
+      words "slow of NTP time" give a negative `offset` and "fast of NTP time" a positive one.
+      **UNVERIFIED:** no deliberately offset host has tested that reading of "slow".
+    - `error` is chrony's documented bound, "An absolute bound on the computer's clock accuracy
+      (assuming the stratum-1 computer is correct) is given by: clock_error <=
+      |system_time_offset| + root_dispersion + (0.5 * root_delay)", from `System time`,
+      `Root dispersion` and `Root delay`. Unknown when any of the three is.
+    - **UNVERIFIED:** the units each field prints in. The documentation's example prints seconds,
+      and a field in any other unit is not read.
+    - `-n` "disables resolving of IP addresses to hostnames, e.g. to avoid slow DNS lookups", so
+      the read never waits on a name lookup for its `Reference ID`.
+    - **UNVERIFIED:** whether an unprivileged user may run `chronyc tracking` on the rig's
+      configuration. The documentation lists `tracking` among the monitoring commands chronyd
+      answers from localhost; a refusal is a non-zero exit, read as unknown.
+
+    A missing binary, a timeout, a non-zero exit, undecodable or empty output and garbage are each
+    an unknown reading with source `"chrony"`. `run` is `subprocess.run` unless a test injects one.
+    """
+    try:
+        done = run(["chronyc", "-n", "tracking"], capture_output=True, text=True,
+                   timeout=timeout, env={**os.environ, "LC_ALL": "C"},
+                   stdin=subprocess.DEVNULL, check=False)
+        if done.returncode != 0:
+            return Reading("chrony", None, None, None, read_at)
+        return _from_tracking(done.stdout, read_at)
+    except Exception:                         # a reader fault is an unknown reading, never a raise
+        return Reading("chrony", None, None, None, read_at)
+
+
+def _from_tracking(text: str, read_at: float) -> Reading:
+    fields = {}
+    for line in text.splitlines():
+        label, colon, value = line.partition(":")
+        if colon:
+            fields[label.strip()] = value.strip()
+    if "Leap status" not in fields:
+        return Reading("chrony", None, None, None, read_at)
+    synchronized = _LEAP.get(fields["Leap status"])
+    offset = _system_time(fields.get("System time"))
+    delay = _seconds(fields.get("Root delay"))
+    dispersion = _seconds(fields.get("Root dispersion"))
+    error = (None if offset is None or delay is None or dispersion is None
+             else abs(offset) + dispersion + 0.5 * delay)
+    return Reading("chrony", synchronized, offset, error, read_at)
+
+
+def _number(text: str) -> float | None:
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    return value if math.isfinite(value) else None
+
+
+def _system_time(value: str | None) -> float | None:
+    """`System time`'s "<s> seconds slow of NTP time" or "... fast ...", as a signed offset."""
+    words = (value or "").split()
+    if len(words) != 6 or words[1] != "seconds" or words[3:] != ["of", "NTP", "time"]:
+        return None
+    size = _number(words[0])
+    if size is None or size < 0 or words[2] not in ("slow", "fast"):
+        return None
+    return -size if words[2] == "slow" else size
+
+
+def _seconds(value: str | None) -> float | None:
+    """A non-negative "<s> seconds" field."""
+    words = (value or "").split()
+    if len(words) != 2 or words[1] != "seconds":
+        return None
+    size = _number(words[0])
+    return None if size is None or size < 0 else size
+
+
+# --- the kernel --------------------------------------------------------------------------------
+
+#: From Linux's `<linux/timex.h>` (include/uapi/linux/timex.h, read at the kernel's master on
+#: 2026-11-29): `TIME_ERROR 5 /* clock not synchronized */`, `STA_UNSYNC 0x0040 /* clock
+#: unsynchronized (rw) */`, `STA_NANO 0x2000 /* resolution (0 = us, 1 = ns) (ro) */`.
+TIME_ERROR = 5
+STA_UNSYNC = 0x0040
+STA_NANO = 0x2000
+
+
+class _Timex(ctypes.Structure):
+    """`struct timex`'s leading fields, as adjtimex(2) and `<linux/timex.h>` lay them out:
+    `unsigned int modes`, then `long offset, freq, maxerror, esterror`, then `int status`.
+    Only these are read; the call is given a zeroed buffer larger than the whole struct."""
+
+    _fields_ = [("modes", ctypes.c_uint), ("offset", ctypes.c_long), ("freq", ctypes.c_long),
+                ("maxerror", ctypes.c_long), ("esterror", ctypes.c_long),
+                ("status", ctypes.c_int)]
+
+
+#: Larger than the whole `struct timex` (its twenty fields and eleven reserved ints, at most
+#: twenty-six 8-byte words on a 64-bit Linux), so the kernel never writes past the buffer.
+_BUFFER_BYTES = 512
+
+
+def _adjtimex() -> tuple[int, int, int, int]:
+    """One read-only `adjtimex(2)` call (`modes` = 0): its state, `status`, `offset` and
+    `esterror`. Raises off Linux or when libc cannot be loaded."""
+    if not sys.platform.startswith("linux"):
+        raise OSError("adjtimex(2) is Linux's")
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.adjtimex.argtypes = [ctypes.c_void_p]
+    libc.adjtimex.restype = ctypes.c_int
+    buffer = (ctypes.c_char * _BUFFER_BYTES)()            # zeroed, so `modes` is 0
+    state = libc.adjtimex(ctypes.byref(buffer))
+    timex = _Timex.from_buffer(buffer)
+    return state, timex.status, timex.offset, timex.esterror
+
+
+def kernel(read_at: float, call=_adjtimex) -> Reading:
+    """The kernel's own state of the clock, from one read-only `adjtimex(2)` call, never raising.
+
+    **Source:** Linux man-pages 6.19, adjtimex(2), dated 2026-02-08, read at man7.org on
+    2026-11-29:
+    - "Ordinary users are restricted to a value of either 0 or ADJ_OFFSET_SS_READ for modes."
+      This reader passes 0.
+    - The call returns the clock state; `TIME_ERROR` is "The system clock is not synchronized to
+      a reliable server", and `STA_UNSYNC` is "Clock unsynchronized". Either reads as not
+      synchronized; any other state as synchronized.
+    - `offset` is "Time offset; nanoseconds, if STA_NANO status flag is set, otherwise
+      microseconds", converted to seconds here. `esterror` is "Estimated error (microseconds)", converted to
+      seconds as `error`.
+    - **UNVERIFIED:** whether chronyd keeps `STA_UNSYNC`, `offset` and `esterror` current, and so
+      whether this reading agrees with chrony's; and whether `offset` means under chrony what it
+      means under the kernel's own PLL, its sign included.
+
+    Off Linux, or when the call fails (it returns -1, or raises), the reading is `unread`'s.
+    `call` is the system call unless a test injects one.
+    """
+    try:
+        state, status, offset, esterror = call()
+        if state < 0:
+            return unread(read_at)
+        synchronized = not (state == TIME_ERROR or status & STA_UNSYNC)
+        scale = 1e-9 if status & STA_NANO else 1e-6
+        return Reading("kernel", synchronized, offset * scale, esterror * 1e-6, read_at)
+    except Exception:                         # a reader fault is an unknown reading, never a raise
+        return unread(read_at)
+
+
+# --- the entry points --------------------------------------------------------------------------
+
+def _known(reading: Reading) -> bool:
+    """Whether a reader said anything: a state, an offset or an error."""
+    return not (reading.synchronized is None and reading.offset is None
+                and reading.error is None)
+
+
+def _first(read_at: float, readers) -> Reading:
+    if os.environ.get(ENV) == "unread":
+        return unread(read_at)
+    for reader in readers:
+        reading = reader(read_at)
+        if _known(reading):
+            return reading
+    return unread(read_at)
+
+
+def for_row(kind: str, read_at: float) -> Reading:
+    """The reading for a clock row of `kind` (spec §3.3): chrony, then the kernel, then none for
+    an `"open"` or a `"close"`; the kernel, then none, for a `"pair"`, which never runs chrony.
+
+    A reader wholly unknown (no state, nothing parsed) gives way to the next. An unknown `kind` is
+    the caller's bug, not a reader's fault, and raises `ValueError`.
+    """
+    if kind not in _KINDS:
+        raise ValueError(f"no clock row kind {kind!r}: one of {_KINDS}")
+    if kind == "pair":
+        return _first(read_at, (kernel,))
+    return _first(read_at, (chrony, kernel))
+
+
+def for_warning(read_at: float) -> Reading:
+    """The reading the open's host-clock warning is made from (spec §4): chrony, then the kernel,
+    then none, as for an open."""
+    return _first(read_at, (chrony, kernel))

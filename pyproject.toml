@@ -80,3 +80,6 @@ testpaths = ["tests"]
 # working directory on `sys.path` -- and bare `pytest` fails, which is how a green
 # local run and a red CI run came from identical code.
 pythonpath = ["."]
+markers = [
+    "real_host_clock: reads the host clock through `hostclock` itself, not the suite's fixed synchronized reading (tests/conftest.py)",
+]
