@@ -255,7 +255,7 @@ def _realization(shown, row) -> dict:
     output levels, red, green and blue (`drive`); and **the calibration's macaque luminance row**
     (`macaque_row`, `row`; the console settings build, told to wl-preproc 2026-11-17), the weights
     that turn an XYZ into its macaque luminance, so a reader computes any light's XYZ from the
-    record alone: from its look's `light_xy` on the trial line (`record._light_xy`), its fraction
+    record alone: from its look's `light_xy` on the trial line (`record._light`), its fraction
     and its luminance (`photometry.colorset_xyz`'s rule; accepted by wl-preproc 2026-11-18)."""
     return {
         "luminance_cd_m2": shown.luminance,
@@ -8435,8 +8435,8 @@ class Session:
                     # console settings design's §5).
                     object_windows=tuple(window for window in trial.windows
                                          if isinstance(window, ObjectWindows)),
-                    # The light each look is drawn in (`light_xy`; wl-preproc, 2026-11-18), on the
-                    # run's panel.
+                    # The light each look is drawn in (`light_xy`, wl-preproc 2026-11-18, and
+                    # `light_xyz_cd_m2`, XC-562), on the run's panel.
                     calibration=self.spec.calibration,
                     counting=counted,
                     shown=shown,

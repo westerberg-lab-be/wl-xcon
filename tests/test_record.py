@@ -422,6 +422,136 @@ def test_each_look_drawn_in_a_color_sets_light_writes_its_light_xy(tmp_path):
     assert "light_xy" in plain and plain["light_xy"] is None
 
 
+def _light_entries(entries: list[dict]):
+    """Every entry of a line's `stimuli` that carries `light_xy` where the record writes it: each
+    entry, each of its `objects`, and each object of each eye's own (`left`, `right`), by a path
+    naming it."""
+    for at, entry in enumerate(entries):
+        yield f"stimuli[{at}]", entry
+        for eye in ("left", "right"):
+            for index, each in enumerate((entry.get(eye) or {}).get("objects") or ()):
+                yield f"stimuli[{at}].{eye}.objects[{index}]", each
+        for index, each in enumerate(entry.get("objects") or ()):
+            yield f"stimuli[{at}].objects[{index}]", each
+
+
+def _assert_light_beside_its_xy(entries: list[dict]) -> int:
+    """**XC-562's shape on every entry**: `light_xyz_cd_m2` wherever `light_xy` is written, null
+    exactly where it is null, otherwise three floats whose chromaticity, `(X/(X+Y+Z),
+    Y/(X+Y+Z))`, is `light_xy` within 1e-12. The count of lights written."""
+    lit = 0
+    for path, entry in _light_entries(entries):
+        assert "light_xy" in entry, path
+        assert "light_xyz_cd_m2" in entry, path
+        xy, xyz = entry["light_xy"], entry["light_xyz_cd_m2"]
+        assert (xy is None) == (xyz is None), (path, xy, xyz)
+        if xyz is None:
+            continue
+        assert len(xyz) == 3 and all(isinstance(v, float) for v in xyz), (path, xyz)
+        total = sum(xyz)
+        assert xyz[0] / total == pytest.approx(xy[0], abs=1e-12), path
+        assert xyz[1] / total == pytest.approx(xy[1], abs=1e-12), path
+        lit += 1
+    return lit
+
+
+def test_each_look_drawn_in_a_color_sets_light_writes_its_light_in_cd_m2(tmp_path):
+    """**`light_xyz_cd_m2`** (XC-562; the shape wl-preproc's requester accepted 2026-11-28): beside
+    each `light_xy`, on every `stimuli[]` entry and every `objects[]` entry, an eye's own among
+    them, the CIE 1931 XYZ in cd/m² of the light the look is drawn in, **the value the rig draws
+    it with** (`photometry.colorset_xyz`, what `screen` asks), null exactly where `light_xy` is
+    null. **Its Y is CIE luminance, not the look's macaque luminance** (`photometry.macaque_row`):
+    the light's macaque luminance, `macaque_row · XYZ`, is its fraction of the set's held
+    luminance at every saturation, and Y equals it only for a light of D65's chromaticity, the
+    one the model scales to give its own cd/m²."""
+    from wl_xcon import photometry
+    from wl_xcon.task import Array, Disc, P, Stimulus
+
+    isohue = photometry.ColorSet.load(Path(__file__).parent / "fixtures" / "isohue.json")
+    white = photometry.ColorSet("white", colors={"white": photometry.D65,
+                                                 "red": isohue.colors["red"]},
+                                apex=photometry.D65, luminance_cd_m2=20.0)
+    red = photometry.ColorSetLight(isohue, "red", saturation=P("pale"))
+    blue = photometry.ColorSetLight(isohue, "blue", fraction=0.5)
+    d65 = photometry.ColorSetLight(white, "white", fraction=0.25)
+    placed = (
+        _shown(Stimulus("odd", at=(5.0, 0.0), looks=Disc(size=1.0, color=red)), 3),
+        _shown(Stimulus("gray", at=(0.0, 0.0), looks=Disc(size=0.5, color=photometry.Gray(20.0))),
+               3),
+        _shown(Stimulus("ring", at=(0.0, 0.0), looks=Array(
+            n=3, radius=4.0, looks=Disc(size=1.0, color=red), among=Disc(size=1.0, color=blue))),
+            3),
+        _shown(Stimulus("white", at=(-5.0, 0.0), looks=Disc(size=1.0, color=d65)), 3),
+    )
+    record = SessionRecord.open(tmp_path, session_id="2027-01-14_01", subject="A")
+    record.trial(index=1, outcome="correct", params={"pale": 0.5}, run=0,
+                 position=Position.lone(1), fluid_ml=0.0, last_reward_at=None, placed=placed,
+                 calibration=photometry.SRGB)
+    entries = json.loads((record.directory / "trials.jsonl").read_text())["stimuli"]
+    assert _assert_light_beside_its_xy(entries) == 5
+    odd, gray, ring, flat = entries
+
+    def drawn(light) -> list[float]:
+        return list(photometry.colorset_xyz(light, photometry.SRGB))
+
+    pale = photometry.ColorSetLight(isohue, "red", saturation=0.5)
+    assert odd["light_xyz_cd_m2"] == drawn(pale)
+    assert gray["light_xyz_cd_m2"] is None and ring["light_xyz_cd_m2"] is None
+    assert [each["light_xyz_cd_m2"] for each in ring["objects"]] == [drawn(pale)] + [drawn(blue)] * 2
+    assert flat["light_xyz_cd_m2"] == drawn(d65)
+
+    # What Y is: the macaque luminance is held at the light's fraction of the set's; Y is CIE
+    # luminance, equal to it at D65 alone (`macaque_row`'s scale), not at the isohue colors.
+    for entry, light in ((odd, pale), (ring["objects"][1], blue), (flat, d65)):
+        held = light.fraction * light.at()
+        assert photometry.macaque_cd_m2(entry["light_xyz_cd_m2"], photometry.SRGB) == (
+            pytest.approx(held, rel=1e-12))
+    assert flat["light_xyz_cd_m2"][1] == pytest.approx(0.25 * 20.0, rel=1e-12)
+    for entry, light in ((odd, pale), (ring["objects"][1], blue)):
+        assert abs(entry["light_xyz_cd_m2"][1] - light.fraction * light.at()) > 0.01, (
+            "Y is CIE luminance, which an isohue color's macaque luminance is not")
+
+    (plain,) = _stimuli_of(tmp_path / "plain", placed[:1], {"pale": 0.5})
+    assert "light_xyz_cd_m2" in plain and plain["light_xyz_cd_m2"] is None
+
+
+def test_each_eyes_objects_carry_their_own_light_in_cd_m2(tmp_path):
+    """XC-562 wherever `light_xy` is per eye: **a per-eye array's objects** (engine spec §5.4),
+    under each eye's `left` and `right`, each carry the light of their own look -- the odd one's
+    and each distractor's, in that eye -- and a per-eye stimulus that is no array carries its one
+    light on its entry, as its `light_xy` is, none under an eye."""
+    from wl_xcon import photometry
+    from wl_xcon.task import Array, Disc, P, Polar, Stimulus
+
+    isohue = photometry.ColorSet.load(Path(__file__).parent / "fixtures" / "isohue.json")
+    red = photometry.ColorSetLight(isohue, "red", saturation=0.4)
+    green = photometry.ColorSetLight(isohue, "green", fraction=0.6)
+    pair = Stimulus("pair", at=(0.0, 0.0), at_left=(2.5, 1.0), at_right=Polar(3.0, 30.0),
+                    looks=Array(n=3, radius=1.0, phase=0.0, target=P("target_index"),
+                                looks=Disc(size=0.5, color=red),
+                                among=Disc(size=0.5, color=green)))
+    dot = Stimulus("dot", at=(0.0, 0.0), at_left=(1.0, 0.0), at_right=(-1.0, 0.0),
+                   looks=Disc(size=0.5, color=green))
+    record = SessionRecord.open(tmp_path, session_id="2027-01-14_01", subject="A")
+    record.trial(index=1, outcome="correct", params={"target_index": 2}, run=0,
+                 position=Position.lone(1), fluid_ml=0.0, last_reward_at=None,
+                 placed=(_shown(pair, 5), _shown(dot, 5, 1)), calibration=photometry.SRGB)
+    entries = json.loads((record.directory / "trials.jsonl").read_text())["stimuli"]
+    assert _assert_light_beside_its_xy(entries) == 7
+    both, lone = entries
+
+    odd = list(photometry.colorset_xyz(red, photometry.SRGB))
+    among = list(photometry.colorset_xyz(green, photometry.SRGB))
+    assert both["light_xyz_cd_m2"] is None and "objects" not in both
+    for eye in ("left", "right"):
+        assert [each["light_xyz_cd_m2"] for each in both[eye]["objects"]] == [among, among, odd]
+        assert [each["light_xy"] for each in both[eye]["objects"]] == [
+            list(photometry.colorset_xy(green, photometry.SRGB)[0])] * 2 + [
+            list(photometry.colorset_xy(red, photometry.SRGB)[0])]
+    assert lone["light_xyz_cd_m2"] == among
+    assert not {"light_xy", "light_xyz_cd_m2"} & (set(lone["left"]) | set(lone["right"]))
+
+
 def _stimuli_of(folder, placed, params) -> list[dict]:
     """The `stimuli` of one line written with no calibration (a census's)."""
     record = SessionRecord.open(folder, session_id="2027-01-14_01", subject="A")
