@@ -257,9 +257,10 @@ def steady_seconds() -> float:
 
     **Chosen on every reading rather than once at import**, so a test can stub the
     platform (`tests/test_welfare.py`); the cost is one attribute lookup, and this
-    is read at trial boundaries, for each published frame, at each mark and, since
-    P4d-2b spec §4.1, once per reward -- the last of these inside a trial rather
-    than at one of its boundaries -- never per frame of a trial.
+    is read at trial boundaries, for each published frame, at each mark, since
+    P4d-2b spec §4.1 once per reward and, since the lab-time build, once per code
+    the card sends (`codelog.Timed`), in a trial's frames too -- the last two
+    inside a trial rather than at one of its boundaries.
     """
     boottime = getattr(time, "CLOCK_BOOTTIME", None)
     if boottime is not None:
