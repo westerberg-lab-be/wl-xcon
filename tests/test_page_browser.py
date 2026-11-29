@@ -7210,6 +7210,30 @@ _ACROSS = """() => {
 }"""
 
 
+#: **Every screen stand-in's words closer to its sides than the page's padding** (`.screen`, the
+#: Runtime tab's Replica and Subject display; the fix wave's Fix 2: at 1280 and 1440 "subject
+#: display · no source yet" ran to its panel's edges): each shown `.screen` whose text's own box
+#: comes within `PAD` (a panel's 12 px, `.panel`'s padding) of its left or right side.
+_SCREEN_PADDED = """() => {
+  const PAD = 12, found = [];
+  for (const node of document.querySelectorAll('.screen')) {
+    if (node.getClientRects().length === 0 || !node.textContent.trim()) { continue; }
+    const box = node.getBoundingClientRect();
+    const range = document.createRange();
+    range.selectNodeContents(node);
+    for (const r of range.getClientRects()) {
+      if (r.width === 0) { continue; }
+      if (r.left < box.left + PAD - 0.5 || r.right > box.right - PAD + 0.5) {
+        found.push('"' + node.textContent.trim() + '" within ' +
+          Math.round(Math.min(r.left - box.left, box.right - r.right)) + ' px of its side');
+        break;
+      }
+    }
+  }
+  return found;
+}"""
+
+
 #: **Every box head shown in `root` whose words are cut** (more words than room across, as an
 #: ellipsis cuts them): its setting, the node's class and words.
 _HEAD_CUT = """(root) => {
@@ -7387,7 +7411,8 @@ def _run_matrix(rig, tmp_path) -> dict:
     of `_DRAWING_SIZES`, every line of both settings tabs opened in turn at rest (`_EVERY_PANE_DRAWN`)
     with the box's status line in every state of `STATUS_STATES` and each box's head uncut
     (`_HEAD_CUT`), with Explanations off and then on (the drawings' try-out revision's Task 8);
-    Runtime, nothing past the window's side (`_ACROSS`); then, Explanations on (the longer words),
+    Runtime, nothing past the window's side (`_ACROSS`) and each screen stand-in's words inside its
+    padding (`_SCREEN_PADDED`); then, Explanations on (the longer words),
     for each stress draft of `STRESS_DRAFTS`, the page reloaded, the draft typed into its boxes
     (`_type_drafts`), and every line of both tabs opened again. What is found is kept, never raised, so every test of it reads
     the whole run: `found`, each polish finding with its size, tab and draft; `unread`, each stress
@@ -7420,6 +7445,9 @@ def _run_matrix(rig, tmp_path) -> dict:
         page.click('label[for="t-runtime"]')
         _frames_pass(page)
         found += [(width, "t-runtime", "at rest", said) for said in page.evaluate(_ACROSS)]
+        # And each screen stand-in's words inside its padding (the fix wave's Fix 2).
+        found += [(width, "t-runtime", "at rest", said)
+                  for said in page.evaluate(_SCREEN_PADDED)]
         # The stress drafts with Explanations on, the longer words (kept through each reload).
         for said, drafts in STRESS_DRAFTS.items():
             page.reload()
@@ -11437,6 +11465,7 @@ def test_the_training_pane_says_not_counting_unbroken(rig, tmp_path, size):
     _frames_pass(page)
     text = page.inner_text("#rt-train")
     assert "not counting: Target position is chosen" in text, text
+    assert "leave the staircase where it is" in text, text
     assert page.evaluate(_WORDS_BROKEN, "#rt-train .kv") == []
     assert page.evaluate(_ACROSS) == []
 
@@ -11452,6 +11481,25 @@ _SELECT_FITS = """(id) => {
   [s.style.maxWidth, s.style.width, s.style.flex] = kept;
   return [needs, has, s.options[s.selectedIndex] ? s.options[s.selectedIndex].text : null];
 }"""
+
+
+@pytest.mark.parametrize("size", _DRAWING_SIZES)
+def test_runtimes_screen_words_keep_the_pages_padding(rig, tmp_path, size):
+    """The fix wave's Fix 2 (the PI's polish rule): **"subject display · no source yet" and
+    "replica · V11" stay inside their panels with the page's padding** at every size -- at 1280
+    and 1440 the first ran to its panel's edges -- wrapping where they must, nothing past the
+    window."""
+    from wl_xcon.link import decode, encode
+
+    rig.hub.offer(decode(encode(_popout_frame(tmp_path, trial_index=9))))
+    page = rig.browser_page()
+    page.set_viewport_size({"width": size[0], "height": size[1]})
+    _sign_in(page)
+    page.wait_for_selector("#bar [data-cmd='stop']", state="visible")
+    _frames_pass(page)
+    assert page.evaluate("document.querySelectorAll('.screen').length") >= 1
+    assert page.evaluate(_SCREEN_PADDED) == []
+    assert page.evaluate(_ACROSS) == []
 
 
 @pytest.mark.parametrize("size", [(390, 844), (1024, 800)])

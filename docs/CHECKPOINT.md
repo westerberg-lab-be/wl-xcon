@@ -54,17 +54,17 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
     an estimated word of what a draft would warn. **The revision**, from the PI's six edits of his 2026-11-27 Safari
     try-out and his answers of 2026-11-28 (ledger `.superpowers/sdd/2026-11-27-drawings-tryout-revision/`,
     git-ignored): "Target position" is a place setting (any or chosen, a position from 0, as the record counts:
-    his "From 0"), **trials at a chosen position count toward neither moving up nor moving back** (his "Don't count
-    them", TRN-15; the Training pane says so), "Array layouts" starts as the whole circle drawn each trial as before
-    (his "Whole circle to start", taking back a fixed 0° that left Alone's one disc in one spot) and a person's list
-    keeps its layout on a repeat (his "Keep its layout"), **a held color making a ticked pairing one color warns**,
+    his "From 0"), **trials at a chosen position count toward neither moving up nor moving back and step no
+    staircase** (his "Don't count them" and "Don't step it", TRN-15; the Training pane says so), "Array
+    layouts" starts as the whole circle drawn each trial as before (his "Whole circle to start", taking back a
+    fixed 0° that left Alone's one disc in one spot) and a person's list keeps its layout on a repeat (his "Keep
+    its layout"), **a held color making a ticked pairing one color warns**,
     naming it (his "Warn", `pairing-one-color`), the drawings show every layout and the target's own brightness in
     the hue that plays, the bar has an Explanations switch (off at first) and the run page a folding Log. Description
     version 2. It merges with **wl-xtasks `drawings-revision`** (local, from main `3de82c2`). **The rig judges no
     draft for now** (the PI, 2026-11-25; XC-559): the page shows the estimate alone, saying so. **Next**: the
     branch's CI sweep (`gh workflow run ci.yml --ref drawings`, the PI's push; read each shard to its closing line),
-    then his try-out and his "merge". **Open with him**: whether a trial at a chosen position should step the
-    stage's staircase (built: it does, as before; the fix report's ruling). **At merge**: the telemetry schema
+    then his try-out and his "merge". Nothing of this build is open with him. **At merge**: the telemetry schema
     renumbered one past main's; pitfall P30/P31 and backlog XC-555 (and this build's XC-556 to XC-569, TRN-15)
     renumbered against rig-readings, build-e and nightly-flakes, which take P30 or XC-555 first if they merge
     first; wl-xtasks merged first; `tools/mutation_gate.py` reconciled with the CI-time build's edit;

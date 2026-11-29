@@ -1024,7 +1024,8 @@ counts toward no bar** (the PI, 2026-11-28, "Don't count them"; TRN-15): `task.c
 each place setting at "chosen" in its values, and `Scheduler.record`'s `aside` keeps it out of moving
 up and out of moving back alike -- the criterion's window, the fall-back's, a confirmed progression's
 bars and the panel's last answers, and a stage's number of trials and its targets -- while it runs,
-is recorded and steps its staircase; `went_on` replays no such line toward a bar, and the Training
+is recorded and steps no staircase (the PI, 2026-11-29, "Don't step it"); `went_on` replays no such
+line toward a bar or a step, and the Training
 pane says so under the stage (`web._not_counting`). One predicate says what a place setting is,
 its choices exactly "any" and "chosen" (`task.is_place`), for the load, the console and the count.
 **Each special kind's structure is judged for what no animal can get right** (TSK-69 revised;

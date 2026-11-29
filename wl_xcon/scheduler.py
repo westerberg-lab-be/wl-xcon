@@ -1973,9 +1973,9 @@ class Scheduler:
         counts toward no bar**, as a frozen trial does -- not the criterion's window, the
         fall-back's, a confirmed progression's bars nor the panel's last answers -- and, in a
         training progression, neither its stage's number of trials nor its targets; still counted
-        toward its condition, and still recorded. Unlike a frozen trial it moves the rest of the
-        run as any trial does: a suggestion standing is judged on as before, and the stage's
-        staircase steps (`taskd.Session.run`)."""
+        toward its condition, and still recorded. Unlike a frozen trial a suggestion standing is
+        judged on as before; like one, it steps no staircase (the PI, 2026-11-29, "Don't step
+        it"; `taskd.Session.run`)."""
         counts = self._counts[condition]
         self._fit()
         kind = self._class(outcome, shown, condition)

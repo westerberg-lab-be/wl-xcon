@@ -285,9 +285,11 @@ STAIRCASE = ("TASK = _dataclasses.replace(TASK, plans={'p': Plan([Block('Crowd',
 def test_a_place_follows_a_staircases_set_size(tmp_path):
     """The plan's Review Focus 1: a block's staircase steps `set_size` 12 down to 4 (every trial
     right), and the place follows each trial's own ring: at "any" each target is one of the
-    trial's objects; with position 11 chosen, the target is object 11 on the ring of 12 and, past
-    the rings of 8 and 4, drawn among each trial's own objects, the warning given once as the
-    position is set, against the staircase's whole span. No fault, no refusal."""
+    trial's objects. **With position 11 chosen the staircase steps nothing** (the PI, 2026-11-29,
+    "Don't step it"; TRN-15), the ring staying at 12, the target object 11 and each line's
+    `stepped` false, the warning given once as the position is set, against the staircase's whole
+    span; **the set size then set by hand to 8 and 4**, past each ring the target is drawn among
+    the trial's own objects. No fault, no refusal."""
     _engine()
     path = _written(tmp_path / "task", _source(STAIRCASE))
     drawn = _session(tmp_path / "any", path, 30, plan="p")
@@ -301,11 +303,16 @@ def test_a_place_follows_a_staircases_set_size(tmp_path):
         assert line["outcome"] == "correct"
 
     commands = {1: [SetChoice("target_place", "chosen", by=JAKE),
-                    SetParameter("target_position", 11, by=JAKE)]}
+                    SetParameter("target_position", 11, by=JAKE)],
+                15: [SetParameter("set_size", 8, by=JAKE)],
+                25: [SetParameter("set_size", 4, by=JAKE)]}
     chosen = _session(tmp_path / "chosen", path, 40, plan="p", commands=commands)
     chosen.run()
     lines = [line for line in _lines(chosen) if line["params"]["target_place"] == "chosen"]
     assert {line["params"]["set_size"] for line in lines} == {12, 8, 4}
+    assert all(line["stepped"] is False for line in lines)
+    by_staircase = [line for line in lines if line["drawn"].get("set_size") == "staircase"]
+    assert by_staircase and {line["params"]["set_size"] for line in by_staircase} == {12}
     for line in lines:
         target, size = _array(line)["target"], line["params"]["set_size"]
         assert line["params"]["target_position"] == 11 and line["outcome"] == "correct"

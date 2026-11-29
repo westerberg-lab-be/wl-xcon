@@ -1762,16 +1762,17 @@ def _prompts(frame: Telemetry, view: View) -> list[str]:
 def _not_counting(frame: Telemetry) -> list[str]:
     """**Under the stage, while a place setting is chosen** (`task.chosen_places`; the PI,
     2026-11-28, on the drawings' try-out revision's review: "Don't count them", and the console
-    says so where the stage's progress shows; TRN-15): its trials are recorded and count toward
-    neither moving up nor moving back, by the setting's label, and how to count them again. The
+    says so where the stage's progress shows; and 2026-11-29, "Don't step it"; TRN-15): its trials
+    are recorded, count toward neither moving up nor moving back and leave the staircase where it
+    is, by the setting's label, and how to count them again. The
     value each row holds, read, never judged here."""
     rows = tuple(getattr(frame, "params", ()) or ())
     values = {row.name: row.value for row in rows}
     labels = {row.name: row.label or row.name for row in rows}
     # One span, so it wraps as a sentence at a phone's width, never a word cut in a narrow column.
     return [f'<div class="kv"><span>not counting: {_e(labels[name])} is chosen, so these trials '
-            f"are recorded but count toward neither moving up nor moving back; set it to "
-            f"{ANY_PLACE} to count them</span></div>"
+            f"are recorded but count toward neither moving up nor moving back and leave the "
+            f"staircase where it is; set it to {ANY_PLACE} to count them</span></div>"
             for name in chosen_places(rows, values)]
 
 
@@ -5434,7 +5435,7 @@ body[data-explain="off"] .drawings > .words:not(:has(> p:not(.w-checked, .w-limi
 .tk.f-hang { background: var(--ink); } .tk.f-other { background: transparent; box-shadow: inset 0 0 0 1px var(--muted); }
 .legend { display: flex; flex-wrap: wrap; gap: 3px 12px; font-size: 11.5px; color: var(--muted); }
 .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
-.screen { border-radius: 5px; background: var(--screen); color: var(--screen-ink); aspect-ratio: 16 / 9; display: grid; place-items: center; font-family: var(--mono); font-size: 12px; }
+.screen { border-radius: 5px; background: var(--screen); color: var(--screen-ink); aspect-ratio: 16 / 9; display: grid; place-items: center; font-family: var(--mono); font-size: 12px; padding: 0 12px; text-align: center; min-width: 0; }
 .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .xbtn { width: 30px; height: 30px; display: grid; place-items: center; border: 1.5px solid var(--distract); color: var(--distract); background: transparent; border-radius: 6px; cursor: pointer; padding: 0; flex: none; }
 .xbtn:hover { background: var(--distract); color: var(--bg); }

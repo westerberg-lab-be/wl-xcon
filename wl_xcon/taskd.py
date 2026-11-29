@@ -1328,13 +1328,14 @@ def went_on(task: Task, last) -> _WentOn | None:
         # **Only a normal trial steps it** (the PI, 2026-11-16, "Only normal trials move it"): a
         # line whose `trial_kind` names a special kind stepped nothing; one written before special
         # trials (no `trial_kind`), or of a task declaring none (null), is normal.
-        if giving and row.get("trial_kind") in (None, NORMAL):
+        chosen = bool(chosen_places(task.params, params))
+        if giving and row.get("trial_kind") in (None, NORMAL) and not chosen:
             climb.step(outcome, shown)
         # With the values the line ran at, so its boundary is judged as the run judged it
         # (`_carried`; the re-review 2, M-1: a person's margin, say, not carried to the next run).
-        # **A line at a chosen target position fed no bar** (`task.chosen_places`; TRN-15), so
-        # none is replayed: it stepped its staircase, above, as the run did.
-        if not chosen_places(task.params, params):
+        # **A line at a chosen target position fed no bar and stepped no staircase**
+        # (`task.chosen_places`; TRN-15), so none is replayed, as the run did.
+        if not chosen:
             state["bars"].append(("trial", outcome, shown, not row.get("drummed"),
                                   bool(row.get("eased")), hardest,
                                   {**live, **resolved, **current, **params}))
@@ -8821,9 +8822,9 @@ class Session:
                 # toward moving back and toward its condition (`Scheduler.record`).
                 eased = self._eased(condition, values, sources, drawn.number)
                 # **At a chosen target position** (`task.chosen_places`; the PI, 2026-11-28, on
-                # the drawings' try-out revision's review: "Don't count them"; TRN-15): it runs
-                # and is recorded, and counts toward neither moving up nor moving back
-                # (`Scheduler.record`'s `aside`); its staircase still steps.
+                # the drawings' try-out revision's review: "Don't count them", and 2026-11-29,
+                # "Don't step it"; TRN-15): it runs and is recorded, counts toward neither moving
+                # up nor moving back (`Scheduler.record`'s `aside`) and steps no staircase.
                 aside = bool(chosen_places(task.params, values))
                 # **At its stage's hardest step** (the PI, 2026-11-07, "Hardest step reached, 80%
                 # there"): the block's staircase at its last level as the trial is drawn -- **or,
@@ -8939,11 +8940,12 @@ class Session:
                 # **Whether it counted on its block's staircase**, its line's `stepped` (XC-543):
                 # `None` where no staircase runs.
                 stepped = None if climb is None else False
-                if stepping and not scheduler.frozen:
+                if stepping and not scheduler.frozen and not aside:
                     # **Stepped by how the trial ended** (`task.staircase_verdict`; TSK-33),
                     # between trials, for the next: one whose value a person held moves nothing,
                     # nor a special trial, and none while training is frozen (the console settings
-                    # design's §8).
+                    # design's §8), **nor one at a chosen target position** (the PI, 2026-11-29:
+                    # "Don't step it"; TRN-15).
                     stepped = climb.step(result.outcome, shown)
                 # **What the rig suggests** under a confirmed progression (the pop-out search
                 # build): made, or withdrawn as its bar stops holding (`Scheduler.holds`),

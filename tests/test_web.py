@@ -4059,14 +4059,15 @@ def test_the_pane_says_trials_at_a_chosen_position_count_toward_no_move():
     """The PI, 2026-11-28, on the drawings' try-out revision's review (I1): **"Don't count them"**,
     and the console says so plainly where the stage's progress shows: while a place setting
     (`task.is_place`) is "chosen", the Training pane says under the stage, by its label, that
-    these trials are recorded and count toward neither moving up nor moving back (TRN-15), and how
-    to count them again; at "any", or with no place setting, it says nothing of it."""
+    these trials are recorded, count toward neither moving up nor moving back and leave the
+    staircase where it is (TRN-15; the PI's "Don't step it" of 2026-11-29), and how to count them
+    again; at "any", or with no place setting, it says nothing of it."""
     place = ParamRow("target_place", "place", None, None, "chosen", False, source="run",
                      choices=("any", "chosen"), label="Target position")
     chosen = _train(_training(params=(*_training().params, place)))
     said = ('<div class="kv"><span>not counting: Target position is chosen, so these trials '
-            "are recorded but count toward neither moving up nor moving back; set it to any to "
-            "count them</span></div>")
+            "are recorded but count toward neither moving up nor moving back and leave the "
+            "staircase where it is; set it to any to count them</span></div>")
     assert said in chosen
     assert chosen.index("stage <b>Fade-in</b>") < chosen.index(said)
     anywhere = _train(_training(params=(*_training().params, replace(place, value="any"))))

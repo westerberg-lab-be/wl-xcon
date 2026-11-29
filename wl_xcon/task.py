@@ -1179,8 +1179,9 @@ def is_place(param: object) -> bool:
 
 def chosen_places(params, values: dict) -> "tuple[str, ...]":
     """**The place settings at a chosen position in `values`** (`is_place`, `CHOSEN_PLACE`), in
-    `params`' order: **a trial run at one counts toward neither moving up nor moving back** (the
-    PI, 2026-11-28, on the drawings' try-out revision's review: "Don't count them"; TRN-15), since
+    `params`' order: **a trial run at one counts toward neither moving up nor moving back, and
+    steps no staircase** (the PI, 2026-11-28, on the drawings' try-out revision's review: "Don't
+    count them", and 2026-11-29, "Don't step it"; TRN-15), since
     with its target held at one place the animal could answer by place rather than by color. It
     still runs and is recorded, its line keeping the place chosen. Read between trials, by the run
     as it hands a trial to its scheduler (`taskd.Session.run`, `scheduler.Scheduler.record`'s

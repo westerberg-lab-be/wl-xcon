@@ -2749,6 +2749,36 @@ def test_trials_at_a_chosen_position_count_toward_no_move(task, tmp_path, stage,
     assert [event for event in went_on(task, restored.last_run).bars if event[0] == "trial"] == []
 
 
+def test_a_trial_at_a_chosen_position_leaves_the_staircase_where_it_is(task, tmp_path):
+    """The PI, 2026-11-29, on the fix wave's question 9: **"Don't step it"** -- while "Target
+    position" is chosen, a trial leaves the stage's staircase where it is, as it is kept out of
+    moving up and back (TRN-15), since the animal could be answering by place. **Crowd at 95%
+    right**, whose staircase on the number of discs steps on right answers at "any" (its lines
+    `stepped`, the set size moving off its floor), **steps nothing at a chosen position over 60
+    trials**: each line's `stepped` false, the set size held at the staircase's floor; and a run
+    gone on from the record (`taskd.went_on`) leaves its staircase where the run did."""
+    from wl_xcon import resume
+    from wl_xcon.taskd import went_on
+
+    floor = {param.name: param.start for param in task.params}["crowd_floor"]
+
+    anywhere, _ = _watched(tmp_path / "any", stage="Crowd", accuracy=0.95, values={})
+    lines = _rows(anywhere, "trials.jsonl")
+    assert any(line["stepped"] for line in lines)
+    assert {line["params"]["set_size"] for line in lines} != {floor}
+
+    chosen, _ = _watched(tmp_path / "chosen", stage="Crowd", accuracy=0.95, values=CHOSEN)
+    lines = _rows(chosen, "trials.jsonl")[:60]
+    assert len(lines) == 60 and {line["block"] for line in lines} == {"Crowd"}
+    right = [line for line in lines if line["outcome"] == "correct"]
+    assert len(right) >= 30, Counter(line["outcome"] for line in lines)
+    assert [line["stepped"] for line in lines] == [False] * 60
+    assert {line["params"]["set_size"] for line in lines} == {floor}
+    restored = resume.read(chosen.directory, departure=1_700_000_000.0)
+    went = went_on(task, restored.last_run)
+    assert went.climb is not None and went.climb.value == floor, went.climb
+
+
 @pytest.mark.parametrize("name, hue, first, then, added", [
     ("odd_color", "red", "blue among red", "green among red", 2048),
     ("distractor_color", "blue", "blue among red", "blue among purple", 1),
