@@ -298,14 +298,27 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: wire (`SetChoice`) picks one -- a command, not a frame field. The build's later tasks add their
 #: fields to 23 before it is released. A reader of 22 refuses 23 and 23 refuses 22, by name, for all three shapes.
 #:
-#: 24 (build E's Task 6, 2026-11-21; its design's §5.2 item 4, "the per-refresh reports feed
+#: 24 (the rig readings build, 2026-11-21; its design §6, the PI's "Approve" and his answers to Q1
+#: and Q2, for wl.works' attach and its *Out of cage* offer on `GET /health`):
+#: `Telemetry.left_cage_at`, **the recorded departure as the instant it is**
+#: (`welfare.Welfare.left_cage_wall_at`, an amended one's amended instant), read, never computed
+#: from `out_of_cage_seconds`, `None` before a departure and for a cage-side session, and kept after
+#: the return (`returned_at` says the animal is back), so `/health` publishes `out_since` from it;
+#: and `Telemetry.nickname`, the animal's Nickname (`taskd.SessionSpec.nickname`, read at the open),
+#: or `None`, which the console shows beside the animal ID and never sends on. **And on the idle
+#: frame** `Idle.nicknames`, `(folder, Nickname)` for each offered animal that has one
+#: (`service.Service._nicknames`), and `Stranded.demo`, whether a stranded session is a demo's,
+#: wherever it was found, so `/health` never names a demo's animal or its departure. Nothing else
+#: changed meaning. A reader of 23 refuses 24 and 24 refuses 23, by name, for all three shapes.
+#: 25 (build E's Task 6, 2026-11-21, which took 24 on its branch and became 25 at its merge after the
+#: rig readings build's 24; its design's §5.2 item 4, "the per-refresh reports feed
 #: telemetry"): **what the display showed** (`Telemetry.display`, a `DisplayRow`): the refresh, the
 #: surface format and whether it is the development window, as the run began on it; the refreshes it
 #: showed late in the last trial and in the session; the reports its ring lost before a boundary read
 #: them; and whether it is alive. `None` before any run. The build's later tasks add their fields to
-#: 24 before it is released. A reader of 23 refuses 24 and 24 refuses 23, by name, for all three
+#: 25 before it is released. A reader of 24 refuses 25 and 25 refuses 24, by name, for all three
 #: shapes.
-SCHEMA = 24
+SCHEMA = 25
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
 #: categorical setting's choices as segments, and a frame is re-encoded at every trial boundary, so
@@ -956,7 +969,7 @@ class StaircaseRow:
 
 @dataclass(frozen=True, slots=True)
 class DisplayRow:
-    """**What the display showed, for the console** (schema 24; build E's Task 6;
+    """**What the display showed, for the console** (schema 25; build E's Task 6;
     `taskd.Session.display_state`), read at each trial boundary, never in a frame: the display's
     refresh (millihertz), the surface format in use and whether it is the development window
     ("development: not timing-valid"), from its mode as the run began on it; the refreshes it showed
@@ -1139,6 +1152,12 @@ class Stranded:
     #: it. `False` for every session under `--root`, a demo service's own included, which holds up
     #: every open there, as any stranded session does.
     demo_folder: bool = False
+    #: **A demo's, wherever it was found** (schema 24; the rig readings design §3, §6): its
+    #: `config.json` carries `demo`, marked where `wlx taskd` marks each stranded demo it finds
+    #: (`service._demos_marked`, `service._demo_folder_split`, `Service._resume`), under a demo
+    #: service's `--root` as in a rig's demo folder; so `/health` never publishes a demo's animal or
+    #: its departure. `False` for a real session's, a real one astray in the demo folder included.
+    demo: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1187,6 +1206,12 @@ class Idle:
     #: `warning` of how a panel shows the set with it (`service.Service._define_color`). Cleared as a
     #: session opens, as the idle refusals are. Empty by default.
     controls: tuple = ()
+    #: **The offered animals' Nicknames** (schema 24; the rig readings design §4.2, §6): `(folder,
+    #: Nickname)` for each of `animals` whose folder holds a Nickname that is used
+    #: (`service.Service._nicknames`), in `animals`' order, so a page names each `ziggy (Ziggy
+    #: Stardust)`. Read once per housekeeping pass, never in a trial; empty by default, and for an
+    #: animal with none or with a file not used.
+    nicknames: tuple = ()
 
     @classmethod
     def of(
@@ -1205,11 +1230,12 @@ class Idle:
         demo: bool = False,
         gaze: bool = False,
         controls=(),
+        nicknames=(),
     ) -> "Idle":
         """One idle frame: the service's refusals and the link's, capped at
         `REFUSAL_HISTORY` and counted, as `Telemetry.of` caps a session's; and the last
         closed session's summary, the warnings an open asks to accept, whether the service is a
-        demo's and whether a demo can open here, as given."""
+        demo's and whether a demo can open here, and the offered animals' Nicknames, as given."""
         combined = tuple(refusals) + tuple(link.refused)
         kept = combined[-REFUSAL_HISTORY:]
         return cls(
@@ -1227,6 +1253,7 @@ class Idle:
             demo=demo,
             gaze=gaze,
             controls=tuple(controls)[-CONTROL_HISTORY:],
+            nicknames=tuple((folder, nickname) for folder, nickname in nicknames),
         )
 
 
@@ -1459,6 +1486,13 @@ class Telemetry:
     #: `session.performance`: the strip's session, task, run and block counts
     #: (session-levels spec §5).
     performance: Performance
+    #: **`welfare.left_cage_wall_at`: the recorded departure, the instant it is** (schema 24; the
+    #: rig readings design §2, §6), an amended one's amended instant, which bounds the session
+    #: (`welfare.amend_mark` records before `left_cage`). Read, never computed from
+    #: `out_of_cage_seconds`, which floating point could move across a second. `None` before a
+    #: departure and for a cage-side session, which has none; **kept after the return**, which
+    #: `returned_at` says, so `/health` publishes `out_since` from the two.
+    left_cage_at: float | None
     #: `welfare.returned_wall_at`: the recorded return, on the session's anchored clock,
     #: or `None` before it (spec §5). Read, as every welfare figure here is.
     returned_at: float | None
@@ -1468,6 +1502,11 @@ class Telemetry:
     resumed_at: float | None
     #: `session.spec.session_kind`: what the session is for (schema 15; engine spec §19.1).
     session_kind: str
+    #: **`session.spec.nickname`: the animal's Nickname** (schema 24; the rig readings design
+    #: §4.2), read from `nickname.txt` in its folder at the open, or `None` for none or a file not
+    #: used. The console shows it beside the animal ID (`animals.shown`); **it never leaves the rig**
+    #: as a key, and `/health` has no reading of it.
+    nickname: str | None
     #: `session.spec.calibration.id`: the color calibration colors are checked against, or
     #: `None` for a session given none, which neither `wlx taskd` nor `wlx run` does since
     #: XC-352's E1 (2026-10-11): the default stands in for a record that will not load.
@@ -1581,7 +1620,7 @@ class Telemetry:
     #: rig's word that a withdrawal was done: the page says "withdrawn" on this alone, never on a
     #: change waiting no more, which a change applied does too. `()` by default, and between runs.
     withdrawals: tuple = ()
-    #: **What the display showed** (schema 24; build E's Task 6; `taskd.Session.display_state`): a
+    #: **What the display showed** (schema 25; build E's Task 6; `taskd.Session.display_state`): a
     #: `DisplayRow`, or `None` before any run.
     display: "DisplayRow | None" = None
 
@@ -1758,6 +1797,10 @@ class Telemetry:
             # Session-levels spec §5: the session's own reading, and welfare's.
             performance=session.performance,
             returned_at=session.welfare.returned_wall_at,
+            # The rig readings build (schema 24): the departure as `welfare` holds it, read like
+            # the return beside it, and the Nickname the open read, a plain attribute of the spec.
+            left_cage_at=session.welfare.left_cage_wall_at,
+            nickname=session.spec.nickname,
             # XC-026 (schema 13): the session's own.
             resumed_at=session.resumed_at,
             # Engine build B (schema 15): the session's own.
@@ -1834,7 +1877,7 @@ class Telemetry:
             groups=tuple(GroupRow(*row) for row in session.groups),
             # The whole-build review's I1 (schema 23): the acts withdrawn, by command id.
             withdrawals=tuple(session.withdrawals),
-            # Build E's Task 6 (schema 24): what the display showed, read at this boundary.
+            # Build E's Task 6 (schema 25): what the display showed, read at this boundary.
             display=session.display_state,
         )
 
@@ -2060,6 +2103,8 @@ def encode(telemetry: Telemetry | Idle | Drawn) -> bytes:
                     {
                         "session_id": s.session_id, "subject": s.subject, "left_at": s.left_at,
                         "resumable": s.resumable, "why": s.why, "demo_folder": s.demo_folder,
+                        # A demo's, wherever it was found (schema 24).
+                        "demo": s.demo,
                     }
                     for s in telemetry.stranded
                 ],
@@ -2080,6 +2125,8 @@ def encode(telemetry: Telemetry | Idle | Drawn) -> bytes:
                      "said": c.said}
                     for c in telemetry.controls
                 ],
+                # The offered animals' Nicknames, each `[folder, Nickname]` (schema 24).
+                "nicknames": [[folder, nickname] for folder, nickname in telemetry.nicknames],
             },
             use_bin_type=True,
         )
@@ -2118,7 +2165,7 @@ _SUGGESTION_FIELDS = ("change", "move", "block", "to", "correct", "of", "at_hard
 _MEMBER_FIELDS = tuple(f.name for f in fields(PoolMember))
 _STAIRCASE_FIELDS = tuple(f.name for f in fields(StaircaseRow))
 _BARS_FIELDS = tuple(f.name for f in fields(Bars))
-#: The fields of the display's row on the wire (`DisplayRow`; schema 24), every one, nothing more.
+#: The fields of the display's row on the wire (`DisplayRow`; schema 25), every one, nothing more.
 _DISPLAY_FIELDS = tuple(f.name for f in fields(DisplayRow))
 
 
@@ -2307,7 +2354,10 @@ def _telemetry_out(telemetry: Telemetry) -> dict:
                    for group in telemetry.groups],
         # The acts withdrawn, by command id (schema 23; the whole-build review's I1).
         "withdrawals": list(telemetry.withdrawals),
-        # What the display showed (schema 24; build E's Task 6).
+        # The departure's instant and the Nickname (schema 24; the rig readings build).
+        "left_cage_at": telemetry.left_cage_at,
+        "nickname": telemetry.nickname,
+        # What the display showed (schema 25; build E's Task 6).
         "display": (None if telemetry.display is None
                     else {name: getattr(telemetry.display, name) for name in _DISPLAY_FIELDS}),
     }
@@ -2509,6 +2559,7 @@ def _idle_from(data: dict) -> Idle:
             Stranded(
                 session_id=s["session_id"], subject=s["subject"], left_at=s["left_at"],
                 resumable=s["resumable"], why=s["why"], demo_folder=_flag(s["demo_folder"]),
+                demo=_flag(s["demo"]),
             )
             for s in data["stranded"]
         ),
@@ -2525,6 +2576,7 @@ def _idle_from(data: dict) -> Idle:
             Control(**{**c, "by": None if c["by"] is None else actors.from_map(c["by"])})
             for c in data["controls"]
         ),
+        nicknames=_nicknames_in(data["nicknames"]),
     )
 
 
@@ -2608,6 +2660,33 @@ def _flag(value: object) -> bool:
     return value
 
 
+def _instant_or_none(value: object) -> float | None:
+    """A wire instant that may be absent (`Telemetry.left_cage_at`; schema 24): `None`, or a
+    number that is not a bool, or a malformed frame (`TypeError`, which `decode` makes a
+    `FrameError`). **Not held finite here**: `/health` leaves `out_since` absent for an instant
+    that is not finite or cannot be placed, and still answers (the rig readings design §2), so the
+    frame beside it is shown rather than refused whole."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"an instant is a number or null, not {value!r}")
+    return float(value)
+
+
+def _nicknames_in(value: object) -> tuple:
+    """**The offered animals' Nicknames off the wire** (`Idle.nicknames`; schema 24): a list of
+    two-item lists, each a folder and its Nickname, both strings, as a tuple of pairs; anything else
+    a malformed frame (`TypeError`, which `decode` makes a `FrameError`)."""
+    if not isinstance(value, list):
+        raise TypeError(f"the Nicknames are a list of [folder, Nickname] pairs, not {value!r}")
+    pairs = []
+    for pair in value:
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise TypeError(f"a Nickname is a [folder, Nickname] pair, not {pair!r}")
+        pairs.append((_word_of(pair[0]), _word_of(pair[1])))
+    return tuple(pairs)
+
+
 def _destination(value: object) -> str:
     """A staged hand-back's destination on the wire (`Staged.to`): one of the words the rig says,
     or empty; anything else is a malformed frame (`TypeError`, which `decode` makes a
@@ -2635,7 +2714,7 @@ def _staircase_in(data: dict | None) -> StaircaseRow | None:
 
 
 def _display_in(data: object) -> DisplayRow | None:
-    """The display's row off the wire (schema 24), each field checked by its kind: exactly its
+    """The display's row off the wire (schema 25), each field checked by its kind: exactly its
     fields, the counts whole numbers 0 or above, the refresh above 0, the format a word and the two
     flags bools; anything else a malformed frame (`TypeError`)."""
     if data is None:
@@ -2818,6 +2897,8 @@ def _telemetry_from(data: dict) -> Telemetry:
         full_task=_flag(data["full_task"]),
         groups=_groups_in(data["groups"]),
         withdrawals=_cids_of(data["withdrawals"]),
+        left_cage_at=_instant_or_none(data["left_cage_at"]),
+        nickname=None if data["nickname"] is None else _word_of(data["nickname"]),
         display=_display_in(data["display"]),
     )
 
@@ -4734,6 +4815,34 @@ def _release(ctx, sockets) -> None:
 #: longer than this still loses the reply. Closing that is the console's side, XC-429.
 REPLY_GRACE_S = 0.1
 
+#: How long `ZmqLink.close` lets the frames its PUB socket has not yet sent go on to a
+#: console, at most (main's nightly CI, 2026-11-17 to 2026-11-20). **The last frame a
+#: session publishes is the one that says how it ended**, its `stop_kind` and
+#: `stopped_because`, and `wlx run` closes its link right after it. Closed with
+#: `linger=0`, the PUB threw away whatever libzmq's I/O thread had not yet written to the
+#: connection: "Pending messages shall be discarded immediately after a call to ...
+#: zmq_close()" (zmq_setsockopt(3), `ZMQ_LINGER`, libzmq.readthedocs.io, read
+#: 2026-11-20). So a console could be left showing a session still running that had
+#: ended on its out-of-cage limit, as two `wlx serve` end-to-end tests did on CI. Only a
+#: close with no reply in the last `REPLY_GRACE_S` lost it, since that grace held the PUB
+#: open too: a session that ends on a limit, a scheduled clock time or fluid total, never
+#: on a stop pressed just before.
+#:
+#: **A bound, not a wait**: "Positive values specify an upper bound for the linger period
+#: in milliseconds ... `zmq_ctx_term()` shall block until either all pending messages have
+#: been sent to a peer, or the linger period expires" (the same page), so a close with
+#: nothing queued, or with no console subscribed, returns as soon as it would have. It
+#: waits the whole bound only for a console connected and not reading, which then misses
+#: the frame, as it would have; and a console so far behind that the connection's
+#: buffers are full can still lose the tail, since libzmq holds the connection until its
+#: queue is taken, not written (`docs/pitfalls.md` P31). A whole second is chosen as a
+#: bound, not from a measurement of a rig: in six two-CPU Linux containers on one loaded development host
+#: (2026-11-20), the end-to-end tests that lost the frame lost it in 7 of 960 runs at
+#: `linger=0` and in none of 1,920 with this bound (counts, not a measurement of this system's
+#: timing). Only `close` lingers: the finalizer keeps `linger=0`, since it may run inside
+#: the cyclic collector (`_release`).
+PUBLISH_LINGER_S = 1.0
+
 
 class ZmqLink:
     """The `taskd` side of the console link, live on a real socket (S9a §7:
@@ -4875,8 +4984,9 @@ class ZmqLink:
             self._pub = self._ctx.socket(zmq.PUB)
             self._sockets.append(self._pub)
             # LINGER=0 from creation, not only passed at close time: whenever this
-            # socket is closed -- by close(), or by the finalizer above -- it cannot
-            # block flushing a queued message, regardless of which path closed it.
+            # socket is closed by the finalizer above, it cannot block flushing a
+            # queued message. `close()` alone gives it a bounded linger, so the frames
+            # published before it still go out (`PUBLISH_LINGER_S`).
             self._pub.setsockopt(zmq.LINGER, 0)
             self._pub.bind(pub_endpoint)
             self.pub_endpoint = self._pub.getsockopt_string(zmq.LAST_ENDPOINT)
@@ -4968,7 +5078,10 @@ class ZmqLink:
         PUB drops rather than blocks, because latest-wins telemetry must never stall
         a frame"): sent with `zmq.DONTWAIT`, and a full send queue -- `zmq.Again` --
         is swallowed rather than raised. The next boundary's frame supersedes this
-        one regardless, so losing it costs nothing a working console would notice."""
+        one regardless, so losing it costs nothing a working console would notice.
+        **Except the last, which nothing supersedes**: it says how the session ended,
+        and `close` lets it go on to a console rather than discard it
+        (`PUBLISH_LINGER_S`)."""
         import zmq
 
         try:
@@ -5163,7 +5276,12 @@ class ZmqLink:
         nothing. An interruption during the wait still releases, in the `finally`, and
         leaves the finalizer armed, as below.
 
-        Runs `_release`: each socket is closed with `linger=0`, then
+        **Then it closes the PUB socket with a linger of `PUBLISH_LINGER_S`**, so the
+        frames it has published and not yet sent, the last of which says how the session
+        ended, still reach a console (main's nightly CI, 2026-11-20); the context's
+        termination waits for them, at most that long. Only on this path, as the grace.
+
+        Runs `_release`: each socket still open is closed with `linger=0`, then
         `Context.destroy(linger=0)` terminates the context. Then it detaches this
         link's finalizer, so the finalizer never runs `_release` again. A second call
         runs `_release` again, and that does nothing: it skips closed sockets, and
@@ -5245,7 +5363,18 @@ class ZmqLink:
                     # Clamped: on a clock stepped back, `left` could be anything.
                     time.sleep(min(left, REPLY_GRACE_S))
         finally:
-            _release(self._ctx, self._sockets)
+            try:
+                # **The frames already published go on first** (`PUBLISH_LINGER_S`): the
+                # last says how the session ended. Closed here with a linger, so the
+                # `destroy` in `_release` skips it and its `term` waits, at most that
+                # long, for the connection to take them (pitfall P31 has what that does
+                # not cover). `getattr`: a constructor that failed before its PUB
+                # existed closes through here too.
+                pub = getattr(self, "_pub", None)
+                if pub is not None and not pub.closed:
+                    pub.close(linger=round(PUBLISH_LINGER_S * 1000))
+            finally:
+                _release(self._ctx, self._sockets)
         self._finalizer.detach()
 
     def __enter__(self) -> "ZmqLink":

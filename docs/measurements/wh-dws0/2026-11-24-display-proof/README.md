@@ -18,7 +18,7 @@ named.
   `driver_version` 2580660800, as the files print it, XC-571), Vulkan 1.4.351, Fedora 44.
 - **The Samsung Odyssey G8 on DP-0**, the PI's desktop monitor, at 3840 × 2160 and 120.000 Hz,
   format `A2B10G10R10_UNORM_PACK32` (10 bits, no dither), copied from the drawer's image (no blit).
-  **Not the rig's panel**: the ASUS PG27UCDM at 240 Hz waits for the January rig (XC-564).
+  **Not the rig's panel**: the ASUS PG27UCDM at 240 Hz waits for the January rig (XC-586).
 - `direct`: a display-plane surface through `VK_KHR_display`, no compositor, FIFO, 2 images,
   paced by `VK_EXT_present_timing` (absolute target times, the SWAPCHAIN_LOCAL time domain calibrated
   to CLOCK_MONOTONIC) — each run's `display.jsonl` first line.
@@ -35,7 +35,7 @@ named.
 The PI, 2026-11-24 in the UI, "**Lock the clocks**": before the runs he typed
 `sudo nvidia-smi -lgc 2715,2715` (graphics clock 2715 MHz, min = max), and `sudo nvidia-smi -rgc`
 after them. Without a lock the driver steps a lightly loaded GPU down from P0 within seconds, and the
-draw slows with it (pitfall P30). The proof sampled the clocks read-only beside the run
+draw slows with it (pitfall P32). The proof sampled the clocks read-only beside the run
 (`nvidia-smi --query-gpu=timestamp,name,pstate,clocks.gr,clocks.mem --format=csv,noheader,nounits
 -lms 100`, `nvidia-smi.csv`, placed on CLOCK_MONOTONIC in `clocks.csv`). `summary.txt`: "clocks:
 HELD at the lock 2715-2715 MHz; 610 samples over the session ... graphics 2715-2715 MHz, memory
@@ -53,7 +53,7 @@ The PI was not at the console. He typed each command in his own terminal as one 
 2. First light was refused, "cannot take the display: vkCreateSwapchainKHR:
    ERROR_INITIALIZATION_FAILED" (`first-light/20261124T154200Z/`, not committed: refusals only),
    because the cards' device nodes (`/dev/dri/card0`, `card1`: root:video 0660) give the seat's own
-   login an ACL and an SSH login none (pitfall P33, XC-575). He gave the SSH user an ACL on both
+   login an ACL and an SSH login none (pitfall P35, XC-575). He gave the SSH user an ACL on both
    cards (`sudo setfacl -m u:...:rw /dev/dri/card0 /dev/dri/card1`).
 3. One run then took the output (`first-light/20261124T154414Z/`, present timing); taking it removed
    card1's ACL entry, so the next was refused again (that folder's no-present-timing run and

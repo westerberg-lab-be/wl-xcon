@@ -617,14 +617,21 @@ class SessionSpec:
     #: and C8; `warnlist.of_setup`): the nominal half-IPD for an animal with no settings file,
     #: another animal's settings, a half-IPD outside the drawn optics; and a resumed session's
     #: calibration, when it is not the one it opened on (`Service._resume`; the
-    #: warnings-over-refusals review's I2). A `wlx taskd` run's pre-flight lists them
-    #: (`Service._preflight`), accepted once a session.
+    #: warnings-over-refusals review's I2); and the animal's names, a folder that gives no animal
+    #: ID, two that give one, a Nickname file not used (`warnlist.of_animal`; the rig readings
+    #: design §4). A `wlx taskd` run's pre-flight lists them (`Service._preflight`), accepted once
+    #: a session.
     setup_warnings: tuple = ()
     #: **A demo session's record of what it is** (`Demo`; demo mode §3.7), or `None` for every
     #: other session: `config.json` carries it as `"demo"` only then, and every frame says so.
     #: Given by `wlx taskd`'s demo path alone (`Service._build`), which also gives the session
     #: its mouse (`Session.run_world`).
     demo: Demo | None = None
+    #: **The animal's Nickname** (the rig readings design §4.2; `animals.read_nickname`), read from
+    #: `nickname.txt` beside its bounds.py at the open (`Service._build`, an open's and a resume's)
+    #: or beside `wlx run --bounds` in a folder named as its `--subject`; `None` for none. Shown
+    #: beside the animal ID on a console, **never recorded and never sent off the rig as a key**.
+    nickname: str | None = None
     #: Rates per second, not per frame (S9/simulate). Roughly: acquires fixation
     #: within a few hundred ms, saccades to a target at a plausible latency, and
     #: breaks fixation about once every twenty seconds of holding.
@@ -1687,7 +1694,7 @@ class Session:
     _reports: object = field(init=False, default=None, repr=False)
     #: **The refreshes the display showed late** (`shm.LATE`) in the last trial and in the session,
     #: and those whose reports the ring wrote over before the boundary read them (a trial longer than
-    #: the ring), so a lost count never reads as none late (telemetry schema 24; `display_state`).
+    #: the ring), so a lost count never reads as none late (telemetry schema 25; `display_state`).
     _late_last_trial: int = field(init=False, default=0, repr=False)
     _late_session: int = field(init=False, default=0, repr=False)
     _unread_last_trial: int = field(init=False, default=0, repr=False)
@@ -2763,7 +2770,8 @@ class Session:
         `shaping` `"full"`, the full task's block too** (`_full_judged`), its pool's value over
         the values. **Once per
         distinct set of values**; a finding met in several places is listed once, naming the
-        first. Before a run has a plan, the session's own values alone, naming none."""
+        first. Before a run has a plan, the session's own values alone, naming none. Timings are
+        counted in this session's frames (`SessionSpec.frame_period`; XC-505's warning)."""
         task, declared = self._task, self._declared
         turned = variation.directions(task)
 
@@ -2822,7 +2830,8 @@ class Session:
             for finding in laid_out(task, these, allocation=self.allocation,
                                     geometry=self.spec.geometry,
                                     calibration=self.spec.calibration,
-                                    deployment=self.spec.deployment, fixed=fixed):
+                                    deployment=self.spec.deployment, fixed=fixed,
+                                    frame_period=self.spec.frame_period):
                 if any(_among(finding, [one]) for one, _ in found):
                     continue
                 found.append((finding, where))
@@ -4259,7 +4268,7 @@ class Session:
 
     @property
     def display_state(self) -> "_link.DisplayRow | None":
-        """**What telemetry says of the display** (schema 24; build E's Task 6; the design's §5.2
+        """**What telemetry says of the display** (schema 25; build E's Task 6; the design's §5.2
         item 4): the refresh, format and whether it is the development window, from its mode as the
         run began on it; the refreshes it showed late in the last trial and in the session, and the
         reports lost before the boundary read them, the frames it never took (`missed_*`, the
@@ -7809,7 +7818,8 @@ class Session:
         task = _load_task(Path(run.task))
         findings = check_task(task, self.allocation, geometry=self.spec.geometry,
                               calibration=self.spec.calibration,
-                              deployment=self.spec.deployment)
+                              deployment=self.spec.deployment,
+                              frame_period=self.spec.frame_period)
         # **By the session's kind** (engine spec §19.2): a warning outside its kinds refuses,
         # here too, as the backstop for a caller that took no pre-flight.
         blocking = [f for f in findings if f.refuses(self.spec.session_kind)]

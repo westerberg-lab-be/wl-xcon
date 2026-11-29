@@ -13,7 +13,7 @@
 # kernel gives the output back when the program ends.
 #
 # Its children are stopped by their own PIDs however it ends (Ctrl+C, SIGTERM, SIGHUP: a trap), never
-# by a pattern (pitfall P34): the display with SIGINT, as Ctrl+C, so it releases the output, and the
+# by a pattern (pitfall P36): the display with SIGINT, as Ctrl+C, so it releases the output, and the
 # peer with SIGTERM. The peer is told the display's PID, so a display that dies before its region
 # ends the wait at once, and a run that answered no tick says so ("no first light"), the display's
 # stderr printed after it.

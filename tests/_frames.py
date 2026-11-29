@@ -23,6 +23,10 @@ as many trials as presentations, no aid on, no rule, and no block past its targe
 no source, conditions, draw or numbers: a test that wants them asks for them by name. Schema 20's
 `suggestion` and `widen` are `None`, their defaults: the rig suggests nothing; and its `staircase`,
 `bars` and `pool` too (the trainer's panel): no staircase, no confirmed progression, no pool.
+Schema 24's `left_cage_at` is the departure `out_of_cage_seconds` measures from, 5025 s before
+`wall_at`; its `nickname` is `None`, like `paused_at`: an animal with no Nickname, named by its ID
+alone, so a test that wants one asks for it by name. The idle frame's `nicknames` are none, and no
+stranded entry is a demo's (`Stranded.demo`'s default).
 """
 
 from __future__ import annotations
@@ -102,9 +106,11 @@ def frame(**overrides) -> Telemetry:
             block_in_session=27,
             block_type="near",
         ),
+        left_cage_at=1_699_995_016.5,
         returned_at=None,
         resumed_at=None,
         session_kind="training",
+        nickname=None,
         calibration="srgb-standard",
         warnings=(
             WarningRow("default calibration", "the sRGB standard's", SESSION_KINDS, Box("jake"), 1_699_999_000.0),

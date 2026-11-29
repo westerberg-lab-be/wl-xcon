@@ -40,7 +40,7 @@
 //!
 //! **The card's output table** (its hardware gamma ramp) is reported "unchecked": Vulkan has no
 //! call to set or read it, and DRM's `GAMMA_LUT` is set through the DRM master the driver holds
-//! while it drives the output (UNVERIFIED that it is identity on wh-dws0; XC-557).
+//! while it drives the output (UNVERIFIED that it is identity on wh-dws0; XC-580).
 //!
 //! `--dry-run` takes nothing: the output's format is read from a surface made on it (which does not
 //! take it), one frame of `--input` (as `offscreen` reads it) is drawn by the drawer, copied into an

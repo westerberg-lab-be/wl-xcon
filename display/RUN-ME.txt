@@ -167,7 +167,7 @@ for his password through it). The controller runs the scripts from the Mac over
 - An SSH login has no seat's device access. The cards' device nodes, /dev/dri/card0 and card1, are
   root:video 0660, and logind gives the seat's own login an ACL on them, never an SSH one. Without
   either, `direct` is refused with "cannot take the display: vkCreateSwapchainKHR:
-  ERROR_INITIALIZATION_FAILED", the same sentence as a held output (pitfall P33, XC-575).
+  ERROR_INITIALIZATION_FAILED", the same sentence as a held output (pitfall P35, XC-575).
   (/dev/dri/renderD* are 0666 already: the off-screen tests never needed this.)
 - A manual ACL does not last: taking the output removed card1's ACL entry after one run, so the next
   was refused again. The `video` group lasts. Each `ssh` command is a fresh login, so the group
@@ -195,7 +195,7 @@ for his password through it). The controller runs the scripts from the Mac over
    process exited (exit N): ...; no proof" (or "no first light"), and stops its sampler (XC-574).
    To stop a script early, kill it by the PID `pgrep -f` prints from the Mac side's own shell,
    never `ssh wh-dws0 'pkill -f ...'`: the remote shell's own command line holds the pattern and is
-   killed with it (pitfall P34).
+   killed with it (pitfall P36).
 
 3. THE PI, THE AFTER-COMMAND, once the controller says the runs are done and copied (it undoes
    step 1; the setfacl part matters only if a manual ACL was set, and may say card1 has no such

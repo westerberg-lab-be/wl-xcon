@@ -749,7 +749,7 @@ class Clocks:
             self.note = f"nvidia-smi did not start: {failed}"
 
     def stop(self) -> None:
-        """The sampler ended, by its own process (never by a pattern, pitfall P34)."""
+        """The sampler ended, by its own process (never by a pattern, pitfall P36)."""
         if self.proc is None:
             return
         if self.proc.poll() is None:

@@ -27,7 +27,7 @@
 # (wh-dws0's copy has no .git).
 #
 # The tool is stopped by its own PID however this script ends (Ctrl+C, SIGTERM, SIGHUP: a trap sends
-# it SIGTERM, never a pattern, pitfall P34), and it stops its display and its nvidia-smi sampler
+# it SIGTERM, never a pattern, pitfall P36), and it stops its display and its nvidia-smi sampler
 # itself (tools/display_proof.py: its `finally`, and on Linux the kernel's PR_SET_PDEATHSIG for a tool
 # killed outright). A run whose display dies ends at once as "the display process exited (exit N):
 # ...; no proof", the first line of its summary.txt (XC-574).

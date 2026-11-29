@@ -34,11 +34,13 @@ the moment it becomes someone's active job. Review this file at every milestone 
 | **P27** | **An answer read from absence** | Medium | A page says an outcome only on the rig's word for it -- a refusal carrying the act's command id, the act's id in `Telemetry.withdrawals` -- never because something stopped being on the frame, which a change applied does too; and an act answered *sent* the rig never answers is let go after a bound, saying so. Each end of the withdraw button passed its tests while the run loop read every press after the boundary had applied its change (the console interface rework's whole-build review, C1 and I1): test a two-ended feature through `Session.run` with the press a frame later, as a page makes it |
 | **P28** | **A zero wait that lasts a frame** | Medium | A state whose wait is 0 lasted a frame, so the pop-out's array and its go fell a frame apart at `go_delay` 0; a zero wait is now passed on the frame its entering edge is taken (TSK-78) |
 | **P29** | **A rule for a stream applied to a coincidence** | Medium | A rule keyed on how close two reports arrive says whether they *are* the regular stream it was made for, not only whether these two came close: a flick's report the frame after a still pointer's was taken as a one-a-frame report, in one frame, a jump no saccade detector confirms -- see expanded note |
-| **P30** | **A GPU idle most of each frame is clocked down by its driver, so a short run passes by luck** | **High** | The proof runs at least 60 s with the GPU's graphics clocks locked (`nvidia-smi -lgc`, the PI, 2026-11-24) and samples the P-state and clocks beside the run; a run whose clock left the lock is no proof, whatever its numbers; on the rig the lock is a boot setting (XC-561) -- see expanded note |
-| **P31** | **`tracemalloc` on Python 3.14 reads an int freelist as an allocation** | Medium | An allocation test starts tracing before it builds what it measures, warms up traced and collects before each snapshot; the rig's Python is tested on wh-dws0 until CI has a 3.14 leg (XC-558) -- see expanded note |
-| **P32** | **A virtual machine on a loaded Mac is no timing machine** | Medium | OrbStack's Linux checks correctness only; a timing test runs on wh-dws0 (`WLX_DISPLAY_HOST=wh-dws0 tools/display_remote.sh`), and a strict rate test that fails under load is never loosened to pass -- see expanded note |
-| **P33** | **An SSH login has no seat's device access** | Medium | A program that takes an output needs the cards' device nodes, which logind grants the seat's own login (an ACL) and not an SSH one; give the user lasting access (the `video` group) before a remote sitting, and on the rig in its boot unit (XC-563) -- see expanded note |
-| **P34** | **`pkill -f` over SSH kills its own shell** | Low | A remote `pkill -f PATTERN` matches the remote shell whose command line holds the pattern; kill by a recorded PID, or a pattern that cannot match itself (`[w]lx-display`) -- see expanded note |
+| **P30** | **A subset is not the suite** | **High** | A test that passes in file order can fail on its own, and one that fails on its own can pass in file order. A selected catch is confirmed on the unbroken code, so a quick catch fails with the mutant and passes without it, in the same selected order; every other outcome runs the full suite (`tools/mutate.py --map`). That is all it guarantees: a test whose catch the full order masks is a leaky test, which the full suite would not flag either, and through it a quick catch can be a mutant the full suite calls a survivor. The PI accepted that (2026-11-22, "Accept, and look for leaks"): a mutant that falls through has each selected test's two results compared, and a test that disagrees is listed under `QUICK AND FULL DISAGREE`, to fix (XC-556) |
+| **P31** | **The last message of a lossy stream, thrown away at the close** | Medium | "Latest wins, the next frame supersedes it" is true of every frame but the last, so the close of a stream says what becomes of what is still queued: `ZmqLink.close` closes its PUB with a bounded linger (`PUBLISH_LINGER_S`), not `linger=0`, so the frame that says how a session ended reaches the console; and a test helper that holds a socket open (a grace) is asked which paths it does not cover -- see expanded note |
+| **P32** | **A GPU idle most of each frame is clocked down by its driver, so a short run passes by luck** | **High** | The proof runs at least 60 s with the GPU's graphics clocks locked (`nvidia-smi -lgc`, the PI, 2026-11-24) and samples the P-state and clocks beside the run; a run whose clock left the lock is no proof, whatever its numbers; on the rig the lock is a boot setting (XC-583) -- see expanded note |
+| **P33** | **`tracemalloc` on Python 3.14 reads an int freelist as an allocation** | Medium | An allocation test starts tracing before it builds what it measures, warms up traced and collects before each snapshot; the rig's Python is tested on wh-dws0 until CI has a 3.14 leg (XC-581) -- see expanded note |
+| **P34** | **A virtual machine on a loaded Mac is no timing machine** | Medium | OrbStack's Linux checks correctness only; a timing test runs on wh-dws0 (`WLX_DISPLAY_HOST=wh-dws0 tools/display_remote.sh`), and a strict rate test that fails under load is never loosened to pass -- see expanded note |
+| **P35** | **An SSH login has no seat's device access** | Medium | A program that takes an output needs the cards' device nodes, which logind grants the seat's own login (an ACL) and not an SSH one; give the user lasting access (the `video` group) before a remote sitting, and on the rig in its boot unit (XC-585) -- see expanded note |
+| **P36** | **`pkill -f` over SSH kills its own shell** | Low | A remote `pkill -f PATTERN` matches the remote shell whose command line holds the pattern; kill by a recorded PID, or a pattern that cannot match itself (`[w]lx-display`) -- see expanded note |
 
 ## Expanded notes
 
@@ -448,30 +450,57 @@ frame since the eye was found (`pointer.Source._adopt`); `tests/test_pointer.py`
 `test_a_flick_reported_the_frame_after_a_still_pointers_report_is_still_a_saccade`. When a test flakes only
 under load, read what the system saw on the failing frame before deciding the test is what is wrong.
 
-**P30 — A GPU idle most of each frame is clocked down by its driver, so a short run passes by luck.** Build E's
-headless rehearsals of the desktop proof on wh-dws0 (RTX 4080 SUPER, driver 615.71.09; Task 10, 2026-11-24) gave
-1200-refresh runs at 120 Hz whose share of frames inside 4.17 ms differed with nothing changed between them. The
-investigation that followed (off-screen, the clocks unlocked, read-only `nvidia-smi` samples beside each run;
-committed in `docs/measurements/wh-dws0/2026-11-24-gpu-clocks/`, whose README quotes each finding below from its
-file) found the cause: at 120 Hz our drawer leaves the GPU idle most of each frame, and the NVIDIA driver steps it
-from P0 down through P3 and P5 to P8 over seconds, then holds it there; the draw lengthens as the clock falls (its
-time tracks 1/clock closely), and the GPU falls back to P8 soon after a run ends, so a warm GPU does not carry over
-to the next run. Three 1200-refresh runs there, nothing changed between them, read 97.776%, 91.501% and 87.609%
-against the proof's 99.9%: a run that short ends partway down the slope, and how much of it falls after the
-descent decides its result. At 500 Hz the GPU held P0 for the whole 25 s run; at 120 Hz a 60 s run settled in P8.
-A session lasts hours: it would settle in P8.
+**P31 — The last message of a lossy stream, thrown away at the close.** Telemetry is lossy by
+design (S9a §9): `ZmqLink.publish` never blocks, and a frame lost costs nothing because the next
+boundary's supersedes it. The last frame a session publishes has no next: it is the one that says
+how the session ended. `wlx run` closes its link right after it, and the PUB socket was closed with
+`linger=0`, which discards whatever libzmq's I/O thread has not yet written to the connection
+("Pending messages shall be discarded immediately", zmq_setsockopt(3), `ZMQ_LINGER`, read
+2026-11-20). On a loaded runner, where that thread had not run in time, the console was left
+holding a frame of a session still running, for one that had ended on its out-of-cage limit or a
+scheduled stop: main's nightly CI failed so on four nights (2026-11-17 to 2026-11-20, run
+`44731148524` the last), in `wlx serve`'s end-to-end tests of the limit and of a clock-time stop,
+each saying "wlx run had ended, exit code 0" with `stop_kind` `None` on the console. Reproduced in
+six two-CPU Linux containers on one loaded development host: 7 of 960 runs of those tests (the
+limit 4 of 240, a fluid-total stop 2, a clock-time stop 1, a trial-count stop none), and none of
+1,920 with the fix below. **The pattern named the cause before any probe did**: a session stopped by a command just before its close never
+lost the frame, because XC-429's reply grace (`REPLY_GRACE_S`) held every socket open, the PUB too,
+for 100 ms after the last reply; only the endings no command precedes lost it. So the grace had
+been masking this in every operator-stop test, and the tests that could see it were the ones that
+flaked. Mitigation: `close` closes the PUB with a linger bounded by `PUBLISH_LINGER_S` (the
+finalizer keeps `linger=0`, since it may run in the cyclic collector), and
+`test_the_frames_published_just_before_close_reach_the_console` publishes a burst and closes at
+once, twenty rounds over: with the linger undone it failed in all 30 of its runs in those
+containers, by its 17th round at the latest, and with it passed 300 of 300. **What the
+linger does not do**, read in libzmq 4.3.5's `src/session_base.cpp`: it holds the connection until
+the socket's queue has been taken by the connection's engine, not until the engine has written it,
+so a console so far behind that the connection's buffers are full still loses the tail (an unrecorded probe, not in `tools/`,
+with the console's socket made to hold one message lost the last of 160 frames of 64 KB with a 10 s
+linger). A console that reads keeps up; the record, not the console, is the session's truth.
+
+**P32 — A GPU idle most of each frame is clocked down by its driver, so a short run passes by luck.** Build E's
+headless rehearsals of the desktop proof on wh-dws0 (RTX 4080 SUPER, driver 615.71.09; Task 10, 2026-11-24) led
+to an investigation (off-screen, the clocks unlocked, read-only `nvidia-smi` samples beside each run; committed in
+`docs/measurements/wh-dws0/2026-11-24-gpu-clocks/`, whose README quotes each finding below from its file). In it,
+three 1200-refresh runs at 120 Hz, nothing changed between them, had 97.776%, 91.501% and 87.609% of frames' work
+inside 4.17 ms (r1, r2a, r2b), against the proof's 99.9%. At 120 Hz our drawer leaves the GPU idle most of each
+frame: in r1 the NVIDIA driver stepped it from P0 down through P3 to P5 within 9 s, and a 60 s run (r4) drew most
+of its refreshes in P8; the draw lengthened as the clock fell (r1: its time against 1/clock, Pearson r 0.931); and
+r2b, started straight after r2a, read P8 before its start, so a warm GPU did not carry over to the next run. A run
+that short ends partway down the slope, and how much of it falls after the descent decides its result. At 500 Hz
+the GPU held P0 for the whole 25 s run (r3). No run measured was as long as a session, which lasts hours.
 Mitigation (the PI, 2026-11-24, in the UI): **"Lock the clocks"** -- the graphics clock is locked with
 `nvidia-smi -lgc` for the proof and for sessions (root; it lasts until a reboot or `-rgc`; on wh-dws0 typed at the
-sitting, `display/RUN-ME.txt`; on the rig a boot setting, XC-561), and **"At least 60 seconds"** -- the proof runs
+sitting, `display/RUN-ME.txt`; on the rig a boot setting, XC-583), and **"At least 60 seconds"** -- the proof runs
 at least 60 s (7200 refreshes at 120 Hz), its pass mark unchanged; the proof samples the P-state and the clocks
 beside the run (`tools/display_proof.py`'s `clocks.csv`) and a run whose graphics clock left the lock in any sample
 is "not a valid proof, whatever its numbers". At the PI's sitting of 2026-11-24 the proof on `direct` passed with
 the lock held in every sample, while the P-state and the memory clock still moved (its `clocks.csv`, in
 `docs/measurements/wh-dws0/2026-11-24-display-proof/`): the lock holds the graphics clock only. Nothing tells a session the lock is
-off yet (XC-562). A timing run on a
+off yet (XC-584). A timing run on a
 GPU is as long as the thing it stands for, or it samples the driver's mood, not the program.
 
-**P31 — `tracemalloc` on Python 3.14 reads an int freelist as an allocation.** Build E's display client is held
+**P33 — `tracemalloc` on Python 3.14 reads an int freelist as an allocation.** Build E's display client is held
 allocation-free per frame by `tracemalloc` peaks (`tests/test_display_client.py`'s `_peaks`). The test passed on the
 Mac's 3.13 and failed on wh-dws0's 3.14.8 (Fedora 44's), one 32-byte block kept, though
 nothing was allocated per frame. Since 3.14 small ints come from a freelist (CPython v3.14.0's
@@ -486,10 +515,10 @@ the peak over 200 either way); the hot-path rule's "no allocation" is held as fa
 many threads (numpy's) released its `flock` only after it was reaped (by how long, not measured), so a test that
 attached the moment `wait()` returned was refused; the test now retries for up to 2 s, only on that refusal. CI runs 3.11 to
 3.13, so only `tools/display_remote.sh` on wh-dws0 catches a regression of either until CI has a 3.14 leg
-(XC-558). Test on every interpreter and kernel the rig may run, not only the one on the desk; which Python the rig
+(XC-581). Test on every interpreter and kernel the rig may run, not only the one on the desk; which Python the rig
 runs is chosen at its bring-up (the task PC is to run Ubuntu 24.04, architecture.md's Platform).
 
-**P32 — A virtual machine on a loaded Mac is no timing machine.** Build E's Linux tests ran first on an OrbStack
+**P34 — A virtual machine on a loaded Mac is no timing machine.** Build E's Linux tests ran first on an OrbStack
 machine on the Mac (amd64 under Rosetta, lavapipe's software Vulkan), standing in for wh-dws0 while the PI's desktop
 was off limits. Its correctness results held up (every GPU match later passed on NVIDIA too), but its strict 240 Hz
 pacing tests failed whenever other programs loaded the Mac (Tasks 5 to 7b: one late frame of hundreds, a missed
@@ -501,7 +530,7 @@ under load is never loosened to pass: the 500 Hz stretch alone is reported, not 
 When a timing test fails only under load, move it to a machine that is not shared before deciding the test or the
 code is what is wrong.
 
-**P33 — An SSH login has no seat's device access.** `wlx-display direct` takes an output through
+**P35 — An SSH login has no seat's device access.** `wlx-display direct` takes an output through
 `VK_KHR_display`, which opens the cards' device nodes (`/dev/dri/card*`). On Fedora, logind gives those to the
 login that holds the seat, by an ACL on each node (the uaccess tag), not to an SSH login. At the PI's remote sitting
 on wh-dws0 (2026-11-24, the build's ledger) the first `direct` run, the login screen already stopped, was refused with
@@ -511,9 +540,9 @@ cards (`setfacl`), and after one run taking the output had reset one card's ACL,
 he added the user to the `video` group for the sitting instead. The mechanism by which the ACL was reset is
 UNVERIFIED (logind's, presumably, as the seat changed hands). Mitigation: a remote sitting gives the user lasting
 access (the `video` group) before it starts, and the rig's boot unit runs `wlx-display` as a user that has it
-(XC-563). A refusal that names one cause where two give the same error sends the reader to the wrong one.
+(XC-585). A refusal that names one cause where two give the same error sends the reader to the wrong one.
 
-**P34 — `pkill -f` over SSH kills its own shell.** At the same sitting a cleanup of the
+**P36 — `pkill -f` over SSH kills its own shell.** At the same sitting a cleanup of the
 proof's leftover processes ran as `ssh wh-dws0 'pkill -f PATTERN'`: `-f` matches the whole command line, and the remote shell running that
 command line holds the pattern, so it killed its own shell and the cleanup had to be redone (the build's ledger).
 It is the same trap as waiting with `until ! pgrep -f X`, which never ends because the waiter matches itself.

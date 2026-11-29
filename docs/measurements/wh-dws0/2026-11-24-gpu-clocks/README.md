@@ -2,7 +2,7 @@
 
 Why build E's headless 120 Hz rehearsals of the desktop proof scattered: an investigation on
 wh-dws0, 2026-11-24, about 10:56 to 11:19 CET (the `nvidia-smi` timestamps, wh-dws0's local time),
-before the PI's sitting. It is the evidence for pitfall P30, which states the mechanism and quotes
+before the PI's sitting. It is the evidence for pitfall P32, which states the mechanism and quotes
 its figures from the files named below. **No number in this README is anything beyond the files in
 this folder.**
 

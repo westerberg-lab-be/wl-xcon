@@ -349,7 +349,7 @@ def test_late_frames_reach_telemetry_at_the_boundary(tmp_path):
     design's §5.2 item 4): a no-op display made to show refreshes 5 and 9 late, both in the first
     trial. The frame published after it says 2 late in the last trial and 2 in the session; after the
     second trial, 0 in the last and still 2 in the session; none lost; the display alive, at the
-    session's refresh, its format the no-op's; schema 24."""
+    session's refresh, its format the no-op's; schema 25."""
     noop = display.NoOp.at_period(FRAME).late_at(5, 9)
     link = Simulated()
     session = _opened(_spec(tmp_path), link=link, display=noop)
@@ -357,7 +357,7 @@ def test_late_frames_reach_telemetry_at_the_boundary(tmp_path):
     session.run()
 
     frames = [frame for frame in link.published if frame.display is not None]
-    assert SCHEMA == 24 and all(frame.schema == 24 for frame in link.published)
+    assert SCHEMA == 25 and all(frame.schema == 25 for frame in link.published)
     after_first = [frame for frame in frames if frame.trial_index == 1]
     assert after_first, [frame.trial_index for frame in frames]
     row = after_first[0].display

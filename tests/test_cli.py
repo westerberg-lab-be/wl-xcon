@@ -1300,9 +1300,13 @@ def _telemetry(**overrides) -> Telemetry:
             block_in_session=27,
             block_type="near",
         ),
+        # Schema 24's: out since 96 s before `wall_at`, as `out_of_cage_seconds` says, and no
+        # Nickname, the animal named by its ID alone.
+        left_cage_at=1_699_999_904.0,
         returned_at=None,
         resumed_at=None,  # schema 13's, like `returned_at`'s `None`: opened here
         session_kind="training",
+        nickname=None,
         calibration="srgb-standard",
         warnings=(),
         shortfalls=(),  # schema 16's: nothing forgiven, nothing drummed, a block that can owe,
@@ -1757,7 +1761,7 @@ def test_render_says_demo_when_the_frame_does():
     """§3.7, §4.2: a demo session's frame and a demo service's idle frame start with DEMO, the
     frame's own `demo`, so a terminal watching one cannot be read as watching an animal; a real
     session's and a rig service's never do."""
-    assert render(_telemetry(demo=True)).startswith("DEMO  session 2027-01-14_01  subject ")
+    assert render(_telemetry(demo=True)).startswith("DEMO  session 2027-01-14_01  animal ")
     assert render(idle(demo=True)).startswith("DEMO  no session open  (wlx taskd, idle)")
     assert "DEMO" not in render(_telemetry()) and "DEMO" not in render(idle())
 
@@ -1817,7 +1821,7 @@ def test_wlx_console_skips_a_drawn_but_counts_it_alive(zmq_cleanup, capsys):
     assert not runner.is_alive(), "wlx console never exited on the session's stop"
     assert result.get("exit_code") == 0, captured.err
     assert captured.out.startswith("DEMO  session 2027-01-14_01")
-    assert captured.out.count("subject REFERENCE") == 1, captured.out
+    assert captured.out.count("animal REFERENCE  ") == 1, captured.out
 
 
 # ---------------------------------------------------------------------------
@@ -2742,6 +2746,84 @@ def test_wlx_run_runs_its_rig_file_once(tmp_path):
 
     assert main(argv) == 0
     assert ran.read_text(encoding="utf-8").splitlines() == ["ran"]
+
+
+def _animal_bounds(folder: Path, subject: str) -> str:
+    """`_FAR_BOUNDS` for `subject`, written as `folder`'s bounds.py: an animal folder's layout."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "bounds.py"
+    path.write_text(_FAR_BOUNDS.replace('subject="REFERENCE"', f'subject="{subject}"'),
+                    encoding="utf-8")
+    return str(path)
+
+
+def _as_animal(argv: list, bounds: str, subject: str) -> list:
+    argv = list(argv)
+    argv[argv.index("--bounds") + 1] = bounds
+    argv[argv.index("--subject") + 1] = subject
+    return argv
+
+
+def test_wlx_run_lists_a_bad_id_with_its_warnings(tmp_path):
+    """The rig readings design §4: `wlx run --subject ZiggyStardust` gives no animal ID, which is a
+    warning among the rest, never a refusal: without `--accept-warnings` the session does not start
+    and nothing is recorded, saying `animal ID`; with it the session runs, and `warnings.jsonl`
+    records it. `wlx run` has no `--subjects`, so it never says `animal ID shared`."""
+    bounds = _animal_bounds(tmp_path / "subjects" / "ZiggyStardust", "ZiggyStardust")
+    argv = _as_animal(_run_args(tmp_path, "--out-of-cage-at", _hhmm()), bounds, "ZiggyStardust")
+
+    with pytest.raises(SystemExit) as refused:
+        main([a for a in argv if a != "--accept-warnings"])
+    said = str(refused.value)
+    assert not (tmp_path / "2027-01-14_01").exists()
+    assert main(argv) == 0
+
+    assert "its warnings are" in said and "animal ID: the folder 'ZiggyStardust'" in said
+    rows = [json.loads(line) for line in
+            (tmp_path / "2027-01-14_01" / "xcon" / "warnings.jsonl").read_text().splitlines()]
+    (row,) = [r for r in rows if r["code"] == "animal ID"]
+    assert row["how"] == "--accept-warnings" and "subject_unrepresentable" in row["detail"]
+    assert "animal ID shared" not in {r["code"] for r in rows}
+
+
+def _spec_of(monkeypatch) -> list:
+    """Every `SessionSpec` a `Session` is built with, from here on."""
+    from wl_xcon import taskd
+
+    specs: list = []
+    built = taskd.Session.__init__
+
+    def keeping(self, spec, *args, **kwargs):
+        specs.append(spec)
+        built(self, spec, *args, **kwargs)
+
+    monkeypatch.setattr(taskd.Session, "__init__", keeping)
+    return specs
+
+
+def test_wlx_run_reads_the_nickname_beside_bounds_named_as_its_subject(tmp_path, monkeypatch):
+    """`--bounds subjects/Ziggy/bounds.py --subject Ziggy` is an animal folder's layout, and the
+    session's Nickname is that folder's `nickname.txt`; a `--bounds` in a folder named otherwise
+    has none, whatever file sits beside it."""
+    specs = _spec_of(monkeypatch)
+    ziggy = tmp_path / "subjects" / "Ziggy"
+    bounds = _animal_bounds(ziggy, "Ziggy")
+    (ziggy / "nickname.txt").write_text("Ziggy Stardust\n", encoding="utf-8")
+    elsewhere = tmp_path / "subjects" / "Other"
+    other = _animal_bounds(elsewhere, "Ziggy")
+    (elsewhere / "nickname.txt").write_text("Not Ziggy", encoding="utf-8")
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+
+    assert main(_as_animal(_run_args(tmp_path / "a", "--out-of-cage-at", _hhmm()), bounds,
+                           "Ziggy")) == 0
+    assert main(_as_animal(_run_args(tmp_path / "b", "--out-of-cage-at", _hhmm()), other,
+                           "Ziggy")) == 0
+
+    assert [spec.nickname for spec in specs] == ["Ziggy Stardust", None]
+    warned = tmp_path / "a" / "2027-01-14_01" / "xcon" / "warnings.jsonl"
+    codes = {json.loads(line)["code"] for line in warned.read_text().splitlines()}
+    assert not codes & {"animal ID", "nickname not used"}, "ziggy is an ID; its Nickname is used"
 
 
 def test_wlx_run_lists_its_warnings_and_starts_only_once_they_are_accepted(tmp_path):
@@ -4246,10 +4328,45 @@ def test_the_terminal_console_says_no_session_is_open_and_what_is_stranded():
     )
 
     assert shown.splitlines()[0] == "no session open  (wlx taskd, idle)"
-    assert "STRANDED: B\ufffd[2J, session 2027-01-13_01, left its cage at" in shown
+    assert "STRANDED: b\ufffd[2j, session 2027-01-13_01, left its cage at" in shown
     assert "session 2027-01-13_02: its welfare record cannot be read" in shown
-    assert "animals: A, B" in shown and "tasks offered: fixation_detection.py" in shown
+    assert "animals: a, b" in shown and "tasks offered: fixation_detection.py" in shown
     assert "refused: open by jake (box, unverified): no session opens while <b>" in shown
+
+
+def test_wlx_console_names_the_animal_by_its_id_and_nickname():
+    """The rig readings design §4.2 and §10 ("the terminal console names the animal as the page
+    does"): the stranded line, the animals line and a session's first line name the animal by its
+    ID, then its Nickname in parentheses, or the ID alone; a Nickname is wire text, so through
+    `_printable` as every other."""
+    shown = render(idle(
+        animals=("Ziggy", "nala"), nicknames=(("Ziggy", "Ziggy Stardust"),),
+        stranded=(Stranded("2027-01-13_01", "Ziggy", 1_700_000_000.0),)))
+    assert "  STRANDED: ziggy (Ziggy Stardust), session 2027-01-13_01, left its cage at" in shown
+    assert "  animals: ziggy (Ziggy Stardust), nala" in shown.splitlines()
+    running = render(_telemetry(subject="Ziggy", nickname="Ziggy Stardust"))
+    assert running.startswith("session 2027-01-14_01  animal ziggy (Ziggy Stardust)  trial ")
+    assert render(_telemetry(subject="Ziggy")).startswith("session 2027-01-14_01  animal ziggy  trial ")
+    forged = render(idle(
+        animals=("Ziggy",), nicknames=(("Ziggy", "Zi\x1b[2J\nSTOPPED: forged"),),
+        stranded=(Stranded("2027-01-13_01", "Ziggy", 1_700_000_000.0),)))
+    assert "\x1b" not in forged
+    assert not any(line.startswith("STOPPED:") for line in forged.splitlines())
+    assert "  animals: ziggy (Zi\ufffd[2J\ufffdSTOPPED: forged)" in forged.splitlines()
+    assert "STRANDED: ziggy (Zi\ufffd[2J\ufffdSTOPPED: forged), session" in forged
+    assert "animal ziggy (\ufffd)" in render(_telemetry(subject="Ziggy", nickname="\x9b"))
+    # Two folders giving one ID are each named with the folder too (the rig readings review, I2),
+    # the frame holding the listing a case-sensitive host gives, Task 1's stand-in; and the test
+    # monkey by its folder's spelling (the review, M1), as `service.REFERENCE` is spelled.
+    shared = render(idle(animals=("Ab1", "ab1", "Ziggy"), nicknames=(("ab1", "Abby"),),
+                         stranded=(Stranded("2027-01-13_01", "Ab1", 1_700_000_000.0),)))
+    assert "  animals: ab1 (folder Ab1), ab1 (Abby) · folder ab1, ziggy" in shared.splitlines()
+    assert "  STRANDED: ab1 (folder Ab1), session 2027-01-13_01, left its cage at" in shared
+    assert render(_telemetry(subject="REFERENCE", demo=True)).startswith(
+        "DEMO  session 2027-01-14_01  animal REFERENCE  trial ")
+    assert "  animals: REFERENCE" in render(idle(demo=True, animals=("REFERENCE",))).splitlines()
+    from wl_xcon import service as _service
+    assert cli.REFERENCE == _service.REFERENCE
 
 
 def test_the_terminal_console_reads_an_idle_frame_carrying_a_closed_summary():
@@ -4273,7 +4390,7 @@ def test_a_stranded_animals_departure_is_shown_as_this_hosts_time_or_said_unknow
     ).splitlines()
 
     assert f"left its cage at {cli._local(left_at)}, this host's local time" in shown[1]
-    assert "C, session 2027-01-13_02, left its cage at an unknown time, this host's" in shown[2]
+    assert "c, session 2027-01-13_02, left its cage at an unknown time, this host's" in shown[2]
 
 
 def test_the_terminal_console_strips_control_characters_from_an_idle_frames_text():
