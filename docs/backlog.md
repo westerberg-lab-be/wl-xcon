@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-565.**
+**Next free ID: XC-566.**
 
 ## Brainstorms queued for the PI
 
@@ -258,6 +258,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 - **XC-561** Close `ZmqMarks`, `ZmqGaze` and the command socket's last reply with a bounded linger as `ZmqLink`'s PUB now is (pitfall P31): each still closes with `linger=0`, so a mark, a gaze report or a reply queued at the close can be discarded (XC-429, XC-430). — 2026-11-28, [pitfalls P31](pitfalls.md), the nightly-flakes review's M4 — waits on: nothing
 - **XC-563** A long task or plan name in the control bar's selects, in WebKit, for the scrolled-sideways defect `.dialog select` fixed in the New session dialog: the rig readings build's Task 4 found it there and did not test the control bar's. — 2026-11-21, [rig readings design §4.2](superpowers/specs/2026-11-21-rig-readings-design.md#42-the-nickname) — waits on: nothing
 - **XC-564** `/health`'s `stranded` display reading names the folder spelling (`Ziggy`) beside the `subject` reading `ziggy`, and does not say "demo" for a demo stranded under a rig's `--root`: say the ID and mark demos (the PI, 2026-11-29: "Use the ID, mark demos"). — 2026-11-29, [rig readings design](superpowers/specs/2026-11-21-rig-readings-design.md), its whole-build review's M7 — waits on: nothing
+- **XC-565** Write `light_xy` and `light_xyz_cd_m2` for a look that is no sized look but is drawn in a color set's light, an `Annulus` among them: `record._light` reads only a `Disc`, `Square`, `Cross` or `Polygon` color and a `Look`'s flat fill, so the pop-out's fixation ring at the go writes both null though `screen` draws it in a color set's light (found by XC-562's pop-out test); tell wl-preproc, since its values change. — 2026-11-29, [architecture.md, "Color sets"](design/architecture.md#the-display-direct-view-and-stereo-as-viewports) — waits on: nothing
 
 ## Debt
 
@@ -376,7 +377,6 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 ## Waiting on another repository
 
-- **XC-562** Write each look's light itself, `light_xyz_cd_m2` (CIE 1931 XYZ in cd/m², three floats, as the realization computed it), beside `light_xy` on every `stimuli[]` and `objects[]` entry of `trials.jsonl`, null wherever `light_xy` is null: wl-preproc cannot always find which light drew a look, so it publishes `light_xy` only until this lands (its ask and the shape agreed on 2026-11-28); tell wl-preproc the commit and the record's version note. — 2026-11-28, [pending wl-preproc amendments](pending-wl-preproc-amendments.md) — waits on: nothing
 - **XC-093** wl-preproc: build the `bcam` sidecar's version 2 for primary-triggered cameras (accepted 2026-10-11: it may name the primary camera as the trigger and must carry `digital_line` and `frame_rate_hz`; a dropped frame is then placed by the camera's own frame counter), when P9 needs it; tell it when. — 2026-09-27, [P9 spec §7](superpowers/specs/2026-09-27-P9-camera-system-design.md#7-outside-this-repository-asks-not-assumptions) — waits on: P9, then our word to wl-preproc
 - **XC-094** wl-preproc will carry the `pupil − CR1` fallback as a second `raw_definition` (accepted 2026-10-11), designed once XC-006 settles the switching rule and the second map; tell it then. — 2026-09-27, [S5 §1](superpowers/specs/2026-08-31-S5-eye-tracking-design.md#1-most-of-the-calibration-is-already-decided-and-not-by-us) — waits on: XC-006
 - **XC-099** wl-works: treat the task PC as a lab host (`GET /health`, `POST /jobs`, `export-session`, the session-summary contract); wl.works answered the build order on 2026-10-11: the lab-host client is its Plan 10's stage 10a-1, in the fifth build of its order, so code against a fake (its handover `HANDOVER-wl-expcontroller.md`, lines 519-532), and the same day it accepted the lab-host protocol and wrote that "the rig publishes no jobs" (its lab-host spec `docs/superpowers/specs/2026-10-11-what-wl-works-gives-a-lab-host-and-a-workstation-design.md` §1.3, lines 156-160; its protocol copy `docs/ops/lab-host-protocol.md`, Appendix B, line 120: "`actions` is empty"; read at its `main` `b3c1b933`). — 2026-08-31, [pending-wl-works-amendments.md](pending-wl-works-amendments.md#open--wl-works-gains-a-second-lab-host-and-it-speaks-the-protocol-it-already-has) — waits on: wl.works building 10a-1 (answered yes 2026-08-31; the build order answered 2026-10-11, the fifth build in its order)

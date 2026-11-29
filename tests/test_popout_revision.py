@@ -457,6 +457,47 @@ def test_the_fixation_point_at_saturation_0_is_todays_gray(task):
             assert Y == pytest.approx(40.0, abs=1e-3), light
 
 
+def test_a_popout_session_writes_every_discs_light_in_cd_m2(task, tmp_path):
+    """XC-562, the path, not the piece: **a session of the pop-out as wl-xtasks holds it** writes
+    `light_xyz_cd_m2` beside `light_xy` for every disc of every search it showed and for the
+    fixation point's disc, null exactly where `light_xy` is (the array's own entry, a place left
+    empty), each light's chromaticity its `light_xy` within 1e-12 (`test_record`'s check), and its
+    macaque luminance on the run's panel positive; and **wl-preproc's reader of today reads the
+    lines with no problem**, the new key beside the ones it reads."""
+    from test_record import _assert_light_beside_its_xy
+
+    session, lines = _session(tmp_path, stop=40, values=dict.fromkeys(SHARES, 10))
+    discs = fixes = 0
+    for line in lines:
+        _assert_light_beside_its_xy(line["stimuli"])
+        for entry in line["stimuli"]:
+            if entry["name"] == "fix" and entry["kind"] == "show":
+                # Its hold look, a disc. Its act look at the go, a ring (`Annulus`), writes no
+                # `light_xy` today, so neither key (XC-565).
+                assert entry["light_xyz_cd_m2"] is not None, line["trial_number"]
+                fixes += 1
+            for each in entry.get("objects") or ():
+                if each["drawn"]:
+                    xyz = each["light_xyz_cd_m2"]
+                    assert xyz is not None, (line["trial_number"], entry["name"])
+                    assert photometry.macaque_cd_m2(xyz, SRGB) > 0.0
+                    discs += 1
+                else:
+                    assert each["light_xyz_cd_m2"] is None
+    assert discs > 0 and fixes == len(lines), (discs, fixes, len(lines))
+
+    try:
+        from wl_preproc.events.rigtrials import read_rig_trials
+    except ImportError as exc:  # pragma: no cover - exercised by the CI job
+        if os.environ.get("WLX_REQUIRE_PREPROC") == "1":
+            raise AssertionError(
+                f"WLX_REQUIRE_PREPROC=1 but wl-preproc is not importable ({exc})") from exc
+        pytest.skip("wl-preproc checkout not beside this repo")
+    trials = read_rig_trials(session.directory.parent, "A")
+    assert trials.problems == ()
+    assert len(trials.trials) == len(lines)
+
+
 #: **The warnings the pop-out loads with since the console build** (`test_popout_search`'s
 #: `test_popout_loads_clean_but_the_expected_warnings`): the default calibration's two, the plan's
 #: two, and the set size read at its top.

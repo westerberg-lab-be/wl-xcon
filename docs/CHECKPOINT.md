@@ -27,7 +27,10 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 
 ## Where the branches are
 **The repositories moved** to the `westerberg-lab-be` organization on 2026-11-21 (`f637bc99`; old URLs redirect).
-- **`main` is rig readings' merge** (this page's commit), on the PI's "Merge it" (2026-11-29): each animal has an ID
+- **`main` is light-xyz's merge** (this page's commit), on the PI's "Merge it now" (2026-11-29): every trial line's
+  `stimuli[]` and `objects[]` entry writing `light_xy` also writes `light_xyz_cd_m2`, the CIE XYZ the rig drew it with
+  (XC-562, wl-preproc's ask; a ring's light is written by neither yet, XC-565). Push CI 46269179805 on `6ecfdff7` clean.
+  Before it, **rig readings' merge** (`c418b8db`, "Merge it", 2026-11-29): each animal has an ID
   (at most 8 lowercase, element-animal's `subject`) and a Nickname; the New session dialog offers animals as radios;
   `/health` publishes the session, ID, kind, task and `out_since` for wl.works (telemetry schema 24). The PI approved
   `out_since` as built (welfare item 1, 2026-11-29). Evidence: push CI 46157643501 on `365bf3ea`, tests and its 12
