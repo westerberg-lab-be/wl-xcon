@@ -572,7 +572,7 @@ time.sleep(600)
         _kill(*pids)
 
 
-@pytest.mark.display
+@pytest.mark.display_gpu
 def test_a_display_that_dies_mid_session_ends_the_run_as_no_proof(tmp_path):
     """**The path the sitting took**: the real `wlx-display offscreen --paced 120` (64 × 36 px),
     killed outright 3 s into the session by a wrapper (the display process the tool started) that
