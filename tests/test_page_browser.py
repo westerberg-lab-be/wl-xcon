@@ -1289,7 +1289,7 @@ def test_a_member_opens_a_session_for_a_kind_and_accepts_the_warning_the_dialog_
     )))
     page.wait_for_selector('#dn-warnings [data-warn="default calibration"]', state="attached")
     page.click('[data-cmd="new"]')
-    page.select_option("#dn-subject", "A")
+    page.check(_ANIMAL.format("A"))
     page.select_option("#dn-deployment", "rig_fixed")
     page.select_option("#dn-kind", "training")
     page.fill("#dn-id", "s-1")
@@ -1307,9 +1307,20 @@ def _opens(rig) -> list:
     return [seen for seen in rig.dispatch.seen if isinstance(seen, OpenSession)]
 
 
+#: **The New session dialog's radio for one animal**, by its folder (the rig readings review, I1).
+_ANIMAL = '#dn-subject input[type="radio"][value="{}"]'
+
+#: The dialog's animal chosen, its folder or "" while none is, and whether every animal is locked.
+_ANIMAL_STATE = """() => {
+  const radios = Array.from(document.querySelectorAll('#dn-subject input[type="radio"]'));
+  const chosen = radios.find((radio) => radio.checked);
+  return [chosen ? chosen.value : '', radios.length > 0 && radios.every((radio) => radio.disabled)];
+}"""
+
+
 def _fill_open(page) -> None:
     page.click('[data-cmd="new"]')
-    page.select_option("#dn-subject", "A")
+    page.check(_ANIMAL.format("A"))
     page.select_option("#dn-deployment", "rig_fixed")
     page.select_option("#dn-kind", "training")
     page.fill("#dn-id", "s-1")
@@ -1358,6 +1369,36 @@ def test_the_new_session_dialog_scrolls_to_its_button_in_a_short_window(rig):
     assert taller, "the dialog must be taller than the window for this to test scrolling"
     page.click("#dn-ok")  # Playwright scrolls the button into view first
     rig.wait_for(lambda: _opens(rig))
+
+
+def test_the_dialogs_animals_are_radios_a_keyboard_chooses_and_a_frame_keeps_the_choice(rig):
+    """The rig readings review, I1: the New session dialog's animals are radios, every name whole.
+    Opened, the dialog focuses the first animal, none chosen; the arrow keys choose; a frame that
+    re-renders the animals (a Nickname added) keeps the one chosen, and its focus; the open sends
+    its folder."""
+    page = rig.browser_page()
+    _sign_in(page)
+    rig.hub.offer(idle(animals=("A", "B")))
+    page.wait_for_selector(_ANIMAL.format("B"), state="attached")
+    page.click('[data-cmd="new"]')
+    focused = "document.activeElement.matches('#dn-subject input') && document.activeElement.value"
+    assert page.evaluate(focused) == "A" and page.evaluate(_ANIMAL_STATE) == ["", False]
+    page.keyboard.press("ArrowDown")
+    assert page.evaluate(_ANIMAL_STATE) == ["B", False]
+    rig.hub.offer(idle(animals=("A", "B"), nicknames=(("B", "Bea"),)))
+    page.locator("#dn-subject", has_text="b (Bea)").wait_for()
+    assert page.evaluate(_ANIMAL_STATE) == ["B", False] and page.evaluate(focused) == "B"
+    # Its radios and checkboxes in the page's accent, as its *open session* button, in both themes.
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        assert page.evaluate(_UNACCENTED) == [], scheme
+    page.select_option("#dn-deployment", "rig_fixed")
+    page.select_option("#dn-kind", "training")
+    page.fill("#dn-id", "s-1")
+    page.fill("#dn-left", "07:30")
+    page.click("#dn-ok")
+    rig.wait_for(lambda: _opens(rig))
+    assert _opens(rig)[0].animal == "B"
 
 
 # --- Plans (engine build C2b) ----------------------------------------------------------------
@@ -3170,7 +3211,7 @@ def test_a_demo_services_dialog_fills_now_offers_reference_and_opens_a_demo(demo
     stamps = {time.strftime("demo-%Y%m%d-%H%M%S", time.localtime(at))
               for at in range(math.floor(before), math.ceil(after) + 1)}
     assert given in stamps
-    assert page.input_value("#dn-subject") == "REFERENCE"
+    assert page.evaluate(_ANIMAL_STATE) == ["REFERENCE", True], "chosen, and fixed"
     # Edited, a fill is the person's: the dialog reopened keeps it, and refills one cleared.
     page.fill("#dn-id", given + "b")
     page.fill("#dn-left", "")
@@ -3197,13 +3238,13 @@ def test_the_rig_pages_demo_box_locks_reference_fills_now_and_opens_a_demo(demo_
     demo_box.hub.offer(idle(gaze=True, animals=("A", "REFERENCE")))
     page.goto(demo_box.url)
     page.click('[data-cmd="new"]')
-    assert page.input_value("#dn-subject") == "" and page.input_value("#dn-id") == ""
+    assert page.evaluate(_ANIMAL_STATE) == ["", False] and page.input_value("#dn-id") == ""
     page.check("#dn-demo-box")
-    assert page.input_value("#dn-subject") == "REFERENCE" and page.is_disabled("#dn-subject")
+    assert page.evaluate(_ANIMAL_STATE) == ["REFERENCE", True]
     assert re.fullmatch(r"demo-\d{8}-\d{6}", page.input_value("#dn-id"))
     assert re.fullmatch(r"\d{2}:\d{2}", page.input_value("#dn-left"))
     page.uncheck("#dn-demo-box")
-    assert not page.is_disabled("#dn-subject")
+    assert page.evaluate(_ANIMAL_STATE) == ["REFERENCE", False], "the person's again"
     assert page.input_value("#dn-id") == "" and page.input_value("#dn-left") == ""
     page.check("#dn-demo-box")
     page.select_option("#dn-deployment", "rig_fixed")
@@ -6740,3 +6781,170 @@ def test_a_frame_during_a_press_on_a_line_opens_it_once(rig):
     assert page.input_value(field) == "8" and _marked(page, "set_size")[0] == "●"
     assert page.evaluate("(line) => document.querySelector(line).wlxSame === true", line)
     assert rig.dispatch.seen == []
+
+
+# --- the rig readings build's Task 4: the animal's ID and Nickname on the console -------------
+
+#: **The longest names an animal can have** (the rig readings design §4.2, "Polish"): a folder of
+#: 64 letters, the most `service._NAME` takes, whose ID is the same 64 lowercased; and a Nickname of
+#: 64 characters with spaces, `animals.NICKNAME_MAX_LEN`.
+LONGEST_FOLDER = ("Ziggy" + "Stardust" * 8)[:64]
+LONGEST_NICKNAME = ("Ziggy Stardust and the Spiders from Mars, " * 2)[:63] + "Z"
+
+#: **What a long name cuts or overlaps, measured**, for each container a selector names: every
+#: shown descendant whose right edge passes the container's, every element whose content is wider
+#: than it is (a field's own text excepted, which scrolls inside it), every element showing one of
+#: `names` with `text-overflow: ellipsis`, a container past the window's right edge, and the page
+#: scrolling across. Each found as `container: tag.class (why)`.
+_NAME_OVERRUNS = """([roots, names]) => {
+  const found = [];
+  const say = (root, node) => root + ': ' + node.tagName.toLowerCase() + '.' +
+    (node.getAttribute('class') || '').split(' ').join('.');
+  for (const root of roots) {
+    const box = document.querySelector(root);
+    if (box === null) { found.push(root + ': not on the page'); continue; }
+    const edge = box.getBoundingClientRect();
+    if (edge.width === 0) { found.push(root + ': not shown'); continue; }
+    if (edge.right > window.innerWidth + 0.5) { found.push(root + ': past the window'); }
+    for (const node of [box, ...box.querySelectorAll('*')]) {
+      const rect = node.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) { continue; }
+      if (node !== box && rect.right > edge.right + 0.5) {
+        found.push(say(root, node) + ' (right edge ' + Math.round(rect.right - edge.right) + ' px past)');
+      }
+      const style = getComputedStyle(node);
+      if (names.some((name) => node.textContent.includes(name)) && style.textOverflow === 'ellipsis') {
+        found.push(say(root, node) + ' (an ellipsis on a name)');
+      }
+      if (node instanceof SVGElement || ['INPUT', 'SELECT', 'TEXTAREA', 'OPTION'].includes(node.tagName)) { continue; }
+      if (node.clientWidth > 0 && node.scrollWidth > node.clientWidth + 1) {
+        found.push(say(root, node) + ' (' + node.scrollWidth + ' px of content in ' + node.clientWidth + ')');
+      }
+    }
+  }
+  if (document.documentElement.scrollWidth > window.innerWidth) { found.push('the page scrolls across'); }
+  return found;
+}"""
+
+#: Each pair of the head's cells that overlap, by their boxes.
+_HEAD_OVERLAPS = """() => {
+  const cells = Array.from(document.querySelectorAll('#head-id > span'));
+  const found = [];
+  for (let i = 0; i < cells.length; i++) {
+    for (let j = i + 1; j < cells.length; j++) {
+      const a = cells[i].getBoundingClientRect(), b = cells[j].getBoundingClientRect();
+      if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) {
+        found.push(cells[i].textContent.slice(0, 20) + ' / ' + cells[j].textContent.slice(0, 20));
+      }
+    }
+  }
+  return found;
+}"""
+
+#: **The dialog's chosen animal, as shown**: its label's text, and whether the label lies inside
+#: the dialog. Its label is an ordinary element since the rig readings review's I1, so
+#: `_NAME_OVERRUNS` measures it as it measures every other name; a native select's face it could not.
+_CHOSEN_SHOWN = """() => {
+  const label = document.querySelector('#dn-subject input:checked').closest('label');
+  const box = label.getBoundingClientRect();
+  const dialog = document.querySelector('#dlg-new .dialog').getBoundingClientRect();
+  return [label.textContent, box.width > 0 && box.left >= dialog.left - 0.5 &&
+          box.right <= dialog.right + 0.5];
+}"""
+
+
+#: **Each command-line flag shown in the New session dialog, and those broken across lines**: a
+#: line breaks after a hyphen, and the demo line's note read "under --" over "subjects" (the rig
+#: readings review's fixes). Measured on the text itself, by a range over each flag, whatever holds
+#: it: `[flags shown, flags whose characters lie on more than one line]`.
+_FLAGS_BROKEN = """() => {
+  const walker = document.createTreeWalker(document.querySelector('#dlg-new .dialog'), NodeFilter.SHOW_TEXT);
+  const broken = [];
+  let flags = 0;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    for (const match of node.textContent.matchAll(/--[A-Za-z][A-Za-z0-9-]*/g)) {
+      const range = document.createRange();
+      range.setStart(node, match.index);
+      range.setEnd(node, match.index + match[0].length);
+      const tops = new Set(Array.from(range.getClientRects()).filter((r) => r.width > 0).map((r) => Math.round(r.top)));
+      if (tops.size === 0) { continue; }
+      flags += 1;
+      if (tops.size > 1) { broken.push(match[0]); }
+    }
+  }
+  return [flags, broken];
+}"""
+
+#: Each of the New session dialog's radios and checkboxes not in the page's accent, the color of
+#: its *open session* button (the rig readings review's fixes).
+_UNACCENTED = """() => {
+  const accent = getComputedStyle(document.querySelector('#dn-ok')).backgroundColor;
+  return Array.from(document.querySelectorAll('#dlg-new input[type="radio"], #dlg-new input[type="checkbox"]'))
+    .filter((input) => getComputedStyle(input).accentColor !== accent)
+    .map((input) => (input.id || input.value) + ': ' + getComputedStyle(input).accentColor + ' not ' + accent);
+}"""
+
+
+def _named_frames():
+    """The longest names on a running frame, a closed summary, a stranded animal's idle frame and
+    an idle frame whose New session dialog can open, each through the wire."""
+    from wl_xcon.link import Stranded, decode, encode
+
+    named = dict(subject=LONGEST_FOLDER, nickname=LONGEST_NICKNAME)
+    offered = dict(animals=(LONGEST_FOLDER, "nala"), nicknames=((LONGEST_FOLDER, LONGEST_NICKNAME),))
+    closed = frame(phase="closed", stop_kind="operator", service=True, **named)
+    stranded = (Stranded("2027-01-13_01", LONGEST_FOLDER, 1_700_000_000.0, resumable=True),)
+    return tuple(decode(encode(made)) for made in (
+        frame(**named), idle(closed=closed), idle(stranded=stranded, **offered), idle(**offered)))
+
+
+def test_the_longest_names_are_never_cut_or_overlapping(rig):
+    """The rig readings design §4.2, "Polish" (the PI: "i hate unpolished elements"): with the
+    longest names an animal can have, a 64-letter folder and a 64-character Nickname, no text is cut
+    or overlaps and no name takes an ellipsis, at 1024, 1280 and 1440 wide: the head and the
+    Configuration pane of a running session, a closed summary's pill, and with no session open the
+    stranded banner, the Setup tab, *wl-works sees* (the ID, `subject`) and the New session dialog,
+    the long animal chosen; the head's cells overlap no other, and the dialog's chosen animal is
+    shown whole, inside the dialog (its radio's label, since the review's I1). Through the wire, in a real browser: run with `WLX_BROWSER=webkit` too, for
+    Safari."""
+    shown = f"{LONGEST_FOLDER.lower()} ({LONGEST_NICKNAME})"
+    names = [LONGEST_FOLDER.lower(), LONGEST_NICKNAME]
+    running, closed, stranded, offered = _named_frames()
+    page = rig.browser_page()
+    _sign_in(page)
+
+    def measured(roots, *checks):
+        for width in WIDTHS:
+            page.set_viewport_size({"width": width, "height": LAPTOP_H})
+            assert page.evaluate(_NAME_OVERRUNS, [list(roots), names]) == [], (roots, width)
+            for check, expected in checks:
+                assert page.evaluate(check) == expected, (roots, width, check[:40])
+
+    rig.hub.offer(running)
+    page.locator("#head-id", has_text=shown).wait_for()
+    animal = page.locator("#head-id > span", has_text="Animal").locator(".v")
+    assert animal.text_content() == shown, "the Animal cell, whole"
+    measured((".session > .head",), (_HEAD_OVERLAPS, []))
+    page.click('label[for="t-setup"]')
+    assert page.locator("#setup dd", has_text=LONGEST_NICKNAME).count() == 1
+    measured(("#setup", ".session > .head"))
+
+    rig.hub.offer(closed)
+    page.click('label[for="t-end"]')
+    page.locator("#end-actions", has_text=shown).wait_for()
+    measured(("#tp-end > .panel > .top",))
+
+    rig.hub.offer(stranded)
+    page.locator("#banners", has_text=f"{shown} left its cage").wait_for()
+    page.click('label[for="t-setup"]')
+    measured(("#banners", "#setup"))
+    page.click('label[for="t-runtime"]')
+    measured(("#banners", "#rt-health"))
+
+    rig.hub.offer(offered)
+    page.locator("#banners", has_text="no session open").wait_for()
+    page.click('[data-cmd="new"]')
+    page.check(_ANIMAL.format(LONGEST_FOLDER))
+    # The note under the demo box names `--demo-root` and `--subjects`: each kept on one line.
+    measured(("#dlg-new", "#dlg-new .dialog", "#dn-subject"), (_CHOSEN_SHOWN, [shown, True]),
+             (_FLAGS_BROKEN, [2, []]))

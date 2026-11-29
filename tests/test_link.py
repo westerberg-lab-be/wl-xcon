@@ -173,6 +173,8 @@ def _session_with(
             calibration=SRGB,
             # Read by `Telemetry.of` since schema 21 (demo mode's Task 4): a real session's.
             demo=None,
+            # Read by `Telemetry.of` since schema 24 (the rig readings build): no Nickname.
+            nickname=None,
         ),
         welfare=welfare,
         stopped_because="",
@@ -2608,7 +2610,7 @@ def test_schema_8_reads_the_pause_the_schedule_and_the_feed_from_the_session():
 
     telemetry = Telemetry.of(session, Tally(), _scheduler(), index=40)
 
-    assert telemetry.schema == SCHEMA == 23
+    assert telemetry.schema == SCHEMA == 24
     assert telemetry.paused_at == 1_700_000_100.0
     assert telemetry.scheduled_stop == ScheduledStop(
         kind="trials", target=48.0, by=Box("jake"), said="after trial 48"
@@ -2671,7 +2673,7 @@ def test_a_frame_carries_the_setup_the_session_runs_in():
     assert decode(encode(stereo)).view == "stereoscope"
     assert decode(encode(stereo)).half_ipd_cm == 1.6
     assert decode(encode(_telemetry())).half_ipd_cm is None
-    assert SCHEMA == 23
+    assert SCHEMA == 24
 
 
 def test_a_schema_7_frame_is_refused_by_a_schema_22_reader():
@@ -2679,7 +2681,7 @@ def test_a_schema_7_frame_is_refused_by_a_schema_22_reader():
     field (`SchemaMismatch`), and says which it reads."""
     old = encode(replace(_telemetry(), schema=7))
 
-    with pytest.raises(SchemaMismatch, match="carried schema 7 and this console reads schema 23"):
+    with pytest.raises(SchemaMismatch, match="carried schema 7 and this console reads schema 24"):
         decode(old)
 
 
@@ -2853,7 +2855,7 @@ def test_schema_10_survives_the_wire_with_its_absences_intact():
         assert decode(encode(original)) == original
     assert type(decode(encode(populated)).preflight.items[0]) is PreflightItem
     assert type(decode(encode(populated)).question) is Question
-    assert SCHEMA == 23
+    assert SCHEMA == 24
 
 
 def test_a_session_before_its_first_run_has_no_block_task_or_counts():
@@ -2909,7 +2911,7 @@ def test_an_idle_frame_carries_the_last_closed_sessions_summary_across_the_wire(
     assert type(restored.closed) is Telemetry and restored.closed.phase == "closed"
     assert (restored.closed.fluid_today_ml, restored.closed.shortfall_ml) == (None, None)
     assert decode(encode(replace(idle, closed=None))).closed is None
-    assert SCHEMA == 23
+    assert SCHEMA == 24
 
 
 def test_idle_of_carries_what_it_is_given_as_the_closed_summary():
@@ -2931,7 +2933,7 @@ def test_an_idle_frame_of_another_schema_is_refused_by_name():
         )
     )
 
-    with pytest.raises(SchemaMismatch, match="carried schema 13 and this console reads schema 23"):
+    with pytest.raises(SchemaMismatch, match="carried schema 13 and this console reads schema 24"):
         decode(old)
 
 
@@ -3075,7 +3077,7 @@ def test_the_strips_levels_and_the_return_survive_the_wire():
     assert decode(encode(original)) == original
     # 12 added `performance` (the strip's session, task, run and block counts) and
     # `returned_at` (the recorded return).
-    assert SCHEMA == 23
+    assert SCHEMA == 24
 
 
 def test_a_frame_between_runs_carries_the_session_alone():
@@ -3153,7 +3155,7 @@ def test_the_instant_a_session_was_resumed_survives_the_wire_and_none_stays_none
     assert decode(encode(resumed)).resumed_at == 1_700_000_050.0
     assert decode(encode(_telemetry())).resumed_at is None
     # 13 added `Stranded.resumable` and `why`, and `Telemetry.resumed_at`.
-    assert SCHEMA == 23
+    assert SCHEMA == 24
 
 
 def test_the_frame_reads_the_resume_from_the_session():
@@ -3170,7 +3172,7 @@ def test_the_frame_reads_the_resume_from_the_session():
 def test_a_schema_13_frame_is_refused_by_name():
     """b2b (schema 14): a frame whose `by`s are strings is refused by its schema, by
     name, before any `by` is read."""
-    with pytest.raises(SchemaMismatch, match="carried schema 13 and this console reads schema 23"):
+    with pytest.raises(SchemaMismatch, match="carried schema 13 and this console reads schema 24"):
         decode(encode(replace(_telemetry(), schema=13)))
 
 
@@ -3207,7 +3209,7 @@ def test_schema_15_carries_the_kind_the_calibration_and_the_warnings_both_ways()
         warnings=(WarningRow("default calibration", "the standard's", SESSION_KINDS, None, None),),
     )
 
-    assert (sent.schema, decode(encode(sent))) == (23, sent)
+    assert (sent.schema, decode(encode(sent))) == (24, sent)
     assert type(decode(encode(sent)).warnings[0]) is WarningRow
     assert decode(encode(unloaded)).calibration is None
     assert decode(encode(idle)) == idle
@@ -3246,7 +3248,7 @@ def test_schema_16_carries_each_shortfall_drumming_the_training_aids_and_each_co
         only = replace(sent, rule="streak", **flags)
         assert decode(encode(only)) == only
     assert decode(encode(replace(sent, rule=None))).rule is None
-    with pytest.raises(SchemaMismatch, match="carried schema 15 and this console reads schema 23"):
+    with pytest.raises(SchemaMismatch, match="carried schema 15 and this console reads schema 24"):
         decode(encode(replace(sent, schema=15)))
 
 
@@ -3334,7 +3336,7 @@ def test_a_schema_14_frame_of_either_shape_is_refused_by_name():
 
     for old in (replace(_telemetry(), schema=14), idle):
         with pytest.raises(
-                SchemaMismatch, match="carried schema 14 and this console reads schema 23"):
+                SchemaMismatch, match="carried schema 14 and this console reads schema 24"):
             decode(encode(old))
 
 
@@ -3390,7 +3392,7 @@ def test_schema_17_carries_the_plan_the_next_block_the_time_left_and_the_plans_o
     assert decode(encode(replace(sent, plan=None, next_block=None, block_left_s=None,
                                  run_left_s=None, preflight=replace(preflight, plan=None,
                                                                     plans=())))).plan is None
-    with pytest.raises(SchemaMismatch, match="carried schema 16 and this console reads schema 23"):
+    with pytest.raises(SchemaMismatch, match="carried schema 16 and this console reads schema 24"):
         decode(encode(replace(sent, schema=16)))
 
 
@@ -3552,9 +3554,9 @@ def test_schema_18_carries_a_settings_position_and_refuses_17_by_name():
         ParamRow("fix_hold", "s", 0.1, 1.0, 0.3, False),
     ))
 
-    assert (sent.schema, decode(encode(sent))) == (23, sent)
+    assert (sent.schema, decode(encode(sent))) == (24, sent)
     assert decode(encode(sent)).params[1].position is None
-    with pytest.raises(SchemaMismatch, match="carried schema 17 and this console reads schema 23"):
+    with pytest.raises(SchemaMismatch, match="carried schema 17 and this console reads schema 24"):
         decode(encode(replace(sent, schema=17)))
 
 
@@ -3701,7 +3703,7 @@ def test_schema_21_carries_demo_on_every_frame_idle_or_running():
     read as a real session's; and a frame of schema 20 is refused by name, each shape."""
     from _frames import idle as idle_frame
 
-    assert SCHEMA == 23
+    assert SCHEMA == 24
     running = _telemetry()
     assert running.demo is False, "a real session's frame unless it says otherwise"
     for demo in (True, False):
@@ -3727,7 +3729,7 @@ def test_schema_21_carries_demo_on_every_frame_idle_or_running():
         decode(_repacked(idle_frame(closed=running), lambda data: data["closed"].pop("demo")))
 
     for frame in (running, idle_frame(), _drawn()):
-        with pytest.raises(SchemaMismatch, match="carried schema 20 and this console reads schema 23"):
+        with pytest.raises(SchemaMismatch, match="carried schema 20 and this console reads schema 24"):
             decode(encode(replace(frame, schema=20)))
 
 
@@ -3757,7 +3759,7 @@ def test_drawn_round_trips_whole_under_the_schema_check():
     assert decode(encode(blank)).mask_deg == 12.0
     assert decode(encode(blank)).vergence_half_deg == STEREOSCOPE.vergence_half_deg > 1.0
 
-    with pytest.raises(SchemaMismatch, match="carried schema 20 and this console reads schema 23"):
+    with pytest.raises(SchemaMismatch, match="carried schema 20 and this console reads schema 24"):
         decode(encode(replace(sent, schema=20)))
 
 
@@ -4148,8 +4150,8 @@ def test_a_card_carries_its_switch_and_the_shape_in_force_over_the_wire():
     assert restored.params == rows
     assert (restored.params[0].switch, restored.params[0].shape) == ("drawn", shape)
     assert (restored.params[1].switch, restored.params[1].shape) == (None, None)
-    assert SCHEMA == 23
-    with pytest.raises(SchemaMismatch, match="carried schema 21 and this console reads schema 23"):
+    assert SCHEMA == 24
+    with pytest.raises(SchemaMismatch, match="carried schema 21 and this console reads schema 24"):
         decode(encode(replace(sent, schema=21)))
 
 
@@ -4324,8 +4326,8 @@ def test_a_row_carries_what_a_box_needs_over_the_wire():
         with pytest.raises(FrameError, match=said):
             decode(_repacked(sent, change))
 
-    assert SCHEMA == 23
-    with pytest.raises(SchemaMismatch, match="carried schema 22 and this console reads schema 23"):
+    assert SCHEMA == 24
+    with pytest.raises(SchemaMismatch, match="carried schema 22 and this console reads schema 24"):
         decode(encode(replace(sent, schema=22)))
 
 
@@ -4572,3 +4574,215 @@ def test_the_pool_row_lists_its_pairs_as_data(tmp_path):
 
     restored = decode(encode(_telemetry(params=(rows["pairings"],))))
     assert restored.params[0].members == members
+
+
+# ---------------------------------------------------------------------------
+# Schema 24 (the rig readings build, 2026-11-21; its design §6): the departure's instant and the
+# Nickname on a session's frames, the offered animals' Nicknames and a stranded demo's flag on an
+# idle one
+# ---------------------------------------------------------------------------
+
+
+def _idle_24(**overrides) -> Idle:
+    """An idle frame with a stranded demo, a stranded animal and an animal's Nickname."""
+    base = Idle(
+        schema=SCHEMA, phase="idle", wall_at=1_799_913_800.0,
+        stranded=(
+            Stranded("demo-20270114-0900", "REFERENCE", 1_799_913_700.0, why="a demo", demo=True),
+            Stranded("2027-01-13_01", "Ziggy", 1_799_913_720.5),
+        ),
+        question=None, refusals=(), refusals_dropped=0, animals=("Ziggy", "nala"),
+        offered_tasks=(), nicknames=(("Ziggy", "Ziggy Stardust"),),
+    )
+    return replace(base, **overrides) if overrides else base
+
+
+def test_schema_24_carries_the_departure_and_the_nickname_across_the_wire():
+    """The design §6: `left_cage_at` and `nickname` on a session's frame, `nicknames` and each
+    stranded entry's `demo` on an idle one, written by name and read back as they were sent; each
+    absence (`None`, none, no demo) stays one; an instant that is not finite is carried for
+    `/health` to leave out, never refused here; and each new key of the wrong type is a malformed
+    frame, as its neighbors' are."""
+    import math
+
+    import msgpack
+
+    sent = _telemetry(left_cage_at=1799913720.5, nickname="Ziggy Stardust")
+    idle = _idle_24(closed=_telemetry(phase="closed", left_cage_at=1799913720.5,
+                                      nickname="Ziggy Stardust", returned_at=1799920000.0))
+
+    assert decode(encode(sent)) == sent
+    assert (decode(encode(sent)).left_cage_at, decode(encode(sent)).nickname) == (
+        1799913720.5, "Ziggy Stardust")
+    back = decode(encode(idle))
+    assert back == idle
+    assert back.nicknames == (("Ziggy", "Ziggy Stardust"),)
+    assert all(type(pair) is tuple for pair in back.nicknames)
+    assert [(s.session_id, s.demo) for s in back.stranded] == [
+        ("demo-20270114-0900", True), ("2027-01-13_01", False)]
+    assert back.closed.left_cage_at == 1799913720.5 and back.closed.nickname == "Ziggy Stardust"
+    on_wire = msgpack.unpackb(encode(sent), raw=False)
+    assert (on_wire["left_cage_at"], on_wire["nickname"]) == (1799913720.5, "Ziggy Stardust")
+    idle_wire = msgpack.unpackb(encode(idle), raw=False)
+    assert idle_wire["nicknames"] == [["Ziggy", "Ziggy Stardust"]]
+    assert [s["demo"] for s in idle_wire["stranded"]] == [True, False]
+
+    # Each absent, the same: a cage-side session's or one before its departure, an animal with no
+    # Nickname, no animal with one, no stranded demo.
+    plain = _telemetry(left_cage_at=None, nickname=None)
+    quiet = _idle_24(nicknames=(), stranded=(Stranded("2027-01-13_01", "Ziggy", 1.0),))
+    assert decode(encode(plain)) == plain
+    assert (decode(encode(plain)).left_cage_at, decode(encode(plain)).nickname) == (None, None)
+    assert decode(encode(quiet)) == quiet
+    assert decode(encode(quiet)).nicknames == () and decode(encode(quiet)).stranded[0].demo is False
+    assert Idle.of(wall_at=1.0, stranded=(), question=None, refusals=(), refusals_dropped=0,
+                   link=Simulated(), animals=(), offered_tasks=()).nicknames == ()
+    assert Idle.of(wall_at=1.0, stranded=(), question=None, refusals=(), refusals_dropped=0,
+                   link=Simulated(), animals=("Ziggy",), offered_tasks=(),
+                   nicknames=[["Ziggy", "Ziggy Stardust"]]).nicknames == (
+        ("Ziggy", "Ziggy Stardust"),)
+    assert Stranded("x", "B", 1.0).demo is False
+
+    # A whole number is an instant too, read as a float, as the dataclass says.
+    whole = decode(_repacked(sent, lambda data: data.update(left_cage_at=1799913720)))
+    assert (whole.left_cage_at, type(whole.left_cage_at)) == (1799913720.0, float)
+    # Not finite: carried, for `/health` to leave `out_since` out (the design §2).
+    assert math.isnan(decode(encode(_telemetry(left_cage_at=math.nan))).left_cage_at)
+    assert decode(encode(_telemetry(left_cage_at=math.inf))).left_cage_at == math.inf
+
+    def frame_key(key, value):
+        return lambda data: data.update({key: value})
+
+    def stranded_demo(value):
+        return lambda data: data["stranded"][0].update(demo=value)
+
+    bad = [
+        (sent, frame_key("left_cage_at", "1799913720.5"), "an instant is a number or null"),
+        (sent, frame_key("left_cage_at", True), "an instant is a number or null"),
+        (sent, frame_key("nickname", 7), "a name or a reason is a string"),
+        (sent, lambda data: data.pop("left_cage_at"), "KeyError: 'left_cage_at'"),
+        (sent, lambda data: data.pop("nickname"), "KeyError: 'nickname'"),
+        (idle, frame_key("nicknames", "Ziggy"), "a list of \\[folder, Nickname\\] pairs"),
+        (idle, frame_key("nicknames", None), "a list of \\[folder, Nickname\\] pairs"),
+        (idle, frame_key("nicknames", [["Ziggy"]]), "a Nickname is a \\[folder, Nickname\\] pair"),
+        (idle, frame_key("nicknames", [["Ziggy", "Ziggy", "Stardust"]]),
+         "a Nickname is a \\[folder, Nickname\\] pair"),
+        (idle, frame_key("nicknames", ["Ziggy Stardust"]),
+         "a Nickname is a \\[folder, Nickname\\] pair"),
+        (idle, frame_key("nicknames", ["Zs"]), "a Nickname is a \\[folder, Nickname\\] pair"),
+        (idle, frame_key("nicknames", [["Ziggy", None]]), "a name or a reason is a string"),
+        (idle, frame_key("nicknames", [[1, "Ziggy Stardust"]]), "a name or a reason is a string"),
+        (idle, lambda data: data.pop("nicknames"), "KeyError: 'nicknames'"),
+        (idle, stranded_demo(1), "a flag is true or false, not 1"),
+        (idle, stranded_demo(None), "a flag is true or false, not None"),
+        (idle, lambda data: data["stranded"][0].pop("demo"), "KeyError: 'demo'"),
+        (idle, lambda data: data["closed"].update(nickname=["Ziggy"]),
+         "a name or a reason is a string"),
+    ]
+    for frame, change, said in bad:
+        with pytest.raises(FrameError, match=said):
+            decode(_repacked(frame, change))
+
+
+def test_a_frame_of_the_schema_before_and_a_reader_of_it_refuse_each_other(monkeypatch):
+    """The design §6: "a reader of 23 refuses 24 by name, and 24 refuses 23, for every shape" --
+    a session's frame, an idle one and a demo's screen, each named before any other field is read
+    (`SchemaMismatch`), so a console never shows a frame with no departure as one with none.
+    Written through `link.SCHEMA - 1` and `link.SCHEMA` (the rig readings review, M4), so a later
+    bump renumbers it with the constant, as `test_health`'s Review Focus 5 test is written."""
+    from wl_xcon import link as wire
+
+    now, before = wire.SCHEMA, wire.SCHEMA - 1
+    shapes = (_telemetry(left_cage_at=1799913720.5, nickname="Ziggy Stardust"), _idle_24(),
+              _drawn())
+
+    for sent in shapes:
+        with pytest.raises(SchemaMismatch,
+                           match=f"carried schema {before} and this console reads schema {now}"):
+            decode(encode(replace(sent, schema=before)))
+    monkeypatch.setattr(wire, "SCHEMA", before)
+    for sent in shapes:
+        with pytest.raises(SchemaMismatch,
+                           match=f"carried schema {now} and this console reads schema {before}"):
+            decode(encode(sent))
+
+
+def _real_session(tmp_path, **spec):
+    """A real `taskd.Session` on the simulators (`tests/_sessions.py`'s), its spec changed by
+    `spec`, not opened: what `Telemetry.of` reads a rig deployment's departure and the Nickname
+    from."""
+    from wl_xcon.dio import Simulated as Card
+    from wl_xcon.taskd import Session
+
+    import _sessions
+
+    made = _sessions.session(tmp_path)
+    if spec:
+        made = Session(replace(made.spec, **spec), card=Card(), pump=Pump())
+        made.wall_clock = lambda: _sessions.WALL
+    return made
+
+
+def test_the_frames_departure_is_the_welfare_records_own(tmp_path):
+    """The design §2, §6: `left_cage_at` is `welfare.left_cage_wall_at`, read, never computed: a
+    rig session's departure as recorded; an amended one's amended instant, which bounds the
+    session (the path `marks.page_departure(..., amend_to=...)` takes, `welfare.amend_mark` then
+    `left_cage`); still the departure after the return, which `returned_at` says (`health` decides
+    absence by it); and `None` for a cage-side session, which has no departure. Across the wire
+    as read."""
+    from wl_xcon import marks
+
+    from _sessions import WALL, typed
+
+    departed = _real_session(tmp_path / "departed")
+    marks.depart(departed, marks.decide_departure(
+        departed, WALL - 3 * 3600, marks.Confirm(by=Box("jake"), how="t"), by=Box("jake"),
+        how="t"))
+    frame = Telemetry.of(departed, None, None, index=0)
+    assert frame.left_cage_at == departed.welfare.left_cage_wall_at == WALL - 3 * 3600
+    assert decode(encode(frame)).left_cage_at == WALL - 3 * 3600
+
+    amended = _real_session(tmp_path / "amended")
+    marks.depart(amended, marks.page_departure(
+        amended, departure=typed(5 * 3600), answer="amend", amend_to=typed(600),
+        amend_reason="typo", by=Box("jake")))
+    frame = Telemetry.of(amended, None, None, index=0)
+    assert frame.left_cage_at == amended.welfare.left_cage_wall_at
+    assert frame.left_cage_at == pytest.approx(WALL - 600, abs=1.0), "the amended instant"
+    assert frame.out_of_cage_seconds == pytest.approx(600, abs=1.0), "the one that bounds it"
+    assert frame.returned_at is None
+
+    marks.take_return(amended, WALL - 60, confirmed=True, by=Box("jake"), how="the page")
+    back = Telemetry.of(amended, None, None, index=0)
+    assert back.returned_at == WALL - 60
+    assert back.left_cage_at == amended.welfare.left_cage_wall_at == frame.left_cage_at
+
+    cage_side = _real_session(
+        tmp_path / "cage", deployment=Deployment.CAGE_SIDE,
+        bounds=Bounds(subject="A", ceilings={}, minima={"daily_fluid": Floor(value=250.0,
+                                                                              unit="mL")}))
+    frame = Telemetry.of(cage_side, None, None, index=0)
+    assert (frame.deployment, frame.left_cage_at, frame.out_of_cage_seconds) == (
+        "cage_side", None, None)
+    assert decode(encode(frame)).left_cage_at is None
+
+
+def test_the_frames_nickname_is_the_sessions(tmp_path):
+    """The design §4.2, §6: `Telemetry.nickname` is `SessionSpec.nickname`, the one the open read,
+    read as given, and `None` for a session with none."""
+    from wl_xcon import marks
+
+    from _sessions import WALL
+
+    def departed(made):
+        marks.depart(made, marks.decide_departure(
+            made, WALL - 600, marks.Confirm(by=Box("jake"), how="t"), by=Box("jake"), how="t"))
+        return made
+
+    named = departed(_real_session(tmp_path / "named", nickname="Ziggy Stardust"))
+    plain = departed(_real_session(tmp_path / "plain"))
+
+    assert Telemetry.of(named, None, None, index=0).nickname == "Ziggy Stardust"
+    assert plain.spec.nickname is None
+    assert Telemetry.of(plain, None, None, index=0).nickname is None
+    assert decode(encode(Telemetry.of(named, None, None, index=0))).nickname == "Ziggy Stardust"

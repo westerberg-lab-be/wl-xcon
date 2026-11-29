@@ -595,14 +595,21 @@ class SessionSpec:
     #: and C8; `warnlist.of_setup`): the nominal half-IPD for an animal with no settings file,
     #: another animal's settings, a half-IPD outside the drawn optics; and a resumed session's
     #: calibration, when it is not the one it opened on (`Service._resume`; the
-    #: warnings-over-refusals review's I2). A `wlx taskd` run's pre-flight lists them
-    #: (`Service._preflight`), accepted once a session.
+    #: warnings-over-refusals review's I2); and the animal's names, a folder that gives no animal
+    #: ID, two that give one, a Nickname file not used (`warnlist.of_animal`; the rig readings
+    #: design §4). A `wlx taskd` run's pre-flight lists them (`Service._preflight`), accepted once
+    #: a session.
     setup_warnings: tuple = ()
     #: **A demo session's record of what it is** (`Demo`; demo mode §3.7), or `None` for every
     #: other session: `config.json` carries it as `"demo"` only then, and every frame says so.
     #: Given by `wlx taskd`'s demo path alone (`Service._build`), which also gives the session
     #: its mouse (`Session.run_world`).
     demo: Demo | None = None
+    #: **The animal's Nickname** (the rig readings design §4.2; `animals.read_nickname`), read from
+    #: `nickname.txt` beside its bounds.py at the open (`Service._build`, an open's and a resume's)
+    #: or beside `wlx run --bounds` in a folder named as its `--subject`; `None` for none. Shown
+    #: beside the animal ID on a console, **never recorded and never sent off the rig as a key**.
+    nickname: str | None = None
     #: Rates per second, not per frame (S9/simulate). Roughly: acquires fixation
     #: within a few hundred ms, saccades to a target at a plausible latency, and
     #: breaks fixation about once every twenty seconds of holding.

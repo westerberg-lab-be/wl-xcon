@@ -1,6 +1,6 @@
 # Where this build is
 
-**Last updated 2026-11-28**, at the commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page
+**Last updated 2026-11-29**, at the commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page
 is the current state only, and stays one page** (the PI, 2026-11-07, after a whole-project audit). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`, unchanged: read one
 there only when this page or a backlog line sends you to it. A session ends by updating this page (CLAUDE.md).
@@ -27,7 +27,12 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 
 ## Where the branches are
 **The repositories moved** to the `westerberg-lab-be` organization on 2026-11-21 (`f637bc99`; old URLs redirect).
-- **`main` is nightly-flakes' merge** (this page's commit), on the PI's "Merge it" (2026-11-28): `ZmqLink.close`
+- **`main` is rig readings' merge** (this page's commit), on the PI's "Merge it" (2026-11-29): each animal has an ID
+  (at most 8 lowercase, element-animal's `subject`) and a Nickname; the New session dialog offers animals as radios;
+  `/health` publishes the session, ID, kind, task and `out_since` for wl.works (telemetry schema 24). The PI approved
+  `out_since` as built (welfare item 1, 2026-11-29). Evidence: push CI 46157643501 on `365bf3ea`, tests and its 12
+  mutation jobs read clean; welfare diff against `89f7b94`: nothing to read. Follow-up: XC-564 (the stranded line).
+  Before it, **nightly-flakes' merge** (`17ebe56b`, 2026-11-28): `ZmqLink.close`
   closes its PUB with a bounded linger, so a session's last frame reaches the console (pitfall P31; the other sockets
   are XC-561). Evidence: push CI 46137007646 on `b9951ab7`, tests and its 12 mutation jobs read clean; welfare diff
   against `89f7b94`: nothing to read.
@@ -47,17 +52,14 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 - **Built, unmerged, local, each already up to date with `293a66e1`** (merged 2026-11-24, each behind a full suite;
   ledgers in each worktree's `.superpowers/sdd/`). Each merges this main in, is pushed for CI, and merges on the PI's
   yes by name:
-  - **`rig-readings`** (XC-434/435; `ba7ee97d`): animal ID and Nickname, `/health` readings for wl.works. At its
-    merge: `out_since` to the PI as a numbered welfare item, the REFERENCE/demo line, M7 as a question, and the
-    dialog's screenshots (`.superpowers/sdd/2026-11-21-rig-readings/merge-ask-shots/` in its worktree).
   - **`build-e`** (the display process; `77f030f8`): complete. 120 Hz proof passed, the fallback seen on screen,
     the PI's welfare approval of its ten items (2026-11-24; the `_hold` docstring corrected, no code changed). At
     its merge: the renumbers its `fix-report.md` lists, and wl-preproc pulled to `b75cc85` first.
   - **`drawings`** (the setting drawings; spec `docs/superpowers/specs/2026-11-20-setting-drawings-design.md` and
     plan on the branch): 15 tasks built, whole-build review APPROVE WITH FIXES, its fix wave running (the PI
     2026-11-25: the rig's draft check is made fast or turned off, never delaying a Stop or reward while paused).
-  - **Numbers taken twice**: `link.SCHEMA` 24 (build-e, rig-readings, drawings), pitfall P30 and backlog IDs from
-    XC-555 (rig-readings, build-e, nightly-flakes, drawings): each later merge renumbers past what main holds.
+  - **Numbers taken twice**: main now holds `link.SCHEMA` 24, so build-e and drawings each take the next free
+    number at their merge; pitfall and backlog numbers likewise renumber past what main holds.
 
 ## What exists
 - **Tasks**: the task object and its load check (`task.py`, `check.py`), engine builds A1 to C3; five reference
@@ -81,7 +83,7 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 
 ## What is next (the PI, 2026-11-07 to 2026-11-21)
 In order:
-1. **The merges**, each on his yes by name after clean CI: rig-readings, build-e,
+1. **The merges**, each on his yes by name after clean CI: build-e,
    then the drawings once its fix wave and re-review are done and he has tried it.
 2. **Lab time: XC-391, XC-392, XC-393** (design approved, `.superpowers/brainstorm/lab-time-draft.md` in the main
    checkout).

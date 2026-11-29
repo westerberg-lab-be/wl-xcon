@@ -71,6 +71,7 @@ PACKAGE = "wl_xcon"
 #: when the list lived in YAML.
 RETURNS: dict[str, str] = {
     "actor": "None",
+    "animals": "None",
     "signin": "None",
     "screen": "None",
     "exact": "None",

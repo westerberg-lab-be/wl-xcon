@@ -20,6 +20,7 @@ from datetime import date
 from pathlib import Path
 
 from wl_xcon import actor as actors
+from wl_xcon import animals as _names
 from wl_xcon import link as _link
 from wl_xcon import marks as _marks
 from wl_xcon import warnlist
@@ -832,6 +833,19 @@ def _printable(text: str) -> str:
     )
 
 
+#: **The test monkey's folder**: `service.REFERENCE`, which this module does not import where it
+#: loads (`service` imports it); `tests/test_cli.py` holds the two equal.
+REFERENCE = "REFERENCE"
+
+
+def _animal(folder: str, nickname: str | None, offered: tuple[str, ...] = ()) -> str:
+    """How the terminal names an animal, as the page does (`web._animal`; the design §10): its ID
+    then its Nickname, `animals.shown`; with its folder too when another `offered` folder gives its
+    ID (the rig readings review, I2); the test monkey by its folder's spelling, `REFERENCE` (the
+    review, M1). Wire text, so through `_printable`."""
+    return _printable(_names.shown(folder, nickname, offered, as_folder=folder == REFERENCE))
+
+
 def _moment(at: object) -> str:
     """A wire instant as this host's local date, minute and zone, or `an unknown time`
     for one it cannot show -- never a crash of the screen."""
@@ -882,6 +896,8 @@ def _render_idle(frame: _link.Idle) -> str:
     then a question owed, what a session may be opened with, and the refusals. A demo
     service's says DEMO first (schema 21)."""
     lines = [(DEMO_TAG if frame.demo else "") + "no session open  (wlx taskd, idle)"]
+    # Each animal named as the page names it, its ID then its Nickname (`_animal`).
+    nicknames = dict(frame.nicknames)
     for found in frame.stranded:
         if found.demo_folder:
             # A stranded demo in a rig's demo folder holds up only another demo (XC-504).
@@ -898,8 +914,9 @@ def _render_idle(frame: _link.Idle) -> str:
                 f"animal's return recorded"
             )
         else:
+            animal = _animal(found.subject, nicknames.get(found.subject), frame.animals)
             lines.append(
-                f"  STRANDED: {_printable(found.subject)}, session "
+                f"  STRANDED: {animal}, session "
                 f"{_printable(found.session_id)}, left its cage at {_moment(found.left_at)}, "
                 f"this host's local time; its return is not recorded, and no session "
                 f"opens until it is resumed or its return recorded; "
@@ -911,7 +928,10 @@ def _render_idle(frame: _link.Idle) -> str:
             )
     if frame.question is not None:
         lines.append(_question_line(frame.question))
-    lines.append(f"  animals: {', '.join(_printable(a) for a in frame.animals) or 'none'}")
+    lines.append(
+        f"  animals: "
+        f"{', '.join(_animal(a, nicknames.get(a), frame.animals) for a in frame.animals) or 'none'}"
+    )
     lines.append(
         f"  tasks offered: {', '.join(_printable(t) for t in frame.offered_tasks) or 'none'}"
     )
@@ -1056,7 +1076,8 @@ def render(frame: _link.Telemetry | _link.Idle) -> str:
         return _render_idle(frame)
     lines = [
         (DEMO_TAG if frame.demo else "")
-        + f"session {_printable(frame.session_id)}  subject {_printable(frame.subject)}  "
+        + f"session {_printable(frame.session_id)}  "
+        f"animal {_animal(frame.subject, frame.nickname)}  "
         f"trial {frame.trial_index}  "
         f"block {'none yet' if frame.block is None else _printable(frame.block)}",
     ]
@@ -2061,6 +2082,16 @@ def main(argv: list[str] | None = None) -> int:
                 + "\n".join(f"  {_printable(f.code)}: {_printable(f.detail)}" for f in no_answer)
             )
 
+        # **The animal's names** (the rig readings design §4; the PI, 2026-11-21): its Nickname
+        # beside `--bounds` when that file's folder is named as `--subject`, the animal folder's
+        # layout, and otherwise none; a subject that gives no animal ID, or a Nickname file not
+        # used, a warning among the rest. `wlx run` has no `--subjects`, so no `animal ID shared`;
+        # and none for the test monkey, `REFERENCE`.
+        bounds_folder = Path(args.bounds).parent
+        nickname = (_names.read_nickname(bounds_folder) if bounds_folder.name == args.subject
+                    else _names.Nickname(None, None))
+        named = ([] if args.subject == _service.REFERENCE
+                 else warnlist.of_animal(args.subject, None, nickname))
         # **The warnings this session runs with** (engine spec §19.2-19.3): the calibration's,
         # the deployment's and the task's. `wlx run` takes no pre-flight (XC-159), so none of
         # today's unknowns is among them. A task warning its kind does not accept was refused
@@ -2073,6 +2104,7 @@ def main(argv: list[str] | None = None) -> int:
                                       unloaded=bool(unloaded))
             + warnlist.of_deployment(deployment)
             + setup
+            + named
             + warnlist.of_findings(findings)
             + warnlist.of_findings(lowered)
         )
@@ -2217,6 +2249,7 @@ def main(argv: list[str] | None = None) -> int:
                         # Which bounded config, as the operator named it: recorded in
                         # the config snapshot and published to consoles (P4d-2b §3).
                         bounds_config=str(args.bounds),
+                        nickname=nickname.text,
                     ),
                     # Simulators, because that is what this subcommand is for.
                     # The refusing implementations are the defaults everywhere

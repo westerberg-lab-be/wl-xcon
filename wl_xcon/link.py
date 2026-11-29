@@ -297,7 +297,20 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: Task 5b): a row's `choices` hold a look's words too (`choice_words`), and a `choice` command on the
 #: wire (`SetChoice`) picks one -- a command, not a frame field. The build's later tasks add their
 #: fields to 23 before it is released. A reader of 22 refuses 23 and 23 refuses 22, by name, for all three shapes.
-SCHEMA = 23
+#:
+#: 24 (the rig readings build, 2026-11-21; its design §6, the PI's "Approve" and his answers to Q1
+#: and Q2, for wl.works' attach and its *Out of cage* offer on `GET /health`):
+#: `Telemetry.left_cage_at`, **the recorded departure as the instant it is**
+#: (`welfare.Welfare.left_cage_wall_at`, an amended one's amended instant), read, never computed
+#: from `out_of_cage_seconds`, `None` before a departure and for a cage-side session, and kept after
+#: the return (`returned_at` says the animal is back), so `/health` publishes `out_since` from it;
+#: and `Telemetry.nickname`, the animal's Nickname (`taskd.SessionSpec.nickname`, read at the open),
+#: or `None`, which the console shows beside the animal ID and never sends on. **And on the idle
+#: frame** `Idle.nicknames`, `(folder, Nickname)` for each offered animal that has one
+#: (`service.Service._nicknames`), and `Stranded.demo`, whether a stranded session is a demo's,
+#: wherever it was found, so `/health` never names a demo's animal or its departure. Nothing else
+#: changed meaning. A reader of 23 refuses 24 and 24 refuses 23, by name, for all three shapes.
+SCHEMA = 24
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
 #: categorical setting's choices as segments, and a frame is re-encoded at every trial boundary, so
@@ -1105,6 +1118,12 @@ class Stranded:
     #: it. `False` for every session under `--root`, a demo service's own included, which holds up
     #: every open there, as any stranded session does.
     demo_folder: bool = False
+    #: **A demo's, wherever it was found** (schema 24; the rig readings design §3, §6): its
+    #: `config.json` carries `demo`, marked where `wlx taskd` marks each stranded demo it finds
+    #: (`service._demos_marked`, `service._demo_folder_split`, `Service._resume`), under a demo
+    #: service's `--root` as in a rig's demo folder; so `/health` never publishes a demo's animal or
+    #: its departure. `False` for a real session's, a real one astray in the demo folder included.
+    demo: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1153,6 +1172,12 @@ class Idle:
     #: `warning` of how a panel shows the set with it (`service.Service._define_color`). Cleared as a
     #: session opens, as the idle refusals are. Empty by default.
     controls: tuple = ()
+    #: **The offered animals' Nicknames** (schema 24; the rig readings design §4.2, §6): `(folder,
+    #: Nickname)` for each of `animals` whose folder holds a Nickname that is used
+    #: (`service.Service._nicknames`), in `animals`' order, so a page names each `ziggy (Ziggy
+    #: Stardust)`. Read once per housekeeping pass, never in a trial; empty by default, and for an
+    #: animal with none or with a file not used.
+    nicknames: tuple = ()
 
     @classmethod
     def of(
@@ -1171,11 +1196,12 @@ class Idle:
         demo: bool = False,
         gaze: bool = False,
         controls=(),
+        nicknames=(),
     ) -> "Idle":
         """One idle frame: the service's refusals and the link's, capped at
         `REFUSAL_HISTORY` and counted, as `Telemetry.of` caps a session's; and the last
         closed session's summary, the warnings an open asks to accept, whether the service is a
-        demo's and whether a demo can open here, as given."""
+        demo's and whether a demo can open here, and the offered animals' Nicknames, as given."""
         combined = tuple(refusals) + tuple(link.refused)
         kept = combined[-REFUSAL_HISTORY:]
         return cls(
@@ -1193,6 +1219,7 @@ class Idle:
             demo=demo,
             gaze=gaze,
             controls=tuple(controls)[-CONTROL_HISTORY:],
+            nicknames=tuple((folder, nickname) for folder, nickname in nicknames),
         )
 
 
@@ -1425,6 +1452,13 @@ class Telemetry:
     #: `session.performance`: the strip's session, task, run and block counts
     #: (session-levels spec §5).
     performance: Performance
+    #: **`welfare.left_cage_wall_at`: the recorded departure, the instant it is** (schema 24; the
+    #: rig readings design §2, §6), an amended one's amended instant, which bounds the session
+    #: (`welfare.amend_mark` records before `left_cage`). Read, never computed from
+    #: `out_of_cage_seconds`, which floating point could move across a second. `None` before a
+    #: departure and for a cage-side session, which has none; **kept after the return**, which
+    #: `returned_at` says, so `/health` publishes `out_since` from the two.
+    left_cage_at: float | None
     #: `welfare.returned_wall_at`: the recorded return, on the session's anchored clock,
     #: or `None` before it (spec §5). Read, as every welfare figure here is.
     returned_at: float | None
@@ -1434,6 +1468,11 @@ class Telemetry:
     resumed_at: float | None
     #: `session.spec.session_kind`: what the session is for (schema 15; engine spec §19.1).
     session_kind: str
+    #: **`session.spec.nickname`: the animal's Nickname** (schema 24; the rig readings design
+    #: §4.2), read from `nickname.txt` in its folder at the open, or `None` for none or a file not
+    #: used. The console shows it beside the animal ID (`animals.shown`); **it never leaves the rig**
+    #: as a key, and `/health` has no reading of it.
+    nickname: str | None
     #: `session.spec.calibration.id`: the color calibration colors are checked against, or
     #: `None` for a session given none, which neither `wlx taskd` nor `wlx run` does since
     #: XC-352's E1 (2026-10-11): the default stands in for a record that will not load.
@@ -1721,6 +1760,10 @@ class Telemetry:
             # Session-levels spec §5: the session's own reading, and welfare's.
             performance=session.performance,
             returned_at=session.welfare.returned_wall_at,
+            # The rig readings build (schema 24): the departure as `welfare` holds it, read like
+            # the return beside it, and the Nickname the open read, a plain attribute of the spec.
+            left_cage_at=session.welfare.left_cage_wall_at,
+            nickname=session.spec.nickname,
             # XC-026 (schema 13): the session's own.
             resumed_at=session.resumed_at,
             # Engine build B (schema 15): the session's own.
@@ -2021,6 +2064,8 @@ def encode(telemetry: Telemetry | Idle | Drawn) -> bytes:
                     {
                         "session_id": s.session_id, "subject": s.subject, "left_at": s.left_at,
                         "resumable": s.resumable, "why": s.why, "demo_folder": s.demo_folder,
+                        # A demo's, wherever it was found (schema 24).
+                        "demo": s.demo,
                     }
                     for s in telemetry.stranded
                 ],
@@ -2041,6 +2086,8 @@ def encode(telemetry: Telemetry | Idle | Drawn) -> bytes:
                      "said": c.said}
                     for c in telemetry.controls
                 ],
+                # The offered animals' Nicknames, each `[folder, Nickname]` (schema 24).
+                "nicknames": [[folder, nickname] for folder, nickname in telemetry.nicknames],
             },
             use_bin_type=True,
         )
@@ -2266,6 +2313,9 @@ def _telemetry_out(telemetry: Telemetry) -> dict:
                    for group in telemetry.groups],
         # The acts withdrawn, by command id (schema 23; the whole-build review's I1).
         "withdrawals": list(telemetry.withdrawals),
+        # The departure's instant and the Nickname (schema 24; the rig readings build).
+        "left_cage_at": telemetry.left_cage_at,
+        "nickname": telemetry.nickname,
     }
 
 
@@ -2465,6 +2515,7 @@ def _idle_from(data: dict) -> Idle:
             Stranded(
                 session_id=s["session_id"], subject=s["subject"], left_at=s["left_at"],
                 resumable=s["resumable"], why=s["why"], demo_folder=_flag(s["demo_folder"]),
+                demo=_flag(s["demo"]),
             )
             for s in data["stranded"]
         ),
@@ -2481,6 +2532,7 @@ def _idle_from(data: dict) -> Idle:
             Control(**{**c, "by": None if c["by"] is None else actors.from_map(c["by"])})
             for c in data["controls"]
         ),
+        nicknames=_nicknames_in(data["nicknames"]),
     )
 
 
@@ -2562,6 +2614,33 @@ def _flag(value: object) -> bool:
     if not isinstance(value, bool):
         raise TypeError(f"a flag is true or false, not {value!r}")
     return value
+
+
+def _instant_or_none(value: object) -> float | None:
+    """A wire instant that may be absent (`Telemetry.left_cage_at`; schema 24): `None`, or a
+    number that is not a bool, or a malformed frame (`TypeError`, which `decode` makes a
+    `FrameError`). **Not held finite here**: `/health` leaves `out_since` absent for an instant
+    that is not finite or cannot be placed, and still answers (the rig readings design §2), so the
+    frame beside it is shown rather than refused whole."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise TypeError(f"an instant is a number or null, not {value!r}")
+    return float(value)
+
+
+def _nicknames_in(value: object) -> tuple:
+    """**The offered animals' Nicknames off the wire** (`Idle.nicknames`; schema 24): a list of
+    two-item lists, each a folder and its Nickname, both strings, as a tuple of pairs; anything else
+    a malformed frame (`TypeError`, which `decode` makes a `FrameError`)."""
+    if not isinstance(value, list):
+        raise TypeError(f"the Nicknames are a list of [folder, Nickname] pairs, not {value!r}")
+    pairs = []
+    for pair in value:
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise TypeError(f"a Nickname is a [folder, Nickname] pair, not {pair!r}")
+        pairs.append((_word_of(pair[0]), _word_of(pair[1])))
+    return tuple(pairs)
 
 
 def _destination(value: object) -> str:
@@ -2753,6 +2832,8 @@ def _telemetry_from(data: dict) -> Telemetry:
         full_task=_flag(data["full_task"]),
         groups=_groups_in(data["groups"]),
         withdrawals=_cids_of(data["withdrawals"]),
+        left_cage_at=_instant_or_none(data["left_cage_at"]),
+        nickname=None if data["nickname"] is None else _word_of(data["nickname"]),
     )
 
 
