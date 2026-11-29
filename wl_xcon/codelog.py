@@ -13,17 +13,22 @@ test's `session.card.codes` still reads the simulator. The inner card is `Timed.
 `Timed.sent` is the wrapper's own count, the `n` of the next word, and it shadows a
 `dio.Simulated`'s `sent`; the two agree when the wrapper was there from the card's first word.
 
-**Inside a trial's frames** `emit` adds exactly this, under the log's one lock:
-one clock read, two stores into arrays allocated at construction, and one counter increment.
-No file I/O, no list growth, no logging. A word past the capacity is still strobed (the card
-was called first) and still takes its `n`; it is only counted, `lost`. What `emit` costs is
-not stated until `tools/measure_lab_time.py` (lab-time Task 7) has measured it.
+**Inside a trial's frames** `emit` adds exactly this, under the log's lock: one clock read,
+two stores into arrays allocated at construction, and one counter increment. No file I/O, no
+list growth, no logging. **`emit` never waits on the disk**, even while another thread
+flushes: a flush holds that lock only to swap the filled arrays for a spare pair, also
+allocated at construction, and writes outside it. A word past the capacity is still strobed
+(the card was called first) and still takes its `n`; it is only counted, `lost`. What `emit`
+costs is not stated until `tools/measure_lab_time.py` (lab-time Task 7) has measured it.
 
 **Rows are written at boundaries only**, by `flush(directory, process)`, which appends what
 has accrued since the last flush to `directory / WORDS`: one row a kept word, then, when a
 word was lost, one overflow row naming the last word kept before the loss. A flush with
-nothing new opens no file. Where a session flushes (`Session._publish`, `run()`'s `finally`,
-`Session.end`) is lab-time Task 3's wiring.
+nothing new opens no file. Flushes take a lock of their own, so two threads' flushes write in
+`n` order. A write that raises loses nothing: the slice it took out is held, in the spare
+pair, and the next flush writes it first. Meanwhile the log keeps `capacity` more words and
+counts the rest lost, so the bound holds. Where a session flushes (`Session._publish`,
+`run()`'s `finally`, `Session.end`) is lab-time Task 3's wiring.
 
 Rows, keys sorted, one JSON object a line:
 - a word: `{"process": int, "n": int, "word": int, "at": float}`. `n` counts from 0 within the
@@ -57,29 +62,31 @@ class Timed:
         self.inner = inner
         self._clock = clock
         self._capacity = capacity
-        # Allocated once, here, and never resized: `emit` stores into them by index.
+        # Allocated once, here, and never resized: `emit` stores into the live pair by
+        # index, and a flush swaps it for the spare pair and writes from that.
         self._words = array("H", bytes(2 * capacity))
         self._at = array("d", bytes(8 * capacity))
+        self._spare = [array("H", bytes(2 * capacity)), array("d", bytes(8 * capacity))]
         self._filled = 0
         #: Words sent past the capacity since the last flush.
         self.lost = 0
         # The `n` of the first word since the last flush.
         self._base = 0
-        # Taken by `emit` and `flush`: a flush on another thread (`wlx run`'s
-        # `await_return`) takes each word exactly once, and writes its rows in `n` order.
+        # Taken by `emit`, and by `flush` only for the swap: a flush on another thread
+        # (`wlx run`'s `await_return`) takes each word exactly once, and never makes an
+        # `emit` wait on its write.
         self._lock = threading.Lock()
+        # Taken by `flush` for all of it, so flushes write one at a time, in `n` order.
+        self._flush_lock = threading.Lock()
+        # The slice in the spare pair whose write has not succeeded yet, and its count of
+        # words kept, words lost, first `n` and process. Touched under `_flush_lock` only.
+        self._held = False
+        self._held_filled = self._held_lost = self._held_base = self._held_process = 0
 
     @property
     def sent(self) -> int:
         """The `n` of the next word: every word sent so far, a lost one included."""
         return self._base + self._filled + self.lost
-
-    @property
-    def after_n(self) -> int | None:
-        """The `n` of the last word kept before a loss, or None when none was kept since
-        the last flush. A word is lost only once the arrays are full, and a flush alone
-        empties them, so it is the last word in them."""
-        return self._base + self._filled - 1 if self._filled else None
 
     def emit(self, code: int) -> None:
         """Send the word through the inner card, then log it with its instant.
@@ -118,30 +125,52 @@ class Timed:
         process `process`'s rows, and return how many rows were written.
 
         A boundary's call, never a frame's. With nothing new it opens no file and makes
-        no folder. If the write raises, nothing is cleared: the words stay for the next
-        flush, under the same `n`."""
-        with self._lock:
-            filled, lost, base = self._filled, self.lost, self._base
-            if not filled and not lost:
-                return 0
-            rows = [
-                json.dumps(
-                    {"process": process, "n": base + i, "word": self._words[i],
-                     "at": self._at[i]},
-                    sort_keys=True,
-                )
-                for i in range(filled)
-            ]
-            if lost:
-                rows.append(json.dumps(
-                    {"process": process, "lost": lost, "after_n": self.after_n},
-                    sort_keys=True,
-                ))
-            directory = Path(directory)
-            directory.mkdir(parents=True, exist_ok=True)
-            with open(directory / WORDS, "a", encoding="utf-8") as out:
-                out.write("\n".join(rows) + "\n")
-            self._base = base + filled + lost
-            self._filled = 0
-            self.lost = 0
-            return len(rows)
+        no folder. A slice whose write raised before is written first, as the process it
+        was taken for. If a write raises, its slice is held for the next flush, under the
+        same `n`, and the error goes on to the caller."""
+        directory = Path(directory)
+        with self._flush_lock:
+            written = self._write_held(directory) if self._held else 0
+            with self._lock:
+                filled, lost, base = self._filled, self.lost, self._base
+                if not filled and not lost:
+                    return written
+                self._words, self._spare[0] = self._spare[0], self._words
+                self._at, self._spare[1] = self._spare[1], self._at
+                self._filled = 0
+                self.lost = 0
+                self._base = base + filled + lost
+            self._held = True
+            self._held_filled, self._held_lost = filled, lost
+            self._held_base, self._held_process = base, process
+            return written + self._write_held(directory)
+
+    def _write_held(self, directory: Path) -> int:
+        """Write the held slice from the spare pair; on success it is no longer held."""
+        filled, lost, base = self._held_filled, self._held_lost, self._held_base
+        process = self._held_process
+        words, at = self._spare
+        rows = [
+            json.dumps(
+                {"process": process, "n": base + i, "word": words[i], "at": at[i]},
+                sort_keys=True,
+            )
+            for i in range(filled)
+        ]
+        if lost:
+            # A word is lost only once the live pair is full, and only a flush empties
+            # it, so the last word kept before the loss is the slice's last.
+            after_n = base + filled - 1 if filled else None
+            rows.append(json.dumps(
+                {"process": process, "lost": lost, "after_n": after_n}, sort_keys=True,
+            ))
+        _append(directory, "\n".join(rows) + "\n")
+        self._held = False
+        return len(rows)
+
+
+def _append(directory: Path, text: str) -> None:
+    """The one write, a seam the tests block or fail."""
+    directory.mkdir(parents=True, exist_ok=True)
+    with open(directory / WORDS, "a", encoding="utf-8") as out:
+        out.write(text)

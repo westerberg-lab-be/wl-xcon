@@ -352,3 +352,110 @@ def test_emit_allocates_nothing_but_the_clocks_float():
         assert (t._words.buffer_info(), t._at.buffer_info()) == (words, instants)
         assert t.sent == 1_301
         assert (t.lost, t._filled) == ((0, 1_301) if capacity else (1_301, 0))
+
+
+#: How long a test's blocked write waits for its release before it gives up. A bound
+#: against a hang, not a timing claim: a passing run never reaches it.
+_GIVE_UP_S = 5.0
+
+
+class _Blocking:
+    """A write seam whose first call waits for `release`, recording whether it came."""
+
+    def __init__(self, real) -> None:
+        self.real = real
+        self.entered, self.release = threading.Event(), threading.Event()
+        self.released: bool | None = None
+        self.calls = 0
+
+    def __call__(self, directory, text):
+        self.calls += 1
+        if self.calls == 1:
+            self.entered.set()
+            self.released = self.release.wait(_GIVE_UP_S)
+        self.real(directory, text)
+
+
+def test_an_emit_during_a_blocked_flush_returns_at_once(tmp_path, monkeypatch):
+    """A word sent while another thread flushes must never wait on the disk (the
+    coordinator's ruling, 2026-11-29): the flush holds the log's lock only to swap the
+    filled buffers out, and writes outside it. The write here waits until this thread's
+    `emit` has returned; were `emit` waiting on the write, the write would give up first."""
+    blocking = _Blocking(codelog._append)
+    monkeypatch.setattr(codelog, "_append", blocking)
+    t = Timed(dio.Simulated(), clock=_clock(1.0, 2.0), capacity=4)
+    t.emit(60)
+
+    flusher = threading.Thread(target=t.flush, args=(tmp_path, P))
+    flusher.start()
+    assert blocking.entered.wait(_GIVE_UP_S)
+    t.emit(61)
+    blocking.release.set()
+    flusher.join()
+
+    assert blocking.released is True, "the emit waited on the flush's write"
+    assert t.flush(tmp_path, P) == 1
+    assert [(row["n"], row["word"]) for row in _rows(tmp_path)] == [(0, 60), (1, 61)]
+
+
+def test_two_concurrent_flushes_write_in_n_order(tmp_path, monkeypatch):
+    """The first flush's write is blocked; words are sent, and a second thread flushes.
+    The second must not write until the first has, so the file stays in `n` order."""
+    blocking = _Blocking(codelog._append)
+    monkeypatch.setattr(codelog, "_append", blocking)
+    t = Timed(dio.Simulated(), clock=_clock(*[float(i) for i in range(6)]), capacity=4)
+    for word in (1, 2, 3):
+        t.emit(word)
+
+    first = threading.Thread(target=t.flush, args=(tmp_path, P))
+    first.start()
+    assert blocking.entered.wait(_GIVE_UP_S)
+    for word in (4, 5, 6):
+        t.emit(word)
+    second = threading.Thread(target=t.flush, args=(tmp_path, P))
+    second.start()
+    # Long enough for an unordered second flush to write; an ordered one is still waiting.
+    second.join(0.5)
+    blocking.release.set()
+    first.join()
+    second.join()
+
+    assert blocking.released is True
+    assert [(row["n"], row["word"]) for row in _rows(tmp_path)] == [
+        (0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 6)
+    ]
+
+
+def test_a_failed_write_keeps_its_words_for_the_next_flush(tmp_path, monkeypatch):
+    """The slice a failed write took out is kept and written first by the next flush,
+    under its own `n`; words sent meanwhile follow it, and the bound holds: with the
+    slice held, the log keeps `capacity` more words and counts the rest lost."""
+    real = codelog._append
+    t = Timed(dio.Simulated(), clock=_clock(1.0, 2.0, 3.0, 4.0), capacity=2)
+    t.emit(70)
+    t.emit(71)
+    buffers = sorted(b.buffer_info() for b in (t._words, t._at, *t._spare))
+
+    def full(directory, text):
+        raise OSError("no space left on device")
+
+    monkeypatch.setattr(codelog, "_append", full)
+    with pytest.raises(OSError):
+        t.flush(tmp_path, P)
+    with pytest.raises(OSError):
+        t.flush(tmp_path, P)
+    for word in (72, 73, 74):
+        t.emit(word)
+    assert t.sent == 5 and t.lost == 1
+    monkeypatch.setattr(codelog, "_append", real)
+
+    assert t.flush(tmp_path, P) == 5
+    assert _rows(tmp_path) == [
+        {"process": P, "n": 0, "word": 70, "at": 1.0},
+        {"process": P, "n": 1, "word": 71, "at": 2.0},
+        {"process": P, "n": 2, "word": 72, "at": 3.0},
+        {"process": P, "n": 3, "word": 73, "at": 4.0},
+        {"process": P, "lost": 1, "after_n": 3},
+    ]
+    assert sorted(b.buffer_info() for b in (t._words, t._at, *t._spare)) == buffers
+    assert t.flush(tmp_path, P) == 0
