@@ -1212,8 +1212,19 @@ def colorset_xyz(light: ColorSetLight, calibration: Calibration) -> tuple[float,
     `light_xy`, accepted by wl-preproc 2026-11-18 -- and, as a reader computes it from that line
     and the start row's realization alone, the macaque luminance `L = fraction × at()`, and with
     `u = (x/y, 1, (1 − x − y)/y)`, `XYZ = u × L / (macaque_row · u)`, so its macaque luminance is
-    held whatever its saturation. Between trials or at load, never in a frame: the realization and
-    each chromaticity are kept (`realized`, `saturated_xy`)."""
+    held whatever its saturation. **Y is CIE luminance, not macaque luminance** (`macaque_row`): the
+    two are equal only for a light of D65's chromaticity. Between trials or at load, never in a
+    frame: the realization and each chromaticity are kept (`realized`, `saturated_xy`)."""
+    return colorset_light(light, calibration)[1]
+
+
+def colorset_light(light: ColorSetLight, calibration: Calibration
+                   ) -> tuple[tuple[float, float], tuple[float, float, float]]:
+    """**A color-set light's chromaticity and its light, from one computation**: `colorset_xy`'s
+    chromaticity and `colorset_xyz`'s CIE XYZ in cd/m², which is this function's. `screen` draws
+    the XYZ (through `colorset_xyz`), and the record writes both as each look's `light_xy` and
+    `light_xyz_cd_m2` (`record._light`; XC-562), so the light a line names is the light the rig
+    drew. Raises `ValueError` as either does; between trials or at load, never in a frame."""
     fraction = light.fraction
     if not _finite_number(fraction) or fraction < 0.0:
         raise ValueError(
@@ -1223,8 +1234,8 @@ def colorset_xyz(light: ColorSetLight, calibration: Calibration) -> tuple[float,
     xy, _ = colorset_xy(light, calibration)
     if light.saturation == 1.0:
         X, Y, Z = realized(light.colorset, calibration, light.at()).xyz[light.color]
-        return (fraction * X, fraction * Y, fraction * Z)
-    return _held_light(xy, fraction * light.at(), calibration)
+        return xy, (fraction * X, fraction * Y, fraction * Z)
+    return xy, _held_light(xy, fraction * light.at(), calibration)
 
 
 def _held_light(xy, luminance: float, calibration: Calibration) -> tuple[float, float, float]:

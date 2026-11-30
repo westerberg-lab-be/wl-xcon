@@ -12,6 +12,8 @@ sections below keep their headings as sent. **And one from the pop-out search, o
 **answered 2026-11-14** (wl-preproc's session, by message): accepted, with one rename, the trial line's `realized` now
 `color_realized`. **And one from demo mode, opened and answered 2026-11-14**, the last section.
 
+**Answered 2026-11-28 (XC-562, wl-preproc's own ask, by message):** each look's light in cd/m², `light_xyz_cd_m2`, beside its `light_xy`, the shape its requester accepted; built 2026-11-29 on branch `light-xyz`, its commit named to wl-preproc at its merge: "Merge light-xyz: write each look's light XYZ beside its chromaticity", 2026-11-29. The last section of this file.
+
 **Answered 2026-11-19 (XC-529, by message from wl-preproc's session):** the console interface rework's one new change kind, `withdrawn`, accepted as named by the PI: appended after `shaping`, not strobed, `was` equal to `now`, `cid`, `withdrawn` and `staged_by` as written, one row for each setting a withdrawn act covers, all sharing one fresh change id; Apply all adds no shape; a refused withdrawal writes no row. The last section of this file, kept as sent.
 
 **Opened and answered 2026-11-24 (build E, Task 9; wl-preproc's session, by message): a third kind of actor, the
@@ -1550,3 +1552,45 @@ its error, one frame sooner than before.
   words, a look's shape among them (`fix_look`, `fix_act_look`). It is recorded as an ordinary value set (a `set` change of
   the setting, as any other), with no new record shape.
 
+---
+
+# ANSWERED 2026-11-28 — each look's light in cd/m², `light_xyz_cd_m2` (wl-preproc's ask, XC-562)
+
+> **Agreed 2026-11-28, and built 2026-11-29** on branch `light-xyz` (XC-562 closed); **the commit is to be named** to
+> wl-preproc when it merges, with the version note below. Its handover's console settings reader section asks for that
+> commit ("Tell us the commit when you have built it; reading it is a later small piece").
+
+**The ask was wl-preproc's.** It cannot always find which light drew a look from `light_xy` and the run's realizations,
+so it asked for the light itself, first as a luminance and a set name (`light_luminance_cd_m2`, `light_colorset`). Its
+requester accepted ours in their place on 2026-11-28, and wl-preproc dropped the earlier ask: neither of those two keys is
+written.
+
+## What changes on our side
+
+- **Each `stimuli[]` entry and each `objects[]` entry of a trial line gains `light_xyz_cd_m2`**, beside `light_xy`,
+  wherever `light_xy` is written, **a per-eye array's objects under `left` and `right` included**: three floats, the
+  CIE 1931 XYZ in cd/m² of the light the look is drawn in, **exactly as the realization computed it** for that look (its
+  color as realized on the run's panel, at its saturation and after any move into the gamut, times its fraction).
+- **Null exactly where `light_xy` is null**: an array's own entry (its objects carry theirs), a look in no color set's
+  light, and where it cannot be read. Both keys always written.
+- **One computation.** The record and the screen take it from one function (`photometry.colorset_light`, whose XYZ
+  `colorset_xyz` hands the screen), so the light a line names is the light drawn. Its chromaticity, `(X/(X+Y+Z),
+  Y/(X+Y+Z))`, is `light_xy` to 1e-12 (a test holds it), and your reader no longer needs `XYZ = u × L / (macaque_row ·
+  u)`, which still holds.
+- **Y is CIE luminance, not the look's macaque luminance.** That is `macaque_row · XYZ`, the light's fraction of its
+  set's held luminance; the two agree only at D65's chromaticity, the one the row is scaled to.
+
+**The version note**, as `docs/design/architecture.md` and `record._stimuli` carry it: *Since 2026-11-29 (XC-562), every
+`stimuli[]` and `objects[]` entry of a trial line that writes `light_xy`, an eye's own included, also writes
+`light_xyz_cd_m2`, the CIE 1931 XYZ in cd/m² the rig drew that look's light with, null exactly where `light_xy` is null.*
+
+## Told, not asked
+
+- **Your reader of today (wl-preproc `ea7f964`, read in source 2026-11-29) is untouched by the key.**
+  `events/rigtrials.py` reads each entry's and each object's fields by name (`Fields.read`, `CONSOLE_KEYS`) and ignores
+  any other key, and a test here runs `read_rig_trials` over a pop-out session's lines with no problem reported. A
+  per-eye entry's `left` and `right` are kept as written, JSON text in the `stimuli` table (`nwb/stimuli.py`), so a
+  per-eye array's objects' new key appears inside that text until you read it.
+- **A ring, an `Annulus`, writes neither key today** though it may be drawn in a color set's light (the pop-out's
+  fixation point at the go): `light_xy` reads a sized look's color and a `Look`'s flat fill alone. XC-565 widens both
+  together, and you will be told before their values change.

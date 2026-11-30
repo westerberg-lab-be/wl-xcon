@@ -1237,9 +1237,17 @@ alike but for a hue are alike when both are at 0 (an odd one is then odd no long
 `impossible-trial`). The record writes each light's `saturation`, each realization's `macaque_row`,
 each set's `design` (its file's, or null), and **each look's `light_xy`**, the CIE 1931 `[x, y]` it
 is drawn at, on each `stimuli[]` and `objects[]` entry of a trial line (null for an array's own
-entry, a look in no set's light, and where it cannot be read; `record._light_xy`), all accepted by
+entry, a look in no set's light, and where it cannot be read; `record._light`), all accepted by
 wl-preproc 2026-11-18 (XC-513, closed), so a reader computes every light from the record alone:
 `u = (x/y, 1, (1 − x − y)/y)`, `L = fraction × luminance`, `XYZ = u × L / (macaque_row · u)`.
+**Since 2026-11-29 (XC-562), every `stimuli[]` and `objects[]` entry of a trial line that writes
+`light_xy`, an eye's own included, also writes `light_xyz_cd_m2`, the CIE 1931 XYZ in cd/m² the rig
+drew that look's light with, null exactly where `light_xy` is null** (the shape wl-preproc's
+requester accepted 2026-11-28, in place of its earlier ask for a luminance and a set name): three
+floats, and both keys from one computation, `photometry.colorset_light`, whose XYZ
+`photometry.colorset_xyz` hands `screen`, so the light a line names is the light drawn and no
+reader needs the rule above. Its Y is CIE luminance; the look's macaque luminance is
+`macaque_row · XYZ`, and the two agree only at D65's chromaticity (`photometry.macaque_row`).
 A setting whose choices each show a color-set light is picked by set and hue on its card
 (`task.color_choices`; two choices of one set's one hue warn `ambiguous-color-choice` at load). **A new
 color is defined from its card three ways** (the console settings build's Task 8; the design's §6;
@@ -1331,4 +1339,4 @@ touchscreen configuration, photodiode patch placement against the real optics, a
 event-code allocation. *Display panel and refresh: answered by build E's mode check* (2026-11-21, Task 7): the
 display reports its output's mode, the session runs at the reported refresh, and a mode unlike the rig file's
 (`Rig.refresh_hz`, `bit_depth`, `variable_refresh`, `panel_identity`) is a warning (`warnlist.of_display`); the
-panel's care features are not among what it can read (XC-565).
+panel's care features are not among what it can read (XC-587).
