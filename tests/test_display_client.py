@@ -22,6 +22,7 @@ import os
 import select
 import signal
 import subprocess
+import sys
 import threading
 import time
 import tracemalloc
@@ -180,12 +181,73 @@ def test_absent_refuses_with_its_sentence():
         lambda: absent.wants_screens, absent.mode, lambda: absent.begin(SETUP),
         lambda: absent.show(None, change=True), lambda: absent.frame(1, 1, None), absent.wait,
         absent.idle, lambda: absent.reports(shm.ReportBuffer(1)), absent.alive, absent.close,
+        lambda: absent.missed, lambda: absent.restarts,
     ]
     for use in uses:
         with pytest.raises(display.Unwired, match=why):
             use()
     with pytest.raises(display.Unwired, match=why):
         display.Paced(Quiet(), absent, _resolver(STILL))
+
+
+class _Beating:
+    """A region as `Display`'s boundary reads it, and nothing more: its instance and its heartbeat
+    (`shm.Region.heartbeat_ns`), so `alive` runs with no `/dev/shm`, no peer and no Linux."""
+
+    instance = 7
+
+    def __init__(self, beat_ns: int) -> None:
+        self.beat_ns = beat_ns
+
+    def heartbeat_ns(self) -> int:
+        return self.beat_ns
+
+
+def test_a_display_is_alive_only_while_its_heartbeat_is_fresh(monkeypatch):
+    """**`alive()` reads the heartbeat's age** (`Display._beating`): a display whose region is still
+    the one attached is alive while its last heartbeat is under `STALL_S` old, and not before its
+    first one (0) or once it is older; **a display suspect since a stall is cleared only by a fresh
+    heartbeat** at a boundary. Both were reached only by the `display_gpu` tests CI deselects."""
+    monkeypatch.setattr(shm, "instance_at", lambda path: _Beating.instance)
+    client = display.Display("/nonexistent/wlx-display-client-beating")
+    stale = int(display.STALL_S * 1e9) + 1_000_000_000
+    try:
+        for beat, alive in ((time.monotonic_ns(), True), (0, False),
+                            (time.monotonic_ns() - stale, False)):
+            client._region = _Beating(beat)
+            assert client.alive() is alive, (beat, alive)
+
+        for beat, suspect in ((0, True), (time.monotonic_ns() - stale, True),
+                              (time.monotonic_ns(), False)):
+            client._region, client._suspect = _Beating(beat), True
+            client.alive()
+            assert client._suspect is suspect, (beat, suspect)
+    finally:
+        client._region = None
+
+
+class _Detecting(Quiet):
+    """A world with something of its own beyond a `run.World`'s methods, as `Tracked` has its
+    detector."""
+
+    detector = object()
+
+
+def test_what_a_paced_world_is_asked_beyond_a_world_is_its_worlds():
+    """**`Paced` hands on whatever else is asked of it to the world it wraps** (`Paced.__getattr__`:
+    a `Tracked` world's detector, a demo's source), so a session reads its world through the pacing;
+    a name the world lacks is an `AttributeError`, and a `Paced` not yet given its world (unpickled,
+    or asked during its making) answers `AttributeError`, never recursing into itself."""
+    world = _Detecting()
+    paced = display.Paced(world, display.NoOp.at_period(FRAME), _resolver(STILL))
+
+    assert paced.detector is world.detector
+    with pytest.raises(AttributeError, match="no_such_thing"):
+        paced.no_such_thing
+    unmade = display.Paced.__new__(display.Paced)
+    with pytest.raises(AttributeError, match="detector"):
+        unmade.detector
+    assert not hasattr(unmade, "world")
 
 
 def test_a_change_resolves_once_and_publishes_once(monkeypatch):
@@ -265,7 +327,19 @@ def _peaks(build, visible, frames: int) -> tuple[int, int, list]:
     **What it holds is nothing kept and a bounded peak** (build E's whole-build review, M8), which is
     the plan's chosen measure ("peak unchanged"), not "no allocation": an allocation made and freed
     inside one frame, in C, reads the same over 200 frames as over 2000, so neither this nor
-    `built_on` sees it."""
+    `built_on` sees it.
+
+    **The windows run with no line tracer** (build E's sweep fix): under the mutation gate's map,
+    coverage's C tracer (`core = ctrace`, `tools/suite_progress/coverage.ini`) files a line it sees
+    for the first time in the test's context in its own data, and `tracemalloc` charges that
+    allocation to the frame executing, the traced line's own file in `wl_xcon`, so no filter by file
+    can set it apart. A line a frame first reaches inside the windows reads as kept: on the display
+    `count=153 (+2)` on two of the 36 map runs of `a0afe393`'s sweep, where a paced peer's timing
+    decides when a late refresh first comes, and at will on the no-op display, a late refresh made
+    inside the windows (`test_a_late_refresh_first_met_inside_the_measure_keeps_nothing`). So the
+    tracer (`sys.gettrace()`, `None` outside a coverage run) is set aside for the windows and put
+    back after them: what is measured is a frame as the rig runs it, and the warm-up, traced, still
+    shows the map what a frame reaches."""
     gc.collect()
     gc.disable()
     tracemalloc.start()
@@ -275,19 +349,24 @@ def _peaks(build, visible, frames: int) -> tuple[int, int, list]:
         while frame <= TRACED_WARM_UP:
             paced.display(visible, frame)
             frame += 1
-        gc.collect()
-        before = tracemalloc.take_snapshot()
-        excess = []
-        for window in (frames // 10, frames):
-            tracemalloc.reset_peak()
-            base = tracemalloc.get_traced_memory()[0]
-            stop = frame + window
-            while frame < stop:
-                paced.display(visible, frame)
-                frame += 1
-            excess.append(tracemalloc.get_traced_memory()[1] - base)
-        gc.collect()
-        after = tracemalloc.take_snapshot()
+        tracer = sys.gettrace()
+        sys.settrace(None)
+        try:
+            gc.collect()
+            before = tracemalloc.take_snapshot()
+            excess = []
+            for window in (frames // 10, frames):
+                tracemalloc.reset_peak()
+                base = tracemalloc.get_traced_memory()[0]
+                stop = frame + window
+                while frame < stop:
+                    paced.display(visible, frame)
+                    frame += 1
+                excess.append(tracemalloc.get_traced_memory()[1] - base)
+            gc.collect()
+            after = tracemalloc.take_snapshot()
+        finally:
+            sys.settrace(tracer)
     finally:
         tracemalloc.stop()
         gc.enable()
@@ -305,6 +384,23 @@ def test_a_frame_allocates_nothing_at_its_peak():
     early, late, kept = _peaks(
         lambda: display.Paced(Quiet(), display.NoOp.at_period(FRAME), _resolver(STILL)), visible,
         2000)
+
+    assert kept == []
+    assert late <= early, (early, late)
+
+
+def test_a_late_refresh_first_met_inside_the_measure_keeps_nothing():
+    """**A frame's late path, first run inside the measured windows, keeps nothing** -- the case a
+    paced peer's jitter makes on the display at random (`_peaks`' last paragraph), made here at a
+    refresh of the first window on the no-op display (`NoOp.late_at`), so the mutation gate's map,
+    a coverage run, meets it every time: two of its lines, never reached in the warm-up, read as
+    kept there until the windows ran untraced."""
+    visible = {"disc": DISC, "bar": BAR}
+    late_refresh = TRACED_WARM_UP + 50
+
+    early, late, kept = _peaks(
+        lambda: display.Paced(Quiet(), display.NoOp.at_period(FRAME).late_at(late_refresh),
+                              _resolver(STILL)), visible, 2000)
 
     assert kept == []
     assert late <= early, (early, late)

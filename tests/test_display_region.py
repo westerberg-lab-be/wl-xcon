@@ -12,6 +12,7 @@ Each test makes its own region, under `/dev/shm` where there is one, never at `s
 from __future__ import annotations
 
 import dataclasses
+import errno
 import json
 import mmap
 import os
@@ -23,6 +24,7 @@ import textwrap
 import time
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -538,6 +540,38 @@ def test_a_report_buffer_is_made_once_with_its_columns():
     assert shm.ReportBuffer.QUIET == shm.QUIET and shm.ReportBuffer.REFUSED == shm.REFUSED
     with pytest.raises(ValueError):
         shm.ReportBuffer(0)
+
+
+def _futex_failing(monkeypatch, err: int) -> SimpleNamespace:
+    """A region as `Region.wait_tick` reads it, the tick never passing 0, whose every futex wait
+    fails with `err`: no `/dev/shm`, no peer, no Linux (build E's sweep fix; `_tick_failed` was
+    reached by no test CI runs)."""
+    monkeypatch.setattr(shm.ctypes, "get_errno", lambda: err)
+    return SimpleNamespace(_tick=[0, 0], _tick32=[0], _timespec=[0, 0], _tick_address=0,
+                           _syscall=lambda *args: -1)
+
+
+def test_a_futex_error_that_is_no_wake_refuses_the_wait_with_its_errno(monkeypatch):
+    """**A futex wait that fails other than by a wake raises** (`shm._tick_failed`): an `OSError`
+    with the error's number and a sentence naming the display's tick, never a wait that spins to
+    its timeout as though nothing ticked."""
+    region = _futex_failing(monkeypatch, errno.EFAULT)
+
+    with pytest.raises(OSError) as refused:
+        shm.Region.wait_tick(region, 0, 5.0)
+
+    assert refused.value.errno == errno.EFAULT
+    assert str(refused.value) == (f"[Errno {errno.EFAULT}] waiting on the display's tick: "
+                                  f"{os.strerror(errno.EFAULT)}")
+
+
+@pytest.mark.parametrize("woken", [errno.EAGAIN, errno.EINTR, errno.ETIMEDOUT])
+def test_a_futex_wait_ended_by_a_wake_waits_on_to_its_timeout(monkeypatch, woken):
+    """What a futex wait may end with besides a wake (the word moved, a signal, the timeout) is
+    no failure: the wait goes on, and with no tick returns `-1` at its timeout."""
+    region = _futex_failing(monkeypatch, woken)
+
+    assert shm.Region.wait_tick(region, 0, 0.02) == -1
 
 
 # ---------------------------------------------------------------------------
