@@ -472,8 +472,7 @@ def test_a_popout_session_writes_every_discs_light_in_cd_m2(task, tmp_path):
         _assert_light_beside_its_xy(line["stimuli"])
         for entry in line["stimuli"]:
             if entry["name"] == "fix" and entry["kind"] == "show":
-                # Its hold look, a disc. Its act look at the go, a ring (`Annulus`), writes no
-                # `light_xy` today, so neither key (XC-565).
+                # Its hold look, a disc. Its act look at the go, a ring, is the next test's.
                 assert entry["light_xyz_cd_m2"] is not None, line["trial_number"]
                 fixes += 1
             for each in entry.get("objects") or ():
@@ -496,6 +495,35 @@ def test_a_popout_session_writes_every_discs_light_in_cd_m2(task, tmp_path):
     trials = read_rig_trials(session.directory.parent, "A")
     assert trials.problems == ()
     assert len(trials.trials) == len(lines)
+
+
+def test_a_popout_session_writes_the_fixation_rings_light_at_the_go(task, tmp_path):
+    """XC-565, the path, not the piece: **the fixation point's act look at the go, a ring
+    (`Annulus`) drawn in a color set's light** (`fix_act_color`), writes `light_xy` and
+    `light_xyz_cd_m2` on its `update` entry, as its hold look's disc does on its `show`, where both
+    were null before: its chromaticity its `light_xy` within 1e-12 (`test_record`'s check), its
+    macaque luminance the act look's brightness, `fix_act_luminance`'s 40 cd/m² (COL-37's held
+    luminance, exact), and its light the one `screen` draws the ring with
+    (`photometry.colorset_xyz`), at the act look's saturation, 0 at the start."""
+    from test_record import _assert_light_beside_its_xy
+
+    _, lines = _session(tmp_path, stop=40, values=dict.fromkeys(SHARES, 10))
+    act = _param(task, "fix_act_look").start
+    assert isinstance(act, Annulus)
+    drawn = list(colorset_xyz(ColorSetLight(
+        _param(task, "fix_act_color").start.colorset, _param(task, "fix_act_color").start.color,
+        saturation=0.0, luminance=40.0), SRGB))
+    rings = 0
+    for line in lines:
+        _assert_light_beside_its_xy(line["stimuli"])
+        for entry in line["stimuli"]:
+            if entry["name"] == "fix" and entry["kind"] == "update":
+                xyz = entry["light_xyz_cd_m2"]
+                assert xyz is not None and entry["light_xy"] is not None, line["trial_number"]
+                assert photometry.macaque_cd_m2(xyz, SRGB) == pytest.approx(40.0, abs=1e-9)
+                assert xyz == pytest.approx(drawn, rel=1e-12)
+                rings += 1
+    assert rings > 0, len(lines)
 
 
 #: **The warnings the pop-out loads with since the console build** (`test_popout_search`'s

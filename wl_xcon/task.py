@@ -2203,6 +2203,13 @@ class Scaled:
 #: by `scale` reads its object's radius from.
 SIZED_LOOKS = (Disc, Square, Cross, Polygon)
 
+#: **The named appearances drawn as one flat light**, their `color` or `contrast` (`screen.as_look`
+#: expands each to a `look.Flat` fill): the sized looks, a `Bar` and a ring (`Annulus`). What the
+#: record reads a look's light from (`record._light`), which read `SIZED_LOOKS` until XC-565 and so
+#: wrote a ring's and a bar's light null though `screen` draws it; `test_record` holds this tuple to
+#: `as_look`.
+FLAT_LOOKS = (*SIZED_LOOKS, Bar, Annulus)
+
 
 def size_at(value: object, at: "tuple[float, float]") -> float:
     """**A size, in degrees, at the place `at` it is drawn** (the console settings design's §5): a
