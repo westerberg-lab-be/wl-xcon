@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import dataclasses
 import errno
+import fcntl
+import gc
 import json
 import mmap
 import os
@@ -572,6 +574,85 @@ def test_a_futex_wait_ended_by_a_wake_waits_on_to_its_timeout(monkeypatch, woken
     region = _futex_failing(monkeypatch, woken)
 
     assert shm.Region.wait_tick(region, 0, 0.02) == -1
+
+
+def _mapped_here(tmp_path) -> tuple[shm.Region, mmap.mmap]:
+    """A region mapped as `Region.attach` maps it, over a plain file of the layout's size, its
+    client lock taken and its client word this process's: no `/dev/shm`, no peer, no Linux (build
+    E's second sweep fix; `heartbeat_ns`, `__exit__` and `__del__` were checked by no test CI
+    runs). Returns the region and its mapping, to read once the region has let it go."""
+    lay = shm.layout(_params())
+    path = str(tmp_path / "region")
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    os.ftruncate(fd, lay.region_bytes)
+    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    mm = mmap.mmap(fd, lay.region_bytes, mmap.MAP_SHARED, mmap.PROT_READ | mmap.PROT_WRITE)
+    region = shm.Region(path, fd, mm, lay, client=True, mode=dict(shm.PEER_MODE))
+    region._client_word[0] = os.getpid()
+    return region, mm
+
+
+def _released(region_path: str, lay: shm.Layout) -> bool:
+    """Whether the client has let the region go: its client word 0 and its lock free to take."""
+    fd = os.open(region_path, os.O_RDWR)
+    try:
+        if int.from_bytes(os.pread(fd, 8, lay.client_offset), "little") != 0:
+            return False
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+        return True
+    finally:
+        os.close(fd)
+
+
+def test_the_heartbeat_is_the_displays_word_at_its_offset(tmp_path):
+    """**`heartbeat_ns` reads the display's last refresh time from the heartbeat line**: 0 before
+    the display has written one, and then the nanoseconds it wrote, whole, at the layout's
+    `heartbeat_offset`."""
+    region, mm = _mapped_here(tmp_path)
+    lay = region.layout
+    with region:
+        assert region.heartbeat_ns() == 0
+        beat = 1_234_567_890_123_456_789
+        mm[lay.heartbeat_offset:lay.heartbeat_offset + 8] = beat.to_bytes(8, "little")
+        assert region.heartbeat_ns() == beat
+
+
+def test_leaving_a_with_block_releases_the_region_and_lets_its_error_through(tmp_path):
+    """**Leaving `with region:` closes the region** (`Region.__exit__`): the mapping unmapped, the
+    client word zeroed and the client lock dropped, so another rig service may attach; and an
+    error raised inside the block goes on out of it, never swallowed."""
+    region, mm = _mapped_here(tmp_path)
+    lay = region.layout
+    with region as entered:
+        assert entered is region
+        assert not _released(region.path, lay)
+    assert mm.closed
+    assert _released(region.path, lay)
+
+    region, mm = _mapped_here(tmp_path)
+    with pytest.raises(KeyError, match="inside the block"):
+        with region:
+            raise KeyError("inside the block")
+    assert mm.closed
+    assert _released(region.path, lay)
+
+
+def test_a_region_dropped_unclosed_is_released_when_collected(tmp_path):
+    """**A region dropped without `close` is released when it is collected** (`Region.__del__`):
+    the mapping unmapped, the client word zeroed and the lock dropped, as `close` does. One whose
+    making failed before it was whole is left as it is, with no error from the collector."""
+    region, mm = _mapped_here(tmp_path)
+    path, lay = region.path, region.layout
+    assert not _released(path, lay)
+    del region
+    gc.collect()
+    assert mm.closed
+    assert _released(path, lay)
+
+    shm.Region.__new__(shm.Region).__del__()
 
 
 # ---------------------------------------------------------------------------
