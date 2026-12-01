@@ -113,7 +113,7 @@ the cost of a field list, and it needs no new endpoint, no callback and no push.
 
 > **Changed by demo mode, 2026-11-14 (written here 2026-11-16, the build's review, M8):** the rig's `/health` no longer turns `degraded` for a stranded demo in a rig's demo folder (`--demo-root`), since no animal's return is missing: its `state` reading then says `idle · no session open · a demo's return is not recorded`, and its `stranded` reading names it `<session> · REFERENCE · demo · return not recorded`. An animal's stranded session still makes it `degraded`, one found in the demo folder included (anything there but a demo's record for `REFERENCE`, the review's I1).
 
-> **Changed 2026-12-01 (XC-564):** that `stranded` reading now names the demo by its ID, `<session> · reference · demo · return not recorded`; "The stranded line", at the end.
+> **Unchanged by XC-564 (2026-12-01):** a demo's `stranded` entry keeps `REFERENCE`, which is no animal of wl.works' and has no ID; a demo under a rig's `--root` now says `demo` too. "The stranded line", at the end.
 
 **The finished session summary is *not* asked for over this protocol.**
 
@@ -808,8 +808,9 @@ amendment of 2026-12-01). Nothing is asked.
   folder's spelling: `2027-01-14_01 · Ziggy · return not recorded` is now `2027-01-14_01 · ziggy · return not recorded`.
 - **Every demo says so**: one stranded under a rig's `--root` as well as one in its demo folder.
   `demo-20270114-0900 · REFERENCE · return not recorded` (a demo under `--root`) is now
-  `demo-20270114-0900 · reference · demo · return not recorded`, and one in the demo folder, once
-  `<session> · REFERENCE · demo · return not recorded`, is now `<session> · reference · demo · return not recorded`.
+  `demo-20270114-0900 · REFERENCE · demo · return not recorded`. **A demo keeps its folder's spelling, `REFERENCE`**:
+  the test monkey is no animal of yours and has no ID, so only a real animal is named by its ID. One in the demo
+  folder reads as before, `<session> · REFERENCE · demo · return not recorded`.
 - **Unchanged**: an animal whose folder is already its ID (`2027-01-14_02 · nala · return not recorded`), a record that
   cannot be read (`<session> · record unreadable · return not recorded`), the ` · ` between several entries, the
   verdict, the featured reading, the `state` reading and the five contract keys.

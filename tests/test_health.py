@@ -806,7 +806,7 @@ def test_a_rigs_stranded_demo_is_said_as_a_demos_and_degrades_nothing():
         "idle · no session open · a demo's return is not recorded"
     )
     assert rows(alone)["stranded"]["value"] == (
-        "demo-20261114-101010 · reference · demo · return not recorded"
+        "demo-20261114-101010 · REFERENCE · demo · return not recorded"
     )
     beside, _ = CASES["stranded demo beside an animal"]
     assert rows(beside)["state"]["value"] == (
@@ -814,7 +814,7 @@ def test_a_rigs_stranded_demo_is_said_as_a_demos_and_degrades_nothing():
     )
     assert rows(beside)["stranded"]["value"] == (
         "2027-01-13_01 · b · return not recorded · "
-        "demo-20261114-101010 · reference · demo · return not recorded"
+        "demo-20261114-101010 · REFERENCE · demo · return not recorded"
     )
     refused = rows(alone, REFUSED)
     assert verdict(alone, frame_age_s=1.0, stale_after_s=30.0, rejected=REFUSED) == "degraded"
@@ -1015,8 +1015,9 @@ def test_the_stranded_line_names_the_animal_by_its_id_and_marks_a_demo():
     reading names each animal by its ID (`animals.animal_id`), as `subject` does beside it, never
     its folder's spelling (`Ziggy`), and **says "demo" for every demo**: one stranded under a rig's
     `--root` (`Stranded.demo`) as one in its demo folder (`demo_folder`), once for one that is
-    both. The ordinary case is unchanged: an animal whose folder is its ID, and a record that
-    cannot be read."""
+    both. **A demo keeps its folder's spelling, `REFERENCE`**: the test monkey is no animal of
+    wl.works' and has no ID (the PI's approval of the rig readings merge, 2026-11-29). The ordinary
+    case is unchanged: an animal whose folder is its ID, and a record that cannot be read."""
 
     def line(*found):
         return _keys(_body(idle(stranded=found)))["stranded"]
@@ -1026,10 +1027,12 @@ def test_the_stranded_line_names_the_animal_by_its_id_and_marks_a_demo():
     assert line(Stranded("2027-01-14_01", "Ziggy", LEFT))[len("2027-01-14_01 · "):].startswith(
         _keys(_body(idle(stranded=(Stranded("2027-01-14_01", "Ziggy", LEFT),))))["subject"])
     assert line(Stranded("demo-20270114-0900", "REFERENCE", LEFT, demo=True)) == (
-        "demo-20270114-0900 · reference · demo · return not recorded")
+        "demo-20270114-0900 · REFERENCE · demo · return not recorded")
     assert line(Stranded("demo-20270114-0900", "REFERENCE", LEFT, demo=True,
                          demo_folder=True)) == (
-        "demo-20270114-0900 · reference · demo · return not recorded")
+        "demo-20270114-0900 · REFERENCE · demo · return not recorded")
+    assert line(Stranded("demo-20270114-0800", "REFERENCE", LEFT, demo_folder=True)) == (
+        "demo-20270114-0800 · REFERENCE · demo · return not recorded")
     assert line(Stranded("2027-01-14_02", "nala", LEFT)) == (
         "2027-01-14_02 · nala · return not recorded")
     assert line(Stranded("2027-01-14_03", "", None)) == (
