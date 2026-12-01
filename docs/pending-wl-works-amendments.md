@@ -38,6 +38,9 @@ session-finish row", before the list delivered 2026-10-11 (backlog XC-390).
 proposed, `session_kind` accepted, `task` its own key, `subject` the animal ID and the Nickname never sent, and the
 rig's appendix to copy, under "Our reply (2026-11-21)", at the end.
 
+**And one told 2026-12-01 (XC-564)**: the `stranded` display reading's words, changed on the PI's answer of
+2026-11-29, under "The stranded line", at the end.
+
 **Both build on a document that is itself proposed, not agreed.**
 `wl-preproc/docs/ops/lab-host-protocol.md` says so in its own opening line: it is written
 by wl-preproc, describes the host half, and is *"proposed to wl.works rather than written
@@ -109,6 +112,8 @@ At the protocol's proposed 60 s poll cadence this gives wl-works a live rig dash
 the cost of a field list, and it needs no new endpoint, no callback and no push.
 
 > **Changed by demo mode, 2026-11-14 (written here 2026-11-16, the build's review, M8):** the rig's `/health` no longer turns `degraded` for a stranded demo in a rig's demo folder (`--demo-root`), since no animal's return is missing: its `state` reading then says `idle · no session open · a demo's return is not recorded`, and its `stranded` reading names it `<session> · REFERENCE · demo · return not recorded`. An animal's stranded session still makes it `degraded`, one found in the demo folder included (anything there but a demo's record for `REFERENCE`, the review's I1).
+
+> **Changed 2026-12-01 (XC-564):** that `stranded` reading now names the demo by its ID, `<session> · reference · demo · return not recorded`; "The stranded line", at the end.
 
 **The finished session summary is *not* asked for over this protocol.**
 
@@ -789,3 +794,22 @@ approved by the PI 2026-11-21).
   wl.works' Appendix B. **Copy it at the commit that merges the rig readings build to wl-xcon's `main`**: the commit
   "Merge rig readings: animal IDs and Nicknames, /health readings for wl.works" of 2026-11-29 (`git log --grep
   'Merge rig readings'`). `GET /sessions?since=` stays asked and not served (XC-394).
+
+---
+
+# Told 2026-12-01: the stranded line (XC-564)
+
+The rig's `stranded` reading on `GET /health` is a display reading, no contract, and wl.works shows it as text on a
+rig's machine page without reading it by key (the rig's appendix, `docs/ops/lab-host-protocol-rig.md`). Its words
+change, on the PI's answer of 2026-11-29 ("Use the ID, mark demos"), which amends the rig readings design (§2's
+amendment of 2026-12-01). Nothing is asked.
+
+- **Each stranded session is named by its animal's ID**, the value the `subject` reading beside it carries, never the
+  folder's spelling: `2027-01-14_01 · Ziggy · return not recorded` is now `2027-01-14_01 · ziggy · return not recorded`.
+- **Every demo says so**: one stranded under a rig's `--root` as well as one in its demo folder.
+  `demo-20270114-0900 · REFERENCE · return not recorded` (a demo under `--root`) is now
+  `demo-20270114-0900 · reference · demo · return not recorded`, and one in the demo folder, once
+  `<session> · REFERENCE · demo · return not recorded`, is now `<session> · reference · demo · return not recorded`.
+- **Unchanged**: an animal whose folder is already its ID (`2027-01-14_02 · nala · return not recorded`), a record that
+  cannot be read (`<session> · record unreadable · return not recorded`), the ` · ` between several entries, the
+  verdict, the featured reading, the `state` reading and the five contract keys.

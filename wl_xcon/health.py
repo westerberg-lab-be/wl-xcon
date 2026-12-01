@@ -372,13 +372,17 @@ def readings(
             *refused,
         ]
         if frame.stranded:
+            # Each by its animal's ID, as `subject` names it, and "demo" for every demo, one
+            # under a rig's `--root` (`demo`) as one in its demo folder (`demo_folder`): the PI,
+            # 2026-11-29, "Use the ID, mark demos" (XC-564).
             rows.append(
                 (
                     "stranded",
                     "Stranded",
                     " · ".join(
-                        f"{found.session_id} · {found.subject or 'record unreadable'} · "
-                        + ("demo · " if found.demo_folder else "")
+                        f"{found.session_id} · "
+                        f"{_names.animal_id(found.subject) or 'record unreadable'} · "
+                        + ("demo · " if found.demo_folder or found.demo else "")
                         + "return not recorded"
                         for found in frame.stranded
                     ),
