@@ -502,7 +502,7 @@ def test_a_demo_field_takes_stand_ins_on_an_unmeasured_rig_and_a_live_open_never
     assert _config(service.demo_root, DEMO)["demo"]["stand_in_housings"] is True
     assert _config(service.demo_root, DEMO)["setup"]["housings"] == [
         {"left_cm": h.left_cm, "right_cm": h.right_cm, "bottom_cm": h.bottom_cm,
-         "top_cm": h.top_cm, "margin_cm": h.margin_cm} for h in stand_in_housings(58.997)]
+         "top_cm": h.top_cm, "margin_cm": h.margin_cm} for h in stand_in_housings(69.948)]
     _steered(service)
     _step(service, _start(trials=1))
     drawn = [f for f in service.link.published if isinstance(f, Drawn)]

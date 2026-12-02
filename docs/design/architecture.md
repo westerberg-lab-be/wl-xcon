@@ -1055,7 +1055,8 @@ Nothing else changes.
 
 ## The display: direct view, and stereo as viewports
 
-**Two setups share one screen, fixed 50 cm from the eyes** (`2026-09-28-direct-view-design.md`).
+**Two setups share one screen, fixed 57 cm from the eyes** (`2026-09-28-direct-view-design.md`;
+the PI, 2026-12-01, with the ASUS PG32UCDM3; 50 cm before).
 **Direct view** — both eyes see the whole panel — is where most experiments run, the first
 animal task included. The split-screen mirror stereoscope is a removable device in front of the
 same screen. The operator picks the setup at session start. Each setup has its own field in

@@ -16,7 +16,7 @@ change (P4).
 > The scan delay that engine spec §6.5 asks of V1 needs a sensor at the top of the screen as well
 > as the bottom, and there is no third photodiode channel. `A_PD1` and `A_PD2` are identical copper,
 > so **keep `A_PD1`'s sensor on the bottom patch and move `A_PD2`'s to the top strip for the run**
-> (3.22 cm and dark in the stereoscope too). While it is there the flip patch is no frame clock,
+> (4.24 cm on the PG32UCDM3 at 57 cm, and dark in the stereoscope too). While it is there the flip patch is no frame clock,
 > so that run's dropped frames are not counted from it. **Compare the two edges at the same
 > fraction of each channel's own peak**: a display transition is slow, so a comparator edge moves
 > with its threshold, and unequal fractions bias top minus bottom. Either set both thresholds to

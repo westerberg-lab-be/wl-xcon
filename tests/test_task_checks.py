@@ -43,8 +43,8 @@ from wl_xcon.check import _declared_window_names, check
 from wl_xcon.findings import SESSION_KINDS
 from dataclasses import replace
 
-# `GEOMETRY` is the rig's stereoscope at the drawing's `E` = 1.6 cm: a 63.15 cm path, and
-# the ±13.15° × ±14.77° viewport stopped by the PI's ±12° mask. `DIRECT` is the rig in
+# `GEOMETRY` is the rig's stereoscope at the drawing's `E` = 1.6 cm: a 72.89 cm path, and
+# the ±13.49° × ±15.15° viewport stopped by the PI's ±12° mask. `DIRECT` is the rig in
 # direct view. Both are `tests/_rig.py`'s, with its stand-in housings.
 from _rig import DIRECT, STEREOSCOPE as GEOMETRY
 from wl_xcon.codes import PROVISIONAL, Allocation
@@ -1116,8 +1116,10 @@ def test_an_arrays_ring_reaching_a_housing_is_refused_even_though_its_centre_is_
     """Task 3 review: check 8 already refuses a stimulus whose *extent* reaches a
     housing in direct view -- not only one whose centre sits under it. An `Array`'s
     object ring makes the point without disparity, which would also trip the new
-    needs-stereoscope finding in direct view."""
-    centre = (-25.0, -16.0)
+    needs-stereoscope finding in direct view. On the PG32UCDM3 at 57 cm the housing's margin
+    reaches 28.13° left and 15.90° down, so the centre sits at (-26.5°, -17°); (-25°, -16°),
+    the centre on the PG27UCDM at 50 cm, leaves the ring 2° short of the housing."""
+    centre = (-26.5, -17.0)
     assert DIRECT.can_show(*centre), "the centre alone is legal"
     assert check(_showing(centre), geometry=DIRECT) == []
 

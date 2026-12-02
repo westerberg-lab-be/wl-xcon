@@ -1,10 +1,22 @@
 # Split-screen stereoscope — buildable geometry
 
 - **Status:** proposed, for PI review and in-house build
-- **Date:** 2026-08-31; **revised 2026-09-28**
+- **Date:** 2026-08-31; revised 2026-09-28; **revised 2026-12-01**
 - **Derives from:** S0 §5.1–§5.2 (panel and screen distance), S3 §8 (photodiode patch placement)
 - **Owner:** in-house build (PI, 2026-08-31)
 
+> **Revised 2026-12-01.** Two PI decisions, both of 2026-12-01, moved every number here again:
+>
+> - **the display** is now the 31.5-inch ASUS PG32UCDM Gen 3 (PG32UCDM3) (S0 §5.1: "32 aus"),
+>   recomputed from its published active area, 699.48 × 394.73 mm;
+> - **the screen is fixed 57 cm from the eyes, physically, in both setups** ("57 cm", replacing
+>   his 50 cm of 2026-09-28). The path follows as before: `D = Z + HW − E`, 72.89 cm at
+>   `E` = 1.6 cm (§1, §4.4).
+>
+> The relations are the 2026-09-28 revision's, unchanged; only their inputs moved. The mirrors
+> grow (M2 to 194 × 172 mm, §3.1), the ±12° mask has more room inside the viewport (1.49°, §5), and
+> the strips it leaves for the light sensors are wider (4.24 cm, §5).
+>
 > **Revised 2026-09-28.** Two PI decisions moved every number here:
 >
 > - **the display** is now the 26.5-inch ASUS PG27UCDM (2026-09-27, S0 §5.1), recomputed
@@ -34,8 +46,8 @@
 
 Every number below is computed from the inputs in §1 and recomputes if any of them move.
 Nothing here is measured — **it is a drawing to build to and then verify against** (protocol V9).
-Direct viewing is not covered here: it shares the fixed screen at 50 cm and is being designed
-separately.
+Direct viewing is not covered here: it shares the fixed screen at 57 cm and is designed in
+`2026-09-28-direct-view-design.md`.
 
 ---
 
@@ -43,17 +55,17 @@ separately.
 
 | Symbol | Value | Source | Confidence |
 |---|---|---|---|
-| Panel | ASUS ROG Swift OLED **PG27UCDM**: "26.5-inch viewable", 3840 × 2160, active area **58.997 × 33.293 cm** | ASUS [spec page](https://rog.asus.com/us/monitors/27-to-31-5-inches/rog-swift-oled-pg27ucdm/spec/) ("Display Viewing Area (HxV) : 589.97 x 332.93 mm") and [product page](https://rog.asus.com/us/monitors/27-to-31-5-inches/rog-swift-oled-pg27ucdm/) ("27-inch (26.5-inch viewable)"), both read 2026-09-28; S0 §5.1 | Published by the maker. Chosen by the PI 2026-09-27 |
-| Pitch | **0.15364 mm** horizontal | derived: 589.97 mm / 3840 | ASUS lists "0.153mm" [@asus2026rog]. The area gives 0.15413 mm vertically (332.93 / 2160); whether the pixels are square is not published: **UNVERIFIED** |
-| `Z` | **50.0 cm**, eye to screen, **physical**, the same in both setups | PI, 2026-09-28: "I want the screen to be the same physical distance from the animal in stereoscope and the direct viewing. The stereoscope is a device that is removable and everything else is fixed." | **Ruled.** The screen is fixed in place (a locked arm or stand with a stop), measured once at setup and re-checked in the regular rig checks |
-| `D` | **63.15 cm** optical path at `E` = 1.6 cm; **62.85–63.25 cm** over IPD 30–38 mm | derived: `D = Z + HW − E` (§3, §4.4) | **Per animal**, and measured per eye (V9) |
-| `HW`, `HH` | 14.749 cm, 16.647 cm — half-viewport on screen | active width / 4, active height / 2 | Derived |
+| Panel | ASUS ROG Swift OLED **PG32UCDM Gen 3 (PG32UCDM3)**: "31.5 inch viewable", 3840 × 2160, active area **69.948 × 39.473 cm** | ASUS [spec page](https://rog.asus.com/us/monitors/27-to-31-5-inches/rog-swift-oled-pg32ucdm-gen3-pg32ucdm3/spec/) ("Display Viewing Area (HxV) : 699.48 x 394.73 mm") and [product page](https://rog.asus.com/us/monitors/27-to-31-5-inches/rog-swift-oled-pg32ucdm-gen3-pg32ucdm3/) ("32-inch (31.5 inch viewable)"), both read 2026-12-01 [@asus2026rogc; @asus2026rogd]; S0 §5.1 | Published by the maker. Chosen by the PI 2026-12-01 (the PG27UCDM from 2026-09-27) |
+| Pitch | **0.18216 mm** horizontal | derived: 699.48 mm / 3840 | ASUS lists "0.182mm" [@asus2026rogc]. The area gives 0.18275 mm vertically (394.73 / 2160); whether the pixels are square is not published: **UNVERIFIED** |
+| `Z` | **57.0 cm**, eye to screen, **physical**, the same in both setups | PI, 2026-12-01: "57 cm", replacing his 50 cm of 2026-09-28. The physical rule is his of 2026-09-28: "I want the screen to be the same physical distance from the animal in stereoscope and the direct viewing. The stereoscope is a device that is removable and everything else is fixed." | **Ruled.** The screen is fixed in place (a locked arm or stand with a stop), measured once at setup and re-checked in the regular rig checks |
+| `D` | **72.89 cm** optical path at `E` = 1.6 cm; **72.59–72.99 cm** over IPD 30–38 mm | derived: `D = Z + HW − E` (§3, §4.4) | **Per animal**, and measured per eye (V9) |
+| `HW`, `HH` | 17.487 cm, 19.737 cm — half-viewport on screen | active width / 4, active height / 2 | Derived |
 | `E` | half-IPD, **variable per animal** | measured per animal [@ferrea2025frontal; @wirth2017gazeinformed; @hadjidimitrakis2011fix; @walton2019rhesus] | **A build parameter, not a constant** |
-| `θ` | the full viewport, `atan(HW/D)` = **13.15°** at `E` = 1.6 cm (13.13–13.21° over IPD); the **mask** stops it, **starting at ±12°**; the **requirement** is ±10° | PI, 2026-09-27 ("for the stereoscope setup +/- 10 deg is enough, most of the experiments will not be in the stereoscope") and 2026-09-28 (the mask) | Ruled (§5) |
+| `θ` | the full viewport, `atan(HW/D)` = **13.49°** at `E` = 1.6 cm (13.47–13.55° over IPD); the **mask** stops it, **starting at ±12°**; the **requirement** is ±10° | PI, 2026-09-27 ("for the stereoscope setup +/- 10 deg is enough, most of the experiments will not be in the stereoscope") and 2026-09-28 (the mask) | Ruled (§5) |
 
-**The area, not the diagonal.** ASUS's "26.5-inch" is rounded: the published area's own diagonal
-is 67.74 cm (26.67 in), and its aspect is 1.772:1 rather than 16:9. S0 §5.2's diagonal form fed
-26.5 in would put each viewport edge 0.6–0.9% short, so every number here starts from the area.
+**The area, not the diagonal.** ASUS's "31.5 inch" is rounded: the published area's own diagonal
+is 80.32 cm (31.62 in), and its aspect is 1.772:1 rather than 16:9. S0 §5.2's diagonal form fed
+31.5 in would put each viewport edge 0.3–0.6% short, so every number here starts from the area.
 
 **`E` varies by animal, so the rig is adjustable rather than fixed** (PI, 2026-08-31). That is
 not a tolerance on a nominal — it is the design constraint that shapes the mechanics, and §4
@@ -69,24 +81,24 @@ outward onto the center of its own screen half [@carmel2010how; @dougherty2021bi
 view, not to scale, at `E` = 1.6 cm, with the mirrors built for the full viewport (§5):
 
 ```
-                      PANEL  (59.00 cm active width, split at the midline)
-                      fixed at Z = 50 cm from the eyes
+                      PANEL  (69.95 cm active width, split at the midline)
+                      fixed at Z = 57 cm from the eyes
     ╔═════════════════════════════╦═════════════════════════════╗
     ║      LEFT VIEWPORT          ║        RIGHT VIEWPORT       ║
     ╚═════════════════════════════╩═════════════════════════════╝
          ▲                                                   ▲
-         │  axial Z − a = 41.55 cm                           │
+         │  axial Z − a = 48.73 cm                           │
          │                                                   │
       ┌──┴──┐                                             ┌──┴──┐
       │ M2L │◄────────────────┐               ┌──────────►│ M2R │    mirror plane,
-      └─────┘   lateral       │               │           └─────┘    a = 8.45 cm from the eyes
-      x=-14.75  13.15 cm      │               │           x=+14.75
+      └─────┘   lateral       │               │           └─────┘    a = 8.27 cm from the eyes
+      x=-17.49  15.89 cm      │               │           x=+17.49
                               │               │
                             ┌─┴───▼─┐   ┌───▼─┴─┐
                             │  M1L  │   │  M1R  │   roof pair, ridge on the midline,
-                            └───────┘   └───────┘   a − E = 6.85 cm from the eyes
+                            └───────┘   └───────┘   a − E = 6.67 cm from the eyes
                                 ▲           ▲
-                                │           │        a = 8.45 cm
+                                │           │        a = 8.27 cm
                              ( L eye )   ( R eye )   x = ∓1.60 cm
 ```
 
@@ -106,23 +118,23 @@ midline.
 
 | Quantity | Relation | Value |
 |---|---|---|
-| **Physical** axial distance, eye to screen | `Z`, fixed (§1) | **50.00 cm** |
-| Lateral shift per eye (outward) | `HW − E` | **13.15 cm** |
-| **Optical path** (eye → M1 → M2 → screen) | `D = Z + (HW − E)` = `a + (HW − E) + (Z − a)` | 8.45 + 13.15 + 41.55 = **63.15 cm** |
-| M1 axial distance: the mirror plane, from the eyes | `a = E(1 + D/HW)` (§4) | **8.45 cm** |
-| Roof ridge, from the eyes | `a − E` | 6.85 cm |
-| Mirror plane, from the screen | `Z − a` | **41.55 cm** |
+| **Physical** axial distance, eye to screen | `Z`, fixed (§1) | **57.00 cm** |
+| Lateral shift per eye (outward) | `HW − E` | **15.89 cm** |
+| **Optical path** (eye → M1 → M2 → screen) | `D = Z + (HW − E)` = `a + (HW − E) + (Z − a)` | 8.27 + 15.89 + 48.73 = **72.89 cm** |
+| M1 axial distance: the mirror plane, from the eyes | `a = E(1 + D/HW)` (§4) | **8.27 cm** |
+| Roof ridge, from the eyes | `a − E` | 6.67 cm |
+| Mirror plane, from the screen | `Z − a` | **48.73 cm** |
 | M1 centers (roof pair) | `x = ∓E` | x = ∓1.60 cm, meeting at the ridge x = 0 |
-| M2 centers | `x = ∓HW` | **x = ∓14.75 cm** |
-| Field per eye, temporal | `atan(HW/D)` | **±13.15°** |
-| Field per eye, nasal | `atan(E/(a − E))` (§4) | **13.15°** |
-| Field per eye, vertical | `atan(HH/D)`, before the mask (§5) | **±14.77°** |
-| Resolution | S0 §5.2's mean, `1920 / (2 × 13.15°)` | **73.0 px/deg** (4K); 71.7 at the center and 75.7 at the viewport's side edge, from `D / (pitch · cos² e)` px per radian |
-| Pixel size at the center | `pitch / D` | **0.84 arcmin** |
+| M2 centers | `x = ∓HW` | **x = ∓17.49 cm** |
+| Field per eye, temporal | `atan(HW/D)` | **±13.49°** |
+| Field per eye, nasal | `atan(E/(a − E))` (§4) | **13.49°** |
+| Field per eye, vertical | `atan(HH/D)`, before the mask (§5) | **±15.15°** |
+| Resolution, per place (S0 §5.2) | `D / (pitch · cos² e)` px per radian, at `e` out along the horizontal | **69.8 px/deg** (4K) at the center; 73.9 at the viewport's side edge |
+| Pixel size at the center | `pitch / D` | **0.86 arcmin** |
 | FHD/480 | — | not listed for this panel (S0 §5.1) |
 
-**The mirrors add `HW − E` of optical path, 13.15 cm here.** The screen sits physically 50 cm
-from the animal in both setups, and appears at 63.15 cm through the stereoscope.
+**The mirrors add `HW − E` of optical path, 15.89 cm here.** The screen sits physically 57 cm
+from the animal in both setups, and appears at 72.89 cm through the stereoscope.
 
 ### 3.1 Mirror sizes: the 45° footprint is a trapezoid
 
@@ -141,8 +153,8 @@ So a rectangular field — temporal `tan θT`, nasal `tan θN`, vertical `tan θ
 - height `2c · tan θV / (1 − tan θT)` at the temporal end, `2c · tan θV` on the axis, and
   `2c · tan θV / (1 + tan θN)` at the nasal end.
 
-M1 has `c = a`; M2 has `c = a + (HW − E)`. **The temporal end is the tallest:** 1.30 times the
-height on the axis at ±13.15°. The drawing's old relation, `√2 · c · (tan θT + tan θN)` by
+M1 has `c = a`; M2 has `c = a + (HW − E)`. **The temporal end is the tallest:** 1.32 times the
+height on the axis at ±13.49°. The drawing's old relation, `√2 · c · (tan θT + tan θN)` by
 `2c · tan θV`, was the linear approximation, cut to the height on the axis. It is short in both
 directions and loses the temporal corners.
 
@@ -152,17 +164,20 @@ end** (height at the nasal end in parentheses); §4.3 says why the largest IPD s
 
 | `E` | M1, exact | M1, to cut | M2, exact | M2, to cut |
 |---|---|---|---|---|
-| 1.6 cm | 59.0 × 51.5 (32.0) | 65 × 62 | 150.9 × 131.6 (81.8) | 161 × 142 |
-| **1.9 cm** | 70.2 × 61.3 (38.0) | **76 × 72** | 160.5 × 140.1 (86.8) | **171 × 151** |
+| 1.6 cm | 59.5 × 52.2 (32.0) | 65 × 63 | 173.9 × 152.5 (93.5) | 184 × 163 |
+| **1.9 cm** | 70.8 × 62.1 (38.0) | **76 × 73** | 183.5 × 161.1 (98.5) | **194 × 172** |
 
-With no vertical stop at all (±14.83° at `E` = 1.9 cm), the heights would be 69.2 mm (M1) and
-158.1 mm (M2).
+With no vertical stop at all (±15.21° at `E` = 1.9 cm), the heights would be 70.1 mm (M1) and
+181.8 mm (M2). On the 26.5-inch panel at 50 cm (2026-09-28 to 2026-12-01) the pair was cut 76 × 72
+and 171 × 151 mm: the longer path grows M2 by 23 × 21 mm and leaves M1 almost as it was. **Whether
+a first-surface mirror of 194 × 172 mm is a stock part is UNVERIFIED**; none was looked up for this
+revision.
 
 **"To cut" is the trapezoid's bounding rectangle plus a 5 mm margin on every free edge,**
 rounded up: M1 gains 5 mm of length at its temporal end only, since its nasal edge is the ridge
 and cannot move, and 10 mm of height; M2 gains 10 mm in both. **The 5 mm is an allowance, not a
 derivation.** A pupil of radius `r` needs `√2 · r / (1 − tan θT)` more mirror along the face at
-the temporal end (1.85·r at ±13.15°), so 5 mm covers a pupil up to 5.4 mm across at the nominal
+the temporal end (1.86·r at ±13.49°), so 5 mm covers a pupil up to 5.4 mm across at the nominal
 eye position — or a smaller pupil plus some eye placement error or gaze-driven pupil shift.
 The macaque pupil under the rig's luminance is a bring-up measurement, **UNVERIFIED** here, and
 V9 tests the margin (§7).
@@ -185,35 +200,35 @@ that plane at `x = −E + a · p / (1 + p)`, and is on M1L only while `x ≤ 0`,
 **Symmetric field is chosen** (PI, 2026-08-31), which fixes the relationship the adjustment
 must hold rather than a distance. With the corrected clip, nasal equals temporal at
 
-> **`a = E(1 + 1/tan θ)`**, which for the full viewport is `a = E(1 + D/HW)`: **5.28·E** at
+> **`a = E(1 + 1/tan θ)`**, which for the full viewport is `a = E(1 + D/HW)`: **5.17·E** at
 > `E` = 1.6 cm
 
-where θ is the field's half-angle. The coefficient moves slightly with `E` (5.29–5.26 over IPD
+where θ is the field's half-angle. The coefficient moves slightly with `E` (5.17–5.15 over IPD
 30–38 mm), because with the screen fixed `D` does (§4.4). Set `a` longer and you trade nasal
-field for an unviewed center strip, 4.3 cm of strip per 1 cm of extra distance near the
+field for an unviewed center strip, 5.2 cm of strip per 1 cm of extra distance near the
 full-viewport position at `E` = 1.6 cm; the rig can do either, but symmetric is the default
 because it is the thing least likely to surprise an analysis. The mask at the panel stops the
-field at ±12°, inside the ridge's 13.15°, so the ridge does not set the nasal edge (§5).
+field at ±12°, inside the ridge's 13.49°, so the ridge does not set the nasal edge (§5).
 
 | IPD | `E` | Path `D` | M1 at `a` | Ridge at `a − E` | Screen at `Z` | Lateral shift |
 |---|---|---|---|---|---|---|
-| 30 mm | 1.50 cm | 63.25 cm | 7.93 cm | 6.43 cm | 50.00 cm | 13.25 cm |
-| 32 mm | 1.60 cm | 63.15 cm | 8.45 cm | 6.85 cm | 50.00 cm | 13.15 cm |
-| 34 mm | 1.70 cm | 63.05 cm | 8.97 cm | 7.27 cm | 50.00 cm | 13.05 cm |
-| 36 mm | 1.80 cm | 62.95 cm | 9.48 cm | 7.68 cm | 50.00 cm | 12.95 cm |
-| 38 mm | 1.90 cm | 62.85 cm | 10.00 cm | 8.10 cm | 50.00 cm | 12.85 cm |
+| 30 mm | 1.50 cm | 72.99 cm | 7.76 cm | 6.26 cm | 57.00 cm | 15.99 cm |
+| 32 mm | 1.60 cm | 72.89 cm | 8.27 cm | 6.67 cm | 57.00 cm | 15.89 cm |
+| 34 mm | 1.70 cm | 72.79 cm | 8.78 cm | 7.08 cm | 57.00 cm | 15.79 cm |
+| 36 mm | 1.80 cm | 72.69 cm | 9.28 cm | 7.48 cm | 57.00 cm | 15.69 cm |
+| 38 mm | 1.90 cm | 72.59 cm | 9.79 cm | 7.89 cm | 57.00 cm | 15.59 cm |
 
 ### 4.1 Three things move, and one does not
 
-1. **M1 axial distance**, 7.93 → 10.00 cm. The adjustment that matters.
+1. **M1 axial distance**, 7.76 → 9.79 cm. The adjustment that matters.
 2. **M1 lateral position**, ±1.5 → ±1.9 cm, so each near mirror stays centered on its eye. The
    **ridge stays on the midline at x = 0** for every IPD — the two sides mirror each other
    about it — and that is what lets the roof be a fixed reference. It moves only axially, to
-   `a − E`: 6.43 → 8.10 cm.
+   `a − E`: 6.26 → 7.89 cm.
 3. **M2 axial position**, which must track M1 because the two mirrors have to stay **coplanar**
    for the translation to be pure. Mechanically: **one axial carriage per eye carrying both
    mirrors**, with a small lateral slide for M1 alone.
-4. **M2 lateral position does not move.** It sits at x = ∓14.75 cm — the center of its screen
+4. **M2 lateral position does not move.** It sits at x = ∓17.49 cm — the center of its screen
    half — for every IPD, because the eye's axis after translation always lands there by
    construction. It is the fixed datum the whole build can be squared to.
 
@@ -222,8 +237,8 @@ field at ±12°, inside the ridge's 13.15°, so the ridge does not set the nasal
 **Past the clip, a ray is not blocked.** It crosses the midline between the eyes and the ridge,
 meets the other eye's M1 face, and the other periscope carries it to the **other eye's
 viewport**. It lands `HW − 2E + D · p` from the midline on the far half, so the left eye,
-looking more than 13.15° nasally, sees the right viewport's outer 2E = 3.2 cm. The ±12° mask
-covers only the outer 1.33 cm of it; the rest is inside the right eye's field.
+looking more than 13.49° nasally, sees the right viewport's outer 2E = 3.2 cm. The ±12° mask
+covers only the outer 1.99 cm of it; the rest is inside the right eye's field.
 
 **A midline divider blocks it** (PI, 2026-09-28): a thin matte-black plate on the midline, from
 the ridge back toward the face, stopping short of the nose, its face end trimmed to the animal
@@ -232,13 +247,13 @@ enough forward is **UNVERIFIED** (the muzzle clearance is found at build, §8 it
 not relied on.
 
 **The clip is also soft.** A pupil of diameter `d` sees the ridge from a spread of positions, so
-the nasal edge fades over `d / (a − E)` radians: 0.84° per mm of pupil at `E` = 1.6 cm (0.71–0.89°
+the nasal edge fades over `d / (a − E)` radians: 0.86° per mm of pupil at `E` = 1.6 cm (0.73–0.92°
 over IPD). The fade reaches inside a nasal stop at θ once the pupil is wider than
 `2(E − (a − E) · tan θ)`:
 
-- **at the ±12° mask, 2.9 mm** at `E` = 1.6 cm (2.7–3.6 mm over IPD 30–38 mm). A wider pupil
+- **at the ±12° mask, 3.6 mm** at `E` = 1.6 cm (3.4–4.5 mm over IPD 30–38 mm). A wider pupil
   sees the mask's nasal edge dimmed by the ridge, not cut by the mask;
-- **at the ±10° requirement, 7.8 mm** (7.3–9.4 mm).
+- **at the ±10° requirement, 8.5 mm** (7.9–10.2 mm).
 
 The macaque pupil under the rig's luminance is a bring-up measurement, **UNVERIFIED** here (§8
 item 8).
@@ -247,19 +262,19 @@ item 8).
 
 Size for the largest IPD, and smaller animals use less of the surface: both trapezoids scale
 with their distance, so with M1 registered at the ridge and M2 at x = ∓HW, the `E` = 1.5 cm
-footprint lies inside the `E` = 1.9 cm one. **Cut M1 to 76 × 72 mm and M2 to 171 × 151 mm**
+footprint lies inside the `E` = 1.9 cm one. **Cut M1 to 76 × 73 mm and M2 to 194 × 172 mm**
 (§3.1). There is no need for per-animal optics, only per-animal positions.
 
 ### 4.4 The screen is fixed; the path follows
 
 **The screen does not move** (PI, 2026-09-28): a locked arm or stand with a stop holds it at
-`Z` = 50 cm from the eyes in both setups, measured once at setup and re-checked in the regular
-rig checks. The stereoscope is the removable part. So the optical path is **per animal**:
-`D = Z + HW − E`, 63.25 → 62.85 cm over IPD 30–38 mm, a 4 mm span, 0.6% of the path.
+`Z` = 57 cm from the eyes in both setups (PI, 2026-12-01), measured once at setup and re-checked
+in the regular rig checks. The stereoscope is the removable part. So the optical path is **per
+animal**: `D = Z + HW − E`, 72.99 → 72.59 cm over IPD 30–38 mm, a 4 mm span, 0.5% of the path.
 
 It is still not adjusted. **Measure each eye's path per animal**, which V9 requires anyway, and
 derive deg/pixel from the measurement instead of asserting it from a nominal. The field moves
-with it, ±13.13° to ±13.21°, and 71.9 to 71.4 px/deg at the center.
+with it, ±13.47° to ±13.55°, and 69.9 to 69.5 px/deg at the center.
 
 ### 4.5 The consequence for operations
 
@@ -278,17 +293,17 @@ re-setting `a` and the M1 slides, which invalidates the previous geometry. There
 
 ## 5. The field stop and the photodiode strip
 
-**The requirement is ±10°** (PI, 2026-09-27). Through the stereoscope the panel gives ±13.15° ×
-±14.77° at `E` = 1.6 cm. **The PI chose an adjustable stop** (2026-09-28): the mirrors and the
+**The requirement is ±10°** (PI, 2026-09-27). Through the stereoscope the panel gives ±13.49° ×
+±15.15° at `E` = 1.6 cm. **The PI chose an adjustable stop** (2026-09-28): the mirrors and the
 ridge are built for the full viewport (§3.1's sizes, §4's `a`), and the field is set by **a
 removable matte-black mask at the panel, starting at ±12°**. A mask's edge is sharp where a
 mirror's is soft, and moving it toward ±10° or out to the full viewport needs no new mirrors.
 Because the mirrors stay at the full viewport, the room around the eye is theirs: the mask frees
 none of it.
 
-**The ±12° mask still fits, with less to spare.** The full field is now 1.15° outside it
-horizontally (1.13–1.21° over IPD) and 2.77° vertically, against 2.51° horizontally with the
-screen at 43.85 cm. §4.2 gives what that costs at the nasal edge for a wide pupil.
+**The ±12° mask fits, with more to spare than before.** The full field is now 1.49° outside it
+horizontally (1.47–1.55° over IPD) and 3.15° vertically, against 1.15° horizontally on the
+26.5-inch panel at 50 cm. §4.2 gives what that costs at the nasal edge for a wide pupil.
 
 S3 §8 requires both photodiode patches outside **both** viewports, or the flip patch
 (alternating every refresh) becomes a flickering distractor in one eye's field
@@ -296,30 +311,30 @@ S3 §8 requires both photodiode patches outside **both** viewports, or the flip 
 pixel is seen by one eye unless the field is stopped. **The mask is what makes room for the
 patches.**
 
-| Mask at | **±12°, the start** | ±10°, the requirement | ±13.15°, the full viewport |
+| Mask at | **±12°, the start** | ±10°, the requirement | ±13.49°, the full viewport |
 |---|---|---|---|
-| Field per eye | ±12° × ±12° | ±10° × ±10° | ±13.15° × ±13.15° |
-| Mask opening per viewport, at the panel | 26.85 × 26.85 cm | 22.27 × 22.27 cm | 29.50 × 29.50 cm |
-| **Dark strip, top and bottom**, full width | **3.22 cm** (209 px) | 5.51 cm (358 px) | 1.90 cm (123 px) |
-| Dark strip, center, full height | 2.65 cm | 7.23 cm | none |
-| Dark strips, outer edges | 1.33 cm each | 3.61 cm each | none |
-| Largest pupil clear of the ridge's fade at the nasal edge (§4.2) | 2.9 mm (2.7–3.6) | 7.8 mm (7.3–9.4) | none: the fade straddles the edge |
+| Field per eye | ±12° × ±12° | ±10° × ±10° | ±13.49° × ±13.49° |
+| Mask opening per viewport, at the panel | 30.99 × 30.99 cm | 25.70 × 25.70 cm | 34.97 × 34.97 cm |
+| **Dark strip, top and bottom**, full width | **4.24 cm** (232 px) | 6.88 cm (377 px) | 2.25 cm (123 px) |
+| Dark strip, center, full height | 3.99 cm | 9.27 cm | none |
+| Dark strips, outer edges | 1.99 cm each | 4.64 cm each | none |
+| Largest pupil clear of the ridge's fade at the nasal edge (§4.2) | 3.6 mm (3.4–4.5) | 8.5 mm (7.9–10.2) | none: the fade straddles the edge |
 
 Relations, at `E` = 1.6 cm: the opening `2D · tan θ`; strips `HH − D · tan θ`,
-`2(HW − D · tan θ)` and `HW − D · tan θ`; px at the 0.15413 mm vertical pitch. **The mask is cut
+`2(HW − D · tan θ)` and `HW − D · tan θ`; px at the 0.18275 mm vertical pitch. **The mask is cut
 once, in centimeters**, so its angle moves with `D`: an opening cut for ±12° at `E` = 1.6 cm
-stops at ±11.98° to ±12.06° over IPD 30–38 mm.
+stops at ±11.98° to ±12.05° over IPD 30–38 mm.
 
 **The mirrors fix the room around the eye.** Every point of M1's lower edge subtends the
-mirrors' 13.15° below the line of sight (the trapezoid fills the field cone), and the camera and
+mirrors' 13.49° below the line of sight (the trapezoid fills the field cone), and the camera and
 light lie in the eye's own vertical plane, where M1 sits at `a`. With the 5 mm margin and an
-ASSUMED 5 mm mount, M1's lower edge sits 18.5–19.8° below the line of sight over IPD 30–38 mm.
-That clears the OpenIrisDPI paper's 35° camera line by 15.2–16.5° and its 25° light line by
-5.2–6.5° (panel comparison §4 and §9; S0 §7.1 row 9 puts the stereoscope's camera below M1).
+ASSUMED 5 mm mount, M1's lower edge sits 18.9–20.2° below the line of sight over IPD 30–38 mm.
+That clears the OpenIrisDPI paper's 35° camera line by 14.8–16.1° and its 25° light line by
+4.8–6.1° (panel comparison §4 and §9; S0 §7.1 row 9 puts the stereoscope's camera below M1).
 These are centerlines: the light's own beam width is **not** included.
 
 **Why a mask and not the mirrors' edges.** A mirror edge used as the stop is soft on the
-screen, by `(D − c)/c` times the pupil diameter: 1.92 × for M2 and 6.5 × for M1 at `E` = 1.6 cm.
+screen, by `(D − c)/c` times the pupil diameter: 2.02 × for M2 and 7.8 × for M1 at `E` = 1.6 cm.
 A mask at the panel has a sharp edge, and lets the mirrors keep their margin.
 
 **Both patches go in the bottom strip**, as S3 §8 and S4 §7 place them. The center strip is
@@ -337,11 +352,11 @@ item.
 The periscope translates without deviating, so both eyes' axes leave parallel and normal to the
 panel. A stimulus drawn at identical viewport coordinates therefore has **zero retinal
 disparity and is perceived at optical infinity**, while accommodation sits at the optical path,
-63.15 cm — the ordinary stereoscope conflict [@hoffman2008vergenceaccommodation;
+72.89 cm — the ordinary stereoscope conflict [@hoffman2008vergenceaccommodation;
 @cumming1986disparityinduced].
 
 To place zero-disparity at the screen's optical distance instead, the axes must converge by
-`2·atan(E/D)` = **2.9°** at `E` = 1.6 cm (2.7–3.5° over IPD 30–38 mm). Do this **in software**,
+`2·atan(E/D)` = **2.5°** at `E` = 1.6 cm (2.4–3.0° over IPD 30–38 mm). Do this **in software**,
 as a constant horizontal offset between the two viewports, not by angling the mirrors:
 
 - it is adjustable per animal without touching hardware,
@@ -369,10 +384,10 @@ metal, and it makes the two optical paths unequal — which S0's V9 already forb
    end, not its middle.
 7. A matte-black midline divider from the ridge toward the face, stopping short of the nose,
    trimmed to the animal at fitting (§4.2).
-8. A removable matte-black mask at the panel, cut for ±12° to start: an opening of 26.85 ×
-   26.85 cm centered on each viewport (§5). The mirrors are cut for the full viewport, so a
+8. A removable matte-black mask at the panel, cut for ±12° to start: an opening of 30.99 ×
+   30.99 cm centered on each viewport (§5). The mirrors are cut for the full viewport, so a
    different mask changes the field without new mirrors.
-9. The screen on a locked arm or stand with a stop, at `Z` = 50 cm from the eyes (§4.4).
+9. The screen on a locked arm or stand with a stop, at `Z` = 57 cm from the eyes (§4.4).
 
 **Verify before an animal (V9)**
 1. **Measure each eye's optical path independently.** They are equal only if the mirrors are;
@@ -394,9 +409,9 @@ metal, and it makes the two optical paths unequal — which S0's V9 already forb
 |---|---|---|
 | 1 | Measure `E` (IPD) per animal | PI — sets `a` via §4's rule |
 | 2 | ~~M1 distance~~ **Answered: symmetric field, adjustable per animal.** The rule is `a = E(1 + 1/tan θ)`, corrected 2026-09-28 from `E/tan θ` (`3.27·E` on the 31.5-inch panel), which used the wrong nasal clip | — |
-| 3 | Patch location — **the bottom strip**, 3.22 cm at the ±12° mask (§5) — ~~confirm with `wl-sync`~~ **Confirmed 2026-10-18 by `wl-sync`, on two conditions** ([its answers](../../pending-wl-sync-amendments.md#answered-2026-10-18--wl-syncs-reply-at-9e60ed6), XC-090). Nothing on its board depends on where the patches sit, and its sensors (TO-5 cans 0.36 in across) fit side by side in a 3.22 cm strip, top or bottom. (1) Its photodiode gain assumes each sensor flush against a patch at least as large as its window; a smaller patch, or a sensor standing off the panel, gives a smaller signal for bring-up's thresholds to follow. (2) The housings are the rig build's, not its. It replaced its handover's old 2.18 cm at ±17° in place. Remaining: the build, carried by XC-078 | build |
-| 4 | ~~Chair and head-post clearance~~ **Build to it and find out** (PI, 2026-08-31). If the muzzle fouls the carriage, symmetric field is unreachable and §4's table is re-derived from the achievable clearance instead of from IPD — moving the near mirrors out trades nasal field for a central strip, which is then where the photodiode patches go instead of the bottom strip. The corrected rule already puts M1, and the ridge, exactly `E` further from the face than the old one did: 8.45 cm against 6.85 cm at `E` = 1.6 cm | commissioning |
+| 3 | Patch location — **the bottom strip**, 4.24 cm at the ±12° mask on the PG32UCDM3 at 57 cm (§5; 3.22 cm on the 26.5-inch panel at 50 cm, the strip `wl-sync` confirmed below: its sensors fit the narrower strip, so they fit this one) — ~~confirm with `wl-sync`~~ **Confirmed 2026-10-18 by `wl-sync`, on two conditions** ([its answers](../../pending-wl-sync-amendments.md#answered-2026-10-18--wl-syncs-reply-at-9e60ed6), XC-090). Nothing on its board depends on where the patches sit, and its sensors (TO-5 cans 0.36 in across) fit side by side in a 3.22 cm strip, top or bottom. (1) Its photodiode gain assumes each sensor flush against a patch at least as large as its window; a smaller patch, or a sensor standing off the panel, gives a smaller signal for bring-up's thresholds to follow. (2) The housings are the rig build's, not its. It replaced its handover's old 2.18 cm at ±17° in place. Remaining: the build, carried by XC-078 | build |
+| 4 | ~~Chair and head-post clearance~~ **Build to it and find out** (PI, 2026-08-31). If the muzzle fouls the carriage, symmetric field is unreachable and §4's table is re-derived from the achievable clearance instead of from IPD — moving the near mirrors out trades nasal field for a central strip, which is then where the photodiode patches go instead of the bottom strip. The corrected rule already puts M1, and the ridge, exactly `E` further from the face than the old one did: 8.27 cm against 6.67 cm at `E` = 1.6 cm | commissioning |
 | 5 | Enclosure and baffling against ambient light | build |
-| 6 | ~~The field stop~~ **Answered (PI, 2026-09-28): adjustable.** Mirrors and ridge built for the full viewport; a removable mask at the panel sets the field, starting at ±12°, which gives 3.22 cm strips top and bottom with the screen at 50 cm (§5) | — |
+| 6 | ~~The field stop~~ **Answered (PI, 2026-09-28): adjustable.** Mirrors and ridge built for the full viewport; a removable mask at the panel sets the field, starting at ±12°, which gives 4.24 cm strips top and bottom on the PG32UCDM3 with the screen at 57 cm (§5) | — |
 | 7 | ~~What blocks the path past the ridge~~ **Answered (PI, 2026-09-28): a midline divider**, trimmed to the animal at fitting (§4.2) | build |
-| 8 | **The ridge's fade at the mask's nasal edge.** With the screen at 50 cm, a pupil wider than about 3 mm sees the ±12° mask's nasal edge dimmed by the ridge (§4.2). The pupil under the rig's luminance is measured at bring-up | PI + bring-up |
+| 8 | **The ridge's fade at the mask's nasal edge.** On the PG32UCDM3 with the screen at 57 cm, a pupil wider than about 3.6 mm sees the ±12° mask's nasal edge dimmed by the ridge (§4.2). The pupil under the rig's luminance is measured at bring-up | PI + bring-up |

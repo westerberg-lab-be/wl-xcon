@@ -153,8 +153,9 @@ every refresh and is therefore a frame clock. Both are fixed in copper (`wl-sync
   aborts, pauses and error states. A frame clock that stops during an abort is not a frame clock.
 - Both patches live in the **bottom strip**, the full panel width, created by stopping the field
   vertically. The stop is **a removable mask at the panel, starting at ±12°** (PI, 2026-09-28;
-  optics drawing §5), which makes the strip 3.22 cm tall with the screen fixed 50 cm from the
-  eyes: 1.90 cm with the mask at the full viewport's ±13.15°, 5.51 cm at the ±10° requirement.
+  optics drawing §5), which makes the strip 4.24 cm tall on the PG32UCDM3 with the screen fixed
+  57 cm from the eyes (PI, 2026-12-01): 2.25 cm with the mask at the full viewport's ±13.49°,
+  6.88 cm at the ±10° requirement.
   Outside both viewports, so neither is visible to either eye [@williams2004entrainment;
   @yantis1984abrupt]. They sit at one bottom corner of it, the place they keep in direct view.
 - **In direct view there is no strip**: each patch is covered by its sensor's opaque housing, a

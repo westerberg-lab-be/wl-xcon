@@ -133,7 +133,7 @@ search = Trial(
         # saccade to one distractor is not scored against another unseen (pitfalls P20).
         Param("object_window", unit="deg", start=1.0),
         # Its lowest is 0, a distance; the field is judged where it is set (direct view's
-        # ±18.4° vertically), not by a guessed highest.
+        # ±19.1° vertically), not by a guessed highest.
         Param("array_eccentricity", unit="deg", low=0.0, start=8.0),
         # The manipulation. A value, not a structure -- which is the entire point.
         Param("set_size", unit="objects", low=1, high=12, start=4, why=SET_SIZE_WHY, whole=True),
