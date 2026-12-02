@@ -5,7 +5,8 @@ on:
   pull_request:
   schedule:
     # The full sweep, nightly, sharded thirty-six ways by function (twelve until
-    # 2026-10-22, twenty-four until 2026-11-09) across the `mutation-full` matrix below. Not decoration: the
+    # 2026-10-22, twenty-four until 2026-11-09), cut by time since 2026-12-02, across the
+    # `mutation-full` matrix below. Not decoration: the
     # per-push gate (`mutation`, below) selects on changed files and never
     # escalates on GLOBAL, which cannot see a test deleted from `test_a.py` that
     # was the only thing covering a function in `b.py`. Nothing in a diff makes
@@ -473,6 +474,26 @@ jobs:
     # 20, GitHub Free's whole limit (the design §5). Left so: putting a dispatch in the
     # nightly's group trades a merge's wait for runner share, which is the PI's call.
     #
+    # **Cut by time since 2026-12-02** (`--by-time`; XC-500). Equal counts were not equal
+    # work: a `check` mutant selects about 2100 tests, so build E's sweep 46424030115 gave
+    # shard 4 (57 `check` functions) 10.0 map-runs of mutants and shard 18 (57 functions)
+    # 0.3. The same work also takes up to 1.8 times as long on one of GitHub's runners as
+    # on another: the map, the same suite in every job, took 1373-2453 s across the 36
+    # jobs of each of build E's sweeps 46424030115 and 46622835141, in the same three
+    # bands before and after `tools/mutate.py` began sampling a suite's memory. Shard 4
+    # took 5 h 12 m on a 1607 s runner, and the next sweep's two 2103 s and 2425 s runners
+    # cancelled it at six hours, short of its 57 functions. A job takes about 150 s plus
+    # (1.53 + its mutants' map-runs) times its map's seconds, the 1.53 being its map and
+    # its restored suite: within about 2% for every job of both sweeps that ran to its end
+    # (their job times are kept beside the weights). Each function now
+    # weighs what its mutant took in those two sweeps' logs (`SWEEP_WEIGHTS` in
+    # `tools/mutation_gate.py`, written by `tools/sweep_weights.py`), and the same
+    # contiguous order is cut at equal weight: 2.53-3.05 map-runs a shard, 6 to 130
+    # functions, the heaviest predicted at 3.2 h on the slowest runner seen. Every
+    # by-time shard builds its map, whatever its count. The cut prints its own
+    # map-runs, so each nightly measures the prediction; a shard that strays far from it
+    # is the sign to weigh again from a newer sweep.
+    #
     # **Run unless the plan found a pass** (`nightly-plan`): on `schedule` a night whose
     # three SHAs already passed is skipped; on `workflow_dispatch` there is no lookup,
     # so `hit` is empty and the sweep runs. Its two neighbor checkouts take the plan's
@@ -543,12 +564,12 @@ jobs:
           rustup default stable
           cd display
           cargo build --release --locked
-      - name: Mutation gate (function shard ${{ matrix.shard }}/36)
+      - name: Mutation gate (by time, function shard ${{ matrix.shard }}/36)
         env:
           WLX_REQUIRE_PREPROC: "1"
           WLX_REQUIRE_XTASKS: "1"
           WLX_REQUIRE_DISPLAY: protocol
-        run: python tools/mutation_gate.py --all --shard ${{ matrix.shard }}/36
+        run: python tools/mutation_gate.py --all --shard ${{ matrix.shard }}/36 --by-time
 
   mutation-full-passed:
     # Saves the key `nightly-plan` looks up, after a scheduled sweep whose every shard
