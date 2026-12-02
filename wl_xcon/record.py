@@ -313,20 +313,21 @@ def _light(looks, values: dict, calibration) -> "tuple[list[float] | None, list[
     """**The light a look is drawn in, where a color set's light draws it**
     (`photometry.ColorSetLight`): `(light_xy, light_xyz_cd_m2)`, its CIE 1931 `[x, y]` (accepted
     by wl-preproc 2026-11-18) and its CIE 1931 XYZ in cd/m² (XC-562; accepted by wl-preproc's
-    requester 2026-11-28), a sized look's `color` (`Disc`, `Square`, `Cross`, `Polygon`) or a
+    requester 2026-11-28), the `color` of a named look drawn as one flat light (`task.FLAT_LOOKS`:
+    `Disc`, `Square`, `Cross`, `Polygon`, and since XC-565 a `Bar` and a ring, an `Annulus`) or a
     `Look`'s flat fill's, bound from `values`, at its saturation and after any move into the gamut,
     **both from the one computation the rig draws it with** (`photometry.colorset_light`, whose XYZ
     `colorset_xyz` gives `screen`), never a second; `(None, None)` for any other look or light,
     with no calibration, and where it cannot be read, so each is null exactly where the other is."""
     from wl_xcon.look import Flat, Look
     from wl_xcon.photometry import ColorSetLight, colorset_light
-    from wl_xcon.task import SIZED_LOOKS, P
+    from wl_xcon.task import FLAT_LOOKS, P
 
     def value(field):
         return values.get(field.name) if isinstance(field, P) else field
 
     looks = value(looks)
-    if isinstance(looks, SIZED_LOOKS):
+    if isinstance(looks, FLAT_LOOKS):
         light = value(looks.color)
     elif isinstance(looks, Look) and isinstance(looks.fill, Flat):
         light = value(looks.fill.color)
@@ -391,7 +392,11 @@ def _stimuli(placed: tuple, values: dict, windows: tuple = (), calibration=None)
     null exactly where `light_xy` is null** (the shape wl-preproc's requester accepted 2026-11-28):
     three floats from the one computation `screen` draws with (`photometry.colorset_light`), so a
     reader needs no rule for it. Its Y is CIE luminance; the look's macaque luminance is
-    `macaque_row · XYZ`, and the two agree only at D65's chromaticity.
+    `macaque_row · XYZ`, and the two agree only at D65's chromaticity. **Since 2026-12-01
+    (XC-565), a ring (`Annulus`) and a `Bar` drawn in a color set's light write `light_xy` and
+    `light_xyz_cd_m2` as every other look drawn as one flat light does, where both were null
+    before; a ring or a bar in a fixed color, no color set's light, still writes both null**
+    (`task.FLAT_LOOKS`; the pop-out's fixation ring at the go among them).
 
     **Never raises on a position** (the review's I1): one naming a setting with no value, or one
     that cannot be read, is written null with why in `unresolved` (null when everything resolved),

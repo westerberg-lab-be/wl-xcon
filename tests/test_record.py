@@ -552,6 +552,76 @@ def test_each_eyes_objects_carry_their_own_light_in_cd_m2(tmp_path):
     assert not {"light_xy", "light_xyz_cd_m2"} & (set(lone["left"]) | set(lone["right"]))
 
 
+def test_a_ring_or_bar_drawn_in_a_color_sets_light_writes_its_light(tmp_path):
+    """**XC-565**: a ring (`Annulus`) and a `Bar`, each drawn as one flat light as a disc is
+    (`screen.as_look`), write `light_xy` and `light_xyz_cd_m2` when a color set's light draws them,
+    on a stimulus's entry and on an array's object, the one light `screen` draws them with
+    (`photometry.colorset_light`), where both were null before; the chromaticity of the XYZ is
+    `light_xy` within 1e-12. **A ring in a fixed color**, no set's light, still writes both null."""
+    from wl_xcon import photometry
+    from wl_xcon.task import Annulus, Array, Bar, Disc, P, Stimulus
+
+    isohue = photometry.ColorSet.load(Path(__file__).parent / "fixtures" / "isohue.json")
+    red = photometry.ColorSetLight(isohue, "red", saturation=P("pale"))
+    blue = photometry.ColorSetLight(isohue, "blue", fraction=0.5)
+    placed = (
+        _shown(Stimulus("ring", at=(0.0, 0.0), looks=Annulus(inner=0.15, outer=0.3, color=red)),
+               3),
+        _shown(Stimulus("bar", at=(5.0, 0.0), looks=Bar(length=4.0, width=0.5, color=blue)), 3),
+        _shown(Stimulus("gray", at=(0.0, 5.0), looks=Annulus(color=photometry.Gray(20.0))), 3),
+        _shown(Stimulus("set", at=(0.0, 0.0), looks=Array(
+            n=3, radius=4.0, looks=Annulus(color=red), among=Disc(size=1.0, color=blue))), 3),
+    )
+    record = SessionRecord.open(tmp_path, session_id="2027-01-14_01", subject="A")
+    record.trial(index=1, outcome="correct", params={"pale": 0.5}, run=0,
+                 position=Position.lone(1), fluid_ml=0.0, last_reward_at=None, placed=placed,
+                 calibration=photometry.SRGB)
+    entries = json.loads((record.directory / "trials.jsonl").read_text())["stimuli"]
+    assert _assert_light_beside_its_xy(entries) == 5
+    ring, bar, gray, array = entries
+
+    pale = photometry.ColorSetLight(isohue, "red", saturation=0.5)
+    for entry, light in ((ring, pale), (bar, blue), (array["objects"][0], pale),
+                         (array["objects"][1], blue)):
+        (x, y), xyz = photometry.colorset_light(light, photometry.SRGB)
+        assert entry["light_xy"] == [x, y], entry
+        assert entry["light_xyz_cd_m2"] == list(xyz), entry
+        assert entry["light_xyz_cd_m2"] == list(photometry.colorset_xyz(light, photometry.SRGB))
+    assert gray["light_xy"] is None and gray["light_xyz_cd_m2"] is None
+
+
+def test_every_look_drawn_as_one_flat_light_has_its_light_recorded():
+    """XC-565, against the next kind left out: **every named look `screen` draws as one flat light**
+    (`screen.as_look` gives it a `look.Flat` fill), given a color set's light, has that light read
+    by the record (`record._light`), so a kind added to `as_look` cannot again write null where
+    the rig draws a set's light, as `Annulus` and `Bar` did; and a kind `screen` does not draw flat
+    writes null."""
+    import dataclasses
+
+    from wl_xcon import look, photometry, screen, task
+    from wl_xcon.record import _light
+
+    isohue = photometry.ColorSet.load(Path(__file__).parent / "fixtures" / "isohue.json")
+    red = photometry.ColorSetLight(isohue, "red")
+    kinds = [kind for kind in vars(task).values()
+             if isinstance(kind, type) and issubclass(kind, task.Appearance)
+             and "color" in {f.name for f in dataclasses.fields(kind)}]
+    flat = []
+    for kind in kinds:
+        shown = kind(color=red)
+        try:
+            drawn = screen.as_look(shown, {})
+        except screen.NotYetDrawable:
+            drawn = None
+        xy, xyz = _light(shown, {}, photometry.SRGB)
+        if drawn is not None and isinstance(drawn.fill, look.Flat):
+            flat.append(kind.__name__)
+            assert xy is not None and xyz is not None, kind.__name__
+        else:
+            assert (xy, xyz) == (None, None), kind.__name__
+    assert {"Disc", "Square", "Bar", "Cross", "Polygon", "Annulus"} <= set(flat), flat
+
+
 def _stimuli_of(folder, placed, params) -> list[dict]:
     """The `stimuli` of one line written with no calibration (a census's)."""
     record = SessionRecord.open(folder, session_id="2027-01-14_01", subject="A")

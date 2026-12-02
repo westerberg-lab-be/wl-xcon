@@ -1173,6 +1173,12 @@ floats, and both keys from one computation, `photometry.colorset_light`, whose X
 `photometry.colorset_xyz` hands `screen`, so the light a line names is the light drawn and no
 reader needs the rule above. Its Y is CIE luminance; the look's macaque luminance is
 `macaque_row · XYZ`, and the two agree only at D65's chromaticity (`photometry.macaque_row`).
+**Since 2026-12-01 (XC-565), a ring (`Annulus`) and a `Bar` drawn in a color set's light write
+`light_xy` and `light_xyz_cd_m2` as every other look drawn as one flat light does, where both were
+null before; a ring or a bar in a fixed color, no color set's light, still writes both null.** The
+looks the record reads a light from are `task.FLAT_LOOKS`, the named kinds `screen.as_look` draws as
+one flat light, and a `Look`'s flat fill; `test_record` holds the tuple to `as_look`, so a kind drawn
+flat cannot again write null (the pop-out's fixation ring at the go did, and a bar would have).
 A setting whose choices each show a color-set light is picked by set and hue on its card
 (`task.color_choices`; two choices of one set's one hue warn `ambiguous-color-choice` at load). **A new
 color is defined from its card three ways** (the console settings build's Task 8; the design's §6;
