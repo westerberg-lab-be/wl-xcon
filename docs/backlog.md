@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-590.**
+**Next free ID: XC-592.**
 
 ## Brainstorms queued for the PI
 
@@ -117,6 +117,8 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 - **XC-493** A load check that warns when a task fixes a number in its declarations -- a literal size, time, luminance, bar, window or staircase count or step where a setting (`P`) could stand -- so the PI's rule that every number is a console setting holds for the next task; each literal a task keeps on purpose carries its reason beside it, which the check reads past. — 2026-11-07, [TSK-75](references/decisions.md#tsk-75--every-number-a-task-uses-is-a-setting-the-trainer-may-change-in-the-console-starting-at-the-pis-value-a-number-stays-fixed-only-with-its-reason-written-beside-it) — waits on: nothing
 - **XC-544** A special trials group's remainder says "N normal search" in the pop-out's words, `web.NORMAL_REST`, since a frame names no task's default structure; carry the words from the task (a field on `link.GroupRow`, or the default structure's name on the frame, a telemetry change) when a second task declares special trials. — 2026-11-19, [pop-out revision plan, Amendments, item 4](superpowers/plans/2026-11-16-popout-revision.md#amendments-2026-11-19-built-on-console-build-2026-11-17-before-it-merges) — waits on: a second task with special trials
 - **XC-557** Order a mutant's selected tests most-specific-first (the tests reaching fewest functions before the widely reaching ones), so a quick catch comes sooner: in sweep 45355914942 a shard's 21 mutants of widely reached functions each selected about 2035 of 6715 tests. — 2026-11-24, [CI-time design](superpowers/specs/2026-11-21-ci-time-design.md) — waits on: nothing
+- **XC-590** `wlx run --config` and `wlx demo --config`: start a headless or demo run from one of its task's configs, recorded as a console start naming it is (the console's Config select covers a demo meanwhile). — 2026-12-02, [the paradigms design §6](superpowers/specs/2026-12-02-paradigms-design.md#6-left-to-the-builder) — waits on: the paradigms build merging
+- **XC-591** A config that sets a draw's range, as a card's drawn side sets one: configs set starting values only until then. — 2026-12-02, [the paradigms design §6](superpowers/specs/2026-12-02-paradigms-design.md#6-left-to-the-builder) — waits on: the paradigms build merging
 
 ## Deferred defects
 

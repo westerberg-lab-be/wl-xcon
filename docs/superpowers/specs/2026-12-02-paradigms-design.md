@@ -1,7 +1,6 @@
 # Paradigms above tasks: paradigm, task and config across wl-xtasks, wl-xcon, wl.works and wl-preproc
 
-- **Status:** designed from the PI's answers of 2026-11-20 and 2026-12-02; written for his review. Not planned, not
-  built.
+- **Status:** approved by the PI, 2026-12-02.
 - **Date:** 2026-12-02.
 - **Read at:** wl-xcon `main` `13822ba5` (this branch, `paradigms`, cut from it); wl-xtasks `main` `3de82c2` and its
   `drawings-revision` branch (`bd15a5b`), which changes the pop-out and merges first; wl.works `main` `0d5467f0`;
