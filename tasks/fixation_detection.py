@@ -75,11 +75,11 @@ detection = Trial(
         Param("fix_window", unit="deg", start=2.0),
         Param("target_window", unit="deg", start=3.0),
         # No range (the PI, 2026-11-16): the field is judged where the value is set, against
-        # direct view's ±30.5° (direct-view spec §8).
+        # direct view's ±31.5° (direct-view spec §8).
         Param("target_x", unit="deg", start=10.0),
         # Its vertical place, which the PI asked for (2026-10-11: "shouldnt there also be a
         # target_y?"). Its range, `target_x`'s, and its start on the horizontal meridian were the
-        # controller's choice, not his; direct view shows ±18.4°. On the extent he ruled the same
+        # controller's choice, not his; direct view shows ±19.1°. On the extent he ruled the same
         # day: "all tasks should be able to use all of the screen, there can be a warning that the
         # gaze monitoring is most accurate up to ~15 deg (where the calibrated regions lies)"
         # (decisions.md TSK-38; XC-349).

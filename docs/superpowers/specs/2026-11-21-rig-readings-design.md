@@ -36,6 +36,21 @@ The readings below are the contract (the appendix, §7). Every other reading sta
 `duration_warning`, `fluid_session`, `supplement`, `trials`, `presentations`, the outcome families, `hangs`,
 `stranded`, `last_frame` and `streams`.
 
+> **Amended 2026-12-01 (XC-564; the PI, 2026-11-29, "Use the ID, mark demos"; the whole-build review's M7).** This
+> design froze the display readings, and the PI's answer changes one of them: **the `stranded` reading names each
+> animal by its ID** (`animals.animal_id`), as the `subject` reading beside it does, never its folder's spelling, and
+> **says "demo" for every demo**, one stranded under a rig's `--root` (`Stranded.demo`) as one in its demo folder
+> (`Stranded.demo_folder`). **A demo keeps its folder's spelling, `REFERENCE`**: the test monkey is no animal of
+> wl.works' and has no ID (the PI's approval of this build's merge, 2026-11-29: "The demo test monkey keeps its folder
+> spelling REFERENCE"). An animal's entry is `<session> · <ID> · return not recorded`, a demo's
+> `<session> · REFERENCE · demo · return not recorded`, and `record unreadable` stands in the name's place for a record
+> that cannot be read: so `2027-01-14_01 · Ziggy · return not recorded` is now
+> `2027-01-14_01 · ziggy · return not recorded`, and a demo under the rig's `--root`, once
+> `demo-20270114-0900 · REFERENCE · return not recorded`, is now
+> `demo-20270114-0900 · REFERENCE · demo · return not recorded`. It stays a display reading, no contract; the verdict,
+> the featured rule and the `state` reading do not change. wl.works shows these words, so they are told there
+> (`docs/pending-wl-works-amendments.md`, "The stranded line").
+
 | key | label | value | present when |
 |---|---|---|---|
 | `session` | Session | the bare session id, e.g. `2027-01-14_01` (**replaces the display line**) | a `Telemetry` frame whose `phase != "closed"` and whose `demo` is false |

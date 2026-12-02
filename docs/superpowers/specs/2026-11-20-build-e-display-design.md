@@ -125,7 +125,7 @@ rule.
 ### 5.5 Patches
 Flip patch alternates every refresh; task patch toggles on every generation change and each declared update (never
 for live numbers or frame-dependent content). **Size and place are rig settings** (new `Rig` fields), defaulting to
-100 × 100 px (about 15 mm on the PG27UCDM's 0.153 mm pitch), in the bottom strip in the stereoscope and under each
+100 × 100 px (about 18 mm on the PG32UCDM3's 0.182 mm pitch; 15 mm on the PG27UCDM's 0.153 mm until 2026-12-01), in the bottom strip in the stereoscope and under each
 sensor housing in direct view; V1's top patch is the same setting at another place.
 
 ### 5.6 Mode and rate

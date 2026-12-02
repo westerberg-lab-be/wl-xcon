@@ -1061,7 +1061,8 @@ Nothing else changes.
 
 ## The display: direct view, and stereo as viewports
 
-**Two setups share one screen, fixed 50 cm from the eyes** (`2026-09-28-direct-view-design.md`).
+**Two setups share one screen, fixed 57 cm from the eyes** (`2026-09-28-direct-view-design.md`;
+the PI, 2026-12-01, with the ASUS PG32UCDM3; 50 cm before).
 **Direct view** — both eyes see the whole panel — is where most experiments run, the first
 animal task included. The split-screen mirror stereoscope is a removable device in front of the
 same screen. The operator picks the setup at session start. Each setup has its own field in
@@ -1161,8 +1162,8 @@ the vblank counter) stopped at that sitting with "Vulkan refused waiting for a v
 vblank before presenting any image; it now presents black frames first (Task 10c), and at the PI's second sitting
 the same day it ran: first light 1201 refreshes, none late, every one at the refresh after its tick, and the 60 s
 pop-out 7294 frames, none late, every one at N+1, reported with no pass mark (the same measurement folder). Every
-GPU match passes on wh-dws0's NVIDIA card (RTX 4080 SUPER, off-screen). The proof is repeated on the rig's own panel in
-January (XC-586). **The GPU's clocks are locked for the proof and for sessions** (the PI, 2026-11-24, "Lock the
+GPU match passes on wh-dws0's NVIDIA card (RTX 4080 SUPER, off-screen). The proof is repeated on the rig's own panel, the
+PG32UCDM3, when it is bought (XC-588). **The GPU's clocks are locked for the proof and for sessions** (the PI, 2026-11-24, "Lock the
 clocks": pitfall P32; `nvidia-smi -lgc`, by hand on wh-dws0, at boot on the rig, XC-583). `direct` needs the cards'
 device nodes (`/dev/dri/card*`), which the seat's own login has and an SSH login lacks (pitfall P35). A tile no item's
 bounds touch is written without the canvas (Task 10b), still held to `exact`. The screen log (engine build F) will read the same reports. Since demo
@@ -1248,6 +1249,12 @@ floats, and both keys from one computation, `photometry.colorset_light`, whose X
 `photometry.colorset_xyz` hands `screen`, so the light a line names is the light drawn and no
 reader needs the rule above. Its Y is CIE luminance; the look's macaque luminance is
 `macaque_row · XYZ`, and the two agree only at D65's chromaticity (`photometry.macaque_row`).
+**Since 2026-12-01 (XC-565), a ring (`Annulus`) and a `Bar` drawn in a color set's light write
+`light_xy` and `light_xyz_cd_m2` as every other look drawn as one flat light does, where both were
+null before; a ring or a bar in a fixed color, no color set's light, still writes both null.** The
+looks the record reads a light from are `task.FLAT_LOOKS`, the named kinds `screen.as_look` draws as
+one flat light, and a `Look`'s flat fill; `test_record` holds the tuple to `as_look`, so a kind drawn
+flat cannot again write null (the pop-out's fixation ring at the go did, and a bar would have).
 A setting whose choices each show a color-set light is picked by set and hue on its card
 (`task.color_choices`; two choices of one set's one hue warn `ambiguous-color-choice` at load). **A new
 color is defined from its card three ways** (the console settings build's Task 8; the design's §6;

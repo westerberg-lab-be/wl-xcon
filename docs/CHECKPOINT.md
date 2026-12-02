@@ -27,9 +27,18 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 
 ## Where the branches are
 **The repositories moved** to the `westerberg-lab-be` organization on 2026-11-21 (`f637bc99`; old URLs redirect).
-- **`main` is light-xyz's merge** (this page's commit), on the PI's "Merge it now" (2026-11-29): every trial line's
+- **`main` is the 32-inch display's merge** (this page's commit), on the PI's "Merge it" (2026-12-02): the rig
+  display is the ASUS PG32UCDM3 (31.5" tandem QD-OLED, DP 2.1a UHBR20) at 57 cm in both setups (the PI, "32 aus",
+  "57 cm"); S0, the decisions, the optics drawing, the direct-view geometry and `tasks/rig.py` follow; open at
+  acceptance: 10-bit, whether pixel shift, the proximity sensor and pixel cleaning can be turned off, the stereoscope's
+  194 x 172 mm mirror (XC-588: repeat the 120 Hz proof on it). Push CI 46781778058 on `11ade420` clean.
+  Before it, **the ring-light and stranded-line merge** (`02ad4b34`, "Merge it", 2026-12-02):
+  a ring or bar drawn in a color set's light writes `light_xy` and `light_xyz_cd_m2` (XC-565); `/health`'s stranded
+  line names the animal's ID, keeps `REFERENCE` for the demo monkey and marks every demo (XC-564). Push CI
+  46767150789 on `9a6c1c42` clean.
+  Before it, **light-xyz's merge** (`d05b736e`, "Merge it now", 2026-11-29): every trial line's
   `stimuli[]` and `objects[]` entry writing `light_xy` also writes `light_xyz_cd_m2`, the CIE XYZ the rig drew it with
-  (XC-562, wl-preproc's ask; a ring's light is written by neither yet, XC-565). Push CI 46269179805 on `6ecfdff7` clean.
+  (XC-562, wl-preproc's ask; a ring's light since XC-565). Push CI 46269179805 on `6ecfdff7` clean.
   Before it, **rig readings' merge** (`c418b8db`, "Merge it", 2026-11-29): each animal has an ID
   (at most 8 lowercase, element-animal's `subject`) and a Nickname; the New session dialog offers animals as radios;
   `/health` publishes the session, ID, kind, task and `out_since` for wl.works (telemetry schema 24). The PI approved

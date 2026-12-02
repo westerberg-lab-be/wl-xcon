@@ -93,7 +93,7 @@ def test_no_240_hz_constant_survives_in_the_rig_service():
 
 
 def test_the_rig_file_says_the_mode_its_panel_runs_in():
-    """`tasks/rig.py`: the PG27UCDM's listed 240 Hz and 10 bits (S0 §5.1), variable refresh off,
+    """`tasks/rig.py`: the PG32UCDM3's listed 240 Hz and 10 bits (S0 §5.1), variable refresh off,
     and no panel identity until it is read from the display at bring-up."""
     rig = _load_rig(ROOT / "tasks" / "rig.py")
     assert (rig.refresh_hz, rig.bit_depth, rig.variable_refresh, rig.panel_identity) == (

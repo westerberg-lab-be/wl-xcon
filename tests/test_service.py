@@ -940,7 +940,7 @@ def test_an_open_that_is_refused_says_why_and_writes_nothing(tmp_path, over, sai
         # Task 7's review, M3: a half-IPD that leaves no optical path has no field, still refused.
         (service.subjects / "REFERENCE" / "settings.py").write_text(
             "from wl_xcon.geometry import SubjectSettings\n"
-            "SETTINGS = SubjectSettings(subject='REFERENCE', half_ipd_cm=70.0)\n")
+            "SETTINGS = SubjectSettings(subject='REFERENCE', half_ipd_cm=80.0)\n")
 
     frame = _step(service, _open(**over))
 

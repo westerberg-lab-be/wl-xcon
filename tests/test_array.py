@@ -371,12 +371,13 @@ def test_each_object_s_window_is_where_the_object_is_drawn():
     assert windows["search.target"] == windows["search.2"]
 
 
-@pytest.mark.parametrize("height, shown", [(9.5, True), (10.2, False)])
+@pytest.mark.parametrize("height, shown", [(9.5, True), (10.9, False)])
 def test_check_8_reads_an_array_s_true_circle_where_it_reaches_on_the_panel(height, shown):
-    """An 8° ring about (20°, `height`°) in direct view, whose field reaches 18.41° up. About its
-    own direction the ring reaches 8.50° up there, not 8°: at 10.2° it crosses the field's top
-    edge, at 18.70°, where a per-axis square of ±8° stayed inside at 18.2°, and at 9.5° it stays
-    in at 18.00°. Check 8 refuses it exactly when some phase puts an object past the edge, by the
+    """An 8° ring about (20°, `height`°) in direct view, whose field reaches 19.10° up on the
+    PG32UCDM3 at 57 cm. About its own direction the ring reaches 8.50° up there, not 8°: at 10.9°
+    it crosses the field's top edge, at 19.40°, where a per-axis square of ±8° stayed inside at
+    18.9°, and at 9.5° it stays in at 18.00°. (10.2° crossed the PG27UCDM's 18.41° at 50 cm, and
+    stays inside this field.) Check 8 refuses it exactly when some phase puts an object past the edge, by the
     positions `Array.positions` gives."""
     from _rig import DIRECT
 

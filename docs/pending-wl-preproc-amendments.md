@@ -12,6 +12,8 @@ sections below keep their headings as sent. **And one from the pop-out search, o
 **answered 2026-11-14** (wl-preproc's session, by message): accepted, with one rename, the trial line's `realized` now
 `color_realized`. **And one from demo mode, opened and answered 2026-11-14**, the last section.
 
+**Told before the change, at wl-preproc's request (XC-565, built 2026-12-01):** a ring (`Annulus`) and a `Bar` drawn in a color set's light now write `light_xy` and `light_xyz_cd_m2`, where both were null; built on branch `ring-light-stranded`. Its reader already names this null case, and only its words go stale. The last section of this file.
+
 **Answered 2026-11-28 (XC-562, wl-preproc's own ask, by message):** each look's light in cd/m², `light_xyz_cd_m2`, beside its `light_xy`, the shape its requester accepted; built 2026-11-29 on branch `light-xyz`, its commit named to wl-preproc at its merge: "Merge light-xyz: write each look's light XYZ beside its chromaticity", 2026-11-29. The last section of this file.
 
 **Answered 2026-11-19 (XC-529, by message from wl-preproc's session):** the console interface rework's one new change kind, `withdrawn`, accepted as named by the PI: appended after `shaping`, not strobed, `was` equal to `now`, `cid`, `withdrawn` and `staged_by` as written, one row for each setting a withdrawn act covers, all sharing one fresh change id; Apply all adds no shape; a refused withdrawal writes no row. The last section of this file, kept as sent.
@@ -1594,3 +1596,40 @@ written.
 - **A ring, an `Annulus`, writes neither key today** though it may be drawn in a color set's light (the pop-out's
   fixation point at the go): `light_xy` reads a sized look's color and a `Look`'s flat fill alone. XC-565 widens both
   together, and you will be told before their values change.
+  *(Done 2026-12-01, XC-565: the last section.)*
+
+---
+
+# TOLD BEFORE THE CHANGE — a ring's and a bar's light, `light_xy` and `light_xyz_cd_m2` (XC-565, built 2026-12-01)
+
+> **Told before the change, at wl-preproc's request**: its handover's entry of 2026-11-30, "each look's light as drawn
+> (XC-562)", asks "Tell us before that changes, since the texts name it". Built 2026-12-01 on branch
+> `ring-light-stranded`; **the commit is to be named** to wl-preproc when it merges. Nothing is asked: the shape is
+> XC-562's, unchanged.
+
+## What changes on our side
+
+- **A ring (`Annulus`) drawn in a color set's light writes `light_xy` and `light_xyz_cd_m2`** on its `stimuli[]` entry,
+  and on its `objects[]` entry where it is an array's object, where both were null. The pop-out's fixation point at the
+  go is one: its `update` entry now carries the light of `fix_act_color`, as its `show` entry carries `fix_color`'s.
+- **So does a `Bar`**, the one other named look `screen` draws as one flat light that the record left out. No task in
+  wl-xtasks draws one in a color set's light today.
+- **The same computation as every other look**: `photometry.colorset_light`, which the screen draws with; the
+  chromaticity of the XYZ is `light_xy` to 1e-12, as before. The looks the record reads are now `task.FLAT_LOOKS`
+  (`Disc`, `Square`, `Cross`, `Polygon`, `Bar`, `Annulus`) and a `Look`'s flat fill, and a test holds that tuple to
+  the kinds `screen.as_look` draws flat, so the next kind cannot be left out the same way.
+- **A ring or a bar in a fixed color**, no color set's light (a `Gray`, an `xyY`, a cone color), still writes both null.
+
+**The version note**, as `docs/design/architecture.md` and `record._stimuli` carry it: *Since 2026-12-01 (XC-565), a
+ring (`Annulus`) and a `Bar` drawn in a color set's light write `light_xy` and `light_xyz_cd_m2` as every other look
+drawn as one flat light does, where both were null before; a ring or a bar in a fixed color, no color set's light,
+still writes both null.*
+
+## Told, not asked
+
+- **Your reader already names this null case** (wl-preproc `main` `8506ae9`, its `603f280`, read in source
+  2026-12-01): `nwb/rig_record.py`'s `light_xy` and `light_xyz_cd_m2` column texts list "a ring drawn in a color set's
+  light, which the rig does not record yet" among the nulls. Records written from this change on carry those values,
+  so that clause is true only of records written before it; the reader's code reads the keys by name
+  (`events/rigfields.py`'s `XYZ` kind) and needs no change, and a test here still runs `read_rig_trials` over a
+  pop-out session's lines, its ring's light now among them, with no problem reported.

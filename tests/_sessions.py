@@ -250,7 +250,7 @@ def stimuli_task(folder: Path, *, name: str = "stimuli") -> Path:
     like them is refused at load since engine build C3, XC-343) -- and moving `corner` to
     `Polar(12, -60)` as its target appears, written into `folder` as `NAME.py` (XC-399: where each
     shown stimulus was, on its trial's row). Engine test material, run only in the simulator;
-    (20°, 20°) is past direct view's 18.4° up at 50 cm, so the tests that run it view the panel
+    (20°, 20°) is past direct view's 19.1° up at 57 cm, so the tests that run it view the panel
     from nearer."""
     text = Path("tasks/fixation_detection.py").read_text()
     shade = "color=Gray(P(\"fix_luminance\"))"

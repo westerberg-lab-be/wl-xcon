@@ -1,6 +1,6 @@
 """**wh-dws0's rig file, for build E's desktop proof** (Task 10; `tools/display_proof.py --rig`): the
 PI's desktop monitor, a Samsung Odyssey G8 on the RTX 4080 SUPER's DP-0, standing in for the rig's
-panel (the ASUS PG27UCDM, `tasks/rig.py`), which is not on hand. **This file is for timing the display
+panel (the ASUS PG32UCDM3, `tasks/rig.py`), which is not on hand. **This file is for timing the display
 on that desktop and nothing else**: no session that shows an animal anything reads it.
 
 Each number says where it is from:
