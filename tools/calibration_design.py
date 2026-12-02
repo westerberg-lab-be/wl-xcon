@@ -74,10 +74,12 @@ from wl_xcon.geometry import Geometry  # noqa: E402
 #: panel's width and its full height, so the per-eye field is TALLER than it is wide --
 #: a grid square in degrees is the wrong shape for it.
 #:
-#: **It is not the rig's panel any more.** The PI chose the 26.5-inch ASUS PG27UCDM on
-#: 2026-09-27 (S0 §5.1). This stays on the 31.5-inch panel so the script still
-#: regenerates the record it is the source of. A run for the PG27UCDM is a new record
-#: with its own date, not a regeneration of this one.
+#: **It is not the rig's geometry.** The PI chose the 26.5-inch ASUS PG27UCDM on
+#: 2026-09-27, and on 2026-12-01 the 31.5-inch ASUS PG32UCDM3 with the screen 57 cm from
+#: the eyes (S0 §5.1, §5.2): that panel's published area is 69.948 × 39.473 cm, not this
+#: exact 16:9, and through the stereoscope its path is 72.89 cm, not 57. This stays as it
+#: was so the script still regenerates the record it is the source of. A run for the rig's
+#: panel is a new record with its own date, not a regeneration of this one.
 _DIAGONAL_CM = 80.01
 GEOMETRY = Geometry(
     panel_width_cm=_DIAGONAL_CM * 16 / math.hypot(16, 9),
@@ -142,7 +144,7 @@ SETUPS: dict[str, Setup] = {
     ),
     # Direct view's region, ±15°, where the stimuli go (direct-view spec §6). Windows
     # land out to ±16°, the detection tasks' range in direct view; that disc lies inside
-    # the ±30.5° × ±18.4° field, clear of the housings near (±30°, −18°), so nothing is
+    # the ±31.5° × ±19.1° field, clear of the housings near (±30°, −18°), so nothing is
     # clipped -- and the field itself is not built here, because direct view refuses to
     # exist without the housings, which are unmeasured (`tasks/rig.py`).
     "direct": Setup(

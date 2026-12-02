@@ -139,96 +139,93 @@ specified for more than two.
 
 ### 5.1 Panel class
 
-**27-inch-class 16:9 flat tandem QD-OLED at 4K/240** (changed from 32-inch-class on
-2026-09-27; see below). **QD-OLED is a requirement** (PI, 2026-09-26).
+**32-inch-class 16:9 flat tandem QD-OLED at 4K/240** (27-inch-class from 2026-09-27 to
+2026-12-01; see below). **QD-OLED is a requirement** (PI, 2026-09-26).
 
-**Chosen (PI, 2026-09-27): the ASUS ROG Swift OLED PG27UCDM.** It replaces the PG32UCDM
-Gen 3 chosen the day before. **Why:** most experiments view the monitor directly, not
-through the stereoscope, which needs only ±10° (PI, 2026-09-27). The eye-tracker camera
-views the eye from below the screen, and the PI's worry was the camera angle a larger
-screen forces. The comparison (`docs/research/2026-09-27-panel-27-vs-32.md`) found:
+**Chosen (PI, 2026-12-01): the ASUS ROG Swift OLED PG32UCDM Gen 3 (PG32UCDM3), 31.5 inches
+viewable.** The PI answered "32 aus" in the UI. It was his first pick, on 2026-09-26, and it
+replaces the 26.5-inch ASUS PG27UCDM he chose on 2026-09-27. With it he set the screen **57 cm**
+from the eyes in both setups, answering "57 cm" (2026-12-01, replacing his 50 cm of 2026-09-28;
+§5.2).
+
+**Direct-view geometry at 57 cm** (§5.2, §5.5): ±31.5° × ±19.1°, 4.1° beyond a 15° target
+vertically; 54.6 px/deg at the center and 66.5 px/deg 25° out along the horizontal meridian.
+Through the stereoscope the half-panel gives ±13.49° × ±15.15° at `E` = 1.6 cm, and the ±12° mask
+stops it. Its design is `2026-09-28-direct-view-design.md`.
+
+ASUS lists, per the spec page and the product page, both read 2026-12-01 [@asus2026rogc;
+@asus2026rogd]:
+- **"Panel Technology : Tandem QD-OLED"**, "Panel Size (inch) : 31.5" ("32-inch (31.5 inch
+  viewable)" on the product page);
+- **"Display Viewing Area (HxV) : 699.48 x 394.73 mm"**, "Pixel Pitch : 0.182mm", "Resolution :
+  3840x2160";
+- vertical frequency **48–240 Hz** over DisplayPort and USB-C, 24–240 Hz over HDMI;
+- **"DisplayPort™ 2.1a UHBR20 (80Gbps full bandwidth)"**, "supporting 4K at 240Hz … without
+  compression" (product page; the spec page lists "DisplayPort 2.1 x 1");
+- **"HDMI (v2.1) x 2 (FRL)"**, and one USB-C in DP Alt Mode with 90 W of power delivery;
+- **"3 years (including panel burn-in)"**;
+- VESA 100 × 100 mm; 6.0 kg and 71.8 × 41.3 × 6.7 cm without its stand.
+
+Sources:
+- [spec page](https://rog.asus.com/us/monitors/27-to-31-5-inches/rog-swift-oled-pg32ucdm-gen3-pg32ucdm3/spec/)
+- [product page](https://rog.asus.com/us/monitors/27-to-31-5-inches/rog-swift-oled-pg32ucdm-gen3-pg32ucdm3/)
+
+**Not on either page, so UNVERIFIED with no number given:** the color depth (the PG27UCDM's pages
+said 10-bit; these do not), the QD-OLED generation, and any FHD/480 mode (none is listed, so §5.3's
+2.08 ms FHD mode is unavailable and the frame quantum is 4.2 ms at 4K/240). **Whether the pixels
+are square** is not published either: the area gives 0.18216 mm horizontally (699.48 / 3840) and
+0.18275 mm vertically (394.73 / 2160), against the listed "0.182mm".
+
+With the RTX 5070 Ti, 4K/240 runs without DSC, so open item 4 stays closed. Still open, as for
+the panels before it:
+- **OLED Care may not be defeatable.** The product page lists periodic pixel shift ("Pixel
+  locations are slightly shifted periodically"), a proximity sensor ("the monitor transitions to a
+  black image" when you step away), and pixel cleaning, which "recalibrates the screen when the
+  monitor has been active for several hours". Neither page says any of them can be turned off.
+  §5.4 test 1 disqualifies a panel on this, so ask ASUS before buying.
+- **Full-field luminance and color accuracy are unpublished**, so V9 measures them.
+- **The 120 Hz display proof is repeated on this panel when it is bought** (backlog XC-588); the
+  proof that passed, on build E's branch, ran on wh-dws0's Samsung G8, not on an ASUS panel.
+
+**Re-check Dell's lineup in January 2027, before purchase** (the PI, 2026-09-28: "we check again
+for a new dell model later (in jan once I arrive and can purchase)"). Dell is easier to order at
+KU Leuven. Look for a 32-inch 4K tandem QD-OLED with DisplayPort 2.1 UHBR20 (uncompressed 4K/240).
+
+**The PG27UCDM, chosen 2026-09-27 and replaced 2026-12-01.** The PI chose it the day after the
+PG32UCDM Gen 3 because most experiments view the monitor directly, not through the stereoscope,
+which needs only ±10° (PI, 2026-09-27). The eye-tracker camera views the eye from below the
+screen, and his worry was the camera angle a larger screen forces. The comparison
+(`docs/research/2026-09-27-panel-27-vs-32.md`) found:
 - the camera-angle difference is only 1–2° at a given distance;
 - the 27-inch shows less field;
 - neither panel is the limit at 15°: DPI's P4 reach (about 10° in macaques, per the
   OpenIrisDPI paper) is the limit, and it is handled by a pupil and corneal-reflection
   fallback (S5, PI 2026-09-27).
 
-The PI chose the 27-inch with those numbers in hand.
-
-**Direct-view geometry at 57 cm** (the comparison's figures): about ±27° × ±16°, at about
-65 px/deg. That leaves roughly a degree of vertical margin beyond a 15° target, so the
-direct-view viewing distance was left to the direct-view design. **The PI has since fixed the
-screen at 50 cm from the eyes, physically, in both setups** (2026-09-28, §5.2). At 50 cm direct
-view shows ±30.5° × ±18.4°, 3.4° beyond a 15° target vertically; its design, approved the same
-day, is `2026-09-28-direct-view-design.md`.
+ASUS listed, per the spec page and product page read 2026-09-27 [@asus2026rog;
+@asus2026rogb]: a 26.5" Tandem QD-OLED, "Latest 4th-gen QD-OLED", 3840 × 2160 at 240 Hz, an
+active area of 589.97 × 332.93 mm, 0.153 mm pixel pitch, 10-bit; "DisplayPort 2.1a UHBR20 (80Gbps
+full bandwidth)"; DisplayHDR 400 True Black; a three-year warranty that includes panel burn-in;
+VESA 100 × 100, 4.97 kg without its stand. §5.2's geometry and the optics drawing were computed
+from that area, with the screen at 50 cm, from 2026-09-28 to 2026-12-01.
 
 **The Alienware AW2725Q was compared, 2026-09-28, and the PI kept the ASUS** — "3, but we check
-again for a new dell model later (in jan once I arrive and can purchase)"; Dell is easier to order
-at KU Leuven. Per Dell's user guide and product page, read 2026-09-28: the **same active area,
-589.97 × 332.93 mm**, and 0.153 mm pitch, 3840 × 2160 at 240 Hz, QD-OLED, $899.99 — so none of
-§5.2's geometry would change. The difference: **"1 DisplayPort 1.4 (HDCP 1.4 & 2.3) port
-(Supports up to 3840 x 2160, 240 Hz, DSC, HDR)"**, so 4K/240 needs DSC (§5.3's rule is to avoid
-it). No QD-OLED generation or "tandem" is named; pixel refresh "is activated automatically when you
-have used the monitor for 4 hours" and "takes approximately 6 to 8 minutes", and the guide does not
-say whether it waits for standby (UNVERIFIED — any session past four hours would meet it); no pixel
-shift or proximity sensor is mentioned. *(Corrected 2026-10-08: this said "a 12-hour session
-would meet it".)* **Re-check Dell's lineup in January 2027, before purchase**, for a
-27-inch 4K QD-OLED with DisplayPort 2.1 UHBR20 (uncompressed 4K/240).
+again for a new dell model later (in jan once I arrive and can purchase)". Per Dell's user guide
+and product page, read 2026-09-28: the same active area as the PG27UCDM, 589.97 × 332.93 mm, and
+0.153 mm pitch, 3840 × 2160 at 240 Hz, QD-OLED, $899.99. The difference: **"1 DisplayPort 1.4
+(HDCP 1.4 & 2.3) port (Supports up to 3840 x 2160, 240 Hz, DSC, HDR)"**, so 4K/240 needs DSC
+(§5.3's rule is to avoid it). No QD-OLED generation or "tandem" is named; pixel refresh "is
+activated automatically when you have used the monitor for 4 hours" and "takes approximately 6 to
+8 minutes", and the guide does not say whether it waits for standby (UNVERIFIED — any session
+past four hours would meet it); no pixel shift or proximity sensor is mentioned. *(Corrected
+2026-10-08: this said "a 12-hour session would meet it".)*
 
-ASUS lists, per the spec page and product page read 2026-09-27 [@asus2026rog;
-@asus2026rogb]:
-- a **26.5" Tandem QD-OLED**, "Latest 4th-gen QD-OLED", 3840 × 2160 at 240 Hz, 0.153 mm
-  pixel pitch, 10-bit;
-- **"DisplayPort 2.1a UHBR20 (80Gbps full bandwidth)"**, carrying "4K at 240Hz ... without
-  compression", plus HDMI 2.1 × 2;
-- DisplayHDR 400 True Black;
-- **a three-year warranty that includes panel burn-in**;
-- VESA 100 × 100, 4.97 kg without its stand.
+**The PG32UCDM Gen 3 was first chosen on 2026-09-26**, from the same pages read that day: a
+31.5" Tandem QD-OLED at 4K/240, "DisplayPort 2.1a UHBR20 (80Gbps full bandwidth)" carrying "4K at
+240Hz ... without compression", DisplayHDR 500 True Black, and a three-year warranty that includes
+panel burn-in. §5.2's geometry was computed from its 31.5" viewable diagonal until 2026-09-28.
 
-Sources:
-- [spec page](https://rog.asus.com/monitors/27-to-31-5-inches/rog-swift-oled-pg27ucdm/spec/)
-- [product page](https://rog.asus.com/monitors/27-to-31-5-inches/rog-swift-oled-pg27ucdm/)
-
-With the RTX 5070 Ti, 4K/240 runs without DSC, so open item 4 stays closed. Still open,
-as for the panel before it:
-- **ASUS's "Pixel cleaning" runs automatically.** Its **Neo Proximity Sensor "transitions to
-  a black image"** when it decides you have stepped away. Only its detection distance is
-  stated as adjustable, and no page says either feature can be turned off. §5.4 test 1
-  disqualifies a panel on this, so ask ASUS before buying.
-- **No FHD/480 mode is listed.**
-- **Full-field luminance and color accuracy are unpublished**, so V9 measures them.
-
-**§5.2's geometry and the stereoscope optics drawing were recomputed for the PG27UCDM on
-2026-09-28.** The drawing's revision also fixes the two errors the comparison found in its
-relations: mirror sizes that clipped the field's corners, and a wrong nasal-clip formula.
-
-**The PG32UCDM Gen 3, chosen 2026-09-26 and replaced 2026-09-27.** ASUS lists:
-- a 31.5" **Tandem QD-OLED** panel at 4K/240;
-- **"DisplayPort 2.1a UHBR20 (80Gbps full bandwidth)"**, carrying "4K at 240Hz ... without
-  compression";
-- DisplayHDR 500 True Black;
-- a three-year warranty that includes panel burn-in.
-
-Sources:
-- [product page](https://rog.asus.com/us/monitors/27-to-31-5-inches/rog-swift-oled-pg32ucdm-gen3-pg32ucdm3/)
-- [spec page](https://rog.asus.com/us/monitors/27-to-31-5-inches/rog-swift-oled-pg32ucdm-gen3-pg32ucdm3/spec/)
-
-Both were read 2026-09-26. It is QD-OLED **and** tandem, the architecture the paragraph
-below argues for, and with the RTX 5070 Ti it runs 4K/240 without DSC, which settles open
-item 4. Three things remain:
-- **No FHD/480 mode is listed**, so §5.3's 2.08 ms FHD mode is unavailable on this panel.
-  The frame quantum is 4.2 ms at 4K/240.
-- **OLED Care may not be defeatable.** ASUS lists pixel shift ("users can choose between
-  several movement levels") and a **Neo Proximity Sensor that "switches to a black screen"**
-  when it decides no one is present. Neither page says either can be turned off. On a rig,
-  the one in front of the screen is an animal at a fixed distance, so either could corrupt a
-  session. §5.4 test 1 disqualifies a panel on this, so ask ASUS before buying.
-- **Unpublished figures:** full-field luminance at 100% APL and color depth are not listed,
-  so they are unverified until V9 measures them.
-
-§5.2's geometry was computed from its 31.5" viewable diagonal until 2026-09-28.
-
-**Considered the same day:**
+**Considered on 2026-09-26:**
 - The **Samsung Odyssey OLED G8 G80SH** (`LS32HG802SNXZA`; QD-OLED, "DP 2.1 (UHBR20)",
   [product page](https://www.samsung.com/us/monitors/gaming/32-inch-odyssey-oled-g8-g80sh-4k-gaming-monitor-sku-ls32hg802snxza/)
   read 2026-09-26), was chosen briefly. It was replaced because the Gen 3's panel is tandem.
@@ -261,65 +258,72 @@ each showed their own pattern of nonuniformity [@dimigen2026advantages] ("Spatia
 ### 5.2 Geometry, as a formula
 
 Written parametrically so a panel change is a recompute, not a redesign. For a panel whose
-active area is `W` × `H`, split vertically, viewed at distance `D` **along the folded optical
-path**:
+active area is `W` × `H` and whose horizontal pixel pitch is `pitch`, split vertically, viewed at
+distance `D` **along the folded optical path**:
 
 ```
 half_width  = W / 4           (each eye's viewport half-width)
 half_height = H / 2
 theta_H = atan(half_width  / D)      field per eye = +/- theta_H
 theta_V = atan(half_height / D)                     +/- theta_V
-px_per_deg = (W_px / 2) / (2 * theta_H_degrees)
+px_per_deg(e) = (pi / 180) * D / (pitch * cos(e)^2)    at e degrees out along the horizontal
 ```
+
+**Pixels per degree are stated where they are** (the PI, 2026-10-19; STE-27): a degree spans more
+pixels away from the center than at it, so this section gives the figure at the center and at the
+viewport's edge, never a mean across the viewport as a design figure.
 
 **Use the maker's active area, not the diagonal.** For an exact 16:9 panel of diagonal `L` the
 half-extents are `0.2179 * L` and `0.2451 * L`, the form this section first used. ASUS publishes
-the PG27UCDM's active area as "589.97 x 332.93 mm"
-([spec page](https://rog.asus.com/us/monitors/27-to-31-5-inches/rog-swift-oled-pg27ucdm/spec/),
-read 2026-09-28), which is 1.772:1 rather than 16:9, and its "26.5-inch viewable" is rounded (the
-area's own diagonal is 26.67 in) [@asus2026rog]. The diagonal form fed 26.5 in would
-put each edge 0.6–0.9% short.
+the PG32UCDM3's active area as "699.48 x 394.73 mm"
+([spec page](https://rog.asus.com/us/monitors/27-to-31-5-inches/rog-swift-oled-pg32ucdm-gen3-pg32ucdm3/spec/),
+read 2026-12-01), which is 1.772:1 rather than 16:9, and its "31.5" is rounded (the area's own
+diagonal is 80.32 cm, 31.62 in) [@asus2026rogc]. The diagonal form fed 31.5 in would put each
+edge 0.3–0.6% short.
 
-**The screen is 50 cm from the eyes, physically, in both setups** (PI, 2026-09-28): "I want the
-screen to be the same physical distance from the animal in stereoscope and the direct viewing.
-The stereoscope is a device that is removable and everything else is fixed." The screen is fixed
-in place, on a locked arm or stand with a stop, measured once at setup and re-checked in the
-regular rig checks.
+**The screen is 57 cm from the eyes, physically, in both setups** (PI, 2026-12-01, answering
+"57 cm" with the 32-inch panel; it replaces the 50 cm he set on 2026-09-28). That it is one
+physical distance is his rule of 2026-09-28: "I want the screen to be the same physical distance
+from the animal in stereoscope and the direct viewing. The stereoscope is a device that is
+removable and everything else is fixed." The screen is fixed in place, on a locked arm or stand
+with a stop, measured once at setup and re-checked in the regular rig checks.
 
-**So the stereoscope's optical path is about 63 cm:** `D = Z + HW − E`, 63.15 cm at `E` = 1.6 cm
-and 62.85–63.25 cm over IPD 30–38 mm, because the periscope adds its lateral run `HW − E`
+**So the stereoscope's optical path is about 73 cm:** `D = Z + HW − E`, 72.89 cm at `E` = 1.6 cm
+and 72.59–72.99 cm over IPD 30–38 mm, because the periscope adds its lateral run `HW − E`
 (optics drawing §3, §4.4). `D` in the formula is that folded path, and it is per animal. The
 path was ruled 57 cm on 2026-08-31 and reaffirmed on 2026-09-28 after comparing 50 cm; the same
-day the PI fixed the physical distance instead, and the path followed.
+day the PI fixed the physical distance instead, at 50 cm, and the path followed (63.15 cm on the
+26.5-inch panel). On 2026-12-01 he set the physical distance to 57 cm.
 
-For the PG27UCDM (half-width 14.75 cm, half-height 16.65 cm):
+For the PG32UCDM3 (half-width 17.49 cm, half-height 19.74 cm, horizontal pitch 0.18216 mm):
 
-| D | Field per eye (H × V) | 4K mode | FHD/480 mode |
+| D | Field per eye (H × V) | 4K px/deg at the center | 4K px/deg at the viewport's side edge |
 |---|---|---|---|
-| 45 cm | ±18.2° × ±20.3° | 53 px/deg | 26 px/deg |
-| 50 cm | ±16.4° × ±18.4° | 58 px/deg | 29 px/deg |
-| 57 cm | ±14.5° × ±16.3° | 66 px/deg | 33 px/deg |
-| **63.15 cm** (the stereoscope, `E` = 1.6 cm) | **±13.1° × ±14.8°** | **73 px/deg** | **37 px/deg** |
-| 65 cm | ±12.8° × ±14.4° | 75 px/deg | 38 px/deg |
+| 50 cm | ±19.3° × ±21.5° | 47.9 | 53.8 |
+| 57 cm | ±17.1° × ±19.1° | 54.6 | 59.8 |
+| 65 cm | ±15.1° × ±16.9° | 62.3 | 66.8 |
+| **72.89 cm** (the stereoscope, `E` = 1.6 cm) | **±13.49° × ±15.15°** | **69.8** | **73.9** |
+| 75 cm | ±13.1° × ±14.7° | 71.9 | 75.8 |
 
-The px/deg columns are the formula's mean across the viewport. Through the stereoscope a pixel
-at the center subtends 0.84 arcmin, 71.7 px/deg. The PG27UCDM lists no FHD/480 mode (§5.1), so
-that column is the formula's alone. The 31.5" panel this section described until 2026-09-28
-gave ±17.0° × ±19.0° and 56 px/deg at 57 cm.
+Through the stereoscope a pixel at the center subtends 0.86 arcmin. The PG32UCDM3 lists no FHD/480
+mode (§5.1); a mode of half the pixels would give half these figures. The 26.5" panel this section
+described from 2026-09-28 to 2026-12-01 gave ±13.15° × ±14.77° through the stereoscope at its
+63.15 cm path, 71.7 px/deg at the center.
 
 **The stereoscope needs ±10°** (PI, 2026-09-27: "for the stereoscope setup +/- 10 deg is enough,
-most of the experiments will not be in the stereoscope"). Through it the panel gives ±13.15° ×
-±14.77° at `E` = 1.6 cm. That field is stopped by a removable mask at the panel, starting at
-±12° (PI, 2026-09-28; the optics drawing's §5), 1.15° inside its horizontal edge.
+most of the experiments will not be in the stereoscope"). Through it the panel gives ±13.49° ×
+±15.15° at `E` = 1.6 cm. That field is stopped by a removable mask at the panel, starting at
+±12° (PI, 2026-09-28; the optics drawing's §5), 1.49° inside its horizontal edge.
 
 **The 1 cm ≈ 1° convention does not hold through the stereoscope.** At 57.3 cm one centimeter on
-the screen subtends one degree (`1/tan(1°) = 57.29`); at 63.15 cm it subtends 0.91°. The
-convention was always a small-angle identity that breaks down off-center (at 20° eccentricity,
-20° is 20.9 cm, not 20 cm — a 4.5% error), and software does the trigonometry, so a gross
-geometry error is caught against the measured path. ±13.15° holds a six-item array at 10°
-eccentricity with 3.1° of margin, 2° inside the ±12° mask, and the same array sits inside ±14.8°
-vertically, at 0.84 arcmin per pixel. (This paragraph said 1.2 arcmin before 2026-09-28, which
-was the 31.5" panel's figure at 50 cm; at 57 cm it was 1.1.) The viewport is 8:9, so horizontal
+the screen subtends one degree (`1/tan(1°) = 57.29`), so in direct view at 57 cm it nearly holds
+at the center (1.005°); at 72.89 cm it subtends 0.79°. The convention was always a small-angle
+identity that breaks down off-center (at 20° eccentricity, 20° is 20.9 cm, not 20 cm — a 4.5%
+error), and software does the trigonometry, so a gross geometry error is caught against the
+measured path. ±13.49° holds a six-item array at 10° eccentricity with 3.5° of margin, 2° inside
+the ±12° mask, and the same array sits inside ±15.15° vertically, at 0.86 arcmin per pixel. (This
+paragraph said 0.84 arcmin from 2026-09-28 to 2026-12-01, the 26.5" panel's figure at its 63.15
+cm path.) The viewport is 8:9, so horizontal
 eccentricity is the binding dimension — the cost of 16:9, and not binding on anything in the
 stated program. Path lengths are **measured per eye**, not derived (V9): the two folded paths
 are equal only if the mirrors are, so alignment is a calibrated parameter with a Nonius/vernier
@@ -332,10 +336,10 @@ angles set vergence, so alignment".)*
 4K and FHD/480 carry **identical pixel rates** (~30 Gbps at 10-bit for 4K/120 and FHD/480),
 which is why dual-mode panels offer both. That gives a real experimental trade:
 
-| Mode | Per eye, stereoscope (D ≈ 63 cm) | Frame quantum | Suits |
+| Mode | Per eye, stereoscope (D ≈ 73 cm), px/deg at the center | Frame quantum | Suits |
 |---|---|---|---|
-| 4K | 1920×2160, 73 px/deg | 4.2 ms @240, 8.3 ms @120 | Disparity, fine gratings, natural images |
-| FHD | 960×1080, 37 px/deg | **2.08 ms** | Saccade-contingent updates, fast timing |
+| 4K | 1920×2160, 69.8 px/deg | 4.2 ms @240, 8.3 ms @120 | Disparity, fine gratings, natural images |
+| FHD | 960×1080, 34.9 px/deg (no such mode on the PG32UCDM3, §5.1) | **2.08 ms** | Saccade-contingent updates, fast timing |
 
 Consequences: **V1 runs in every mode the rig will use**; each mode carries its own calibration
 and deg/pixel; the mode is recorded in the session snapshot; and gaze-contingent code never
@@ -401,12 +405,13 @@ rather than avoided. This makes acceptance criterion 6 — sustained full-field 
 and 2026-09-28). The stereoscope is a removable device in front of the same screen, and the
 operator picks the setup at session start (`2026-09-28-direct-view-design.md` §1, §3).
 
-- **One screen at one place.** `Z` = 50 cm, eye to screen, in both setups (§5.2), on a locked
-  arm or stand with a stop. It is measured once at setup and re-checked in the regular rig
-  checks (V9).
-- **The field is the whole panel at `Z`**, the same image to both eyes: ±30.5° × ±18.4°, and
-  62.9 px/deg by §5.2's formula with the whole panel as the viewport (56.8 px/deg at the
-  center). **Less the light sensors' housings**, in a bottom corner around (±30°, −18°)
+- **One screen at one place.** `Z` = 57 cm, eye to screen, in both setups (§5.2; PI,
+  2026-12-01), on a locked arm or stand with a stop. It is measured once at setup and re-checked
+  in the regular rig checks (V9).
+- **The field is the whole panel at `Z`**, the same image to both eyes: ±31.5° × ±19.1°, at
+  54.6 px/deg at the center, 58.5 px/deg 15° out and 66.5 px/deg 25° out along the horizontal
+  meridian (§5.2's per-place formula). **Less the light sensors' housings**, in a bottom corner
+  around (±30°, −18°)
   (direct-view spec §4; S3 §8).
 - **In code**, `geometry.Geometry.direct`: its `can_show` refuses a position under a housing's
   rectangle or its margin, as it refuses one off the panel. **It refuses to exist without the
@@ -513,7 +518,7 @@ the list touches P10's method, which stays clean-room
 | 6 | Lens clamps | — | Thorlabs VG100/M | — | — | — | **Dropped** (PI). A C-mount lens is held by the camera |
 | 7 | IPD adjustment system | Per-animal eye spacing. It carries both cameras and both lights, on the rig's existing frame, with 3D-printed brackets | Requirements are in §7.1.3. An off-the-shelf slide, one per side: Edmund TECHSPEC **#16-716** metric dovetail stage: 65 × 65 mm; 25 mm travel; 0.5 mm lead-screw pitch, hex-driven; an external plate lock included; brass, 15 kg load; 10 µm straight-line accuracy. Its angular deviation is not published (**UNVERIFIED**). Alternative: Thorlabs **DTS25/M** (25 mm travel, 1 mm per turn, a locking screw, ±250 µrad angular deviation, 68 × 99 × 20 mm) | 2 | [#16-716](https://www.edmundoptics.com/p/dovetail-stage-65mm-sq-metric/44117/) (read 2026-09-28; 20+ in stock); [Thorlabs DTS25](https://www.thorlabs.com/1-inch-25-mm-travel-dovetail-translation-stages?pn=DTS25/M); [DTS25/M](https://www.thorlabs.com/item/DTS25_M) | 212.00 each (DTS25/M: 233.88) | **Changed** (PI) from 80/20 framing. **Swapped to Edmund** (PI preference): the same travel, a lock, a smaller footprint, $21.88 less each. Edmund's 40 mm stage (#16-715) has only 14 mm of travel, the bare ±7 mm. Its design *waits on* rig geometry. Symmetric or independent carriages is the *PI's call* (§7.1.3) |
 | 8 | Direct-view camera mount (primary) | The cameras and lights sit on the head-post frame, **independent of the monitor**, below the screen at about 30–35° (panel comparison §4.2) | The IPD system (row 7) on a 3D-printed bracket from the frame | 1 | panel comparison | — | **Changed** (PI). At the paper's 57 cm and 35°, the camera is 46.7 cm forward of the eyes and 32.7 cm below them (panel comparison §4.2). *Waits on* the direct-view working distance |
-| 8b | Monitor arm or stand | The PG27UCDM (VESA 100 × 100; 4.97 kg without its stand, §5.1) goes on its own arm or stand, off the camera frame | Ergotron **LX Desk Monitor Arm, 45-241-224**: VESA 75 and 100; 3.2–11.3 kg; a clamp or grommet | 1 | [Ergotron](https://www.ergotron.com/en-us/products/product-details/45-241) | 219.00 | **New** (PI). A spring arm can be moved, so the viewing distance is re-measured each session or the arm is locked in place (INFERENCE; V9). Arm or fixed stand is the *PI's call*. Edmund has nothing suitable: its site finds no VESA mount, only lab articulating arms |
+| 8b | Monitor arm or stand | The PG32UCDM3 (VESA 100 × 100; 6.0 kg without its stand, §5.1; the PG27UCDM's 4.97 kg until 2026-12-01) goes on its own arm or stand, off the camera frame | Ergotron **LX Desk Monitor Arm, 45-241-224**: VESA 75 and 100; 3.2–11.3 kg; a clamp or grommet | 1 | [Ergotron](https://www.ergotron.com/en-us/products/product-details/45-241) | 219.00 | **New** (PI). A spring arm can be moved, so the viewing distance is re-measured each session or the arm is locked in place (INFERENCE; V9). Arm or fixed stand is the *PI's call*. Edmund has nothing suitable: its site finds no VESA mount, only lab articulating arms |
 | 9 | Stereoscope mount (secondary, ±10°) | The same camera-to-eye geometry, below M1 | — | — | panel comparison §9 | — | **Decided with the layout** (PI): either the one carriage moves, or there is a second fixed position |
 | 10 | Camera USB cables | Camera to tracker PC | Teledyne FLIR's USB 3.1 Micro-B locking cable, 5 m, bought from Edmund as **#88-058** (Teledyne's **ACC-01-2301**). Beyond 5 m: Newnex **FIRENEX-ULS-08 / -12 / -16**, active. Edmund's 8–20 m USB3 locking cables (#34-212 is 8 m, $276) do not say they are active, so they are not used | 2 | [#88-058](https://www.edmundoptics.com/p/usb-30-locking-cable-5m/30343/) (read 2026-09-28); [Teledyne cables](https://www.teledynevisionsolutions.com/products/usb-3.1-locking-cable); [Teledyne app note](https://www.teledynevisionsolutions.com/support/support-center/application-note/iis/extending-the-working-distance-of-usb-3.1-cameras); [Newnex](https://newnex.com/usb-3-active-cable-a-to-micro-b.php) | 61.00 each (Teledyne direct: 37.50); Newnex's price is not published | **Kept** (PI). **Source: Edmund**, the same Teledyne cable, at $23.50 more each. The length is chosen with the layout, and §7.8 covers a passthrough panel |
 | 11 | GPIO cables | Camera GPIO to the sync box | Teledyne FLIR's Hirose HR10 6-pin GPIO cable, bought from Edmund: **#88-064** (1 m) or **#88-065** (4.5 m). Teledyne's numbers are **ACC-01-3009** and **ACC-01-3010** | 2 | [#88-064](https://www.edmundoptics.com/p/blackflyreg-6-pin-gpio-hirose-connector-1m-cable/30349/), [#88-065](https://www.edmundoptics.com/p/blackflyreg-6-pin-gpio-hirose-connector-45m-cable/30350/) (read 2026-09-28); [Teledyne](https://www.teledynevisionsolutions.com/products/hirose-hr10-6-pin-circular-connector/) | 38.00 / 71.00 (Teledyne direct: 37.50 / 43.90) | **Kept** (PI). **Source: Edmund**, the same Teledyne cables. The length is chosen with the layout |
@@ -546,6 +551,12 @@ ring length below is an estimate to within a few millimeters. It is fitted on th
 | 50 cm | 84.4 mm | #74-054, 75 mm | 0.176 | 174 px | 13.2 mm | 13.2 mm | none |
 | 57 cm (the paper's) | 96.2 mm | #27-555, 100 mm | 0.213 | 210 px | 21.3 mm | 15.4 mm (at 750 mm) | about 6 mm |
 | 60 cm | 101.3 mm | #27-555, 100 mm | 0.200 | 197 px | 20.0 mm | 15.4 mm | about 5 mm |
+
+**The rows are camera-to-eye distances, not the screen's.** With the screen at 57 cm (PI,
+2026-12-01) and the camera 35° below the line of sight, every row's camera sits in front of the
+screen plane (`u · cos 35°` = 36.9–49.1 cm) and below the PG32UCDM3's housing edge, 19.9° below
+the line of sight with the housing border split evenly (ASSUMED; panel comparison §4.2), so the
+table stands as written. Which row the mount gives is still the bench's finding.
 
 - **The field at m = 0.2** is 24.8 × 18.6 mm at the eye for the full sensor, and 12.4 × 7.8 mm
   for the 720 × 450 ROI (arithmetic).
@@ -1181,7 +1192,7 @@ the cables cross it, and the layout decides it. This is what it implies:
   cleaning can be turned off (open item 3). How the sensor senses is not published. So
   whether the tracker's 940 nm light affects it is **UNVERIFIED**.
 - **The direct-view design** (`2026-09-28-direct-view-design.md`, approved 2026-09-28) fixed the
-  screen at 50 cm in both setups and put one camera position below the screen for both, at the
+  screen at one distance in both setups (50 cm then; 57 cm since the PI's answer of 2026-12-01) and put one camera position below the screen for both, at the
   paper's 35°/25° (its §5). The camera's working distance, and so the lens row above, is chosen
   with the mount; the stereoscope must leave the camera's and light's lines clear.
 
@@ -1452,7 +1463,7 @@ bot check was served. Each row carries its finding; this is the summary.
 |---|---|---|
 | ~~1~~ | ~~`wl-stack` adopting the `rig/*` role vocabulary~~ **Settled 2026-11-20:** wl-stack's machine-classes design adopted the roles (see the note at §1), plus `cam` | — |
 | 2 | Whether `rig/intan` and `rig/sglx` are one machine | V8, and the task PC's network layout |
-| 3 | ~~Tandem panel model~~ **The ASUS PG27UCDM, a 26.5" tandem QD-OLED, was chosen** (PI, 2026-09-27, §5.1, replacing the PG32UCDM Gen 3 of 2026-09-26). Still open: **whether its automatic pixel cleaning and Neo Proximity Sensor can be fully turned off** (§5.4 test 1). Ask ASUS before buying | the panel purchase |
-| 4 | ~~Whether the chosen GPU + panel can avoid DSC~~ **Closed 2026-09-26: yes.** The RTX 5070 Ti and the PG27UCDM both list DisplayPort 2.1 UHBR20, and ASUS states 4K/240 "without compression" for the PG27UCDM (read 2026-09-27; §4, §5.1) | — |
+| 3 | ~~Tandem panel model~~ **The ASUS PG32UCDM Gen 3 (PG32UCDM3), a 31.5" tandem QD-OLED, is chosen** (PI, 2026-12-01, §5.1, replacing the 26.5" PG27UCDM of 2026-09-27, which had replaced the same PG32UCDM Gen 3 of 2026-09-26). Still open: **whether its automatic pixel cleaning, pixel shift and proximity sensor can be fully turned off** (§5.4 test 1). Ask ASUS before buying | the panel purchase |
+| 4 | ~~Whether the chosen GPU + panel can avoid DSC~~ **Closed 2026-09-26: yes.** The RTX 5070 Ti and the PG32UCDM3 both list DisplayPort 2.1 UHBR20, and ASUS states 4K/240 "without compression" for the PG32UCDM3 (read 2026-12-01, as for the PG27UCDM on 2026-09-27; §4, §5.1) | — |
 | 5 | Photodiode patch placement against the real optics. **Now direct-view spec §9 item 1** (the sensor housings' size, and whether both fit at one corner) -- the housings serve both setups, not the stereoscope alone | rig build, and `wl-sync` agreement |
 | 6 | Viewing distance against the real chair and head-post geometry. **Now direct-view spec §9 item 2** -- `Z` is one distance for both setups | optics build |

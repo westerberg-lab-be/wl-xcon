@@ -1,22 +1,22 @@
 """Display geometry, for both setups: direct view and the split-screen stereoscope.
 
 **One screen at one place, two paths to it** (direct-view spec §2). The screen is fixed
-50 cm from the eyes in both setups (PI, 2026-09-28); the stereoscope is a removable device
-in front of it.
+57 cm from the eyes in both setups (PI, 2026-12-01; one distance for both since 2026-09-28);
+the stereoscope is a removable device in front of it.
 
 - **Direct view:** both eyes see the whole panel, at the screen's own distance. The field
   is the panel's, less the light sensors' housings in a bottom corner (spec §4).
 - **The stereoscope:** one panel split down the middle, each eye viewing its half through a
   two-mirror periscope. The mirrors translate rather than deviate, so the *optical path* is
-  the physical distance plus the lateral shift: about 63 cm, moving with each animal's eye
+  the physical distance plus the lateral shift: about 73 cm, moving with each animal's eye
   spacing (`Geometry.stereoscope`). A removable mask at the panel stops the field, at ±12°
   to start.
 
 **The panel is given by its active area, not its diagonal.** S0 §5.2's diagonal form
-assumes an exact 16:9, and the rig's ASUS PG27UCDM is neither: ASUS publishes its
-active area as 589.97 × 332.93 mm (1.772:1) and its diagonal as a rounded "26.5-inch
+assumes an exact 16:9, and the rig's ASUS PG32UCDM3 is neither: ASUS publishes its
+active area as 699.48 × 394.73 mm (1.772:1) and its diagonal as a rounded "31.5 inch
 viewable". Feeding the rounded diagonal through the 16:9 fractions puts each edge
-0.6-0.9% short (S0 §5.2).
+0.3-0.6% short (S0 §5.2).
 
 **Degrees map to the panel by `D · tan`, per axis**, so the field is a rectangle in degrees
 as it is in centimeters, and a housing's rectangle on the panel is a region in degrees the
@@ -208,7 +208,7 @@ class Geometry:
         the eyes and the eyes `half_ipd_cm` either side of the midline.
 
         **The screen is fixed and the path follows from it** (PI, 2026-09-28: the same
-        physical distance in the stereoscope and in direct view, 50 cm). Each eye's axis
+        physical distance in the stereoscope and in direct view; 57 cm since 2026-12-01). Each eye's axis
         is carried from x = ∓E out to its viewport's center at ∓W/4, and that lateral
         run is optical path the physical distance does not show: `D = Z + W/4 − E`.
         So the path, and with it the field, is per animal (optics drawing §3, §4.4).
@@ -273,7 +273,7 @@ class Geometry:
         Through the stereoscope the axes leave parallel, so a stimulus drawn at the same
         place in both viewports sits at optical infinity; moving the left eye's image
         right and the right eye's left by `atan(E/D)` puts zero disparity at the
-        screen's optical distance (optics drawing §6: `2·atan(E/D)` = 2.9° at `E` = 1.6
+        screen's optical distance (optics drawing §6: `2·atan(E/D)` = 2.5° at `E` = 1.6
         cm). Computed, not measured. Zero in direct view, where both eyes see one screen.
         """
         if self.view == "direct":
@@ -334,7 +334,8 @@ class Rig:
 
     panel_width_cm: float
     panel_height_cm: float
-    #: `Z`: eye to screen, physical, the same in both setups (PI, 2026-09-28).
+    #: `Z`: eye to screen, physical, the same in both setups (PI, 2026-09-28; 57 cm since
+    #: 2026-12-01).
     screen_distance_cm: float
     #: The stereoscope's mask, as a half-angle (±12° to start, PI 2026-09-28).
     mask_deg: float
