@@ -98,7 +98,8 @@ def test_chrony_parses_its_report():
     # A state chrony names but this reader does not know is unknown, and what was read stays.
     odd = hostclock.chrony(T, run=Run(report("Sideways")))
     assert odd.synchronized is None and odd.offset == -0.000006523
-    # A field in any unit but seconds (UNVERIFIED which units chronyc prints) is not read.
+    # A field in any unit but seconds (chronyc prints seconds: the wh-dws0 measurement of
+    # 2026-12-03) is not read.
     ms = hostclock.chrony(T, run=Run(report(system="6.523 ms slow of NTP time")))
     assert ms.synchronized is True and ms.offset is None and ms.error is None
     no_delay = hostclock.chrony(T, run=Run(report(delay=None)))

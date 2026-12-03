@@ -133,7 +133,7 @@ A flush with nothing new opens no file.
   - The read is bounded by `CHRONY_TIMEOUT_S = 1.0`, an engineering default, not a measurement.
 - **Every `pair`** reads the kernel's `adjtimex` status (§3.4), one system call, falling back to `none`. This holds in a run, while paused and between runs.
   - The PI's rule for the drawings build (2026-11-25) was that a check must never delay a Stop or a reward while paused. A manual reward can come in a paused pass or between runs (`Session._manual_reward`), so no pair ever waits on a subprocess.
-  - **Not yet verified:** whether the kernel's status agrees with chrony's on a chrony host (§6). The merge waits on that measurement (§10).
+  - **Measured 2026-12-03** (§6, `docs/measurements/wh-dws0/2026-12-03-lab-time.md`): on wh-dws0, a chronyd host, the kernel's `synchronized` agreed with chrony's on all 61 rows of ten minutes, the host synchronized throughout. The step to not synchronized was not seen.
 
 **Why the pairs get a file of their own, not `welfare_notes.jsonl`:**
 - `stranded.find` reads every row's `row["kind"]`, and it fails closed on any line that does not parse (`stranded.py:47-82`).
@@ -157,7 +157,7 @@ The module has three readers. None of them ever raises: a fault is an unknown re
   - We record the host clock's offset from chrony's clock as positive when the host is fast.
   - Reading "slow" as behind is the plain reading of chrony's words. **No deliberately offset host has tested it, so it is UNVERIFIED.**
 - **`error`** is chrony's own documented bound: "An absolute bound on the computer's clock accuracy (assuming the stratum-1 computer is correct) is given by: clock_error <= |system_time_offset| + root_dispersion + (0.5 * root_delay)". These are its `System time`, `Root dispersion` and `Root delay`.
-- **UNVERIFIED:** the units each field prints in (the documentation's example shows seconds), and whether an unprivileged user may run `chronyc tracking` on the rig's configuration. The measurement records chronyc's raw output (§6).
+- **Settled on wh-dws0, 2026-12-03** (§6, `docs/measurements/wh-dws0/2026-12-03-lab-time.md`): chronyc prints each field read here in seconds, and an unprivileged user (uid 1000) ran `chronyc tracking`, exit status 0. The measurement records chronyc's raw output.
 
 **`kernel()`** makes one read-only call to Linux's `adjtimex(2)`, through `ctypes` from the standard library: `modes` = 0, which "Ordinary users" may make.
 - **`synchronized`** is false when the call returns `TIME_ERROR` or `status` has `STA_UNSYNC` set, and true otherwise.
@@ -165,9 +165,9 @@ The module has three readers. None of them ever raises: a fault is an unknown re
 - **The source** is Linux man-pages 6.19, adjtimex(2), dated 2026-02-08, read at man7.org on 2026-11-29.
 - **The buffer** is zeroed and larger than the kernel's `struct timex`. Only its leading fields are read, laid out as the man page and `<sys/timex.h>` give them.
 - **Off Linux**, or when the call fails, the reading is `none`.
-- **UNVERIFIED:**
-  - whether chronyd keeps `STA_UNSYNC`, `offset` and `esterror` current, and so whether this reading agrees with chrony's (§6);
-  - whether `offset` means under chrony what it means under the kernel's own PLL.
+- **Measured on wh-dws0, 2026-12-03** (§6, `docs/measurements/wh-dws0/2026-12-03-lab-time.md`):
+  - chronyd keeps `STA_UNSYNC` and `esterror` current: this reading's `synchronized` agreed with chrony's on all 61 rows, state `TIME_OK` and `STA_UNSYNC` clear throughout, and `esterror` moved. The step to not synchronized was not seen;
+  - under chrony the kernel's `offset` reads 0 (its PLL off, `STA_PLL` clear): it carries nothing, so its meaning and sign are moot.
 
 **`unread()`** returns `source: "none"`, everything unknown.
 

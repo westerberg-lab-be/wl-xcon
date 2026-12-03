@@ -25,15 +25,17 @@ clock read as synchronized. `tests/conftest.py` sets it for the suite's subproce
 both entry points in the suite's own process with a synchronized reading whose source is
 `"test"`, a source no rig row can carry (`SOURCES` does not hold it).
 
-**UNVERIFIED, to be measured on a chronyd host (the lab-time build's Task 7,
-`tools/measure_lab_time.py`; spec §6):**
-- the units chronyc prints each `tracking` field in (its documentation's example shows seconds;
-  a field in any other unit is not read here);
-- the sign of "slow" and "fast" in `System time` (read here as the plain words say);
-- whether an unprivileged user may run `chronyc tracking` on the rig's configuration;
-- whether chronyd keeps the kernel's `STA_UNSYNC`, `offset` and `esterror` current, so whether
-  the kernel's reading agrees with chrony's, and whether `offset` means under chrony what it means
-  under the kernel's own PLL.
+**Measured on a chronyd host** (wh-dws0, `tools/measure_lab_time.py`, 2026-12-03;
+`docs/measurements/wh-dws0/2026-12-03-lab-time.md`, spec §6):
+- an unprivileged user (uid 1000) ran `chronyc tracking` there, exit status 0;
+- chronyc prints each field read here in seconds (a field in any other unit is still not read);
+- the kernel's reading agreed with chrony's on all 61 rows of ten minutes, the host synchronized
+  throughout (`STA_UNSYNC` clear, state `TIME_OK`), and chronyd kept `esterror` current; the step
+  to not synchronized was not seen;
+- under chrony the kernel's `offset` reads 0: it carries nothing, so its sign is moot.
+
+**UNVERIFIED:** the sign of "slow" and "fast" in `System time` (read here as the plain words say).
+Settling it needs a deliberately offset clock, which needs root.
 """
 
 from __future__ import annotations
@@ -125,13 +127,14 @@ def chrony(read_at: float, timeout: float | None = None, run=subprocess.run) -> 
       (assuming the stratum-1 computer is correct) is given by: clock_error <=
       |system_time_offset| + root_dispersion + (0.5 * root_delay)", from `System time`,
       `Root dispersion` and `Root delay`. Unknown when any of the three is.
-    - **UNVERIFIED:** the units each field prints in. The documentation's example prints seconds,
-      and a field in any other unit is not read.
+    - The units are seconds: chronyc printed each field read here in seconds on wh-dws0
+      (`docs/measurements/wh-dws0/2026-12-03-lab-time.md`). A field in any other unit is not read.
     - `-n` "disables resolving of IP addresses to hostnames, e.g. to avoid slow DNS lookups", so
       the read never waits on a name lookup for its `Reference ID`.
-    - **UNVERIFIED:** whether an unprivileged user may run `chronyc tracking` on the rig's
-      configuration. The documentation lists `tracking` among the monitoring commands chronyd
-      answers from localhost; a refusal is a non-zero exit, read as unknown.
+    - An unprivileged user may run `chronyc tracking`: uid 1000 did on wh-dws0, exit status 0
+      (`docs/measurements/wh-dws0/2026-12-03-lab-time.md`). The documentation lists `tracking`
+      among the monitoring commands chronyd answers from localhost; a configuration that refuses
+      it gives a non-zero exit, read as unknown.
 
     A missing binary, a timeout, a non-zero exit, undecodable or empty output and garbage are each
     an unknown reading with source `"chrony"`. `run` is `subprocess.run` unless a test injects one.
@@ -247,9 +250,12 @@ def kernel(read_at: float, call=_adjtimex) -> Reading:
     - `offset` is "Time offset; nanoseconds, if STA_NANO status flag is set, otherwise
       microseconds", converted to seconds here. `esterror` is "Estimated error (microseconds)", converted to
       seconds as `error`.
-    - **UNVERIFIED:** whether chronyd keeps `STA_UNSYNC`, `offset` and `esterror` current, and so
-      whether this reading agrees with chrony's; and whether `offset` means under chrony what it
-      means under the kernel's own PLL, its sign included.
+    - Under chronyd (wh-dws0, `docs/measurements/wh-dws0/2026-12-03-lab-time.md`): this reading's
+      `synchronized` agreed with chrony's on all 61 rows of ten minutes, the host synchronized
+      throughout (state `TIME_OK`, `STA_UNSYNC` clear), and `esterror` moved, so chronyd keeps it
+      current. The step to not synchronized was not seen. The kernel's `offset` read 0 on every
+      row, with the kernel's PLL off (`status` 0, so `STA_PLL` clear): under chrony `offset`
+      carries nothing, its sign is moot, and a 0.0 here is not a measured zero.
 
     Off Linux, or when the call fails (it returns -1, or raises), the reading is `unread`'s.
     `call` is the system call unless a test injects one.
