@@ -65,10 +65,11 @@ from wl_xcon.task import NAME_MAX, NAME_MIN, NAME_RULE, Task, _breaks_name_rule,
 __all__ = [
     "INDEX_PATH", "INDEX_SCHEMA", "LEVELS", "NAME_MAX", "NAME_MIN", "NAME_RULE",
     "PROVISIONAL_ALLOCATION", "BibMalformed", "Config", "Declared", "Designing", "LoadedTask",
-    "Paradigm", "PartFailed", "check_index", "cited", "config_version", "declared", "describe",
-    "index_text", "library_root", "load_config", "load_designing", "load_paradigm", "normalise",
-    "offered_configs", "paradigm_version", "part_version", "read_bib", "resolved_reference",
-    "rig_findings", "run_scoped", "scoped_import", "valid_name", "write_index",
+    "Paradigm", "PartFailed", "check_index", "cited", "config_for_start", "config_version",
+    "declared", "describe", "index_text", "library_root", "load_config", "load_designing",
+    "load_paradigm", "normalise", "offered_configs", "offered_title", "paradigm_version",
+    "part_version", "read_bib", "resolved_reference", "rig_findings", "run_scoped",
+    "scoped_import", "valid_name", "write_index",
 ]
 
 #: The version formats (§5.3): a change to what a config's or paradigm's version is computed over
@@ -424,6 +425,16 @@ def declared(path: Path, kind: str = "Task") -> Declared:
     return Declared(literal=literal, **read)  # type: ignore[arg-type]
 
 
+def offered_title(path: Path) -> tuple[str, str, str]:
+    """**An offered task file as the console's picker names it** (the plan's Ruling 3; §5.8):
+    `(file name, declared name, title)`, read with the parser (`declared`), `""` for a name or a
+    title the file does not declare as a literal, and for a name breaking the rule, which no load
+    accepts. Never raises; read once per housekeeping pass, never cached."""
+    found = declared(path)
+    name = found.name if found.name is not None and valid_name(found.name) else ""
+    return Path(path).name, name, found.title or ""
+
+
 # --- loading (§5.4) ---------------------------------------------------------------------------
 
 def library_root(task_path: Path) -> Path:
@@ -631,41 +642,79 @@ def load_designing(root: Path) -> tuple[Designing, ...]:
     return found
 
 
+def _offered(root: Path, task: Task, config_name: str, ceilings) -> Config:
+    """**The one rule** (the plan's Ruling 5) for one config of `task`, named by its file's stem:
+    the `Config`, or `_Unread` saying why the rig neither offers it nor starts a run from it."""
+    if _breaks_name_rule(config_name):
+        raise _Unread(f"the config name {config_name!r} breaks the name rule: {_RULE}")
+    config = _config(root, task.name, config_name)
+    declared_ = {param.name: param for param in task.params}
+    unknown = sorted(key for key in config.settings if key not in declared_)
+    if unknown:
+        raise _Unread(f"it sets {', '.join(map(repr, unknown))}, which the task {task.name!r} "
+                      f"does not declare as a setting")
+    capped = sorted(key for key in config.settings if key in ceilings)
+    if capped:
+        raise _Unread(f"it sets {', '.join(map(repr, capped))}, which this session's bounds "
+                      f"cap; a config never sets a capped setting")
+    for key, value in config.settings.items():
+        # **A value outside the range the task declares for it** (Review Focus 1; the
+        # controller's ruling of Task 3): a config written for another version of its task, as
+        # one naming a setting the task no longer declares is; `describe --check`'s check 4 says
+        # it in the same words (`_config_lines`).
+        param = declared_[key]
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        low, high = _bound(param.low), _bound(param.high)
+        if low is not None and value < low or high is not None and value > high:
+            raise _Unread(
+                f"it sets {key!r} to {value:g}, outside the range the task {task.name!r} "
+                f"declares for it ({'no least' if low is None else f'{low:g}'} to "
+                f"{'no most' if high is None else f'{high:g}'}); a config written for another "
+                f"version of its task is not offered")
+    return config
+
+
 def offered_configs(root: Path, task: Task, ceilings=frozenset()
                     ) -> tuple[tuple[Config, ...], tuple[str, ...]]:
     """**The configs a rig offers for `task`, and why each other one is not** (the plan's
     Ruling 5): every `<root>/tasks/<task.name>/*.py`, sorted. Offered: those that load as
     `load_config` loads them (named as their file, belonging to the task, nothing bounded) and set
     only settings among `task.params`, none of them among `ceilings` (the session's
-    `spec.bounds.ceilings`: the PI's "bounded or welfare-capped"). Each other is one line,
+    `spec.bounds.ceilings`: the PI's "bounded or welfare-capped") and each number within the range
+    the task declares for it (Review Focus 1). Each other is one line,
     `"tasks/<task>/<file>: <why>"`. A task declaring no name, or with no folder, has none.
 
-    **The one rule for the offer and the start**: a start naming a config is refused exactly when
-    the config would have been left out here. Read at a pre-flight or a start, never cached."""
+    **The one rule for the offer and the start** (`config_for_start`): a start naming a config is
+    refused exactly when the config would have been left out here. Read at a pre-flight or a
+    start, never cached."""
     folder = Path(root) / "tasks" / task.name
     if not task.name or not folder.is_dir():
         return (), ()
-    settings = {param.name for param in task.params}
     offered: list[Config] = []
     unread: list[str] = []
     for path in sorted(folder.glob("*.py")):
         try:
-            if _breaks_name_rule(path.stem):
-                raise _Unread(f"the config name {path.stem!r} breaks the name rule: {_RULE}")
-            config = _config(root, task.name, path.stem)
-            unknown = sorted(key for key in config.settings if key not in settings)
-            if unknown:
-                raise _Unread(f"it sets {', '.join(map(repr, unknown))}, which the task "
-                              f"{task.name!r} does not declare as a setting")
-            capped = sorted(key for key in config.settings if key in ceilings)
-            if capped:
-                raise _Unread(f"it sets {', '.join(map(repr, capped))}, which this session's "
-                              f"bounds cap; a config never sets a capped setting")
+            offered.append(_offered(root, task, path.stem, ceilings))
         except _Unread as why:
             unread.append(f"tasks/{task.name}/{path.name}: {why}")
-            continue
-        offered.append(config)
     return tuple(offered), tuple(unread)
+
+
+def config_for_start(root: Path, task: Task, config_name: str, ceilings=frozenset()) -> Config:
+    """**The config a start names, by `offered_configs`' rule** (the plan's Ruling 5; §3.6, §5.8):
+    the `Config`, or one sentence as a `SystemExit` -- the line the offer would have left it out
+    with, `"tasks/<task>/<config>.py: <why>"`; for a task declaring no name, that it has no
+    configs. **Both names are held to the rule before a path is built.** Read at a start, before
+    `Service._start`, never cached."""
+    if not task.name:
+        raise SystemExit(f"the task declares no name, so it has no configs, and {config_name!r} "
+                         f"is none of them")
+    _refuse_names(task.name, config_name)
+    try:
+        return _offered(root, task, config_name, ceilings)
+    except _Unread as why:
+        raise SystemExit(f"tasks/{task.name}/{config_name}.py: {why}") from why
 
 
 def _same_names(names: dict[str, str]) -> dict[str, list[str]]:

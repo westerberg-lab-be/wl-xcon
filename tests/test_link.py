@@ -37,6 +37,7 @@ from wl_xcon.link import (
     CheckRun,
     ClearOwed,
     CommandRefused,
+    ConfigRow,
     ConditionRow,
     Control,
     Drawn,
@@ -226,6 +227,8 @@ def _session_with(
         preflight=None,
         question=None,
         offered_tasks=(),
+        # `Session.offered_titles` (schema 27; the paradigms build's Task 7).
+        offered_titles=(),
         # A stand-in for `Session.performance` (schema 12, session-levels spec §5): a
         # session with nothing counted yet, its levels read as given.
         performance=Performance(Counts({}, 0), None, None, None, None, None, None, None, None),
@@ -2612,7 +2615,7 @@ def test_schema_8_reads_the_pause_the_schedule_and_the_feed_from_the_session():
 
     telemetry = Telemetry.of(session, Tally(), _scheduler(), index=40)
 
-    assert telemetry.schema == SCHEMA == 26
+    assert telemetry.schema == SCHEMA == 27
     assert telemetry.paused_at == 1_700_000_100.0
     assert telemetry.scheduled_stop == ScheduledStop(
         kind="trials", target=48.0, by=Box("jake"), said="after trial 48"
@@ -2675,7 +2678,7 @@ def test_a_frame_carries_the_setup_the_session_runs_in():
     assert decode(encode(stereo)).view == "stereoscope"
     assert decode(encode(stereo)).half_ipd_cm == 1.6
     assert decode(encode(_telemetry())).half_ipd_cm is None
-    assert SCHEMA == 26
+    assert SCHEMA == 27
 
 
 def test_a_schema_7_frame_is_refused_by_a_schema_22_reader():
@@ -2683,7 +2686,7 @@ def test_a_schema_7_frame_is_refused_by_a_schema_22_reader():
     field (`SchemaMismatch`), and says which it reads."""
     old = encode(replace(_telemetry(), schema=7))
 
-    with pytest.raises(SchemaMismatch, match="carried schema 7 and this console reads schema 26"):
+    with pytest.raises(SchemaMismatch, match="carried schema 7 and this console reads schema 27"):
         decode(old)
 
 
@@ -2857,7 +2860,7 @@ def test_schema_10_survives_the_wire_with_its_absences_intact():
         assert decode(encode(original)) == original
     assert type(decode(encode(populated)).preflight.items[0]) is PreflightItem
     assert type(decode(encode(populated)).question) is Question
-    assert SCHEMA == 26
+    assert SCHEMA == 27
 
 
 def test_a_session_before_its_first_run_has_no_block_task_or_counts():
@@ -2913,7 +2916,7 @@ def test_an_idle_frame_carries_the_last_closed_sessions_summary_across_the_wire(
     assert type(restored.closed) is Telemetry and restored.closed.phase == "closed"
     assert (restored.closed.fluid_today_ml, restored.closed.shortfall_ml) == (None, None)
     assert decode(encode(replace(idle, closed=None))).closed is None
-    assert SCHEMA == 26
+    assert SCHEMA == 27
 
 
 def test_idle_of_carries_what_it_is_given_as_the_closed_summary():
@@ -2935,7 +2938,7 @@ def test_an_idle_frame_of_another_schema_is_refused_by_name():
         )
     )
 
-    with pytest.raises(SchemaMismatch, match="carried schema 13 and this console reads schema 26"):
+    with pytest.raises(SchemaMismatch, match="carried schema 13 and this console reads schema 27"):
         decode(old)
 
 
@@ -3079,7 +3082,7 @@ def test_the_strips_levels_and_the_return_survive_the_wire():
     assert decode(encode(original)) == original
     # 12 added `performance` (the strip's session, task, run and block counts) and
     # `returned_at` (the recorded return).
-    assert SCHEMA == 26
+    assert SCHEMA == 27
 
 
 def test_a_frame_between_runs_carries_the_session_alone():
@@ -3157,7 +3160,7 @@ def test_the_instant_a_session_was_resumed_survives_the_wire_and_none_stays_none
     assert decode(encode(resumed)).resumed_at == 1_700_000_050.0
     assert decode(encode(_telemetry())).resumed_at is None
     # 13 added `Stranded.resumable` and `why`, and `Telemetry.resumed_at`.
-    assert SCHEMA == 26
+    assert SCHEMA == 27
 
 
 def test_the_frame_reads_the_resume_from_the_session():
@@ -3174,7 +3177,7 @@ def test_the_frame_reads_the_resume_from_the_session():
 def test_a_schema_13_frame_is_refused_by_name():
     """b2b (schema 14): a frame whose `by`s are strings is refused by its schema, by
     name, before any `by` is read."""
-    with pytest.raises(SchemaMismatch, match="carried schema 13 and this console reads schema 26"):
+    with pytest.raises(SchemaMismatch, match="carried schema 13 and this console reads schema 27"):
         decode(encode(replace(_telemetry(), schema=13)))
 
 
@@ -3211,7 +3214,7 @@ def test_schema_15_carries_the_kind_the_calibration_and_the_warnings_both_ways()
         warnings=(WarningRow("default calibration", "the standard's", SESSION_KINDS, None, None),),
     )
 
-    assert (sent.schema, decode(encode(sent))) == (26, sent)
+    assert (sent.schema, decode(encode(sent))) == (27, sent)
     assert type(decode(encode(sent)).warnings[0]) is WarningRow
     assert decode(encode(unloaded)).calibration is None
     assert decode(encode(idle)) == idle
@@ -3250,7 +3253,7 @@ def test_schema_16_carries_each_shortfall_drumming_the_training_aids_and_each_co
         only = replace(sent, rule="streak", **flags)
         assert decode(encode(only)) == only
     assert decode(encode(replace(sent, rule=None))).rule is None
-    with pytest.raises(SchemaMismatch, match="carried schema 15 and this console reads schema 26"):
+    with pytest.raises(SchemaMismatch, match="carried schema 15 and this console reads schema 27"):
         decode(encode(replace(sent, schema=15)))
 
 
@@ -3338,7 +3341,7 @@ def test_a_schema_14_frame_of_either_shape_is_refused_by_name():
 
     for old in (replace(_telemetry(), schema=14), idle):
         with pytest.raises(
-                SchemaMismatch, match="carried schema 14 and this console reads schema 26"):
+                SchemaMismatch, match="carried schema 14 and this console reads schema 27"):
             decode(encode(old))
 
 
@@ -3394,7 +3397,7 @@ def test_schema_17_carries_the_plan_the_next_block_the_time_left_and_the_plans_o
     assert decode(encode(replace(sent, plan=None, next_block=None, block_left_s=None,
                                  run_left_s=None, preflight=replace(preflight, plan=None,
                                                                     plans=())))).plan is None
-    with pytest.raises(SchemaMismatch, match="carried schema 16 and this console reads schema 26"):
+    with pytest.raises(SchemaMismatch, match="carried schema 16 and this console reads schema 27"):
         decode(encode(replace(sent, schema=16)))
 
 
@@ -3414,6 +3417,75 @@ def test_a_check_and_a_start_carry_the_plan_by_its_name_or_none_for_the_plain_ru
             _command_from({"kind": "start", "by": {"kind": "box", "name": "jake"},
                            "task": "planned.py", "values": {}, "trials": 5, "acknowledged": [],
                            "plan": wrong})
+
+
+def test_start_run_config_round_trips_and_a_bad_name_is_refused():
+    """The paradigms build's Task 7 (its design §5.8): a start names the config it was picked with
+    by its name, `None` for the task's own starting values; on the wire under the key `config`,
+    absent for `None`, so a start with none is the bytes it was. A name breaking the one name rule
+    (`task.NAME_RULE`) is refused as the start, saying so, before any path is built from it."""
+    import msgpack
+
+    picked = StartRun(by=Box("jake"), task="fixation_detection.py", values={}, trials=5,
+                      acknowledged=(), config="standard")
+    plain = StartRun(by=Box("jake"), task="fixation_detection.py", values={}, trials=5,
+                     acknowledged=())
+
+    for command in (picked, plain):
+        assert _decode_command(_encode_command(command)) == command
+    assert plain.config is None
+    assert msgpack.unpackb(_encode_command(picked), raw=False)["config"] == "standard"
+    assert "config" not in msgpack.unpackb(_encode_command(plain), raw=False)
+    sent = {"kind": "start", "by": {"kind": "box", "name": "jake"}, "task": "fixation_detection.py",
+            "values": {}, "trials": 5, "acknowledged": []}
+    assert _command_from({**sent, "config": None}).config is None
+    assert _command_from({**sent, "config": "easy_2"}).config == "easy_2"
+    for wrong in ("", 7, "Standard", "../standard", "stand-ard", "s", "x" * 49, "_x", "x__y"):
+        with pytest.raises(CommandRefused, match="config") as refused:
+            _command_from({**sent, "config": wrong})
+        assert refused.value.name == "start"
+
+
+def test_schema_27_carries_the_offered_configs_and_titles_and_refuses_26(monkeypatch):
+    """Schema 27 (the paradigms build's Task 7; its plan's Rulings 3 and 9): the pre-flight's
+    offered configs (`ConfigRow`s, a word or a number for each setting) and the lines for those left
+    out, and each frame's offered titles, idle or a session's, cross the wire as sent; a config's
+    setting that is no number or word, and a title that is not a triple of words, are malformed
+    frames; and a reader of 26 refuses 27 and 27 refuses 26, by name."""
+    import msgpack
+
+    from wl_xcon import link as wire
+
+    configs = (ConfigRow(name="standard", title="Standard", purpose="dimmer", version="sha256:ab",
+                         settings={"fix_luminance": 30.0, "fix_window": 2, "shape": "disc"}),)
+    titles = (("fixation_detection.py", "fixation", "Fixation"), ("rig.py", "", ""))
+    sent = _telemetry(preflight=replace(PREFLIGHT, configs=configs,
+                                        configs_unread=("tasks/fixation/old.py: it sets 'x'",)),
+                      offered_titles=titles)
+    idle = Idle.of(wall_at=1.0, stranded=(), question=None, refusals=(), refusals_dropped=0,
+                   link=Simulated(), animals=(), offered_tasks=("fixation_detection.py", "rig.py"),
+                   offered_titles=titles)
+
+    assert decode(encode(sent)) == sent and decode(encode(idle)) == idle
+    assert type(decode(encode(sent)).preflight.configs[0]) is ConfigRow
+    assert decode(encode(_telemetry())).offered_titles == ()
+    for broken in (True, None, float("inf"), [1]):
+        data = msgpack.unpackb(encode(sent), raw=False)
+        data["preflight"]["configs"][0]["settings"]["fix_window"] = broken
+        with pytest.raises(FrameError):
+            decode(msgpack.packb(data, use_bin_type=True))
+    for broken in ([["rig.py", ""]], [["rig.py", "", 3]], "rig.py"):
+        for frame in (sent, idle):
+            data = msgpack.unpackb(encode(frame), raw=False)
+            data["offered_titles"] = broken
+            with pytest.raises(FrameError):
+                decode(msgpack.packb(data, use_bin_type=True))
+    assert SCHEMA == 27
+    with pytest.raises(SchemaMismatch, match="carried schema 26 and this console reads schema 27"):
+        decode(encode(replace(sent, schema=26)))
+    monkeypatch.setattr(wire, "SCHEMA", 26)
+    with pytest.raises(SchemaMismatch, match="carried schema 27 and this console reads schema 26"):
+        decode(encode(sent))
 
 
 def test_a_frame_names_the_runs_plan_its_next_block_and_its_time_left():
@@ -3556,9 +3628,9 @@ def test_schema_18_carries_a_settings_position_and_refuses_17_by_name():
         ParamRow("fix_hold", "s", 0.1, 1.0, 0.3, False),
     ))
 
-    assert (sent.schema, decode(encode(sent))) == (26, sent)
+    assert (sent.schema, decode(encode(sent))) == (27, sent)
     assert decode(encode(sent)).params[1].position is None
-    with pytest.raises(SchemaMismatch, match="carried schema 17 and this console reads schema 26"):
+    with pytest.raises(SchemaMismatch, match="carried schema 17 and this console reads schema 27"):
         decode(encode(replace(sent, schema=17)))
 
 
@@ -3705,7 +3777,7 @@ def test_schema_21_carries_demo_on_every_frame_idle_or_running():
     read as a real session's; and a frame of schema 20 is refused by name, each shape."""
     from _frames import idle as idle_frame
 
-    assert SCHEMA == 26
+    assert SCHEMA == 27
     running = _telemetry()
     assert running.demo is False, "a real session's frame unless it says otherwise"
     for demo in (True, False):
@@ -3731,7 +3803,7 @@ def test_schema_21_carries_demo_on_every_frame_idle_or_running():
         decode(_repacked(idle_frame(closed=running), lambda data: data["closed"].pop("demo")))
 
     for frame in (running, idle_frame(), _drawn()):
-        with pytest.raises(SchemaMismatch, match="carried schema 20 and this console reads schema 26"):
+        with pytest.raises(SchemaMismatch, match="carried schema 20 and this console reads schema 27"):
             decode(encode(replace(frame, schema=20)))
 
 
@@ -3761,7 +3833,7 @@ def test_drawn_round_trips_whole_under_the_schema_check():
     assert decode(encode(blank)).mask_deg == 12.0
     assert decode(encode(blank)).vergence_half_deg == STEREOSCOPE.vergence_half_deg > 1.0
 
-    with pytest.raises(SchemaMismatch, match="carried schema 20 and this console reads schema 26"):
+    with pytest.raises(SchemaMismatch, match="carried schema 20 and this console reads schema 27"):
         decode(encode(replace(sent, schema=20)))
 
 
@@ -4152,8 +4224,8 @@ def test_a_card_carries_its_switch_and_the_shape_in_force_over_the_wire():
     assert restored.params == rows
     assert (restored.params[0].switch, restored.params[0].shape) == ("drawn", shape)
     assert (restored.params[1].switch, restored.params[1].shape) == (None, None)
-    assert SCHEMA == 26
-    with pytest.raises(SchemaMismatch, match="carried schema 21 and this console reads schema 26"):
+    assert SCHEMA == 27
+    with pytest.raises(SchemaMismatch, match="carried schema 21 and this console reads schema 27"):
         decode(encode(replace(sent, schema=21)))
 
 
@@ -4328,8 +4400,8 @@ def test_a_row_carries_what_a_box_needs_over_the_wire():
         with pytest.raises(FrameError, match=said):
             decode(_repacked(sent, change))
 
-    assert SCHEMA == 26
-    with pytest.raises(SchemaMismatch, match="carried schema 22 and this console reads schema 26"):
+    assert SCHEMA == 27
+    with pytest.raises(SchemaMismatch, match="carried schema 22 and this console reads schema 27"):
         decode(encode(replace(sent, schema=22)))
 
 
@@ -4754,7 +4826,7 @@ def test_drawings_round_trip_in_telemetry():
     assert decode(encode(_telemetry())).drawings is None
     assert decode(encode(sent)).drawings == _description()
     assert decode(encode(sent)) == sent
-    with pytest.raises(SchemaMismatch, match="carried schema 25 and this console reads schema 26"):
+    with pytest.raises(SchemaMismatch, match="carried schema 25 and this console reads schema 27"):
         decode(encode(replace(sent, schema=25)))
 
 
@@ -4807,8 +4879,8 @@ def test_a_frame_says_what_the_display_showed_and_refuses_a_malformed_row():
     for change, said in bad:
         with pytest.raises(FrameError, match=said):
             decode(_repacked(sent, change))
-    assert SCHEMA == 26
-    with pytest.raises(SchemaMismatch, match="carried schema 24 and this console reads schema 26"):
+    assert SCHEMA == 27
+    with pytest.raises(SchemaMismatch, match="carried schema 24 and this console reads schema 27"):
         decode(encode(replace(sent, schema=24)))
 
 

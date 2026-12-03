@@ -682,6 +682,19 @@ class SessionSpec:
     iti: float = 0.5
 
 
+@dataclass(frozen=True)
+class RunConfig:
+    """**The config a run was started from** (the paradigms design §5.8; its plan's Task 7 and
+    Ruling 2): its name within its task, its version (`library.config_version`) and its settings
+    as read at the start, a copy. Put on the run's `RunSpec` by `service.Service._route` after the
+    welfare-listed `Service._start` returns, never seen by it: a label of the run, whose values are
+    the ones the start sent and the pre-flight judged."""
+
+    name: str
+    version: str
+    settings: dict
+
+
 @dataclass
 class RunSpec:
     """One run of a session: a task and what it starts with (P4d-2b spec §6.1). A
@@ -699,6 +712,9 @@ class RunSpec:
     #: **The block of its plan it starts at, by its name** (the pop-out search build's Task 6), or
     #: `None` for the first.
     start_block: str | None = None
+    #: **The config the run was started from** (the paradigms build's Task 7), or `None` for the
+    #: task's own starting values: a label, attached after `Service._start` built this spec.
+    config: RunConfig | None = None
 
     @classmethod
     def of(cls, spec: SessionSpec) -> RunSpec:
@@ -1665,6 +1681,9 @@ class Session:
     question: object = field(init=False, default=None)
     #: The task files `wlx taskd` offers this session's runs, for a console's form.
     offered_tasks: tuple = field(init=False, default=())
+    #: **Their declared names and titles** (the paradigms build's Task 7, its plan's Ruling 3):
+    #: `(file, name, title)` for each, read by `wlx taskd` once per housekeeping pass.
+    offered_titles: tuple = field(init=False, default=())
     _elapsed: float = field(init=False, default=0.0, repr=False)
     #: **The trial clock as the run and its open block began** (engine build C2b): their time limits
     #: are read against `_elapsed`, the time trials ran -- frames at the frame period and each

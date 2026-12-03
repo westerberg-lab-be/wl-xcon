@@ -117,11 +117,14 @@ from wl_xcon.check import in_reach
 from wl_xcon.codes import Allocation
 from wl_xcon.dio import Simulated as SimulatedCard
 from wl_xcon.geometry import NOMINAL_HALF_IPD_CM, Rig, stand_in_housings
+from wl_xcon.library import (
+    config_for_start, config_version, library_root, offered_configs, offered_title,
+)
 from wl_xcon.photometry import SRGB, Calibration
 from wl_xcon.record import XCON_DIRNAME
 from wl_xcon.viewport import viewports as _viewports
 from wl_xcon.taskd import (
-    Demo, RunSpec, Session, SessionSpec, bounds_record, ended_said, start_rows,
+    Demo, RunConfig, RunSpec, Session, SessionSpec, bounds_record, ended_said, start_rows,
 )
 from wl_xcon.welfare import OUT_OF_CAGE, Deployment, SessionClock
 from wl_xcon.welfare import Simulated as SimulatedPump
@@ -870,8 +873,12 @@ class Service:
 
     def publish(self) -> None:
         """The open session's frame, or an idle one."""
+        tasks = self._tasks()
         if self.session is not None:
-            self.session.offered_tasks = self._tasks()
+            self.session.offered_tasks = tasks
+            # Schema 27 (the paradigms build's Task 7, its plan's Ruling 3): each offered file's
+            # declared name and title, read with the parser once per housekeeping pass.
+            self.session.offered_titles = self._titles(tasks)
             self.session.publish()
             return
         animals = self._animals()
@@ -890,7 +897,8 @@ class Service:
                 # Schema 24 (the rig readings design §4.2): each offered animal's Nickname, read once
                 # per housekeeping pass, a bad file left out (`_nicknames`, which never raises).
                 nicknames=self._nicknames(animals),
-                offered_tasks=self._tasks(),
+                offered_tasks=tasks,
+                offered_titles=self._titles(tasks),
                 closed=self.closed,
                 warnings=self._idle_warnings(),
                 controls=self.controls,
@@ -949,7 +957,10 @@ class Service:
         elif isinstance(command, _link.CheckRun):
             self._check(command)
         elif isinstance(command, _link.StartRun):
-            self._start(command)
+            if command.config is None:
+                self._start(command)
+            else:
+                self._start_from_config(command)
         elif isinstance(command, _link.ResumeSession):
             idle = self.session is None
             if idle and self._astray(command.session_id) is not None:
@@ -988,6 +999,55 @@ class Service:
                 "no session is open, so a command for a run is not applied; open a "
                 "session first",
             )
+
+    def _start_from_config(self, command: _link.StartRun) -> None:
+        """**A start naming a config** (the paradigms design §5.8; its plan's Task 7): judged by
+        the rule the pre-flight's offer is (`library.config_for_start`, `offered_configs`' rule, the
+        plan's Ruling 5) and refused with one sentence **before the welfare-listed `_start` is
+        called** where the config would have been left out of the offer -- it does not load,
+        belongs to another task, names a setting the task does not declare, one this session's
+        bounds cap, or a value outside the task's range; then `_start`, unchanged, and **only if it
+        kept a run to start in this call**, that run's `RunSpec` carries the config
+        (`taskd.RunConfig`). `_start` never sees the config: the values it judges are the start's,
+        and they are the values that run.
+
+        **A start `_start` would refuse whatever its config** -- no session between runs, a run
+        already starting, a task file `_task` would not accept -- is `_start`'s alone, which refuses
+        it as today: no config is read for no session or for a file that is not one. **The task is
+        loaded here as the pre-flight loads it** (`cli._load_task`; the loaded task's own name is
+        authoritative, Ruling 4), so the offer and the start read one name; one that does not load
+        refuses the start, saying so, rather than start a run without the config it was picked
+        with. Read at a start, between runs; never in a trial."""
+        session, name = self.session, command.task
+        if (
+            session is None
+            or session.phase != "between_runs"
+            or self._starting is not None
+            or not (_folder_name(name) and name.endswith(".py") and (self.tasks / name).is_file())
+        ):
+            self._start(command)
+            return
+        path = self.tasks / name
+        failing = f"the config {command.config!r} could not be read"
+        try:
+            config = config_for_start(library_root(path), _cli._load_task(path), command.config,
+                                      session.spec.bounds.ceilings)
+        except (SystemExit, Exception) as refused:  # noqa: BLE001 -- a task's or a config's file
+            said = (_sentence_or(refused, failing) if isinstance(refused, SystemExit)
+                    else f"{failing}: {_said(refused)}")
+            self._refuse("start", command.by,
+                         _link.cut(f"{said}; no run started", _link.NOTE_LIMIT))
+            return
+        self._start(command)
+        if self._starting is None:
+            return
+        run, *kept = self._starting
+        self._starting = (
+            dataclasses.replace(run, config=RunConfig(
+                name=config.name, version=config_version(config), settings=dict(config.settings),
+            )),
+            *kept,
+        )
 
     def _define_color(self, command: _link.DefineColor) -> None:
         """**A new color saved as its set's proposed file** (`link.DefineColor`; the console settings
@@ -1228,6 +1288,12 @@ class Service:
             if nickname.text is not None:
                 found.append((animal, nickname.text))
         return tuple(found)
+
+    def _titles(self, tasks: tuple[str, ...]) -> tuple[tuple[str, str, str], ...]:
+        """`(file, declared name, title)` for each of `tasks`, in their order
+        (`library.offered_title`; the paradigms build's Ruling 3): read with the parser, never
+        run, and never raising, once per housekeeping pass."""
+        return tuple(offered_title(self.tasks / name) for name in tasks)
 
     def _tasks(self) -> tuple[str, ...]:
         """The task files a run may use: `*.py` under `--tasks`, **named as a run
@@ -1958,9 +2024,13 @@ class Service:
         end of this plan (`resume.previous`, `taskd.ended_said`) -- shown, never carried (§3.6) --
         and what a resumed session's first run goes on from (`Session.continues`); the previous
         session is looked for in the folder this one is written to, so a demo's is a demo's and a
-        real session's never one (demo mode). **None of it is an item, so none of it fails a
-        run**: a record that cannot be read is said so in `previous`, a task that did not load
-        offers nothing."""
+        real session's never one (demo mode). **And the task's configs** (the paradigms build's
+        Task 7; its design §5.8): those in `<library>/tasks/<the loaded task's declared name>/` a
+        start may name (`library.offered_configs` with this session's ceilings, the one rule
+        `_start_from_config` judges a start by), each a `link.ConfigRow`, and a line for each left
+        out. **None of it is an item, so none of it fails a run**: a record that cannot be read is
+        said so in `previous`, configs that cannot be listed in `configs_unread`, and a task that
+        did not load offers nothing."""
         if loaded is None:
             return {}
         stages, pool = start_rows(loaded, plan, values)
@@ -1972,8 +2042,21 @@ class Service:
         except Exception as broken:  # noqa: BLE001 -- shown, never a check: see the docstring
             previous = _link.cut(f"the previous session's end could not be read: {_fault(broken)}",
                                  _link.NOTE_LIMIT)
+        # **The task's configs** (the paradigms build's Task 7; its design §5.8): those a start
+        # may name, by the one rule a start is judged by, and a line for each left out. A fault
+        # reading them is a line too: shown, never an item.
+        try:
+            configs, unread = offered_configs(library_root(path), loaded,
+                                              session.spec.bounds.ceilings)
+        except Exception as broken:  # noqa: BLE001 -- shown, never a check: see the docstring
+            configs, unread = (), (f"the configs could not be read: {_said(broken)}",)
         return {"stages": stages, "pool": pool, "previous": previous,
-                "continues": session.continues(loaded, plan, start_block, values)}
+                "continues": session.continues(loaded, plan, start_block, values),
+                "configs": tuple(
+                    _link.ConfigRow(name=c.name, title=c.title, purpose=c.purpose,
+                                    version=config_version(c), settings=dict(c.settings))
+                    for c in configs),
+                "configs_unread": tuple(_link.cut(line, _link.NOTE_LIMIT) for line in unread)}
 
     def _check(self, command: _link.CheckRun) -> None:
         """Take a run's pre-flight and put it on the frame, starting nothing."""

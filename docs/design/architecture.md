@@ -116,7 +116,18 @@ item (`preflight.task`) and `Session.run`'s backstop the rig's only refusals of 
 declared name equal, under `normalise`, to the name another task file beside it declares, read by
 the parser, or two of its configs sharing one -- and two warnings accepted in every kind,
 `task-code-shared` and `paradigm-unread`; a file declaring nothing, as wl-xcon's own `rig.py` and
-bounds files, is passed over, and an undeclared name is nothing. Between runs, never
+bounds files, is passed over, and an undeclared name is nothing. **The rig offers a config and
+attaches the one picked (§5.8; Task 7)**: the pre-flight offers the configs in the folder named for
+the loaded task's declared name (`Preflight.configs`, each a `link.ConfigRow`, and
+`Preflight.configs_unread`, a line for each left out; `Service._start_offers`, never an item); a
+start naming one (`StartRun.config`, held to the name rule on the wire) is judged by the offer's
+own rule (`config_for_start`, `offered_configs`: it loads, belongs to the task, names only settings
+the task declares, none bounded or capped by the session's bounds, each number within the task's
+range) in `Service._route`, refused with one sentence before the welfare-listed `Service._start` is
+called, and attached to the `RunSpec` `_start` built (`taskd.RunConfig`) only after it returns, so
+`_start` judges the values the start sent and never sees the config; and each frame names the
+offered task files' declared names and titles (`offered_titles`, `offered_title`, read with the
+parser once per housekeeping pass; schema 27). Between runs, never
 in a trial. **Not welfare-critical**: nothing it returns reaches reward, the session's
 clocks or stimulation.
 
@@ -1323,7 +1334,7 @@ direct view part 2, 2026-09-29): a task that does not pass in the chosen setup i
 the session opens. *Since the PI's rulings on XC-352 (2026-10-11, A12)* a task written for the
 other setup is a warning saying what that setup changes, not a refusal, unless it shows each eye
 its own image in direct view, which an unmirrored screen cannot show; its field still holds it.
-The setup is in the session record and in telemetry (schema 26; the setup since 9).
+The setup is in the session record and in telemetry (schema 27; the setup since 9).
 
 Through the stereoscope each eye views one half of the panel through redirection mirrors
 [@wheatstone1838contributions; @cox2019temporal; @dougherty2021binocular]. Therefore one
