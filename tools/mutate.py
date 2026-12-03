@@ -4,7 +4,8 @@
 A test that passes whether or not the behaviour exists is worse than no test: it
 reports safety it cannot provide. This script neuters one function -- replacing its
 body with `return []` -- runs the suite, stopping it at its third failure
-(`MUTANT_MAXFAIL`), and restores.
+(`MUTANT_MAXFAIL`), at its time limit, or when its processes hold half this machine's
+memory (`MEMORY_FRACTION`: it ran away, and is caught), and restores.
 
 **It clears `__pycache__` around every step, and that is the whole reason it is a
 script rather than three shell lines.** Doing this by hand left stale bytecode from
@@ -76,6 +77,7 @@ import hashlib
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -171,6 +173,39 @@ LIMIT_FACTOR = 2
 #: because the mutants' limit is computed from the baseline: a baseline cut short
 #: would leave nothing to compute it from.
 BASELINE_TIMEOUT_SECONDS = 3600
+
+#: **A mutant's suite may also grow without bound before any limit stops it, and take the
+#: machine with it.** Build E's sweeps lost GitHub's runner three times, on two mutants, each
+#: time with no verdict: "The runner has received a shutdown signal", exit 143, the job's log
+#: ending mid-sweep (runs 46269961575 and 46424030115, shard 14, on `link.idle`; run
+#: 46424030238's shard 10, twice, on `taskd.Session._hold`; 2026-11-29 to 2026-12-01). Each
+#: mutant held a simulated session paused with nothing to end it, its paused loop spinning
+#: with no wait, and every pass appended a frame to `link.Simulated.published`: one process
+#: past 1.7 GB resident in 60 s on the PI's Mac, rising about 27 MB a second, by hand in a
+#: scratch copy on 2026-12-01 (`tests/test_display_fault.py`'s
+#: `test_a_simulated_session_held_paused_with_nothing_to_end_it_fails_rather_than_hangs`).
+#: The test's own bound could not hold: it is `Simulated.idle`'s `IDLE_LIMIT`, in the very
+#: function the first mutant empties, and the paused loop the second empties is the only
+#: caller of the scripted `idle` the other display-fault tests count their waits in. The
+#: time limit was 2712 s, and the runner died first.
+#:
+#: So every suite run is watched as well as timed: every `SAMPLE_SECONDS` the resident memory
+#: of pytest and every process descended from it is summed, and a run whose sum passes
+#: `MEMORY_FRACTION` of this machine's memory (`_memory_cap`) is killed, the whole family,
+#: and **ran away**. A mutant whose suite ran away is caught (`_judge`), its line saying so,
+#: because the unbroken suite runs under the same cap and must pass: the baseline is a suite
+#: run like any other, and a selected catch is confirmed unmutated as a failure is. It is a
+#: limit on the machine's memory, not a measure of the suite's, so a runner keeps the other
+#: half for itself. **How far below it the suite runs is measured where it runs**: the map's
+#: and the baseline's lines print their run's peak beside the cap (`_held`). One observation
+#: so far, not a committed measurement: the unmutated suite in one process, without coverage,
+#: in a scratch copy on the PI's Mac (2026-12-01), held 2.1-2.2 GB for most of its 13
+#: minutes and 3.7 GB at most (pytest and its children summed, read every 2 s). GitHub's
+#: hosted `ubuntu-latest` for a public repository has 16 GB (its docs, UNVERIFIED as of
+#: 2026-12-01), so a cap of 8 GB there; a map or baseline over it is refused, loudly, by name.
+MEMORY_FRACTION = 0.5
+#: How often a running suite's memory is read, in seconds: one `ps` a sample.
+SAMPLE_SECONDS = 1.0
 
 #: The pytest plugin that records each test as it runs, in a directory of its own so
 #: that putting it on the child's `PYTHONPATH` exposes nothing else in `tools/`.
@@ -297,6 +332,142 @@ class SuiteRun(NamedTuple):
     #: `(node id, seconds)` for each test that finished, from its start to its teardown,
     #: in run order (`Progress.took`).
     took: tuple[tuple[str, float], ...] = ()
+    #: True when the run was killed for its memory (`MEMORY_FRACTION`); `summary` then
+    #: says how much, and `running` is the test that was running, as for a timeout.
+    ran_away: bool = False
+    #: The most resident memory its processes were seen holding together, in bytes, read
+    #: every `SAMPLE_SECONDS` (0 for a run shorter than one sample).
+    peak: int = 0
+
+
+def _memory_cap() -> int:
+    """The resident bytes a suite run's processes may hold together: `MEMORY_FRACTION` of
+    this machine's physical memory (`SC_PHYS_PAGES`, on Linux and macOS alike)."""
+    return int(MEMORY_FRACTION * os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
+
+
+def _family(root: int) -> dict[int, int]:
+    """Each live process descended from `root`, `root` included, and its resident bytes,
+    read from one `ps` (its `rss` is in KiB on Linux and macOS). Descent, not the process
+    group, so a child a test started in a session of its own is counted and killed too. A
+    `ps` that cannot run gives `{}`: that sample reads nothing, and the time limit still
+    holds."""
+    try:
+        listing = subprocess.run(
+            ["ps", "-A", "-o", "pid=,ppid=,rss="],
+            capture_output=True, text=True, timeout=30,
+        ).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    resident: dict[int, int] = {}
+    children: dict[int, list[int]] = {}
+    for line in listing.splitlines():
+        fields = line.split()
+        if len(fields) != 3 or not all(field.isdigit() for field in fields):
+            continue
+        pid, parent, kib = (int(field) for field in fields)
+        resident[pid] = kib * 1024
+        children.setdefault(parent, []).append(pid)
+    family: dict[int, int] = {}
+    todo = [root]
+    while todo:
+        pid = todo.pop()
+        if pid in resident and pid not in family:
+            family[pid] = resident[pid]
+            todo.extend(children.get(pid, ()))
+    return family
+
+
+def _stop(process: subprocess.Popen) -> None:
+    """Kill `process` and everything it started, and reap it. Called after every suite run,
+    however it ended: a killed pytest used to leave its children running (`subprocess.run`'s
+    timeout kills the one process it started), so a test's display process or browser
+    outlived it. Each descendant first, by pid, then pytest's process group, which
+    `_run_suite` made its own, for anything already orphaned."""
+    pids = [] if process.poll() is not None else list(_family(process.pid))
+    for pid in pids:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    _stop_orphans(process)
+    process.wait()
+    for pipe in (process.stdout, process.stderr):
+        if pipe is not None:
+            pipe.close()
+
+
+def _stop_orphans(process: subprocess.Popen) -> None:
+    """Kill what is left of `process`'s process group (`_run_suite` makes its pid the
+    group's): `ESRCH` when nothing is, which is the usual case."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except OSError:
+        pass
+
+
+class Ended(NamedTuple):
+    """How one suite process ended (`_execute`): its stdout and exit code, both `None` when
+    it was killed; why, when that was for its memory (`ran_away`, else `""`); and the most
+    its processes were seen holding together, in bytes (`peak`; 0 when no sample was read)."""
+
+    stdout: str | None
+    returncode: int | None
+    ran_away: str
+    peak: int = 0
+
+
+def _execute(command: list[str], *, cwd: Path, env: dict[str, str], timeout: float) -> Ended:
+    """Run `command` to its end, or kill it, and everything it started, at `timeout` seconds
+    or once they hold more than `_memory_cap()` together (`MEMORY_FRACTION`), read every
+    `SAMPLE_SECONDS`. Its stderr is read and dropped, as `_run_suite` always has.
+
+    In a session of its own, so `_stop` can kill by process group what was orphaned. Waited
+    on a sample at a time: `communicate` again after its `TimeoutExpired` loses no output
+    (the Python docs' `Popen.communicate`)."""
+    start = time.monotonic()
+    cap = _memory_cap()
+    peak = 0
+    process = subprocess.Popen(
+        command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
+        start_new_session=True,
+    )
+    try:
+        while True:
+            left = timeout - (time.monotonic() - start)
+            if left <= 0:
+                return Ended(None, None, "", peak)
+            try:
+                stdout, _ = process.communicate(timeout=min(SAMPLE_SECONDS, left))
+                return Ended(stdout, process.returncode, "", peak)
+            except subprocess.TimeoutExpired:
+                pass
+            if process.poll() is not None:
+                # pytest has exited and a process it started still holds its output open:
+                # killed, so the pipes close and the next `communicate` returns.
+                _stop_orphans(process)
+                continue
+            family = _family(process.pid)
+            held = sum(family.values())
+            peak = max(peak, held)
+            if held > cap:
+                return Ended(None, None, (
+                    f"ran away after {time.monotonic() - start:.0f}s: {held / 2**20:.0f} MB "
+                    f"resident in {len(family)} process(es), over its cap of "
+                    f"{cap / 2**20:.0f} MB ({MEMORY_FRACTION:g} of this machine's memory)"
+                ), peak)
+    finally:
+        _stop(process)
+
+
+def _held(run: SuiteRun) -> str:
+    """What a run's processes held at most, beside the cap it ran under, for the map's and the
+    baseline's lines: how far the unmutated suite is from being read as ran away, measured on
+    the machine the sweep runs on, every run."""
+    return (
+        f"at most {run.peak / 2**20:.0f} MB resident, of a {_memory_cap() / 2**20:.0f} MB cap "
+        f"(MEMORY_FRACTION)"
+    )
 
 
 def _suite_env() -> dict[str, str]:
@@ -330,7 +501,9 @@ def _run_suite(
 ) -> SuiteRun:
     """Run the suite once, with the progress plugin loaded, and stop it at `timeout`
     -- and, given `maxfail`, at that many failures (`MUTANT_MAXFAIL`; only `mutate`
-    gives it).
+    gives it) -- or once its processes hold more than `_memory_cap()` together, read every
+    `SAMPLE_SECONDS`: `ran_away`, not `timed_out`. However it ends, pytest and everything
+    it started are killed after it (`_stop`).
 
     Given `coverage_file`, under `coverage run --rcfile=COVERAGE_RC`, its data written
     beside that path (`COVERAGE_FILE`; one file per process, combined by `build_map`).
@@ -364,31 +537,18 @@ def _run_suite(
                 json.dump(list(select), listed)
             chosen = Path(name)
             env[SELECT_ENV] = str(chosen)
-        try:
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    *measure,
-                    *SUITE_ARGV,
-                    *stop,
-                    "-p",
-                    PROGRESS_PLUGIN,
-                    *paths,
-                ],
-                cwd=cwd,
-                capture_output=True,
-                text=True,
-                timeout=timeout,
-                env=env,
-            )
-        except subprocess.TimeoutExpired:
+        stdout, returncode, ran_away, peak = _execute(
+            [sys.executable, *measure, *SUITE_ARGV, *stop, "-p", PROGRESS_PLUGIN, *paths],
+            cwd=cwd, env=env, timeout=timeout,
+        )
+        if stdout is None:
             killed_at = time.time()
             seen = _read_progress(progress.read_text(encoding="utf-8"), killed_at)
             return SuiteRun(
                 False,
-                f"timed out after {timeout:.0f}s",
+                ran_away or f"timed out after {timeout:.0f}s",
                 seen.failures,
-                timed_out=True,
+                timed_out=not ran_away,
                 seconds=time.monotonic() - start,
                 started=seen.started,
                 finished=seen.finished,
@@ -398,6 +558,8 @@ def _run_suite(
                 wanted=seen.wanted,
                 selected=seen.selected,
                 took=seen.took,
+                ran_away=bool(ran_away),
+                peak=peak,
             )
         seconds = time.monotonic() - start
         seen = _read_progress(progress.read_text(encoding="utf-8"), time.time())
@@ -405,19 +567,20 @@ def _run_suite(
         progress.unlink(missing_ok=True)
         if chosen is not None:
             chosen.unlink(missing_ok=True)
-    output = result.stdout.strip().splitlines()
+    output = stdout.strip().splitlines()
     return SuiteRun(
-        result.returncode == 0,
+        returncode == 0,
         output[-1] if output else "no output",
-        _failures(result.stdout),
+        _failures(stdout),
         seconds=seconds,
         started=seen.started,
         finished=seen.finished,
         ran=seen.ran,
         wanted=seen.wanted,
         selected=seen.selected,
-        returncode=result.returncode,
+        returncode=returncode,
         took=seen.took,
+        peak=peak,
     )
 
 
@@ -775,7 +938,13 @@ def _release(path: Path, original: str) -> None:
 
 def _judge(run: SuiteRun, of: int | None) -> tuple[bool | str, str]:
     """A full mutant run's verdict and text, exactly as `mutate` has read one since
-    XC-275: a stop before any failure is `TIMED_OUT`, a stop after one is a catch."""
+    XC-275: a stop before any failure is `TIMED_OUT`, a stop after one is a catch. A run
+    that ran away (`MEMORY_FRACTION`) is a catch, failures or none, and says so."""
+    if run.ran_away:
+        return True, (
+            f"the suite failed: the mutant ran away -- {run.summary}; {_how_far(run, of)}"
+            + _caught_by(run.failures)
+        )
     if run.timed_out:
         if not run.failures:
             return TIMED_OUT, f"{run.summary}, no test failed before it; {_how_far(run, of)}"
@@ -903,7 +1072,9 @@ def mutate(
       `WLX_SUITE_SELECT` names, never on argv (one id reached 65 KB, XC-331).
       **It is a catch only if a failure or error is named.** An exit code alone is not:
       a usage error (4) or "no tests ran" (5) is the harness, not a test. Ids not
-      collected are counted in the tally, never fatal (Review Focus 3).
+      collected are counted in the tally, never fatal (Review Focus 3). **Or if it ran
+      away** (`MEMORY_FRACTION`): with no failure named, the confirmation runs the whole
+      selection again, under the same cap.
     - **The confirmation** (the PI's Q1, "Confirm each catch"): the file restored and
       the sentinel gone, the same files and the selected tests up to and including the
       last that failed, with **no `--maxfail` and the selected run's limit** (Call 6).
@@ -992,7 +1163,9 @@ def _mutate_selected(
         if picked.wanted is not None:
             tally.missing += picked.wanted - (picked.selected or 0)
         chosen = picked.selected or 0
-        if not picked.failures:
+        # A selected run that ran away is confirmed as one that failed: with no failure named,
+        # its whole selection runs again unmutated, under the same cap, and must pass.
+        if not picked.failures and not picked.ran_away:
             if picked.passed:
                 how = "passed"
             elif picked.timed_out:
@@ -1019,10 +1192,13 @@ def _mutate_selected(
         again = [_short(line.split(" ", 1)[1].split(" - ", 1)[0]) for line in confirm.failures]
         if confirm.timed_out:
             again.append("timed out")
+        if confirm.ran_away:
+            again.append("ran away")
         # The tag says "failed unmutated too" only of a confirmation that failed.
         tag = FULL_NOT_RERUN if unasked and not again else FULL_NOT_INDEPENDENT
         again += [f"{_short(test_id)} not run unmutated" for test_id in unasked]
-        if not confirm.passed and not confirm.failures and not confirm.timed_out:
+        if (not confirm.passed and not confirm.failures and not confirm.timed_out
+                and not confirm.ran_away):
             again.append(f"exit {confirm.returncode}")
         tally.not_independent.append(f"{function} ({', '.join(again)})")
         _hold(path, original, mutated)
@@ -1282,7 +1458,7 @@ def build_map(out: Path, cwd: Path = ROOT) -> SuiteMap:
     print(
         f"map: {len(made.tests)} tests, {hit} of {total} functions reached by a test, "
         f"{made.unmatched} labels selected nothing, built in {run.seconds:.0f}s "
-        f"({run.summary})"
+        f"({run.summary}); {_held(run)}"
     )
     return made
 
@@ -1431,7 +1607,9 @@ def main() -> int:
             raise _red_baseline(baseline)
         if not baseline.started:
             raise _blind_baseline(baseline)
-        source, seconds, started = baseline.summary, baseline.seconds, baseline.started
+        source, seconds, started = (
+            f"{baseline.summary}; {_held(baseline)}", baseline.seconds, baseline.started
+        )
     # Under `--map`, the map run's own time (Call 2): never shorter than a plain
     # baseline's limit, so it can only turn a would-be TIMED OUT into a verdict.
     limit = _mutant_limit(seconds)

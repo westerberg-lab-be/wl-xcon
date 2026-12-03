@@ -14,3 +14,6 @@ __pycache__/
 
 # Spike S (tools/spike_vulkan): cargo build output
 tools/spike_vulkan/*/target/
+
+# Build E (display/): cargo build output
+display/target/

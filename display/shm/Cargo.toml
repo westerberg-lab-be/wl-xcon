@@ -1,0 +1,10 @@
+[package]
+name = "wlx_shm"
+description = "The display's side of the shared-memory region the rig service writes (ADR-0013)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+libc.workspace = true

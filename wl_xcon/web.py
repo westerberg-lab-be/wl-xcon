@@ -54,7 +54,7 @@ from pathlib import PurePath
 
 from wl_xcon import animals as _names
 from wl_xcon import health as _health
-from wl_xcon.actor import Actor, Member
+from wl_xcon.actor import Actor, Member, System
 from wl_xcon.cli import _clock, _moment, _setup_words
 from wl_xcon.demoscreen import GAZE_EVERY_MS
 from wl_xcon.link import RECENT_OUTCOMES, ConditionRow, Counts, Idle, Question, Telemetry
@@ -509,9 +509,12 @@ def _presence(view: View) -> str:
 def _who(by: Actor | None) -> str:
     """Who sent a control, as the page shows it (b2b spec §6): a member as *NAME
     (wl.works)*, a box name set apart as *NAME (box, unverified)*, so a typed name
-    dressed as a member's still reads as typed; nothing for nobody."""
+    dressed as a member's still reads as typed; the rig itself as *the rig (display process)*
+    (`actor.System`, its automatic pause and resume; build E's Task 9); nothing for nobody."""
     if by is None:
         return ""
+    if isinstance(by, System):
+        return f'<span class="who-s">the rig <span class="nm">({_e(by.name)} process)</span></span>'
     if isinstance(by, Member):
         return f'<span class="who-m">{_e(by.name)} <span class="nm">(wl.works)</span></span>'
     return f'<span class="who-b">{_e(by.name)} <span class="nm">(box, unverified)</span></span>'

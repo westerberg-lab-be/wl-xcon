@@ -4090,6 +4090,87 @@ def test_no_text_passes_its_box_at_three_widths(rig, tmp_path):
             assert page.evaluate(_LINE_OVERRUNS, root) == [], (tab, width, "after")
 
 
+def _between_frame(tmp_path, own: bool):
+    """**The fixation detection task's own rows** (`Session.parameters`), every task's two for the
+    screen between trials among them (DISP-35); with `own`, its words as a task declaring
+    `Trial.between` offers them, the longest: *background*, *task's own*, *gray*."""
+    import _sessions
+    from wl_xcon.dio import Simulated as Card
+    from wl_xcon.link import ParamRow
+    from wl_xcon.taskd import Session, SessionSpec
+    from wl_xcon.welfare import Deployment, Simulated as Pump
+
+    spec = SessionSpec(
+        task="tasks/fixation_detection.py", allocation="tasks/allocation.py", root=tmp_path,
+        session_id="2027-01-14_01", subject="A", trials=1, frame_period=1 / 240, seed=1,
+        values={"between_trials": "background", "between_trials_gray": 0.0},
+        bounds=_sessions.bounds(), already_delivered_today=0.0, deployment=Deployment.RIG_FIXED,
+        geometry=DIRECT, session_kind="training", calibration=SRGB)
+    session = Session(spec, card=Card(), pump=Pump())
+    rows = {row[0]: ParamRow.of(*row) for row in session.parameters}
+    if own:
+        rows["between_trials"] = dataclasses.replace(
+            rows["between_trials"], choices=("background", "task's own", "gray"),
+            value="task's own")
+        rows["between_trials_gray"] = dataclasses.replace(rows["between_trials_gray"], value=12.5)
+    return frame(params=tuple(rows.values()))
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["declares-nothing", "declares-its-own"])
+def test_the_screen_between_trials_boxes_are_every_tasks_and_no_text_passes_them(rig, tmp_path,
+                                                                                  own):
+    """**Every task's console has its boxes for the screen between trials** (DISP-35; the PI,
+    2026-11-21): on the fixation detection task, which declares nothing of it, *Between trials*,
+    what it shows as segments -- *background* and *gray*, and *task's own* where a task declares
+    one -- and *Gray between trials*, its gray's luminance in cd/m², both in the Stimuli section,
+    each line's plain name whole. **No text passes its line, its box or the editor**
+    (`_LINE_OVERRUNS`, `_EDITOR_OVERRUNS`; the PI, 2026-11-20: "i hate unpolished elements") at
+    1024, 1280 and 1440 wide, every *more* closed and open. With `WLX_SHOTS` set, each width's tab
+    is saved there as a PNG, each box open in turn. Through the wire, in a real browser: run with
+    `WLX_BROWSER=webkit` too, for Safari."""
+    import os
+    from pathlib import Path
+
+    from _browser import ENGINE
+    from wl_xcon.link import decode, encode
+
+    rig.hub.offer(decode(encode(_between_frame(tmp_path, own))))
+    page = rig.browser_page()
+    page.click('label[for="t-task"]')
+    names = ("between_trials", "between_trials_gray")
+    for name in names:
+        page.wait_for_selector(_b(name), state="attached")
+    assert page.eval_on_selector_all(
+        '#params > .summary .ssec[data-section="Stimuli"] .line[data-open]',
+        "lines => lines.map((line) => line.getAttribute('data-open'))") == list(names)
+    _open(page, "between_trials")
+    page.wait_for_selector(_b("between_trials"), state="visible")
+    words = ["background", "task's own", "gray"] if own else ["background", "gray"]
+    assert page.evaluate(
+        "(box) => Array.from(document.querySelectorAll(box + ' [data-choices=\"between_trials\"] "
+        ".ch')).map((s) => s.getAttribute('data-choice'))", _b("between_trials")) == words
+    _open(page, "between_trials_gray")
+    assert page.locator(f'{_b("between_trials_gray")} input[data-param="between_trials_gray"]'
+                        ).count() == 1
+    shots = os.environ.get("WLX_SHOTS")
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": LAPTOP_H})
+        assert page.evaluate(_LINE_OVERRUNS, "#params") == [], width
+        cut = page.eval_on_selector_all("#params > .summary .line > .ln", """names => names.filter(
+            (name) => name.scrollWidth > name.clientWidth + 0.5).map((name) => name.textContent)""")
+        assert cut == [], (width, cut)
+        for opened in (False, True):
+            page.evaluate("(open) => document.querySelectorAll('#params > .editing details')"
+                          ".forEach((d) => { d.open = open; })", opened)
+            assert page.evaluate(_EDITOR_OVERRUNS, "#params") == [], (width, opened)
+        if shots:
+            Path(shots).mkdir(parents=True, exist_ok=True)
+            for name in names:
+                _open(page, name)
+                page.locator("#params").screenshot(path=str(
+                    Path(shots) / f"task-7b-{ENGINE}-{'own' if own else 'nothing'}-{width}-"
+                                  f"{name}.png"))
+
 def test_an_open_more_stays_open_across_a_frame(rig):
     """The console interface rework's Task 5: a box's *more* a person opened stays open when a
     frame replaces the boxes (as a section does, `applySections`), and one they closed again stays

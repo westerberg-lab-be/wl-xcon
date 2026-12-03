@@ -547,6 +547,32 @@ def test_a_demos_config_json_carries_demo_and_no_other_sessions_does(tmp_path):
 # --- running a demo -----------------------------------------------------------------------------
 
 
+def test_a_sessions_frame_period_is_its_displays(tmp_path):
+    """**The session's frame period comes from the reported mode** (build E's design §5.6; its
+    Task 7): on a display at 500 Hz a demo session's spec is 1/500 s a frame, its longest trial
+    150,000 frames (`run.LONGEST_TRIAL_S` at that rate), and its mouse's `pointer.Pace` waits 2 ms
+    a frame on the wall clock, where `service.FRAME_PERIOD`'s 1/240 s stood."""
+    from dataclasses import replace
+
+    from wl_xcon import display
+    from wl_xcon.run import longest_trial_frames
+
+    pace = _Pace()
+    service = _rig_service(tmp_path, pace=pace, link=_Page(),
+                           display=display.NoOp.at(replace(RIG, refresh_hz=500.0)))
+    _step(service, _demo())
+    session = service.session
+    assert session.spec.frame_period == 1 / 500
+    # A demo draws on its page, so the no-op display is not warned of (`display-none`, which a
+    # session that is no demo on it carries; build E's Task 7 follow-up).
+    assert "display-none" not in {e.code for e in session.spec.setup_warnings}
+    assert longest_trial_frames(session.spec.frame_period) == 150_000
+    service.link.steer()
+    _step(service, _start(trials=1))
+    assert len(pace.slept) > 100
+    assert all(s == pytest.approx(0.002, abs=1e-9) for s in pace.slept)
+
+
 def test_a_demo_paces_to_the_wall_clock_and_a_live_session_runs_flat_out(tmp_path, monkeypatch):
     """§3.5: a demo's frames wait for their moment on the wall clock (`pointer.Pace`, the
     service's `pace_clock`, its sleep the service's `pace_sleep`); a live session's never wait.
@@ -569,7 +595,8 @@ def test_a_demo_paces_to_the_wall_clock_and_a_live_session_runs_flat_out(tmp_pat
     _step(service, _start(trials=2))
     assert seeds == [41] and service.link.sent > 100, "the page's reports were read"
     assert len(pace.slept) > 100
-    assert all(s == pytest.approx(service_module.FRAME_PERIOD, abs=1e-9) for s in pace.slept)
+    # At the session's frame period, its display's: the rig file's refresh (build E's Task 7).
+    assert all(s == pytest.approx(1 / RIG.refresh_hz, abs=1e-9) for s in pace.slept)
     drawn = [f for f in service.link.published if isinstance(f, Drawn)]
     assert drawn and {d.session_id for d in drawn} == {DEMO}
     assert [d.trial for d in drawn if d.screen is None] == [0, 1], "a blank at each trial's end"

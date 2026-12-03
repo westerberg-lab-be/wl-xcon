@@ -21,6 +21,7 @@ import pytest
 from wl_xcon.check import beyond_range, check_task
 from wl_xcon.declarations import content_hash
 from wl_xcon.task import (
+    EVERY_TASKS,
     LABEL_LIMIT, REASON_LIMIT, UNIT_STEPS, After, Group, On, Outcome, Param, Reward, State,
     Task, Trial, step_of,
 )
@@ -295,9 +296,12 @@ def test_the_reference_tasks_declare_whole_on_their_counts_and_nothing_else():
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         task = module.TASK
-        found[name] = {param.name for param in task.params if param.whole}
+        # The task's own settings: every task's own two (the screen between trials, `task.
+        # between_settings`) carry the rig's plain names, and are no task's.
+        own = [param for param in task.params if param.name not in EVERY_TASKS]
+        found[name] = {param.name for param in own if param.whole}
         assert task.groups == ()
-        for param in task.params:
+        for param in own:
             assert (param.label, param.help, param.step, param.percent) == ("", "", None, False)
     assert found == {"fixation_detection": set(), "adaptive_detection": set(),
                      "visual_search": {"set_size", "target_index"},

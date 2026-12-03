@@ -1,0 +1,22 @@
+   -lgc, --lock-gpu-clocks=MIN_GPU_CLOCK,MAX_GPU_CLOCK
+       Specifies  <minGpuClock,maxGpuClock>  clocks  as  a pair (e.g. 1500,1500) that defines closest desired locked GPU clock speed in MHz. Input can also use be a singular desired clock value (e.g.
+       <GpuClockValue>). Optionally, --mode can be supplied to specify the clock locking modes. Supported on Volta+. Requires root.
+
+       --mode=0 (Default)
+                      This mode is the default clock locking mode and provides the highest possible frequency accuracies supported by the hardware.
+
+       --mode=1       The clock locking algorithm leverages close loop controllers to achieve frequency accuracies with improved perf per watt for certain class of applications.  Due  to  convergence
+                      latency of close loop controllers, the frequency accuracies may be slightly lower than default mode 0.
+
+   -lmi, --lock-memory-clocks-info
+       Provides  information on the style of memory clock locking support that this GPU supports (not supported, deferred, or runtime modifiable). Note: If a settling time is required between runtime
+       switches, this settling time information will also be provided.
+
+   -lmc, --lock-memory-clocks=MIN_MEMORY_CLOCK,MAX_MEMORY_CLOCK
+       Specifies <minMemClock,maxMemClock> clocks as a pair (e.g. 5100,5100) that defines the range of desired locked Memory clock speed in MHz. Input can also be a singular desired clock value (e.g.
+       <MemClockValue>). Requires root. Note: this option does not work on GPUs based on NVIDIA Hopper architectures; to lock memory clocks on those systems use --lock-memory-clocks-deferred instead.
+
+   -rgc, --reset-gpu-clocks
+   -pm, --persistence-mode=MODE
+       Set the persistence mode for the target GPUs. See the (GPU ATTRIBUTES) section for a description of persistence mode. Requires root. Will impact all GPUs unless a single GPU is specified using
+       the -i argument. The effect of this operation is immediate. However, it does not persist across reboots. After each reboot persistence mode will default to "Disabled". Available on Linux only.

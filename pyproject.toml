@@ -80,3 +80,8 @@ testpaths = ["tests"]
 # working directory on `sys.path` -- and bare `pytest` fails, which is how a green
 # local run and a red CI run came from identical code.
 pythonpath = ["."]
+# Build E's display tests (`tests/conftest.py` decides what runs where, by `WLX_REQUIRE_DISPLAY`).
+markers = [
+    "display: needs the built display/ binaries (cargo build --release in display/); Linux on x86-64 only, deselected elsewhere",
+    "display_gpu: needs a Vulkan device as well as the display/ binaries; runs on wh-dws0 under WLX_REQUIRE_DISPLAY=1",
+]

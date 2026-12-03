@@ -3,6 +3,7 @@ the background in the lab's observer, and a calibration turns it into CIE XYZ --
 through the CIE's matrix (A2's Q2), a measured one through its spectra."""
 
 import math
+import re
 from dataclasses import replace
 
 import pytest
@@ -200,3 +201,89 @@ def test_a_record_says_how_its_cone_colors_became_light():
                                                                   HELD_WITHOUT_SPECTRA)
     assert "outside the CIE's definition" in VIA_WITHOUT_SPECTRA
     assert "measured CIE 1931 Y" in HELD_WITHOUT_SPECTRA
+
+
+# --- Each cone color converted once a trial, the matrix inverted once (XC-315) ------------------
+
+
+def test_each_cone_color_converts_once_per_trial(monkeypatch):
+    """**XC-315**: over a trial of the search array (red among green, `DKL` about its gray) whose
+    screen changes three times with the array up -- the array on, a cue in the target's red on beside
+    it, the cue off --
+    resolved as the display process resolves it (`display.Paced` on a display that draws, through
+    `screen.Resolver`), **`cone_xyz` is called once for each distinct light**, two, not once for
+    each object on each change (nineteen); and no conversion inverts the cone matrix again, the
+    calibration having inverted it as it was built."""
+    import importlib.util
+    from pathlib import Path
+
+    from _rig import DIRECT
+    from wl_xcon import display, photometry, screen
+    from wl_xcon.run import Quiet, run_trial
+    from wl_xcon.task import After, Disc, Hide, On, Outcome, Show, State, Stimulus, Trial
+
+    source = Path(__file__).resolve().parents[1] / "tasks" / "visual_search.py"
+    spec = importlib.util.spec_from_file_location("visual_search_for_xc315", source)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    # The cue in the target's own red: a light met again, in another stimulus, is not converted again.
+    cue = Stimulus("cue", at=(0.0, -4.0), looks=Disc(size=0.5, color=module.RED))
+    trial = Trial(start="on", background=module.BACKGROUND, states=[
+        State("on", enter=[Show(module.ARRAY)], go=[On(After(0.05), "cued")]),
+        State("cued", enter=[Show(cue)], go=[On(After(0.05), "uncued")]),
+        State("uncued", enter=[Hide("cue")], go=[On(After(0.05), Outcome.CORRECT)]),
+    ])
+    values = {"set_size": 6, "target_index": 1, "array_eccentricity": 8.0, "array_rotation": 0.0,
+              "target_appearance": Disc(size=1.0, color=module.RED),
+              "distractor_appearance": Disc(size=1.0, color=module.GREEN)}
+    converted, inverted = [], []
+    real_cone_xyz, real_inverse = screen.cone_xyz, photometry._inverse3
+    monkeypatch.setattr(screen, "cone_xyz",
+                        lambda color, *a: converted.append(color) or real_cone_xyz(color, *a))
+    monkeypatch.setattr(photometry, "_inverse3", lambda m: inverted.append(m) or real_inverse(m))
+
+    class Drawing(display.NoOp):
+        wants_screens = True
+
+        def show(self, shown, *, change):
+            assert len(shown.items) == 6 + ("cue" in [i.name for i in shown.items])
+            return super().show(shown, change=change)
+
+    paced = display.Paced(Quiet(), Drawing(display.NoOp.at_period(1 / 240).mode()),
+                          screen.Resolver(trial, DIRECT, SRGB, 1 / 240), values=values)
+    result = run_trial(trial, paced, 1 / 240, values=values)
+
+    assert result.outcome is Outcome.CORRECT
+    assert sorted(converted, key=repr) == sorted([module.RED, module.GREEN], key=repr)
+    assert inverted == []
+
+
+@pytest.mark.filterwarnings("ignore:overflow encountered:RuntimeWarning")
+@pytest.mark.parametrize("radiance, said", [
+    (None, "no inverse"),
+    (1e300, r"computed: the inverse of its 3×3 from CIE XYZ to the cones has a number that is not "
+            r"finite"),
+    (1.7e308, r"computed: its 3×3 from CIE XYZ to the cones has a number that is not finite"),
+])
+def test_a_singular_cone_matrix_is_refused_as_the_calibration_is_built(radiance, said):
+    """**XC-315**: three identical spectra (no light the panel makes tells its cones apart), a
+    red near 1e300 (whose matrix's inverse overflows), or one near the largest float (whose
+    excitations overflow), give a cone matrix with no inverse, or none; it is
+    refused as the calibration is built, into `cones_refused`, with a sentence naming the
+    calibration, and every cone color is then refused with that sentence -- not, as until 2026-11-21,
+    a matrix kept and each conversion failing later on "a 3×3 with no inverse", naming none. Plain
+    colors still check: the calibration itself loads."""
+    # `radiance`, the green's peak: the rest of its band scaled with it.
+    peak = max(SPECTRA.green)
+    same = (SPECTRA.green if radiance is None
+            else tuple(radiance * (r / peak) for r in SPECTRA.green))
+    spectra = Spectra(nm=SPECTRA.nm, red=same, green=same if radiance is None else SPECTRA.green,
+                      blue=same if radiance is None else SPECTRA.blue)
+
+    panel = measured(spectra=spectra, id="panel-7")
+
+    assert panel.cones is None
+    assert "calibration panel-7" in panel.cones_refused
+    assert re.search(said, panel.cones_refused), panel.cones_refused
+    with pytest.raises(ValueError, match="calibration panel-7"):
+        cone_xyz(DKL(l_m=0.05), panel, GRAY)

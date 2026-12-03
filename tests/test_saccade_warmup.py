@@ -25,7 +25,8 @@ from pathlib import Path
 import pytest
 
 import test_popout_search as popout
-from wl_xcon import preflight, service
+from wl_xcon import preflight
+from wl_xcon.geometry import Rig
 from wl_xcon.check import (
     ANSWER_INSIDE_WARMUP, FRAME_PERIOD, LAYOUT, _entries, _sources, answers_inside_warmup,
     blind_frames, check_task, laid_out,
@@ -467,13 +468,15 @@ def test_the_warmup_is_counted_in_the_rigs_frames():
     """**The detector's warm-up is frames, so its length is the frame rate's**: a state waiting on
     a saccade 0.5 s into a trial is 120 frames in at 240 Hz, past the detector's 54, and 30 frames
     in at 60 Hz, before them (0.9 s there), said in that rate. Where no caller names a frame
-    period, the check counts the one every session here runs at (`service.FRAME_PERIOD`). And the
-    warning is one of the checks judged at the values set (`check.LAYOUT`)."""
+    period, the check counts the rig file's own refresh where it names none (`geometry.Rig`'s
+    `refresh_hz`, which `wlx run` and a no-op display run at; since build E a session runs at its
+    display's mode and passes that). And the warning is one of the checks judged at the values set
+    (`check.LAYOUT`)."""
     task = _bare([State("between", go=[On(After(P("wait")), "answer")]),
                   _answer(On(SaccadeTo("far"), Outcome.CORRECT))],
                  "between", [_seconds("wait", 0.5)])
 
-    assert FRAME_PERIOD == service.FRAME_PERIOD
+    assert FRAME_PERIOD == 1 / Rig.__dataclass_fields__["refresh_hz"].default
     assert _warned(check_task(task)) == []
     assert _warned(answers_inside_warmup(task, {}, 1 / 240)) == []
     (slow,) = _warned(answers_inside_warmup(task, None, 1 / 60))
