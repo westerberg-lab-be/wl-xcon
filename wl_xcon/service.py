@@ -131,10 +131,11 @@ from wl_xcon.welfare import Simulated as SimulatedPump
 #: inside `ZmqConsole`'s 5 s receive timeout.
 HOUSEKEEPING_S = 1.0
 
-#: **Seconds the host clock's reading for the open's warning is kept**
-#: (`Service._host_clock_reading`; the lab-time spec §4): an engineering default, chosen, not measured. The idle list follows the
-#: clock within it, and a reading taken through `hostclock.for_warning` -- chrony, bounded by
-#: `hostclock.CHRONY_TIMEOUT_S` -- is taken at most once in it.
+#: **Seconds between readings of the host clock for the open's warning**
+#: (`Service._host_clock_reading`; the lab-time spec §4): an engineering default, chosen, not
+#: measured. A housekeeping pass that finds the reading held this old starts a new one on a thread
+#: of its own (`hostclock.for_warning`: chrony, bounded by `hostclock.CHRONY_TIMEOUT_S`), so the
+#: idle list follows the clock within it and a pass, and no command waits on the read.
 HOST_CLOCK_EVERY_S = 60.0
 
 #: The framework events every session here strobes on paths any session can reach:
@@ -730,9 +731,13 @@ class Service:
         #: The idle frame's warnings and the calendar day they were listed on (the engine B
         #: plan, call 27), or `None` before the first idle frame.
         self._idle_listed: tuple | None = None
-        #: The host clock's reading for the open's warning and the service's wall it was taken
-        #: at (`_host_clock_reading`), or `None` before the first.
-        self._host_clock: tuple | None = None
+        #: **The host clock's reading for the open's warning**, and the service's wall it was
+        #: taken at (`_host_clock_reading`): the first taken here, as `wlx taskd` starts, where
+        #: no command waits on it; each after on `_host_clock_thread`, started by a housekeeping
+        #: pass (`_refresh_host_clock`), which replaces the pair whole once it has read.
+        now = self.wall_now()
+        self._host_clock: tuple = (now, _hostclock.for_warning(now))
+        self._host_clock_thread: threading.Thread | None = None
 
     def wall_now(self) -> float:
         """The service's wall: a test's, or its own `SessionClock`, anchored once."""
@@ -757,15 +762,32 @@ class Service:
                                                   unloaded=bool(refused))
 
     def _host_clock_reading(self) -> _hostclock.Reading:
-        """**The host clock's state, for the open's warning** (the lab-time spec §4): read through
-        `hostclock.for_warning` (chrony, then the kernel, then none; it never raises) and kept for
-        `HOST_CLOCK_EVERY_S` on the service's wall, so the idle list, an open and a run's
-        pre-flight within a minute of each other read one state, and chrony is asked at most
-        once in it."""
-        now = self.wall_now()
-        if self._host_clock is None or now - self._host_clock[0] >= HOST_CLOCK_EVERY_S:
-            self._host_clock = (now, _hostclock.for_warning(now))
+        """**The host clock's state, for the open's warning** (the lab-time spec §4): the latest
+        reading the service holds, **never waiting on one** (the PI's ruling for the drawings,
+        2026-11-25: a Stop or a manual reward is never noticeably delayed by background
+        checking). Between runs it is at most `HOST_CLOCK_EVERY_S` and a pass old
+        (`_refresh_host_clock`); after a long run, the one held until the pass that follows it
+        has read again."""
         return self._host_clock[1]
+
+    def _refresh_host_clock(self) -> None:
+        """**A new reading started, on a thread of its own, once the one held is
+        `HOST_CLOCK_EVERY_S` old** on the service's wall, and none is under way: read through
+        `hostclock.for_warning` (chrony, then the kernel, then none; it never raises), bounded by
+        `hostclock.CHRONY_TIMEOUT_S`, and held once it answers. Called at each housekeeping
+        pass's start, so never in a run, and no command waits on it."""
+        now = self.wall_now()
+        if now - self._host_clock[0] < HOST_CLOCK_EVERY_S:
+            return
+        if self._host_clock_thread is not None and self._host_clock_thread.is_alive():
+            return
+
+        def read() -> None:
+            self._host_clock = (now, _hostclock.for_warning(now))
+
+        self._host_clock_thread = threading.Thread(target=read, name="wlx host clock",
+                                                   daemon=True)
+        self._host_clock_thread.start()
 
     def open_warnings(self, deployment: Deployment) -> list:
         """The warnings an open lists (engine spec §19.3: "at open"): the rig's calibration's,
@@ -790,7 +812,8 @@ class Service:
 
         **Except the host clock's** (the lab-time spec §4): left out of the day's rows and taken
         on every pass from `_host_clock_reading`, so the list follows the clock within
-        `HOST_CLOCK_EVERY_S`, and an open taken from it offers the key the open asks for."""
+        `HOST_CLOCK_EVERY_S` and a pass, and an open taken from it offers the key the open asks
+        for."""
         try:
             today = self._today()
             if self._idle_listed is None or self._idle_listed[0] != today:
@@ -824,7 +847,10 @@ class Service:
     def step(self) -> None:
         """One housekeeping pass: wait for a console (up to `HOUSEKEEPING_S`), stamp a
         mark, take every command waiting, publish one frame -- and then run a run
-        accepted in this pass, finishing an `EndSession` that arrived during it."""
+        accepted in this pass, finishing an `EndSession` that arrived during it. Each pass first
+        starts a new reading of the host clock when one is due, on a thread of its own
+        (`_refresh_host_clock`)."""
+        self._refresh_host_clock()
         mark = self.link.idle(HOUSEKEEPING_S)
         if mark:
             self._mark(mark)

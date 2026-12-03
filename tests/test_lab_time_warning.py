@@ -15,6 +15,7 @@ under test."""
 from __future__ import annotations
 
 import json
+import threading
 import time
 from datetime import date
 from pathlib import Path
@@ -41,7 +42,7 @@ from wl_xcon import hostclock, service as service_module, warnlist
 from wl_xcon.cli import main
 from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.hostclock import Reading
-from wl_xcon.link import CheckRun, Idle, ResumeSession, Telemetry
+from wl_xcon.link import CheckRun, Idle, ManualReward, ResumeSession, Telemetry
 from wl_xcon.service import Service
 
 #: The PI's sentence, which every one of the warning's sentences ends with (spec §4).
@@ -157,10 +158,20 @@ class _Clock:
         return Reading("chrony", self.synchronized, None, None, read_at)
 
 
+def _read(service):
+    """A pass, which starts a new reading of the host clock when one is due; that reading waited
+    for; and the next pass's frame, which holds it."""
+    _step(service)
+    if service._host_clock_thread is not None:
+        service._host_clock_thread.join(5.0)
+    return _step(service)
+
+
 def test_the_idle_list_follows_the_clock_within_a_minute(tmp_path, monkeypatch):
-    """Spec §4: the reading is kept for `HOST_CLOCK_EVERY_S` on the service's wall, and the idle
-    list takes the host-clock entry from it on every pass, while the calibration's rows are still
-    listed once a calendar day (the engine B plan, call 27)."""
+    """Spec §4: the service reads the clock as it starts, and again, on a thread of its own, at
+    the first pass `HOST_CLOCK_EVERY_S` on its wall after its last reading; the idle list takes
+    the host-clock entry from the reading held on every pass, while the calibration's rows are
+    still listed once a calendar day (the engine B plan, call 27)."""
     clock = _Clock()
     monkeypatch.setattr(hostclock, "for_warning", clock)
     listed = []
@@ -178,8 +189,8 @@ def test_the_idle_list_follows_the_clock_within_a_minute(tmp_path, monkeypatch):
     wall.at = WALL + 59.5
     assert _asked(_step(service)) == []
     wall.at = WALL + 60.0
-    rows = _asked(_step(service))
-    assert len(rows) == 1, "listed within a minute"
+    rows = _asked(_read(service))
+    assert len(rows) == 1, "listed within a minute and a pass"
     (row,) = rows
     (entry,) = warnlist.of_host_clock(Reading("chrony", None, None, None, WALL))
     assert (row.code, row.detail, row.accepted_in) == (entry.code, entry.detail, SESSION_KINDS)
@@ -188,7 +199,7 @@ def test_the_idle_list_follows_the_clock_within_a_minute(tmp_path, monkeypatch):
     assert [r.detail for r in _asked(_step(service))] == [entry.detail]
     clock.synchronized = True
     wall.at = WALL + 125.0
-    assert _asked(_step(service)) == []
+    assert _asked(_read(service)) == []
     assert clock.reads == [WALL, WALL + 60.0, WALL + 125.0]
 
     days = {date.fromtimestamp(at) for at in (WALL, WALL + 125.0)}
@@ -198,7 +209,7 @@ def test_the_idle_list_follows_the_clock_within_a_minute(tmp_path, monkeypatch):
 def test_a_state_that_changes_before_the_open_is_asked_again(tmp_path, monkeypatch):
     """Review Focus 4: synchronized as the idle frame lists, unknown by the open (as at boot). The
     open refuses with `_open`'s sentence, naming the host clock; the idle list shows the new state
-    within `HOST_CLOCK_EVERY_S`; the same open sent again accepting what the idle list now offers
+    within `HOST_CLOCK_EVERY_S` and a pass; the same open sent again accepting what the idle list now offers
     opens, the open and the idle list offering one key."""
     clock = _Clock()
     monkeypatch.setattr(hostclock, "for_warning", clock)
@@ -211,6 +222,7 @@ def test_a_state_that_changes_before_the_open_is_asked_again(tmp_path, monkeypat
     accepted = tuple((row.code, row.detail) for row in idle.warnings)
     clock.synchronized = None
     wall.at = WALL + 60.0
+    _read(service)
 
     refused = _step(service, _open(accepted=accepted))
 
@@ -363,3 +375,41 @@ def test_a_demo_prints_and_accepts_it(tmp_path, capsys):
         .splitlines()]
     assert [(r["detail"], r["how"]) for r in rows if r["code"] == "host clock"] == [
         (entry.detail, "open")]
+
+
+# --- no command waits on chrony ------------------------------------------------------------------
+
+
+def test_a_manual_reward_beside_a_pre_flight_never_waits_for_chrony(tmp_path, monkeypatch):
+    """The PI's ruling for the drawings (2026-11-25), applied here: a Stop or a manual reward is
+    never noticeably delayed by background checking. A pre-flight due a new reading of the host
+    clock, chrony stubbed to take `hostclock.CHRONY_TIMEOUT_S`, and a manual reward drained after
+    it in the same pass: the reward is given before chrony answers, the pre-flight taking the
+    reading the service already holds."""
+    folders = _folders(tmp_path)
+    service = _made(folders)
+    _step(service, _open())
+    release, answered = threading.Event(), []
+
+    def slow(read_at):
+        release.wait(hostclock.CHRONY_TIMEOUT_S)
+        answered.append(read_at)
+        return Reading("chrony", True, None, None, read_at)
+
+    monkeypatch.setattr(hostclock, "for_warning", slow)
+    service.wall_clock.at = WALL + 61.0
+    try:
+        frame = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)),
+                      ManualReward(by=BY))
+        given, waited = service.session.welfare.session_total(), list(answered)
+        _step(service)
+    finally:
+        release.set()
+        reader = getattr(service, "_host_clock_thread", None)
+        if reader is not None:
+            reader.join(5.0)
+
+    assert frame.preflight is not None, "the pre-flight was taken in that pass"
+    assert given == pytest.approx(0.05), "the reward was given"
+    assert waited == [], "the pass waited for chrony"
+    assert answered == [WALL + 61.0], "chrony read once, in the background, not again meanwhile"

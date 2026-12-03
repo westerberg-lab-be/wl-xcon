@@ -1337,9 +1337,12 @@ anchored clock again, and records the host clock's synchronization state. **Only
 warning**; a `pair` reads the kernel's `adjtimex(2)` alone, so no Stop or manual reward
 during a run ever waits on a subprocess. **The open warns whenever the host clock is not
 confirmed synchronized**, its state unknown included (`warnlist.HOST_CLOCK`, the PI's
-"Warn for unknown too"): a warning in every kind, never a refusal, read for `wlx taskd`
-through `Service._host_clock_reading`, kept `service.HOST_CLOCK_EVERY_S` on its wall (an
-engineering default) and listed by the idle frame, the open and every run's pre-flight
+"Warn for unknown too"): a warning in every kind, never a refusal. `wlx taskd` reads it as
+it starts and again on a thread of its own once the reading it holds is
+`service.HOST_CLOCK_EVERY_S` old on its wall (an engineering default), so no command waits on
+chrony (the PI's ruling of 2026-11-25: a Stop or a manual reward is never noticeably delayed
+by background checking); the reading held is listed by the idle frame, the open and every run's
+pre-flight
 (`Service.open_warnings`), so a resumed session is asked it with its first run; `wlx run`
 lists it among its own, and `wlx demo` accepts it with the rest the idle frame lists. A
 resumed process is numbered one past the largest on file, and a torn line in either file
