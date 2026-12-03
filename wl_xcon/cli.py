@@ -141,6 +141,52 @@ def _load_task(path: Path) -> Task:
     return _load_task_parts(path).task
 
 
+def _describe(args) -> int:
+    """**`wlx describe LIBRARY --references BIB [--allocation PATH] [--against INDEX]`** (the
+    paradigms design §5.5; its plan's Task 4 and Ruling 10): writes `LIBRARY/tasks/index.json`,
+    the index wl.works reads, and says where. What it could not describe (a file that does not
+    load, a citation key the references do not hold) is left out of the index and printed, one
+    line each, to stderr, and the command exits 1, the index written all the same so the rest of
+    it can be read. A library with no `tasks/`, a references file that is not there or not the
+    lab's format, an earlier index that is not there or not JSON, are each one sentence."""
+    import json
+
+    from wl_xcon.library import INDEX_PATH, BibMalformed, describe, write_index
+
+    library = args.library
+    if not (library / "tasks").is_dir():
+        raise SystemExit(f"refused: {_printable(str(library))} has no tasks/ folder, so it is "
+                         f"not a task library")
+    _require_file(args.references, "--references")
+    _require_file(args.allocation, "--allocation")
+    _require_file(args.against, "--against")
+    earlier = None
+    if args.against is not None:
+        try:
+            earlier = json.loads(args.against.read_text(encoding="utf-8"))
+        except (ValueError, UnicodeDecodeError) as unread:
+            raise SystemExit(f"refused: --against {_printable(str(args.against))} is not an "
+                             f"index: {unread}") from unread
+        if not isinstance(earlier, dict):
+            raise SystemExit(f"refused: --against {_printable(str(args.against))} is not an "
+                             f"index: it holds no JSON object")
+    problems: list[str] = []
+    try:
+        index = describe(library, references=args.references, allocation=args.allocation,
+                         earlier=earlier, problems=problems)
+    except BibMalformed as malformed:
+        raise SystemExit(f"refused: --references {_printable(str(args.references))}: "
+                         f"{malformed}") from malformed
+    written = write_index(library, index)
+    print(f"wrote {_printable(str(written))}")
+    for line in problems:
+        print(_printable(line), file=sys.stderr)
+    if problems:
+        print(f"{len(problems)} thing(s) left out of {INDEX_PATH.as_posix()}: each line above",
+              file=sys.stderr)
+    return 1 if problems else 0
+
+
 def _load_allocation(path: Path | None) -> Allocation:  # noqa: C901
     """Load the allocation a task is checked against.
 
@@ -1405,6 +1451,28 @@ def main(argv: list[str] | None = None) -> int:
     reviewer.add_argument("task", type=Path)
     reviewer.add_argument("--allocation", type=Path, default=None)
 
+    describer = sub.add_parser(
+        "describe",
+        help="write a task library's index, tasks/index.json, which wl.works reads",
+    )
+    describer.add_argument("library", type=Path,
+                           help="the library's root: the folder holding tasks/, as wl-xtasks")
+    describer.add_argument(
+        "--references", type=Path, required=True, metavar="BIB",
+        help="the reference library citation keys resolve from: wl-xcon's "
+        "docs/references/library.bib",
+    )
+    describer.add_argument(
+        "--allocation", type=Path, default=None, metavar="PATH",
+        help="the event-code allocation each task is reviewed against; omitted, the "
+        "provisional one, as wlx review's",
+    )
+    describer.add_argument(
+        "--against", type=Path, default=None, metavar="INDEX",
+        help="the index this one follows, whose retired names it carries and whose names now "
+        "gone it retires; omitted, a first index, nothing retired",
+    )
+
     runner = sub.add_parser("run", help="run a session headless against simulators")
     runner.add_argument("task", type=Path)
     runner.add_argument("--allocation", type=Path, default=None)
@@ -2596,6 +2664,9 @@ def main(argv: list[str] | None = None) -> int:
         allocation = _load_allocation(args.allocation)
         print(render_review(_load_task(args.task), allocation.task_events))
         return 0
+
+    if args.command == "describe":
+        return _describe(args)
 
     _require_file(args.task, "task")
     _require_file(args.allocation, "--allocation")

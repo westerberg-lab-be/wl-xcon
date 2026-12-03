@@ -26,6 +26,12 @@ paradigm, config or designing file is loaded the same way, and a config only aft
 build its path are held to the rule. `offered_configs` is the one rule (the plan's Ruling 5) for the
 configs a rig offers for a task and the ones it refuses at a start.
 
+**The index** (§5.5): `describe` reads the whole library into `tasks/index.json`'s shape, which
+wl.works reads, and `index_text` writes it byte-exact (sorted keys, lists sorted by name, no
+timestamp, no path on this machine). Citation keys resolve from the lab's reference library
+(`read_bib`, `cited`), each with its entry's raw BibTeX; what cannot be described is left out and
+said as one line, never raised.
+
 Between runs, at load, at a pre-flight, at a run's start or end, or once per housekeeping pass;
 never in a frame or a trial. **Not welfare-critical**: nothing here reaches reward, the session's
 clocks or stimulation; a config's refusal of a bounded setting keeps a config away from them, and
@@ -51,10 +57,12 @@ from wl_xcon.link import TEXT_LIMIT
 from wl_xcon.task import NAME_MAX, NAME_MIN, NAME_RULE, Task, _breaks_name_rule, _text_tuple
 
 __all__ = [
-    "LEVELS", "NAME_MAX", "NAME_MIN", "NAME_RULE", "Config", "Declared", "Designing", "LoadedTask",
-    "Paradigm", "PartFailed", "config_version", "declared", "library_root", "load_config",
-    "load_designing", "load_paradigm", "normalise", "offered_configs", "paradigm_version",
-    "part_version", "run_scoped", "scoped_import", "valid_name",
+    "INDEX_PATH", "INDEX_SCHEMA", "LEVELS", "NAME_MAX", "NAME_MIN", "NAME_RULE",
+    "PROVISIONAL_ALLOCATION", "BibMalformed", "Config", "Declared", "Designing", "LoadedTask",
+    "Paradigm", "PartFailed", "cited", "config_version", "declared", "describe", "index_text",
+    "library_root", "load_config", "load_designing", "load_paradigm", "normalise",
+    "offered_configs", "paradigm_version", "part_version", "read_bib", "resolved_reference",
+    "run_scoped", "scoped_import", "valid_name", "write_index",
 ]
 
 #: The version formats (§5.3): a change to what a config's or paradigm's version is computed over
@@ -652,3 +660,533 @@ def offered_configs(root: Path, task: Task, ceilings=frozenset()
             continue
         offered.append(config)
     return tuple(offered), tuple(unread)
+
+
+# --- the reference library (§5.5) -------------------------------------------------------------
+#
+# `docs/references/library.bib`'s format, restated from `tools/check_references.py` (which is a
+# tool, not a module `wl_xcon` can import) and held to it by
+# `test_the_bib_reader_matches_check_references`: the subset of BibTeX this lab writes.
+
+#: `@type{key,` alone on its line.
+_ENTRY_START = re.compile(r"^@(?P<type>[A-Za-z]+)\{(?P<key>[^,\s{}]+),[ \t]*$")
+#: `<indent>field = {value},` on one line; the trailing comma optional.
+_FIELD = re.compile(r"^[ \t]+(?P<name>[a-z][a-z0-9_-]*)[ \t]*=[ \t]*\{(?P<value>.*)\},?[ \t]*$")
+#: The one unbraced value: `month` as one of BibTeX's twelve month macros.
+_MONTH = re.compile(
+    r"^[ \t]+(?P<name>month)[ \t]*=[ \t]*"
+    r"(?P<value>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec),?[ \t]*$"
+)
+
+
+class BibMalformed(ValueError):
+    """A line of the reference library the subset does not allow, or a key given twice. The
+    message starts with its line number."""
+
+
+def _balanced(value: str) -> bool:
+    depth = 0
+    for char in value:
+        depth += {"{": 1, "}": -1}.get(char, 0)
+        if depth < 0:
+            return False
+    return depth == 0
+
+
+def read_bib(path: Path) -> dict[str, dict]:
+    """**The reference library** (§5.5), read as `tools/check_references.py`'s `parse` reads it:
+    each key to `{"type", "fields", "raw"}`, `type` lowercased, `fields` each field's text as
+    written, and **`raw` the entry's own text**, from its `@type{key,` line through the `}` that
+    closes it, joined by newlines with none after, which `describe` publishes as a reference's
+    `bibtex` (wl.works' ask (1), 2026-12-03: its Download needs the type, volume and pages the
+    resolved fields leave out). Refused, as that parser refuses, with `BibMalformed` naming the
+    first line that is not the subset, and also a key given twice, which a citation could not
+    choose between."""
+    entries: dict[str, dict] = {}
+    lines = Path(path).read_text(encoding="utf-8").splitlines()
+    current: tuple[str, str, dict[str, str], int] | None = None
+    for number, line in enumerate(lines, start=1):
+        if current is None:
+            if not line.strip():
+                continue
+            start = _ENTRY_START.match(line)
+            if not start:
+                raise BibMalformed(
+                    f"line {number}: expected `@type{{key,` or a blank line, got {line!r}"
+                )
+            if start["key"] in entries:
+                raise BibMalformed(f"line {number}: the key {start['key']!r} twice")
+            current = (start["type"].lower(), start["key"], {}, number)
+            continue
+        if line.strip() == "}":
+            kind, key, fields, first = current
+            entries[key] = {"type": kind, "fields": fields,
+                            "raw": "\n".join(lines[first - 1:number])}
+            current = None
+            continue
+        found = _FIELD.match(line) or _MONTH.match(line)
+        if not found:
+            raise BibMalformed(
+                f"line {number}: expected `field = {{value}},` or `}}`, got {line!r}"
+            )
+        if not _balanced(found["value"]):
+            raise BibMalformed(f"line {number}: unbalanced braces in {found['name']!r}")
+        if found["name"] in current[2]:
+            raise BibMalformed(
+                f"line {number}: {found['name']!r} given twice in {current[1]!r}"
+            )
+        current[2][found["name"]] = found["value"]
+    if current is not None:
+        raise BibMalformed(f"line {current[3]}: entry {current[1]!r} is never closed with `}}`")
+    return entries
+
+
+#: Where an entry's venue is, the first of these it gives: a journal; a book's title, for a
+#: chapter or a paper in proceedings; a report's institution; a publisher; how a web page or a
+#: standard was published.
+_VENUES = ("journal", "booktitle", "institution", "publisher", "howpublished")
+
+
+def _authors(text: str) -> list[str]:
+    """BibTeX's names, split at each ` and ` outside braces, each as the library writes it: a
+    corporate author in braces (`{CIE}`) is one name, braces kept."""
+    names: list[str] = []
+    depth, start = 0, 0
+    for at, char in enumerate(text):
+        depth += {"{": 1, "}": -1}.get(char, 0)
+        if depth == 0 and text.startswith(" and ", at):
+            names.append(text[start:at])
+            start = at + len(" and ")
+    names.append(text[start:])
+    return [name.strip() for name in names if name.strip()]
+
+
+def resolved_reference(key: str, entry: dict) -> dict:
+    """**One cited key as the index writes it** (§5.5; wl.works' ask (1), 2026-12-03): `key`;
+    `authors`, each name as written; `year`, `title` and `venue` (`_VENUES`'s first) as the
+    library writes them, LaTeX braces and accents kept; `doi` only when the entry has one; and
+    `bibtex`, the entry's own text (`read_bib`'s `raw`)."""
+    fields = entry["fields"]
+    reference = {
+        "key": key,
+        "authors": _authors(fields.get("author", "")),
+        "year": fields.get("year", ""),
+        "title": fields.get("title", ""),
+        "venue": next((fields[name] for name in _VENUES if fields.get(name)), ""),
+        "bibtex": entry["raw"],
+    }
+    if fields.get("doi"):
+        reference["doi"] = fields["doi"]
+    return reference
+
+
+# --- citations (§5.5) -------------------------------------------------------------------------
+#
+# Pandoc's citations, read as `tests/test_references.py`'s `citations` reads the lab's documents
+# (ADR-0010), and held to it by `test_citations_are_read_as_test_references_reads_them`: a key in
+# brackets at any depth (`[@key]`, `[see @a; @b, p. 3]`), Pandoc's author-in-text form and anything
+# shaped like this library's keys outside them, the braced form anywhere; never in code.
+
+_CODE_FENCE = re.compile(r"^[ \t]*(`{3,}|~{3,})")
+_CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(?:(?!\n[ \t]*\n).)+?(?<!`)\1(?!`)", re.DOTALL)
+_TOKENS = re.compile(r"\[|\]|\n[ \t]*\n|@")
+_PANDOC_KEY = re.compile(r"[A-Za-z0-9_](?:[A-Za-z0-9_]|[:.#$%&+?<>~/-](?=[A-Za-z0-9_]))*")
+_LIBRARY_SHAPED = re.compile(r"[a-z0-9]+[0-9]{4}[a-z]+(?![A-Za-z0-9_])")
+_BRACED_KEY = re.compile(r"\{([^{}\s]*)\}")
+
+
+def _prose(text: str) -> str:
+    """`text` with fenced code blocks and code spans blanked, newlines kept."""
+    lines, fence = [], None
+    for line in text.split("\n"):
+        opening = _CODE_FENCE.match(line)
+        if fence is None and opening:
+            fence = opening[1]
+            lines.append("")
+        elif fence is not None:
+            closing = line.strip()
+            if closing and set(closing) == {fence[0]} and len(closing) >= len(fence):
+                fence = None
+            lines.append("")
+        else:
+            lines.append(line)
+    return _CODE_SPAN.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), "\n".join(lines))
+
+
+def cited(text: str) -> list[str]:
+    """**Every citation key in `text`'s prose, in first-cited order, each once** (§5.5): what a
+    task's docstring, a paradigm's text or a config's purpose and docstring cite. Read as the lab's
+    documents are read (`tests/test_references.py`'s `citations`)."""
+    text = _prose(text)
+    found: list[str] = []
+    depth = 0
+    for token in _TOKENS.finditer(text):
+        if token[0] == "[":
+            depth += 1
+        elif token[0] == "]":
+            depth = max(0, depth - 1)
+        elif token[0] != "@":
+            depth = 0
+        else:
+            at = token.start()
+            start = at - 1 if depth and at and text[at - 1] == "-" else at
+            before = text[start - 1] if start else " "
+            in_word = before.isalnum() or before in "_.@"
+            if depth:
+                starts_word = not in_word
+                bare = starts_word and _PANDOC_KEY.match(text, at + 1) or None
+            else:
+                bare = None if in_word else _LIBRARY_SHAPED.match(text, at + 1)
+            braced = None if in_word else _BRACED_KEY.match(text, at + 1)
+            key = (braced[1] if braced and (not depth or starts_word)
+                   else bare[0] if bare else None)
+            if key is not None and key not in found:
+                found.append(key)
+    return found
+
+
+# --- the index (§5.5) -------------------------------------------------------------------------
+
+#: The index's first published shape; wl.works publishes its JSON Schema (task-pages spec §2).
+INDEX_SCHEMA = 1
+#: Where `wlx describe` writes the index, under the library's root.
+INDEX_PATH = Path("tasks") / "index.json"
+#: `allocation` when none is given: the provisional one, `codes.PROVISIONAL`, as `wlx review`'s.
+PROVISIONAL_ALLOCATION = "provisional"
+
+
+class _Problems:
+    """What `describe` met and left out, each one line led by the file it concerns."""
+
+    def __init__(self, bib: dict[str, dict]) -> None:
+        self.bib = bib
+        self.lines: list[str] = []
+
+    def references(self, file: str, texts: list[tuple[str, str]]) -> list[dict]:
+        """The references `texts` (each a field's name and its text) cite, resolved, sorted by
+        key; a key the library does not hold is left out and is one line, naming `file`, the
+        field and the key."""
+        keys: list[str] = []
+        for where, text in texts:
+            for key in cited(text):
+                if key not in self.bib:
+                    self.lines.append(f"{file}: its {where} cites @{key}, which the reference "
+                                      f"library does not hold")
+                elif key not in keys:
+                    keys.append(key)
+        return [resolved_reference(key, self.bib[key]) for key in sorted(keys)]
+
+
+def _documents(documents: tuple[str, ...]) -> list[dict]:
+    """Each `"<repository>:<path>"` as `{repository, path}`, split on its first colon."""
+    return [dict(zip(("repository", "path"), document.split(":", 1))) for document in documents]
+
+
+def _docstring(path: Path) -> str:
+    """The module docstring of `path`, read by the parser (never run), cleaned as `inspect`
+    cleans one; `""` where it has none."""
+    return ast.get_docstring(ast.parse(Path(path).read_bytes(), filename=str(path))) or ""
+
+
+def _summary_and_description(docstring: str) -> tuple[str, str]:
+    """A task's `summary`, its docstring's first paragraph on one line, and its `description`, the
+    paragraphs after it as written (wl.works' task-pages spec §2: the summary is the docstring's
+    first line, a line which the lab's docstrings wrap)."""
+    first, *after = re.split(r"\n[ \t]*\n", docstring, maxsplit=1)
+    rest = after[0] if after else ""
+    summary = " ".join(line.strip() for line in first.splitlines() if line.strip())
+    return summary, re.sub(r"^(?:[ \t]*\n)+", "", rest).rstrip()
+
+
+def _record_form(value: object) -> object:
+    """A setting's start or choice as the record writes it (`record._written`): a number or a
+    word as itself, a polar position or an appearance as plain data."""
+    from wl_xcon.record import _written
+
+    return json.loads(json.dumps(value, default=_written, sort_keys=True, ensure_ascii=True))
+
+
+def _bound(value: object) -> object:
+    """A setting's bound as a finite number, or `None` where it has none (or none JSON holds)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        return value if math.isfinite(value) else None
+    except OverflowError:
+        return None
+
+
+def _settings(task: Task) -> list[dict]:
+    """Each of the task's settings (`Task.params`, its own order, the console's): name, plain name
+    (`label`), help, unit, start, and its range or its choices."""
+    return [{"name": param.name, "label": param.label, "help": param.help, "unit": param.unit,
+             "start": _record_form(param.start), "low": _bound(param.low),
+             "high": _bound(param.high), "choices": [_record_form(c) for c in param.choices]}
+            for param in task.params]
+
+
+def _event_codes(task: Task, names: dict) -> list[dict]:
+    """Each code the task strobes (a `Mark`), with its event's name in the allocation (`""` where
+    it gives none) and each structure and state that strobes it, once each, by code."""
+    from wl_xcon.task import Mark, actions_of
+
+    found = {(action.code, name, state)
+             for name, structure in task.structures.items()
+             for state, action in actions_of(structure) if isinstance(action, Mark)}
+    return [{"code": code, "name": names.get(code, "") if isinstance(names.get(code), str) else "",
+             "structure": structure, "state": state}
+            for code, structure, state in sorted(found)]
+
+
+def _structure(task: Task) -> dict:
+    """The task's structures, its default named: each one's start and its states in declared
+    order, each state's transitions in the order they are tried, each said as the review says its
+    guard (`review._guard_label`) and going `to` a state or ending in an `outcome`."""
+    from wl_xcon.review import _guard_label
+    from wl_xcon.task import Outcome
+
+    def transition(edge) -> dict:
+        said = {"when": _guard_label(edge.guard)}
+        if isinstance(edge.to, Outcome):
+            said["outcome"] = edge.to.value
+        else:
+            said["to"] = edge.to
+        return said
+
+    return {"default": task.default, "structures": {
+        name: {"start": trial.start, "states": [
+            {"name": state.name, "unbounded": state.unbounded,
+             "transitions": [transition(edge) for edge in state.go]}
+            for state in trial.states]}
+        for name, trial in task.structures.items()}}
+
+
+def _allocation(path: Path | None) -> tuple[object, str]:
+    """The allocation `wlx review` would load from `path`, and its name in the index: `provisional`
+    when none is given, else `"sha256:"` and the hex digest of what it allocates (each task event's
+    code and name, each outcome's marker), so a copy at another path is the same allocation and a
+    change to it is not."""
+    from wl_xcon import cli
+    from wl_xcon.declarations import canonical
+
+    allocation = cli._load_allocation(path)
+    if path is None:
+        return allocation, PROVISIONAL_ALLOCATION
+    outcomes = sorted(([canonical(outcome), marker] for outcome, marker
+                       in allocation.outcomes.items()), key=lambda pair: json.dumps(pair))
+    return allocation, _sha256({"task_events": {str(code): name for code, name
+                                                in allocation.task_events.items()},
+                                "outcomes": outcomes})
+
+
+def _is_task_file(path: Path) -> bool:
+    """Whether `path` makes a module-level `Task(...)` call (the plan's Ruling 4): `tasks/` may hold
+    files that are no task. Raises `SyntaxError` for a file that does not parse."""
+    return bool(_module_level_calls(ast.parse(path.read_bytes(), filename=str(path)), "Task"))
+
+
+def _relative(path: Path, root: Path) -> str:
+    return path.relative_to(root).as_posix()
+
+
+def _said(stopped: SystemExit, path: Path, file: str) -> str:
+    """A loader's refusal as a problem line, led by `file` and naming no path on this machine."""
+    text = str(stopped.code)
+    for shown in (str(path), str(path.resolve())):
+        text = text.replace(shown, file)
+    return text if text.startswith(file) else f"{file}: {text}"
+
+
+def _paradigm_entry(root: Path, path: Path, problems: _Problems) -> dict | None:
+    file = _relative(path, root)
+    try:
+        paradigm = load_paradigm(path)
+    except SystemExit as stopped:
+        problems.lines.append(_said(stopped, path, file))
+        return None
+    return {
+        "name": paradigm.name, "title": paradigm.title, "summary": paradigm.summary,
+        "description": paradigm.description, "knowledge": paradigm.knowledge,
+        "designConsiderations": paradigm.design_considerations,
+        "references": problems.references(file, [
+            ("summary", paradigm.summary), ("description", paradigm.description),
+            ("knowledge", paradigm.knowledge),
+            ("design_considerations", paradigm.design_considerations)]),
+        "designedBy": list(paradigm.designed_by),
+        "designDocuments": _documents(paradigm.design_documents),
+        "version": paradigm_version(paradigm), "file": file,
+    }
+
+
+def _config_entries(root: Path, task_name: str, problems: _Problems) -> list[dict]:
+    """Each config in `tasks/<task_name>/`, by name (its file's stem, which a config's name is, and
+    which sorts as its path does: `.` sorts before every character a name holds); one that does not
+    load is a problem line."""
+    folder = root / "tasks" / task_name
+    entries: list[dict] = []
+    for path in sorted(folder.glob("*.py")) if task_name and folder.is_dir() else []:
+        file = _relative(path, root)
+        try:
+            config = load_config(root, task_name, path.stem)
+            docstring = _docstring(path)
+        except SystemExit as stopped:
+            problems.lines.append(_said(stopped, path, file))
+            continue
+        entries.append({
+            "name": config.name, "title": config.title,
+            "designedBy": list(config.designed_by), "purpose": config.purpose,
+            "references": problems.references(file, [("purpose", config.purpose),
+                                                     ("docstring", docstring)]),
+            "version": config_version(config), "file": file,
+            # As the run receives them (`link._setting`), as `config_version` writes them.
+            "settings": {key: value if isinstance(value, str) else float(value)
+                         for key, value in config.settings.items()},
+        })
+    return entries
+
+
+def _task_entry(root: Path, path: Path, allocation, allocation_name: str,
+                problems: _Problems) -> dict | None:
+    """One task's entry (§5.5; wl.works' task-pages spec §2), or `None` and a problem line where
+    the file does not parse, does not load or cannot be hashed. A file making no `Task(...)` call
+    is no task and no problem."""
+    from wl_xcon import cli
+    from wl_xcon.declarations import content_hash
+    from wl_xcon.review import render_task
+
+    file = _relative(path, root)
+    try:
+        if not _is_task_file(path):
+            return None
+        loaded = cli._load_task_parts(path)
+        task = loaded.task
+        version = content_hash(task)
+        docstring = _docstring(path)
+    except SyntaxError as unparsed:
+        problems.lines.append(f"{file}: it does not parse: {unparsed.msg} (line "
+                              f"{unparsed.lineno})")
+        return None
+    except SystemExit as stopped:
+        problems.lines.append(_said(stopped, path, file))
+        return None
+    except (TypeError, ValueError) as unhashed:
+        problems.lines.append(f"{file}: its content cannot be hashed: {unhashed}")
+        return None
+    summary, description = _summary_and_description(docstring)
+    entry = {
+        "name": task.name, "title": task.title, "summary": summary,
+        "description": description,
+        "references": problems.references(file, [("docstring", docstring)]),
+        "designedBy": list(task.designed_by),
+        "designDocuments": _documents(task.design_documents),
+        "paradigm": {"home": task.home, "alsoIn": sorted(task.also_in)},
+        "version": version,
+        "review": render_task(task, allocation.task_events),
+        "settings": _settings(task),
+        "eventCodes": _event_codes(task, allocation.task_events),
+        "structure": _structure(task),
+        "allocation": allocation_name,
+        "file": file,
+        "parts": [{"name": name, "version": loaded.parts[name]} for name in sorted(loaded.parts)],
+        "configs": _config_entries(root, task.name, problems),
+    }
+    if task.code:
+        entry["taskCode"] = task.code
+    return entry
+
+
+def _designing_entry(entry: Designing) -> dict:
+    said = {"level": entry.level, "name": entry.name, "title": entry.title,
+            "designedBy": list(entry.designed_by),
+            "designDocuments": _documents(entry.design_documents)}
+    if entry.level == "config":
+        said["task"] = entry.task
+    if entry.level == "task":
+        said["home"] = entry.home
+        if entry.also_in:
+            said["alsoIn"] = sorted(entry.also_in)
+    return said
+
+
+def _live(index: dict) -> list[dict]:
+    """Every name `index` lists live, as a `retired` entry would name it."""
+    named: list[dict] = [{"level": "paradigm", "name": p.get("name", "")}
+                         for p in index.get("paradigms", ())]
+    for task in index.get("tasks", ()):
+        named.append({"level": "task", "name": task.get("name", "")})
+        named.extend({"level": "config", "name": config.get("name", ""),
+                      "task": task.get("name", "")} for config in task.get("configs", ()))
+    return [entry for entry in named if entry["name"]]
+
+
+def _order(entry: dict) -> tuple:
+    return entry.get("name", ""), entry.get("level", ""), entry.get("task", "")
+
+
+def _retired(earlier: dict | None, index: dict) -> list[dict]:
+    """The earlier index's `retired`, each entry kept, and each name it listed live that this one
+    does not: `{level, name}`, a config's `task` beside, each once, by name."""
+    if not earlier:
+        return []
+    live = _live(index)
+    kept: list[dict] = []
+    for entry in [*earlier.get("retired", ()), *_live(earlier)]:
+        entry = {key: entry[key] for key in ("level", "name", "task") if key in entry}
+        if entry not in kept and (entry in earlier.get("retired", ()) or entry not in live):
+            kept.append(entry)
+    return sorted(kept, key=_order)
+
+
+def describe(root: Path, *, references: Path, allocation: Path | None, earlier: dict | None,
+             problems: list[str] | None = None) -> dict:
+    """**The library's index** (the paradigms design §5.5), as `tasks/index.json` holds it: `schema`
+    1; `paradigms`, each `paradigms/*.py`; `tasks`, each `tasks/*.py` that makes a `Task(...)` call,
+    with the fields wl.works' task-pages spec §2 fixes, its paradigms, file, parts and configs;
+    `designing`, `designing.py`'s entries; and `retired`, carried from `earlier` (the index this one
+    follows; `None` for a first). **Every list is sorted by name** (references by key, event codes
+    by code); the order a structure's states and a setting's choices are declared in is kept, as it
+    means something. Citation keys resolve from `references` (`read_bib`).
+
+    **What cannot be described is left out, never raised**: a file that does not parse or load, a
+    task that cannot be hashed, a citation key the library does not hold, each one line in
+    `problems` (when given), sorted, led by the file it concerns and naming no path on this
+    machine, so `wlx describe --check` says each (the plan's Task 5). Loads every file afresh;
+    between runs, never on a rig's trial path."""
+    root = Path(root)
+    found = _Problems(read_bib(references))
+    loaded_allocation, allocation_name = _allocation(allocation)
+    paradigms = [entry for path in sorted((root / "paradigms").glob("*.py"))
+                 if (entry := _paradigm_entry(root, path, found)) is not None]
+    tasks = [entry for path in sorted((root / "tasks").glob("*.py"))
+             if (entry := _task_entry(root, path, loaded_allocation, allocation_name,
+                                      found)) is not None]
+    try:
+        designing = [_designing_entry(entry) for entry in load_designing(root)]
+    except SystemExit as stopped:
+        found.lines.append(_said(stopped, root / "designing.py", "designing.py"))
+        designing = []
+    index = {
+        "schema": INDEX_SCHEMA,
+        # By name: a paradigm's name is its file's stem (`load_paradigm`), sorted as its path is.
+        "paradigms": paradigms,
+        "tasks": sorted(tasks, key=lambda task: (task["name"], task["file"])),
+        "designing": sorted(designing, key=_order),
+    }
+    index["retired"] = _retired(earlier, index)
+    if problems is not None:
+        problems.extend(sorted(found.lines))
+    return index
+
+
+def index_text(index: dict) -> str:
+    """**The index as its file holds it** (§5.5): JSON with sorted keys, a two-space indent and
+    only ASCII, and one final newline, so two writes of one library are the same bytes and CI's
+    comparison is exact. `describe` sorts every list."""
+    return json.dumps(index, sort_keys=True, indent=2, ensure_ascii=True) + "\n"
+
+
+def write_index(root: Path, index: dict) -> Path:
+    """Write `index` to `<root>/tasks/index.json` (`index_text`) and return its path."""
+    path = Path(root) / INDEX_PATH
+    path.write_text(index_text(index), encoding="ascii")
+    return path

@@ -93,9 +93,20 @@ or a bytecode cache; `cli._load_task_parts` returns the task with each part's ve
 (`LoadedTask`), `cli._load_task` the task alone, and a part that does not load is one sentence the
 pre-flight's task checks item fails with. `load_paradigm`, `load_config` (both names held to the
 rule before a path is built) and `load_designing` read the rest the same way, and `offered_configs`
-is the one rule for the configs a rig offers and refuses (the plan's Ruling 5). Between runs, never
-in a trial. **Not welfare-critical**: nothing it returns reaches reward, the session's clocks or
-stimulation.
+is the one rule for the configs a rig offers and refuses (the plan's Ruling 5). **It writes the
+library's index (§5.5; Task 4)**: `wlx describe LIBRARY --references BIB [--allocation PATH]
+[--against INDEX]` writes `LIBRARY/tasks/index.json`, which wl.works reads (`describe`,
+`index_text`, `write_index`): `schema` 1, the paradigms, each task with the fields wl.works'
+task-pages spec §2 fixes (its review as `render_task` writes it, its settings, event codes and
+structures) and its paradigms, file, parts and configs, the `designing` entries and the `retired`
+names carried from the earlier index; sorted keys, lists sorted by name, no timestamp and no path
+on the machine that wrote it, so two writes are the same bytes. Citation keys in a task's
+docstring, a paradigm's text and a config's purpose and docstring resolve from wl-xcon's
+`docs/references/library.bib` (`read_bib`, held to `tools/check_references.py`'s parser; `cited`,
+to `tests/test_references.py`'s reading), each with its key and its entry's raw BibTeX; a key the
+library does not hold, and a file that does not load, is left out and said as one line. Between
+runs, never in a trial. **Not welfare-critical**: nothing it returns reaches reward, the session's
+clocks or stimulation.
 
 **`wl_xcon/drawings.py` describes a task for the console's setting drawings** (the setting drawings
 design, 2026-11-20, §5.1-§5.3; its build's Task 4, 2026-11-24): a pure module of `taskd`'s side,
