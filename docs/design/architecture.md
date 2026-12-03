@@ -138,7 +138,14 @@ config's, else the task's start, in the record's form), null with no config, and
 levels, each `trial_starts.jsonl` line and `/health`'s task reading name the declared task, the
 previous-session lookup (`resume._last`) finds a new row by it and an older row by its file name,
 and a run going on from a stopped one offers that run's config to preselect
-(`Preflight.continues_config`). Between runs, never in a trial. **Not welfare-critical**: nothing it returns reaches reward, the session's
+(`Preflight.continues_config`). **The page shows them (§5.8; Task 9)**: the task picker names
+each offered file by its title and declared name and still sends the file name; a **Config** select
+beside Plan offers *None: the task's own starting values* first, then each offered config by title,
+with the configs left out said in one quiet line under the bar; a config picked puts its settings
+into the next run's starting values on the Task parameters tab, each editable and marked *changed
+from <title>* while it differs from the config's, takes the pre-flight again with them, and a start
+sends them as `StartRun.values` with the config's name (none for None); a continued run's recorded
+config is preselected once. Between runs, never in a trial. **Not welfare-critical**: nothing it returns reaches reward, the session's
 clocks or stimulation.
 
 **`wl_xcon/drawings.py` describes a task for the console's setting drawings** (the setting drawings

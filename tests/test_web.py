@@ -62,6 +62,10 @@ from wl_xcon.web import (
     _clock_time,
     CONTROLS_AT_THE_BOX,
     CONTROLS_ELSEWHERE,
+    CHANGED_FROM,
+    CONFIGS_UNREAD,
+    NO_CONFIG,
+    START_VALUES_SAID,
     APPLY_ALL_LIMIT,
     END_CONFIRM,
     FONTS,
@@ -2154,6 +2158,128 @@ def test_the_task_chooser_offers_what_wlx_taskd_offers_and_says_when_there_is_no
     assert fragments(None, view())["task-sel"] == '<option value="">no task offered</option>'
 
 
+# --- the paradigms build's Task 9: titles, the Config select, the changed-from mark -------------
+
+#: The offered tasks as the rig reads them (`offered_titles`, each `(file, name, title)`): one with a
+#: title and a name, one with a name alone, one with a title and no name the rule allows, one with
+#: neither, and one whose words must be escaped.
+_TITLED = (("popout_search.py", "popout_search", "Pop-out search"),
+           ("saccade.py", "saccade", ""), ("odd.py", "", "Odd <one>"), ("bare.py", "", ""))
+_CONFIGS = (
+    link.ConfigRow("standard", "Standard", "the usual day", "sha256:1",
+                   {"fix_hold": 0.5, "target_x": 10.0, "look": "Ring", "set_size": 8}),
+    link.ConfigRow("easy_start", "", "", "sha256:2", {"fix_hold": 0.25}),
+)
+
+
+def _configured(**over):
+    return replace(PREFLIGHT, configs=_CONFIGS, **over)
+
+
+def test_the_task_picker_names_each_task_by_its_title_and_declared_name_and_sends_its_file():
+    """The paradigms design §5.8: each offered task's title with its declared name beside it, a
+    file declaring none by its file name alone; the value sent stays the file name, in a session's
+    frame and in the idle one alike, escaped."""
+    offered = tuple(row[0] for row in _TITLED)
+    shown = fragments(_between(offered_tasks=offered, offered_titles=_TITLED), view())["task-sel"]
+    idle_shown = fragments(idle(offered_tasks=offered, offered_titles=_TITLED), view())["task-sel"]
+
+    assert shown == (
+        '<option value="popout_search.py">Pop-out search · popout_search</option>'
+        '<option value="saccade.py">saccade</option>'
+        '<option value="odd.py">Odd &lt;one&gt; · odd.py</option>'
+        '<option value="bare.py">bare.py</option>')
+    assert idle_shown == shown
+    # A frame from a rig that reads no titles names each by its file, as before.
+    assert fragments(_between(offered_tasks=offered), view())["task-sel"] == "".join(
+        f'<option value="{name}">{name}</option>' for name in offered)
+
+
+def test_the_config_select_offers_none_first_then_each_config_by_its_title():
+    """§5.8: first *None: the task's own starting values*, then each config the pre-flight offers,
+    by its title (its name where it declares none), its value its name, each naming its task; the
+    one the continued run recorded marked to be preselected; None alone with no pre-flight."""
+    none_alone = f'<option value="">{NO_CONFIG}</option>'.replace("'", "&#x27;")
+
+    assert NO_CONFIG == "None: the task's own starting values"
+    assert fragments(_between(), view())["config-sel"] == none_alone
+    assert fragments(idle(), view())["config-sel"] == none_alone
+    assert fragments(None, view())["config-sel"] == none_alone
+    assert fragments(_between(preflight=_configured()), view())["config-sel"] == (
+        '<option value="" data-for="fixation_detection.py">None: the task&#x27;s own starting '
+        'values</option><option value="standard" data-for="fixation_detection.py">Standard'
+        '</option><option value="easy_start" data-for="fixation_detection.py">easy_start</option>')
+    continued = fragments(_between(preflight=_configured(continues_config="easy_start")),
+                          view())["config-sel"]
+    assert '<option value="easy_start" data-for="fixation_detection.py" data-continues>' in continued
+    assert continued.count("data-continues") == 1
+    # A config the continued run recorded and no longer offered is marked nowhere.
+    gone = fragments(_between(preflight=_configured(continues_config="retired")), view())
+    assert "data-continues" not in gone["config-sel"]
+
+
+def test_the_configs_left_out_are_said_in_one_quiet_line_and_nothing_when_none_is():
+    unread = ("tasks/popout_search/fast.py: it names fix_holdd, which the task does not declare",
+              "tasks/popout_search/<x>.py: it does not load")
+
+    said = fragments(_between(preflight=_configured(configs_unread=unread)), view())["config-unread"]
+
+    assert said == (f'<span class="k">{CONFIGS_UNREAD}</span> ' + "; ".join(
+        html.escape(line, quote=True) for line in unread))
+    assert fragments(_between(preflight=_configured()), view())["config-unread"] == ""
+    assert fragments(idle(), view())["config-unread"] == ""
+    document = page(fragments(_between(), view()), stale_after_s=30.0, nonce="n0nce")
+    assert '<div class="cfgnote" id="config-unread" role="status"></div>' in document
+
+
+def test_each_configs_values_are_a_hidden_block_of_editable_starting_values():
+    """§5.8: a config's settings, each the next run's starting value in a field a person may edit,
+    as the config gives it (a whole number with no point, any other number in full, a word as it
+    is), its *changed from <title>* mark hidden until the field differs; one block per config,
+    hidden until the page's script shows the one picked; nothing with no config offered."""
+    shown = fragments(_between(preflight=_configured()), view())["start-values"]
+
+    blocks = re.findall(r'<div class="cfg" data-config="([a-z_]+)" data-for="fixation_detection\.py" '
+                        r"hidden>", shown)
+    fields = re.findall(r'data-start-value="([a-z_]+)" data-kind="([a-z]+)" '
+                        r'data-config-value="([^"]*)" value="([^"]*)"', shown)
+    assert blocks == ["standard", "easy_start"]
+    assert fields == [("fix_hold", "number", "0.5", "0.5"), ("target_x", "number", "10", "10"),
+                      ("look", "word", "Ring", "Ring"), ("set_size", "number", "8", "8"),
+                      ("fix_hold", "number", "0.25", "0.25")]
+    assert shown.count(f'<span class="chg" hidden>{CHANGED_FROM} Standard</span>') == 4
+    assert shown.count(f'<span class="chg" hidden>{CHANGED_FROM} easy_start</span>') == 1
+    assert '<b>Standard</b> <span class="cfgp">· the usual day</span>' in shown
+    assert fragments(_between(preflight=PREFLIGHT), view())["start-values"] == ""
+    assert fragments(_between(), view())["start-values"] == ""
+    assert fragments(idle(), view())["start-values"] == ""
+    # Away from the box, each field is greyed, as every form is.
+    away = fragments(_between(preflight=_configured()), view(can_write=False))["start-values"]
+    assert away.count("data-start-value=") == away.count(" disabled") == 5
+
+
+def test_the_config_select_sits_beside_plan_and_the_values_on_the_task_parameters_tab():
+    document = page(fragments(_between(preflight=_configured()), view()), stale_after_s=30.0,
+                    nonce="n0nce")
+    lan = page(fragments(_between(preflight=_configured()), view(can_write=False)),
+               stale_after_s=30.0, nonce="n0nce")
+    box = page(fragments(_between(preflight=_configured()), view()), stale_after_s=30.0,
+               nonce="n0nce", can_write=True)
+
+    assert re.search(r'id="config-sel" aria-label="config">', box)
+    assert ('<label class="tsel" for="config-sel"><span class="k">Config</span><select '
+            'id="config-sel" aria-label="config"') in document
+    assert (document.index('id="plan-sel"') < document.index('id="config-sel"')
+            < document.index('id="run-trials"'))
+    assert re.search(r'<section class="panel glass" id="start-pane" [^>]*hidden>', document)
+    assert document.index('id="tp-task"') < document.index('id="start-pane"') < document.index(
+        'id="params"')
+    assert html.escape(START_VALUES_SAID, quote=True) in document
+    assert re.search(r'id="config-sel"[^>]* disabled', lan)
+    assert FRAGMENT_IDS.index("plan-sel") < FRAGMENT_IDS.index("config-sel") < FRAGMENT_IDS.index(
+        "config-unread") < FRAGMENT_IDS.index("pf-pill")
+
+
 @pytest.mark.parametrize(
     ("preflight", "tone", "said"),
     [
@@ -2816,16 +2942,20 @@ def test_start_sends_the_task_whose_preflight_is_shown_and_only_while_it_is_chos
     assert 'var plan = button ? (button.getAttribute("data-plan") || null) : null;' in start
     assert "if (!task || task !== chosenTask() || plan !== chosenPlan()) {" in start
     assert "if (!Number.isInteger(trials) || trials < 1) {" in start
+    # Since the paradigms build's Task 9 the run's values are the config's picked, as edited, under
+    # the start's own picks, and the config is named only when one is (the browser tests run it).
     assert (
-        'post({ kind: "start", task: task, values: start.values, trials: trials,\n'
-        '           acknowledged: acknowledged, plan: plan, start_block: start.block });'
+        'var request = { kind: "start", task: task, values: Object.assign({}, configured.values, '
+        'start.values),\n                    trials: trials, acknowledged: acknowledged, plan: plan, '
+        'start_block: start.block };'
     ) in start
+    assert "if (config) { request.config = config; }" in start
     assert start.index("var start = runStart();") < start.index("post(")
     # The check sends the stage picked too (the pop-out search build's Task 7), its task checks
     # judging a start there; a pre-flight for another task or plan forgets it.
     take = _function("takePreflight")
-    assert ('post({ kind: "check", task: task, values: {}, plan: chosenPlan(), '
-            "start_block: stage || null });") in take
+    assert ('post({ kind: "check", task: task, values: configured.values, plan: chosenPlan(),\n'
+            "           start_block: stage || null });") in take
     assert "var stage = pickedStage();" in take and "if (stage === undefined) { picked = {}; }" in take
     picked = _function("pickedStage")
     assert ("if (!button || button.getAttribute(\"data-task\") !== chosenTask() ||\n"

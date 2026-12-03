@@ -11887,3 +11887,378 @@ def test_the_longest_names_are_never_cut_or_overlapping(rig):
     # The note under the demo box names `--demo-root` and `--subjects`: each kept on one line.
     measured(("#dlg-new", "#dlg-new .dialog", "#dn-subject"), (_CHOSEN_SHOWN, [shown, True]),
              (_FLAGS_BROKEN, [2, []]))
+
+
+# --- the paradigms build's Task 9: titles, the Config select, the changed-from mark -------------
+
+#: The offered tasks' titles as the rig reads them (`offered_titles`, `(file, name, title)`): one
+#: titled and named, one declaring neither.
+_TITLES = (("planned.py", "planned", "Planned search"), ("fixation_detection.py", "", ""))
+#: **The longest fixture title** the polish test measures (the Config select's widest option is
+#: still *None*'s sentence, `web.NO_CONFIG`, which every rig offers).
+LONGEST_CONFIG_TITLE = "A gentle start for a new animal"
+
+
+def _offered_configs():
+    from wl_xcon.link import ConfigRow
+
+    return (
+        ConfigRow("standard", "Standard", "the pop-out as designed", "sha256:1",
+                  {"fix_hold": 0.5, "target_x": 10.0, "look": "Ring"}),
+        ConfigRow("gentle_start", LONGEST_CONFIG_TITLE, "for an animal's first weeks with the task",
+                  "sha256:2", {"fix_hold": 0.25, "fade_in_step": 0.05}),
+    )
+
+
+def _configs_of(taken="train", *, preflight=None, **over):
+    """A between-runs frame offering the one task, its pre-flight taken for `taken`, offering the
+    two configs (`_offered_configs`) and whatever `preflight` adds."""
+    fields = dict(task="planned.py", items=PASSING, plan=taken, plans=("train", "test"),
+                  configs=_offered_configs())
+    fields.update(preflight or {})
+    shown = Preflight(**fields)
+    return _between_runs(offered_tasks=ONE_TASK, offered_titles=_TITLES[:1], preflight=shown,
+                         **over)
+
+
+def _starts(rig) -> list:
+    return [seen for seen in rig.dispatch.seen if isinstance(seen, StartRun)]
+
+
+def _configs_shown(rig, page, **over):
+    """The one-task rig's first run offered with its plan preselected (`_preselected`), then the
+    pre-flight for it offering the configs."""
+    _preselected(rig, page)
+    rig.hub.offer(_configs_of(**over))
+    page.locator("#config-sel option").nth(2).wait_for(state="attached")
+
+
+STANDARD_VALUES = {"fix_hold": 0.5, "target_x": 10, "look": "Ring"}
+
+
+def test_the_task_picker_shows_titles_and_sends_file_names(rig):
+    """The paradigms design §5.8: each offered task's title with its declared name beside it, a
+    file declaring none by its file name alone; choosing one by its words takes the pre-flight of
+    its file, as before, so the rig's `_task` and `_folder_name` are unchanged."""
+    rig.hub.offer(_between_runs(offered_titles=_TITLES))
+    page = rig.browser_page()
+    _sign_in(page)
+    page.locator("#task-sel option", has_text="Planned search").wait_for(state="attached")
+
+    said = page.eval_on_selector_all("#task-sel option", "os => os.map((o) => [o.value, o.text])")
+    page.select_option("#task-sel", label="Planned search · planned")
+    rig.wait_for(lambda: _checks(rig))
+
+    assert said == [["fixation_detection.py", "fixation_detection.py"],
+                    ["planned.py", "Planned search · planned"]]
+    assert [(check.task, check.plan) for check in _checks(rig)] == [("planned.py", None)]
+
+
+def test_none_is_first_and_starts_with_the_tasks_own_values(rig):
+    """§5.8: the Config select's first option is *None: the task's own starting values*, chosen
+    until a person picks another; the Task parameters tab shows no config's values, and *start run*
+    sends the task's own values (none) and names no config."""
+    rig.hub.offer(_between_runs(offered_tasks=ONE_TASK))
+    page = rig.browser_page()
+    _sign_in(page)
+    _configs_shown(rig, page)
+
+    options = page.eval_on_selector_all("#config-sel option", "os => os.map((o) => [o.value, o.text])")
+    chosen = page.evaluate('document.getElementById("config-sel").value')
+    page.click('label[for="t-task"]')
+    pane_hidden = page.evaluate('document.getElementById("start-pane").hidden')
+    page.click('[data-cmd="start"]')
+    rig.wait_for(lambda: _starts(rig))
+
+    (start,) = _starts(rig)
+    assert options == [["", web.NO_CONFIG], ["standard", "Standard"],
+                       ["gentle_start", LONGEST_CONFIG_TITLE]]
+    assert chosen == "" and pane_hidden is True
+    assert (start.task, start.plan, start.values, start.config) == ("planned.py", "train", {}, None)
+
+
+def test_picking_a_config_loads_its_values_and_checks_again(rig):
+    """§5.8: picking a config puts its settings into the run's starting values on the Task
+    parameters tab, each in a field, and takes the pre-flight again for them (`CheckRun`, as any
+    edit does); picking None again takes it for the task's own and shows none."""
+    rig.hub.offer(_between_runs(offered_tasks=ONE_TASK))
+    page = rig.browser_page()
+    _sign_in(page)
+    _configs_shown(rig, page)
+    before = len(_checks(rig))
+
+    page.select_option("#config-sel", "standard")
+    rig.wait_for(lambda: len(_checks(rig)) == before + 1)
+    page.click('label[for="t-task"]')
+    page.wait_for_selector("#start-pane", state="visible")
+    shown = page.eval_on_selector_all(
+        '#start-values .cfg:not([hidden]) input[data-start-value]',
+        "fs => fs.map((f) => [f.getAttribute('data-start-value'), f.value])")
+    said = page.inner_text("#start-pane")
+    # The bar is the Runtime tab's: the settings tabs fold the session away (`.session`).
+    page.click('label[for="t-runtime"]')
+    page.select_option("#config-sel", "")
+    rig.wait_for(lambda: len(_checks(rig)) == before + 2)
+    page.wait_for_selector("#start-pane", state="hidden")
+
+    # Another member's pre-flight for another task, offering a config of the same name: this page's
+    # check is still for its own task, and sends none of that task's values.
+    page.select_option("#config-sel", "standard")
+    rig.wait_for(lambda: len(_checks(rig)) == before + 3)
+    foreign = Preflight("fixation_detection.py", PASSING, configs=_offered_configs())
+    rig.hub.offer(_between_runs(offered_tasks=("fixation_detection.py",) + ONE_TASK,
+                                preflight=foreign))
+    page.locator('#config-sel option[data-for="fixation_detection.py"]').first.wait_for(
+        state="attached")
+    page.click('[data-cmd="check"]')
+    rig.wait_for(lambda: len(_checks(rig)) == before + 4)
+
+    picked, none, _, own = _checks(rig)[before:]
+    assert (own.task, own.values) == ("planned.py", {})
+    assert (picked.task, picked.plan, picked.values) == ("planned.py", "train", STANDARD_VALUES)
+    assert shown == [["fix_hold", "0.5"], ["target_x", "10"], ["look", "Ring"]]
+    assert "Standard" in said and "the pop-out as designed" in said
+    assert (none.task, none.plan, none.values) == ("planned.py", "train", {})
+
+
+def test_a_value_changed_from_the_config_is_marked(rig):
+    """§5.8: each value that then differs from the config's carries a small *changed from <config
+    title>* mark, and only it; a value typed back to the config's, as a number (10.0 is 10), loses
+    it; an edit takes the pre-flight again with it; what was typed and its mark outlive a frame
+    redrawing the values; and picking the config again loads its own values afresh."""
+    rig.hub.offer(_between_runs(offered_tasks=ONE_TASK))
+    page = rig.browser_page()
+    _sign_in(page)
+    _configs_shown(rig, page)
+    page.select_option("#config-sel", "standard")
+    page.click('label[for="t-task"]')
+    page.wait_for_selector("#start-pane", state="visible")
+    before = len(_checks(rig))
+    target = '#start-values .cfg:not([hidden]) .cfgrow[data-setting="target_x"]'
+
+    def marked() -> list:
+        return page.eval_on_selector_all(
+            "#start-values .cfg:not([hidden]) .cfgrow",
+            "rows => rows.filter((r) => !r.querySelector('.chg').hidden).map((r) => "
+            "[r.getAttribute('data-setting'), r.querySelector('.chg').textContent])")
+
+    unmarked = marked()
+    page.fill(f"{target} input", "12")
+    changed = marked()
+    page.press(f"{target} input", "Tab")
+    rig.wait_for(lambda: len(_checks(rig)) == before + 1)
+    # The rig's answer redraws the values (a config's purpose reworded), as a new pre-flight may.
+    reworded = tuple(dataclasses.replace(row, purpose=row.purpose + ", reworded")
+                     for row in _offered_configs())
+    rig.hub.offer(_configs_of(stopped_because=FRAME_MARKER, preflight={"configs": reworded, "items": (
+        PreflightItem("task checks", "pass", "planned.py passes its load-time checks again"),)}))
+    page.locator("#start-pane", has_text="reworded").wait_for(state="attached")
+    _marker_shown(page)
+    page.locator("#preflight", has_text="again").wait_for(state="attached")
+    kept = (page.input_value(f"{target} input"), marked())
+    page.fill(f"{target} input", "10.0")
+    back = marked()
+    page.fill(f"{target} input", "13")
+    page.click('label[for="t-runtime"]')
+    page.select_option("#config-sel", "gentle_start")
+    page.select_option("#config-sel", "standard")
+    page.click('label[for="t-task"]')
+    afresh = (page.input_value(f"{target} input"), marked())
+
+    edited = _checks(rig)[before]
+    assert unmarked == []
+    assert changed == [["target_x", "changed from Standard"]]
+    assert edited.values == {**STANDARD_VALUES, "target_x": 12}
+    assert kept == ("12", [["target_x", "changed from Standard"]])
+    assert back == []
+    assert afresh == ("10", [])
+
+
+def test_an_unread_config_is_named_under_the_select(rig):
+    """§5.8: a config the rig left out of its offer is named, with why, in one quiet line under the
+    Config select, and the line takes no room when none is left out."""
+    unread = ("tasks/planned/fast.py: it names fix_holdd, which the task does not declare",)
+    rig.hub.offer(_between_runs(offered_tasks=ONE_TASK))
+    page = rig.browser_page()
+    _sign_in(page)
+    _configs_shown(rig, page, preflight={"configs_unread": unread})
+    page.wait_for_selector("#config-unread", state="visible")
+
+    said = page.inner_text("#config-unread")
+    under = page.evaluate("""() => {
+      const line = document.getElementById('config-unread').getBoundingClientRect();
+      const select = document.getElementById('config-sel').getBoundingClientRect();
+      return line.top >= select.bottom - 0.5;
+    }""")
+    quiet = page.evaluate("""() => {
+      const line = getComputedStyle(document.getElementById('config-unread'));
+      const head = getComputedStyle(document.querySelector('.tsel .k'));
+      return [line.color === head.color, parseFloat(line.fontSize) >= 11, line.opacity];
+    }""")
+    rig.hub.offer(_configs_of())
+    page.wait_for_selector("#config-unread", state="hidden")
+
+    assert said == f"{web.CONFIGS_UNREAD} {unread[0]}"
+    assert under is True
+    assert quiet == [True, True, "1"]
+
+
+def test_a_continued_run_preselects_its_config(rig):
+    """§5.8's call: a run that goes on from an interrupted one preselects the config that run
+    recorded (`Preflight.continues_config`) and takes the pre-flight for its values; once, so a
+    person's own choice afterwards stands across frames; *start run* names it."""
+    rig.hub.offer(_between_runs(offered_tasks=ONE_TASK))
+    page = rig.browser_page()
+    _sign_in(page)
+    _preselected(rig, page)
+    before = len(_checks(rig))
+    going_on = {"continues": "run 3 of plan train, at Crowd, trial 41",
+                "continues_config": "gentle_start"}
+    rig.hub.offer(_configs_of(preflight=going_on))
+    rig.wait_for(lambda: len(_checks(rig)) == before + 1)
+
+    preselected = page.evaluate('document.getElementById("config-sel").value')
+    page.click('[data-cmd="start"]')
+    rig.wait_for(lambda: len(_starts(rig)) == 1)
+    page.select_option("#config-sel", "")
+    rig.wait_for(lambda: len(_checks(rig)) == before + 2)
+    # A later frame redraws the select (a config retitled), still naming the run gone on from.
+    retitled = (dataclasses.replace(_offered_configs()[0], title="Standard, retitled"),
+                _offered_configs()[1])
+    rig.hub.offer(_configs_of(preflight={**going_on, "configs": retitled},
+                              stopped_because=FRAME_MARKER))
+    _marker_shown(page)
+    page.locator("#config-sel option", has_text="retitled").wait_for(state="attached")
+    stands = page.evaluate('document.getElementById("config-sel").value')
+
+    check = _checks(rig)[before]
+    (start,) = _starts(rig)
+    assert preselected == "gentle_start"
+    assert check.values == {"fix_hold": 0.25, "fade_in_step": 0.05}
+    assert (start.config, start.values) == ("gentle_start", {"fix_hold": 0.25, "fade_in_step": 0.05})
+    assert stands == "" and len(_checks(rig)) == before + 2
+
+
+def test_start_sends_the_picked_config_and_none_sends_none(rig):
+    """§5.8: *start run* names the config picked (`StartRun.config`) with its values as edited, over
+    which the start's own picks lie; None sends none and the task's own values; a field holding no
+    number where its config gives one sends nothing and says why."""
+    rig.hub.offer(_between_runs(offered_tasks=ONE_TASK))
+    page = rig.browser_page()
+    _sign_in(page)
+    _configs_shown(rig, page)
+    page.select_option("#config-sel", "standard")
+    page.click('label[for="t-task"]')
+    page.wait_for_selector("#start-pane", state="visible")
+    page.fill('#start-values .cfg:not([hidden]) .cfgrow[data-setting="fix_hold"] input', "0.75")
+    page.fill('#start-values .cfg:not([hidden]) .cfgrow[data-setting="look"] input', "Disc")
+
+    page.click('[data-cmd="start"]')
+    rig.wait_for(lambda: len(_starts(rig)) == 1)
+    page.fill('#start-values .cfg:not([hidden]) .cfgrow[data-setting="target_x"] input', "ten")
+    page.click('[data-cmd="start"]')
+    page.locator("#sent", has_text="not sent: target_x").wait_for()
+    refused = len(_starts(rig))
+    page.click('label[for="t-runtime"]')
+    page.select_option("#config-sel", "")
+    page.click('[data-cmd="start"]')
+    rig.wait_for(lambda: len(_starts(rig)) == 2)
+
+    picked, none = _starts(rig)
+    assert (picked.config, picked.values) == (
+        "standard", {"fix_hold": 0.75, "target_x": 10, "look": "Disc"})
+    assert refused == 1
+    assert (none.config, none.values) == (None, {})
+
+
+#: **The bar's and the starting values' text, measured** (the PI's polish rule): each text in
+#: `roots` under 11 px, and each pair of the bar's own items that overlap.
+_BAR_CROWDED = """(roots) => {
+  const found = [];
+  for (const root of roots) {
+    for (const node of document.querySelectorAll(root + ', ' + root + ' *')) {
+      const rect = node.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) { continue; }
+      const own = Array.from(node.childNodes).some((c) => c.nodeType === 3 && c.textContent.trim());
+      if ((own || node.tagName === 'SELECT' || node.tagName === 'INPUT') &&
+          parseFloat(getComputedStyle(node).fontSize) < 11) {
+        found.push(root + ': ' + (node.textContent || node.value).slice(0, 30) + ' under 11 px');
+      }
+    }
+  }
+  const items = Array.from(document.querySelectorAll('.controlbar > *')).filter((n) => {
+    const r = n.getBoundingClientRect(); return r.width > 0 && r.height > 0;
+  });
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      const a = items[i].getBoundingClientRect(), b = items[j].getBoundingClientRect();
+      if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) {
+        found.push((items[i].id || items[i].className) + ' overlaps ' + (items[j].id || items[j].className));
+      }
+    }
+  }
+  for (const row of document.querySelectorAll('#start-values .cfg:not([hidden]) .cfgrow')) {
+    const parts = Array.from(row.children).filter((n) => !n.hidden);
+    for (let i = 0; i < parts.length; i++) {
+      for (let j = i + 1; j < parts.length; j++) {
+        const a = parts[i].getBoundingClientRect(), b = parts[j].getBoundingClientRect();
+        if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) {
+          found.push(row.getAttribute('data-setting') + ': ' + parts[i].className + ' overlaps ' + parts[j].className);
+        }
+      }
+    }
+  }
+  return found;
+}"""
+
+
+@pytest.mark.parametrize("unread", [False, True], ids=["all-offered", "one-left-out"])
+def test_the_config_select_never_overlaps_or_clips(rig, unread):
+    """The PI's polish rule (2026-11-20, "i hate unpolished elements"), for the paradigms build's
+    Task 9: with the longest fixture title picked and a value changed from it (its mark shown), in
+    light and dark, at 1024, 1280 and 1440 by 800 and 390 by 844, with and without the line naming a
+    config left out: the Task, Plan and Config selects each as wide as their widest option needs
+    (`_SELECT_FITS`), no text in the bar or the starting values cut or past its container
+    (`_NAME_OVERRUNS`), none under 11 px, none of the bar's items or a row's parts overlapping
+    (`_BAR_CROWDED`), and nothing scrolling sideways (`_ACROSS`). With `WLX_SHOTS` set, the bar and
+    the Task parameters tab are saved there at each size, in each theme. Run with
+    `WLX_BROWSER=webkit` too, for Safari."""
+    import os
+    from pathlib import Path
+
+    from _browser import ENGINE
+
+    left_out = ("tasks/planned/" + "a_config_named_at_length_" * 2 + "x.py: it names fix_holdd, "
+                "which the task does not declare, so it is left out of the offer",)
+    rig.hub.offer(_between_runs(offered_tasks=ONE_TASK, offered_titles=_TITLES[:1]))
+    page = rig.browser_page()
+    _sign_in(page)
+    _configs_shown(rig, page, preflight={"configs_unread": left_out} if unread else None)
+    page.select_option("#config-sel", "gentle_start")
+    assert page.is_visible("#config-unread") is unread
+    page.click('label[for="t-task"]')
+    page.wait_for_selector("#start-pane", state="visible")
+    page.fill('#start-values .cfg:not([hidden]) .cfgrow[data-setting="fix_hold"] input', "0.3")
+    assert page.is_visible('#start-values .cfg:not([hidden]) .cfgrow[data-setting="fix_hold"] .chg')
+    shots = os.environ.get("WLX_SHOTS")
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        for width, height in _DRAWING_SIZES:
+            page.set_viewport_size({"width": width, "height": height})
+            name = f"t9-{ENGINE}-{scheme}-{width}-{'unread' if unread else 'offered'}"
+            # The bar on the Runtime tab (the settings tabs fold the session away), then the
+            # starting values on the Task parameters tab.
+            for tab, roots in (("t-runtime", [".controlbar"]), ("t-task", ["#start-pane"])):
+                page.click(f'label[for="{tab}"]')
+                at = (scheme, width, tab)
+                if tab == "t-runtime":
+                    for select in ("task-sel", "plan-sel", "config-sel"):
+                        needs, has, _ = page.evaluate(_SELECT_FITS, select)
+                        assert needs <= has + 0.5, (at, select, needs, has)
+                assert page.evaluate(_NAME_OVERRUNS, [roots, [LONGEST_CONFIG_TITLE]]) == [], at
+                assert page.evaluate(_BAR_CROWDED, roots) == [], at
+                assert page.evaluate(_ACROSS) == [], at
+                if shots:
+                    Path(shots).mkdir(parents=True, exist_ok=True)
+                    shot = Path(shots) / f"{name}-{'bar' if tab == 't-runtime' else 'tab'}.png"
+                    page.locator(roots[0]).screenshot(path=str(shot))

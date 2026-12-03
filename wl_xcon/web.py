@@ -153,6 +153,8 @@ FRAGMENT_IDS = (
     "banners",
     "task-sel",
     "plan-sel",
+    "config-sel",
+    "config-unread",
     "pf-pill",
     "controls",
     "rt-trials",
@@ -162,6 +164,7 @@ FRAGMENT_IDS = (
     "rt-wrong",
     "rt-health",
     "rt-changes",
+    "start-values",
     "params",
     "moments",
     "shaping",
@@ -342,6 +345,18 @@ PLAIN_RUN = "plain run: the trials below, each counted once, none shown again"
 #: "plan training" is, `PLAIN_RUN` its option's title.
 PLAIN_RUN_LABEL = "plain run"
 _PLAIN_OPTION = f'title="{html.escape(PLAIN_RUN, quote=True)}">{html.escape(PLAIN_RUN_LABEL)}'
+#: **The Config select's first option** (the paradigms design §5.8, word for word): a run started on
+#: it names no config, and its values are the task's own starts.
+NO_CONFIG = "None: the task's own starting values"
+#: **What the Task parameters tab says over a picked config's values** (the paradigms build's Task
+#: 9): they are the next run's starting values, each one editable, sent with its start.
+START_VALUES_SAID = "sent with the next run's start · each editable"
+#: **The mark beside a starting value no longer the config's** (the paradigms design §5.8: "a small
+#: *changed from <config title>* mark"), the config's title after it.
+CHANGED_FROM = "changed from"
+#: **The one quiet line under the Config select** before the configs the rig left out of its offer,
+#: each `tasks/<task>/<config>.py: <why>` (`Preflight.configs_unread`).
+CONFIGS_UNREAD = "Config: left out"
 #: What *end session* asks before it is sent (the mockup's `end-confirm`, P4d-2b spec
 #: §6.2): what ending does here, the head's release now and the return now or later (the
 #: b3a-1 plan, decision 6) -- not the mockup's "the in-session clock stops, and the code
@@ -925,6 +940,130 @@ def _options(names, none: str) -> str:
     if not names:
         return f'<option value="">{_e(none)}</option>'
     return "".join(f'<option value="{_e(name)}">{_e(name)}</option>' for name in names)
+
+
+def _task_said(file: str, titles) -> str:
+    """**A task as the picker names it** (the paradigms design §5.8): its title with its declared
+    name beside it, "Pop-out search · popout_search"; its name alone where it declares no title;
+    its title beside its file name where it declares no name the rule allows; and its file name
+    alone where it declares neither (`Telemetry.offered_titles`, each `(file, name, title)`, `""`
+    where undeclared, read by the parser once a housekeeping pass)."""
+    found = next((row for row in titles if row and row[0] == file), None)
+    name, title = (found[1], found[2]) if found is not None and len(found) == 3 else ("", "")
+    if title:
+        return f"{title} · {name or file}"
+    return name or file
+
+
+def _task_options(frame: Telemetry | Idle | None) -> str:
+    """**The task picker's options** (the paradigms build's Task 9): one per offered file, its
+    words the task's title and declared name (`_task_said`), its value the file name, which a check
+    and a start send, so the rig's `_task` and `_folder_name` are unchanged; with none offered, one
+    empty option saying so."""
+    names = () if frame is None else frame.offered_tasks
+    if not names:
+        return _options((), "no task offered")
+    titles = getattr(frame, "offered_titles", ()) or ()
+    return "".join(f'<option value="{_e(name)}">{_e(_task_said(name, titles))}</option>'
+                   for name in names)
+
+
+def _offered_configs(frame: Telemetry | Idle | None):
+    """The pre-flight shown and its configs, or `(None, ())` where no pre-flight is shown."""
+    preflight = None if frame is None or isinstance(frame, Idle) else frame.preflight
+    if preflight is None:
+        return None, ()
+    return preflight, tuple(preflight.configs)
+
+
+def _config_title(row) -> str:
+    """A config as the page names it: its declared title, its name where the title is empty."""
+    return row.title or row.name
+
+
+def _configs(frame: Telemetry | Idle | None) -> str:
+    """**The Config select's options** (the paradigms design §5.8): first *None: the task's own
+    starting values* (`NO_CONFIG`), then each config the shown pre-flight offers, by its title,
+    its value the name a start sends (`StartRun.config`). Each names the task it is for
+    (`data-for`), so the page's script sends a config only with the task it belongs to; the one the
+    run it would go on from recorded (`Preflight.continues_config`), where it is offered, is marked
+    `data-continues`, which the script preselects once (the design's call). The option a person
+    chose is kept across frames by the script, as every select's is."""
+    preflight, configs = _offered_configs(frame)
+    if preflight is None:
+        return f'<option value="">{_e(NO_CONFIG)}</option>'
+    task = _e(preflight.task)
+    goes_on = preflight.continues_config
+
+    def option(row) -> str:
+        again = " data-continues" if row.name == goes_on else ""
+        return (f'<option value="{_e(row.name)}" data-for="{task}"{again}>'
+                f"{_e(_config_title(row))}</option>")
+
+    return (f'<option value="" data-for="{task}">{_e(NO_CONFIG)}</option>'
+            + "".join(option(row) for row in configs))
+
+
+def _configs_unread(frame: Telemetry | Idle | None) -> str:
+    """**The configs the rig left out of its offer**, in one quiet line under the Config select
+    (`Preflight.configs_unread`, each `tasks/<task>/<config>.py: <why>`, already cut by the rig);
+    nothing where it left none out, so the line takes no room."""
+    preflight, _ = _offered_configs(frame)
+    if preflight is None or not preflight.configs_unread:
+        return ""
+    lines = "; ".join(_e(line) for line in preflight.configs_unread)
+    return f'<span class="k">{_e(CONFIGS_UNREAD)}</span> {lines}'
+
+
+def _start_said(value: object) -> str:
+    """**A config's starting value as its field shows it**: a whole number without a point, any
+    other number as Python writes it (`repr`, so nothing is rounded), a word as it is."""
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if math.isfinite(value) and value.is_integer() and abs(value) < 1e15:
+            return str(int(value))
+        return repr(value)
+    return str(value)
+
+
+def _start_values(frame: Telemetry | Idle | None, view: View) -> str:
+    """**Each offered config's values, as the next run's starting values** (the paradigms design
+    §5.8: picking a config "loads its settings into the run's starting values on the Task
+    parameters tab"), one block per config, each `hidden` until the page's script shows the one
+    picked (`showConfig`): its title and purpose, then one row per setting it sets, in the order
+    its file sets them, the setting's name and a field holding the config's value -- every value
+    stays editable (§3.3) -- and the *changed from <title>* mark the script shows while the field
+    differs from the config's value (`data-config-value`; a number compared as a number, so 10
+    and 10.0 are one value, as the record compares them). A number's field is `data-kind="number"`,
+    sent as a number; a word's is sent as typed. Nothing where no pre-flight offers a config."""
+    preflight, configs = _offered_configs(frame)
+    if preflight is None or not configs:
+        return ""
+    task, off = _e(preflight.task), _gate(view)
+    blocks = []
+    for row in configs:
+        title = _e(_config_title(row))
+        purpose = f' <span class="cfgp">· {_e(row.purpose)}</span>' if row.purpose else ""
+        rows = []
+        for setting, value in row.settings.items():
+            said = _e(_start_said(value))
+            kind = ("number" if isinstance(value, (int, float)) and not isinstance(value, bool)
+                    else "word")
+            rows.append(
+                f'<label class="cfgrow" data-setting="{_e(setting)}">'
+                f'<span class="cfgn mono">{_e(setting)}</span>'
+                f'<input class="field mono" data-start-value="{_e(setting)}" data-kind="{kind}" '
+                f'data-config-value="{said}" value="{said}" autocomplete="off" '
+                f'aria-label="{_e(setting)}, the next run\'s starting value"{off}>'
+                f'<span class="chg" hidden>{_e(CHANGED_FROM)} {title}</span></label>')
+        blocks.append(
+            f'<div class="cfg" data-config="{_e(row.name)}" data-for="{task}" hidden>'
+            f'<div class="cfgsay"><span class="k">from</span> <b>{title}</b>{purpose}</div>'
+            + "".join(rows) + "</div>")
+    return "".join(blocks)
 
 
 def _animal_choices(frame: Idle | None, view: View) -> str:
@@ -4565,7 +4704,7 @@ def _idle(frame: Idle, view: View) -> dict[str, str]:
     )
     panes["rt-health"] = _health_pane(frame, view)
     panes["rt-changes"] = _idle_refusals(frame)
-    panes["task-sel"] = _options(frame.offered_tasks, "no task offered")
+    panes["task-sel"] = _task_options(frame)
     panes["plan-sel"] = _plans(None)
     panes["setup"] = _idle_setup(frame, view)
     panes["demo-under"] = _demo_under(frame)
@@ -4904,8 +5043,10 @@ def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
         "presence": _presence(view),
         "strip": _strip(frame, view),
         "banners": _banners(frame, view),
-        "task-sel": _options(() if frame is None else frame.offered_tasks, "no task offered"),
+        "task-sel": _task_options(frame),
         "plan-sel": _plans(frame),
+        "config-sel": _configs(frame),
+        "config-unread": _configs_unread(frame),
         "pf-pill": _pf_pill(frame, view),
         "controls": _controls(frame, view),
         "rt-trials": _trials(frame),
@@ -4915,6 +5056,7 @@ def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
         "rt-wrong": _wrong(frame),
         "rt-health": _health_pane(frame, view),
         "rt-changes": _changes(frame),
+        "start-values": _start_values(frame, view),
         "params": _params(frame, view),
         "moments": _moments(frame, view),
         "shaping": _shaping(frame, view),
@@ -5633,6 +5775,24 @@ body.drafted > .wrap { padding-bottom: 56px; }
 .tsel .k { font-family: var(--cond); font-weight: 600; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .tsel select { font-family: var(--mono); font-size: 13.5px; padding: 4px 6px; }
 .tsel .field { width: 5em; border-radius: 3px; }
+/* **The Config select in the bar's sans** (the paradigms build's Task 9): its options are titles, prose
+   a person wrote, not file or plan names, and *None*'s sentence then fits a phone's width whole. */
+#config-sel { font-family: var(--sans); }
+/* **The configs left out of the offer** (the paradigms build's Task 9): one quiet line of its own
+   under the bar's selects, wrapping wherever it must, and no room at all while it says nothing. */
+.cfgnote { flex: 1 1 100%; min-width: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.cfgnote:empty { display: none; }
+.cfgnote .k { font-family: var(--cond); font-weight: 600; letter-spacing: 0.04em; margin-right: 4px; }
+/* **A picked config's values, the next run's starting values** (Task 9): a row per setting, its
+   name, its field and the *changed from* mark, each wrapping under the last on a narrow window. */
+.startv .cfg { display: grid; grid-template-columns: minmax(0, 1fr); }
+.startv .cfgsay { font-size: 13px; color: var(--muted); padding: 0 0 4px; overflow-wrap: anywhere; }
+.startv .cfgsay .k { font-family: var(--cond); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; font-size: 12px; }
+.startv .cfgsay b { color: var(--ink); font-weight: 600; }
+.startv .cfgrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 0; border-top: 1px solid var(--rule); min-width: 0; }
+.startv .cfgn { flex: 0 1 16em; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.startv .cfgrow .field { width: 9em; max-width: 100%; font-size: 13px; padding: 2px 6px; }
+.startv .chg { min-width: 0; font-size: 12px; font-weight: 600; color: var(--accent); overflow-wrap: anywhere; }
 button.pill { border: 0; cursor: pointer; }
 .btn.go { background: var(--ok); border-color: var(--ok); color: var(--bg); }
 .pf { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 20px; }
@@ -8880,6 +9040,7 @@ _PAGE_SCRIPT = """
     var payload = JSON.parse(event.data);
     framesSeen += 1;
     Object.keys(payload.frags).forEach(function (id) { swap(id, payload.frags[id]); });
+    if ("config-sel" in payload.frags || "start-values" in payload.frags) { configFrame(); }
     // The rig's answers to drafts (`judged`, `wlx serve`'s `_send_frame`), each read after this
     // frame's description and boxes, so one from before a new description is dropped.
     if (payload.judged && payload.judged.length) {
@@ -9111,6 +9272,108 @@ _PAGE_SCRIPT = """
     var stage = el("start-block");
     return stage && stage.selectedIndex > 0 ? stage.value : null;
   }
+  // The paradigms build's Task 9 (its design 5.8): the Config select beside Plan, its first choice
+  // None, the task's own starting values. A config picked puts its values into the next run's
+  // starting values on the Task parameters tab (the block of `start-values` named for it), each
+  // field editable and marked "changed from <title>" while it differs from the config's value; the
+  // check and the start send them as the run's values, and the start names the config. `startEdits`,
+  // what a person typed in those fields by config and setting, kept across the frames that redraw
+  // them and dropped when a config or another task is chosen (never at a start, which the rig may
+  // refuse); `continuesTaken`, the continued run's config this page has preselected, once (the
+  // design's call).
+  var startEdits = {};
+  var continuesTaken = null;
+  function chosenConfig() {
+    var select = el("config-sel");
+    var option = select.options[select.selectedIndex];
+    if (!select.value || !option || option.getAttribute("data-for") !== chosenTask()) { return null; }
+    return select.value;
+  }
+  function configBlock() {
+    var name = chosenConfig();
+    var found = null;
+    Array.prototype.forEach.call(document.querySelectorAll("#start-values .cfg"), function (block) {
+      if (name && block.getAttribute("data-config") === name &&
+          block.getAttribute("data-for") === chosenTask()) { found = block; }
+    });
+    return found;
+  }
+  function sameStart(field) {
+    var was = field.getAttribute("data-config-value");
+    var now = field.value.trim();
+    if (field.getAttribute("data-kind") === "number") { return now !== "" && Number(now) === Number(was); }
+    return now === was;
+  }
+  function markChanged(field) {
+    var mark = field.parentNode.querySelector(".chg");
+    if (mark) { mark.hidden = sameStart(field); }
+  }
+  function showConfig() {
+    var shown = configBlock();
+    Array.prototype.forEach.call(document.querySelectorAll("#start-values .cfg"), function (block) {
+      block.hidden = block !== shown;
+    });
+    el("start-pane").hidden = !shown;
+    if (shown) { Array.prototype.forEach.call(shown.querySelectorAll("input[data-start-value]"), markChanged); }
+  }
+  function startKey(field) {
+    return field.closest(".cfg").getAttribute("data-config") + "/" + field.getAttribute("data-start-value");
+  }
+  function restoreConfig() {
+    Array.prototype.forEach.call(document.querySelectorAll("#start-values input[data-start-value]"),
+      function (field) {
+        var key = startKey(field);
+        if (Object.prototype.hasOwnProperty.call(startEdits, key)) { field.value = startEdits[key]; }
+      });
+  }
+  function resetConfig() {
+    startEdits = {};
+    Array.prototype.forEach.call(document.querySelectorAll("#start-values input[data-start-value]"),
+      function (field) { field.value = field.getAttribute("data-config-value"); });
+    showConfig();
+  }
+  // The picked config's values as the run's: a number's field sent as a number, a word's as typed;
+  // `bad`, the first setting whose field holds no number where its config gave one.
+  function configValues() {
+    var shown = configBlock();
+    var values = {};
+    var bad = null;
+    if (!shown) { return { values: values, bad: null }; }
+    Array.prototype.forEach.call(shown.querySelectorAll("input[data-start-value]"), function (field) {
+      var name = field.getAttribute("data-start-value");
+      var now = field.value.trim();
+      if (field.getAttribute("data-kind") === "number") {
+        var number = Number(now);
+        if (now === "" || !isFinite(number)) { bad = bad || name; return; }
+        values[name] = number;
+      } else {
+        values[name] = now;
+      }
+    });
+    return { values: values, bad: bad };
+  }
+  function notANumber(name) {
+    tell("not sent: " + name + "'s starting value is a number, as its config gives it", "crit");
+  }
+  // A continued run's config, preselected once where it is offered for the task chosen and nothing
+  // is chosen yet, then the pre-flight taken for its values where this page can send.
+  function preselectConfig() {
+    var select = el("config-sel");
+    var option = select.querySelector("option[data-continues]");
+    if (!option || select.value || option.getAttribute("data-for") !== chosenTask()) { return; }
+    var key = option.getAttribute("data-for") + "/" + option.value;
+    if (continuesTaken === key) { return; }
+    continuesTaken = key;
+    select.value = option.value;
+    resetConfig();
+    if (betweenRuns() && (signinPage ? signedIn() : canWrite)) { takePreflight(false); }
+  }
+  // After each frame that redrew the select or the values: what was typed back, then the one shown.
+  function configFrame() {
+    restoreConfig();
+    showConfig();
+    preselectConfig();
+  }
   function takePreflight(showPanel) {
     var task = chosenTask();
     // Taken again for the task and plan it shows, the pre-flight keeps the stage and the picks; a
@@ -9119,11 +9382,14 @@ _PAGE_SCRIPT = """
     acked = {};
     if (stage === undefined) { picked = {}; }
     if (!task) { tell("not sent: no task is offered to check", "crit"); return; }
+    var configured = configValues();
+    if (configured.bad) { notANumber(configured.bad); return; }
     // A plain run's pre-flight is how the page learns the task's plans: arm the preselection.
     // Armed only where this page can send: the sign-in page signed in, the rig PC's own page
     // (no sign-in) able to write.
     awaiting = chosenPlan() === null && (signinPage ? signedIn() : canWrite) ? task : null;
-    post({ kind: "check", task: task, values: {}, plan: chosenPlan(), start_block: stage || null });
+    post({ kind: "check", task: task, values: configured.values, plan: chosenPlan(),
+           start_block: stage || null });
     if (showPanel) { el("t-setup").checked = true; }
   }
   function startRun() {
@@ -9142,17 +9408,24 @@ _PAGE_SCRIPT = """
       tell("not sent: a run's trials are a whole number from 1", "crit");
       return;
     }
+    // The config picked and its values, as edited (the paradigms build's Task 9).
+    var configured = configValues();
+    if (configured.bad) { notANumber(configured.bad); return; }
+    var config = chosenConfig();
     var acknowledged = [];
     Array.prototype.forEach.call(document.querySelectorAll("input[data-ack]"), function (box) {
       if (box.checked) { acknowledged.push(box.getAttribute("data-ack")); }
     });
-    // Where it starts, as picked (the pop-out search build's Task 6).
+    // Where it starts, as picked (the pop-out search build's Task 6), over the config's values.
     var start = runStart();
     acked = {};
     restoreAcks();
     picked = {};
-    post({ kind: "start", task: task, values: start.values, trials: trials,
-           acknowledged: acknowledged, plan: plan, start_block: start.block });
+    var request = { kind: "start", task: task, values: Object.assign({}, configured.values, start.values),
+                    trials: trials, acknowledged: acknowledged, plan: plan, start_block: start.block };
+    // None names no config: the start's body carries none.
+    if (config) { request.config = config; }
+    post(request);
   }
   function openNew() {
     el("dn-msg").textContent = "";
@@ -9477,7 +9750,19 @@ _PAGE_SCRIPT = """
       lockSubject(demoBoxed);
     }
     else if (e.target.id === "task-sel") {
+      // Another task's configs are its own: None until its pre-flight offers them.
+      el("config-sel").value = "";
+      resetConfig();
       if (betweenRuns()) { el("plan-sel").value = ""; takePreflight(false); }
+    }
+    else if (e.target.id === "config-sel") {
+      // A config picked loads its own values afresh, and the pre-flight is taken for them.
+      resetConfig();
+      if (betweenRuns()) { takePreflight(false); }
+    }
+    else if (e.target.matches("input[data-start-value]")) {
+      // A starting value edited is checked again, as any change to the run's start is.
+      if (betweenRuns()) { takePreflight(false); }
     }
     else if (e.target.id === "plan-sel") {
       showTrials();
@@ -9488,6 +9773,12 @@ _PAGE_SCRIPT = """
   });
   document.addEventListener("focusout", function () { setTimeout(release, 0); });
   document.addEventListener("input", function (e) {
+    // A starting value typed is kept across frames and marked while it differs from its config's.
+    if (e.target && e.target.matches && e.target.matches("input[data-start-value]")) {
+      startEdits[startKey(e.target)] = e.target.value;
+      markChanged(e.target);
+      return;
+    }
     // An edit in a box is a draft of it, judged as it is typed (the controls review's §2).
     var edited = e.target && e.target.closest && !e.target.closest("[data-newc]") &&
       e.target.closest(inCards(".box"));
@@ -10261,10 +10552,12 @@ def page(
     <div class="controlbar glass" aria-label="the next run">
       <label class="tsel" for="task-sel"><span class="k">Task</span><select id="task-sel" aria-label="task"{off}>{p['task-sel']}</select></label>
       <label class="tsel" for="plan-sel"><span class="k">Plan</span><select id="plan-sel" aria-label="plan"{off}>{p['plan-sel']}</select></label>
+      <label class="tsel" for="config-sel"><span class="k">Config</span><select id="config-sel" aria-label="config"{off}>{p['config-sel']}</select></label>
       <label class="tsel" for="run-trials"><span class="k">Trials</span><input class="field mono" id="run-trials" value="{RUN_TRIALS}" inputmode="numeric" autocomplete="off" aria-label="trials"{off}></label>
       <span id="pf-pill">{p['pf-pill']}</span>
       <span class="spacer"></span>
       <div class="inline" id="sched-form"><span>scheduled stop</span><select id="sched-kind" aria-label="stop when"{off}><option value="clock">at HH:MM</option><option value="trials">after N more presentations, drummed tries included</option><option value="fluid">after mL this session</option></select><input id="sched-value" autocomplete="off" aria-label="stop at"{off}><button class="btn small" id="sched-set" type="button"{off}>set</button></div>
+      <div class="cfgnote" id="config-unread" role="status">{p['config-unread']}</div>
     </div>
   </section>{off_line}
   <div class="banners" id="banners">{p['banners']}</div>
@@ -10300,7 +10593,7 @@ def page(
             <div class="stack"><section class="panel glass"><div class="top"><h2>Changes</h2></div><div class="feed" id="rt-changes">{p['rt-changes']}</div></section></div>
           </div>
         </div>
-        <div class="tabpanel" id="tp-task"><section class="panel glass"><div class="top tools"><input type="search" class="field find" id="pfind" placeholder="{_e(FIND_SAID)}" aria-label="{_e(FIND_SAID)}"><span class="nomatch" id="pfind-none" role="status" hidden>{_e(NO_MATCH)}</span><span class="sub">each box sends nothing until its Apply · staged until the next trial</span></div><div class="params" id="params">{p['params']}</div></section>
+        <div class="tabpanel" id="tp-task"><section class="panel glass" id="start-pane" aria-label="the next run's starting values" hidden><div class="top"><h2>Starting values</h2><span class="sub">{_e(START_VALUES_SAID)}</span></div><div class="startv" id="start-values">{p['start-values']}</div></section><section class="panel glass"><div class="top tools"><input type="search" class="field find" id="pfind" placeholder="{_e(FIND_SAID)}" aria-label="{_e(FIND_SAID)}"><span class="nomatch" id="pfind-none" role="status" hidden>{_e(NO_MATCH)}</span><span class="sub">each box sends nothing until its Apply · staged until the next trial</span></div><div class="params" id="params">{p['params']}</div></section>
           <section class="panel glass log" id="log"><div class="top"><h2><button type="button" class="fold" id="log-fold" aria-expanded="true" aria-controls="moments">Log</button></h2><span class="sub">a revert takes the task's settings and drawn ranges back to one</span><span class="sub hint" id="log-hint" hidden>{_e(LOG_HINT)}</span></div><div id="moments">{p['moments']}</div></section></div>
         <div class="tabpanel" id="tp-training">
           <section class="panel glass"><div class="top"><h2>Training</h2><span class="sub">on, frozen or the full task, staged until the next trial</span></div><div id="shaping">{p['shaping']}</div></section>

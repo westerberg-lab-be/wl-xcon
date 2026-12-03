@@ -787,7 +787,10 @@ _SHAPES = {
     }),
     # The block of the plan a run starts at: the pop-out search build's Task 6.
     "check": frozenset({"task", "values", "plan", "start_block"}),
-    "start": frozenset({"task", "values", "trials", "acknowledged", "plan", "start_block"}),
+    # And the config it starts from, by its name in its task, absent for none (`StartRun.config`;
+    # the paradigms build's Tasks 7 and 9).
+    "start": frozenset({"task", "values", "trials", "acknowledged", "plan", "start_block",
+                        "config"}),
     "end": frozenset({"session_id", "returned", "confirm"}),
     "resume_session": frozenset({"session_id"}),
     # Engine build C2a: a run's count and its drumming (the PI, 2026-10-11).
