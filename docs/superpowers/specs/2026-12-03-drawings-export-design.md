@@ -1,6 +1,6 @@
 # The drawings export for wl.works (design, 2026-12-03)
 
-Status: **draft, awaiting the PI's approval.** Backlog XC-613. Built after the paradigms build
+Status: **approved by the PI, 2026-12-03 ("Approve it", in the UI); plan next.** Backlog XC-613. Built after the paradigms build
 (`2026-12-02-paradigms-design.md`), on top of its `wlx describe` and `tasks/index.json`.
 Depends on the setting drawings (`2026-11-20-setting-drawings-design.md`, branch `drawings`) being on main.
 
