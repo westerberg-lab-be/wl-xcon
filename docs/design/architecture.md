@@ -76,6 +76,19 @@ are detected at the display surface.
 | `labhost` | Task PC | Python | The pull-only endpoint wl-works polls — **a surface of `console` since 2026-09-19, not its own process** (S9a §7): same server, separate path, separate auth. Served as `GET /health` by `wlx serve` (`health.py`, P4d-2b b1): `HealthResponse` schema 1, contract-tested against wl-preproc's own model; a bearer token read from a file outside the repository, compared with `hmac.compare_digest`, one `401` for every credential failure — the rules of wl-preproc's `responder/handler.py`. Exactly one reading is featured, the most urgent (PI, 2026-09-26), because wl-works shows only the first. **Five readings are a contract, read by key** (the rig readings design, 2026-11-21): `session` (the bare session id), `subject` (the animal ID, `animals.animal_id` of the folder; the Nickname is never sent), `session_kind`, `task` and `out_since` (the recorded departure, `Telemetry.left_cage_at`, ISO 8601 with its offset); with no session open, a stranded animal's `subject` and `out_since` alone, so nothing attaches; a demo publishes none. The rig's appendix of the lab-host protocol, `docs/ops/lab-host-protocol-rig.md`, says each one's presence and absence; every other reading is display | Contract tests |
 | `openiris` | OpenIris PC | (existing C#) | dDPI tracking; UDP 9003; remote API; analog out | UDP replay server |
 
+**`wl_xcon/library.py` holds the layer above tasks** (the paradigms design,
+`docs/superpowers/specs/2026-12-02-paradigms-design.md`, §3.1 and §5.2-§5.3; its build's Task 2,
+2026-12-03): the one name rule for paradigms, tasks, configs and part file stems (`task.NAME_RULE`,
+2-48 characters, re-exported; `valid_name`) and wl.works' comparison of two names (`normalise`, its
+`normaliseTaskName`); the `Paradigm`, `Config` and `Designing` declarations, each refused as it is
+built where it cannot be, a `Config` among other things for a value `link._setting` would refuse or
+a key of `declarations.BOUNDED` (the PI, 2026-12-02: a config never sets a bounded or welfare-capped
+setting); the versions of a part (its file's bytes), a config (its task and settings) and a
+paradigm (its text), none over a name, title or designer; and `declared`, the parser's read of a
+file's declared name, title, code and paradigms, which never runs the file. Between runs, never in a
+trial. **Not welfare-critical**: nothing it returns reaches reward, the session's clocks or
+stimulation.
+
 **`wl_xcon/drawings.py` describes a task for the console's setting drawings** (the setting drawings
 design, 2026-11-20, §5.1-§5.3; its build's Task 4, 2026-11-24): a pure module of `taskd`'s side,
 whose `describe(task, viewports, allocation=, geometry=)` turns a run's task and viewports into

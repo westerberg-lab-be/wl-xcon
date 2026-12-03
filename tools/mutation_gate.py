@@ -139,6 +139,9 @@ RETURNS: dict[str, str] = {
     # Build E: what crosses to the display (the layout message, the setup, the live numbers). Its
     # Rust reader's tests are `display` tests; its own run everywhere.
     "display": "None",
+    # The paradigms build: the name rule, the paradigm, config and designing declarations, the
+    # versions and the parser's read of declared literals.
+    "library": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,
