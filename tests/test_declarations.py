@@ -426,6 +426,15 @@ DEFAULTS = {
         "draws": {},
         "groups": [],
         "specials": [],
+        # The task's declared identity (the paradigms design §5.2), each added at its default at
+        # format 1: no task written before them sets one, so none moves a hash.
+        "name": "",
+        "title": "",
+        "designed_by": [],
+        "design_documents": [],
+        "code": 0,
+        "home": "",
+        "also_in": [],
     },
     "Tolerances": {"blink": 0.0, "tracker_lost": 0.05},
     "Touched": {"window": REQUIRED},

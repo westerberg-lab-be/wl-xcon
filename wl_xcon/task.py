@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from decimal import Decimal
 import math
+import re
 import string
 from enum import Enum
 from typing import NamedTuple
@@ -3460,6 +3461,27 @@ BETWEEN_SECTION = "Stimuli"
 #: Every task's own settings, by name: what a task may not declare (`check`'s `reserved-setting`).
 EVERY_TASKS = (BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY)
 
+#: **The one name rule** (the paradigms design §3.1; the PI, 2026-11-20, answer 11, "Yes, same rule"):
+#: lowercase words joined by single `_`, `NAME_MIN`-`NAME_MAX` characters, for paradigms, tasks,
+#: configs and part file stems; wl.works enforces the same for a task key (`TASK_KEY_RE`,
+#: `TASK_KEY_MAX` in its `src/features/tasks/words.ts`). Read with `fullmatch`, never `match`:
+#: Python's `$` lets a trailing newline by, where JavaScript's does not. Here, not in `library`,
+#: so `Task` can refuse a broken name as it is built; `library` re-exports it.
+NAME_RULE = re.compile(r"^[a-z][a-z0-9]*(_[a-z0-9]+)*$")
+NAME_MIN = 2
+NAME_MAX = 48
+
+
+def _breaks_name_rule(text: object) -> bool:
+    """Whether `text` is not a name under `NAME_RULE`, `NAME_MIN` to `NAME_MAX` characters."""
+    return not (isinstance(text, str) and NAME_MIN <= len(text) <= NAME_MAX
+                and NAME_RULE.fullmatch(text) is not None)
+
+
+def _text_tuple(value: object) -> bool:
+    """Whether `value` is a tuple of text, as a task's declared lists of names are."""
+    return isinstance(value, tuple) and all(isinstance(item, str) for item in value)
+
 
 def between_settings(structures: "dict[str, Trial]", default: str | None = None
                      ) -> "tuple[Param, Param]":
@@ -3538,6 +3560,27 @@ class Task:
     #: its line's `trial_kind` null. A tuple of `Special`s, no two of one kind or one structure,
     #: refused otherwise as it is built; what each names, at load (`check`'s `bad-special`).
     specials: "tuple[Special, ...]" = ()
+    # **Its declared identity** (the paradigms design §5.2; the PI, 2026-11-20 and 2026-12-02), each
+    # a literal in the declaring call, so the rig and CI read it with the parser without running
+    # the file. All but `home` are left out of the content hash (`declarations.IDENTITY`): what a
+    # task is called, who designed it and its code are no part of what it declares.
+    #: **Its permanent name** (`NAME_RULE`; §3.1): never changed, never reused; a file rename keeps
+    #: it. `""`, undeclared: the task runs, recorded by its file stem.
+    name: str = ""
+    #: Its plain title, shown beside the name; it may change (answer 12).
+    title: str = ""
+    #: Who designed it, free-text names.
+    designed_by: "tuple[str, ...]" = ()
+    #: Its design documents, each `"<repository>:<path>"`.
+    design_documents: "tuple[str, ...]" = ()
+    #: **Its own code**, 100-255 (§3.2): the `TaskTypeCode` payload word of its run's `RUN_START`
+    #: and each `BLOCK_START`. 0 is "not allocated" (`encode.UNALLOCATED_TASK_CODE`).
+    code: int = 0
+    #: **Its one home paradigm**, by name. **Part of the content hash**: the PI ruled a change of
+    #: home a new version of the task (answer 13).
+    home: str = ""
+    #: The other paradigms it belongs to, by name, its home not among them.
+    also_in: "tuple[str, ...]" = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.structures, dict) or not self.structures:
@@ -3604,6 +3647,61 @@ class Task:
                     raise ValueError(
                         f"two special kinds share the {what} {name!r}; each kind has its own"
                     )
+        self._refuse_a_broken_identity()
+
+    def _refuse_a_broken_identity(self) -> None:
+        """**Refuse a declared identity that cannot be** (the paradigms design §5.2), as the rest
+        of the task's shape is refused as it is built: values that cannot be, never limits on the
+        experimenter. Each refusal one sentence naming the field."""
+        rule = (f"lowercase words joined by single underscores, {NAME_MIN}-{NAME_MAX} characters, "
+                f"starting with a letter")
+        for what in ("name", "title", "home"):
+            if not isinstance(getattr(self, what), str):
+                raise ValueError(f"a task's {what} is text, not {getattr(self, what)!r}")
+        for what in ("name", "home"):
+            value = getattr(self, what)
+            if value and _breaks_name_rule(value):
+                raise ValueError(f"the task's {what} {value!r} breaks the name rule: {rule}")
+        if not _text_tuple(self.also_in):
+            raise ValueError(
+                f"a task's also_in is a tuple of paradigm names, not {self.also_in!r}"
+            )
+        for entry in self.also_in:
+            if _breaks_name_rule(entry):
+                raise ValueError(
+                    f"the task's also_in entry {entry!r} breaks the name rule: {rule}"
+                )
+            if self.also_in.count(entry) > 1:
+                raise ValueError(f"the task's also_in names the paradigm {entry!r} twice")
+        if self.home and self.home in self.also_in:
+            raise ValueError(
+                f"the task's home {self.home!r} is also in its also_in, which lists only the "
+                f"other paradigms it belongs to"
+            )
+        if not (_text_tuple(self.designed_by)
+                and all(entry.strip() for entry in self.designed_by)):
+            raise ValueError(
+                f"a task's designed_by is a tuple of names, each non-empty text, not "
+                f"{self.designed_by!r}"
+            )
+        if not _text_tuple(self.design_documents):
+            raise ValueError(
+                f"a task's design_documents are a tuple of \"<repository>:<path>\" texts, not "
+                f"{self.design_documents!r}"
+            )
+        for document in self.design_documents:
+            repository, colon, path = document.partition(":")
+            if not (repository and colon and path):
+                raise ValueError(
+                    f"the task's design document {document!r} is not "
+                    f"\"<repository>:<path>\" with both parts non-empty"
+                )
+        if (isinstance(self.code, bool) or not isinstance(self.code, int)
+                or not (self.code == 0 or 100 <= self.code <= 255)):
+            raise ValueError(
+                f"a task's code is a whole number from 100 to 255, or 0 when not allocated, not "
+                f"{self.code!r}"
+            )
 
     @property
     def trial(self) -> Trial:

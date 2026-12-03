@@ -152,6 +152,13 @@ def resolved(task: Task) -> dict[str, tuple[Meaning, str]]:
 #: `Choice.objects`, the PI's "object", not "item".*
 FORMAT = 1
 
+#: **A task's declared identity, left out of its content** (the paradigms design §5.3; the PI's hash
+#: rule of 2026-11-20): what a task is called, its title, who designed it, its design documents, its
+#: code and the other paradigms it is also in. `content` resets each to its default before hashing,
+#: so none moves a task's version. **`home` is not among them**: the PI ruled a change of home a new
+#: version (answer 13), so it stays in.
+IDENTITY = ("name", "title", "designed_by", "design_documents", "code", "also_in")
+
 
 def rewarded_through(task: Task) -> set[str]:
     """The bounded-config entries `task`'s structures reward through, by name (`Reward.ref`)."""
@@ -296,10 +303,14 @@ def content(task: Task) -> dict:
     needs a fixed head -- every setting's meaning as resolved, since a shared meaning is part of
     what a task declares, and the meaning of each bounded setting it rewards through, which its
     review report shows beside the hash. Not its file, its path, or its between-trial Python
-    (call 11)."""
+    (call 11), and **not its declared identity** (`IDENTITY`), each reset to its default first,
+    which `canonical` then leaves out as it leaves out every field at its default; its `home`
+    stays in (the paradigms design §5.3)."""
+    defaults = {spec.name: spec.default for spec in dataclasses.fields(task)
+                if spec.name in IDENTITY}
     return {
         "format": FORMAT,
-        "task": canonical(task),
+        "task": canonical(dataclasses.replace(task, **defaults)),
         # Every task's own settings' meanings are no part of it (`EVERY_TASKS_MEANINGS`).
         "meanings": canonical({name: meaning for name, (meaning, source) in resolved(task).items()
                                if source != EVERY_TASK}),
