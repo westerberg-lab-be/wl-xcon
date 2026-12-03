@@ -746,7 +746,8 @@ class Service:
         #: design §2): `syncbox.Http`, `syncbox.Simulated`, or `syncbox.Absent`, which refuses every
         #: call, when none is named. Asked only while no session is open here, never in a session,
         #: a run or a trial: once at startup (`_say_started`) and by a real open (`_sync_open`,
-        #: since the plan's Task 3); the close and the resume are the plan's Tasks 4 and 5
+        #: since the plan's Task 3), and told of each real session's close once it has closed
+        #: (`_ended`, since Task 4); the resume is the plan's Task 5
         #: (`docs/superpowers/plans/2026-12-03-sync-box-client.md`), not yet wired.
         self.sync_box = sync_box
         #: **The `request_id` of an open whose outcome the box left unknown** (the plan's call 2): a
@@ -885,7 +886,7 @@ class Service:
         self._run(run, rows, by, accepted)
         if self._ending is not None:
             ending, self._ending = self._ending, None
-            self._end(ending)
+            self._ended(ending)
         self.publish()
 
     def publish(self) -> None:
@@ -962,12 +963,7 @@ class Service:
                 self.controls.clear()
                 self.closed = None
         elif isinstance(command, _link.EndSession):
-            if self.session is None and self._demo_stranded(command.session_id) is not None:
-                self._end_stranded_demo(command)
-            elif self.session is None and self._astray(command.session_id) is not None:
-                self._in_its_folder(command, lambda: self._end(command))
-            else:
-                self._end(command)
+            self._ended(command)
         elif isinstance(command, _link.CheckRun):
             self._check(command)
         elif isinstance(command, _link.StartRun):
@@ -2216,6 +2212,104 @@ class Service:
                 ))
 
     # --- ending ---------------------------------------------------------------------
+
+    def _ended(self, command: _link.EndSession) -> None:
+        """**An `EndSession`, then the sync box told of each real session it closed** (XC-460; the
+        sync box client's design §3 and §7, welfare item 5): asked by `_route`, and by `step` for an
+        End that arrived during a run, once the run has returned. The End is taken as it always was
+        -- a stranded demo's in its demo folder (`_end_stranded_demo`), a real session astray there
+        in its own (`_in_its_folder`), and every other by `_end`, and so `_close_stranded`, both
+        welfare-critical and **unchanged** -- and only once it has returned is the box told.
+
+        **Told only of a session the End closed**: the open one, once `_end` has recorded its
+        return and closed it (`self.session` is `None` after); a stranded one, once its return is
+        recorded (it has left `stranded`). An End that ends nothing -- refused, a far return's
+        question posed, or no return given, so the session waits for its animal -- tells the box
+        nothing, and the box keeps the session open, as it does when `wlx taskd` stops (`shutdown`
+        tells it nothing). **A demo never tells it** (the design §4): a session whose spec is a
+        demo's, on a demo service or a rig's, and a stranded one marked a demo's, in a demo folder
+        (`stranded_demos`, never noted here) or under `--root`. Nor does a number the box could not
+        have given (`syncbox.usable`), one typed before the box, which no box would take back (as
+        `_sync_open` releases none). **The open session is held here by its number and folder
+        only**, never the session, so `_end`'s collection of it still frees it.
+
+        **Telling the box never holds up or changes the end** (`_sync_close`): whatever it answers,
+        the end has already been recorded, and the box's failure is a warning on the idle feed."""
+        held = None
+        if self.session is not None and self.session.spec.demo is None:
+            held = (self.session.spec.session_id, self.session.directory)
+        astray = {found.session_id for found in self.stranded_astray}
+        stranded = [
+            (found.session_id,
+             (self.demo_root if found.session_id in astray else self.root)
+             / found.session_id / XCON_DIRNAME)
+            for found in self.stranded if not found.demo
+        ]
+        self._end_routed(command)
+        closed = []
+        if held is not None and self.session is None:
+            closed.append(held)
+        left = {found.session_id for found in self.stranded}
+        closed.extend(entry for entry in stranded if entry[0] not in left)
+        for number, directory in closed:
+            if syncbox.usable(number) is None:
+                self._sync_close(number, directory)
+
+    def _end_routed(self, command: _link.EndSession) -> None:
+        """The End taken where its session is: a stranded demo's in the demo folder, a real
+        session astray there in its own, and every other by `_end` (`_ended`)."""
+        if self.session is None and self._demo_stranded(command.session_id) is not None:
+            self._end_stranded_demo(command)
+        elif self.session is None and self._astray(command.session_id) is not None:
+            self._in_its_folder(command, lambda: self._end(command))
+        else:
+            self._end(command)
+
+    def _sync_close(self, number: str, directory: Path) -> None:
+        """**The sync box told that session `number` has closed** (the design §3), once its return
+        is recorded and it has closed here (`_ended`); the exchange one row of its
+        `sync_box.jsonl`, in `directory`. **Never a fault, and never a change to the end**: a box
+        that cannot be told is a warning on the idle feed saying why and that its next open closes
+        that session (wl-sync closes an open session for a new one), so until then its recording
+        lands in that session's folder; a box that says the session was not open is a note naming
+        the one it holds, and nothing is done to that one; a row that cannot be written is said in
+        the same way. The token is in none of it: `syncbox`'s sentences strike it out."""
+        box = self.sync_box
+        at = self.wall_now()
+        row: dict = {"at": at, "asked": "close", "address": box.address}
+        said: list[tuple[str, str]] = []
+        try:
+            answer = box.close(number)
+        except syncbox.Refused as refused:
+            row.update(said=refused.sentence, status=refused.status)
+            told = (f"{_box_named(box)} may not have been told" if refused.unknown
+                    else "no sync box was told" if isinstance(box, syncbox.Absent)
+                    else f"{_box_named(box)} was not told")
+            said.append(("warning", (
+                f"{told} that session {number} closed: "
+                f"{_printable(refused.sentence)}. The session's end stands; the box's next open "
+                f"closes {number}, so until then the box goes on recording into its folder")))
+        else:
+            if answer.already is None:
+                row.update(answer={"closed": number})
+            else:
+                holds = None if answer.already == "none" else answer.already
+                row.update(answer={"open": holds})
+                where = ("no session is open on it" if holds is None
+                         else f"session {_printable(holds)} is open on it, and nothing was done to "
+                              f"that one")
+                said.append(("note", (
+                    f"{_box_named(box)} says session {number} was not open on it when told it "
+                    f"closed: {where}. The session's end stands")))
+        try:
+            self._sync_row(directory, row)
+        except OSError as unwritten:
+            said.append(("warning", (
+                f"the exchange with {_box_named(box)} at session {number}'s close was not written "
+                f"to its {SYNC_ROWS} ({_said(unwritten)}). The session's end stands")))
+        for kind, sentence in said:
+            self.controls.append(_link.Control(kind=kind, by=None, at=at, said=sentence))
+            del self.controls[: -_link.CONTROL_HISTORY]
 
     def _end(self, command: _link.EndSession) -> None:
         """**Welfare-critical.** End the open session (P4d-2b spec §6.2): refused before
