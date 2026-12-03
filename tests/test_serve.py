@@ -9,6 +9,7 @@ seconds rather than hanging the suite (and the mutation sweep) for 300.
 from __future__ import annotations
 
 import argparse
+import functools
 import html
 import http.client
 import json
@@ -2641,9 +2642,10 @@ def test_a_clear_or_a_drum_the_page_sends_is_held_to_the_wires_rules(body, said)
 
 #: The page's `open` body, every field as the *New session* dialog (`web.openSession`) sends
 #: it -- `session_kind` and `accepted` among them since engine build B's Task 14, `accepted` as
-#: the dialog sends it with its box ticked: every warning the stand-in rig's idle frame lists.
+#: the dialog sends it with its box ticked: every warning the stand-in rig's idle frame lists; and
+#: no number, which the sync box gives (XC-460).
 OPEN_BODY = {
-    "kind": "open", "by": "jake", "session_id": "2027-01-14_01", "animal": "REFERENCE",
+    "kind": "open", "by": "jake", "session_id": "", "animal": "REFERENCE",
     "deployment": "rig_fixed", "view": "direct", "session_kind": "training",
     "departure": "09:30", "delivered_today": 12, "answer": None, "amend_to": None,
     "amend_reason": "", "accepted": [list(pair) for pair in OPEN_ACCEPTED],
@@ -2660,13 +2662,13 @@ PAGE = Box("jake")
     ("body", "expected"),
     [
         (OPEN_BODY, OpenSession(
-            by=PAGE, session_id="2027-01-14_01", animal="REFERENCE", deployment="rig_fixed",
+            by=PAGE, session_id="", animal="REFERENCE", deployment="rig_fixed",
             view="direct", session_kind="training", departure="09:30", delivered_today=12.0,
             answer=None, amend_to=None, amend_reason="", accepted=OPEN_ACCEPTED,
         )),
         ({**OPEN_BODY, "answer": "amend", "amend_to": "09:10", "amend_reason": "typed 9:30"},
          OpenSession(
-            by=PAGE, session_id="2027-01-14_01", animal="REFERENCE", deployment="rig_fixed",
+            by=PAGE, session_id="", animal="REFERENCE", deployment="rig_fixed",
             view="direct", session_kind="training", departure="09:30", delivered_today=12.0,
             answer="amend", amend_to="09:10", amend_reason="typed 9:30", accepted=OPEN_ACCEPTED,
         )),
@@ -2708,7 +2710,8 @@ def test_each_session_command_the_page_sends_is_the_one_the_wire_would_decode(bo
 @pytest.mark.parametrize(
     ("body", "said"),
     [
-        ({**OPEN_BODY, "session_id": 7}, "session_id is text of 1 to 200 characters"),
+        ({**OPEN_BODY, "session_id": 7}, "session_id is text of 0 to 200 characters"),
+        ({**OPEN_BODY, "session_id": "x" * 201}, "session_id is text of 0 to 200 characters"),
         ({**OPEN_BODY, "departure": ""}, "departure is text of 1 to 200 characters"),
         ({**OPEN_BODY, "deployment": "cage_side"}, "deployment is rig_fixed or rig_chaired"),
         ({**OPEN_BODY, "view": "both"}, "setup is direct or stereoscope"),
@@ -4104,9 +4107,10 @@ def _typed(seconds_ago: float = 0.0) -> str:
 def _open_body(**over) -> dict:
     """What the page's *New session* dialog sends (`web.openSession`) -- `session_kind` and
     `accepted` among them since engine build B's Task 14, `accepted` as the dialog sends it
-    with its box ticked: every warning the stand-in rig's idle frame lists."""
+    with its box ticked: every warning the stand-in rig's idle frame lists; and no number, which
+    the sync box gives (XC-460)."""
     body = {
-        "kind": "open", "session_id": "2027-01-14_01", "animal": "REFERENCE",
+        "kind": "open", "session_id": "", "animal": "REFERENCE",
         "deployment": "rig_fixed", "view": "direct", "session_kind": "training",
         "departure": _typed(), "delivered_today": 0, "answer": None, "amend_to": None,
         "amend_reason": "", "accepted": [list(pair) for pair in OPEN_ACCEPTED],
@@ -4185,7 +4189,7 @@ class _Taskd:
                 rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
                 allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
                 root=root, link=link, card=self._card, wall_clock=self.wall,
-                sync_box=_sync.box(root, self.wall),
+                sync_box=_sync.box(root),
             )
             try:
                 service.serve(self.stop)
@@ -4280,7 +4284,7 @@ def test_page_e2e_open_a_session_run_it_twice_and_end_it(tmp_path, monkeypatch, 
         taskd.seen(lambda f: isinstance(f, Idle))
         # The b3a-2 final review, I2: the closed session's summary until the next opens.
         closed = taskd.page(lambda f: isinstance(f, Idle) and f.closed is not None)
-        assert taskd.post(_open_body(session_id="2027-01-14_02"))[0] == 200
+        assert taskd.post(_open_body())[0] == 200
         taskd.seen(lambda f: _between(f) and f.session_id == "2027-01-14_02")
         reopened = taskd.page(lambda f: _between(f) and f.session_id == "2027-01-14_02")
 
@@ -4372,12 +4376,12 @@ def test_page_e2e_a_crash_strands_the_animal_and_its_return_is_recorded_from_its
     with _Taskd(tmp_path, monkeypatch, zmq_cleanup, folders=folders) as second:
         found = second.seen(lambda f: isinstance(f, Idle) and f.stranded)
         stranded = second.page(lambda f: isinstance(f, Idle) and f.stranded)
-        second.post(_open_body(session_id="2027-01-14_02", animal="B"))
+        second.post(_open_body(animal="B"))
         refused = second.seen(lambda f: isinstance(f, Idle) and any(r.name == "open" for r in f.refusals))
         feed = second.page(lambda f: isinstance(f, Idle) and any(r.name == "open" for r in f.refusals))
         second.post(_end_body(session_id="2027-01-14_01"))
         second.seen(lambda f: isinstance(f, Idle) and f.stranded == ())
-        second.post(_open_body(session_id="2027-01-14_02", animal="B"))
+        second.post(_open_body(animal="B"))
         second.seen(lambda f: isinstance(f, Telemetry) and f.subject == "B")
 
     assert [s.session_id for s in found.stranded] == ["2027-01-14_01"]
@@ -4444,31 +4448,37 @@ def test_page_e2e_every_departure_and_return_refusal_is_the_terminals_own_senten
         taskd.post(_open_body(**amend))
         taskd.seen(lambda f: isinstance(f, Idle) and any("no reason given" in r.why for r in f.refusals))
         taskd.post(_open_body(amend_reason="typed the hour before for the one after", **amend))
-        taskd.seen(_between)
+        opened = taskd.seen(_between)
+        # The departures in the future and past the ceiling were refused after the sync box gave
+        # each a number, which it was told to close (XC-460; welfare item 3): this is the third.
+        assert opened.session_id == "2027-01-14_03"
         before = _typed(3600)
-        taskd.post(_end_body(returned=_typed(-3600)))
+        end = functools.partial(_end_body, session_id=opened.session_id)
+        taskd.post(end(returned=_typed(-3600)))
         future = taskd.seen(lambda f: isinstance(f, Telemetry) and any(
             r.name == "end" and "in the future" in r.why for r in f.refusals))
-        taskd.post(_end_body(returned=before))
+        taskd.post(end(returned=before))
         taskd.seen(lambda f: isinstance(f, Telemetry) and f.question is not None and f.question.mark == "return")
-        taskd.post(_end_body(returned=before, confirm=True))
+        taskd.post(end(returned=before, confirm=True))
         early = taskd.seen(lambda f: isinstance(f, Telemetry) and any("having left it at" in r.why for r in f.refusals))
         feed = taskd.page(lambda f: isinstance(f, Telemetry) and any("having left it at" in r.why for r in f.refusals))["rt-changes"]
-        taskd.post(_end_body())
+        taskd.post(end())
         taskd.seen(lambda f: isinstance(f, Idle))
 
     assert past.question is None, "a departure past the ceiling is refused, never asked about"
     assert asked.question.answers == ("confirm", "amend")
     for answer in ("confirm", "amend"):
-        assert f'data-answer="{answer}" data-mark="departure" data-session="2027-01-14_01"' in banner
+        # A real open's question names no session: its number is the box's, given once answered.
+        assert f'data-answer="{answer}" data-mark="departure" data-session=""' in banner
     (ahead,) = [r.why for r in future.refusals if r.name == "end" and "in the future" in r.why]
     assert "the return is a clock time, and this one is later than the clock" in ahead
     (why,) = [r.why for r in early.refusals if "having left it at" in r.why]
     assert html.escape(why) in feed
-    assert [row["kind"] for row in _record(taskd.folders[2], "welfare_notes.jsonl")] == [
+    assert [row["kind"] for row in _record(taskd.folders[2], "welfare_notes.jsonl",
+                                           "2027-01-14_03")] == [
         "departure", "departure amended", "session opened", "returned", "session ended",
     ]
-    assert [p.name for p in taskd.folders[2].iterdir()] == ["2027-01-14_01"], (
+    assert [p.name for p in taskd.folders[2].iterdir()] == ["2027-01-14_03"], (
         "nothing was written for a refused open"
     )
 

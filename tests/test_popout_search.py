@@ -1520,8 +1520,7 @@ def test_the_page_starts_the_popout_on_a_too_dim_panel_its_point_at_the_top(tmp_
     service = Service(rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=TASK_FILE.parent,
                       allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
                       root=root, link=link, seed=lambda: 5,
-                      # The service's own wall, read once the service exists.
-                      sync_box=_sync.box(root, lambda: service.wall_now()))
+                      sync_box=_sync.box(root))
     link.service = service
     service.calibration = DIM  # the rig's panel, as its calibration record would load it
 
@@ -1531,7 +1530,7 @@ def test_the_page_starts_the_popout_on_a_too_dim_panel_its_point_at_the_top(tmp_
         return link.published[-1]
 
     step(OpenSession(
-        by=JAKE, session_id="2027-01-14_01", animal="REFERENCE", deployment="rig_fixed",
+        by=JAKE, session_id="", animal="REFERENCE", deployment="rig_fixed",
         view="direct", session_kind="training", departure=typed(60), delivered_today=0.0,
         answer=None, amend_to=None, amend_reason="",
         accepted=tuple(entry.key for entry in service.open_warnings(Deployment.RIG_FIXED))))

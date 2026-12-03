@@ -68,6 +68,12 @@ changes the PI approved (demo mode §8; 2026-11-07, "Approve both and the design
 animal but `REFERENCE` is refused before anything is written, and a demo is built on the simulated
 card and pump, and on an unmeasured rig the stand-in field, whatever the service was built with. A
 demo command reaching `_session_for` by any other path is refused, never quietly a live session.
+
+**A real session's number comes from the sync box** (XC-460; the sync box client's design §3 and
+§7, the PI's welfare approval of 2026-12-03): `Service._open` asks `sync_box` for it only after
+every refusal it has and the departure's decision, and before the departure is marked, the first
+thing written; a box that gives no number refuses the open with nothing written; a typed number is
+refused. A demo never asks the box.
 """
 
 from __future__ import annotations
@@ -87,6 +93,7 @@ import tempfile
 import threading
 import time
 import traceback
+import uuid
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
@@ -151,6 +158,19 @@ SYNC_BOUNDS = (
 #: Every flag that names or bounds the sync box, as `(flag, args name)`: what `--demo` refuses.
 SYNC_FLAGS = (("--sync-box", "sync_box"), ("--sync-token-file", "sync_token_file")) + tuple(
     (flag, name) for flag, name, *_ in SYNC_BOUNDS)
+
+#: **The stand-in number a real open's session is built on until the box gives its own** (XC-460;
+#: the sync box client's plan, call 1): never written, since nothing is written before the
+#: departure is marked, and `Service._open` gives the session the box's number before that. No
+#: number the box could give (`syncbox.usable` refuses it), so it can never name a session.
+PENDING = "pending-sync-box"
+#: The name of a session's exchanges with the sync box, one JSON row each, in its `xcon` folder
+#: (the design §6; informational, read by no code).
+SYNC_ROWS = "sync_box.jsonl"
+#: **What a real open with a number is told** (the design §2, welfare item 4): the number is the
+#: box's alone.
+TYPED_NUMBER = ("the session number comes from the sync box; this open named one, so nothing was "
+                "recorded")
 
 #: **What `wlx taskd --display` paces each session on** (build E's Task 7): `noop`, the default, a
 #: `display.NoOp` in the rig file's mode (`NoOp.at`), drawing nothing; `process`, the display
@@ -409,6 +429,30 @@ def _fault(broken: BaseException) -> str:
         return f"{type(broken).__name__}: {broken}"
     except Exception:  # noqa: BLE001 -- see the docstring
         return type(broken).__name__
+
+
+def _box_named(box) -> str:
+    """The sync box as a sentence names it: "the simulated sync box", or "the sync box at
+    HOST:PORT"."""
+    if box.address == "simulated":
+        return "the simulated sync box"
+    return f"the sync box at {_printable(str(box.address))}"
+
+
+def _not_opened(why: str, then: str, *, lost: bool = False) -> str:
+    """**What an open the sync box gave no number for is told** (the design §6): what happened, that
+    the number comes only from the box, that nothing was recorded, and what to do. `lost` when the
+    box may have opened a session: the next open asks for it again (the plan's call 2)."""
+    again = (", and if the box did open a session, the next open asks for it again and gets it "
+             "back" if lost else "")
+    return (f"Not opened: {why}. The session number comes only from the sync box, so no session "
+            f"opens without it. Nothing was recorded{again}; {then}")
+
+
+def _missed_close(box, closed: str) -> str:
+    """The warning when the box closed `closed` to open this session (the design §3)."""
+    return (f"{_box_named(box)} closed session {_printable(closed)} as it opened this one: that "
+            f"session's close was missed, so the box went on recording into it until now")
 
 
 def _local(at: float) -> str:
@@ -701,9 +745,15 @@ class Service:
         #: **The sync box a real session's number comes from** (XC-460; the sync box client's
         #: design §2): `syncbox.Http`, `syncbox.Simulated`, or `syncbox.Absent`, which refuses every
         #: call, when none is named. Asked only while no session is open here, never in a session,
-        #: a run or a trial; today once at startup (`_say_started`), and by the open, the close and
-        #: the resume as the plan's Tasks 3 to 5 wire them.
+        #: a run or a trial: once at startup (`_say_started`) and by a real open (`_sync_open`,
+        #: since the plan's Task 3); the close and the resume are the plan's Tasks 4 and 5
+        #: (`docs/superpowers/plans/2026-12-03-sync-box-client.md`), not yet wired.
         self.sync_box = sync_box
+        #: **The `request_id` of an open whose outcome the box left unknown** (the plan's call 2): a
+        #: lost answer, a 500. The next real open sends it again, so a box that did open gives that
+        #: session back rather than closing it for a new one; cleared on any definite answer, and
+        #: forgotten with the process (the box then closes that session at the next open, warned).
+        self._sync_request: str | None = None
         #: Injected by a test; otherwise the service's own anchored wall.
         self.wall_clock = wall_clock
         self._clock = SessionClock()
@@ -1217,14 +1267,22 @@ class Service:
         (demo mode §8, its second change), so a demo never becomes a live session by a path that
         did not. **A demo's session id is free in both of a rig's folders, and on a rig service no
         demo opens while one in its demo folder is stranded** (the stranded rule within a demo's
-        own folder, demo mode §3.2); a real session's id is free in its demo folder too, so an End
-        naming one names one session."""
+        own folder, demo mode §3.2).
+
+        **A real open names no number** (XC-460; the sync box client's design §2, welfare item 4):
+        its `session_id` must be `""`, a typed one refused (`TYPED_NUMBER`), and it is built on
+        `PENDING`, which nothing writes; `_open` gives it the box's number, checked free in both
+        folders (`_sync_open`), so an End naming one names one session, before its departure is
+        marked."""
         if command.demo and not demo:
             raise ValueError(
                 "a demo opens only through Service._open's demo path, and this one did not come "
                 "through it, so nothing was recorded"
             )
-        for what, name in (("session id", command.session_id), ("animal", command.animal)):
+        if not demo and command.session_id != "":
+            raise ValueError(TYPED_NUMBER)
+        named = (("session id", command.session_id),) if demo else ()
+        for what, name in (*named, ("animal", command.animal)):
             if not _folder_name(name):
                 raise ValueError(
                     f"a {what} is one folder name -- letters, digits, '_', '.' and '-', "
@@ -1238,14 +1296,14 @@ class Service:
                 f"no demo opens while a demo's return is not recorded: {names}, in "
                 f"{self.demo_root}. Record its return with End session, naming its session"
             )
-        for folder in (self.root,) if self.demo_root is None else (self.root, self.demo_root):
+        for folder in self._session_folders() if demo else ():
             if (folder / command.session_id).exists():
                 raise ValueError(
                     f"session id {command.session_id!r} is already used under {folder}; "
                     f"every session has its own"
                 )
         session, _bounds = self._build(
-            session_id=command.session_id, animal=command.animal,
+            session_id=command.session_id if demo else PENDING, animal=command.animal,
             deployment=command.deployment, view=command.view,
             session_kind=command.session_kind,
             delivered_today=command.delivered_today,
@@ -1254,6 +1312,11 @@ class Service:
             demo=demo,
         )
         return session
+
+    def _session_folders(self) -> tuple[Path, ...]:
+        """Every folder a session of this service is written in: `--root`, and `--demo-root` where
+        there is one."""
+        return (self.root,) if self.demo_root is None else (self.root, self.demo_root)
 
     def _session_root(self, demo: bool) -> Path:
         """**Where a session is written**: `--root`; a demo service's demo there too, its own
@@ -1459,7 +1522,17 @@ class Service:
         today, is one of them, accepted in every kind. If the
         warnings cannot be listed, the open goes ahead with none offered, says so on the
         session's feed, and no run starts until they can be (call 31). Each accepted one is
-        written once the service holds the session."""
+        written once the service holds the session.
+
+        **And a real session's number from the sync box** (XC-460; the sync box client's design §7,
+        its welfare items 1 to 4, approved by the PI on 2026-12-03): the box is asked (`_sync_open`)
+        only after every refusal above and the departure's decision, a far departure asked and
+        answered, and before the departure is marked, the first thing written; a box that gives no
+        usable number refuses the open with nothing written; a departure refused after the box gave
+        a number is refused as before, and the box told to close that number (`_sync_release`); a
+        typed number is refused (`_session_for`), so a far departure's question is bound to the
+        animal, deployment and setup it was asked for and no longer to a number. A demo keeps its
+        own number and never asks the box."""
         if self.session is not None:
             self._refuse(
                 "open",
@@ -1545,7 +1618,6 @@ class Service:
                 amend_reason=command.amend_reason,
                 by=command.by,
             )
-            _marks.depart(session, decision)
         except _marks.Owed as owed:
             self.question = _link.Question(
                 mark="departure",
@@ -1564,6 +1636,23 @@ class Service:
             return
         except (argparse.ArgumentTypeError, Exceeded) as refused:
             self._refuse("open", command.by, str(refused))
+            return
+        # **The box's number, asked last** (the sync box client's design §7, items 1 and 2): every
+        # refusal above has passed and the departure is decided, and nothing is written yet. A box
+        # that gives no usable number refuses the open, saying why, with nothing written.
+        opened = None
+        if not command.demo:
+            opened = self._sync_open(command.by)
+            if opened is None:
+                return
+            session.spec.session_id = opened[0].session_id
+        try:
+            _marks.depart(session, decision)
+        except (argparse.ArgumentTypeError, Exceeded) as refused:
+            self._refuse("open", command.by, str(refused))
+            if opened is not None:
+                # Item 3: refused as before, and the box told to close the number it gave.
+                self._sync_release(opened[0].session_id, command.by)
             return
         # Marked: whatever was asked is answered, or moot now a session is open.
         self.question = None
@@ -1584,6 +1673,86 @@ class Service:
         # reaches `wlx taskd`'s fault handler, which records a held session's return as not
         # recorded and its end, so the next start finds it stranded.
         session.accept(offered, by=command.by, how="open", run=None)
+        if opened is not None:
+            # A session the box closed to open this one (the design §3): its close was missed.
+            if opened[0].closed is not None:
+                session.say("warning", None, _missed_close(self.sync_box, opened[0].closed))
+            # The exchange, the session's own row, written once the service holds it (§6).
+            self._sync_row(session.directory, opened[1])
+
+    def _sync_open(self, by: Actor) -> tuple[syncbox.Opened, dict] | None:
+        """**A real open's number, from the sync box** (XC-460; the sync box client's design §3):
+        `None` once the open is refused, saying why, nothing written; otherwise the box's answer
+        and its `sync_box.jsonl` row, which `_open` writes once it holds the session. Only `_open`
+        asks, and only after its refusals, so never while a session is open or stranded here: the
+        box would close that session for this one (§1).
+
+        The request is the one an earlier open's unknown outcome left (`_sync_request`), so a box
+        that did open gives that session back, or a new one; kept while the outcome is unknown and
+        cleared on any definite answer (the plan's call 2). **The number is checked whatever the
+        box** (the plan's Global Constraints): `syncbox.usable` (`YYYY-MM-DD_NN`, ASCII digits, a
+        real day, index 01 to 99), one folder name (`_folder_name`), and free in every folder this
+        service writes a session in; a used one is refused and the box told to close it (*my call*,
+        §3), a malformed one refused alone, since no box would take it back."""
+        box = self.sync_box
+        request = self._sync_request or uuid.uuid4().hex
+        self._sync_request = request
+        at = self.wall_now()
+        try:
+            opened = box.open(request)
+        except syncbox.Refused as refused:
+            if not refused.unknown:
+                self._sync_request = None
+            then = ("name the rig's box with wlx taskd --sync-box, then open again"
+                    if isinstance(box, syncbox.Absent) else "open again once the box can answer")
+            self._refuse("open", by, _not_opened(_printable(refused.sentence), then,
+                                                 lost=refused.unknown))
+            return None
+        self._sync_request = None
+        number = opened.session_id
+        why = syncbox.usable(number)
+        if why is None and not _folder_name(number):
+            why = f"{number!r} is not one folder name"
+        if why is not None:
+            self._refuse("open", by, _not_opened(
+                f"{_box_named(box)} gave no usable session number: {_printable(why)}",
+                "check the box, whose numbers are YYYY-MM-DD_NN, then open again"))
+            return None
+        used = next((folder for folder in self._session_folders() if (folder / number).exists()),
+                    None)
+        if used is not None:
+            self._refuse("open", by, _not_opened(
+                f"{_box_named(box)} gave session number {number}, which is already used under "
+                f"{used}, and every session has its own; the box is told to close it",
+                "open again for the box's next number"))
+            self._sync_release(number, by)
+            return None
+        row = {"at": at, "asked": "open", "address": box.address, "request_id": request,
+               "answer": {"session_id": number, "opened_at": opened.opened_at,
+                          "closed": opened.closed}}
+        return opened, row
+
+    def _sync_release(self, number: str, by: Actor | None) -> None:
+        """**The box told to close `number`, which no session here will use** (the design §3): one
+        already used here, or one whose departure was then refused (welfare item 3). A box that
+        cannot be told is said on the feed, never a fault: its next open closes that session, and
+        says so (`_missed_close`)."""
+        try:
+            self.sync_box.close(number)
+        except syncbox.Refused as refused:
+            self._refuse("open", by, (
+                f"{_box_named(self.sync_box)} was not told to close the unused session number "
+                f"{number}: {_printable(refused.sentence)}. Its next open closes it"))
+
+    def _sync_row(self, directory: Path, row: dict) -> None:
+        """**One exchange with the sync box**, a row of `directory`'s `sync_box.jsonl` (the design
+        §6; the plan's call 4): `at`, `asked`, `address`, and where they apply `request_id`,
+        `status`, `answer` and `said`. Informational: read by no code here. **Never the token**: no
+        row is given it, and a box's words reach a row only through `syncbox`'s sentences, which
+        strike it out."""
+        directory.mkdir(parents=True, exist_ok=True)
+        with (directory / SYNC_ROWS).open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row, sort_keys=True) + "\n")
 
     def _resume(self, command: _link.ResumeSession) -> None:
         """**Not on the welfare-critical list** (the PI, 2026-10-02: "None of them"), though

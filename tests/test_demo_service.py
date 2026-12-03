@@ -34,7 +34,7 @@ from wl_xcon.link import (
     Telemetry,
 )
 from wl_xcon.record import welfare_note
-from wl_xcon.service import DEMO_UNRESUMED, Service, demo_folder
+from wl_xcon.service import DEMO_UNRESUMED, TYPED_NUMBER, Service, demo_folder
 from wl_xcon.welfare import Simulated as SimulatedPump
 
 ALLOCATION = "tasks/allocation.py"
@@ -101,7 +101,7 @@ def _made(folders, *, link=None, rig=RIG, rig_path=RIG_FILE, pace=None, **over):
     if not over.get("demo_service"):
         # A rig service's opens take their number from a box (`tests/_sync.py`); a demo service
         # names none.
-        over.setdefault("sync_box", _sync.box(root, wall))
+        over.setdefault("sync_box", _sync.box(root))
     return Service(
         rig=rig, rig_path=rig_path, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
@@ -138,6 +138,13 @@ def _open(**over) -> OpenSession:
 
 def _demo(**over) -> OpenSession:
     return _open(**{"session_id": DEMO, "demo": True, **over})
+
+
+def _live(**over) -> OpenSession:
+    """**A real open on a rig service**: it names no number, which comes from its sync box
+    (XC-460; `tests/_sync.py`, the first `SESSION`). `_open` is a demo service's, every one a demo
+    there, whose number is its own."""
+    return _open(**{"session_id": "", **over})
 
 
 def _start(**over) -> StartRun:
@@ -424,7 +431,7 @@ def test_a_demo_command_not_built_through_the_demo_path_is_refused(tmp_path):
     opened = _step(rig, _demo())
     assert opened.phase == "between_runs" and opened.demo, "through _open, a demo"
     _step(rig, _end())
-    opened = _step(rig, _open())
+    opened = _step(rig, _live())
     assert opened.phase == "between_runs" and not opened.demo, "a live open is today's"
 
     demo = _demo_service(tmp_path / "demo")
@@ -449,7 +456,7 @@ def test_build_with_demo_runs_on_the_factories_it_is_given(tmp_path):
     service = _rig_service(tmp_path, card=_Card, pump=_Pump)
     given = service._session_for(_demo(), card=lambda: mine, pump=lambda: my_pump, demo=True)
     assert given.card is mine and given.pump is my_pump and made == []
-    own = service._session_for(_open())
+    own = service._session_for(_live())
     assert made == [own.card] and type(own.pump) is _Pump, "a live session's are the service's"
     built, _ = service._build(session_id="x", animal="REFERENCE", deployment="rig_fixed",
                               view="direct", session_kind="training", delivered_today=0.0,
@@ -515,7 +522,7 @@ def test_a_demo_field_takes_stand_ins_on_an_unmeasured_rig_and_a_live_open_never
     assert drawn and {d.stand_in for d in drawn} == {True}, "the drawing labels them"
     assert {d.housings for d in drawn} == {stand_in_housings(rig.panel_width_cm)}
     _step(service, _end())
-    live = _step(service, _open())
+    live = _step(service, _live())
     assert service.session is None and "housings" in _refused(live)[-1]
     assert list(service.root.iterdir()) == []
 
@@ -543,7 +550,7 @@ def test_a_demos_config_json_carries_demo_and_no_other_sessions_does(tmp_path):
     frames = [f for f in service.link.published if isinstance(f, Telemetry)]
     assert {f.demo for f in frames if f.session_id == DEMO} == {True}
     _step(service, _end())
-    live = _step(service, _open())
+    live = _step(service, _live())
     assert "demo" not in _config(service.root, SESSION) and live.demo is False
     _step(service, _start(trials=1))
     assert {f.demo for f in service.link.published
@@ -613,7 +620,7 @@ def test_a_demo_paces_to_the_wall_clock_and_a_live_session_runs_flat_out(tmp_pat
 
     _step(service, _end())
     slept = len(pace.slept)
-    _step(service, _open())
+    _step(service, _live())
     _step(service, _start(trials=2))
     assert len(pace.slept) == slept, "a live session waits on nothing"
     assert seeds == [41, 42]
@@ -636,7 +643,7 @@ def test_the_preflight_names_the_mouse_as_a_demos_gaze(tmp_path):
     assert [item.name for item in checked.items][-3:] == [
         "pump calibration", "eye tracker", "demo inputs"]
     _step(service, _end())
-    _step(service, _open())
+    _step(service, _live())
     live = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES))).preflight
     assert "demo inputs" not in [item.name for item in live.items]
     (tracker,) = [item for item in live.items if item.name == "eye tracker"]
@@ -668,7 +675,7 @@ def test_a_demo_task_naming_ten_inputs_fails_its_preflight_naming_them(tmp_path)
     refused = _step(service, _start(task=task, acknowledged=UNKNOWN))
     assert refused.run_index is None and "demo inputs" in _refused(refused)[-1]
     _step(service, _end())
-    _step(service, _open())
+    _step(service, _live())
     live = _step(service, CheckRun(by=BY, task=task, values=dict(VALUES))).preflight
     assert "demo inputs" not in [item.name for item in live.items]
 
@@ -885,10 +892,10 @@ def test_a_live_rig_service_writes_a_demo_under_its_demo_root_never_its_root(tmp
     assert (_xcon(service.demo_root, DEMO) / "runs.jsonl").is_file()
     assert list(service.root.iterdir()) == []
 
+    # A real open takes no id, a demo's among them: its number is the sync box's (XC-460).
     used = _step(service, _open(session_id=DEMO))
-    assert _refused(used)[-1] == (
-        f"session id {DEMO!r} is already used under {service.demo_root}; every session has its own")
-    _step(service, _open())
+    assert _refused(used)[-1] == TYPED_NUMBER
+    _step(service, _live())
     assert sorted(p.name for p in service.root.iterdir()) == [SESSION]
     assert sorted(p.name for p in service.demo_root.iterdir()) == [DEMO]
     _step(service, _end())
@@ -908,7 +915,7 @@ def test_a_demos_start_shows_no_real_sessions_end(tmp_path, monkeypatch):
 
     monkeypatch.setattr(service_module._resume_mod, "previous", previous)
     service = _rig_service(tmp_path)
-    _step(service, _open())
+    _step(service, _live())
     _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
     _step(service, _end())
     _step(service, _demo())
@@ -964,7 +971,7 @@ def test_a_stranded_demo_in_the_demo_root_never_holds_up_a_real_open(tmp_path):
     assert [(s.session_id, s.demo_folder) for s in _step(service).stranded] == [(DEMO, True)]
     assert _refused(_step(service, ResumeSession(by=BY, session_id=DEMO)))[-1] == DEMO_UNRESUMED
 
-    opened = _step(service, _open())
+    opened = _step(service, _live())
     assert isinstance(opened, Telemetry) and opened.session_id == SESSION
     assert _kinds(service.root, SESSION)[:2] == ["departure", "session opened"]
     _step(service, _end())
@@ -1039,11 +1046,13 @@ def _old_root_as_demo_root(tmp_path, animal="M1"):
     The service so started, and A's old root."""
     subjects, tasks, old = _folders(tmp_path, animals=("REFERENCE", "M1"))
     first = _made((subjects, tasks, old), demo_root=tmp_path / "demos-a")
-    _step(first, _open(session_id=REAL, animal=animal))
+    _step(first, _live(animal=animal))
+    assert first.session.spec.session_id == REAL
     first.shutdown()
     new = tmp_path / "sessions-b"
     new.mkdir()
-    return _made((subjects, tasks, new), demo_root=old), old
+    # The rig's sync box outlives its service: it gave REAL, so it gives NEXT next (XC-460).
+    return _made((subjects, tasks, new), demo_root=old, sync_box=first.sync_box), old
 
 
 def _degraded(frame) -> bool:
@@ -1068,7 +1077,7 @@ def test_a_real_session_stranded_in_the_demo_folder_holds_up_every_open_until_it
     assert health._state_text(frame) == (
         "idle · no session open · an animal's return is not recorded")
 
-    refused = _step(service, _open(session_id=NEXT, animal="M1"))
+    refused = _step(service, _live(animal="M1"))
     assert _refused(refused)[-1] == (
         f"no session opens while an animal's return is not recorded: M1 in session {REAL}. Resume "
         f"it, or record its return with End session, naming its session")
@@ -1082,7 +1091,7 @@ def test_a_real_session_stranded_in_the_demo_folder_holds_up_every_open_until_it
     assert (service.stranded, service.stranded_astray) == ([], [])
     assert _kinds(old, REAL)[-1] == "returned", "its return is written into its own record"
     assert service.root == tmp_path / "sessions-b" and list(service.root.iterdir()) == []
-    opened = _step(service, _open(session_id=NEXT, animal="M1"))
+    opened = _step(service, _live(animal="M1"))
     assert isinstance(opened, Telemetry) and opened.session_id == NEXT
     assert _kinds(service.root, NEXT)[:2] == ["departure", "session opened"]
 
@@ -1130,7 +1139,7 @@ def test_a_demo_is_a_record_saying_demo_for_reference_and_nothing_else_is(tmp_pa
     frame = _step(service)
     assert [(s.session_id, s.demo_folder) for s in frame.stranded] == [(found_id, False)]
     assert _degraded(frame)
-    refused = _step(service, _open(session_id=NEXT))
+    refused = _step(service, _live())
     assert _refused(refused)[-1].startswith("no session opens while an animal's return is not")
     assert not (service.root / NEXT).exists()
 

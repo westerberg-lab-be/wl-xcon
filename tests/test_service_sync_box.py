@@ -4,8 +4,8 @@ sense, `Service.sync_box` built from them, the startup lines that say the box, e
 ("(default, unmeasured)" where defaulted) and its one answer to which session is open, and the idle
 frame's `sync_box`.
 
-The box is asked nothing else here: the open (Task 3), the close (Task 4) and the resume (Task 5)
-come later. `wlx taskd` is driven through `cli.main` with its loop replaced by a Ctrl-C, as
+The box is asked nothing else here: the open is Task 3's (`tests/test_service_sync_open.py`), and
+the close (Task 4) and the resume (Task 5) come later. `wlx taskd` is driven through `cli.main` with its loop replaced by a Ctrl-C, as
 `tests/test_service.py` drives it; a real box is the stub of `tests/test_syncbox.py`. No timing
 claim: every bound here is a setting, and the one unreachable box is a closed port.
 """
@@ -221,11 +221,12 @@ def test_a_service_built_with_no_box_has_absent(tmp_path):
 
 def test_a_test_service_has_the_simulated_box(tmp_path):
     """`tests/_sync.py`: every test's rig service is built with the simulated box, minting above
-    its own `--root` on its own wall."""
+    its own `--root` on its own clock, on `_sync.DAY` (Task 3), as a real box mints on its own."""
     service = _made(_folders(tmp_path))
     assert isinstance(service.sync_box, syncbox.Simulated)
     assert service.sync_box.root == service.root
-    assert service.sync_box.wall_clock is service.wall_clock
+    assert service.sync_box.wall_clock is _sync.on_the_day
+    assert service.sync_box.open("r-1").session_id == _sync.number(1) == "2027-01-14_01"
 
 
 def test_a_real_box_is_built_with_its_flags(tmp_path, monkeypatch, token, stub):
@@ -445,8 +446,8 @@ def _kwargs(service: Service) -> dict:
 
 
 def test_nothing_but_startup_asks_the_box(tmp_path):
-    """Task 2 builds the box and asks it once, at startup; until the open, the close and the resume
-    are wired (Tasks 3 to 5), a service's passes ask it nothing."""
+    """Task 2 builds the box and asks it once, at startup; a service's passes with nothing sent ask
+    it nothing (since Task 3 an open asks it: `tests/test_service_sync_open.py`)."""
     folders = _folders(tmp_path)
     service = Service(**{**_kwargs(_made(folders)), "sync_box": _sync.Raising()})
     for _ in range(3):

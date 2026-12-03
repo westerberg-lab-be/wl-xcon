@@ -1113,7 +1113,7 @@ def test_a_stranded_animal_after_a_restart_reaches_health_through_the_service(tm
         allocation=_load_allocation(Path("tasks/allocation.py")),
         allocation_path="tasks/allocation.py", root=root, link=Simulated(),
         seed=lambda: 7, wall_clock=lambda: LEFT + 3600.0,
-        sync_box=_sync.box(root, lambda: LEFT + 3600.0),
+        sync_box=_sync.box(root),
     )
     service.step()
     published = decode(encode(service.link.published[-1]))

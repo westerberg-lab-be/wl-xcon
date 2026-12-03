@@ -3068,7 +3068,9 @@ class OpenSession:
     the fluid already given today or `None`, and the answer to a far departure --
     `None`, `"confirm"`, or `"amend"` with the corrected time as typed and a reason --
     and the warnings the person accepted for the session, each its code and its sentence
-    (engine spec §19.3; the engine B plan, call 25)."""
+    (engine spec §19.3; the engine B plan, call 25). **The session id is `""` for a real
+    session** (XC-460): its number comes from the sync box, and a typed one is refused
+    (`service.Service._session_for`); a demo's is its own."""
 
     KIND: ClassVar[str] = "open"
 
@@ -4154,6 +4156,17 @@ def _command_from(data: dict) -> Command:
                     f"neither, so it is refused",
                 )
             delivered = float(delivered)
+        # **A real open names no number** (XC-460; the sync box client's design §2): the sync box
+        # gives it, so its `session_id` is `""`, which `Service._session_for` requires; a demo's is
+        # its own. Either is text of at most `TEXT_LIMIT` characters.
+        number = data.get("session_id")
+        if not isinstance(number, str) or len(number) > TEXT_LIMIT:
+            raise CommandRefused(
+                "open", by,
+                f"an 'open' command's session_id is text of 0 to {TEXT_LIMIT} characters, empty "
+                f"for a session whose number the sync box gives, and {_quoted(number)} is not, so "
+                f"it is refused",
+            )
         reason = data.get("amend_reason", "")
         if not isinstance(reason, str) or len(reason) > NOTE_LIMIT:
             raise CommandRefused(
@@ -4190,7 +4203,7 @@ def _command_from(data: dict) -> Command:
             )
         return OpenSession(
             by=by,
-            session_id=_word(data, "session_id", "open", by),
+            session_id=number,
             animal=_word(data, "animal", "open", by),
             deployment=data["deployment"],
             view=data["view"],

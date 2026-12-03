@@ -281,7 +281,7 @@ def _service(folders) -> Service:
     return Service(
         rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION, root=root,
-        link=Simulated(), seed=lambda: SEED, wall_clock=wall, sync_box=_sync.box(root, wall),
+        link=Simulated(), seed=lambda: SEED, wall_clock=wall, sync_box=_sync.box(root),
     )
 
 
@@ -292,9 +292,10 @@ def _step(service, *commands):
     return service.link.published[-1]
 
 
-def _open(session_id: str = "2027-01-14_01") -> OpenSession:
+def _open() -> OpenSession:
+    """A real open: no number, which the service's sync box gives (XC-460; `tests/_sync.py`)."""
     return OpenSession(
-        by=JAKE, session_id=session_id, animal="REFERENCE", deployment="rig_fixed",
+        by=JAKE, session_id="", animal="REFERENCE", deployment="rig_fixed",
         view="direct", session_kind="training", departure=typed(60), delivered_today=0.0,
         answer=None, amend_to=None, amend_reason="", accepted=OPEN_ACCEPTED,
     )
@@ -688,7 +689,10 @@ def test_the_start_form_shows_yesterdays_end(tmp_path):
     Setup tab draws them. Nothing is carried on its own: the run starts where its start says."""
     folders = _folders(tmp_path, [ALONE, CROWD])
     first = _service(folders)
-    _step(first, _open("2027-01-13_01"))
+    # Yesterday's session: the box's clock a day before its own day (`tests/_sync.py`).
+    first.sync_box = _sync.box(folders[2], lambda: _sync.on_the_day() - 86_400)
+    _step(first, _open())
+    assert first.session.spec.session_id == "2027-01-13_01"
     _plays(first, ["right"] * 5,
            {0: [NextBlock(by=JAKE), SetParameter(name="pairings", value=5, by=JAKE)]})
     _step(first, _start())
@@ -964,7 +968,7 @@ def _ticking_service(folders, clock: str = "ticking") -> Service:
     return Service(
         rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION, root=root,
-        link=Simulated(), seed=lambda: SEED, wall_clock=wall, sync_box=_sync.box(root, wall),
+        link=Simulated(), seed=lambda: SEED, wall_clock=wall, sync_box=_sync.box(root),
     )
 
 

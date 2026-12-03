@@ -57,8 +57,8 @@
       "path": "wl_xcon/service.py",
       "qualname": "Service._open",
       "doc": "`Service._open`",
-      "sha256": "e8b510c52dd4d71b2683192b90379d8c16377fc7469cbf62b53e5b8f48275274",
-      "approved": "the PI, 2026-11-07, asked in the UI: 'Approve both and the design' (demo mode's two Service._open changes: a demo refused for any animal but REFERENCE before anything is written; a demo session given the simulated card and pump, and on an unmeasured rig the stand-in field, whatever the service was built with)"
+      "sha256": "1d5f621c9437b428118298b3d815d1f2a7ca10d63458a6e835cfbf8a3a0716ad",
+      "approved": "the PI, 2026-12-03, asked in the UI: 'Approve design and items' (the sync box client's welfare items 1-5, docs/superpowers/specs/2026-12-03-sync-box-client-design.md §7; items 1-4 are Service._open's: the box asked for a real session's number only after every refusal and the departure's decision and before the departure is marked; no number, the open refused with nothing written; a departure refused after the number, refused as before and the box told to close it; a typed number refused, the far departure's question bound to animal, deployment and setup)"
     },
     {
       "name": "service.Service._end",
