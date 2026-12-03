@@ -18,29 +18,43 @@ CI, read a file's declared name, title, code and paradigms with `ast`, so a file
 or do anything, when run is still read. A name, and a task's code, are literals in the declaring
 call.
 
+**Loading** (§5.4): a task imports shared parts as `from parts.<name> import ...`, through a
+**load-scoped `__import__`** (`scoped_import`) in its module's builtins: each part is compiled from
+its source by `cli._from_source` into a fresh module once per load, shared within that load, never
+put in `sys.modules` or a bytecode cache, so no load sees another's and none sees a stale one. A
+paradigm, config or designing file is loaded the same way, and a config only after both names that
+build its path are held to the rule. `offered_configs` is the one rule (the plan's Ruling 5) for the
+configs a rig offers for a task and the ones it refuses at a start.
+
 Between runs, at load, at a pre-flight, at a run's start or end, or once per housekeeping pass;
 never in a frame or a trial. **Not welfare-critical**: nothing here reaches reward, the session's
 clocks or stimulation; a config's refusal of a bounded setting keeps a config away from them, and
-the rig's own refusal at a start is `offered_configs`' (the paradigms plan's Task 7, not yet built).
+`offered_configs` leaves out a config naming one of the session's capped settings (the rig calls it
+from the paradigms plan's Task 7, `Service._start_offers` and `Service._route`, not yet built).
 """
 
 from __future__ import annotations
 
 import ast
+import builtins
 import hashlib
 import json
 import math
 import re
+import types
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from wl_xcon.declarations import BOUNDED
 from wl_xcon.link import TEXT_LIMIT
-from wl_xcon.task import NAME_MAX, NAME_MIN, NAME_RULE, _breaks_name_rule, _text_tuple
+from wl_xcon.task import NAME_MAX, NAME_MIN, NAME_RULE, Task, _breaks_name_rule, _text_tuple
 
 __all__ = [
-    "LEVELS", "NAME_MAX", "NAME_MIN", "NAME_RULE", "Config", "Declared", "Designing", "Paradigm",
-    "config_version", "declared", "normalise", "paradigm_version", "part_version", "valid_name",
+    "LEVELS", "NAME_MAX", "NAME_MIN", "NAME_RULE", "Config", "Declared", "Designing", "LoadedTask",
+    "Paradigm", "PartFailed", "config_version", "declared", "library_root", "load_config",
+    "load_designing", "load_paradigm", "normalise", "offered_configs", "paradigm_version",
+    "part_version", "run_scoped", "scoped_import", "valid_name",
 ]
 
 #: The version formats (§5.3): a change to what a config's or paradigm's version is computed over
@@ -394,3 +408,247 @@ def declared(path: Path, kind: str = "Task") -> Declared:
                       or node is None and None in keywords):
             literal = False
     return Declared(literal=literal, **read)  # type: ignore[arg-type]
+
+
+# --- loading (§5.4) ---------------------------------------------------------------------------
+
+def library_root(task_path: Path) -> Path:
+    """The library a task file belongs to (§5.4): the folder above its `tasks/` folder, after
+    resolving links, where `parts/`, `paradigms/` and `designing.py` sit. wl-xcon's own `tasks/`
+    fixtures have none of them and import no part."""
+    return Path(task_path).resolve().parent.parent
+
+
+@dataclass(frozen=True)
+class LoadedTask:
+    """A task as one load read it (§5.4): the `Task`, and **every part that load read**, a part's
+    own parts among them, each name to its `part_version`, for the run record and the index.
+    `cli._load_task` returns the task alone, for every caller that needs nothing more."""
+
+    task: Task
+    parts: dict[str, str]
+
+
+class PartFailed(ImportError):
+    """**A part that did not load** (Review Focus 4): it raised as it ran, its file is not there or
+    will not compile, its name breaks the rule, or it and another import each other. One sentence,
+    `"part <name> did not load: <Type>: <message>"`, naming the innermost part that failed; a part
+    whose own part failed passes that failure on unchanged. An `ImportError`, as the import that met
+    it would raise; the loaders turn it into a `SystemExit` naming the file loaded."""
+
+    def __init__(self, part: str, cause: BaseException) -> None:
+        super().__init__(f"part {part} did not load: {type(cause).__name__}: {cause}")
+        self.part = part
+        self.cause = cause
+
+
+def scoped_import(root: Path, loaded: dict) -> Callable:
+    """**An `__import__` for one load's module builtins** (§5.4): `parts` and `parts.<name>` resolve
+    to `<root>/parts/<name>.py`, the name held to the rule first; each part is compiled from its
+    source by `cli._from_source` (unchanged) into a fresh module once per load and shared within it,
+    and **never put in `sys.modules`**, nor anything written to disk. A part's own imports go
+    through the same function, so two parts importing each other is an `ImportError` naming both
+    rather than a half-built module. Every other import is the interpreter's (`builtins.__import__`),
+    the standard library's and `wl_xcon`'s alike. As each part finishes loading, `loaded` gains its
+    name and its `part_version`.
+
+    One function is one load: a new load makes a new one, and reads every part afresh."""
+    from wl_xcon import cli
+
+    folder = Path(root) / "parts"
+    package = types.ModuleType("parts", "The parts one load read (wl_xcon.library.scoped_import).")
+    modules: dict[str, types.ModuleType] = {}
+    loading: list[str] = []
+
+    def part(name: str) -> types.ModuleType:
+        if name in modules:
+            return modules[name]
+        if name in loading:
+            chain = " imports ".join([*loading[loading.index(name):], name])
+            raise ImportError(f"parts {loading[-1]} and {name} import each other ({chain})")
+        loading.append(name)
+        try:
+            if _breaks_name_rule(name):
+                raise ImportError(f"{name!r} breaks the name rule for a part's file: {_RULE}")
+            path = folder / f"{name}.py"
+            if not path.is_file():
+                raise ModuleNotFoundError(f"the library has no {path}")
+            version = part_version(path)
+            module, code = cli._from_source(path)
+            namespace = vars(module)
+            namespace["__builtins__"] = scoped
+            exec(code, namespace)
+        except PartFailed:
+            raise
+        except (Exception, SystemExit) as broken:
+            raise PartFailed(name, broken) from broken
+        finally:
+            loading.pop()
+        modules[name] = module
+        setattr(package, name, module)
+        loaded[name] = version
+        return module
+
+    def scoped_import_(name, globals=None, locals=None, fromlist=(), level=0):  # noqa: A002
+        if level != 0 or (name != "parts" and not name.startswith("parts.")):
+            return builtins.__import__(name, globals, locals, fromlist, level)
+        if name == "parts":
+            for each in fromlist or ():
+                if each != "*":
+                    part(each)
+            return package
+        module = part(name[len("parts."):])
+        return module if fromlist else package
+
+    scoped = {**vars(builtins), "__import__": scoped_import_}
+    return scoped_import_
+
+
+def _scoped_builtins(root: Path, loaded: dict) -> dict:
+    """The builtins a file loaded from the library runs with: the interpreter's, with this load's
+    `scoped_import` as `__import__`."""
+    return {**vars(builtins), "__import__": scoped_import(root, loaded)}
+
+
+def run_scoped(path: Path, root: Path, loaded: dict) -> dict:
+    """Run `path`, compiled from its source by `cli._from_source`, with `scoped_import` of `root`
+    as its import, and return its namespace. A part that does not load raises `PartFailed`;
+    whatever else the file raises is raised unchanged, for the caller to say."""
+    from wl_xcon import cli
+
+    module, code = cli._from_source(path)
+    namespace = vars(module)
+    namespace["__builtins__"] = _scoped_builtins(root, loaded)
+    exec(code, namespace)
+    return namespace
+
+
+class _Unread(Exception):
+    """Why a library file was not read, in words that follow its file's name."""
+
+
+def _namespace(path: Path, root: Path) -> dict:
+    """`path`'s namespace, run as `run_scoped` runs it, or `_Unread` saying why not."""
+    if not path.is_file():
+        raise _Unread("no such file")
+    try:
+        return run_scoped(path, root, {})
+    except PartFailed as failed:
+        raise _Unread(str(failed)) from failed
+    except (Exception, SystemExit) as broken:
+        raise _Unread(f"it did not load: {type(broken).__name__}: {broken}") from broken
+
+
+def _one(namespace: dict, kind: type, what: str) -> object:
+    found = [value for value in namespace.values() if isinstance(value, kind)]
+    if len(found) != 1:
+        raise _Unread(f"it defines {len(found)} {what}s; a {what}'s file defines exactly one "
+                      f"{kind.__name__}")
+    return found[0]
+
+
+def load_paradigm(path: Path) -> Paradigm:
+    """**A paradigm's file** (§5.4), `paradigms/<name>.py`: exactly one `Paradigm`, whose name is
+    the file's stem, so a task's `home` finds its file by name. Refused with one sentence,
+    `"<file>: <why>"`, as a `SystemExit`."""
+    path = Path(path)
+    try:
+        paradigm = _one(_namespace(path, path.resolve().parent.parent), Paradigm, "paradigm")
+        if paradigm.name != path.stem:
+            raise _Unread(f"it declares the name {paradigm.name!r}; a paradigm's name is its "
+                          f"file's stem, {path.stem!r}")
+    except _Unread as why:
+        raise SystemExit(f"{path}: {why}") from why
+    return paradigm  # type: ignore[return-value]
+
+
+def _config(root: Path, task_name: str, config_name: str) -> Config:
+    """`load_config`'s read of a config whose names hold to the rule, or `_Unread`."""
+    path = Path(root) / "tasks" / task_name / f"{config_name}.py"
+    config = _one(_namespace(path, root), Config, "config")
+    if config.name != config_name:
+        raise _Unread(f"it declares the name {config.name!r}; a config's name is its file's "
+                      f"stem, {config_name!r}")
+    if config.task != task_name:
+        raise _Unread(f"it belongs to the task {config.task!r}, not {task_name!r}, whose folder "
+                      f"it is in")
+    return config  # type: ignore[return-value]
+
+
+def _refuse_names(task_name: object, config_name: object) -> None:
+    for what, name in (("task", task_name), ("config", config_name)):
+        if _breaks_name_rule(name):
+            raise SystemExit(f"the {what} name {name!r} breaks the name rule: {_RULE}")
+
+
+def load_config(root: Path, task_name: str, config_name: str) -> Config:
+    """**A config** (§5.4), `<root>/tasks/<task name>/<config name>.py`: **both names are held to
+    the rule before any path is built**, so a name sent over the wire never reaches another folder;
+    then exactly one `Config`, named as its file's stem, belonging to `task_name`. Refused with one
+    sentence as a `SystemExit`: a name's, or `"tasks/<task>/<config>.py: <why>"`. Whether the task
+    declares what the config sets is `offered_configs`'."""
+    _refuse_names(task_name, config_name)
+    try:
+        return _config(root, task_name, config_name)
+    except _Unread as why:
+        raise SystemExit(f"tasks/{task_name}/{config_name}.py: {why}") from why
+
+
+def load_designing(root: Path) -> tuple[Designing, ...]:
+    """**What the library is designing** (§5.2): `<root>/designing.py`'s `DESIGNING`, a tuple of
+    `Designing` entries, or `()` when there is no such file. Refused with one sentence,
+    `"designing.py: <why>"`, as a `SystemExit`."""
+    path = Path(root) / "designing.py"
+    if not path.exists():
+        return ()
+    try:
+        namespace = _namespace(path, root)
+        if "DESIGNING" not in namespace:
+            raise _Unread("it defines no DESIGNING, the tuple of what is being designed")
+        found = namespace["DESIGNING"]
+        if not isinstance(found, tuple):
+            raise _Unread(f"its DESIGNING is a {type(found).__name__}, not a tuple of Designing "
+                          f"entries")
+        for entry in found:
+            if not isinstance(entry, Designing):
+                raise _Unread(f"its DESIGNING holds {entry!r}, which is not a Designing entry")
+    except _Unread as why:
+        raise SystemExit(f"designing.py: {why}") from why
+    return found
+
+
+def offered_configs(root: Path, task: Task, ceilings=frozenset()
+                    ) -> tuple[tuple[Config, ...], tuple[str, ...]]:
+    """**The configs a rig offers for `task`, and why each other one is not** (the plan's
+    Ruling 5): every `<root>/tasks/<task.name>/*.py`, sorted. Offered: those that load as
+    `load_config` loads them (named as their file, belonging to the task, nothing bounded) and set
+    only settings among `task.params`, none of them among `ceilings` (the session's
+    `spec.bounds.ceilings`: the PI's "bounded or welfare-capped"). Each other is one line,
+    `"tasks/<task>/<file>: <why>"`. A task declaring no name, or with no folder, has none.
+
+    **The one rule for the offer and the start**: a start naming a config is refused exactly when
+    the config would have been left out here. Read at a pre-flight or a start, never cached."""
+    folder = Path(root) / "tasks" / task.name
+    if not task.name or not folder.is_dir():
+        return (), ()
+    settings = {param.name for param in task.params}
+    offered: list[Config] = []
+    unread: list[str] = []
+    for path in sorted(folder.glob("*.py")):
+        try:
+            if _breaks_name_rule(path.stem):
+                raise _Unread(f"the config name {path.stem!r} breaks the name rule: {_RULE}")
+            config = _config(root, task.name, path.stem)
+            unknown = sorted(key for key in config.settings if key not in settings)
+            if unknown:
+                raise _Unread(f"it sets {', '.join(map(repr, unknown))}, which the task "
+                              f"{task.name!r} does not declare as a setting")
+            capped = sorted(key for key in config.settings if key in ceilings)
+            if capped:
+                raise _Unread(f"it sets {', '.join(map(repr, capped))}, which this session's "
+                              f"bounds cap; a config never sets a capped setting")
+        except _Unread as why:
+            unread.append(f"tasks/{task.name}/{path.name}: {why}")
+            continue
+        offered.append(config)
+    return tuple(offered), tuple(unread)

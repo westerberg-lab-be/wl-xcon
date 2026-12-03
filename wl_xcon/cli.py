@@ -35,6 +35,10 @@ from wl_xcon.review import position_words
 from wl_xcon.review import render_task as render_review
 from wl_xcon.codes import PROVISIONAL, Allocation
 from wl_xcon.geometry import NOMINAL_HALF_IPD_CM, VIEWS, Geometry, Rig, SubjectSettings
+from wl_xcon.library import LoadedTask
+from wl_xcon.library import PartFailed as _PartFailed
+from wl_xcon.library import library_root as _library_root
+from wl_xcon.library import run_scoped as _run_scoped
 from wl_xcon.photometry import SRGB, Calibration, read_calibration
 from wl_xcon.actor import Actor, Box
 from wl_xcon.task import Block, Condition, Task, Trial
@@ -96,20 +100,28 @@ def _from_source(path: Path):
     return module, code
 
 
-def _load_task(path: Path) -> Task:
+def _load_task_parts(path: Path) -> LoadedTask:
     """Import a task file and return the task object it defines (engine spec §3.5; engine build
-    C1): exactly one `Task`, which holds its trial structures and says what its settings mean, what
-    it offers to choose and how its reaction time is defined (XC-288 §4). **A file defining trials
+    C1), **with the shared parts it imported, each by its version** (the paradigms design §5.4):
+    exactly one `Task`, which holds its trial structures and says what its settings mean, what it
+    offers to choose and how its reaction time is defined (XC-288 §4). **A file defining trials
     and no task object -- one written before engine build C1 -- is refused, saying how to wrap
     them**, never run as a task that declares nothing about itself (the engine C1 plan's call 2).
 
     Tasks are plain Python declarations (ADR-0006), so loading one is an import. That is also why
     the checks run *at load*: by the time this returns, the task is a data structure that can be
-    inspected rather than a program to be trusted.
+    inspected rather than a program to be trusted. **Its `parts` imports are this load's own**
+    (`library.scoped_import`): each part compiled from its source, once per load, never put in
+    `sys.modules`; every other import is the interpreter's. **A part that does not load is one
+    sentence**, `"<task file>: part <name> did not load: <Type>: <message>"`, as a `SystemExit`,
+    which the pre-flight's task checks item fails with (`preflight.task`).
     """
-    module, code = _from_source(path)
-    exec(code, vars(module))
-    found = list(vars(module).values())
+    loaded: dict[str, str] = {}
+    try:
+        namespace = _run_scoped(path, _library_root(path), loaded)
+    except _PartFailed as failed:
+        raise SystemExit(f"{path}: {failed}") from failed
+    found = list(namespace.values())
     tasks = [value for value in found if isinstance(value, Task)]
     if len(tasks) != 1:
         trials = sum(isinstance(value, Trial) for value in found)
@@ -120,7 +132,13 @@ def _load_task(path: Path) -> Task:
             if not tasks and trials else ""
         )
         raise SystemExit(f"{path} defines {len(tasks)} task objects; expected exactly 1{why}")
-    return tasks[0]
+    return LoadedTask(tasks[0], dict(loaded))
+
+
+def _load_task(path: Path) -> Task:
+    """The task `_load_task_parts` loads from `path`, alone: what every caller that does not record
+    the parts a task used needs."""
+    return _load_task_parts(path).task
 
 
 def _load_allocation(path: Path | None) -> Allocation:  # noqa: C901

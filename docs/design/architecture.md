@@ -85,8 +85,16 @@ built where it cannot be, a `Config` among other things for a value `link._setti
 a key of `declarations.BOUNDED` (the PI, 2026-12-02: a config never sets a bounded or welfare-capped
 setting); the versions of a part (its file's bytes), a config (its task and settings) and a
 paradigm (its text), none over a name, title or designer; and `declared`, the parser's read of a
-file's declared name, title, code and paradigms, which never runs the file. Between runs, never in a
-trial. **Not welfare-critical**: nothing it returns reaches reward, the session's clocks or
+file's declared name, title, code and paradigms, which never runs the file. **It loads the library
+(§5.4; Task 3)**: a task imports shared parts as `from parts.<name> import ...` through a
+load-scoped `__import__` in its module's builtins (`scoped_import`), each part compiled from its
+source by `cli._from_source` (unchanged) once per load, shared within it, never put in `sys.modules`
+or a bytecode cache; `cli._load_task_parts` returns the task with each part's version
+(`LoadedTask`), `cli._load_task` the task alone, and a part that does not load is one sentence the
+pre-flight's task checks item fails with. `load_paradigm`, `load_config` (both names held to the
+rule before a path is built) and `load_designing` read the rest the same way, and `offered_configs`
+is the one rule for the configs a rig offers and refuses (the plan's Ruling 5). Between runs, never
+in a trial. **Not welfare-critical**: nothing it returns reaches reward, the session's clocks or
 stimulation.
 
 **`wl_xcon/drawings.py` describes a task for the console's setting drawings** (the setting drawings
