@@ -1029,40 +1029,81 @@ def _start_said(value: object) -> str:
     return str(value)
 
 
+#: **What a starting value's row says beside its limits while its field is past them** (the
+#: paradigms build's Task 9): a warning, never a refusal -- the pre-flight taken again judges the
+#: value, as the rig judges an edit beyond a setting's range (XC-352's D2).
+START_BEYOND = "outside its range · the pre-flight judges it"
+
+
+def _task_rows(frame: Telemetry | Idle | None, task: str) -> dict:
+    """**The settings of the task a pre-flight is for, as the frame's boxes carry them**
+    (`ParamRow`s: label, unit, step, limits), by name, where the frame's settings are that task's
+    -- between runs after a run of it, the frame's task's file being the pre-flight's -- and `{}`
+    otherwise: before a session's first run the frame carries no task's settings, and neither the
+    offer (`ConfigRow`) nor `offered_titles` carries a label or a unit."""
+    if not isinstance(frame, Telemetry) or frame.task is None or not frame.params:
+        return {}
+    if PurePath(frame.task).name != task:
+        return {}
+    return {row.name: row for row in frame.params if not row.bounded}
+
+
+def _start_row(setting: str, value: object, row, title: str, view: View) -> str:
+    """**One starting value's row**: the setting by its label, its code name in the title as a
+    summary line's is (`_named`), and the editor's own field for it (`_field`: −, the value, +, its
+    unit, its step and limits) with its limits in short (`_limits`) and the warning the script shows
+    while it is past them (`START_BEYOND`); where the frame carries none of the task's settings,
+    its code name in the console's text and a plain field. Then the *changed from <title>* mark."""
+    name = _e(setting)
+    number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    if row is not None and (number or isinstance(value, str)):
+        shown = dataclasses.replace(row, value=value)
+        said = _e(_figure(shown, value) if number else value)
+        kind = ' data-kind="number"' if number else ""
+        field = _field(shown, view, extra=f' data-start-value="{name}"{kind} data-config-value="{said}"')
+        limits = _limits(row) if number else ""
+        lead = (f'<span class="cfgn" title="{_e(_named(row.label or row.name, row.name))}">'
+                f"{_e(row.label or row.name)}</span>")
+        notes = ((f'<span class="lim">{_e(limits)}</span>' if limits else "")
+                 + f'<span class="beyond" hidden>{_e(START_BEYOND)}</span>')
+    else:
+        said = _e(_start_said(value))
+        kind = "number" if number else "word"
+        field = (f'<input class="field" data-start-value="{name}" data-kind="{kind}" '
+                 f'data-config-value="{said}" value="{said}" autocomplete="off" '
+                 f'aria-label="{name}, the next run\'s starting value"{_gate(view)}>')
+        lead, notes = f'<span class="cfgn" title="{name}">{name}</span>', ""
+    return (f'<div class="cfgrow" data-setting="{name}">{lead}{field}{notes}'
+            f'<span class="chg" hidden>{_e(CHANGED_FROM)} {title}</span></div>')
+
+
 def _start_values(frame: Telemetry | Idle | None, view: View) -> str:
     """**Each offered config's values, as the next run's starting values** (the paradigms design
     §5.8: picking a config "loads its settings into the run's starting values on the Task
     parameters tab"), one block per config, each `hidden` until the page's script shows the one
     picked (`showConfig`): its title and purpose, then one row per setting it sets, in the order
-    its file sets them, the setting's name and a field holding the config's value -- every value
-    stays editable (§3.3) -- and the *changed from <title>* mark the script shows while the field
-    differs from the config's value (`data-config-value`; a number compared as a number, so 10
-    and 10.0 are one value, as the record compares them). A number's field is `data-kind="number"`,
-    sent as a number; a word's is sent as typed. Nothing where no pre-flight offers a config."""
+    its file sets them (`_start_row`: by its label and with the editor's field where the frame
+    carries the task's settings, `_task_rows`) -- every value stays editable (§3.3) -- and the
+    *changed from <title>* mark the script shows while the field differs from the config's value
+    (`data-config-value`; a number compared as a number, so 10 and 10.0 are one value, as the record
+    compares them). A number's field is `data-kind="number"`, sent as a number (a percent's as the
+    fraction it shows ×100); a word's is sent as typed. Nothing where no pre-flight offers a
+    config."""
     preflight, configs = _offered_configs(frame)
     if preflight is None or not configs:
         return ""
-    task, off = _e(preflight.task), _gate(view)
+    task = _e(preflight.task)
+    rows = _task_rows(frame, preflight.task)
     blocks = []
-    for row in configs:
-        title = _e(_config_title(row))
-        purpose = f' <span class="cfgp">· {_e(row.purpose)}</span>' if row.purpose else ""
-        rows = []
-        for setting, value in row.settings.items():
-            said = _e(_start_said(value))
-            kind = ("number" if isinstance(value, (int, float)) and not isinstance(value, bool)
-                    else "word")
-            rows.append(
-                f'<label class="cfgrow" data-setting="{_e(setting)}">'
-                f'<span class="cfgn mono">{_e(setting)}</span>'
-                f'<input class="field mono" data-start-value="{_e(setting)}" data-kind="{kind}" '
-                f'data-config-value="{said}" value="{said}" autocomplete="off" '
-                f'aria-label="{_e(setting)}, the next run\'s starting value"{off}>'
-                f'<span class="chg" hidden>{_e(CHANGED_FROM)} {title}</span></label>')
+    for config in configs:
+        title = _e(_config_title(config))
+        purpose = f' <span class="cfgp">· {_e(config.purpose)}</span>' if config.purpose else ""
         blocks.append(
-            f'<div class="cfg" data-config="{_e(row.name)}" data-for="{task}" hidden>'
+            f'<div class="cfg" data-config="{_e(config.name)}" data-for="{task}" hidden>'
             f'<div class="cfgsay"><span class="k">from</span> <b>{title}</b>{purpose}</div>'
-            + "".join(rows) + "</div>")
+            + "".join(_start_row(setting, value, rows.get(setting), title, view)
+                      for setting, value in config.settings.items())
+            + "</div>")
     return "".join(blocks)
 
 
@@ -2302,7 +2343,7 @@ def _unit(said: str) -> str:
     return f'<span class="unit">{_e(said)}</span>' if said else ""
 
 
-def _field(row, view: View, unit: bool = True) -> str:
+def _field(row, view: View, unit: bool = True, extra: str = "") -> str:
     """**A box's field** (the console interface design's goal 1): − , the value, +, and its unit
     beside it. A number is shown as `_figure` shows it and carries the step and the declared range
     for the script's − and +, which clamp to it; a whole setting's field steps by 1 and asks for
@@ -2310,13 +2351,15 @@ def _field(row, view: View, unit: bool = True) -> str:
     (`ParamRow.percent`; the console interface rework's Task 7) is shown ×100, its step and its
     range ×100 too (`_hundred`), `%` its unit, and marked `data-percent`: the script sends what is
     typed as the fraction it is. `unit` false leaves the unit out but a percent's `%`, for a field
-    standing in its group's sentence, which names what it counts. Greyed away from the box."""
+    standing in its group's sentence, which names what it counts. Greyed away from the box.
+    `extra`, more attributes for its input, escaped by the caller: the next run's starting values
+    (`_start_values`) mark theirs so."""
     off = _gate(view)
     name = _e(row.name)
     if isinstance(row.value, str):
         return (
             f'<span class="fu"><span class="spin"><input class="field mono" data-param="{name}" '
-            f'data-kind="word" value="{_e(row.value)}" aria-label="{name}"{off}></span></span>'
+            f'data-kind="word" value="{_e(row.value)}"{extra} aria-label="{name}"{off}></span></span>'
         )
     step = _shown_step(row)
     value = "" if row.value is None else _figure(row, row.value)
@@ -2335,7 +2378,7 @@ def _field(row, view: View, unit: bool = True) -> str:
         f'<button type="button" class="stp" data-dir="-1" tabindex="-1" '
         f'aria-label="decrease {name}"{off}>−</button>'
         f'<input class="field mono" data-param="{name}" '
-        f'data-step="{step:g}"{edges}{whole} inputmode="{keys}" value="{_e(value)}" '
+        f'data-step="{step:g}"{edges}{whole}{extra} inputmode="{keys}" value="{_e(value)}" '
         f'aria-label="{name}"{off}>'
         f'<button type="button" class="stp" data-dir="1" tabindex="-1" '
         f'aria-label="increase {name}"{off}>+</button></span>{said}</span>'
@@ -3491,6 +3534,13 @@ def _waits(row, change, now: str) -> str:
     return f"{now} → {becomes}"
 
 
+def _named(label: str, codes: str) -> str:
+    """**A setting's whole name, as a summary line's title says it**: its label, then its code name
+    in brackets where the two differ ("Target hold (fix_hold)"); the code name alone where it has no
+    label of its own (`ParamRow.label`, else the name)."""
+    return label if label == codes else f"{label} ({codes})"
+
+
 def _line(name: str, label: str, codes: str, now: str, shown: str, state: str, said: str,
           drawn: bool, changed: bool, bounded: bool, words: str, unit: str | None = None,
           whole: str = "") -> str:
@@ -3515,7 +3565,7 @@ def _line(name: str, label: str, codes: str, now: str, shown: str, state: str, s
     classes = " ".join(word for word in ("line", kind, "drawn" if drawn else "",
                                          "changed" if changed else "",
                                          "ceiling" if bounded else "") if word)
-    named = label if label == codes else f"{label} ({codes})"
+    named = _named(label, codes)
     told = [named, shown] + ([whole] if whole and whole != shown else [])
     status = _whole_say(state, said) if state else ""
     if status:
@@ -5790,8 +5840,10 @@ body.drafted > .wrap { padding-bottom: 56px; }
 .startv .cfgsay .k { font-family: var(--cond); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; font-size: 12px; }
 .startv .cfgsay b { color: var(--ink); font-weight: 600; }
 .startv .cfgrow { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 4px 0; border-top: 1px solid var(--rule); min-width: 0; }
-.startv .cfgn { flex: 0 1 16em; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
-.startv .cfgrow .field { width: 9em; max-width: 100%; font-size: 13px; padding: 2px 6px; }
+.startv .cfgn { flex: 0 1 16em; min-width: 0; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.startv .cfgrow > .field { width: 9em; max-width: 100%; font-size: 13px; padding: 2px 6px; }
+.startv .lim { min-width: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.startv .beyond { min-width: 0; font-size: 12px; font-weight: 600; color: var(--warn); overflow-wrap: anywhere; }
 .startv .chg { min-width: 0; font-size: 12px; font-weight: 600; color: var(--accent); overflow-wrap: anywhere; }
 button.pill { border: 0; cursor: pointer; }
 .btn.go { background: var(--ok); border-color: var(--ok); color: var(--bg); }
@@ -9180,6 +9232,13 @@ _PAGE_SCRIPT = """
     // does"; Shift steps ten times as far, `dir` then ±10).
     var box = input.closest(".box");
     if (box) { refresh(box); showBar(); }
+    // A starting value stepped is an edit of it (the paradigms build's Task 9): kept, marked, and
+    // the pre-flight taken again for it.
+    if (input.hasAttribute("data-start-value")) {
+      startEdits[startKey(input)] = input.value;
+      markChanged(input);
+      if (betweenRuns()) { takePreflight(false); }
+    }
   }
   function closeNote(note) {
     if (markNo === null) { return; }
@@ -9304,9 +9363,20 @@ _PAGE_SCRIPT = """
     if (field.getAttribute("data-kind") === "number") { return now !== "" && Number(now) === Number(was); }
     return now === was;
   }
+  // Its row's marks: *changed from <title>* while it differs from the config's value, and the
+  // warning while a number is past the limits its field carries (`web.START_BEYOND`), as typed.
   function markChanged(field) {
-    var mark = field.parentNode.querySelector(".chg");
+    var row = field.closest(".cfgrow");
+    var mark = row.querySelector(":scope > .chg");
     if (mark) { mark.hidden = sameStart(field); }
+    var beyond = row.querySelector(":scope > .beyond");
+    if (beyond) {
+      var now = field.value.trim();
+      var number = Number(now);
+      var lo = field.hasAttribute("data-min") ? Number(field.getAttribute("data-min")) : -Infinity;
+      var hi = field.hasAttribute("data-max") ? Number(field.getAttribute("data-max")) : Infinity;
+      beyond.hidden = now === "" || !isFinite(number) || (number >= lo && number <= hi);
+    }
   }
   function showConfig() {
     var shown = configBlock();
@@ -9333,7 +9403,8 @@ _PAGE_SCRIPT = """
     showConfig();
   }
   // The picked config's values as the run's: a number's field sent as a number, a word's as typed;
-  // `bad`, the first setting whose field holds no number where its config gave one.
+  // `bad`, why the first field that cannot be sent cannot: no number where its config gave one, or
+  // a whole setting's field holding a fraction.
   function configValues() {
     var shown = configBlock();
     var values = {};
@@ -9344,16 +9415,21 @@ _PAGE_SCRIPT = """
       var now = field.value.trim();
       if (field.getAttribute("data-kind") === "number") {
         var number = Number(now);
-        if (now === "" || !isFinite(number)) { bad = bad || name; return; }
-        values[name] = number;
+        if (now === "" || !isFinite(number)) { bad = bad || name + "'s starting value is a number"; return; }
+        if (field.hasAttribute("data-whole") && Math.floor(number) !== number) {
+          bad = bad || name + ": " + WHOLE;
+          return;
+        }
+        // A percent's field shows the fraction x100, as the editor's does.
+        values[name] = field.hasAttribute("data-percent") ? fromPercent(now) : number;
       } else {
         values[name] = now;
       }
     });
     return { values: values, bad: bad };
   }
-  function notANumber(name) {
-    tell("not sent: " + name + "'s starting value is a number, as its config gives it", "crit");
+  function notANumber(why) {
+    tell("not sent: " + why, "crit");
   }
   // A continued run's config, preselected once where it is offered for the task chosen and nothing
   // is chosen yet, then the pre-flight taken for its values where this page can send.

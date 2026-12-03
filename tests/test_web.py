@@ -2237,7 +2237,8 @@ def test_each_configs_values_are_a_hidden_block_of_editable_starting_values():
     as the config gives it (a whole number with no point, any other number in full, a word as it
     is), its *changed from <title>* mark hidden until the field differs; one block per config,
     hidden until the page's script shows the one picked; nothing with no config offered."""
-    shown = fragments(_between(preflight=_configured()), view())["start-values"]
+    # Before a session's first run the frame carries none of the task's settings (`params`).
+    shown = fragments(_between(preflight=_configured(), params=()), view())["start-values"]
 
     blocks = re.findall(r'<div class="cfg" data-config="([a-z_]+)" data-for="fixation_detection\.py" '
                         r"hidden>", shown)
@@ -2254,8 +2255,39 @@ def test_each_configs_values_are_a_hidden_block_of_editable_starting_values():
     assert fragments(_between(), view())["start-values"] == ""
     assert fragments(idle(), view())["start-values"] == ""
     # Away from the box, each field is greyed, as every form is.
-    away = fragments(_between(preflight=_configured()), view(can_write=False))["start-values"]
+    away = fragments(_between(preflight=_configured(), params=()),
+                     view(can_write=False))["start-values"]
     assert away.count("data-start-value=") == away.count(" disabled") == 5
+
+
+def test_a_starting_value_is_shown_by_its_label_unit_and_the_editors_field_after_a_run():
+    """The coordinator's review of Task 9: where the frame carries the task's settings (between runs
+    after a run of the pre-flight's task), a starting value's row names the setting by its label,
+    its code name in the title as a summary line's (`_named`), with the editor's own field
+    (`_field`: −, +, step, limits, unit), its limits in short (`_limits`) and the warning the script
+    shows past them; a setting the frame does not carry, and every setting of another task's frame,
+    by its code name in the console's text."""
+    labeled = (link.ParamRow("fix_hold", "s", 0.1, 1.0, 0.3, False, step=0.05, label="Target hold"),
+               link.ParamRow("look", "", None, None, "Disc", False, label="Fixation look"))
+    shown = fragments(_between(preflight=_configured(), params=labeled), view())["start-values"]
+    other = fragments(_between(preflight=_configured(), params=labeled, task="tasks/other.py"),
+                      view())["start-values"]
+
+    standard = shown.partition('data-config="easy_start"')[0]
+    assert ('<span class="cfgn" title="Target hold (fix_hold)">Target hold</span>' in standard)
+    assert ('<span class="cfgn" title="Fixation look (look)">Fixation look</span>' in standard)
+    assert re.search(r'<input class="field mono" data-param="fix_hold" data-step="0.05" '
+                     r'data-min="0.1" data-max="1.0" data-start-value="fix_hold" data-kind="number" '
+                     r'data-config-value="0.50" inputmode="decimal" value="0.50"', standard)
+    assert 'data-kind="word" value="Ring" data-start-value="look" data-config-value="Ring"' in standard
+    assert '<span class="unit">s</span>' in standard and 'data-dir="1"' in standard
+    assert '<span class="lim">0.10 to 1.00</span>' in standard
+    assert f'<span class="beyond" hidden>{web.START_BEYOND}</span>' in standard
+    # Settings the frame does not carry, and another task's frame: code names, in the text style.
+    assert '<span class="cfgn" title="target_x">target_x</span>' in standard
+    assert "Target hold" not in other and 'data-param=' not in other
+    assert web._named("Target hold", "fix_hold") == "Target hold (fix_hold)"
+    assert web._named("fix_hold", "fix_hold") == "fix_hold"
 
 
 def test_the_config_select_sits_beside_plan_and_the_values_on_the_task_parameters_tab():
