@@ -28,7 +28,7 @@ from test_service import (
 )
 from wl_xcon import service as service_module
 from wl_xcon.library import Config, config_version
-from wl_xcon.link import CheckRun, ConfigRow, Idle, StartRun, decode, encode
+from wl_xcon.link import CheckRun, ConfigRow, ConfigSetting, Idle, StartRun, decode, encode
 from wl_xcon.taskd import RunConfig
 
 STANDARD = {"fix_luminance": 30.0, "fix_hold": 0.5}
@@ -144,13 +144,43 @@ def test_preflight_offers_the_tasks_configs_and_names_one_that_did_not_load(tmp_
     assert [row.name for row in checked.configs] == ["bright", "standard"]
     assert checked.configs[1] == ConfigRow(
         name="standard", title="Standard", purpose="A dimmer fixation point, held longer.",
-        version=config_version(standard), settings=STANDARD)
+        version=config_version(standard), settings=STANDARD,
+        # What the page shows each setting by, from the loaded task (the paradigms build's Task 9).
+        params=(ConfigSetting("fix_luminance", "", "cd/m2", 0.0, 80.0, 1.0),
+                ConfigSetting("fix_hold", "", "s", 0.0, 10.0, 0.05)))
     assert checked.configs[0].settings == {"fix_luminance": 60}
     assert checked.configs_unread == (
         "tasks/fixation/broken.py: it did not load: RuntimeError: half written",)
     assert all("broken" not in item.said for item in checked.items)
     frame = _step(service)
     assert decode(encode(frame)).preflight == frame.preflight == checked
+
+
+def test_each_offered_setting_carries_what_the_page_shows_it_by_from_the_loaded_task():
+    """The paradigms build's Task 9 (the coordinator's ruling): each setting a config sets that the
+    task declares carries the task's label, unit, limits, step (`task.step_of`: its own, else 1 for
+    a whole one, else its unit's), whole and percent, in the config's order; an open or infinite
+    side is none; a setting the task does not declare carries nothing."""
+    from types import SimpleNamespace
+
+    from wl_xcon.service import _shown_by
+    from wl_xcon.task import Param
+
+    task = SimpleNamespace(params=(
+        Param("fix_hold", "s", 0.1, 3.0, label="Target hold", step=0.05),
+        Param("set_size", "objects", 1, None, label="Set size", whole=True),
+        Param("share", "fraction", 0.0, 1.0, label="Share", percent=True),
+        Param("far", "deg", 0.0, float("inf")),
+    ))
+
+    shown = _shown_by(task, {"share": 0.2, "set_size": 8, "gone": 1, "fix_hold": 0.5, "far": 3})
+
+    assert shown == (
+        ConfigSetting("share", "Share", "fraction", 0.0, 1.0, 0.05, percent=True),
+        ConfigSetting("set_size", "Set size", "objects", 1.0, None, 1.0, whole=True),
+        ConfigSetting("fix_hold", "Target hold", "s", 0.1, 3.0, 0.05),
+        ConfigSetting("far", "", "deg", 0.0, None, 0.1),
+    )
 
 
 def test_a_task_declaring_no_name_offers_no_configs(tmp_path, monkeypatch):

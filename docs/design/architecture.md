@@ -143,9 +143,10 @@ each offered file by its title and declared name and still sends the file name; 
 beside Plan offers *None: the task's own starting values* first, then each offered config by title,
 with the configs left out said in one quiet line under the bar; a config picked puts its settings
 into the next run's starting values on the Task parameters tab, each editable and marked *changed
-from <title>* while it differs from the config's -- by its label and unit in the editor's own field
-where the frame carries the task's settings (between runs after a run of it), by its code name
-before a session's first run, when neither the offer nor `offered_titles` carries a label -- takes the pre-flight again with them, and a start
+from <title>* while it differs from the config's -- by its label and unit in the editor's own field,
+before a session's first run too, from what the offer carries for each setting
+(`ConfigRow.params`, a `link.ConfigSetting` each, filled from the loaded task in
+`Service._start_offers`) -- takes the pre-flight again with them, and a start
 sends them as `StartRun.values` with the config's name (none for None); a continued run's recorded
 config is preselected once. Between runs, never in a trial. **Not welfare-critical**: nothing it returns reaches reward, the session's
 clocks or stimulation.

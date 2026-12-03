@@ -2173,7 +2173,7 @@ _CONFIGS = (
 
 
 def _configured(**over):
-    return replace(PREFLIGHT, configs=_CONFIGS, **over)
+    return replace(PREFLIGHT, **{"configs": _CONFIGS, **over})
 
 
 def test_the_task_picker_names_each_task_by_its_title_and_declared_name_and_sends_its_file():
@@ -2260,32 +2260,31 @@ def test_each_configs_values_are_a_hidden_block_of_editable_starting_values():
     assert away.count("data-start-value=") == away.count(" disabled") == 5
 
 
-def test_a_starting_value_is_shown_by_its_label_unit_and_the_editors_field_after_a_run():
-    """The coordinator's review of Task 9: where the frame carries the task's settings (between runs
-    after a run of the pre-flight's task), a starting value's row names the setting by its label,
-    its code name in the title as a summary line's (`_named`), with the editor's own field
+def test_a_starting_value_is_shown_by_its_label_unit_and_the_editors_field_before_any_run():
+    """The coordinator's ruling on Task 9: from what the offer carries for each setting
+    (`ConfigRow.params`, the loaded task's label, unit, limits, step), before a session's first run
+    -- the frame carrying no task's settings -- a starting value's row names the setting by its
+    label, its code name in the title as a summary line's (`_named`), with the editor's own field
     (`_field`: −, +, step, limits, unit), its limits in short (`_limits`) and the warning the script
-    shows past them; a setting the frame does not carry, and every setting of another task's frame,
-    by its code name in the console's text."""
-    labeled = (link.ParamRow("fix_hold", "s", 0.1, 1.0, 0.3, False, step=0.05, label="Target hold"),
-               link.ParamRow("look", "", None, None, "Disc", False, label="Fixation look"))
-    shown = fragments(_between(preflight=_configured(), params=labeled), view())["start-values"]
-    other = fragments(_between(preflight=_configured(), params=labeled, task="tasks/other.py"),
+    shows past them; a setting the offer describes none of, by its code name in the console's
+    text."""
+    standard = replace(_CONFIGS[0], params=(
+        link.ConfigSetting("fix_hold", "Target hold", "s", 0.1, 1.0, 0.05),
+        link.ConfigSetting("look", "Fixation look")))
+    shown = fragments(_between(preflight=_configured(configs=(standard,)), params=()),
                       view())["start-values"]
 
-    standard = shown.partition('data-config="easy_start"')[0]
-    assert ('<span class="cfgn" title="Target hold (fix_hold)">Target hold</span>' in standard)
-    assert ('<span class="cfgn" title="Fixation look (look)">Fixation look</span>' in standard)
+    assert ('<span class="cfgn" title="Target hold (fix_hold)">Target hold</span>' in shown)
+    assert ('<span class="cfgn" title="Fixation look (look)">Fixation look</span>' in shown)
     assert re.search(r'<input class="field mono" data-param="fix_hold" data-step="0.05" '
                      r'data-min="0.1" data-max="1.0" data-start-value="fix_hold" data-kind="number" '
-                     r'data-config-value="0.50" inputmode="decimal" value="0.50"', standard)
-    assert 'data-kind="word" value="Ring" data-start-value="look" data-config-value="Ring"' in standard
-    assert '<span class="unit">s</span>' in standard and 'data-dir="1"' in standard
-    assert '<span class="lim">0.10 to 1.00</span>' in standard
-    assert f'<span class="beyond" hidden>{web.START_BEYOND}</span>' in standard
-    # Settings the frame does not carry, and another task's frame: code names, in the text style.
-    assert '<span class="cfgn" title="target_x">target_x</span>' in standard
-    assert "Target hold" not in other and 'data-param=' not in other
+                     r'data-config-value="0.50" inputmode="decimal" value="0.50"', shown)
+    assert 'data-kind="word" value="Ring" data-start-value="look" data-config-value="Ring"' in shown
+    assert '<span class="unit">s</span>' in shown and 'data-dir="1"' in shown
+    assert '<span class="lim">0.10 to 1.00</span>' in shown
+    assert f'<span class="beyond" hidden>{web.START_BEYOND}</span>' in shown
+    # Settings the offer describes none of: code names, in the console's text.
+    assert '<span class="cfgn" title="target_x">target_x</span>' in shown
     assert web._named("Target hold", "fix_hold") == "Target hold (fix_hold)"
     assert web._named("fix_hold", "fix_hold") == "fix_hold"
 

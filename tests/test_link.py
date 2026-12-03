@@ -38,6 +38,7 @@ from wl_xcon.link import (
     ClearOwed,
     CommandRefused,
     ConfigRow,
+    ConfigSetting,
     ConditionRow,
     Control,
     Drawn,
@@ -3457,7 +3458,12 @@ def test_schema_27_carries_the_offered_configs_and_titles_and_refuses_26(monkeyp
     from wl_xcon import link as wire
 
     configs = (ConfigRow(name="standard", title="Standard", purpose="dimmer", version="sha256:ab",
-                         settings={"fix_luminance": 30.0, "fix_window": 2, "shape": "disc"}),)
+                         settings={"fix_luminance": 30.0, "fix_window": 2, "shape": "disc"},
+                         params=(ConfigSetting("fix_luminance", "Fixation luminance", "cd/m2",
+                                               0.0, 80.0, 1.0),
+                                 ConfigSetting("fix_window", "Fixation window", "deg", 0.5, None,
+                                               1.0, whole=True),
+                                 ConfigSetting("shape", "Shape"))),)
     titles = (("fixation_detection.py", "fixation", "Fixation"), ("rig.py", "", ""))
     sent = _telemetry(preflight=replace(PREFLIGHT, configs=configs,
                                         configs_unread=("tasks/fixation/old.py: it sets 'x'",)),
@@ -3472,6 +3478,22 @@ def test_schema_27_carries_the_offered_configs_and_titles_and_refuses_26(monkeyp
     for broken in (True, None, float("inf"), [1]):
         data = msgpack.unpackb(encode(sent), raw=False)
         data["preflight"]["configs"][0]["settings"]["fix_window"] = broken
+        with pytest.raises(FrameError):
+            decode(msgpack.packb(data, use_bin_type=True))
+    # What the page shows each setting by (the paradigms build's Task 9), checked as it is read:
+    # a row of other keys, naming no setting of the config or one twice, a limit that is no finite
+    # number, a step of none, a word or a flag that is neither.
+    good = msgpack.unpackb(encode(sent), raw=False)["preflight"]["configs"][0]["params"]
+    for change in ({"extra": 1}, {"name": "gone"}, {"low": True}, {"high": float("inf")},
+                   {"low": "0"}, {"step": 0}, {"step": None}, {"label": 3}, {"unit": None},
+                   {"whole": 1}, {"percent": "no"}):
+        data = msgpack.unpackb(encode(sent), raw=False)
+        data["preflight"]["configs"][0]["params"][0] = {**good[0], **change}
+        with pytest.raises(FrameError):
+            decode(msgpack.packb(data, use_bin_type=True))
+    for rows in ([good[0], good[0]], "fix_luminance", [["fix_luminance"]]):
+        data = msgpack.unpackb(encode(sent), raw=False)
+        data["preflight"]["configs"][0]["params"] = rows
         with pytest.raises(FrameError):
             decode(msgpack.packb(data, use_bin_type=True))
     for broken in ([["rig.py", ""]], [["rig.py", "", 3]], "rig.py"):

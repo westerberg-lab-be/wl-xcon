@@ -77,6 +77,7 @@ import dataclasses
 import fcntl
 import gc
 import json
+import math
 import os
 import re
 import secrets
@@ -372,6 +373,29 @@ def _type_name(broken: BaseException) -> str:
     never asked -- and copied out as a plain `str`, since that descriptor will also hold a
     `str` subclass, whose own `__format__` could raise (XC-291's review, M1)."""
     return str.__str__(type.__dict__["__name__"].__get__(type(broken)))
+
+
+
+def _shown_by(task, settings: dict) -> tuple:
+    """**What the page shows a config's settings by** (`link.ConfigRow.params`; the paradigms
+    build's Task 9): for each setting it sets that `task` declares, in its order, the task's label,
+    unit, limits (an open or non-finite side `None`), step (`task.step_of`), and whether it is whole
+    or a percent -- read from the loaded task the offer is built from (the plan's Ruling 4: it is
+    authoritative for the file being run). Read at a pre-flight, never in a trial."""
+    from wl_xcon.task import step_of
+
+    def end(value) -> float | None:
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return float(value) if math.isfinite(value) else None
+
+    declared = {param.name: param for param in task.params}
+    return tuple(
+        _link.ConfigSetting(name=name, label=param.label or "", unit=param.unit or "",
+                            low=end(param.low), high=end(param.high),
+                            step=float(step_of(param)), whole=bool(param.whole),
+                            percent=bool(param.percent))
+        for name in settings if (param := declared.get(name)) is not None)
 
 
 def _said(broken: BaseException) -> str:
@@ -2060,7 +2084,8 @@ class Service:
                 "continues_config": session.continues_config(loaded, plan, start_block),
                 "configs": tuple(
                     _link.ConfigRow(name=c.name, title=c.title, purpose=c.purpose,
-                                    version=config_version(c), settings=dict(c.settings))
+                                    version=config_version(c), settings=dict(c.settings),
+                                    params=_shown_by(loaded, c.settings))
                     for c in configs),
                 "configs_unread": tuple(_link.cut(line, _link.NOTE_LIMIT) for line in unread)}
 

@@ -59,7 +59,9 @@ from wl_xcon.actor import Actor, Member, System
 from wl_xcon.check import IN_PROPORTION as _IN_PROPORTION
 from wl_xcon.cli import _clock, _moment, _setup_words
 from wl_xcon.demoscreen import GAZE_EVERY_MS
-from wl_xcon.link import RECENT_OUTCOMES, ConditionRow, Counts, Idle, Judged, Question, Telemetry
+from wl_xcon.link import (
+    RECENT_OUTCOMES, ConditionRow, Counts, Idle, Judged, ParamRow, Question, Telemetry,
+)
 # The segments' bound, said where a choice is said in short (`link.choice_label`).
 from wl_xcon.link import CHOICE_LABEL_LIMIT, choice_label  # noqa: F401
 from wl_xcon.pointer import KEYS as _KEYS
@@ -1035,25 +1037,24 @@ def _start_said(value: object) -> str:
 START_BEYOND = "outside its range · the pre-flight judges it"
 
 
-def _task_rows(frame: Telemetry | Idle | None, task: str) -> dict:
-    """**The settings of the task a pre-flight is for, as the frame's boxes carry them**
-    (`ParamRow`s: label, unit, step, limits), by name, where the frame's settings are that task's
-    -- between runs after a run of it, the frame's task's file being the pre-flight's -- and `{}`
-    otherwise: before a session's first run the frame carries no task's settings, and neither the
-    offer (`ConfigRow`) nor `offered_titles` carries a label or a unit."""
-    if not isinstance(frame, Telemetry) or frame.task is None or not frame.params:
-        return {}
-    if PurePath(frame.task).name != task:
-        return {}
-    return {row.name: row for row in frame.params if not row.bounded}
+def _shown_rows(config) -> dict:
+    """**A config's settings as the editor's rows** (`ParamRow`s, by name), from what the offer
+    says the page shows each by (`ConfigRow.params`: the loaded task's label, unit, limits, step,
+    whole and percent; the paradigms build's Task 9), so a starting value is drawn as the editor
+    draws a setting (`_field`, `_limits`) before a session's first run too. A setting the offer
+    describes none of has no row here."""
+    return {shown.name: ParamRow(shown.name, shown.unit, shown.low, shown.high, None, False,
+                                 step=shown.step, label=shown.label, whole=shown.whole,
+                                 percent=shown.percent)
+            for shown in getattr(config, "params", ())}
 
 
 def _start_row(setting: str, value: object, row, title: str, view: View) -> str:
     """**One starting value's row**: the setting by its label, its code name in the title as a
     summary line's is (`_named`), and the editor's own field for it (`_field`: −, the value, +, its
     unit, its step and limits) with its limits in short (`_limits`) and the warning the script shows
-    while it is past them (`START_BEYOND`); where the frame carries none of the task's settings,
-    its code name in the console's text and a plain field. Then the *changed from <title>* mark."""
+    while it is past them (`START_BEYOND`); where the offer describes none of the setting, its code
+    name in the console's text and a plain field. Then the *changed from <title>* mark."""
     name = _e(setting)
     number = isinstance(value, (int, float)) and not isinstance(value, bool)
     if row is not None and (number or isinstance(value, str)):
@@ -1082,8 +1083,8 @@ def _start_values(frame: Telemetry | Idle | None, view: View) -> str:
     §5.8: picking a config "loads its settings into the run's starting values on the Task
     parameters tab"), one block per config, each `hidden` until the page's script shows the one
     picked (`showConfig`): its title and purpose, then one row per setting it sets, in the order
-    its file sets them (`_start_row`: by its label and with the editor's field where the frame
-    carries the task's settings, `_task_rows`) -- every value stays editable (§3.3) -- and the
+    its file sets them (`_start_row`: by its label and with the editor's field, from what the offer
+    says it is shown by, `_shown_rows`) -- every value stays editable (§3.3) -- and the
     *changed from <title>* mark the script shows while the field differs from the config's value
     (`data-config-value`; a number compared as a number, so 10 and 10.0 are one value, as the record
     compares them). A number's field is `data-kind="number"`, sent as a number (a percent's as the
@@ -1093,9 +1094,9 @@ def _start_values(frame: Telemetry | Idle | None, view: View) -> str:
     if preflight is None or not configs:
         return ""
     task = _e(preflight.task)
-    rows = _task_rows(frame, preflight.task)
     blocks = []
     for config in configs:
+        rows = _shown_rows(config)
         title = _e(_config_title(config))
         purpose = f' <span class="cfgp">· {_e(config.purpose)}</span>' if config.purpose else ""
         blocks.append(

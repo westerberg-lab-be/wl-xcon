@@ -334,7 +334,10 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: **a config picked at a run's start**. On the wire, `StartRun.config`, the config's name within
 #: its task under the key `config`, absent for none -- a command, not a frame: no schema of its own.
 #: In the frame, the pre-flight's offer, `Preflight.configs` (each a `ConfigRow`: name, title,
-#: purpose, version and settings) and `Preflight.configs_unread` (a line for each config left out
+#: purpose, version and settings, and since Task 9 under the same number, **what the page shows each
+#: setting by**, `ConfigRow.params`, a `ConfigSetting` each: the loaded task's label, unit, limits,
+#: step, whole and percent for it, so the run's starting values show as the editor's rows before a
+#: session's first run) and `Preflight.configs_unread` (a line for each config left out
 #: and why); and **the offered tasks' declared names and titles**, `Telemetry.offered_titles` and
 #: `Idle.offered_titles` (each `(file, name, title)`, `""` where undeclared), beside
 #: `offered_tasks`, which a start still sends; and **the config a run that would go on from a
@@ -967,6 +970,29 @@ class ConfigRow:
     purpose: str
     version: str
     settings: dict
+    #: **What the page shows each of its settings by** (schema 27; the paradigms build's Task 9):
+    #: one `ConfigSetting` per setting it sets that the task declares, in its settings' order, from
+    #: the task the offer was loaded from (`Service._start_offers`), so the run's starting values
+    #: show by label and unit in the editor's own field before the session's first run, when the
+    #: frame carries none of the task's settings. `()` where none is known.
+    params: tuple = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigSetting:
+    """**A config's setting as the page shows it** (schema 27; the paradigms build's Task 9): its
+    name, and the task's label, unit, limits (`None` for an open side), step, and whether it is
+    whole or a percent -- what the editor's field (`web._field`) and its limits (`web._limits`) are
+    drawn from, read from the task's `Param` (`task.step_of` for the step)."""
+
+    name: str
+    label: str = ""
+    unit: str = ""
+    low: float | None = None
+    high: float | None = None
+    step: float = 0.01
+    whole: bool = False
+    percent: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -2070,7 +2096,11 @@ def _preflight_out(preflight: Preflight | None) -> dict | None:
         "continues": preflight.continues,
         # The task's configs, offered and left out (schema 27; the paradigms build's Task 7).
         "configs": [{"name": c.name, "title": c.title, "purpose": c.purpose,
-                     "version": c.version, "settings": dict(c.settings)}
+                     "version": c.version, "settings": dict(c.settings),
+                     # What the page shows each setting by (the paradigms build's Task 9).
+                     "params": [{"name": p.name, "label": p.label, "unit": p.unit, "low": p.low,
+                                 "high": p.high, "step": p.step, "whole": p.whole,
+                                 "percent": p.percent} for p in c.params]}
                     for c in preflight.configs],
         "configs_unread": list(preflight.configs_unread),
         # The config the run it would go on from recorded (schema 27; the paradigms build's Task 8).
@@ -2821,7 +2851,45 @@ def _configs_in(value: object) -> tuple:
                             f"{settings!r}")
         rows.append(ConfigRow(name=_word_of(row["name"]), title=_word_of(row["title"]),
                               purpose=_word_of(row["purpose"]), version=_word_of(row["version"]),
-                              settings=dict(settings)))
+                              settings=dict(settings),
+                              params=_config_params_in(row["params"], settings)))
+    return tuple(rows)
+
+
+#: The keys of one `ConfigSetting` on the wire (schema 27; the paradigms build's Task 9).
+_CONFIG_SETTING_KEYS = frozenset({"name", "label", "unit", "low", "high", "step", "whole",
+                                  "percent"})
+
+
+def _config_params_in(value: object, settings: dict) -> tuple:
+    """**What the page shows a config's settings by, off the wire** (`ConfigRow.params`; schema 27):
+    a list of mappings of exactly `_CONFIG_SETTING_KEYS`, each naming one of the config's settings
+    once; its label and unit words, each limit a finite number that is not a bool or `None`, its
+    step a finite number above 0, whole and percent flags; anything else a malformed frame
+    (`TypeError`, which `decode` makes a `FrameError`)."""
+    if not isinstance(value, list):
+        raise TypeError(f"a config's settings' rows are a list, not {value!r}")
+    rows, seen = [], set()
+    for row in value:
+        if not isinstance(row, dict) or set(row) != _CONFIG_SETTING_KEYS:
+            raise TypeError(f"a config's setting row names {sorted(_CONFIG_SETTING_KEYS)}, not "
+                            f"{row!r}")
+        name = _word_of(row["name"])
+        if name not in settings or name in seen:
+            raise TypeError(f"a config's setting row names one of its settings once, not {name!r}")
+        seen.add(name)
+        for end in ("low", "high"):
+            if row[end] is not None and not _starting_number(row[end]):
+                raise TypeError(f"a setting's {end} limit is a finite number or none, not "
+                                f"{row[end]!r}")
+        step = _real(row["step"])
+        if step <= 0:
+            raise TypeError(f"a step is a number above 0, not {step!r}")
+        rows.append(ConfigSetting(
+            name=name, label=_word_of(row["label"]), unit=_word_of(row["unit"]),
+            low=None if row["low"] is None else float(row["low"]),
+            high=None if row["high"] is None else float(row["high"]), step=step,
+            whole=_flag(row["whole"]), percent=_flag(row["percent"])))
     return tuple(rows)
 
 
