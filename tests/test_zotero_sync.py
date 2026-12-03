@@ -22,6 +22,7 @@ import re
 import sys
 import urllib.error
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -38,6 +39,10 @@ _SPEC.loader.exec_module(zs)
 KEY = {"ZOTERO_API_KEY": "not-a-real-key"}
 
 
+#: The real one, for the one test that builds the module's opener against local servers.
+_BUILD_OPENER = urllib.request.build_opener
+
+
 class _NoNetwork:
     """In place of the module's opener in every test: a request that reaches it fails the test.
     A test of the real transport replaces it with its own (2026-12-03: one request went out
@@ -47,9 +52,17 @@ class _NoNetwork:
         pytest.fail(f"a test reached the network: {request.get_method()} {request.full_url}")
 
 
+def _refuse(*args, **kwargs):
+    pytest.fail(f"a test reached urllib past the module's opener: {args!r}")
+
+
 @pytest.fixture(autouse=True)
 def _no_network(monkeypatch):
+    """No request leaves a test: through the module's opener, or past it through `urlopen` or a
+    fresh opener (the re-review's Minor 1)."""
     monkeypatch.setattr(zs, "_OPENER", _NoNetwork())
+    monkeypatch.setattr(urllib.request, "urlopen", _refuse)
+    monkeypatch.setattr(urllib.request, "build_opener", _refuse)
 PREFIX = "https://api.zotero.org/groups/6787402"
 
 
@@ -740,7 +753,7 @@ def test_a_redirect_is_refused_and_the_key_never_follows_it(monkeypatch):
     for server in (target, redirect):
         threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        monkeypatch.setattr(zs, "_OPENER", zs.urllib.request.build_opener(zs._NoRedirect))
+        monkeypatch.setattr(zs, "_OPENER", _BUILD_OPENER(zs._NoRedirect))
         status, _, _ = zs.urllib_transport(
             "POST", f"http://127.0.0.1:{redirect.server_port}/items",
             {"Zotero-API-Key": "the-key"}, b"[]", 5)
@@ -970,7 +983,7 @@ def test_an_item_in_the_trash_is_not_created_again(tmp_path, carries):
     assert code == 0, out
     assert fake.posts == [] and len(fake.items) == 2
     assert "schnapf1988spectral: item BINNED01 (journalArticle) in the group's trash: not created again" in out
-    assert "2 in the trash" in out  # the item and its child note
+    assert "1 in the trash" in out  # the item; its child note counts for nothing
 
 
 def test_a_write_answer_without_the_next_version_stops_the_run(tmp_path):

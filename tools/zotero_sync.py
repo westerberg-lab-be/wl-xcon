@@ -236,7 +236,7 @@ def creator(name: str, kind: str) -> dict[str, str]:
     name = name.strip()
     if name.startswith("{") and name.endswith("}") and _split_top(name, _AND) == [name]:
         inner = name[1:-1]
-        if references._balanced(inner):
+        if references.balanced(inner):
             return {"creatorType": kind, "name": delatex(inner)}
     parts = _split_top(name, _COMMA)
     if len(parts) >= 2:
@@ -635,6 +635,7 @@ class Client:
         for _ in range(ROUNDS):
             top, versions = self._pages("items/top", False)
             trash, more = self._pages("items/trash", True)
+            trash = [i for i in trash if not i.data.get("parentItem")]  # a child counts for nothing
             versions |= more
             if "" in versions:
                 raise SyncError("reading the group: no Last-Modified-Version in the answer")

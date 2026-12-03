@@ -85,7 +85,7 @@ class Malformed(ValueError):
     """A line the subset does not allow. The message starts with its line number."""
 
 
-def _balanced(value: str) -> bool:
+def balanced(value: str) -> bool:
     depth = 0
     for char in value:
         depth += {"{": 1, "}": -1}.get(char, 0)
@@ -126,7 +126,7 @@ def parse(text: str) -> list[Entry]:
         field = FIELD.match(line) or MONTH.match(line)
         if not field:
             raise Malformed(f"line {number}: expected `field = {{value}},` or `}}`, got {line!r}")
-        if not _balanced(field["value"]):
+        if not balanced(field["value"]):
             raise Malformed(f"line {number}: unbalanced braces in {field['name']!r}")
         if field["name"] in current[2]:
             raise Malformed(f"line {number}: {field['name']!r} given twice in {current[1]!r}")
