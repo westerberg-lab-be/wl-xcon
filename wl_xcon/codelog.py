@@ -22,10 +22,11 @@ flushes: a flush holds that lock only to swap the filled arrays for a spare pair
 allocated at construction, and writes outside it; so an emit waits at most on another emit or
 on that swap. A word past the capacity is still strobed (the card was called first) and still
 takes its `n`; it is only counted, `lost`. **What `emit` adds was measured** by
-`tools/measure_lab_time.py` (lab-time Task 7), with the inner emit then outside the lock: a
-median of 261 ns on wh-dws0 (`docs/measurements/wh-dws0/2026-12-03-lab-time.md`) and 333 ns on
-the development Mac (`docs/measurements/dev-machine/2026-12-03-lab-time.md`), neither a rig.
-The inner emit has run under the lock since (M2), which neither run measured (XC-612).
+`tools/measure_lab_time.py` (lab-time Task 7), with the inner emit under the lock (M2): a
+median of 270 ns on wh-dws0 (`docs/measurements/wh-dws0/2026-12-03-lab-time-2.md`) and 291 ns on
+the development Mac (`docs/measurements/dev-machine/2026-12-03-lab-time-2.md`), neither a rig.
+The first runs (`docs/measurements/wh-dws0/2026-12-03-lab-time.md` and
+`docs/measurements/dev-machine/2026-12-03-lab-time.md`) took the inner emit outside the lock.
 
 **Rows are written at boundaries only**, by `flush(directory, process)`, which appends what
 has accrued since the last flush to `directory / WORDS`: one row a kept word, then, when a

@@ -1739,7 +1739,7 @@ starts on a line of its own, so the torn line stays one line: skip it. Our own r
     true only when the kernel says synchronized (not `TIME_ERROR`, `STA_UNSYNC` clear) **and** `maxerror` is under
     `KERNEL_SYNC_BOUND_S` = 1.0 s (a design choice, an engineering default); false otherwise.
   - **So a chronyd that stops shows in every pair within 2,000 s of its last update** (`STOPPED_DAEMON_SHOWS_WITHIN_S`,
-    from those constants, not measured): the held reading goes by 120 s, and `maxerror` reaches 1.0 s by 2,000 s.
+    from those constants, not measured; the 500 µs a second is seen in `docs/measurements/wh-dws0/2026-12-03-lab-time-2.md`): the held reading goes by 120 s, and `maxerror` reaches 1.0 s by 2,000 s.
     Before the change a pair would have read synchronized until the kernel's own 16 s limit, about nine hours.
   - **`sync.offset` is `null` on every pair.** Under chrony the kernel's offset is 0.0, which is not a measurement,
     and a held chrony offset is not the host's at the pair. The host's offset is in the `open` and `close` rows,
@@ -1762,8 +1762,13 @@ starts on a line of its own, so the torn line stays one line: skip it. Our own r
 - **Under chrony the kernel's `offset` reads 0** on every row (its PLL off), while chrony read the host 167 to 225 µs
   fast: it carries nothing, which is why a pair now writes null (above).
 - Each reader's own error, as it reports it: chrony's bound 4.9 to 5.9 ms, and the kernel's `esterror`, an
-  estimate, 0.82 to 0.85 ms, which pairs wrote as `error` before the change; the kernel's bound, `maxerror`, which
-  they write since, was not recorded in that run (our XC-609 records it). Neither was checked against a reference.
+  estimate, 0.82 to 0.85 ms, which pairs wrote as `error` before the change. Neither was checked against a reference.
+- **The kernel's `maxerror`, which pairs write since, was recorded in a second run**
+  (`docs/measurements/wh-dws0/2026-12-03-lab-time-2.md`): it grew exactly 500 µs a second between kernel updates,
+  its highest row was 0.493 s, and the peak just before an update is derived (not observed) at most about 0.53 s from
+  that rate and chronyc's `Update interval` of 1042.0 s, a margin of about 0.47 s under `KERNEL_SYNC_BOUND_S` = 1.0 s, on
+  that host. The kernel and chrony agreed on 61 of 61 rows again, with the bound applied. Following chrony into not
+  synchronized is still unobserved (the remaining part of our XC-609).
 - **A pair's `spread` of 0 means "below one float step of the anchored clock"**, not "exact". `at` is POSIX seconds
   near 1.8 × 10⁹, where one step of a double is 2.38 × 10⁻⁷ s. Of 10,000 pairs there, 4,032 read 0, 5,961 one step,
   and the largest 2.62 µs; on our development Mac 8,217 of 10,000 read 0

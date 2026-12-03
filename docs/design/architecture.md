@@ -1359,8 +1359,10 @@ resumed process is numbered one past the largest on file, and a torn line in eit
 is skipped and said on the changes feed, never refusing the resume. **Rigs run chrony**
 (the PI, 2026-11-20), synchronizing over NTP to `time.wl.works` once that route lands
 (XC-103). On a chronyd host the kernel's state agreed with chrony's on every row of ten
-minutes, synchronized throughout (read before the `maxerror` bound, which that run did not
-record: XC-609), and the kernel's offset read 0, so it carries nothing
+minutes, synchronized throughout; a second run recorded the kernel's `maxerror`, highest 0.493 s, so the
+1.0 s bound's peak before a chronyd update is derived at about 0.53 s, a margin of about 0.47 s on
+that host (`docs/measurements/wh-dws0/2026-12-03-lab-time-2.md`; following chrony into not
+synchronized is still unobserved: XC-609), and the kernel's offset read 0, so it carries nothing
 (`docs/measurements/wh-dws0/2026-12-03-lab-time.md`); the sign of chrony's "slow" and "fast"
 is UNVERIFIED (XC-608). Application integration
 is otherwise still pull-based and reuses `wl-preproc`'s existing lab-host protocol: live
