@@ -36,6 +36,7 @@ import json
 import math
 import re
 import socket
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -77,10 +78,14 @@ class Current:
 @dataclass(frozen=True, slots=True)
 class Closed:
     """A close's answer. `already` is `None` when the box closed `session_id`; otherwise the box
-    said it was not open, and `already` is the session that is (`"none"` when none is)."""
+    said it was not open, and `already` is the session that is (`"none"` when none is). `earlier`
+    is true when an earlier try of this close may have acted (no answer after it was sent, or a
+    500), so the "not open" may be that try's doing: wl-sync's handover ("Retrying") calls it the
+    expected outcome of a resent close (the whole-build review's M4)."""
 
     session_id: str
     already: str | None
+    earlier: bool = False
 
 
 class Refused(Exception):
@@ -195,7 +200,13 @@ class Http:
     `reply_s` the rest of a try, **a deadline over the whole of it**, from the connection made to
     the answer's last byte read (`_Deadline`), never a limit on each read: a box dripping its answer
     a byte at a time is cut off at `reply_s` as one that never answers is (the ruling of
-    2026-12-03). So a try waits at most `connect_s + reply_s`.
+    2026-12-03). **`connect_s` bounds the whole connection, the name's lookup included**
+    (`_connect`; the ruling of 2026-12-03 on the whole-build review's I1): the lookup runs on a
+    worker thread waited on for what is left of it, and every address the lookup gives shares
+    what remains, never `connect_s` each. So a try waits at most `connect_s + reply_s`, plus the
+    little work between the waits; a lookup still running when its wait ends is left to finish on
+    its own (a daemon thread holding nothing of the call). An IP address needs no lookup, and is
+    what a rig is best given.
     """
 
     def __init__(
@@ -246,7 +257,7 @@ class Http:
             # On a resend, the first try may be what closed it (its handover, "Retrying").
             already = data["open"]
             if already is None or isinstance(already, str):
-                return Closed(session_id, "none" if already is None else already)
+                return Closed(session_id, "none" if already is None else already, earlier=unknown)
         raise self._final(what, status, data, unknown, tries)
 
     def current(self) -> Current:
@@ -310,13 +321,9 @@ class Http:
         answer is not JSON or over `MAX_ANSWER`. Raises `_NoAnswer`."""
         connection = http.client.HTTPConnection(self.host, self.port, timeout=self.connect_s)
         try:
-            try:
-                connection.connect()
-                connection.sock = _Deadline.after(connection.sock, self.reply_s)
-            except TimeoutError:
-                raise _NoAnswer(f"no connection within {self.connect_s:g} s", sent=False) from None
-            except OSError as error:
-                raise _NoAnswer(_why(error, self.connect_s), sent=False) from None
+            # Connected here, never by `http.client`, whose `connect` looks the name up with no
+            # bound and gives each address the whole timeout (`socket.create_connection`).
+            connection.sock = _Deadline.after(self._connect(), self.reply_s)
             try:
                 connection.putrequest(method, path, skip_accept_encoding=True)
                 connection.putheader("Accept", "application/json")
@@ -339,6 +346,32 @@ class Http:
             return status, json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, ValueError, RecursionError):
             return status, None
+
+    def _connect(self) -> socket.socket:
+        """**A connection to the box within `connect_s`, all of it**: the name looked up
+        (`_lookup`) and each address it gives tried in turn, every wait given only what is left of
+        one budget. Raises `_NoAnswer`, nothing sent: the budget spent (`no connection within`),
+        or the last address's own failure (refused, unreachable) when every address failed
+        within it."""
+        deadline = time.monotonic() + self.connect_s
+        failed: OSError | None = None
+        for family, kind, proto, _, address in _lookup(self.host, self.port, self.connect_s):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                failed = None
+                break
+            made = socket.socket(family, kind, proto)
+            try:
+                made.settimeout(left)
+                made.connect(address)
+            except OSError as error:
+                made.close()
+                failed = error
+                continue
+            return made
+        if failed is None or isinstance(failed, TimeoutError):
+            raise _NoAnswer(f"no connection within {self.connect_s:g} s", sent=False)
+        raise _NoAnswer(_why(failed, self.connect_s), sent=False)
 
     def _token(self) -> str:
         """The token, read now. Refused, naming the file and never its contents: missing, a
@@ -394,6 +427,37 @@ class Http:
         if unknown:
             sentence += "; it may have acted"
         return Refused(self._scrub(sentence), status=200, unknown=unknown)
+
+
+def _lookup(host: str, port: int, within_s: float) -> list:
+    """**`host`'s addresses, looked up within `within_s`** (the whole-build review's I1):
+    `socket.getaddrinfo`, which no timeout bounds, on a daemon thread waited on `within_s`. Raises
+    `_NoAnswer`, nothing sent: the lookup still running then, its own failure (no such name), or a
+    host no resolver can take (the review's M1: a label over 63 characters is a `UnicodeError`
+    from the IDNA codec, which is no `OSError`)."""
+    found: list = []
+
+    def look() -> None:
+        try:
+            found.append(socket.getaddrinfo(host, port, 0, socket.SOCK_STREAM))
+        except BaseException as error:  # noqa: BLE001 - handed back to the caller below
+            found.append(error)
+
+    worker = threading.Thread(target=look, name="wlx-sync-box-lookup", daemon=True)
+    worker.start()
+    worker.join(within_s)
+    if not found:
+        raise _NoAnswer(f"the name {host[:80]} was not looked up within {within_s:g} s",
+                        sent=False)
+    (result,) = found
+    if isinstance(result, OSError):
+        raise _NoAnswer(f"the name {host[:80]} was not found ({_why(result, within_s)})",
+                        sent=False)
+    if isinstance(result, (UnicodeError, ValueError)):
+        raise _NoAnswer(f"{host[:80]!r} is no host name a resolver takes", sent=False)
+    if isinstance(result, BaseException):
+        raise result
+    return result
 
 
 def _box_words(data: object, status: int) -> str:

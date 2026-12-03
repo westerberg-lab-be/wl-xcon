@@ -20,11 +20,14 @@ import pytest
 import _sync
 from _rig import PATH as RIG_FILE
 from _zmq_release import _every_zmq_context_released  # noqa: F401
-from test_service import ALLOCATION, _folders, _made, _step, _strand, _taskd_args, _Wall
+from test_service import (
+    ALLOCATION, BY, _end, _folders, _made, _open, _Script, _start, _step, _strand, _taskd_args,
+    _Wall,
+)
 from test_syncbox import OPENED_AT, _closed_port, _Stub
 from wl_xcon import syncbox
 from wl_xcon.cli import main
-from wl_xcon.link import Idle
+from wl_xcon.link import Idle, Pause, ResumeSession
 from wl_xcon.service import Service
 
 FOUR = ",".join(["tcp://127.0.0.1:0"] * 4)
@@ -171,6 +174,8 @@ def test_a_token_file_is_refused_with_no_box_named(tmp_path, monkeypatch, token)
     "wl-rig-sync0.local", "wl-rig-sync0.local:", ":8740", "wl-rig-sync0.local:0",
     "wl-rig-sync0.local:65536", "wl-rig-sync0.local:port", "wl-rig-sync0.local:+80",
     "wl-rig-sync0.local:٨٧٤٠", "wl rig:8740", "SIMULATED",
+    # The whole-build review's M1: a host no resolver takes, a label over 63 characters or empty.
+    "x" * 64 + ".local:8740", "wl-rig..local:8740",
 ])
 def test_a_box_that_is_not_host_port_or_simulated_is_refused(tmp_path, monkeypatch, token, address):
     _never_served(monkeypatch)
@@ -453,4 +458,63 @@ def test_nothing_but_startup_asks_the_box(tmp_path):
     for _ in range(3):
         _step(service)
     assert service.sync_box.asked == []
+
+
+class _OnlyIdle(syncbox.Simulated):
+    """The simulated box, **failing the test if asked while the service holds a session** (the
+    design §2: the rig talks to the box only when no session is open in it). Each call is checked
+    against `service`, the one asking, and recorded in `asked`."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root, _sync.on_the_day)
+        self.service = None
+
+    def _idle(self, verb: str) -> None:
+        held = self.service.session
+        assert held is None, f"the box was asked to {verb} while session {held.spec.session_id} is held"
+
+    def open(self, request_id: str):
+        self._idle("open")
+        return super().open(request_id)
+
+    def close(self, session_id: str):
+        self._idle("close")
+        return super().close(session_id)
+
+    def current(self):
+        self._idle("say which session is open")
+        return super().current()
+
+
+def test_the_box_is_never_asked_while_a_session_is_held(tmp_path):
+    """The whole-build review's M6: the guarantee is structural (`taskd` never imports `syncbox`),
+    so it is pinned here through every moment a session lives: an open; a run paused, and an End
+    sent while paused, deferred until the run returns; an End with its return; a session held when
+    `wlx taskd` stops (its fault handler's `shutdown`); and its resume by the next service. The box
+    is asked at each moment it should be, and never while a session is held."""
+    folders = _folders(tmp_path)
+    service = _made(folders, link=_Script({3: [Pause(by=BY)], 4: [_end()]}))
+    box = _OnlyIdle(service.root)
+    box.service = service
+    service.sync_box = box
+
+    _step(service, _open())
+    assert service.session is not None
+    frame = _step(service, _start(trials=1000))
+    assert isinstance(frame, Idle) and service.session is None, "paused, then ended after the run"
+    _step(service, _open())
+    assert isinstance(_step(service, _end()), Idle)
+    _step(service, _open())
+    held = service.session.spec.session_id
+    service.shutdown()
+
+    again = _made(folders)
+    box.service = again
+    again.sync_box = box
+    resumed = _step(again, ResumeSession(by=BY, session_id=held))
+    assert again.session is not None and resumed.session_id == held
+    assert isinstance(_step(again, _end()), Idle)
+
+    assert [verb for verb, _ in box.asked] == [
+        "open", "close", "open", "close", "open", "current", "close"]
 

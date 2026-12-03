@@ -35,7 +35,14 @@ except ImportError as exc:  # pragma: no cover - exercised by the CI job
         ) from exc
     their_endpoint = None
 
-pytestmark = pytest.mark.skipif(their_endpoint is None, reason="wl-sync is not importable here")
+#: Never a silent skip (the whole-build review): it says what is missing and how to run the module,
+#: and `WLX_REQUIRE_PREPROC=1` turns it into a failure (above; `tests/test_syncbox.py` holds both).
+pytestmark = pytest.mark.skipif(
+    their_endpoint is None,
+    reason="wl-sync is not importable here, so the client is not checked against the box's own "
+    "answers: install wl-sync at the commit wl-preproc pins, and set WLX_REQUIRE_PREPROC=1 to fail "
+    "rather than skip",
+)
 
 TOKEN = "contract-token-5d1e"
 DAY = datetime.date(2026, 12, 3)

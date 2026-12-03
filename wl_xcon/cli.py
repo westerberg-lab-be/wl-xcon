@@ -1791,8 +1791,8 @@ def main(argv: list[str] | None = None) -> int:
     # (`service.SYNC_BOUNDS`, "(default, unmeasured)"). Refused beside --demo (§4).
     service_parser.add_argument(
         "--sync-box", default=None, metavar="HOST:PORT|simulated",
-        help="the sync box a real session's number comes from (wl-sync's endpoint, as "
-        "wl-rig-sync0.local:8740), or simulated, wl-sync's rules in this process for tests and "
+        help="the sync box a real session's number comes from (wl-sync's endpoint, best by its IP "
+        "address, which needs no name lookup, or by name, as wl-rig-sync0.local:8740), or simulated, wl-sync's rules in this process for tests and "
         "development. Without it every real open is refused, since no number can come from a box; "
         "a demo never asks one. Refused beside --demo",
     )
@@ -1804,7 +1804,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     service_parser.add_argument(
         "--sync-connect-timeout", type=float, default=None, metavar="S",
-        help="seconds to wait for the box's connection, each try (default 2, unmeasured)",
+        help="seconds to wait for the box's connection, each try, its name's lookup and every "
+        "address the name gives included (default 2, unmeasured)",
     )
     service_parser.add_argument(
         "--sync-reply-timeout", type=float, default=None, metavar="S",

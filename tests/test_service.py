@@ -1227,7 +1227,9 @@ def test_end_releases_the_head_takes_the_return_and_goes_back_to_idle(tmp_path):
     idle = _step(service, _end())
 
     assert isinstance(idle, Idle) and service.session is None
-    assert service.link.published[-2].phase == "closed", "one closed frame first"
+    # One closed frame first; then an idle one shown before the sync box is told (the sync box
+    # client's whole-build review, M3), and the pass's own.
+    assert [frame.phase for frame in service.link.published[-3:]] == ["closed", "idle", "idle"]
     assert card.codes == [4128, 4129]
     assert _kinds(service.root) == ["departure", "session opened", "returned", "session ended"]
 
@@ -2969,8 +2971,10 @@ def test_an_end_in_the_same_pass_as_a_start_ends_the_session_and_starts_nothing(
     frame = _step(service, _start(), _end())
 
     assert isinstance(frame, Idle) and _runs(service.root) == []
-    closed = service.link.published[-2]
-    assert closed.phase == "closed"
+    # The closed frame, then an idle one shown before the sync box is told (its whole-build review,
+    # M3), and the pass's own.
+    closed = service.link.published[-3]
+    assert [shown.phase for shown in service.link.published[-3:]] == ["closed", "idle", "idle"]
     assert (closed.refusals[-1].name, closed.refusals[-1].why) == (
         "start", "the session was ended in the same pass, so the run does not start",
     )

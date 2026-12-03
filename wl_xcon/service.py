@@ -149,7 +149,9 @@ FRAMEWORK_CODES = ("HEAD_FIXED", "HEAD_RELEASED", "PARAM_CHANGED", "RUN_START", 
 #: each as `(flag, args name, syncbox.Http's keyword, default, unit)`. Each default is an
 #: engineering default and unmeasured, said so on `wlx taskd`'s startup lines; none is a timing
 #: claim. With them an open waits at most 3 x (2 + 10) + 2 x 1 = 38 s for a box that never
-#: answers: arithmetic of the settings, not a measurement.
+#: answers: arithmetic of the settings, not a measurement. The connect timeout bounds the name's
+#: lookup as well, one budget across every address it gives (`syncbox.Http._connect`; the
+#: whole-build review's I1), so the arithmetic holds for a name as for an IP address.
 SYNC_BOUNDS = (
     ("--sync-connect-timeout", "sync_connect_timeout", "connect_s", 2.0, " s"),
     ("--sync-reply-timeout", "sync_reply_timeout", "reply_s", 10.0, " s"),
@@ -751,10 +753,12 @@ class Service:
         #: (`_ended`, since Task 4), and read by a resume once every refusal it has is passed
         #: (`_sync_read`, since Task 5).
         self.sync_box = sync_box
-        #: **The `request_id` of an open whose outcome the box left unknown** (the plan's call 2): a
-        #: lost answer, a 500. The next real open sends it again, so a box that did open gives that
-        #: session back rather than closing it for a new one; cleared on any definite answer, and
-        #: forgotten with the process (the box then closes that session at the next open, warned).
+        #: **The `request_id` of the last open the box gave no number for** (the plan's call 2, as
+        #: the ruling of 2026-12-03 on the whole-build review's I2 amends it): a lost answer, a 500,
+        #: or any refusal after them. The next real open sends it again, so a box that did open
+        #: gives that session back rather than closing it for a new one; cleared only once an open
+        #: succeeds, and forgotten with the process (the box then closes that session at the next
+        #: open, warned).
         self._sync_request: str | None = None
         #: Injected by a test; otherwise the service's own anchored wall.
         self.wall_clock = wall_clock
@@ -1684,9 +1688,11 @@ class Service:
         asks, and only after its refusals, so never while a session is open or stranded here: the
         box would close that session for this one (§1).
 
-        The request is the one an earlier open's unknown outcome left (`_sync_request`), so a box
-        that did open gives that session back, or a new one; kept while the outcome is unknown and
-        cleared on any definite answer (the plan's call 2). **The number is checked whatever the
+        The request is the one an earlier open left (`_sync_request`), so a box that did open gives
+        that session back, or a new one; **kept until an open succeeds**, whatever refuses it (the
+        ruling of 2026-12-03 on the whole-build review's I2): a refusal says nothing of an earlier
+        request's outcome, so a lost open, then a box unreachable, then an open still get the
+        lost open's session, and resending a request the box never acted on is harmless. **The number is checked whatever the
         box** (the plan's Global Constraints): `syncbox.usable` (`YYYY-MM-DD_NN`, ASCII digits, a
         real day, index 01 to 99), one folder name (`_folder_name`), and free in every folder this
         service writes a session in; a used one is refused and the box told to close it (*my call*,
@@ -1698,8 +1704,8 @@ class Service:
         try:
             opened = box.open(request)
         except syncbox.Refused as refused:
-            if not refused.unknown:
-                self._sync_request = None
+            # Kept, whatever the refusal: it says nothing of an earlier request's outcome (the
+            # ruling of 2026-12-03 on the whole-build review's I2).
             then = ("name the rig's box with wlx taskd --sync-box, then open again"
                     if isinstance(box, syncbox.Absent) else "open again once the box can answer")
             self._refuse("open", by, _not_opened(_printable(refused.sentence), then,
@@ -2308,7 +2314,9 @@ class Service:
         only**, never the session, so `_end`'s collection of it still frees it.
 
         **Telling the box never holds up or changes the end** (`_sync_close`): whatever it answers,
-        the end has already been recorded, and the box's failure is a warning on the idle feed."""
+        the end has already been recorded, and the box's failure is a warning on the idle feed.
+        **The idle frame is published before the box is told**, so the console shows the end while
+        the box is asked (the whole-build review's M3)."""
         held = None
         if self.session is not None and self.session.spec.demo is None:
             held = (self.session.spec.session_id, self.session.directory)
@@ -2325,9 +2333,13 @@ class Service:
             closed.append(held)
         left = {found.session_id for found in self.stranded}
         closed.extend(entry for entry in stranded if entry[0] not in left)
+        closed = [entry for entry in closed if syncbox.usable(entry[0]) is None]
+        if closed:
+            # The end is recorded, so the console is shown it now, never held until the box
+            # answers, which may take up to its bounds (the whole-build review's M3).
+            self.publish()
         for number, directory in closed:
-            if syncbox.usable(number) is None:
-                self._sync_close(number, directory)
+            self._sync_close(number, directory)
 
     def _end_routed(self, command: _link.EndSession) -> None:
         """The End taken where its session is: a stranded demo's in the demo folder, a real
@@ -2368,13 +2380,21 @@ class Service:
                 row.update(answer={"closed": number})
             else:
                 holds = None if answer.already == "none" else answer.already
-                row.update(answer={"open": holds})
+                row.update(answer={"open": holds, **({"earlier": True} if answer.earlier else {})})
                 where = ("no session is open on it" if holds is None
                          else f"session {_printable(holds)} is open on it, and nothing was done to "
                               f"that one")
-                said.append(("note", (
-                    f"{_box_named(box)} says session {number} was not open on it when told it "
-                    f"closed: {where}. The session's end stands")))
+                if answer.earlier:
+                    # The whole-build review's M4: what wl-sync's handover ("Retrying") calls the
+                    # expected outcome of a resent close, never a session that "was not open".
+                    said.append(("note", (
+                        f"{_box_named(box)} had already closed session {number} when told it "
+                        f"closed: an earlier try of this close, whose answer was lost, may have "
+                        f"closed it; {where}. The session's end stands")))
+                else:
+                    said.append(("note", (
+                        f"{_box_named(box)} says session {number} was not open on it when told it "
+                        f"closed: {where}. The session's end stands")))
         try:
             self._sync_row(directory, row)
         except OSError as unwritten:
@@ -2767,13 +2787,19 @@ def _say_sync_box(service: Service, defaulted: tuple) -> None:
 
 def _host_port(text: str) -> tuple[str, int] | None:
     """`HOST:PORT` as `(host, port)`, the host bracketed for IPv6 or not, the port ASCII digits 1
-    to 65535; `None` for anything else."""
+    to 65535; `None` for anything else, a host no resolver takes among it (the whole-build review's
+    M1: one the IDNA codec refuses, as a label over 63 characters or an empty one, which the
+    resolver would raise as no `OSError`)."""
     host, colon, port = text.rpartition(":")
     if host.startswith("[") and host.endswith("]"):
         host = host[1:-1]
     if (not colon or not host or not port.isascii() or not port.isdigit()
             or not 0 < int(port) < 65536
             or any(ch.isspace() or not ch.isprintable() for ch in host)):
+        return None
+    try:
+        host.encode("idna")
+    except UnicodeError:
         return None
     return host, int(port)
 
@@ -2789,7 +2815,8 @@ def _sync_refused(args) -> None:
     `--sync-box` neither `HOST:PORT` nor `simulated`; a real box without `--sync-token-file`; a
     token file beside `simulated` or no box; a bound beside no real box, which would bound nothing
     (my call); and a bound that is no bound -- a timeout not above 0, a gap below 0, either not
-    finite, fewer than one attempt."""
+    finite, fewer than one attempt. **Not yet**: `simulated` beside a real card or pump, refused here
+    once `wlx taskd` can be given one, which waits on XC-063 (the backlog's XC-593)."""
     given = _sync_given(args)
     if args.demo is not None:
         if given:
@@ -2803,7 +2830,8 @@ def _sync_refused(args) -> None:
     if named is not None and not simulated and _host_port(named) is None:
         raise SystemExit(
             f"refused: --sync-box takes HOST:PORT, a port 1 to 65535, or simulated, not "
-            f"{_printable(repr(named))}"
+            f"{_printable(repr(named))}; HOST is a name whose every label is 1 to 63 characters, "
+            f"or an IP address, best, since it needs no lookup"
         )
     real = named is not None and not simulated
     elsewhere = ("--sync-box simulated answers in this process" if simulated

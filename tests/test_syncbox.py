@@ -178,6 +178,19 @@ def test_a_409_close_with_open_says_the_session_was_not_open(stub, token_file, c
     assert len(stub.seen) == 1
 
 
+@pytest.mark.parametrize("first, earlier", [(500, True), (503, False)])
+def test_a_resent_close_told_not_open_says_an_earlier_try_may_have_closed_it(stub, token_file,
+                                                                             first, earlier):
+    """The whole-build review's M4: a close resent after a try that may have acted (a 500) and told
+    "not open" may have been closed by that try (wl-sync's handover, "Retrying"): `earlier` says so.
+    A 503 changed nothing, so its resend's "not open" is the box's own."""
+    stub.answers = [(first, {"error": "the recording loop failed the close"}),
+                    (409, {"error": "no session is open", "open": None})]
+    closed = _box(stub.port, token_file).close("2026-12-03_01")
+    assert closed == Closed("2026-12-03_01", "none", earlier=earlier)
+    assert len(stub.seen) == 2
+
+
 #: wl-sync's refusals (`endpoint.py`), each final: never resent, nothing done.
 FINAL = [
     (400, "request_id must be a non-empty string"),
@@ -239,7 +252,8 @@ def test_a_500_then_503s_stays_unknown(stub, token_file):
 
 def test_a_close_is_resent_with_the_same_id(stub, token_file):
     stub.answers = [(500, {"error": "boom"}), (409, {"error": "no session is open", "open": None})]
-    assert _box(stub.port, token_file).close("2026-12-03_01") == Closed("2026-12-03_01", "none")
+    assert _box(stub.port, token_file).close("2026-12-03_01") == Closed("2026-12-03_01", "none",
+                                                                       earlier=True)
     assert [sent["body"] for sent in stub.seen] == [{"session_id": "2026-12-03_01"}] * 2
 
 
@@ -537,6 +551,147 @@ def test_a_deadline_bounds_a_read_by_what_is_left():
         bounded.close()
     finally:
         theirs.close()
+
+
+# ---- the connection: the name looked up and every address within connect_s -------------------------
+#
+# The whole-build review's I1 and its ruling of 2026-12-03: a try is bounded by `connect_s + reply_s`,
+# the name's lookup included, and `connect_s` is one budget across every address the lookup gives.
+# `socket.getaddrinfo` and `socket.socket` are faked here, as `http.client` and `socket` reach them,
+# so the client under test is the same whether it connects itself or through `http.client`.
+
+
+def _within(seconds: float, call) -> tuple[object, float]:
+    """`call()` on a thread, waited on `seconds`: its result or exception and how long it took. A
+    client that outlives the wait fails the test, never hangs the suite."""
+    began, ended = time.monotonic(), []
+
+    def ask():
+        try:
+            ended.append(call())
+        except BaseException as error:  # noqa: BLE001 - handed to the test
+            ended.append(error)
+
+    asking = threading.Thread(target=ask, daemon=True)
+    asking.start()
+    asking.join(timeout=seconds)
+    took = time.monotonic() - began
+    assert ended, f"the call was still waiting after {seconds} s"
+    return ended[0], took
+
+
+def test_a_name_lookup_that_hangs_is_bounded_by_connect_s(monkeypatch, token_file):
+    """A resolver that never answers (an mDNS name, its box off) ends each try at `connect_s`, as
+    a box that never connects does: unreachable, nothing sent."""
+    released = threading.Event()
+    looked: list[str] = []
+
+    def hangs(host, *args, **kwargs):
+        looked.append(host)
+        released.wait(10)
+        raise socket.gaierror(socket.EAI_NONAME, "the probe's resolver, released")
+
+    monkeypatch.setattr(socket, "getaddrinfo", hangs)
+    sleep = _Sleep()
+    box = Http("wl-rig-sync0.local", 8740, token_file, connect_s=0.2, reply_s=0.2, attempts=2,
+               gap_s=0.5, sleep=sleep)
+    try:
+        refused, took = _within(4, lambda: box.open("r-lookup"))
+    finally:
+        released.set()
+    assert isinstance(refused, Refused), refused
+    assert took < 2.0, f"two tries of a 0.2 s lookup took {took:.2f} s"
+    assert (refused.status, refused.unknown) == (None, False)
+    assert "wl-rig-sync0.local" in refused.sentence and "0.2 s" in refused.sentence
+    assert "2 tries" in refused.sentence
+    assert looked == ["wl-rig-sync0.local"] * 2 and sleep.gaps == [0.5]
+
+
+class _Dead:
+    """A socket whose connection never comes: `connect` waits out its timeout, then times out.
+    Each one made, and the timeout it was given, is in `made`."""
+
+    made: list["_Dead"] = []
+
+    def __init__(self, family=socket.AF_INET, kind=socket.SOCK_STREAM, proto=0, *args, **kwargs):
+        self.family, self.timeout, self.address = family, None, None
+        _Dead.made.append(self)
+
+    def settimeout(self, timeout):
+        self.timeout = timeout
+
+    def connect(self, address):
+        self.address = address
+        time.sleep(self.timeout)
+        raise TimeoutError("timed out")
+
+    def setsockopt(self, *args):
+        pass
+
+    def close(self):
+        pass
+
+
+#: Four addresses a name might resolve to, an IPv6 and an IPv4 each twice, none answering.
+_DEAD = [
+    (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("fd00::5", 8740, 0, 0)),
+    (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.5", 8740)),
+    (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("fd00::6", 8740, 0, 0)),
+    (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("10.0.0.6", 8740)),
+]
+
+
+def test_connect_s_is_one_budget_across_every_address(monkeypatch, token_file):
+    """A name giving four dead addresses, its lookup taking 0.1 s: the try ends at `connect_s` in
+    all, never `connect_s` for each. The timeouts the addresses are given add up to what the lookup
+    left of `connect_s`, at most."""
+
+    def slow(*args, **kwargs):
+        time.sleep(0.1)
+        return list(_DEAD)
+
+    monkeypatch.setattr(socket, "getaddrinfo", slow)
+    monkeypatch.setattr(_Dead, "made", [])
+    monkeypatch.setattr(socket, "socket", _Dead)
+    box = Http("wl-rig-sync0.local", 8740, token_file, connect_s=0.25, reply_s=0.25, attempts=1,
+               sleep=_Sleep())
+
+    refused, took = _within(4, box.current)
+
+    assert isinstance(refused, Refused), refused
+    given = [made.timeout for made in _Dead.made]
+    assert given and sum(given) <= 0.25 - 0.1 + 1e-3, f"the addresses were given {given} s"
+    assert took < 0.9, f"four dead addresses took {took:.2f} s against a 0.25 s budget"
+    assert (refused.status, refused.unknown) == (None, False)
+    assert "no connection within 0.25 s" in refused.sentence and "1 try" in refused.sentence
+
+
+def test_an_address_that_refuses_moves_on_to_the_next(monkeypatch, stub, token_file):
+    """Within the budget, a refused address is passed for the next the name gives."""
+    closed = _closed_port()
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: [
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", closed)),
+        (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("127.0.0.1", stub.port)),
+    ])
+    stub.answers = [(200, _opened())]
+    box = Http("wl-rig-sync0.local", 8740, token_file, connect_s=1.0, reply_s=2.0, attempts=1,
+               sleep=_Sleep())
+
+    assert box.open("r-next").session_id == "2026-12-03_01"
+    assert len(stub.seen) == 1
+
+
+def test_a_host_no_resolver_can_encode_is_refused_as_unreachable(token_file):
+    """The whole-build review's M1: a host label over 63 characters is no name a resolver takes
+    (`UnicodeError` from the IDNA codec). It is refused as a box that cannot be reached, never an
+    error that escapes the client."""
+    host = "x" * 64 + ".local"
+    box = Http(host, 8740, token_file, connect_s=0.5, reply_s=0.5, attempts=2, sleep=_Sleep())
+
+    for call in (box.current, lambda: box.open("r-long"), lambda: box.close("2026-12-03_01")):
+        refused = _refusal(call)
+        assert (refused.status, refused.unknown) == (None, False)
+        assert "did not answer" in refused.sentence and "2 tries" in refused.sentence
 
 
 # ---- the token ------------------------------------------------------------------------------------
@@ -854,3 +1009,62 @@ def test_every_form_has_the_same_face():
         for name in ("open", "close", "current"):
             assert callable(getattr(form, name)), (form, name)
     assert syncbox.Refused("x").sentence == "x"
+
+
+# ---- the contract tests' gate -----------------------------------------------------------------------
+
+#: A pytest plugin, loaded by `-p`, that makes `wl_sync` unimportable in the run it is given to, as a
+#: host without wl-sync installed is.
+_NO_WL_SYNC = '''
+import sys
+
+class _NoWlSync:
+    def find_spec(self, name, path=None, target=None):
+        if name == "wl_sync" or name.startswith("wl_sync."):
+            raise ImportError(f"No module named {name!r} (hidden for the gate's test)")
+        return None
+
+sys.meta_path.insert(0, _NoWlSync())
+'''
+
+
+def _contract_without_wl_sync(tmp_path, required: bool):
+    """`tests/test_syncbox_contract.py` run by a pytest of its own, with `wl_sync` hidden, under
+    `WLX_REQUIRE_PREPROC=1` or without it: the finished process."""
+    import subprocess
+    import sys
+
+    (tmp_path / "no_wl_sync.py").write_text(_NO_WL_SYNC, encoding="utf-8")
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(("PYTEST_", "WLX_REQUIRE_PREPROC"))}
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(tmp_path), env.get("PYTHONPATH")]))
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    if required:
+        env["WLX_REQUIRE_PREPROC"] = "1"
+    here = Path(__file__).resolve().parents[1]
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", "-p", "no_wl_sync",
+         "tests/test_syncbox_contract.py"],
+        cwd=here, env=env, capture_output=True, text=True, timeout=120)
+
+
+def test_the_contract_tests_fail_without_wl_sync_when_it_is_required(tmp_path):
+    """The whole-build review's contract tests may never skip silently: under
+    `WLX_REQUIRE_PREPROC=1` (CI's, and every commit's chain) a host that cannot import `wl_sync`
+    fails them, saying so, as every required sibling's tests fail."""
+    done = _contract_without_wl_sync(tmp_path, required=True)
+
+    assert done.returncode != 0, done.stdout
+    assert "WLX_REQUIRE_PREPROC=1 but wl-sync is not importable" in done.stdout, done.stdout
+    assert " passed" not in done.stdout and " skipped" not in done.stdout, done.stdout
+
+
+def test_the_contract_tests_skip_without_wl_sync_saying_how_to_run_them(tmp_path):
+    """Without the flag (a host with no wl-sync, run by hand) they skip, and the reason says what
+    is missing and how to run them."""
+    done = _contract_without_wl_sync(tmp_path, required=False)
+
+    assert done.returncode == 0, done.stdout
+    assert " skipped" in done.stdout and " passed" not in done.stdout, done.stdout
+    assert "install wl-sync at the commit wl-preproc pins" in done.stdout, done.stdout
+    assert "WLX_REQUIRE_PREPROC=1" in done.stdout, done.stdout

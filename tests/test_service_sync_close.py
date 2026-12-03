@@ -301,6 +301,60 @@ def test_a_box_that_says_the_session_is_not_open_is_noted(tmp_path):
     assert _box_rows(service.root)[-1]["answer"] == {"open": SECOND}
 
 
+def test_a_resent_close_told_not_open_says_an_earlier_try_may_have_closed_it(tmp_path, stub):
+    """The whole-build review's M4: the real client's first close may have acted (a 500), and its
+    resend is told the session is not open. That is what wl-sync's handover calls the expected
+    outcome ("Retrying"), so the note says the box had already closed it, an earlier try perhaps,
+    and never that the session "was not open"."""
+    service = _service(tmp_path)
+    service.sync_box = _http(stub.port, _token(tmp_path))
+    stub.answers = [(200, _opened(FIRST, closed=None)),
+                    (500, {"error": "the recording loop failed the close"}),
+                    (409, {"error": "no session is open", "open": None})]
+    _step(service, _open())
+
+    frame = _step(service, _end())
+
+    assert _said(frame, "warning") == []
+    (noted,) = _said(frame, "note")
+    assert FIRST in noted and "had already closed" in noted and "earlier try" in noted, noted
+    assert "was not open" not in noted and "The session's end stands" in noted
+    assert _box_rows(service.root)[-1]["answer"] == {"open": None, "earlier": True}
+
+
+def test_the_idle_frame_is_published_before_the_box_is_told(tmp_path):
+    """The whole-build review's M3: the end is recorded before the box is told, so the console is
+    shown it then, an idle frame published before the close, never held until the box answers
+    (which can take up to the box's bounds). After a run's deferred End too."""
+    for during_a_run in (False, True):
+        root = tmp_path / ("run" if during_a_run else "plain")
+        root.mkdir()
+        service = (_service(root, link=_Script({3: [_end()]})) if during_a_run
+                   else _service(root))
+        box = _Shown(service.root)
+        box.service = service
+        service.sync_box = box
+        _step(service, _open())
+
+        _step(service, _start(trials=1000) if during_a_run else _end())
+
+        assert _closes(box) == [FIRST]
+        (frame,) = box.shown
+        assert isinstance(frame, Idle), f"the console was last shown {type(frame).__name__}"
+
+
+class _Shown(_Watching):
+    """The simulated box, noting at each close the frame the console was last shown (`shown`)."""
+
+    def __init__(self, root: Path, **over) -> None:
+        super().__init__(root, **over)
+        self.shown: list = []
+
+    def close(self, session_id: str) -> syncbox.Closed:
+        self.shown.append(self.service.link.published[-1])
+        return super().close(session_id)
+
+
 def test_a_box_that_holds_no_session_is_noted(tmp_path):
     service = _service(tmp_path)
     _step(service, _open())

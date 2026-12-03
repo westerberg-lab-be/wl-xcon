@@ -74,7 +74,9 @@ loses its id field.
    `spec.session_id` is set to the box's number before `depart`.
 2. The `request_id` of an open whose outcome is unknown is kept on the service (`Service._sync_request`) and reused
    by the next real open; cleared on any definite answer. A service restart forgets it; the box then closes that
-   session at the next open and the rig warns (§3).
+   session at the next open and the rig warns (§3). **Amended after the whole-build review (I2, the ruling of
+   2026-12-03):** kept until an open succeeds, whatever refuses it, since a refusal says nothing of an earlier
+   request's outcome; clearing it on a refusal that never reached the box made the next open mint a second session.
 3. Resends: on a transport failure, 503 or 500, up to `--sync-attempts`, `--sync-retry-gap` apart, same `request_id`
    for an open, same id for a close (a 409 on a resent close whose `open` is not ours means the first closed it:
    wl-sync's handover, "Retrying"). Every other status is final.

@@ -97,7 +97,11 @@ claim; the first bench day with the box measures what an open takes.
 | `--sync-retry-gap S` | 1 s | As wl-sync's MATLAB client (`deploy/monkeylogic/wlsync_session.m:102`). |
 
 With the defaults, an open waits at most 8 s for a box that never connects and 38 s for one that connects and never
-answers (3 x (2 + 10) + 2 x 1): arithmetic of the settings, not a measurement. *Flags, not console settings, is my
+answers (3 x (2 + 10) + 2 x 1): arithmetic of the settings, not a measurement. **The connect timeout bounds the name's
+lookup too, and is one budget across every address the lookup gives** (amended after the whole-build review, I1, the
+ruling of 2026-12-03): the lookup runs on a worker thread waited on within it, so an mDNS name with the box off costs
+no more than the bound. **Give the box by IP address** (`--sync-box 192.168.x.y:8740`), which needs no lookup; a name
+such as `wl-rig-sync0.local` works, within the same bound. *Flags, not console settings, is my
 call*: they belong to the rig's network, not to a task.
 
 ## 6. What the console shows

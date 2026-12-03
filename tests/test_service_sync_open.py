@@ -234,8 +234,30 @@ def test_an_open_whose_answer_was_lost_gets_the_same_number_next_time(tmp_path):
     assert _box_rows(service.root)[0]["answer"]["closed"] is None
 
 
-def test_a_definite_refusal_forgets_the_request(tmp_path):
-    """A refusal the box gave (401) is definite: nothing was opened, so the next open asks afresh."""
+@pytest.mark.parametrize("refusal", ["unreachable", 503, 401, 403])
+def test_a_refusal_keeps_the_request_until_an_open_succeeds(tmp_path, refusal):
+    """The ruling of 2026-12-03 on the whole-build review's I2: a refusal says nothing of an earlier
+    request's outcome, so the request is kept until an open succeeds. After a lost open, a refusal
+    that never reached the box, and then an open the box answers, every open sends the first's
+    request; the box gives back the session it opened and closes nothing."""
+    service = _service(tmp_path)
+    _faulted(service, ["lost", refusal])
+
+    _step(service, _open())
+    _step(service, _open())
+    opened = _step(service, _open())
+
+    assert isinstance(opened, Telemetry) and opened.session_id == FIRST
+    first, second, third = _opens(service.sync_box)
+    assert first == second == third, "one request until an open succeeds"
+    assert not any(c.kind == "warning" for c in opened.controls), "no close was missed"
+    assert _box_rows(service.root)[0]["answer"]["closed"] is None
+    assert sorted(path.name for path in service.root.iterdir()) == [FIRST]
+
+
+def test_a_refusal_alone_keeps_the_request_and_a_success_forgets_it(tmp_path):
+    """A refused open (401) keeps its request, so the next open resends it, harmless: the box
+    opened nothing under it. Once an open succeeds, the next asks afresh."""
     service = _service(tmp_path)
     _faulted(service, [401])
 
@@ -243,7 +265,32 @@ def test_a_definite_refusal_forgets_the_request(tmp_path):
     _step(service, _open())
 
     first, second = _opens(service.sync_box)
-    assert first != second
+    assert first == second
+    assert service._sync_request is None, "forgotten once the open succeeded"
+
+
+def test_a_token_file_that_fails_keeps_a_lost_opens_request(tmp_path, stub):
+    """The reviewer's reproduction of I2 on the real client: an open whose outcome is unknown (a 500
+    at every try), then one refused before anything is sent (the token file missing), then an open
+    the box answers. One box session results: the third open
+    sends the first's request, and no close is said to be missed."""
+    service = _service(tmp_path)
+    token = _token(tmp_path)
+    service.sync_box = _http(stub.port, token)
+    stub.answers = [(500, {"error": "the recording loop failed the open"})] * 3
+
+    lost = _refused(_step(service, _open()))[-1]
+    assert "the next open asks for it again" in lost
+    token.unlink()
+    _step(service, _open())
+    _token(tmp_path)
+    stub.answers = [(200, _opened(FIRST))]
+    opened = _step(service, _open())
+
+    assert isinstance(opened, Telemetry) and opened.session_id == FIRST
+    sent = [seen["body"]["request_id"] for seen in stub.seen]
+    assert len(sent) == 4 and len(set(sent)) == 1, "the lost open's request, resent"
+    assert not any(c.kind == "warning" for c in opened.controls)
 
 
 def test_a_far_departure_asked_then_answered_asks_the_box_once(tmp_path):
