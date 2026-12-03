@@ -73,6 +73,11 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
   - **`drawings`** (the setting drawings; spec `docs/superpowers/specs/2026-11-20-setting-drawings-design.md` and
     plan on the branch): 15 tasks built, whole-build review APPROVE WITH FIXES, its fix wave running (the PI
     2026-11-25: the rig's draft check is made fast or turned off, never delaying a Stop or reward while paused).
+  - **`zotero-sync`** (from `b71281be`; the PI's "Yes, build it", 2026-12-03, the contract settled with
+    wl.works; design `docs/superpowers/specs/2026-12-03-zotero-sync-design.md`): `library.bib` copied one way
+    into the lab's Zotero group by `tools/zotero_sync.py` and `.github/workflows/zotero.yml`, never deleting;
+    published keys permanent (`docs/references/published-keys.txt`, ADR-0010 amended). Off until the PI
+    creates the `zotero` environment and its `ZOTERO_API_KEY` secret; merges on his yes by name.
   - **Numbers taken twice**: main now holds `link.SCHEMA` 25, so drawings takes 26 at its merge; pitfall and
     backlog numbers likewise renumber past what main holds.
 

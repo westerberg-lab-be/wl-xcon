@@ -375,6 +375,73 @@ def test_every_note_says_when_the_paper_was_opened_and_how_much_of_it():
 
 
 # ---------------------------------------------------------------------------
+# Published keys: permanent from wl.works' first read (ADR-0010, amended 2026-12-03)
+# ---------------------------------------------------------------------------
+
+PUBLISHED = DOCS / "references" / "published-keys.txt"
+
+
+def published_keys(text: str) -> list[str]:
+    """The keys in `published-keys.txt`'s form: one a line, `#` lines and blank lines skipped."""
+    return [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")]
+
+
+def test_published_keys_reads_one_key_a_line():
+    assert published_keys("# a comment\nalpha1990one\n\n beta1991two \n") == [
+        "alpha1990one",
+        "beta1991two",
+    ]
+
+
+def test_every_published_key_stays_in_the_library():
+    """A key is permanent once wl.works has read it from the lab's Zotero group (the PI with
+    wl.works, 2026-12-03): a document anywhere may cite it. So `library.bib`'s keys are a
+    superset of `published-keys.txt`, and a paper that is withdrawn stays in the file with a
+    dated note saying so."""
+    published = published_keys(PUBLISHED.read_text(encoding="utf-8"))
+    assert published, "docs/references/published-keys.txt holds no keys"
+    missing = sorted(set(published) - {entry.key for entry in _entries()})
+    assert missing == [], f"published keys missing from library.bib: {missing}"
+
+
+def test_every_key_in_the_library_is_on_the_published_list():
+    """The sync publishes every entry on its first push to main, so a new entry's key goes on
+    the list in the commit that adds the entry; a key off the list is one whose permanence
+    no test would hold."""
+    published = set(published_keys(PUBLISHED.read_text(encoding="utf-8")))
+    unlisted = sorted({entry.key for entry in _entries()} - published)
+    assert unlisted == [], f"add to docs/references/published-keys.txt: {unlisted}"
+
+
+WITHDRAWN = re.compile(r"\bwithdrawn\b", re.IGNORECASE)
+WITHDRAWN_DATED = re.compile(r"\bwithdrawn (\d{4}-\d{2}-\d{2}): \S")
+
+
+def _withdrawal_problems(entries) -> list[tuple[str, str]]:
+    """`(key, what is wrong)` for every note that says withdrawn without a real date and why."""
+    bad = []
+    for entry in entries:
+        note = entry.fields.get("note", "")
+        if not WITHDRAWN.search(note):
+            continue
+        dated = WITHDRAWN_DATED.search(note)
+        if not dated or not _starts_with_a_date(dated[1]):
+            bad.append((entry.key, "says withdrawn, but not `withdrawn YYYY-MM-DD: <why>`"))
+    return bad
+
+
+def test_a_withdrawn_entry_says_when_and_why():
+    entry = (
+        "@misc{{a2000b,\n  author = {{{{A}}}},\n  title = {{B}},\n  year = {{2000}},\n"
+        "  note = {{checked 2026-10-08: abstract; {tail}}},\n}}\n"
+    )
+    assert _withdrawal_problems(refs.parse(entry.format(tail="withdrawn 2026-12-03: retracted"))) == []
+    for tail in ("withdrawn", "withdrawn 2026-13-03: retracted", "withdrawn 2026-12-03:"):
+        assert _withdrawal_problems(refs.parse(entry.format(tail=tail))) != [], tail
+    assert _withdrawal_problems(_entries()) == []
+
+
+# ---------------------------------------------------------------------------
 # Citations in the documents
 # ---------------------------------------------------------------------------
 
