@@ -94,6 +94,8 @@ def test_chrony_parses_its_report():
     assert slow.source == "chrony" and slow.read_at == T
     assert slow.offset == -0.000006523
     assert slow.error == pytest.approx(0.000006523 + 0.001 + 0.001)
+    # "fast" is the host clock ahead of true time, a positive offset: measured on wh-dws0 with the
+    # clock stepped 0.2 s ahead (docs/measurements/wh-dws0/2026-12-03-chrony-sign.md).
     fast = hostclock.chrony(T, run=Run(report(system="0.000006523 seconds fast of NTP time")))
     assert fast.offset == 0.000006523
     assert fast.error == pytest.approx(0.000006523 + 0.001 + 0.001)

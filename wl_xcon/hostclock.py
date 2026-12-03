@@ -48,8 +48,10 @@ The run recorded the kernel's `esterror`, which this reader read then, and not `
 it reads since the whole-build review (I1): how far under `KERNEL_SYNC_BOUND_S` a healthy chronyd
 keeps `maxerror` was not measured there (XC-609).
 
-**UNVERIFIED:** the sign of "slow" and "fast" in `System time` (read here as the plain words say).
-Settling it needs a deliberately offset clock, which needs root.
+**The sign of "slow" and "fast"** in `System time` was read on wh-dws0 on 2026-12-03 with the clock
+stepped 0.2 s ahead on purpose: every row from t+1 s to t+9 s read "fast of NTP time" with a
+positive `Last offset` (`docs/measurements/wh-dws0/2026-12-03-chrony-sign.md`). So "fast" is a host
+clock ahead of true time and reads as a positive offset.
 """
 
 from __future__ import annotations
@@ -185,7 +187,9 @@ def chrony(read_at: float, timeout: float | None = None, run=subprocess.run) -> 
       unknown.
     - `System time`: "This is the current offset between the NTP clock and system clock." Its
       words "slow of NTP time" give a negative `offset` and "fast of NTP time" a positive one.
-      **UNVERIFIED:** no deliberately offset host has tested that reading of "slow".
+      A clock stepped 0.2 s ahead read "fast" with a positive `Last offset` on wh-dws0
+      (`docs/measurements/wh-dws0/2026-12-03-chrony-sign.md`); "slow" as negative is its mirror,
+      read once there (0.000008 s slow, from t+10 s), not from a clock set behind.
     - `error` is chrony's documented bound, "An absolute bound on the computer's clock accuracy
       (assuming the stratum-1 computer is correct) is given by: clock_error <=
       |system_time_offset| + root_dispersion + (0.5 * root_delay)", from `System time`,

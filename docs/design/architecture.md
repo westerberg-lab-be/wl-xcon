@@ -1363,8 +1363,8 @@ minutes, synchronized throughout; a second run recorded the kernel's `maxerror`,
 1.0 s bound's peak before a chronyd update is derived at about 0.53 s, a margin of about 0.47 s on
 that host (`docs/measurements/wh-dws0/2026-12-03-lab-time-2.md`; following chrony into not
 synchronized is still unobserved: XC-609), and the kernel's offset read 0, so it carries nothing
-(`docs/measurements/wh-dws0/2026-12-03-lab-time.md`); the sign of chrony's "slow" and "fast"
-is UNVERIFIED (XC-608). Application integration
+(`docs/measurements/wh-dws0/2026-12-03-lab-time.md`); a host clock stepped 0.2 s ahead read "fast" in chrony with a positive offset
+(`docs/measurements/wh-dws0/2026-12-03-chrony-sign.md`). Application integration
 is otherwise still pull-based and reuses `wl-preproc`'s existing lab-host protocol: live
 session state is exposed as **readings on `GET /health`**, and the finished session
 summary is **a file in the session directory** that `wl-preproc` ingests, because the

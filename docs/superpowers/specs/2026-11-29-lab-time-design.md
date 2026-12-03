@@ -165,7 +165,7 @@ The module has three readers. None of them ever raises: a fault is an unknown re
   - Anything else, a missing binary, a timeout or a non-zero exit reads as unknown.
 - **`offset`** comes from `System time`, "the current offset between the NTP clock and system clock". Its words, "slow of NTP time" or "fast", give the sign.
   - We record the host clock's offset from chrony's clock as positive when the host is fast.
-  - Reading "slow" as behind is the plain reading of chrony's words. **No deliberately offset host has tested it, so it is UNVERIFIED.**
+  - **Settled on wh-dws0, 2026-12-03** (`docs/measurements/wh-dws0/2026-12-03-chrony-sign.md`): with the clock stepped 0.2 s ahead, chronyc read "fast of NTP time" and a positive `Last offset`, so "fast" is the host clock ahead of true time and the offset is positive. "Slow" is read as the negative mirror.
 - **`error`** is chrony's own documented bound: "An absolute bound on the computer's clock accuracy (assuming the stratum-1 computer is correct) is given by: clock_error <= |system_time_offset| + root_dispersion + (0.5 * root_delay)". These are its `System time`, `Root dispersion` and `Root delay`.
 - **Settled on wh-dws0, 2026-12-03** (§6, `docs/measurements/wh-dws0/2026-12-03-lab-time.md`): chronyc prints each field read here in seconds, and an unprivileged user (uid 1000) ran `chronyc tracking`, exit status 0. The measurement records chronyc's raw output.
 

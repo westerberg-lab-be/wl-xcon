@@ -1745,8 +1745,8 @@ starts on a line of its own, so the torn line stays one line: skip it. Our own r
     and a held chrony offset is not the host's at the pair. The host's offset is in the `open` and `close` rows,
     chrony's.
 - **chrony's `offset`** is its `System time`, positive when the host is fast: "fast of NTP time" gives a positive
-  offset and "slow of NTP time" a negative one. **That mapping is UNVERIFIED**: it is the plain reading of chrony's
-  words, and settling it needs a deliberately offset clock, which needs root (our XC-608). Its **`error`** is chrony's
+  offset and "slow of NTP time" a negative one. **That mapping is measured**: a clock stepped 0.2 s ahead read "fast"
+  with a positive `Last offset` on wh-dws0, 2026-12-03 (`docs/measurements/wh-dws0/2026-12-03-chrony-sign.md`). Its **`error`** is chrony's
   documented bound, `|System time| + Root dispersion + 0.5 * Root delay`.
 - **The kernel's state**, wherever it is read (a pair, or an `open` or `close` whose chrony said nothing), is as
   above: `error` `maxerror`, `offset` null, synchronized only under the 1.0 s bound. On Linux, chrony leaves
