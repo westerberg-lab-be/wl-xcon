@@ -1,0 +1,503 @@
+"""Each process's open, its pairs and its close (lab-time spec §3.2-§3.3, plan Task 4; XC-392,
+XC-393): `xcon/clock.jsonl`, one row as each process opens, a pair at a boundary once
+`hostclock.PAIR_EVERY_S` has passed on the anchored clock since its last row, and one row as it
+ends, each with the host clock's state.
+
+**Paths, not pieces** (spec §10): every claim goes through `Session.open`, `Session.resume`,
+`Session.run` and `Session.end`, never through `hostclock.write_row` alone. The tests that need
+the readers' real order (`hostclock.for_row`) are marked `real_host_clock`, which the suite's
+fixture leaves alone, and clear `WLX_HOST_CLOCK`, which `tests/conftest.py` sets for
+subprocesses and which would otherwise make every entry point read nothing."""
+
+from __future__ import annotations
+
+import itertools
+import json
+import os
+import subprocess
+import time
+from pathlib import Path
+
+import pytest
+
+import threading
+
+from test_lab_time_words import (
+    BY,
+    MARK_CODE,
+    VALUES,
+    WALL_NOW,
+    _CutInTrialNumber,
+    _decoded,
+    _decodes,
+    _spec,
+)
+from wl_xcon import codelog, hostclock, resume, taskd
+from wl_xcon.codes import TRIAL_END, TRIAL_START
+from wl_xcon.dio import Simulated as Card
+from wl_xcon.encode import TRIAL_NUMBER
+from wl_xcon.link import ManualReward, Pause, Simulated, Stop
+from wl_xcon.record import WELFARE_NOTES
+from wl_xcon.taskd import RunSpec, Session
+from wl_xcon.welfare import Simulated as Pump
+
+#: `SESSION_RESUMED` and `MANUAL_REWARD` (`tasks/allocation.py`).
+SESSION_RESUMED, MANUAL_REWARD = 4137, 4134
+
+
+def _lines(directory: Path, name: str) -> list[str]:
+    path = Path(directory) / name
+    return path.read_text().splitlines() if path.exists() else []
+
+
+def _clock(directory: Path) -> list[dict]:
+    return [json.loads(line) for line in _lines(directory, hostclock.CLOCK)]
+
+
+def _words(directory: Path, process: int | None = None) -> list[dict]:
+    rows = [json.loads(line) for line in _lines(directory, codelog.WORDS)]
+    return [row for row in rows if process is None or row["process"] == process]
+
+
+def _notes(directory: Path, kind: str | None = None) -> list[dict]:
+    rows = [json.loads(line) for line in _lines(directory, WELFARE_NOTES)]
+    return [row for row in rows if kind is None or row["kind"] == kind]
+
+
+def _run(trials: int = 2) -> RunSpec:
+    return RunSpec(task="tasks/fixation_detection.py", trials=trials, seed=2, values=dict(VALUES))
+
+
+def _opened(tmp_path, *, link=None) -> Session:
+    """Process 0: a `wlx taskd` session, opened (`tests/test_taskd.py`'s `_service_session`),
+    its wall following its frames."""
+    session = Session(_spec(tmp_path, task="", trials=0, values={}), card=Card(), pump=Pump(),
+                      link=link or Simulated(), service=True)
+    session.wall_clock = lambda: WALL_NOW + session.now()
+    session.left_cage(at=WALL_NOW)
+    session.head_fixed(at=session.wall_now())
+    session.open(how="wlx taskd")
+    return session
+
+
+def _resumed(tmp_path, before: Session, *, card=None) -> Session:
+    """The next process over `before`'s folder, resumed from its record a minute after
+    `before`'s last reading (`tests/test_taskd.py`'s `_resumed`). `before` is left as it is: a
+    process killed, its folder as it left it."""
+    restoration = resume.read(before.directory, before.welfare.left_cage_wall_at)
+    again = Session(_spec(tmp_path, task="", trials=0, values={}), card=card or Card(),
+                    pump=Pump(), link=Simulated(), service=True)
+    later = before.wall_now() - WALL_NOW + 60.0
+    again.wall_clock = lambda: WALL_NOW + later + again.now()
+    again.resume(restoration, by=BY, how="test")
+    return again
+
+
+def _warnings(session: Session) -> list[str]:
+    return [said for kind, _, _, said in session.controls if kind == "warning"]
+
+
+# --- the open -----------------------------------------------------------------------------------
+
+
+def test_the_open_row(tmp_path):
+    """The open's row: `at` and `host` read as one moment, `a1 = wall; host; a2 = wall`, its
+    `opened` the `session opened` note's `now`, and the fixture's reading as its `sync`."""
+    hosted = [False]
+
+    def wall() -> float:
+        return 10.2 if hosted[0] else 10.0
+
+    def host() -> float:
+        hosted[0] = True
+        return 99.0
+
+    session = Session(_spec(tmp_path), card=Card(), pump=Pump(), wall_clock=wall,
+                      host_time=host)
+    session.open()
+
+    (row,) = _clock(session.directory)
+    (note,) = _notes(session.directory, "session opened")
+    assert list(row) == ["kind", "process", "at", "host", "spread", "sync", "opened"]
+    assert (row["kind"], row["process"]) == ("open", 0)
+    assert row["at"] == 10.1
+    assert row["spread"] == pytest.approx(0.2)
+    assert row["host"] == 99.0
+    assert row["opened"] == session.opened_wall_at == note["now"] == 10.0
+    assert row["sync"] == {"source": "test", "synchronized": True, "offset": None,
+                           "error": None, "read_at": 10.2}
+
+
+def test_a_resume_is_process_1_joined_to_its_note(tmp_path):
+    """**A resume numbers its process** (spec §3.2): 1 here, its `open.opened` the `session
+    resumed` note's `now`, and its words -- `SESSION_RESUMED` first -- carry `process: 1` with
+    `n` from 0 (Task 3's carry: until the resume numbered it, a resumed session wrote none)."""
+    first = _opened(tmp_path)
+    first.run(_run())
+    again = _resumed(tmp_path, first)
+    again.publish()
+
+    opens = [row for row in _clock(again.directory) if row["kind"] == "open"]
+    (note,) = _notes(again.directory, "session resumed")
+    assert [row["process"] for row in opens] == [0, 1]
+    assert opens[1]["opened"] == note["now"] == again.opened_wall_at
+    words = _words(again.directory, 1)
+    assert [row["word"] for row in words] == again.card.inner.codes != []
+    assert words[0]["word"] == SESSION_RESUMED
+    assert [row["n"] for row in words] == list(range(len(words)))
+
+
+@_decodes
+def test_two_resumes_after_a_cut_payload_number_and_decode(tmp_path):
+    """**Review Focus 1.** A session resumed twice, its second process killed mid-payload (its
+    card fails between a `TRIAL_NUMBER` escape's words, and the process is left as it is).
+    Processes 0, 1 and 2 each count `n` from 0; process 1's words stop at the last word sent and
+    decode under wl-preproc's `decode_stream` to a `DecodeError` at the cut, no event invented;
+    process 2's `open.opened` is its `session resumed` row's `now`, and only it has a `close`."""
+    first = _opened(tmp_path)
+    first.run(_run())
+    cut = _CutInTrialNumber()
+    second = _resumed(tmp_path, first, card=cut)
+    with pytest.raises(RuntimeError, match="mid-payload"):
+        second.run(_run(trials=3))
+    third = _resumed(tmp_path, second)
+    third.run(_run())
+    third.end()
+    directory = third.directory
+
+    for process in (0, 1, 2):
+        words = _words(directory, process)
+        assert words and [row["n"] for row in words] == list(range(len(words))), process
+    cut_rows = _words(directory, 1)
+    assert [row["word"] for row in cut_rows] == cut.codes
+    assert cut_rows[-2]["word"] == TRIAL_NUMBER, "the escape and its high word, sent last"
+    events = _decoded([(row["at"], row["word"]) for row in cut_rows])
+    assert events == _decoded([(0.0, word) for word in cut.codes])
+    assert events[-1][0] == "DecodeError" and events[-1][4] == "truncated TRIAL_NUMBER payload"
+    numbered = [event for event in events if event[2] is not None and int(event[2]) == TRIAL_NUMBER]
+    assert len(numbered) == 1, "the first trial's number, and no second one invented"
+
+    rows = _clock(directory)
+    assert [(row["kind"], row["process"]) for row in rows] == [
+        ("open", 0), ("open", 1), ("open", 2), ("close", 2)]
+    resumed = _notes(directory, "session resumed")
+    assert len(resumed) == 2
+    assert rows[2]["opened"] == resumed[1]["now"] == third.opened_wall_at
+    assert rows[1]["opened"] == resumed[0]["now"] == second.opened_wall_at
+
+
+def test_a_torn_line_never_refuses_a_resume(tmp_path):
+    """**Lab time never refuses an animal's session** (Global Constraints): a half line at the
+    end of `clock.jsonl` and another at the end of `words.jsonl`, as a process killed mid-write
+    leaves them. The resume goes ahead numbered from the largest readable row (0) plus 1, never
+    from the torn rows' 9; the feed holds one `warning` naming each file and line; and the new
+    process's rows start on lines of their own, so none is lost to the torn one."""
+    first = _opened(tmp_path)
+    first.run(_run())
+    directory = first.directory
+    clock_torn = len(_lines(directory, hostclock.CLOCK)) + 1
+    words_torn = len(_lines(directory, codelog.WORDS)) + 1
+    with open(directory / hostclock.CLOCK, "a", encoding="utf-8") as out:
+        out.write('{"kind": "pair", "process": 9, "at": 17')
+    with open(directory / codelog.WORDS, "a", encoding="utf-8") as out:
+        out.write('{"process": 9, "n": 4')
+
+    again = _resumed(tmp_path, first)
+    again.publish()
+
+    said = [why for why in _warnings(again)
+            if hostclock.CLOCK in why or codelog.WORDS in why]
+    assert len(said) == 2, said
+    (clock_said,) = [why for why in said if hostclock.CLOCK in why]
+    (words_said,) = [why for why in said if codelog.WORDS in why]
+    assert f"line {clock_torn} " in clock_said
+    assert f"line {words_torn} " in words_said
+    clock = _lines(directory, hostclock.CLOCK)
+    words = _lines(directory, codelog.WORDS)
+    assert clock[clock_torn - 1].startswith('{"kind": "pair", "process": 9')
+    assert words[words_torn - 1] == '{"process": 9, "n": 4'
+    after = [json.loads(line) for line in clock[clock_torn:]]
+    assert [(row["kind"], row["process"]) for row in after] == [("open", 1)]
+    resumed_words = [json.loads(line) for line in words[words_torn:]]
+    assert [row["word"] for row in resumed_words] == again.card.inner.codes != []
+    assert {row["process"] for row in resumed_words} == {1}
+    assert [row["n"] for row in resumed_words] == list(range(len(resumed_words)))
+
+
+# --- the pairs ----------------------------------------------------------------------------------
+
+
+def test_one_pair_at_the_boundary_after_60_s(tmp_path, monkeypatch):
+    """A wall that crosses 60 s inside the second trial (it steps by a minute as that trial's
+    frames begin, and ticks a millisecond a read, so every instant is its own): exactly one
+    `pair`, written at the boundary after that trial -- after its `TRIAL_END`, before the next
+    trial's `TRIAL_START` -- and none inside any trial."""
+    trials = [0]
+    real = taskd.run_trial
+
+    def run_trial(*args, **kwargs):
+        trials[0] += 1
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(taskd, "run_trial", run_trial)
+    ticks = itertools.count()
+
+    def wall() -> float:
+        return WALL_NOW + next(ticks) * 0.001 + (60.0 if trials[0] >= 2 else 0.0)
+
+    session = Session(_spec(tmp_path, trials=4), card=Card(), pump=Pump(), wall_clock=wall)
+    session.left_cage(at=WALL_NOW)
+    session.head_fixed(at=session.wall_now())
+    session.run()
+
+    rows = _clock(session.directory)
+    (opened,) = [row for row in rows if row["kind"] == "open"]
+    (pair,) = [row for row in rows if row["kind"] == "pair"]
+    words = _words(session.directory)
+    starts = [row["at"] for row in words if row["word"] == TRIAL_START]
+    ends = [row["at"] for row in words if row["word"] == TRIAL_END]
+    assert len(starts) == len(ends) == 4
+    assert starts[1] - opened["at"] < hostclock.PAIR_EVERY_S <= ends[1] - opened["at"], (
+        "the wall crosses 60 s inside the second trial"
+    )
+    last_of_second = max(row["at"] for row in words if row["at"] <= ends[1])
+    assert last_of_second == ends[1]
+    assert ends[1] < pair["at"] < starts[2], "at the boundary after the second trial"
+    assert not any(start < pair["at"] < end for start, end in zip(starts, ends))
+    assert pair["process"] == 0 and pair["sync"]["source"] == "test"
+
+
+class _PressAndStop(Simulated):
+    """A link whose first paused wait moves the wall past a pair's due time and brings a
+    manual reward and then a `Stop`, all for that one pass."""
+
+    def __init__(self, jump: list, pump: Pump) -> None:
+        super().__init__()
+        self.jump, self.pump = jump, pump
+        self.waits = 0
+        self.before = None
+
+    def idle(self, timeout: float) -> int:
+        self.waits += 1
+        if self.waits > 1:
+            raise RuntimeError("a second paused pass: the Stop was not taken in the first")
+        self.before = len(self.pump.delivered)
+        self.jump[0] = hostclock.PAIR_EVERY_S + 1.0
+        self.queue(ManualReward(by=BY))
+        self.queue(Stop(by=BY))
+        return super().idle(timeout)
+
+
+@pytest.mark.real_host_clock
+def test_a_pair_due_in_a_paused_pass_never_reads_chrony(tmp_path, monkeypatch):
+    """**Review Focus 3.** A pause; then, in one paused pass, the wall past a pair's due time, a
+    manual reward and a `Stop`. The reward is given and the session stops in that same pass,
+    and the one `pair` written reads the kernel alone: `hostclock.chrony`, a spy that raises
+    once the run is under way, is read for the open and the close and never in between."""
+    monkeypatch.delenv(hostclock.ENV, raising=False)
+    armed, asked = [False], []
+
+    def chrony(read_at, *args, **kwargs):
+        asked.append(armed[0])
+        if armed[0]:
+            raise AssertionError("chrony was read during a run")
+        return hostclock.Reading("chrony", True, 0.0, 0.001, read_at)
+
+    monkeypatch.setattr(hostclock, "chrony", chrony)
+    monkeypatch.setattr(hostclock, "kernel",
+                        lambda read_at: hostclock.Reading("kernel", True, 0.0, 0.002, read_at))
+    jump, pump, card = [0.0], Pump(), Card()
+    link = _PressAndStop(jump, pump)
+    session = Session(_spec(tmp_path, trials=5), card=card, pump=pump, link=link,
+                      wall_clock=lambda: WALL_NOW + session.now() + jump[0])
+    session.left_cage(at=WALL_NOW)
+    session.head_fixed(at=session.wall_now())
+    ran = [0]
+
+    def observe(condition, values, result) -> None:
+        ran[0] += 1
+        if ran[0] == 1:
+            link.queue(Pause(by=BY))
+
+    session.observe = observe
+    session.open()
+    armed[0] = True
+    session.run()
+    armed[0] = False
+
+    assert link.waits == 1, "the session stopped in the pass the Stop came in"
+    assert session.stop_kind == "operator"
+    assert len(pump.delivered) == link.before + 1 and card.codes.count(MANUAL_REWARD) == 1
+    (pair,) = [row for row in _clock(session.directory) if row["kind"] == "pair"]
+    assert pair["sync"]["source"] in ("kernel", "none")
+    assert pair["sync"]["source"] == "kernel", "the stub's reading"
+    assert pair["at"] >= WALL_NOW + hostclock.PAIR_EVERY_S
+    assert asked == [False], "chrony read for the open alone"
+
+    session.end()
+    assert asked == [False, False], "and for the close"
+    assert _clock(session.directory)[-1]["sync"]["source"] == "chrony"
+
+
+# --- the close ----------------------------------------------------------------------------------
+
+
+def test_the_close_is_last(tmp_path, monkeypatch):
+    """`end` writes `close` after the last word flush, as the last row. A process abandoned
+    without `end` (a kill, its folder left as it is) has no `close`, and the next resume's
+    `open` follows its last row."""
+    first = _opened(tmp_path)
+    first.run(_run())
+    again = _resumed(tmp_path, first)
+    again.stamp(3)
+    order = []
+    real_append, real_row = codelog._append, hostclock.write_row
+
+    def append(directory, text):
+        order.append("words")
+        real_append(directory, text)
+
+    def write_row(directory, kind, *args, **kwargs):
+        order.append(kind)
+        return real_row(directory, kind, *args, **kwargs)
+
+    monkeypatch.setattr(codelog, "_append", append)
+    monkeypatch.setattr(hostclock, "write_row", write_row)
+    again.end()
+
+    assert order == ["words", "close"]
+    rows = _clock(again.directory)
+    assert [(row["kind"], row["process"]) for row in rows] == [
+        ("open", 0), ("open", 1), ("close", 1)]
+    words = _words(again.directory, 1)
+    assert words[-1]["word"] == MARK_CODE
+    assert rows[-1]["at"] >= words[-1]["at"]
+
+
+@pytest.mark.real_host_clock
+def test_a_hanging_chronyc_never_holds_the_welfare_note(tmp_path, monkeypatch):
+    """**Review Focus 2.** A `chronyc` on `PATH` that sleeps far past `CHRONY_TIMEOUT_S` (0.2 s
+    here), `for_row` real and the kernel reading nothing. The open's and the end's welfare notes
+    are on disk before chrony is asked; each read is cut off at the bound, so its row's `sync`
+    is unknown with its source named; and the open and the end complete."""
+    monkeypatch.delenv(hostclock.ENV, raising=False)
+    binary = tmp_path / "bin"
+    binary.mkdir()
+    fake = binary / "chronyc"
+    fake.write_text("#!/bin/sh\nexec sleep 30\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{binary}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(hostclock, "CHRONY_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(hostclock, "kernel", hostclock.unread)
+    real_chrony, notes_then, cut_at = hostclock.chrony, [], []
+
+    def run(*args, **kwargs):
+        try:
+            return subprocess.run(*args, **kwargs)
+        except subprocess.TimeoutExpired as expired:
+            cut_at.append(expired.timeout)
+            raise
+
+    def chrony(read_at, *args, **kwargs):
+        notes_then.append([row["kind"] for row in _notes(session.directory)])
+        return real_chrony(read_at, run=run)
+
+    monkeypatch.setattr(hostclock, "chrony", chrony)
+    session = Session(_spec(tmp_path), card=Card(), pump=Pump(), wall_clock=lambda: WALL_NOW)
+
+    began = time.monotonic()
+    session.open()
+    assert time.monotonic() - began < 30, "the open did not wait for chronyc's sleep"
+
+    assert notes_then == [["session opened"]]
+    assert cut_at == [0.2], "the fake chronyc ran, and was cut off at the bound"
+    (row,) = _clock(session.directory)
+    assert row["sync"]["source"] == "none" and row["sync"]["synchronized"] is None
+    assert session._process == 0 and (session.directory / "config.json").exists()
+
+    session.end()
+    assert notes_then[-1] == ["session opened", "session ended"]
+    assert cut_at == [0.2, 0.2]
+    close = _clock(session.directory)[-1]
+    assert close["kind"] == "close" and close["sync"]["source"] == "none"
+    assert session.ended_wall_at is not None
+
+
+# --- what never stops a session --------------------------------------------------------------------
+
+
+def _moved(tmp_path) -> tuple[Session, list]:
+    """Process 0, opened, on a wall that follows its frames plus `jump[0]`, which the test moves."""
+    jump = [0.0]
+    session = _opened(tmp_path)
+    session.wall_clock = lambda: WALL_NOW + session.now() + jump[0]
+    return session, jump
+
+
+def test_a_pair_never_waits_on_the_close_nor_follows_it(tmp_path):
+    """A boundary whose pair is due while the clock log is held -- as `end` holds it through its
+    chrony read, while `wlx run`'s waiter thread publishes -- leaves the pair and goes on at once,
+    never waiting. Once `end` has written the `close`, no pair is written after it, however
+    late."""
+    session, jump = _moved(tmp_path)
+    jump[0] = hostclock.PAIR_EVERY_S
+    session._clock_lock.acquire()
+    boundary = threading.Thread(target=session.publish)
+    try:
+        boundary.start()
+        boundary.join(5.0)
+        waited = boundary.is_alive()
+    finally:
+        session._clock_lock.release()
+        boundary.join(5.0)
+    assert not waited, "the boundary waited on the clock log"
+    assert [row["kind"] for row in _clock(session.directory)] == ["open"]
+
+    session.publish()
+    session.end()
+    jump[0] += 2 * hostclock.PAIR_EVERY_S
+    session.publish()
+
+    assert [row["kind"] for row in _clock(session.directory)] == ["open", "pair", "close"]
+
+
+def test_a_failed_clock_write_is_said_once_and_the_session_goes_on(tmp_path, monkeypatch):
+    """**Lab time never refuses an animal's session** (Global Constraints): a disk that refuses
+    `clock.jsonl` stops nothing. The open completes; the changes feed says so once, as a
+    `warning` naming the file, however many rows fail, and again for a later outage; a failed
+    row's next pair is due a minute after the try; the rows once the disk takes them are
+    written, the close last."""
+    real, failing = codelog.append_lines, [True]
+
+    def append_lines(path, text):
+        if failing[0] and Path(path).name == hostclock.CLOCK:
+            raise OSError(28, "No space left on device")
+        real(path, text)
+
+    monkeypatch.setattr(codelog, "append_lines", append_lines)
+    session, jump = _moved(tmp_path)
+
+    def said() -> list[str]:
+        return [why for why in _warnings(session) if hostclock.CLOCK in why]
+
+    assert session._process == 0 and len(_notes(session.directory, "session opened")) == 1
+    assert len(said()) == 1 and "No space left on device" in said()[0]
+    jump[0] = hostclock.PAIR_EVERY_S
+    session.publish()
+    assert len(said()) == 1, "the second failed row is not said again"
+    failing[0] = False
+    jump[0] = 1.5 * hostclock.PAIR_EVERY_S
+    session.publish()
+    assert _clock(session.directory) == [], "due a minute after the failed try, not before"
+    jump[0] = 2 * hostclock.PAIR_EVERY_S
+    session.publish()
+    failing[0] = True
+    jump[0] = 3 * hostclock.PAIR_EVERY_S
+    session.publish()
+    assert len(said()) == 2, "a later outage is said again"
+    failing[0] = False
+    session.end()
+
+    rows = _clock(session.directory)
+    assert [(row["kind"], row["process"]) for row in rows] == [("pair", 0), ("close", 0)]
+    assert session.ended_wall_at is not None

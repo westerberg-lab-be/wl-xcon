@@ -295,3 +295,47 @@ def test_the_suites_fixture():
     assert hostclock.for_warning(T).synchronized is True
     assert "test" not in SOURCES
     assert os.environ[ENV] == "unread"
+
+
+# --- a resume's number (lab-time Task 4) ---------------------------------------------------------
+
+
+@pytest.mark.real_host_clock
+def test_next_process_is_one_past_the_largest_readable_row(tmp_path):
+    """`next_process` (spec §3.2): 0 over a folder with neither file; otherwise one past the
+    largest whole, non-negative `process` in either file. Every other line but a blank one is
+    skipped and named by its file and line, and a file that cannot be read counts as empty, said
+    once. It never raises. `Session.resume`'s own tests are `tests/test_lab_time_clock.py`."""
+    from wl_xcon.codelog import WORDS
+    from wl_xcon.hostclock import CLOCK, PAIR_EVERY_S, next_process
+
+    assert (CLOCK, WORDS, PAIR_EVERY_S) == ("clock.jsonl", "words.jsonl", 60.0)
+    assert next_process(tmp_path) == (0, [])
+    assert next_process(tmp_path / "not-there") == (0, [])
+    (tmp_path / CLOCK).write_text('{"kind": "open", "process": 0}\n'
+                                  '{"kind": "close", "process": 2}\n')
+    (tmp_path / WORDS).write_bytes(b"\n".join([
+        b'{"process": 1, "n": 0}',
+        b"",
+        b'{"process": -4, "n": 0}',
+        b'{"process": true, "n": 0}',
+        b'{"process": 7.0, "n": 0}',
+        b"[7]",
+        b'{"n": 3}',
+        b"\xff\xfe",
+        b'{"process": 9, "n"',
+    ]))
+
+    number, said = next_process(tmp_path)
+
+    assert number == 3
+    assert said == [f"line {line} of {WORDS} could not be read as a row, so it was skipped in "
+                    f"numbering this process" for line in (3, 4, 5, 6, 7, 8, 9)]
+
+    (tmp_path / CLOCK).unlink()
+    (tmp_path / CLOCK).mkdir()
+    number, said = next_process(tmp_path)
+    assert number == 2, "process 1, the largest left readable"
+    assert said[0].startswith(f"{CLOCK} could not be read (")
+    assert said[0].endswith("so it was counted as empty in numbering this process")
+    assert len(said) == 8

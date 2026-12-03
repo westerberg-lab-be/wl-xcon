@@ -28,7 +28,8 @@ nothing new opens no file. Flushes take a lock of their own, so two threads' flu
 `n` order. A write that raises loses nothing: the slice it took out is held, in the spare
 pair, and the next flush writes it first. Meanwhile the log keeps `capacity` more words and
 counts the rest lost, so the bound holds. Where a session flushes (`Session._publish`,
-`run()`'s `finally`, `Session.end`) is lab-time Task 3's wiring.
+`run()`'s `finally`, `Session.end`) is lab-time Task 3's wiring. A write starts on a line of its
+own (`append_lines`), so a line a killed process left torn is never joined to the next row.
 
 Rows, keys sorted, one JSON object a line:
 - a word: `{"process": int, "n": int, "word": int, "at": float}`. `n` counts from 0 within the
@@ -42,6 +43,7 @@ Rows, keys sorted, one JSON object a line:
 from __future__ import annotations
 
 import json
+import os
 import threading
 from array import array
 from pathlib import Path
@@ -172,5 +174,17 @@ class Timed:
 def _append(directory: Path, text: str) -> None:
     """The one write, a seam the tests block or fail."""
     directory.mkdir(parents=True, exist_ok=True)
-    with open(directory / WORDS, "a", encoding="utf-8") as out:
-        out.write(text)
+    append_lines(directory / WORDS, text)
+
+
+def append_lines(path: Path, text: str) -> None:
+    """Append `text`, whole lines, to `path`, **starting on a line of its own**: a file whose
+    last line a killed process left torn (no newline) gets one first, so the torn line stays one
+    line a reader skips (lab-time spec §3.2) and the rows after it are not glued onto it. Used by
+    this log and by `hostclock.write_row`'s `clock.jsonl`."""
+    with open(path, "a+b") as out:
+        if out.seek(0, os.SEEK_END):
+            out.seek(-1, os.SEEK_END)
+            if out.read(1) != b"\n":
+                text = "\n" + text
+        out.write(text.encode("utf-8"))

@@ -557,3 +557,12 @@ command line holds the pattern, so it killed its own shell and the cleanup had t
 It is the same trap as waiting with `until ! pgrep -f X`, which never ends because the waiter matches itself.
 Mitigation: kill the PID a tool recorded when it started a process, or write the pattern so that it cannot match
 itself (`pkill -f '[w]lx-display'`), and check with `ps` afterwards.
+
+**P37 — An append after a torn line joins the next row to it.** A process killed while writing a JSONL row
+leaves its last line without a newline, and the next process's plain `open(..., "a")` write then lands on that
+same line: its first row is lost inside the torn one, and a reader that skips the line skips both (the lab-time
+build's Task 4, found while writing `test_a_torn_line_never_refuses_a_resume`). Mitigation: every append to
+`words.jsonl` and `clock.jsonl` goes through `codelog.append_lines`, which writes a newline first when the file's
+last byte is not one, so the torn line stays one line and the rows after it are whole. `record.py`'s appenders
+do not: `welfare_notes.jsonl` is read by `stranded.find`, which fails closed on a torn line by design, so a
+person repairs that file before its session is resumed.

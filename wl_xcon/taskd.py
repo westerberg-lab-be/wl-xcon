@@ -42,10 +42,12 @@ import math
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 from wl_xcon import codelog
+from wl_xcon import hostclock
 from wl_xcon import display as _display
 from wl_xcon import link as _link
 from wl_xcon import shm as _shm
@@ -1496,6 +1498,10 @@ class Session:
     #: run starts; `None` for a display that draws nothing (`NoOp`), and a run on one that draws is
     #: refused without it.
     display_setup: object = None
+    #: **The host's own clock** (lab-time spec §3.3, §3.5), POSIX seconds: what each clock row's
+    #: `host` reads, between two readings of `wall_now`, so wl-preproc can place the host clock
+    #: on the anchored one. `time.time` unless a test injects one; read by nothing else.
+    host_time: Callable[[], float] = time.time
     welfare: Welfare = field(init=False)
     rig: Rig = field(init=False)
     allocation: Allocation = field(init=False)
@@ -1719,12 +1725,25 @@ class Session:
     #: is written to `xcon/words.jsonl` at boundaries only (`_lab_time`, `run()`'s `finally`,
     #: `end`). An alias, so a test that later replaces `self.card` cannot unhook the writes.
     _words: object = field(init=False, default=None, repr=False)
-    #: **This process's number** in the log (spec §3.2): 0 from `open`; `None` before `open` (or,
-    #: once lab-time Task 4 sets it there, `resume`), and nothing is written while it is.
+    #: **This process's number** in the logs (spec §3.2): 0 from `open`; from `resume`, one past
+    #: the largest on file (`hostclock.next_process`); `None` before either, and nothing is written
+    #: while it is.
     _process: int | None = field(init=False, default=None, repr=False)
     #: A write of the log failed and the changes feed has said so; cleared by the next write that
     #: succeeds, so each outage is said once (`_flush_words`).
     _words_unwritten: bool = field(init=False, default=False, repr=False)
+    #: **The instant of this process's last clock row** (spec §3.3, §3.5), on the anchored clock:
+    #: its `open`, then each `pair`. A pair is due at the first boundary `hostclock.PAIR_EVERY_S`
+    #: after it (`_lab_time`). A row that could not be written counts from when it was tried.
+    _last_clock_row_at: float | None = field(init=False, default=None, repr=False)
+    #: A write of `clock.jsonl` failed and the changes feed has said so; cleared by the next
+    #: that succeeds (`_clock_row`), so each outage is said once.
+    _clock_unwritten: bool = field(init=False, default=False, repr=False)
+    #: Held while a clock row is written, so `wlx run`'s waiter thread (`await_return`) never
+    #: writes a pair beside the main thread's `close`, nor after it. A pair never waits on it.
+    _clock_lock: threading.Lock = field(
+        init=False, default_factory=threading.Lock, repr=False, compare=False
+    )
 
     def __post_init__(self) -> None:
         kind_named(self.spec.session_kind)
@@ -1926,6 +1945,9 @@ class Session:
         # **Process 0 of the word log** (lab-time spec §3.2): a session opened afresh has a new
         # folder. Any word strobed before this is written under it, at the next boundary.
         self._process = 0
+        # **Its `open` row** (spec §3.3), after the note and the record's open, so a chronyc that
+        # hangs (bounded by `hostclock.CHRONY_TIMEOUT_S`) holds up neither.
+        self._clock_row("open", opened=self.opened_wall_at)
         if self.service:
             self.phase = "between_runs"
 
@@ -1955,6 +1977,10 @@ class Session:
             raise RuntimeError("only a wlx taskd session is resumed (XC-026 spec §9)")
         if self.opened_wall_at is not None:
             raise RuntimeError("a session is opened or resumed once")
+        # **This process's number** (lab-time spec §3.2), one past the largest in the folder's
+        # clock and word logs, read before anything of this process is written there. It never
+        # refuses: a line it cannot read is skipped, and said on the feed below.
+        process, skipped = hostclock.next_process(self.directory)
         self.welfare.restore_departure(restoration.departure)
         self.welfare.restore_fluid(restoration.commanded, restoration.last_reward_at)
         for name, value in restoration.bounded.items():
@@ -1993,6 +2019,12 @@ class Session:
         )
         for why in restoration.damaged:
             self._feed("warning", by, now, why)
+        # Numbered before the resume's first strobe, so `SESSION_RESUMED` is this process's word
+        # `n` 0; its `open` row joins it to the note above (`opened`, spec §3.3).
+        self._process = process
+        self._clock_row("open", opened=now)
+        for why in skipped:
+            self._feed("warning", None, now, f"lab time: {why}")
         self._record = SessionRecord.open(
             self.spec.root, self.spec.session_id, self.spec.subject
         )
@@ -2081,6 +2113,9 @@ class Session:
         self._note("session ended", self.ended_wall_at, None, how)
         # The session's last words (lab-time spec §3.1), whatever followed the last boundary.
         self._flush_words()
+        # **Then its `close` row, the process's last** (spec §3.3), after the note, so a chronyc
+        # that hangs holds up no welfare row. No pair follows it: `ended_wall_at` is set above.
+        self._clock_row("close")
         if self._record is not None:
             self._record.close()
             self._record = None
@@ -7800,9 +7835,62 @@ class Session:
 
     def _lab_time(self) -> None:
         """Lab time's step at a boundary (lab-time spec §3.5): the words sent since the last
-        boundary written to `xcon/words.jsonl`. Nothing before `open` gives the process its
-        number. Never called in a trial's frames."""
+        boundary written to `xcon/words.jsonl`, then a clock `pair` when one is due (`_pair`).
+        Nothing before `open` or `resume` gives the process its number. Never called in a
+        trial's frames."""
         self._flush_words()
+        self._pair()
+
+    def _pair(self) -> None:
+        """**A `pair` row, when `hostclock.PAIR_EVERY_S` has passed** on the anchored clock since
+        this process's last clock row (spec §3.3): never before its `open`, nor after `end`.
+
+        **It reads the kernel alone** (`hostclock.for_row("pair", ...)`), one system call, never
+        chrony's subprocess: a boundary is where a Stop and a manual reward are taken, in a run's
+        paused passes and between runs (`_hold`, `_manual_reward`), and neither may wait on one
+        (the plan's Global Constraints). Nor does it wait on `_clock_lock`: while `end` holds it
+        for the `close`, the pair is left, and once `ended_wall_at` is set none is written."""
+        if self._process is None:
+            return
+        if self.wall_now() - self._last_clock_row_at < hostclock.PAIR_EVERY_S:
+            return
+        if not self._clock_lock.acquire(blocking=False):
+            return
+        try:
+            if self.ended_wall_at is None:
+                self._write_clock_row("pair")
+        finally:
+            self._clock_lock.release()
+
+    def _clock_row(self, kind: str, opened: float | None = None) -> None:
+        """This process's `open` or `close` row (spec §3.3), under `_clock_lock`."""
+        with self._clock_lock:
+            self._write_clock_row(kind, opened)
+
+    def _write_clock_row(self, kind: str, opened: float | None = None) -> None:
+        """One row of `xcon/clock.jsonl` (`hostclock.write_row`), as this process's; the caller
+        holds `_clock_lock`.
+
+        **A failed write never stops a session** (the plan's Global Constraints): it is said once
+        on the changes feed, as a `warning`, until a write succeeds again, and the next pair is
+        due `PAIR_EVERY_S` after the try. The row itself is lost; its absence is the record."""
+        try:
+            self._last_clock_row_at = hostclock.write_row(
+                self.directory, kind, self._process,
+                wall_now=self.wall_now, host_time=self.host_time, opened=opened,
+            )
+        except OSError as failed:
+            self._last_clock_row_at = self.wall_now()
+            if not self._clock_unwritten:
+                self._clock_unwritten = True
+                self._feed(
+                    "warning", None, self._last_clock_row_at,
+                    f"the clock log ({hostclock.CLOCK}) could not be written "
+                    f"({type(failed).__name__}: {failed}); its {kind} row is lost, and the "
+                    f"session goes on",
+                )
+            return
+        self._clock_unwritten = False
 
     def _flush_words(self) -> None:
         """Write the word log's new rows (`codelog.Timed.flush`), as this process's.

@@ -3,8 +3,10 @@
 
 The clock rows of `xcon/clock.jsonl` (spec §3.3) and the open's host-clock warning (spec §4) each
 carry a `Reading` of this computer's clock: who said so (`source`), whether it is synchronized,
-its offset and an error bound, and the anchored instant it was read. The rows' writer is the
-lab-time build's Task 4 (`CLOCK` and the rows are not in this module yet; grep "lab-time Task 4").
+its offset and an error bound, and the anchored instant it was read. The rows are written here
+too (`write_row`, into `CLOCK`), and a resume's process number is read from them and from the
+word log (`next_process`); `taskd.Session` decides when (its `open`, `resume`, `_lab_time` and
+`end`).
 
 **Three readers, none of which ever raises.** A fault of any kind is an unknown reading
 (`synchronized` None) with its source named, because lab time never refuses an animal's session:
@@ -37,11 +39,17 @@ both entry points in the suite's own process with a synchronized reading whose s
 from __future__ import annotations
 
 import ctypes
+import json
 import math
 import os
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable
+
+from wl_xcon import codelog
 
 #: **How long `chronyc tracking` may take** before its reading is unknown, in seconds. An
 #: engineering default, not a measurement. It bounds the open's and the close's wait on chronyc.
@@ -55,6 +63,16 @@ SOURCES = ("chrony", "kernel", "none")
 
 #: The row kinds of `clock.jsonl` (spec §3.3) that `for_row` takes.
 _KINDS = ("open", "pair", "close")
+
+#: **The clock log's file**, in a session's `xcon/` folder (spec §3.3): each process's `open`,
+#: its `pair`s and its `close`.
+CLOCK = "clock.jsonl"
+
+#: **How long after a process's last clock row a pair is due**, in seconds on the anchored clock,
+#: written at the first boundary after (spec §3.3). wl-preproc's ask ("once a minute", its W1),
+#: an engineering default, not a timing claim: a trial runs to its end first, so the gap between
+#: two rows can reach a trial's length.
+PAIR_EVERY_S = 60.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +109,7 @@ _LEAP = {"Normal": True, "Insert second": True, "Delete second": True,
          "Not synchronised": False}
 
 
-def chrony(read_at: float, timeout: float = CHRONY_TIMEOUT_S, run=subprocess.run) -> Reading:
+def chrony(read_at: float, timeout: float | None = None, run=subprocess.run) -> Reading:
     """chrony's own report of the host clock, from `chronyc -n tracking`, never raising.
 
     **Source:** chronyc 4.6's documentation, `chronyc.html`, "Last updated 2024-08-29", read at
@@ -117,7 +135,10 @@ def chrony(read_at: float, timeout: float = CHRONY_TIMEOUT_S, run=subprocess.run
 
     A missing binary, a timeout, a non-zero exit, undecodable or empty output and garbage are each
     an unknown reading with source `"chrony"`. `run` is `subprocess.run` unless a test injects one.
+    `timeout` is `CHRONY_TIMEOUT_S` as it reads at the call unless one is given.
     """
+    if timeout is None:
+        timeout = CHRONY_TIMEOUT_S
     try:
         done = run(["chronyc", "-n", "tracking"], capture_output=True, text=True,
                    timeout=timeout, env={**os.environ, "LC_ALL": "C"},
@@ -280,3 +301,88 @@ def for_warning(read_at: float) -> Reading:
     """The reading the open's host-clock warning is made from (spec §4): chrony, then the kernel,
     then none, as for an open."""
     return _first(read_at, (chrony, kernel))
+
+
+# --- the clock log -----------------------------------------------------------------------------
+
+#: One writer at a time, so two threads' rows (`wlx run`'s waiter and its main thread) are never
+#: interleaved within a line.
+_LOCK = threading.Lock()
+
+
+def write_row(directory: Path, kind: str, process: int, *, wall_now: Callable[[], float],
+              host_time: Callable[[], float], opened: float | None = None) -> float:
+    """Append one row of `kind` for process `process` to `directory / CLOCK`, and return its
+    `at` (spec §3.3).
+
+    **`at` and `host` are read as one moment**: `a1 = wall_now(); host = host_time(); a2 =
+    wall_now()`, then `at = (a1 + a2) / 2` and `spread = a2 - a1`, in seconds. `spread` is
+    recorded so wl-preproc can weight each row, and no precision is claimed for one. The host
+    clock's state is read after, `for_row(kind, read_at=a2)`: chrony, bounded by
+    `CHRONY_TIMEOUT_S`, for an `"open"` or a `"close"`; the kernel alone for a `"pair"`.
+
+    `wall_now` is the session's anchored clock (`Session.wall_now`), `host_time` the host's own
+    (`Session.host_time`, `time.time`). An `"open"` row is given `opened`, that process's
+    `session opened` or `session resumed` note's `now`, the join wl-preproc asked for (its W2),
+    and no other row is. A write that fails raises `OSError` to the caller, which says so and goes
+    on (`Session._write_clock_row`).
+    """
+    a1 = wall_now()
+    host = host_time()
+    a2 = wall_now()
+    sync = for_row(kind, read_at=a2)
+    at = (a1 + a2) / 2
+    row = {"kind": kind, "process": process, "at": at, "host": host, "spread": a2 - a1,
+           "sync": sync.as_row()}
+    if opened is not None:
+        row["opened"] = opened
+    directory = Path(directory)
+    with _LOCK:
+        directory.mkdir(parents=True, exist_ok=True)
+        codelog.append_lines(directory / CLOCK, json.dumps(row) + "\n")
+    return at
+
+
+def next_process(directory: Path) -> tuple[int, list[str]]:
+    """A resumed process's number, and one sentence for each line skipped (spec §3.2).
+
+    The number is "1 + the largest `process` in any readable row of `clock.jsonl` or
+    `words.jsonl`, or 0 when neither has one": the largest, not a count, so a torn line never
+    gives two processes one number. **It never raises**, because lab time never refuses a
+    resume: a line that does not parse as a row with a whole, non-negative `process` is skipped,
+    and named by its file and line number; a file that cannot be read counts as empty, and is
+    said; a file that is not there is simply empty. `welfare_notes.jsonl` is not read here:
+    `stranded.find` is its one reader.
+    """
+    largest, said = -1, []
+    for name in (CLOCK, codelog.WORDS):
+        try:
+            text = (Path(directory) / name).read_bytes()
+        except FileNotFoundError:
+            continue
+        except Exception as failed:               # an unreadable file is an empty one, said
+            said.append(f"{name} could not be read ({type(failed).__name__}: {failed}), so "
+                        f"it was counted as empty in numbering this process")
+            continue
+        for number, line in enumerate(text.split(b"\n"), start=1):
+            if not line.strip():
+                continue
+            process = _process_of(line)
+            if process is None:
+                said.append(f"line {number} of {name} could not be read as a row, so it was "
+                            f"skipped in numbering this process")
+            else:
+                largest = max(largest, process)
+    return largest + 1, said
+
+
+def _process_of(line: bytes) -> int | None:
+    """A row's `process`, or None when the line is not a row that has one."""
+    try:
+        row = json.loads(line)
+    except Exception:                             # a torn or undecodable line, never a raise
+        return None
+    process = row.get("process") if isinstance(row, dict) else None
+    if type(process) is not int or process < 0:
+        return None
+    return process
