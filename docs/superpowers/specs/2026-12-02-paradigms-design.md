@@ -263,7 +263,9 @@ sets starting values only; a draw's range set on a card is not part of a config 
 
 **`Designing`** (new): `level` (`"paradigm"`, `"task"` or `"config"`), `name`, `designed_by`, `design_documents` (at
 least one), `task` (for a config, the task it will belong to), `home` (for a task, optional, the paradigm it is planned
-under). `designing.py` defines one tuple, `DESIGNING`.
+under), and, **added 2026-12-03 at wl.works' ask**, `title` (required, on every level: the page needs a name to show before
+the file exists) and `also_in` (a task only, optional: the other paradigms it is planned under; held to the name rule, `home`
+not among them). `designing.py` defines one tuple, `DESIGNING`.
 
 All declared names, and a task's `code`, are **literals in the declaring call** (a string, an integer), so the rig
 and CI read them with the parser (`ast`), without running a file (§5.7). **Call.**
@@ -339,11 +341,12 @@ byte-exact; references resolved from wl-xcon's `docs/references/library.bib`, wh
      "file": "tasks/popout_search.py",
      "parts": [{"name": "fixation", "version": "sha256:..."}],
      "configs": [{"name": "standard", "title": "Standard", "designedBy": ["..."], "purpose": "...",
-                  "version": "sha256:...", "file": "tasks/popout_search/standard.py", "settings": {}}]}
+                  "references": [], "version": "sha256:...", "file": "tasks/popout_search/standard.py", "settings": {}}]}
   ],
   "designing": [
-    {"level": "task", "name": "...", "designedBy": ["..."], "designDocuments": [{"repository": "...", "path": "..."}],
-     "home": "search_and_attention"}
+    {"level": "task", "name": "...", "title": "...", "designedBy": ["..."],
+     "designDocuments": [{"repository": "...", "path": "..."}],
+     "home": "search_and_attention", "alsoIn": ["..."]}
   ],
   "retired": [{"level": "config", "name": "...", "task": "..."}]
 }
@@ -359,6 +362,12 @@ byte-exact; references resolved from wl-xcon's `docs/references/library.bib`, wh
   top-level **`retired`**, carried forward by `describe` from the earlier index, so CI can refuse a retired name
   without reading git history. wl.works may derive retirement from its own read history instead, as its spec does
   (§5); the list is a guard for wl-xtasks first.
+- **Added 2026-12-03, at wl.works' ask, accepted by wl-xcon** (wl.works' paradigm-pages design §11): (c) each config has
+  `references`, resolved from citation keys in its `purpose` and its file's module docstring, as a task's and a paradigm's
+  are; (d) every `designing` entry has `title`, and a designing task may carry `alsoIn` (absent when empty); (1) each
+  resolved reference, wherever it sits, is `{key, authors, year, title, venue, doi (when the entry has one), bibtex}`, `key`
+  the citation key and `bibtex` the entry's raw text from `library.bib`. A key the bib does not hold is left out and
+  reported by `describe` as one problem line, which check 2 fails on.
 - `taskCode` is absent when 0. `schema` is 1, the index's first published shape; wl.works publishes its JSON Schema
   (its spec §2).
 
@@ -369,7 +378,7 @@ A workflow in wl-xtasks (beside its `manifest.yml`), on every push and pull requ
 `wlx describe . --check --against <main's tasks/index.json>` (on `main` itself, against the parent commit's). It fails
 on any of:
 1. **The index is not current**: the file differs from what `describe` writes.
-2. **Names**: a paradigm, task, config or part name breaks §3.1's rule; a task or paradigm declares no name, title or
+2. **Names**: a citation key in a task's, paradigm's or config's text that `library.bib` does not hold (added 2026-12-03); a paradigm, task, config or part name breaks §3.1's rule; a task or paradigm declares no name, title or
    `designed_by`; a task declares no design document; a paradigm declares no summary or description; a name equals another at its level, live,
    designing or retired, under wl.works' normalisation.
 3. **Paradigms named**: a task's `home` is missing, or its `home` or an `also_in` entry names no paradigm file, or a
@@ -386,7 +395,7 @@ on any of:
    same task's code in the earlier index (write-once, as wl.works holds it, task-pages spec §3); a task with no code.
 6. **History**: a name in the earlier index (live or retired) missing from this one, live or retired; so names never
    vanish, and a removed file's name moves to `retired`.
-7. **Designing**: an entry with no design document, or whose name is now built (remove it from `designing.py` in the
+7. **Designing**: an entry with no design document or no `title`, a designing task whose `alsoIn` names no paradigm or a retired one (added 2026-12-03), or an entry whose name is now built (remove it from `designing.py` in the
    commit that adds the file).
 8. **Imports**: a task or part importing anything but `wl_xcon`, `parts` and the standard library (parser-checked).
 

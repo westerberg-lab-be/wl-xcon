@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-592.**
+**Next free ID: XC-614.**
 
 ## Brainstorms queued for the PI
 
@@ -118,6 +118,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 - **XC-544** A special trials group's remainder says "N normal search" in the pop-out's words, `web.NORMAL_REST`, since a frame names no task's default structure; carry the words from the task (a field on `link.GroupRow`, or the default structure's name on the frame, a telemetry change) when a second task declares special trials. — 2026-11-19, [pop-out revision plan, Amendments, item 4](superpowers/plans/2026-11-16-popout-revision.md#amendments-2026-11-19-built-on-console-build-2026-11-17-before-it-merges) — waits on: a second task with special trials
 - **XC-557** Order a mutant's selected tests most-specific-first (the tests reaching fewest functions before the widely reaching ones), so a quick catch comes sooner: in sweep 45355914942 a shard's 21 mutants of widely reached functions each selected about 2035 of 6715 tests. — 2026-11-24, [CI-time design](superpowers/specs/2026-11-21-ci-time-design.md) — waits on: nothing
 - **XC-590** `wlx run --config` and `wlx demo --config`: start a headless or demo run from one of its task's configs, recorded as a console start naming it is (the console's Config select covers a demo meanwhile). — 2026-12-02, [the paradigms design §6](superpowers/specs/2026-12-02-paradigms-design.md#6-left-to-the-builder) — waits on: the paradigms build merging
+- **XC-613** Drawings export for wl.works (after paradigms): per task and per config's values, the `describe()` JSON plus the setting rows and viewports `drawings.js` reads; the drawing code's identity (version, sha256, commit) in the index; per-step PNGs on the reference rig beside the index with sha256, image size and count measured before any claim; wl.works keeps a reviewed, hash-pinned copy of `drawings.js`; its own small design and plan, and headless SVG needs a dependency decision (the PI chose live drawings plus exact images per step and per config). — 2026-12-03, wl.works' `docs/superpowers/specs/2026-12-03-paradigm-pages-design.md` §8.3 and §11 (approved by the PI 2026-12-03), and [the paradigms design §5.5](superpowers/specs/2026-12-02-paradigms-design.md#55-wlx-describe-and-tasksindexjson) — waits on: the paradigms build merging, and the drawings branch merged
 - **XC-591** A config that sets a draw's range, as a card's drawn side sets one: configs set starting values only until then. — 2026-12-02, [the paradigms design §6](superpowers/specs/2026-12-02-paradigms-design.md#6-left-to-the-builder) — waits on: the paradigms build merging
 
 ## Deferred defects
