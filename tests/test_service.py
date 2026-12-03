@@ -3609,11 +3609,15 @@ def test_a_warning_accepted_after_a_torn_row_is_on_a_line_of_its_own_and_resumed
     path = folders[2] / "2027-01-14_01" / "xcon" / "warnings.jsonl"
     whole = path.read_text()
     path.write_text(whole[: len(whole) // 2])
+    # The rig's sync box outlives each service and holds the session, so it confirms each resume
+    # and adds no warning of its own (XC-460).
     second = _made(folders)
+    second.sync_box = first.sync_box
     _step(second, ResumeSession(by=BY, session_id="2027-01-14_01"))
     assert _step(second, _start()).run_index == 0
     _run_to_its_end(second)
     third = _made(folders)
+    third.sync_box = first.sync_box
 
     resumed = _step(third, ResumeSession(by=BY, session_id="2027-01-14_01"))
 

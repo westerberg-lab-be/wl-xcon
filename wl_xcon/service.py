@@ -73,7 +73,8 @@ demo command reaching `_session_for` by any other path is refused, never quietly
 §7, the PI's welfare approval of 2026-12-03): `Service._open` asks `sync_box` for it only after
 every refusal it has and the departure's decision, and before the departure is marked, the first
 thing written; a box that gives no number refuses the open with nothing written; a typed number is
-refused. A demo never asks the box.
+refused. A resume reads it (`Service._sync_read`): the box naming another session refuses it,
+and one that cannot confirm it is a warning (the PI, 2026-12-03). A demo never asks the box.
 """
 
 from __future__ import annotations
@@ -747,8 +748,8 @@ class Service:
         #: call, when none is named. Asked only while no session is open here, never in a session,
         #: a run or a trial: once at startup (`_say_started`) and by a real open (`_sync_open`,
         #: since the plan's Task 3), and told of each real session's close once it has closed
-        #: (`_ended`, since Task 4); the resume is the plan's Task 5
-        #: (`docs/superpowers/plans/2026-12-03-sync-box-client.md`), not yet wired.
+        #: (`_ended`, since Task 4), and read by a resume once every refusal it has is passed
+        #: (`_sync_read`, since Task 5).
         self.sync_box = sync_box
         #: **The `request_id` of an open whose outcome the box left unknown** (the plan's call 2): a
         #: lost answer, a 500. The next real open sends it again, so a box that did open gives that
@@ -1773,7 +1774,13 @@ class Service:
         **A demo is never resumed, only ended** (demo mode §8, Review Focus 7): one in this rig's
         demo folder, or any whose `config.json` carries `demo` (`Restoration.demo`), is refused
         and marked so (`DEMO_UNRESUMED`), as `Service` marks each as it finds it, so a crashed demo
-        never comes back as a live session."""
+        never comes back as a live session.
+
+        **Then the sync box is read** (XC-460; the sync box client's design §3, `_sync_read`),
+        after every refusal above and before `Session.resume` writes: the box naming another
+        session refuses the resume, nothing written; the box holding none, or not answering, is a
+        warning on the resumed session's feed, and the resume goes on (the PI, 2026-12-03: "Carry
+        on, with a warning"). The exchange is a row of its `sync_box.jsonl` once it is resumed."""
         if self.session is not None:
             self._refuse(command.KIND, command.by,
                          f"a session is open ({self.session.spec.session_id}); a stranded "
@@ -1894,6 +1901,9 @@ class Service:
                 session.spec.setup_warnings += tuple(warnlist.of_changed_setup(
                     restoration.half_ipd_cm, restoration.half_ipd_nominal,
                     geometry.half_ipd_cm, now_nominal))
+        read = self._sync_read(command, found.session_id)
+        if read is None:
+            return
         try:
             session.resume(restoration, by=command.by, how="wlx taskd")
         except (Exceeded, TypeError, ValueError) as refused:
@@ -1909,6 +1919,70 @@ class Service:
         if self.question is not None and self.question.session_id == found.session_id:
             self.question = None
         self.stranded.remove(found)
+        self._sync_resumed(session, *read)
+
+    def _sync_read(self, command: _link.ResumeSession,
+                   number: str) -> tuple[dict, str | None] | None:
+        """**Which session the sync box holds, read before a resume writes** (XC-460; the sync box
+        client's design §3): `None` once the resume is refused, saying why, nothing written;
+        otherwise the exchange's `sync_box.jsonl` row and the warning its session's feed is given,
+        or `None` for none. Asked by `_resume` only after every refusal it has, so a resume refused
+        by the rig never reaches the box, and never while a session is open here. A read only: a
+        resume never opens or closes a session on the box.
+
+        - **The box names this session**: it goes on recording into the session's folder, so the
+          resume carries on, with no warning.
+        - **The box names another**: refused, saying which (*my call*, the design's table): resumed,
+          this visit's records from the box would land in another visit's folder. A plain refusal,
+          never a mark, so the session stays stranded and End session is still offered; a box that
+          later names none, or this one, lets it resume.
+        - **The box holds none, cannot be asked, or none is named**: the resume carries on with a
+          warning that the box cannot confirm it (the PI, 2026-12-03: "Carry on, with a warning").
+          The number is already the box's, so nothing is typed. With none open, wl-sync records
+          into its unassigned folder (`sessions.unassigned_dir`, wl-sync `d10df6c`), not this
+          session's, until the rig's next open."""
+        box = self.sync_box
+        row: dict = {"at": self.wall_now(), "asked": "current", "address": box.address}
+        try:
+            current = box.current()
+        except syncbox.Refused as refused:
+            row.update(said=refused.sentence, status=refused.status)
+            if isinstance(box, syncbox.Absent):
+                return row, (
+                    f"no sync box can confirm session {number}: {_printable(refused.sentence)}. "
+                    f"The session resumes, and no box records this visit into its folder")
+            return row, (
+                f"{_box_named(box)} cannot confirm session {number}, since it could not be asked "
+                f"which session it holds: {_printable(refused.sentence)}. The session resumes, and "
+                f"whether the box records this visit into its folder is unknown")
+        row.update(answer={"session_id": current.session_id, "opened_at": current.opened_at})
+        if current.session_id == number:
+            return row, None
+        if current.session_id is None:
+            return row, (
+                f"{_box_named(box)} cannot confirm session {number}: it holds no open session, so "
+                f"for the rest of this visit it records into its unassigned folder, not session "
+                f"{number}'s. The session resumes")
+        self._refuse(command.KIND, command.by, (
+            f"{_box_named(box)} holds session {_printable(current.session_id)}, not {number}: "
+            f"resumed, this visit's records from the box would land in another visit's folder, "
+            f"so session {number} is not resumed, and nothing was written. Record its animal's "
+            f"return with End session instead"))
+        return None
+
+    def _sync_resumed(self, session: Session, row: dict, warning: str | None) -> None:
+        """**A resumed session given what `_sync_read` found**: its warning on the session's feed,
+        and the exchange one row of its `sync_box.jsonl`, written now that it is resumed. A row
+        that cannot be written is a warning too, never a fault: the row is informational."""
+        if warning is not None:
+            session.say("warning", None, warning)
+        try:
+            self._sync_row(session.directory, row)
+        except OSError as unwritten:
+            session.say("warning", None, (
+                f"the exchange with {_box_named(self.sync_box)} at session "
+                f"{session.spec.session_id}'s resume was not written to its {SYNC_ROWS} "
+                f"({_said(unwritten)}). The session resumes"))
 
     # --- runs -----------------------------------------------------------------------
 
