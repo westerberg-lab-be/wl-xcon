@@ -41,8 +41,9 @@ from wl_xcon.check import (
     in_reach, parameters_used, undrawable, unplaced, unpooled, unstarted,
 )
 from wl_xcon.check import laid_out as check_laid_out
-from wl_xcon.cli import _load_bounds, _load_subject_settings, _load_task, _setup_words
+from wl_xcon.cli import _load_bounds, _load_subject_settings, _load_task_parts, _setup_words
 from wl_xcon.findings import Finding
+from wl_xcon.library import rig_findings
 from wl_xcon.link import Preflight, PreflightItem
 from wl_xcon.task import Block, Condition, Distribution, Param, Task
 from wl_xcon.variation import directions, expanded, extremes, in_force, own_ranges
@@ -100,9 +101,13 @@ def task(path: Path, allocation, geometry, calibration, deployment=None,
     declare fails it too** (engine build C2b), so `gate` refuses a start naming one unchanged;
     **and a block of it the run cannot start at** (`start_block`; `check.unstarted`; the pop-out
     search build's Task 6). **Timings are counted in the session's frames** (`frame_period`,
-    `check.FRAME_PERIOD` where none is named; XC-505's warning)."""
+    `check.FRAME_PERIOD` where none is named; XC-505's warning). **And a duplicate name fails it**
+    (the paradigms design §5.7; `library.rig_findings`): its declared name another task file beside
+    it declares, or two of its configs sharing one, naming both files; a shared code or a home or
+    also-in paradigm the rig cannot read is a warning among its findings."""
     try:
-        loaded = _load_task(path)
+        parts = _load_task_parts(path)
+        loaded = parts.task
     except SystemExit as refused:
         return PreflightItem(TASK_CHECKS, FAIL, _said(refused, path)), None, []
     except Exception as broken:  # noqa: BLE001 -- a task file is code; its fault is this item's
@@ -117,6 +122,10 @@ def task(path: Path, allocation, geometry, calibration, deployment=None,
         findings = check_task(loaded, allocation, geometry=geometry, calibration=calibration,
                               deployment=deployment, source=path, frame_period=frame_period)
         blocking = [f for f in findings if f.blocking]
+        # **The task among its library** (the paradigms design §5.7): a duplicate name fails this
+        # item, and a shared code or an unread paradigm joins the run's warnings.
+        duplicates, among = rig_findings(path, parts)
+        findings = [*findings, *among]
     except Exception as broken:  # noqa: BLE001 -- the checks run on code; their fault is this item's
         # Fix round 1 of Task 8: `check` can raise on a task shape it does not expect (it did,
         # XC-156, closed 2026-10-29; a check is code), and a pre-flight that raised took
@@ -132,10 +141,10 @@ def task(path: Path, allocation, geometry, calibration, deployment=None,
             loaded,
             [],
         )
-    unknown = [] if plan is None or plan in loaded.plans else [
-        f"the task declares no plan {plan!r}; its plans are "
-        + (", ".join(map(repr, loaded.plans)) or "none")
-    ]
+    unknown = list(duplicates)
+    if plan is not None and plan not in loaded.plans:
+        unknown.append(f"the task declares no plan {plan!r}; its plans are "
+                       + (", ".join(map(repr, loaded.plans)) or "none"))
     started = unstarted(loaded, plan, start_block)
     if started is not None:
         unknown.append(started)

@@ -37,9 +37,10 @@ BLOCK_START = 0x8002
 #: framework's escape, the run wl-preproc measures.
 RUN_ESCAPE = 0x8006
 
-#: The task type code a task carries until wl-xtasks allocates codes (spec §4).
-#: wl-preproc's `TaskTypeCode` namespace is 1-255 (`contracts/events.py`), so 0 names no
-#: task: it says "not allocated" rather than naming another.
+#: The task type code strobed for a task declaring none (`Task.code`'s default; the
+#: paradigms design §5.10; spec §4). wl-preproc's `TaskTypeCode` namespace is 1-255
+#: (`contracts/events.py`), so 0 names no task: it says "not allocated" rather than
+#: naming another.
 UNALLOCATED_TASK_CODE = 0
 
 #: Payload word counts, mirroring `wl-preproc`'s `PAYLOAD_WORD_COUNTS`. Mirrored

@@ -3252,6 +3252,17 @@ def _found_by_faults(task: Task) -> list[Finding]:
     return found
 
 
+# --- The task among its library (the paradigms design §5.7; its plan's Task 6) ---------------
+
+#: **Two task files under `--tasks` declaring one code** (`library.rig_findings`), warned, never
+#: refused (the design's call: only a duplicate name was ruled a refusal, 2026-11-20; the run
+#: record's declared name tells the runs apart). Accepted in every kind.
+TASK_CODE_SHARED = "task-code-shared"
+#: **A home or also-in paradigm whose file the rig cannot read** (`library.rig_findings`), warned,
+#: never refused: what the run plays does not depend on it. Accepted in every kind.
+PARADIGM_UNREAD = "paradigm-unread"
+
+
 # --- Settings no animal can get right (engine build C3's spec §9; XC-343) -------------------
 
 #: **A trial no animal can get right, refused** (engine build C3's spec §9; the PI, 2026-10-30,

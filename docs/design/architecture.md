@@ -110,7 +110,13 @@ carried forward so a load failure never retires its name. **It checks the librar
 `wlx describe LIBRARY --check` writes nothing and fails on `check_index`'s eight checks (the index
 not current; names, citation keys among them; a task's paradigms; configs, each run through the
 pre-flight's starting values item for the plain run and each plan; codes; history; designing;
-imports, read by the parser), one line per failure led by its check's number. Between runs, never
+imports, read by the parser), one line per failure led by its check's number. **The rig reads a
+task among its library (§3.6, §5.7; Task 6)**: `rig_findings` gives the pre-flight's task checks
+item (`preflight.task`) and `Session.run`'s backstop the rig's only refusals of a name -- the task's
+declared name equal, under `normalise`, to the name another task file beside it declares, read by
+the parser, or two of its configs sharing one -- and two warnings accepted in every kind,
+`task-code-shared` and `paradigm-unread`; a file declaring nothing, as wl-xcon's own `rig.py` and
+bounds files, is passed over, and an undeclared name is nothing. Between runs, never
 in a trial. **Not welfare-critical**: nothing it returns reaches reward, the session's
 clocks or stimulation.
 
@@ -1263,14 +1269,14 @@ Nothing else changes.
   every number from these rows, so none is issued twice after a process crash (below).
   `CONDITION` is not emitted yet (XC-197).
   **Each block is marked too** (the session-levels spec, 2026-10-01): `BLOCK_START`
-  (`0x8002`, its `block_in_session` and its task's code, 0 until wl-xtasks allocates
-  codes) just before the block's first `TRIAL_START`, and `BLOCK_END` (3) after its last
+  (`0x8002`, its `block_in_session` and its task's own code, `Task.code`, 0 for a task
+  declaring none; the paradigms design §5.10) just before the block's first `TRIAL_START`, and `BLOCK_END` (3) after its last
   `TRIAL_END` when its block type is done or its run ends by design; a run that faults
   or is interrupted (a Ctrl-C or a SIGTERM) sends no `BLOCK_END` for its open block,
   as it sends no `RUN_END`. A block is a
   stretch of trials under one block type inside a run, not a run (the PI, 2026-10-01).
   **And each run, in wl-preproc's terms** (XC-205, sent since 2026-10-01): its `RUN_START`
-  escape (`0x8006`, the run's `run_in_session` and its task's code, 0 as for a block),
+  escape (`0x8006`, the run's `run_in_session` and its task's code, as for a block),
   unbroken, right after the allocation's `RUN_START` code (4135) and before the run's
   first `BLOCK_START`; and its `RUN_END` marker (4) on an end by design, after the run's
   last `BLOCK_END` and before the allocation's `RUN_END` code (4136). So a run reads

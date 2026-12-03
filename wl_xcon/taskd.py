@@ -67,7 +67,6 @@ from wl_xcon.declarations import canonical, color_set_lights, color_sets, conten
 from wl_xcon.dio import Absent as NoCard
 from wl_xcon.encode import (
     TRIAL_NUMBER,
-    UNALLOCATED_TASK_CODE,
     words_for,
     words_for_block,
     words_for_run,
@@ -75,6 +74,7 @@ from wl_xcon.encode import (
 from wl_xcon.findings import SESSION_KINDS, kind_named
 from wl_xcon.geometry import DISPARITY_CONVENTION, Geometry, shown_direction
 from wl_xcon.levels import Levels
+from wl_xcon.library import LoadedTask, rig_findings
 from wl_xcon.photometry import (
     SRGB, Calibration, ColorSetLight, colorset_xyz, cone_record, macaque_row, realized, srgb_hex,
 )
@@ -8552,6 +8552,13 @@ class Session:
                 "(engine spec §7.1)"
             )
         task = _load_task(Path(run.task))
+        # **A duplicate name** (the paradigms design §5.7): the backstop for `wlx run` and any
+        # caller that took no pre-flight, which fails its task checks item on the same sentence.
+        # Only the task is read here; the parts its load used are not.
+        duplicates, _ = rig_findings(Path(run.task), LoadedTask(task, {}))
+        if duplicates:
+            raise SystemExit("task refused, session not started: "
+                             + "; ".join(_printable(said) for said in duplicates))
         findings = check_task(task, self.allocation, geometry=self.spec.geometry,
                               calibration=self.spec.calibration,
                               deployment=self.spec.deployment,
@@ -8712,10 +8719,10 @@ class Session:
         levels.start_run(run.task)
         # **The run's escape, computed before anything of the run is strobed or
         # written** (XC-205; session-levels spec §4), as a block's and a trial's are:
-        # wl-preproc's `RUN_START` with the run's `run_in_session` and its task's code,
-        # 0 until wl-xtasks allocates codes. A number it cannot frame raises here,
-        # ahead of the stream and of the run's start row.
-        run_words = words_for_run(levels.runs, UNALLOCATED_TASK_CODE)
+        # wl-preproc's `RUN_START` with the run's `run_in_session` and its task's own code
+        # (`Task.code`; the paradigms design §5.10), 0 for a task declaring none. A number it
+        # cannot frame raises here, ahead of the stream and of the run's start row.
+        run_words = words_for_run(levels.runs, task.code)
         self.stopped_because, self.stop_kind = "", None
         self.paused_at = None
         self.system_paused = False
@@ -9308,7 +9315,7 @@ class Session:
                 # value that cannot be framed raises here, ahead of the stream, never
                 # leaving a block or a trial opened without its number.
                 block_words = (
-                    words_for_block(position.block_in_session, UNALLOCATED_TASK_CODE)
+                    words_for_block(position.block_in_session, task.code)
                     if opened
                     else ()
                 )

@@ -68,7 +68,7 @@ __all__ = [
     "Paradigm", "PartFailed", "check_index", "cited", "config_version", "declared", "describe",
     "index_text", "library_root", "load_config", "load_designing", "load_paradigm", "normalise",
     "offered_configs", "paradigm_version", "part_version", "read_bib", "resolved_reference",
-    "run_scoped", "scoped_import", "valid_name", "write_index",
+    "rig_findings", "run_scoped", "scoped_import", "valid_name", "write_index",
 ]
 
 #: The version formats (§5.3): a change to what a config's or paradigm's version is computed over
@@ -666,6 +666,95 @@ def offered_configs(root: Path, task: Task, ceilings=frozenset()
             continue
         offered.append(config)
     return tuple(offered), tuple(unread)
+
+
+def _same_names(names: dict[str, str]) -> dict[str, list[str]]:
+    """`names`, each file to the name it declares, grouped by the name as wl.works compares it,
+    only the groups of two files or more."""
+    grouped: dict[str, list[str]] = {}
+    for file, name in names.items():
+        grouped.setdefault(normalise(name), []).append(file)
+    return {key: files for key, files in grouped.items() if len(files) > 1}
+
+
+def rig_findings(path: Path, loaded: LoadedTask) -> tuple[list[str], list]:
+    """**What the rig says of a task among its library** (§3.6, §5.7; the plan's Ruling 4): the
+    refusals the pre-flight's task checks item fails with and `Session.run` refuses with, and the
+    warnings that join the run's warnings item. Read at a pre-flight or a run's start, never in a
+    trial; nothing is cached.
+
+    **Refused, one sentence each -- the rig's only refusals of a name** (the PI, 2026-11-20, "the
+    rig refuses a duplicate"):
+    - **a duplicate task name**: the loaded task's declared name (authoritative for the file
+      run) equal, as wl.works compares names (`normalise`), to the name another `*.py` beside it
+      declares, read with the parser (`declared`), naming both files. A file declaring nothing --
+      no `Task(...)` call, a `name` that is not a literal, as wl-xcon's own `rig.py`,
+      `allocation.py` and bounds files -- and a name that breaks the rule, which no task can load
+      under, are passed over.
+    - **a duplicate config name**: two `<library>/tasks/<name>/*.py` whose stems, each holding to
+      the rule (a config's name is its file's stem, `load_config`), are one name as wl.works
+      compares them, naming both files. A stem that breaks the rule is no config's name:
+      `offered_configs` leaves it out with its line.
+
+    **Warned, `findings.Finding`s accepted in every kind, never a refusal** (the design's calls):
+    - `check.TASK_CODE_SHARED`: another file beside it declaring the task's code, naming both;
+      a task declaring no code (0) shares none.
+    - `check.PARADIGM_UNREAD`: its home or an also-in paradigm whose `paradigms/<name>.py`
+      `load_paradigm` cannot read, naming the paradigm and why.
+
+    **An undeclared name is nothing** (§5.7's call): a task declaring no name runs as today,
+    recorded by its file stem, and is neither warned nor compared."""
+    from wl_xcon.check import PARADIGM_UNREAD, TASK_CODE_SHARED
+    from wl_xcon.findings import SESSION_KINDS, Finding
+
+    path = Path(path)
+    task = loaded.task
+    refusals: list[str] = []
+    warnings: list[Finding] = []
+    others = [(other, declared(other)) for other in sorted(path.parent.glob("*.py"))
+              if other.name != path.name]
+    gone = "so the run is refused until one of the two files is removed"
+    if task.name:
+        for other, said in others:
+            if said.name is None or not valid_name(said.name):
+                continue
+            if normalise(said.name) == normalise(task.name):
+                how = (f"both declare the task name {task.name!r}" if said.name == task.name
+                       else f"declare the task names {task.name!r} and {said.name!r}, one name "
+                            f"as wl.works compares names ({normalise(task.name)!r})")
+                refusals.append(f"{path.name} and {other.name} {how}; two tasks never share a "
+                                f"name, {gone}")
+    if task.code:
+        warnings += [Finding(TASK_CODE_SHARED, (
+            f"{path.name} and {other.name} both declare the task code {task.code}, so the "
+            f"neural stream's RUN_START and BLOCK_START cannot tell their runs apart; the run "
+            f"record names which task ran"), blocking=False, accepted_in=SESSION_KINDS)
+            for other, said in others if said.code == task.code]
+    root = library_root(path)
+    folder = root / "tasks" / task.name
+    if task.name and folder.is_dir():
+        stems = {config.name: config.stem for config in sorted(folder.glob("*.py"))
+                 if valid_name(config.stem)}
+        for key, files in sorted(_same_names(stems).items()):
+            refusals.append(
+                f"the configs {', '.join(files[:-1])} and {files[-1]} in tasks/{task.name}/ are "
+                f"one name as wl.works compares names ({key!r}); two configs of a task never "
+                f"share a name, "
+                + (gone if len(files) == 2 else "so the run is refused until one file is left"))
+    for role, name in (("home", task.home), *(("also-in", each) for each in task.also_in)):
+        if not name:
+            continue
+        file = root / "paradigms" / f"{name}.py"
+        try:
+            load_paradigm(file)
+        except SystemExit as unread:
+            why = str(unread.code)
+            why = why[len(f"{file}: "):] if why.startswith(f"{file}: ") else why
+            warnings.append(Finding(PARADIGM_UNREAD, (
+                f"the task's {role} paradigm {name!r} could not be read from "
+                f"paradigms/{name}.py: {why}; the run goes on without it"),
+                blocking=False, accepted_in=SESSION_KINDS))
+    return refusals, warnings
 
 
 # --- the reference library (§5.5) -------------------------------------------------------------
