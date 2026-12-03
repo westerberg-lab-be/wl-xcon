@@ -21,6 +21,7 @@ CI therefore checks out into `<repo>/wl-preproc`, and both locations are searche
 from __future__ import annotations
 
 import os
+import platform
 import sys
 import tempfile
 from pathlib import Path
@@ -104,3 +105,148 @@ def zmq_cleanup():
 #: each process a test starts, names its own.
 os.environ.setdefault(
     "WLX_RIG_LOCK", str(Path(tempfile.mkdtemp(prefix="wlx-suite-")) / "wlx-taskd.lock"))
+
+
+# ---------------------------------------------------------------------------
+# The display's tests (build E): Linux on x86-64 only, required where they can run
+# ---------------------------------------------------------------------------
+
+#: `display`: needs the built `display/` binaries (`cargo build --release` in `display/`).
+#: `display_gpu`: needs a Vulkan device as well, so it runs on wh-dws0.
+_DISPLAY_MARKS = ("display", "display_gpu")
+#: Where `cargo build --release` puts the display workspace's binaries.
+DISPLAY_TARGET = _ROOT / "display" / "target" / "release"
+#: `WLX_REQUIRE_DISPLAY`'s values: unset (skip on Linux, with the reason), `protocol` (the
+#: `display` tests required, the GPU's deselected: CI's Linux runners), `1` (both required:
+#: wh-dws0, through `tools/display_remote.sh`).
+_DISPLAY_FLAGS = ("", "protocol", "1")
+_DISPLAY_COUNTS = pytest.StashKey[dict]()
+
+
+def _display_flag() -> str:
+    flag = os.environ.get("WLX_REQUIRE_DISPLAY", "")
+    if flag not in _DISPLAY_FLAGS:
+        raise pytest.UsageError(
+            f"WLX_REQUIRE_DISPLAY is {flag!r}; it is unset, 'protocol' (the display tests required, "
+            f"the GPU's deselected) or '1' (both required)")
+    return flag
+
+
+def _display_can_run() -> bool:
+    """The region and the display program are Linux on x86-64 only (ADR-0013)."""
+    return platform.system() == "Linux" and platform.machine().lower() in ("x86_64", "amd64")
+
+
+def pytest_collection_modifyitems(config, items):
+    """**Off Linux x86-64 the display tests are deselected, not skipped** (build E's design §9.4:
+    the suite's "none skipped" means none skipped where they can run), and the summary counts
+    them. On Linux they are skipped with the reason when `WLX_REQUIRE_DISPLAY` is unset; under
+    `protocol` the `display` tests run and the `display_gpu` ones are deselected with a line saying
+    where they run; under `1` both run, and a missing binary fails (`display_binary`)."""
+    flag = _display_flag()
+    can_run = _display_can_run()
+    keep, off_linux, gpu = [], [], []
+    for item in items:
+        marks = {mark.name for mark in item.iter_markers()} & set(_DISPLAY_MARKS)
+        if not marks:
+            keep.append(item)
+        elif not can_run:
+            off_linux.append(item)
+        elif "display_gpu" in marks and flag == "protocol":
+            gpu.append(item)
+        else:
+            if not flag:
+                item.add_marker(pytest.mark.skip(reason=(
+                    "WLX_REQUIRE_DISPLAY is unset: the display tests need the display/ binaries "
+                    "(cargo build --release in display/), so set it to 'protocol' (or '1' with a "
+                    "Vulkan device) to run them, as CI and tools/display_remote.sh do")))
+            keep.append(item)
+    if off_linux or gpu:
+        config.hook.pytest_deselected(items=off_linux + gpu)
+        items[:] = keep
+    config.stash[_DISPLAY_COUNTS] = {"off_linux": len(off_linux), "gpu": len(gpu), "flag": flag,
+                                     "can_run": can_run}
+
+
+def _display_devices() -> list:
+    """The Vulkan devices `tests/_display_match.py` drew on in this process, `[name, type]` each."""
+    helper = sys.modules.get("_display_match")
+    return sorted([list(device) for device in getattr(helper, "DEVICES", ())])
+
+
+_DISPLAY_DEVICES = pytest.StashKey[list]()
+
+
+def _display_stretch() -> list:
+    """The 500 Hz stretch's records `tests/_display_match.py` holds in this process (build E's
+    design §9.1: reported, never a failure), one sentence each."""
+    helper = sys.modules.get("_display_match")
+    return list(getattr(helper, "STRETCH", ()))
+
+
+_DISPLAY_STRETCH = pytest.StashKey[list]()
+
+
+def pytest_sessionfinish(session):
+    """An xdist worker hands its counts, and the devices its display_gpu tests drew on, to the
+    controller, which collected nothing itself."""
+    workeroutput = getattr(session.config, "workeroutput", None)
+    if workeroutput is not None and _DISPLAY_COUNTS in session.config.stash:
+        workeroutput["wlx_display_counts"] = session.config.stash[_DISPLAY_COUNTS]
+    if workeroutput is not None:
+        workeroutput["wlx_display_devices"] = _display_devices()
+        workeroutput["wlx_display_stretch"] = _display_stretch()
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    """xdist's controller: every worker collects the same tests, so any worker's counts are the
+    run's."""
+    counts = getattr(node, "workeroutput", {}).get("wlx_display_counts")
+    if counts is not None:
+        node.config.stash[_DISPLAY_COUNTS] = counts
+    devices = node.config.stash.get(_DISPLAY_DEVICES, [])
+    for device in getattr(node, "workeroutput", {}).get("wlx_display_devices", []):
+        if device not in devices:
+            devices.append(device)
+    node.config.stash[_DISPLAY_DEVICES] = devices
+    stretch = node.config.stash.get(_DISPLAY_STRETCH, [])
+    stretch.extend(getattr(node, "workeroutput", {}).get("wlx_display_stretch", []))
+    node.config.stash[_DISPLAY_STRETCH] = stretch
+
+
+def pytest_terminal_summary(terminalreporter, config):
+    # **Which device the GPU's codes came from** (build E's Task 3): a software device's match is
+    # development evidence; the rig's GPU's is checked on wh-dws0.
+    devices = sorted(config.stash.get(_DISPLAY_DEVICES, []) + _display_devices())
+    for name, kind in dict.fromkeys(tuple(device) for device in devices):
+        terminalreporter.write_line(f"display_gpu tests drew on: {name} ({kind})")
+    # **The 500 Hz stretch** (design §9.1): what the rate test saw there, reported, never failed on.
+    for line in sorted(config.stash.get(_DISPLAY_STRETCH, []) + _display_stretch()):
+        terminalreporter.write_line(f"500 Hz stretch (reported, not the pass mark): {line}")
+    counts = config.stash.get(_DISPLAY_COUNTS, None)
+    if counts is None:
+        return
+    if counts["off_linux"]:
+        terminalreporter.write_line(
+            f"{counts['off_linux']} display tests need Linux (deselected, not skipped)")
+    if counts["can_run"] and counts["flag"] == "protocol":
+        terminalreporter.write_line(
+            f"{counts['gpu']} display_gpu tests deselected: they need a Vulkan device and run on "
+            f"wh-dws0 under WLX_REQUIRE_DISPLAY=1 (tools/display_remote.sh), their results committed")
+
+
+@pytest.fixture(scope="session")
+def display_binary():
+    """`display_binary("wlx-peer")`: the built program's path. A display test runs only with
+    `WLX_REQUIRE_DISPLAY` set, so a missing binary fails it rather than skipping."""
+
+    def find(name: str) -> Path:
+        path = DISPLAY_TARGET / name
+        if not path.is_file():
+            pytest.fail(
+                f"WLX_REQUIRE_DISPLAY={os.environ.get('WLX_REQUIRE_DISPLAY', '')!r} but {path} is "
+                f"not built: run cargo build --release in display/")
+        return path
+
+    return find

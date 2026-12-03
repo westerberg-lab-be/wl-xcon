@@ -53,8 +53,9 @@ from decimal import Decimal
 from importlib import resources
 from pathlib import PurePath
 
+from wl_xcon import animals as _names
 from wl_xcon import health as _health
-from wl_xcon.actor import Actor, Member
+from wl_xcon.actor import Actor, Member, System
 from wl_xcon.check import IN_PROPORTION as _IN_PROPORTION
 from wl_xcon.cli import _clock, _moment, _setup_words
 from wl_xcon.demoscreen import GAZE_EVERY_MS
@@ -336,7 +337,7 @@ RUN_TRIALS = 1000
 #: The plain run as the plan picker offers it (the PI, 2026-10-19, "Preselect first, keep plain":
 #: "the plain run stays as one more labeled choice").
 PLAIN_RUN = "plain run: the trials below, each counted once, none shown again"
-#: **The plain run's words in the picker** (XC-567, the drawings' try-out revision's review M4: at a
+#: **The plain run's words in the picker** (XC-603, the drawings' try-out revision's review M4: at a
 #: phone's width the sentence was cut, "plain run: the trials below, ea"), short as a plan's
 #: "plan training" is, `PLAIN_RUN` its option's title.
 PLAIN_RUN_LABEL = "plain run"
@@ -363,6 +364,34 @@ _VERDICT_TONE = {"ok": "ok", "degraded": "warn", "down": "crit"}
 def _e(value: object) -> str:
     """The one way telemetry text reaches the page."""
     return html.escape(str(value), quote=True)
+
+
+#: A command-line flag in a sentence the page shows: `--subjects`, `--demo-root`.
+_FLAG = re.compile(r"--[A-Za-z][A-Za-z0-9-]*")
+
+
+def _flagged(text: str) -> str:
+    """`text` escaped, each command-line flag in it kept on one line (`<span class="flag">`, never
+    wrapped): a line breaks after a hyphen, and the New session dialog's notes read
+    "no REFERENCE folder under --" over "subjects" (the rig readings review's fixes, the PI's
+    "i hate unpolished elements"). The one way the dialog's notes reach it."""
+    return _FLAG.sub(lambda flag: f'<span class="flag">{flag.group(0)}</span>', _e(text))
+
+
+def _animal(folder: str, frame: Telemetry | Idle) -> str:
+    """**How the page names an animal** (the rig readings design §4.2, the PI's "Show both",
+    2026-11-21), escaped: its animal ID, then its Nickname in parentheses, `ziggy (Ziggy
+    Stardust)`, or the ID alone (`animals.shown`). The Nickname is the frame's own: a session's
+    (`Telemetry.nickname`), for the session's animal, the one `folder` a session's frame is asked
+    about; an idle frame's for each animal it offers (`Idle.nicknames`), and a folder it gives none
+    for is named by its ID. An idle frame's folder whose ID another offered folder gives is named
+    with its folder too, `ab1 (folder Ab1)` (the rig readings review, I2), and the test monkey
+    `REFERENCE` by its folder's spelling, as the dialog's demo line names it (the review, M1)."""
+    if isinstance(frame, Idle):
+        nickname, offered = dict(frame.nicknames).get(folder), frame.animals
+    else:
+        nickname, offered = frame.nickname, ()
+    return _e(_names.shown(folder, nickname, offered, as_folder=folder == REFERENCE))
 
 
 def _num(value: object) -> str:
@@ -438,7 +467,7 @@ def _state(frame: Telemetry | None) -> str:
 
 
 def _head(frame: Telemetry | None) -> str:
-    """Session, subject, deployment, block, trial, and the in-session clock."""
+    """Session, animal (`_animal`), deployment, block, trial, and the in-session clock."""
     if frame is None:
         return _NONE
     in_session = (
@@ -446,7 +475,7 @@ def _head(frame: Telemetry | None) -> str:
     )
     cells = (
         ("Session", _e(frame.session_id), ""),
-        ("Subject", _e(frame.subject), ""),
+        ("Animal", _animal(frame.subject, frame), ""),
         ("Deployment", _e(frame.deployment), ""),
         ("For", _e(frame.session_kind), ""),
         # Counted from 1, as `_state` says why.
@@ -502,9 +531,12 @@ def _presence(view: View) -> str:
 def _who(by: Actor | None) -> str:
     """Who sent a control, as the page shows it (b2b spec §6): a member as *NAME
     (wl.works)*, a box name set apart as *NAME (box, unverified)*, so a typed name
-    dressed as a member's still reads as typed; nothing for nobody."""
+    dressed as a member's still reads as typed; the rig itself as *the rig (display process)*
+    (`actor.System`, its automatic pause and resume; build E's Task 9); nothing for nobody."""
     if by is None:
         return ""
+    if isinstance(by, System):
+        return f'<span class="who-s">the rig <span class="nm">({_e(by.name)} process)</span></span>'
     if isinstance(by, Member):
         return f'<span class="who-m">{_e(by.name)} <span class="nm">(wl.works)</span></span>'
     return f'<span class="who-b">{_e(by.name)} <span class="nm">(box, unverified)</span></span>'
@@ -886,17 +918,41 @@ def _plans(frame: Telemetry | Idle | None) -> str:
     return "".join(option(name, f"plan {name}") for name in preflight.plans) + option("", "")
 
 
-def _options(names, none: str, choose: str | None = None) -> str:
+def _options(names, none: str) -> str:
     """A select's options, one per name, or one empty option saying why there is none.
     A frame re-renders them; the page's script keeps the option a person chose (the
-    b3a-2 plan, decision 11). With `choose`, an empty option saying it comes first, so
-    nothing is chosen until a person chooses: the *New session* dialog's subject, which
-    had silently become the first animal once the last session closed (the b3a-2 final
-    review, I1)."""
+    b3a-2 plan, decision 11)."""
     if not names:
         return f'<option value="">{_e(none)}</option>'
-    first = "" if choose is None else f'<option value="">{_e(choose)}</option>'
-    return first + "".join(f'<option value="{_e(name)}">{_e(name)}</option>' for name in names)
+    return "".join(f'<option value="{_e(name)}">{_e(name)}</option>' for name in names)
+
+
+def _animal_choices(frame: Idle | None, view: View) -> str:
+    """**The New session dialog's animals, as radios** (the rig readings review, I1): one per
+    offered folder, its label the animal as the page names it (`_animal`), wrapped wherever it must
+    be, so no name is ever cut; its value the folder, which an open sends. A native select showed
+    its chosen name on one line and cut a long one (a 64-character ID and Nickname), and no test
+    could see inside it. **None is chosen until a person chooses** (the b3a-2 final review, I1: the
+    subject had silently become the first animal once the last session closed); the page's script
+    keeps the one chosen across a frame's re-render, as it keeps a select's (decision 11).
+
+    A demo service offers `REFERENCE` alone, checked and disabled, since a demo there is for it
+    alone (demo mode §4.1); with no `REFERENCE` folder, and with no idle frame, a line says why
+    there is none to choose."""
+    if frame is None:
+        return f'<span class="nm">{_flagged("no animal offered")}</span>'
+    if frame.demo:
+        names = tuple(name for name in frame.animals if name == REFERENCE)
+        none, attrs = NO_REFERENCE, " checked disabled"
+    else:
+        names, none, attrs = frame.animals, "no animal offered", _gate(view)
+    if not names:
+        return f'<span class="nm">{_flagged(none)}</span>'
+    return "".join(
+        f'<label class="pick"><input type="radio" name="dn-subject" value="{_e(name)}"{attrs}>'
+        f"<span>{_animal(name, frame)}</span></label>"
+        for name in names
+    )
 
 
 def _pf_state(frame: Telemetry | Idle | None) -> tuple[str, str]:
@@ -3458,7 +3514,7 @@ def _share_words(members: list) -> dict:
 
 
 #: **What a place group's *more* says of its position at "any"** (the drawings' try-out revision's
-#: Task 8; XC-565): in place of where its value comes from, which plays on no trial while each
+#: Task 8; XC-601): in place of where its value comes from, which plays on no trial while each
 #: draws where the target is.
 PLACED_AT_ANY = "unused at any position: each trial draws where the target is"
 
@@ -3845,7 +3901,7 @@ def _group_box(group, rows: list, frame, view: View, staged: dict, acts: dict) -
         # A place's group says its position only where it is chosen, as its line does.
         now = _e(placed[1])
     place = _place_of(rows)
-    # **At "any" the position plays nowhere** (the drawings' try-out revision's Task 8; XC-565):
+    # **At "any" the position plays nowhere** (the drawings' try-out revision's Task 8; XC-601):
     # each trial draws where the target is, so the position's field is hidden while the place's
     # choice pressed is "any" (`data-placed-by`, shown again by the script as "chosen" is pressed),
     # a field of the box all along, so pressing "chosen" sends no position it was not given.
@@ -3903,7 +3959,7 @@ def _group_box(group, rows: list, frame, view: View, staged: dict, acts: dict) -
         bits.append(f'<span class="range">{_range(row)}</span>')
         whence = _whence(row, view, _beneath(row, frame), ranges=False)
         if anywhere and row is not place:
-            # Not "from the task's start" as if that played (XC-565): each trial draws it.
+            # Not "from the task's start" as if that played (XC-601): each trial draws it.
             if row.source in ("task", "run"):
                 whence = whence.replace(f'<span class="src">{_SOURCES[row.source]}</span>', "", 1)
             whence = f'<span class="src placed">{_e(PLACED_AT_ANY)}</span>' + whence
@@ -4135,7 +4191,9 @@ def _setup(frame: Telemetry | None) -> str:
     )
     rows = (
         ("session", _e(frame.session_id)),
-        ("subject", _e(frame.subject)),
+        # The animal's two names on two rows (the rig readings design §4.2).
+        ("ID", _e(_names.animal_id(frame.subject))),
+        ("Nickname", '<span class="nm">none</span>' if not frame.nickname else _e(frame.nickname)),
         ("deployment", _e(frame.deployment)),
         ("task", '<span class="nm">no run yet</span>' if frame.task is None else _e(frame.task)),
         (
@@ -4243,7 +4301,7 @@ def _blocking(frame: Idle) -> tuple:
     return tuple(found for found in frame.stranded if not found.demo_folder)
 
 
-def _stranded_demo(found, view: View) -> str:
+def _stranded_demo(found, frame: Idle, view: View) -> str:
     """**A stranded demo in a rig's demo folder** (XC-504; the PI, 2026-11-14, "A demo folder of
     its own"): it holds up only another demo, so the banner says a real animal's session opens
     beside it, and offers *end session…* alone, a demo being never resumed."""
@@ -4258,7 +4316,7 @@ def _stranded_demo(found, view: View) -> str:
             f"a real animal's session opens beside it"
         )
     return (
-        f"demo session {_e(found.session_id)} ({_e(found.subject)}) left its cage at "
+        f"demo session {_e(found.session_id)} of {_animal(found.subject, frame)} left its cage at "
         f"{_e(_moment(found.left_at))}, in this rig's demo folder, and its return is not recorded; "
         f"no demo opens until it is, and a real animal's session opens beside it. "
         f"{_e(found.why)}. {end}"
@@ -4279,7 +4337,7 @@ def _idle_banners(frame: Idle, view: View) -> str:
         out.append(_banner("crit", "Refused", _e(view.rejected)))
     for found in frame.stranded:
         if found.demo_folder:
-            out.append(_banner("warn", "Stranded demo", _stranded_demo(found, view)))
+            out.append(_banner("warn", "Stranded demo", _stranded_demo(found, frame, view)))
             continue
         if found.left_at is None:
             text = (
@@ -4296,7 +4354,7 @@ def _idle_banners(frame: Idle, view: View) -> str:
             )
             cannot = "" if found.resumable else f" It cannot be resumed: {_e(found.why)}."
             text = (
-                f"{_e(found.subject)} left its cage at {_e(_moment(found.left_at))} in "
+                f"{_animal(found.subject, frame)} left its cage at {_e(_moment(found.left_at))} in "
                 f"session {_e(found.session_id)}, and its return is not recorded; no "
                 f"session opens until it is resumed or its return recorded.{cannot} "
                 f"{resume}"
@@ -4321,12 +4379,13 @@ def _idle_setup(frame: Idle, view: View) -> str:
         else None
     )
     rows = (
-        ("animals", ", ".join(frame.animals) or "none: no folder under --subjects holds a bounds.py"),
-        ("tasks offered", ", ".join(frame.offered_tasks) or "none: no task file under --tasks"),
+        ("animals", ", ".join(_animal(name, frame) for name in frame.animals)
+         or _e("none: no folder under --subjects holds a bounds.py")),
+        ("tasks offered", _e(", ".join(frame.offered_tasks) or "none: no task file under --tasks")),
     )
     return (
         f'<div class="selrow">{_new_session_button(view, why)}</div><dl class="dl">'
-        + "".join(f"<dt>{name}</dt><dd>{_e(value)}</dd>" for name, value in rows)
+        + "".join(f"<dt>{name}</dt><dd>{value}</dd>" for name, value in rows)
         + "</dl>"
     )
 
@@ -4377,7 +4436,7 @@ def _closed_actions(frame: Telemetry) -> str:
     session and animal the summary below it is, until the next session opens."""
     return (
         '<span class="pill ok">closed</span><span class="nm">session '
-        f"{_e(frame.session_id)} · {_e(frame.subject)} · returned · shown until the next "
+        f"{_e(frame.session_id)} · {_animal(frame.subject, frame)} · returned · shown until the next "
         "session opens</span>"
     )
 
@@ -4474,7 +4533,7 @@ def _dn_demo(frame: Idle, view: View) -> str:
         why.append(DEMO_STRANDED)
     said = "; ".join(why)
     attrs = _gate(view, f' disabled title="{_e(said)}"' if said else "")
-    note = f'<span class="sub" id="dn-demo-why">{_e(said)}</span>' if said else ""
+    note = f'<span class="sub" id="dn-demo-why">{_flagged(said)}</span>' if said else ""
     return (
         f'<label class="chk"><input type="checkbox" id="dn-demo-box" data-reference="{REFERENCE}"{attrs}> demo · for '
         f"{REFERENCE}, the test monkey: the mouse is its eye, the simulated card and pump its "
@@ -4512,11 +4571,7 @@ def _idle(frame: Idle, view: View) -> dict[str, str]:
     panes["demo-under"] = _demo_under(frame)
     panes["dn-demo"] = _dn_demo(frame, view)
     # A demo service offers `REFERENCE` alone, chosen (demo mode §4.1); a rig its animals.
-    panes["dn-subject"] = (
-        _options(tuple(name for name in frame.animals if name == REFERENCE), NO_REFERENCE)
-        if frame.demo
-        else _options(frame.animals, "no animal offered", "choose the animal")
-    )
+    panes["dn-subject"] = _animal_choices(frame, view)
     panes["warnings"] = _warnings_pane(frame)
     panes["dn-warnings"] = _dn_warnings(frame, view)
     return panes
@@ -4873,7 +4928,7 @@ def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
         "end": _end(frame),
         "demo-under": _demo_under(frame),
         "dn-demo": "",
-        "dn-subject": _options((), "no animal offered"),
+        "dn-subject": _animal_choices(None, view),
         "dn-warnings": "",
         # The setting drawings' data (the setting drawings plan's Task 6): the run's description,
         # none before a run or where it could not be made, and the rows' values.
@@ -5038,6 +5093,11 @@ body.session-shut .session { display: none !important; }
 .head .id { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; }
 .head .k { font-family: var(--cond); font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); margin-right: 4px; }
 .head .v { font-family: var(--mono); font-weight: 500; }
+/* A cell's value wraps inside its own box, under its first line and never under its label, and a
+   name wraps anywhere rather than passing the head: the animal's ID and Nickname may each be 64
+   characters (the rig readings design §4.2, "Polish"); never an ellipsis on a name. */
+.head .id > span { display: flex; align-items: baseline; min-width: 0; }
+.head .id > span > .v { min-width: 0; overflow-wrap: anywhere; }
 .head .spacer { flex: 1; }
 .presence { font-size: 12.5px; color: var(--muted); }
 .presence b { color: var(--ink); font-weight: 600; }
@@ -5068,6 +5128,7 @@ body.session-shut .session { display: none !important; }
 .banner.crit { background: var(--crit-soft); border-left: 4px solid var(--crit); }
 .banner.info { background: var(--accent-soft); border-left: 4px solid var(--accent); }
 .banner .tag { font-family: var(--cond); font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; font-size: 12px; }
+.banner > span:not(.tag) { min-width: 0; overflow-wrap: anywhere; }
 .shell { display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr) 250px; align-items: stretch; }
 @media (max-width: 1100px) { .shell { grid-template-columns: minmax(0, 1fr) 200px; } }
 @media (max-width: 900px) { .shell { grid-template-columns: minmax(0, 1fr); } }
@@ -5092,6 +5153,7 @@ body.session-shut .session { display: none !important; }
 .big { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 22px; font-weight: 600; line-height: 1.1; }
 .unit { font-size: 13px; color: var(--muted); font-weight: 500; margin-left: 3px; font-family: var(--sans); }
 .selrow { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.selrow > .nm { min-width: 0; overflow-wrap: anywhere; }
 .bar { height: 8px; background: var(--surface-2); border-radius: 3px; position: relative; overflow: hidden; }
 .bar .fill { position: absolute; inset: 0 auto 0 0; background: var(--accent); }
 .bar .fill.ok { background: var(--ok); } .bar .fill.warn { background: var(--warn); } .bar .fill.crit { background: var(--crit); }
@@ -5542,7 +5604,7 @@ body.drafted > .wrap { padding-bottom: 56px; }
 .box .pairs .tick { width: 16px; height: 16px; margin: 0; cursor: pointer; }
 .box.group .sentence { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 5px; min-width: 0; font-size: 13px; }
 .box.group .sentence .gs { overflow-wrap: anywhere; min-width: 0; }
-/* A place group's position, hidden while the place pressed is "any" (Task 8; XC-565). */
+/* A place group's position, hidden while the place pressed is "any" (Task 8; XC-601). */
 .box.group .gp { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
 .box.group .gp.off { display: none; }
 .box.group .gr { margin-top: 4px; overflow-wrap: anywhere; min-width: 0; font-size: 13px; }
@@ -5591,6 +5653,23 @@ button.pill { border: 0; cursor: pointer; }
 .dialog .grid { display: grid; grid-template-columns: auto 1fr; gap: 8px 12px; align-items: center; }
 .dialog .end { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
 .dialog .field, .dialog select { width: 100%; border-radius: 3px; font: inherit; }
+/* A select keeps a chosen option too long for it inside itself: WebKit counted a long option's
+   whole text past the select, and the dialog's scrim then scrolled across in Safari (the rig
+   readings build's Task 4, found with the animal's name; the animals are radios since its review,
+   I1). Kept for the dialog's other selects, whose options are short today. */
+.dialog select { overflow: hidden; }
+/* The animals, one radio each, every name whole: a long one wraps under its own first line. */
+.dialog .grid > .top { align-self: start; padding-top: 5px; }
+.picks { display: grid; gap: 2px; min-width: 0; border: 1px solid var(--rule); border-radius: 3px; padding: 3px 8px; background: var(--surface); }
+.pick { display: flex; gap: 8px; align-items: baseline; padding: 2px 0; min-width: 0; cursor: pointer; }
+.pick > input { flex: none; margin: 0; }
+.pick > span { min-width: 0; overflow-wrap: anywhere; }
+.pick:has(> input:disabled) { cursor: default; }
+.picks > .nm { padding: 2px 0; }
+/* The dialog's ticks and choices in the page's accent, as its *open session* button, in both
+   themes (`--accent`); a flag in its notes on one line (`_flagged`). */
+.dialog input[type="radio"], .dialog input[type="checkbox"] { accent-color: var(--accent); }
+.flag { white-space: nowrap; }
 #amend-to, #ret-at { width: 13em; }
 #end-return { width: 32ch; }
 #amend-why { width: min(28em, 50vw); }
@@ -8280,10 +8359,16 @@ _PAGE_SCRIPT = """
     var node = el(id);
     // The plan picker shows the plan its pre-flight was taken for, so a frame's choice stands.
     var chosen = node && node.tagName === "SELECT" && id !== "plan-sel" ? node.value : null;
+    // The dialog's animals are radios (the rig readings review, I1): the one chosen stays chosen,
+    // and focused, while it is still offered.
+    var animal = id === "dn-subject" ? animalChosen() : null;
+    var focused = id === "dn-subject" && node !== null && node.contains(document.activeElement);
     if (node) { node.innerHTML = html; }
     if (chosen !== null) { choose(node, chosen); }
     // Before the hooks: `holdReward` must see a button as the sign-in leaves it.
     applySignIn();
+    // After it: a radio is served grayed on the https page until the sign-in makes it usable.
+    if (animal) { chooseAnimal(animal, focused); }
     if (id === "controls") { holdReward(); }
     if (id === "preflight") { restoreAcks(); restoreStarts(); }
     if (id === "rt-train") { restoreWidening(); }
@@ -8324,6 +8409,23 @@ _PAGE_SCRIPT = """
       if (option.value === value) { select.value = value; }
     });
   }
+  // The New session dialog's animals, radios whose values are the folders (the rig readings
+  // review, I1): the folder chosen, or "" while none is.
+  function animalRadios() {
+    return el("dn-subject").querySelectorAll('input[type="radio"]');
+  }
+  function animalChosen() {
+    var radio = el("dn-subject").querySelector('input[type="radio"]:checked');
+    return radio ? radio.value : "";
+  }
+  // The radio for `value` chosen, and focused when `focus`, while it is offered; none otherwise.
+  function chooseAnimal(value, focus) {
+    Array.prototype.forEach.call(animalRadios(), function (radio) {
+      if (radio.value !== value) { return; }
+      radio.checked = true;
+      if (focus) { radio.focus(); }
+    });
+  }
   function settleOpen() {
     // The b3a-2 final review, I1: once the page shows the session it sent open -- the
     // Summary's *end session* names it -- the New session dialog forgets what was typed
@@ -8335,7 +8437,8 @@ _PAGE_SCRIPT = """
     el("dn-left").value = "";
     el("dn-id").value = "";
     el("dn-given").value = "";
-    el("dn-subject").value = "";
+    // Each animal as it was served: none chosen on a rig, a demo service's REFERENCE chosen.
+    Array.prototype.forEach.call(animalRadios(), function (radio) { radio.checked = radio.defaultChecked; });
     el("dn-deployment").value = "";
     el("dn-kind").value = "";
     if (el("dn-accept")) { el("dn-accept").checked = false; }
@@ -8753,16 +8856,20 @@ _PAGE_SCRIPT = """
     demoFilled = { left: "", id: "" };
   }
   function lockSubject(locked) {
-    var subject = el("dn-subject");
     var box = el("dn-demo-box");
     if (locked && box) {
-      choose(subject, box.getAttribute("data-reference"));
-      subject.disabled = true;
-      subject.setAttribute("data-demo-locked", "1");
-    } else if (subject.hasAttribute("data-demo-locked")) {
-      subject.removeAttribute("data-demo-locked");
-      subject.disabled = signinPage ? !(signedIn() && confirmed) : !canWrite;
+      chooseAnimal(box.getAttribute("data-reference"), false);
+      Array.prototype.forEach.call(animalRadios(), function (radio) {
+        radio.disabled = true;
+        radio.setAttribute("data-demo-locked", "1");
+      });
+      return;
     }
+    Array.prototype.forEach.call(animalRadios(), function (radio) {
+      if (!radio.hasAttribute("data-demo-locked")) { return; }
+      radio.removeAttribute("data-demo-locked");
+      radio.disabled = signinPage ? !(signedIn() && confirmed) : !canWrite;
+    });
   }
   function restoreDemoBox() {
     var box = el("dn-demo-box");
@@ -9053,7 +9160,10 @@ _PAGE_SCRIPT = """
     // A demo's departure and id, the clock's now (demo mode §4.1): every session on a demo
     // service, the demo box's on a rig.
     if (demoService() || demoTicked()) { fillDemo(); }
-    el("dn-subject").focus();
+    // The animal chosen, or the first that can be; with none to choose, the deployment.
+    var radios = Array.prototype.filter.call(animalRadios(), function (radio) { return !radio.disabled; });
+    var first = radios.filter(function (radio) { return radio.checked; })[0] || radios[0];
+    (first || el("dn-deployment")).focus();
   }
   function openSession() {
     var given = el("dn-given").value.trim();
@@ -9065,7 +9175,7 @@ _PAGE_SCRIPT = """
     var request = {
       kind: "open",
       session_id: el("dn-id").value.trim(),
-      animal: el("dn-subject").value,
+      animal: animalChosen(),
       deployment: el("dn-deployment").value,
       view: el("dn-view").value,
       session_kind: el("dn-kind").value,
@@ -10233,7 +10343,7 @@ def page(
     <h2 id="dn-h">New session</h2>
     <div id="dn-demo">{p['dn-demo']}</div>
     <div class="grid">
-      <label class="sub" for="dn-subject">subject</label><select id="dn-subject"{off}>{p['dn-subject']}</select>
+      <span class="sub top" id="dn-subject-k">animal</span><div class="picks" id="dn-subject" role="radiogroup" aria-labelledby="dn-subject-k">{p['dn-subject']}</div>
       <label class="sub" for="dn-deployment">deployment</label><select id="dn-deployment" required{off}><option value="">choose the deployment</option><option value="rig_fixed">head-fixed</option><option value="rig_chaired">chaired</option></select>
       <label class="sub" for="dn-view">setup</label><select id="dn-view"{off}><option value="direct">direct view</option><option value="stereoscope">stereoscope</option></select>
       <label class="sub" for="dn-kind">for</label><select id="dn-kind"{off}><option value="">choose what this session is for</option><option value="training">training</option><option value="piloting">piloting</option><option value="recording">recording</option></select>

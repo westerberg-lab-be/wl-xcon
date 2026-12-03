@@ -51,7 +51,7 @@ Every rule of the drawings plan's Global Constraints holds; those this build tou
 - **Lab colors.** Only the page's tokens (`--ink`, `--muted`, `--accent`, `--hair`, `--draw-draft`, `--draw-force`, `--draw-fill`); magenta (`--distract`) in no drawing; quiet is a quieter color, never `opacity` below 1; `drawings.js` holds no `#rrggbb`.
 - **Per-viewer conveniences in guarded storage.** `localStorage` read and written inside `try`, as `DEMO_SEEN_KEY` and `PINS_KEY` are; a page whose storage throws (Safari private) works with the defaults.
 - **The mutation gate is CI's.** Never run `tools/mutate.py` or `tools/mutation_gate.py` locally; Task 10 reads CI's shards.
-- **Docs in sync** (architecture.md, pitfalls.md, the roadmap in the same commit as the change that invalidates them); a deferred item is one `docs/backlog.md` line in that commit (next free ID **XC-565** when planned); `docs/CHECKPOINT.md` rewritten in place at the end.
+- **Docs in sync** (architecture.md, pitfalls.md, the roadmap in the same commit as the change that invalidates them); a deferred item is one `docs/backlog.md` line in that commit (next free ID **XC-601** when planned); `docs/CHECKPOINT.md` rewritten in place at the end.
 - US English. No names or emails in any network request. Never `git stash` (a WIP commit instead); never push.
 
 **Every wl-xcon commit**, from the worktree (`cd` into it; never `python3 -I`: a venv may import main's `wl_xcon`), `PY=/Users/jakewesterberg/GitHub/wl-xcon/.claude/worktrees/engine-a2/.superpowers/venv/bin/python`, `L=.superpowers/sdd/2026-11-27-drawings-tryout`:
@@ -223,7 +223,7 @@ set -o pipefail; WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=
 
 ### Task 9: Documents
 
-**Files:** `docs/design/architecture.md` (the place setting; the drawn side's widened rule; the console's Explanations switch and Log; `DRAWINGS_VERSION` 2), `docs/pitfalls.md` (only what this build learned that the next would pay to relearn, if anything), `docs/backlog.md` (one line each, IDs from XC-565: the panels' `.sub` lines under the Explanations switch, if the PI wants them (Ruling 7); places past 12 for rings set by hand (Ruling 2); anything deferred by Tasks 1 to 8), `docs/CHECKPOINT.md` (rewritten in place, one page), the spec's status line ("built on `drawings` at <hash>").
+**Files:** `docs/design/architecture.md` (the place setting; the drawn side's widened rule; the console's Explanations switch and Log; `DRAWINGS_VERSION` 2), `docs/pitfalls.md` (only what this build learned that the next would pay to relearn, if anything), `docs/backlog.md` (one line each, IDs from XC-601: the panels' `.sub` lines under the Explanations switch, if the PI wants them (Ruling 7); places past 12 for rings set by hand (Ruling 2); anything deferred by Tasks 1 to 8), `docs/CHECKPOINT.md` (rewritten in place, one page), the spec's status line ("built on `drawings` at <hash>").
 
 - [ ] **Step 1:** write; `tests/test_backlog.py`, `tests/test_references.py` and the full suite pass; commit; welfare diff read.
 

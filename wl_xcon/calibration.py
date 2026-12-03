@@ -371,7 +371,7 @@ class GazeCalibration:
 
 
 #: Direct view's calibration region, ±15° × ±15° (direct-view spec §6): the PI's
-#: stimulus range, "out to about 15°" (2026-09-27), inside the ±18.4° vertical field.
+#: stimulus range, "out to about 15°" (2026-09-27), inside the ±19.1° vertical field.
 #: The whole field would put targets far beyond both the stimuli and P4's reach.
 DIRECT_REGION_DEG = 15.0
 

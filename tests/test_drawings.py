@@ -31,6 +31,7 @@ from wl_xcon.codes import Allocation
 from wl_xcon.geometry import Geometry, circle_extent_deg, ring_spacing_deg
 from wl_xcon.photometry import SRGB, realized
 from wl_xcon.task import (
+    EVERY_TASKS,
     After,
     Disc,
     Entered,
@@ -105,9 +106,12 @@ def _branches(description: dict, state: str, structure: str = "search") -> list:
 
 def test_every_popout_setting_has_a_drawing_but_the_ceilings(popout, direct):
     names = [param.name for param in popout.params]
-    # 55 since the drawings' try-out revision: "Target position"'s two and "Target brightness".
-    assert len(names) == 55
-    assert set(direct["drawings"]) == {*names, *GROUPS}
+    # 55 since the drawings' try-out revision: "Target position"'s two and "Target brightness";
+    # 57 since main's every task's own two, the screen between trials and its gray (DISP-35).
+    assert len(names) == 57
+    # Every task's own two read by the screen between trials, which no structure places, draw
+    # nothing ("a setting placed nowhere is absent"; XC-606).
+    assert set(direct["drawings"]) == {*names, *GROUPS} - set(EVERY_TASKS)
     for name in CEILINGS:
         assert name not in direct["drawings"]
     for kinds in direct["drawings"].values():

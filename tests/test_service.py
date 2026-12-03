@@ -17,6 +17,7 @@ import weakref
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from _calibrations import BACKGROUND, LINEAR, OBSERVER, PRIMARIES, SPECTRA, measured, promptly
@@ -535,6 +536,186 @@ def test_an_open_that_does_not_accept_its_warnings_is_refused_and_writes_nothing
     assert not (service.root / "2027-01-14_01").exists()
 
 
+# --- the display (build E's Task 7) ---------------------------------------------------------------
+
+
+class _Down:
+    """A display client whose mode cannot be had until it is `up`: the display process not
+    running, as `display.Display` refuses (`shm.RegionRefused`), then running, as a no-op."""
+
+    def __init__(self) -> None:
+        self.up = None
+
+    def __getattr__(self, name):
+        if self.up is None:
+            raise AssertionError(f"{name} asked of a display that is down")
+        return getattr(self.up, name)
+
+    def mode(self):
+        from wl_xcon import shm
+
+        if self.up is None:
+            raise shm.RegionRefused("there is no display region at /dev/shm/wlx-display: the "
+                                    "display process is not running, or has not made its region yet")
+        return self.up.mode()
+
+
+def test_an_open_while_the_display_is_down_is_refused_with_a_sentence(tmp_path):
+    """**The plan's Call 7**: an open while the display's mode cannot be had -- no region, or
+    `display.Absent` -- is refused, "the display process is not running: ...", with its own
+    sentence after it, and nothing is written; once the display is there, the same open opens."""
+    from wl_xcon import display
+
+    folders = _folders(tmp_path)
+    down = _Down()
+    service = _made(folders)
+    service.display = down
+
+    (why,) = _refused(_step(service, _open()))
+    assert why.startswith("the display process is not running: there is no display region at "
+                          "/dev/shm/wlx-display")
+    assert service.session is None and not any(folders[2].iterdir())
+
+    service.display = display.Absent("the display process runs on Linux only")
+    why = _refused(_step(service, _open()))[-1]
+    assert why == ("the display process is not running: no display mode: the display process "
+                   "runs on Linux only")
+    assert service.session is None and not any(folders[2].iterdir())
+
+    down.up = display.NoOp.at(RIG)
+    service.display = down
+    assert isinstance(_step(service, _open()), Telemetry) and service.session is not None
+
+
+def test_a_sessions_frame_period_display_and_mode_warnings_are_its_displays(tmp_path):
+    """**The session's frame period comes from the reported mode** (design §5.6), and it is paced
+    on the service's display; the mode against the rig file's joins the setup's warnings, asked
+    with the first run's (`warnlist.of_display`). A display that draws is given the session's
+    setup: the field's viewports, the calibration and the rig file's patches."""
+    from dataclasses import replace
+
+    from wl_xcon import display, viewport
+
+    service = _service(tmp_path)
+    assert service.display.mode() == display.NoOp.at(RIG).mode()
+    _step(service, _open())
+    assert service.session.spec.frame_period == 1 / 240
+    assert service.session.display is service.display
+    assert service.session.display_setup is None, "a no-op display is given no setup"
+    # It shows the animal nothing, and says so (`display-none`; build E's Task 7 follow-up).
+    assert [e.code for e in service.session.spec.setup_warnings] == [warnlist.DISPLAY_NONE]
+    _step(service, _end())
+
+    class Drawing(display.NoOp):
+        wants_screens = True
+
+    reported = replace(display.NoOp.at(RIG).mode(), refresh_mhz=119_880, gpu="GPU", driver="1",
+                       format="a2b10g10r10", present_timing=True, output_table="identity")
+    service.display = Drawing(reported)
+    _step(service, _open(session_id="2027-01-14_02"))
+    session = service.session
+    assert session.spec.frame_period == 1000 / 119_880
+    assert [e.code for e in session.spec.setup_warnings] == [
+        warnlist.MODE_MISMATCH, warnlist.TIMING_UNVALIDATED]
+    assert "refresh as 119.88 Hz, and the rig file says 240 Hz" in session.spec.setup_warnings[0].detail
+    assert session.display_setup == display.Setup(
+        viewports=viewport.viewports(RIG, session.spec.geometry), calibration=service.calibration,
+        task_patch=RIG.task_patch, flip_patch=RIG.flip_patch, pixels=RIG.pixels)
+    checked = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+    item = {i.name: i for i in checked.preflight.items}["warnings"]
+    assert "display-mode-mismatch" in item.said and "display-timing-unvalidated" in item.said
+
+
+def _disc_width_px(setup, shown) -> int:
+    """How many of the panel's pixels the disc in `shown` covers, more than half, along the row
+    through its center: `exact.draw` over that one row, at one sample a pixel."""
+    from wl_xcon import exact
+
+    (vp,) = setup.viewports
+    row = vp.height_px // 2
+    image = exact.draw(shown, vp, region=(0, row, vp.width_px, row + 1), supersample=1)
+    luminance = image[0, :, 1]
+    background, disc = shown.background_left[1], shown.items[0].fill.xyz[1]
+    return int((np.abs(luminance - disc) < np.abs(luminance - background)).sum())
+
+
+def test_a_display_at_another_resolution_draws_at_its_own_and_sizes_stay_in_degrees(tmp_path):
+    """**The PI's decision of 2026-11-24, "Draw at the display's"** (build E's whole-build review,
+    I1): a display that reports 1920 × 1080 px where the rig file says 3840 × 2160 px is given a
+    setup at its own pixels, so its layouts are drawn, not refused: the viewports' pitch the rig
+    file's panel over the reported pixels, the light-sensor patches scaled to keep their size on the
+    panel (100 px to 50 px), and the warning saying the session draws at the display's. **A
+    stimulus keeps its size in degrees**: a 2° disc drawn at the center covers half as many pixels
+    across at half the pixels, and 2° of the field at either."""
+    import math
+    from dataclasses import replace
+
+    from wl_xcon import display, look, screen, viewport
+    from wl_xcon.geometry import Patch
+    from wl_xcon.photometry import Gray
+    from wl_xcon.task import Show, State, Stimulus, Trial
+
+    class Drawing(display.NoOp):
+        wants_screens = True
+
+    service = _service(tmp_path)
+    at_rig = replace(display.NoOp.at(RIG).mode(), gpu="GPU", driver="1", format="a2b10g10r10",
+                     present_timing=True, output_table="identity")
+    half = replace(at_rig, width_px=1920, height_px=1080)
+    service.display = Drawing(half)
+    _step(service, _open())
+    session = service.session
+    setup, geometry = session.display_setup, session.spec.geometry
+
+    assert setup.pixels == (1920, 1080)
+    assert setup == display.Setup(
+        viewports=viewport.viewports(RIG, geometry, pixels=(1920, 1080)),
+        calibration=service.calibration, task_patch=Patch("bottom-left", 50, 50),
+        flip_patch=Patch("bottom-right", 50, 50), pixels=(1920, 1080))
+    (vp,) = setup.viewports
+    assert vp.pitch_cm == (RIG.panel_width_cm / 1920, RIG.panel_height_cm / 1080)
+    (said,) = [e.detail for e in session.spec.setup_warnings if e.code == warnlist.MODE_MISMATCH]
+    assert said.startswith("the display reports its resolution as 1920 × 1080 px, and the rig "
+                           "file says 3840 × 2160 px: the session draws at the display's.")
+    assert "keeps its size in degrees" in said and "now 50 × 50 and 50 × 50 px" in said
+    _step(service, _end())
+
+    # The same session's setup at the rig file's own pixels, as a display in its mode is given.
+    service.display = Drawing(at_rig)
+    _step(service, _open(session_id="2027-01-14_02"))
+    full = service.session.display_setup
+    assert full.pixels == RIG.pixels and full.task_patch == RIG.task_patch
+
+    disc = Stimulus("disc", at=(0.0, 0.0), looks=look.Look(shape=look.Circle(size=2.0),
+                                                           fill=look.Flat(color=Gray(60.0))))
+    trial = Trial(start="s", background=Gray(20.0), states=[State("s", enter=[Show(disc)])])
+    shown = screen.Resolver(trial, geometry, service.calibration, 1 / 240).resolve(
+        {"disc": disc}, {}, 1, {"disc": 1})
+    wide = {pixels: _disc_width_px(drawn, shown) for pixels, drawn in ((1920, setup), (3840, full))}
+    assert abs(wide[3840] - 2 * wide[1920]) <= 2, wide
+    for pixels, drawn in ((1920, setup), (3840, full)):
+        (vp,) = drawn.viewports
+        degrees = 2 * math.degrees(math.atan(wide[pixels] * vp.pitch_cm[0] / 2 / vp.distance_cm))
+        one = math.degrees(math.atan(vp.pitch_cm[0] / vp.distance_cm))
+        assert abs(degrees - 2.0) <= 1.5 * one, (pixels, degrees, one)
+
+
+def test_a_display_in_its_development_window_refuses_every_run(tmp_path):
+    """**The plan's Call 8**: the development window is accepted in no kind, so a session on it
+    opens and every run's pre-flight fails its warnings item, saying why."""
+    from dataclasses import replace
+
+    from wl_xcon import display
+
+    service = _service(tmp_path)
+    service.display = display.NoOp(replace(display.NoOp.at(RIG).mode(), development=True,
+                                           gpu="GPU"))
+    _step(service, _open())
+    checked = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+    item = {i.name: i for i in checked.preflight.items}["warnings"]
+    assert item.result == "fail" and "does not accept display-development" in item.said
+
+
 def test_a_chaired_open_also_accepts_its_free_head(tmp_path):
     service = _service(tmp_path)
     (default,) = warnlist.of_calibration(SRGB, date(2027, 1, 14))
@@ -759,7 +940,7 @@ def test_an_open_that_is_refused_says_why_and_writes_nothing(tmp_path, over, sai
         # Task 7's review, M3: a half-IPD that leaves no optical path has no field, still refused.
         (service.subjects / "REFERENCE" / "settings.py").write_text(
             "from wl_xcon.geometry import SubjectSettings\n"
-            "SETTINGS = SubjectSettings(subject='REFERENCE', half_ipd_cm=70.0)\n")
+            "SETTINGS = SubjectSettings(subject='REFERENCE', half_ipd_cm=80.0)\n")
 
     frame = _step(service, _open(**over))
 
@@ -1667,6 +1848,309 @@ def test_a_stereoscope_session_runs_on_its_settings_warnings_once_they_are_accep
                                     "half-IPD outside the optics": 2.0}[code]
 
 
+
+# --- an animal's names (the rig readings design §4) ------------------------------------------
+
+
+def _warned(frame) -> str:
+    """A check's warnings item, as its pre-flight says it."""
+    return {i.name: i for i in frame.preflight.items}["warnings"].said
+
+
+def _codes(session) -> list[str]:
+    """The setup's warnings but `display-none`, which build E's `warnlist.of_display` gives every
+    open that is no demo on the no-op display these services run (`wlx taskd`'s default), and
+    which its own tests above hold: what is left is what an animal's names gave."""
+    return [entry.code for entry in session.spec.setup_warnings
+            if entry.code != warnlist.DISPLAY_NONE]
+
+
+def test_an_open_animal_with_a_bad_id_is_asked_to_accept_it_at_its_first_run(tmp_path):
+    """The path, not the piece: an animal whose folder, `ZiggyStardust/`, gives no animal ID opens
+    (warnings, never refusals; `Service._open` is welfare-listed and unchanged), and its first
+    run's pre-flight lists `animal ID` until a start accepts it, which `warnings.jsonl` records;
+    the next run's asks nothing about it."""
+    service = _service(tmp_path, animals=("ZiggyStardust",))
+
+    opened = _step(service, _open(animal="ZiggyStardust"))
+    checked = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+    unaccepted = _step(service, _start(acknowledged=("pump calibration", "eye tracker")))
+    started = _step(service, _start())
+    _run_to_its_end(service)
+    again = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+
+    assert opened.phase == "between_runs" and _codes(service.session) == [warnlist.ANIMAL_ID]
+    assert ("animal ID: the folder 'ZiggyStardust' gives the animal ID 'ziggystardust'"
+            in _warned(checked))
+    assert "nobody has acknowledged: warnings." in _refused(unaccepted)[-1]
+    assert unaccepted.run_index is None and started.run_index == 0
+    folder = service.root / "2027-01-14_01" / "xcon"
+    (row,) = [r for r in _jsonl(folder / "warnings.jsonl") if r["code"] == warnlist.ANIMAL_ID]
+    assert row["how"] == "start" and "subject_unrepresentable" in row["detail"]
+    assert "animal ID" not in _warned(again)
+    # Folders and records keep the folder's name (the design §4.1).
+    assert json.loads((folder / "config.json").read_text())["subject"] == "ZiggyStardust"
+
+
+def _case_sensitive(path: Path) -> bool:
+    """Whether two folders whose names differ only in case can stand side by side under `path`:
+    Linux's, CI's, yes; a Mac's APFS, by default, no."""
+    probe = path / "case-probe"
+    probe.mkdir()
+    try:
+        return not (path / "CASE-PROBE").exists()
+    finally:
+        probe.rmdir()
+
+
+def test_two_folders_with_one_id_warn_at_either_animals_first_run(tmp_path, monkeypatch):
+    """`Ab1/` and `ab1/` both give the animal ID `ab1`, which wl.works matches exactly and
+    wl-preproc's database compares without regard to case: each animal's first run asks
+    `animal ID shared`, naming the other folder. **On a file system that folds case** (a Mac's, by
+    default) the two cannot stand side by side, so the case cannot arise there: one folder stands
+    in for both, its bounds naming the folder it is read through, and `--subjects`' listing is the
+    one a case-sensitive host gives."""
+    subjects = tmp_path / "subjects"
+    subjects.mkdir()
+    sensitive = _case_sensitive(subjects)
+    (tmp_path / "rest").mkdir()
+    folders = _folders(tmp_path / "rest", animals=())
+    for animal in ("Ab1", "ab1") if sensitive else ("Ab1",):
+        (subjects / animal).mkdir()
+        (subjects / animal / "bounds.py").write_text(EIGHT_HOURS.read_text().replace(
+            'subject="REFERENCE"', 'subject=__import__("pathlib").Path(__file__).parent.name'))
+    service = _made((subjects, *folders[1:]))
+    if not sensitive:
+        monkeypatch.setattr(service, "_animals", lambda: ("Ab1", "ab1"))
+    assert service._animals() == ("Ab1", "ab1")
+
+    _step(service, _open(animal="Ab1"))
+    first = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+    _step(service, _end())
+    _step(service, _open(animal="ab1", session_id="2027-01-14_02"))
+    second = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+
+    # Each names itself first, then the other.
+    assert ("animal ID shared: the folders 'Ab1' and 'ab1' under --subjects all give the animal "
+            "ID 'ab1'") in _warned(first)
+    assert ("animal ID shared: the folders 'ab1' and 'Ab1' under --subjects all give the animal "
+            "ID 'ab1'") in _warned(second)
+    assert _codes(service.session) == [warnlist.ANIMAL_ID_SHARED]
+
+
+def test_the_nickname_reaches_the_session(tmp_path):
+    service = _service(tmp_path, animals=("Ziggy", "nala"))
+    (service.subjects / "Ziggy" / "nickname.txt").write_text("  Ziggy Stardust\n", encoding="utf-8")
+
+    _step(service, _open(animal="Ziggy"))
+
+    assert service.session.spec.nickname == "Ziggy Stardust"
+    assert _codes(service.session) == [], "Ziggy gives the ID ziggy, and its Nickname is used"
+    assert service._nicknames(("Ziggy", "nala")) == (("Ziggy", "Ziggy Stardust"),)
+    assert service._nicknames(("nala", "Ziggy")) == (("Ziggy", "Ziggy Stardust"),)
+    assert service._nicknames(()) == ()
+
+
+def test_a_demo_and_the_test_monkey_are_never_asked_about_an_id(tmp_path):
+    """No ID warning for a demo, or for `REFERENCE` in any session (the design §4, the planner's
+    call): its folder, 9 characters, can be no ID, and a warning every simulation asks for would
+    teach people to accept it unread. A demo built for another animal, which `_open` refuses before
+    it is built, is held to the same rule where it is built."""
+    folders = _folders(tmp_path, animals=("REFERENCE", "ZiggyStardust"))
+    (folders[0] / "REFERENCE" / "nickname.txt").write_bytes(b"\xff")
+    live = _made(folders)
+    _step(live, _open())
+    assert _codes(live.session) == []
+
+    subjects, tasks, root = folders
+    demos = tmp_path / "demos"
+    service = Service(
+        rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
+        allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
+        root=tmp_path / "other", link=Simulated(), seed=lambda: 7, wall_clock=_Wall(),
+        demo_root=demos,
+    )
+    (tmp_path / "other").mkdir()
+    _step(service, _open(session_id="demo-20270114-1200", demo=True))
+    assert service.session is not None and service.session.spec.demo is not None
+    assert _codes(service.session) == []
+    _step(service, _end())
+
+    built = service._session_for(
+        _open(session_id="demo-20270114-1201", demo=True, animal="ZiggyStardust"), demo=True)
+    assert _codes(built) == []
+    assert _codes(service._session_for(
+        _open(session_id="2027-01-14_03", animal="ZiggyStardust"))) == [warnlist.ANIMAL_ID]
+
+
+_BAD_NICKNAMES = {
+    "not UTF-8": (lambda path: path.write_bytes(b"\xff\xfe"), "the file is not UTF-8 text"),
+    "a folder": (lambda path: path.mkdir(), "nickname.txt is a folder, not a file"),
+    "unreadable": (lambda path: (path.write_text("Ziggy"), path.chmod(0o000)),
+                   "nickname.txt could not be read: permission denied"),
+    "huge": (lambda path: path.write_bytes(b"a" * 1_000_000),
+             "the file is 1000000 bytes, past the 4096 read of it"),
+}
+
+
+@pytest.mark.parametrize("bad", list(_BAD_NICKNAMES))
+def test_a_bad_nickname_file_never_stops_a_listing_or_an_open(tmp_path, bad):
+    """Review Focus 1: a Nickname file that is not UTF-8, a folder, unreadable or huge. The idle
+    frame still offers the animal and leaves its Nickname out, an open still opens, and the first
+    run's pre-flight lists `nickname not used`, saying why."""
+    if bad == "unreadable" and os.geteuid() == 0:
+        pytest.skip("root reads a file whatever its mode")
+    service = _service(tmp_path, animals=("Ziggy",))
+    path = service.subjects / "Ziggy" / "nickname.txt"
+    make, why = _BAD_NICKNAMES[bad]
+    make(path)
+    try:
+        idle = _step(service)
+        nicknames = service._nicknames(idle.animals)
+        opened = _step(service, _open(animal="Ziggy"))
+        checked = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+    finally:
+        if path.exists() and not path.is_dir():
+            path.chmod(0o600)
+
+    assert idle.animals == ("Ziggy",) and nicknames == ()
+    assert opened.phase == "between_runs" and service.session.spec.nickname is None
+    assert _codes(service.session) == [warnlist.NICKNAME_NOT_USED]
+    assert (f"nickname not used: nickname.txt in the folder 'Ziggy' is not used, so the console "
+            f"names the animal by its ID alone: {why}") in _warned(checked)
+
+
+def test_a_subjects_folder_that_will_not_list_never_stops_an_open(tmp_path, monkeypatch):
+    """`Service._build` lists `--subjects` for `animal ID shared`; a listing the system refuses is
+    no reason to refuse an open it can build, and the animal's own ID is still asked about."""
+    service = _service(tmp_path, animals=("ZiggyStardust",))
+
+    def refusing():
+        raise PermissionError(13, "Permission denied")
+
+    monkeypatch.setattr(service, "_animals", refusing)
+    opened = _step(service, _open(animal="ZiggyStardust"))
+
+    assert opened.phase == "between_runs" and _codes(service.session) == [warnlist.ANIMAL_ID]
+
+
+def test_a_resumed_session_is_not_asked_an_accepted_id_warning_again(tmp_path):
+    """Review Focus 4: `animal ID`, accepted at the first run before the process stopped, comes
+    back with the resumed session (`resume.read`), so its next run does not ask it again, though the
+    resume builds it again; and a Nickname changed meanwhile is the one the resumed session has."""
+    folders = _folders(tmp_path, animals=("ZiggyStardust",))
+    (folders[0] / "ZiggyStardust" / "nickname.txt").write_text("Ziggy", encoding="utf-8")
+    first = _made(folders)
+    _step(first, _open(animal="ZiggyStardust"))
+    assert "animal ID: " in _warned(_step(first, CheckRun(by=BY, task=TASK, values=dict(VALUES))))
+    _step(first, _start())
+    _run_to_its_end(first)
+    assert first.session.spec.nickname == "Ziggy"
+    # the process stops; the Nickname is changed before `wlx taskd` starts again
+    (folders[0] / "ZiggyStardust" / "nickname.txt").write_text("Ziggy Stardust", encoding="utf-8")
+    second = _made(folders)
+
+    resumed = _step(second, ResumeSession(by=BY, session_id="2027-01-14_01"))
+    checked = _step(second, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+
+    assert resumed.phase == "between_runs"
+    assert _codes(second.session) == [warnlist.ANIMAL_ID], "built again by the resume"
+    assert "animal ID" not in _warned(checked), "and accepted before the process stopped"
+    assert second.session.spec.nickname == "Ziggy Stardust"
+
+
+# --- schema 24 (the rig readings build): the Nicknames, the departure and a stranded demo ---------
+
+
+def test_the_idle_frame_carries_the_offered_animals_nicknames(tmp_path):
+    """The design §4.2, §6: every idle frame names each offered animal's Nickname (`Idle.nicknames`,
+    `Service._nicknames`), read once per housekeeping pass, so the next pass has a Nickname changed
+    meanwhile; one with none or with a file not used is left out, and so is a folder the frame
+    does not offer. An open's frames carry the session's Nickname and its departure, as recorded."""
+    from wl_xcon.link import decode, encode
+
+    service = _service(tmp_path, animals=("Ziggy", "bowie", "nala"))
+    (service.subjects / "Ziggy" / "nickname.txt").write_text("  Ziggy Stardust\n", encoding="utf-8")
+    (service.subjects / "bowie" / "nickname.txt").write_bytes(b"\xff")
+    (service.subjects / "ghost").mkdir()
+    (service.subjects / "ghost" / "nickname.txt").write_text("Ghost", encoding="utf-8")
+
+    first = _step(service)
+    assert isinstance(first, Idle) and first.animals == ("Ziggy", "bowie", "nala")
+    assert first.nicknames == (("Ziggy", "Ziggy Stardust"),)
+    assert decode(encode(first)) == first
+
+    (service.subjects / "Ziggy" / "nickname.txt").unlink()
+    (service.subjects / "nala" / "nickname.txt").write_text("Nala", encoding="utf-8")
+    assert _step(service).nicknames == (("nala", "Nala"),)
+
+    (service.subjects / "Ziggy" / "nickname.txt").write_text("Ziggy Stardust", encoding="utf-8")
+    opened = _step(service, _open(animal="Ziggy"))
+    assert isinstance(opened, Telemetry) and opened.nickname == "Ziggy Stardust"
+    assert opened.left_cage_at == service.session.welfare.left_cage_wall_at is not None
+    assert decode(encode(opened)) == opened
+
+
+def _service_with(folders, **over) -> Service:
+    """`_made`'s service with `over` passed on: a demo service (`demo_service`), or a rig's
+    demo folder (`demo_root`)."""
+    subjects, tasks, root = folders
+    return Service(
+        rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
+        allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
+        root=root, link=Simulated(), seed=lambda: 7, wall_clock=_Wall(), **over,
+    )
+
+
+def test_a_stranded_demo_is_marked_a_demo_wherever_it_was_found(tmp_path):
+    """The design §3, §6 (`Stranded.demo`): a demo stranded under a demo service's `--root`, one in
+    a rig service's `--demo-root`, and one `Service._resume` finds a demo's only as it reads its
+    record are each a demo's on the published idle frame, so `/health` never names its animal or its
+    departure; a real session left in `--demo-root`, and one under `--root`, are not."""
+    from wl_xcon.link import decode, encode
+    from wl_xcon.service import DEMO_UNRESUMED, demo_folder
+
+    # A demo service's own root (`_demos_marked`).
+    subjects, root = demo_folder(tmp_path / "demo")
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    shutil.copy(f"tasks/{TASK}", tasks / TASK)
+    first = _service_with((subjects, tasks, root), demo_service=True)
+    _step(first, _open())
+    first.shutdown()
+    again = _service_with((subjects, tasks, root), demo_service=True)
+    frame = _step(again)
+    assert [(s.session_id, s.why, s.demo_folder, s.demo) for s in frame.stranded] == [
+        ("2027-01-14_01", DEMO_UNRESUMED, False, True)]
+    assert decode(encode(frame)).stranded[0].demo is True
+    # Found unmarked, then read as a demo's by a resume (`Service._resume`): marked there too.
+    again.stranded = stranded.find(again.root)
+    assert [s.demo for s in again.stranded] == [False]
+    _step(again, ResumeSession(by=BY, session_id="2027-01-14_01"))
+    assert [(s.why, s.demo) for s in _step(again).stranded] == [(DEMO_UNRESUMED, True)]
+
+    # A rig service's demo folder (`_demo_folder_split`).
+    folders = _folders(tmp_path / "rig")
+    demos = tmp_path / "rig" / "demos"
+    rig = _service_with(folders, demo_root=demos)
+    _step(rig, _open(session_id="demo-20270114-1200", demo=True))
+    rig.shutdown()
+    frame = _step(_service_with(folders, demo_root=demos))
+    assert [(s.session_id, s.demo_folder, s.demo) for s in frame.stranded] == [
+        ("demo-20270114-1200", True, True)]
+
+    # A real session left in a folder now named as `--demo-root`, and one under `--root`.
+    old = _folders(tmp_path / "old")
+    real = _service_with(old)
+    _step(real, _open(session_id="2027-01-14_02"))
+    real.shutdown()
+    new = _folders(tmp_path / "new")
+    _strand(new[2])
+    frame = _step(_service_with(new, demo_root=old[2]))
+    assert sorted((s.session_id, s.demo_folder, s.demo) for s in frame.stranded) == [
+        ("2027-01-13_01", False, False), ("2027-01-14_02", False, False)]
+
+
 def test_a_starting_value_outside_its_range_starts_with_a_warning_unless_it_breaks_the_run(tmp_path):
     """XC-352's D2 (the PI, 2026-10-11: "re-run the load-time checks with the range widened to the
     new value; accept with a warning that the task was not designed for it if nothing breaks;
@@ -1905,8 +2389,11 @@ def test_the_unknowns_are_acknowledged_once_a_session(tmp_path):
         assert (second[name]["acknowledged_by"], second[name]["carried"]) == (BY_MAP, True), name
     assert second["warnings"]["result"] == "pass"
     rows = _jsonl(service.root / "2027-01-14_01" / "xcon" / "warnings.jsonl")
+    # `display-none` first: the setup's warning of a session on the no-op display, `wlx taskd`'s
+    # default (build E's Task 7 follow-up).
     assert [(r["code"], r["run"]) for r in rows if r["how"] == "start"] == [
-        ("contrast-on-default", 0), ("pump calibration", 0), ("eye tracker", 0)]
+        ("display-none", 0), ("contrast-on-default", 0), ("pump calibration", 0),
+        ("eye tracker", 0)]
 
 
 def test_a_recording_session_on_the_default_runs_once_its_warnings_are_accepted(tmp_path):
@@ -1925,8 +2412,9 @@ def test_a_recording_session_on_the_default_runs_once_its_warnings_are_accepted(
     assert asked.run_index is None and started.run_index == 0
     folder = service.root / "2027-01-14_01" / "xcon"
     rows = _jsonl(folder / "warnings.jsonl")
-    assert [(r["code"], r["session_kind"]) for r in rows if r["how"] == "start"][0] == (
-        "contrast-on-default", "recording")
+    # After the setup's `display-none` (a session on the no-op display, `wlx taskd`'s default).
+    assert [(r["code"], r["session_kind"]) for r in rows if r["how"] == "start"][:2] == [
+        ("display-none", "recording"), ("contrast-on-default", "recording")]
     calibration = json.loads((folder / "config.json").read_text())["calibration"]
     assert (calibration["id"], calibration["standard"]) == ("srgb-standard", True)
 
@@ -1987,7 +2475,8 @@ def test_no_run_starts_while_the_warnings_cannot_be_listed_and_one_does_once_the
     started = _step(service, _start())
     assert started.run_index == 0
     rows = _jsonl(service.root / "2027-01-14_01" / "xcon" / "warnings.jsonl")
-    assert [r["code"] for r in rows][:2] == ["default calibration", "contrast-on-default"]
+    assert [r["code"] for r in rows][:3] == [
+        "default calibration", "display-none", "contrast-on-default"]
 
 
 def test_a_fault_writing_what_a_start_accepted_is_the_runs_and_never_the_services(tmp_path, monkeypatch):
@@ -2139,14 +2628,15 @@ def test_every_warning_a_start_accepts_is_named_in_the_item_it_accepted(tmp_path
     item = {i.name: i for i in service.session.preflight.items}["warnings"]
     accepted = service._starting[3]
     assert [e.code for e in accepted] == [
-        "default calibration", "color-on-default", "contrast-on-default", "pump calibration", "eye tracker"]
-    first = accepted[:3]
+        "default calibration", "display-none", "color-on-default", "contrast-on-default",
+        "pump calibration", "eye tracker"]
+    first = accepted[:4]
     before = f"{len(first)} not yet accepted this session: {warnlist.sentence(first)}"
     assert before.index("contrast-on-default:") > NOTE_LIMIT, "past the cut before this fix"
     owed = [e for e in accepted if e.code not in ("pump calibration", "eye tracker")]
     assert item.said == (
-        f"{len(owed)} not yet accepted this session (default calibration, color-on-default, "
-        f"contrast-on-default): "
+        f"{len(owed)} not yet accepted this session (default calibration, display-none, "
+        f"color-on-default, contrast-on-default): "
         f"{warnlist.sentence(owed)}"
     ), "each shown whole (XC-353)"
 
@@ -4221,6 +4711,44 @@ def test_wlx_taskd_refuses_a_folder_that_is_not_one_and_a_remote_bind(tmp_path, 
     with pytest.raises(SystemExit, match="refusing to bind"):
         main(_taskd_args(folders, "--allocation", ALLOCATION,
                          link="tcp://0.0.0.0:0,tcp://127.0.0.1:0"))
+
+
+def test_wlx_taskd_display_process_off_linux_refuses_at_open(tmp_path, monkeypatch):
+    """`wlx taskd --display process` off Linux runs on `display.Absent`, whose sentence reaches the
+    console's refusal of every open (CLAUDE.md: a missing consumer raises); `--display noop`, the
+    default, opens at the rig file's refresh. Linux is pretended away, so this runs everywhere."""
+    import platform
+
+    from wl_xcon import display
+
+    monkeypatch.setattr(platform, "system", lambda: "Darwin")
+    seen = []
+
+    def serve(self, stop):
+        seen.append(self.display)
+        self._open(_open(departure=time.strftime("%Y-%m-%dT%H:%M:%S")))
+        seen.append(self.refusals[-1].why if self.refusals else self.session)
+        if self.session is not None:
+            seen.append(self.session.spec.frame_period)
+            self.shutdown()
+
+    monkeypatch.setattr(Service, "serve", serve)
+
+    assert main(_taskd_args(_folders(tmp_path / "a"), "--allocation", ALLOCATION, "--display",
+                            "process")) == 0
+    absent, why = seen
+    assert isinstance(absent, display.Absent)
+    assert why == ("the display process is not running: no display mode: the display process runs "
+                   "on Linux only, and this computer runs Darwin")
+    assert not any((tmp_path / "a" / "sessions").iterdir())
+
+    seen.clear()
+    assert main(_taskd_args(_folders(tmp_path / "b"), "--allocation", ALLOCATION)) == 0
+    noop, session, period = seen
+    assert isinstance(noop, display.NoOp) and noop.mode() == display.NoOp.at(RIG).mode()
+    assert session is not None and period == 1 / 240
+    with pytest.raises(SystemExit):
+        main(_taskd_args(_folders(tmp_path / "c"), "--allocation", ALLOCATION, "--display", "gpu"))
 
 
 def test_wlx_taskd_serves_until_interrupted_and_says_what_it_left_open(tmp_path, monkeypatch, capsys):

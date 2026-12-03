@@ -46,6 +46,8 @@ VALUES = {
     "fix_acquisition": 4.0, "fix_hold": 0.3, "response_deadline": 0.6, "target_hold": 0.2,
     "fix_window": 2.0, "target_window": 3.0, "target_x": 10.0, "target_y": 0.0,
     "target_appearance": None, "fix_luminance": 40.0, "target_luminance": 40.0,
+    # Every task's own (the screen between trials, DISP-35): the background, its gray black.
+    "between_trials": "background", "between_trials_gray": 0.0,
 }
 #: Its own starting values (`Param.start`).
 STARTS = {name: value for name, value in VALUES.items() if value is not None}

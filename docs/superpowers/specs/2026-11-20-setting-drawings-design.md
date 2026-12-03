@@ -262,7 +262,7 @@ paused, the page says so, and the estimate stands until then. **The same budget 
 reward just as it lengthens the gap between trials. If a judge would not fit there either, the rig judges no draft
 (`estimate-only`) and the page says plainly that the rig's checks of drafts are off for now and only the estimate is
 shown. Measured over on 2026-11-25 (`docs/measurements/dev-machine/2026-11-25-draft-check.md`), that is how it
-ships until XC-559.
+ships until XC-595.
 
 ### 5.6 Layout beside the editor
 

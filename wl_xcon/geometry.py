@@ -1,22 +1,22 @@
 """Display geometry, for both setups: direct view and the split-screen stereoscope.
 
 **One screen at one place, two paths to it** (direct-view spec §2). The screen is fixed
-50 cm from the eyes in both setups (PI, 2026-09-28); the stereoscope is a removable device
-in front of it.
+57 cm from the eyes in both setups (PI, 2026-12-01; one distance for both since 2026-09-28);
+the stereoscope is a removable device in front of it.
 
 - **Direct view:** both eyes see the whole panel, at the screen's own distance. The field
   is the panel's, less the light sensors' housings in a bottom corner (spec §4).
 - **The stereoscope:** one panel split down the middle, each eye viewing its half through a
   two-mirror periscope. The mirrors translate rather than deviate, so the *optical path* is
-  the physical distance plus the lateral shift: about 63 cm, moving with each animal's eye
+  the physical distance plus the lateral shift: about 73 cm, moving with each animal's eye
   spacing (`Geometry.stereoscope`). A removable mask at the panel stops the field, at ±12°
   to start.
 
 **The panel is given by its active area, not its diagonal.** S0 §5.2's diagonal form
-assumes an exact 16:9, and the rig's ASUS PG27UCDM is neither: ASUS publishes its
-active area as 589.97 × 332.93 mm (1.772:1) and its diagonal as a rounded "26.5-inch
+assumes an exact 16:9, and the rig's ASUS PG32UCDM3 is neither: ASUS publishes its
+active area as 699.48 × 394.73 mm (1.772:1) and its diagonal as a rounded "31.5 inch
 viewable". Feeding the rounded diagonal through the 16:9 fractions puts each edge
-0.6-0.9% short (S0 §5.2).
+0.3-0.6% short (S0 §5.2).
 
 **Degrees map to the panel by `D · tan`, per axis**, so the field is a rectangle in degrees
 as it is in centimeters, and a housing's rectangle on the panel is a region in degrees the
@@ -208,7 +208,7 @@ class Geometry:
         the eyes and the eyes `half_ipd_cm` either side of the midline.
 
         **The screen is fixed and the path follows from it** (PI, 2026-09-28: the same
-        physical distance in the stereoscope and in direct view, 50 cm). Each eye's axis
+        physical distance in the stereoscope and in direct view; 57 cm since 2026-12-01). Each eye's axis
         is carried from x = ∓E out to its viewport's center at ∓W/4, and that lateral
         run is optical path the physical distance does not show: `D = Z + W/4 − E`.
         So the path, and with it the field, is per animal (optics drawing §3, §4.4).
@@ -273,7 +273,7 @@ class Geometry:
         Through the stereoscope the axes leave parallel, so a stimulus drawn at the same
         place in both viewports sits at optical infinity; moving the left eye's image
         right and the right eye's left by `atan(E/D)` puts zero disparity at the
-        screen's optical distance (optics drawing §6: `2·atan(E/D)` = 2.9° at `E` = 1.6
+        screen's optical distance (optics drawing §6: `2·atan(E/D)` = 2.5° at `E` = 1.6
         cm). Computed, not measured. Zero in direct view, where both eyes see one screen.
         """
         if self.view == "direct":
@@ -318,6 +318,65 @@ class Geometry:
         return not any(housing.covers(x_cm, y_cm) for housing in self.housings)
 
 
+#: The panel's four corners, where a light-sensor patch is drawn (`Patch`).
+PATCH_CORNERS = ("bottom-left", "bottom-right", "top-left", "top-right")
+
+
+@dataclass(frozen=True, slots=True)
+class Patch:
+    """**A light-sensor patch the display draws itself** (build E's design §5.5; spec §8.1): a
+    rectangle of whole pixels in one of the panel's corners, `width_px` × `height_px`. The flip patch
+    alternates every refresh and the task patch toggles on every change; neither is in the `Screen`.
+    **100 × 100 px by default**, about 18 mm on the PG32UCDM3's 0.182 mm pitch (DISP-32, an
+    engineering default from spike S). Its place and size are the rig file's, under each sensor's
+    housing in direct view and in the bottom strip in the stereoscope."""
+
+    corner: str
+    width_px: int = 100
+    height_px: int = 100
+
+    def __post_init__(self) -> None:
+        if self.corner not in PATCH_CORNERS:
+            raise ValueError(f"a patch sits in one of the panel's corners, {', '.join(PATCH_CORNERS)}; "
+                             f"{self.corner!r} is none of them")
+        for name in ("width_px", "height_px"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+                raise ValueError(f"a patch's {name} is a positive whole number of pixels, and this "
+                                 f"one's is {value!r}")
+
+    def rect(self, pixels: tuple[int, int]) -> tuple[int, int, int, int]:
+        """Its pixels on a panel `pixels` wide and tall: `(x0, y0, x1, y1)`, columns from the panel's
+        left and rows from its top (as `viewport.sample_cm`'s `region`), `x1` and `y1` past its last.
+        **A patch the panel cannot hold is refused**, never cut to fit."""
+        w, h = pixels
+        if self.width_px > w or self.height_px > h:
+            raise ValueError(f"a {self.width_px} × {self.height_px} px patch leaves a panel of "
+                             f"{w} × {h} px")
+        x0 = 0 if self.corner.endswith("left") else w - self.width_px
+        y0 = 0 if self.corner.startswith("top") else h - self.height_px
+        return (x0, y0, x0 + self.width_px, y0 + self.height_px)
+
+
+def check_patches(task: Patch, flip: Patch, pixels: tuple[int, int]) -> None:
+    """Refuses, with a sentence, a pair of patches that leaves a panel of `pixels` or overlaps: each
+    patch is its own sensor's, so a pixel of both would show neither signal."""
+    rects = {}
+    for name, patch in (("task", task), ("flip", flip)):
+        if not isinstance(patch, Patch):
+            raise ValueError(f"the {name} patch is a geometry.Patch, not {patch!r}")
+        try:
+            rects[name] = patch.rect(pixels)
+        except ValueError as exc:
+            raise ValueError(f"the {name} patch does not fit: {exc}") from None
+    (ax0, ay0, ax1, ay1), (bx0, by0, bx1, by1) = rects["task"], rects["flip"]
+    if ax0 < bx1 and bx0 < ax1 and ay0 < by1 and by0 < ay1:
+        raise ValueError(
+            f"the task patch {rects['task']} and the flip patch {rects['flip']} overlap on a panel of "
+            f"{pixels[0]} × {pixels[1]} px: each is its own sensor's, so a pixel of both would show "
+            f"neither signal")
+
+
 @dataclass(frozen=True, slots=True)
 class Rig:
     """The rig's display settings: everything both setups' fields are built from
@@ -334,7 +393,8 @@ class Rig:
 
     panel_width_cm: float
     panel_height_cm: float
-    #: `Z`: eye to screen, physical, the same in both setups (PI, 2026-09-28).
+    #: `Z`: eye to screen, physical, the same in both setups (PI, 2026-09-28; 57 cm since
+    #: 2026-12-01).
     screen_distance_cm: float
     #: The stereoscope's mask, as a half-angle (±12° to start, PI 2026-09-28).
     mask_deg: float
@@ -354,6 +414,49 @@ class Rig:
     #: `None`, and sessions then run on the default, the sRGB standard, which the warnings list
     #: says (spec §7.1; `cli._load_calibration`).
     calibration: str | None = None
+    #: The task patch, toggled on every change, and the flip patch, alternating every refresh
+    #: (`Patch`; build E's design §5.5): in the bottom corners, 100 × 100 px, unless the rig file
+    #: says otherwise. Patches that overlap or leave the panel are a malformed rig file, refused.
+    task_patch: Patch = Patch("bottom-left")
+    flip_patch: Patch = Patch("bottom-right")
+    #: **The mode the panel is run in** (build E's design §5.6), checked against the one the display
+    #: reports (`warnlist.of_display`: a mismatch is a warning, the PI's of 2026-10-07): its refresh
+    #: in hertz, the bits a channel is drawn at, whether variable refresh is on, and the panel's
+    #: identity as the display reads it (`None`: not checked). **Configuration, never the rate a
+    #: session runs at**, which is the reported mode's (`display.Mode.frame_period`) -- but for
+    #: `wlx run` and `wlx taskd --display noop`, whose no-op display runs in this mode
+    #: (`display.NoOp.at`).
+    refresh_hz: float = 240.0
+    bit_depth: int = 10
+    variable_refresh: bool = False
+    panel_identity: str | None = None
+
+    def __post_init__(self) -> None:
+        hz = self.refresh_hz
+        if (isinstance(hz, bool) or not isinstance(hz, (int, float)) or not math.isfinite(hz)
+                or round(hz * 1000) < 1):
+            raise ValueError(f"a rig's refresh_hz is its panel's refresh in hertz, a positive "
+                             f"number of a millihertz or more; this one's is {hz!r}")
+        depth = self.bit_depth
+        if isinstance(depth, bool) or not isinstance(depth, int) or depth <= 0:
+            raise ValueError(f"a rig's bit_depth is the bits a channel is drawn at, a positive "
+                             f"whole number; this one's is {depth!r}")
+        if not isinstance(self.variable_refresh, bool):
+            raise ValueError(f"a rig's variable_refresh is True or False, not "
+                             f"{self.variable_refresh!r}")
+        panel = self.panel_identity
+        if panel is not None and not (isinstance(panel, str) and panel.strip()):
+            raise ValueError(f"a rig's panel_identity is the panel's identity as the display "
+                             f"reads it, or None; this one's is {panel!r}")
+        pixels = self.pixels
+        if not (isinstance(pixels, tuple) and len(pixels) == 2
+                and all(isinstance(v, int) and not isinstance(v, bool) and v > 0 for v in pixels)):
+            raise ValueError(f"a rig's pixels are its panel's, two positive whole numbers, "
+                             f"horizontal and vertical; this one's are {pixels!r}")
+        try:
+            check_patches(self.task_patch, self.flip_patch, pixels)
+        except ValueError as exc:
+            raise ValueError(f"this rig file's patches are not drawable: {exc}") from None
 
     def direct(self) -> Geometry:
         return Geometry.direct(

@@ -1,0 +1,44 @@
+{
+ "mode": {
+  "width_px": 3840,
+  "height_px": 2160,
+  "bits": 10,
+  "dithered": false,
+  "variable_refresh": false,
+  "present_timing": true,
+  "development": false,
+  "format": "A2B10G10R10_UNORM_PACK32",
+  "output_table": "unchecked",
+  "gpu": "NVIDIA GeForce RTX 4080 SUPER",
+  "driver": "2580660800 (Vulkan 1.4.351)",
+  "panel": "Samsung Odyssey G8 (DP-0)",
+  "refresh_mhz": 120000
+ },
+ "refresh_mhz": 120000,
+ "seconds_asked": 30.0,
+ "ticks_answered": 1199,
+ "written_in_time": 1199,
+ "written_late": 0,
+ "reports_read": 1200,
+ "reports_lost": 0,
+ "late_while_streaming": 0,
+ "quiet": 0,
+ "idle": 1,
+ "no_timing": 0,
+ "on_time_not_shown_next": [],
+ "on_time_not_shown_next_count": 0,
+ "on_time_unanswered": 0,
+ "refresh_after_tick": {
+  "1": 1200
+ },
+ "first_pixels_known": 1200,
+ "first_pixels_unknown": 0,
+ "first_pixel_gap_ns": {
+  "n": 1199,
+  "min": 8333312,
+  "median": 8333344.0,
+  "max": 8334407,
+  "over_1_5_periods": 0
+ },
+ "timestamps": "driver timestamps, not light"
+}

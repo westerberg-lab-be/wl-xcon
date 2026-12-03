@@ -1065,16 +1065,18 @@ def test_an_accepted_frame_after_a_refusal_returns_health_to_ok():
 
 
 def test_health_with_no_frame_names_the_endpoint_its_hub_reads():
-    """m4, over the wire: the session reading names the PUB endpoint rather than
-    implying that nothing publishes."""
+    """m4, over the wire: the state names the PUB endpoint rather than implying that
+    nothing publishes; since the rig readings build (2026-11-21) there is no `session`
+    reading with no frame, which wl.works would read as a malformed name."""
     hub = Hub(steady=_Clock(0.0), endpoint="tcp://10.0.0.7:5571")
     with _served(hub) as port:
         body = _health_body(port)
 
-    session = next(r for r in body["readings"] if r["key"] == "session")
-    assert session["value"] == (
-        "none attached · no frame has arrived on tcp://10.0.0.7:5571"
+    state = next(r for r in body["readings"] if r["key"] == "state")
+    assert state["value"] == (
+        "waiting for the session's telemetry · no frame has arrived on tcp://10.0.0.7:5571"
     )
+    assert "session" not in {r["key"] for r in body["readings"]}
 
 
 def test_a_servers_hub_names_the_sub_endpoint_it_reads():
@@ -6220,6 +6222,7 @@ def _pane_rows(fragment: str) -> list[tuple[str, str]]:
 
 def test_the_wl_works_sees_pane_shows_the_readings_health_sends_streams_included():
     hub = _hub()
+    hub.offer(frame(subject="Ziggy", session_kind="piloting"))
     with _served(hub, max_streams=3) as port:
         held, response = _open_stream(port)
         try:
@@ -6231,6 +6234,10 @@ def test_the_wl_works_sees_pane_shows_the_readings_health_sends_streams_included
     pane = _pane_rows(first["frags"]["rt-health"])
     assert pane == [(r["label"], r["value"]) for r in sent]
     assert ("Streams", "1 open of at most 3") in pane
+    # The rig readings build's contract rows (2026-11-21), as `/health` sends them.
+    assert pane[:4] == [("Session", "2027-01-14_01"), ("ID", "ziggy"), ("Kind", "piloting"),
+                        ("Task", "tasks/fixation_detection.py")]
+    assert "Out of cage since" in [label for label, _ in pane]
 
 
 # --- demo mode (Task 8): POST /gaze, steering, and a demo's screen on the stream (§4.4, §4.5) ---

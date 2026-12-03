@@ -19,7 +19,9 @@ dependencies = ["pydantic>=2", "numpy>=1.24"]
 wlx = "wl_xcon.cli:main"
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+# coverage: per-test line contexts, so a mutant runs the tests that reach it first
+# (`tools/mutate.py --build-map`); no pytest-cov (ADR-0004 inventory).
+dev = ["pytest>=8", "coverage>=7.10"]
 # What the CONTRACT tests need in order to import wl-preproc's own modules -- not
 # what this package needs. Their `eye/xcon.py` reads YAML, so proving our
 # writer against their reader means having their reader importable. Deliberately the
@@ -80,3 +82,8 @@ testpaths = ["tests"]
 # working directory on `sys.path` -- and bare `pytest` fails, which is how a green
 # local run and a red CI run came from identical code.
 pythonpath = ["."]
+# Build E's display tests (`tests/conftest.py` decides what runs where, by `WLX_REQUIRE_DISPLAY`).
+markers = [
+    "display: needs the built display/ binaries (cargo build --release in display/); Linux on x86-64 only, deselected elsewhere",
+    "display_gpu: needs a Vulkan device as well as the display/ binaries; runs on wh-dws0 under WLX_REQUIRE_DISPLAY=1",
+]

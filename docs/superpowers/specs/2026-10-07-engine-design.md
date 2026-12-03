@@ -778,8 +778,8 @@ luminance waits on build F (XC-305).
 7. **After a graphics change**, the warnings list says so until a matching V1 exists [@bridges2020timing;
    @plant2016reminder].
 8. **The OLED's own maintenance** is scheduled outside sessions, or a session refuses to open while it
-   is due [@dimigen2026advantages; @asus2026rogb] (UNVERIFIED whether the PG27UCDM allows
-   either).
+   is due [@dimigen2026advantages; @asus2026rogb; @asus2026rogd] (UNVERIFIED whether the rig's
+   panel allows either: the PG32UCDM3 since 2026-12-01, the PG27UCDM before).
 
 ## 12. Calibration procedures and test screens (N§9, N§R5)
 
@@ -1182,7 +1182,12 @@ drummed repeats one, and its `presentations` the lines written.
    gain `framework-code`, a `Mark` of a code the allocation gives an event the framework strobes
    itself (`codes.FRAMEWORK_EVENTS`: a pause, a manual reward, a run's start and the rest), which
    no controls or change row explains and which leaves wl-preproc's timing of the rows carrying
-   that code, by their `event_code`, a strobe too many.
+   that code, by their `event_code`, a strobe too many. *XC-505, 2026-11-20* (the PI, 2026-11-14,
+   "Warn when settings allow it"): `answer-inside-saccade-warmup`, accepted in every kind, at load
+   and at the values set (a run's pre-flight, a live change): a state waiting on a saccade that a
+   trial can enter, each wait on the way at its value (a draw at its lowest), before the saccade
+   detector's per-trial warm-up is over, so an answer that early goes unseen and is scored as the
+   task's error; at load over the plain run and every plan's blocks and conditions.
 3. **Accepted once per session**, at open, recorded. **A warning appearing during a run that its kinds do
    not accept pauses the run at the next trial**, for the operator to accept (recorded) or stop (N§R6).
    Today's unknowns keep the 2026-09-19 rule: proceed on a recorded acknowledgment.
@@ -1242,7 +1247,7 @@ summary before its build merges:
 2. **`Service._open`**: the session kind; a refusal while the OLED's maintenance is due.
    *Engine build B, 2026-10-08*: the session kind is built (carried through `Service._session_for`),
    with the open's one new refusal, the warnings its kind accepts left unaccepted. The refusal while
-   the OLED's maintenance is due is not built: whether the PG27UCDM allows a schedule is UNVERIFIED
+   the OLED's maintenance is due is not built: whether the panel (the PG32UCDM3 since 2026-12-01) allows a schedule is UNVERIFIED
    and needs the panel (XC-278, call 16).
 3. **`Session.set`**: instant parameters, never a bounded setting; presets, revert and carried values
    never carry a bounded setting (§17.6).

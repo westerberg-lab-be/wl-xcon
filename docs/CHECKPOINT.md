@@ -1,6 +1,6 @@
 # Where this build is
 
-**Last updated 2026-11-28**, at the commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page
+**Last updated 2026-12-03**, at the commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page
 is the current state only, and stays one page** (the PI, 2026-11-07, after a whole-project audit). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`, unchanged: read one
 there only when this page or a backlog line sends you to it. A session ends by updating this page (CLAUDE.md).
@@ -19,7 +19,7 @@ from then). **Hardware verified: none.**
 |---|---|
 | DIO out | `dio.py`: the card's protocol, `Simulated` and `Absent` (refuses); no driver until the card is on the bench (pitfall P10). |
 | Gaze in | UDP ingest, replay, calibration and online saccade detection (version 11, in step with wl-preproc's), no hardware. |
-| Frame on screen | **Not built**: build E, the display process. Spike S: `docs/measurements/wh-dws0/2026-10-08-vulkan-timing/`. |
+| Frame on screen | **Built (build E, merged 2026-12-03)**: the display process (`display/`, Rust + Vulkan; `wlx display`), its 120 Hz proof passed on wh-dws0's G8 with the GPU clocks locked (`docs/measurements/wh-dws0/2026-11-24-display-proof/`); to repeat on the PG32UCDM3 at purchase (XC-588). |
 | Reward out | End to end to a simulated pump, the day's total and its floor accounted; no pump calibration until the rig. |
 
 **The session number** comes from the sync box (wl-sync's `/session` routes, since 2026-10-19); the PI, 2026-11-07:
@@ -27,53 +27,54 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 
 ## Where the branches are
 **The repositories moved** to the `westerberg-lab-be` organization on 2026-11-21 (`f637bc99`; old URLs redirect).
-- **`main` is the console build's merge** (this page's commit), merged 2026-11-21 on the PI's "Merge it": the console
-  settings build, the console interface rework (each setting a box with its own Apply, groups, percents, find and
-  pins, telemetry schema 23), the summary-and-editor layout, the pop-out revision (TSK-78 to TSK-80, codes
-  4139-4145), the pop-out mouse flake fix (pitfall P29), one whole-build review and its fix wave, and the PI's
-  Safari try-out answers ("ring" everywhere; a too-dim panel starts at its reachable top with a warning; the
-  Special trials line never cuts). Evidence: push CI 44954599943 clean; full sweep 44746169158 read to every
-  shard's end (4 survivors, all fixed); the 97 changed functions no shard reached broken by hand, one at a time, all
-  caught, each confirmed alone (`.superpowers/handbreak-web-2026-11-21/`); welfare diff against `89f7b94` all SAME.
-  **wl-xtasks' main is `3de82c2`** (the revised pop-out); CI checks out its main again.
-- **Built, unmerged, local** (each also bundled in `.superpowers/migration-2026-11-21/`; ledgers in each worktree's
-  `.superpowers/sdd/`). Each merges the new main in before it is pushed:
-  - **`xc505-warning`** (`7d53d9de`) and **`nightly-flakes`** (`cf256b5c`): built and reviewed; merge next, in that
-    order, each on the PI's yes after CI (nightly-flakes at its merge: pitfall P30's number, its backlog line).
-  - **`rig-readings`** (XC-434/435; `ab451a73`): every animal has an ID (element-animal's `subject`, at most 8
-    lowercase) and a Nickname (at most 64), the PI's ruling of 2026-11-21; `/health` readings for wl.works. Built,
-    reviewed, fix wave re-reviewed clean. Its push sweeps every module (it edits `mutation_gate.py`), so it is
-    pushed only after the CI-time build. At its merge: `out_since` to the PI as a numbered welfare item.
-  - **`build-e`** (the display process; plan `docs/superpowers/plans/2026-11-20-build-e.md` on the branch): Tasks
-    1-7 done on OrbStack's Linux (lavapipe), standing in for wh-dws0. The PI, 2026-11-21: wh-dws0 may be used over
-    SSH for off-screen tests; ask him again before any on-screen run. Next: Task 8, `direct` and `window` on
-    wh-dws0.
-  - **`drawings`** (the setting drawings, plan `docs/superpowers/plans/2026-11-24-setting-drawings.md`, reviewed, its
-    fix wave done; then the try-out revision, spec `docs/superpowers/specs/2026-11-27-drawings-tryout-revision-design.md`,
-    built 2026-11-28, reviewed whole, its fix wave done): a small schematic beside each pop-out setting opened, with
-    an estimated word of what a draft would warn. **The revision**, from the PI's six edits of his 2026-11-27 Safari
-    try-out and his answers of 2026-11-28 (ledger `.superpowers/sdd/2026-11-27-drawings-tryout-revision/`,
-    git-ignored): "Target position" is a place setting (any or chosen, a position from 0, as the record counts:
-    his "From 0"), **trials at a chosen position count toward neither moving up nor moving back and step no
-    staircase** (his "Don't count them" and "Don't step it", TRN-15; the Training pane says so), "Array
-    layouts" starts as the whole circle drawn each trial as before (his "Whole circle to start", taking back a
-    fixed 0° that left Alone's one disc in one spot) and a person's list keeps its layout on a repeat (his "Keep
-    its layout"), **a held color making a ticked pairing one color warns**,
-    naming it (his "Warn", `pairing-one-color`), the drawings show every layout and the target's own brightness in
-    the hue that plays, the bar has an Explanations switch (off at first) and the run page a folding Log. Description
-    version 2. It merges with **wl-xtasks `drawings-revision`** (local, from main `3de82c2`). **The rig judges no
-    draft for now** (the PI, 2026-11-25; XC-559): the page shows the estimate alone, saying so. **Next**: the
-    branch's CI sweep (`gh workflow run ci.yml --ref drawings`, the PI's push; read each shard to its closing line),
-    then his try-out and his "merge". Nothing of this build is open with him. **At merge**: the telemetry schema
-    renumbered one past main's; pitfall P30/P31 and backlog XC-555 (and this build's XC-556 to XC-569, TRN-15)
-    renumbered against rig-readings, build-e and nightly-flakes, which take P30 or XC-555 first if they merge
-    first; wl-xtasks merged first; `tools/mutation_gate.py` reconciled with the CI-time build's edit;
-    `tools/welfare_diff.py 89f7b94 HEAD` read (nothing to read at the fix wave).
-  - **Telemetry schema**: build-e and rig-readings each take `link.SCHEMA` 24; `drawings` too, so whichever merges
-    second and third renumbers (25, then 26).
-- **The CI-time build** (the PI, 2026-11-21: "holding up other repos"; he chose likely tests first, a cap on machines
-  at once, and skipping unchanged nights): design and plan approved, in `.superpowers/migration-2026-11-21/`
-  (`ci-time-design.md`, `ci-time-plan.md`); cut `ci-time` from this main and build it next.
+- **`main` is build E's merge** (this page's commit), on the PI's "Merge it" (2026-12-03): the display process, its
+  fault path (a dead display pauses the session as the rig, `{"kind":"system","name":"display"}`, and resumes it; the
+  PI's ten welfare items approved 2026-11-24, the `_hold` docstring corrected), telemetry schema 25, the mutation
+  harness's memory cap (a runaway mutant is caught, P37) and the nightly cut by measured time (XC-500 closed). Evidence:
+  full sweep 46907918253 on `6d69d3bb`, 36 of 36 jobs read clean (1.8-3.1 h each); push CI clean; wh-dws0's display
+  tests 179 passed; welfare diff: only `taskd.Session._hold` DIFFERS, approved.
+  Before it, **the 32-inch display's merge** (`13822ba5`, "Merge it", 2026-12-02): the rig
+  display is the ASUS PG32UCDM3 (31.5" tandem QD-OLED, DP 2.1a UHBR20) at 57 cm in both setups (the PI, "32 aus",
+  "57 cm"); S0, the decisions, the optics drawing, the direct-view geometry and `tasks/rig.py` follow; open at
+  acceptance: 10-bit, whether pixel shift, the proximity sensor and pixel cleaning can be turned off, the stereoscope's
+  194 x 172 mm mirror (XC-588: repeat the 120 Hz proof on it). Push CI 46781778058 on `11ade420` clean.
+  Before it, **the ring-light and stranded-line merge** (`02ad4b34`, "Merge it", 2026-12-02):
+  a ring or bar drawn in a color set's light writes `light_xy` and `light_xyz_cd_m2` (XC-565); `/health`'s stranded
+  line names the animal's ID, keeps `REFERENCE` for the demo monkey and marks every demo (XC-564). Push CI
+  46767150789 on `9a6c1c42` clean.
+  Before it, **light-xyz's merge** (`d05b736e`, "Merge it now", 2026-11-29): every trial line's
+  `stimuli[]` and `objects[]` entry writing `light_xy` also writes `light_xyz_cd_m2`, the CIE XYZ the rig drew it with
+  (XC-562, wl-preproc's ask; a ring's light since XC-565). Push CI 46269179805 on `6ecfdff7` clean.
+  Before it, **rig readings' merge** (`c418b8db`, "Merge it", 2026-11-29): each animal has an ID
+  (at most 8 lowercase, element-animal's `subject`) and a Nickname; the New session dialog offers animals as radios;
+  `/health` publishes the session, ID, kind, task and `out_since` for wl.works (telemetry schema 24). The PI approved
+  `out_since` as built (welfare item 1, 2026-11-29). Evidence: push CI 46157643501 on `365bf3ea`, tests and its 12
+  mutation jobs read clean; welfare diff against `89f7b94`: nothing to read. Follow-up: XC-564 (the stranded line).
+  Before it, **nightly-flakes' merge** (`17ebe56b`, 2026-11-28): `ZmqLink.close`
+  closes its PUB with a bounded linger, so a session's last frame reaches the console (pitfall P31; the other sockets
+  are XC-561). Evidence: push CI 46137007646 on `b9951ab7`, tests and its 12 mutation jobs read clean; welfare diff
+  against `89f7b94`: nothing to read.
+  Before it, **xc505-warning's merge** (`40a24d4a`, "Merge it", 2026-11-28): the warning that
+  an answer can come inside the saccade detector's first frames (XC-505; `answer-inside-saccade-warmup`), its two
+  follow-ups XC-559 and XC-560. Evidence: push CI 45975481312 on `516d6c96`, tests on 3.11-3.13 and its 12
+  mutation jobs read to their closing lines, all clean; welfare diff against `89f7b94`: nothing to read.
+  Before it, **the CI-time build's merge** (`93b4cb05`, the PI's "Merge once quick CI passes", 2026-11-25). The mutation gate builds one coverage map per job of 15 functions or more, runs each mutant's likely
+  tests first (each quick catch confirmed unmutated), caps the sweep at 8 machines, and skips a quiet night
+  (`nightly-plan`). Evidence: full sweep 45458320469 on `bb70e7b2` read to every shard's closing line: 35 of 36
+  clean, maps 1336-2428 s, shards median 112 min and at most 221; shard 35 found `web._rest_said` and `web._rest`
+  (console-build functions) checked only by browser tests, which the sweep skips; pinned by two `test_web` tests
+  (`0315b21b`), each hand-broken in a scratch copy and caught; push CI on `0315b21b` clean. Welfare diff against
+  `89f7b94`: nothing to read. Before it: the console build (`293a66e1`, 2026-11-21).
+  **wl-xtasks' main is `3de82c2`**; **wl-preproc's is `b75cc85`** (it accepts build E's `system` actor and counts
+  the rig's pauses apart, `training_records.system_pauses`).
+- **Built, unmerged, local, each already up to date with `293a66e1`** (merged 2026-11-24, each behind a full suite;
+  ledgers in each worktree's `.superpowers/sdd/`). Each merges this main in, is pushed for CI, and merges on the PI's
+  yes by name:
+  - **`drawings`** (the setting drawings; spec `docs/superpowers/specs/2026-11-20-setting-drawings-design.md` and
+    plan on the branch): 15 tasks built, whole-build review APPROVE WITH FIXES, its fix wave running (the PI
+    2026-11-25: the rig's draft check is made fast or turned off, never delaying a Stop or reward while paused).
+  - **Numbers taken twice**: main now holds `link.SCHEMA` 25, so drawings takes 26 at its merge; pitfall and
+    backlog numbers likewise renumber past what main holds.
 
 ## What exists
 - **Tasks**: the task object and its load check (`task.py`, `check.py`), engine builds A1 to C3; five reference
@@ -97,11 +98,10 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 
 ## What is next (the PI, 2026-11-07 to 2026-11-21)
 In order:
-1. **The CI-time build**, then the merges of **xc505-warning** and **nightly-flakes**, then **rig-readings**; each
-   merge on his yes by name after clean CI.
-2. **Build E, the display**: Task 8 onward (`direct` on wh-dws0, the fault path with its welfare review, the desktop
-   proof at 120 Hz); "done" includes a real screen.
-3. **The setting drawings**: built on `drawings` (above), revision reviewed and fixed; CI sweep, his try-out, merge. Then **lab time: XC-391, XC-392, XC-393**.
+1. **The merges**, each on his yes by name after clean CI: the drawings once its fix wave and re-review are done and he has tried it.
+2. **Lab time: XC-391, XC-392, XC-393** (design approved, `.superpowers/brainstorm/lab-time-draft.md` in the main
+   checkout).
+3. **The XC-505 warning**'s follow-ups, if any, after its merge.
 4. **Paradigms above tasks**, designed with wl.works.
 5. **Side work on the January path**: the sync-box client (XC-460), the operator's guide (XC-014), the default limits
    file (XC-459, a welfare design with the PI), wl-preproc's C3 fixture (XC-510).
@@ -114,11 +114,15 @@ is settled from his stated principles and told to him in one line; every merge w
 ## Working here
 - **Suite**: `WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p
   no:cacheprovider -n auto` (a `wl-preproc` checkout or link at the root, at `d8fe06b` or later, and a `wl-xtasks`
-  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **6660 passed on
+  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **6717 passed on
   `main`**; none skipped.
-- **CI**: each push sweeps the changed modules with mutants (`tools/mutation_gate.py`), the nightly all, in 36 shards;
-  a big branch runs that sweep by hand before its merge (`gh workflow run ci.yml --ref <branch>`). Read every shard's
-  log to its closing line; the run's summary can be wrong.
+- **CI**: each push sweeps the changed modules with mutants (`tools/mutation_gate.py`), the nightly all, in 36 shards,
+  8 at once, skipping a night on which our `main`, wl-preproc and wl-xtasks are unchanged since the last full pass.
+  A job of 15 functions or more builds one coverage map first, runs each mutant's mapped tests before the full suite
+  (each quick catch confirmed unmutated) and one restored suite at its end; its tally, `SELECTION NOT INDEPENDENT`
+  and `QUICK AND FULL DISAGREE` lists say how each verdict was reached (`tools/mutate.py --map`). A big branch runs
+  the sweep by hand before its merge (`gh workflow run ci.yml --ref <branch>`). Read every shard's log to its closing
+  line; the run's summary can be wrong.
 - **The neighbors** are read weekly, by their handover files (the PI, 2026-11-07): wl-preproc, wl-sync, wl-works,
   wl-xtasks. Last read: 2026-11-07, by the audit; wl-preproc answered XC-491 and XC-502 on 2026-11-14 and its
   handover was read at `d8fe06b`. Open asks of each: `docs/pending-*-amendments.md`.

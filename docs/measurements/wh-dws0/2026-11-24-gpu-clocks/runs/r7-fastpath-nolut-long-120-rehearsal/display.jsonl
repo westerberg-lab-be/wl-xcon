@@ -1,0 +1,1 @@
+{"region": "/dev/shm/wlx-display-proof", "instance": 1795515197227518755, "t0_ns": 1826939440457858, "pixels": [3840, 2160], "refresh_mhz": 120000, "period_ns": 8333333, "deadline_ns": 4166667, "quiet_refreshes": 30, "quiet_s": 0.25, "format": "a2b10g10r10", "bits": 10, "device": "NVIDIA GeForce RTX 4080 SUPER", "device_type": "discrete GPU"}

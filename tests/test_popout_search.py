@@ -723,7 +723,10 @@ def test_each_line_names_its_colors_and_each_run_defines_the_set_once(task, tmp_
     (`color_sets`): as its file reads, and as this rig's calibration drew it -- each color as shown,
     the chroma given up together, each color's output levels, **at each luminance the run's values
     draw it at** (the fix round: `color_luminance` a setting), a list. So each line's whole
-    parameter set of a Fade-in session is under 2.75 KB -- under 1 KB before the fix round made
+    parameter set of a Fade-in session is under 2.875 KB -- under 2.75 KB before the drawings'
+    try-out revision's three settings (the target's place, its position and its brightness) and
+    every task's own two (the screen between trials and its gray) met at their merge, each side
+    alone under it; under 1 KB before the fix round made
     twelve more of its numbers settings, each a key of every line, and each look's luminance a
     reference to one, 0.15 KB in all; under 1.25 KB before the pop-out's revision added 22
     settings, the bounds, graces, shares and the fixation point's two looks among them, 1.4 KB, the
@@ -742,7 +745,7 @@ def test_each_line_names_its_colors_and_each_run_defines_the_set_once(task, tmp_
     assert len(lines) >= 30
     # Each line's `params` as the record writes it: keys sorted, `json`'s separators.
     weights = [len(json.dumps(line["params"], sort_keys=True).encode()) for line in lines]
-    assert max(weights) < 2816, sorted(weights)[-3:]
+    assert max(weights) < 2944, sorted(weights)[-3:]
     assert all(line["color_realized"] is None for line in lines)
     by_reference = {"class": "P", "fields": {"name": "distractor_fraction"}}
     # The target's a reference too since the drawings' try-out revision ("Target brightness").
@@ -1723,9 +1726,13 @@ def test_the_popout_declares_the_companion_designs_sections(task):
     setting has its section**, none falling to Other; the times name none and go to Timing by
     their unit; the training ones sit under `TRAINING_SECTION`, which the Training tab gathers
     (Task 10)."""
-    from wl_xcon.task import OTHER, TRAINING_SECTION, section_of
+    from wl_xcon.task import BETWEEN_SECTION, EVERY_TASKS, OTHER, TRAINING_SECTION, section_of
 
-    assert {param.name: section_of(param) for param in task.params} == SECTIONS
+    # The task's own; every task's own two (the screen between trials, DISP-35) sit in Stimuli.
+    assert {param.name: section_of(param) for param in task.params
+            if param.name not in EVERY_TASKS} == SECTIONS
+    assert {section_of(param) for param in task.params if param.name in EVERY_TASKS} == {
+        BETWEEN_SECTION}
     assert OTHER not in {section_of(param) for param in task.params}
     times = {name for name, section in SECTIONS.items() if section == "Timing"}
     assert list(dict.fromkeys(SECTIONS.values()))[:4] == [
@@ -1800,9 +1807,13 @@ def test_the_popouts_bounds_are_impossible_ones_with_reasons(task):
     is no hole**: a disc of 0°, or colors at 0 cd/m², is refused where it is set
     (`check.laid_out`)."""
     from wl_xcon.check import UNEXPLAINED_LIMIT, unpooled
-    from wl_xcon.task import BELOW_ONE, BELOW_ZERO, FRACTION_TOP, limit_reason
+    from wl_xcon.task import BELOW_ONE, BELOW_ZERO, EVERY_TASKS, FRACTION_TOP, limit_reason
 
-    numbers = {param.name: param for param in task.params if not param.choices}
+    # The task's own; every task's own gray (DISP-35) is held to its lowest of 0 alone.
+    numbers = {param.name: param for param in task.params
+               if not param.choices and param.name not in EVERY_TASKS}
+    (gray,) = [param for param in task.params if param.name == "between_trials_gray"]
+    assert (gray.low, gray.high, limit_reason(gray, "low")) == (0.0, None, BELOW_ZERO)
     assert {name: (param.low, param.high) for name, param in numbers.items()} == BOUNDS
     for name, param in numbers.items():
         for side, bound in (("low", param.low), ("high", param.high)):

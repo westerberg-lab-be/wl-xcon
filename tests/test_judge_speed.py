@@ -1,4 +1,4 @@
-"""How the rig's judge of a draft is kept within its budget (XC-559; the setting drawings fix wave's
+"""How the rig's judge of a draft is kept within its budget (XC-595; the setting drawings fix wave's
 I1, the PI, 2026-11-25: "Make it fast or turn it off"): what it spent its time on, asked once.
 
 `tools/measure_draft_check.py` found a fixed cost in every judge whatever the draft. A profile put

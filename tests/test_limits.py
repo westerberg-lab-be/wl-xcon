@@ -274,7 +274,8 @@ def test_at_values_pins_a_number_or_a_span():
     assert LAYOUT == ("stimulus-off-screen", "overlapping-windows", "crowded-array",
                       "answer-window-reaches-objects", "window-inside-object", "objects-touch",
                       "scaled-small", "color-set-desaturated", "color-set-unreachable",
-                      "specials-over-100", "target-place-past-ring", "pairing-one-color")
+                      "specials-over-100", "target-place-past-ring", "pairing-one-color",
+                      "answer-inside-saccade-warmup")
 
 
 def test_the_layout_is_judged_at_the_values_on_every_change(tmp_path):
@@ -318,7 +319,7 @@ def test_the_layout_is_judged_at_the_values_on_every_change(tmp_path):
 
 
 def test_a_stimulus_set_off_the_field_is_refused_whichever_setting_moved_it(tmp_path):
-    """Review Focus 3: a stimulus off direct view's ±18.4° field is refused whichever setting moves
+    """Review Focus 3: a stimulus off direct view's ±19.1° field is refused whichever setting moves
     it there -- the ring's eccentricity typed past the field, the fixation point moved by its own
     setting, or the ring's draw given a most past the field -- each refused as it is offered,
     naming the field, the previous value or range standing; the ring at 17.5°, inside, accepted."""
@@ -326,7 +327,7 @@ def test_a_stimulus_set_off_the_field_is_refused_whichever_setting_moved_it(tmp_
                     draws={"array_rotation": Uniform(0.0, 90.0, repeat=FRESH)})]
     link = _Drained({
         2: [SetParameter(name="array_eccentricity", value=17.5, by=JAKE)],
-        3: [SetParameter(name="array_eccentricity", value=19.0, by=JAKE),
+        3: [SetParameter(name="array_eccentricity", value=20.0, by=JAKE),
             SetParameter(name="fix_drift", value=35.0, by=JAKE)],
     })
     session = _session(tmp_path, link, blocks=blocks, trials=4)
@@ -337,14 +338,14 @@ def test_a_stimulus_set_off_the_field_is_refused_whichever_setting_moved_it(tmp_
     for name, value, why in session.refusals:
         assert why.startswith(f"{name!r} at "), why
         assert "the layout it leaves refuses it: stimulus-off-screen: " in why
-        assert "outside the \u00b130.5\u00b0 \u00d7 \u00b118.4\u00b0 direct field" in why
+        assert "outside the \u00b131.5\u00b0 \u00d7 \u00b119.1\u00b0 direct field" in why
     assert (session.spec.values["array_eccentricity"], session.spec.values["fix_drift"]) == (
         17.5, 0.0)
 
     drawn = [Block("b", [Condition("c", {}, target=6)], counting=EVERY_TRIAL,
                    draws={"array_eccentricity": Uniform(5.0, 7.0, repeat=FRESH)})]
     ranged = _session(tmp_path / "ranged", _Drained({2: [SetRange(
-        name="array_eccentricity", numbers={"high": 19.0}, by=JAKE)]}), blocks=drawn, trials=3)
+        name="array_eccentricity", numbers={"high": 20.0}, by=JAKE)]}), blocks=drawn, trials=3)
     ranged.run()
 
     ((name, _, why),) = ranged.refusals
@@ -454,7 +455,7 @@ def test_an_open_range_is_judged_at_its_start_at_load(tmp_path, ring):
                 if f.blocking]
     far = _load_task(_ring_task(tmp_path, name="far", over=(
         '_OPEN["array_eccentricity"] = Param("array_eccentricity", unit="deg", low=0.0, '
-        'start=19.0)')))
+        'start=20.0)')))
     unstarted = _load_task(_ring_task(tmp_path, name="unstarted", over=(
         '_OPEN["array_eccentricity"] = Param("array_eccentricity", unit="deg", low=0.0)')))
 
@@ -474,7 +475,7 @@ def test_the_preflight_judges_the_layout_at_the_runs_values(ring):
     blocks, failing the starting values item; twelve objects crowd, a warning offered at the start
     naming the plain run; and a plan's block drawing the ring from 3° to 7° is judged at both ends,
     its crowding at 3° named by plan, block and condition."""
-    off = preflight.laid_out(ring, {"array_eccentricity": 19.0}, None, ALLOCATION, DIRECT, SRGB,
+    off = preflight.laid_out(ring, {"array_eccentricity": 20.0}, None, ALLOCATION, DIRECT, SRGB,
                              None)
     crowded = preflight.laid_out(ring, {"set_size": 12}, None, ALLOCATION, DIRECT, SRGB, None)
     plan = dataclass_plan(ring, Block("near", [Condition("c", {"set_size": 8}, target=2)],
@@ -484,7 +485,7 @@ def test_the_preflight_judges_the_layout_at_the_runs_values(ring):
 
     assert [(f.code, f.blocking) for f in off] == [("stimulus-off-screen", True)]
     assert off[0].detail.startswith("in the plain run: ")
-    item = preflight.values(ring, {"array_eccentricity": 19.0}, [f for f in off if f.blocking])
+    item = preflight.values(ring, {"array_eccentricity": 20.0}, [f for f in off if f.blocking])
     assert item.result == "fail" and "stimulus-off-screen: in the plain run" in item.said
     assert [(f.code, f.is_warning) for f in crowded] == [("crowded-array", True)]
     assert crowded[0].detail.startswith("in the plain run: array 'search' can put 12 objects")
@@ -524,17 +525,17 @@ def dataclass_plan(task, block):
 def test_every_change_path_asks_the_layout(tmp_path):
     """Each way a run's values change is judged by the layout at what it leaves, refused for a
     result off the field, nothing staged: a value typed, a range changed, a person's draw, a
-    hand-back and a revert. The run starts with its ring 19° out, past the field, as only a run
+    hand-back and a revert. The run starts with its ring 20° out, past the field, as only a run
     started in code without its pre-flight can (`preflight.laid_out` refuses it there), and the
     trainer brings it in to 6°. Then each path that would put a stimulus past the field is refused,
-    saying so: typing the ring to 19° again, the drawn fixation point's range given a most of 40°
+    saying so: typing the ring to 20° again, the drawn fixation point's range given a most of 40°
     (contrived: a place in seconds, so a timing setting's draw can move it), a person's draw of it
-    up to 40°, handing the ring back to the run's 19°, and reverting to the run's start."""
+    up to 40°, handing the ring back to the run's 20°, and reverting to the run's start."""
     blocks = [Block("b", [Condition("c", {}, target=10)], counting=EVERY_TRIAL,
                     draws={"fix_drift": Uniform(0.0, 1.0, repeat=FRESH)})]
     link = _Drained({
         2: [SetParameter(name="array_eccentricity", value=6.0, by=JAKE)],
-        4: [SetParameter(name="array_eccentricity", value=19.0, by=JAKE)],
+        4: [SetParameter(name="array_eccentricity", value=20.0, by=JAKE)],
         5: [SetRange(name="fix_drift", numbers={"high": 40.0}, by=JAKE)],
         6: [SetForm(name="fix_drift", shape="uniform", numbers={"low": 0.0, "high": 40.0},
                     by=JAKE)],
@@ -542,7 +543,7 @@ def test_every_change_path_asks_the_layout(tmp_path):
         8: [Revert(change=0, by=JAKE)],
     })
     session = _session(tmp_path, link, blocks=blocks, trials=10,
-                       values={"array_eccentricity": 19.0})
+                       values={"array_eccentricity": 20.0})
 
     session.run()
 
@@ -551,7 +552,7 @@ def test_every_change_path_asks_the_layout(tmp_path):
         "array_eccentricity", "fix_drift", "fix_drift", "array_eccentricity", "revert"], refused
     for name, why in refused:
         assert "the layout it leaves refuses it: stimulus-off-screen: " in why, (name, why)
-    assert refused[0][1].startswith("'array_eccentricity' at 19 is refused, and the previous "
+    assert refused[0][1].startswith("'array_eccentricity' at 20 is refused, and the previous "
                                     "value stands: ")
     assert refused[1][1].startswith("the range of 'fix_drift' is not changed: ")
     assert refused[2][1].startswith("'fix_drift' is not drawn as asked: ")

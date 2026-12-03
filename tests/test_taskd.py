@@ -120,7 +120,12 @@ FIXATION_STARTS = {
     "fix_acquisition": 4.0, "fix_hold": 0.3, "response_deadline": 0.6, "target_hold": 0.2,
     "fix_window": 2.0, "target_window": 3.0, "target_x": 10.0, "target_y": 0.0,
     "fix_luminance": 40.0, "target_luminance": 40.0,
+    # Every task's own (the screen between trials, DISP-35): the background, its gray black.
+    "between_trials": "background", "between_trials_gray": 0.0,
 }
+#: Every task's own settings' starts on a task that declares nothing of them (DISP-35), which a run
+#: layers under what it was given as it does any task's starts.
+EVERY_STARTS = {"between_trials": "background", "between_trials_gray": 0.0}
 
 
 def _bounds(daily_fluid: float = 250.0, **over: float) -> Bounds:
@@ -342,7 +347,9 @@ def test_the_run_a_session_spec_describes_is_run_0_in_every_file_it_writes(tmp_p
         "allocation": "tasks/allocation.py",
     }
     assert start["resolved"]["fix_hold"] == 0.3, "what it started with, before the staged 0.5"
-    assert start["layers"] == {"task": FIXATION_STARTS, "run": start["resolved"]}
+    assert start["layers"] == {"task": FIXATION_STARTS, "run": {
+        name: value for name, value in start["resolved"].items() if name not in EVERY_STARTS}}
+    assert start["resolved"] == {**EVERY_STARTS, **start["layers"]["run"]}
     assert start["bounded"] == {"reward_correct": 0.15}
     assert (start["preflight"], start["by"], start["trials"], start["seed"]) == (None, None, 5, 1)
     assert "unplanned" not in start, "retired by the PI, 2026-10-01 (P4d-2b spec §4.0)"
@@ -506,7 +513,7 @@ def test_an_explicit_run_starts_from_a_copy_of_its_values(tmp_path):
 
     session.run(run)
 
-    assert session.spec.values == run.values
+    assert session.spec.values == {**EVERY_STARTS, **run.values}
     assert session.spec.values is not run.values, "the RunSpec is the caller's, unchanged"
 
 
@@ -8011,7 +8018,7 @@ def test_an_allocation_without_param_changed_raises_before_any_value_or_row(tmp_
         session.run()
 
     assert not (session.directory / "parameter_changes.jsonl").exists()
-    assert session.spec.values == before, "no value was applied"
+    assert session.spec.values == {**EVERY_STARTS, **before}, "no value was applied"
 
 
 def test_a_card_that_faults_on_param_changed_leaves_no_row_naming_it(tmp_path):

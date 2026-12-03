@@ -202,9 +202,9 @@ Naively impossible, since two viewports tile the panel exactly. The answer is a 
 the full panel width**, created by stopping the field vertically — vertical field is the
 surplus dimension, so it costs nothing that matters. Its height depends on the stop, which is
 **set by a removable mask at the panel, starting at ±12°** (PI, 2026-09-28; optics drawing §5),
-making it 3.22 cm with the screen fixed 50 cm from the eyes (PI, 2026-09-28). The range is 1.90 cm
-with the mask at the full viewport's ±13.15°, and 5.51 cm at the ±10° the stereoscope needs
-(PI, 2026-09-27). See `2026-08-31-stereoscope-optics-drawing.md`
+making it 4.24 cm on the ASUS PG32UCDM3 with the screen fixed 57 cm from the eyes (PI,
+2026-12-01; 3.22 cm on the PG27UCDM at 50 cm before). The range is 2.25 cm with the mask at the
+full viewport's ±13.49°, and 6.88 cm at the ±10° the stereoscope needs (PI, 2026-09-27). See `2026-08-31-stereoscope-optics-drawing.md`
 §5, which also gives where the stop can sit and the trade against nasal field. Confirmed with
 `wl-sync` before mirrors are mounted, and verified dark to each eye at bring-up rather than
 assumed from geometry.
@@ -253,6 +253,6 @@ question, from their side.
 |---|---|---|
 | 1 | How taskd learns the session id | every output path |
 | 2 | ~~Day versus subject-session~~ **Answered: two animals routinely, and `SessionManifest` carries one subject — so a subject change must mint `_02`.** Remaining: `wl-sync` implementing it, and being told when a subject changes | directory layout under two subjects |
-| 3 | Photodiode patch placement — **decided**: the bottom strip the stereoscope's mask makes (3.22 cm at the ±12° mask), and in direct view under each sensor's housing (S3 §8, S4 §7, optics drawing §5, direct-view spec §4); the central strip is the fallback (optics drawing §8 items 3-4); confirm with `wl-sync` and verify dark at bring-up. *(Corrected 2026-10-08: this said "candidate found (central strip from the nasal clip)".)* | rig build |
+| 3 | Photodiode patch placement — **decided**: the bottom strip the stereoscope's mask makes (4.24 cm at the ±12° mask on the PG32UCDM3 at 57 cm; 3.22 cm on the PG27UCDM at 50 cm until 2026-12-01), and in direct view under each sensor's housing (S3 §8, S4 §7, optics drawing §5, direct-view spec §4); the central strip is the fallback (optics drawing §8 items 3-4); confirm with `wl-sync` and verify dark at bring-up. *(Corrected 2026-10-08: this said "candidate found (central strip from the nasal clip)".)* | rig build |
 | 4 | ~~Calibration blocks versus in-task epochs~~ **Answered: both.** Remaining: wl.works planning a calibration block per session | S5, S8, wl-works |
 | 5 | ~~Whether our synthetic generator feeds `wl-preproc`'s harness or its own~~ **Answered: our synthetic generator feeds `wl-preproc`'s existing harness rather than a second one** (an engineering call, M0-REVIEW §4, "Platform"; §8 above) | — |

@@ -19,8 +19,10 @@ will not be in the stereoscope"), and **the first animal task runs in direct vie
 1. **One physical screen distance for both setups, and the screen never moves.** "I want the
    screen to be the same physical distance from the animal in stereoscope and the direct
    viewing. The stereoscope is a device that is removable and everything else is fixed."
-2. **That distance is `Z` = 50 cm**, eye to screen. He was shown three options: 44 cm, which
-   keeps the stereoscope's optical path at 57 cm; 50 cm; and 57 cm.
+2. **That distance was `Z` = 50 cm**, eye to screen. He was shown three options: 44 cm, which
+   keeps the stereoscope's optical path at 57 cm; 50 cm; and 57 cm. *Changed 2026-12-01: with
+   the 32-inch ASUS PG32UCDM3 he set it to **57 cm** ("57 cm"; S0 §5.1, §5.2). The rule that it is
+   one physical distance for both setups stands.*
 3. **The screen is fixed in place**, on a locked arm or stand with a stop. It is measured once at
    setup and re-checked in the regular rig checks.
 4. **The operator picks the setup at session start.** Nothing detects the stereoscope
@@ -38,20 +40,22 @@ Earlier the same day the PI had also decided the following. This spec uses them 
 
 ## 2. Geometry, per setup
 
-**The two setups share one screen at one place.** Both use the ASUS PG27UCDM's published active
-area, 589.97 × 332.93 mm (ASUS spec page, read 2026-09-28, S0 §5.1)
-[@asus2026rog]. Each setup differs only in the path from the eye to that screen.
+**The two setups share one screen at one place.** Both use the ASUS PG32UCDM3's published
+active area, 699.48 × 394.73 mm (ASUS spec page, read 2026-12-01, S0 §5.1) [@asus2026rogc],
+with the screen 57 cm from the eyes (PI, 2026-12-01). Each setup differs only in the path from the
+eye to that screen. *(The PG27UCDM's 589.97 × 332.93 mm at 50 cm until 2026-12-01.)*
 
 | | Direct view | Stereoscope |
 |---|---|---|
-| Distance used for degrees | `Z` = 50 cm | the optical path `D = Z + HW − E`: 63.15 cm at `E` = 1.6 cm; 62.85–63.25 cm over IPD 30–38 mm |
+| Distance used for degrees | `Z` = 57 cm | the optical path `D = Z + HW − E`: 72.89 cm at `E` = 1.6 cm; 72.59–72.99 cm over IPD 30–38 mm |
 | What each eye sees | the whole panel, the same image to both eyes | its own half, through the mirrors |
-| Field a stimulus may use | ±30.5° × ±18.4°, **minus the light sensors' housings** (§4) | **the mask**, ±12° to start. That is inside the half-panel's ±13.15° × ±14.77°, which sets the upper limit |
-| Pixels per degree, center | 56.8 | 71.7 |
+| Field a stimulus may use | ±31.5° × ±19.1°, **minus the light sensors' housings** (§4) | **the mask**, ±12° to start. That is inside the half-panel's ±13.49° × ±15.15°, which sets the upper limit |
+| Pixels per degree at the center | 54.6 | 69.8 |
+| Pixels per degree out along the horizontal meridian | 58.5 at 15°, 66.5 at 25° | 73.9 at the viewport's side edge, 13.49° |
 
-`HW` is a quarter of the panel's width and `E` is the animal's half-IPD. The stereoscope column
-is the optics drawing's, reworked for `Z` = 50 cm; if the drawing and this table ever
-disagree, the drawing wins.
+`HW` is a quarter of the panel's width and `E` is the animal's half-IPD. Pixels per degree are
+given where they are, never as a mean (S0 §5.2). The stereoscope column is the optics drawing's,
+reworked for `Z` = 57 cm; if the drawing and this table ever disagree, the drawing wins.
 
 **In code:** `geometry.py` models each setup as a field the checks can ask
 `can_show(x, y)`:
@@ -125,8 +129,9 @@ which alternates every refresh.
 
 **They sit at one place on the screen, in both setups: a bottom corner.** Because the screen is
 fixed, the sensors are mounted once and never moved.
-- **In the stereoscope**, that corner is inside the masked bottom strip. The strip is 3.22 cm
-  tall at the ±12° mask (optics drawing, reworked), so no eye sees it through the mirrors.
+- **In the stereoscope**, that corner is inside the masked bottom strip. The strip is 4.24 cm
+  tall at the ±12° mask (optics drawing §5, on the PG32UCDM3 at 57 cm), so no eye sees it through
+  the mirrors.
 - **In direct view**, each sensor's own opaque housing covers its patch. The animal sees a
   small dark shape at the panel's far lower corner, around (±30°, −18°), well outside the ±15°
   where stimuli go, and never the flicker [@williams2004entrainment; @yantis1984abrupt].
@@ -151,13 +156,15 @@ is that the illuminator sits shallower than the camera, to center P4 (Ressmeyer 
 §4.1). *(Corrected 2026-10-08: this gave "about 10° shallower" as the paper's rule; 10° is its
 layout, not its rule.)*
 
-At `Z` = 50 cm on the 27-inch (panel comparison §4.2, even border split ASSUMED):
-- the housing's bottom edge is 20.3° below the line of sight;
-- the lowest camera that still centers P4 is 32.3°, so the paper's 35° has about 2.7° to spare;
-- the light at 25° is 4.7° below the housing edge, or 2.7° past the report's 2° margin.
+At `Z` = 57 cm on the PG32UCDM3 (panel comparison §4.2's 32-inch row, from ASUS's 41.3 cm
+housing height, which the spec page still lists on 2026-12-01; even border split ASSUMED):
+- the housing's bottom edge is 19.9° below the line of sight;
+- the lowest camera that still centers P4 is 31.9°, so the paper's 35° has about 3.1° to spare;
+- the light at 25° is 5.1° below the housing edge, or 3.1° past the report's 2° margin.
 
-With all of the housing border at the bottom, which is the bound, these tighten by about 2°
-(panel comparison §4.2). The real clearance is a bring-up check (§7).
+With all of the housing border at the bottom, which is the bound, these tighten by about 0.8°,
+to a lowest camera of 32.7° (panel comparison §4.2). *(On the 27-inch at 50 cm, until 2026-12-01:
+20.3°, 32.3° and 4.7°.)* The real clearance is a bring-up check (§7).
 
 **The stereoscope, when inserted, must leave both lines clear**: a window or cutout in its
 underside along the 35° and 25° lines. The mirrors themselves clear them (the drawing's
@@ -173,10 +180,10 @@ S5).
 ## 6. Calibration, per setup
 
 S5's constellation is placed as a fraction (`calibration.REACH`) of the per-eye field. In
-direct view, 75% of the field would put targets at ±22.9° horizontally: beyond the stimuli,
+direct view, 75% of the field would put targets at ±23.6° horizontally: beyond the stimuli,
 and far beyond P4. So **the constellation is placed per setup, over a calibration region**:
 - **Direct view:** ±15° × ±15°. That is the PI's stimulus range ("out to about 15°",
-  2026-09-27), inside the ±18.4° vertical field.
+  2026-09-27), inside the ±19.1° vertical field.
 - **Stereoscope:** the mask's ±12°.
 
 `tools/calibration_design.py`, which chose `REACH = 0.75` on 2026-09-05 for the 31.5-inch

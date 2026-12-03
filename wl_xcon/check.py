@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import ast
 import dataclasses
+import heapq
 import itertools
 import math
 import sys
@@ -49,9 +50,15 @@ from wl_xcon.photometry import (
     xyY,
 )
 from wl_xcon.run import LONGEST_TRIAL_S
+from wl_xcon.saccade import HALF_WINDOW as SACCADE_HALF_WINDOW
+from wl_xcon.saccade import Params as SaccadeParams
 from wl_xcon.task import (
     kind_words,
     ANSWERS,
+    BETWEEN_GRAY,
+    BETWEEN_TRIALS,
+    BETWEEN_TRIALS_GRAY,
+    EVERY_TASKS,
     BY_CONDITIONS,
     CHOSEN_BY,
     CHOSEN_PLACE,
@@ -96,6 +103,7 @@ from wl_xcon.task import (
     Priming,
     Random,
     Remembered,
+    SaccadeOnset,
     SaccadeTo,
     Scaled,
     SequenceBalanced,
@@ -199,6 +207,7 @@ def check_task(
     calibration: Calibration | None = None,
     deployment: Deployment | None = None,
     source: Path | str | None = None,
+    frame_period: float | None = None,
 ) -> list[Finding]:
     """The load-time checks of a task object (engine spec §3.5; engine build C1): each trial
     structure's own (`check`), named by its structure where the task has several (the engine C1
@@ -219,7 +228,9 @@ def check_task(
     `direction-outside-0-360` for the range it is declared in (`_drawn_directions`). **A trial no
     animal can get right** (engine build C3's spec §9; the PI, 2026-10-30, Q10) is refused at the
     task's starting values, in each condition of the plain run and of every plan, every draw's
-    full range included (`_impossible_faults`, `impossible`)."""
+    full range included (`_impossible_faults`, `impossible`). **An answer the settings let come
+    inside the saccade detector's warm-up** is warned, at the task's starts and draws, counted in
+    frames of `frame_period` (`FRAME_PERIOD` where none is named; XC-505, `answers_inside_warmup`)."""
     several = len(task.structures) > 1
     # A structure's check reads a direction setting's declaration alone and knows nothing of
     # draws (the C3 plan's call 39).
@@ -261,6 +272,7 @@ def check_task(
         + _ambiguous_color_choices(task)
         + _hidden_at_go(task)
         + _meaning_faults(task)
+        + _every_tasks_faults(task)
         + _reaction_time_faults(task)
         + _choice_faults(task)
         + _hash_faults(task)
@@ -278,6 +290,7 @@ def check_task(
         + _impossible_faults(task)
         + _found_by_faults(task)
         + _condition_spellings(task)
+        + answers_inside_warmup(task, None, frame_period)
         + ([] if source is None else _computed_positions(Path(source)))
     )
 
@@ -912,12 +925,15 @@ def at_values(task: Task, values) -> Task:
 #: is not warned of again for another luminance (`taskd.Session._laid_out`). **The special trials'
 #: percentages adding past 100** (`specials-over-100`) are a sum and no layout, judged here because
 #: these are the checks run at the values set (the pop-out revision's plan, Task 4), so shares set
-#: past 100 live are warned when a change makes them so (`_over_100`).
+#: past 100 live are warned when a change makes them so (`_over_100`). **An answer the values let
+#: come inside the saccade detector's warm-up** (`answer-inside-saccade-warmup`; XC-505) is a timing
+#: and no layout, judged here for the same reason (`answers_inside_warmup`).
 LAYOUT = ("stimulus-off-screen", "overlapping-windows", "crowded-array",
           "answer-window-reaches-objects", "window-inside-object", "objects-touch",
           "scaled-small", "color-set-desaturated", "color-set-unreachable", "specials-over-100",
           "target-place-past-ring",  # `PLACE_PAST_RING`, below
-          "pairing-one-color")  # `PAIRING_ONE_COLOR`, below
+          "pairing-one-color",  # `PAIRING_ONE_COLOR`, below
+          "answer-inside-saccade-warmup")
 
 #: **A held color making a ticked pairing one color** (`task.Pool`; the PI, 2026-11-28, on the
 #: drawings' try-out revision's review: "Warn"): a look a person holds on the pool's target or
@@ -1122,7 +1138,7 @@ def _scaled_sizes(task: Task, values: dict, fixed: dict) -> tuple[dict, list[Fin
 #: `_at_start` pinned them, with the allocation, geometry and calibration held and the unstarted
 #: names; at most `_CHECKED_KEPT`, the oldest forgotten first. `check` is pure and every one of
 #: these is frozen, so a structure whose settings a change leaves as they were is judged as it was
-#: (XC-559: a draft's judge, `taskd.Session._judge`, asked the same structures again for every
+#: (XC-595: a draft's judge, `taskd.Session._judge`, asked the same structures again for every
 #: block, condition and draft). What it holds is handed out as a new list.
 _CHECKED: dict = {}
 #: An engineering default, not a measurement: room for every structure of a task at several
@@ -1160,7 +1176,8 @@ def _checked(declared: Trial, structure: Trial, allocation: Allocation,
 def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
              geometry: Geometry | None = None, calibration: Calibration | None = None,
              deployment: Deployment | None = None, fixed: dict | None = None,
-             held: "frozenset[str]" = frozenset()) -> list[Finding]:
+             held: "frozenset[str]" = frozenset(),
+             frame_period: float | None = None) -> list[Finding]:
     """**The layout checks at the values set** (`LAYOUT`; the console settings design's §4): each
     structure's, on `task` with each setting `values` names pinned there (`at_values`: a number,
     or a draw's or a staircase's `(least, most)`) and every other open side at its start
@@ -1179,7 +1196,9 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
     read as the sizes it gives at each place it is drawn, its center and nearness warned and a size
     past its bound refused (`_scaled_sizes`), `fixed` giving each such setting's fixed value. **And
     the special trials' percentages past 100** at the values (`_over_100`; `specials-over-100`), a
-    warning. **And a ticked pairing a held color makes one color** (`_held_one_color`;
+    warning, **and an answer the values let come inside the saccade detector's warm-up**, counted
+    in frames of `frame_period` (`answer-inside-saccade-warmup`, `answers_inside_warmup`; XC-505).
+    **And a ticked pairing a held color makes one color** (`_held_one_color`;
     `pairing-one-color`), `held` naming the settings a person holds, a warning. Run between
     trials, never in a frame."""
     values, scaled = _scaled_sizes(task, dict(values), fixed or {})
@@ -1217,8 +1236,80 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
     one = _held_one_color(task, values, held)
     if one is not None:
         findings.append(one)
+    findings += [finding for finding in between_screen(task, values, calibration)
+                 if not _among(finding, findings)]
+    # An answer the settings let come inside the saccade detector's warm-up (XC-505), at the
+    # values set, at `frame_period` (`FRAME_PERIOD` where none is named).
+    findings += answers_inside_warmup(task, values, frame_period)
     del deployment  # read by no structure's check: a head's is the task's (`_head_faults`)
     return findings
+
+
+#: **A task declaring one of every task's own settings** (`task.EVERY_TASKS`, the screen between
+#: trials; DISP-35): refused at load, as its code says.
+RESERVED_SETTING = "reserved-setting"
+
+
+def _every_tasks_faults(task: Task) -> list[Finding]:
+    """**Every task's own settings are no task's to declare** (`task.EVERY_TASKS`: what the screen
+    shows between trials and its gray, a console setting on every task; DISP-35, the PI,
+    2026-11-21): a structure declaring a setting of one of their names, a group of the task's
+    naming one, and a meaning the task gives one are each refused, `RESERVED_SETTING`, saying
+    `Trial.between` is how a task chooses their start. Otherwise `Task.params` would hold the
+    task's declaration in their place, and the console's boxes for the screen between trials
+    would be the task's."""
+    findings: list[Finding] = []
+    for name in EVERY_TASKS:
+        where = [structure for structure, trial in task.structures.items()
+                 if any(param.name == name for param in trial.params)]
+        if where:
+            findings.append(Finding(RESERVED_SETTING, (
+                f"setting {name!r} is every task's own (the screen between trials, a console "
+                f"setting on every task), and structure {where[0]!r} declares it; a task chooses "
+                f"what the screen shows between trials by Trial.between, and declares no setting "
+                f"of that name")))
+        for group in task.groups:
+            if name in group.settings:
+                findings.append(Finding(RESERVED_SETTING, (
+                    f"group {group.name!r} names {name!r}, every task's own setting, which has "
+                    f"its own box on every task's console")))
+        if name in task.meanings:
+            findings.append(Finding(RESERVED_SETTING, (
+                f"the task gives {name!r} a meaning, and {name!r} is every task's own setting, "
+                f"whose meaning is every task's (declarations.EVERY_TASKS_MEANINGS)")))
+    return findings
+
+
+def between_screen(task: Task, values: dict, calibration: Calibration | None) -> list[Finding]:
+    """**The gray the screen shows between trials, against the panel** (DISP-35; the PI,
+    2026-11-21): where every task's console setting `BETWEEN_TRIALS` is `BETWEEN_GRAY` at `values`
+    (else at its start), its gray (`BETWEEN_TRIALS_GRAY`, at `values` else its start; a drawn
+    span's two ends) held to the panel's reach as a trial's backgrounds and `Trial.between` are
+    (`_one_color`): **a light the panel cannot show is the task's `unrealizable-color` warning**,
+    accepted in every kind (COL-34; the PI's "warnings over refusals"). The other words show the
+    trial's own lights, which the load check holds already (`_SCREEN_LIGHTS`). Nothing with no
+    calibration, as an absolute luminance is not checked without one. Read by `laid_out`, so a
+    run's start offers it for acceptance (`preflight.laid_out`) and a value set live is warned of
+    where it is set (`taskd.Session._laid_out`). Between trials or before a run, never in a
+    frame."""
+    if calibration is None:
+        return []
+    declared = {param.name: param for param in task.params}
+    chosen = values.get(BETWEEN_TRIALS, declared[BETWEEN_TRIALS].start)
+    if chosen != BETWEEN_GRAY:
+        return []
+    value = values.get(BETWEEN_TRIALS_GRAY, declared[BETWEEN_TRIALS_GRAY].start)
+    findings: list[Finding] = []
+    for end in (value if isinstance(value, tuple) else (value,)):
+        if not (_finite(end) and end >= 0.0):
+            continue  # no luminance: refused as a value of the wrong kind where it is set
+        what = "the trial's screen between trials"
+        # A `Gray` is D65 white at its luminance, as `_lights` reads one for the panel.
+        for finding in _one_color(what, xyY(D65[0], D65[1], float(end)), calibration, [],
+                                  about=f"{what} asking for {Gray(float(end))}"):
+            if not _among(finding, findings):
+                findings.append(finding)
+    return _clips(findings)
 
 
 def _structure_faults(task: Task) -> list[Finding]:
@@ -1257,13 +1348,13 @@ def _meaning_faults(task: Task) -> list[Finding]:
     `declarations.BOUNDED`. A meaning for no setting, an override of nothing, a direction read
     relative to anything on a list of choices, and one read relative to no other setting the task
     declares are refused too."""
-    from wl_xcon.declarations import BOUNDED, COMMON, rewarded_through
+    from wl_xcon.declarations import BOUNDED, COMMON, EVERY_TASKS_MEANINGS, rewarded_through
 
     findings: list[Finding] = []
     declared = {param.name: param for param in task.params}
     for name, param in declared.items():
         own = task.meanings.get(name)
-        meaning = own if own is not None else COMMON.get(name)
+        meaning = own if own is not None else COMMON.get(name, EVERY_TASKS_MEANINGS.get(name))
         if meaning is None:
             findings.append(Finding("undeclared-meaning", (
                 f"setting {name!r} declares no meaning: clear-cut with a direction, expected with "
@@ -3920,6 +4011,324 @@ def _little_time_faults(task: Task, starts: dict) -> list[Finding]:
             for detail, names in said.items()]
 
 
+#: **An answer that can come inside the saccade detector's warm-up** (XC-505; the PI, 2026-11-14,
+#: asked in the UI: "Warn when settings allow it"): a warning in every kind, at load and at the
+#: values set (`laid_out`, so the run's pre-flight and each live change), never a refusal, and
+#: nothing else changes -- the detector stays per trial (S5 §5; `gaze.py`'s docstring).
+ANSWER_INSIDE_WARMUP = "answer-inside-saccade-warmup"
+
+#: **The frame period a check counts a trial's frames by where its caller names none**: the rig
+#: file's own refresh where it names none (`geometry.Rig`'s `refresh_hz` default, the rate `wlx run`
+#: and a no-op display run at), which `tests/test_saccade_warmup.py` holds this equal to; since
+#: build E a session runs at its display's reported mode (`display.Mode.frame_period`), not at a
+#: constant. A session's own (`SessionSpec.frame_period`) is passed where a session judges it: its pre-flight (`preflight.task`, `preflight.laid_out`), its run's
+#: start (`taskd.Session.run`) and each live change (`taskd.Session._layouts`).
+FRAME_PERIOD = 1 / 240
+
+#: The guards the saccade detector decides (`gaze.Tracked.happened`): a state with one, or with a
+#: clock one starts, waits on a saccade.
+_DETECTED = (SaccadeTo, SaccadeOnset)
+
+
+def blind_frames() -> int:
+    """**The frames of a trial before the rig's saccade detector is ready**, one sample a frame:
+    `saccade.Detector` takes its first velocity on the trial's fifth sample, its five-sample
+    window full (`saccade.HALF_WINDOW` either side), and is ready only once it has
+    `Params().warmup_samples` of them, on sample 54 at the defaults; before that it reports no
+    saccade at all. `tests/test_saccade_warmup.py` holds this to the detector itself."""
+    return SaccadeParams().warmup_samples + 2 * SACCADE_HALF_WINDOW
+
+
+def _waits_on_saccade(state: object) -> bool:
+    """Whether `state` has an exit the saccade detector decides (`_DETECTED`), or one timed from it."""
+    for edge in getattr(state, "go", None) or ():
+        guard = getattr(edge, "guard", None)
+        if isinstance(guard, _DETECTED) or (
+                isinstance(guard, After) and isinstance(guard.since, _DETECTED)):
+            return True
+    return False
+
+
+def _whole_frames(seconds: float, frame_period: float) -> int:
+    """The frames a wait of `seconds` takes at least, as the trial loop counts them (`run._Loop`):
+    the first frame whose time since its zero reaches it, to a rounding (0.05 s is 12 frames at
+    240 Hz, never 13 for its floating-point remainder)."""
+    return max(0, math.ceil(round(seconds / frame_period, 6)))
+
+
+def _wait_said(seconds: object, sources: dict[str, tuple], least: float) -> "str | None":
+    """How a sentence names a wait at its least: a setting by name and value, "at its least" where
+    it can be other values; a number as written, where it is above 0; else nothing."""
+    if isinstance(seconds, P):
+        options = _spans(_form(seconds, sources)) or []
+        one = all(low == high for low, high in options) and len({low for low, _ in options}) == 1
+        return f"`{seconds.name}` {least:g} s" + ("" if one else " at its least")
+    return f"a {least:g} s wait as written" if least > 0.0 else None
+
+
+def _step(edge: object, sources: dict[str, tuple],
+          frame_period: float) -> "tuple[int, str | None] | None":
+    """**The fewest frames `edge` can take, from its state's entry to its own**, as the trial loop
+    runs it (`run._Loop.frame`, `_take`), with what it names; `None` where no number says, and for
+    an edge the detector decides. A state entered on frame n is judged from n + 1: a gaze edge or
+    any other the world says (`Entered`, `Exited`, `Onscreen` ...) on that frame at the soonest;
+    a plain `After` of t when n + frames reaches t, at least one frame (its pass, a frame of none,
+    is `_entries`'); a `Hold` of t likewise, its first frame counting; an `After` timed from
+    another guard one frame after that guard at the soonest. **A detected edge** (`SaccadeTo`,
+    `SaccadeOnset`, or an `After` timed from one) fires only once the detector is ready, so what it
+    enters is never inside the warm-up: not followed."""
+    guard = getattr(edge, "guard", None)
+    if isinstance(guard, _DETECTED) or (
+            isinstance(guard, After) and isinstance(guard.since, _DETECTED)):
+        return None
+    if isinstance(guard, (After, Hold)):
+        spans = _spans(_form(guard.seconds, sources))
+        if not spans:
+            return None
+        least = min(low for low, _ in spans)
+        if not math.isfinite(least):
+            return None
+        least = max(least, 0.0)
+        frames = _whole_frames(least, frame_period)
+        said = _wait_said(guard.seconds, sources, least)
+        if isinstance(guard, After) and guard.since is not None:
+            return 1 + frames, said
+        return max(1, frames), said
+    return 1, None
+
+
+def _passes(state: object, sources: dict[str, tuple]) -> "tuple[list, bool]":
+    """**The edges of `state` that can be its pass, and whether one surely is** (TSK-78;
+    `run._Loop.passes`): the loop's pass is the first plain `After` whose seconds are 0 or less on
+    the trial, taken on the frame its state is entered, no other edge judged. Each plain `After`
+    that can be 0 or less can be it, in order, until one that can only be (every value 0 or
+    less): that one surely is, if none before it was, so no later edge is ever judged."""
+    can: list = []
+    for edge in getattr(state, "go", None) or ():
+        guard = getattr(edge, "guard", None)
+        if not (isinstance(guard, After) and guard.since is None):
+            continue
+        spans = _spans(_form(guard.seconds, sources))
+        if not spans:
+            continue
+        if min(low for low, _ in spans) <= 0.0:
+            can.append(edge)
+            if max(high for _, high in spans) <= 0.0:
+                return can, True
+    return can, False
+
+
+def _entries(structure: Trial, sources: dict[str, tuple],
+             frame_period: float) -> "dict[str, tuple[int, list[str]]]":
+    """**The fewest frames from a trial's start to each state's entry, and the waits on the way
+    named** (XC-505), each setting at the least `sources` gives it, a draw at its lowest: a
+    shortest path over the states' edges (`_step`). The start state is entered at frame 0 and
+    judged from frame 1; a state entered on frame n from n + 1. **A state entered by an edge, not
+    by a pass, takes its pass on that frame**, at no frame (`_passes`): where one surely is, it
+    alone leaves; at most one pass a frame, so a state a pass entered, and the start state, judge
+    a zero wait a frame later, as `run._Loop._take` does. An edge no number decides, and one the
+    detector decides, is not followed. Between trials, never in a frame."""
+    states = {state.name: state for state in getattr(structure, "states", None) or ()
+              if isinstance(getattr(state, "name", None), str)}
+    start = getattr(structure, "start", None)
+    if start not in states:
+        return {}
+    # A node is a state and whether it may take its pass: not the start's first frame, nor one a
+    # pass entered.
+    best: dict[tuple[str, bool], int] = {(start, False): 0}
+    came: dict[tuple[str, bool], tuple] = {}
+    queue = [(0, start, False)]
+
+    def reach(node: tuple[str, bool], frames: int, origin: tuple, said) -> None:
+        if frames < best.get(node, math.inf):
+            best[node] = frames
+            came[node] = (origin, said)
+            heapq.heappush(queue, (frames, *node))
+
+    while queue:
+        frames, name, may_pass = heapq.heappop(queue)
+        if best.get((name, may_pass), math.inf) < frames:
+            continue
+        edges = list(getattr(states[name], "go", None) or ())
+        if may_pass:
+            can, surely = _passes(states[name], sources)
+            for edge in can:
+                if isinstance(edge.to, str) and edge.to in states:
+                    seconds = edge.guard.seconds
+                    reach((edge.to, False), frames, (name, may_pass),
+                          _wait_said(seconds, sources, 0.0))
+            if surely:
+                continue
+        for edge in edges:
+            to = getattr(edge, "to", None)
+            if not isinstance(to, str) or to not in states:
+                continue
+            step = _step(edge, sources, frame_period)
+            if step is None:
+                continue
+            took, said = step
+            reach((to, True), frames + took, (name, may_pass), said)
+    found: dict[str, tuple[int, list[str]]] = {}
+    for node, frames in sorted(best.items(), key=lambda item: item[1]):
+        if node[0] in found:
+            continue
+        waits: list[str] = []
+        at = node
+        while at in came:
+            at, said = came[at]
+            if said is not None:
+                waits.append(said)
+        found[node[0]] = (frames, waits[::-1])
+    return found
+
+
+def _early_answers(structure: Trial, sources: dict[str, tuple],
+                   frame_period: float) -> list[tuple[str, str]]:
+    """**Each state waiting on a saccade that a trial can enter before the detector is ready**
+    (XC-505), with its sentence: entered on frame n (`_entries`), it is judged from n + 1, and a
+    saccade there before the detector's `blind_frames()` is never seen, so the state ends on its
+    other exits, the task's error. Warned where n is below `blind_frames()`."""
+    blind = blind_frames()
+    period = frame_period
+    found: list[tuple[str, str]] = []
+    states = [state for state in getattr(structure, "states", None) or ()
+              if isinstance(getattr(state, "name", None), str)]
+    entries = _entries(structure, sources, frame_period)
+    for state in states:
+        if not _waits_on_saccade(state) or state.name not in entries:
+            continue
+        frames, waits = entries[state.name]
+        if frames >= blind:
+            continue
+        # What is missing, a frame more (a wait at its one-frame floor gains a frame less than it
+        # is lengthened by), up to the next millisecond, so the fix said is never short of it.
+        short = math.ceil(round((blind - frames + 1) * period * 1000, 6)) / 1000
+        how = ", ".join([*waits, "a frame for each other step"] if waits else [
+            "a frame for each step"])
+        found.append((state.name, (
+            f"an answer can come {frames * period:.3g} s into a trial, in state {state.name!r}, "
+            f"which waits on a saccade ({how}), but the saccade detector is not ready until "
+            f"frame {blind} of each trial, {blind * period:.3g} s at {1 / period:g} Hz (its "
+            f"warm-up), so an answer that early goes unseen and is scored as the task's error; "
+            f"lengthen the waits before it by {short:g} s or more in all")))
+    return found
+
+
+def _answer_sources(task: Task, values: dict) -> dict[str, tuple]:
+    """**What each setting can hold, for `answers_inside_warmup` at the values set**: the task's
+    starts under its own draws (the plain run's, `_sources`), and over them each of `values` -- a
+    number itself, a `(least, most)` pair a draw's or a staircase's span (`at_values`' reading),
+    anything else itself."""
+    declared = {param.name: param for param in task.params}
+    starts = {param.name: param.start for param in task.params if param.start is not None}
+    plain = Block("session", [Condition("session", {}, target=1)])
+    sources = _sources(task, plain, plain.conditions[0], starts, frozenset(), {}, declared)
+    for name, value in values.items():
+        if isinstance(value, tuple) and len(value) == 2 and all(_finite(v) for v in value):
+            least, most = sorted(float(v) for v in value)
+            sources[name] = (least,) if least == most else (_Spread(least, most),)
+        else:
+            sources[name] = (value,)
+    return sources
+
+
+#: How many of a plan's conditions a load sentence names before it counts the rest.
+_PLACES_NAMED = 3
+
+
+def _places_said(places: "list[tuple[str | None, str]]") -> str:
+    """Where a load sentence holds: "the plain run", and each plan by name with up to
+    `_PLACES_NAMED` of its "block: condition"s, the rest counted."""
+    plain = any(plan is None for plan, _ in places)
+    plans: dict[str, list[str]] = {}
+    for plan, place in places:
+        if plan is not None and place not in plans.setdefault(plan, []):
+            plans[plan].append(place)
+    said = ["the plain run"] if plain else []
+    for plan, named in plans.items():
+        more = len(named) - _PLACES_NAMED
+        listed = ", ".join(named[:_PLACES_NAMED]) + (f" and {more} more" if more > 0 else "")
+        said.append(f"plan {plan!r} ({listed})")
+    return " and ".join(said)
+
+
+def _loaded_answers(task: Task, period: float) -> list[Finding]:
+    """**At load** (`answers_inside_warmup`, no `values`): over the plain run's one block and each
+    plan's blocks, their factorials expanded, each condition's values and draws over the task's
+    starts as `impossible` reads them (`_sources`: a block's draw, a condition's value or its own
+    range, a staircase's levels), each structure a trial of it can play, each special kind's
+    included (`_played_by`'s reading, whatever its percentage); one finding for each state and
+    sentence, naming where it holds (`_places_said`) unless that is everywhere the task can run.
+    A setting with no start that nothing gives is not judged here: a run's pre-flight judges the
+    run's own values (`laid_out`)."""
+    declared = {param.name: param for param in task.params}
+    starts = {param.name: param.start for param in task.params if param.start is not None}
+    specials = _specials_judged(task, starts, "every")
+    blocks: list[tuple[str | None, object]] = [
+        (None, Block("session", [Condition("session", {}, target=1)]))]
+    blocks += [(name, block) for name, plan in task.plans.items()
+               for block in getattr(plan, "blocks", None) or ()]
+    said: dict[tuple[str, str, str], list] = {}
+    judged: set = set()
+    for plan, block in blocks:
+        if not isinstance(block, Block):
+            continue
+        block = expanded(block)
+        for condition in block.conditions if isinstance(block.conditions, list) else ():
+            if not (isinstance(condition, Condition) and isinstance(condition.values, dict)
+                    and isinstance(condition.structure, (str, type(None)))):
+                continue
+            played = condition.structure or task.default
+            names = [played] + ([special.structure for special in specials]
+                                if played == task.default else [])
+            sources = _sources(task, block, condition, starts, frozenset(), {}, declared)
+            judged.add((plan, f"{block.name}: {condition.name}"))
+            for name in dict.fromkeys(names):
+                structure = task.structures.get(name)
+                if not isinstance(structure, Trial):
+                    continue
+                for state, sentence in _early_answers(structure, sources, period):
+                    said.setdefault((name, state, sentence), []).append(
+                        (plan, f"{block.name}: {condition.name}"))
+    # Where it holds is said only where it does not hold everywhere the task can run.
+    each = [(name, Finding(ANSWER_INSIDE_WARMUP, sentence if set(places) >= judged
+                           else f"{sentence} (in {_places_said(places)})",
+                           blocking=False, accepted_in=SESSION_KINDS,
+                           subjects=(f"state {state!r}",)))
+            for (name, state, sentence), places in said.items()]
+    return in_structures(each) if len(task.structures) > 1 else [f for _, f in each]
+
+
+def answers_inside_warmup(task: Task, values: dict | None = None,
+                          frame_period: float | None = None) -> list[Finding]:
+    """**`ANSWER_INSIDE_WARMUP`, wherever the settings let an answer come before the saccade
+    detector is ready** (XC-505; the PI, 2026-11-14, "Warn when settings allow it"): for each
+    structure, each state waiting on a saccade (`SaccadeTo`, `SaccadeOnset`, or a clock one
+    starts) that a trial can enter sooner than `blind_frames()` frames at `frame_period`
+    (`FRAME_PERIOD` where none is named) from its start, every wait on the shortest way there at
+    its value, a draw at its lowest (`_early_answers`). **At load** (`values` `None`;
+    `check_task`): the plain run and every plan's blocks and conditions (`_loaded_answers`).
+    **At the values set** (`laid_out`): `values` over the task's starts and draws, every
+    structure. A warning in every kind; one for each state, named by its structure in a task of
+    several (`in_structures`), its subject the state, so a change that keeps it true is no new
+    warning (`taskd.Session._laid_out`). Between trials, never in a frame."""
+    period = FRAME_PERIOD if frame_period is None else frame_period
+    if not (_finite(period) and period > 0):
+        return []
+    if values is None:
+        return _loaded_answers(task, period)
+    sources = _answer_sources(task, values)
+    each: list[tuple[str, Finding]] = []
+    for name, structure in task.structures.items():
+        if not isinstance(structure, Trial):
+            continue
+        for state, detail in _early_answers(structure, sources, period):
+            each.append((name, Finding(ANSWER_INSIDE_WARMUP, detail, blocking=False,
+                                       accepted_in=SESSION_KINDS,
+                                       subjects=(f"state {state!r}",))))
+    return in_structures(each) if len(task.structures) > 1 else [f for _, f in each]
+
+
 def _head_faults(task: Task, deployment: "Deployment | None") -> list[Finding]:
     """A task that needs a fixed head, in any session not declared head-fixed (`RIG_FIXED`; engine
     spec §20.1; STE-25), is **a warning, not a refusal** (the PI, 2026-10-11: "in general, I think
@@ -4147,6 +4556,18 @@ def _framework_codes(trial: Trial, allocation: Allocation) -> list[Finding]:
     ]
 
 
+#: **Every light a trial puts on the whole screen**, each held alike (declared, an absolute light,
+#: readable, within the panel): its backgrounds and what it shows between trials (`Trial.between`;
+#: DISP-35, the PI's "A setting per task" of 2026-11-21). The backgrounds alone are what a contrast
+#: or a cone color is relative to (`_backgrounds`); the screen between trials is no stimulus's.
+_SCREEN_LIGHTS = ("background", "background_left", "background_right", "between")
+
+
+def _light_named(attr: str) -> str:
+    """One of `_SCREEN_LIGHTS` as a finding names it, after "the trial's"."""
+    return "screen between trials" if attr == "between" else attr.replace("_", " ")
+
+
 def _iter_param_refs(value: object) -> list[P]:
     """Every parameter reference anywhere inside a value.
 
@@ -4193,13 +4614,13 @@ def _undeclared_parameters(trial: Trial) -> list[Finding]:
                         f"{ref.name!r}, which the task does not declare",
                     )
                 )
-    for attr in ("background", "background_left", "background_right"):
+    for attr in _SCREEN_LIGHTS:
         for ref in _iter_param_refs(getattr(trial, attr)):
             if ref.name not in declared:
                 findings.append(
                     Finding(
                         "undeclared-parameter",
-                        f"the trial's {attr.replace('_', ' ')} references parameter "
+                        f"the trial's {_light_named(attr)} references parameter "
                         f"{ref.name!r}, which the task does not declare",
                     )
                 )
@@ -5283,8 +5704,8 @@ def _colors(trial: Trial, params: dict[str, Param]):
                                         getattr(part, attr, None))
         else:
             yield from each(f"{what}{chosen}", getattr(looks, "color", None))
-    for attr in ("background", "background_left", "background_right"):
-        yield from each(f"the trial's {attr.replace('_', ' ')}", getattr(trial, attr))
+    for attr in _SCREEN_LIGHTS:
+        yield from each(f"the trial's {_light_named(attr)}", getattr(trial, attr))
 
 
 def _color_faults(trial: Trial, panel: Calibration | None) -> list[Finding]:
@@ -5588,7 +6009,7 @@ def _desaturated_range(colorset, panel: Calibration, values: list[float], names:
 #: the luminance, holding both objects (`_shows`, `reachable_top`): at most `_SHOWN_KEPT`, the oldest
 #: forgotten first. `photometry.realize` is pure, and a set and a calibration are frozen, so a probe
 #: asked again answers as it did; the layout checks ask the same probes for every structure, block and
-#: draft (XC-559: a draft's judge spent most of its time in them). Holds a yes or a no, never what
+#: draft (XC-595: a draft's judge spent most of its time in them). Holds a yes or a no, never what
 #: `realize` returns, so no probe fills `photometry.realized`'s store.
 _SHOWN: dict = {}
 #: An engineering default, not a measurement: room for every set, panel and probed luminance of a
@@ -6238,7 +6659,7 @@ def _parameter_lights(trial: Trial, params: dict[str, Param]) -> list[str]:
 
     for looks in _appearances(trial):
         walk(_lit(looks), frozenset())
-    for attr in ("background", "background_left", "background_right"):
+    for attr in _SCREEN_LIGHTS:
         walk(getattr(trial, attr), frozenset())
     for _, action in actions_of(trial):
         if isinstance(action, Show):
@@ -6499,11 +6920,11 @@ def _light_faults(trial: Trial) -> list[Finding]:
             f"{what} is parameter {name!r}, which offers no choices, so its light cannot be "
             f"read; a light written as a parameter offers its lights as choices"))
 
-    for attr in ("background", "background_left", "background_right"):
+    for attr in _SCREEN_LIGHTS:
         try:
             _options(getattr(trial, attr), params)
         except _Unbounded as unbounded:
-            unread(f"the trial's {attr.replace('_', ' ')}", unbounded.args[0])
+            unread(f"the trial's {_light_named(attr)}", unbounded.args[0])
     for looks in _appearances(trial):
         what = kind_words(looks)
         # Only an `Outline` has a color to read: one of another kind is `_block_faults`' to
@@ -6776,9 +7197,11 @@ def _block_faults(trial: Trial) -> list[Finding]:
         elif isinstance(action, Update) and "looks" in action.changes():
             shown(f"{action.stimulus!r}'s appearance", action.looks)
     blocks = [part for looks in _appearances(trial) for part in _parts(looks, params)]
-    for attr in ("background", "background_left", "background_right"):
+    for attr in _SCREEN_LIGHTS:
         blocks += _parts(getattr(trial, attr), params)
-        kind(f"the trial's {attr.replace('_', ' ')}", getattr(trial, attr), absolute,
+        kind(f"the trial's {_light_named(attr)}", getattr(trial, attr), absolute,
+             "an absolute light, Gray or xyY: the whole screen with nothing on it"
+             if attr == "between" else
              "an absolute light, Gray or xyY: what a contrast or a cone color is relative to")
     for part in blocks:
         name = type(part).__name__

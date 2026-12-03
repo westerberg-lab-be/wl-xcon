@@ -28,7 +28,7 @@ structures, each of the three blocks' and conditions' values, and each draft. Th
 and read only frozen objects, so each is now asked once and kept, bounded (`check._SHOWN`,
 `check._CHECKED`); and the layout at the values in force is made at the run's first boundary
 (`first.csv`), so no judge makes it. No judgment moved: the judge's tests, the cross-check against a
-real change among them, pass unchanged. (XC-559 had suspected `laid_out` reading unset settings over
+real change among them, pass unchanged. (XC-595 had suspected `laid_out` reading unset settings over
 their declared ranges; the profile did not bear that out.)
 
 **What was timed.**
@@ -78,7 +78,7 @@ A draft judged in a pause adds about 0.04 to 0.05 s to a press's wait there (p99
 direct, 0.036 s stereoscope). A press drained in a pass is acted on in that pass before any judge,
 judging or not (`tests/test_taskd_judge.py`); the judge delays the next pass.
 
-**What is left** (backlog XC-559): `check.check` run whole on each of the five structures at each of
+**What is left** (backlog XC-595): `check.check` run whole on each of the five structures at each of
 the three blocks' values, every structure declaring every setting, so every new draft checks all
 fifteen anew; a profile puts most of the time above in them.
 

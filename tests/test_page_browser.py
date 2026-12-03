@@ -53,7 +53,7 @@ from wl_xcon.warnlist import HEAD_FREE  # noqa: E402
 from wl_xcon.serve import (  # noqa: E402
     GazeRelease, GazeReport, Hub, Remote, Server, _PageServer, make_handler, tls_context,
 )
-from wl_xcon.task import Disc, Outcome, Stimulus, Trial  # noqa: E402
+from wl_xcon.task import EVERY_TASKS, Disc, Outcome, Stimulus, Trial  # noqa: E402
 
 TOKEN = "t0ken-for-tests"
 #: Housekeeping, not measurements: how long a wait may take before the test fails.
@@ -1308,7 +1308,7 @@ def test_a_member_opens_a_session_for_a_kind_and_accepts_the_warning_the_dialog_
     )))
     page.wait_for_selector('#dn-warnings [data-warn="default calibration"]', state="attached")
     page.click('[data-cmd="new"]')
-    page.select_option("#dn-subject", "A")
+    page.check(_ANIMAL.format("A"))
     page.select_option("#dn-deployment", "rig_fixed")
     page.select_option("#dn-kind", "training")
     page.fill("#dn-id", "s-1")
@@ -1326,9 +1326,20 @@ def _opens(rig) -> list:
     return [seen for seen in rig.dispatch.seen if isinstance(seen, OpenSession)]
 
 
+#: **The New session dialog's radio for one animal**, by its folder (the rig readings review, I1).
+_ANIMAL = '#dn-subject input[type="radio"][value="{}"]'
+
+#: The dialog's animal chosen, its folder or "" while none is, and whether every animal is locked.
+_ANIMAL_STATE = """() => {
+  const radios = Array.from(document.querySelectorAll('#dn-subject input[type="radio"]'));
+  const chosen = radios.find((radio) => radio.checked);
+  return [chosen ? chosen.value : '', radios.length > 0 && radios.every((radio) => radio.disabled)];
+}"""
+
+
 def _fill_open(page) -> None:
     page.click('[data-cmd="new"]')
-    page.select_option("#dn-subject", "A")
+    page.check(_ANIMAL.format("A"))
     page.select_option("#dn-deployment", "rig_fixed")
     page.select_option("#dn-kind", "training")
     page.fill("#dn-id", "s-1")
@@ -1377,6 +1388,36 @@ def test_the_new_session_dialog_scrolls_to_its_button_in_a_short_window(rig):
     assert taller, "the dialog must be taller than the window for this to test scrolling"
     page.click("#dn-ok")  # Playwright scrolls the button into view first
     rig.wait_for(lambda: _opens(rig))
+
+
+def test_the_dialogs_animals_are_radios_a_keyboard_chooses_and_a_frame_keeps_the_choice(rig):
+    """The rig readings review, I1: the New session dialog's animals are radios, every name whole.
+    Opened, the dialog focuses the first animal, none chosen; the arrow keys choose; a frame that
+    re-renders the animals (a Nickname added) keeps the one chosen, and its focus; the open sends
+    its folder."""
+    page = rig.browser_page()
+    _sign_in(page)
+    rig.hub.offer(idle(animals=("A", "B")))
+    page.wait_for_selector(_ANIMAL.format("B"), state="attached")
+    page.click('[data-cmd="new"]')
+    focused = "document.activeElement.matches('#dn-subject input') && document.activeElement.value"
+    assert page.evaluate(focused) == "A" and page.evaluate(_ANIMAL_STATE) == ["", False]
+    page.keyboard.press("ArrowDown")
+    assert page.evaluate(_ANIMAL_STATE) == ["B", False]
+    rig.hub.offer(idle(animals=("A", "B"), nicknames=(("B", "Bea"),)))
+    page.locator("#dn-subject", has_text="b (Bea)").wait_for()
+    assert page.evaluate(_ANIMAL_STATE) == ["B", False] and page.evaluate(focused) == "B"
+    # Its radios and checkboxes in the page's accent, as its *open session* button, in both themes.
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        assert page.evaluate(_UNACCENTED) == [], scheme
+    page.select_option("#dn-deployment", "rig_fixed")
+    page.select_option("#dn-kind", "training")
+    page.fill("#dn-id", "s-1")
+    page.fill("#dn-left", "07:30")
+    page.click("#dn-ok")
+    rig.wait_for(lambda: _opens(rig))
+    assert _opens(rig)[0].animal == "B"
 
 
 # --- Plans (engine build C2b) ----------------------------------------------------------------
@@ -3189,7 +3230,7 @@ def test_a_demo_services_dialog_fills_now_offers_reference_and_opens_a_demo(demo
     stamps = {time.strftime("demo-%Y%m%d-%H%M%S", time.localtime(at))
               for at in range(math.floor(before), math.ceil(after) + 1)}
     assert given in stamps
-    assert page.input_value("#dn-subject") == "REFERENCE"
+    assert page.evaluate(_ANIMAL_STATE) == ["REFERENCE", True], "chosen, and fixed"
     # Edited, a fill is the person's: the dialog reopened keeps it, and refills one cleared.
     page.fill("#dn-id", given + "b")
     page.fill("#dn-left", "")
@@ -3216,13 +3257,13 @@ def test_the_rig_pages_demo_box_locks_reference_fills_now_and_opens_a_demo(demo_
     demo_box.hub.offer(idle(gaze=True, animals=("A", "REFERENCE")))
     page.goto(demo_box.url)
     page.click('[data-cmd="new"]')
-    assert page.input_value("#dn-subject") == "" and page.input_value("#dn-id") == ""
+    assert page.evaluate(_ANIMAL_STATE) == ["", False] and page.input_value("#dn-id") == ""
     page.check("#dn-demo-box")
-    assert page.input_value("#dn-subject") == "REFERENCE" and page.is_disabled("#dn-subject")
+    assert page.evaluate(_ANIMAL_STATE) == ["REFERENCE", True]
     assert re.fullmatch(r"demo-\d{8}-\d{6}", page.input_value("#dn-id"))
     assert re.fullmatch(r"\d{2}:\d{2}", page.input_value("#dn-left"))
     page.uncheck("#dn-demo-box")
-    assert not page.is_disabled("#dn-subject")
+    assert page.evaluate(_ANIMAL_STATE) == ["REFERENCE", False], "the person's again"
     assert page.input_value("#dn-id") == "" and page.input_value("#dn-left") == ""
     page.check("#dn-demo-box")
     page.select_option("#dn-deployment", "rig_fixed")
@@ -4165,6 +4206,87 @@ def test_no_text_passes_its_box_at_three_widths(rig, tmp_path):
             assert page.evaluate(_EDITOR_OVERRUNS, root) == [], (tab, width, "open")
             assert page.evaluate(_LINE_OVERRUNS, root) == [], (tab, width, "after")
 
+
+def _between_frame(tmp_path, own: bool):
+    """**The fixation detection task's own rows** (`Session.parameters`), every task's two for the
+    screen between trials among them (DISP-35); with `own`, its words as a task declaring
+    `Trial.between` offers them, the longest: *background*, *task's own*, *gray*."""
+    import _sessions
+    from wl_xcon.dio import Simulated as Card
+    from wl_xcon.link import ParamRow
+    from wl_xcon.taskd import Session, SessionSpec
+    from wl_xcon.welfare import Deployment, Simulated as Pump
+
+    spec = SessionSpec(
+        task="tasks/fixation_detection.py", allocation="tasks/allocation.py", root=tmp_path,
+        session_id="2027-01-14_01", subject="A", trials=1, frame_period=1 / 240, seed=1,
+        values={"between_trials": "background", "between_trials_gray": 0.0},
+        bounds=_sessions.bounds(), already_delivered_today=0.0, deployment=Deployment.RIG_FIXED,
+        geometry=DIRECT, session_kind="training", calibration=SRGB)
+    session = Session(spec, card=Card(), pump=Pump())
+    rows = {row[0]: ParamRow.of(*row) for row in session.parameters}
+    if own:
+        rows["between_trials"] = dataclasses.replace(
+            rows["between_trials"], choices=("background", "task's own", "gray"),
+            value="task's own")
+        rows["between_trials_gray"] = dataclasses.replace(rows["between_trials_gray"], value=12.5)
+    return frame(params=tuple(rows.values()))
+
+
+@pytest.mark.parametrize("own", [False, True], ids=["declares-nothing", "declares-its-own"])
+def test_the_screen_between_trials_boxes_are_every_tasks_and_no_text_passes_them(rig, tmp_path,
+                                                                                  own):
+    """**Every task's console has its boxes for the screen between trials** (DISP-35; the PI,
+    2026-11-21): on the fixation detection task, which declares nothing of it, *Between trials*,
+    what it shows as segments -- *background* and *gray*, and *task's own* where a task declares
+    one -- and *Gray between trials*, its gray's luminance in cd/m², both in the Stimuli section,
+    each line's plain name whole. **No text passes its line, its box or the editor**
+    (`_LINE_OVERRUNS`, `_EDITOR_OVERRUNS`; the PI, 2026-11-20: "i hate unpolished elements") at
+    1024, 1280 and 1440 wide, every *more* closed and open. With `WLX_SHOTS` set, each width's tab
+    is saved there as a PNG, each box open in turn. Through the wire, in a real browser: run with
+    `WLX_BROWSER=webkit` too, for Safari."""
+    import os
+    from pathlib import Path
+
+    from _browser import ENGINE
+    from wl_xcon.link import decode, encode
+
+    rig.hub.offer(decode(encode(_between_frame(tmp_path, own))))
+    page = rig.browser_page()
+    page.click('label[for="t-task"]')
+    names = ("between_trials", "between_trials_gray")
+    for name in names:
+        page.wait_for_selector(_b(name), state="attached")
+    assert page.eval_on_selector_all(
+        '#params > .summary .ssec[data-section="Stimuli"] .line[data-open]',
+        "lines => lines.map((line) => line.getAttribute('data-open'))") == list(names)
+    _open(page, "between_trials")
+    page.wait_for_selector(_b("between_trials"), state="visible")
+    words = ["background", "task's own", "gray"] if own else ["background", "gray"]
+    assert page.evaluate(
+        "(box) => Array.from(document.querySelectorAll(box + ' [data-choices=\"between_trials\"] "
+        ".ch')).map((s) => s.getAttribute('data-choice'))", _b("between_trials")) == words
+    _open(page, "between_trials_gray")
+    assert page.locator(f'{_b("between_trials_gray")} input[data-param="between_trials_gray"]'
+                        ).count() == 1
+    shots = os.environ.get("WLX_SHOTS")
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": LAPTOP_H})
+        assert page.evaluate(_LINE_OVERRUNS, "#params") == [], width
+        cut = page.eval_on_selector_all("#params > .summary .line > .ln", """names => names.filter(
+            (name) => name.scrollWidth > name.clientWidth + 0.5).map((name) => name.textContent)""")
+        assert cut == [], (width, cut)
+        for opened in (False, True):
+            page.evaluate("(open) => document.querySelectorAll('#params > .editing details')"
+                          ".forEach((d) => { d.open = open; })", opened)
+            assert page.evaluate(_EDITOR_OVERRUNS, "#params") == [], (width, opened)
+        if shots:
+            Path(shots).mkdir(parents=True, exist_ok=True)
+            for name in names:
+                _open(page, name)
+                page.locator("#params").screenshot(path=str(
+                    Path(shots) / f"task-7b-{ENGINE}-{'own' if own else 'nothing'}-{width}-"
+                                  f"{name}.png"))
 
 def test_an_open_more_stays_open_across_a_frame(rig):
     """The console interface rework's Task 5: a box's *more* a person opened stays open when a
@@ -7589,6 +7711,11 @@ def test_every_popout_line_opens_a_drawing_but_the_ceilings(rig, tmp_path):
             assert line["hidden"], line
             continue
         assert not line["hidden"] and line["for"] == line["name"], line
+        if line["name"] in EVERY_TASKS:
+            # The screen between trials' two, every task's own, which no structure places and so
+            # no drawing draws yet (XC-606): their pane says so.
+            assert line["none"] == ["no drawing for this setting yet"], line
+            continue
         assert line["none"] == [] and line["figures"], line
         assert all(height > 0 for _, height in line["figures"]), line
     names = {line["name"] for line in opened if not line["newcolor"]}
@@ -8573,8 +8700,10 @@ def test_the_screen_draws_the_panel_in_cm_with_each_circle_its_own(rig, tmp_path
     assert len(drawn["eyes"]) == 1, drawn["eyes"]
     (eye,) = drawn["eyes"]
     assert eye["eye"] == "both"
-    assert eye["panel"]["w"] / eye["s"] == pytest.approx(vp.width_px * vp.pitch_cm[0], abs=1e-6)
-    assert eye["panel"]["h"] / eye["s"] == pytest.approx(vp.height_px * vp.pitch_cm[1], abs=1e-6)
+    # The panel's size as the browser reads it back is single precision: the PG32UCDM3's
+    # 39.473 cm height reads 39.4729985 at 57 cm, 1.5e-6 off.
+    assert eye["panel"]["w"] / eye["s"] == pytest.approx(vp.width_px * vp.pitch_cm[0], abs=1e-5)
+    assert eye["panel"]["h"] / eye["s"] == pytest.approx(vp.height_px * vp.pitch_cm[1], abs=1e-5)
     places = [on_circle_deg(0.0, 0.0, 8.0, 0.0 + 360.0 * i / 4) for i in range(4)]
     want = {("ring", None): (0.0, 0.0, 8.0), ("window", None): (0.0, 0.0, 1.5),
             ("look", None): (0.0, 0.0, 0.15)}
@@ -11316,7 +11445,7 @@ _PLACED_SENTENCE = """(box) => {
 
 @pytest.mark.parametrize("size", tuple((width, LAPTOP_H) for width in WIDTHS) + ((390, 844),))
 def test_the_target_position_box_reads_cleanly(rig, tmp_path, size):
-    """The drawings' try-out revision's Task 8 (the controller's polish items b and c, XC-565):
+    """The drawings' try-out revision's Task 8 (the controller's polish items b and c, XC-601):
     **"Target position"'s box reads as one sentence**, beside the pane at the laptop widths and
     alone at a phone's. At "any", "The target at [any|chosen] position", on one row, the position's
     field not shown: each trial draws where the target is, so no value stands there as if it
@@ -11504,7 +11633,7 @@ def test_runtimes_screen_words_keep_the_pages_padding(rig, tmp_path, size):
 
 @pytest.mark.parametrize("size", [(390, 844), (1024, 800)])
 def test_the_plan_picker_is_never_cut(rig, tmp_path, size):
-    """The whole-build review's M4 (XC-567): **the Runtime plan picker's words are never cut**, at
+    """The whole-build review's M4 (XC-603): **the Runtime plan picker's words are never cut**, at
     a phone's width and a laptop's: its options are short ("plain run", "plan training"), the plain
     run's sentence its option's title (`web.PLAIN_RUN`), so the select is as wide as its widest
     option needs."""
@@ -11591,3 +11720,170 @@ def test_the_bars_end_stays_together_at_its_right(rig, tmp_path, size):
     }""")
     assert seen["rows"] < 4 and seen["order"], seen
     assert 0 <= seen["gap"] < 2, seen
+
+
+# --- the rig readings build's Task 4: the animal's ID and Nickname on the console -------------
+
+#: **The longest names an animal can have** (the rig readings design §4.2, "Polish"): a folder of
+#: 64 letters, the most `service._NAME` takes, whose ID is the same 64 lowercased; and a Nickname of
+#: 64 characters with spaces, `animals.NICKNAME_MAX_LEN`.
+LONGEST_FOLDER = ("Ziggy" + "Stardust" * 8)[:64]
+LONGEST_NICKNAME = ("Ziggy Stardust and the Spiders from Mars, " * 2)[:63] + "Z"
+
+#: **What a long name cuts or overlaps, measured**, for each container a selector names: every
+#: shown descendant whose right edge passes the container's, every element whose content is wider
+#: than it is (a field's own text excepted, which scrolls inside it), every element showing one of
+#: `names` with `text-overflow: ellipsis`, a container past the window's right edge, and the page
+#: scrolling across. Each found as `container: tag.class (why)`.
+_NAME_OVERRUNS = """([roots, names]) => {
+  const found = [];
+  const say = (root, node) => root + ': ' + node.tagName.toLowerCase() + '.' +
+    (node.getAttribute('class') || '').split(' ').join('.');
+  for (const root of roots) {
+    const box = document.querySelector(root);
+    if (box === null) { found.push(root + ': not on the page'); continue; }
+    const edge = box.getBoundingClientRect();
+    if (edge.width === 0) { found.push(root + ': not shown'); continue; }
+    if (edge.right > window.innerWidth + 0.5) { found.push(root + ': past the window'); }
+    for (const node of [box, ...box.querySelectorAll('*')]) {
+      const rect = node.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) { continue; }
+      if (node !== box && rect.right > edge.right + 0.5) {
+        found.push(say(root, node) + ' (right edge ' + Math.round(rect.right - edge.right) + ' px past)');
+      }
+      const style = getComputedStyle(node);
+      if (names.some((name) => node.textContent.includes(name)) && style.textOverflow === 'ellipsis') {
+        found.push(say(root, node) + ' (an ellipsis on a name)');
+      }
+      if (node instanceof SVGElement || ['INPUT', 'SELECT', 'TEXTAREA', 'OPTION'].includes(node.tagName)) { continue; }
+      if (node.clientWidth > 0 && node.scrollWidth > node.clientWidth + 1) {
+        found.push(say(root, node) + ' (' + node.scrollWidth + ' px of content in ' + node.clientWidth + ')');
+      }
+    }
+  }
+  if (document.documentElement.scrollWidth > window.innerWidth) { found.push('the page scrolls across'); }
+  return found;
+}"""
+
+#: Each pair of the head's cells that overlap, by their boxes.
+_HEAD_OVERLAPS = """() => {
+  const cells = Array.from(document.querySelectorAll('#head-id > span'));
+  const found = [];
+  for (let i = 0; i < cells.length; i++) {
+    for (let j = i + 1; j < cells.length; j++) {
+      const a = cells[i].getBoundingClientRect(), b = cells[j].getBoundingClientRect();
+      if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) {
+        found.push(cells[i].textContent.slice(0, 20) + ' / ' + cells[j].textContent.slice(0, 20));
+      }
+    }
+  }
+  return found;
+}"""
+
+#: **The dialog's chosen animal, as shown**: its label's text, and whether the label lies inside
+#: the dialog. Its label is an ordinary element since the rig readings review's I1, so
+#: `_NAME_OVERRUNS` measures it as it measures every other name; a native select's face it could not.
+_CHOSEN_SHOWN = """() => {
+  const label = document.querySelector('#dn-subject input:checked').closest('label');
+  const box = label.getBoundingClientRect();
+  const dialog = document.querySelector('#dlg-new .dialog').getBoundingClientRect();
+  return [label.textContent, box.width > 0 && box.left >= dialog.left - 0.5 &&
+          box.right <= dialog.right + 0.5];
+}"""
+
+
+#: **Each command-line flag shown in the New session dialog, and those broken across lines**: a
+#: line breaks after a hyphen, and the demo line's note read "under --" over "subjects" (the rig
+#: readings review's fixes). Measured on the text itself, by a range over each flag, whatever holds
+#: it: `[flags shown, flags whose characters lie on more than one line]`.
+_FLAGS_BROKEN = """() => {
+  const walker = document.createTreeWalker(document.querySelector('#dlg-new .dialog'), NodeFilter.SHOW_TEXT);
+  const broken = [];
+  let flags = 0;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    for (const match of node.textContent.matchAll(/--[A-Za-z][A-Za-z0-9-]*/g)) {
+      const range = document.createRange();
+      range.setStart(node, match.index);
+      range.setEnd(node, match.index + match[0].length);
+      const tops = new Set(Array.from(range.getClientRects()).filter((r) => r.width > 0).map((r) => Math.round(r.top)));
+      if (tops.size === 0) { continue; }
+      flags += 1;
+      if (tops.size > 1) { broken.push(match[0]); }
+    }
+  }
+  return [flags, broken];
+}"""
+
+#: Each of the New session dialog's radios and checkboxes not in the page's accent, the color of
+#: its *open session* button (the rig readings review's fixes).
+_UNACCENTED = """() => {
+  const accent = getComputedStyle(document.querySelector('#dn-ok')).backgroundColor;
+  return Array.from(document.querySelectorAll('#dlg-new input[type="radio"], #dlg-new input[type="checkbox"]'))
+    .filter((input) => getComputedStyle(input).accentColor !== accent)
+    .map((input) => (input.id || input.value) + ': ' + getComputedStyle(input).accentColor + ' not ' + accent);
+}"""
+
+
+def _named_frames():
+    """The longest names on a running frame, a closed summary, a stranded animal's idle frame and
+    an idle frame whose New session dialog can open, each through the wire."""
+    from wl_xcon.link import Stranded, decode, encode
+
+    named = dict(subject=LONGEST_FOLDER, nickname=LONGEST_NICKNAME)
+    offered = dict(animals=(LONGEST_FOLDER, "nala"), nicknames=((LONGEST_FOLDER, LONGEST_NICKNAME),))
+    closed = frame(phase="closed", stop_kind="operator", service=True, **named)
+    stranded = (Stranded("2027-01-13_01", LONGEST_FOLDER, 1_700_000_000.0, resumable=True),)
+    return tuple(decode(encode(made)) for made in (
+        frame(**named), idle(closed=closed), idle(stranded=stranded, **offered), idle(**offered)))
+
+
+def test_the_longest_names_are_never_cut_or_overlapping(rig):
+    """The rig readings design §4.2, "Polish" (the PI: "i hate unpolished elements"): with the
+    longest names an animal can have, a 64-letter folder and a 64-character Nickname, no text is cut
+    or overlaps and no name takes an ellipsis, at 1024, 1280 and 1440 wide: the head and the
+    Configuration pane of a running session, a closed summary's pill, and with no session open the
+    stranded banner, the Setup tab, *wl-works sees* (the ID, `subject`) and the New session dialog,
+    the long animal chosen; the head's cells overlap no other, and the dialog's chosen animal is
+    shown whole, inside the dialog (its radio's label, since the review's I1). Through the wire, in a real browser: run with `WLX_BROWSER=webkit` too, for
+    Safari."""
+    shown = f"{LONGEST_FOLDER.lower()} ({LONGEST_NICKNAME})"
+    names = [LONGEST_FOLDER.lower(), LONGEST_NICKNAME]
+    running, closed, stranded, offered = _named_frames()
+    page = rig.browser_page()
+    _sign_in(page)
+
+    def measured(roots, *checks):
+        for width in WIDTHS:
+            page.set_viewport_size({"width": width, "height": LAPTOP_H})
+            assert page.evaluate(_NAME_OVERRUNS, [list(roots), names]) == [], (roots, width)
+            for check, expected in checks:
+                assert page.evaluate(check) == expected, (roots, width, check[:40])
+
+    rig.hub.offer(running)
+    page.locator("#head-id", has_text=shown).wait_for()
+    animal = page.locator("#head-id > span", has_text="Animal").locator(".v")
+    assert animal.text_content() == shown, "the Animal cell, whole"
+    measured((".session > .head",), (_HEAD_OVERLAPS, []))
+    page.click('label[for="t-setup"]')
+    assert page.locator("#setup dd", has_text=LONGEST_NICKNAME).count() == 1
+    measured(("#setup", ".session > .head"))
+
+    rig.hub.offer(closed)
+    page.click('label[for="t-end"]')
+    page.locator("#end-actions", has_text=shown).wait_for()
+    measured(("#tp-end > .panel > .top",))
+
+    rig.hub.offer(stranded)
+    page.locator("#banners", has_text=f"{shown} left its cage").wait_for()
+    page.click('label[for="t-setup"]')
+    measured(("#banners", "#setup"))
+    page.click('label[for="t-runtime"]')
+    measured(("#banners", "#rt-health"))
+
+    rig.hub.offer(offered)
+    page.locator("#banners", has_text="no session open").wait_for()
+    page.click('[data-cmd="new"]')
+    page.check(_ANIMAL.format(LONGEST_FOLDER))
+    # The note under the demo box names `--demo-root` and `--subjects`: each kept on one line.
+    measured(("#dlg-new", "#dlg-new .dialog", "#dn-subject"), (_CHOSEN_SHOWN, [shown, True]),
+             (_FLAGS_BROKEN, [2, []]))

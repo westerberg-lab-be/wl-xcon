@@ -309,36 +309,40 @@ def _written(value: object) -> object:
 _UNREADABLE = (KeyError, TypeError, ValueError, IndexError, ArithmeticError)
 
 
-def _light_xy(looks, values: dict, calibration) -> "list[float] | None":
-    """**The CIE 1931 `[x, y]` of the light a look is drawn in, where a color set's light draws it**
-    (`photometry.ColorSetLight`; its `light_xy`, accepted by wl-preproc 2026-11-18): a sized look's
-    `color` (`Disc`, `Square`, `Cross`, `Polygon`) or a `Look`'s flat fill's, bound from `values`,
-    at its saturation and after any move into the gamut (`photometry.colorset_xy`); `None` for
-    any other look or light, with no calibration, and where it cannot be read."""
+def _light(looks, values: dict, calibration) -> "tuple[list[float] | None, list[float] | None]":
+    """**The light a look is drawn in, where a color set's light draws it**
+    (`photometry.ColorSetLight`): `(light_xy, light_xyz_cd_m2)`, its CIE 1931 `[x, y]` (accepted
+    by wl-preproc 2026-11-18) and its CIE 1931 XYZ in cd/m² (XC-562; accepted by wl-preproc's
+    requester 2026-11-28), the `color` of a named look drawn as one flat light (`task.FLAT_LOOKS`:
+    `Disc`, `Square`, `Cross`, `Polygon`, and since XC-565 a `Bar` and a ring, an `Annulus`) or a
+    `Look`'s flat fill's, bound from `values`, at its saturation and after any move into the gamut,
+    **both from the one computation the rig draws it with** (`photometry.colorset_light`, whose XYZ
+    `colorset_xyz` gives `screen`), never a second; `(None, None)` for any other look or light,
+    with no calibration, and where it cannot be read, so each is null exactly where the other is."""
     from wl_xcon.look import Flat, Look
-    from wl_xcon.photometry import ColorSetLight, colorset_xy
-    from wl_xcon.task import SIZED_LOOKS, P
+    from wl_xcon.photometry import ColorSetLight, colorset_light
+    from wl_xcon.task import FLAT_LOOKS, P
 
     def value(field):
         return values.get(field.name) if isinstance(field, P) else field
 
     looks = value(looks)
-    if isinstance(looks, SIZED_LOOKS):
+    if isinstance(looks, FLAT_LOOKS):
         light = value(looks.color)
     elif isinstance(looks, Look) and isinstance(looks.fill, Flat):
         light = value(looks.fill.color)
     else:
-        return None
+        return None, None
     if not isinstance(light, ColorSetLight) or calibration is None:
-        return None
+        return None, None
     try:
         bound = ColorSetLight(light.colorset, light.color, fraction=value(light.fraction),
                               luminance=value(light.luminance),
                               saturation=value(light.saturation))
-        (x, y), _ = colorset_xy(bound, calibration)
+        (x, y), xyz = colorset_light(bound, calibration)
     except _UNREADABLE:
-        return None
-    return [float(x) + 0.0, float(y) + 0.0]
+        return None, None
+    return [float(x) + 0.0, float(y) + 0.0], [float(v) + 0.0 for v in xyz]
 
 
 def _stimuli(placed: tuple, values: dict, windows: tuple = (), calibration=None) -> list[dict]:
@@ -378,11 +382,21 @@ def _stimuli(placed: tuple, values: dict, windows: tuple = (), calibration=None)
     **And the light each look is drawn in** (the PI's CAM16-UCS answer of 2026-11-18; accepted by
     wl-preproc 2026-11-18 as named): every entry's and each of an array's `objects`' `light_xy`,
     the CIE 1931 `[x, y]` of the light, where a color set's light draws it (`ColorSetLight`), after
-    its saturation and any move into the gamut its realization made (`_light_xy`,
+    its saturation and any move into the gamut its realization made (`_light`,
     `photometry.colorset_xy`) on `calibration`, the run's; null for an array's own entry (its
     objects carry theirs), for a look in no color set's light, and where it cannot be read; the key
     always written. A reader's light at any saturation: `u = (x/y, 1, (1 − x − y)/y)`, `L =
-    fraction × luminance`, `XYZ = u × L / (macaque_row · u)`.
+    fraction × luminance`, `XYZ = u × L / (macaque_row · u)`. **Since 2026-11-29 (XC-562), every
+    `stimuli[]` and `objects[]` entry of a trial line that writes `light_xy`, an eye's own included,
+    also writes `light_xyz_cd_m2`, the CIE 1931 XYZ in cd/m² the rig drew that look's light with,
+    null exactly where `light_xy` is null** (the shape wl-preproc's requester accepted 2026-11-28):
+    three floats from the one computation `screen` draws with (`photometry.colorset_light`), so a
+    reader needs no rule for it. Its Y is CIE luminance; the look's macaque luminance is
+    `macaque_row · XYZ`, and the two agree only at D65's chromaticity. **Since 2026-12-01
+    (XC-565), a ring (`Annulus`) and a `Bar` drawn in a color set's light write `light_xy` and
+    `light_xyz_cd_m2` as every other look drawn as one flat light does, where both were null
+    before; a ring or a bar in a fixed color, no color set's light, still writes both null**
+    (`task.FLAT_LOOKS`; the pop-out's fixation ring at the go among them).
 
     **Never raises on a position** (the review's I1): one naming a setting with no value, or one
     that cannot be read, is written null with why in `unresolved` (null when everything resolved),
@@ -479,7 +493,8 @@ def _stimuli(placed: tuple, values: dict, windows: tuple = (), calibration=None)
                             object_entry["drawn"] = (None if shown is None
                                                      else not isinstance(shown, Blank))
                             object_entry["size_deg"] = size_of(own, place)
-                            object_entry["light_xy"] = _light_xy(own, values, calibration)
+                            object_entry["light_xy"], object_entry["light_xyz_cd_m2"] = (
+                                _light(own, values, calibration))
                             object_entry["window_deg"] = None
                             if family is not None:
                                 try:
@@ -505,9 +520,10 @@ def _stimuli(placed: tuple, values: dict, windows: tuple = (), calibration=None)
         except _UNREADABLE:
             cyclopean = None
         entry["size_deg"] = None if array else size_of(looks, cyclopean)
-        # **The light it is drawn in** (`_light_xy`; wl-preproc, 2026-11-18): null for an array,
-        # whose objects carry theirs.
-        entry["light_xy"] = None if array else _light_xy(looks, values, calibration)
+        # **The light it is drawn in** (`_light`; wl-preproc, 2026-11-18, and XC-562, 2026-11-28):
+        # its chromaticity and its XYZ in cd/m², both null for an array, whose objects carry theirs.
+        entry["light_xy"], entry["light_xyz_cd_m2"] = (
+            (None, None) if array else _light(looks, values, calibration))
         if array:
             # **What names its target, and the place an odd one would hold** (XC-543, wl-preproc's
             # answer of 2026-11-19): an array with no target (`found_by` "none", a catch) writes
@@ -681,7 +697,7 @@ class SessionRecord:
         settings design's §8, XC-513's group 4), so a reader tells a frozen trial, which counted
         toward no bar, and one of the full task from training as declared, its values the full
         task gave each named `drawn: "full"`. And each look's `light_xy` on `calibration`, the
-        run's (`_stimuli`). **And its kind, and whether it stepped** (the pop-out revision's Task 3;
+        run's, and its `light_xyz_cd_m2` beside it (`_stimuli`; XC-562). **And its kind, and whether it stepped** (the pop-out revision's Task 3;
         wl-preproc accepted both on 2026-11-19, XC-543, renaming the first): `trial_kind`,
         `"normal"` or a special kind's name (`task.Special`) in a task declaring special trials,
         null in one declaring none, its `structure` the structure it played; `stepped`, whether its

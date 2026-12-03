@@ -109,6 +109,13 @@ import wl_xcon.cli as _cli  # noqa: E402
 import wl_xcon.health as _health  # noqa: E402
 import wl_xcon.serve as _serve  # noqa: E402
 import wl_xcon.web as _web  # noqa: E402
+# Build E: the display's shared-memory region, which the rig service maps every session. It moves
+# the screen through `mmap`, `flock` and a futex, and must import with neither transport, on every
+# computer (it refuses to open a region off Linux x86-64, but importing it is not opening one).
+import wl_xcon.shm as _shm  # noqa: E402
+# Build E's Task 2: what crosses to the display. It packs the layout message with msgpack, imported
+# inside the functions that pack, so the rig service imports it without the console extra.
+import wl_xcon.display as _display  # noqa: E402
 
 # Not just "it imported" -- imported from THIS worktree, not a stale editable-install
 # target (R9 again). A path from outside _REPO_ROOT would mean this whole script
@@ -123,6 +130,8 @@ for _name, _mod in (
     ("health", _health),
     ("serve", _serve),
     ("web", _web),
+    ("shm", _shm),
+    ("display", _display),
 ):
     _resolved = Path(_mod.__file__).resolve()
     if not _resolved.is_relative_to(_REPO_ROOT):
@@ -135,3 +144,26 @@ print(f"PASS: wl_xcon.cli imported ({_cli.__file__})")
 print(f"PASS: wl_xcon.health imported ({_health.__file__})")
 print(f"PASS: wl_xcon.serve imported ({_serve.__file__})")
 print(f"PASS: wl_xcon.web imported ({_web.__file__})")
+print(f"PASS: wl_xcon.shm imported ({_shm.__file__})")
+print(f"PASS: wl_xcon.display imported ({_display.__file__})")
+
+# Build E's Task 6: and the client runs with neither. A trial paced on the no-op display, through
+# `display.Paced` and a `screen.Resolver`, and a shared-memory `Display` made (it attaches only when
+# asked, and only on Linux): nothing the trial loop's display path touches needs a transport.
+from wl_xcon import screen as _screen  # noqa: E402
+from wl_xcon.run import Quiet as _Quiet, run_trial as _run_trial  # noqa: E402
+from wl_xcon.task import After as _After, On as _On, Outcome as _Outcome  # noqa: E402
+from wl_xcon.task import State as _State, Trial as _Trial  # noqa: E402
+
+_trial = _Trial(start="s", states=[_State("s", go=[_On(_After(0.05), _Outcome.CORRECT)])])
+_noop = _display.NoOp.at_period(1 / 240)
+_paced = _display.Paced(_Quiet(), _noop, _screen.Resolver(_trial, None, None, 1 / 240))
+_result = _run_trial(_trial, _paced, 1 / 240)
+_paced.ended()
+_display.Display(_shm.PATH)
+for _mod in ("zmq", "msgpack"):
+    if _mod in sys.modules:
+        print(f"ABORT: {_mod} was imported by the display's client path")
+        sys.exit(1)
+print(f"PASS: a trial paced on display.NoOp ran to {_result.outcome.value} in {_result.frames} "
+      f"frames, and display.Display was made, with no transport")

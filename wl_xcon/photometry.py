@@ -306,6 +306,10 @@ class Calibration:
     #: The 3×3 from CIE XYZ to the lab observer's cone excitations (`cones`), computed once, as
     #: the calibration is built; and, where there is none, why no cone color converts.
     _cones: tuple | None = field(init=False, default=None, compare=False, repr=False)
+    #: **Its inverse, computed with it** (XC-315): what `cone_xyz` takes a light's excitations back
+    #: through, so no conversion inverts the matrix again, and a matrix with no inverse is refused
+    #: as the calibration is built, into `cones_refused`, never at a conversion naming nothing.
+    _cones_inverse: tuple | None = field(init=False, default=None, compare=False, repr=False)
     cones_refused: str = field(init=False, default="", compare=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -375,24 +379,38 @@ class Calibration:
         measured CIE 1931 XYZ (the PI, 2026-10-11, XC-352's E3; `check`'s
         `cone-colors-without-spectra` warns of it; until then it converted none). When the bundled
         table is refused (`cones.cie_file`), there is no matrix and `cones_refused` says why: plain
-        colors still check, and each cone color is refused with that sentence."""
+        colors still check, and each cone color is refused with that sentence.
+
+        **The matrix's inverse is computed here too, inside the same `try`** (XC-315): `cone_xyz`
+        takes each light back through it, so no conversion inverts it again, and a matrix with no
+        inverse, or one not every number of which is finite -- three identical spectra, or radiances
+        near 1e308 -- is refused as the calibration is built, into `cones_refused` with a sentence
+        naming the calibration, never at each conversion later with one naming none."""
         from wl_xcon import cones
 
-        matrix, refused = None, ""
-        name = self.id or self.measured_on
-        if self.standard or self.spectra is None:
-            matrix = _inverse3(cones.LMS_TO_XYZ_F10)
-        else:
-            try:
+        matrix, inverse, refused = None, None, ""
+        name = self.id or self.measured_on or ("the standard" if self.standard else "unnamed")
+        try:
+            if self.standard or self.spectra is None:
+                matrix = _inverse3(cones.LMS_TO_XYZ_F10)
+            else:
                 s = self.spectra
                 excited = [cones.excitations(s.nm, getattr(s, c)) for c in _CHANNELS]
                 lms = tuple(tuple(excited[j][i] for j in range(3)) for i in range(3))
                 xyz = tuple(
                     tuple(_XYZ(p)[i] for p in (self.red, self.green, self.blue)) for i in range(3))
                 matrix = _product3(lms, _inverse3(xyz))
-            except ValueError as error:
-                refused = f"calibration {name}'s cones could not be computed: {error}"
+            if not all(math.isfinite(v) for row in matrix for v in row):
+                raise ValueError("its 3×3 from CIE XYZ to the cones has a number that is not finite")
+            inverse = _inverse3(matrix)
+            if not all(math.isfinite(v) for row in inverse for v in row):
+                raise ValueError("the inverse of its 3×3 from CIE XYZ to the cones has a number that "
+                                 "is not finite")
+        except (ValueError, OverflowError, ZeroDivisionError) as error:
+            matrix, inverse = None, None
+            refused = f"calibration {name}'s cones could not be computed: {error}"
         object.__setattr__(self, "_cones", matrix)
+        object.__setattr__(self, "_cones_inverse", inverse)
         object.__setattr__(self, "cones_refused", refused)
 
     def age_days(self, today: date) -> int | None:
@@ -526,7 +544,8 @@ def cone_xyz(color, panel: "Calibration", background: xyY) -> tuple[float, float
     matrix = _cone_matrix(panel)
     excited = _excited(matrix, background)
     contrast = _contrast(color, excited)
-    return _apply3(_inverse3(matrix), tuple(e * (1.0 + c) for e, c in zip(excited, contrast)))
+    # The inverse computed as the calibration was built (XC-315), never again here.
+    return _apply3(panel._cones_inverse, tuple(e * (1.0 + c) for e, c in zip(excited, contrast)))
 
 
 def _cone_matrix(panel: "Calibration") -> tuple:
@@ -1193,8 +1212,19 @@ def colorset_xyz(light: ColorSetLight, calibration: Calibration) -> tuple[float,
     `light_xy`, accepted by wl-preproc 2026-11-18 -- and, as a reader computes it from that line
     and the start row's realization alone, the macaque luminance `L = fraction × at()`, and with
     `u = (x/y, 1, (1 − x − y)/y)`, `XYZ = u × L / (macaque_row · u)`, so its macaque luminance is
-    held whatever its saturation. Between trials or at load, never in a frame: the realization and
-    each chromaticity are kept (`realized`, `saturated_xy`)."""
+    held whatever its saturation. **Y is CIE luminance, not macaque luminance** (`macaque_row`): the
+    two are equal only for a light of D65's chromaticity. Between trials or at load, never in a
+    frame: the realization and each chromaticity are kept (`realized`, `saturated_xy`)."""
+    return colorset_light(light, calibration)[1]
+
+
+def colorset_light(light: ColorSetLight, calibration: Calibration
+                   ) -> tuple[tuple[float, float], tuple[float, float, float]]:
+    """**A color-set light's chromaticity and its light, from one computation**: `colorset_xy`'s
+    chromaticity and `colorset_xyz`'s CIE XYZ in cd/m², which is this function's. `screen` draws
+    the XYZ (through `colorset_xyz`), and the record writes both as each look's `light_xy` and
+    `light_xyz_cd_m2` (`record._light`; XC-562), so the light a line names is the light the rig
+    drew. Raises `ValueError` as either does; between trials or at load, never in a frame."""
     fraction = light.fraction
     if not _finite_number(fraction) or fraction < 0.0:
         raise ValueError(
@@ -1204,8 +1234,8 @@ def colorset_xyz(light: ColorSetLight, calibration: Calibration) -> tuple[float,
     xy, _ = colorset_xy(light, calibration)
     if light.saturation == 1.0:
         X, Y, Z = realized(light.colorset, calibration, light.at()).xyz[light.color]
-        return (fraction * X, fraction * Y, fraction * Z)
-    return _held_light(xy, fraction * light.at(), calibration)
+        return xy, (fraction * X, fraction * Y, fraction * Z)
+    return xy, _held_light(xy, fraction * light.at(), calibration)
 
 
 def _held_light(xy, luminance: float, calibration: Calibration) -> tuple[float, float, float]:

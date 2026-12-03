@@ -9,6 +9,7 @@ import pytest
 
 from _calibrations import measured
 from wl_xcon import warnlist
+from wl_xcon.animals import Nickname
 from _rig import RIG
 from wl_xcon.findings import NOT_RECORDING, SESSION_KINDS, Finding
 from wl_xcon.geometry import SubjectSettings
@@ -218,3 +219,264 @@ def test_a_resume_on_another_half_ipd_is_a_warning_naming_both_that_fits_a_note(
     assert "resumed on 1.8 cm (from the settings file now read): its runs" in read.detail
     (longest,) = warnlist.of_changed_setup(1.234567, False, 3.456789, False)
     assert len(longest.detail) <= NOTE_LIMIT
+
+
+def test_a_dithered_display_is_a_warning_in_every_kind_naming_its_format_and_the_model():
+    """An output with no 10-bit format, drawn dithered (build E's design §5.4): `display-dithered`,
+    its sentence naming the format in use and that the light is `exact.dither`'s, accepted in every
+    kind (warnings over refusals), within what an open's form sends back."""
+    (entry,) = warnlist.of_dither("b8g8r8a8-dithered")
+    assert entry.code == warnlist.DITHERED == "display-dithered"
+    assert entry.accepted_in == SESSION_KINDS
+    assert "b8g8r8a8-dithered" in entry.detail and "exact.dither" in entry.detail
+    assert "8-bit" in entry.detail and "10-bit" in entry.detail
+    assert len(entry.detail) <= NOTE_LIMIT
+    assert warnlist.of_dither("B8G8R8A8_UNORM")[0].detail != entry.detail
+    for kind in SESSION_KINDS:
+        assert warnlist.refused([entry], kind) == []
+    for bad in ("", "  ", None, 8):
+        with pytest.raises(ValueError, match="a display's format is named"):
+            warnlist.of_dither(bad)
+
+
+# --- the display's mode against the rig file's (build E's Task 7) --------------------------------
+
+#: A display in the rig file's mode, timing-valid as far as the mode says: what `of_display` finds
+#: nothing to say of but the graphics no V1 record has validated.
+def _shown(**change):
+    from wl_xcon.display import Mode
+
+    fields = dict(width_px=3840, height_px=2160, refresh_mhz=240_000, format="a2b10g10r10",
+                  bits=10, dithered=False, variable_refresh=False, panel=None,
+                  present_timing=True, development=False, output_table="identity",
+                  gpu="NVIDIA RTX A2000", driver="550.54")
+    fields.update(change)
+    return Mode(**fields)
+
+
+def _codes(entries) -> list[str]:
+    return [entry.code for entry in entries]
+
+
+def test_a_display_in_the_rig_files_mode_says_only_that_its_timing_is_unvalidated():
+    (entry,) = warnlist.of_display(_shown(), RIG)
+    assert entry.code == warnlist.TIMING_UNVALIDATED == "display-timing-unvalidated"
+    assert "NVIDIA RTX A2000" in entry.detail and "550.54" in entry.detail and "V1" in entry.detail
+    assert entry.accepted_in == SESSION_KINDS
+
+
+@pytest.mark.parametrize("change, rig_change, rigs, reported", [
+    ({"width_px": 1920, "height_px": 1080}, {}, "3840 × 2160 px", "1920 × 1080 px"),
+    ({"width_px": 0, "height_px": 0}, {}, "3840 × 2160 px", None),
+    ({"refresh_mhz": 144_000}, {}, "240 Hz", "144 Hz"),
+    ({"bits": 8}, {}, "10 bits a channel", "8 bits a channel"),
+    ({"bits": 0}, {}, "10 bits a channel", None),
+    ({"panel": "DEL U2723QE"}, {"panel_identity": "AUS PG27UCDM 0123"}, "'AUS PG27UCDM 0123'",
+     "'DEL U2723QE'"),
+    ({"panel": None}, {"panel_identity": "AUS PG27UCDM 0123"}, "'AUS PG27UCDM 0123'", "none"),
+])
+def test_each_mode_mismatch_is_a_warning_naming_both(change, rig_change, rigs, reported):
+    """`display-mode-mismatch` (design §5.6: "a mismatch is a warning", the PI, 2026-10-07), one
+    for each part of the mode that disagrees, its sentence naming the rig file's and the reported,
+    accepted in every kind. A part the display reports nothing for (`None` here) is said plainly,
+    "does not report its resolution", never "reports its resolution as not reported"."""
+    from dataclasses import replace
+
+    found = warnlist.of_display(_shown(**change), replace(RIG, **rig_change))
+    (entry,) = [e for e in found if e.code == warnlist.MODE_MISMATCH]
+    assert entry.code == "display-mode-mismatch" and entry.accepted_in == SESSION_KINDS
+    if reported is None:
+        what = "resolution" if "width_px" in change else "bit depth"
+        assert entry.detail.startswith(
+            f"the display does not report its {what}, and the rig file says {rigs}:")
+        assert "not reported" not in entry.detail
+    else:
+        assert f"as {reported}, and the rig file says {rigs}" in entry.detail
+    assert len(entry.detail) <= NOTE_LIMIT
+    for kind in SESSION_KINDS:
+        assert warnlist.refused([entry], kind) == []
+
+
+def test_every_mismatch_is_its_own_warning_and_a_panel_the_rig_names_none_of_is_not_checked():
+    found = warnlist.of_display(_shown(width_px=1920, refresh_mhz=60_000, bits=8, panel="X"), RIG)
+    mismatches = [e.detail for e in found if e.code == warnlist.MODE_MISMATCH]
+    assert [d.split(" as ")[0] for d in mismatches] == [
+        "the display reports its resolution", "the display reports its refresh",
+        "the display reports its bit depth"]
+
+
+@pytest.mark.parametrize("hz, mhz, mismatch", [
+    (120.0, 119_999, False), (120.0, 120_001, False), (120.0, 120_012, False),
+    (120.0, 119_880, True), (120.0, 119_987, True), (240.0, 239_976, False),
+    (240.0, 239_760, True), (500.0, 499_950, False), (500.0, 499_500, True),
+])
+def test_a_refresh_within_rounding_is_not_a_mismatch(hz, mhz, mismatch):
+    """**The plan's Review Focus 4**: 119.999 Hz reported for the rig file's 120 is its rate, no
+    warning, while 119.88 Hz (120/1.001) is not; `REFRESH_WITHIN`, 0.01% of the rig's. The
+    session's frame period is the reported one either way (`Mode.frame_period`)."""
+    from dataclasses import replace
+
+    mode = _shown(refresh_mhz=mhz)
+    found = warnlist.of_display(mode, replace(RIG, refresh_hz=hz))
+    assert (warnlist.MODE_MISMATCH in _codes(found)) is mismatch
+    assert mode.frame_period == 1000 / mhz
+    if mismatch:
+        assert f"refresh as {mhz / 1000:g} Hz, and the rig file says {hz:g} Hz" in found[0].detail
+
+
+@pytest.mark.parametrize("vrr, says", [(True, "on"), (None, "not known to be off")])
+def test_variable_refresh_on_is_a_warning(vrr, says):
+    """`display-variable-refresh`: on, or not known to be off, a warning in every kind; off says
+    nothing."""
+    found = warnlist.of_display(_shown(variable_refresh=vrr), RIG)
+    (entry,) = [e for e in found if e.code == warnlist.VARIABLE_REFRESH]
+    assert entry.code == "display-variable-refresh" and entry.accepted_in == SESSION_KINDS
+    assert f"variable refresh {says}" in entry.detail
+    assert warnlist.VARIABLE_REFRESH not in _codes(warnlist.of_display(_shown(), RIG))
+
+
+def test_the_development_window_is_accepted_in_no_kind():
+    """**The plan's Call 8** (spec §11.4: it "serves simulations, demo mode and tests only"):
+    `display-development`, accepted in none, so every kind refuses it; tools and tests drive a
+    windowed session through `taskd.Session` directly."""
+    found = warnlist.of_display(_shown(development=True), RIG)
+    (entry,) = [e for e in found if e.code == warnlist.DEVELOPMENT]
+    assert entry.code == "display-development" and entry.accepted_in == ()
+    assert "development: not timing-valid" in entry.detail
+    for kind in SESSION_KINDS:
+        assert warnlist.refused(found, kind) == [entry]
+    assert warnlist.DEVELOPMENT not in _codes(warnlist.of_display(_shown(), RIG))
+
+
+def test_no_present_timing_is_a_warning_accepted_everywhere():
+    found = warnlist.of_display(_shown(present_timing=False), RIG)
+    (entry,) = [e for e in found if e.code == warnlist.NO_PRESENT_TIMING]
+    assert entry.code == "display-no-present-timing" and entry.accepted_in == SESSION_KINDS
+    assert "VK_EXT_present_timing" in entry.detail and "vblank" in entry.detail
+    # `direct` paces by the clock on an output with no vblank counter either (`pacing_for`), and the
+    # mode does not say which, so the sentence names both (build E's whole-build review, M9).
+    assert "or, on an output without one, by the clock" in entry.detail
+    for kind in SESSION_KINDS:
+        assert warnlist.refused(found, kind) == []
+
+
+def test_a_dithered_output_and_an_unchecked_table_are_warnings_of_a_reported_mode():
+    found = warnlist.of_display(_shown(format="b8g8r8a8-dithered", bits=8, dithered=True,
+                                       output_table="unchecked"), RIG)
+    assert _codes(found) == [warnlist.MODE_MISMATCH, warnlist.DITHERED,
+                             warnlist.OUTPUT_TABLE_UNCHECKED, warnlist.TIMING_UNVALIDATED]
+    assert found[1] == warnlist.of_dither("b8g8r8a8-dithered")[0]
+    assert "unchecked" in found[2].detail and found[2].code == "display-output-table-unchecked"
+    assert all(e.accepted_in == SESSION_KINDS for e in found)
+
+
+def test_a_noop_display_is_held_to_the_rig_file_in_its_mode_alone():
+    """A no-op display draws and presents nothing, so of its mode only what it says of the panel
+    is held to the rig file: never its timing, its table or its graphics. In a demo, which draws
+    on its page, that is all; in any other session `display-none` follows (below)."""
+    from dataclasses import replace
+
+    from wl_xcon.display import NO_DISPLAY, NoOp
+
+    assert warnlist.of_display(NoOp.at(RIG).mode(), RIG, demo=True) == []
+    off = NoOp.at_period(1 / 500).mode()
+    assert off.gpu == NO_DISPLAY
+    # One at a period alone says nothing of the panel: three parts disagree, its variable
+    # refresh not known.
+    assert _codes(warnlist.of_display(off, RIG, demo=True)) == [warnlist.MODE_MISMATCH] * 3 + [
+        warnlist.VARIABLE_REFRESH]
+    assert _codes(warnlist.of_display(NoOp.at(replace(RIG, variable_refresh=True)).mode(),
+                                      RIG, demo=True)) == [warnlist.VARIABLE_REFRESH]
+    assert _codes(warnlist.of_display(off, RIG)) == [warnlist.MODE_MISMATCH] * 3 + [
+        warnlist.VARIABLE_REFRESH, warnlist.DISPLAY_NONE]
+
+
+def test_a_session_on_no_display_is_warned_that_the_screen_shows_the_animal_nothing():
+    """**`display-none`** (build E's Task 7's concern 2): a session that is no demo on the no-op
+    display -- `wlx taskd --display noop`, its default -- is warned, accepted in every kind, that
+    the screen shows the animal nothing, naming `wlx taskd --display process`; a demo, which draws
+    on its page, and a real display are not."""
+    from wl_xcon.display import NoOp
+    from wl_xcon.findings import SESSION_KINDS
+
+    (entry,) = warnlist.of_display(NoOp.at(RIG).mode(), RIG)
+    assert entry.code == warnlist.DISPLAY_NONE == "display-none"
+    assert "shows the animal nothing" in entry.detail
+    assert "wlx taskd --display process" in entry.detail
+    assert tuple(entry.accepted_in) == tuple(SESSION_KINDS)
+    assert warnlist.of_display(NoOp.at(RIG).mode(), RIG, demo=True) == []
+    for demo in (False, True):
+        assert warnlist.DISPLAY_NONE not in _codes(warnlist.of_display(_shown(), RIG, demo=demo))
+
+
+# --- an animal's names (the rig readings design §4) ------------------------------------------
+
+
+_NONE = Nickname(None, None)
+
+
+def test_a_folder_too_long_for_an_id_is_warned_of_never_refused():
+    (entry,) = warnlist.of_animal("ZiggyStardust", ["ZiggyStardust"], _NONE)
+
+    assert (entry.code, entry.accepted_in) == (warnlist.ANIMAL_ID, SESSION_KINDS)
+    for said in ("ziggystardust", "ZiggyStardust", "subject_unrepresentable", "wl.works",
+                 "Nickname"):
+        assert said in entry.detail
+    assert "a character other than" not in entry.detail, "letters only: no second clause"
+
+
+def test_a_folder_with_other_characters_is_warned_its_data_lands_but_wl_works_never_finds_it():
+    (entry,) = warnlist.of_animal("Ab_1", ["Ab_1"], _NONE)
+
+    assert (entry.code, entry.accepted_in) == (warnlist.ANIMAL_ID, SESSION_KINDS)
+    for said in ("ab_1", "lands", "wl.works"):
+        assert said in entry.detail
+    assert "subject_unrepresentable" not in entry.detail
+    # Both at once: past 8 sets the data aside, and the clause names the other characters.
+    (both,) = warnlist.of_animal("Ziggy_Stardust", None, _NONE)
+    assert "subject_unrepresentable" in both.detail and "a character other than" in both.detail
+
+
+def test_two_folders_with_one_id_are_warned_of():
+    others = ["Ziggy", "ziggy", "nala"]
+
+    shared = [e for e in warnlist.of_animal("Ziggy", others, _NONE)]
+    (entry,) = shared
+    assert (entry.code, entry.accepted_in) == (warnlist.ANIMAL_ID_SHARED, SESSION_KINDS)
+    assert "'Ziggy'" in entry.detail and "'ziggy'" in entry.detail and "nala" not in entry.detail
+    assert warnlist.of_animal("nala", others, _NONE) == []
+    assert warnlist.of_animal("Ziggy", None, _NONE) == []
+    # Every other folder giving the ID is named, the folder itself once.
+    (three,) = warnlist.of_animal("ab1", ["AB1", "Ab1", "ab1"], _NONE)
+    assert three.detail.startswith("the folders 'ab1', 'AB1' and 'Ab1' under --subjects all give")
+
+
+def test_a_good_folder_and_nickname_give_no_warning():
+    assert warnlist.of_animal("ziggy", ["ziggy"], Nickname("Ziggy Stardust", None)) == []
+    assert warnlist.of_animal("Ziggy", ["Ziggy", "nala"], _NONE) == [], "the folder lowercased"
+
+
+def test_a_nickname_not_used_is_warned_of_with_why():
+    why = "it is 70 characters, past 64"
+
+    (entry,) = warnlist.of_animal("ziggy", ["ziggy"], Nickname(None, why))
+
+    assert (entry.code, entry.accepted_in) == (warnlist.NICKNAME_NOT_USED, SESSION_KINDS)
+    assert entry.detail.endswith(": " + why) and "'ziggy'" in entry.detail
+
+
+def test_every_animal_warning_fits_the_note_limit_and_its_code_is_listable():
+    """The open's form and a run's pre-flight carry each sentence whole (call 25's bound): for a
+    64-character folder, the longest `service._folder_name` takes, each fits, however many other
+    folders share its ID and however long the Nickname's why."""
+    folder = "X" * 63 + "_"
+    others = [folder] + [folder[:i].lower() + folder[i:] for i in range(1, 64)]
+
+    entries = warnlist.of_animal(folder, others, Nickname(None, "w" * 2_000))
+
+    assert [e.code for e in entries] == [
+        warnlist.ANIMAL_ID, warnlist.ANIMAL_ID_SHARED, warnlist.NICKNAME_NOT_USED]
+    for entry in entries:
+        assert len(entry.detail) <= NOTE_LIMIT, entry.code
+        assert not any(held in entry.code for held in warnlist.CODE_REFUSES)
+    assert entries[1].detail.count("'") >= 4 and " more under --subjects" in entries[1].detail

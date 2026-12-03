@@ -91,11 +91,14 @@ from datetime import date
 from pathlib import Path
 from typing import TypeVar
 
+from wl_xcon import animals as _names
 from wl_xcon import cli as _cli
+from wl_xcon import display as _display
 from wl_xcon import link as _link
 from wl_xcon import marks as _marks
 from wl_xcon import pointer
 from wl_xcon import preflight as _preflight
+from wl_xcon import shm as _shm
 from wl_xcon import resume as _resume_mod
 from wl_xcon import stranded as _stranded
 from wl_xcon import warnlist
@@ -133,8 +136,28 @@ HOUSEKEEPING_S = 1.0
 #: start and end (the b3a-1 plan, decision 12).
 FRAMEWORK_CODES = ("HEAD_FIXED", "HEAD_RELEASED", "PARAM_CHANGED", "RUN_START", "RUN_END")
 
-#: The frame period every session here runs at: `wlx run`'s own (`cli.main`).
-FRAME_PERIOD = 1 / 240
+#: **What `wlx taskd --display` paces each session on** (build E's Task 7): `noop`, the default, a
+#: `display.NoOp` in the rig file's mode (`NoOp.at`), drawing nothing; `process`, the display
+#: process's region (`display.Display`), on Linux alone.
+DISPLAY_CHOICES = ("noop", "process")
+
+
+def display_for(choice: str, rig: Rig, system: str | None = None):
+    """**The display client `wlx taskd --display choice` runs on**: `display.NoOp.at(rig)` for
+    `noop`; for `process`, `display.Display()` at `shm.PATH` on Linux, and **`display.Absent`
+    elsewhere**, which refuses every open with its sentence (CLAUDE.md: a missing consumer raises;
+    `Service._build`). `system` is `platform.system()`'s, given by a test."""
+    import platform
+
+    if choice == "noop":
+        return _display.NoOp.at(rig)
+    if choice != "process":
+        raise SystemExit(f"refused: --display is {' or '.join(DISPLAY_CHOICES)}, not {choice!r}")
+    system = platform.system() if system is None else system
+    if system != "Linux":
+        return _display.Absent(f"the display process runs on Linux only, and this computer runs "
+                               f"{system or 'an unknown system'}")
+    return _display.Display(_shm.PATH)
 
 #: One folder name (the b3a-1 plan, decision 19): a session id, an animal or a task
 #: file, each of which becomes a path. Letters, digits, `_`, `.` and `-`, starting with
@@ -237,9 +260,11 @@ def _demos_marked(found: list, root: Path) -> list:
     why (`DEMO_UNRESUMED`), so its banner offers only *end* (demo mode §8): one whose
     `config.json` carries `demo` (`resume.is_demo`). **Here, not in `stranded.find`**, which is
     welfare-listed: as `Service._resume` marks one past its limit. A record whose welfare notes
-    cannot be read keeps its own sentence: it is repaired by hand first."""
+    cannot be read keeps its own sentence: it is repaired by hand first. **And each marked a
+    demo's** (`Stranded.demo`; telemetry schema 24), so `/health` never names its animal or its
+    departure (the rig readings design §3)."""
     return [
-        dataclasses.replace(entry, resumable=False, why=DEMO_UNRESUMED)
+        dataclasses.replace(entry, resumable=False, why=DEMO_UNRESUMED, demo=True)
         if entry.left_at is not None
         and _resume_mod.is_demo(Path(root) / entry.session_id / XCON_DIRNAME)
         else entry
@@ -280,12 +305,13 @@ def _demo_folder_split(found: list, demo_root: Path) -> tuple[list, list]:
     real session it is** (the whole-build review's I1, 2026-11-16): a real animal's session left
     in a folder later named as `--demo-root` -- by a typo, last week's root, a sibling rig's share
     -- or a record nobody can read, which fails closed. It is marked as one under `--root` is
-    (`_demos_marked`), and `Service` holds it in `stranded`, where it holds up every open."""
+    (`_demos_marked`), and `Service` holds it in `stranded`, where it holds up every open. Each demo
+    is marked a demo's (`Stranded.demo`; telemetry schema 24), as `_demos_marked` marks one."""
     demos, real = [], []
     for entry in found:
         if (entry.left_at is not None and entry.subject == REFERENCE
                 and _resume_mod.is_demo(Path(demo_root) / entry.session_id / XCON_DIRNAME)):
-            demos.append(dataclasses.replace(entry, resumable=False, why=DEMO_UNRESUMED))
+            demos.append(dataclasses.replace(entry, resumable=False, why=DEMO_UNRESUMED, demo=True))
         else:
             real.append(entry)
     return demos, _demos_marked(real, demo_root)
@@ -582,6 +608,7 @@ class Service:
         demo_root: Path | None = None,
         pace_clock: Callable[[], float] = time.perf_counter,
         pace_sleep: Callable[[float], None] = time.sleep,
+        display=None,
     ) -> None:
         missing = [
             name for name in FRAMEWORK_CODES if name not in allocation.task_events.values()
@@ -621,6 +648,10 @@ class Service:
         self.demo_service = demo_service
         self.demo_root = None if demo_root is None else Path(demo_root)
         self._pace_clock, self._pace_sleep = pace_clock, pace_sleep
+        #: **The display every session here is paced on** (`display.Client`; build E's Task 7):
+        #: given, or `display.NoOp.at(rig)`, the rig file's mode, drawing nothing. Its mode is asked
+        #: as each session is built (`_build`), and gives that session its frame period.
+        self.display = _display.NoOp.at(rig) if display is None else display
         self.allocation, self.allocation_path = allocation, allocation_path
         #: The rig's color calibration (engine spec §7.1, §7.6), loaded once, here -- or **the
         #: default, the sRGB standard, in the place of a calibration the rig names that will not
@@ -783,6 +814,7 @@ class Service:
             self.session.offered_tasks = self._tasks()
             self.session.publish()
             return
+        animals = self._animals()
         self.link.publish(
             _link.Idle.of(
                 wall_at=self.wall_now(),
@@ -794,7 +826,10 @@ class Service:
                 refusals=self.refusals,
                 refusals_dropped=self.refusals_dropped,
                 link=self.link,
-                animals=self._animals(),
+                animals=animals,
+                # Schema 24 (the rig readings design §4.2): each offered animal's Nickname, read once
+                # per housekeeping pass, a bad file left out (`_nicknames`, which never raises).
+                nicknames=self._nicknames(animals),
                 offered_tasks=self._tasks(),
                 closed=self.closed,
                 warnings=self._idle_warnings(),
@@ -1122,6 +1157,18 @@ class Service:
             )
         )
 
+    def _nicknames(self, animals: tuple[str, ...]) -> tuple[tuple[str, str], ...]:
+        """`(folder, Nickname)` for each of `animals` whose folder holds a Nickname that is used
+        (`animals.read_nickname`; the rig readings design §4.2), in `animals`' order: what the idle
+        frame offers beside them. One with none, or with a file not used, is left out, and a bad
+        file never stops the listing (`read_nickname` never raises)."""
+        found = []
+        for animal in animals:
+            nickname = _names.read_nickname(self.subjects / animal)
+            if nickname.text is not None:
+                found.append((animal, nickname.text))
+        return tuple(found)
+
     def _tasks(self) -> tuple[str, ...]:
         """The task files a run may use: `*.py` under `--tasks`, **named as a run
         accepts** (`_folder_name`, which also leaves out a `_`-prefixed module), so a
@@ -1226,7 +1273,21 @@ class Service:
         -- `config.json`'s subject, which `wlx run --subject` took as any text before XC-161 and a
         hand-edited record can still make anything -- so a
         `../outside` or an absolute path never makes a `bounds.py` outside `--subjects`
-        the code that runs, as `_close_stranded` refuses one."""
+        the code that runs, as `_close_stranded` refuses one.
+
+        **Its frame period is the display's** (build E's Task 7; design §5.6): `self.display.mode()`,
+        asked here, before anything else is read, so a display that is not there refuses the open
+        (and a resume) with "the display process is not running: ..." and nothing written (the
+        plan's Call 7); the mode against the rig file's joins the setup's warnings
+        (`warnlist.of_display`), asked with the first run's. A display that draws is given the
+        session's `display.Setup` (`display.setup_for`): the field's viewports, the calibration, the
+        rig file's patches, **drawn at the pixels the display reports** (the PI's decision of
+        2026-11-24, "Draw at the display's"): at another resolution than the rig file's, every size
+        stays the same in degrees and the patches the same on the panel, and the warning says so."""
+        try:
+            mode = self.display.mode()
+        except (_display.Unwired, _shm.RegionRefused, _shm.Unsupported) as down:
+            raise ValueError(f"the display process is not running: {down}") from None
         if demo and self.link.gaze_endpoint is None:
             raise ValueError(
                 "this rig service has no gaze endpoint, --link's fourth, so no page could steer a "
@@ -1265,6 +1326,23 @@ class Service:
             half = NOMINAL_HALF_IPD_CM if settings is None else settings.half_ipd_cm
             setup = warnlist.of_setup(self.rig, animal, half, settings, found)
             geometry = self.rig.stereoscope(half)
+        setup += warnlist.of_display(mode, self.rig, demo=demo)
+        display_setup = None
+        if self.display.wants_screens:
+            display_setup = _display.setup_for(rig, geometry, self.calibration, mode)
+        # **The animal's names** (the rig readings design §4; the PI, 2026-11-21): the Nickname
+        # beside its bounds.py, read once here, an open's and a resume's alike, and never a reason
+        # to refuse; a folder that gives no animal ID, two that give one, and a Nickname file not
+        # used, each a warning its first run's pre-flight asks. Never for a demo or the test
+        # monkey, `REFERENCE`, whose folder is no ID and which no animal of wl.works' is.
+        nickname = _names.read_nickname(folder)
+        if not demo and animal != REFERENCE:
+            try:
+                others = self._animals()
+            except OSError:
+                # A `--subjects` that will not list is no reason to refuse an open it can build.
+                others = None
+            setup = [*setup, *warnlist.of_animal(animal, others, nickname)]
         record = Demo(stand_in_housings=stand_in) if demo else None
         routed = _Routed(self.link, self)
         session = Session(
@@ -1275,7 +1353,7 @@ class Service:
                 session_id=session_id,
                 subject=animal,
                 trials=0,
-                frame_period=FRAME_PERIOD,
+                frame_period=mode.frame_period,
                 seed=0,
                 values={},
                 bounds=bounds,
@@ -1292,6 +1370,7 @@ class Service:
                 # The setup's viewports, for the setting drawings' description alone (the setting
                 # drawings plan's Task 6): the stand-ins' rig draws the same panel.
                 viewports=_viewports(rig, geometry),
+                nickname=nickname.text,
             ),
             card=card(),
             pump=pump(),
@@ -1299,23 +1378,25 @@ class Service:
             service=True,
             wall_clock=self.wall_clock,
             run_world=None if record is None else self._demo_worlds(
-                routed, rig, geometry, session_id, record),
+                routed, rig, geometry, session_id, record, mode.frame_period),
+            display=self.display,
+            display_setup=display_setup,
         )
         return session, bounds
 
     def _demo_worlds(self, routed: _Routed, rig: Rig, geometry, session_id: str,
-                     record: Demo) -> Callable[[RunSpec], Callable]:
+                     record: Demo, frame_period: float) -> Callable[[RunSpec], Callable]:
         """**A demo session's worlds, made for each run** (`Session.run_world`; demo mode
         §3.3-§3.5, §3.9): `pointer.worlds` over the mouse, `pointer.Source` reading the page's
         pointer reports through the session's link (`routed.gaze_into`), its noise the record's
         drawn from the run's own seed (§14 item 16); a `pointer.Pace` at the session's frame
-        period on this service's wall clock (`pace_clock`, `pace_sleep`); and a `pointer.Drawing`
+        period (`frame_period`, its display's) on this service's wall clock (`pace_clock`, `pace_sleep`); and a `pointer.Drawing`
         of the rig, the field (stand-ins and all) and the calibration, published through the
         session's link, as its frames are."""
 
         def run_world(run: RunSpec):
             source = pointer.Source(routed.gaze_into, seed=run.seed, noise_deg=record.noise_deg)
-            pace = pointer.Pace(FRAME_PERIOD, clock=self._pace_clock, sleep=self._pace_sleep)
+            pace = pointer.Pace(frame_period, clock=self._pace_clock, sleep=self._pace_sleep)
             drawing = pointer.Drawing(rig, geometry, self.calibration, session_id=session_id,
                                       stand_in=record.stand_in_housings)
             return pointer.worlds(source, pace=pace, drawing=drawing, publish=routed.publish)
@@ -1532,9 +1613,10 @@ class Service:
             self._refuse(command.KIND, command.by, _sentence(refused))
             return
         if restoration.demo:
-            # Marked as `Service` marks each stranded demo it finds, so its banner offers only end.
+            # Marked as `Service` marks each stranded demo it finds, so its banner offers only end,
+            # and a demo's (schema 24), so `/health` never names it.
             self.stranded[self.stranded.index(found)] = dataclasses.replace(
-                found, resumable=False, why=DEMO_UNRESUMED
+                found, resumable=False, why=DEMO_UNRESUMED, demo=True
             )
             self._refuse(command.KIND, command.by, DEMO_UNRESUMED)
             return
@@ -1712,6 +1794,7 @@ class Service:
             item, loaded, findings = _preflight.task(
                 task, self.allocation, session.spec.geometry, session.spec.calibration,
                 deployment=session.spec.deployment, plan=plan, start_block=start_block,
+                frame_period=session.spec.frame_period,
             )
             checked = (item,)
         except Exception as broken:  # noqa: BLE001 -- see the docstring
@@ -1739,7 +1822,8 @@ class Service:
         # run's, those the load already gives said once.
         beyond += [finding for finding in _preflight.laid_out(
             loaded, values, plan, self.allocation, session.spec.geometry,
-            session.spec.calibration, session.spec.deployment) if finding not in findings]
+            session.spec.calibration, session.spec.deployment,
+            frame_period=session.spec.frame_period) if finding not in findings]
 
         def warned():
             try:
@@ -2290,6 +2374,7 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list) -> int:
             link=link,
             demo_service=demo is not None,
             demo_root=args.demo_root,
+            display=display_for(getattr(args, "display", "noop"), rig),
         )
         if args.demo_root is not None:
             try:
