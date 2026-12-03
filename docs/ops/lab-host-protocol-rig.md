@@ -20,7 +20,7 @@ absent means what its absence rule says. It is never sent with an empty value.**
 | `session` | Session | the bare session id, verbatim, e.g. `2027-01-14_01` | a session is open on the rig, from its open until it closes at the animal's return | no frame has reached the console; no session is open; the session's animal is back (`closed`); a demo |
 | `subject` | ID | the animal ID (below), e.g. `ziggy` | with `session`; and with no session open, for a stranded animal (below) | whenever `session` is absent and no animal is stranded; a demo |
 | `session_kind` | Kind | `training`, `piloting` or `recording` | with `session` | whenever `session` is absent |
-| `task` | Task | the task file's path, or `no run yet` before the session's first run | with `session` | whenever `session` is absent |
+| `task` | Task | the running task's declared name (its file's stem for a task declaring none; since the paradigms build, 2026-12-03, until then the task file's path), or `no run yet` before the session's first run | with `session` | whenever `session` is absent |
 | `out_since` | Out of cage since | the recorded departure from the cage, ISO 8601 in the rig's local zone with its offset, to the second and rounded down, e.g. `2027-01-14T09:02:00+01:00` | the departure is recorded and the return is not; and with a stranded animal's `subject` | before a departure, after the return, a cage-side session (no departure is recorded), a demo, and an instant the rig cannot give (the rest of `/health` still answers) |
 
 - **`session` is published as the operator gave it at the open.** The rig holds it only to its folder-name rule

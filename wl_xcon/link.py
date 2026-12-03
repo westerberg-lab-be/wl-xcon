@@ -337,9 +337,9 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: purpose, version and settings) and `Preflight.configs_unread` (a line for each config left out
 #: and why); and **the offered tasks' declared names and titles**, `Telemetry.offered_titles` and
 #: `Idle.offered_titles` (each `(file, name, title)`, `""` where undeclared), beside
-#: `offered_tasks`, which a start still sends. The build's later tasks add their fields to 27
-#: before it is released (Task 8's `Preflight.continues_config`). A reader of 26 refuses 27 and 27
-#: refuses 26, by name, for all three shapes.
+#: `offered_tasks`, which a start still sends; and **the config a run that would go on from a
+#: stopped one would preselect**, `Preflight.continues_config` (Task 8), the config that run
+#: recorded. A reader of 26 refuses 27 and 27 refuses 26, by name, for all three shapes.
 SCHEMA = 27
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
@@ -948,6 +948,11 @@ class Preflight:
     #: item**, so nothing here fails a run. `()` for a task that declares no name or did not load.
     configs: tuple = ()
     configs_unread: tuple = ()
+    #: **The config the run it would go on from recorded** (schema 27; the paradigms build's Task 8;
+    #: its design §5.8's call), by its name, for the page to preselect beside `continues`; `None`
+    #: where it would go on from nothing, or from a run that recorded no config (`Session.
+    #: continues_config`). Shown, never applied: a start names its own config.
+    continues_config: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2068,6 +2073,8 @@ def _preflight_out(preflight: Preflight | None) -> dict | None:
                      "version": c.version, "settings": dict(c.settings)}
                     for c in preflight.configs],
         "configs_unread": list(preflight.configs_unread),
+        # The config the run it would go on from recorded (schema 27; the paradigms build's Task 8).
+        "continues_config": preflight.continues_config,
     }
 
 
@@ -3044,6 +3051,8 @@ def _telemetry_from(data: dict) -> Telemetry:
                 continues=data["preflight"]["continues"],
                 configs=_configs_in(data["preflight"]["configs"]),
                 configs_unread=_words_of(data["preflight"]["configs_unread"]),
+                continues_config=(None if data["preflight"]["continues_config"] is None
+                                  else _word_of(data["preflight"]["continues_config"])),
             )
         ),
         question=_question_in(data["question"]),

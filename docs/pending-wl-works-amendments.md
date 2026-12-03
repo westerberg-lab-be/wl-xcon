@@ -789,6 +789,10 @@ approved by the PI 2026-11-21).
 - **`session_kind` is accepted** under that name, with the values `training`, `piloting` and `recording`.
 - **`task` is a contract key wl.works may read; it attaches nothing.** Its value is the task file's path, or
   `no run yet` before the session's first run.
+  > **Changed by the paradigms build, 2026-12-03 (its Task 8; the design §5.9, "`/health`'s task reading shows
+  > it"):** the value is the running task's **declared name** (the name rule's, as `task_type.key` and a run
+  > record's `task` hold it), or its file's stem for a task declaring none, still `no run yet` before the first
+  > run. To be told with the build's other wl.works asks (XC-616).
 - **`subject` is the animal ID, and the Nickname is never sent.** On the PI's ruling of 2026-11-21, an animal has
   two names: the animal ID, at most 8 lowercase letters or digits, which is element-animal's `subject`,
   wl-preproc's subject and wl.works' `rigName`, derived on the rig from the animal's folder name lowercased; and a

@@ -2022,7 +2022,8 @@ class Service:
         and the pairings to pick, with yesterday's end shown"), as the pre-flight's fields: the
         plan's stages and the task's pool (`taskd.start_rows`), the animal's previous session's
         end of this plan (`resume.previous`, `taskd.ended_said`) -- shown, never carried (§3.6) --
-        and what a resumed session's first run goes on from (`Session.continues`); the previous
+        and what a resumed session's first run goes on from (`Session.continues`), with the config
+        that run recorded (`Session.continues_config`, the paradigms build's Task 8); the previous
         session is looked for in the folder this one is written to, so a demo's is a demo's and a
         real session's never one (demo mode). **And the task's configs** (the paradigms build's
         Task 7; its design §5.8): those in `<library>/tasks/<the loaded task's declared name>/` a
@@ -2036,8 +2037,11 @@ class Service:
         stages, pool = start_rows(loaded, plan, values)
         try:
             # The session's own folder (demo mode): a demo's previous session is a demo's.
+            # Found by the task's declared name where its record has one (the paradigms design
+            # §5.9), so a task file renamed under one name finds yesterday's run.
             last = _resume_mod.previous(session.spec.root, session.spec.subject,
-                                        session.spec.session_id, path.name, plan)
+                                        session.spec.session_id, path.name, plan,
+                                        name=loaded.name or None)
             previous = None if last is None else ended_said(loaded, last)
         except Exception as broken:  # noqa: BLE001 -- shown, never a check: see the docstring
             previous = _link.cut(f"the previous session's end could not be read: {_fault(broken)}",
@@ -2052,6 +2056,8 @@ class Service:
             configs, unread = (), (f"the configs could not be read: {_said(broken)}",)
         return {"stages": stages, "pool": pool, "previous": previous,
                 "continues": session.continues(loaded, plan, start_block, values),
+                # The config that run recorded, for the page to preselect (§5.8's call).
+                "continues_config": session.continues_config(loaded, plan, start_block),
                 "configs": tuple(
                     _link.ConfigRow(name=c.name, title=c.title, purpose=c.purpose,
                                     version=config_version(c), settings=dict(c.settings))

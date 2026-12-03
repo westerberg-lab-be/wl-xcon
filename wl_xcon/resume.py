@@ -187,13 +187,27 @@ def _changes(directory: Path) -> list[dict]:
     return rows
 
 
+def _of(row: dict, task: str, name: str | None) -> bool:
+    """Whether the start row `row` is a run of the task file named `task`, declaring `name` (the
+    paradigms design §5.9): **a row with `task_file`**, written since the paradigms build, by its
+    `task`, the declared name, against `name` -- so a task file renamed under one name is found --
+    and, for a task declaring none, by its `task_file`'s file name; **an older row**, whose `task`
+    is the path it was given, by its file name, as before."""
+    if "task_file" in row:
+        if name:
+            return row.get("task") == name
+        return Path(str(row.get("task_file"))).name == task
+    return Path(str(row.get("task"))).name == task
+
+
 def _last(session_id: str, runs: list, lines: list, changes: list, controls: list,
-          task: str | None = None, plan: str | None = None) -> LastRun | None:
+          task: str | None = None, plan: str | None = None, *,
+          name: str | None = None) -> LastRun | None:
     """**A session's last run, from its record's rows** (`LastRun`; the pop-out search build's
-    Task 6) -- its last run of the task file named `task` playing `plan`, where `task` is given --
-    or `None` for none."""
+    Task 6) -- its last run of the task file named `task`, declaring `name` (`_of`), playing
+    `plan`, where `task` is given -- or `None` for none."""
     starts = [row for row in runs if row.get("event") == "start" and (
-        task is None or (Path(str(row.get("task"))).name == task and row.get("plan") == plan))]
+        task is None or (_of(row, task, name) and row.get("plan") == plan))]
     if not starts:
         return None
     start = starts[-1]
@@ -208,13 +222,14 @@ def _last(session_id: str, runs: list, lines: list, changes: list, controls: lis
 
 
 def previous(root: Path, subject: str, other_than: str, task: str,
-             plan: str | None) -> LastRun | None:
+             plan: str | None, *, name: str | None = None) -> LastRun | None:
     """**The animal's previous session's last run of `task`'s `plan`** (the pop-out search build's
     Task 6; its design §3.5, "with yesterday's end shown"), as its record left it, or `None` for
     none: the session folders under `root`, newest name first, but `other_than` -- the session the
     run is for -- whose `config.json` names `subject`, the first with a run of the task file named
-    `task` playing `plan`. **A folder it cannot read is passed over**, never a refusal: what it
-    finds is shown, and decides nothing."""
+    `task`, declaring `name` (`None` for a task declaring none; the paradigms design §5.9, `_of`),
+    playing `plan`. **A folder it cannot read is passed over**, never a refusal: what it finds is
+    shown, and decides nothing."""
     try:
         folders = sorted((path for path in Path(root).iterdir()
                           if path.is_dir() and path.name != other_than),
@@ -228,7 +243,8 @@ def previous(root: Path, subject: str, other_than: str, task: str,
             if not isinstance(config, dict) or config.get("subject") != subject:
                 continue
             found = _last(folder.name, _rows(directory, RUNS), _rows(directory, "trials.jsonl"),
-                          _changes(directory), _rows(directory, CONTROLS), task, plan)
+                          _changes(directory), _rows(directory, CONTROLS), task, plan,
+                          name=name)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, Unresumable):
             continue
         if found is not None:
@@ -401,6 +417,8 @@ def _read(directory: Path, departure: float) -> Restoration:
                 f"its run and task numbers, so the next run's could repeat one in the "
                 f"recording; end it instead"
             )
+        # **One task, old rows and new** (the paradigms design §5.9): a row with `task_file` names
+        # it by its declared name, an older one by its path, whose stem `task_name` takes.
         name = levels.task = task_name(row["task"])
         levels.runs = max(levels.runs, int(row["run_in_session"]))
         levels.task_runs[name] = max(levels.task_runs.get(name, 0), int(row["run_in_task"]))

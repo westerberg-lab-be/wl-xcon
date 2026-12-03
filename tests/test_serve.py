@@ -6236,7 +6236,7 @@ def test_the_wl_works_sees_pane_shows_the_readings_health_sends_streams_included
     assert ("Streams", "1 open of at most 3") in pane
     # The rig readings build's contract rows (2026-11-21), as `/health` sends them.
     assert pane[:4] == [("Session", "2027-01-14_01"), ("ID", "ziggy"), ("Kind", "piloting"),
-                        ("Task", "tasks/fixation_detection.py")]
+                        ("Task", "fixation_detection")]
     assert "Out of cage since" in [label for label, _ in pane]
 
 

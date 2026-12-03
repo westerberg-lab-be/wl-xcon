@@ -61,7 +61,9 @@ from wl_xcon.check import (
     beyond_range, check_task, impossible, in_reach, laid_out, margin_reaches, start_at, undrawable,
     unplaced, special_share, unpooled, unshowable, unstarted,
 )
-from wl_xcon.cli import _clock, _load_allocation, _load_task, _printable, _shown
+from wl_xcon.cli import (
+    _clock, _load_allocation, _load_task, _load_task_parts, _printable, _shown,
+)
 from wl_xcon.codes import BLOCK_END, RUN_END_MARKER, TRIAL_END, TRIAL_START, Allocation
 from wl_xcon.declarations import canonical, color_set_lights, color_sets, content_hash, resolved
 from wl_xcon.dio import Absent as NoCard
@@ -74,7 +76,7 @@ from wl_xcon.encode import (
 from wl_xcon.findings import SESSION_KINDS, kind_named
 from wl_xcon.geometry import DISPARITY_CONVENTION, Geometry, shown_direction
 from wl_xcon.levels import Levels
-from wl_xcon.library import LoadedTask, rig_findings
+from wl_xcon.library import paradigm_versions, rig_findings
 from wl_xcon.photometry import (
     SRGB, Calibration, ColorSetLight, colorset_xyz, cone_record, macaque_row, realized, srgb_hex,
 )
@@ -1493,6 +1495,25 @@ def _went_said(task: Task, went: _WentOn, *, counted: bool = True, standing=()) 
         said.append(f"{', '.join(went.held)} held by a person at its last trial, not carried: hold "
                     f"it again to keep it")
     return "; ".join(said)
+
+
+def config_changed(params, settings: dict, values: dict) -> list[dict]:
+    """**Each setting whose value differs from its config's** (the paradigms design §5.9), for a
+    run's start and end rows: over the task's settings (`params`, `Task.params`), each whose value
+    in `values` -- the run's, as the row's `resolved` writes them, at its start or its end --
+    differs from the config's own (`settings`), else from the task's start, as `{"name", "config",
+    "run"}`, sorted by name; a value either side does not hold is `None`. **Compared in the
+    record's form** (`canonical(..., every_field=True)`), so a config's `1` and a run's `1.0` are
+    one value, as two polar places or appearances written alike are. A condition's or a block's
+    own per-trial values are no setting's change and are not here; every move in between is the
+    change log's (`record.change`). At a run's start or end, never in a trial."""
+    changed = []
+    for param in sorted(params, key=lambda param: param.name):
+        config = settings[param.name] if param.name in settings else param.start
+        run = values.get(param.name)
+        if canonical(config, every_field=True) != canonical(run, every_field=True):
+            changed.append({"name": param.name, "config": config, "run": run})
+    return changed
 
 
 def ended_said(task: Task, last) -> str | None:
@@ -7445,6 +7466,17 @@ class Session:
         return (f"it goes on from run {self._last_run.run + 1}, which stopped with its process: "
                 + _went_said(task, went, standing=standing))
 
+    def continues_config(self, task: Task, plan: str | None, start_block: str | None) -> str | None:
+        """**The config the run a run started now would go on from recorded** (`_going_on`; the
+        paradigms design §5.8's call), by its name, for its pre-flight, so the page preselects it:
+        `None` where the run would go on from nothing, or from a run whose start row names no config
+        -- started on its task's own values, or written before the paradigms build, with no
+        `task_file`. Shown, never applied: the run starts from the config its start names."""
+        if self._going_on(task, plan, start_block) is None:
+            return None
+        recorded = self._last_run.start.get("config")
+        return recorded if isinstance(recorded, str) else None
+
     def _climbing(self) -> _Climb | None:
         """**The open block's staircase, started as the block opens** (`task.Staircase`), between
         trials, as its trials are drawn: at its `start`, else at the level nearest the run's own
@@ -8570,14 +8602,19 @@ class Session:
                 "rig's calibration record would not load -- so no run draws on this display "
                 "(engine spec §7.1)"
             )
-        task = _load_task(Path(run.task))
+        # **With the parts its load read, each by its version** (the paradigms design §5.4, §5.9),
+        # for the run's start row.
+        loaded = _load_task_parts(Path(run.task))
+        task = loaded.task
         # **A duplicate name** (the paradigms design §5.7): the backstop for `wlx run` and any
         # caller that took no pre-flight, which fails its task checks item on the same sentence.
-        # Only the task is read here; the parts its load used are not.
-        duplicates, _ = rig_findings(Path(run.task), LoadedTask(task, {}))
+        duplicates, _ = rig_findings(Path(run.task), loaded)
         if duplicates:
             raise SystemExit("task refused, session not started: "
                              + "; ".join(_printable(said) for said in duplicates))
+        # **Each paradigm it declares, by its version now** (§5.9), for its start row: read once,
+        # as the run starts, a paradigm the rig cannot read named with `None`.
+        paradigms = paradigm_versions(Path(run.task), task)
         findings = check_task(task, self.allocation, geometry=self.spec.geometry,
                               calibration=self.spec.calibration,
                               deployment=self.spec.deployment,
@@ -8735,7 +8772,11 @@ class Session:
             self.spec.values = {**starts, **given}
         self.run_index = 0 if self.run_index is None else self.run_index + 1
         levels = self._levels
-        levels.start_run(run.task)
+        # **The task by its declared name** (the paradigms design §5.9), its file's stem for a task
+        # declaring none: the session's levels, each trial's start line and the start row name it,
+        # so a task file renamed under one name is one task.
+        named = task.name or Path(run.task).stem
+        levels.start_run(named)
         # **The run's escape, computed before anything of the run is strobed or
         # written** (XC-205; session-levels spec §4), as a block's and a trial's are:
         # wl-preproc's `RUN_START` with the run's `run_in_session` and its task's own code
@@ -8838,15 +8879,39 @@ class Session:
             "start",
             self.run_index,
             self.wall_now(),
-            task=run.task,
+            # **The task by its declared name, and the path it was given beside it** (the
+            # paradigms design §3.5, §5.9; told to wl-preproc, which reads `task` as the declared
+            # name where `task_file` is present): `task` held the path until then, so every new
+            # start row writes `task_file`, and its presence marks the new form.
+            task=named,
+            task_file=run.task,
+            # The code its escapes strobe (§5.10), 0 for a task declaring none, so the record says
+            # it without the neural stream.
+            task_code=task.code,
+            # **Its paradigms as the version that ran declared them** (§5.9: a home may move in a
+            # later version, and wl.works shows a run under the home it recorded).
+            paradigm_home=task.home or None,
+            paradigm_also_in=list(task.also_in),
+            # **The config it started from** (§5.8), attached by `Service._route` after `_start`,
+            # its settings as read then, and each setting the run starts away from them; all
+            # three null for a run started on the task's own values -- "no config", never
+            # "unknown" (§5.9).
+            config=None if run.config is None else run.config.name,
+            config_settings=None if run.config is None else dict(run.config.settings),
+            config_changed=(None if run.config is None else
+                            config_changed(task.params, run.config.settings, self.spec.values)),
             # The calibration it ran against (the engine B plan, call 26): `config.json`
             # keeps the one the session opened with, and a resume after the rig's changed
             # is not refused.
             calibration=self.spec.calibration.id,
             allocation=self.spec.allocation,
-            # The task by its content, never its path (XC-288 §4.4; `task` above keeps the path
-            # it was given); the allocation is still named by its path (XC-178).
-            versions={"task": content_hash(task), "allocation": self.spec.allocation},
+            # The task by its content, never its path (XC-288 §4.4); the allocation is still
+            # named by its path (XC-178). **And the config's, each paradigm's and each part's**
+            # (§5.3, §5.9): a paradigm the rig cannot read is named with `None`, and a part only
+            # another part imported is among the parts.
+            versions={"task": content_hash(task), "allocation": self.spec.allocation,
+                      "config": None if run.config is None else run.config.version,
+                      "paradigms": paradigms, "parts": dict(loaded.parts)},
             # **The plan it plays, by its name in the task** (engine build C2b), whose content hash
             # is above; a planned run's lengths are its plan's, so it records no trial count.
             plan=run.plan,
@@ -9341,7 +9406,7 @@ class Session:
                 escape = words_for(TRIAL_NUMBER, position.trial_number)
                 # XC-026 §8a item 1: the start, once its words are framed and before
                 # any of them is strobed; and the fluid before it, for its line.
-                record.trial_start(position, run=self.run_index, task=run.task)
+                record.trial_start(position, run=self.run_index, task=named)
                 commanded_before = self.welfare.commanded
                 # **A block opens with its first trial** (session-levels spec §4; plan
                 # ruling 1): `BLOCK_START` with its number in the session and its task's
@@ -9666,6 +9731,12 @@ class Session:
                         ],
                         # Why a completed run ended, for a reader (`END_REASONS`).
                         end_reason=end_reason,
+                        # **What still differed from its config as it ended** (the paradigms design
+                        # §5.9): the start row's comparison at the run's end values, null for a run
+                        # started from no config. A value changed and changed back is in the change
+                        # log alone.
+                        config_changed=(None if run.config is None else config_changed(
+                            task.params, run.config.settings, self.spec.values)),
                         strobed=ended_strobed,
                         # **Each condition's debt forgiven** (engine spec §16.6): by its repeat
                         # limit, flagged as possible avoidance when the animal's own failures

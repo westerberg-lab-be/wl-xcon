@@ -127,8 +127,18 @@ range) in `Service._route`, refused with one sentence before the welfare-listed 
 called, and attached to the `RunSpec` `_start` built (`taskd.RunConfig`) only after it returns, so
 `_start` judges the values the start sent and never sees the config; and each frame names the
 offered task files' declared names and titles (`offered_titles`, `offered_title`, read with the
-parser once per housekeeping pass; schema 27). Between runs, never
-in a trial. **Not welfare-critical**: nothing it returns reaches reward, the session's
+parser once per housekeeping pass; schema 27). **The run's record names them (§3.5, §5.9; Task
+8)**: a start row's `task` is the declared name (the file's stem for a task declaring none) and
+`task_file` the path given, whose presence marks the new form; it writes `task_code`,
+`paradigm_home` and `paradigm_also_in` as the version that ran declared them, the config with its
+settings and `config_changed` (`taskd.config_changed`: each setting whose value differs from the
+config's, else the task's start, in the record's form), null with no config, and `versions` gains
+`config`, `paradigms` (`paradigm_versions`, null where unread) and `parts`; the end row gains
+`config_changed` at the run's end values, and `parameter_changes.jsonl` is unchanged. The session's
+levels, each `trial_starts.jsonl` line and `/health`'s task reading name the declared task, the
+previous-session lookup (`resume._last`) finds a new row by it and an older row by its file name,
+and a run going on from a stopped one offers that run's config to preselect
+(`Preflight.continues_config`). Between runs, never in a trial. **Not welfare-critical**: nothing it returns reaches reward, the session's
 clocks or stimulation.
 
 **`wl_xcon/drawings.py` describes a task for the console's setting drawings** (the setting drawings

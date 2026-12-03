@@ -340,11 +340,16 @@ def test_the_run_a_session_spec_describes_is_run_0_in_every_file_it_writes(tmp_p
 
     start, end = _runs(session)
     assert (start["event"], start["run"], end["event"], end["run"]) == ("start", 0, "end", 0)
-    assert start["task"] == "tasks/fixation_detection.py"
+    # The task by its declared name, its file's stem for one declaring none, and the path it was
+    # given beside it (the paradigms design §5.9).
+    assert (start["task"], start["task_file"]) == (
+        "fixation_detection", "tasks/fixation_detection.py")
     assert start["versions"] == {
-        # The task by its content (XC-288 §4.4); the row's `task` keeps the path it was given.
+        # The task by its content (XC-288 §4.4); the row's `task_file` keeps the path it was given.
         "task": content_hash(_load_task(Path("tasks/fixation_detection.py"))),
         "allocation": "tasks/allocation.py",
+        # No config, no paradigm, no part (the paradigms design §5.9).
+        "config": None, "paradigms": {}, "parts": {},
     }
     assert start["resolved"]["fix_hold"] == 0.3, "what it started with, before the staged 0.5"
     assert start["layers"] == {"task": FIXATION_STARTS, "run": {
@@ -723,7 +728,9 @@ def test_each_run_names_its_task_by_its_content_never_its_path(tmp_path):
         session.run(RunSpec(task=path, trials=1, seed=2, values=dict(VALUES)))
 
     starts = [row for row in _runs(session) if row["event"] == "start"]
-    assert [row["task"] for row in starts] == ["tasks/fixation_detection.py", str(same), str(moved)]
+    assert [row["task_file"] for row in starts] == [
+        "tasks/fixation_detection.py", str(same), str(moved)]
+    assert [row["task"] for row in starts] == ["fixation_detection", "same_task", "moved_task"]
     hashes = [row["versions"]["task"] for row in starts]
     assert hashes[0] == hashes[1] == content_hash(_load_task(Path("tasks/fixation_detection.py")))
     assert hashes[2] != hashes[0] and hashes[2].startswith("sha256:")
@@ -7304,7 +7311,8 @@ def test_each_trial_start_is_written_before_the_trial_runs(tmp_path, monkeypatch
     starts = [json.loads(line) for line in path.read_text().splitlines()]
     assert [row["trial_number"] for row in starts] == [1, 2]
     assert [line["trial_number"] for line in _trial_rows(session)] == [1]
-    assert (starts[0]["run"], starts[0]["task"]) == (0, run.task)
+    # The task by its name, its file's stem for one declaring none (the paradigms design §5.9).
+    assert (starts[0]["run"], starts[0]["task"]) == (0, Path(run.task).stem)
 
 
 def test_config_records_the_days_earlier_fluid_known_and_unknown(tmp_path):

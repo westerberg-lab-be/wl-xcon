@@ -34,10 +34,11 @@ and `session_kind`, and offers the rig's departure from `subject` and `out_since
 
 - `session` (Session): the bare session id, verbatim; `subject` (ID): the animal ID,
   `animals.animal_id` of the frame's folder name, never the folder or the Nickname, which
-  never leaves the rig; `session_kind` (Kind); `task` (Task), or `no run yet`. All four on
-  a `Telemetry` frame that is not `closed` and not a demo's, and none otherwise: with no
-  frame, and on an `Idle` frame, `session` is absent, never a sentence wl.works would read
-  as a malformed name, and what the console waits for is said in `state`.
+  never leaves the rig; `session_kind` (Kind); `task` (Task), the run's task by its declared
+  name (its file's stem for a task declaring none; the paradigms design §5.9), or `no run yet`.
+  All four on a `Telemetry` frame that is not `closed` and not a demo's, and none otherwise:
+  with no frame, and on an `Idle` frame, `session` is absent, never a sentence wl.works would
+  read as a malformed name, and what the console waits for is said in `state`.
 - `out_since` (Out of cage since): the recorded departure (`Telemetry.left_cage_at`), ISO
   8601 in the host's zone with its offset, whole seconds rounded down (`iso_local`), while
   the return is not recorded; absent for a cage-side session, a demo's, and an instant
@@ -53,9 +54,11 @@ from __future__ import annotations
 
 import math
 from datetime import datetime, timezone, tzinfo
+from pathlib import PurePath
 
 from wl_xcon import animals as _names
 from wl_xcon.cli import _clock
+from wl_xcon.levels import task_name
 from wl_xcon.link import Idle, Stranded, Telemetry
 from wl_xcon.task import Family, Outcome
 
@@ -329,6 +332,19 @@ def _featured(
     return "state"
 
 
+def _task_named(frame: Telemetry) -> str:
+    """**The task reading: the run's task by its declared name** (the paradigms design §5.9), as
+    the frame's offered titles name its file (`Telemetry.offered_titles`, read with the parser),
+    else its file's stem, which a task declaring none is recorded by; `no run yet` before the
+    session's first run. The frame's `task` stays the file, which the page matches its pre-flight
+    by."""
+    if frame.task is None:
+        return "no run yet"
+    file = PurePath(frame.task).name
+    named = next((name for shown, name, _ in frame.offered_titles if shown == file), "")
+    return named or task_name(frame.task)
+
+
 def readings(
     frame: Telemetry | Idle | None,
     *,
@@ -404,7 +420,7 @@ def readings(
                 ("session", "Session", frame.session_id),
                 ("subject", "ID", _names.animal_id(frame.subject)),
                 ("session_kind", "Kind", frame.session_kind),
-                ("task", "Task", frame.task if frame.task is not None else "no run yet"),
+                ("task", "Task", _task_named(frame)),
             ]
             # A demo names none of them (XC-435's rule); at `closed` the session is over,
             # and wl.works' "already attached" guard covers one named after its visit.

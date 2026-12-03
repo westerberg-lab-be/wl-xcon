@@ -68,8 +68,8 @@ __all__ = [
     "Paradigm", "PartFailed", "check_index", "cited", "config_for_start", "config_version",
     "declared", "describe", "index_text", "library_root", "load_config", "load_designing",
     "load_paradigm", "normalise", "offered_configs", "offered_title", "paradigm_version",
-    "part_version", "read_bib", "resolved_reference", "rig_findings", "run_scoped",
-    "scoped_import", "valid_name", "write_index",
+    "paradigm_versions", "part_version", "read_bib", "resolved_reference", "rig_findings",
+    "run_scoped", "scoped_import", "valid_name", "write_index",
 ]
 
 #: The version formats (§5.3): a change to what a config's or paradigm's version is computed over
@@ -804,6 +804,24 @@ def rig_findings(path: Path, loaded: LoadedTask) -> tuple[list[str], list]:
                 f"paradigms/{name}.py: {why}; the run goes on without it"),
                 blocking=False, accepted_in=SESSION_KINDS))
     return refusals, warnings
+
+
+def paradigm_versions(path: Path, task: Task) -> dict[str, str | None]:
+    """**The version of each paradigm `task` declares, for its run's record** (§5.9): its home and
+    each also-in, by name, each `paradigm_version` of `<library>/paradigms/<name>.py` as
+    `load_paradigm` reads it now, at the run's start, and `None` where it cannot be read (the
+    run's `paradigm-unread` warning says why, `rig_findings`). `{}` for a task declaring none.
+    Read at a run's start, never in a trial; nothing is cached."""
+    root = library_root(path)
+    versions: dict[str, str | None] = {}
+    for name in (task.home, *task.also_in):
+        if not name:
+            continue
+        try:
+            versions[name] = paradigm_version(load_paradigm(root / "paradigms" / f"{name}.py"))
+        except SystemExit:
+            versions[name] = None
+    return versions
 
 
 # --- the reference library (§5.5) -------------------------------------------------------------

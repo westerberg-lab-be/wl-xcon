@@ -903,7 +903,7 @@ def test_a_demos_start_shows_no_real_sessions_end(tmp_path, monkeypatch):
     demo folder, never among the real sessions under `--root`, and a real session's under it."""
     asked = []
 
-    def previous(root, subject, other_than, task, plan):
+    def previous(root, subject, other_than, task, plan, *, name=None):
         asked.append((Path(root), subject, other_than))
 
     monkeypatch.setattr(service_module._resume_mod, "previous", previous)
