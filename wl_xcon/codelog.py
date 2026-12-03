@@ -180,8 +180,8 @@ def _append(directory: Path, text: str) -> None:
 def append_lines(path: Path, text: str) -> None:
     """Append `text`, whole lines, to `path`, **starting on a line of its own**: a file whose
     last line a killed process left torn (no newline) gets one first, so the torn line stays one
-    line a reader skips (lab-time spec §3.2) and the rows after it are not glued onto it. Used by
-    this log and by `hostclock.write_row`'s `clock.jsonl`."""
+    line a reader skips (lab-time spec §3.2) and the rows after it are not glued onto it
+    (`docs/pitfalls.md` P38). Used by this log and by `hostclock.write_row`'s `clock.jsonl`."""
     with open(path, "a+b") as out:
         if out.seek(0, os.SEEK_END):
             out.seek(-1, os.SEEK_END)
