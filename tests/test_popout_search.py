@@ -1514,6 +1514,7 @@ def test_the_page_starts_the_popout_on_a_too_dim_panel_its_point_at_the_top(tmp_
     import shutil
 
     from _rig import PATH as RIG_FILE, RIG
+    import _sessions
     from _sessions import typed
     from wl_xcon.check import START_AT_REACHABLE_TOP
     from wl_xcon.link import CheckRun, OpenSession, StartRun
@@ -1528,7 +1529,12 @@ def test_the_page_starts_the_popout_on_a_too_dim_panel_its_point_at_the_top(tmp_
     link = _StopsTheRun(4)
     service = Service(rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=TASK_FILE.parent,
                       allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
-                      root=root, link=link, seed=lambda: 5)
+                      root=root, link=link, seed=lambda: 5,
+                      # The wall `typed` types its departure from, not the host's clock: by late
+                      # in a long suite the two part by more than the 30 minutes a departure is
+                      # taken on trust, and the open is rightly owed a confirmation (the test
+                      # below).
+                      wall_clock=lambda: _sessions.WALL)
     link.service = service
     service.calibration = DIM  # the rig's panel, as its calibration record would load it
 
@@ -1561,6 +1567,22 @@ def test_the_page_starts_the_popout_on_a_too_dim_panel_its_point_at_the_top(tmp_
     accepted = [json.loads(line) for line in (folder / "warnings.jsonl").read_text().splitlines()]
     started = [row for row in accepted if row["code"] == START_AT_REACHABLE_TOP]
     assert [(row["how"], row["by"]["name"]) for row in started] == [("start", "jake")] * 2, started
+
+
+def test_the_page_starts_the_popout_however_long_ago_its_typed_times_were_anchored(
+    tmp_path, monkeypatch
+):
+    """**The test above, late in a long suite**: `_sessions.typed` types its departure a minute
+    before `_sessions.WALL`, the host clock when that module loaded, so the service it is sent to
+    must read the same wall. On the host's own clock it failed once in CI (run 47098768724,
+    2026-12-03): the full suite takes 37 minutes, the module loaded at a worker's start, and by the
+    time the test ran its departure was more than the 1800 s a session takes on trust
+    (`welfare.CONFIRM_MARK_WITHIN`), so the open was owed a confirmation and refused -- correctly.
+    Here the module is as if loaded 31 minutes before the test."""
+    import _sessions
+
+    monkeypatch.setattr(_sessions, "WALL", _sessions.WALL - 31 * 60)
+    test_the_page_starts_the_popout_on_a_too_dim_panel_its_point_at_the_top(tmp_path)
 
 
 def test_wlx_run_starts_the_popout_on_a_too_dim_panel_its_point_at_the_top(tmp_path, capsys):
