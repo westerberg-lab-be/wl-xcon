@@ -1678,8 +1678,16 @@ class Service:
             # A session the box closed to open this one (the design §3): its close was missed.
             if opened[0].closed is not None:
                 session.say("warning", None, _missed_close(self.sync_box, opened[0].closed))
-            # The exchange, the session's own row, written once the service holds it (§6).
-            self._sync_row(session.directory, opened[1])
+            # The exchange, the session's own row, written once the service holds it (§6). The
+            # row is informational: one that cannot be written is a warning, as at a close or a
+            # resume, never a fault (XC-592, the PI's welfare approval of 2026-12-03).
+            try:
+                self._sync_row(session.directory, opened[1])
+            except OSError as unwritten:
+                session.say("warning", None, (
+                    f"the exchange with {_box_named(self.sync_box)} at session "
+                    f"{session.spec.session_id}'s open was not written to its {SYNC_ROWS} "
+                    f"({_said(unwritten)}). The session is open"))
 
     def _sync_open(self, by: Actor) -> tuple[syncbox.Opened, dict] | None:
         """**A real open's number, from the sync box** (XC-460; the sync box client's design §3):

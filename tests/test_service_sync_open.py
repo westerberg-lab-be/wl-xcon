@@ -293,6 +293,28 @@ def test_a_token_file_that_fails_keeps_a_lost_opens_request(tmp_path, stub):
     assert not any(c.kind == "warning" for c in opened.controls)
 
 
+def test_an_opens_row_that_cannot_be_written_is_a_warning_and_the_session_stands(tmp_path):
+    """XC-592, the PI's approval of 2026-12-03 ("Approve the fix"): the open's `sync_box.jsonl` row
+    is informational, so a write that fails (here a full disk) is a warning on the session's feed,
+    as at a close or a resume, never a fault that strands the session just opened. The departure
+    is marked as before."""
+    service = _service(tmp_path)
+
+    def full(directory, row):
+        raise OSError(28, "No space left on device")
+
+    service._sync_row = full
+
+    frame = _step(service, _open())
+
+    assert isinstance(frame, Telemetry) and frame.session_id == FIRST
+    assert service.session is not None and service.stranded == []
+    assert _kinds(service.root, FIRST) == ["departure", "session opened"]
+    (warned,) = [c.said for c in frame.controls if c.kind == "warning"]
+    assert FIRST in warned and "was not written" in warned and "sync_box.jsonl" in warned, warned
+    assert "No space left on device" in warned and "The session is open" in warned, warned
+
+
 def test_a_far_departure_asked_then_answered_asks_the_box_once(tmp_path):
     """Item 1: the far departure's question is asked before the box; its answer opens, asking the
     box once."""
