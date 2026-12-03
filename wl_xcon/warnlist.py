@@ -59,7 +59,12 @@ kind, and the development window, accepted in none (the plan's Call 8); and the 
 rig readings design §4; the PI, 2026-11-21, REC-29): a folder that gives no animal ID (`animal
 ID`), two folders under `--subjects` that give one (`animal ID shared`), and a Nickname file that
 is not used (`nickname not used`), each asked with a session's first run, never for a demo or the
-test monkey `REFERENCE`. **What later builds add**, each waiting on the build named: a timing
+test monkey `REFERENCE`; and since the lab-time build (its spec §4; the PI, 2026-11-20: "Warn for
+unknown too"), **the host clock** (`host clock`, `of_host_clock`): this computer's clock not
+confirmed synchronized -- chrony or the kernel says not, or answers without a state, or nothing
+could be read -- so a session whose sync box fails cannot place the eye tracker and cameras on its
+clock, accepted in every kind and asked at the open, on the idle list and by every run's
+pre-flight that finds it not yet accepted. **What later builds add**, each waiting on the build named: a timing
 record older than a graphics change (V1, which `display-timing-unvalidated` stands for until it
 exists); a pattern near the pixel limit and a care-feature mismatch (E); frame-clock faults (E,
 F); a lossy image (A4).
@@ -92,6 +97,7 @@ from wl_xcon import link as _link
 from wl_xcon.display import NO_DISPLAY, Mode, drawn_pixels, scaled_patch
 from wl_xcon.findings import SESSION_KINDS, kind_named
 from wl_xcon.geometry import Rig, SubjectSettings
+from wl_xcon.hostclock import Reading
 from wl_xcon.photometry import SRGB_WHITE_CD_M2, Calibration
 from wl_xcon.welfare import Deployment
 
@@ -137,6 +143,8 @@ NICKNAME_NOT_USED = "nickname not used"
 #: frame and its run's pre-flight; the engine B plan, calls 27 and 31): not a warning, so no
 #: console says it as one every run refuses.
 UNLISTED = "warnings"
+#: The host clock not confirmed synchronized (`of_host_clock`; the lab-time spec §4).
+HOST_CLOCK = "host clock"
 
 #: Past this many days a calibration is listed; it never expires (spec §7.10; the PI, N§4
 #: batch 3: "never expires, but there is an age ... A warning pops after 30 days").
@@ -534,6 +542,39 @@ def of_animal(
             why = why[:room - 1] + "…"
         entries.append(Entry(NICKNAME_NOT_USED, said + why, SESSION_KINDS))
     return entries
+
+
+#: The PI's sentence (the lab-time spec §4), which ends every host-clock warning.
+_SYNC_BOX = ("If the sync box fails, the eye tracker and cameras cannot be placed on this "
+             "session's clock")
+_NOT_SYNCHRONIZED = "this computer's clock is not synchronized"
+_UNCONFIRMED = "this computer's clock could not be confirmed synchronized"
+#: What each reader's state says, by `(source, synchronized)` (the lab-time spec §4's three).
+_HOST_CLOCK_SAID = {
+    ("chrony", False): f"{_NOT_SYNCHRONIZED} (as chrony reports it).",
+    ("kernel", False): f"{_NOT_SYNCHRONIZED} (as the kernel reports it).",
+    ("chrony", None): f"{_UNCONFIRMED} (chrony answered without a state).",
+    ("kernel", None): f"{_UNCONFIRMED} (the kernel answered without a state).",
+    ("none", None): f"{_UNCONFIRMED}: no time daemon could be read.",
+}
+
+
+def of_host_clock(reading: Reading) -> list[Entry]:
+    """**The host clock not confirmed synchronized** (the lab-time spec §4; the PI, 2026-11-20:
+    "Warn for unknown too"): none for a reading whose `synchronized` is `True`, and otherwise one
+    entry, `host clock`, accepted in every kind -- a warning, never a refusal.
+
+    **Its sentence is chosen by the reading's source and by whether its state is false or unknown
+    alone, never by a number** (no offset, error or instant), so the idle frame and the open offer
+    one key for one state (`Entry.key`; the plan's Call 5), and a reading taken again in the same
+    state is not asked again. A source no rig reads (`hostclock.SOURCES` does not hold the suite's
+    `"test"`) is said by its state alone."""
+    if reading.synchronized is True:
+        return []
+    said = _HOST_CLOCK_SAID.get((reading.source, reading.synchronized))
+    if said is None:
+        said = f"{_NOT_SYNCHRONIZED if reading.synchronized is False else _UNCONFIRMED}."
+    return [Entry(HOST_CLOCK, f"{said} {_SYNC_BOX}", SESSION_KINDS)]
 
 
 def of_unknowns(items: Iterable) -> list[Entry]:

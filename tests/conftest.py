@@ -120,7 +120,12 @@ os.environ[hostclock.ENV] = "unread"
 def _host_clock(request, monkeypatch):
     """The suite's own process reads a fixed synchronized host clock whose source is `"test"`
     (lab-time spec §3.4), so no test's rows or warnings depend on the computer running it. A
-    test marked `real_host_clock` tests the readers themselves and is left alone."""
+    test marked `real_host_clock` tests the readers themselves and is left alone.
+
+    **Patched on the test's own `monkeypatch`**, so a test that calls `monkeypatch.undo()` ends
+    this seam with its own patches, and its service then reads this host's clock, which
+    `WLX_HOST_CLOCK=unread` makes unknown: such a test sets its patch back by hand instead (lab-time
+    Task 5). A module-scoped fixture is built before this runs and reads it unknown too."""
     if request.node.get_closest_marker("real_host_clock") is not None:
         return
 

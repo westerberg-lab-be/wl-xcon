@@ -1,0 +1,365 @@
+"""The open's host-clock warning (lab-time spec §4, plan Task 5; the PI: "Warn for unknown too"):
+whenever the host clock is not confirmed synchronized, a session is asked to accept
+`warnlist.HOST_CLOCK` -- at the open (`Service.open_warnings`, so `Service._open` asks it), on the
+idle list within `service.HOST_CLOCK_EVERY_S`, with a resumed session's first run, by `wlx run`'s
+list and by `wlx demo`, which accepts what the idle frame lists. A warning in every kind, never a
+refusal.
+
+**Paths, not pieces** (spec §10): the service's open, resume and runs go through `Service.step`
+over an in-process link; `wlx run` through `cli.main`; `wlx demo`'s open through its own
+`_Demo.open` against an in-process demo service. The suite's fixture (`tests/conftest.py`) gives
+this process a synchronized reading, so each test that wants another injects it:
+`Service._host_clock_reading` on one service, or `hostclock.for_warning` where the cache itself is
+under test."""
+
+from __future__ import annotations
+
+import json
+import time
+from datetime import date
+from pathlib import Path
+
+import pytest
+
+from _rig import PATH as RIG_FILE
+from _sessions import OPEN_ACCEPTED, WALL
+from test_service import (
+    BY,
+    TASK,
+    VALUES,
+    _end,
+    _folders,
+    _jsonl,
+    _made,
+    _open,
+    _refused,
+    _run_to_its_end,
+    _start,
+    _step,
+)
+from wl_xcon import hostclock, service as service_module, warnlist
+from wl_xcon.cli import main
+from wl_xcon.findings import SESSION_KINDS
+from wl_xcon.hostclock import Reading
+from wl_xcon.link import CheckRun, Idle, ResumeSession, Telemetry
+from wl_xcon.service import Service
+
+#: The PI's sentence, which every one of the warning's sentences ends with (spec §4).
+SYNC_BOX = ("If the sync box fails, the eye tracker and cameras cannot be placed on this "
+            "session's clock")
+#: The session the service tests open.
+SESSION = "2027-01-14_01"
+
+
+def _unknown() -> Reading:
+    return hostclock.unread(WALL)
+
+
+def _host_clock_rows(folder: Path) -> list[dict]:
+    path = folder / SESSION / "xcon" / "warnings.jsonl"
+    return [row for row in _jsonl(path) if row["code"] == warnlist.HOST_CLOCK] if path.exists() else []
+
+
+def _asked(frame) -> list:
+    return [row for row in frame.warnings if row.code == warnlist.HOST_CLOCK]
+
+
+# --- the entry ---------------------------------------------------------------------------------
+
+
+def test_the_entry_for_each_state():
+    """Spec §4: none for a synchronized reading, whatever its source; one, under `host clock` and
+    accepted in every kind, for each other state. Its sentence is chosen by the source and whether
+    the state is false or unknown alone, so two readings differing in a number give one key, and
+    no sentence holds a digit."""
+    for source in ("chrony", "kernel", "none", "test"):
+        assert warnlist.of_host_clock(Reading(source, True, 0.25, 0.5, WALL)) == []
+
+    said = {}
+    for source in ("chrony", "kernel", "none", "test"):
+        for synchronized in (False, None):
+            (entry,) = warnlist.of_host_clock(Reading(source, synchronized, None, None, WALL))
+            assert (entry.code, entry.accepted_in) == ("host clock", SESSION_KINDS)
+            assert warnlist.HOST_CLOCK == "host clock"
+            assert entry.detail.endswith(". " + SYNC_BOX)
+            assert not any(character.isdigit() for character in entry.detail), entry.detail
+            for other in (Reading(source, synchronized, 0.003, None, WALL),
+                          Reading(source, synchronized, None, 1.5, WALL),
+                          Reading(source, synchronized, -2.0, 7.0, WALL + 3600.0)):
+                (again,) = warnlist.of_host_clock(other)
+                assert again.key == entry.key, "a number never changes the key"
+            said[(source, synchronized)] = entry.detail[: -len(SYNC_BOX) - 1]
+
+    assert said == {
+        ("chrony", False): "this computer's clock is not synchronized (as chrony reports it).",
+        ("kernel", False): "this computer's clock is not synchronized (as the kernel reports it).",
+        ("chrony", None): ("this computer's clock could not be confirmed synchronized (chrony "
+                           "answered without a state)."),
+        ("kernel", None): ("this computer's clock could not be confirmed synchronized (the kernel "
+                           "answered without a state)."),
+        ("none", None): ("this computer's clock could not be confirmed synchronized: no time "
+                         "daemon could be read."),
+        # A source no rig reads (`none` never says false; `test` is the suite's): its state alone.
+        ("none", False): "this computer's clock is not synchronized.",
+        ("test", False): "this computer's clock is not synchronized.",
+        ("test", None): "this computer's clock could not be confirmed synchronized.",
+    }
+
+
+# --- the open ------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("kind", SESSION_KINDS)
+def test_the_open_asks_it(tmp_path, kind):
+    """Spec §4: an unknown reading is offered at the open in every kind. Accepting the rest alone
+    is refused by `_open`'s own sentence, naming it, with nothing recorded; accepting it too opens,
+    and `warnings.jsonl` records it as accepted at the open."""
+    folders = _folders(tmp_path)
+    service = _made(folders)
+    service._host_clock_reading = _unknown
+    (entry,) = warnlist.of_host_clock(_unknown())
+
+    refused = _step(service, _open(session_kind=kind))
+
+    assert isinstance(refused, Idle) and service.session is None
+    assert [row.detail for row in _asked(refused)] == [entry.detail], "listed once, as offered"
+    assert (f"a session opens once its warnings are accepted, and these are not, as they read "
+            f"now: host clock: {entry.detail}. Nothing was recorded") in _refused(refused)[-1]
+    assert not (folders[2] / SESSION).exists()
+
+    opened = _step(service, _open(session_kind=kind, accepted=OPEN_ACCEPTED + (entry.key,)))
+
+    assert isinstance(opened, Telemetry) and opened.session_id == SESSION
+    (row,) = _host_clock_rows(folders[2])
+    assert (row["detail"], row["how"], row["session_kind"]) == (entry.detail, "open", kind)
+
+
+def test_a_synchronized_clock_asks_nothing_at_the_open(tmp_path):
+    folders = _folders(tmp_path)
+    service = _made(folders)
+
+    assert isinstance(_step(service, _open()), Telemetry)
+    assert _host_clock_rows(folders[2]) == []
+
+
+# --- the idle list -------------------------------------------------------------------------------
+
+
+class _Clock:
+    """`hostclock.for_warning`, its state set by a test, each read counted."""
+
+    def __init__(self) -> None:
+        self.synchronized: bool | None = True
+        self.reads: list[float] = []
+
+    def __call__(self, read_at: float) -> Reading:
+        self.reads.append(read_at)
+        return Reading("chrony", self.synchronized, None, None, read_at)
+
+
+def test_the_idle_list_follows_the_clock_within_a_minute(tmp_path, monkeypatch):
+    """Spec §4: the reading is kept for `HOST_CLOCK_EVERY_S` on the service's wall, and the idle
+    list takes the host-clock entry from it on every pass, while the calibration's rows are still
+    listed once a calendar day (the engine B plan, call 27)."""
+    clock = _Clock()
+    monkeypatch.setattr(hostclock, "for_warning", clock)
+    listed = []
+    real = Service.calibration_warnings
+    monkeypatch.setattr(Service, "calibration_warnings",
+                        lambda self: listed.append(self.wall_now()) or real(self))
+    service = _made(_folders(tmp_path))
+    wall = service.wall_clock
+
+    assert service_module.HOST_CLOCK_EVERY_S == 60.0
+    assert _asked(_step(service)) == []
+    clock.synchronized = None
+    wall.at = WALL + 30.0
+    assert _asked(_step(service)) == [], "the reading is kept for a minute"
+    wall.at = WALL + 59.5
+    assert _asked(_step(service)) == []
+    wall.at = WALL + 60.0
+    rows = _asked(_step(service))
+    assert len(rows) == 1, "listed within a minute"
+    (row,) = rows
+    (entry,) = warnlist.of_host_clock(Reading("chrony", None, None, None, WALL))
+    assert (row.code, row.detail, row.accepted_in) == (entry.code, entry.detail, SESSION_KINDS)
+    assert clock.reads == [WALL, WALL + 60.0]
+    wall.at = WALL + 61.0
+    assert [r.detail for r in _asked(_step(service))] == [entry.detail]
+    clock.synchronized = True
+    wall.at = WALL + 125.0
+    assert _asked(_step(service)) == []
+    assert clock.reads == [WALL, WALL + 60.0, WALL + 125.0]
+
+    days = {date.fromtimestamp(at) for at in (WALL, WALL + 125.0)}
+    assert len(listed) == len(days), "the calibration's rows, once a calendar day"
+
+
+def test_a_state_that_changes_before_the_open_is_asked_again(tmp_path, monkeypatch):
+    """Review Focus 4: synchronized as the idle frame lists, unknown by the open (as at boot). The
+    open refuses with `_open`'s sentence, naming the host clock; the idle list shows the new state
+    within `HOST_CLOCK_EVERY_S`; the same open sent again accepting what the idle list now offers
+    opens, the open and the idle list offering one key."""
+    clock = _Clock()
+    monkeypatch.setattr(hostclock, "for_warning", clock)
+    folders = _folders(tmp_path)
+    service = _made(folders)
+    wall = service.wall_clock
+
+    idle = _step(service)
+    assert _asked(idle) == []
+    accepted = tuple((row.code, row.detail) for row in idle.warnings)
+    clock.synchronized = None
+    wall.at = WALL + 60.0
+
+    refused = _step(service, _open(accepted=accepted))
+
+    assert service.session is None
+    assert "these are not, as they read now: host clock: " in _refused(refused)[-1]
+    (row,) = _asked(refused)
+    again = _step(service, _open(accepted=tuple((r.code, r.detail) for r in refused.warnings)))
+
+    assert isinstance(again, Telemetry) and again.session_id == SESSION
+    (recorded,) = _host_clock_rows(folders[2])
+    assert (recorded["detail"], recorded["how"]) == (row.detail, "open")
+
+
+# --- a resumed session ---------------------------------------------------------------------------
+
+
+def test_a_resumed_session_asks_it_with_its_first_run(tmp_path):
+    """Spec §4, Call 6: a session opened while synchronized and resumed on an unknown reading is
+    asked with its first run -- once, by every run's pre-flight's listing of `open_warnings` -- and
+    its start records it. A resume is never refused for it."""
+    folders = _folders(tmp_path)
+    first = _made(folders)
+    _step(first, _open())
+    second = _made(folders)
+    second._host_clock_reading = _unknown
+    (entry,) = warnlist.of_host_clock(_unknown())
+
+    resumed = _step(second, ResumeSession(by=BY, session_id=SESSION))
+    checked = _step(second, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
+    started = _step(second, _start())
+
+    assert resumed.phase == "between_runs" and _refused(resumed) == []
+    item = {i.name: i for i in checked.preflight.items}["warnings"]
+    assert item.result == "unknown"
+    head = item.said.split("): ")[0]
+    assert "host clock" in head and "host clock ×" not in head, "asked once"
+    assert item.said.count(f"host clock: {entry.detail}") == 1
+    assert started.run_index == 0
+    (row,) = _host_clock_rows(folders[2])
+    assert (row["detail"], row["how"]) == (entry.detail, "start")
+
+
+def test_a_resume_waiting_for_its_return_asks_nothing(tmp_path):
+    """Spec §4: a session resumed waiting for its return runs nothing, so it is never asked; its
+    return closes it."""
+    folders = _folders(tmp_path)
+    first = _made(folders)
+    _step(first, _open())
+    _step(first, _start())
+    _run_to_its_end(first)
+    assert _step(first, _end(returned=None)).phase == "awaiting_return"
+    second = _made(folders)
+    second._host_clock_reading = _unknown
+
+    frame = _step(second, ResumeSession(by=BY, session_id=SESSION))
+
+    assert frame.phase == "awaiting_return" and _refused(frame) == []
+    assert frame.preflight is None
+    closed = _step(second, _end())
+    assert isinstance(closed, Idle) and second.stranded == []
+    assert _host_clock_rows(folders[2]) == []
+
+
+# --- wlx run -------------------------------------------------------------------------------------
+
+
+def _run_argv(tmp_path, *extra: str) -> list[str]:
+    return [
+        "run", "tasks/fixation_detection.py", "--rig", RIG_FILE, "--view", "direct",
+        "--kind", "training", "--allocation", "tasks/allocation.py",
+        "--bounds", "tasks/reference_bounds.py", "--root", str(tmp_path),
+        "--session-id", SESSION, "--subject", "REFERENCE",
+        "--out-of-cage-at", time.strftime("%H:%M"), "--delivered-today", "0",
+        "--trials", "2",
+        *(item for name, value in VALUES.items() for item in ("--set", f"{name}={value}")),
+        *extra,
+    ]
+
+
+def test_wlx_run_lists_it(tmp_path, monkeypatch, capsys):
+    """Spec §4: `wlx run` adds it to the open's list. Without `--accept-warnings` the session does
+    not start, naming it; with the flag it is shown whole, accepted and recorded."""
+    monkeypatch.setattr(hostclock, "for_warning", hostclock.unread)
+    (entry,) = warnlist.of_host_clock(_unknown())
+
+    with pytest.raises(SystemExit) as refused:
+        main(_run_argv(tmp_path))
+
+    assert f"host clock: {entry.detail}" in str(refused.value.code)
+    assert not (tmp_path / SESSION).exists()
+
+    assert main(_run_argv(tmp_path, "--accept-warnings", "--as", "jake")) == 0
+
+    assert f"  warning accepted: host clock: {entry.detail}" in capsys.readouterr().out.splitlines()
+    (row,) = _host_clock_rows(tmp_path)
+    assert (row["detail"], row["how"]) == (entry.detail, "--accept-warnings")
+
+
+def test_wlx_run_on_a_synchronized_clock_lists_nothing_of_it(tmp_path, capsys):
+    assert main(_run_argv(tmp_path, "--accept-warnings")) == 0
+    assert "host clock" not in capsys.readouterr().out
+    assert _host_clock_rows(tmp_path) == []
+
+
+# --- wlx demo ------------------------------------------------------------------------------------
+
+
+class _InProcess:
+    """`wlx demo`'s console, in this process: each command queued on a demo service's own link,
+    and each frame the last its next pass publishes."""
+
+    def __init__(self, service: Service) -> None:
+        self.service = service
+
+    def deliver(self, command) -> None:
+        self.service.link.queue(command)
+
+    def receive(self):
+        self.service.step()
+        return self.service.link.published[-1]
+
+
+def test_a_demo_prints_and_accepts_it(tmp_path, capsys):
+    """Spec §4: a demo does not skip host-clock matters. `wlx demo` accepts each warning the idle
+    frame lists, as a person would on the page, and prints it: on a host where the clock is not
+    confirmed synchronized, every demo's open prints and accepts this one, and opens."""
+    from test_demo_service import _demo_service
+
+    from wl_xcon import demo
+    from wl_xcon.actor import Box
+    from wl_xcon.welfare import Deployment
+
+    served = _demo_service(tmp_path)
+    # `wlx demo`'s departure is this computer's clock now, to the minute: the service's wall too.
+    served.wall_clock.at = time.time() + 60.0
+    served._host_clock_reading = _unknown
+    (entry,) = warnlist.of_host_clock(_unknown())
+    folder = tmp_path / "wlx-demo-x"
+    folder.mkdir()
+    made = demo._Demo(folder, -1, Box("t"))
+    made.frames = made.commands = _InProcess(served)
+
+    made.open(view="direct", deployment=Deployment.RIG_FIXED, kind="training")
+
+    out = capsys.readouterr().out.splitlines()
+    assert f"wlx demo: warning accepted: host clock: {entry.detail}" in out
+    assert served.session is not None and served.session.spec.session_id == made.session_id
+    rows = [json.loads(line) for line in (
+        served.root / made.session_id / "xcon" / "warnings.jsonl").read_text()
+        .splitlines()]
+    assert [(r["detail"], r["how"]) for r in rows if r["code"] == "host clock"] == [
+        (entry.detail, "open")]

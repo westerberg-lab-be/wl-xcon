@@ -94,6 +94,7 @@ from typing import TypeVar
 from wl_xcon import animals as _names
 from wl_xcon import cli as _cli
 from wl_xcon import display as _display
+from wl_xcon import hostclock as _hostclock
 from wl_xcon import link as _link
 from wl_xcon import marks as _marks
 from wl_xcon import pointer
@@ -129,6 +130,12 @@ from wl_xcon.welfare import Simulated as SimulatedPump
 #: arrives. **A display cadence, not a measurement** -- `await_return`'s own, and well
 #: inside `ZmqConsole`'s 5 s receive timeout.
 HOUSEKEEPING_S = 1.0
+
+#: **Seconds the host clock's reading for the open's warning is kept**
+#: (`Service._host_clock_reading`; the lab-time spec §4): an engineering default, chosen, not measured. The idle list follows the
+#: clock within it, and a reading taken through `hostclock.for_warning` -- chrony, bounded by
+#: `hostclock.CHRONY_TIMEOUT_S` -- is taken at most once in it.
+HOST_CLOCK_EVERY_S = 60.0
 
 #: The framework events every session here strobes on paths any session can reach:
 #: head-fixation at open, its release at the end, an applied setting, and each run's
@@ -723,6 +730,9 @@ class Service:
         #: The idle frame's warnings and the calendar day they were listed on (the engine B
         #: plan, call 27), or `None` before the first idle frame.
         self._idle_listed: tuple | None = None
+        #: The host clock's reading for the open's warning and the service's wall it was taken
+        #: at (`_host_clock_reading`), or `None` before the first.
+        self._host_clock: tuple | None = None
 
     def wall_now(self) -> float:
         """The service's wall: a test's, or its own `SessionClock`, anchored once."""
@@ -746,10 +756,26 @@ class Service:
         return unloaded + warnlist.of_calibration(self.calibration, self._today(),
                                                   unloaded=bool(refused))
 
+    def _host_clock_reading(self) -> _hostclock.Reading:
+        """**The host clock's state, for the open's warning** (the lab-time spec §4): read through
+        `hostclock.for_warning` (chrony, then the kernel, then none; it never raises) and kept for
+        `HOST_CLOCK_EVERY_S` on the service's wall, so the idle list, an open and a run's
+        pre-flight within a minute of each other read one state, and chrony is asked at most
+        once in it."""
+        now = self.wall_now()
+        if self._host_clock is None or now - self._host_clock[0] >= HOST_CLOCK_EVERY_S:
+            self._host_clock = (now, _hostclock.for_warning(now))
+        return self._host_clock[1]
+
     def open_warnings(self, deployment: Deployment) -> list:
         """The warnings an open lists (engine spec §19.3: "at open"): the rig's calibration's,
-        and a chaired session's free head -- known before any run."""
-        return self.calibration_warnings() + warnlist.of_deployment(deployment)
+        a chaired session's free head, and since the lab-time build the host clock not
+        confirmed synchronized (`warnlist.of_host_clock`, its spec §4) -- known before any run.
+        **Every run's pre-flight lists these too** (`_start`), so a resumed session is asked the
+        host clock's with its first run, and any session is asked it again when its state
+        changes."""
+        return (self.calibration_warnings() + warnlist.of_deployment(deployment)
+                + warnlist.of_host_clock(self._host_clock_reading()))
 
     def _idle_warnings(self) -> tuple:
         """What an idle frame lists, unaccepted: every warning an open can ask for, a chaired
@@ -760,15 +786,19 @@ class Service:
         the day: while it faults it is tried again at every pass, so the row goes once it lists.
         The fault is said through `_fault`, so one whose own `str()` raises is said by its type.
         Each row is cut for the frame (`link.WarningRow.of`): a record that will not load is
-        quoted, and a fault says anything."""
+        quoted, and a fault says anything.
+
+        **Except the host clock's** (the lab-time spec §4): left out of the day's rows and taken
+        on every pass from `_host_clock_reading`, so the list follows the clock within
+        `HOST_CLOCK_EVERY_S`, and an open taken from it offers the key the open asks for."""
         try:
             today = self._today()
-            if self._idle_listed is not None and self._idle_listed[0] == today:
-                return self._idle_listed[1]
-            rows = tuple(
-                _link.WarningRow.of(entry.code, entry.detail, entry.accepted_in, None, None)
-                for entry in self.open_warnings(Deployment.RIG_CHAIRED)
-            )
+            if self._idle_listed is None or self._idle_listed[0] != today:
+                self._idle_listed = (today, self._rows(
+                    entry for entry in self.open_warnings(Deployment.RIG_CHAIRED)
+                    if entry.code != warnlist.HOST_CLOCK))
+            return self._idle_listed[1] + self._rows(
+                warnlist.of_host_clock(self._host_clock_reading()))
         except Exception as broken:  # noqa: BLE001 -- see the docstring
             return (_link.WarningRow.of(
                 warnlist.UNLISTED,
@@ -776,8 +806,12 @@ class Service:
                 f"lists them again itself",
                 (), None, None,
             ),)
-        self._idle_listed = (today, rows)
-        return rows
+
+    @staticmethod
+    def _rows(entries) -> tuple:
+        """`entries` as an idle frame's rows, none accepted yet."""
+        return tuple(_link.WarningRow.of(entry.code, entry.detail, entry.accepted_in, None, None)
+                     for entry in entries)
 
     # --- the loop -----------------------------------------------------------------
 
@@ -1696,6 +1730,10 @@ class Service:
                 session.spec.setup_warnings += tuple(warnlist.of_changed_setup(
                     restoration.half_ipd_cm, restoration.half_ipd_nominal,
                     geometry.half_ipd_cm, now_nominal))
+        # **The host clock's warning is not added here** (the lab-time spec §4): every run's
+        # pre-flight lists `open_warnings`, which holds it, so the first run asks it as it reads
+        # then; added here too, that run would ask it twice ("host clock ×2"). A session resumed
+        # waiting for its return runs nothing, so it is never asked.
         try:
             session.resume(restoration, by=command.by, how="wlx taskd")
         except (Exceeded, TypeError, ValueError) as refused:
