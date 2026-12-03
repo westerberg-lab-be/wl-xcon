@@ -8032,6 +8032,9 @@ def test_a_card_that_faults_on_param_changed_leaves_no_row_naming_it(tmp_path):
             super().emit(code)
 
     session = _session(_spec(tmp_path, trials=4))
+    # Replaced after construction, so this card bypasses the word log (`Session._words` keeps
+    # the wrapped one): this test is about `parameter_changes.jsonl`, not the log (lab-time
+    # plan, Call 7).
     session.card = _Faulty()
     session.set("fix_hold", 0.5, by=Box("console"))
 

@@ -1,0 +1,24 @@
+chronyc -n tracking, run by hostclock.chrony with LC_ALL=C and a timeout of 1.0 s (hostclock.CHRONY_TIMEOUT_S)
+chronyc on PATH: /usr/bin/chronyc
+effective uid: 1000 (not root)
+
+exit status: 0
+--- standard output ---
+Reference ID    : 6795A8B5 (103.149.168.181)
+Stratum         : 2
+Ref time (UTC)  : Thu Dec 03 12:47:26 2026
+System time     : 0.000066650 seconds slow of NTP time
+Last offset     : +0.000062852 seconds
+RMS offset      : 0.000086958 seconds
+Frequency       : 10.179 ppm slow
+Residual freq   : +0.000 ppm
+Skew            : 0.008 ppm
+Root delay      : 0.008054643 seconds
+Root dispersion : 0.001493449 seconds
+Update interval : 1042.0 seconds
+Leap status     : Normal
+--- standard error ---
+
+--- end ---
+
+hostclock.chrony read it as: Reading(source='chrony', synchronized=True, offset=-6.665e-05, error=0.0055874205, read_at=1796302597.3257587)

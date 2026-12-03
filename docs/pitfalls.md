@@ -45,6 +45,7 @@ the moment it becomes someone's active job. Review this file at every milestone 
 | **P38** | **A message that is not a command, queued with the commands** | Medium | A REQ socket holds each request until the rig acknowledges it at its next boundary, so anything queued ahead of a command on it delays the command a trial; a page's draft to check (`/draft-check`) has its own socket and thread (`serve.Server._drafts`) |
 | **P39** | **Text flush with a drawing's side, read as cut** | Medium | A label a pixel or two from the edge of what it sits in reads as cut, though nothing is clipped; a layout test asks for a margin (the harness fails text within 1.5 px of a drawing's side, drawings keep 6 px inside), never mere containment |
 | **P40** | **A timing of repeats that measures a cache** | Medium | Once a result is kept, every repeat after the first of the same input reads the keep, so a p99 of fifty repeats is one cold run and forty-nine look-ups; a tool timing something that keeps results forgets the keep before each repeat, or times inputs the keep has never seen |
+| **P41** | **An append after a torn line joins the next row to it** | Medium | A process killed mid-write leaves a JSONL file's last line without a newline, and the next plain append lands on that line, lost inside it; every append to `words.jsonl` and `clock.jsonl` goes through `codelog.append_lines`, which starts on a line of its own |
 
 ## Expanded notes
 
@@ -590,3 +591,12 @@ keystroke is a new draft that pins every structure anew, so the honest figure is
 0.044 s (`docs/measurements/dev-machine/2026-11-25-draft-check/`), its tail over the budget. Mitigation: `tools/measure_draft_check.py` forgets the kept checks before each
 repeat and says so in its summary. Before trusting a repeat-timing of code that keeps results, ask which repeats a
 real user's input would make cold.
+
+**P41 — An append after a torn line joins the next row to it.** A process killed while writing a JSONL row
+leaves its last line without a newline, and the next process's plain `open(..., "a")` write then lands on that
+same line: its first row is lost inside the torn one, and a reader that skips the line skips both (the lab-time
+build's Task 4, found while writing `test_a_torn_line_never_refuses_a_resume`). Mitigation: every append to
+`words.jsonl` and `clock.jsonl` goes through `codelog.append_lines`, which writes a newline first when the file's
+last byte is not one, so the torn line stays one line and the rows after it are whole. `record.py`'s appenders
+do not: `welfare_notes.jsonl` is read by `stranded.find`, which fails closed on a torn line by design, so a
+person repairs that file before its session is resumed.
