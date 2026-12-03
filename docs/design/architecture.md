@@ -1348,8 +1348,10 @@ lists it among its own, and `wlx demo` accepts it with the rest the idle frame l
 resumed process is numbered one past the largest on file, and a torn line in either file
 is skipped and said on the changes feed, never refusing the resume. **Rigs run chrony**
 (the PI, 2026-11-20), synchronizing over NTP to `time.wl.works` once that route lands
-(XC-103). Whether the kernel's state agrees with chrony's on a chronyd host is unmeasured
-(the lab-time spec §6). Application integration
+(XC-103). On a chronyd host the kernel's state agreed with chrony's on every row of ten
+minutes, synchronized throughout, and the kernel's offset read 0, so it carries nothing
+(`docs/measurements/wh-dws0/2026-12-03-lab-time.md`); the sign of chrony's "slow" and "fast"
+is UNVERIFIED (XC-608). Application integration
 is otherwise still pull-based and reuses `wl-preproc`'s existing lab-host protocol: live
 session state is exposed as **readings on `GET /health`**, and the finished session
 summary is **a file in the session directory** that `wl-preproc` ingests, because the

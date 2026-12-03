@@ -89,6 +89,11 @@ About a fifth of the tasks place the target by a setting of `Polar` choices that
 set or a weighted set draws (`_sessions.polar_task`, C2b's I22), and about a fifth by an
 eccentricity and a direction setting, the direction drawn in the task's own terms and written from
 0 to 360 (the C3 plan's call 11).
+
+**Lab time** (lab-time spec §10): each session's run opens it (`Session.run` calls `open`), and
+each that ran is ended (`Session.end`) once its checks are done, so its `xcon/words.jsonl` and
+`xcon/clock.jsonl` are whole, `close` row included; its card's codes are left beside its task
+folder (`SENT_CODES`), and `tests/test_fuzz_sessions.py` holds the word log to them.
 """
 
 from __future__ import annotations
@@ -217,6 +222,10 @@ class Wall:
     def __call__(self):
         return WALL_NOW + self.follow() + self.extra
 
+
+#: The file each session that ran leaves beside its task folder: every word its card sent, in
+#: order, as JSON (`tests/test_fuzz_sessions.py` holds the session's `xcon/words.jsonl` to it).
+SENT_CODES = "sent_codes.json"
 
 #: How far after the code before it a code sent at the same instant is placed in the recording.
 WORD_S = 1e-6
@@ -1386,6 +1395,13 @@ def one(seed, control=None):
     except Exception as exc:  # noqa: BLE001
         findings.append(f"CHECK RAISED {type(exc).__name__}: {exc} "
                         f"{traceback.format_exc()[-600:]}")
+    # **Lab time's files, for `tests/test_fuzz_sessions.py`** (lab-time spec §10): the session is
+    # ended, after the checks above (C13's `stranded.find` reads it unended), so its
+    # `xcon/clock.jsonl` gets its `close` row and `xcon/words.jsonl` its last words, as `wlx run`
+    # and `wlx taskd` end theirs; and every word its card sent is written beside its task folder,
+    # `SENT_CODES`, the codes the word log is held to there.
+    session.end()
+    (tmp / SENT_CODES).write_text(json.dumps(card.codes))
     return {"seed": seed, "kind": kind, "family": family, "findings": findings,
             "trials": len(trials), "blocks": len(ends), "zero_trial_blocks": zero_trial_blocks,
             "stop": session.stop_kind, "why": why, "took": took, "end_reason": reason,
