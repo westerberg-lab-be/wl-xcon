@@ -814,3 +814,15 @@ amendment of 2026-12-01). Nothing is asked.
 - **Unchanged**: an animal whose folder is already its ID (`2027-01-14_02 · nala · return not recorded`), a record that
   cannot be read (`<session> · record unreadable · return not recorded`), the ` · ` between several entries, the
   verdict, the featured reading, the `state` reading and the five contract keys.
+
+---
+
+# Told 2026-12-03: `session` is the sync box's number (XC-460)
+
+The rig's `session` reading keeps its key, label and absence rule; where its value comes from changes, and the rig's
+appendix (`docs/ops/lab-host-protocol-rig.md`) says so. Nothing is asked.
+
+- **A real session's number comes only from the sync box**, asked by the rig at the open, `YYYY-MM-DD_NN` with an
+  index from 01 to 99; a typed one is refused. So an id of another form reaches wl.works only from a session opened
+  before this and resumed after it.
+- **Copy the appendix again at the commit that merges this build** (branch `jan-path`) to wl-xcon's `main`.

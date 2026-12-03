@@ -23,9 +23,11 @@ absent means what its absence rule says. It is never sent with an empty value.**
 | `task` | Task | the task file's path, or `no run yet` before the session's first run | with `session` | whenever `session` is absent |
 | `out_since` | Out of cage since | the recorded departure from the cage, ISO 8601 in the rig's local zone with its offset, to the second and rounded down, e.g. `2027-01-14T09:02:00+01:00` | the departure is recorded and the return is not; and with a stranded animal's `subject` | before a departure, after the return, a cage-side session (no departure is recorded), a demo, and an instant the rig cannot give (the rest of `/health` still answers) |
 
-- **`session` is published as the operator gave it at the open.** The rig holds it only to its folder-name rule
-  until the sync box names sessions (wl-xcon's XC-460). So an id that is not `YYYY-MM-DD_NN` can reach wl.works,
-  and wl.works shows it as *malformed*.
+- **`session` is the sync box's number** (wl-xcon's XC-460, 2026-12-03). The rig asks the box for each real
+  session's number at its open and never takes one typed, and it refuses a number that is not `YYYY-MM-DD_NN` with
+  an index from 01 to 99. Only a session opened before then and resumed after it carries an id its operator typed,
+  held only to the rig's folder-name rule; such an id that is not `YYYY-MM-DD_NN` can still reach wl.works, which
+  shows it as *malformed*.
 - **`out_since` is the instant that bounds the session's out-of-cage time**: an amended departure is the amended
   one. On the day the clocks go back, the same wall time occurs twice, and the offset tells the two apart
   (`2027-10-31T02:30:00+02:00`, then `+01:00`, in Brussels). `out_since` reports. It does not change how the rig

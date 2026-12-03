@@ -5,9 +5,11 @@
 > own task, this header, Global Constraints, Review Focus and Calls, the design, and the Interfaces blocks of earlier
 > tasks. No complete code is given here; the tests are the specification.
 
-**Status: draft, awaiting the PI's approval of the design.** **Nothing is built before it**, and **Task 3 does not
-start until the design's status line records his welfare approval of its §7 items 1 to 5**: that approval is what
-Task 3's manifest update names.
+**Status: built, Tasks 1 to 6 (2026-12-03), on the design the PI approved on 2026-12-03 with its §7 welfare items 1
+to 5** ("Approve design and items"; a resume the box cannot confirm: "Carry on, with a warning"). That approval is
+what Task 3's manifest update names. **The built `Service._open` returns to him for his welfare review before the
+merge.** As written before the approval: nothing was built before it, and Task 3 did not start until the design's
+status line recorded it.
 
 **Goal:** a real session's number comes only from the sync box, asked by `wlx taskd` at an open; the box is told at
 the close and read at a resume; if it cannot be reached the open is refused, saying why; a demo never asks it.
