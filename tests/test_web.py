@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import fnmatch
 import html
+import json
 import re
 import time
 import tomllib
@@ -68,6 +69,7 @@ from wl_xcon.web import (
     LEGEND,
     NO_MARK_ENDPOINT,
     PLAIN_RUN,
+    PLAIN_RUN_LABEL,
     REWARD_ONLY_PAUSED,
     RUN_TRIALS,
     SIGN_IN_FIRST,
@@ -922,6 +924,9 @@ def test_every_telemetry_string_is_escaped():
     """Review Focus 2: every string a frame carries -- and the refusal `wlx serve`
     adds -- is text on the page, in an element or an attribute, and never markup."""
     evil = frame(
+        # The setting drawings' description and the rows' values, JSON in their data blocks (the
+        # setting drawings plan's Task 6): each holds EVIL, which reads back whole.
+        drawings={"version": 1, "key": EVIL, "labels": {EVIL: EVIL}},
         session_id=EVIL,
         subject=EVIL,
         block=EVIL,
@@ -969,9 +974,152 @@ def test_every_telemetry_string_is_escaped():
     ) + "".join(fragments(evil_idle, view()).values())
     assert "no session kind accepts this" in text and "could not be listed" in text
 
-    assert "<script" not in text
+    # The two data blocks are the only `<script`s, each holding no `<` at all (`_DATA_BLOCK`), and
+    # each gives EVIL back as the JSON it is.
+    shown = fragments(evil, view(rejected=EVIL))
+    # The evil frame's two and the paying frame's values; the idle frame has none.
+    assert len(_DATA_BLOCK.findall(text)) == 3
+    assert _data(shown["drawings"], "drawings-data")["labels"] == {EVIL: EVIL}
+    values = _data(shown["drawing-values"], "drawing-values-data")
+    assert values["in_force"][EVIL] == EVIL and values["rows"][EVIL]["unit"] == EVIL
+    assert values["waiting"] == {EVIL: 0.2}
+    assert "<script" not in _without_data(text)
     assert EVIL not in text
     assert html.escape(EVIL, quote=True) in text
+
+
+#: **The page's two data blocks** (the setting drawings plan's Task 6): JSON in `<script
+#: type="application/json">`, which no browser runs, matched whole and holding no `<` at all, so
+#: any `<script` the text keeps beside them is markup.
+_DATA_BLOCK = re.compile(
+    r'<script type="application/json" id="(?:drawings-data|drawing-values-data)">[^<]*</script>')
+
+
+def _without_data(text: str) -> str:
+    """`text` without the page's two data blocks (`_DATA_BLOCK`)."""
+    return _DATA_BLOCK.sub("", text)
+
+
+def _data(fragment: str, element: str) -> object:
+    """The JSON a data block holds, the block being exactly one, with `element` its id."""
+    opener, closer = f'<script type="application/json" id="{element}">', "</script>"
+    assert fragment.startswith(opener) and fragment.endswith(closer), fragment[:80]
+    assert _DATA_BLOCK.fullmatch(fragment), "a data block holds a < of its own"
+    return json.loads(fragment[len(opener):-len(closer)])
+
+
+def test_the_drawings_fragment_is_json_that_cannot_close_its_script():
+    """**Markup cannot leave a data block** (the setting drawings plan's Task 6): the description
+    and the values are JSON in `<script type="application/json">`, with `<`, `>`, `&` and the two
+    line separators JavaScript once read as line ends (U+2028, U+2029) as `\\u` escapes and every
+    other non-ASCII character too (`ensure_ascii`, for Safari): a label holding `</script><b>`
+    closes nothing, and `json.loads` gives it back whole. With no description the fragment is
+    empty, and before any frame both are."""
+    label = "</script><b>bold</b>\u2028\u2029 & <!-- \u00b0"
+    parts = fragments(frame(drawings={"version": 1, "key": "k:v", "labels": {"fix_hold": label}},
+                            params=(ParamRow("fix_hold", "s", 0.1, 1.0, 0.3, False,
+                                             label=label),)), view())
+
+    for key, element in (("drawings", "drawings-data"), ("drawing-values", "drawing-values-data")):
+        text = parts[key]
+        assert text.lower().count("</script") == 1 and text.endswith("</script>"), key
+        assert text.isascii() and "<b>" not in text and "&" not in text, key
+        assert "\u2028" not in text and "\u2029" not in text, key
+    assert _data(parts["drawings"], "drawings-data")["labels"]["fix_hold"] == label
+    assert _data(parts["drawing-values"], "drawing-values-data")["rows"]["fix_hold"]["label"] == label
+    said = web._json_script({"b": [1, None], "a": "<>&\u2028\u2029"}, "x")
+    assert said == ('<script type="application/json" id="x">'
+                    '{"a":"\\u003c\\u003e\\u0026\\u2028\\u2029","b":[1,null]}</script>')
+    assert fragments(frame(), view())["drawings"] == ""
+    assert fragments(None, view())["drawings"] == fragments(None, view())["drawing-values"] == ""
+
+
+def test_drawing_values_come_from_the_rows():
+    """**The values a drawing reads** (`_drawing_values`; the setting drawings plan's Call 7), from
+    the frame's rows and what waits: each setting's value in force, the value waiting for the next
+    trial where one does (a value or a choice, never a draw's words nor a hand-back to nothing),
+    the draw in force (`ParamRow.shape`), and what its box says of it -- its plain name (its name
+    where it has none), unit, whole, percent, step, whether it is a ceiling and whether each trial
+    draws it."""
+    shape = {"shape": "uniform", "numbers": {"low": 0.2, "high": 0.4}, "values": None,
+             "weights": None, "by": "task"}
+    jake = Box("jake")
+    shown = frame(
+        params=(ParamRow("fix_window", "deg", 0.5, 5.0, 2.0, False, label="Fixation window",
+                         step=0.1),
+                ParamRow("fix_hold", "s", 0.1, 1.0, 0.3, False, source="draw",
+                         draw="uniform from 0.2 to 0.4", shape=shape, label="Hold"),
+                ParamRow("set_size", "", 1.0, 36.0, 8.0, False, whole=True, step=1.0),
+                ParamRow("distractor_fraction", "", 0.0, 1.0, 0.5, False, percent=True),
+                ParamRow("fix_look", "", None, None, "disc", False, choices=("disc", "ring")),
+                ParamRow("gap", "s", 0.0, 1.0, 0.2, False),
+                ParamRow("reward_correct", "mL", 0.0, 0.4, 0.15, True)),
+        staged=(Staged("fix_window", 2.0, 1.5, jake, False),
+                Staged("fix_hold", "uniform from 0.2 to 0.4", "uniform from 0.3 to 0.5", jake,
+                       False, "range"),
+                Staged("fix_look", "disc", "ring", jake, False),
+                Staged("gap", 0.4, None, jake, False, "hand_back", (), True, "draw")))
+
+    values = web._drawing_values(shown)
+
+    assert set(values) == {"in_force", "waiting", "shapes", "rows"}
+    assert values["in_force"]["fix_window"] == 2.0 and values["in_force"]["fix_look"] == "disc"
+    assert values["waiting"] == {"fix_window": 1.5, "fix_look": "ring"}
+    assert values["shapes"]["fix_hold"] == shape and values["shapes"]["fix_window"] is None
+    rows = values["rows"]
+    assert rows["fix_window"] == {"label": "Fixation window", "unit": "deg", "whole": False,
+                                  "percent": False, "step": 0.1, "ceiling": False,
+                                  "drawn": False, "held": False}
+    assert rows["reward_correct"]["ceiling"] is True
+    assert rows["fix_hold"]["drawn"] is True and rows["fix_hold"]["label"] == "Hold"
+    assert rows["set_size"]["whole"] is True and rows["set_size"]["label"] == "set_size"
+    assert rows["distractor_fraction"]["percent"] is True
+    assert _data(fragments(shown, view())["drawing-values"], "drawing-values-data") == values
+
+
+def test_drawing_values_carry_a_looks_words_and_a_colors_hue():
+    """**A look or a color in force** (the setting drawings plan's Task 9): the wire leaves its
+    `value` `None` (`ParamRow.of`), so the drawings read it as a draft of it would be -- a look its
+    words (`ParamRow.words`), found among its row's `choices`, which the values carry; a color its
+    hue on its card (`ParamRow.color`'s `hue`) -- and a setting with no choices carries none."""
+    card = {"sets": {}, "set": "isohue", "hue": "red", "approximate": True,
+            "saturation": None, "luminance": None}
+    shown = frame(params=(
+        ParamRow("fix_look", "appearance", None, None, None, False,
+                 choices=("Disc: size fix_size", "Ring: inner fix_hole, outer fix_size"),
+                 words="Ring: inner fix_hole, outer fix_size"),
+        ParamRow("fix_color", "appearance", None, None, None, False, color=card,
+                 words="isohue red"),
+        ParamRow("fix_window", "deg", 0.5, 5.0, 2.0, False)))
+
+    values = web._drawing_values(shown)
+
+    assert values["in_force"] == {"fix_look": "Ring: inner fix_hole, outer fix_size",
+                                  "fix_color": "red", "fix_window": 2.0}
+    assert values["rows"]["fix_look"]["choices"] == ["Disc: size fix_size",
+                                                     "Ring: inner fix_hole, outer fix_size"]
+    assert "choices" not in values["rows"]["fix_window"]
+
+
+def test_drawing_values_say_which_settings_a_person_holds():
+    """**A setting a person holds** (the drawings' try-out revision, Task 7; its Ruling 8): its row
+    says `held` (`ParamRow.source` `"person"`), so the pairings draw a held color as it plays, on
+    every trial instead of the pool's; a color the pool gives, or any other source, is not held."""
+    card = {"sets": {}, "set": "isohue", "hue": "green", "approximate": True,
+            "saturation": None, "luminance": None}
+    pooled = {**card, "set": None, "hue": None}
+    shown = frame(params=(
+        ParamRow("odd_color", "appearance", None, None, None, False, color=card, source="person"),
+        ParamRow("distractor_color", "appearance", None, None, None, False, color=pooled,
+                 source="pool"),
+        ParamRow("fix_window", "deg", 0.5, 5.0, 2.0, False, source="person"),
+        ParamRow("set_size", "", 1.0, 36.0, 8.0, False, source="conditions")))
+
+    rows = web._drawing_values(shown)["rows"]
+
+    assert {name: row.get("held") for name, row in rows.items()} == {
+        "odd_color": True, "distractor_color": False, "fix_window": True, "set_size": False}
+    assert web._drawing_values(shown)["in_force"]["odd_color"] == "green"
 
 
 # --- the page (Task 8) --------------------------------------------------------------
@@ -1004,12 +1152,22 @@ def test_a_page_missing_a_pane_is_refused_not_rendered_blank():
         page(parts, stale_after_s=30.0, nonce="n0nce")
 
 
+#: The SVG namespace, as `drawings.js` names it to `createElementNS`: a name, never fetched.
+_SVG_NAMESPACE = '"http://www.w3.org/2000/svg"'
+
+
 def test_the_one_script_carries_the_nonce_and_nothing_loads_from_elsewhere():
     """A lab host renders with no internet: the fonts are the box's own (PI,
-    2026-09-26), and the page names no other host at all."""
+    2026-09-26), and the page names no other host at all. **But the SVG namespace**, once, in the
+    drawings' library (`drawings.js`, the setting drawings plan's Call 6): `createElementNS` takes
+    it as a name, which no browser fetches."""
     document = _document()
+    assert document.count(_SVG_NAMESPACE) == 1 and web._DRAWINGS_JS.count(_SVG_NAMESPACE) == 1
+    document = document.replace(_SVG_NAMESPACE, "")
 
-    assert document.count("<script") == 1
+    # One script runs; beside it, the two data blocks no browser runs (`_DATA_BLOCK`).
+    assert _without_data(document).count("<script") == 1
+    assert len(_DATA_BLOCK.findall(document)) == 1, "the values; the frame has no description"
     assert '<script nonce="n0nce">' in document
     assert "<link" not in document
     assert "http://" not in document and "https://" not in document
@@ -1064,7 +1222,7 @@ def test_the_nonce_is_escaped_into_its_attribute():
 def test_the_page_tells_its_script_when_a_stream_is_stale():
     document = page(fragments(frame(), view()), stale_after_s=45.0, nonce="n0nce")
 
-    assert ('<body data-stale-after="45" data-can-write="0" data-apply-all-limit="50" '
+    assert ('<body data-explain="off" data-stale-after="45" data-can-write="0" data-apply-all-limit="50" '
             'data-can-gaze="0" data-gaze-every-ms="100">') in document
 
 
@@ -1088,16 +1246,23 @@ def test_the_page_writes_only_by_posting_json_to_commands():
     anyway). Its radio inputs still only choose a tab. **And a demo's pointer** (demo mode §4.5,
     its plan's Task 9): one more `fetch`, a JSON `POST` to `/gaze`, the demo's eye, no command. **And
     a new color's preview** (the console settings build's Task 8): a `GET` of `/color-preview`, which
-    writes nothing; its *save* is a command, through `/commands`."""
+    writes nothing; its *save* is a command, through `/commands`. **And a look's swatch** (the
+    setting drawings plan's Task 9, Call 12): a `GET` of `/look-preview`, which writes nothing.
+    **And a draft to check** (its Task 13): a JSON `POST` to `/draft-check`, which writes nothing
+    and carries no command, no name and no token."""
     document = _document()
 
     assert "<form" not in document and "<textarea" not in document
     # b2b spec §4: four are the sign-in's (the token endpoint, `/whoami`, `/signout`) and the
     # page's recheck, `POST /whoami` with no token (b2b-ready §4.6); one a demo's pointer
     # reports and its release (`/gaze`); one a new color's preview, a `GET` that writes nothing
-    # (`/color-preview`); only `/commands` carries a command.
-    assert _SCRIPT.count("fetch(") == 7
+    # (`/color-preview`), and one a look's swatch, a `GET` that writes nothing too
+    # (`/look-preview`), and one the rig's words, a draft to check (`/draft-check`); only
+    # `/commands` carries a command.
+    assert _SCRIPT.count("fetch(") == 9
+    assert _SCRIPT.count('fetch("/draft-check", {') == 1
     assert _SCRIPT.count('fetch("/color-preview?" + query.toString(), { cache: "no-store" })') == 1
+    assert _SCRIPT.count('fetch("/look-preview?" + query, { cache: "no-store" })') == 1
     assert _SCRIPT.count('fetch("/whoami", {') == 2
     assert _SCRIPT.count('fetch("/commands", {') == 1
     assert _SCRIPT.count('fetch("/gaze", {') == 1
@@ -1439,7 +1604,7 @@ def test_every_control_string_is_escaped():
 
     text = "".join(fragments(evil, view()).values())
 
-    assert "<script" not in text
+    assert "<script" not in _without_data(text)
     assert EVIL not in text
 
 
@@ -1458,9 +1623,9 @@ def test_the_page_tells_its_script_whether_it_may_write_and_apply_alls_limit():
 
     assert APPLY_ALL_LIMIT == 50 == REFUSAL_HISTORY < APPLY_LIMIT
     assert "data-debounce-ms" not in box
-    assert ('<body data-stale-after="30" data-can-write="1" data-apply-all-limit="50" '
+    assert ('<body data-explain="off" data-stale-after="30" data-can-write="1" data-apply-all-limit="50" '
             'data-can-gaze="0" data-gaze-every-ms="100">') in box
-    assert ('<body data-stale-after="30" data-can-write="0" data-apply-all-limit="50" '
+    assert ('<body data-explain="off" data-stale-after="30" data-can-write="0" data-apply-all-limit="50" '
             'data-can-gaze="0" data-gaze-every-ms="100">') in lan
     for control in ('id="sched-kind"', 'id="sched-value"', 'id="sched-set"'):
         assert re.search(control + r"[^>]* disabled", lan), control
@@ -1680,11 +1845,101 @@ def test_the_scripts_top_level_names_are_each_declared_once():
     each passing every test of its own part. Each top-level name is declared once."""
     import collections
 
-    declared = [function or variable for function, variable in re.findall(
-        r"^  (?:function (\w+)\(|var (\w+)\b)", _SCRIPT, re.M)]
-    assert len(declared) > 200, "the script's top level is read"
-    twice = sorted(name for name, count in collections.Counter(declared).items() if count > 1)
-    assert twice == [], twice
+    # The drawings' library, prepended (the setting drawings plan's Call 6), is a closure of its
+    # own under one global: its names are counted in it, the page's in the page's.
+    assert re.findall(r"^var (\w+)\b", _SCRIPT, re.M) == ["WLX_DRAWINGS"]
+    assert _SCRIPT.count("var WLX_DRAWINGS") == 1
+    for part, least in ((web._PAGE_SCRIPT, 200), (web._DRAWINGS_JS, 10)):
+        declared = [function or variable for function, variable in re.findall(
+            r"^  (?:function (\w+)\(|var (\w+)\b)", part, re.M)]
+        assert len(declared) > least, "the script's top level is read"
+        twice = sorted(name for name, count in collections.Counter(declared).items() if count > 1)
+        assert twice == [], twice
+
+
+def test_the_one_script_starts_with_the_drawings():
+    """The setting drawings plan's Call 6: the page's drawing code is `wl_xcon/drawings.js`, package
+    data read as it ships, put first in the page's one script, so it runs under the one nonce; the
+    page's words for it are `DRAWING_WORDS`, as JSON in the script (Call 8); and each settings
+    tab's editor ends with the drawings' pane (§5.6), outside every box."""
+    shipped = resources.files("wl_xcon").joinpath("drawings.js").read_text(encoding="ascii")
+    pyproject = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    globs = tomllib.loads(pyproject.read_text(encoding="utf-8"))["tool"]["setuptools"][
+        "package-data"]["wl_xcon"]
+
+    assert any(fnmatch.fnmatch("drawings.js", pattern) for pattern in globs)
+    assert web._DRAWINGS_JS == shipped and _SCRIPT.startswith(shipped)
+    assert _SCRIPT == shipped + web._PAGE_SCRIPT.replace(
+        "__DRAWING_WORDS__", web._script_json(web.DRAWING_WORDS))
+    assert "  var DRAWING_WORDS = " + json.dumps(
+        web.DRAWING_WORDS, ensure_ascii=True, sort_keys=True, separators=(",", ":")) + ";" in _SCRIPT
+    assert web.DRAWING_WORDS["said"] == web._PROFILE_SAID
+    assert web.DRAWING_WORDS["approximate"] == COLOR_APPROXIMATE
+    assert (web.DRAWING_WORDS["not_sent"], web.DRAWING_WORDS["none"], web.DRAWING_WORDS["newer"]) == (
+        "your edit, not sent", "no drawing for this setting yet", "the drawings need a newer console")
+    document = _document()
+    assert _without_data(document).count("<script") == 1
+    params = fragments(frame(), view())["params"]
+    editor = params.partition('<div class="editing">')[2].rpartition('<div class="wdrs"')[0]
+    assert editor.endswith('<div class="drawings" hidden></div></div>')
+    assert editor.count('class="drawings"') == 1
+
+
+def test_the_drawings_script_is_ascii_writes_no_markup_and_fetches_nothing():
+    """The plan's Global Constraints (Safari: "drawings.js is ASCII only") and Call 6 ("pure
+    functions only (no page state, no `fetch`, no `innerHTML`; SVG by `createElementNS` and
+    `textContent`)"); and "drawings.js holds no `#rrggbb` literal" (lab colors: every drawing color
+    is a CSS token of the page)."""
+    text = web._DRAWINGS_JS
+
+    assert text.isascii()
+    for needle in ("innerHTML", "outerHTML", "insertAdjacentHTML", "fetch(", "XMLHttpRequest",
+                   "document.write", "eval(", "new Function"):
+        assert needle not in text, needle
+    assert re.findall(r"#[0-9a-fA-F]{6}\b|#[0-9a-fA-F]{3}\b", text) == []
+    assert "createElementNS" in text and "textContent" in text
+
+
+def _css_colors(css: str) -> list:
+    """Every hex and `rgb()` color `css` writes, with the custom property it is in (or None)."""
+    found = []
+    for declaration in re.split(r"[;{}]", css):
+        name = declaration.split(":", 1)[0].strip() if ":" in declaration else None
+        for hex_ in re.findall(r"#([0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b", declaration):
+            full = hex_ if len(hex_) == 6 else "".join(c * 2 for c in hex_)
+            found.append((name, tuple(int(full[i:i + 2], 16) for i in (0, 2, 4)), "#" + hex_))
+        for triple in re.findall(r"rgb\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)", declaration):
+            found.append((name, tuple(int(c) for c in triple), "rgb" + str(triple)))
+    return found
+
+
+def test_the_page_uses_the_lab_navy():
+    """The setting drawings design's §3 and §6, and the plan's Call 13: the page's retired navy
+    (`#050c19`, `rgb(5 12 25)`) goes, since the drawings stand on its tokens: `--ink` in the light
+    theme and `--bg` and `--accent-fg` in the dark are the lab's navy, `#030711`, and every color
+    the page's CSS writes within 12 of it on each channel -- `--screen`'s aside, the panel
+    stand-in, left as it is -- is exactly (3, 7, 17). And the drawings' hairline, `--hair`, is the
+    lab's `#8894a6`, solid, in both themes."""
+    light, _, dark = _CSS.partition("@media (prefers-color-scheme: dark)")
+    light_root = light.partition(":root {")[2].partition("}")[0]
+    dark_root = dark.partition(":root {")[2].partition("}")[0]
+
+    def token(block, name):
+        found = re.search(r"(?:^|[\s;])" + re.escape(name) + r":\s*([^;]+);", block)
+        return found.group(1).strip() if found else None
+
+    assert token(light_root, "--ink") == "#030711"
+    assert token(dark_root, "--bg") == "#030711"
+    assert token(dark_root, "--accent-fg") == "#030711"
+    assert token(light_root, "--hair") == "#8894a6"
+    assert token(dark_root, "--hair") in (None, "#8894a6")
+    near = [(name, said) for name, rgb, said in _css_colors(_CSS)
+            if name != "--screen" and all(abs(a - b) <= 12 for a, b in zip(rgb, (3, 7, 17)))
+            and rgb != (3, 7, 17)]
+    assert near == []
+    assert "050c19" not in _CSS.lower() and "5 12 25" not in _CSS
+    assert any(rgb == (3, 7, 17) and said.startswith("rgb") for name, rgb, said in _css_colors(_CSS)
+               if name in ("--edge", "--shadow"))
 
 
 def test_the_script_sends_one_reward_per_click_and_holds_the_button_until_its_answer():
@@ -2396,7 +2651,7 @@ def test_every_string_the_session_panes_show_is_escaped():
     )
 
     text = "".join(parts.values()) + "".join(idle_parts.values())
-    assert "<script" not in text
+    assert "<script" not in _without_data(text)
     assert EVIL not in text
 
 
@@ -2968,8 +3223,9 @@ def test_the_sign_in_script_uses_pkce_and_keeps_its_tokens_in_session_storage_on
     # The box's name keeps its `localStorage` (two uses), and so do the setting opened in each
     # settings tab's editor (three: read, kept, dropped; the summary and editor design's goal 5,
     # which retired the sections' last-left state), the pins and the demo keys' first visit (two
-    # each, the console interface rework's Task 8); the sign-in never touches it.
-    assert _SCRIPT.count("localStorage") == 9
+    # each, the console interface rework's Task 8), and the Explanations switch (three: read, kept,
+    # dropped; the drawings' try-out revision's Task 5) and the Log's fold (three, Task 6); the sign-in never touches it.
+    assert _SCRIPT.count("localStorage") == 15
     assert "console.log" not in _SCRIPT
     # The authorization code leaves the address bar before anything else is done with it.
     assert _SCRIPT.index("history.replaceState") < _SCRIPT.index("tokenRequest({")
@@ -3267,19 +3523,22 @@ def test_the_plan_picker_offers_the_tasks_plans_then_the_plain_run_the_shown_pre
     planned = fragments(_between(preflight=PLANNED), view())["plan-sel"]
     plain = fragments(_between(preflight=PREFLIGHT), view())["plan-sel"]
 
+    # The plain run short, as a plan is, its sentence its title (XC-603, the drawings' try-out
+    # revision's review M4: at a phone's width the sentence was cut).
+    titled = f'title="{PLAIN_RUN}">{PLAIN_RUN_LABEL}</option>'
     assert planned == (
         '<option value="train" data-for="planned.py" selected>plan train</option>'
         '<option value="test" data-for="planned.py">plan test</option>'
-        f'<option value="" data-for="planned.py">{PLAIN_RUN}</option>'
+        f'<option value="" data-for="planned.py" {titled}'
     )
     assert plain == (
         # The frame's run (run_index 0, plain) was of this task: repeated, so marked `data-last`.
-        f'<option value="" data-for="fixation_detection.py" data-last selected>'
-        f"{PLAIN_RUN}</option>")
-    assert fragments(_between(), view())["plan-sel"] == f'<option value="">{PLAIN_RUN}</option>'
+        f'<option value="" data-for="fixation_detection.py" data-last selected {titled}')
+    assert fragments(_between(), view())["plan-sel"] == f'<option value="" {titled}'
     # The science review, I8: "every trial paying" read as "every trial rewarded".
     assert PLAIN_RUN == "plain run: the trials below, each counted once, none shown again"
-    assert fragments(idle(), view())["plan-sel"] == f'<option value="">{PLAIN_RUN}</option>'
+    assert PLAIN_RUN_LABEL == "plain run"
+    assert fragments(idle(), view())["plan-sel"] == f'<option value="" {titled}'
     assert 'data-plan="train"' in fragments(_between(preflight=PLANNED), view())["controls"]
     assert "for planned.py · plan train · a fail blocks" in fragments(
         _between(preflight=PLANNED), view())["preflight"]
@@ -3404,14 +3663,14 @@ def test_the_picker_shows_the_plan_that_runs_not_the_plain_runs_label():
     running = fragments(frame(plan="train", block="easy"), view())["plan-sel"]
 
     assert running == '<option value="train" selected>plan train</option>'
-    assert fragments(frame(), view())["plan-sel"] == f'<option value="">{PLAIN_RUN}</option>'
-    assert fragments(_between(), view())["plan-sel"] == f'<option value="">{PLAIN_RUN}</option>'
+    assert fragments(frame(), view())["plan-sel"] == f'<option value="" title="{PLAIN_RUN}">{PLAIN_RUN_LABEL}</option>'
+    assert fragments(_between(), view())["plan-sel"] == f'<option value="" title="{PLAIN_RUN}">{PLAIN_RUN_LABEL}</option>'
     # Between runs, and while a run stops, the frame still carries the last run's plan (taskd's
     # `Session.plan`), which is not the next run's: the plain run is shown.
     for over in (dict(phase="between_runs", service=True, stop_kind="completed"),
                  dict(stop_kind="completed")):
         assert fragments(frame(plan="train", block="easy", **over), view())["plan-sel"] == (
-            f'<option value="">{PLAIN_RUN}</option>')
+            f'<option value="" title="{PLAIN_RUN}">{PLAIN_RUN_LABEL}</option>')
 
 
 def test_the_option_for_the_plan_last_run_is_marked_when_it_is_the_same_tasks_and_still_offered():
@@ -3432,8 +3691,8 @@ def test_the_option_for_the_plan_last_run_is_marked_when_it_is_the_same_tasks_an
     # A plain last run is repeated: the plain run's option is the marked one. No run yet -- the
     # session's first -- marks none.
     plain = picker(plan=None, task="tasks/planned.py", run_index=1)
-    assert (f'<option value="" data-for="planned.py" data-last selected>{PLAIN_RUN}</option>'
-            in plain)
+    assert (f'<option value="" data-for="planned.py" data-last selected title="{PLAIN_RUN}">'
+            f'{PLAIN_RUN_LABEL}</option>' in plain)
     assert plain.count("data-last") == 1
     assert "data-last" not in picker(plan=None, task="tasks/planned.py", run_index=None)
     assert "data-last" not in picker(plan="test", task="tasks/planned.py", run_index=None)
@@ -3924,6 +4183,28 @@ def test_the_pane_names_the_stage_and_its_level():
     assert ('<span class="nm">plan train · the plan&#x27;s last stage</span>'
             in _train(_training(next_block=None)))
     assert "<span>stage <b>Fade-in</b></span></div>" in _train(_training(plan=None))
+
+
+def test_the_pane_says_trials_at_a_chosen_position_count_toward_no_move():
+    """The PI, 2026-11-28, on the drawings' try-out revision's review (I1): **"Don't count them"**,
+    and the console says so plainly where the stage's progress shows: while a place setting
+    (`task.is_place`) is "chosen", the Training pane says under the stage, by its label, that
+    these trials are recorded, count toward neither moving up nor moving back and leave the
+    staircase where it is (TRN-15; the PI's "Don't step it" of 2026-11-29), and how to count them
+    again; at "any", or with no place setting, it says nothing of it."""
+    place = ParamRow("target_place", "place", None, None, "chosen", False, source="run",
+                     choices=("any", "chosen"), label="Target position")
+    chosen = _train(_training(params=(*_training().params, place)))
+    said = ('<div class="kv"><span>not counting: Target position is chosen, so these trials '
+            "are recorded but count toward neither moving up nor moving back and leave the "
+            "staircase where it is; set it to any to count them</span></div>")
+    assert said in chosen
+    assert chosen.index("stage <b>Fade-in</b>") < chosen.index(said)
+    anywhere = _train(_training(params=(*_training().params, replace(place, value="any"))))
+    assert "not counting" not in anywhere and "not counting" not in _train(_training())
+    # Only a place setting: a choice of other words at "chosen" is not one.
+    other = replace(place, name="mode", choices=("chosen", "other"), label="Mode")
+    assert "not counting" not in _train(_training(params=(*_training().params, other)))
 
 
 def test_the_pane_shows_the_last_answers_their_errors_by_kind_and_those_left_out():
@@ -4716,6 +4997,46 @@ _COLOR = {
 }
 
 
+def test_a_color_cards_percent_level_is_typed_as_its_box_types_it():
+    """The whole-build review's M3 (the try-out revision's Task 8 report): **a color card's level
+    read from a percent setting** -- the pop-out's target card from "Target brightness"
+    (`target_fraction`), its distractors' from "Distractor brightness" -- is typed as that
+    setting's own box types it, ×100 with "%" and marked `data-percent` (the script sends the
+    fraction typed), never "1 fraction" beside a box saying 100 %; a level of a setting that is no
+    percent is typed in its own unit, as before."""
+    target = {**_COLOR, "hue": "red",
+              "luminance": {"setting": "target_fraction", "value": 1.0, "cd_m2": 15.0,
+                            "set_wide": False}}
+    among = {**_COLOR, "luminance": {"setting": "distractor_fraction", "value": 0.1,
+                                     "cd_m2": 1.5, "set_wide": False}}
+    rows = (
+        ParamRow.of("odd_color", "appearance", None, None, None, False, source="pool",
+                    color=target),
+        ParamRow.of("distractor_color", "appearance", None, None, None, False, source="pool",
+                    color=among),
+        replace(ParamRow.of("target_fraction", "fraction", 0.0, 1.0, 1.0, False), percent=True),
+        replace(ParamRow.of("distractor_fraction", "fraction", 0.0, 1.0, 0.1, False),
+                percent=True),
+        ParamRow.of("distractor_saturation", "fraction", 0.0, 1.0, 0.25, False),
+    )
+    cards = _cards(fragments(frame(params=rows), view())["params"])
+
+    for card, name, typed, lit in (("odd_color", "target_fraction", "100", "15.00"),
+                                   ("distractor_color", "distractor_fraction", "10", "1.50")):
+        level = re.search(r'<label class="rn lvl">luminance .*?</label>', cards[card]).group(0)
+        assert (f'<input class="field mono" data-param="{name}" inputmode="decimal" '
+                f'value="{typed}" data-percent="1"') in level, level
+        assert '<span class="unit">%</span>' in level and "fraction" not in re.sub(
+            r'"[^"]*"|<span class="mono">[^<]*</span>', "", level), level
+        assert f"{lit} cd/m²" in level, level
+    # A level of no percent, as before: the saturation in its own unit.
+    saturation = re.search(r'<label class="rn lvl">saturation .*?</label>',
+                           cards["distractor_color"]).group(0)
+    assert 'value="0.25" aria-label' in saturation and '<span class="unit">fraction</span>' in (
+        saturation)
+    assert "data-percent" not in saturation
+
+
 def test_the_color_card_offers_set_hue_and_two_levels_and_says_approximate():
     """The design's §6 (the PI, 2026-11-16: "you select a set, and then you have hue options from
     the set, then you have salience options for each hue"): the set, a select; its hues, a swatch
@@ -5004,8 +5325,9 @@ def test_a_box_keeps_its_reasons_behind_more():
     long"): the limits with their reasons, where the value comes from, the conditions and the
     draw, *hand back*, the whole of what is staged and the whole refusal sit inside the box's
     *more*, a `<details>` that opens in place, and nowhere else on the box. The status line is one
-    line: one span, never wrapped (cut short with its whole text in its `title`), the refusal's
-    gist in it, its whole sentence in *more*."""
+    span, its whole text in its `title`, the refusal's gist in it, its whole sentence in *more*;
+    since the setting drawings plan's Task 14 it wraps inside the box rather than being cut with an
+    ellipsis (beside the drawings at 1024 the box is about 307 px wide)."""
     why = ("'fix_hold' at 30 is refused, and the previous value stands: the trial ends "
            "NO_FIXATION after 10 s, while the hold can take up to 30 s, so some trials could "
            "never be answered; shorten the hold or lengthen the timeout (XC-343)")
@@ -5038,7 +5360,7 @@ def test_a_box_keeps_its_reasons_behind_more():
     assert len(_said(say)) < len(why) and say.attrs["title"] == _said(say)
     assert "refused" in box.classes()
     rule = re.search(r"\.box \.status \.say \{([^}]*)\}", _CSS).group(1)
-    assert "white-space: nowrap" in rule and "text-overflow: ellipsis" in rule
+    assert "nowrap" not in rule and "ellipsis" not in rule and "overflow-wrap: anywhere" in rule
     # Apply and Discard sit at the status line's right, hidden by `visibility` until a draft, so
     # the box's height never jumps (the design's anti-goals).
     acts = status.find("acts")[0]
@@ -5046,6 +5368,44 @@ def test_a_box_keeps_its_reasons_behind_more():
             if n.tag == "button"] == [("fix_hold", None), (None, "fix_hold")]
     assert re.search(r"\.box \.status \.acts \{[^}]*visibility: hidden", _CSS)
     assert re.search(r"\.box\.draft \.status \.acts[^{]*\{[^}]*visibility: visible", _CSS)
+
+
+def test_a_drawn_direction_card_offers_no_non_aging():
+    """The drawings' try-out revision, Ruling 4: a setting the task draws, in degrees, gets the
+    drawn side, but non-aging is a wait's shape, offered in seconds alone. "Array layouts" with no
+    shape in force opens on its first shape, uniform; a person's list of turns opens on the list,
+    its values typed between commas, the unit beside them; a timing card still offers non-aging
+    first."""
+    listed = {"shape": "list", "numbers": {}, "values": [0.0, 45.0], "weights": [],
+              "by": "person"}
+    task = {"shape": "uniform", "numbers": {"low": 0.0, "high": 360.0}, "values": [],
+            "weights": [], "by": "task"}
+    rows = (
+        ParamRow.of("array_rotation", "deg", 0.0, 360.0, 0.0, False, (), "form", (), None, None,
+                    "drawn", listed),
+        ParamRow.of("ring_turn", "deg", 0.0, 360.0, 0.0, False, (), "draw", (), None, None,
+                    "drawn", task),
+        ParamRow.of("target_direction", "deg", -180.0, 180.0, 0.0, False, (), "draw", (), None,
+                    None, "drawn"),
+        ParamRow.of("fix_hold", "s", 0.05, 2.0, 0.3, False, (), "task", (), None, None, "drawn"),
+    )
+    cards = _cards(fragments(frame(params=rows), view())["params"])
+
+    for name in ("array_rotation", "ring_turn", "target_direction"):
+        assert 'value="non_aging"' not in cards[name] and "non-aging" not in cards[name], name
+        assert 'data-fields="non_aging"' not in cards[name], name
+        assert 'data-switch="drawn" data-name="' + name + '"' in cards[name], name
+    assert '<option value="list" selected>a list, in shuffled passes</option>' in (
+        cards["array_rotation"])
+    values = cards["array_rotation"].split('data-fields="list"')[1].split("</div>")[0]
+    assert 'data-form="values" inputmode="decimal" value="0.0, 45.0"' in values
+    assert '<span class="unit">deg</span>' in values
+    assert '<option value="uniform" selected>uniform</option>' in cards["ring_turn"]
+    assert ('<select class="field" data-shape="target_direction" '
+            'aria-label="target_direction: shape"><option value="uniform" selected>uniform'
+            '</option>') in cards["target_direction"]
+    assert 'data-fields="uniform">' in cards["target_direction"]
+    assert '<option value="non_aging" selected>non-aging</option>' in cards["fix_hold"]
 
 
 def test_every_field_says_its_unit_the_drawn_side_too():
@@ -5187,7 +5547,7 @@ def _pool_row(value=66, **fields):
 
 def test_a_pool_box_draws_its_pairs_as_a_grid():
     """The design's goal 7 (the PI, 2026-11-19: "4 × 4 grid, add or remove"): the pool's box draws
-    its pairs as a grid -- the odd one's color down, the distractors' across, each with the rig's
+    its pairs as a grid -- the target's color down, the distractors' across, each with the rig's
     swatch, the diagonal empty -- a tick for each pair the row lists, ticked as its `on` says,
     named for a screen reader and carrying its bit, never worked out on the page; two columns wide,
     its head saying how many pairs the pool holds, and no number field. A staged change says what
@@ -5203,7 +5563,11 @@ def test_a_pool_box_draws_its_pairs_as_a_grid():
     grid = re.search(r'<table class="pairs" data-pool="pairings".*?</table>', box).group(0)
     heads = re.findall(r'<th scope="(col|row)"[^>]*>(.*?)</th>', grid)
     assert [re.sub(r"<[^>]+>", "", said) for scope, said in heads if scope == "col"] == [
-        "odd ↓among →", "blue", "purple", "red", "green"]
+        "target ↓among →", "blue", "purple", "red", "green"]
+    # The PI's edit 1 of 2026-11-27: "target" everywhere, never "odd", in the box's words.
+    assert 'aria-label="pairings: pairs, target color down, distractor across"' in grid
+    words = re.sub(r"<[^>]+>", " ", re.sub(r'data-[\w-]+="[^"]*"', "", box))
+    assert not re.search(r"\bodd\b", words + " " + web.POOL_REST), words
     assert [re.sub(r"<[^>]+>", "", said) for scope, said in heads if scope == "row"] == [
         "blue", "purple", "red", "green"]
     for color, hex_ in _POOL_COLORS.items():
@@ -5506,8 +5870,12 @@ def test_a_box_says_its_value_in_its_head_only_where_its_field_does_not():
     assert echoed == {"fix_hold", "rule"}
     assert ('.box[data-echo]:not(.draft):not(.staged):not(.sending) > .head > .now '
             '{ display: none; }') in _CSS
-    # The head's value is still made for every box: the script and a draft read it.
-    assert all('<span class="now"' in card for card in cards.values())
+    # The head's value is still made for every box: the script and a draft read it. One said in
+    # words stands on a row of its own, wrapped, never cut (`now said`; the drawings' try-out
+    # revision's Task 8).
+    assert all(re.search(r'<span class="now( said)?"', card) for card in cards.values())
+    assert {name for name, card in cards.items() if '<span class="now said"' in card} == {
+        "wait", "place", "look", "disc_size"}
 
 
 def test_every_box_has_a_pin_and_a_mark_for_more_in_its_head():
@@ -5814,6 +6182,185 @@ def test_a_looks_line_says_its_segment_and_its_words_in_its_title():
     short = ParamRow.of("side", "word", None, None, "left", False, choices=("left", "right"),
                         source="task")
     assert web._summary_value(short) == "left"
+
+
+# --- The rig's words (the setting drawings plan's Task 13) ---------------------------------------
+
+def test_judged_words_say_the_rigs_answer_in_the_pages_words():
+    """`web.judged_words`: an answer's asker, count, trial and state, and its lines, each a gist
+    (`_gist`, the code dropped, cut at `GIST_LIMIT`) and the whole, led by the design's own words
+    (§5.5, "Answer"), copied here verbatim: the refusal first, then each new warning, then each
+    cleared; "Nothing new to warn of" with none; `paused-only`, `no-run` and `estimate-only` (the
+    PI, 2026-11-25, "Make it fast or turn it off": a rig that judges no draft) one line each."""
+    from wl_xcon.link import Judged
+
+    assert web.DRAWING_WORDS["rig"] == {
+        "if_applied": "If applied: ⚠ ", "would_clear": "Would clear: ",
+        "would_refuse": "The rig would refuse this: ", "nothing_new": "Nothing new to warn of",
+        "checking": "checking… the rig answers between trials",
+        "stale": " (before your last edit)",
+        "paused_only": "the rig checks drafts while paused; the estimate stands until then",
+        "no_run": "the rig checks drafts during a run",
+        "estimate_only": "the rig's checks of drafts are off for now; only the estimate is shown"}
+    long = "crowded-array: " + " ".join(["the windows overlap"] * 8)
+    answer = Judged(asker="0123456789abcdef", seq=7, at_trial=40, state="judged",
+                    new=(long, "objects-touch: discs touch"), cleared=("specials-over-100: past",),
+                    refused="set_size: 40 is refused, and the previous value stands: no room")
+    said = web.judged_words(answer)
+    assert {key: said[key] for key in ("asker", "seq", "at_trial", "state")} == {
+        "asker": "0123456789abcdef", "seq": 7, "at_trial": 40, "state": "judged"}
+    assert [line["kind"] for line in said["lines"]] == ["refused", "new", "new", "cleared"]
+    refused, crowded, touch, cleared = said["lines"]
+    assert refused == {"kind": "refused",
+                       "gist": "The rig would refuse this: 40 is refused, and the previous value "
+                               "stands: no room",
+                       "whole": "The rig would refuse this: " + answer.refused}
+    assert crowded["whole"] == "If applied: ⚠ " + long
+    assert crowded["gist"] == "If applied: ⚠ " + web._gist(long) and crowded["gist"].endswith("…")
+    assert len(web._gist(long)) <= web.GIST_LIMIT + 1
+    assert touch["gist"] == "If applied: ⚠ discs touch"
+    assert cleared == {"kind": "cleared", "gist": "Would clear: past",
+                       "whole": "Would clear: specials-over-100: past"}
+
+    nothing = web.judged_words(Judged(asker="a" * 16, seq=1, at_trial=3, state="judged", new=(),
+                                      cleared=(), refused=None))
+    assert nothing["lines"] == [{"kind": "nothing", "gist": "Nothing new to warn of",
+                                 "whole": "Nothing new to warn of"}]
+    for state, key in (("paused-only", "paused_only"), ("no-run", "no_run"),
+                       ("estimate-only", "estimate_only")):
+        shown = web.judged_words(Judged(asker="a" * 16, seq=1, at_trial=3, state=state, new=(),
+                                        cleared=(), refused=None))
+        words = web.DRAWING_WORDS["rig"][key]
+        assert shown["state"] == state
+        assert shown["lines"] == [{"kind": "state", "gist": words, "whole": words}]
+    assert json.dumps(said, ensure_ascii=True).isascii()
+
+
+def test_the_page_starts_with_explanations_off():
+    """The drawings' try-out revision's Task 5 (the PI, 2026-11-27: "a toggle near the top that
+    turns on/off explanatory/tutorial text", Off at first; its plan's Ruling 7): the page is
+    rendered with `data-explain="off"` on `<body>`, and the bar holds the *Explanations* switch,
+    unchecked, just before *session*; the script keeps the choice under `wlx.explanations`."""
+    document = page(fragments(frame(), view()), stale_after_s=30.0, nonce="n0nce", can_write=True)
+
+    assert re.search(r'<body data-explain="off"[ >]', document)
+    assert getattr(web, "EXPLAIN_SAID", None) == "show or hide the drawings' keys and explanations"
+    button = ('<button class="btn small" id="explain" type="button" role="switch" '
+              f'aria-checked="false" title="{html.escape(web.EXPLAIN_SAID, quote=True)}">'
+              'Explanations</button>')
+    assert document.count('id="explain"') == 1 and button in document
+    bar = document.partition('<div class="barline">')[2].partition('<button class="xbtn" id="close"')[0]
+    between = bar.partition(button)[2].partition('<button class="btn small" id="session-btn"')
+    assert button in bar and between[1] and between[0].strip() == ""
+    assert '  var EXPLAIN_KEY = "wlx.explanations";' in _SCRIPT
+
+
+def test_the_moments_are_the_log():
+    """The drawings' try-out revision's Task 6 (the PI, 2026-11-28: "can we make the 'moments of the
+    run' box called something else? eg Log? and make it collapsable"): the panel is the Log, its
+    heading a fold button open at first, controlling `#moments`; the old name is nowhere, and the
+    script keeps the fold under `wlx.log-open`."""
+    document = page(fragments(frame(), view()), stale_after_s=30.0, nonce="n0nce", can_write=True)
+
+    assert ('<section class="panel glass log" id="log"><div class="top"><h2><button type="button" '
+            'class="fold" id="log-fold" aria-expanded="true" aria-controls="moments">Log</button>'
+            '</h2><span class="sub">a revert takes the task\'s settings and drawn ranges back to one'
+            '</span>') in document
+    assert document.count('id="moments"') == 1
+    assert "Moments of this run" not in document and "moments of this run" not in document.lower()
+    assert "Moments of this run" not in _SCRIPT
+    assert '  var LOG_KEY = "wlx.log-open";' in _SCRIPT
+
+
+def test_the_closed_log_says_nothing_is_lost():
+    """The drawings' try-out revision's Task 8 (the controller's polish item h): the Log's closed
+    hint no longer names the moments the PI renamed away; it says plainly that closing it loses
+    nothing."""
+    assert web.LOG_HINT == "closed; nothing is lost"
+    assert "moment" not in web.LOG_HINT.lower()
+    document = page(fragments(frame(), view()), stale_after_s=30.0, nonce="n0nce", can_write=True)
+    assert f'<span class="sub hint" id="log-hint" hidden>{web.LOG_HINT}</span>' in document
+
+
+def test_the_estimates_none_line_stands_alone_with_explanations_off():
+    """The drawings' try-out revision's Task 8 (the controller's polish item e): with Explanations
+    off, the list "none of these found" refers to is hidden, so the line says what it means on its
+    own, "no layout warnings"; the page's CSS swaps the words, sending and redrawing nothing."""
+    assert web.DRAWING_WORDS["none_found"] == "none of these found"
+    assert web.DRAWING_WORDS["none_short"] == "no layout warnings"
+    assert ('body[data-explain="off"] .drawings .words .w-line[data-kind="none"] .w-none '
+            '{ display: none; }') in web._CSS
+    assert ('body[data-explain="off"] .drawings .words .w-line[data-kind="none"]::after '
+            '{ content: attr(data-short); }') in web._CSS
+
+
+def _placed_rows(place="any", position=0):
+    """The pop-out's "Target position" group's two rows, the place `place` and the position."""
+    return (
+        ParamRow.of("target_place", "place", None, None, place, False, choices=("any", "chosen"),
+                    source="task", label="Target position", group="Target position",
+                    section="Stimuli/array"),
+        ParamRow.of("target_position", "position", 0.0, 35.0, position, False, source="task",
+                    whole=True, step=1.0, label="Chosen position", group="Target position",
+                    section="Stimuli/array"),
+    )
+
+
+_PLACED = "The target at {target_place} position {target_position}"
+
+
+def test_a_place_group_shows_its_position_only_when_chosen():
+    """The drawings' try-out revision's Task 8 (the controller's polish items b and c; XC-601): in
+    "Target position"'s box the position's field stands in a span the place's choice shows
+    (`data-placed-by`, `data-hide-at` the place "any"), hidden at "any" -- where each trial draws
+    the place, so the field's value plays nowhere -- and shown at "chosen"; and the box's *more*
+    says of the position at "any" that each trial draws it (`web.PLACED_AT_ANY`), never "from the
+    task's start" as if that played."""
+    from wl_xcon.link import GroupRow
+
+    group = GroupRow("Target position", ("target_place", "target_position"), _PLACED,
+                     "Stimuli/array")
+    anywhere = _cards(fragments(frame(params=_placed_rows("any"), groups=(group,)),
+                                view())["params"])["Target position"]
+    field = re.search(r'<span class="gp( off)?" data-placed-by="target_place" '
+                      r'data-hide-at="any">(.*?)</span></div>', anywhere)
+    assert field is not None and field.group(1) == " off", anywhere
+    assert 'data-param="target_position"' in field.group(2)
+    more = anywhere.partition('<span class="gn">Chosen position</span>')[2]
+    assert web.PLACED_AT_ANY in more
+    assert web.PLACED_AT_ANY == "unused at any position: each trial draws where the target is"
+    assert "from the task&#x27;s start" not in more and "from the task's start" not in more
+
+    chosen = _cards(fragments(frame(params=_placed_rows("chosen", 2), groups=(group,)),
+                              view())["params"])["Target position"]
+    field = re.search(r'<span class="gp( off)?" data-placed-by="target_place" '
+                      r'data-hide-at="any">', chosen)
+    assert field is not None and field.group(1) is None, chosen
+    assert web.PLACED_AT_ANY not in chosen
+    assert ".box.group .gp.off { display: none; }" in web._CSS
+
+
+def test_the_trimmed_words_are_the_plans():
+    """The drawings' try-out revision's Task 5 (the PI: "there is a lot of explanatory text
+    occupying space. reduce or remove"): each drawing's words trimmed to the plan's, one short line
+    where there were long ones."""
+    words = web.DRAWING_WORDS
+    assert {key: words["timeline"][key] for key in ("hatched", "drawn", "hazard", "marks")} == {
+        "hatched": "hatched: up to", "drawn": "lighter: drawn each trial",
+        "hazard": "chance it ends, against flat", "marks": "event codes:"}
+    assert {key: words["pairings"][key] for key in ("added", "removed", "sketch")} == {
+        "added": "dashed: added", "removed": "struck: taken off", "sketch": "sketches, not to scale"}
+    assert {key: words["plan"][key] for key in ("cell", "cell_over", "right", "band")} == {
+        "cell": "a cell: 1 trial in 100",
+        "cell_over": "a cell: 1 trial in 100, each kind in proportion",
+        "right": "filled: right answers needed", "band": "band: the margin, {m} answers"}
+    assert words["checked"] == ("checked: off screen, crowding, gaze windows, discs touching, "
+                                "shares past 100%")
+    assert words["limits"] == "not judged: whether trials can be completed or colors shown"
+    # The estimate's mark, and its shortest form, shown with Explanations off.
+    assert words["estimate"] == "estimate, from the layout alone"
+    assert words["estimate_short"] == "estimate" and words["estimate"].startswith(
+        words["estimate_short"] + ",")
 
 
 def test_a_special_trials_groups_rest_says_normal_search_below_at_and_past_100():

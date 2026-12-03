@@ -53,6 +53,8 @@ from wl_xcon.link import BackBlock, Decline, NextBlock, SetParameter, Simulated,
 from wl_xcon.photometry import D65, SRGB, ColorSetLight, xyY
 from wl_xcon.run import Recorded, run_trial
 from wl_xcon.task import (
+    BACKGROUND,
+    EASIER,
     EXPECTED,
     HARDER,
     NOT_DIFFICULTY,
@@ -408,7 +410,9 @@ def test_it_holds_the_pis_values(task):
     for odd, among in pool.choices:
         assert isinstance(odd, Disc) and isinstance(among, Disc)
         assert (odd.size, among.size) == (P("disc_size"), P("disc_size"))
-        assert _look(odd)[1] == 1.0 and _look(among)[1] == P("distractor_fraction")
+        # Each a share of the colors' brightness since the drawings' try-out revision.
+        assert _look(odd)[1] == P("target_fraction")
+        assert _look(among)[1] == P("distractor_fraction")
         assert odd.color.luminance == among.color.luminance == P("color_luminance")
     assert pool.unpooled(starts["pairings"]) is None
 
@@ -719,7 +723,10 @@ def test_each_line_names_its_colors_and_each_run_defines_the_set_once(task, tmp_
     (`color_sets`): as its file reads, and as this rig's calibration drew it -- each color as shown,
     the chroma given up together, each color's output levels, **at each luminance the run's values
     draw it at** (the fix round: `color_luminance` a setting), a list. So each line's whole
-    parameter set of a Fade-in session is under 2.75 KB -- under 1 KB before the fix round made
+    parameter set of a Fade-in session is under 2.875 KB -- under 2.75 KB before the drawings'
+    try-out revision's three settings (the target's place, its position and its brightness) and
+    every task's own two (the screen between trials and its gray) met at their merge, each side
+    alone under it; under 1 KB before the fix round made
     twelve more of its numbers settings, each a key of every line, and each look's luminance a
     reference to one, 0.15 KB in all; under 1.25 KB before the pop-out's revision added 22
     settings, the bounds, graces, shares and the fixation point's two looks among them, 1.4 KB, the
@@ -738,15 +745,18 @@ def test_each_line_names_its_colors_and_each_run_defines_the_set_once(task, tmp_
     assert len(lines) >= 30
     # Each line's `params` as the record writes it: keys sorted, `json`'s separators.
     weights = [len(json.dumps(line["params"], sort_keys=True).encode()) for line in lines]
-    assert max(weights) < 2816, sorted(weights)[-3:]
+    assert max(weights) < 2944, sorted(weights)[-3:]
     assert all(line["color_realized"] is None for line in lines)
     by_reference = {"class": "P", "fields": {"name": "distractor_fraction"}}
+    # The target's a reference too since the drawings' try-out revision ("Target brightness").
+    targets = {"class": "P", "fields": {"name": "target_fraction"}}
     brightness = {"class": "P", "fields": {"name": "color_luminance"}}
     for line in lines:
         odd, among = (line["params"][name]["fields"]["color"]
                       for name in ("odd_color", "distractor_color"))
         assert (odd["class"], odd["fields"]["colorset"], odd["fields"]["fraction"]) == (
-            "ColorSetLight", "isohue", 1.0)
+            "ColorSetLight", "isohue", targets)
+        assert line["params"]["target_fraction"] == 1.0
         assert (among["class"], among["fields"]["colorset"], among["fields"]["fraction"]) == (
             "ColorSetLight", "isohue", by_reference)
         assert odd["fields"]["luminance"] == among["fields"]["luminance"] == brightness
@@ -1693,10 +1703,13 @@ SECTIONS = {
                      "fix_act_hole", "fix_color", "fix_act_color", "fix_saturation",
                      "fix_act_saturation", "fix_luminance", "fix_act_luminance"),
                     "Stimuli/fixation point"),
-    **dict.fromkeys(("disc_size", "ring_radius", "set_size", "array_rotation"), "Stimuli/array"),
-    # The pairings with the colors they pair (the console interface rework's Task 9).
-    **dict.fromkeys(("odd_color", "distractor_color", "color_luminance", "distractor_fraction",
-                     "pairings"), "Colors"),
+    # "Target position"'s two beside "Array layouts" (the drawings' try-out revision).
+    **dict.fromkeys(("disc_size", "ring_radius", "set_size", "array_rotation", "target_place",
+                     "target_position"), "Stimuli/array"),
+    # The pairings with the colors they pair (the console interface rework's Task 9), and the
+    # target's brightness beside the distractors' (the drawings' try-out revision).
+    **dict.fromkeys(("odd_color", "distractor_color", "color_luminance", "target_fraction",
+                     "distractor_fraction", "pairings"), "Colors"),
     **dict.fromkeys(("move_up_bar", "move_up_window", "move_back_bar", "move_back_window"),
                     "Training/bars"),
     **dict.fromkeys(("staircase_down", "staircase_up", "fade_in_step", "crowd_step",
@@ -1758,7 +1771,10 @@ BOUNDS = {
     "color_luminance": (None, 80.0),
     "set_size": (1, 36),
     "array_rotation": (0.0, 360.0),
-    "distractor_fraction": (0.0, 1.0),
+    # The position chosen, on the largest ring the set size allows (the drawings' try-out
+    # revision; the PI's answer 4 of 2026-11-28, "Every position").
+    "target_position": (0, 35),
+    **dict.fromkeys(("target_fraction", "distractor_fraction"), (0.0, 1.0)),
     "pairings": (1, None),
     "move_up_bar": (0.5, 1.0),
     "move_back_bar": (0.05, 1.0),
@@ -1812,6 +1828,8 @@ def test_the_popouts_bounds_are_impossible_ones_with_reasons(task):
                         "a share of trials is at most 100"),
         "set_size": "a run builds every disc before its first frame, so a set size needs a "
                     "highest: 36, the PI's (2026-11-19)",
+        "target_position": "the largest ring is 36 discs, the set size's highest, so positions 0 "
+                           "to 35",
         **dict.fromkeys(PLANNED, PLANNED_WHY),
     }
     assert limit_reason(numbers["ring_radius"], "low") == BELOW_ZERO
@@ -2233,10 +2251,12 @@ def test_a_margin_that_can_reach_a_bars_count_is_warned_at_load_and_live(task, t
 #: Crowd's step and floor -- and nothing legitimately fractional.
 WHOLE = ("set_size", "pairings", "move_up_window", "move_back_window", "suggestion_margin",
          "staircase_down", "staircase_up", "crowd_step", "crowd_floor", "target_absent_percent",
-         "odd_place_empty_percent", "distractor_alone_percent", "odd_one_alone_percent")
+         "odd_place_empty_percent", "distractor_alone_percent", "odd_one_alone_percent",
+         "target_position")
 #: The units that count, each held whole: a special kind's share of trials among them since the
-#: pop-out's revision (its plan's Amendments, item 4: "each share `whole=True`").
-COUNTS = ("objects", "answers", "pairings", "percent")
+#: pop-out's revision (its plan's Amendments, item 4: "each share `whole=True`"), and a ring's
+#: position, counted from 0 at its first disc, since the drawings' try-out revision.
+COUNTS = ("objects", "answers", "pairings", "percent", "position")
 #: **The training rules as the trainer reads them** (the design's goal 8; its own example, "Move up
 #: when at least [80]% of the last [50] answers are right"): each group's title, its settings in
 #: its box's order, and its sentence. The PI reviews the words on the wl-xtasks branch.
@@ -2244,9 +2264,14 @@ GROUPS = (
     # The special trials' (the pop-out revision's plan, Amendments, item 4), right after Timing.
     ("Special trials", ("target_absent_percent", "odd_place_empty_percent",
                         "distractor_alone_percent", "odd_one_alone_percent", "catch_hold"),
-     "Of every 100 trials: {target_absent_percent} target absent, {odd_place_empty_percent} odd "
-     "place empty, {distractor_alone_percent} a distractor alone, {odd_one_alone_percent} the odd "
-     "one alone; a catch is held {catch_hold}"),
+     "Of every 100 trials: {target_absent_percent} target absent, {odd_place_empty_percent} "
+     "target place empty, {distractor_alone_percent} a distractor alone, {odd_one_alone_percent} "
+     "the target alone; a catch is held {catch_hold}"),
+    # "Target position", one idea in one box (the drawings' try-out revision, the controller's
+    # ruling on its Task 3): the place and the position chosen, the position's field shown only
+    # when chosen (its Task 8: "The target at any position", "The target at chosen position 2").
+    ("Target position", ("target_place", "target_position"),
+     "The target at {target_place} position {target_position}"),
     ("Move up", ("move_up_bar", "move_up_window"),
      "Move up when at least {move_up_bar} of the last {move_up_window} answers at the hardest "
      "step are right"),
@@ -2265,7 +2290,8 @@ def test_every_popout_setting_has_a_label_and_help(task):
     load's `bad-label` refuses that); the code name stays as it is, the record's and the task's. The
     sentence is one, `REASON_LIMIT` at most, ending in its one full stop, and names no number: its
     value, limits and their reasons are the box's and its *more*'s, not the sentence's. **The
-    pairings' sentence says what a pairing is**: an odd disc's color with the distractors'."""
+    pairings' sentence says what a pairing is**: a target's color with the distractors' (the
+    drawings' try-out revision's words)."""
     import re
 
     from wl_xcon.check import BAD_LABEL
@@ -2283,7 +2309,7 @@ def test_every_popout_setting_has_a_label_and_help(task):
         task, _load_allocation(Path(ALLOCATION)), geometry=DIRECT, calibration=measured(),
         deployment=Deployment.RIG_FIXED, source=TASK_FILE)}
     (pairings,) = [param for param in task.params if param.name == "pairings"]
-    assert "odd" in pairings.help and "distractor" in pairings.help and "pair" in pairings.help
+    assert "target" in pairings.help and "distractor" in pairings.help and "pair" in pairings.help
 
 
 def test_the_popouts_counts_are_whole(task):
@@ -2335,6 +2361,8 @@ def test_the_popouts_training_rules_read_as_sentences(task, tmp_path):
     # floor, fractions of full, read as percents too.
     assert {param.name for param in task.params if param.percent} == {
         "move_up_bar", "move_back_bar", "distractor_fraction", "fade_in_step", "fade_in_floor",
+        # The target's brightness, the distractors' twin (the drawings' try-out revision).
+        "target_fraction",
         # The fixation point's saturations, fractions of full chroma (the pop-out's revision).
         "fix_saturation", "fix_act_saturation"}
     assert "bad-group" not in {f.code for f in check_task(
@@ -2342,9 +2370,11 @@ def test_the_popouts_training_rules_read_as_sentences(task, tmp_path):
         deployment=Deployment.RIG_FIXED, source=TASK_FILE)}
     starts = {param.name: (f"{param.start * 100:g}%" if param.percent else f"{param.start:g}")
               for param in task.params if isinstance(param.start, (int, float))}
+    starts["target_place"] = _start(task, "target_place")
     assert [group.sentence.format(**starts) for group in task.groups] == [
-        "Of every 100 trials: 0 target absent, 0 odd place empty, 0 a distractor alone, 0 the odd "
-        "one alone; a catch is held 0.5",
+        "Of every 100 trials: 0 target absent, 0 target place empty, 0 a distractor alone, 0 the "
+        "target alone; a catch is held 0.5",
+        "The target at any position 0",
         "Move up when at least 80% of the last 50 answers at the hardest step are right",
         "Move back when fewer than 50% of the last 50 answers are right",
         "One level harder after 3 right in a row, one level easier after 1 wrong in a row"]
@@ -2355,6 +2385,7 @@ def test_the_popouts_training_rules_read_as_sentences(task, tmp_path):
         ("Special trials", ("target_absent_percent", "odd_place_empty_percent",
                             "distractor_alone_percent", "odd_one_alone_percent", "catch_hold"),
          "Special trials"),
+        ("Target position", ("target_place", "target_position"), "Stimuli/array"),
         ("Move up", ("move_up_bar", "move_up_window"), "Training/bars"),
         ("Move back", ("move_back_bar", "move_back_window"), "Training/bars"),
         ("Staircase", ("staircase_down", "staircase_up"), "Training/staircases")]
@@ -2394,7 +2425,8 @@ def test_pairings_sit_with_the_colors(task, tmp_path):
     assert sections["pairings"] == "Colors"
     assert "Pairings" not in set(sections.values())
     assert [name for name, section in sections.items() if section == "Colors"] == [
-        "odd_color", "distractor_color", "color_luminance", "distractor_fraction", "pairings"]
+        "odd_color", "distractor_color", "color_luminance", "target_fraction",
+        "distractor_fraction", "pairings"]
     session = Session(_spec(tmp_path, seed=1), card=Card(), pump=Pump())
     rows = tuple(ParamRow.of(*row) for row in session.parameters)
     params = web.fragments(frame(params=rows, groups=tuple(GroupRow(*group)
@@ -2409,5 +2441,476 @@ def test_pairings_sit_with_the_colors(task, tmp_path):
                  r'<button type="button" class="line(?! newcolor)[^"]*" data-open="([^"]+)"', body)
              for section, body in sections}
     assert boxed["Colors"] == ["odd_color", "distractor_color", "color_luminance",
-                               "distractor_fraction", "pairings"], boxed
+                               "target_fraction", "distractor_fraction", "pairings"], boxed
     assert "Pairings" not in boxed
+
+
+# --- The drawings' try-out revision: general names, layouts, place, target brightness ----------
+#
+# The PI's six edits of 2026-11-27 (docs/superpowers/specs/2026-11-27-drawings-tryout-revision-
+# design.md, approved "Go ahead"), the pop-out's half (its plan's Task 3), with his answers of
+# 2026-11-28 in the UI (the plan's header): the labels and help say "target" where they said "odd
+# disc" or "odd one", the setting names kept; "Array layouts" (`array_rotation`) starts as the whole
+# circle, drawn each trial (the PI's "Whole circle to start" of 2026-11-28, on the revision's
+# review), a person setting a list of turns on its card; "Target position" is two settings, the
+# place (`target_place`, "any" or "chosen") and the position (`target_position`), read by all five
+# arrays (`Array.place`); and "Target brightness" (`target_fraction`) twins "Distractor brightness",
+# each a percent of "Color brightness".
+
+#: **Each label and help the revision words** (its plan's Task 3, verbatim; the place's two from
+#: Task 1's report, the position's help without a digit, as every help is).
+TARGET_WORDS = {
+    "target_hold": ("Target hold",
+                    "How long the animal keeps looking at the target to earn its reward."),
+    "target_hold_limit": ("Target hold limit",
+                          "How long the rig waits for a hold on the target to complete before "
+                          "ending the trial as no response."),
+    "odd_place_empty_percent": ("Target place empty trials",
+                                "The percent of trials with the distractors only, the target's "
+                                "place left empty, a catch trial."),
+    "odd_one_alone_percent": ("Target alone trials",
+                              "The percent of trials with the target alone, scored as a search."),
+    "set_size": ("Number of discs", "How many discs are on the ring, the target included."),
+    "odd_color": ("Target color",
+                  "The target's color, taken each trial from the pairings ticked."),
+    "color_luminance": ("Color brightness",
+                        "How bright the colors are at full, in cd/m²; the target and the "
+                        "distractors each take a percent of it."),
+    "distractor_fraction": ("Distractor brightness",
+                            "How bright the distractors are, as a percent of the color "
+                            "brightness."),
+    "pairings": ("Color pairings",
+                 "Pairs of a target color and a distractor color; each trial draws one of the "
+                 "pairs ticked."),
+    "array_rotation": ("Array layouts",
+                       "Where the ring's first disc sits, in degrees; drawn as a list, each trial "
+                       "takes one of its layouts."),
+    "target_fraction": ("Target brightness",
+                        "How bright the target is, as a percent of the color brightness."),
+    "target_place": ("Target position",
+                     "Where on the ring the target is: any, an equal chance each trial, or the "
+                     "chosen position."),
+    "target_position": ("Chosen position",
+                        "The ring position that holds the target when chosen, from zero at the "
+                        "first disc, counterclockwise; past the ring, any."),
+}
+#: **The target settings and their distractor twins** (the PI's rule, 2026-11-27: "target/
+#: distractor settings should always have the equivalent setting for the other"; the plan's
+#: Ruling 6, re-run on the file as built).
+TWINS = (("odd_color", "distractor_color"), ("target_fraction", "distractor_fraction"),
+         ("odd_one_alone_percent", "distractor_alone_percent"))
+#: **The named exceptions, each with why**: no hold on a distractor exists, a look landing on one
+#: being an error at once (the PI's answer 3 of 2026-11-28: "Target hold" keeps no twin); two
+#: catches, each its own kind; and where the target is, the distractors filling every other place.
+UNTWINNED = {
+    "target_hold": "no hold on a distractor: a look landing on one is an error at once",
+    "target_hold_limit": "the bound on the target's hold, which has no distractor twin",
+    "target_absent_percent": "a catch of its own kind, every disc a distractor",
+    "odd_place_empty_percent": "a catch of its own kind, the target's place left empty",
+    "target_place": "where the target is; the distractors fill every other place",
+}
+
+
+class _Commands(Simulated):
+    """A person's commands, each queued as its drain begins, and a stop at drain `stop`."""
+
+    def __init__(self, stop: int, commands: dict | None = None) -> None:
+        super().__init__()
+        self.stop, self.commands, self.drains = stop, dict(commands or {}), 0
+
+    def drain(self) -> list:
+        self.drains += 1
+        for command in self.commands.get(self.drains, ()):
+            self.queue(command)
+        if self.drains == self.stop:
+            self.queue(Stop(by=JAKE))
+        return super().drain()
+
+
+def _placed_run(tmp_path: Path, *, stop: int, start_block: str = "Fade-in", values=None,
+                commands=None, seed: int = 5) -> tuple[Session, list[dict]]:
+    """A simulated session of the training plan from `start_block` (Fade-in: four discs), the
+    simulated eye its animal, its values over the task's, stopped at drain `stop`."""
+    spec = replace(_spec(tmp_path, seed=seed, start_block=start_block), values=dict(values or {}))
+    session = _opened(spec, _Commands(stop, commands))
+    session.run()
+    return session, _rows(session, "trials.jsonl")
+
+
+def _search(line: dict) -> dict | None:
+    """A line's array as it was shown, or `None` where the trial ended before it."""
+    shown = [entry for entry in line["stimuli"] if entry["name"] == "search"
+             and entry["kind"] == "show"]
+    return shown[0] if shown else None
+
+
+def _turned(direction: float) -> float:
+    return round(direction % 360.0, 6) % 360.0
+
+
+def test_the_labels_say_target(task):
+    """The PI's first edit ("Labels like 'hold on the odd disc' are too task specific ... e.g.
+    hold target"; **Rename in the task**): no label, help or group sentence of the pop-out says
+    "odd disc", "odd one" or "odd place", and each the revision words reads exactly so. **The
+    setting names stay**: the permanent keys the record and the console use."""
+    said = [text for param in task.params for text in (param.label, param.help)]
+    said += [group.sentence for group in task.groups]
+    for text in said:
+        for old in ("odd disc", "odd one", "odd place"):
+            assert old not in text.casefold(), (old, text)
+    declared = {param.name: param for param in task.params}
+    assert {name: (declared[name].label, declared[name].help) for name in TARGET_WORDS} == (
+        TARGET_WORDS)
+    (special,) = [group for group in task.groups if group.name == "Special trials"]
+    assert special.sentence == (
+        "Of every 100 trials: {target_absent_percent} target absent, {odd_place_empty_percent} "
+        "target place empty, {distractor_alone_percent} a distractor alone, "
+        "{odd_one_alone_percent} the target alone; a catch is held {catch_hold}")
+    for name in ("odd_color", "odd_place_empty_percent", "odd_one_alone_percent",
+                 "array_rotation", "target_hold", "target_hold_limit"):
+        assert name in declared, name
+
+
+def _quadrants(directions) -> Counter:
+    """How many of `directions` fall in each 90-degree quadrant from 0."""
+    return Counter(int(_turned(direction) // 90.0) % 4 for direction in directions)
+
+
+def test_layouts_start_as_the_whole_circle_and_the_place_at_any(task, tmp_path):
+    """The PI's answer of 2026-11-28 on the revision's review, **"Whole circle to start"** (taking
+    back his answer 1's fixed turn 0°, which left the Alone stage's one disc at the same spot every
+    trial): **"Array layouts" is drawn over the whole circle each trial in every stage**,
+    `Uniform(0, 360)`, a repeat keeping its layout, as before the revision; "Target position"
+    starts at "any". Over 400 simulated Fade-in trials (four discs) each line's turn is the task's
+    draw, the target at each of the four positions 70 to 130 times (`drawn` `"place"`), its
+    direction the turn plus 90° times its position, and those directions in each quadrant 70 to
+    130 times; **over 400 Alone trials the one disc's direction is in each quadrant 70 to 130
+    times**, never one fixed spot. A person's list (0 and 45) is set on the card
+    (`test_the_pis_example_layouts_0_and_45_any_place`)."""
+    from wl_xcon import variation
+    from wl_xcon.task import SAME, Uniform
+
+    whole = Uniform(0.0, 360.0, repeat=SAME)
+    assert task.draws.get("array_rotation") == whole
+    for block in task.plans["training"].blocks:
+        given = variation.in_force(task, block).get("array_rotation", (None,))[0]
+        assert given == whole, block.name
+    starts = {param.name: param.start for param in task.params}
+    assert (starts["target_place"], starts["target_position"]) == ("any", 0)
+
+    _, lines = _placed_run(tmp_path / "fade", stop=401)
+
+    assert len(lines) >= 400
+    lines = lines[:400]
+    assert {line["params"]["set_size"] for line in lines} == {4}
+    assert all("array_rotation" in line["drawn"] for line in lines)
+    assert len({line["params"]["array_rotation"] for line in lines}) >= 390
+    assert {line["drawn"]["target_position"] for line in lines} == {"place"}
+    counts = Counter(line["params"]["target_position"] for line in lines)
+    assert set(counts) == {0, 1, 2, 3} and all(70 <= n <= 130 for n in counts.values()), counts
+    shown = [(line, _search(line)) for line in lines if _search(line) is not None]
+    assert len(shown) >= 200
+    targets = []
+    for line, array in shown:
+        target = array["target"]
+        assert target == line["params"]["target_position"]
+        direction = array["objects"][target]["direction"]
+        assert _turned(direction) == pytest.approx(
+            _turned(line["params"]["array_rotation"] + 90.0 * target), abs=1e-6)
+        targets.append(direction)
+    quarters = _quadrants(targets)
+    assert set(quarters) == {0, 1, 2, 3}, quarters
+    assert all(len(targets) * 0.175 <= n <= len(targets) * 0.325 for n in quarters.values()), (
+        quarters)
+
+    _, alone = _placed_run(tmp_path / "alone", stop=401, start_block="Alone")
+
+    alone = alone[:400]
+    assert len(alone) == 400 and {line["params"]["set_size"] for line in alone} == {1}
+    discs = [_search(line)["objects"][0]["direction"] for line in alone
+             if _search(line) is not None]
+    assert len(discs) >= 200
+    spread = _quadrants(discs)
+    assert set(spread) == {0, 1, 2, 3}, spread
+    assert all(len(discs) * 0.175 <= n <= len(discs) * 0.325 for n in spread.values()), spread
+
+
+def test_the_pis_example_layouts_0_and_45_any_place(task, tmp_path):
+    """The spec's own example (Goal 2): **layouts 0 and 45, set size 4, position "any"**, set by a
+    person mid-run -- a list of turns on "Array layouts"' card (`SetForm`) and four discs -- so
+    every later trial's target sits at one of the eight directions 0, 45, 90 ... 315, each seen:
+    the PI's "a 4-disc array at either 0/90/180/270 or 45/135/225/315, with the target in any
+    position of the two"."""
+    from wl_xcon.link import SetForm
+
+    commands = {2: [SetForm(name="array_rotation", shape="list", numbers={}, values=(0.0, 45.0),
+                            by=JAKE),
+                    SetParameter("set_size", 4, by=JAKE)]}
+    session, lines = _placed_run(tmp_path, stop=124, start_block="Crowd", commands=commands)
+
+    assert session.refusals == []
+    later = [line for line in lines[4:] if _search(line) is not None]
+    assert len(later) >= 60
+    directions = set()
+    for line in later:
+        array = _search(line)
+        assert line["params"]["set_size"] == 4 and len(array["objects"]) == 4
+        assert line["params"]["array_rotation"] in (0.0, 45.0)
+        directions.add(_turned(array["objects"][array["target"]]["direction"]))
+    assert directions == {_turned(45.0 * at) for at in range(8)}, sorted(directions)
+
+
+def test_a_chosen_place_holds_the_target_there(task, tmp_path):
+    """"Target position" chosen at 2 (`target_place` "chosen", `target_position` 2): **every
+    search's target is the ring's third disc**, counted from 0 at the first, so at four discs it
+    sits opposite the layout's first disc, `array_rotation + 180`; nothing is drawn for it and the
+    line keeps the position chosen."""
+    _, lines = _placed_run(tmp_path, stop=40,
+                           values={"target_place": "chosen", "target_position": 2})
+
+    shown = [(line, _search(line)) for line in lines if _search(line) is not None]
+    assert len(shown) >= 20
+    for line, array in shown:
+        assert line["params"]["target_position"] == 2
+        assert "target_position" not in line["drawn"]
+        assert array["target"] == 2
+        assert _turned(array["objects"][2]["direction"]) == _turned(
+            line["params"]["array_rotation"] + 180.0)
+    # Warned only where the position is past a ring the search can show: never for 2 over
+    # Crowd's 4 to 12, though the lone kinds show one disc (their one disc is unplaced, place 0).
+    from wl_xcon.check import PLACE_PAST_RING, laid_out
+
+    def past(values: dict) -> list:
+        return [f.detail for f in laid_out(task, values, allocation=_load_allocation(
+            Path(ALLOCATION)), geometry=DIRECT, calibration=SRGB, deployment=Deployment.RIG_FIXED)
+                if f.code == PLACE_PAST_RING]
+
+    chosen = {"target_place": "chosen"}
+    assert past({**chosen, "target_position": 2, "set_size": (4, 12)}) == []
+    (said,) = past({**chosen, "target_position": 6, "set_size": 4})
+    assert "position 6 ('target_position') is past a ring of 4 discs" in said, said
+
+
+class _Watches(Simulated):
+    """**A trainer who only watches**: each suggestion the rig makes, by drain, and a stop at drain
+    `stop`."""
+
+    def __init__(self, stop: int) -> None:
+        super().__init__()
+        self.stop, self.drains, self.seen = stop, 0, []
+        self.session: Session | None = None
+
+    def drain(self) -> list:
+        self.drains += 1
+        offered = self.session.suggestion
+        if offered is not None:
+            self.seen.append((self.drains, offered[1]))
+        if self.drains == self.stop:
+            self.queue(Stop(by=JAKE))
+        return super().drain()
+
+
+def _watched(root: Path, *, stage: str, accuracy: float, values: dict) -> tuple[Session, _Watches]:
+    """A simulated training session from `stage`, its eye right at `accuracy`, run at `values`,
+    watched for 120 trials."""
+    watcher = _Watches(121)
+    spec = replace(_spec(root, seed=5, start_block=stage), accuracy=accuracy,
+                   values=dict(values))
+    session = _opened(spec, watcher)
+    watcher.session = session
+    session.run()
+    return session, watcher
+
+
+CHOSEN = {"target_place": "chosen", "target_position": 0}
+
+
+@pytest.mark.parametrize("stage, accuracy, move", [("Alone", 0.95, "up"),
+                                                   ("Fade-in", 0.1, "back")])
+def test_trials_at_a_chosen_position_count_toward_no_move(task, tmp_path, stage, accuracy, move):
+    """The PI, 2026-11-28, on the revision's review (I1): **"Don't count them"** -- while "Target
+    position" is chosen, trials run and are recorded but count toward neither moving up a stage
+    nor moving back (TRN-15): the animal could answer by place rather than by color. **Alone at
+    95% right**, whose bar is met at "any" (the rig suggests moving up to Fade-in), **suggests
+    nothing at a chosen position over 120 trials, each run and recorded**; nor does **Fade-in at
+    10% right**, whose fall-back is met at "any" (the rig suggests moving back). The panel's bar
+    counts none of them (`bars.up_of`, and the last answers shown), and a run gone on from the
+    record (`taskd.went_on`) replays none toward a bar."""
+    from wl_xcon import resume
+    from wl_xcon.taskd import went_on
+
+    anywhere, seen = _watched(tmp_path / "any", stage=stage, accuracy=accuracy, values={})
+    assert move in {said for _, said in seen.seen}, seen.seen
+    assert [row for row in _rows(anywhere, "parameter_changes.jsonl")
+            if row["kind"] == "suggested" and row["move"] == move]
+
+    chosen, watched = _watched(tmp_path / "chosen", stage=stage, accuracy=accuracy, values=CHOSEN)
+
+    lines = _rows(chosen, "trials.jsonl")
+    assert len(lines) >= 115 and {line["block"] for line in lines} == {stage}
+    assert all(line["params"]["target_place"] == "chosen" for line in lines)
+    answered = [line for line in lines if line["outcome"] in ("correct", "wrong_target")]
+    assert len(answered) >= 60, Counter(line["outcome"] for line in lines)
+    assert watched.seen == []
+    assert not [row for row in _rows(chosen, "parameter_changes.jsonl")
+                if row["kind"] == "suggested"]
+    last = chosen.link.published[-1]
+    assert last.bars is not None and last.bars.up_of == 0 and last.bars.of == 0, last.bars
+    restored = resume.read(chosen.directory, departure=1_700_000_000.0)
+    assert [event for event in went_on(task, restored.last_run).bars if event[0] == "trial"] == []
+
+
+def test_a_trial_at_a_chosen_position_leaves_the_staircase_where_it_is(task, tmp_path):
+    """The PI, 2026-11-29, on the fix wave's question 9: **"Don't step it"** -- while "Target
+    position" is chosen, a trial leaves the stage's staircase where it is, as it is kept out of
+    moving up and back (TRN-15), since the animal could be answering by place. **Crowd at 95%
+    right**, whose staircase on the number of discs steps on right answers at "any" (its lines
+    `stepped`, the set size moving off its floor), **steps nothing at a chosen position over 60
+    trials**: each line's `stepped` false, the set size held at the staircase's floor; and a run
+    gone on from the record (`taskd.went_on`) leaves its staircase where the run did."""
+    from wl_xcon import resume
+    from wl_xcon.taskd import went_on
+
+    floor = {param.name: param.start for param in task.params}["crowd_floor"]
+
+    anywhere, _ = _watched(tmp_path / "any", stage="Crowd", accuracy=0.95, values={})
+    lines = _rows(anywhere, "trials.jsonl")
+    assert any(line["stepped"] for line in lines)
+    assert {line["params"]["set_size"] for line in lines} != {floor}
+
+    chosen, _ = _watched(tmp_path / "chosen", stage="Crowd", accuracy=0.95, values=CHOSEN)
+    lines = _rows(chosen, "trials.jsonl")[:60]
+    assert len(lines) == 60 and {line["block"] for line in lines} == {"Crowd"}
+    right = [line for line in lines if line["outcome"] == "correct"]
+    assert len(right) >= 30, Counter(line["outcome"] for line in lines)
+    assert [line["stepped"] for line in lines] == [False] * 60
+    assert {line["params"]["set_size"] for line in lines} == {floor}
+    restored = resume.read(chosen.directory, departure=1_700_000_000.0)
+    went = went_on(task, restored.last_run)
+    assert went.climb is not None and went.climb.value == floor, went.climb
+
+
+@pytest.mark.parametrize("name, hue, first, then, added", [
+    ("odd_color", "red", "blue among red", "green among red", 2048),
+    ("distractor_color", "blue", "blue among red", "blue among purple", 1),
+])
+def test_a_held_color_making_a_pairing_one_color_warns_once_naming_it(tmp_path, name, hue,
+                                                                      first, then, added):
+    """The PI, 2026-11-28, on the revision's review: **"Warn"** when a held target or distractor
+    color makes a ticked pairing one color -- "red among red", the target then differing from the
+    distractors in brightness only -- naming the pairings, and nothing refused
+    (`check.PAIRING_ONE_COLOR`). Crowd's pool at its start (blue among red, red among blue): the
+    color applied on its card warns once, naming the one pairing it leaves one color, accepted as
+    any live warning is (`warnings.jsonl`, `how` `set`) and said on the feed; **a pool widened by
+    a second such pairing warns again, naming both**, a change of state; the color handed back
+    warns nothing new; and every trial runs."""
+    from wl_xcon.check import PAIRING_ONE_COLOR
+    from wl_xcon.link import HandBack, SetColor
+
+    commands = {2: [SetColor(name=name, colorset="isohue", color=hue, by=JAKE)],
+                5: [SetParameter("pairings", 66 + added, by=JAKE)],
+                8: [SetColor(name=name, colorset="isohue", color=hue, by=JAKE)],
+                11: [HandBack(name, by=JAKE)]}
+    session, lines = _placed_run(tmp_path, stop=14, start_block="Crowd", commands=commands)
+
+    assert session.refusals == []
+    assert len(lines) >= 12
+    warned = [row for row in _rows(session, "warnings.jsonl") if row["code"] == PAIRING_ONE_COLOR]
+    assert [row["how"] for row in warned] == ["set", "set"], warned
+    said = (f"with {name!r} held at {hue}, the ticked pairing")
+    # Met first in the plan's first stage, as every layout warning names where it is met.
+    assert warned[0]["detail"].startswith(
+        f"{said} {first} plays {hue} among {hue}: one color, so the target differs from the "
+        f"distractors in brightness only; tick other pairings or hand the color back to play "
+        f"them as ticked"), warned[0]["detail"]
+    assert warned[1]["detail"].startswith(f"{said}s "), warned[1]["detail"]
+    assert all(one in warned[1]["detail"] for one in (first, then)), warned[1]["detail"]
+    assert f"play {hue} among {hue}" in warned[1]["detail"]
+    fed = [text for kind, _, _, text in session.controls
+           if kind == "warning" and text.startswith(f"{PAIRING_ONE_COLOR}:")]
+    assert fed == [f"{PAIRING_ONE_COLOR}: {row['detail']}" for row in warned]
+
+
+def test_the_target_brightness_twins_the_distractors(task, tmp_path):
+    """The PI's sixth edit ("if we have distractor brightness, we should also have a target
+    brightness"; **Base plus two percents**): "Color brightness" stays in cd/m², and the target
+    takes "Target brightness" of it (`target_fraction`, 100% to start) as the distractors take
+    "Distractor brightness". At 60% the target is drawn at 0.6 × the color brightness, macaque, its
+    chromaticity (`light_xy`) unmoved, its line naming the setting in its look and its value in
+    `params`, as the distractors' is; at 100% each line's `stimuli` are today's, the target's
+    light written at full; and **the Fade-in staircase still steps the distractors' percent**,
+    never the target's."""
+    from wl_xcon import record
+
+    (param,) = [param for param in task.params if param.name == "target_fraction"]
+    assert (param.unit, param.low, param.high, param.start, param.percent, param.section) == (
+        "fraction", 0.0, 1.0, 1.0, True, "Colors")
+    for odd, _ in task.pool.choices:
+        assert odd.color.fraction == P("target_fraction")
+        assert odd.color.luminance == P("color_luminance")
+    meaning = task.meanings["target_fraction"]
+    assert (meaning.kind, meaning.raising, meaning.relative_to) == (EXPECTED, EASIER, BACKGROUND)
+
+    _, faint = _placed_run(tmp_path / "faint", stop=12, values={"target_fraction": 0.6})
+    _, full = _placed_run(tmp_path / "full", stop=12)
+    for line in faint:
+        assert line["params"]["target_fraction"] == 0.6
+        written = line["params"]["odd_color"]["fields"]["color"]["fields"]
+        assert written["fraction"] == {"class": "P", "fields": {"name": "target_fraction"}}
+    (odd, _), = [pairing for pairing in task.pool.choices
+                 if _look(pairing[0])[0] == "blue" and _look(pairing[1])[0] == "red"]
+    held = []
+    for fraction in (0.6, 1.0):
+        light = replace(odd.color, fraction=fraction, luminance=15.0)
+        X, Y, Z = photometry.colorset_xyz(light, SRGB)
+        held.append((sum(r * v for r, v in zip(photometry.macaque_row(SRGB), (X, Y, Z))),
+                     (X / (X + Y + Z), Y / (X + Y + Z))))
+    assert held[0][0] == pytest.approx(0.6 * 15.0, rel=1e-9)
+    assert held[1][0] == pytest.approx(15.0, rel=1e-9)
+    assert held[0][1] == pytest.approx(held[1][1], abs=1e-12)
+    for one, other in zip(faint, full):
+        first, second = _search(one), _search(other)
+        if first is None or second is None:
+            continue
+        assert first["objects"][first["target"]]["light_xy"] == (
+            second["objects"][second["target"]]["light_xy"])
+
+    # At 100%, the target's light as it was written before the revision: fraction 1.0, unbound.
+    values = _values(task, set_size=4)
+    assert values["target_fraction"] == 1.0
+    today = dict(values, odd_color=replace(values["odd_color"], color=replace(
+        values["odd_color"].color, fraction=1.0)))
+    result, _, _ = _play(task, [LOOK], set_size=4)
+    assert result.placed
+    assert record._stimuli(result.placed, values, calibration=SRGB) == record._stimuli(
+        result.placed, today, calibration=SRGB)
+
+    (plan,) = task.plans.values()
+    fade_in = [block for block in plan.blocks if block.name == "Fade-in"][0]
+    assert fade_in.staircase.setting == "distractor_fraction"
+    _, stepped = _placed_run(tmp_path / "stepped", stop=60)
+    assert {line["drawn"].get("distractor_fraction") for line in stepped} == {"staircase"}
+    assert all("target_fraction" not in line["drawn"] for line in stepped)
+    assert {line["params"]["target_fraction"] for line in stepped} == {1.0}
+    assert len({line["params"]["distractor_fraction"] for line in stepped}) >= 2
+
+
+def test_every_target_setting_has_its_distractor_twin_but_the_holds(task):
+    """The PI's rule (2026-11-27: "target/distractor settings should always have the equivalent
+    setting for the other"), **the plan's Ruling 6 as a test, re-run on the file as built**: each
+    pair is two declared settings, the target's labeled "Target ...", the distractors'
+    "Distractor ..."; and every other setting labeled for the target or the distractors is a named
+    exception with its reason -- the target's hold and its bound (the PI's answer 3 of 2026-11-28:
+    no distractor hold), the two catches, and where the target is."""
+    declared = {param.name: param for param in task.params}
+    for target, distractor in TWINS:
+        assert target in declared and distractor in declared, (target, distractor)
+        assert declared[target].label.startswith("Target "), target
+        assert declared[distractor].label.startswith("Distractor "), distractor
+        assert (declared[target].unit, declared[target].section) == (
+            declared[distractor].unit, declared[distractor].section), (target, distractor)
+    paired = {name for pair in TWINS for name in pair}
+    labeled = {name for name, param in declared.items()
+               if param.label.split()[0] in ("Target", "Distractor")}
+    assert labeled - paired == set(UNTWINNED), sorted(labeled - paired)
+    assert set(UNTWINNED) <= set(declared)

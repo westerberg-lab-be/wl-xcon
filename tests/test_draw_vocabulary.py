@@ -169,7 +169,8 @@ def test_an_array_says_what_names_its_target_its_look_by_default():
     is left out of what the hash reads, so every task that shows an array hashes as before; a cued
     array's hash moves. **No target** (`"none"`, the pop-out revision's Task 4): a catch."""
     assert FOUND_BY == ("look", "cue", "none")
-    assert [spec.name for spec in dataclasses.fields(Array)][-1] == "found_by"
+    # `place` (the drawings' try-out revision) follows it, so it stays a keyword field after it.
+    assert [spec.name for spec in dataclasses.fields(Array)][-2:] == ["found_by", "place"]
     assert Array().found_by == "look"
     cued = Array(n=2, found_by="cue")
     assert (cued.n, cued.found_by) == (2, "cue")

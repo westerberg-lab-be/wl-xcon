@@ -359,6 +359,41 @@ def test_each_special_in_alone_runs_and_records_its_kind(task, tmp_path, kind):
             assert array["target"] == (0 if kind == "odd_one_alone" else None)
 
 
+#: **"Target position" on the special kinds** (the drawings' try-out revision's Task 3): "any",
+#: and chosen at 2 (`target_place` "chosen", `target_position` 2).
+PLACES = {"any": {}, "chosen": {"target_place": "chosen", "target_position": 2}}
+
+
+@pytest.mark.parametrize("kind", list(KINDS))
+@pytest.mark.parametrize("place", list(PLACES))
+def test_a_place_is_drawn_on_every_special_kind(task, tmp_path, kind, place):
+    """The drawings' try-out revision (its plan's Task 3): **every kind's array reads "Target
+    position"**, so a catch's place follows the search's -- *target absent*'s `odd_place`, the
+    place a target would hold, and *target place empty*'s empty disc are drawn among the ring's
+    four at "any", each seen, and sit at 2 where 2 is chosen -- and the lone kinds' one disc is
+    always place 0, its ring holding no other."""
+    share, _ = KINDS[kind]
+    _, lines = _session(tmp_path, stop=40, values={share: 100, **PLACES[place]})
+
+    arrays = [entry for line in lines for entry in line["stimuli"]
+              if entry["name"] == "search" and entry["kind"] == "show"]
+    assert len(arrays) >= 20 and {line["trial_kind"] for line in lines} == {kind}
+    places = Counter()
+    for array in arrays:
+        where = array["target"] if array["target"] is not None else array["odd_place"]
+        places[where] += 1
+        if kind == "odd_place_empty":
+            assert [at for at, one in enumerate(array["objects"]) if not one["drawn"]] == [where]
+        if kind == "target_absent":
+            assert array["target"] is None
+    if kind in ("distractor_alone", "odd_one_alone"):
+        assert set(places) == {0}, places
+    elif place == "any":
+        assert set(places) == {0, 1, 2, 3}, places
+    else:
+        assert set(places) == {2}, places
+
+
 @pytest.mark.parametrize("kind", ["search", *KINDS])
 def test_each_special_strobes_array_on_then_its_kind_and_the_go(task, kind):
     """§4: "the marks carry it". On each special kind's array frame the array's mark is strobed,
@@ -584,8 +619,8 @@ def test_the_special_trials_section_holds_the_four_shares_and_catch_hold(task):
     assert group.settings == (*SHARES, "catch_hold")
     assert group.sentence == (
         "Of every 100 trials: {target_absent_percent} target absent, {odd_place_empty_percent} "
-        "odd place empty, {distractor_alone_percent} a distractor alone, {odd_one_alone_percent} "
-        "the odd one alone; a catch is held {catch_hold}")
+        "target place empty, {distractor_alone_percent} a distractor alone, "
+        "{odd_one_alone_percent} the target alone; a catch is held {catch_hold}")
     assert task.groups[0] is group, "its box first, as its section is right after Timing"
     assert [(s.kind, s.share, s.structure) for s in task.specials] == [
         (kind, P(share), kind) for kind, (share, _) in KINDS.items()]
@@ -911,7 +946,7 @@ def test_the_summary_says_shares_in_percent_a_staircase_its_level_and_the_catch_
 def test_the_special_trials_line_says_only_the_shares_that_are_on(tmp_path):
     """The PI, 2026-11-20, from his try-out: **"Shorter line, no cut"**. The Special trials line
     says only the shares that are on, each in short words from its plain name -- "absent",
-    "empty", "distractor alone", "disc alone", each telling it from the others -- or "none" with
+    "empty", "distractor alone", "target alone", each telling it from the others -- or "none" with
     every share at 0, the catch hold left off it; a share waiting to come on says its arrow; and
     where the shares on would not fit the summary's column (the controller's ruling), how many
     kinds and their sum, "4 kinds · 400% of trials". Its title says every setting whole, the
@@ -942,15 +977,15 @@ def test_the_special_trials_line_says_only_the_shares_that_are_on(tmp_path):
     rows = [row for row in made.params if row.unit == "percent"]
     assert web._share_words(rows) == {
         "target_absent_percent": "absent", "odd_place_empty_percent": "empty",
-        "distractor_alone_percent": "distractor alone", "odd_one_alone_percent": "disc alone"}
+        "distractor_alone_percent": "distractor alone", "odd_one_alone_percent": "target alone"}
     assert line({})[0] == "none"
     assert line({"distractor_alone_percent": 5})[0] == "distractor alone 5%"
     assert line({"target_absent_percent": 10, "odd_place_empty_percent": 5})[0] == (
         "absent 10% · empty 5%")
     value, title = line(dict.fromkeys(web._share_words(rows), 100))
     assert value == "4 kinds · 400% of trials"
-    assert ("Target absent trials 100% · Odd place empty trials 100% · Distractor alone trials "
-            "100% · Odd disc alone trials 100% · Catch hold 0.50 s") in title, title
+    assert ("Target absent trials 100% · Target place empty trials 100% · Distractor alone "
+            "trials 100% · Target alone trials 100% · Catch hold 0.50 s") in title, title
     waiting = Staged("target_absent_percent", 0, 10, Box("jake"), False, cid="c-1")
     assert line({}, [waiting])[0] == "absent 0 → 10%"
     assert "0.50 s" not in line({"target_absent_percent": 10})[0]

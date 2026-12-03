@@ -130,6 +130,7 @@ RETURNS: dict[str, str] = {
     "colordef": "None",
     "declarations": "None",
     "variation": "None",
+    "drawings": "None",
     # Build E: the display's shared-memory region (ADR-0013). Its tests need Linux and the built
     # display/ binaries, so the mutation jobs build them and set WLX_REQUIRE_DISPLAY=protocol.
     "shm": "None",

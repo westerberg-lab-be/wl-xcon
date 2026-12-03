@@ -991,10 +991,18 @@ def test_every_nightly_shard_checks_out_the_neighbors_nightly_plan_pinned():
     jobs = _jobs()
     plan = jobs["nightly-plan"]
     pins = _step(plan, id="pins")
-    for name, repository in _NEIGHBORS.items():
-        assert (
-            f"git ls-remote https://github.com/{repository}.git refs/heads/main" in pins["run"]
-        ), repository
+    # wl-preproc's main is read by `pins`; wl-xtasks by the `xtasks` step every job
+    # that checks it out runs (its branch named like ours, else its main;
+    # `tests/test_ci.py`), whose one SHA `pins` takes and every shard checks out.
+    assert (
+        "git ls-remote https://github.com/westerberg-lab-be/wl-preproc.git refs/heads/main"
+        in pins["run"]
+    )
+    assert "wl-xtasks.git" not in pins["run"]
+    assert pins["env"]["XTASKS"] == "${{ steps.xtasks.outputs.sha }}"
+    steps = plan["steps"]
+    assert steps.index(_step(plan, id="xtasks")) < steps.index(pins)
+    for name in _NEIGHBORS:
         assert plan["outputs"][name] == f"${{{{ steps.pins.outputs.{name} }}}}"
     (key_line,) = [line for line in pins["run"].splitlines() if "key=" in line]
     assert "mutation-full-passed-${{ github.sha }}-" in key_line
@@ -1010,10 +1018,13 @@ def test_every_nightly_shard_checks_out_the_neighbors_nightly_plan_pinned():
 
 def _run_pins(tmp_path, heads: dict[str, str]) -> tuple[subprocess.CompletedProcess, str]:
     """The `pins` step's script, run by bash as a runner would (`bash -e`), with
-    `${{ github.sha }}` filled in and a stand-in `git` that answers `ls-remote`
-    for each repository in `heads` with what it is given, and nothing for any
-    other URL."""
-    script = _step(_jobs()["nightly-plan"], id="pins")["run"]
+    `${{ github.sha }}` filled in, `heads["xtasks"]` (if any) as the SHA the
+    `xtasks` step resolved, in its `XTASKS` env, and a stand-in `git` that answers
+    `ls-remote` for wl-preproc's main with `heads["preproc"]` (if any), and nothing
+    for any other URL."""
+    step = _step(_jobs()["nightly-plan"], id="pins")
+    assert step["env"] == {"XTASKS": "${{ steps.xtasks.outputs.sha }}"}, step["env"]
+    script = step["run"]
     script = script.replace("${{ github.sha }}", "a" * 40)
     assert "${{" not in script, script
     bin_dir = tmp_path / "bin"
@@ -1022,6 +1033,7 @@ def _run_pins(tmp_path, heads: dict[str, str]) -> tuple[subprocess.CompletedProc
         f'  "https://github.com/{_NEIGHBORS[name]}.git refs/heads/main") '
         f"printf '%s\\trefs/heads/main\\n' {shlex.quote(sha)} ;;"
         for name, sha in heads.items()
+        if name == "preproc"
     )
     fake = bin_dir / "git"
     fake.write_text(
@@ -1032,7 +1044,7 @@ def _run_pins(tmp_path, heads: dict[str, str]) -> tuple[subprocess.CompletedProc
     output = tmp_path / "github_output"
     output.write_text("")
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-           "GITHUB_OUTPUT": str(output)}
+           "GITHUB_OUTPUT": str(output), "XTASKS": heads.get("xtasks", "")}
     done = subprocess.run(
         ["bash", "-e", "-c", script], env=env, capture_output=True, text=True, timeout=30
     )
@@ -1052,8 +1064,12 @@ def test_the_pins_step_outputs_both_heads_and_the_key_and_refuses_anything_else(
         f"key=mutation-full-passed-{'a' * 40}-{preproc}-{xtasks}",
     ]
 
-    for heads in ({"preproc": preproc}, {"preproc": preproc, "xtasks": "main"}):
-        bad = tmp_path / str(len(heads)) / heads.get("xtasks", "none")
+    for heads in (
+        {"preproc": preproc},
+        {"preproc": preproc, "xtasks": "main"},
+        {"xtasks": xtasks},
+    ):
+        bad = tmp_path / "-".join(f"{k}={v[:4]}" for k, v in heads.items())
         bad.mkdir(parents=True)
         done, written = _run_pins(bad, heads)
         assert done.returncode != 0, heads

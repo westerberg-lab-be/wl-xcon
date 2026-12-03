@@ -957,6 +957,10 @@ def test_the_review_report_names_each_pairings_number(tmp_path):
     assert ("Each trial draws one pairing of those `pairings` holds, each as likely, into "
             "`target_appearance` and `distractor_appearance`") in report
     assert "It starts at 1: pairing 1." in report
+    # Its table says "target" where a person reads, as the console does (the PI's rule; the drawings'
+    # try-out revision's whole-build review, beside its scope).
+    assert "| Number | Pairing | The target's look | The distractors' look |" in report
+    assert "odd one" not in report.split("### The pool of pairings")[1].split("###")[0]
 
 
 @pytest.mark.parametrize("margin, ups", [(0, 2), (1, 1)])

@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import html
 import dataclasses
+import json
 import math
 import re
 import string
@@ -55,15 +56,17 @@ from pathlib import PurePath
 from wl_xcon import animals as _names
 from wl_xcon import health as _health
 from wl_xcon.actor import Actor, Member, System
+from wl_xcon.check import IN_PROPORTION as _IN_PROPORTION
 from wl_xcon.cli import _clock, _moment, _setup_words
 from wl_xcon.demoscreen import GAZE_EVERY_MS
-from wl_xcon.link import RECENT_OUTCOMES, ConditionRow, Counts, Idle, Question, Telemetry
+from wl_xcon.link import RECENT_OUTCOMES, ConditionRow, Counts, Idle, Judged, Question, Telemetry
 # The segments' bound, said where a choice is said in short (`link.choice_label`).
 from wl_xcon.link import CHOICE_LABEL_LIMIT, choice_label  # noqa: F401
 from wl_xcon.pointer import KEYS as _KEYS
 from wl_xcon.pointer import LIVE_S as _LIVE_S
 from wl_xcon.task import (
-    BELOW_ZERO, CEILINGS, OTHER, SPECIAL_UNIT, TRAINING_SECTION, Family, Outcome, at_hardest,
+    ANY_PLACE, BELOW_ZERO, CEILINGS, OTHER, SPECIAL_UNIT, TRAINING_SECTION, Family, Outcome, at_hardest,
+    chosen_places, is_place,
 )
 from wl_xcon.warnlist import HEAD_FREE, UNLISTED
 
@@ -136,7 +139,10 @@ class SignIn:
 
 
 #: Every fragment `fragments` renders, in page order. Each is the inner HTML of the
-#: element with that id; the page's script swaps them by the same id.
+#: element with that id; the page's script swaps them by the same id. **The last two are data,
+#: never shown** (the setting drawings plan's Task 6): `drawings`, the run's description in
+#: `<script type="application/json" id="drawings-data">`, and `drawing-values`, the rows' values
+#: in `id="drawing-values-data"` (`_json_script`), each in a `hidden` holder.
 FRAGMENT_IDS = (
     "demo-tag",
     "state",
@@ -171,6 +177,8 @@ FRAGMENT_IDS = (
     "dn-demo",
     "dn-subject",
     "dn-warnings",
+    "drawings",
+    "drawing-values",
 )
 
 # --- a demo (demo mode §4; its plan's Task 9) ---------------------------------------------------
@@ -299,6 +307,15 @@ APPLY_ALL_LIMIT = 50
 SESSION_SAID = ("the session's details: who, which run and block, the animal's fluid and time out, "
                 "the next run's task and plan, a scheduled stop")
 FIND_SAID = "find a setting or section"
+#: **The Log's closed line** (the drawings' try-out revision's Task 6; the PI, 2026-11-28, "make it
+#: collapsable"): what a closed Log says beside its name, in place of its open line -- that closing
+#: it loses nothing, in words that no longer name the "moments" the PI renamed away (Task 8).
+LOG_HINT = "closed; nothing is lost"
+#: **The Explanations switch's title** (the drawings' try-out revision, its plan's Task 5 and Ruling
+#: 7; the PI, 2026-11-27: "a toggle near the top that turns on/off explanatory/tutorial text", off at
+#: first): what the bar's *Explanations* shows or hides. Its choice is this browser's, kept under
+#: `EXPLAIN_KEY` in the page's script.
+EXPLAIN_SAID = "show or hide the drawings' keys and explanations"
 #: **What the find box says where nothing matches** (the summary and editor plan's Review Focus 4:
 #: "Find with no match / Enter on no match dims everything and opens nothing, saying 'no setting
 #: matches'").
@@ -320,6 +337,11 @@ RUN_TRIALS = 1000
 #: The plain run as the plan picker offers it (the PI, 2026-10-19, "Preselect first, keep plain":
 #: "the plain run stays as one more labeled choice").
 PLAIN_RUN = "plain run: the trials below, each counted once, none shown again"
+#: **The plain run's words in the picker** (XC-603, the drawings' try-out revision's review M4: at a
+#: phone's width the sentence was cut, "plain run: the trials below, ea"), short as a plan's
+#: "plan training" is, `PLAIN_RUN` its option's title.
+PLAIN_RUN_LABEL = "plain run"
+_PLAIN_OPTION = f'title="{html.escape(PLAIN_RUN, quote=True)}">{html.escape(PLAIN_RUN_LABEL)}'
 #: What *end session* asks before it is sent (the mockup's `end-confirm`, P4d-2b spec
 #: §6.2): what ending does here, the head's release now and the return now or later (the
 #: b3a-1 plan, decision 6) -- not the mockup's "the in-session clock stops, and the code
@@ -880,7 +902,7 @@ def _plans(frame: Telemetry | Idle | None) -> str:
         if (frame is not None and not isinstance(frame, Idle) and frame.plan is not None
                 and frame.phase == "running" and frame.stop_kind is None):
             return f'<option value="{_e(frame.plan)}" selected>plan {_e(frame.plan)}</option>'
-        return f'<option value="">{_e(PLAIN_RUN)}</option>'
+        return f'<option value="" {_PLAIN_OPTION}</option>'
     task = _e(preflight.task)
     # The frame's task is the run's file path, the pre-flight's the name the page offered it by.
     ran = (frame.run_index is not None and frame.task is not None
@@ -889,9 +911,11 @@ def _plans(frame: Telemetry | Idle | None) -> str:
     def option(value: str, label: str) -> str:
         chosen = " selected" if (preflight.plan or "") == value else ""
         again = " data-last" if ran and (frame.plan or "") == value else ""
+        if not value:
+            return f'<option value="" data-for="{task}"{again}{chosen} {_PLAIN_OPTION}</option>'
         return f'<option value="{_e(value)}" data-for="{task}"{again}{chosen}>{_e(label)}</option>'
 
-    return "".join(option(name, f"plan {name}") for name in preflight.plans) + option("", PLAIN_RUN)
+    return "".join(option(name, f"plan {name}") for name in preflight.plans) + option("", "")
 
 
 def _options(names, none: str) -> str:
@@ -1791,6 +1815,23 @@ def _prompts(frame: Telemetry, view: View) -> list[str]:
     return prompts
 
 
+def _not_counting(frame: Telemetry) -> list[str]:
+    """**Under the stage, while a place setting is chosen** (`task.chosen_places`; the PI,
+    2026-11-28, on the drawings' try-out revision's review: "Don't count them", and the console
+    says so where the stage's progress shows; and 2026-11-29, "Don't step it"; TRN-15): its trials
+    are recorded, count toward neither moving up nor moving back and leave the staircase where it
+    is, by the setting's label, and how to count them again. The
+    value each row holds, read, never judged here."""
+    rows = tuple(getattr(frame, "params", ()) or ())
+    values = {row.name: row.value for row in rows}
+    labels = {row.name: row.label or row.name for row in rows}
+    # One span, so it wraps as a sentence at a phone's width, never a word cut in a narrow column.
+    return [f'<div class="kv"><span>not counting: {_e(labels[name])} is chosen, so these trials '
+            f"are recorded but count toward neither moving up nor moving back and leave the "
+            f"staircase where it is; set it to {ANY_PLACE} to count them</span></div>"
+            for name in chosen_places(rows, values)]
+
+
 def _trainer(frame: Telemetry | None, view: View) -> str:
     """**The trainer's panel** (the pop-out search build's Task 7; its design §3.5, the PI's sketch
     of the trainer's screen, accepted with short stage names on 2026-11-07): while a run runs, the
@@ -1813,6 +1854,7 @@ def _trainer(frame: Telemetry | None, view: View) -> str:
     rows = ['<div class="top"><h2>Training</h2></div>',
             f'<div class="kv"><span>stage <b>{_e(frame.block)}</b></span>'
             + (f'<span class="nm">{_e(" · ".join(said))}</span>' if said else "") + "</div>"]
+    rows.extend(_not_counting(frame))
     if frame.staircase is not None:
         rows.append(_ladder(frame, view))
     if frame.bars is not None:
@@ -2207,11 +2249,12 @@ _PER_TRIAL = {
 #: for.
 _SCALED = ("scaled by eccentricity, by a person", "a value over this scaling")
 
-#: **The shapes a timing card's drawn side offers, in the trainer's words** (`task.SHAPES`; the
+#: **The shapes a drawn card's drawn side offers, in the trainer's words** (`task.SHAPES`; the
 #: console settings design's §3, the PI, 2026-11-16), each with the fields its numbers are typed in,
 #: by the names a `form` command sends them under (`variation.FORM_NUMBERS`; a list's and a weighted
-#: list's typed as numbers between commas). A size's scaling is not offered here: a size's card
-#: takes it, *fixed* or *scaled* (`_scaled_side`; the design's §5).
+#: list's typed as numbers between commas), non-aging in seconds alone (`_drawn_side`). A size's
+#: scaling is not offered here: a size's card takes it, *fixed* or *scaled* (`_scaled_side`; the
+#: design's §5).
 _SHAPES = (
     ("non_aging", "non-aging", ("shortest", "longest")),
     ("uniform", "uniform", ("low", "high")),
@@ -2280,15 +2323,22 @@ def _drawn_side(row, view: View) -> str:
     fields, only the selected shape's shown, each filled from the shape in force where it is that
     shape, each with its unit beside it (a weighted list's weights `WEIGHTS_UNIT`); the box's Apply
     sends them as `form` (`link.SetForm`), staged until the next trial. Its profile is in the
-    box's *more* (`_profile`). Greyed away from the box."""
+    box's *more* (`_profile`). Grayed away from the box.
+
+    **A setting the task draws that is not in seconds** (the drawings' try-out revision, Ruling 4:
+    "Array layouts", a list of ring turns) is offered every shape but non-aging, a wait's shape,
+    which the rig refuses outside seconds (`Session._form_new`); with no shape in force it opens
+    on uniform, the first it offers."""
     off, name = _gate(view), _e(row.name)
+    shapes = _SHAPES if row.unit == "s" else tuple(
+        each for each in _SHAPES if each[0] != "non_aging")
     shape = row.shape or {}
-    chosen = shape.get("shape", "non_aging")
+    chosen = shape.get("shape", shapes[0][0])
     options = "".join(
         f'<option value="{key}"{" selected" if key == chosen else ""}>{_e(said)}</option>'
-        for key, said, _ in _SHAPES)
+        for key, said, _ in shapes)
     groups = []
-    for key, _, fields in _SHAPES:
+    for key, _, fields in shapes:
         mine = shape if key == chosen else {}
         numbers = mine.get("numbers") or {}
         typed = {field: _typed(mine.get(field) if field in ("values", "weights")
@@ -2356,7 +2406,7 @@ def _profile(row) -> str:
         f'<text class="ax" x="{_PROFILE_LEFT}" y="10">share of draws</text>{bars}'
         f'<line class="base" x1="{_PROFILE_LEFT}" y1="{base_a}" x2="{_PROFILE_RIGHT}" '
         f'y2="{base_a}"/>'
-        f'<text class="ax" x="{_PROFILE_LEFT}" y="72">chance it ends, given it has not, against flat'
+        f'<text class="ax" x="{_PROFILE_LEFT}" y="72">chance it ends, against flat'
         f'</text>'
         f'<line class="flat" x1="{_PROFILE_LEFT}" y1="{flat:.2f}" x2="{_PROFILE_RIGHT}" '
         f'y2="{flat:.2f}" stroke-dasharray="4 3"/>'
@@ -2385,8 +2435,9 @@ def _swatch(hex_: object) -> str:
 
 def _color_level(said: str, level: object, frame, view: View, note: str = "") -> str:
     """**One of a color card's two levels** (`ParamRow.color`'s `saturation` or `luminance`): typed in
-    its setting's own unit, as that setting's card types it (`set`, the setting's name), the cd/m²
-    of the light beside it; or, where the task file writes a number, shown as fixed there."""
+    its setting's own unit, as that setting's card types it (`set`, the setting's name) -- a
+    percent setting's ×100 with "%" (`ParamRow.percent`) -- the cd/m² of the light beside it; or,
+    where the task file writes a number, shown as fixed there."""
     level = level if isinstance(level, dict) else {}
     setting, value, cd_m2 = level.get("setting"), level.get("value"), level.get("cd_m2")
     lit = (f' <span class="unit">· {_e(_num(cd_m2))} cd/m²</span>'
@@ -2397,10 +2448,17 @@ def _color_level(said: str, level: object, frame, view: View, note: str = "") ->
                 f'{" cd/m²" if said == "luminance" else ""}, fixed in the task file{lit}</span>')
     row = next((other for other in getattr(frame, "params", ()) if other.name == setting), None)
     unit = row.unit if row is not None else ""
-    typed = "" if not isinstance(value, (int, float)) or isinstance(value, bool) else f"{value:g}"
+    number = isinstance(value, (int, float)) and not isinstance(value, bool)
+    typed = "" if not number else f"{value:g}"
+    percent = ""
+    if row is not None and row.percent:
+        # **A percent setting's level, as its own box types it** (`_field`; the whole-build
+        # review's M3): ×100 with "%", marked `data-percent`, so the script sends the fraction.
+        typed = "" if not number else f"{_hundred(value):g}"
+        unit, percent = "%", ' data-percent="1"'
     return (f'<label class="rn lvl">{_e(said)} <span class="mono">{_e(setting)}</span>'
             f'<input class="field mono" data-param="{_e(setting)}" inputmode="decimal" '
-            f'value="{_e(typed)}" aria-label="{_e(setting)}: {_e(said)}"{_gate(view)}>'
+            f'value="{_e(typed)}"{percent} aria-label="{_e(setting)}: {_e(said)}"{_gate(view)}>'
             f'<span class="unit">{_e(unit)}</span>{lit}{note}</label>')
 
 
@@ -2535,7 +2593,7 @@ def _new_colors(rows: list, view: View) -> dict:
 
 
 #: **What a pool's box says at rest** (the console interface design's goal 7), its status line.
-POOL_REST = "odd color down, distractor across · each trial draws one pair ticked"
+POOL_REST = "target color down, distractor across · each trial draws one pair ticked"
 
 
 def _pooled(row, value: object) -> str:
@@ -2552,7 +2610,7 @@ def _pooled(row, value: object) -> str:
 
 def _pairings(row, view: View) -> str:
     """**A pool's grid** (`ParamRow.members`; the console interface design's goal 7; the PI,
-    2026-11-19: "4 × 4 grid, add or remove"): the odd one's color down, the distractors' across,
+    2026-11-19: "4 × 4 grid, add or remove"): the target's color down, the distractors' across,
     each color with its swatch (`PoolMember.odd_hex`, `among_hex`, the rig's, written only where
     it is a `#rrggbb`), a tick for each pair the pool offers, ticked where the value holds it
     (`on`), named "blue among red" for a screen reader, carrying its number (`data-bit`); the
@@ -2591,9 +2649,9 @@ def _pairings(row, view: View) -> str:
                     f'<td><input type="checkbox" class="tick" data-bit="{member.bit}"'
                     f'{" checked" if member.on else ""} aria-label="{said}" title="{said}"{off}></td>')
         lines.append(f'<tr><th scope="row">{color(odd)}</th>{"".join(cells)}</tr>')
-    return (f'<table class="pairs" data-pool="{name}" aria-label="{name}: pairs, odd color down, '
+    return (f'<table class="pairs" data-pool="{name}" aria-label="{name}: pairs, target color down, '
             f'distractor across"><thead><tr><th scope="col" class="corner">'
-            f'<span>odd ↓</span><span>among →</span></th>{head}</tr></thead>'
+            f'<span>target ↓</span><span>among →</span></th>{head}</tr></thead>'
             f'<tbody>{"".join(lines)}</tbody></table>')
 
 
@@ -2824,6 +2882,21 @@ def _whole_say(state: str, said: str) -> str:
     return plain
 
 
+def _said_in_words(row) -> bool:
+    """**Whether a box's head says its value in words** (the drawings' try-out revision's Task 8,
+    the controller's polish item i: "no ellipsis: wrap it, as the status line and group heads
+    do"): what each trial gives it ("drawn each trial from its pool", `_PER_TRIAL`), a size scaled
+    by eccentricity, a position, or a choice, an appearance or a color in the rig's words ("Disc:
+    size fix_size, color fix_color") -- words too long for the head's last column
+    beside the pane. Such a head (`.now.said`) puts its value on a row of its own under the
+    names, wrapped, never cut. Formatting, not derivation."""
+    scaled = (row.switch == "scaled" and row.shape is not None
+              and row.shape.get("shape") == "scaled")
+    return (_PER_TRIAL.get(row.source) is not None or (scaled and row.source == "form")
+            or row.position is not None
+            or row.words is not None)
+
+
 def _box(row, frame, view: View, value: str, editor: str, change, refusal,
          together: tuple = ()) -> str:
     """**One setting's box** (the console interface design's goal 1; the PI, 2026-11-19, "Small
@@ -2836,10 +2909,11 @@ def _box(row, frame, view: View, value: str, editor: str, change, refusal,
                                waits for the next trial after an arrow
           <div class="editor"> the field with − and + and its unit, or the fixed/drawn switch and
                                its sides, or a color's set and swatches
-          <div class="status"> one line (`_status`) and, at its right, *withdraw* for a change
+          <div class="status"> one status (`_status`), wrapped inside the box where it is long,
+                               never cut, and, at its right, *withdraw* for a change
                                waiting under a command id (`_withdraw`), Discard and Apply, hidden
                                by `visibility` until the script marks the box `draft` (or the box
-                               is `staged`), so its height never jumps; Apply and Discard are
+                               is `staged`), so showing them never moves it; Apply and Discard are
                                in the Tab order, Safari's too (`tabindex="0"`)
           <details class="more"> opened in place: what it is (`ParamRow.help`), its limits and
                                why (`_range`), where its value comes from and *hand back*
@@ -2916,8 +2990,8 @@ def _box(row, frame, view: View, value: str, editor: str, change, refusal,
         rest = f' data-rest="{_e(_plain(rest_said))}" data-rest-state="{rest_state}"'
     return (
         f'<div class="{classes}" data-card="{name}"{"".join(marks)}>'
-        f'<div class="head">{names}{flag}<span class="now" title="{_e(_plain(now))}">{now}</span>'
-        f"</div>"
+        f'<div class="head">{names}{flag}<span class="{"now said" if _said_in_words(row) else "now"}" '
+        f'title="{_e(_plain(now))}">{now}</span></div>'
         f'<div class="editor">{editor}</div>'
         f'<div class="status"><span class="say" title="{_e(_whole_say(state, said))}"{rest}>'
         f'{said}</span><span class="acts">'
@@ -3017,7 +3091,7 @@ def _params(frame: Telemetry | None, view: View, training: bool = False) -> str:
             + f'<div class="legend">{_e(SUMMARY_LEGEND)}</div>'
             + f'<div class="editing"><div class="placeholder">{_e(EDITOR_EMPTY)}</div>'
             + f'<div class="findhid" hidden>{_e(FIND_HIDES_OPENED)}</div>'
-            + "".join(shown) + "</div>"
+            + "".join(shown) + DRAWINGS_PANE + "</div>"
             + f'<div class="wdrs" hidden>{declined}</div>')
 
 
@@ -3361,6 +3435,9 @@ def _summary(frame, view: View, training: bool) -> str:
         now = " · ".join(values)
         shown = " · ".join(_waits(member, staged.get(member.name), value)
                            for member, value in zip(members, values))
+        placed = _placed_said(members, staged)
+        if placed is not None:
+            now, shown = placed
         drawn = [member for member in members if _drawn(member)]
         words = "; ".join(f"{member.label or member.name} {_plain(_PER_TRIAL[member.source][0])}"
                           for member in drawn)
@@ -3416,7 +3493,7 @@ _MONO_CH = 7.2 / 8.4
 def _share_words(members: list) -> dict:
     """**Each special trials' share by its short words** (`_shares_said`): its plain name, less a
     closing "trials", lower case, cut to its last words that tell it from every other share of the
-    group -- the pop-out's "absent", "empty", "distractor alone" and "disc alone". Formatting, not
+    group -- the pop-out's "absent", "empty", "distractor alone" and "target alone". Formatting, not
     derivation."""
     named = {}
     for member in members:
@@ -3434,6 +3511,67 @@ def _share_words(members: list) -> dict:
                 break
         short[name] = " ".join(tail)
     return short
+
+
+#: **What a place group's *more* says of its position at "any"** (the drawings' try-out revision's
+#: Task 8; XC-601): in place of where its value comes from, which plays on no trial while each
+#: draws where the target is.
+PLACED_AT_ANY = "unused at any position: each trial draws where the target is"
+
+
+def _place_of(members: list):
+    """**A group's place setting** (choices `task.PLACES`), its one; `None` for a group holding
+    none, or more than one."""
+    places = [member for member in members if is_place(member)]
+    return places[0] if len(places) == 1 else None
+
+
+def _held_choice(row):
+    """**The choice a setting's segments press** (`_choice_segments`): its words in force, or its
+    value; none where each trial gives its own."""
+    if _PER_TRIAL.get(row.source) is not None:
+        return None
+    return row.words if row.words is not None else row.value
+
+
+def _placed_said(members: list, staged: dict) -> "tuple[str, str] | None":
+    """**A group holding a place setting, said so the position never misleads** (the drawings'
+    try-out revision, the controller's ruling on its Task 3: "say the position only when
+    'chosen'"): `(now, shown)` for the group's line and its box's head -- "any" while the place is
+    `task.ANY_PLACE`, whatever its position setting holds (at "any" the rig writes there the
+    place each trial drew), else the position, "2"; what waits after an arrow, "2 → any", where it
+    says otherwise. `None` for a group holding no place setting (choices `task.PLACES`).
+    Formatting, not derivation."""
+    places = [member for member in members if is_place(member)]
+    if len(places) != 1:
+        return None
+    (place,) = places
+    rest = [member for member in members if member is not place]
+
+    def said(where, at) -> str:
+        if where == ANY_PLACE:
+            return _plain(_choice_label(ANY_PLACE, place.choices))
+        return " · ".join(_number_said(member, value) if isinstance(value, (int, float))
+                          and not isinstance(value, bool) else _plain(str(value))
+                          for member, value in zip(rest, at))
+
+    def held(member):
+        # Before a run's first trial a row holds no value yet: its declared start is what plays.
+        if member is place and member.words is not None:
+            return member.words
+        return member.start if member.value is None else member.value
+
+    def becomes(member):
+        change = staged.get(member.name)
+        if change is None:
+            return held(member)
+        if not change.hands_back:
+            return change.now
+        return _plain(_becomes(change, member))
+
+    now = said(held(place), [held(member) for member in rest])
+    new = said(becomes(place), [becomes(member) for member in rest])
+    return now, (now if new == now else f"{now} → {new}")
 
 
 def _shares_said(name: str, members: list, staged: dict, width: float) -> tuple[str, str]:
@@ -3625,8 +3763,7 @@ def _choice_segments(row, view: View) -> str:
     which the box's Apply sends as `choice`, `link.SetChoice`, by the words, staged until the next
     trial. Greyed away from the box."""
     name, off = _e(row.name), _gate(view)
-    held = (None if _PER_TRIAL.get(row.source) is not None
-            else row.words if row.words is not None else row.value)
+    held = _held_choice(row)
     buttons = []
     for words in row.choices:
         on = words == held
@@ -3759,18 +3896,36 @@ def _group_box(group, rows: list, frame, view: View, staged: dict, acts: dict) -
     for row in rows:
         shown.append(_awaited(entries[row.name][0], staged.get(row.name), row))
     now = " · ".join(shown)
+    placed = _placed_said(rows, staged)
+    if placed is not None:
+        # A place's group says its position only where it is chosen, as its line does.
+        now = _e(placed[1])
+    place = _place_of(rows)
+    # **At "any" the position plays nowhere** (the drawings' try-out revision's Task 8; XC-601):
+    # each trial draws where the target is, so the position's field is hidden while the place's
+    # choice pressed is "any" (`data-placed-by`, shown again by the script as "chosen" is pressed),
+    # a field of the box all along, so pressing "chosen" sends no position it was not given.
+    anywhere = place is not None and _held_choice(place) == ANY_PLACE
+
+    def placed_field(row, entry: str) -> str:
+        if place is None or row is place:
+            return entry
+        return (f'<span class="gp{" off" if anywhere else ""}" data-placed-by="{_e(place.name)}" '
+                f'data-hide-at="{_e(ANY_PLACE)}">{entry}</span>')
+
     if group.sentence:
         pieces = []
         for literal, field, _, _ in string.Formatter().parse(group.sentence):
             if literal:
                 pieces.append(f'<span class="gs">{_e(literal)}</span>')
             if field is not None:
-                pieces.append(entries[field][1] if field in by_name
+                pieces.append(placed_field(by_name[field], entries[field][1]) if field in by_name
                               else f'<span class="gs code">{_e(field)}</span>')
         editor = f'<div class="sentence">{"".join(pieces)}</div>{_rest(rows)}'
     else:
-        editor = "".join(f'<div class="gm"><span class="gl">{_e(row.label or row.name)}</span>'
-                         f"{entries[row.name][1]}</div>" for row in rows)
+        editor = "".join(placed_field(row, f'<div class="gm"><span class="gl">'
+                                           f'{_e(row.label or row.name)}</span>'
+                                           f"{entries[row.name][1]}</div>") for row in rows)
     changes = [staged[row.name] for row in rows if row.name in staged]
     change = changes[0] if changes else None
     refusal = None
@@ -3802,7 +3957,13 @@ def _group_box(group, rows: list, frame, view: View, staged: dict, acts: dict) -
         if row.help:
             bits.append(f'<span class="what">{_e(row.help)}</span>')
         bits.append(f'<span class="range">{_range(row)}</span>')
-        bits.append(_whence(row, view, _beneath(row, frame), ranges=False))
+        whence = _whence(row, view, _beneath(row, frame), ranges=False)
+        if anywhere and row is not place:
+            # Not "from the task's start" as if that played (XC-601): each trial draws it.
+            if row.source in ("task", "run"):
+                whence = whence.replace(f'<span class="src">{_SOURCES[row.source]}</span>', "", 1)
+            whence = f'<span class="src placed">{_e(PLACED_AT_ANY)}</span>' + whence
+        bits.append(whence)
         if row.gives is not None:
             bits.append(f'<span class="src gives">gives {_e(row.gives)}</span>')
         waiting = staged.get(row.name)
@@ -4416,6 +4577,319 @@ def _idle(frame: Idle, view: View) -> dict[str, str]:
     return panes
 
 
+#: **What a JSON data block escapes beyond `ensure_ascii`** (`_json_script`): `<`, `>` and `&`, so
+#: no `</script`, `<!--` or entity can end or bend the block, and U+2028 and U+2029, which
+#: `ensure_ascii` already escapes, written here so a change to it cannot let them through.
+_JSON_SCRIPT_ESCAPES = (("<", "\\u003c"), (">", "\\u003e"), ("&", "\\u0026"),
+                        ("\u2028", "\\u2028"), ("\u2029", "\\u2029"))
+
+
+def _json_script(data: object, element_id: str) -> str:
+    """**`data` as a JSON data block** (the setting drawings plan's Task 6, Calls 7 and 8):
+    `<script type="application/json" id=element_id>`, which no browser runs and the page reads by
+    its `textContent`, holding `json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(",",
+    ":"))` -- ASCII alone, every other character a `\\u` escape, for Safari -- with `<`, `>`, `&`,
+    U+2028 and U+2029 as `\\u` escapes too (`_JSON_SCRIPT_ESCAPES`), so the block holds no `<` at
+    all and nothing in it can close it. The same JSON, read back."""
+    text = json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    for character, escape in _JSON_SCRIPT_ESCAPES:
+        text = text.replace(character, escape)
+    return f'<script type="application/json" id="{_e(element_id)}">{text}</script>'
+
+
+def _waiting_value(change, row) -> bool:
+    """Whether a waiting change's `now` is a value the setting takes at the next trial: a number,
+    or a word among its row's choices -- never a draw's words (a live range, a person's draw, a
+    revert's of either), a position's words, nor a hand-back's `None` (its conditions or its draw
+    giving it again)."""
+    now = change.now
+    if change.kind in ("range", "form") or now is None or isinstance(now, bool):
+        return False
+    if isinstance(now, (int, float)):
+        return math.isfinite(now)
+    return row is not None and now in row.choices
+
+
+def _drawing_values(frame) -> dict:
+    """**The values the setting drawings read** (the setting drawings plan's Task 6, Call 7), from
+    the frame's rows (`ParamRow`) and what waits (`Staged`), formatting nothing: `in_force`, each
+    setting's value by name; `waiting`, the value waiting for the next trial where one does
+    (`_waiting_value`; the last offered wins, as the summary's `staged` does); `shapes`, the draw
+    in force (`ParamRow.shape`) or `None`; and `rows`, what its box says of it -- `label` (its
+    plain name, else its name), `unit`, `whole`, `percent`, `step`, `ceiling` (a welfare ceiling's,
+    `bounded`), `drawn` (each trial gives it a value, `_drawn`) and `held` (a person holds it,
+    `ParamRow.source` `"person"`, so a color plays instead of the pool's on every trial: the
+    drawings' try-out revision, Ruling 8), and, for a setting a box picks by words, its `choices`.
+    **A look or a color in force** (whose `value` the wire leaves `None`, `ParamRow.of`) as its
+    draft would be (the plan's Task 9): a color its hue on its card
+    (`ParamRow.color`'s `hue`), a look its words (`ParamRow.words`), which its `choices` hold."""
+    rows = {row.name: row for row in frame.params}
+    latest = {change.name: change for change in frame.staged}
+    return {
+        "in_force": {name: _drawn_value(row) for name, row in rows.items()},
+        "waiting": {name: change.now for name, change in latest.items()
+                    if _waiting_value(change, rows.get(name))},
+        "shapes": {name: row.shape for name, row in rows.items()},
+        "rows": {name: {"label": row.label or name, "unit": row.unit, "whole": row.whole,
+                        "percent": row.percent, "step": row.step, "ceiling": row.bounded,
+                        "drawn": _drawn(row), "held": row.source == "person",
+                        **({"choices": list(row.choices)} if row.choices else {})}
+                 for name, row in rows.items()},
+    }
+
+
+def _drawn_value(row) -> object:
+    """A row's value as a drawing reads it (`_drawing_values`): its `value`; where the wire leaves
+    that `None` for a color, the hue its card holds; for a look, its words."""
+    if row.value is not None:
+        return row.value
+    hue = row.color.get("hue") if isinstance(row.color, dict) else None
+    if isinstance(hue, str):
+        return hue
+    return row.words
+
+
+#: **Every word a setting drawing says that the setting drawings design fixes** (its plan's Call 8),
+#: handed to the page's script as JSON (`_SCRIPT`'s `DRAWING_WORDS`; `ensure_ascii` gives Safari
+#: its `\u` escapes) and read by `wl_xcon/drawings.js` as `request.words`: "your edit, not sent"
+#: on a caption while a draft stands (§5.2), the words where a setting has no drawing or the
+#: description is of a version this page cannot draw (§5.4; the plan's Review Focus 1), the
+#: distribution's caption (`_PROFILE_SAID`) and the colored drawings' (`COLOR_APPROXIMATE`, Q4),
+#: what a draft that cannot send is drawn at (Review Focus 2), and each kind's caption where its
+#: drawer gives none (`drawings.KINDS`; a kind's drawer, Tasks 8 to 11, gives its own). Later tasks
+#: add theirs.
+DRAWING_WORDS = {
+    "not_sent": "your edit, not sent",
+    "none": "no drawing for this setting yet",
+    "newer": "the drawings need a newer console",
+    "said": _PROFILE_SAID,
+    "approximate": COLOR_APPROXIMATE,
+    "held": "drawn at the value in force",
+    # The trial timeline's and the distribution's own words (Task 8): an "up to" wait's, the
+    # axis's unit, what an error ends in, the key's, and the profile's (`_profile`'s, word for
+    # word).
+    "timeline": {
+        "up_to": "up to",
+        "seconds": "s",
+        "timeout": "timeout",
+        "hatched": "hatched: up to",
+        "drawn": "lighter: drawn each trial",
+        "in_force": "in force",
+        "share": "share of draws",
+        "hazard": "chance it ends, against flat",
+        "flat": "flat",
+        "marks": "event codes:",
+    },
+    # The screen's and the close-up's own (Task 9): what lies under the panel, each eye's name
+    # through the stereoscope, the key's, and each look's parts, its scale bar and its swatch's ask
+    # ("not previewed" as a new color's preview says it).
+    "screen": {
+        "panel": "the panel",
+        "halves": "each eye's half",
+        "away": "cm from the eye",
+        "left": "left eye",
+        "right": "right eye",
+        "windows": "dashed: gaze windows",
+        "band": "shaded: where the discs may stand, drawn each trial",
+        "direction": "line: the first disc's direction",
+        "mask": "shaded: outside the field",
+        "housings": "shaded: the light sensors' housings",
+        # The drawings' try-out revision (its plan's Task 4): every layout of "Array layouts"
+        # drawn, the places "Target position" lights, the first layout's positions numbered, and
+        # a chosen position the ring does not have (`check.PLACE_PAST_RING`'s fall-back), `{p}`
+        # the position and `{n}` the ring's discs.
+        "layouts": "outlined: each layout's discs",
+        "places": "teal: where the target may be",
+        "numbered": "numbered: the ring's positions",
+        "past_ring": "position {p} is not on a ring of {n}: each such trial places the target "
+                     "at any position",
+        "disc": "disc",
+        "discs": "discs",
+        "any": "any position",
+        "position": "position",
+        # A list longer than the drawing draws (`drawings.js`' MOST_LAYOUTS), `{k}` the rest.
+        "more_layouts": "{k} more layouts, not drawn",
+    },
+    "fixation": {
+        "degree": "1\u00b0",
+        "hole": "hole",
+        "bar": "bar",
+        "saturation": "saturation",
+        "asking": "asking wlx serve",
+        "unreached": "not previewed: this page could not reach wlx serve",
+    },
+    # The color pairings' and the brightness pair's own (Task 10): the word between a pairing's
+    # two hues, the key's for a pairing the draft adds or takes off, the sketch's scale, the gamut
+    # clip's (followed by the level), and each disc of the pair; "of the color brightness" follows
+    # each disc's share (the drawings' try-out revision: the target and the distractors each a
+    # percent of "Color brightness", and the pop-out's labels say "target").
+    "pairings": {
+        "among": "among",
+        "added": "dashed: added",
+        "removed": "struck: taken off",
+        "sketch": "sketches, not to scale",
+        "clipped": "clipped: an sRGB screen cannot show every color of the set at",
+        "odd": "target",
+        "distractor": "distractor",
+        "of_full": "of the color brightness",
+        # The arrays an opened color names (section 5.3, "the pairing named"), before its hue.
+        "named_odd": "teal: each array whose target is",
+        "named_among": "teal: each array whose distractors are",
+        # A hue drafted or held plays instead of the pool's on every trial (the drawings' try-out
+        # revision, Ruling 8): an array it leaves with one color -- told by its brightness alone
+        # where the target's share and the distractors' differ, as the rig's `pairing-one-color`
+        # warning says (the whole-build review's M2), else no target -- and a hue a person holds.
+        "one_color": "one color: the target differs in brightness only",
+        "no_target": "one color, one brightness: no target",
+        "held": "held by a person",
+    },
+    # The shares', the answers counted's and the staircase's (Task 11): what a special trials
+    # group leaves normal (`NORMAL_REST`), what shares past 100 do (`check.IN_PROPORTION`, after
+    # how far past; Q5), and the walk of a staircase's rule, labeled as the example it is.
+    "normal": NORMAL_REST,
+    "past_100": "asked past 100 by {n}: " + _IN_PROPORTION,
+    "example": "an example",
+    # Their own words beside those: the shares' key; each bar's sentence ("at least 40 of the last
+    # 50", "fewer than 25 of the last 50"; `{w}` its window where no count meets it), the key's
+    # and the margin's (`{m}` its answers); the walk's axis, cells and rule; and the levels' ends,
+    # count (`{n}`), the levels not drawn, and where a step makes none.
+    "plan": {
+        "none": "none",
+        "cell": "a cell: 1 trial in 100",
+        # Past 100 the grid is what the rig draws (`check.IN_PROPORTION`; the whole-build review's
+        # I2), each kind's share of the hundred in proportion to what was asked.
+        "cell_over": "a cell: 1 trial in 100, each kind in proportion",
+        "at_least": "at least",
+        "fewer": "fewer than",
+        "of_last": "of the last",
+        "never": "no count of the last {w} meets it",
+        "right": "filled: right answers needed",
+        "bar": "marked: the bar's cell",
+        "band": "band: the margin, {m} answers",
+        "harder": "harder",
+        "easier": "easier",
+        "right_cell": "filled: right",
+        "wrong_cell": "struck: wrong",
+        "harder_after": "one level harder after",
+        "easier_after": "one level easier after",
+        "right_row": "right in a row",
+        "wrong_row": "wrong in a row",
+        "floor": "floor",
+        "hardest": "hardest",
+        "more": "more",
+        "no_levels": "no levels at these values",
+        "easiest_first": "{n} levels, easiest first",
+    },
+    # The estimate's (Task 12; the design's §5.5, the PI's Q1, "Layout only"): what marks each of
+    # its lines; what it checked and what it does not judge, said after every estimate, so it
+    # never says "nothing to warn of"; what it says where it found none of them; a finding new in
+    # the draft, one the draft clears, one found in force too (by Task 1's rule: the same code and
+    # subject); and one short phrase per estimated code (`drawings.ESTIMATED`), no number in any.
+    # Its mark's shortest form (`estimate_short`, the words it starts with) is what a line shows
+    # with Explanations off (the drawings' try-out revision's Task 5).
+    "estimate": "estimate, from the layout alone",
+    "estimate_short": "estimate",
+    "checked": "checked: off screen, crowding, gaze windows, discs touching, shares past 100%",
+    "limits": "not judged: whether trials can be completed or colors shown",
+    "none_found": "none of these found",
+    # And what that line says with Explanations off (Task 8), when the list "these" names, the
+    # "checked" line, is hidden: words that stand alone.
+    "none_short": "no layout warnings",
+    "would_warn": "would warn",
+    "would_clear": "would clear",
+    "already": "already warned of",
+    "codes": {
+        "stimulus-off-screen": "off the screen",
+        "crowded-array": "neighboring discs' windows overlap",
+        "answer-window-reaches-objects": "a gaze window reaches the discs' windows",
+        "overlapping-windows": "two gaze windows overlap",
+        "objects-touch": "neighboring discs touch",
+        "specials-over-100": "special trials' shares add up to more than all trials",
+    },
+    # The rig's own words (Task 13; the design's §5.5, "Answer"), which replace the estimate's
+    # once the rig has checked the newest draft: what leads each finding it would newly give,
+    # each it would clear, and the sentence it would refuse the draft with; what it says where it
+    # finds none of those, which only the rig says; what stands while the page waits; what an
+    # older draft's answer is marked; and what a rig judging only while paused, or with no run,
+    # says, the estimate standing. Each finding is the rig's own `"code: detail"`, its gist
+    # (`_gist`) shown and its whole on a click (`judged_words`).
+    "rig": {
+        "if_applied": "If applied: \u26a0 ",
+        "would_clear": "Would clear: ",
+        "would_refuse": "The rig would refuse this: ",
+        "nothing_new": "Nothing new to warn of",
+        "checking": "checking\u2026 the rig answers between trials",
+        "stale": " (before your last edit)",
+        "paused_only": "the rig checks drafts while paused; the estimate stands until then",
+        "no_run": "the rig checks drafts during a run",
+        # A rig that judges no draft at all (`taskd.Session.JUDGE_WHILE_PAUSED` and
+        # `JUDGE_WHILE_RUNNING` false; the PI, 2026-11-25, "Make it fast or turn it off").
+        "estimate_only": "the rig's checks of drafts are off for now; only the estimate is shown",
+    },
+    "captions": {
+        "timeline": "the trial, in seconds",
+        "timeline-catch": "the catch trial, in seconds",
+        "allowance": "what a trial allows",
+        "distribution": _PROFILE_SAID,
+        "screen": "the screen, to scale",
+        "fixation": "the fixation point, close up",
+        "pairings": "the color pairings",
+        "brightness": "the brightness pair",
+        "shares": "the special trials' shares",
+        "answers": "the answers counted",
+        "staircase-rule": "the staircase's rule",
+        "staircase-levels": "the staircase's levels",
+    },
+}
+
+def judged_words(j: Judged) -> dict:
+    """**The rig's answer to a page's draft in the page's words** (the setting drawings design's
+    §5.5, "Answer"; its plan's Task 13): whose draft (`asker`) and which (`seq`), the trial it was
+    judged before and its state, and its lines, each `{kind, gist, whole}`, `gist` shown and
+    `whole` on a click, both led by `DRAWING_WORDS["rig"]`'s words. Checked (`judged`): the
+    sentence the rig would refuse the draft with (`refused`), then each warning it would newly
+    give (`new`), each it would clear (`cleared`), each finding the rig's own `"code: detail"` cut
+    by `_gist`; or, with none of those, "Nothing new to warn of" (`nothing`), the rig's words
+    alone. `paused-only`, `no-run` and `estimate-only` are one `state` line, the estimate
+    standing."""
+    words = DRAWING_WORDS["rig"]
+    lines: list[dict] = []
+
+    def line(kind: str, lead: str, said: str) -> None:
+        lines.append({"kind": kind, "gist": lead + _gist(said), "whole": lead + said})
+
+    if j.state in ("paused-only", "no-run", "estimate-only"):
+        said = words[j.state.replace("-", "_")]
+        lines.append({"kind": "state", "gist": said, "whole": said})
+    else:
+        if j.refused is not None:
+            line("refused", words["would_refuse"], j.refused)
+        for finding in j.new:
+            line("new", words["if_applied"], finding)
+        for finding in j.cleared:
+            line("cleared", words["would_clear"], finding)
+        if not lines:
+            said = words["nothing_new"]
+            lines.append({"kind": "nothing", "gist": said, "whole": said})
+    return {"asker": j.asker, "seq": j.seq, "at_trial": j.at_trial, "state": j.state,
+            "lines": lines}
+
+
+#: **The drawings' pane** (the setting drawings design's §5.6): the last child of a settings tab's
+#: editor (`_params`), outside every box, so `patchCards` keeps it on a frame that changes boxes in
+#: place; hidden until the page's script draws the setting opened into it (`drawPane`).
+DRAWINGS_PANE = '<div class="drawings" hidden></div>'
+
+
+def _script_json(data: object) -> str:
+    """**`data` as a JavaScript literal in the page's one script** (`DRAWING_WORDS`): the JSON of
+    `_json_script`, ASCII alone, with nothing in it that can close the script."""
+    text = json.dumps(data, ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+    for character, escape in _JSON_SCRIPT_ESCAPES:
+        text = text.replace(character, escape)
+    return text
+
+
 def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
     """Every pane of the page for one frame, keyed by the id of the element each one
     fills (`FRAGMENT_IDS`, in that order). `frame` is `None` before any has arrived,
@@ -4456,6 +4930,12 @@ def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
         "dn-demo": "",
         "dn-subject": _animal_choices(None, view),
         "dn-warnings": "",
+        # The setting drawings' data (the setting drawings plan's Task 6): the run's description,
+        # none before a run or where it could not be made, and the rows' values.
+        "drawings": ("" if frame is None or frame.drawings is None
+                     else _json_script(frame.drawings, "drawings-data")),
+        "drawing-values": ("" if frame is None
+                           else _json_script(_drawing_values(frame), "drawing-values-data")),
     }
 
 
@@ -4540,14 +5020,20 @@ _FONT_FACES = "".join(
 #: while they load. Tabs are radio inputs styled by `:checked`, so they need no script.
 _CSS = """
 :root {
-  --bg: #faf8f3; --surface: #fffefb; --surface-2: #f2f0e9; --ink: #050c19; --muted: #55606f;
-  --rule: rgb(136 148 166 / 0.45); --edge: rgb(5 12 25 / 0.08);
+  --bg: #faf8f3; --surface: #fffefb; --surface-2: #f2f0e9; --ink: #030711; --muted: #55606f;
+  --rule: rgb(136 148 166 / 0.45); --edge: rgb(3 7 17 / 0.08);
   --accent: #0a6e6b; --accent-fg: #faf8f3; --accent-soft: #dfecea;
   --ok: #2e7a4f; --ok-soft: #deefe4; --warn: #9a5b00; --warn-soft: #f6e7cf;
   --crit: #b3261e; --crit-soft: #f6dcda;
   --screen: #081122; --screen-ink: #8ea0bc; --rf: #67b2ea; --mock: #452d81;
   --wl-muted: #55606f; --distract: #c9187b;
-  --shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), inset 0 -1px 0 rgb(5 12 25 / 0.06), 0 1px 2px rgb(5 12 25 / 0.04), 0 8px 28px -12px rgb(5 12 25 / 0.18);
+  /* The setting drawings' tokens (their design's §3; the plan's Global Constraints, "Lab colors"):
+     the lab's hairline, solid, for rules alone, in both themes; a draft in the accent, teal and
+     dashed as the page draws a draft box; the value in force a quiet gray outline; a quiet fill. */
+  --hair: #8894a6; --draw-draft: var(--accent); --draw-force: var(--muted); --draw-fill: var(--surface-2);
+  /* A drawn wait's rest past its least, quieter than the fill: the lighter surface in either theme. */
+  --draw-soft: var(--surface);
+  --shadow: inset 0 1px 0 rgb(255 255 255 / 0.9), inset 0 -1px 0 rgb(3 7 17 / 0.06), 0 1px 2px rgb(3 7 17 / 0.04), 0 8px 28px -12px rgb(3 7 17 / 0.18);
   --sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
   --cond: "IBM Plex Sans Condensed", "IBM Plex Sans", "Arial Narrow", sans-serif;
   --mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -4555,9 +5041,9 @@ _CSS = """
 @media (prefers-color-scheme: dark) {
   :root {
     color-scheme: dark;
-    --bg: #050c19; --surface: #112037; --surface-2: #152743; --ink: #faf8f3; --muted: #8ea0bc;
+    --bg: #030711; --surface: #112037; --surface-2: #152743; --ink: #faf8f3; --muted: #8ea0bc;
     --rule: rgb(136 148 166 / 0.3); --edge: rgb(250 248 243 / 0.1);
-    --accent: #12a5a1; --accent-fg: #050c19; --accent-soft: #0f3a44;
+    --accent: #12a5a1; --accent-fg: #030711; --accent-soft: #0f3a44;
     --ok: #5cba80; --ok-soft: #133427; --warn: #e6a646; --warn-soft: #382a12;
     --crit: #f07166; --crit-soft: #3c1b1a;
     --screen: #02060d; --mock: #b3a2ea; --wl-muted: #8ea0bc; --distract: #d6579c;
@@ -4591,7 +5077,13 @@ h3 { margin: 0; font-family: var(--cond); font-weight: 600; font-size: 11.5px; l
 .topbar .ctlrow .btn { padding: 3px 10px; font-size: 13px; }
 .topbar .ctlrow .nm { font-size: 12px; }
 .topbar .sent { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.session { display: grid; gap: 8px; }
+/* The bar's end -- Explanations, session, close -- one group at the right of its row (Task 8): at
+   1280 the switch's width had wrapped *session* and close alone onto a row of their own, at its left. */
+.topbar .barend { display: inline-flex; align-items: center; gap: 4px 12px; flex: none; margin-left: auto; }
+/* One column no wider than the window (the drawings' try-out revision's Task 8): an implicit
+   column takes its widest child's min-content, and the strip's and the head's ran it to 628 px at
+   390, so Runtime scrolled sideways; held to the window, the head and the strip wrap inside it. */
+.session { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
 body:has(#t-task:checked) .session, body:has(#t-training:checked) .session { display: none; }
 body.session-open .session { display: grid !important; }
 body.session-shut .session { display: none !important; }
@@ -4713,6 +5205,208 @@ body.session-shut .session { display: none !important; }
 .params > .legend { font-size: 11px; color: var(--muted); }
 .params > .editing { border-top: 2px solid var(--ink); padding-top: 8px; min-width: 0; }
 .params > .editing > .placeholder, .params > .editing > .findhid { color: var(--muted); font-size: 13px; padding: 4px 0; }
+/* **The drawings beside the editor** (the setting drawings design's §5.6): while a pane is shown the
+   editor is a grid, the box at minmax(300px, 0.9fr) and the drawings at minmax(0, 1.3fr) up to 640 px,
+   stacked; one column below 900 px, the pane under the box (the shell's own one column). Every other
+   child of the editor keeps the first column, a box with its *more* open too. */
+#params > .editing:has(> .drawings:not([hidden])), #training-params > .editing:has(> .drawings:not([hidden])) { display: grid; grid-template-columns: minmax(300px, 0.9fr) minmax(0, 1.3fr); column-gap: 14px; align-items: start; }
+#params > .editing > *, #training-params > .editing > * { grid-column: 1; }
+#params > .editing > .drawings, #training-params > .editing > .drawings { grid-column: 2; grid-row: 1 / span 3; }
+.drawings { position: relative; display: grid; gap: 12px; align-content: start; min-width: 0; max-width: 640px; border-left: 1px solid var(--hair); padding-left: 12px; }
+@media (max-width: 900px) {
+  #params > .editing:has(> .drawings:not([hidden])), #training-params > .editing:has(> .drawings:not([hidden])) { grid-template-columns: minmax(0, 1fr); }
+  #params > .editing > .drawings, #training-params > .editing > .drawings { grid-column: 1; grid-row: auto; }
+  .drawings { max-width: none; border-left: 0; padding-left: 0; border-top: 1px solid var(--hair); padding-top: 8px; margin-top: 6px; }
+}
+.drawings > svg.measure { position: absolute; left: 0; top: 0; width: 0; height: 0; overflow: hidden; visibility: hidden; }
+.drawings > .nodrawing, .drawings > .cannot { margin: 0; font-size: 12.5px; color: var(--muted); }
+.drawings > .cannot { color: var(--crit); }
+/* The words atop the pane (the setting drawings plan's Task 12): the estimate's lines in ink, each
+   marked "estimate" in the quiet gray, then what it checked and what it does not judge, quiet; a
+   hairline under them. Words wrap; nothing is cut or under 11 px. */
+.drawings > .words { display: grid; gap: 3px; min-width: 0; padding-bottom: 8px; border-bottom: 1px solid var(--hair); }
+.drawings > .words > p { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: 12.5px; line-height: 1.4; color: var(--ink); }
+.drawings > .words .w-est { color: var(--muted); font-style: italic; }
+.drawings > .words > .w-checked, .drawings > .words > .w-limits { font-size: 11.5px; color: var(--muted); }
+.drawings > .words > .w-refused { color: var(--crit); }
+.drawings > .words > .w-checking { font-size: 11.5px; color: var(--muted); font-style: italic; }
+.drawings > .words > .w-stale { color: var(--muted); }
+.drawings > .words .w-gist[role="button"] { cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; }
+.drawings > .words .w-gist[role="button"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.drawing { margin: 0; display: grid; gap: 4px; align-content: start; min-width: 0; }
+.drawing > svg { display: block; overflow: hidden; }
+.drawing > svg[height="0"] { display: none; }
+.drawing > figcaption { display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; min-width: 0; font-size: 12px; color: var(--muted); }
+.drawing > figcaption .cap { font-family: var(--cond); font-weight: 600; font-size: 11.5px; letter-spacing: 0.06em; text-transform: uppercase; }
+.drawing > figcaption .ns { color: var(--accent); font-style: italic; }
+.drawing > figcaption .key { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 2px 12px; min-width: 0; font-size: 11.5px; }
+.drawing .key .ki { white-space: nowrap; }
+.drawing .key .ki.ki-long { white-space: normal; min-width: 0; }
+/* **Explanations off** (the drawings' try-out revision's Ruling 7; the PI, 2026-11-27, off at first):
+   the drawings pane alone loses each figure's caption, every key item but those that stay
+   (`ki-keep`: what the colors are, the value in force, a label moved to the key, a warning), and the
+   estimate's "checked" and "limits" lines, its mark cut to its shortest form; a caption, key line or
+   words area left with nothing shown is not displayed, so no gap or rule stands where they were.
+   CSS alone: a press redraws nothing, and every SVG keeps its height. */
+body[data-explain="off"] .drawings figcaption .cap,
+body[data-explain="off"] .drawings figcaption .key .ki:not(.ki-keep),
+body[data-explain="off"] .drawings .words .w-checked,
+body[data-explain="off"] .drawings .words .w-limits,
+body[data-explain="off"] .drawings .words .w-more { display: none; }
+/* The estimate's line of none found, with the list it names hidden, says what it means alone
+   (Task 8): its words swapped for the line's `data-short`, its `textContent` kept whole. */
+body[data-explain="off"] .drawings .words .w-line[data-kind="none"] .w-none { display: none; }
+body[data-explain="off"] .drawings .words .w-line[data-kind="none"]::after { content: attr(data-short); }
+body[data-explain="off"] .drawings figcaption .key:not(:has(> .ki-keep)),
+body[data-explain="off"] .drawings figcaption:not(:has(> .ns, .ki-keep)),
+body[data-explain="off"] .drawings > .words:not(:has(> p:not(.w-checked, .w-limits))) { display: none; }
+.drawing .key .sw { display: inline-block; width: 12px; height: 10px; margin-right: 4px; vertical-align: -1px; border-radius: 2px; border: 1px solid var(--hair); }
+.drawing .key .sw.draft { border: 1.5px dashed var(--draw-draft); }
+.drawing .key .sw.force { border: 1px dashed var(--draw-force); }
+.drawing .key .sw.fill { background: var(--draw-fill); }
+.drawing .key .mk { font-family: var(--mono); font-weight: 600; color: var(--ink); margin-right: 4px; }
+/* What a drawing draws in, by class (drawings.js names classes, never colors): text in the quiet
+   gray, or ink; numbers in mono; the hairline for rules and leaders; a draft teal and dashed; the
+   value in force a quiet gray dashed outline; a quiet fill. Text is 11 px or more. */
+.drawings svg text { font-family: var(--sans); font-size: 11.5px; fill: var(--muted); }
+.drawings svg text.ink { fill: var(--ink); }
+.drawings svg text.strong { fill: var(--ink); font-weight: 600; }
+.drawings svg text.num { font-family: var(--mono); font-size: 11px; }
+.drawings svg text.marker { font-family: var(--mono); font-size: 11px; font-weight: 600; fill: var(--ink); }
+.drawings svg .hair { stroke: var(--hair); stroke-width: 1; fill: none; }
+.drawings svg .leader { stroke: var(--hair); stroke-width: 1; fill: none; }
+.drawings svg .draft { stroke: var(--draw-draft); stroke-width: 1.5; stroke-dasharray: 4 3; fill: none; }
+.drawings svg .force { stroke: var(--draw-force); stroke-width: 1; stroke-dasharray: 3 2; fill: none; }
+.drawings svg .fill { fill: var(--draw-fill); stroke: none; }
+/* The trial timeline (§5.2, item 1): a state's segment in the quiet fill, ruled by the hairline; a
+   drawn wait's rest past its least quieter; the setting opened teal, its rest the accent's soft
+   tint; an "up to" wait hatched (a pattern of hairlines, teal when opened); a mark's tick and a
+   limit's in ink, teal when opened; an error's drop in the quiet gray; an axis break's slants. */
+.drawings svg .seg { fill: var(--draw-fill); stroke: var(--hair); stroke-width: 1; }
+.drawings svg .seg.rest { fill: var(--draw-soft); }
+.drawings svg .seg.open { fill: var(--accent); stroke: var(--accent); }
+.drawings svg .seg.rest.open { fill: var(--accent-soft); }
+.drawings svg .hatch-ground { fill: var(--draw-fill); stroke: none; }
+.drawings svg .hatch-ground.open { fill: var(--accent-soft); }
+.drawings svg .hatch { stroke: var(--hair); stroke-width: 1.5; }
+.drawings svg .hatch.open { stroke: var(--accent); }
+.drawings svg .tick { stroke: var(--ink); stroke-width: 1; }
+.drawings svg .tick.zero { stroke-width: 1.5; }
+.drawings svg .tick.open { stroke: var(--accent); stroke-width: 2; }
+.drawings svg .limit { stroke: var(--ink); stroke-width: 1.5; }
+.drawings svg .limit.open { stroke: var(--accent); stroke-width: 2; }
+.drawings svg .drop { stroke: var(--muted); stroke-width: 1; fill: none; }
+.drawings svg .drop.open { stroke: var(--accent); }
+.drawings svg .break { stroke: var(--muted); stroke-width: 1.2; }
+.drawings svg .gap { fill: var(--muted); stroke: none; }
+.drawings svg .gap.open { fill: var(--accent); }
+/* The declared distribution (§5.2, item 2), as the card's profile draws it: teal bars, the hazard
+   in ink against a dashed flat line. */
+.drawings svg .dbar { fill: var(--accent); stroke: none; }
+.drawings svg .haz { stroke: var(--ink); stroke-width: 1.5; fill: none; }
+.drawings svg .flat { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+.drawing .key .sw.hatch { background: repeating-linear-gradient(45deg, var(--hair) 0 1.5px, var(--draw-fill) 1.5px 4px); }
+.drawing .key .sw.rest { background: var(--draw-soft); }
+.drawing .key .sw.tick, .drawing .key .sw.limit { width: 2px; border: 0; border-radius: 0; background: var(--ink); }
+.drawing .key .sw.limit { width: 3px; }
+/* The screen to scale (§5.2, item 3): the panel the lighter surface ruled by the hairline; what lies
+   outside the field and the light sensors' housings quiet; the ring a hairline; each object an ink
+   outline and no fill; each window a quiet dashed outline; a drawn direction a quiet band, a fixed one
+   a quiet line; the opened setting's parts and its dimension teal. */
+.drawings svg .sc-panel { fill: var(--draw-soft); stroke: var(--hair); stroke-width: 1; }
+.drawings svg .sc-mask { fill: var(--draw-fill); stroke: none; fill-rule: evenodd; }
+.drawings svg .sc-housing { stroke: var(--hair); stroke-width: 1; }
+.drawings svg .sc-ring { fill: none; stroke: var(--hair); stroke-width: 1; }
+.drawings svg .sc-disc, .drawings svg .sc-look { fill: none; stroke: var(--ink); stroke-width: 1; }
+.drawings svg .sc-win { fill: none; stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 2; }
+.drawings svg .sc-band { fill: var(--draw-fill); stroke: none; fill-rule: evenodd; }
+.drawings svg .sc-dir { stroke: var(--muted); stroke-width: 1; }
+.drawings svg .sc-open { stroke: var(--accent); stroke-width: 1.5; }
+/* A chosen place's halo (Task 8): heavier than every outline, a draft's dashes or solid in force. */
+.drawings svg .sc-halo { fill: none; stroke: var(--accent); stroke-width: 2.5; }
+.drawings svg .sc-halo.draft { stroke: var(--draw-draft); stroke-dasharray: 3 2; }
+.drawings svg .sc-band.sc-open { fill: var(--accent-soft); stroke: none; }
+.drawings svg .sc-dim { stroke: var(--accent); stroke-width: 1.5; }
+/* The fixation close-up (§5.2, item 4): each look on the screen's background (the description's color,
+   else the panel's stand-in), filled with its swatch once wlx serve answers and until then a hairline
+   outline; the opened look ringed teal, dashed under a draft; the scale bar a hairline. */
+.drawings svg .fx-ground { fill: var(--screen); stroke: var(--hair); stroke-width: 1; }
+.drawings svg .fx-look { fill: none; stroke: none; fill-rule: evenodd; }
+.drawings svg .fx-look.fx-bare { stroke: var(--hair); stroke-width: 1; }
+.drawings svg .fx-look.fx-open { stroke: var(--accent); stroke-width: 1.5; }
+.drawings svg .fx-look.fx-draft { stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.drawings svg .fx-bar { stroke: var(--hair); stroke-width: 1.5; }
+/* The color pairings and the brightness pair (§5.2, items 5 and 6): each small array on the screen's
+   background (the description's color, else the panel's stand-in), each disc filled with its swatch
+   (from data) and outlined by the hairline where none is known or it is the ground's own color; the
+   discs the opened setting sets ringed teal, dashed under a draft; a pairing taken off has its
+   caption struck through in the quiet gray. */
+.drawings svg .pr-ground { fill: var(--screen); stroke: var(--hair); stroke-width: 1; }
+.drawings svg .pr-disc { stroke: none; }
+.drawings svg .pr-disc.pr-bare { fill: none; stroke: var(--hair); stroke-width: 1; }
+.drawings svg .pr-disc.pr-edge { stroke: var(--hair); stroke-width: 1; }
+.drawings svg .pr-disc.pr-lit { stroke: var(--accent); stroke-width: 1.5; }
+.drawings svg .pr-disc.pr-lit.pr-dash { stroke-dasharray: 3 2; }
+.drawings svg .pr-disc.pr-was { stroke: var(--draw-force); stroke-width: 1.5; stroke-dasharray: 3 2; }
+.drawings svg .pr-cap.pr-named { fill: var(--accent); }
+.drawings svg .pr-strike { stroke: var(--muted); stroke-width: 1; }
+.drawing .key .sw.sc-win { border: 1px dashed var(--muted); }
+/* The drawings' try-out revision: a layout past the first quiet and dashed, its direction too; the
+   places the target may stand teal, as the screen lights them. */
+.drawings svg .sc-dir.sc-alt { stroke-dasharray: 3 2; }
+.drawing .key .sw.sc-open { border: 1.5px solid var(--accent); }
+/* The special trials' shares (§5.2, item 7): each kind's cells filled with its own pattern, the share
+   of ink in each falling from solid through holes, lines and dots, so each reads apart in grayscale;
+   the rest, normal search, an empty cell in the hairline; the cells past 100 a dashed ink outline (a
+   color and a dash no normal cell has), under a rule that sets them apart; the share focused ringed teal. */
+.drawings svg .sh-ink, .drawings svg .sh-solid { fill: var(--ink); }
+.drawings svg .sh-paper { fill: var(--draw-soft); }
+.drawings svg .sh-cell { stroke: none; }
+.drawings svg .sh-cell.sh-normal { fill: var(--draw-soft); stroke: var(--hair); stroke-width: 1; }
+.drawings svg .sh-cell.sh-open { stroke: var(--accent); stroke-width: 1.5; }
+.drawings svg .sh-over { fill: none; stroke: var(--ink); stroke-width: 1.25; stroke-dasharray: 2.5 1.5; }
+.drawings svg .sh-rule { stroke: var(--hair); stroke-width: 1; }
+.drawings svg .sh-over.sh-open { stroke: var(--accent); stroke-width: 1.5; }
+/* The answers counted (§5.2, item 8): the right answers a bar counts filled quietly up to its cell,
+   marked in ink (teal for the bar opened); the margin a band under its counts. */
+.drawings svg .an-empty { fill: var(--draw-soft); stroke: var(--hair); stroke-width: 1; }
+.drawings svg .an-right { fill: var(--muted); stroke: none; }
+.drawings svg .an-bar { fill: var(--ink); stroke: none; }
+.drawings svg .an-bar.an-open { fill: var(--accent); }
+.drawings svg .an-band { fill: var(--muted); stroke: none; }
+.drawings svg .an-band.an-open { fill: var(--accent); }
+.drawing .key .sw.an-right { background: var(--muted); }
+.drawing .key .sw.an-bar { background: var(--ink); }
+.drawing .key .sw.an-band { height: 3px; border: 0; border-radius: 0; background: var(--muted); vertical-align: 2px; }
+/* The staircase (§5.2, item 9): the example's levels as hairline rules, its walk in ink, right trials
+   filled, wrong ones struck through, the runs the opened count ends in teal; each level a sketch, its
+   value under it, the opened floor framed teal and the opened step's values teal. */
+.drawings svg .st-level { stroke: var(--hair); stroke-width: 1; }
+.drawings svg .st-walk { stroke: var(--ink); stroke-width: 1.5; fill: none; }
+.drawings svg .st-right { fill: var(--muted); stroke: none; }
+.drawings svg .st-wrong { fill: var(--draw-soft); stroke: var(--hair); stroke-width: 1; }
+.drawings svg .st-strike { stroke: var(--muted); stroke-width: 1; }
+.drawings svg .st-right.st-open { fill: var(--accent); }
+.drawings svg .st-wrong.st-open { stroke: var(--accent); stroke-width: 1.5; }
+.drawings svg .st-step { stroke: var(--hair); stroke-width: 1; }
+.drawings svg .st-step.st-open { stroke: var(--accent); }
+.drawing .key .sw.st-right { background: var(--muted); }
+.drawing .key .sw.st-wrong { background: linear-gradient(to top right, var(--draw-soft) 45%, var(--muted) 45% 55%, var(--draw-soft) 55%); }
+.drawings svg .lv-ground { fill: var(--draw-soft); stroke: var(--hair); stroke-width: 1; }
+.drawings svg .lv-disc { fill: var(--ink); stroke: none; }
+.drawings svg .lv-frame.lv-open { fill: none; stroke: var(--accent); stroke-width: 1.5; }
+.drawings svg text.lv-open { fill: var(--accent); }
+.drawing .key .sw.sc-band, .drawing .key .sw.sc-mask { background: var(--draw-fill); }
+.drawing .key .sw.sc-dir { height: 0; border: 0; border-top: 1.5px solid var(--muted); border-radius: 0; vertical-align: 3px; }
+/* A minimum height per kind, once drawn (§5.6: "keeps the editor's top still"), display choices; a
+   kind drawn empty, its caption only, takes none. */
+.drawing[data-kind="timeline"]:has(> svg:not([height="0"])), .drawing[data-kind="timeline-catch"]:has(> svg:not([height="0"])) { min-height: 170px; }
+.drawing[data-kind="distribution"]:has(> svg:not([height="0"])) { min-height: 160px; }
+.drawing[data-kind="screen"]:has(> svg:not([height="0"])) { min-height: 260px; }
+.drawing[data-kind="fixation"]:has(> svg:not([height="0"])), .drawing[data-kind="shares"]:has(> svg:not([height="0"])) { min-height: 140px; }
+.drawing[data-kind="pairings"]:has(> svg:not([height="0"])), .drawing[data-kind="staircase-rule"]:has(> svg:not([height="0"])) { min-height: 120px; }
+.drawing[data-kind="staircase-levels"]:has(> svg:not([height="0"])) { min-height: 100px; }
+.drawing[data-kind="allowance"]:has(> svg:not([height="0"])), .drawing[data-kind="brightness"]:has(> svg:not([height="0"])), .drawing[data-kind="answers"]:has(> svg:not([height="0"])) { min-height: 90px; }
 .cards { display: grid; gap: 5px; grid-template-columns: repeat(auto-fill, minmax(186px, 1fr)); align-items: start; }
 .nofind { display: none !important; }
 .panel .top.tools { justify-content: flex-start; }
@@ -4747,9 +5441,23 @@ body.session-shut .session { display: none !important; }
 .box .now .to { font-family: var(--mono); font-size: 13px; color: var(--accent); }
 .box > .editor { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; min-width: 0; }
 .box > .editor > * { min-width: 0; max-width: 100%; }
-.box > .status { position: relative; display: flex; align-items: center; min-height: 22px; min-width: 0; font-size: 12px; color: var(--muted); }
+.box > .status { position: relative; display: flex; align-items: baseline; min-height: 22px; min-width: 0; font-size: 12px; color: var(--muted); }
 .box .btn.small { padding: 1px 8px; }
-.box .status .say { flex: 1 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The status line wraps inside its box, never cut (the setting drawings plan's Task 14: beside the
+   pane at 1024 the box is about 307 px wide); its whole stays in its title. Its first line and the
+   buttons beside it share a baseline (`.box > .status`), so a wrap grows the box at its foot and
+   moves neither Apply nor anything above it. */
+.box .status .say { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+/* A group box's head is never cut either (the setting drawings build's whole-build review, I3; the
+   controller's ruling): beside the pane the box is about 307 px wide, and its code names and its
+   value in force wrap inside it, the value on a row of its own under the title, as the status line
+   wraps; their whole stays in their titles. */
+.box.group > .head, .box.group.staged > .head { grid-template-columns: minmax(0, 1fr) auto; }
+.box.group > .head .code, .box.group > .head > .now { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; height: auto; }
+.box.group > .head > .now { grid-column: 1 / -1; text-align: left; }
+/* A head whose value is words (`_said_in_words`; Task 8): on a row of its own under the names,
+   wrapped inside the box as a group's is, never cut with an ellipsis; its whole stays in its title. */
+.box > .head > .now.said, .box.staged > .head > .now.said { grid-column: 1 / -1; text-align: left; white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; height: auto; }
 .box .status .acts { position: absolute; right: 0; top: 0; bottom: 0; display: flex; gap: 4px; align-items: center; padding-left: 6px; background: inherit; visibility: hidden; }
 .box.draft .status .acts, .box.sending .status .acts, .box.staged .status .acts:has([data-withdraw]) { position: static; flex: none; visibility: visible; }
 .box:not(.draft):not(.sending) .status .acts [data-apply], .box:not(.draft):not(.sending) .status .acts [data-discard] { display: none; }
@@ -4789,7 +5497,7 @@ body.session-shut .session { display: none !important; }
 .tk.f-hang { background: var(--ink); } .tk.f-other { background: transparent; box-shadow: inset 0 0 0 1px var(--muted); }
 .legend { display: flex; flex-wrap: wrap; gap: 3px 12px; font-size: 11.5px; color: var(--muted); }
 .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
-.screen { border-radius: 5px; background: var(--screen); color: var(--screen-ink); aspect-ratio: 16 / 9; display: grid; place-items: center; font-family: var(--mono); font-size: 12px; }
+.screen { border-radius: 5px; background: var(--screen); color: var(--screen-ink); aspect-ratio: 16 / 9; display: grid; place-items: center; font-family: var(--mono); font-size: 12px; padding: 0 12px; text-align: center; min-width: 0; }
 .duo { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .xbtn { width: 30px; height: 30px; display: grid; place-items: center; border: 1.5px solid var(--distract); color: var(--distract); background: transparent; border-radius: 6px; cursor: pointer; padding: 0; flex: none; }
 .xbtn:hover { background: var(--distract); color: var(--bg); }
@@ -4805,6 +5513,12 @@ body.session-shut .session { display: none !important; }
 .ctlrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
 .controlbar .spacer { flex: 1; }
 .btn.small { padding: 2px 8px; font-size: 12.5px; }
+/* **The Explanations switch** (the drawings' try-out revision's Task 5): a small button in the bar,
+   a track before its word that is quiet and empty off, the accent and its knob to the right on. */
+#explain { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
+#explain::before { content: ""; flex: none; width: 20px; height: 11px; box-sizing: border-box; border-radius: 6px; border: 1px solid var(--muted); background: radial-gradient(circle at 5px 50%, var(--muted) 2.5px, transparent 3px); }
+#explain[aria-checked="true"]::before { border-color: var(--accent); background: radial-gradient(circle at 14px 50%, var(--accent-fg) 2.5px, transparent 3px), var(--accent); }
+#explain:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .btn.danger { border-color: var(--crit); color: var(--crit); }
 .btn:disabled, .field:disabled, .stp:disabled, select:disabled { opacity: 0.45; cursor: not-allowed; }
 .who { font-size: 12.5px; color: var(--muted); }
@@ -4820,6 +5534,10 @@ body.drafted > .wrap { padding-bottom: 56px; }
 .inline { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 12px; border-radius: 6px; font-size: 13px; background: var(--surface-2); }
 .inline.crit { background: var(--crit-soft); } .inline.info { background: var(--accent-soft); }
 .inline input, .inline select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--rule); border-radius: 3px; padding: 1px 4px; }
+/* The scheduled stop's form inside the next run's bar at a phone's width (Task 8): its select's
+   longest choice had run it past the bar's side; it shrinks, clipped as the plan's select is. */
+#sched-form { min-width: 0; max-width: 100%; box-sizing: border-box; overflow: hidden; }
+#sched-form select { min-width: 0; max-width: 100%; }
 #mark-note { width: min(34em, 60vw); }
 #sched-value { width: 7em; }
 .fu { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; min-width: 0; max-width: 100%; }
@@ -4886,6 +5604,9 @@ body.drafted > .wrap { padding-bottom: 56px; }
 .box .pairs .tick { width: 16px; height: 16px; margin: 0; cursor: pointer; }
 .box.group .sentence { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 5px; min-width: 0; font-size: 13px; }
 .box.group .sentence .gs { overflow-wrap: anywhere; min-width: 0; }
+/* A place group's position, hidden while the place pressed is "any" (Task 8; XC-601). */
+.box.group .gp { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
+.box.group .gp.off { display: none; }
 .box.group .gr { margin-top: 4px; overflow-wrap: anywhere; min-width: 0; font-size: 13px; }
 .box.group .gm { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; flex: 1 1 100%; min-width: 0; }
 .box.group .gl { font-size: 12.5px; min-width: 0; overflow-wrap: anywhere; }
@@ -4895,10 +5616,20 @@ body.drafted > .wrap { padding-bottom: 56px; }
 .fu:has(> .over) { display: flex; flex-wrap: nowrap; width: 100%; }
 .field.over { flex: 1 1 auto; width: auto; min-width: 0; max-width: 100%; }
 .box select.field, .box .rn select.field { width: auto; max-width: 100%; }
+.fold { appearance: none; -webkit-appearance: none; display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 2px 4px 2px 0; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; cursor: pointer; white-space: nowrap; }
+.fold::before { content: ""; flex: none; width: 6px; height: 6px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg) translate(-2px, -2px); }
+.fold[aria-expanded="false"]::before { transform: rotate(-45deg); }
+.fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.log > .top > .sub { min-width: 0; overflow-wrap: anywhere; }
 #moments .rv { font-size: 11.5px; color: var(--muted); margin: -2px 0 6px; overflow-wrap: anywhere; }
 .ev.ctl .kind { color: var(--accent); }
 .controlbar .sep { width: 1px; align-self: stretch; background: var(--rule); margin: 0 4px; }
-.tsel { display: inline-flex; align-items: center; gap: 6px; }
+/* A select no wider than its bar (Task 8): the plain run's words would run the plan's past the
+   window at a phone's width; the control shows what fits and opens on the whole. WebKit counts a
+   select's own words past its box as the page's overflow, so the label clips it, with 3 px of room
+   kept for the focus ring (the padding the margin takes back). */
+.tsel { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; overflow: hidden; padding: 3px; margin: -3px; }
+.tsel select { min-width: 0; max-width: 100%; }
 .tsel .k { font-family: var(--cond); font-weight: 600; font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .tsel select { font-family: var(--mono); font-size: 13.5px; padding: 4px 6px; }
 .tsel .field { width: 5em; border-radius: 3px; }
@@ -5036,7 +5767,10 @@ _LOGO = (
 #: none for later; a warning's *confirm* or *amend* re-sends the open or the return this
 #: page sent, with its answer, and a warning this page did not raise is not answered.
 #: A swap keeps a select's chosen option and the ticks. It still renders nothing itself.
-_SCRIPT = """
+#: **It follows `wl_xcon/drawings.js`** (`_DRAWINGS_JS`; the setting drawings plan's Call 6), the
+#: drawings' library under its one global, `WLX_DRAWINGS`, so the page keeps one script under one
+#: nonce; the page's wiring of the drawings (`drawPane`) is here.
+_PAGE_SCRIPT = """
 (function () {
   "use strict";
   var body = document.body;
@@ -5727,8 +6461,10 @@ _SCRIPT = """
       name = null;
       shown = null;
     }
-    // The words find's hiding says are said after, by `sayFindHides`.
+    // The words find's hiding says are said after, by `sayFindHides`; the drawings' pane is
+    // shown or hidden by `drawPane`.
     Array.prototype.forEach.call(editor.children, function (child) {
+      if (child.classList.contains("drawings")) { return; }
       var hide = child.classList.contains("placeholder") ? shown !== null : child !== shown;
       if (child.hidden !== hide) { child.hidden = hide; }
     });
@@ -5746,7 +6482,8 @@ _SCRIPT = """
     var note = editor ? editor.querySelector(":scope > .findhid") : null;
     if (!note) { return; }
     var shown = Array.prototype.filter.call(editor.children, function (child) {
-      return !child.hidden && child !== note && !child.classList.contains("placeholder");
+      return !child.hidden && child !== note && !child.classList.contains("placeholder") &&
+        !child.classList.contains("drawings");
     })[0];
     var hide = !(shown && shown.classList.contains("nofind"));
     if (note.hidden !== hide) { note.hidden = hide; }
@@ -5763,6 +6500,7 @@ _SCRIPT = """
     if (key === null || !editor || !openable(editor, name)) { return; }
     writeOpened(key, name);
     applyOpened(root);
+    queueDraw();
     // A section's New color… panel opens unfolded, and is kept so across frames (`newColors`).
     var panel = name.indexOf(NEW_COLOR_OPEN) === 0 ? openable(editor, name) : null;
     if (panel && !panel.open) {
@@ -6029,6 +6767,14 @@ _SCRIPT = """
       segment.classList.toggle("on", on);
       segment.setAttribute("aria-pressed", on ? "true" : "false");
     });
+    // A place group's position shows only while its place is chosen (`_group_box`; the drawings'
+    // try-out revision's Task 8): hidden by a class, so it stays a field of the box.
+    var box = group.closest(".box");
+    var setting = group.getAttribute("data-choices");
+    if (!box || !setting) { return; }
+    Array.prototype.forEach.call(box.querySelectorAll(':scope > .editor [data-placed-by="' + CSS.escape(setting) + '"]'), function (span) {
+      span.classList.toggle("off", words === span.getAttribute("data-hide-at"));
+    });
   }
   function stateOf(box) {
     var state = {};
@@ -6289,6 +7035,8 @@ _SCRIPT = """
     restOf(box);
     mirrorOne(name);
     markLine(name);
+    // Its drafts drawn (§5.4: on every keystroke, −/+ press, switch or tick), in the next frame.
+    queueDraw();
   }
   // **A special trials group's remainder, from its fields** (`web._rest`; the pop-out revision's
   // Amendments, item 4): the shares its span names, as typed, each one counted as the draw counts
@@ -6804,6 +7552,8 @@ _SCRIPT = """
     judge();
     // The opened setting shown again (`applyOpened`), in `settle`.
     settle();
+    // Its pane drawn again: a rebuilt tab has a new one (the setting drawings design's §5.4).
+    queueDraw();
   }
   // **The rig's answers to this page's acts, read off the frame**: an act whose id a box's
   // refusal carries is refused whole, every box of it (the controls' ruling: a frame keeps only
@@ -6934,6 +7684,7 @@ _SCRIPT = """
     applySignIn();
     showBar();
     mirrorPins();
+    queueDraw();
   }
   // **The drafts bar** (the console interface design's goal 2): "N edits not sent: names ·
   // Discard all · Apply all", in the order the boxes stand. A reward size is sent alone, by its
@@ -7527,6 +8278,58 @@ _SCRIPT = """
     });
   });
   showSession();
+  // **The Explanations switch** (the drawings' try-out revision's Task 5 and Ruling 7; the PI,
+  // 2026-11-27, off at first): each press flips `body[data-explain]` and the switch's
+  // `aria-checked`, the page's CSS showing or hiding the drawings' captions, keys and the
+  // estimate's "checked" and "limits" lines; it sends nothing and redraws nothing. This browser's
+  // choice is kept under `wlx.explanations` ("on", or nothing for off), read once here and written
+  // on each press, the guarded way, every access inside `try`: a store that throws leaves it off at
+  // each load, the switch working for the page's life.
+  var EXPLAIN_KEY = "wlx.explanations";
+  function showExplain(on) {
+    body.setAttribute("data-explain", on ? "on" : "off");
+    el("explain").setAttribute("aria-checked", on ? "true" : "false");
+  }
+  (function () {
+    var on = false;
+    try { on = window.localStorage.getItem(EXPLAIN_KEY) === "on"; } catch (e) { on = false; }
+    showExplain(on);
+  })();
+  el("explain").addEventListener("click", function () {
+    var on = body.getAttribute("data-explain") !== "on";
+    showExplain(on);
+    try {
+      if (on) { window.localStorage.setItem(EXPLAIN_KEY, "on"); }
+      else { window.localStorage.removeItem(EXPLAIN_KEY); }
+    } catch (e) { /* kept for this page only */ }
+  });
+  // **The Log, folded** (the drawings' try-out revision's Task 6; the PI, 2026-11-28: "make it
+  // collapsable"): open at first. This browser's choice is kept under `wlx.log-open` ("0" when
+  // closed, nothing when open), read once here and written on each press, the guarded way, every
+  // access inside `try`: a store that throws leaves it open at each load, the fold working for the
+  // page's life. Closed hides `#moments` and the head's sentence and shows the short hint; the
+  // frames keep patching `#moments` meanwhile (the held-moments logic is untouched), so nothing
+  // is lost and a revert works the moment it is opened.
+  var LOG_KEY = "wlx.log-open";
+  function showLog(open) {
+    el("log-fold").setAttribute("aria-expanded", open ? "true" : "false");
+    el("moments").hidden = !open;
+    el("log").querySelector(".top > .sub:not(.hint)").hidden = !open;
+    el("log-hint").hidden = open;
+  }
+  (function () {
+    var open = true;
+    try { open = window.localStorage.getItem(LOG_KEY) !== "0"; } catch (e) { open = true; }
+    showLog(open);
+  })();
+  el("log-fold").addEventListener("click", function () {
+    var open = el("log-fold").getAttribute("aria-expanded") !== "true";
+    showLog(open);
+    try {
+      if (open) { window.localStorage.removeItem(LOG_KEY); }
+      else { window.localStorage.setItem(LOG_KEY, "0"); }
+    } catch (e) { /* kept for this page only */ }
+  });
   // **The demo's keys and limits, folded** (the console interface design's call: "fold to one line
   // ("keys and demo limits"), open on the first visit only"): open the first time this browser
   // shows a demo screen, remembered under `wlx.demo-keys-seen` the guarded way, every access
@@ -7573,6 +8376,7 @@ _SCRIPT = """
     if (id === "end-actions") { settleOpen(); }
     if (id === "demo-tag") { demoFrame(); }
     if (id === "dn-demo" || id === "dn-subject") { restoreDemoBox(); }
+    if (id === "drawings" || id === "drawing-values") { queueDraw(); }
   }
   // A press ended: the frames held under it shown, the newest of each; and every box made current.
   function release() {
@@ -8076,6 +8880,12 @@ _SCRIPT = """
     var payload = JSON.parse(event.data);
     framesSeen += 1;
     Object.keys(payload.frags).forEach(function (id) { swap(id, payload.frags[id]); });
+    // The rig's answers to drafts (`judged`, `wlx serve`'s `_send_frame`), each read after this
+    // frame's description and boxes, so one from before a new description is dropped.
+    if (payload.judged && payload.judged.length) {
+      noteDrafts();
+      payload.judged.forEach(rigHeard);
+    }
     // A frame whose boxes are as the last drew them sends none (`wlx serve` sends what changed), and
     // is still one of the frames an act waits on for the rig's word (`ANSWER_FRAMES`).
     if (!("params" in payload.frags) && !("training-params" in payload.frags) && !pressing() &&
@@ -8811,7 +9621,8 @@ _SCRIPT = """
   function firstField(root) {
     var editor = root.querySelector(":scope > .editing");
     var shown = editor ? Array.prototype.filter.call(editor.children, function (child) {
-      return !child.hidden && !child.classList.contains("placeholder");
+      return !child.hidden && !child.classList.contains("placeholder") &&
+        !child.classList.contains("drawings");
     })[0] : null;
     if (!shown) { return null; }
     return Array.prototype.filter.call(shown.querySelectorAll("input, select, textarea"), function (one) {
@@ -8964,12 +9775,345 @@ _SCRIPT = """
       setTimeout(recheck, RECHECK_MS);
     }
   }
+  // **The drawings beside the editor** (the setting drawings design's §5.4 and §5.6; its plan's
+  // Task 7): each settings tab's pane (`.editing > .drawings`, `web.DRAWINGS_PANE`) is drawn by
+  // `WLX_DRAWINGS.draw` for the setting opened, from the description (`#drawings-data`) and the
+  // values in force (`#drawing-values-data`), each read in a `try`, a block that does not parse
+  // read as none; merged with what waits for the next trial and then every box's unsent draft,
+  // so the drawings show what Apply all would send. Nothing is sent. One animation frame draws a
+  // burst of calls (`queueDraw`), and a pane is drawn again only when what it is drawn from
+  // moved: the setting, its width, a value, a draft, the description's key, the fonts.
+  // **How long typing must stop before the rig is asked of a draft** (the plan's Call 9), a
+  // display choice and no timing claim; read by a look's swatch's ask of /look-preview (Task 9,
+  // `wantLooks`) and by the rig's ask of /draft-check (Task 13, `askRig`).
+  var ASK_QUIET_MS = 400;
+  // The drawings' words (`web.DRAWING_WORDS`, Call 8).
+  var DRAWING_WORDS = __DRAWING_WORDS__;
+  var drawQueued = false;
+  // How many times each tab's pane has been drawn (`data-drawn`), kept across a rebuilt tab.
+  var drawCounts = {};
+  // Bumped by each font load: text is measured again in the page's own fonts (§5.7, rule 1).
+  var fontLoads = 0;
+  // Each pane's width watched: a tab shown, a window resized, the grid going to one column.
+  var paneSizes = typeof ResizeObserver === "function" ?
+    new ResizeObserver(function () { queueDraw(); }) : null;
+  function dataBlock(id) {
+    var node = el(id);
+    if (!node) { return null; }
+    try { return JSON.parse(node.textContent); } catch (e) { return null; }
+  }
+  // **What a pane is drawn from**: the values in force (`in_force`, `shapes`, each row's `drawn`),
+  // then each value waiting for the next trial, then every box's draft -- a `set` its value, a
+  // `form` its shape and numbers, a `range` its numbers over the draw's, a `color` its hue, a
+  // `choice` its words, and a timing box's side, fixed or drawn -- each by the setting it
+  // changes. A draft that cannot send is left at the value in force, its words kept by its box's
+  // name (`refused`). The ceilings are left out: no drawing reads them.
+  function mergedFor(values) {
+    var rows = values && values.rows ? values.rows : {};
+    var given = values && values.in_force ? values.in_force : {};
+    var waiting = values && values.waiting ? values.waiting : {};
+    var shapes = values && values.shapes ? values.shapes : {};
+    var has = function (map, name) { return Object.prototype.hasOwnProperty.call(map, name); };
+    var inForce = { values: {}, shapes: {}, drawn: {} };
+    var merged = { values: {}, shapes: {}, drawn: {} };
+    Object.keys(rows).forEach(function (name) {
+      if (rows[name].ceiling) { return; }
+      inForce.values[name] = has(given, name) ? given[name] : null;
+      inForce.shapes[name] = has(shapes, name) ? shapes[name] : null;
+      inForce.drawn[name] = Boolean(rows[name].drawn);
+      merged.values[name] = has(waiting, name) ? waiting[name] : inForce.values[name];
+      merged.shapes[name] = inForce.shapes[name];
+      merged.drawn[name] = inForce.drawn[name];
+    });
+    var drafted = [];
+    var refused = {};
+    Array.prototype.forEach.call(boxes(), function (box) {
+      var name = nameOf(box);
+      var draft = drafts[name];
+      if (!draft || box.classList.contains("ceiling")) { return; }
+      if (draft.error) { refused[name] = draft.error; return; }
+      draft.changes.forEach(function (change) {
+        var setting = change.name;
+        if (!has(merged.values, setting) && has(rows, setting)) { return; }
+        var was = merged.shapes[setting] || null;
+        if (change.kind === "set") { merged.values[setting] = change.value; }
+        else if (change.kind === "form") {
+          merged.shapes[setting] = { shape: change.shape, numbers: change.numbers || {},
+                                     values: change.values || [], weights: change.weights || [],
+                                     by: "draft" };
+        } else if (change.kind === "range") {
+          var numbers = {};
+          Object.keys(was && was.numbers ? was.numbers : {}).forEach(function (key) { numbers[key] = was.numbers[key]; });
+          Object.keys(change.numbers).forEach(function (key) { numbers[key] = change.numbers[key]; });
+          merged.shapes[setting] = { shape: was ? was.shape : null, numbers: numbers,
+                                     values: was ? was.values : [], weights: was ? was.weights : [],
+                                     by: "draft" };
+        } else if (change.kind === "color") { merged.values[setting] = change.color; }
+        else if (change.kind === "choice") { merged.values[setting] = change.choice; }
+        if (drafted.indexOf(setting) === -1) { drafted.push(setting); }
+      });
+      var side = stateOf(box).side;
+      if (side !== undefined && has(merged.drawn, name)) { merged.drawn[name] = side !== "fixed"; }
+    });
+    return { merged: merged, inForce: inForce, drafted: drafted, refused: refused };
+  }
+  // **One tab's pane drawn** (`root`, `#params` or `#training-params`): hidden where nothing is
+  // opened, a New color… panel or a ceiling is, or find hides the box; not drawn at width 0 (a
+  // hidden tab), which its size watcher draws once shown; else drawn for the setting opened, its
+  // `data-for`, `data-drawn` and `data-merged` set for the tests.
+  function drawPane(root) {
+    var editor = root ? root.querySelector(":scope > .editing") : null;
+    var pane = editor ? editor.querySelector(":scope > .drawings") : null;
+    if (!pane) { return; }
+    if (paneSizes && !pane.wlxWatched) { paneSizes.observe(pane); pane.wlxWatched = true; }
+    var name = openedName(root.id);
+    var values = dataBlock("drawing-values-data");
+    var rows = values && values.rows ? values.rows : {};
+    var shown = name === null ? null : openable(editor, name);
+    var off = !shown || shown.hidden || !shown.classList.contains("box") ||
+      shown.classList.contains("ceiling") || shown.classList.contains("nofind") ||
+      Boolean(rows[name] && rows[name].ceiling);
+    if (pane.hidden !== off) { pane.hidden = off; }
+    if (off) { return; }
+    var style = window.getComputedStyle(pane);
+    var width = Math.floor(pane.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
+    if (!(width > 0)) { return; }
+    var desc = dataBlock("drawings-data");
+    var made = mergedFor(values);
+    var focused = document.activeElement;
+    var focus = focused && shown.contains(focused) && focused.getAttribute("data-param") || name;
+    // The settings the opened box holds (a group's members), so a kind can light a group's part.
+    var members = [];
+    Array.prototype.forEach.call(shown.querySelectorAll("[data-param]"), function (field) {
+      var one = field.getAttribute("data-param");
+      if (members.indexOf(one) === -1) { members.push(one); }
+    });
+    var said = JSON.stringify([desc ? desc.key : null, desc ? desc.version : null, name, focus, width,
+                               made, fontLoads, WLX_DRAWINGS.registered(), lookAnswered, rigShown]);
+    if (pane.wlxSaid === said) { return; }
+    var drew = WLX_DRAWINGS.draw(pane, {
+      desc: desc, merged: made.merged, inForce: made.inForce, rows: rows, drafted: made.drafted,
+      refusedDrafts: made.refused, opened: name, focus: focus, members: members, words: DRAWING_WORDS,
+      width: width, fonts: fontLoads, answers: lookAnswers, rig: rigFor()
+    });
+    wantLooks(root.id, drew && drew.asks ? drew.asks : []);
+    pane.wlxSaid = said;
+    drawCounts[root.id] = (drawCounts[root.id] || 0) + 1;
+    pane.setAttribute("data-for", name);
+    pane.setAttribute("data-drawn", String(drawCounts[root.id]));
+    pane.setAttribute("data-merged", JSON.stringify(made.merged));
+  }
+  // **A look's swatch, asked of wlx serve** (the setting drawings plan's Call 12 and Task 9): a
+  // look's color at a saturation is CAM16-UCS arithmetic the page does not hold, so a drawing names
+  // each swatch it needs by its query (`draw`'s `asks`) and the page asks `GET /look-preview`, which
+  // writes nothing, as a new color's preview does: once the drawings have stood unchanged for
+  // ASK_QUIET_MS, one ask in flight, the next as each answer comes; each answer kept by its query
+  // for the page's life and handed back to the drawings (`answers`), which are drawn again.
+  var lookAnswers = {};
+  var lookWanted = {};
+  var lookTimer = null;
+  var lookAsking = false;
+  var lookAnswered = 0;
+  function lookKnown(query) { return Object.prototype.hasOwnProperty.call(lookAnswers, query); }
+  function wantLooks(id, asks) {
+    var fresh = asks.filter(function (query) { return !lookKnown(query); });
+    if (JSON.stringify(lookWanted[id] || []) === JSON.stringify(fresh)) { return; }
+    lookWanted[id] = fresh;
+    if (lookTimer !== null) { clearTimeout(lookTimer); }
+    lookTimer = fresh.length ? setTimeout(askLook, ASK_QUIET_MS) : null;
+  }
+  function askLook() {
+    lookTimer = null;
+    if (lookAsking) { return; }
+    var query = null;
+    Object.keys(lookWanted).some(function (id) {
+      query = lookWanted[id].filter(function (one) { return !lookKnown(one); })[0] || null;
+      return query !== null;
+    });
+    if (query === null) { return; }
+    lookAsking = true;
+    fetch("/look-preview?" + query, { cache: "no-store" }).then(function (response) {
+      return response.json();
+    }).then(function (answer) {
+      lookAnswers[query] = answer;
+    }, function () {
+      lookAnswers[query] = { srgb: null, in_srgb: null, said: DRAWING_WORDS.fixation.unreached };
+    }).then(function () {
+      lookAsking = false;
+      lookAnswered += 1;
+      queueDraw();
+      askLook();
+    });
+  }
+  // **The rig's words, asked of /draft-check** (the setting drawings design's §5.5; its plan's Task
+  // 13): every sendable draft's changes (`rigChanges`: no draft that cannot send, no ceiling's, and
+  // none past what Apply all sends) counted by `askSeq`, raised by each change of them and by a new
+  // description (`noteDrafts`); asked ASK_QUIET_MS after the last change (`askRig`), with this
+  // page's own `asker`, one ask out at a time, the newest asked as each answer comes. The answers
+  // ride the frames (`rigHeard`): another page's, an answer from before the description changed,
+  // or one older than the answer shown, are dropped; an answer to the newest draft replaces the
+  // estimate's words, an older one stays, quiet, until the newer comes. **How long an ask may go
+  // unanswered, or stand answered "paused-only" or "no-run", before the newest draft is asked
+  // again** (`REASK_MS`): a display choice, no timing claim. The rig keeps at most
+  // `taskd.JUDGE_ASKERS` asks waiting and drops the oldest unanswered, and checks drafts only
+  // while paused (`Session.JUDGE_WHILE_RUNNING`), so without it such a page would never hear.
+  var REASK_MS = 5000;
+  var asker = (function () {
+    var bytes = new Uint8Array(8);
+    window.crypto.getRandomValues(bytes);
+    return Array.prototype.map.call(bytes, function (byte) {
+      return (byte + 256).toString(16).slice(1);
+    }).join("");
+  })();
+  var askSeq = 0;
+  var askKeySeq = 0;
+  var askKey;
+  var askChanges = "";
+  var askedSeq = null;
+  var askRefused = null;
+  var askTimer = null;
+  var reaskTimer = null;
+  var rigAnswer = null;
+  var rigOpened = {};
+  var rigShown = 0;
+  function rigChanges() {
+    var changes = [];
+    Array.prototype.forEach.call(boxes(), function (box) {
+      var draft = drafts[nameOf(box)];
+      if (!draft || draft.error || box.classList.contains("ceiling")) { return; }
+      draft.changes.forEach(function (change) { changes.push(change); });
+    });
+    return changes.length <= APPLY_ALL_LIMIT ? changes : [];
+  }
+  function noteDrafts() {
+    var desc = dataBlock("drawings-data");
+    var key = JSON.stringify(desc ? [desc.key, desc.version] : null);
+    var changes = rigChanges();
+    var said = changes.length ? JSON.stringify(changes) : "";
+    var newTask = askKey !== undefined && key !== askKey;
+    askKey = key;
+    if (!newTask && said === askChanges) { return; }
+    askChanges = said;
+    askSeq += 1;
+    if (newTask) { askKeySeq = askSeq; }
+    if (newTask || !said) { rigAnswer = null; }
+    rigShown += 1;
+    if (askTimer !== null) { clearTimeout(askTimer); }
+    askTimer = said ? setTimeout(askRig, ASK_QUIET_MS) : null;
+  }
+  function askRig() {
+    askTimer = null;
+    if (!askChanges || askRefused === askSeq) { return; }
+    // One ask out: the newest goes when its answer comes (`rigHeard`), or after REASK_MS. An ask
+    // of a draft already answered (asked again, `reask`) holds back no newer one.
+    if (askedSeq !== null && !(rigAnswer && rigAnswer.seq >= askedSeq)) { return; }
+    var seq = askSeq;
+    askedSeq = seq;
+    if (reaskTimer !== null) { clearTimeout(reaskTimer); }
+    reaskTimer = setTimeout(reask, REASK_MS);
+    fetch("/draft-check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ asker: asker, seq: seq, changes: JSON.parse(askChanges) }),
+      cache: "no-store"
+    }).then(function (response) {
+      // wlx serve refused the draft itself (it says so at once): a draft it cannot read (400),
+      // one past its body limit (413) or from an origin it does not take (403) is not asked again,
+      // and the estimate stands (the whole-build review's M5). Anything else is asked again after
+      // REASK_MS if no answer comes.
+      if ((response.status === 400 || response.status === 403 || response.status === 413) &&
+          askedSeq === seq) {
+        askRefused = seq;
+        askedSeq = null;
+        rigShown += 1;
+        queueDraw();
+      }
+    }, function () { /* asked again after REASK_MS */ });
+  }
+  function reask() {
+    reaskTimer = null;
+    if (!askChanges || (rigAnswer && rigAnswer.seq === askSeq &&
+        (rigAnswer.state === "judged" || rigAnswer.state === "estimate-only"))) {
+      return;
+    }
+    askedSeq = null;
+    askRig();
+  }
+  function rigHeard(answer) {
+    if (!answer || answer.asker !== asker) { return; }
+    var ended = askedSeq !== null && answer.seq >= askedSeq;
+    if (ended) { askedSeq = null; }
+    if (askChanges && answer.seq >= askKeySeq && answer.seq <= askSeq &&
+        !(rigAnswer && answer.seq < rigAnswer.seq)) {
+      rigAnswer = answer;
+      rigShown += 1;
+      queueDraw();
+      if (answer.seq === askSeq) {
+        if (reaskTimer !== null) { clearTimeout(reaskTimer); }
+        // A rig that judges no draft (`estimate-only`) is not asked the same draft again.
+        reaskTimer = answer.state === "judged" || answer.state === "estimate-only" ? null :
+          setTimeout(reask, REASK_MS);
+      }
+    }
+    if (ended && askSeq > answer.seq && askTimer === null) { askRig(); }
+  }
+  // What the words area shows of the rig (`WLX_DRAWINGS.wordsArea`'s `request.rig`).
+  function rigFor() {
+    if (!askChanges) { return null; }
+    var fresh = Boolean(rigAnswer) && rigAnswer.seq === askSeq;
+    return { answer: rigAnswer, stale: Boolean(rigAnswer) && !fresh,
+             checking: !fresh && askRefused !== askSeq, words: DRAWING_WORDS.rig, opened: rigOpened };
+  }
+  // A line's whole on a click (or Enter or Space), its gist on the next, kept across redraws.
+  function rigOpen(e) {
+    var gist = e.target && e.target.closest ? e.target.closest(".words .w-gist[data-at]") : null;
+    if (!gist) { return; }
+    if (e.type === "keydown") {
+      if (e.key !== "Enter" && e.key !== " ") { return; }
+      e.preventDefault();
+    }
+    var at = gist.getAttribute("data-at");
+    if (rigOpened[at]) { delete rigOpened[at]; } else { rigOpened[at] = true; }
+    rigShown += 1;
+    queueDraw();
+  }
+  document.addEventListener("click", rigOpen);
+  document.addEventListener("keydown", rigOpen);
+  function queueDraw() {
+    if (drawQueued) { return; }
+    drawQueued = true;
+    window.requestAnimationFrame(function () {
+      drawQueued = false;
+      try { noteDrafts(); } catch (e) { /* asked again on the next change */ }
+      CARDS.forEach(function (id) {
+        // A drawing that fails leaves its pane as it was; the editor beside it works on.
+        try { drawPane(document.querySelector(id)); } catch (e) { /* drawn again on the next change */ }
+      });
+    });
+  }
+  // A tab shown, a field focused (the drawing follows the setting typed in), the fonts loaded.
+  document.addEventListener("change", function (e) {
+    if (e.target && e.target.name === "tab") { queueDraw(); }
+  });
+  document.addEventListener("focusin", queueDraw);
+  if (document.fonts) {
+    var fontsIn = function () { fontLoads += 1; queueDraw(); };
+    if (document.fonts.ready) { document.fonts.ready.then(fontsIn); }
+    if (document.fonts.addEventListener) { document.fonts.addEventListener("loadingdone", fontsIn); }
+  }
   showName();
   demoFrame();
   startBoxes();
   open();
 })();
 """
+
+#: **The setting drawings' library** (the setting drawings plan's Call 6): `wl_xcon/drawings.js`,
+#: package data (`pyproject.toml`), ASCII alone, read once.
+_DRAWINGS_JS = resources.files("wl_xcon").joinpath("drawings.js").read_text(encoding="ascii")
+
+#: **The page's one script**: the drawings' library, then the page's own, `DRAWING_WORDS` in it.
+_SCRIPT = _DRAWINGS_JS + _PAGE_SCRIPT.replace("__DRAWING_WORDS__", _script_json(DRAWING_WORDS))
 
 
 def page(
@@ -9087,7 +10231,7 @@ def page(
 <title>xcon console</title>
 <style>{_FONT_FACES}{_CSS}</style>
 </head>
-<body data-stale-after="{stale_after_s:g}" data-can-write="{int(can_write)}" data-apply-all-limit="{APPLY_ALL_LIMIT}" data-can-gaze="{int(can_gaze)}" data-gaze-every-ms="{GAZE_EVERY_MS}"{attrs}>
+<body data-explain="off" data-stale-after="{stale_after_s:g}" data-can-write="{int(can_write)}" data-apply-all-limit="{APPLY_ALL_LIMIT}" data-can-gaze="{int(can_gaze)}" data-gaze-every-ms="{GAZE_EVERY_MS}"{attrs}>
 <div class="wrap">
   <header class="topbar glass" id="bar" aria-label="the run">
     <div class="barline">
@@ -9098,8 +10242,9 @@ def page(
       <div class="ctlrow" id="controls">{p['controls']}</div>
       {who}
       <span class="sent" id="sent" role="status"></span>
+      <span class="barend"><button class="btn small" id="explain" type="button" role="switch" aria-checked="false" title="{_e(EXPLAIN_SAID)}">Explanations</button>
       <button class="btn small" id="session-btn" type="button" aria-controls="session" aria-expanded="false" title="{_e(SESSION_SAID)}">session ▾</button>
-      <button class="xbtn" id="close" type="button" aria-label="close this page's stream" title="close this page's stream · the session keeps running on the box"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>
+      <button class="xbtn" id="close" type="button" aria-label="close this page's stream" title="close this page's stream · the session keeps running on the box"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></span>
     </div>
     <div class="banner" id="stream" role="status" hidden></div>
     <div class="inline crit" id="stop-confirm" role="alertdialog" aria-label="confirm stop" hidden><span>stop at a trial boundary, after any commands already sent?</span><button class="btn danger" id="stop-yes" type="button">stop</button><button class="btn" id="stop-no" type="button">cancel</button></div>
@@ -9156,9 +10301,7 @@ def page(
           </div>
         </div>
         <div class="tabpanel" id="tp-task"><section class="panel glass"><div class="top tools"><input type="search" class="field find" id="pfind" placeholder="{_e(FIND_SAID)}" aria-label="{_e(FIND_SAID)}"><span class="nomatch" id="pfind-none" role="status" hidden>{_e(NO_MATCH)}</span><span class="sub">each box sends nothing until its Apply · staged until the next trial</span></div><div class="params" id="params">{p['params']}</div></section>
-          <section class="panel glass"><div class="top"><h2>Moments of this run</h2>
-            <span class="sub">a revert takes the task's settings and drawn ranges back to one</span>
-            </div><div id="moments">{p['moments']}</div></section></div>
+          <section class="panel glass log" id="log"><div class="top"><h2><button type="button" class="fold" id="log-fold" aria-expanded="true" aria-controls="moments">Log</button></h2><span class="sub">a revert takes the task's settings and drawn ranges back to one</span><span class="sub hint" id="log-hint" hidden>{_e(LOG_HINT)}</span></div><div id="moments">{p['moments']}</div></section></div>
         <div class="tabpanel" id="tp-training">
           <section class="panel glass"><div class="top"><h2>Training</h2><span class="sub">on, frozen or the full task, staged until the next trial</span></div><div id="shaping">{p['shaping']}</div></section>
           <section class="panel glass train" id="rt-train" aria-label="training">{p['rt-train']}</section>
@@ -9213,6 +10356,7 @@ def page(
     <div class="end"><button class="btn" id="dn-cancel" type="button">cancel</button><button class="btn primary" id="dn-ok" type="button"{off}>open session</button></div>
   </div>
 </div>
+<div id="drawings" hidden>{p['drawings']}</div><div id="drawing-values" hidden>{p['drawing-values']}</div>
 <div class="drafts glass" id="drafts" role="status" aria-label="edits not sent" hidden><span class="say" id="drafts-say"></span><button class="btn small" id="drafts-discard" type="button">Discard all</button><button class="btn small primary" id="drafts-apply" type="button">Apply all</button></div>
 <div class="scrim" id="gone" role="dialog" aria-modal="true" aria-labelledby="gone-h" hidden>
   <div class="dialog glass">
