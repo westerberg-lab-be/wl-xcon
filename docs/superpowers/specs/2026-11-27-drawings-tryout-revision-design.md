@@ -74,7 +74,9 @@ Every rule of the drawings spec holds:
 - US English;
 - Safari's UTF-8.
 
-The wl-xtasks change and the wl-xcon change merge together, because main's CI reads wl-xtasks' main. New pop-out
+The wl-xtasks change and the wl-xcon change merge together, because main's CI reads wl-xtasks' main. Before
+then, the branch's CI reads wl-xtasks' branch of the same name, `drawings` (`.github/workflows/ci.yml`, since
+2026-12-03: a branch named like ours, else main). New pop-out
 settings are curated with the PI. These are his.
 
 ## Left to the builder
