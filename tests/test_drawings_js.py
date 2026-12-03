@@ -656,9 +656,20 @@ def _said(task, values, allocation, geometry) -> set:
             if finding.code in ESTIMATED for subject in (finding.subjects or ("",))}
 
 
+def _as_the_page_holds(values: dict) -> dict:
+    """Each setting's value as the page's merged rows hold it (`web._drawn_value` of the row
+    `ParamRow.of` makes of it): a number or a word as it is, an appearance as its words. A task's
+    own `Disc` is no value the page ever holds, and Playwright 1.65 refuses to serialize one
+    (1.63 sent it as `undefined`)."""
+    from wl_xcon.link import ParamRow
+
+    return {name: web._drawn_value(ParamRow.of(name, "", None, None, value, False))
+            for name, value in values.items()}
+
+
 def _estimated(page, description, cases) -> list:
     found = page.evaluate("([desc, cases]) => cases.map((values) => WLX_DRAWINGS.estimate(desc, "
-                          "values))", [description, cases])
+                          "values))", [description, [_as_the_page_holds(case) for case in cases]])
     return [{(one["code"], one["subject"]) for one in each} for each in found]
 
 
