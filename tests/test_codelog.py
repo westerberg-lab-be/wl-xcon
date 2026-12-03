@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import builtins
 import json
+import re
 import threading
 from pathlib import Path
 
@@ -459,3 +460,101 @@ def test_a_failed_write_keeps_its_words_for_the_next_flush(tmp_path, monkeypatch
     ]
     assert sorted(b.buffer_info() for b in (t._words, t._at, *t._spare)) == buffers
     assert t.flush(tmp_path, P) == 0
+
+
+class _HalfWritten:
+    """A file that takes the first half of a write and then fails, as a disk that fills
+    (ENOSPC) or errs (EIO) mid-write leaves one: everything else is the real file's."""
+
+    def __init__(self, real) -> None:
+        self._real = real
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return self._real.__exit__(*exc)
+
+    def write(self, data: bytes) -> int:
+        self._real.write(data[: len(data) // 2])
+        raise OSError(28, "No space left on device")
+
+    def __getattr__(self, name: str):
+        return getattr(self._real, name)
+
+
+def test_a_partly_written_flush_leaves_nothing_and_is_written_once(tmp_path, monkeypatch):
+    """**The whole-build review's M1.** A write that fails partway leaves complete rows on
+    disk unless they are taken back: `append_lines` cuts the file back to where the write
+    began and re-raises, so the slice the log holds is written whole at the next flush and
+    every `(process, n)` appears once (wl-preproc's amendment 73: `n` is contiguous)."""
+    t = Timed(dio.Simulated(), clock=_clock(*[float(i) for i in range(1, 20)]), capacity=16)
+    t.emit(60)
+    assert t.flush(tmp_path, P) == 1
+    before = (tmp_path / WORDS).read_bytes()
+    for word in range(61, 69):
+        t.emit(word)
+
+    real_open = builtins.open
+    monkeypatch.setattr(codelog, "open",
+                        lambda *args, **kwargs: _HalfWritten(real_open(*args, **kwargs)),
+                        raising=False)
+    with pytest.raises(OSError, match="No space"):
+        t.flush(tmp_path, P)
+    assert (tmp_path / WORDS).read_bytes() == before, "the half written is taken back"
+    monkeypatch.undo()
+
+    assert t.flush(tmp_path, P) == 8
+    rows = _rows(tmp_path)
+    assert [row["n"] for row in rows] == list(range(9)), "each n once, in order"
+    assert [row["word"] for row in rows] == list(range(60, 69))
+
+
+class _Holding(dio.Simulated):
+    """A card that, sending `HELD`, records it and then waits on `go` before returning."""
+
+    HELD = 101
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.inside, self.go = threading.Event(), threading.Event()
+
+    def emit(self, code: int) -> None:
+        super().emit(code)
+        if code == self.HELD:
+            self.inside.set()
+            assert self.go.wait(5.0), "the test never let the card return"
+
+
+def test_two_threads_words_are_logged_in_the_order_they_were_sent(tmp_path):
+    """**The whole-build review's M2.** One thread's word is inside the card while a second
+    thread sends another: the second waits for the first, so the log's order is the card's
+    (the note's "in the order sent"), never the other way round."""
+    card = _Holding()
+    t = Timed(card, clock=_clock(1.0, 2.0), capacity=4)
+    first = threading.Thread(target=t.emit, args=(_Holding.HELD,))
+    first.start()
+    assert card.inside.wait(5.0)
+    second = threading.Thread(target=t.emit, args=(102,))
+    second.start()
+    second.join(0.2)
+    card.go.set()
+    first.join(5.0)
+    second.join(5.0)
+    t.flush(tmp_path, P)
+    assert card.codes == [_Holding.HELD, 102]
+    assert [row["word"] for row in _rows(tmp_path)] == card.codes, "logged as sent"
+
+
+def test_the_module_cites_its_measurements_not_a_wait():
+    """**The whole-build review's M3.** `emit`'s cost has been measured (lab-time Task 7), so the
+    module says what was measured and where, not that it waits on a measurement, and each
+    measurement it cites is in the repo."""
+    doc = codelog.__doc__
+    assert "not stated until" not in doc
+    root = Path(codelog.__file__).resolve().parents[1]
+    cited = re.findall(r"docs/measurements/[\w./-]+\.md", " ".join(doc.split()))
+    assert {"docs/measurements/wh-dws0/2026-12-03-lab-time.md",
+            "docs/measurements/dev-machine/2026-12-03-lab-time.md"} <= set(cited)
+    for path in cited:
+        assert (root / path).is_file(), path

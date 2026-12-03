@@ -104,7 +104,8 @@ A flush with nothing new opens no file.
 
 - **`Session.open`:** process 0. A session opened afresh has a new folder (`service._folder_name`, `wlx run`'s session id).
 - **`Session.resume`:** 1 + the largest `process` in any readable row of `clock.jsonl` or `words.jsonl`, or 0 when neither has one. The largest number, not a count, because a torn line must never give two processes one number.
-  - **It never refuses a resume.** A line that does not parse is skipped, and the resume says so on the changes feed as a `warning`, naming the file and the line. Lab time must never block bringing an animal's session back.
+  - **It never refuses a resume.** A line that does not parse is skipped, and the resume says so on the changes feed as a `warning`, naming the file and the line, counted from the file's end. Lab time must never block bringing an animal's session back.
+  - **Each file is read from its end** (the whole-build review's M6), in blocks, until a line parses as a row. Rows are appended in process order, so a file's last readable row holds its largest `process`, and the resume, on `wlx taskd`'s thread where the Stop is taken, reads a line or two rather than an 8 h session's whole word log. A torn line is said by the resume that follows it.
   - **It does not read `welfare_notes.jsonl`:** `stranded.find` is "the one reader" of that file (`resume.py:4-6`).
 - The number is fixed before the resume's first strobe (`SESSION_RESUMED`, `taskd.py:1905-1907`). Words strobed before `open` or `resume` (none today) are flushed under the number fixed there.
 
@@ -212,6 +213,7 @@ The module has three readers. None of them ever raises: a fault is an unknown re
   - unknown, nothing read: "this computer's clock could not be confirmed synchronized: no time daemon could be read. If the sync box fails, the eye tracker and cameras cannot be placed on this session's clock";
   - chrony or the kernel says not synchronized: "this computer's clock is not synchronized (as chrony reports it). If the sync box fails, the eye tracker and cameras cannot be placed on this session's clock"; for the kernel, "(as the kernel reports it)";
   - chrony or the kernel answers but its state is unknown: "this computer's clock could not be confirmed synchronized (chrony answered without a state). If the sync box fails, ...".
+  - nothing read because `WLX_HOST_CLOCK=unread` is set (the whole-build review's M5): "this computer's clock could not be confirmed synchronized: WLX_HOST_CLOCK=unread is set, so no time daemon was asked. If the sync box fails, ...", so a person diagnosing a rig is not told that no daemon answered. The row is unchanged (`source` `none`).
 - No sentence contains `,`, `(`, `)` or `×` in its code (`warnlist.CODE_REFUSES`). The code is `host clock`.
 
 **Where it is asked:**

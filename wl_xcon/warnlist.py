@@ -97,6 +97,7 @@ from wl_xcon import link as _link
 from wl_xcon.display import NO_DISPLAY, Mode, drawn_pixels, scaled_patch
 from wl_xcon.findings import SESSION_KINDS, kind_named
 from wl_xcon.geometry import Rig, SubjectSettings
+from wl_xcon import hostclock as _hostclock
 from wl_xcon.hostclock import Reading
 from wl_xcon.photometry import SRGB_WHITE_CD_M2, Calibration
 from wl_xcon.welfare import Deployment
@@ -557,6 +558,10 @@ _HOST_CLOCK_SAID = {
     ("kernel", None): f"{_UNCONFIRMED} (the kernel answered without a state).",
     ("none", None): f"{_UNCONFIRMED}: no time daemon could be read.",
 }
+#: A reading of nothing where `WLX_HOST_CLOCK=unread` is set (the whole-build review's M5): nothing
+#: was asked, which a person diagnosing a rig must not read as no daemon answering.
+_HOST_CLOCK_SUPPRESSED = (f"{_UNCONFIRMED}: {_hostclock.ENV}=unread is set, so no time daemon was "
+                          f"asked.")
 
 
 def of_host_clock(reading: Reading) -> list[Entry]:
@@ -568,10 +573,17 @@ def of_host_clock(reading: Reading) -> list[Entry]:
     alone, never by a number** (no offset, error or instant), so the idle frame and the open offer
     one key for one state (`Entry.key`; the plan's Call 5), and a reading taken again in the same
     state is not asked again. A source no rig reads (`hostclock.SOURCES` does not hold the suite's
-    `"test"`) is said by its state alone."""
+    `"test"`) is said by its state alone.
+
+    **A reading of nothing where `WLX_HOST_CLOCK=unread` is set says so** (the whole-build
+    review's M5, `hostclock.suppressed`), not that no daemon could be read; the row it came from
+    is unchanged. The open lists, refuses with and records (`warnings.jsonl`) this sentence, so
+    each says so too."""
     if reading.synchronized is True:
         return []
     said = _HOST_CLOCK_SAID.get((reading.source, reading.synchronized))
+    if (reading.source, reading.synchronized) == ("none", None) and _hostclock.suppressed():
+        said = _HOST_CLOCK_SUPPRESSED
     if said is None:
         said = f"{_NOT_SYNCHRONIZED if reading.synchronized is False else _UNCONFIRMED}."
     return [Entry(HOST_CLOCK, f"{said} {_SYNC_BOX}", SESSION_KINDS)]

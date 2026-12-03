@@ -21,7 +21,7 @@ import pytest
 from _rig import DIRECT, RIG
 from _rig import PATH as RIG_FILE
 from _sessions import OPEN_ACCEPTED, WALL, typed
-from wl_xcon import codelog, taskd
+from wl_xcon import codelog, hostclock, taskd
 from wl_xcon.actor import Box
 from wl_xcon.bounds import Bounds, Ceiling, Floor
 from wl_xcon.cli import _load_allocation, main
@@ -407,12 +407,17 @@ def test_await_returns_thread_and_end_write_each_word_once(tmp_path, monkeypatch
     flushes at its publish while the main thread records the return, stamps a mark and ends the
     session. The waiter's first write is held open on an event while the main thread's word is
     sent, then let go as the main thread ends the session, which flushes too. Every word is
-    written once: `n` runs 0..N-1 with no gap and no repeat, and the words are the card's."""
+    written once: `n` runs 0..N-1 with no gap and no repeat, and the words are the card's.
+    **And the `close` row is last** (the whole-build review's M4): the waiter's `closed` frame,
+    held until `end` has returned and with a pair then due on the wall, writes no pair after
+    it."""
+    shift = [0.0]
     session = _session(_spec(tmp_path, trials=200), pump=_Broken(),
-                       wall_clock=lambda: WALL_NOW)
+                       wall_clock=lambda: WALL_NOW + shift[0])
     with pytest.raises(RuntimeError, match="solenoid"):
         session.run()
     assert session.welfare.released_wall_at is None, "the fault left the head fixed"
+    shift[0] = hostclock.PAIR_EVERY_S                  # a pair due at the waiter's first frame
 
     main_thread = threading.current_thread()
     in_write, go = threading.Event(), threading.Event()
@@ -425,6 +430,19 @@ def test_await_returns_thread_and_end_write_each_word_once(tmp_path, monkeypatch
         real_append(directory, text)
 
     monkeypatch.setattr(codelog, "_append", append)
+    ended, after_end = threading.Event(), []
+    real_lab_time = session._lab_time
+
+    def lab_time() -> None:
+        if (threading.current_thread() is not main_thread
+                and session.welfare.returned_wall_at is not None):
+            # The waiter's `closed` frame: held until `end` has returned, then with a pair due.
+            assert ended.wait(5.0), "the main thread never ended the session"
+            shift[0] += 2 * hostclock.PAIR_EVERY_S
+            after_end.append(session.ended_wall_at)
+        real_lab_time()
+
+    monkeypatch.setattr(session, "_lab_time", lab_time)
     give_up, failed = threading.Event(), []
 
     def wait() -> None:
@@ -438,12 +456,15 @@ def test_await_returns_thread_and_end_write_each_word_once(tmp_path, monkeypatch
     try:
         assert in_write.wait(5.0), "the waiter never flushed"
         assert session.welfare.released_wall_at is not None, "released before its flush"
-        session.returned_to_cage(WALL_NOW, by=BY)
+        session.returned_to_cage(session.wall_now(), by=BY)
         session.stamp(3)
         go.set()
         session.end()
+        ended.set()
+        thread.join(5.0)
     finally:
         go.set()
+        ended.set()
         give_up.set()
         thread.join(5.0)
     assert not thread.is_alive() and not failed, failed
@@ -453,3 +474,8 @@ def test_await_returns_thread_and_end_write_each_word_once(tmp_path, monkeypatch
     assert [row["n"] for row in rows] == list(range(len(codes)))
     assert [row["word"] for row in rows] == codes
     assert codes[-1] == MARK_CODE
+
+    assert after_end and after_end[0] is not None, "the waiter's closed frame came after end"
+    kinds = [json.loads(line)["kind"]
+             for line in (session.directory / hostclock.CLOCK).read_text().splitlines()]
+    assert kinds[-1] == "close" and kinds.count("close") == 1, kinds

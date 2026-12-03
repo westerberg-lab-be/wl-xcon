@@ -161,6 +161,12 @@ def unread(read_at: float) -> Reading:
     return Reading("none", None, None, None, read_at)
 
 
+def suppressed() -> bool:
+    """Whether `WLX_HOST_CLOCK=unread` (`ENV`) is set, so the entry points read nothing: what the
+    warning says when it is (`warnlist.of_host_clock`; the whole-build review's M5)."""
+    return os.environ.get(ENV) == "unread"
+
+
 # --- chrony ------------------------------------------------------------------------------------
 
 #: `Leap status`'s values as chronyc 4.6 documents them, each to `synchronized`.
@@ -358,7 +364,7 @@ def _hold(reading: Reading, asked_at: float) -> None:
 
 def _chrony_then_kernel(read_at: float) -> Reading:
     """chrony, held (`_hold`), then the kernel, then none."""
-    if os.environ.get(ENV) == "unread":
+    if suppressed():
         return unread(read_at)
     asked_at = _monotonic()
     reading = chrony(read_at)
@@ -375,7 +381,7 @@ def _for_pair(read_at: float) -> Reading:
     `read_at` its own instant (the pair's less its age on the steady clock); otherwise the
     kernel, then none. **Its `offset` is None always** (I2, XC-610): chrony's held offset is
     not the host's at the pair, and the kernel's is no offset at all."""
-    if os.environ.get(ENV) == "unread":
+    if suppressed():
         return unread(read_at)
     held = _held
     if held is not None:
@@ -451,37 +457,68 @@ def write_row(directory: Path, kind: str, process: int, *, wall_now: Callable[[]
     return at
 
 
+#: The bytes `next_process` reads at a time from a file's end: an engineering default, not a
+#: measurement. A row is far shorter, so one block normally holds the last line that parses.
+_TAIL_BLOCK = 65536
+
+
 def next_process(directory: Path) -> tuple[int, list[str]]:
     """A resumed process's number, and one sentence for each line skipped (spec §3.2).
 
     The number is "1 + the largest `process` in any readable row of `clock.jsonl` or
     `words.jsonl`, or 0 when neither has one": the largest, not a count, so a torn line never
-    gives two processes one number. **It never raises**, because lab time never refuses a
-    resume: a line that does not parse as a row with a whole, non-negative `process` is skipped,
-    and named by its file and line number; a file that cannot be read counts as empty, and is
-    said; a file that is not there is simply empty. `welfare_notes.jsonl` is not read here:
-    `stranded.find` is its one reader.
+    gives two processes one number. **Each file is read from its end** (the whole-build review's
+    M6), in blocks of `_TAIL_BLOCK`, until a line parses as a row: rows are appended in process
+    order, so a file's last readable row holds its largest, and a resume on `wlx taskd`'s thread
+    reads a line or two, not an 8 h session's whole word log. **It never raises**, because lab
+    time never refuses a resume: a line read that does not parse as a row with a whole,
+    non-negative `process` is skipped, and named by its file and its line counted from the end;
+    a file that cannot be read counts as empty, and is said; a file that is not there is simply
+    empty. A torn line is said by the resume that follows it, the one that reads it last.
+    `welfare_notes.jsonl` is not read here: `stranded.find` is its one reader.
     """
     largest, said = -1, []
     for name in (CLOCK, codelog.WORDS):
         try:
-            text = (Path(directory) / name).read_bytes()
+            process = _last_process(Path(directory) / name, name, said)
         except FileNotFoundError:
             continue
         except Exception as failed:               # an unreadable file is an empty one, said
             said.append(f"{name} could not be read ({type(failed).__name__}: {failed}), so "
                         f"it was counted as empty in numbering this process")
             continue
-        for number, line in enumerate(text.split(b"\n"), start=1):
-            if not line.strip():
-                continue
-            process = _process_of(line)
-            if process is None:
-                said.append(f"line {number} of {name} could not be read as a row, so it was "
-                            f"skipped in numbering this process")
-            else:
-                largest = max(largest, process)
+        if process is not None:
+            largest = max(largest, process)
     return largest + 1, said
+
+
+def _last_process(path: Path, name: str, said: list[str]) -> int | None:
+    """The `process` of `path`'s last line that is a row, read from the file's end; each line
+    after it is said in `said`, counted from the end (blank lines are counted and not said)."""
+    with open(path, "rb") as file:
+        position = file.seek(0, os.SEEK_END)
+        if position:
+            file.seek(position - 1)
+            if file.read(1) == b"\n":
+                position -= 1                     # the last newline ends a line, not one more
+        fragment, from_end = b"", 0
+        while position > 0:
+            step = min(_TAIL_BLOCK, position)
+            position -= step
+            file.seek(position)
+            lines = (file.read(step) + fragment).split(b"\n")
+            # The block's first piece may be the end of a line that starts in an earlier block.
+            fragment = lines.pop(0) if position > 0 else b""
+            for line in reversed(lines):
+                from_end += 1
+                if not line.strip():
+                    continue
+                process = _process_of(line)
+                if process is not None:
+                    return process
+                said.append(f"line {from_end} from the end of {name} could not be read as a "
+                            f"row, so it was skipped in numbering this process")
+    return None
 
 
 def _process_of(line: bytes) -> int | None:

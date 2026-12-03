@@ -68,11 +68,13 @@ def _asked(frame) -> list:
 # --- the entry ---------------------------------------------------------------------------------
 
 
-def test_the_entry_for_each_state():
+def test_the_entry_for_each_state(monkeypatch):
     """Spec §4: none for a synchronized reading, whatever its source; one, under `host clock` and
     accepted in every kind, for each other state. Its sentence is chosen by the source and whether
     the state is false or unknown alone, so two readings differing in a number give one key, and
-    no sentence holds a digit."""
+    no sentence holds a digit. (`WLX_HOST_CLOCK`, which the suite sets, is cleared here, as on a
+    rig: `test_a_reading_the_environment_suppressed_says_so` is the other case.)"""
+    monkeypatch.delenv(hostclock.ENV, raising=False)
     for source in ("chrony", "kernel", "none", "test"):
         assert warnlist.of_host_clock(Reading(source, True, 0.25, 0.5, WALL)) == []
 
@@ -105,6 +107,27 @@ def test_the_entry_for_each_state():
         ("test", False): "this computer's clock is not synchronized.",
         ("test", None): "this computer's clock could not be confirmed synchronized.",
     }
+
+
+def test_a_reading_the_environment_suppressed_says_so(monkeypatch):
+    """**The whole-build review's M5.** On a host where `WLX_HOST_CLOCK=unread` is set, nothing
+    was asked: the warning says the variable is set, so a person diagnosing a rig is not told
+    that no daemon could be read. It says this only for a reading of nothing (`none`, unknown),
+    one key for that state, and the row's shape and source are unchanged."""
+    nothing = Reading("none", None, None, None, WALL)
+    monkeypatch.setenv(hostclock.ENV, "unread")
+    (entry,) = warnlist.of_host_clock(nothing)
+    assert entry.detail == (
+        "this computer's clock could not be confirmed synchronized: WLX_HOST_CLOCK=unread is "
+        "set, so no time daemon was asked. " + SYNC_BOX)
+    assert entry.key == warnlist.of_host_clock(Reading("none", None, None, None, WALL + 9))[0].key
+    (chrony,) = warnlist.of_host_clock(Reading("chrony", False, None, None, WALL))
+    assert "WLX_HOST_CLOCK" not in chrony.detail, "a reading that was taken is said as it is"
+
+    for value in ("", "anything-else"):
+        monkeypatch.setenv(hostclock.ENV, value)
+        (entry,) = warnlist.of_host_clock(nothing)
+        assert "no time daemon could be read" in entry.detail and "WLX_HOST_CLOCK" not in entry.detail
 
 
 # --- the open ------------------------------------------------------------------------------------

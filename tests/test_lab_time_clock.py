@@ -297,8 +297,9 @@ def test_a_torn_line_never_refuses_a_resume(tmp_path):
     assert len(said) == 2, said
     (clock_said,) = [why for why in said if hostclock.CLOCK in why]
     (words_said,) = [why for why in said if codelog.WORDS in why]
-    assert f"line {clock_torn} " in clock_said
-    assert f"line {words_torn} " in words_said
+    # Each file is read from its end (the whole-build review's M6): the torn line is its last.
+    assert f"line 1 from the end of {hostclock.CLOCK} " in clock_said
+    assert f"line 1 from the end of {codelog.WORDS} " in words_said
     clock = _lines(directory, hostclock.CLOCK)
     words = _lines(directory, codelog.WORDS)
     assert clock[clock_torn - 1].startswith('{"kind": "pair", "process": 9')

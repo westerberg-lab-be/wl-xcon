@@ -15,11 +15,17 @@ test's `session.card.codes` still reads the simulator. The inner card is `Timed.
 
 **Inside a trial's frames** `emit` adds exactly this, under the log's lock: one clock read,
 two stores into arrays allocated at construction, and one counter increment. No file I/O, no
-list growth, no logging. **`emit` never waits on the disk**, even while another thread
+list growth, no logging. **The inner card's emit runs under that lock too** (the whole-build
+review's M2), so two threads' words (`wlx run`'s waiter and its main thread) are logged in the
+order the card was given them. **`emit` never waits on the disk**, even while another thread
 flushes: a flush holds that lock only to swap the filled arrays for a spare pair, also
-allocated at construction, and writes outside it. A word past the capacity is still strobed
-(the card was called first) and still takes its `n`; it is only counted, `lost`. What `emit`
-costs is not stated until `tools/measure_lab_time.py` (lab-time Task 7) has measured it.
+allocated at construction, and writes outside it; so an emit waits at most on another emit or
+on that swap. A word past the capacity is still strobed (the card was called first) and still
+takes its `n`; it is only counted, `lost`. **What `emit` adds was measured** by
+`tools/measure_lab_time.py` (lab-time Task 7), with the inner emit then outside the lock: a
+median of 261 ns on wh-dws0 (`docs/measurements/wh-dws0/2026-12-03-lab-time.md`) and 333 ns on
+the development Mac (`docs/measurements/dev-machine/2026-12-03-lab-time.md`), neither a rig.
+The inner emit has run under the lock since (M2), which neither run measured (XC-612).
 
 **Rows are written at boundaries only**, by `flush(directory, process)`, which appends what
 has accrued since the last flush to `directory / WORDS`: one row a kept word, then, when a
@@ -91,11 +97,13 @@ class Timed:
         return self._base + self._filled + self.lost
 
     def emit(self, code: int) -> None:
-        """Send the word through the inner card, then log it with its instant.
+        """Send the word through the inner card, then log it with its instant, both under the
+        log's lock, so words sent from two threads are logged in the order they were sent.
 
-        If the inner card raises, the word was not sent, so nothing is logged."""
-        self.inner.emit(code)
+        If the inner card raises, the word was not sent, so nothing is logged: the exception
+        leaves the lock before the stores."""
         with self._lock:
+            self.inner.emit(code)
             filled = self._filled
             if filled < self._capacity:
                 self._words[filled] = code
@@ -181,10 +189,27 @@ def append_lines(path: Path, text: str) -> None:
     """Append `text`, whole lines, to `path`, **starting on a line of its own**: a file whose
     last line a killed process left torn (no newline) gets one first, so the torn line stays one
     line a reader skips (lab-time spec §3.2) and the rows after it are not glued onto it
-    (`docs/pitfalls.md` P38). Used by this log and by `hostclock.write_row`'s `clock.jsonl`."""
-    with open(path, "a+b") as out:
-        if out.seek(0, os.SEEK_END):
+    (`docs/pitfalls.md` P38). Used by this log and by `hostclock.write_row`'s `clock.jsonl`.
+
+    **A write that fails part way is taken back** (the whole-build review's M1): a disk that
+    fills or errs mid-write (ENOSPC, EIO) can leave complete rows on disk, and the caller writes
+    the same rows again at its next try (`Timed.flush` holds its slice), so the file is cut back
+    to where this write began before the error goes on, and no `(process, n)` is ever written
+    twice. Unbuffered, so what reached the file is what the cut takes back. A cut that fails too
+    leaves what was written, said by the write's own error."""
+    data = memoryview(text.encode("utf-8"))
+    with open(path, "a+b", buffering=0) as out:
+        start = out.seek(0, os.SEEK_END)
+        if start:
             out.seek(-1, os.SEEK_END)
             if out.read(1) != b"\n":
-                text = "\n" + text
-        out.write(text.encode("utf-8"))
+                data = memoryview(b"\n" + bytes(data))
+        try:
+            while data:
+                data = data[out.write(data):]
+        except BaseException:
+            try:
+                out.truncate(start)
+            except OSError:                   # the write's own error says more
+                pass
+            raise

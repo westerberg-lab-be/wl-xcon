@@ -13,6 +13,7 @@ Every test here but the fixture's own is marked `real_host_clock`, so the suite'
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -440,8 +441,8 @@ def test_next_process_is_one_past_the_largest_readable_row(tmp_path):
     number, said = next_process(tmp_path)
 
     assert number == 3
-    assert said == [f"line {line} of {WORDS} could not be read as a row, so it was skipped in "
-                    f"numbering this process" for line in (3, 4, 5, 6, 7, 8, 9)]
+    assert said == [f"line {line} from the end of {WORDS} could not be read as a row, so it was "
+                    f"skipped in numbering this process" for line in (1, 2, 3, 4, 5, 6, 7)]
 
     (tmp_path / CLOCK).unlink()
     (tmp_path / CLOCK).mkdir()
@@ -450,3 +451,38 @@ def test_next_process_is_one_past_the_largest_readable_row(tmp_path):
     assert said[0].startswith(f"{CLOCK} could not be read (")
     assert said[0].endswith("so it was counted as empty in numbering this process")
     assert len(said) == 8
+
+
+@pytest.mark.real_host_clock
+def test_next_process_reads_each_file_from_its_end(tmp_path, monkeypatch):
+    """**The whole-build review's M6.** A resume runs on `wlx taskd`'s thread, which takes the
+    Stop, and an 8 h session's word log holds hundreds of thousands of rows. Rows are appended in
+    process order, so each file is read from its end, in blocks, until a line parses as a row:
+    a torn last line costs one more line, never the file. Lines skipped are said, counted from
+    the end."""
+    from wl_xcon.codelog import WORDS
+    from wl_xcon.hostclock import CLOCK, next_process
+
+    rows = [json.dumps({"process": 0, "n": n, "word": 4130, "at": 1.0 + n}) for n in range(30000)]
+    rows += [json.dumps({"process": 1, "n": n, "word": 4131, "at": 9.0 + n}) for n in range(3)]
+    (tmp_path / WORDS).write_text("\n".join(rows) + "\n" + '{"process": 1, "n": 3, "wo')
+    (tmp_path / CLOCK).write_text('{"kind": "open", "process": 0}\n{"kind": "open", "process": 1}'
+                                  '\n\n')
+    parsed = []
+    real = hostclock._process_of
+
+    def spy(line):
+        parsed.append(line)
+        return real(line)
+
+    monkeypatch.setattr(hostclock, "_process_of", spy)
+    assert next_process(tmp_path) == (2, [
+        f"line 1 from the end of {WORDS} could not be read as a row, so it was skipped in "
+        f"numbering this process"])
+    assert len(parsed) == 3, "the clock's last row, the torn line, and the word log's last row"
+
+    (tmp_path / WORDS).write_text('{"process": 4}' + "x" * 200_000 + "\n")
+    parsed.clear()
+    number, said = next_process(tmp_path)
+    assert number == 2 and len(said) == 1, "a line longer than a block is one line"
+    assert parsed == [b'{"kind": "open", "process": 1}', b'{"process": 4}' + b"x" * 200_000]
