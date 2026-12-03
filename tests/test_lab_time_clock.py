@@ -15,6 +15,7 @@ import itertools
 import json
 import os
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -149,11 +150,14 @@ def test_a_resume_is_process_1_joined_to_its_note(tmp_path):
 
 @_decodes
 def test_two_resumes_after_a_cut_payload_number_and_decode(tmp_path):
-    """**Review Focus 1.** A session resumed twice, its second process killed mid-payload (its
-    card fails between a `TRIAL_NUMBER` escape's words, and the process is left as it is).
-    Processes 0, 1 and 2 each count `n` from 0; process 1's words stop at the last word sent and
-    decode under wl-preproc's `decode_stream` to a `DecodeError` at the cut, no event invented;
-    process 2's `open.opened` is its `session resumed` row's `now`, and only it has a `close`."""
+    """**Review Focus 1.** A session resumed twice, its second process faulted mid-payload (its
+    card raises between a `TRIAL_NUMBER` escape's words, so `run()`'s `finally` flushes, and the
+    process is left as it is). Processes 0, 1 and 2 each count `n` from 0; process 1's words stop
+    at the last word sent and decode under wl-preproc's `decode_stream` to a `DecodeError` at the
+    cut, no event invented; process 2's `open.opened` is its `session resumed` row's `now`, and
+    only it has a `close`. **A fault, not a kill**: a killed process runs no `finally` and loses
+    the words since its last boundary (the whole-build review's I3),
+    `test_a_killed_process_leaves_no_close_and_the_next_is_numbered`."""
     first = _opened(tmp_path)
     first.run(_run())
     cut = _CutInTrialNumber()
@@ -184,6 +188,89 @@ def test_two_resumes_after_a_cut_payload_number_and_decode(tmp_path):
     assert len(resumed) == 2
     assert rows[2]["opened"] == resumed[1]["now"] == third.opened_wall_at
     assert rows[1]["opened"] == resumed[0]["now"] == second.opened_wall_at
+
+
+#: A process killed mid-trial (the whole-build review's I3): `_opened`'s session, on a card that
+#: `os._exit`s as the second trial starts, so no `finally` runs. Before it dies it writes the
+#: words the card was given and, for each flush, the words the log had taken by then.
+_KILLED = r"""
+import json, os, sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[2])
+import test_lab_time_clock as here
+from wl_xcon import codelog
+from wl_xcon.codes import TRIAL_START
+from wl_xcon.dio import Simulated
+
+flushed = []
+real_flush = codelog.Timed.flush
+
+def flush(self, directory, process):
+    written = real_flush(self, directory, process)
+    flushed.append(self.sent)
+    return written
+
+class Killed(Simulated):
+    starts = 0
+
+    def emit(self, code):
+        super().emit(code)
+        if code == TRIAL_START:
+            Killed.starts += 1
+            if Killed.starts == 2:
+                Path(sys.argv[3]).write_text(json.dumps({"codes": self.codes, "flushed": flushed}))
+                os._exit(9)
+
+codelog.Timed.flush = flush
+here.Card = Killed
+session = here._opened(Path(sys.argv[1]))
+session.run(here._run(trials=3))
+raise SystemExit("the card was never killed")
+"""
+
+
+def test_a_killed_process_leaves_no_close_and_the_next_is_numbered(tmp_path):
+    """**The whole-build review's I3.** A process killed mid-trial (`os._exit`, as SIGKILL, an
+    OOM or a power cut would leave it) runs no `finally`: the words sent since its last boundary
+    are lost, with no overflow row and no gap in `n`, because no flush follows. Its `clock.jsonl`
+    has its `open` and no `close`, which is how a reader tells (the wl-preproc note); its words
+    end at the last boundary's flush. The next resume is process 1, its `n` from 0."""
+    script, side = tmp_path / "killed.py", tmp_path / "sent.json"
+    script.write_text(_KILLED)
+    root = Path(__file__).resolve().parents[1]
+    # This checkout's `wl_xcon` first; and the killed process decodes nothing, so it does not
+    # need wl-preproc, which `WLX_REQUIRE_PREPROC` would make its import of the helpers demand.
+    env = {name: value for name, value in os.environ.items() if name != "WLX_REQUIRE_PREPROC"}
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, (str(root), env.get("PYTHONPATH"))))
+    done = subprocess.run(
+        [sys.executable, str(script), str(tmp_path), str(root / "tests"), str(side)],
+        cwd=root, env=env, capture_output=True, text=True, timeout=300,
+    )
+    assert done.returncode == 9, done.stderr[-3000:]
+    sent = json.loads(side.read_text())
+    (directory,) = {path.parent for path in tmp_path.rglob(hostclock.CLOCK)}
+
+    rows = _words(directory)
+    assert all("lost" not in row for row in rows), "no overflow row tells of the loss"
+    kept = sent["flushed"][-1]
+    assert [row["word"] for row in rows] == sent["codes"][:kept], "words to the last boundary"
+    assert 0 < kept < len(sent["codes"]), "and the words since it, lost"
+    assert [row["n"] for row in rows] == list(range(kept)), "nor any gap in n"
+    assert [(row["kind"], row["process"]) for row in _clock(directory)] == [("open", 0)], (
+        "an open and no close: the sign of a killed process")
+
+    restoration = resume.read(directory, WALL_NOW)
+    again = Session(_spec(tmp_path, task="", trials=0, values={}), card=Card(), pump=Pump(),
+                    link=Simulated(), service=True)
+    again.wall_clock = lambda: WALL_NOW + 600.0 + again.now()
+    again.resume(restoration, by=BY, how="test")
+    again.publish()
+    assert [(row["kind"], row["process"]) for row in _clock(directory)] == [
+        ("open", 0), ("open", 1)]
+    resumed = _words(directory, 1)
+    assert resumed and [row["n"] for row in resumed] == list(range(len(resumed)))
+    assert resumed[0]["word"] == SESSION_RESUMED
 
 
 def test_a_torn_line_never_refuses_a_resume(tmp_path):

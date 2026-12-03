@@ -80,6 +80,8 @@ Plan: `docs/superpowers/plans/2026-11-29-lab-time.md`.
 
 A flush with nothing new opens no file.
 
+**A killed process loses the words since its last boundary** (the whole-build review's I3, 2026-12-03). A kill (SIGKILL, an OOM, a power cut, a segfault in a native extension) runs no `finally`, so the words held since the last flush are never written: at most one trial's (`run.LONGEST_TRIAL_S`) and what the boundary after it sent. No overflow row is written and no gap in `n` follows, because nothing comes after in that process. This cannot be avoided without writing in a trial's frames, which the hot-path rule forbids. **The process's `clock.jsonl` has no `close` row, and that is how a reader tells** (§3.3): a process with an `open` and no `close` may have lost its last boundary's worth of words, and its `trials` rows against its words show which. A fault that raises is not a kill: `run()`'s `finally` flushes, and the words stop at the last word sent. Pinned by `test_a_killed_process_leaves_no_close_and_the_next_is_numbered`, a subprocess that `os._exit`s mid-trial; its next resume is numbered past it.
+
 **Row, one per word:** `{"process": int, "n": int, "word": int, "at": float}`.
 - **`process`:** the process's number from 0 (§3.3).
 - **`n`:** the word's index within its process, counted from 0 over every word sent, a lost one included. So a gap in `n` is evidence of loss even without the row below (wl-preproc's W3).
@@ -128,7 +130,7 @@ A flush with nothing new opens no file.
   - A trial runs to its end, up to `run.LONGEST_TRIAL_S` (300 s, `run.py:491`), so the gap can reach a trial's length. The PI chose this ("Only between trials"), and wl-preproc accepted it (W1).
   - A pair is never written inside a trial.
 - **`close`:** in `Session.end`, after its note (:1986-1987).
-  - A process that dies writes no `close`. The missing row is the signal, as it is for `runs.jsonl`.
+  - A process that dies writes no `close`. The missing row is the signal, as it is for `runs.jsonl`. It is also the signal that the process may have lost the words it sent since its last boundary (§3.1, I3).
   - The resumed process's `open` follows.
 
 **Which reader each row uses.** The aim is to keep chrony's subprocess off every path a Stop or a reward can wait on.
@@ -291,6 +293,7 @@ A new section, "**ANSWERED 2026-11-20 (by message): lab time, `words.jsonl` and 
   - A held chrony reading older than `HELD_CHRONY_MAX_AGE_S` = **120 s** (a design choice, an engineering default, not a measurement) is not taken: the pair reads the kernel, which is synchronized only when the kernel says so and its `maxerror`, the pair's `error`, is under `KERNEL_SYNC_BOUND_S` = **1.0 s** (a design choice too), and false otherwise.
   - `sync.offset` is `null` on every pair.
   - No key was added; the shape is amendment 73's.
+- **A killed process** (§3.1, I3): no `close` row, and the words it sent since its last boundary may be lost, with no `lost` row and no gap in `n`. wl-preproc reads a missing `close` as that case (its answer of 2026-12-03).
 - **The resume row already exists.** `session resumed` has carried each resumed process's open since `a5959cef`, and `open.opened` equals its `now`. Their amendment 27's "whose `at`" should read "whose `now` (and `was`)". Their `pending-wl-xcon-amendments.md:43-50` and amendment 27 still say that a resumed process writes none, which W2 corrected. Both edits are theirs.
 - **What comes later.** The states half of XC-288 §3.2 comes later, in a file of its own.
 - **The demo case.** `config.json`'s `session_kind` is present on every session (W6). A demo's instants are on the anchored clock, as a rig session's are.

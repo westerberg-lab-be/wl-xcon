@@ -1668,8 +1668,17 @@ task's marks in a trial's frames included.
   after the words kept. `after_n` is the last word kept before the loss, null when none was kept since the last
   flush. Split decoding there (your W4): `decode_stream` would misframe across the gap. A log holds a trial's longest
   run of frames plus 256 words between flushes, so none is expected.
-- A process that faults writes exactly the words sent up to the fault. A word whose emit raised is not written: it was
-  not sent.
+- A process that faults (an exception it raises) writes exactly the words sent up to the fault. A word whose emit
+  raised is not written: it was not sent.
+- **A process that is killed** (SIGKILL, an OOM, a power cut, a segfault in a native extension) **may have lost the
+  words it sent after its last boundary**, with no `lost` row and no gap in `n`: a kill runs no `finally`, and the
+  words are written only at boundaries, never in a trial's frames (the hot-path rule). That is at most one trial's
+  words (`run.LONGEST_TRIAL_S`, 300 s) and what the boundary after it sent. **Its `clock.jsonl` has its `open` and no
+  `close` row, and that is how you tell** (you read a missing `close` as this case, your answer of 2026-12-03);
+  compare its `trials` rows to its words to see which trial was strobed and not logged. Our
+  `test_a_killed_process_leaves_no_close_and_the_next_is_numbered` kills a process mid-trial and pins this, and that
+  its next resume is numbered past it. (Corrected 2026-12-03 after our whole-build review, its I3: this note said
+  only that a dying process writes no `close`.)
 
 **`xcon/clock.jsonl`: each process's open, its pairs and its close.** Every row has one shape, its keys in this order:
 `{"kind": "open" | "pair" | "close", "process": int, "at": float, "host": float, "spread": float, "sync": {"source":

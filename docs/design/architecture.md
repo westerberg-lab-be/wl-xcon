@@ -1330,7 +1330,8 @@ above), and each process's clock rows (`clock.jsonl`, `hostclock.py`): an `open`
 to its `session opened` or `session resumed` note by `opened`), a `pair` at the first
 boundary `hostclock.PAIR_EVERY_S` after its last row (wl-preproc's "once a minute", an
 engineering default), and a `close` from `Session.end`; a process killed before its end
-writes none. Each row reads the anchored clock, the host's own (`time.time`) and the
+writes none, and loses the words it sent since its last boundary, since words are written at
+boundaries only (the whole-build review's I3): the missing `close` is how a reader tells. Each row reads the anchored clock, the host's own (`time.time`) and the
 anchored clock again, and records the host clock's synchronization state. **Only the
 `open` and the `close` ask chrony** (`chronyc -n tracking`, bounded by
 `hostclock.CHRONY_TIMEOUT_S`, after the welfare note is written), **and the open's
