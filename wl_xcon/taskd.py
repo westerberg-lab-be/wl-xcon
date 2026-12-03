@@ -53,8 +53,8 @@ from wl_xcon.actor import Actor, System, to_map_or_none
 from wl_xcon.bounds import Bounds, Exceeded, _finite
 from wl_xcon.check import (
     IMPOSSIBLE, PAST_LIMIT, _among, _outside, _staircase_levels, _whole_numbers,
-    beyond_range, check_task, impossible, in_reach, laid_out, margin_reaches, start_at, undrawable,
-    unplaced, special_share, unpooled, unshowable, unstarted,
+    beyond_range, check_task, impossible, in_reach, laid_out, margin_reaches, pool_swaps,
+    start_at, undrawable, unplaced, special_share, unpooled, unshowable, unstarted,
 )
 from wl_xcon.cli import _clock, _load_allocation, _load_task, _printable, _shown
 from wl_xcon.codes import BLOCK_END, RUN_END_MARKER, TRIAL_END, TRIAL_START, Allocation
@@ -2771,7 +2771,11 @@ class Session:
         the values. **Once per
         distinct set of values**; a finding met in several places is listed once, naming the
         first. Before a run has a plan, the session's own values alone, naming none. Timings are
-        counted in this session's frames (`SessionSpec.frame_period`; XC-505's warning)."""
+        counted in this session's frames (`SessionSpec.frame_period`; XC-505's warning). **And two
+        objects whose looks the pool swaps** (`check.pool_swaps`, `pool-swaps-at-two-objects`;
+        XC-475, the PI's "Check the actual settings, warn"), over the same blocks at what the run
+        will hold, each staircase read at those values, so a change that brings it about is warned
+        as any layout warning is (`_laid_out`) and goes through."""
         task, declared = self._task, self._declared
         turned = variation.directions(task)
 
@@ -2835,6 +2839,19 @@ class Session:
                 if any(_among(finding, [one]) for one, _ in found):
                     continue
                 found.append((finding, where))
+        # **Two objects whose looks the pool swaps** (XC-475; the PI, 2026-12-03, "Check the
+        # actual settings, warn"): over the blocks judged above -- the plain run's one before a run
+        # has a plan -- at what the run will hold, each block's staircase read there, never over
+        # its settings' declared ranges (`check.pool_swaps`). Each finding names its own block.
+        plain = [] if self._played is not None else [
+            (Block("session", [Condition("session", {}, target=1)]), {})]
+        for block, own in plain + judged:
+            for finding in pool_swaps(task, [block],
+                                      {**values, **{n: v for n, v in own.items() if n not in held}},
+                                      held=frozenset(held), ranges=drawn, forms=formed,
+                                      specials="set"):
+                if not any(_among(finding, [one]) for one, _ in found):
+                    found.append((finding, ""))
         return [finding if not where else dataclasses.replace(
                     finding, detail=f"{finding.detail} (on the trials of {where})")
                 for finding, where in found]

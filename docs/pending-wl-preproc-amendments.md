@@ -12,6 +12,8 @@ sections below keep their headings as sent. **And one from the pop-out search, o
 **answered 2026-11-14** (wl-preproc's session, by message): accepted, with one rename, the trial line's `realized` now
 `color_realized`. **And one from demo mode, opened and answered 2026-11-14**, the last section.
 
+**Told, not asked (XC-475, 2026-12-03):** a new warning code, `pool-swaps-at-two-objects`, a value in `warnings.jsonl`'s `code`, not a shape. The last section of this file.
+
 **Told before the change, at wl-preproc's request (XC-565, built 2026-12-01):** a ring (`Annulus`) and a `Bar` drawn in a color set's light now write `light_xy` and `light_xyz_cd_m2`, where both were null; built on branch `ring-light-stranded`. Its reader already names this null case, and only its words go stale. The last section of this file.
 
 **Answered 2026-11-28 (XC-562, wl-preproc's own ask, by message):** each look's light in cd/m², `light_xyz_cd_m2`, beside its `light_xy`, the shape its requester accepted; built 2026-11-29 on branch `light-xyz`, its commit named to wl-preproc at its merge: "Merge light-xyz: write each look's light XYZ beside its chromaticity", 2026-11-29. The last section of this file.
@@ -1633,3 +1635,16 @@ still writes both null.*
   so that clause is true only of records written before it; the reader's code reads the keys by name
   (`events/rigfields.py`'s `XYZ` kind) and needs no change, and a test here still runs `read_rig_trials` over a
   pop-out session's lines, its ring's light now among them, with no problem reported.
+
+---
+
+# TOLD, NOT ASKED — a new warning code, `pool-swaps-at-two-objects` (XC-475, 2026-12-03)
+
+> Nothing is asked: a new value in `warnings.jsonl`'s `code`, not a new shape. Your reader carries each accepted
+> warning's code as written (`AcceptedWarning`), so it needs no change; this note says what the value means.
+
+- **`pool-swaps-at-two-objects`**: at the run's values, an array could show exactly two objects while the pool of
+  pairings held two that swap (blue among red beside red among blue), so a trial of two discs, one of each color, had
+  no right answer. A warning in every session kind, never a refusal (the PI, 2026-12-03, "Check the actual settings,
+  warn"), accepted at a run's start (`how` `start`) or by whoever made the change that brought it about (`how` `set`).
+  Its `detail` names the block, its conditions, the settings that gave two objects and the pairings.

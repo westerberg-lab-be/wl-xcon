@@ -953,6 +953,22 @@ and at the values set (`check.laid_out`: the run's pre-flight and each live chan
 session's own frame period (`preflight.task`, `preflight.laid_out`, `taskd.Session._layouts`).
 Nothing else changes.
 
+**Two objects whose looks the pool swaps are warned of at the run's values** (XC-475; the PI,
+2026-12-03, "Check the actual settings, warn"). A pool of pairings (`task.Pool`) holding two that
+swap, one's odd look the other's distractors' (the pop-out's blue among red beside red among blue),
+shows, on a trial of exactly two objects, one disc of each color, which has no right answer.
+`check.pool_swaps` judges it as `check.impossible` judges a condition's trials, each pairing of the
+pool in force as one trial's two looks together (a look a person holds or draws left out, as
+`taskd.Session._pairing` leaves it), and **a block's staircase at the run's values**: its `Steps`
+from the floor and by the step in force (`check._levels_set`), never over their declared ranges
+as the load reads them (`check._staircase_levels`), so the pop-out's Crowd, from a floor of 4,
+shows no two discs and a floor of 2 does. It warns, `pool-swaps-at-two-objects`, in every kind,
+naming the block, its conditions, the settings that give two objects and the pairings that swap,
+**at a run's start** (`preflight.laid_out`, one of the pre-flight's warnings) **and on a change
+that brings it about** (`taskd.Session._layouts`, so `_laid_out` accepts it by whoever made the
+change and says it on the feed, the change going through), never at load. XC-343's refusal
+(`impossible-trial`, which reads no pool) is unchanged.
+
 ## Message contracts (draft v0)
 
 - **Eye samples** (openiris -> taskd): OpenIris-native UDP poll on 9003

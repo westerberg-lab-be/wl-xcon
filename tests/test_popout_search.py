@@ -2413,3 +2413,173 @@ def test_pairings_sit_with_the_colors(task, tmp_path):
     assert boxed["Colors"] == ["odd_color", "distractor_color", "color_luminance",
                                "distractor_fraction", "pairings"], boxed
     assert "Pairings" not in boxed
+
+
+# --- Two discs, one of each color (XC-475) ------------------------------------------------------
+
+
+def _two_swap(found: list) -> list:
+    """The findings of `found` saying an array can show two objects under a pool that swaps."""
+    from wl_xcon.check import POOL_SWAPS_AT_TWO
+
+    return [f for f in found if f.code == POOL_SWAPS_AT_TWO]
+
+
+def test_the_popout_as_written_loads_and_starts_with_no_two_disc_warning(task, tmp_path):
+    """XC-475, the PI's answer of 2026-12-03 ("Check the actual settings, warn"): the pop-out's
+    pool starts with two pairings that swap, blue among red and red among blue, and its Crowd
+    stage's floor is declared down to 1 -- but **at its starting values no array shows two
+    discs** (Alone 1, Fade-in 4, Crowd from its floor of 4 by 1 to 12, the special kinds' lone
+    discs 1), so it loads, its pre-flight's layout warns of nothing of the kind on the plan or the
+    plain run, and a run starts and plays. XC-343's refusal is unchanged: it gives nothing."""
+    from wl_xcon import preflight
+    from wl_xcon.check import IMPOSSIBLE
+
+    allocation = _load_allocation(Path(ALLOCATION))
+    loaded = check_task(task, allocation, geometry=DIRECT, calibration=SRGB,
+                        deployment=Deployment.RIG_FIXED, source=TASK_FILE)
+    assert not [f for f in loaded if f.blocking], [f.detail for f in loaded if f.blocking]
+    assert _two_swap(loaded) == [] and not [f for f in loaded if f.code == IMPOSSIBLE]
+    for plan in (None, "training"):
+        found = preflight.laid_out(task, {}, plan, allocation, DIRECT, SRGB, Deployment.RIG_FIXED)
+        assert _two_swap(found) == [], [f.detail for f in _two_swap(found)]
+
+    session = _opened(_spec(tmp_path, seed=5, start_block="Crowd"), _StopAt(6))
+    session.run()
+    assert session.refusals == []
+    assert _rows(session, "trials.jsonl")
+    assert not [row for row in _rows(session, "warnings.jsonl")
+                if row["code"] == "pool-swaps-at-two-objects"]
+
+
+def test_a_crowd_floor_of_2_is_warned_at_the_preflight_and_a_pool_that_does_not_swap_is_not(task):
+    """XC-475, at the run's values (`preflight.laid_out`): **Crowd's floor at 2 under the pool as
+    written** lets its staircase step the ring down to two discs, and blue among red beside red
+    among blue then shows one blue disc and one red one, with no right answer: a warning naming
+    the stage, the floor and its step, the pool and its two pairings. **Its floor at 1** by a step
+    of 1 reaches 2 too; by a step of 2 (1, 3, 5 ... 12) it never does. **A pool that does not
+    swap** -- blue among red alone, or with blue among purple -- is not warned at a floor of 2."""
+    from wl_xcon import preflight
+
+    allocation = _load_allocation(Path(ALLOCATION))
+
+    def warned(**given) -> list:
+        return [f.detail for f in _two_swap(preflight.laid_out(
+            task, given, "training", allocation, DIRECT, SRGB, Deployment.RIG_FIXED))]
+
+    (said,) = warned(crowd_floor=2)
+    assert said == (
+        "in plan 'training', block 'Crowd', condition 'crowd': at the values set, an array can "
+        "show exactly two objects ('set_size' steps to 2 on its staircase, from 'crowd_floor' at "
+        "2 by 'crowd_step' at 1), and the pool 'pairings' holds pairings that swap, each one's odd "
+        "look the other's distractors' (blue among red and red among blue): a trial showing two "
+        "objects, one in each look (two discs, one of each color), has no right answer, since "
+        "neither is the odd one out; show three objects or more, or keep only one of each two "
+        "pairings that swap in 'pairings'"), said
+    assert len(warned(crowd_floor=1)) == 1
+    assert warned(crowd_floor=1, crowd_step=2) == []
+    assert warned(crowd_floor=3) == []
+
+    # A set size a person holds plays over the staircase (`Staircase`, TSK-32): at 6, Crowd shows
+    # no two discs whatever its floor. At 2, Fade-in and Crowd are warned, whose distractors can
+    # be at full brightness, but not Alone: its distractors stay at the run's 10%, so of its two
+    # discs the bright one is the odd one, and each display has its answer (XC-343's rule).
+    from wl_xcon.check import pool_swaps
+
+    starts = {param.name: param.start for param in task.params if param.start is not None}
+    blocks = task.plans["training"].blocks
+    held = frozenset({"set_size"})
+    assert pool_swaps(task, blocks, {**starts, "crowd_floor": 2, "set_size": 6}, held=held) == []
+    assert [f.subjects for f in pool_swaps(task, blocks, {**starts, "set_size": 2},
+                                           held=held)] == [
+        ("Fade-in: fade_in",), ("Crowd: crowd",)]
+
+    alone = task.pool.number([_pairing(task, "blue", "red")])
+    assert warned(crowd_floor=2, pairings=alone) == []
+    chain = task.pool.number([_pairing(task, "blue", "red"), _pairing(task, "blue", "purple")])
+    assert warned(crowd_floor=2, pairings=chain) == []
+
+
+def test_a_crowd_floor_of_2_joins_the_runs_preflight_warnings_and_is_accepted_at_the_start(
+        tmp_path):
+    """XC-475 on the path the page's Start takes (`CheckRun`, then `StartRun` with the items
+    acknowledged, as `test_the_page_starts_the_popout_on_a_too_dim_panel_its_point_at_the_top`):
+    Crowd's floor given as 2 for the run, under the pool as written, **passes the starting values
+    item** -- a warning, never a refusal -- and **joins the warnings item**, which asks; the run
+    starts once it is acknowledged, and the warning is written as accepted at the start, by whom."""
+    import shutil
+
+    from _rig import PATH as RIG_FILE, RIG
+    from _sessions import typed
+    from wl_xcon.link import CheckRun, OpenSession, StartRun
+    from wl_xcon.preflight import PASS, STARTING_VALUES, UNKNOWN, WARNINGS
+    from wl_xcon.service import Service
+
+    subjects, root = tmp_path / "subjects", tmp_path / "sessions"
+    (subjects / "REFERENCE").mkdir(parents=True)
+    shutil.copy("tasks/eight_hour_bounds.py", subjects / "REFERENCE" / "bounds.py")
+    shutil.copy("tasks/reference_subject.py", subjects / "REFERENCE" / "settings.py")
+    root.mkdir()
+    link = _StopsTheRun(4)
+    service = Service(rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=TASK_FILE.parent,
+                      allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
+                      root=root, link=link, seed=lambda: 5,
+                      sync_box=_sync.box(root))
+    link.service = service
+
+    def step(command):
+        link.queue(command)
+        service.step()
+        return link.published[-1]
+
+    step(OpenSession(
+        by=JAKE, session_id="", animal="REFERENCE", deployment="rig_fixed",
+        view="direct", session_kind="training", departure=typed(60), delivered_today=0.0,
+        answer=None, amend_to=None, amend_reason="",
+        accepted=tuple(entry.key for entry in service.open_warnings(Deployment.RIG_FIXED))))
+    assert service.session is not None
+    run = dict(task=TASK_FILE.name, values={"crowd_floor": 2}, plan="training",
+               start_block="Crowd")
+    checked = step(CheckRun(by=JAKE, **run)).preflight
+    items = {item.name: item for item in checked.items}
+    assert items[STARTING_VALUES].result == PASS, items[STARTING_VALUES].said
+    assert items[WARNINGS].result == UNKNOWN, items[WARNINGS].said
+    assert ("pool-swaps-at-two-objects: in plan 'training', block 'Crowd', condition 'crowd': "
+            in items[WARNINGS].said), items[WARNINGS].said
+    unknown = tuple(item.name for item in checked.items if item.result == UNKNOWN)
+    step(StartRun(by=JAKE, trials=1, acknowledged=unknown, **run))
+
+    folder = root / "2027-01-14_01" / "xcon"
+    lines = [json.loads(line) for line in (folder / "trials.jsonl").read_text().splitlines()]
+    assert lines and {line["params"]["crowd_floor"] for line in lines} == {2}
+    accepted = [json.loads(line) for line in (folder / "warnings.jsonl").read_text().splitlines()]
+    started = [row for row in accepted if row["code"] == "pool-swaps-at-two-objects"]
+    assert [(row["how"], row["by"]["name"]) for row in started] == [("start", "jake")], started
+
+
+def test_a_crowd_floor_brought_to_2_mid_session_is_warned_and_the_change_goes_through(tmp_path):
+    """XC-475, live (`taskd.Session._laid_out`, the path every layout warning takes on a change,
+    `specials-over-100`'s and `color-set-desaturated`'s): a trainer bringing Crowd's floor from 4
+    to 2 during the run, under the pool as written, **is warned**, a warning he accepts by making
+    the change (`warnings.jsonl`, `how` `set`), said on the changes feed, naming the stage, the
+    floor and the pool -- and **the change goes through**: no refusal, and the trials after it
+    carry the floor of 2. Bringing it back to 4 and down to 2 again adds nothing new."""
+    trainer = _Sets("crowd_floor", (2.0, 4.0, 2.0))
+    session = _opened(_spec(tmp_path, seed=5, start_block="Crowd"), trainer)
+
+    session.run()
+
+    assert session.refusals == []
+    every = [row for row in _rows(session, "warnings.jsonl")
+             if row["code"] == "pool-swaps-at-two-objects"]
+    assert [(row["how"], row["by"]) for row in every] == [("set", {"kind": "box",
+                                                                   "name": "jake"})], every
+    assert every[0]["detail"].startswith(
+        "block 'Crowd', condition 'crowd': at the values set, an array can show exactly two "
+        "objects ('set_size' steps to 2 on its staircase, from 'crowd_floor' at 2 by "
+        "'crowd_step' at 1), and the pool 'pairings' holds pairings that swap"), every[0]
+    fed = [said for kind, _, _, said in session.controls
+           if kind == "warning" and said.startswith("pool-swaps-at-two-objects")]
+    assert fed == [f"pool-swaps-at-two-objects: {every[0]['detail']}"]
+    lines = _rows(session, "trials.jsonl")
+    assert 2 in {line["params"]["crowd_floor"] for line in lines}

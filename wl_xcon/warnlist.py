@@ -47,7 +47,11 @@ explains), `color-set-desaturated` and `color-set-without-spectra` (the pop-out 
 it names; one held in macaque luminance through wl-style's sRGB model on a calibration measured
 without spectra), `answer-inside-saccade-warmup` (XC-505, the PI's "Warn when settings allow
 it" of 2026-11-14: a state waiting on a saccade that a trial can enter before the saccade
-detector's per-trial warm-up is over, at load and at the values set, a live change's included)
+detector's per-trial warm-up is over, at load and at the values set, a live change's included),
+`pool-swaps-at-two-objects` (XC-475, the PI's "Check the actual settings, warn" of 2026-12-03: at
+the run's values, an array that can show exactly two objects under a pool of pairings holding two
+that swap, one's odd look the other's distractors', so a trial of two discs, one of each color,
+has no right answer; at a run's start and at a change that brings it about, never at load)
 and, for a value outside its declared range at a run's start or live, `outside-range` and, for a
 wait longer than any the task declares, `longer-than-declared`, by his answer of 2026-10-12);
 today's pre-flight unknowns, the pump calibration and the eye tracker (S9a §10); since build E's
