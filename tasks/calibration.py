@@ -136,6 +136,9 @@ calibration = Trial(
 #: target goes is the constellation's schedule, so its two positions are set by the schedule more
 #: than by a trainer.
 TASK = Task(
+    # An engine fixture, not a lab task (those are wl-xtasks'): its name is its file's stem, and it
+    # declares no home paradigm and no code (the paradigms design, 2026-12-02, §5.2).
+    name="calibration",
     structures={"calibration": calibration},
     default="calibration",
     reaction_time=ReactionTime(

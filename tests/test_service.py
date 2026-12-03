@@ -25,7 +25,9 @@ from _frames import view
 from _ports import endpoints as free_endpoints
 from _rig import PATH as RIG_FILE
 from _rig import RIG, naming
-from _sessions import OPEN_ACCEPTED, WALL, cue_task, malformed_task, planned_task, typed
+from _sessions import (
+    OPEN_ACCEPTED, WALL, cue_task, fixture_text, malformed_task, planned_task, typed,
+)
 from _zmq_release import _every_zmq_context_released  # noqa: F401
 from wl_xcon import preflight, resume, stranded, warnlist
 from wl_xcon.actor import Box
@@ -1709,7 +1711,7 @@ def test_a_task_with_a_state_nothing_reaches_runs_and_is_asked_nothing_about_it(
     take effect, so it is a review note: `wlx check` shows it, and at the rig it neither fails the
     task checks nor joins the warnings a start accepts."""
     service = _service(tmp_path)
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     states = "    states=[\n"
     assert text.count(states) == 1
     (service.tasks / "orphaned.py").write_text(text.replace(
@@ -1730,7 +1732,7 @@ def test_a_direct_view_task_runs_in_the_stereoscope_once_its_setup_warning_is_ac
     for `wrong-setup` with what the stereoscope changes, and a start accepting it runs, recording
     it in `warnings.jsonl`."""
     service = _service(tmp_path)
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     for axis, start in (("x", "10.0"), ("y", "0.0")):
         wide = f'Param("target_{axis}", unit="deg", start={start})'
         assert text.count(wide) == 1
@@ -1777,7 +1779,7 @@ def test_the_search_task_runs_on_the_default_and_records_the_light_the_panel_sho
 
 def _narrow(service) -> str:
     """`fixation_detection`, its target held to ±10° so the stereoscope's ±12° mask shows it."""
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     for axis, start in (("x", "10.0"), ("y", "0.0")):
         wide = f'Param("target_{axis}", unit="deg", start={start})'
         assert text.count(wide) == 1

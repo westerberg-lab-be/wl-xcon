@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from _rig import DIRECT
+from test_rig_names import _declaring
 from test_service import BY, TASK, VALUES, _open, _service, _step
 from wl_xcon import cli, preflight
 from wl_xcon.cli import _load_allocation, _load_task, _load_task_parts
@@ -263,7 +264,9 @@ def test_a_part_that_cannot_load_fails_a_check_run_and_the_service_goes_on(tmp_p
     (tmp_path / "parts").mkdir()
     (tmp_path / "parts" / "broken.py").write_text("raise RuntimeError('the part is broken')\n")
     text = (service.tasks / TASK).read_text()
-    (service.tasks / "uses_broken.py").write_text("from parts import broken\n" + text)
+    # Its own name, so the copy is no duplicate of the fixture it was copied from.
+    (service.tasks / "uses_broken.py").write_text(
+        "from parts import broken\n" + _declaring(text, name="uses_broken"))
     _step(service, _open())
 
     refused = _step(service, CheckRun(by=BY, task="uses_broken.py", values=dict(VALUES)))

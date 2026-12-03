@@ -232,6 +232,9 @@ SET_SIZE = Meaning(
 #: array is the choice, the target or a distractor, and its reaction time runs from the array's
 #: command to it (XC-288 §4.3). Every other setting it declares is on the shared list.
 TASK = Task(
+    # An engine fixture, not a lab task (those are wl-xtasks'): its name is its file's stem, and it
+    # declares no home paradigm and no code (the paradigms design, 2026-12-02, §5.2).
+    name="visual_search",
     structures={"search": search},
     default="search",
     reaction_time=ReactionTime(

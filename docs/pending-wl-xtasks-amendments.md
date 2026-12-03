@@ -14,6 +14,11 @@ citation convention (XC-293, done by wl-xtasks in `ffeb62f`, 2026-10-08, and not
 code yet"; `task-event-vocabulary` published with stability `planned`). That is wl-xtasks' own state as its
 2026-10-11 handover read it, not rechecked here.
 
+**And a third, written 2026-12-03** by wl-xcon's paradigms build: the library's layout (paradigms, parts, a
+config folder per task, `designing.py`, `tasks/index.json`), the pop-out's migration in three commits, the CI
+workflow that runs `wlx describe --check`, and the `wl.yaml` and `CLAUDE.md` edits, each made with the PI on a
+wl-xtasks branch once `drawings-revision` has merged there (XC-620); under "the paradigms build", at the end.
+
 ---
 
 # OPEN — the task object's format
@@ -149,3 +154,85 @@ wl-xcon's to build, waits on tasks existing there), XC-207 (block plans and cond
 on the format), XC-289 (the token economy; do not allocate its codes yet), XC-142 (wl-xcon's own documents still
 say `wl-exptasks` or `wl-mllib` in places; wl-xcon's to fix), and XC-294 and XC-295 (the reference library's
 round trip and citation scan; wl-xcon's, though the library is shared).
+
+---
+
+# OPEN — the paradigms build: the library's layout, the pop-out's migration, its CI, `wl.yaml` and `CLAUDE.md` (2026-12-03)
+
+Written 2026-12-03 by wl-xcon's paradigms build (Task 10), from its design
+([`superpowers/specs/2026-12-02-paradigms-design.md`](superpowers/specs/2026-12-02-paradigms-design.md) §5.1, §5.6,
+§5.12 and §5.13.3, approved by the PI 2026-12-02) and its plan
+([`superpowers/plans/2026-12-02-paradigms.md`](superpowers/plans/2026-12-02-paradigms.md), Tasks 11-14). **Every
+change here is made with the PI**, as every change to the library is, on a wl-xtasks branch `paradigms` cut from its
+`main` once `drawings-revision` has merged there, after wl-xcon's tools are built (wl-xcon's `paradigms` branch:
+`wl_xcon/library.py`, `wlx describe`, the rig's reading of names and configs; ADR-0014). Nothing is asked of wl-xtasks
+before then; this section says what its own commits will hold, so they surprise no one.
+
+## The layout (the design §5.1)
+
+```
+paradigms/<paradigm name>.py           one Paradigm each (wl_xcon.library.Paradigm): its text in declared fields
+parts/<part name>.py                   shared code any task imports as parts.<name>, each versioned by its bytes
+tasks/<file>.py                        one Task each, flat, as the rig's --tasks reads them today
+tasks/<task name>/<config name>.py     one Config each (wl_xcon.library.Config), in a folder named by the task's declared name
+tasks/index.json                       written by `wlx describe`; never edited by hand
+designing.py                           DESIGNING: a tuple of wl_xcon.library.Designing, what has a design document and no file
+stimuli/                               as now
+```
+A paradigm file runs nothing a task uses; anything a task imports is a part. A task, part, config or paradigm name
+follows one rule, `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`, 2-48 characters, never changes and is never reused; a task's `name`
+and `code` are literals in its `Task(...)` call. A part may import only `wl_xcon`, `parts` and the standard library.
+
+## The pop-out's migration (the design §5.12), three commits
+
+Each behind wl-xcon's full suite and its pins (`tests/test_popout_paradigm.py`, which reads which step the checkout
+holds, the plan's Ruling 6):
+1. **The parts move; the version does not.** `parts/fixation.py` (the two looks and their hues, `_looks`, `_hues`, and
+   `FIX`), `parts/ring.py` (`_ring`, its layouts and target place) and `parts/next_saccade.py` (the answer rule
+   `SEARCHED`); `CAUGHT` and the four `Special`s stay in the task. Each part exports its settings for the task to
+   splice into `params` where they stand, so the content hash and the review are the same bytes.
+2. **The identity; the version does not move.** `name="popout_search"`, `title="Pop-out search"`, `designed_by` the
+   PI as the design documents name him, `design_documents` wl-xcon's
+   `docs/superpowers/specs/2026-11-07-popout-search-design.md` and `docs/superpowers/specs/2026-11-16-popout-revision-design.md`
+   (each `"wl-xcon:<path>"`), `code=100`.
+3. **The home; the version moves once.** `home="search_and_attention"` and `paradigms/search_and_attention.py` (title
+   "Search and attention"; its summary and description the PI's own words, approved by him before the merge; its
+   knowledge and design considerations may start empty); `also_in` empty until a Basics paradigm file exists;
+   `tasks/popout_search/standard.py`, `Config(name="standard", task="popout_search", title="Standard", ...,
+   settings={})`; `designing.py` with whatever has a design document then; and the first `tasks/index.json`.
+
+## Its CI (the design §5.6)
+
+A workflow beside `manifest.yml`, `.github/workflows/index.yml`, on every push and pull request: check out wl-xcon's
+`main` unpinned (as `wl.yaml` says a task is read by the wl-xcon that runs it), install it, and run
+`wlx describe . --check --against <main's tasks/index.json, or on main the parent commit's; none for the first>
+--references <wl-xcon>/docs/references/library.bib`. It fails, one line per failure led by the check's number, on:
+1. the index not current (not the bytes `wlx describe` writes now);
+2. names: a citation key `library.bib` does not hold; a name breaking the rule; a task or paradigm with no name, title
+   or designer; a task with no design document; a paradigm with no summary or description; a name that is not a
+   literal; a duplicate at its level (a config's level is its task), live, designing or retired, compared as wl.works
+   compares names;
+3. a task with no `home`, or a `home` or `also_in` entry naming no paradigm file, or a retired one;
+4. configs: a file in a folder named for no task; a setting the task does not declare; a bounded setting; a value
+   `link._setting` refuses; a value outside the task's declared range; a value the pre-flight's starting-values item
+   refuses, for the plain run and each plan;
+5. codes: none, outside 100-255, shared with another task live or retired, or different from the earlier index's;
+6. history: a name in the earlier index, live or retired, that this one holds neither way;
+7. designing: an entry with no design document or title, a designing task's `alsoIn` naming no paradigm file or a
+   retired one, or an entry whose name is now built;
+8. imports: a task or part importing anything but `wl_xcon`, `parts` and the standard library (read by the parser).
+
+A file that does not load is one line, never a traceback, led by the check the parser's read of it points to, and
+it is the index's `leftOut`, which wl.works refuses while it is not empty.
+
+**Whether the check is required before a merge to `main`** (branch protection) is the PI's, asked when the workflow
+lands. A difference in the index that only a wl-xcon change caused (its review's text, for one) is reported and
+regenerated, not held against an author (the build's ruling of 2026-12-03).
+
+## `wl.yaml` and `CLAUDE.md`
+
+`wl.yaml` gains `tasks/index.json` under `publishes` (wl.works reads it, without a token: the repository is public).
+`CLAUDE.md`'s "Where things go" gains `parts/`, `paradigms/`, the config folders, `designing.py` and the generated
+index.
+
+Our XC-620.

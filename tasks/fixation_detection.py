@@ -176,6 +176,9 @@ detection = Trial(
 #: one target being where to look (XC-288 §4.3). Each declaration is the engine C1 plan's
 #: proposal, confirmed by the PI (its Appendix B; decisions.md TRN-10).
 TASK = Task(
+    # An engine fixture, not a lab task (those are wl-xtasks'): its name is its file's stem, and it
+    # declares no home paradigm and no code (the paradigms design, 2026-12-02, §5.2).
+    name="fixation_detection",
     structures={"detection": detection},
     default="detection",
     reaction_time=ReactionTime(

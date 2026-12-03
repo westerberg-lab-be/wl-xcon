@@ -12,11 +12,13 @@ sections below keep their headings as sent. **And one from the pop-out search, o
 **answered 2026-11-14** (wl-preproc's session, by message): accepted, with one rename, the trial line's `realized` now
 `color_realized`. **And one from demo mode, opened and answered 2026-11-14**, the last section.
 
-**Told before the change, at wl-preproc's request (XC-565, built 2026-12-01):** a ring (`Annulus`) and a `Bar` drawn in a color set's light now write `light_xy` and `light_xyz_cd_m2`, where both were null; built on branch `ring-light-stranded`. Its reader already names this null case, and only its words go stale. Its section is headed "TOLD BEFORE THE CHANGE", second from the end.
+**Told before the change, at wl-preproc's request (XC-565, built 2026-12-01):** a ring (`Annulus`) and a `Bar` drawn in a color set's light now write `light_xy` and `light_xyz_cd_m2`, where both were null; built on branch `ring-light-stranded`. Its reader already names this null case, and only its words go stale. Its section is headed "TOLD BEFORE THE CHANGE", third from the end.
 
-**Answered 2026-11-20 (XC-391 to XC-393, by message), built 2026-12-03 on branch `lab-time`:** lab time's two files, `xcon/words.jsonl` (every word the card sent, with its instant on the anchored clock) and `xcon/clock.jsonl` (each process's open, its clock pairs and its close), in the shapes accepted, processes from 0; with the two corrections to its amendment 27 that are wl-preproc's to make, and what the measurements of 2026-12-03 say about the host clock's state. The last section of this file.
+**Answered 2026-11-20 (XC-391 to XC-393, by message), built 2026-12-03 on branch `lab-time`:** lab time's two files, `xcon/words.jsonl` (every word the card sent, with its instant on the anchored clock) and `xcon/clock.jsonl` (each process's open, its clock pairs and its close), in the shapes accepted, processes from 0; with the two corrections to its amendment 27 that are wl-preproc's to make, and what the measurements of 2026-12-03 say about the host clock's state. Second from the end of this file.
 
-**Answered 2026-11-28 (XC-562, wl-preproc's own ask, by message):** each look's light in cd/m², `light_xyz_cd_m2`, beside its `light_xy`, the shape its requester accepted; built 2026-11-29 on branch `light-xyz`, its commit named to wl-preproc at its merge: "Merge light-xyz: write each look's light XYZ beside its chromaticity", 2026-11-29. Its section is headed "ANSWERED 2026-11-28", third from the end.
+**Answered 2026-12-03 (built and merged at wl-preproc `main` `7051ea2`; read from wl-xcon's paradigms design at `ec4315fc`, written here after the fact):** the paradigms build's asks (the design §5.13.1): `TaskTypeCode` 1-7 retired in place, a task's own code 100-255 in `RUN_START` and every `BLOCK_START`, a calibration block by the gaze-calibration task's code, and each run's declared `task`, `task_file`, `task_code`, paradigms, config, `config_changed` at its start and end and the versions of its config, paradigms and parts, read and listed. Left with wl-preproc: the gaze-calibration task's code and each later code when wl-xtasks allocates them (XC-618), and a real `runs.jsonl` from this build to compare (XC-619). The last section of this file.
+
+**Answered 2026-11-28 (XC-562, wl-preproc's own ask, by message):** each look's light in cd/m², `light_xyz_cd_m2`, beside its `light_xy`, the shape its requester accepted; built 2026-11-29 on branch `light-xyz`, its commit named to wl-preproc at its merge: "Merge light-xyz: write each look's light XYZ beside its chromaticity", 2026-11-29. Its section is headed "ANSWERED 2026-11-28", fourth from the end.
 
 **Answered 2026-11-19 (XC-529, by message from wl-preproc's session):** the console interface rework's one new change kind, `withdrawn`, accepted as named by the PI: appended after `shaping`, not strobed, `was` equal to `now`, `cid`, `withdrawn` and `staged_by` as written, one row for each setting a withdrawn act covers, all sharing one fresh change id; Apply all adds no shape; a refused withdrawal writes no row. Its section is headed "ANSWERED 2026-11-19 — the console interface rework", kept as sent.
 
@@ -1846,3 +1848,83 @@ accepted in every session kind), and the session runs. Nothing on the wire chang
 
 The other half of XC-288 §3.2, "every state the task entered and left ... and why it left", comes with our engine
 build C7, in a file of its own, so the word log's reader never changes (our XC-383).
+
+---
+
+# ANSWERED 2026-12-03 (built and merged at wl-preproc `main` `7051ea2`) — the paradigms build: task codes 100-255, a calibration block by its code, and each run's task, paradigms, config and versions
+
+Written 2026-12-03 by the paradigms build's Task 10, after the fact. **wl-preproc read the ask in the design itself**
+(wl-xcon's `docs/superpowers/specs/2026-12-02-paradigms-design.md`, §3.2, §3.5, §5.9, §5.10 and §5.13.1, at `ec4315fc`),
+built it on its branch `feat/paradigms` and merged it to its `main` as `7051ea2` ("Merge feat/paradigms: task codes 1-7
+retired; each run's paradigm and config read, listed and published", 2026-12-03); its handover's section "2026-12-03:
+your paradigm asks (§5.13.1), built" says what it did, and its design is its own
+`docs/superpowers/specs/2026-12-03-paradigms-design.md`. **This section records the ask and wl-xcon's side as built**,
+each field checked against wl-xcon's `paradigms` branch at the commit that adds this section (the record's code is
+Task 8's, `60370c23`, unchanged since). The paradigms build's Task 8 checked the names and shapes it writes against
+wl-preproc's `wl_preproc/events/rigruns.py` at `e94e2c3` (`_PARADIGM_START`, `_PARADIGM_VERSIONS`, `_changed`), which is
+in `7051ea2`. Nothing here is open with wl-preproc except what its last subsection names.
+
+## The asks, and what wl-preproc built
+
+1. **`TaskTypeCode` 1-7 renumbered in place** (the PI's answer 5b). **Built**: 1-7 are retired (`contracts/events.py`,
+   `TaskTypeCode`'s docstring names each); the class mirrors only codes wl-xtasks allocates, none yet; `NO_TASK_CODE` is
+   0 and `TASK_CODES` is `range(100, 256)`; a code not mirrored is read and listed as its number, and a run is named by
+   the record's `task`, else by its code.
+2. **A calibration block by the gaze-calibration task's code**, not by the record's paradigm. **Built**:
+   `GAZE_CALIBRATION_TASK_CODE`, `None` until wl-xtasks allocates it (`schema/eye.py::is_calibration_block`), so until
+   then no block is a calibration block by its code; `CALIBRATION_START` and `CALIBRATION_END` (`TaskEvent` 258, 259)
+   mark calibration epochs inside any task, as before.
+3. **The new start-row and end-row fields read** (`events/rigruns.py`), each optional, and `task` as a declared name
+   where `task_file` is present. **Built**: a start row with `task_file` is the new form; its `task_code` is
+   cross-checked against the run's strobed `RUN_START` code, a difference a note in the NWB file; a malformed
+   `config_changed` is read as none and reported; a field the new form should carry but omits is read as null and
+   reported; a `paradigm_also_in` that is not a list of text is none, and said.
+4. **Carried in the landed-session listing.** **Built**: `ListedRun` (`docs/schemas/session_listing.json`) gains
+   `task_file`, `paradigm_home`, `paradigm_also_in`, `config`, `config_version`, `config_settings`,
+   `config_changed_at_start`, `config_changed_at_end`, `paradigm_versions` and `part_versions`, each defaulting to
+   null; `task`, `task_code` and `task_hash` stay. The names are the ones proposed, with `config_settings` added by
+   wl-preproc. The NWB file's runs table carries them too.
+
+## What wl-xcon writes
+
+**A run's start row** (`runs.jsonl`, `record.run_row("start", ...)`, written by `taskd.Session.run`):
+
+| Field | Value |
+|---|---|
+| `task` | **the task's declared name** (`Task.name`), or its file's stem for a task declaring none. Was the path given |
+| `task_file` | the path the run was given, as `task` held until now: under the rig service, `--tasks`' directory joined with the file name the console sent (`str(Path)`); under `wlx run`, the path on its command line. **Written on every new start row and on no older one**, so its presence marks the new form |
+| `task_code` | the code the run's `RUN_START` and each `BLOCK_START` carry (`Task.code`), 0 for a task declaring none |
+| `paradigm_home` | the home paradigm's name as the version that ran declared it (`Task.home`), or null for none |
+| `paradigm_also_in` | the also-in paradigms' names as declared (`Task.also_in`, in declared order), `[]` for none |
+| `config` | the config's name, or null for a run started on the task's own starting values |
+| `config_settings` | the config's settings as read at the start, `{setting: value}` (a number or a word), or null |
+| `config_changed` | `[{"name", "config", "run"}]`, sorted by `name`: each of the task's settings (`Task.params`) whose session-level starting value, as the row's `resolved` writes it, differs from the config's own value, else from the task's start; `config` that value, `run` the run's (null where a side holds none). Compared in the record's form (`canonical(..., every_field=True)`), so a config's `1` and a run's `1.0` are no change. A condition's or block's own per-trial values are not compared. **Null with no config**; `[]` when nothing differs |
+| `versions` | as before, `{"task": <content hash>, "allocation": <path>}`, plus `"config"`: the config's version (`"sha256:..."`) or null; `"paradigms"`: `{name: version or null}` for the home and each also-in, null where the rig could not read the paradigm's file (the run's `paradigm-unread` warning says why), `{}` for a task declaring none; and `"parts"`: `{name: version}` for every part the task's load read, a part only another part imported among them, `{}` for a task importing none |
+
+A run with no config writes exactly `"config": null`, `"config_settings": null`, `"config_changed": null` and
+`versions.config` null: null means "started from no config", never "unknown"; an older row has no `task_file` and
+simply lacks the fields.
+
+**A run's end row** gains **`config_changed`**, the same shape, compared at the run's values when it ended; null with no
+config. A value changed and changed back is not in it; every live move stays one row of `parameter_changes.jsonl`
+(`record.change`), which gains no field (its writers sit on the welfare-listed `Session.set`'s path; a change row joins
+its run's config through `run`).
+
+**Elsewhere**: each `trial_starts.jsonl` line's `task` is the declared name (the file's stem for none), as the session's
+levels key on it. `RUN_START` (`0x8006`) and `BLOCK_START` (`0x8002`) carry `task.code` as their second word where they
+carried `UNALLOCATED_TASK_CODE` (0); nothing else in either escape changed, and code 100 round-trips through
+`decode_stream` and `assemble` (wl-xcon's `tests/test_rig_names.py`).
+
+**Versions' forms**: a task's is `declarations.content_hash`, unchanged, a name, title, designer, design document, code or
+also-in moving none and a home moving it; a part's is `"sha256:"` and the hex digest of its file's bytes; a config's
+hashes `{"format": 1, "task", "settings"}` (a number as a float), a paradigm's `{"format": 1, "summary", "description",
+"knowledge", "design_considerations"}`, each JSON with sorted keys, no spaces, ASCII (ADR-0014).
+
+## What is left with wl-preproc
+
+- **The gaze-calibration task's code**, sent when wl-xtasks allocates it (its handover asked: "Please send the code when
+  it is allocated"); until then no block is a calibration block by its code. Our XC-618.
+- **Mirroring each code wl-xtasks allocates** in `TaskTypeCode`, the pop-out search's 100 first (at wl-xtasks' second
+  migration commit, the design §5.12); a code not mirrored is listed as its number meanwhile. Our XC-618.
+- **A real `runs.jsonl`** from a run of this build, which wl-preproc compares against its fixtures once our build lands
+  (its handover: "Any difference is a follow-up"). Our XC-619.

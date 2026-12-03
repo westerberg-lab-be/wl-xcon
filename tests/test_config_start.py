@@ -22,7 +22,7 @@ from pathlib import Path
 
 import pytest
 
-from test_rig_names import _declaring
+from test_rig_names import _declaring, _undeclaring
 from test_service import (
     BY, EIGHT_HOURS, TASK, VALUES, _open, _refused, _runs, _service, _start, _step,
 )
@@ -187,6 +187,8 @@ def test_a_task_declaring_no_name_offers_no_configs(tmp_path, monkeypatch):
     """A task declaring no name has no configs (§5.8), even with a folder named for its file's
     stem: none offered, none said, and a start naming one is refused, saying so, before `_start`."""
     service = _service(tmp_path)
+    path = service.tasks / TASK
+    path.write_text(_undeclaring(path.read_text(), "name"))
     _step(service, _open())
     _write(service, "standard", folder="fixation_detection")
 

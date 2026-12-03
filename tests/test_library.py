@@ -299,12 +299,22 @@ def test_declared_marks_a_name_that_is_not_a_literal(tmp_path):
 
 def test_declared_reads_every_task_file_here(tmp_path):
     """Every file in wl-xcon's `tasks/`, the non-task files among them (`rig.py`, the bounds files),
-    is read without raising (the plan's Ruling 4); the fixtures declare no name yet."""
+    is read without raising (the plan's Ruling 4): each of the five task fixtures declares its
+    file's stem and nothing else the parser reads (the plan's Task 10), and the non-task files
+    declare nothing."""
     files = sorted((ROOT / "tasks").glob("*.py"))
     assert len(files) >= 5
+    fixtures = 0
     for path in files:
         found = declared(path)
-        assert found.name is None and found.literal, path.name
+        assert found.literal, path.name
+        if "TASK = Task(" in path.read_text():
+            fixtures += 1
+            assert (found.name, found.code, found.home, found.also_in) == (
+                path.stem, None, None, None), path.name
+        else:
+            assert found.name is None, path.name
+    assert fixtures == 5
     assert declared(ROOT / "tasks" / "visual_search.py").code is None
 
 

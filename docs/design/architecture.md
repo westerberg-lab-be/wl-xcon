@@ -820,6 +820,47 @@ what it declares (`versions.task`), never its path (§4.4), the hash carrying th
 defaults were read at (`declarations.FORMAT`). The format is defined here, in wl-xcon (the PI,
 2026-10-11), and wl-xtasks writes its tasks in it.
 
+**Paradigm, task, config and parts, since the paradigms build (2026-12-03; the paradigms design,
+`docs/superpowers/specs/2026-12-02-paradigms-design.md`; ADR-0014).** The lab's library, wl-xtasks,
+is a chain of three levels with shared code beside them, each level a Python declaration
+(`wl_xcon/library.py`, Components above, holds every piece named here):
+- **A paradigm** (`library.Paradigm`, `paradigms/<name>.py`) groups tasks and holds what the lab
+  knows from them: a title, a summary, a description, its knowledge and design considerations,
+  each text that may cite `docs/references/library.bib`, and who designed it. It runs nothing, and
+  its version is its text's hash (`paradigm_version`).
+- **A task** (`task.Task`, `tasks/<file>.py`) declares, besides everything above, its identity:
+  a permanent `name`, a plain `title`, `designed_by`, `design_documents` (`"<repository>:<path>"`),
+  its own `code` (0, or 100-255, strobed in its run's `RUN_START` and every `BLOCK_START`), its
+  `home` paradigm and the paradigms it is `also_in`. **Six of these move no version**
+  (`declarations.IDENTITY`); **`home` moves it** (the PI's answer 13). Name and code are literals
+  in the `Task(...)` call, which the rig and CI read with the parser (`library.declared`), never
+  running the file.
+- **A config** (`library.Config`, `tasks/<task name>/<config name>.py`, a folder named by the
+  task's declared name, so a renamed task file keeps its configs) is a set of starting values for
+  the task's settings, with a title, a purpose and its designers. It adds or locks nothing, never
+  sets a bounded or welfare-capped setting, and a run may start from none. Its version is its
+  task's name and its settings, hashed (`config_version`).
+- **A part** (`parts/<name>.py`) is shared code any task imports (`from parts.<name> import ...`),
+  read from source through a load-scoped import at every load and never cached; its version is its
+  file's bytes (`part_version`), and a change to what it declares moves each importing task's
+  version, as its content changes.
+
+**Names are permanent and never reused**: one rule, `^[a-z][a-z0-9]*(_[a-z0-9]+)*$`, 2-48
+characters, for paradigms, tasks, configs and part stems, compared for duplicates as wl.works
+compares them (`library.normalise`: lowercase, spaces, `_` and `-` removed). The rig refuses only
+a duplicate task name or config name and a start naming a config it cannot read; a shared code
+(`task-code-shared`) and an unread paradigm (`paradigm-unread`) are warnings, an undeclared name is
+nothing, and a task declaring none is recorded by its file's stem. wl-xcon's five reference tasks
+are engine fixtures, not lab tasks: each declares its file's stem as its name and no home,
+paradigm or code (`tests/test_task_identity.py::test_reference_tasks_declare_their_stems`).
+**`wlx describe`** writes the library's index, `tasks/index.json`, which wl.works reads, and
+**`wlx describe --check`** is the library's CI (eight checks; Components above). **The run's
+record** names what ran: a start row's `task` is the declared name and `task_file` the path given
+(its presence marks the form), with `task_code`, `paradigm_home`, `paradigm_also_in`, `config`,
+`config_settings`, `config_changed` and `versions`' `config`, `paradigms` and `parts`; the end row
+gains `config_changed` (the record's shapes are in `docs/pending-wl-preproc-amendments.md`, their
+last section).
+
 **Hard limits and the layout at the values set, since the console settings build (2026-11-18).**
 Every bound a setting declares is a hard limit (the console settings design's §4; the PI,
 2026-11-16, "Hard limits only where impossible"): a value past one is refused, `past-limit`, live

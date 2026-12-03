@@ -16,6 +16,7 @@ import pytest
 
 from wl_xcon.cli import _load_task
 from wl_xcon.declarations import IDENTITY, content, content_hash
+from wl_xcon.library import declared
 from wl_xcon.task import NAME_MAX, NAME_MIN, NAME_RULE, After, On, Outcome, State, Task, Trial
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -102,6 +103,24 @@ def test_home_moves_the_hash():
 @pytest.mark.parametrize("name", sorted(HASHES_T0))
 def test_every_existing_tasks_hash_is_unchanged(name):
     assert content_hash(_load_task(ROOT / "tasks" / f"{name}.py")) == HASHES_T0[name]
+
+
+@pytest.mark.parametrize("name", sorted(HASHES_T0))
+def test_reference_tasks_declare_their_stems(name):
+    """**wl-xcon's five reference tasks are engine fixtures** (the lab's tasks are wl-xtasks'):
+    each declares its file's stem as its `name`, a literal the parser reads (the rig judges
+    duplicates by that read, Ruling 4), and no home, paradigm or code (the paradigms plan, Task
+    10). A name moves no hash, so each is still Task 0's (`.superpowers/paradigms/hashes-T0.json`,
+    held here as `HASHES_T0`)."""
+    path = ROOT / "tasks" / f"{name}.py"
+    fixtures = {p.stem for p in (ROOT / "tasks").glob("*.py") if "TASK = Task(" in p.read_text()}
+    assert fixtures == set(HASHES_T0)
+    task = _load_task(path)
+    assert task.name == name
+    assert (task.home, task.also_in, task.code) == ("", (), 0)
+    read = declared(path)
+    assert (read.name, read.literal, read.home, read.code) == (name, True, None, None)
+    assert content_hash(task) == HASHES_T0[name]
 
 
 def test_the_popouts_hash_is_unchanged_while_its_files_are_task_0s():

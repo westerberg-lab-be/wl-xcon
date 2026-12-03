@@ -4,6 +4,7 @@ name does not start with `test_`."""
 
 from __future__ import annotations
 
+import re
 import time
 from datetime import date, datetime
 from pathlib import Path
@@ -15,6 +16,27 @@ from wl_xcon.dio import Simulated as Card
 from wl_xcon.photometry import SRGB
 from wl_xcon.taskd import Session, SessionSpec
 from wl_xcon.welfare import Deployment, Simulated as Pump
+
+
+def undeclaring(text: str, *keys: str) -> str:
+    """`text` with each of `keys` taken out of its `TASK = Task(...)` call, where the call gives it
+    on a line of its own (`    <key>=<value>,`): a fixture made to declare nothing."""
+    if not keys:
+        return text
+    start = text.index("TASK = Task(")
+    end = text.index("\n)", start)
+    given = "|".join(re.escape(key) for key in keys)
+    call = re.sub(rf"\n    (?:{given})=[^\n]*,(?=\n)", "", text[start:end])
+    return text[:start] + call + text[end:]
+
+
+def fixture_text(stem: str) -> str:
+    """wl-xcon's reference task `tasks/<stem>.py` as text, **its declared `name` taken out**: each
+    fixture declares its file's stem (the paradigms plan, Task 10), and a variant written as another
+    file beside a copy of it is another task, which may not declare the same name (the rig refuses
+    a duplicate). Undeclared, a variant is recorded by its own file's stem, as every task was
+    before the fixtures were named."""
+    return undeclaring(Path(f"tasks/{stem}.py").read_text(), "name")
 
 #: The wall these sessions read: this host's clock when the module loaded, so a time
 #: typed from it (`typed`) names the same instant on this host's calendar.
@@ -89,7 +111,7 @@ def whole_point_task(folder: Path) -> Path:
     -- the layout at the values, since the reference task declares no window range) and a fixation break its target could overlap. Until XC-156 was fixed `check()` raised
     `TypeError` on it (the overlap test unpacked the window's place as a pair); now it loads, is
     checked to the end, and warns that the two windows can overlap."""
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     for old, new in (
         ('            "target",\n            at=(P("target_x"), P("target_y")),',
          '            "target",\n            at=P("target_point"),'),
@@ -117,7 +139,7 @@ def grouped_task(folder: Path) -> Path:
     group, `Holds`, read as a sentence, and a fraction `hit_bar` its box shows as a percent, with a
     plain name. Engine test material, run only in the simulator: the pop-out search's own groups
     and percents are declared with the PI in wl-xtasks."""
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     old = '        Param("fix_hold", unit="s", low=0.0, high=10.0, start=0.3, why=HOLD_WHY_10),'
     assert text.count(old) == 1, old
     text = text.replace(old, old + (
@@ -138,7 +160,7 @@ def malformed_task(folder: Path) -> Path:
     `Param` does not check its fields and `check()` never compares a bound, so it loads
     and passes its checks -- and a starting value held against that bound raised
     `TypeError` out of the pre-flight (the b3a-1 final review, Important 1)."""
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     old = 'Param("fix_hold", unit="s", low=0.0, high=10.0, start=0.3, why=HOLD_WHY_10),'
     assert text.count(old) == 1, old
     path = Path(folder) / "malformed.py"
@@ -154,7 +176,7 @@ def head_free_task(folder: Path) -> Path:
     (`head-not-fixed`, a warning since the PI's ruling of 2026-10-11); a test whose subject is one
     of those deployments, or a run of a session that keeps no head fixed between its runs, runs
     this copy instead, meeting no such warning; it differs from the reference task in that alone."""
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     old = "    needs_fixed_head=True,\n"
     assert text.count(old) == 1, old
     path = Path(folder) / "head_free.py"
@@ -168,7 +190,7 @@ def polar_task(folder: Path, *, name: str = "polar") -> Path:
     choices are polar positions -- 8° out to the right and 8° out at 45° (`task.Polar`; the PI,
     2026-10-19, "Polar first, x-y allowed") -- written into `folder` as `NAME.py`. Engine test
     material, run only in the simulator: no reference task has such a setting."""
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     for old, new in (
         ('"target", at=(P("target_x"), P("target_y")), looks=P("target_appearance")',
          '"target", at=P("target_pos"), looks=P("target_appearance")'),
@@ -202,7 +224,7 @@ def planned_task(folder: Path, plans: str = "{}", *, name: str = "planned",
     dict, each free to name `detection`, its one trial structure, and every word of the plan
     vocabulary. Engine test material, run only in the simulator: no reference task declares a
     plan, since real plans are set with the PI in wl-xtasks."""
-    text = Path("tasks/fixation_detection.py").read_text() + (
+    text = fixture_text("fixation_detection") + (
         "\n\nimport dataclasses as _dataclasses\n"
         "from wl_xcon.task import (\n"
         "    NO_LIMIT, SPENT, Balanced, Block, ByCriterion, Condition, Constrained, Cyclic,\n"
@@ -226,7 +248,7 @@ def varied_task(folder: Path, *, draws: str = "{}", plans: str = "{}", name: str
     for a value. Engine test material, run only in the simulator: no reference task draws, makes
     conditions from factors or plays a designed order, since real ones are set with the PI in
     wl-xtasks."""
-    text = Path("tasks/fixation_detection.py").read_text() + (
+    text = fixture_text("fixation_detection") + (
         "\n\nimport dataclasses as _dataclasses\n"
         "from wl_xcon.task import (\n"
         "    BY_CONDITIONS, FRESH, NO_LIMIT, SAME, SPENT, Balanced, Block, ByCriterion,\n"
@@ -252,7 +274,7 @@ def stimuli_task(folder: Path, *, name: str = "stimuli") -> Path:
     shown stimulus was, on its trial's row). Engine test material, run only in the simulator;
     (20°, 20°) is past direct view's 19.1° up at 57 cm, so the tests that run it view the panel
     from nearer."""
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     shade = "color=Gray(P(\"fix_luminance\"))"
     for old, new in (
         ("from wl_xcon.task import (", "from wl_xcon.task import (\n    Array,\n    Polar,\n    Update,"),
@@ -282,7 +304,7 @@ def cue_task(folder: Path, *, name: str = "cue") -> Path:
     a run that gives none would leave it without a value, and is refused before it starts (XC-415;
     the PI, 2026-10-30, "Refuse to start"); no window is on the cue (the review of XC-399, I1, its
     probe). Engine test material, run only in the simulator."""
-    text = Path("tasks/fixation_detection.py").read_text()
+    text = fixture_text("fixation_detection")
     for old, new in (
         ("from wl_xcon.task import (", "from wl_xcon.task import (\n    Polar,"),
         ("\ndetection = Trial(\n",
@@ -315,7 +337,7 @@ def cued_task(folder: Path, *, name: str = "cued") -> Path:
     plain run never plays `cued`. Its plans: `cueing`, whose condition playing `cued` sets
     `cue_pos`, and `unset`, whose does not. Written into `folder` as `NAME.py` (the review of
     XC-415's fix, I1, its input). Engine test material, run only in the simulator."""
-    text = Path("tasks/fixation_detection.py").read_text() + '''
+    text = fixture_text("fixation_detection") + '''
 import dataclasses as _d
 from wl_xcon.task import Polar, Show, Stimulus, Disc, Param, Block, Condition, Plan, Meaning, NOT_DIFFICULTY, STIMULUS
 from wl_xcon.photometry import Gray
@@ -359,7 +381,7 @@ def search_by_choices(folder: Path, setting: str) -> Path:
         "array_eccentricity": ('Param("array_eccentricity", unit="deg", low=0.0, start=8.0)',
                                'Param("array_eccentricity", unit="deg", choices=(6.0, 8.0))'),
     }[setting]
-    text = Path("tasks/visual_search.py").read_text()
+    text = fixture_text("visual_search")
     assert text.count(old) == 1, old
     path = Path(folder) / "search.py"
     path.parent.mkdir(parents=True, exist_ok=True)

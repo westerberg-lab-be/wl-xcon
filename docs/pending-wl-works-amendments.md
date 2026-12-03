@@ -39,7 +39,12 @@ proposed, `session_kind` accepted, `task` its own key, `subject` the animal ID a
 rig's appendix to copy, under "Our reply (2026-11-21)", at the end.
 
 **And one told 2026-12-01 (XC-564)**: the `stranded` display reading's words, changed on the PI's answer of
-2026-11-29, under "The stranded line", at the end.
+2026-11-29, under "The stranded line", second from the end.
+
+**And the paradigms build's asks, written 2026-12-03** (most told by message that day): the library's index
+`tasks/index.json` field by field, a paradigm page and config rows, each run shown under the home it recorded,
+`taskForRun` matching the declared name now in a run's `task`, the name rule ruled, `/health`'s `task` reading as
+the declared name (XC-624), and a part's page not asked (XC-622); under "the paradigms build", at the end.
 
 **Both build on a document that is itself proposed, not agreed.**
 `wl-preproc/docs/ops/lab-host-protocol.md` says so in its own opening line: it is written
@@ -792,7 +797,8 @@ approved by the PI 2026-11-21).
   > **Changed by the paradigms build, 2026-12-03 (its Task 8; the design §5.9, "`/health`'s task reading shows
   > it"):** the value is the running task's **declared name** (the name rule's, as `task_type.key` and a run
   > record's `task` hold it), or its file's stem for a task declaring none, still `no run yet` before the first
-  > run. To be told with the build's other wl.works asks (XC-616).
+  > run. Told by message 2026-12-03, and written with the build's other wl.works asks under "the paradigms
+  > build", at the end.
 - **`subject` is the animal ID, and the Nickname is never sent.** On the PI's ruling of 2026-11-21, an animal has
   two names: the animal ID, at most 8 lowercase letters or digits, which is element-animal's `subject`,
   wl-preproc's subject and wl.works' `rigName`, derived on the rig from the animal's folder name lowercased; and a
@@ -826,3 +832,130 @@ amendment of 2026-12-01). Nothing is asked.
 - **Unchanged**: an animal whose folder is already its ID (`2027-01-14_02 · nala · return not recorded`), a record that
   cannot be read (`<session> · record unreadable · return not recorded`), the ` · ` between several entries, the
   verdict, the featured reading, the `state` reading and the five contract keys.
+
+---
+
+# OPEN — the paradigms build: the library's index, a run's task by its declared name, and what each run ran under (2026-12-03)
+
+Written 2026-12-03 by wl-xcon's paradigms build (Task 10), from its design
+([`superpowers/specs/2026-12-02-paradigms-design.md`](superpowers/specs/2026-12-02-paradigms-design.md) §5.5, §5.9,
+§5.11 and §5.13.2, approved by the PI 2026-12-02) and from what the build wrote, each field checked against wl-xcon's
+`wl_xcon/library.py` and `wl_xcon/taskd.py` on the branch `paradigms` at the commit that adds this section. **wl.works
+has designed its side** in its paradigm-pages design (`docs/superpowers/specs/2026-12-03-paradigm-pages-design.md`,
+approved by the PI 2026-12-03; read at its `main` `22232593`): stage 18d-1 reads the index, 18d-2 a run's recorded
+fields, 18d-3 the drawings. **Most of what follows wl.works already has from messages**, each said under "Told" below
+with its day; this section is the written record, and the place to check a shape against.
+
+## The asks (the design §5.13.2)
+
+1. **Read the new index**, `tasks/index.json` in wl-xtasks (its shape below): `paradigms`; per task `paradigm {home,
+   alsoIn}`, `configs`, `parts`, `file`; `designing`; `retired`; `leftOut`; `schema` 1. **Publish its JSON Schema**
+   (task-pages spec §2). wl.works' 18d-1; our XC-621.
+2. **A paradigm page** listing its tasks, home and also-in (the PI's answer 7), and **config rows with their status**
+   on a task's page, status derived (the design §5.11: built, its file on wl-xtasks' `main`; designing, a
+   `designing.py` entry; retired, listed once and its file gone; a retired name kept for good). wl.works' 18d-1; our
+   XC-621.
+3. **Read the run fields wl-preproc's listing carries** (`ListedRun`'s `task_file`, `paradigm_home`,
+   `paradigm_also_in`, `config`, `config_version`, `config_settings`, `config_changed_at_start`,
+   `config_changed_at_end`, `paradigm_versions`, `part_versions`; merged at wl-preproc `main` `7051ea2`, 2026-12-03),
+   and **show each run under its recorded `paradigm_home`** and also-in, never under its task's current home (the
+   PI's answer 13). wl.works' 18d-2; our XC-623.
+4. **`taskForRun`** (`src/features/recording/decide.ts`) now finds the task's declared name in a run's `task`, so it
+   matches `task_type.key`; a run recorded before this build has a path there and no `task_file`. Our XC-623.
+5. **The name rule is ruled** (the PI's answer 11): `words.ts`' "PROPOSED" note on `TASK_KEY_RE` becomes the PI's, for
+   paradigm and config names too. wl.works changes it in 18d-1 (its design §11); our XC-621.
+6. **Information**: wl-xtasks is public (its `wl.yaml`), so no token is needed to read the index (task-pages spec §4.2,
+   as amended).
+7. **A rig's `/health` `task` reading is the running task's declared name**, its file's stem for a task declaring none,
+   still `no run yet` before a session's first run; no longer the task file's path (the dated note under "Our reply
+   (2026-11-21)" above). The rig's appendix, `docs/ops/lab-host-protocol-rig.md`, says so in its `task` row: copy it
+   again as Appendix B when this build merges to wl-xcon's `main`. `task` stays a contract key that attaches nothing.
+   Our XC-624.
+
+**Not asked: a page for a part.** A part (`parts/<name>.py`) has no page and no declared name, its file's stem its name
+(the design §9, call 2), and the index lists each task's parts only as `[{name, version}]`; wl.works' design lists
+"Pages for parts" among its non-goals. A part whose own page wl.works shows was deferred by the design (§6) and is our
+XC-622, to be asked if the PI wants it.
+
+## Told already (all by message, 2026-12-03)
+
+- **The index's shapes as built at `a7226568`** (the build's Task 4), which wl.works read from the diff and recorded in
+  its paradigm-pages design §11 ("AMENDED 2026-12-03: `wlx describe` is built", its commit `647b6b41`): `settings`,
+  `eventCodes`, `structure`, references with their LaTeX kept, `summary` the docstring's first paragraph, `home` `""`
+  for none, `taskCode` absent when unallocated, config settings as floats.
+- **`leftOut`**, wl.works' ask in its review of `a7226568`, agreed the same day (its commit `5549b4ad`) and built at
+  `ee199bc3` (Task 5): a top-level list of the lines of each file that did not load, always present, `[]` when clean;
+  `wlx describe --check` fails while it is not empty, and `wlx describe` still writes the file, so wl.works' refusal of
+  such an index is the guard.
+- **Carried-forward entries** (the same review's retired fix, Task 5): a task, paradigm or config whose file did not
+  load keeps its earlier live entry unchanged in the new index (found by the name the parser reads in the file, else
+  by its `file`), so a load failure never retires a name; a name really gone is retired as before.
+- **A retired task's `taskCode`** (Task 5): a retired task's entry is `{level, name, taskCode}` when it held a code, so
+  a code stays known, and refused for reuse, after its task is retired.
+- **`/health`'s `task` as the declared name** (Task 8; item 7 above; our XC-616, which this section closes, its
+  appendix's copy now XC-624).
+- **Each offered config setting's label, unit, low, high and step** (Task 9's ruling, `3493395c`): these travel on the
+  rig's own telemetry to its console page (`link.ConfigRow.params`, schema 27), **not in the index**; wl.works reads
+  nothing of them. The index's config entries carry `settings` as values only, and a task's `settings` carry each
+  setting's `label`, `unit`, `low` and `high` already.
+
+## The index as built
+
+`wlx describe LIBRARY --references BIB [--allocation PATH] [--against INDEX]` writes `LIBRARY/tasks/index.json`
+(`library.describe`, `index_text`): JSON with sorted keys, a two-space indent, ASCII only (`ensure_ascii`) and one final
+newline; no timestamp and no path on the machine that wrote it, so two writes of one library are the same bytes.
+wl-xtasks' CI runs `wlx describe LIBRARY --check`, which fails unless the committed file is exactly what `describe`
+writes now, among its eight checks.
+
+**Top level**: `schema` (1), `paradigms`, `tasks`, `designing`, `retired`, `leftOut`.
+
+**A paradigm** (`paradigms/<name>.py`, sorted by name): `name`, `title`, `summary`, `description`, `knowledge`,
+`designConsiderations`, `references`, `designedBy` (declared order), `designDocuments`, `version`, `file`. Its
+`references` are those its summary, description, knowledge and design considerations cite; its version is
+`"sha256:"` over `{"format": 1, "summary", "description", "knowledge", "design_considerations"}`.
+
+**A task** (each `tasks/*.py` making a `Task(...)` call; sorted by `name`, then `file`):
+- `name`, `title`; `summary` (the module docstring's first paragraph on one line) and `description` (the paragraphs
+  after it); `references` (those the docstring cites); `designedBy` (declared order);
+- `designDocuments`: `[{repository, path}]`, each `"<repository>:<path>"` split at its first colon, declared order;
+- `paradigm`: `{home, alsoIn}`, `home` `""` when undeclared, `alsoIn` sorted;
+- `version` (the content hash, `declarations.content_hash`); `taskCode` (100-255; **absent when 0**);
+- `review`: `render_task`'s text, as `wlx review` prints it without the final newline;
+- `settings`: in the console's order (`Task.params`), each `{name, label, help, unit, start, low, high, choices}`,
+  `start` and each choice in the record's form (a polar place `{eccentricity, direction, x, y}`, an appearance its full
+  form), `low` and `high` a finite number or `null`;
+- `eventCodes`: `[{code, name, structure, state}]`, one per `Mark` a structure's state strobes, `name` the
+  allocation's name for the code or `""`, sorted by code, then structure, then state;
+- `structure`: `{default, structures: {<name>: {start, states: [{name, unbounded, transitions: [{when, to | outcome}]}]}}}`,
+  states and transitions in declared order, `when` as the review says the guard, `to` a state or `outcome` an
+  `Outcome`'s value;
+- `allocation`: `"provisional"` when no `--allocation` is given, else `"sha256:"` over what it allocates, never a path;
+- `file`: the file, relative to the library's root, POSIX;
+- `parts`: `[{name, version}]`, sorted, every part the task's load read (one only another part imported among them),
+  a part's version `"sha256:"` over its file's bytes;
+- `configs`: each config in `tasks/<task name>/` that loads, sorted by name, `{name, title, designedBy, purpose,
+  references, version, file, settings}`, `references` those its purpose and module docstring cite, `settings`
+  `{setting: value}`, a number written as a float as the run receives it, `version` `"sha256:"` over `{"format": 1,
+  "task", "settings"}`.
+
+**A reference** (each list sorted by key): `{key, authors, year, title, venue, bibtex}` and `doi` only when the entry
+has one; `authors` a list of names as BibTeX writes them, `year` text, `venue` the first of `journal`, `booktitle`,
+`institution`, `publisher`, `howpublished`, else `""`; every field as `docs/references/library.bib` writes it, LaTeX
+braces and accents kept, and `bibtex` the entry's own text.
+
+**A designing entry** (`designing.py`'s `DESIGNING`, sorted by name, level, task): `{level, name, title, designedBy,
+designDocuments}`, plus `task` for a config, `home` for every task (`""` when none) and `alsoIn` for a task only when
+non-empty, sorted.
+
+**A retired entry** (sorted by name, level, task): `{level, name}`, plus `task` for a config and `taskCode` for a task
+that held one. It carries every entry of the earlier index's `retired` (`--against`), for good, and adds each name the
+earlier index listed live that this one does not; a config goes with its task. With no earlier index it is `[]`.
+
+**`leftOut`**: the sorted lines, one per task, config, paradigm or `designing.py` that did not load (a part that did not
+load shows as its task's line), each led by the file relative to the root; `[]` when every file loaded.
+
+**Where ours differs from wl.works' task-pages spec §2** (ours followed, each told with the shapes above): `settings`,
+`eventCodes` and `structure` have the shapes above, which that spec left open; `summary` is the docstring's first
+paragraph and `description` the rest, not its first line and the whole; references keep their LaTeX with `authors` a
+list and `year` text; `allocation` is a content hash or `"provisional"`; `home` is `""` when undeclared, never absent;
+`retired` is published although wl.works derives retirement itself.

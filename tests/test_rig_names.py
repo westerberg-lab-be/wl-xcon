@@ -24,6 +24,7 @@ from pathlib import Path
 import pytest
 
 from _rig import DIRECT
+from _sessions import undeclaring as _undeclaring
 from test_service import BY, TASK, VALUES, _open, _service, _step
 from test_taskd import ONE_STATE_TASK, _contract, _plan, _service_session, their_assemble, their_events
 from wl_xcon import preflight
@@ -64,11 +65,15 @@ def _rewrite(path: Path, old: str, new: str) -> None:
 
 def _declaring(text: str, **keywords) -> str:
     """`text` with `keywords` added, as literals, to its `TASK = Task(...)` call, before its
-    closing parenthesis, so the parser reads them as it reads any declared keyword."""
+    closing parenthesis, so the parser reads them as it reads any declared keyword. A keyword the
+    call already gives on a line of its own is replaced, never repeated: wl-xcon's own fixtures
+    declare their `name` (the paradigms plan, Task 10)."""
+    text = _undeclaring(text, *keywords)
     start = text.index("TASK = Task(")
     end = text.index("\n)", start)
     added = "".join(f"    {key}={_literal(value)},\n" for key, value in keywords.items())
     return text[:end + 1] + added + text[end + 1:]
+
 
 
 def _literal(value: object) -> str:
