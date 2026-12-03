@@ -104,8 +104,14 @@ on the machine that wrote it, so two writes are the same bytes. Citation keys in
 docstring, a paradigm's text and a config's purpose and docstring resolve from wl-xcon's
 `docs/references/library.bib` (`read_bib`, held to `tools/check_references.py`'s parser; `cited`,
 to `tests/test_references.py`'s reading), each with its key and its entry's raw BibTeX; a key the
-library does not hold, and a file that does not load, is left out and said as one line. Between
-runs, never in a trial. **Not welfare-critical**: nothing it returns reaches reward, the session's
+library does not hold, and a file that does not load, is left out and said as one line, the file in
+the index's `leftOut` (wl.works refuses an index whose `leftOut` is not empty), its earlier entry
+carried forward so a load failure never retires its name. **It checks the library (§5.6; Task 5)**:
+`wlx describe LIBRARY --check` writes nothing and fails on `check_index`'s eight checks (the index
+not current; names, citation keys among them; a task's paradigms; configs, each run through the
+pre-flight's starting values item for the plain run and each plan; codes; history; designing;
+imports, read by the parser), one line per failure led by its check's number. Between runs, never
+in a trial. **Not welfare-critical**: nothing it returns reaches reward, the session's
 clocks or stimulation.
 
 **`wl_xcon/drawings.py` describes a task for the console's setting drawings** (the setting drawings

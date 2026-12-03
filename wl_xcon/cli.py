@@ -142,16 +142,21 @@ def _load_task(path: Path) -> Task:
 
 
 def _describe(args) -> int:
-    """**`wlx describe LIBRARY --references BIB [--allocation PATH] [--against INDEX]`** (the
-    paradigms design §5.5; its plan's Task 4 and Ruling 10): writes `LIBRARY/tasks/index.json`,
+    """**`wlx describe LIBRARY [--check] --references BIB [--allocation PATH] [--against INDEX]`**
+    (the paradigms design §5.5; its plan's Task 4 and Ruling 10): writes `LIBRARY/tasks/index.json`,
     the index wl.works reads, and says where. What it could not describe (a file that does not
     load, a citation key the references do not hold) is left out of the index and printed, one
     line each, to stderr, and the command exits 1, the index written all the same so the rest of
     it can be read. A library with no `tasks/`, a references file that is not there or not the
-    lab's format, an earlier index that is not there or not JSON, are each one sentence."""
+    lab's format, an earlier index that is not there or not JSON, are each one sentence.
+
+    **With `--check`** (§5.6; the plan's Task 5), wl-xtasks' CI: it builds the same index in memory,
+    **writes nothing**, and prints one line per failure of the library's eight checks
+    (`library.check_index`) against the committed index and the earlier one, exiting 1 with any,
+    else 0."""
     import json
 
-    from wl_xcon.library import INDEX_PATH, BibMalformed, describe, write_index
+    from wl_xcon.library import INDEX_PATH, BibMalformed, check_index, describe, write_index
 
     library = args.library
     if not (library / "tasks").is_dir():
@@ -177,6 +182,22 @@ def _describe(args) -> int:
     except BibMalformed as malformed:
         raise SystemExit(f"refused: --references {_printable(str(args.references))}: "
                          f"{malformed}") from malformed
+    if args.check:
+        committed = library / INDEX_PATH
+        try:
+            text = committed.read_bytes().decode("utf-8") if committed.is_file() else None
+        except (OSError, UnicodeDecodeError):
+            # Not the index `describe` writes, which is ASCII: check 1 says so.
+            text = ""
+        failures = check_index(library, index, text, earlier, problems=problems)
+        for line in failures:
+            print(_printable(line))
+        if failures:
+            print(f"{len(failures)} failure(s) of the library's checks: each line above, led by "
+                  f"its check's number (the paradigms design §5.6)", file=sys.stderr)
+            return 1
+        print(f"every check passes: {_printable(str(committed))}")
+        return 0
     written = write_index(library, index)
     print(f"wrote {_printable(str(written))}")
     for line in problems:
@@ -1457,6 +1478,11 @@ def main(argv: list[str] | None = None) -> int:
     )
     describer.add_argument("library", type=Path,
                            help="the library's root: the folder holding tasks/, as wl-xtasks")
+    describer.add_argument(
+        "--check", action="store_true",
+        help="write nothing; run the library's eight checks against the committed index and "
+        "the earlier one, one line per failure, exiting 1 with any",
+    )
     describer.add_argument(
         "--references", type=Path, required=True, metavar="BIB",
         help="the reference library citation keys resolve from: wl-xcon's "

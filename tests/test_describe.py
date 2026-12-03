@@ -194,7 +194,7 @@ def _by_name(entries: list, name: str) -> dict:
     return found[0]
 
 
-TOP = {"schema", "paradigms", "tasks", "designing", "retired"}
+TOP = {"schema", "paradigms", "tasks", "designing", "retired", "leftOut"}
 TASK_KEYS = {"name", "title", "summary", "description", "references", "designedBy",
              "designDocuments", "paradigm", "version", "taskCode", "review", "settings",
              "eventCodes", "structure", "allocation", "file", "parts", "configs"}
@@ -641,7 +641,8 @@ def test_a_task_gone_takes_its_configs_into_retired(lib, bib):
     (lib / "tasks" / "one.py").unlink()
     retired = _index(lib, bib, earlier=earlier)["retired"]
     assert {"level": "config", "name": "standard", "task": "one"} in retired
-    assert {"level": "task", "name": "one"} in retired
+    # With the code it held, so check 5 can refuse the code to a later task (Task 5).
+    assert {"level": "task", "name": "one", "taskCode": 101} in retired
 
 
 def test_a_file_that_does_not_load_is_one_problem_line(lib, bib):

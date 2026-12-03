@@ -30,7 +30,11 @@ configs a rig offers for a task and the ones it refuses at a start.
 wl.works reads, and `index_text` writes it byte-exact (sorted keys, lists sorted by name, no
 timestamp, no path on this machine). Citation keys resolve from the lab's reference library
 (`read_bib`, `cited`), each with its entry's raw BibTeX; what cannot be described is left out and
-said as one line, never raised.
+said as one line, never raised, a file that did not load in the index's `leftOut`, its earlier
+entry carried so a load failure retires no name.
+
+**The checks** (§5.6): `check_index`, which `wlx describe --check` runs in wl-xtasks' CI, fails the
+library on eight checks, one line per failure led by its check's number and naming the file.
 
 Between runs, at load, at a pre-flight, at a run's start or end, or once per housekeeping pass;
 never in a frame or a trial. **Not welfare-critical**: nothing here reaches reward, the session's
@@ -43,10 +47,12 @@ from __future__ import annotations
 
 import ast
 import builtins
+import copy
 import hashlib
 import json
 import math
 import re
+import sys
 import types
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -59,8 +65,8 @@ from wl_xcon.task import NAME_MAX, NAME_MIN, NAME_RULE, Task, _breaks_name_rule,
 __all__ = [
     "INDEX_PATH", "INDEX_SCHEMA", "LEVELS", "NAME_MAX", "NAME_MIN", "NAME_RULE",
     "PROVISIONAL_ALLOCATION", "BibMalformed", "Config", "Declared", "Designing", "LoadedTask",
-    "Paradigm", "PartFailed", "cited", "config_version", "declared", "describe", "index_text",
-    "library_root", "load_config", "load_designing", "load_paradigm", "normalise",
+    "Paradigm", "PartFailed", "check_index", "cited", "config_version", "declared", "describe",
+    "index_text", "library_root", "load_config", "load_designing", "load_paradigm", "normalise",
     "offered_configs", "paradigm_version", "part_version", "read_bib", "resolved_reference",
     "run_scoped", "scoped_import", "valid_name", "write_index",
 ]
@@ -861,6 +867,13 @@ class _Problems:
     def __init__(self, bib: dict[str, dict]) -> None:
         self.bib = bib
         self.lines: list[str] = []
+        #: Each file that did not load, to its line: the index's `leftOut`.
+        self.left_out: dict[str, str] = {}
+
+    def left(self, file: str, line: str) -> None:
+        """`file` did not load, for the reason `line` says: left out of the index, and said."""
+        self.left_out[file] = line
+        self.lines.append(line)
 
     def references(self, file: str, texts: list[tuple[str, str]]) -> list[dict]:
         """The references `texts` (each a field's name and its text) cite, resolved, sorted by
@@ -1002,7 +1015,7 @@ def _paradigm_entry(root: Path, path: Path, problems: _Problems) -> dict | None:
     try:
         paradigm = load_paradigm(path)
     except SystemExit as stopped:
-        problems.lines.append(_said(stopped, path, file))
+        problems.left(file, _said(stopped, path, file))
         return None
     return {
         "name": paradigm.name, "title": paradigm.title, "summary": paradigm.summary,
@@ -1030,7 +1043,7 @@ def _config_entries(root: Path, task_name: str, problems: _Problems) -> list[dic
             config = load_config(root, task_name, path.stem)
             docstring = _docstring(path)
         except SystemExit as stopped:
-            problems.lines.append(_said(stopped, path, file))
+            problems.left(file, _said(stopped, path, file))
             continue
         entries.append({
             "name": config.name, "title": config.title,
@@ -1060,17 +1073,24 @@ def _task_entry(root: Path, path: Path, allocation, allocation_name: str,
             return None
         loaded = cli._load_task_parts(path)
         task = loaded.task
-        version = content_hash(task)
         docstring = _docstring(path)
     except SyntaxError as unparsed:
-        problems.lines.append(f"{file}: it does not parse: {unparsed.msg} (line "
-                              f"{unparsed.lineno})")
+        problems.left(file, f"{file}: it does not parse: {unparsed.msg} (line "
+                            f"{unparsed.lineno})")
         return None
     except SystemExit as stopped:
-        problems.lines.append(_said(stopped, path, file))
+        problems.left(file, _said(stopped, path, file))
         return None
+    except Exception as broken:  # noqa: BLE001 -- a task file is code; as `preflight.task` says it
+        # A task file that raises as it runs, a `Task` refusing its own shape among them (Task 5
+        # found these raised out of `describe`).
+        problems.left(file, _said(SystemExit(f"it did not load: {type(broken).__name__}: "
+                                             f"{broken}"), path, file))
+        return None
+    try:
+        version = content_hash(task)
     except (TypeError, ValueError) as unhashed:
-        problems.lines.append(f"{file}: its content cannot be hashed: {unhashed}")
+        problems.left(file, f"{file}: its content cannot be hashed: {unhashed}")
         return None
     summary, description = _summary_and_description(docstring)
     entry = {
@@ -1109,14 +1129,23 @@ def _designing_entry(entry: Designing) -> dict:
 
 
 def _live(index: dict) -> list[dict]:
-    """Every name `index` lists live, as a `retired` entry would name it."""
+    """Every name `index` lists live, as a `retired` entry would name it: a task's with the code it
+    holds, so a code stays known once its task is retired (check 5)."""
     named: list[dict] = [{"level": "paradigm", "name": p.get("name", "")}
                          for p in index.get("paradigms", ())]
     for task in index.get("tasks", ()):
-        named.append({"level": "task", "name": task.get("name", "")})
+        entry = {"level": "task", "name": task.get("name", "")}
+        if task.get("taskCode"):
+            entry["taskCode"] = task["taskCode"]
+        named.append(entry)
         named.extend({"level": "config", "name": config.get("name", ""),
                       "task": task.get("name", "")} for config in task.get("configs", ()))
     return [entry for entry in named if entry["name"]]
+
+
+def _identity(entry: dict) -> tuple:
+    """What names an entry at its level: its level, its name and, for a config, its task."""
+    return entry.get("level", ""), entry.get("name", ""), entry.get("task", "")
 
 
 def _order(entry: dict) -> tuple:
@@ -1124,17 +1153,69 @@ def _order(entry: dict) -> tuple:
 
 
 def _retired(earlier: dict | None, index: dict) -> list[dict]:
-    """The earlier index's `retired`, each entry kept, and each name it listed live that this one
-    does not: `{level, name}`, a config's `task` beside, each once, by name."""
+    """The earlier index's `retired`, each entry kept for good (a retired name is never reused,
+    check 2), and each name it listed live that this one does not: `{level, name}`, a config's
+    `task` and a task's `taskCode` beside, each once, by name. A name whose file did not load is
+    listed live still (`_carried`), so a load failure never retires it."""
     if not earlier:
         return []
-    live = _live(index)
-    kept: list[dict] = []
-    for entry in [*earlier.get("retired", ()), *_live(earlier)]:
-        entry = {key: entry[key] for key in ("level", "name", "task") if key in entry}
-        if entry not in kept and (entry in earlier.get("retired", ()) or entry not in live):
-            kept.append(entry)
-    return sorted(kept, key=_order)
+    live = {_identity(entry) for entry in _live(index)}
+    kept: dict[tuple, dict] = {}
+    for entry in earlier.get("retired", ()):
+        kept.setdefault(_identity(entry), {key: entry[key] for key in
+                                           ("level", "name", "task", "taskCode") if key in entry})
+    for entry in _live(earlier):
+        if _identity(entry) not in live:
+            kept.setdefault(_identity(entry), entry)
+    return sorted(kept.values(), key=_order)
+
+
+def _named(earlier_entries, name: str | None, file: str) -> dict | None:
+    """The earlier entry `name` names, else the one at `file`, or `None`."""
+    for key, value in (("name", name), ("file", file)):
+        found = [entry for entry in earlier_entries if value and entry.get(key) == value]
+        if found:
+            return copy.deepcopy(found[0])
+    return None
+
+
+def _carried(root: Path, earlier: dict | None, index: dict, left_out: dict[str, str]) -> None:
+    """**A file that did not load keeps its place** (wl.works' review of Task 4, ruled
+    2026-12-03): the earlier index's live entry for it, found by the name the parser reads in the
+    file (`declared`) or, where the parser cannot read one, by its file, is carried into `index`
+    unchanged, so no name is retired, or lost, for a load failure: the file is in `leftOut`, which
+    wl.works refuses and `--check` fails, until it loads again."""
+    if not earlier:
+        return
+    tasks = {task["name"]: task for task in index["tasks"] if task["name"]}
+    for file in sorted(left_out):
+        parts = Path(file).parts
+        if parts[0] == "paradigms":
+            name = declared(root / file, "Paradigm").name
+            entry = _named(earlier.get("paradigms", ()), name, file)
+            if entry is not None and entry.get("name") and all(
+                    p["name"] != entry["name"] for p in index["paradigms"]):
+                index["paradigms"].append(entry)
+        elif len(parts) == 2 and parts[0] == "tasks":
+            entry = _named(earlier.get("tasks", ()), declared(root / file).name, file)
+            if entry is not None and entry.get("name") and entry["name"] not in tasks:
+                entry.setdefault("file", file)
+                entry.setdefault("configs", [])
+                index["tasks"].append(entry)
+                tasks[entry["name"]] = entry
+    for file in sorted(left_out):
+        parts = Path(file).parts
+        if len(parts) == 3 and parts[0] == "tasks" and parts[1] in tasks:
+            before = _named(earlier.get("tasks", ()), parts[1], "")
+            entry = _named((before or {}).get("configs", ()),
+                           declared(root / file, "Config").name, file)
+            configs = tasks[parts[1]]["configs"]
+            if entry is not None and entry.get("name") and all(
+                    c.get("name") != entry["name"] for c in configs):
+                configs.append(entry)
+                configs.sort(key=lambda config: config.get("name", ""))
+    index["paradigms"].sort(key=lambda paradigm: paradigm["name"])
+    index["tasks"].sort(key=lambda task: (task["name"], str(task["file"])))
 
 
 def describe(root: Path, *, references: Path, allocation: Path | None, earlier: dict | None,
@@ -1150,8 +1231,12 @@ def describe(root: Path, *, references: Path, allocation: Path | None, earlier: 
     **What cannot be described is left out, never raised**: a file that does not parse or load, a
     task that cannot be hashed, a citation key the library does not hold, each one line in
     `problems` (when given), sorted, led by the file it concerns and naming no path on this
-    machine, so `wlx describe --check` says each (the plan's Task 5). Loads every file afresh;
-    between runs, never on a rig's trial path."""
+    machine, so `wlx describe --check` says each (`check_index`). **`leftOut`** (wl.works' review
+    of Task 4, 2026-12-03) holds the lines of the files that did not load, always present, `[]`
+    when every one did: wl.works refuses an index whose `leftOut` is not empty and keeps its last
+    good one. Such a file's earlier entry is carried forward unchanged (`_carried`), so a load
+    failure retires no name. Loads every file afresh; between runs, never on a rig's trial
+    path."""
     root = Path(root)
     found = _Problems(read_bib(references))
     loaded_allocation, allocation_name = _allocation(allocation)
@@ -1163,7 +1248,7 @@ def describe(root: Path, *, references: Path, allocation: Path | None, earlier: 
     try:
         designing = [_designing_entry(entry) for entry in load_designing(root)]
     except SystemExit as stopped:
-        found.lines.append(_said(stopped, root / "designing.py", "designing.py"))
+        found.left("designing.py", _said(stopped, root / "designing.py", "designing.py"))
         designing = []
     index = {
         "schema": INDEX_SCHEMA,
@@ -1171,7 +1256,9 @@ def describe(root: Path, *, references: Path, allocation: Path | None, earlier: 
         "paradigms": paradigms,
         "tasks": sorted(tasks, key=lambda task: (task["name"], task["file"])),
         "designing": sorted(designing, key=_order),
+        "leftOut": sorted(found.left_out.values()),
     }
+    _carried(root, earlier, index, found.left_out)
     index["retired"] = _retired(earlier, index)
     if problems is not None:
         problems.extend(sorted(found.lines))
@@ -1190,3 +1277,519 @@ def write_index(root: Path, index: dict) -> Path:
     path = Path(root) / INDEX_PATH
     path.write_text(index_text(index), encoding="ascii")
     return path
+
+
+# --- the library's checks (§5.6; the plan's Task 5) -------------------------------------------
+
+#: The code range a task's code is allocated from (§3.2), as `Task` refuses it.
+CODE_LOW, CODE_HIGH = 100, 255
+#: A part that did not load, as `PartFailed` says it inside its task's line.
+_PART_FAILED = re.compile(r": part \S+ did not load: ")
+#: The roots a task or part may import from (§5.4): wl-xcon, the library's parts and the
+#: standard library (`sys.stdlib_module_names`).
+_OWN_ROOTS = frozenset({"wl_xcon", "parts"})
+
+
+def _foreign_imports(path: Path) -> list[str]:
+    """Each module `path` imports that is not `wl_xcon`, `parts` or the standard library, read by
+    the parser (never run), anywhere in the file, in first-seen order; a relative import is
+    foreign (a library file imports by absolute name). `[]` for a file that does not parse, which
+    the load says."""
+    try:
+        tree = ast.parse(Path(path).read_bytes(), filename=str(path))
+    except (OSError, SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = ["." * node.level + (node.module or "")]
+        else:
+            continue
+        for name in names:
+            # A relative import's name starts with its dots, so its root is "", which is foreign.
+            top = name.split(".")[0]
+            if top not in _OWN_ROOTS and top not in sys.stdlib_module_names and name not in found:
+                found.append(name)
+    return found
+
+
+def _foreign_said(names: list[str]) -> str:
+    return (f"it imports {', '.join(names)}, which "
+            f"{'is' if len(names) == 1 else 'are'} not wl_xcon, parts or the standard library "
+            f"(§5.4: a task or part imports nothing else)")
+
+
+def _left_out_line(root: Path, file: str, line: str) -> str:
+    """**A file that did not load, as one line led by the check it fails** (the plan's Task 5;
+    Review Focus 4): the check its kind of file answers to, or, where the parser reads the cause
+    in what the file declares, that cause's check. `designing.py` is check 7's; a paradigm's file
+    check 2's (its name and text); a config's check 4's, or check 2's where its name breaks the
+    rule or is not its file's stem; a task's check 5's for a code outside 100-255, check 3's for a
+    paradigm name breaking the rule, check 8's for a foreign import (said first) or a part that did
+    not load, and check 2's otherwise, a name breaking the rule among them (a file that loads as no
+    task declares no name the index can hold)."""
+    path = root / file
+    parts = Path(file).parts
+    if file == "designing.py":
+        return f"7 {line}"
+    if parts[0] == "paradigms":
+        return f"2 {line}"
+    if len(parts) == 3:
+        name = declared(path, "Config").name
+        broken = (not valid_name(parts[1]) or not valid_name(path.stem)
+                  or name is not None and name != path.stem)
+        return f"{2 if broken else 4} {line}"
+    said = declared(path)
+    if said.code is not None and not (said.code == 0 or CODE_LOW <= said.code <= CODE_HIGH):
+        return f"5 {line}"
+    if (said.home is not None and said.home and not valid_name(said.home)
+            or any(not valid_name(entry) for entry in said.also_in or ())):
+        return f"3 {line}"
+    foreign = _foreign_imports(path)
+    if foreign:
+        why = line[len(file):].lstrip(":").strip()
+        return f"8 {file}: {_foreign_said(foreign)}; and it did not load: {why}"
+    return f"{8 if _PART_FAILED.search(line) else 2} {line}"
+
+
+def _file_of(line: str, files: list[str]) -> str | None:
+    """The library file `line` is led by: the one of `files` it starts with, followed by `:` or a
+    space, as `describe`'s lines are (`_said`); no file's path and that mark lead another's."""
+    return next((file for file in files if line.startswith(file)
+                 and line[len(file):len(file) + 1] in (":", " ")), None)
+
+
+def _library_files(root: Path) -> list[str]:
+    """Every file `describe` reads that can be left out, relative to `root`."""
+    found = ["designing.py"]
+    for pattern in ("paradigms/*.py", "tasks/*.py", "tasks/*/*.py"):
+        found += [_relative(path, root) for path in sorted(root.glob(pattern))]
+    return found
+
+
+def _check_1(written: str | None, built: dict) -> list[str]:
+    """**1. The index is not current**: the file differs from what `describe` writes."""
+    file = INDEX_PATH.as_posix()
+    if written is None:
+        return [f"1 {file}: there is no index; `wlx describe` writes it, and it is committed"]
+    current = index_text(built)
+    if written == current:
+        return []
+    ours, theirs = current.splitlines(), written.splitlines()
+    at = next((n for n, (a, b) in enumerate(zip(ours, theirs), 1) if a != b),
+              min(len(ours), len(theirs)) + 1)
+    return [f"1 {file}: it is not what `wlx describe` writes (first difference at line {at}); "
+            f"run `wlx describe` and commit the index it writes"]
+
+
+def _members(built: dict) -> dict[tuple, list[tuple[str, str, str]]]:
+    """Every name at each level (`("paradigm",)`, `("task",)` or `("config", <task>)`), each as
+    `(name, where, kind)`: live (where = its file), designing (`designing.py`) or retired."""
+    levels: dict[tuple, list[tuple[str, str, str]]] = {}
+
+    def add(level: tuple, name: str, where: str, kind: str) -> None:
+        if name:
+            levels.setdefault(level, []).append((name, where, kind))
+
+    for paradigm in built.get("paradigms", ()):
+        add(("paradigm",), paradigm.get("name", ""), paradigm.get("file", ""), "live")
+    for task in built.get("tasks", ()):
+        add(("task",), task.get("name", ""), task.get("file", ""), "live")
+        for config in task.get("configs", ()):
+            add(("config", task.get("name", "")), config.get("name", ""), config.get("file", ""),
+                "live")
+    for entry in built.get("designing", ()):
+        level = (("config", entry.get("task", "")) if entry.get("level") == "config"
+                 else (entry.get("level", ""),))
+        add(level, entry.get("name", ""), "designing.py", "designing")
+    for entry in built.get("retired", ()):
+        level = (("config", entry.get("task", "")) if entry.get("level") == "config"
+                 else (entry.get("level", ""),))
+        add(level, entry.get("name", ""), "retired", "retired")
+    return levels
+
+
+def _level_said(level: tuple) -> str:
+    return f"config of the task {level[1]!r}" if level[0] == "config" else level[0]
+
+
+def _duplicates(built: dict) -> list[str]:
+    """**Check 2's duplicates** (§3.1): a name equal to another at its level, live, designing or
+    retired, under wl.works' comparison (`normalise`); a config's level is its task. One line for
+    each group of equal names holding a live or designing one, led by the first file in it. A
+    designing entry whose name is built is check 7's, so it is passed over here."""
+    lines: list[str] = []
+    for level, members in sorted(_members(built).items()):
+        built_names = {name for name, _, kind in members if kind == "live"}
+        members = [m for m in members if not (m[2] == "designing" and m[0] in built_names)]
+        groups: dict[str, list[tuple[str, str, str]]] = {}
+        for member in members:
+            groups.setdefault(normalise(member[0]), []).append(member)
+        for group in groups.values():
+            if len(group) < 2 or all(kind == "retired" for _, _, kind in group):
+                continue
+            group.sort(key=lambda m: (("live", "designing", "retired").index(m[2]), m[1], m[0]))
+            name, lead, _ = group[0]
+            others = ", ".join(f"{other!r} ({'retired' if kind == 'retired' else where})"
+                               for other, where, kind in group[1:])
+            lines.append(f"2 {lead}: the {_level_said(level)} name {name!r} is the same name as "
+                         f"{others} under wl.works' comparison; a name is never shared at its "
+                         f"level, live, designing or retired, and a retired one is never reused")
+    return lines
+
+
+def _non_literal(path: Path, kind: str, entry: dict) -> list[str]:
+    """Which of the names (and a task's code) the file gives other than as a literal (§5.2), read
+    against what it loaded as; `["declaration"]` where the parser cannot tell which call
+    declares."""
+    said = declared(path, kind)
+    if said.literal and said.name is not None:
+        return []
+    fields = []
+    if entry.get("name") and said.name is None:
+        fields.append("name")
+    if kind == "Task":
+        if entry.get("taskCode") and said.code is None:
+            fields.append("code")
+        if entry.get("paradigm", {}).get("home") and said.home is None:
+            fields.append("home")
+        if entry.get("paradigm", {}).get("alsoIn") and said.also_in is None:
+            fields.append("also_in")
+    return fields or ([] if said.literal else ["declaration"])
+
+
+def _check_2(root: Path, built: dict, left: set[str]) -> list[str]:
+    """**2. Names** (the citation keys and the files that did not load are said by `check_index`):
+    a task declaring no name, title, designer or design document; a paradigm no title, summary,
+    description or designer; a name (or a task's code) that is not a literal; a part's file stem
+    breaking the rule; a name equal to another at its level (`_duplicates`)."""
+    lines: list[str] = []
+    for paradigm in built.get("paradigms", ()):
+        file = paradigm.get("file", "")
+        if file in left:
+            continue
+        for field_, said in (("title", "title"), ("summary", "summary"),
+                             ("description", "description"), ("designedBy", "designer")):
+            if not paradigm.get(field_):
+                lines.append(f"2 {file}: it declares no {said}; a paradigm declares its name, "
+                             f"title, summary, description and designers")
+        for what in _non_literal(root / file, "Paradigm", paradigm):
+            lines.append(f"2 {file}: its {what} is not a literal in its Paradigm(...) call; the "
+                         f"rig and CI read it with the parser, never running the file")
+    for task in built.get("tasks", ()):
+        file = task.get("file", "")
+        if file in left:
+            continue
+        for field_, said in (("name", "name"), ("title", "title"), ("designedBy", "designer"),
+                             ("designDocuments", "design document")):
+            if not task.get(field_):
+                lines.append(f"2 {file}: it declares no {said}; a task declares its name, title, "
+                             f"designers and at least one design document")
+        for what in _non_literal(root / file, "Task", task):
+            lines.append(f"2 {file}: its {what} is not a literal in its Task(...) call; the rig "
+                         f"and CI read it with the parser, never running the file")
+        for config in task.get("configs", ()):
+            config_file = config.get("file", "")
+            if config_file in left:
+                continue
+            for what in _non_literal(root / config_file, "Config", config):
+                lines.append(f"2 {config_file}: its {what} is not a literal in its Config(...) "
+                             f"call; the rig and CI read it with the parser, never running the "
+                             f"file")
+    for path in sorted((root / "parts").glob("*.py")):
+        if not valid_name(path.stem):
+            lines.append(f"2 {_relative(path, root)}: its stem {path.stem!r}, the part's name, "
+                         f"breaks the name rule: {_RULE}")
+    return lines + _duplicates(built)
+
+
+def _paradigm_files(root: Path) -> set[str]:
+    return {path.stem for path in (root / "paradigms").glob("*.py")}
+
+
+def _retired_names(built: dict, level: str) -> set[str]:
+    return {entry.get("name", "") for entry in built.get("retired", ())
+            if entry.get("level") == level}
+
+
+def _paradigm_named(root: Path, built: dict, name: str) -> str | None:
+    """Why `name` names no paradigm a task may belong to, or `None`: retired, or no file."""
+    if name in _retired_names(built, "paradigm"):
+        return f"{name!r}, a retired paradigm"
+    if name not in _paradigm_files(root):
+        return f"{name!r}, and paradigms/ has no file for it"
+    return None
+
+
+def _check_3(root: Path, built: dict, left: set[str]) -> list[str]:
+    """**3. Paradigms named**: a task's `home` missing, or its `home` or an `also_in` entry naming
+    no paradigm file or a retired one, so a paradigm still named cannot be removed."""
+    lines: list[str] = []
+    for task in built.get("tasks", ()):
+        file = task.get("file", "")
+        if file in left:
+            continue
+        paradigm = task.get("paradigm", {})
+        home = paradigm.get("home", "")
+        if not home:
+            lines.append(f"3 {file}: it declares no home paradigm; a task in the library "
+                         f"belongs to one")
+        else:
+            why = _paradigm_named(root, built, home)
+            if why:
+                lines.append(f"3 {file}: its home is {why}")
+        for entry in paradigm.get("alsoIn", ()):
+            why = _paradigm_named(root, built, entry)
+            if why:
+                lines.append(f"3 {file}: its also_in names {why}")
+    return lines
+
+
+def _task_names(root: Path, built: dict, left: set[str]) -> set[str] | None:
+    """Every task name the library declares: each listed task's, and each that did not load as
+    the parser reads it; `None` where a task file that did not load declares no name the parser
+    can read, which could be any folder's."""
+    names = {task.get("name", "") for task in built.get("tasks", ())} - {""}
+    for file in left:
+        parts = Path(file).parts
+        if len(parts) == 2 and parts[0] == "tasks":
+            name = declared(root / file).name
+            if not (isinstance(name, str) and valid_name(name)):
+                return None
+            names.add(name)
+    return names
+
+
+def _config_runs(task: Task, settings: dict) -> list[str]:
+    """**What the pre-flight's starting values item refuses in a run from `settings`** (§5.6
+    item 4; `preflight.values` on `preflight.starting`), for the plain run and each plan, with no
+    rig's geometry or calibration (the rig's pre-flight takes those): each refusal once, naming
+    the runs it refuses."""
+    from wl_xcon import preflight
+
+    refused: dict[str, list[str]] = {}
+    for plan in [None, *task.plans]:
+        item = preflight.values(task, preflight.starting(task, settings), plan=plan)
+        if item.result == preflight.FAIL:
+            refused.setdefault(item.said, []).append(
+                "the plain run" if plan is None else f"plan {plan!r}")
+    return [f"{' and '.join(runs)}: {said}" for said, runs in refused.items()]
+
+
+def _config_lines(file: str, task_name: str, task: Task, settings: dict) -> list[str]:
+    """Check 4 for one listed config of `task`: each setting it names that the task does not
+    declare, that is bounded, that `link._setting` refuses or that is outside its declared range
+    (the controller's ruling of Task 3), then what the pre-flight refuses of a run from it."""
+    from wl_xcon import link
+    from wl_xcon.actor import System
+
+    declared_ = {param.name: param for param in task.params}
+    lines: list[str] = []
+    known: dict = {}
+    for key, value in settings.items():
+        param = declared_.get(key)
+        if key in BOUNDED:
+            lines.append(f"4 {file}: it sets {key!r}, a bounded setting, which a config never "
+                         f"sets")
+            continue
+        if param is None:
+            lines.append(f"4 {file}: it sets {key!r}, which the task {task_name!r} does not "
+                         f"declare as a setting")
+            continue
+        try:
+            link._setting(value, key, System("describe"))
+        except link.CommandRefused as refused:
+            lines.append(f"4 {file}: its {key!r} is a value the console could not send: "
+                         f"{refused}")
+            continue
+        known[key] = value
+        number = not isinstance(value, (str, bool)) and isinstance(value, (int, float))
+        low, high = _bound(param.low), _bound(param.high)
+        if number and (low is not None and value < low or high is not None and value > high):
+            lines.append(
+                f"4 {file}: it sets {key!r} to {value:g}, outside the range the task "
+                f"{task_name!r} declares for it ({'no least' if low is None else f'{low:g}'} to "
+                f"{'no most' if high is None else f'{high:g}'}); a config written for another "
+                f"version of its task is not offered")
+    lines += [f"4 {file}: the pre-flight's starting values item refuses a run from it in {said}"
+              for said in _config_runs(task, known)]
+    return lines
+
+
+def _check_4(root: Path, built: dict, left: set[str]) -> list[str]:
+    """**4. Configs**: one in a folder named for no task (a config of another task, or one that
+    names another, does not load, and is said with what was left out); and for each listed
+    config, `_config_lines`."""
+    from wl_xcon import cli
+
+    lines: list[str] = []
+    names = _task_names(root, built, left)
+    folder = root / "tasks"
+    if names is not None:
+        for sub in sorted(path for path in folder.iterdir() if path.is_dir()):
+            if sub.name in names or sub.name.startswith((".", "_")):
+                continue
+            for path in sorted(sub.glob("*.py")):
+                lines.append(f"4 {_relative(path, root)}: it is in tasks/{sub.name}/, and no task "
+                             f"is named {sub.name!r}; a config belongs to exactly one task, in "
+                             f"the folder named for it")
+    for entry in built.get("tasks", ()):
+        file = entry.get("file", "")
+        configs = [config for config in entry.get("configs", ())
+                   if config.get("file", "") not in left]
+        if file in left or not configs:
+            continue
+        try:
+            task = cli._load_task_parts(root / file).task
+        except (Exception, SystemExit):  # noqa: BLE001 -- it loaded for `describe`; said there
+            continue
+        for config in configs:
+            lines += _config_lines(config.get("file", ""), entry.get("name", ""), task,
+                                   config.get("settings", {}))
+    return lines
+
+
+def _check_5(built: dict, earlier: dict | None, left: set[str]) -> list[str]:
+    """**5. Codes**: a task with no code, or one outside 100-255; a code another task holds, live
+    or retired; a code other than the one the same task held in the earlier index (write-once, as
+    wl.works holds it)."""
+    lines: list[str] = []
+    tasks = built.get("tasks", ())
+    before = {task.get("name"): task.get("taskCode") for task in (earlier or {}).get("tasks", ())
+              if task.get("name")}
+    retired = [entry for entry in built.get("retired", ())
+               if entry.get("level") == "task" and entry.get("taskCode")]
+    holders: dict[int, list[str]] = {}
+    for task in tasks:
+        if task.get("taskCode"):
+            holders.setdefault(task["taskCode"], []).append(task.get("file", ""))
+    for code, files in sorted(holders.items()):
+        if len(files) > 1:
+            lines.append(f"5 {files[0]}: its code {code} is also the code of "
+                         f"{', '.join(files[1:])}; a code is one task's")
+    for task in tasks:
+        file, code, name = task.get("file", ""), task.get("taskCode"), task.get("name", "")
+        if file in left:
+            continue
+        held = before.get(name)
+        if not code:
+            lines.append(f"5 {file}: it declares no code; a task's code is a whole number from "
+                         f"{CODE_LOW} to {CODE_HIGH}, given once"
+                         + (f" (it held {held})" if held else ""))
+            continue
+        if not (isinstance(code, int) and CODE_LOW <= code <= CODE_HIGH):
+            lines.append(f"5 {file}: its code {code!r} is outside {CODE_LOW}-{CODE_HIGH}")
+        for entry in retired:
+            if entry["taskCode"] == code and entry.get("name") != name:
+                lines.append(f"5 {file}: its code {code} was the retired task "
+                             f"{entry.get('name')!r}'s; a code is never given again")
+        if held and held != code:
+            lines.append(f"5 {file}: its code is {code}, and the earlier index gave it {held}; "
+                         f"a task's code never changes")
+    return lines
+
+
+def _check_6(built: dict, earlier: dict | None) -> list[str]:
+    """**6. History**: a name in the earlier index, live or retired, that this one holds neither
+    way, so no name vanishes."""
+    if not earlier:
+        return []
+    now = {_identity(entry) for entry in [*_live(built), *built.get("retired", ())]}
+    gone = {_identity(entry): entry
+            for entry in [*_live(earlier), *earlier.get("retired", ())] if entry.get("name")}
+    lines = []
+    for key in sorted(set(gone) - now, key=lambda key: (key[0] != "config", key[1], key[2])):
+        level, name, task = key
+        what = f"the config {name!r} of the task {task!r}" if level == "config" else \
+            f"the {level} {name!r}"
+        lines.append(f"6 {INDEX_PATH.as_posix()}: {what} was in the earlier index and is neither "
+                     f"listed nor retired in this one; a name never vanishes")
+    return lines
+
+
+def _check_7(root: Path, built: dict) -> list[str]:
+    """**7. Designing**: an entry with no design document or no title; a designing task whose
+    also-in names no paradigm file, or a retired one; an entry whose name is built (it leaves
+    `designing.py` in the commit that adds its file)."""
+    live = {_identity(entry): entry for entry in _live(built)}
+    files = {("task", task.get("name", ""), ""): task.get("file", "")
+             for task in built.get("tasks", ())}
+    files.update({("paradigm", p.get("name", ""), ""): p.get("file", "")
+                  for p in built.get("paradigms", ())})
+    for task in built.get("tasks", ()):
+        files.update({("config", config.get("name", ""), task.get("name", "")):
+                      config.get("file", "") for config in task.get("configs", ())})
+    lines: list[str] = []
+    for entry in built.get("designing", ()):
+        level, name = entry.get("level", ""), entry.get("name", "")
+        said = f"the designing {level} {name!r}"
+        if not entry.get("designDocuments"):
+            lines.append(f"7 designing.py: {said} names no design document")
+        if not str(entry.get("title", "")).strip():
+            lines.append(f"7 designing.py: {said} has no title")
+        for paradigm in entry.get("alsoIn", ()):
+            why = _paradigm_named(root, built, paradigm)
+            if why:
+                lines.append(f"7 designing.py: {said} names in its also_in {why}")
+        key = _identity(entry)
+        if key in live:
+            lines.append(f"7 designing.py: the {level} {name!r} is built now ({files.get(key)}); "
+                         f"remove it from designing.py in the commit that adds its file")
+    return lines
+
+
+def _check_8(root: Path, left: set[str]) -> list[str]:
+    """**8. Imports**: a task or part importing anything but `wl_xcon`, `parts` and the standard
+    library, read by the parser. A task that did not load is said with what was left out."""
+    lines: list[str] = []
+    for pattern in ("tasks/*.py", "parts/*.py"):
+        for path in sorted(root.glob(pattern)):
+            file = _relative(path, root)
+            foreign = _foreign_imports(path)
+            if foreign and file not in left:
+                lines.append(f"8 {file}: {_foreign_said(foreign)}")
+    return lines
+
+
+def check_index(root: Path, built: dict, written: str | None, earlier: dict | None, *,
+                problems: list[str]) -> list[str]:
+    """**The library's checks** (the paradigms design §5.6; the plan's Task 5), which wl-xtasks'
+    CI runs on every push: one line per failure, `"<check> <file>: <why>"`, sorted by check, or
+    `[]`. `built` is the index `describe` built of `root` against `earlier` (the index it follows,
+    main's; `None` for a first), `written` the committed `tasks/index.json`'s text (`None` where
+    there is none), `problems` the lines `describe` met.
+
+    1. The index is not current. 2. Names: a citation key the reference library does not hold, a
+    name breaking the rule, missing or not a literal, a declaration missing, a name equal to
+    another at its level. 3. A task's paradigms. 4. Configs: their task, their settings, their
+    values, and the pre-flight's starting values item on a run from each (`preflight.values` on
+    `preflight.starting`, the plain run and each plan, without a rig's geometry or calibration).
+    5. Codes. 6. History. 7. Designing. 8. Imports.
+
+    **A file that did not load is one line** (Review Focus 4), never a traceback, led by the check
+    its cause or its kind answers to (`_left_out_line`); the other checks pass over it, as it is
+    not described. The index's own `leftOut` is read as well as `problems`, so an index with a
+    file left out never passes. Loads tasks again for check 4; between runs, never on a rig."""
+    root = Path(root)
+    left_lines = sorted(set(built.get("leftOut", ())))
+    files = _library_files(root)
+    left = {file for line in left_lines if (file := _file_of(line, files)) is not None}
+    lines: list[str] = []
+    for line in sorted(set(problems) | set(left_lines)):
+        file = _file_of(line, files)
+        if line in left_lines and file is not None:
+            lines.append(_left_out_line(root, file, line))
+        else:
+            # The other line `describe` says: a citation key the bib does not hold (check 2).
+            lines.append(f"2 {line}")
+    lines += _check_1(written, built)
+    lines += _check_2(root, built, left)
+    lines += _check_3(root, built, left)
+    lines += _check_4(root, built, left)
+    lines += _check_5(built, earlier, left)
+    lines += _check_6(built, earlier)
+    lines += _check_7(root, built)
+    lines += _check_8(root, left)
+    return sorted(lines, key=lambda line: (int(line.split(" ", 1)[0]), line))
