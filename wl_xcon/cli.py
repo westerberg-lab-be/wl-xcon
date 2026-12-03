@@ -1778,6 +1778,15 @@ def main(argv: list[str] | None = None) -> int:
         "fourth endpoint. Refused beside --demo",
     )
     service_parser.add_argument(
+        "--display", choices=("noop", "process"), default="noop",
+        help="what each session's frames are paced on (build E): noop, the default, a display "
+        "that shows every frame on time and draws nothing, in the mode --rig names (its "
+        "refresh_hz is the sessions' rate); process, the display process's region, "
+        "/dev/shm/wlx-display, whose reported mode is the sessions' rate and is checked against "
+        "--rig, a mismatch a warning. The display process runs on Linux only: elsewhere, and "
+        "wherever it is not running, process refuses every open, saying so",
+    )
+    service_parser.add_argument(
         "--link", required=True, metavar="PUB,REP[,MARK[,GAZE]]",
         help="the endpoints this service binds, as `wlx run --link` takes them; `wlx "
         "serve --link` takes the same value. Loopback only unless --link-allow-remote. The "
@@ -1930,6 +1939,11 @@ def main(argv: list[str] | None = None) -> int:
         # calibration both come from this one load.
         _require_file(args.rig, "--rig")
         rig = _load_rig(args.rig)
+        # **The display this run's frames are paced on** (build E's Task 7): a no-op display in the
+        # mode the rig file says its panel runs in, so the session runs at the rig's refresh.
+        from wl_xcon import display as _display
+
+        noop = _display.NoOp.at(rig)
         geometry, setup = _session_geometry(args, rig)
         # **Refused before anything is recorded** (direct-view spec §3, plan decision
         # 7): a task written for the other setup, or one the chosen field cannot show,
@@ -2220,7 +2234,9 @@ def main(argv: list[str] | None = None) -> int:
                         trials=args.trials,
                         plan=args.plan,
                         start_block=args.start_block,
-                        frame_period=1 / 240,
+                        # The rig file's refresh (build E's Task 7): its no-op display's mode,
+                        # the one the session's frames are paced on (`display=` below).
+                        frame_period=noop.mode().frame_period,
                         seed=seed,
                         values=values,
                         bounds=_load_bounds(args.bounds),
@@ -2257,6 +2273,7 @@ def main(argv: list[str] | None = None) -> int:
                     # would be the worse surprise.
                     card=SimulatedCard(),
                     pump=SimulatedPump(),
+                    display=noop,
                     **session_kwargs,
                 )
             except Exceeded as refused:

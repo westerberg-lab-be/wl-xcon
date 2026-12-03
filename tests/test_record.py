@@ -1250,3 +1250,66 @@ def test_the_record_writes_each_objects_size_and_window(tmp_path):
     # No object window: both keys still written, the window null; a size in degrees as itself.
     (alone,) = _line(tmp_path / "plain", (ring,), params={"disc_size": 1.0})
     assert [(o["size_deg"], o["window_deg"]) for o in alone["objects"]] == [(1.0, None)] * 4
+
+
+def test_a_system_pause_and_resume_are_recorded_as_wl_preproc_will_read_them(tmp_path):
+    """**The path, not the piece** (build E's Task 9; wl-preproc's answer of 2026-11-24): a session
+    the rig paused when its display died and resumed when it was back, then paused again by the rig,
+    taken over by a person and resumed by them, on an allocation with `PAUSE` and `RESUME`; and one
+    without either. wl-preproc's reader of `controls.jsonl` (`wl_preproc/events/rigrecords.py`,
+    `WLX_REQUIRE_PREPROC` as the other contract tests) takes every row with no problem, the rig's as
+    `by_kind` `system`, `by_name` `display`, nothing else of an actor; the rig's pause with its
+    `PAUSE` code and its resume with `RESUME`; a person's pause over the rig's coded as having
+    strobed nothing (`event_code` null, "right as ruled", their point 4); and on the allocation
+    without the codes the rig's rows coded the same way, so it times them through the clock fit."""
+    try:
+        from wl_preproc.events.rigrecords import read_rig_records
+    except ImportError as exc:  # pragma: no cover - exercised by the CI job
+        if _REQUIRED:
+            raise AssertionError(
+                f"WLX_REQUIRE_PREPROC=1 but wl-preproc is not importable ({exc})") from exc
+        pytest.skip("wl-preproc checkout not beside this repo")
+    from test_display_fault import PAUSE_CODE, RESUME_CODE, _noop, _Paused, _session, _without
+    from wl_xcon.link import Pause, Resume
+
+    def read(root, session):
+        records = read_rig_records(session.directory.parent)
+        assert records.problems == ()
+        return [(c.kind, c.by_kind, c.by_name, c.by_account, c.event_code, c.coded, c.trial_index)
+                for c in records.controls]
+
+    # 1. Coded: the rig pauses at the fault and resumes on wait 2; the second trial's display dies
+    # between trials, the rig pauses, a person takes the pause over and resumes it.
+    client = _noop(at=40)
+    seen = [0]
+
+    def die_after_second(condition, values, result):
+        seen[0] += 1
+        if seen[0] == 2:
+            client.fail()
+
+    link = _Paused(script={3: [Pause(by=Box("jake"))], 5: [Resume(by=Box("jake"))]},
+                   acts={2: client.recover, 4: client.recover})
+    coded = _session(tmp_path / "coded", link, client)
+    coded.observe = die_after_second
+    coded.run()
+
+    assert read(tmp_path / "coded", coded) == [
+        ("pause", "system", "display", None, PAUSE_CODE, True, 1),
+        ("resume", "system", "display", None, RESUME_CODE, True, 1),
+        ("pause", "system", "display", None, PAUSE_CODE, True, 2),
+        ("pause", "box", "jake", None, None, True, 2),
+        ("resume", "box", "jake", None, RESUME_CODE, True, 2),
+    ]
+
+    # 2. Unmarked: an allocation with neither code; the rig's rows strobed nothing, and say so.
+    client = _noop(at=40)
+    link = _Paused(acts={2: client.recover})
+    unmarked = _session(tmp_path / "unmarked", link, client)
+    _without(unmarked, "PAUSE", "RESUME")
+    unmarked.run()
+
+    assert read(tmp_path / "unmarked", unmarked) == [
+        ("pause", "system", "display", None, None, True, 1),
+        ("resume", "system", "display", None, None, True, 1),
+    ]

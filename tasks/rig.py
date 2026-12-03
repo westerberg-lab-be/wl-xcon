@@ -20,10 +20,11 @@ such.
 `wlx check --rig` load it and build the chosen setup's field from it.
 
 **Its color calibration** is a record this file names (engine build B); none is named, so the
-default applies.
+default applies. **Its light-sensor patches** are the display's (build E): where and how large it
+draws the task and flip patches.
 """
 
-from wl_xcon.geometry import Rig
+from wl_xcon.geometry import Patch, Rig
 
 RIG = Rig(
     # The ASUS PG32UCDM Gen 3's (PG32UCDM3) published active area, 699.48 × 394.73 mm (spec
@@ -51,4 +52,20 @@ RIG = Rig(
     # record is named here, sessions run on the default, the sRGB standard, and every session's
     # warnings list says so (engine spec §7.1).
     calibration=None,
+    # The display's light-sensor patches (build E's design §5.5): the task patch, toggled on every
+    # change, and the flip patch, alternating every refresh, 100 × 100 px in the bottom corners,
+    # about 18 mm on the PG32UCDM3's 0.182 mm pitch. An engineering default from spike S (DISP-32),
+    # not a measured place: under each sensor's housing once the housings are measured.
+    task_patch=Patch("bottom-left", width_px=100, height_px=100),
+    flip_patch=Patch("bottom-right", width_px=100, height_px=100),
+    # The mode the panel runs in (build E's design §5.6), checked against the mode the display
+    # reports, a mismatch a warning: the PG32UCDM3's listed 240 Hz (S0 §5.1) and 10 bits a channel,
+    # which its pages do not list (UNVERIFIED; the PG27UCDM's, the panel until 2026-12-01, said
+    # 10-bit), with variable refresh off, as an experiment's fixed frame clock needs.
+    refresh_hz=240.0,
+    bit_depth=10,
+    variable_refresh=False,
+    # NOT YET MEASURED: read from the display at bring-up (the panel's identity as the display
+    # reports it). Until then nothing is checked against it.
+    panel_identity=None,
 )

@@ -41,6 +41,14 @@ from wl_xcon.task import (
 )
 
 
+class Fault(Exception):
+    """**The world's display failed; the trial ends as `Outcome.FAULT`** (build E's plan, Call 5;
+    the engine spec §11.3). Raised by a world's `display` -- `display.Paced`, when the display
+    process stalls past `display.STALL_S`, its region is gone, or a layout is too large for its
+    slot -- and caught by the trial loop (`_Loop.frame`), so for `run_trial` it is no exception: the
+    trial returns, ended `FAULT`, on the frame it was raised. Its sentence says what failed."""
+
+
 class World(Protocol):
     """Whatever supplies the signals a guard asks about.
 
@@ -118,6 +126,8 @@ class World(Protocol):
         Called every frame, before the frame's guards are evaluated, with the
         stimuli a real display would be showing at that moment. On a rig this is
         what draws; in a simulated session it is what the subject can respond to.
+        **A display that fails raises `Fault`**, which ends the trial as
+        `Outcome.FAULT` on this frame (`_Loop.frame`).
 
         **Without it the display was not modelled anywhere**, so every check
         inspected the transition graph and none could see that a task was holding
@@ -703,7 +713,14 @@ class _Loop:
             self.each_frame(frame)
         world = self.world
         visible = self.visible
-        world.display(visible, frame)
+        # **A display that failed ends the trial here, as `FAULT`** (build E's plan, Call 5): no
+        # exception leaves `run_trial` for it, and no guard of this frame is judged. A `try` costs
+        # a frame nothing until it raises.
+        try:
+            world.display(visible, frame)
+        except Fault:
+            self.ended_as = Outcome.FAULT
+            return True
         # The aliases of what this frame draws (XC-402), on the frame the world's windows switch:
         # one identity test per array that has aliases asked, and a switch overwrites keys `asked`
         # already has.

@@ -1,0 +1,151 @@
+{
+ "display": "direct",
+ "direct": true,
+ "present_timing_asked": true,
+ "command": [
+  "/home/jakewesterberg/wl-build-e/wl-xcon/display/target/release/wlx-display",
+  "direct",
+  "--seconds",
+  "150",
+  "--path",
+  "/dev/shm/wlx-display-proof"
+ ],
+ "display_exit": 0,
+ "start": {
+  "region": "/dev/shm/wlx-display-proof",
+  "instance": 1795535310673263633,
+  "t0_ns": 1847052892116640,
+  "output": "Samsung Odyssey G8 (DP-0)",
+  "mode": [
+   3840,
+   2160,
+   120000
+  ],
+  "period_ns": 8333333,
+  "deadline_ns": 4166667,
+  "pacing": "present timing",
+  "present_at_absolute_time": true,
+  "time_domain": "SWAPCHAIN_LOCAL",
+  "format": "A2B10G10R10_UNORM_PACK32",
+  "drawer": "a2b10g10r10",
+  "transfer": "copy",
+  "bits": 10,
+  "images": 2,
+  "variable_refresh": false,
+  "output_table": "unchecked",
+  "quiet_refreshes": 30,
+  "device": "NVIDIA GeForce RTX 4080 SUPER",
+  "notes": [
+   "swapchain time domains: DEVICE (id 0), SWAPCHAIN_LOCAL (id 1000208001), PRESENT_STAGE_LOCAL (id 1000208000); read in SWAPCHAIN_LOCAL"
+  ]
+ },
+ "end": {
+  "refreshes": 7399,
+  "late": 0,
+  "quiet": 0,
+  "idle": 91,
+  "missed": 0,
+  "loads": 87,
+  "steady_refreshes": 7312,
+  "steady_allocations": 0,
+  "work_ns_p50": 881064,
+  "work_ns_p99": 1341976,
+  "first_pixels": 7399,
+  "shown_at_another_refresh": 0,
+  "first_pixel_gap_ns": {
+   "n": 7398,
+   "min": 8333312,
+   "median": 8333344,
+   "max": 8334320,
+   "over_1_5_periods": 0
+  },
+  "largest_shift_ns": 987,
+  "calibration_max_deviation_ns": 2284,
+  "calibrations_failed": 0,
+  "stopped_by_signal": 2,
+  "driver": "timestamps, not light"
+ },
+ "mode": {
+  "width_px": 3840,
+  "height_px": 2160,
+  "refresh_mhz": 120000,
+  "format": "A2B10G10R10_UNORM_PACK32",
+  "bits": 10,
+  "dithered": false,
+  "variable_refresh": false,
+  "panel": "Samsung Odyssey G8 (DP-0)",
+  "present_timing": true,
+  "development": false,
+  "output_table": "unchecked",
+  "gpu": "NVIDIA GeForce RTX 4080 SUPER",
+  "driver": "2580660800 (Vulkan 1.4.351)"
+ },
+ "refresh_mhz": 120000,
+ "refreshes_asked": 7200,
+ "reports_lost": 0,
+ "frames_dropped": 0,
+ "clock_lock": [
+  2715,
+  2715
+ ],
+ "clocks_command": [
+  "nvidia-smi",
+  "--query-gpu=timestamp,name,pstate,clocks.gr,clocks.mem",
+  "--format=csv,noheader,nounits",
+  "-lms",
+  "100"
+ ],
+ "clocks_anchor": {
+  "wall_ns": 1795535310335319798,
+  "monotonic_ns": 1847052514875404
+ },
+ "clocks_note": null,
+ "formats_offered": [
+  "A8B8G8R8_UNORM_PACK32 SRGB_NONLINEAR",
+  "A8B8G8R8_SRGB_PACK32 SRGB_NONLINEAR",
+  "A2B10G10R10_UNORM_PACK32 SRGB_NONLINEAR",
+  "A1R5G5B5_UNORM_PACK16 SRGB_NONLINEAR",
+  "B8G8R8A8_UNORM SRGB_NONLINEAR",
+  "A2B10G10R10_UNORM_PACK32 HDR10_ST2084_EXT"
+ ],
+ "formats_listed_for": {
+  "gpu": "NVIDIA GeForce RTX 4080 SUPER",
+  "output": "Samsung Odyssey G8 (DP-0)"
+ },
+ "format_used": "A2B10G10R10_UNORM_PACK32",
+ "warnings": [
+  [
+   "display-output-table-unchecked",
+   "the card's output table is unchecked, not checked to be the identity: a table that is not would change every level the calibration maps between the GPU's codes and the panel's light (build E design \u00a75.4)"
+  ],
+  [
+   "display-timing-unvalidated",
+   "no timing record (V1) exists for this graphics, NVIDIA GeForce RTX 4080 SUPER with driver 2580660800 (Vulkan 1.4.351): its frame timing is the driver's own report, unvalidated against light until V1 measures it (engine spec \u00a711.7)"
+  ]
+ ],
+ "seed": 5,
+ "task": "wl-xtasks tasks/popout_search.py",
+ "plan": "training",
+ "values": {
+  "inter_trial": 0.25,
+  "timeout": 0.25
+ },
+ "rig": "tools/display_proof_rig.py",
+ "pixels": [
+  3840,
+  2160
+ ],
+ "patch_px": [
+  100,
+  100
+ ],
+ "trials": 30,
+ "stopped_because": "stopped by tools/display_proof.py (box, unverified)",
+ "script_sha256": "e9d4dcefa956cc87bf1bc7dfb15dc8a549315bcc1e234c037b6d89a3a1b3edba",
+ "rig_sha256": "6136fcd9e6f9514c00164b0f2dbe527a4716562051405bba996568ea97971377",
+ "binary_sha256": "87be855324e34c8b020769edd219355796e5fb9470ffd180c37ab060116fa9ca",
+ "commit": "a32a927c",
+ "host": "wh-dws0",
+ "utc": "2026-11-24T15:49:32Z",
+ "timestamps": "driver timestamps, not light"
+}

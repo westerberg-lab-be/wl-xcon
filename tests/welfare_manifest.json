@@ -166,8 +166,8 @@
       "path": "wl_xcon/taskd.py",
       "qualname": "Session._hold",
       "doc": "`Session._hold`",
-      "sha256": "2fb40151d45066872573fa2d12264cf6fcb2ca923978e37b01854c26f2036e58",
-      "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271"
+      "sha256": "fa12b93c5f3e9790c937b60c44e63968a77df8ff8601e97356309c8eb0f27745",
+      "approved": "the PI's welfare approval by name, 2026-11-24 (build E welfare review, item 9: its docstring's display-process sentence corrected, no code changed)"
     },
     {
       "name": "taskd.Session._manual_reward",

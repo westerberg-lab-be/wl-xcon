@@ -46,7 +46,7 @@ REWARD_ML = 0.05
 #: The codes read here, `tasks/allocation.py`'s as the pop-out strobes them: the odd one held, the
 #: reward commanded, the error's blank begun, the answer's saccade begun.
 OUTCOME_CORRECT, REWARD_COMMANDED, TIMEOUT_ON, SACCADE_ONSET = 4110, 4102, 4138, 4098
-#: The session's frames a second (`service.FRAME_PERIOD`), and the pop-out's bound on landing, the
+#: The session's frames a second (the rig file's refresh, `display.NoOp.at`), and the pop-out's bound on landing, the
 #: `flight` state's `After(0.3)`, in them.
 HZ = 240
 LANDING_FRAMES = round(0.3 * HZ)

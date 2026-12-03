@@ -23,6 +23,10 @@ frames come from it, and analysis rebuilds any recorded frame from it.
    backwards. A pixel the panel cannot make is clipped, each weight to [0, 1], and `shown` gives
    the light the clipped levels make (the PI, 2026-10-11, XC-352's A20: "a warning, and the
    drawer records the light actually shown beside the one asked for").
+6. Round the levels to the output's codes (`codes`, 10 bits): what the display process (engine
+   build E) is held to within one code. **Where the output offers no 10-bit format**, the display
+   dithers each channel to 8 bits by a fixed pattern instead (`dither`, `DITHER`; build E's design
+   §5.4), and is held to that.
 """
 
 from __future__ import annotations
@@ -38,6 +42,14 @@ from wl_xcon.screen import NotYetDrawable, ResolvedFlat, ResolvedGrating
 SUPERSAMPLE = 4
 #: The whole screen's distance to its boundary: further than any viewport reaches.
 _EVERYWHERE = -1e9
+#: **The dither pattern** (`dither`): the 4 × 4 ordered (Bayer) matrix, each of 0 to 15 once, so
+#: each 2 × 2 block of it, and the whole of it, spreads its thresholds evenly. A pixel at panel
+#: column `x` and row `y` takes `(DITHER[y % 4, x % 4] + 0.5) / 16` of one code as its threshold:
+#: spatial only, the same every frame. **An engineering default, not a task's setting** (DISP-33;
+#: the display's own copy is `display/gpu/src/layout.rs`'s `DITHER`, held to this one by
+#: `tests/test_display_match.py`).
+DITHER = np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]], dtype=np.int64)
+DITHER.setflags(write=False)
 
 
 def _slope(d, axis):
@@ -318,6 +330,59 @@ def shown(image, calibration):
     log's (engine builds E and F); `check`'s warning names it for each light it can see."""
     primaries, weights = _weights(image, calibration)
     return (np.clip(weights, 0.0, 1.0) @ primaries.T).reshape(np.shape(image))
+
+
+def codes(levels, bits=10):
+    """**Output levels as the output's codes**: each of `levels` (`output_levels`' fractions of full
+    scale, 0 to 1) times the largest code, `2**bits − 1`, rounded to the nearest code (a half to the
+    even one, as `np.rint` rounds), as uint16. **The definition the display's codes are held to**
+    (engine build E; its design §6.1: "round(exact.output_levels(exact.draw(...)) × 1023)", within one
+    code of every channel of every pixel). A level that is not a number, or lies outside [0, 1],
+    names no code and is refused: `output_levels` never gives one."""
+    levels = _checked_levels(levels, bits)
+    return np.rint(levels * (2 ** bits - 1)).astype(np.uint16)
+
+
+def _checked_levels(levels, bits):
+    if isinstance(bits, bool) or not isinstance(bits, int) or not 1 <= bits <= 16:
+        raise ValueError(f"an output's codes are 1 to 16 bits wide, not {bits!r}")
+    levels = np.asarray(levels, dtype=float)
+    if not np.isfinite(levels).all() or (levels < 0.0).any() or (levels > 1.0).any():
+        raise ValueError("an output level outside [0, 1], or one that is not a number, names no "
+                         "code; output_levels gives each within [0, 1]")
+    return levels
+
+
+def dither_values(levels, bits, origin):
+    """**Each channel's dithered value before it is cut to a code**: `levels × (2**bits − 1) + t`,
+    `t` the pixel's threshold, `(DITHER[y % 4, x % 4] + 0.5) / 16`, at its panel column `x` and row
+    `y`; the code is its whole part (`dither`). `levels` is `(rows, cols)` or `(rows, cols, 3)`, the
+    same threshold on every channel of a pixel; `origin` is `(x, y)`, the panel position of its
+    top-left pixel."""
+    levels = _checked_levels(levels, bits)
+    if levels.ndim not in (2, 3):
+        raise ValueError(f"levels are (rows, cols) or (rows, cols, 3), not {levels.shape}")
+    x0, y0 = (int(v) for v in origin)
+    if x0 < 0 or y0 < 0:
+        raise ValueError(f"a region's top-left pixel is on the panel, at 0 or above, not {origin!r}")
+    n = DITHER.shape[0]
+    rows, cols = levels.shape[:2]
+    pattern = DITHER[np.ix_((np.arange(rows) + y0) % n, (np.arange(cols) + x0) % n)]
+    t = (pattern + 0.5) / (n * n)
+    return levels * (2 ** bits - 1) + (t[..., None] if levels.ndim == 3 else t)
+
+
+def dither(levels, bits, origin):
+    """**Output levels as the codes the display writes when its output has no 10-bit format**
+    (build E's design §5.4, "a fixed, deterministic dither pattern"): each of `levels` (`output_levels`'
+    fractions of full scale, 0 to 1) times the largest code, `2**bits − 1`, plus the pixel's threshold
+    from `DITHER` at its panel position, cut to its whole part, as uint16. `origin` is `(x, y)`, the
+    panel column and row of the region's top-left pixel, so a region's codes are the panel's there.
+    **Ordered, spatial only, the same every frame**: deterministic, so the light the panel shows is
+    known pixel by pixel, and over each 4 × 4 tile of one level the mean code is that level's within
+    1/32 of a code (the thresholds' sixteen steps). What dithering does to the light, and why its
+    fine steps matter: DISP-33. A level outside [0, 1], or not a number, is refused (`codes`)."""
+    return np.floor(dither_values(levels, bits, origin)).astype(np.uint16)
 
 
 def inverse_transfer(transfer, weights):

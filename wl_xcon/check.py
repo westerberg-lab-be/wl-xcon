@@ -55,6 +55,10 @@ from wl_xcon.saccade import Params as SaccadeParams
 from wl_xcon.task import (
     kind_words,
     ANSWERS,
+    BETWEEN_GRAY,
+    BETWEEN_TRIALS,
+    BETWEEN_TRIALS_GRAY,
+    EVERY_TASKS,
     BY_CONDITIONS,
     CHOSEN_BY,
     CLEAR_CUT,
@@ -264,6 +268,7 @@ def check_task(
         + _ambiguous_color_choices(task)
         + _hidden_at_go(task)
         + _meaning_faults(task)
+        + _every_tasks_faults(task)
         + _reaction_time_faults(task)
         + _choice_faults(task)
         + _hash_faults(task)
@@ -1054,11 +1059,80 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
     over = _over_100(task, values)
     if over is not None:
         findings.append(over)
+    findings += [finding for finding in between_screen(task, values, calibration)
+                 if not _among(finding, findings)]
     # An answer the settings let come inside the saccade detector's warm-up (XC-505), at the
     # values set, at `frame_period` (`FRAME_PERIOD` where none is named).
     findings += answers_inside_warmup(task, values, frame_period)
     del deployment  # read by no structure's check: a head's is the task's (`_head_faults`)
     return findings
+
+
+#: **A task declaring one of every task's own settings** (`task.EVERY_TASKS`, the screen between
+#: trials; DISP-35): refused at load, as its code says.
+RESERVED_SETTING = "reserved-setting"
+
+
+def _every_tasks_faults(task: Task) -> list[Finding]:
+    """**Every task's own settings are no task's to declare** (`task.EVERY_TASKS`: what the screen
+    shows between trials and its gray, a console setting on every task; DISP-35, the PI,
+    2026-11-21): a structure declaring a setting of one of their names, a group of the task's
+    naming one, and a meaning the task gives one are each refused, `RESERVED_SETTING`, saying
+    `Trial.between` is how a task chooses their start. Otherwise `Task.params` would hold the
+    task's declaration in their place, and the console's boxes for the screen between trials
+    would be the task's."""
+    findings: list[Finding] = []
+    for name in EVERY_TASKS:
+        where = [structure for structure, trial in task.structures.items()
+                 if any(param.name == name for param in trial.params)]
+        if where:
+            findings.append(Finding(RESERVED_SETTING, (
+                f"setting {name!r} is every task's own (the screen between trials, a console "
+                f"setting on every task), and structure {where[0]!r} declares it; a task chooses "
+                f"what the screen shows between trials by Trial.between, and declares no setting "
+                f"of that name")))
+        for group in task.groups:
+            if name in group.settings:
+                findings.append(Finding(RESERVED_SETTING, (
+                    f"group {group.name!r} names {name!r}, every task's own setting, which has "
+                    f"its own box on every task's console")))
+        if name in task.meanings:
+            findings.append(Finding(RESERVED_SETTING, (
+                f"the task gives {name!r} a meaning, and {name!r} is every task's own setting, "
+                f"whose meaning is every task's (declarations.EVERY_TASKS_MEANINGS)")))
+    return findings
+
+
+def between_screen(task: Task, values: dict, calibration: Calibration | None) -> list[Finding]:
+    """**The gray the screen shows between trials, against the panel** (DISP-35; the PI,
+    2026-11-21): where every task's console setting `BETWEEN_TRIALS` is `BETWEEN_GRAY` at `values`
+    (else at its start), its gray (`BETWEEN_TRIALS_GRAY`, at `values` else its start; a drawn
+    span's two ends) held to the panel's reach as a trial's backgrounds and `Trial.between` are
+    (`_one_color`): **a light the panel cannot show is the task's `unrealizable-color` warning**,
+    accepted in every kind (COL-34; the PI's "warnings over refusals"). The other words show the
+    trial's own lights, which the load check holds already (`_SCREEN_LIGHTS`). Nothing with no
+    calibration, as an absolute luminance is not checked without one. Read by `laid_out`, so a
+    run's start offers it for acceptance (`preflight.laid_out`) and a value set live is warned of
+    where it is set (`taskd.Session._laid_out`). Between trials or before a run, never in a
+    frame."""
+    if calibration is None:
+        return []
+    declared = {param.name: param for param in task.params}
+    chosen = values.get(BETWEEN_TRIALS, declared[BETWEEN_TRIALS].start)
+    if chosen != BETWEEN_GRAY:
+        return []
+    value = values.get(BETWEEN_TRIALS_GRAY, declared[BETWEEN_TRIALS_GRAY].start)
+    findings: list[Finding] = []
+    for end in (value if isinstance(value, tuple) else (value,)):
+        if not (_finite(end) and end >= 0.0):
+            continue  # no luminance: refused as a value of the wrong kind where it is set
+        what = "the trial's screen between trials"
+        # A `Gray` is D65 white at its luminance, as `_lights` reads one for the panel.
+        for finding in _one_color(what, xyY(D65[0], D65[1], float(end)), calibration, [],
+                                  about=f"{what} asking for {Gray(float(end))}"):
+            if not _among(finding, findings):
+                findings.append(finding)
+    return _clips(findings)
 
 
 def _structure_faults(task: Task) -> list[Finding]:
@@ -1097,13 +1171,13 @@ def _meaning_faults(task: Task) -> list[Finding]:
     `declarations.BOUNDED`. A meaning for no setting, an override of nothing, a direction read
     relative to anything on a list of choices, and one read relative to no other setting the task
     declares are refused too."""
-    from wl_xcon.declarations import BOUNDED, COMMON, rewarded_through
+    from wl_xcon.declarations import BOUNDED, COMMON, EVERY_TASKS_MEANINGS, rewarded_through
 
     findings: list[Finding] = []
     declared = {param.name: param for param in task.params}
     for name, param in declared.items():
         own = task.meanings.get(name)
-        meaning = own if own is not None else COMMON.get(name)
+        meaning = own if own is not None else COMMON.get(name, EVERY_TASKS_MEANINGS.get(name))
         if meaning is None:
             findings.append(Finding("undeclared-meaning", (
                 f"setting {name!r} declares no meaning: clear-cut with a direction, expected with "
@@ -3766,11 +3840,11 @@ def _little_time_faults(task: Task, starts: dict) -> list[Finding]:
 #: nothing else changes -- the detector stays per trial (S5 §5; `gaze.py`'s docstring).
 ANSWER_INSIDE_WARMUP = "answer-inside-saccade-warmup"
 
-#: **The frame period a check counts a trial's frames by where its caller names none**: the one
-#: every session here runs at (`service.FRAME_PERIOD`, `wlx run`'s own), which
-#: `tests/test_saccade_warmup.py` holds this equal to (`check` cannot read `service`'s, which
-#: imports `cli`, which imports this). A session's own (`SessionSpec.frame_period`) is passed
-#: where a session judges it: its pre-flight (`preflight.task`, `preflight.laid_out`), its run's
+#: **The frame period a check counts a trial's frames by where its caller names none**: the rig
+#: file's own refresh where it names none (`geometry.Rig`'s `refresh_hz` default, the rate `wlx run`
+#: and a no-op display run at), which `tests/test_saccade_warmup.py` holds this equal to; since
+#: build E a session runs at its display's reported mode (`display.Mode.frame_period`), not at a
+#: constant. A session's own (`SessionSpec.frame_period`) is passed where a session judges it: its pre-flight (`preflight.task`, `preflight.laid_out`), its run's
 #: start (`taskd.Session.run`) and each live change (`taskd.Session._layouts`).
 FRAME_PERIOD = 1 / 240
 
@@ -4305,6 +4379,18 @@ def _framework_codes(trial: Trial, allocation: Allocation) -> list[Finding]:
     ]
 
 
+#: **Every light a trial puts on the whole screen**, each held alike (declared, an absolute light,
+#: readable, within the panel): its backgrounds and what it shows between trials (`Trial.between`;
+#: DISP-35, the PI's "A setting per task" of 2026-11-21). The backgrounds alone are what a contrast
+#: or a cone color is relative to (`_backgrounds`); the screen between trials is no stimulus's.
+_SCREEN_LIGHTS = ("background", "background_left", "background_right", "between")
+
+
+def _light_named(attr: str) -> str:
+    """One of `_SCREEN_LIGHTS` as a finding names it, after "the trial's"."""
+    return "screen between trials" if attr == "between" else attr.replace("_", " ")
+
+
 def _iter_param_refs(value: object) -> list[P]:
     """Every parameter reference anywhere inside a value.
 
@@ -4351,13 +4437,13 @@ def _undeclared_parameters(trial: Trial) -> list[Finding]:
                         f"{ref.name!r}, which the task does not declare",
                     )
                 )
-    for attr in ("background", "background_left", "background_right"):
+    for attr in _SCREEN_LIGHTS:
         for ref in _iter_param_refs(getattr(trial, attr)):
             if ref.name not in declared:
                 findings.append(
                     Finding(
                         "undeclared-parameter",
-                        f"the trial's {attr.replace('_', ' ')} references parameter "
+                        f"the trial's {_light_named(attr)} references parameter "
                         f"{ref.name!r}, which the task does not declare",
                     )
                 )
@@ -5441,8 +5527,8 @@ def _colors(trial: Trial, params: dict[str, Param]):
                                         getattr(part, attr, None))
         else:
             yield from each(f"{what}{chosen}", getattr(looks, "color", None))
-    for attr in ("background", "background_left", "background_right"):
-        yield from each(f"the trial's {attr.replace('_', ' ')}", getattr(trial, attr))
+    for attr in _SCREEN_LIGHTS:
+        yield from each(f"the trial's {_light_named(attr)}", getattr(trial, attr))
 
 
 def _color_faults(trial: Trial, panel: Calibration | None) -> list[Finding]:
@@ -6369,7 +6455,7 @@ def _parameter_lights(trial: Trial, params: dict[str, Param]) -> list[str]:
 
     for looks in _appearances(trial):
         walk(_lit(looks), frozenset())
-    for attr in ("background", "background_left", "background_right"):
+    for attr in _SCREEN_LIGHTS:
         walk(getattr(trial, attr), frozenset())
     for _, action in actions_of(trial):
         if isinstance(action, Show):
@@ -6630,11 +6716,11 @@ def _light_faults(trial: Trial) -> list[Finding]:
             f"{what} is parameter {name!r}, which offers no choices, so its light cannot be "
             f"read; a light written as a parameter offers its lights as choices"))
 
-    for attr in ("background", "background_left", "background_right"):
+    for attr in _SCREEN_LIGHTS:
         try:
             _options(getattr(trial, attr), params)
         except _Unbounded as unbounded:
-            unread(f"the trial's {attr.replace('_', ' ')}", unbounded.args[0])
+            unread(f"the trial's {_light_named(attr)}", unbounded.args[0])
     for looks in _appearances(trial):
         what = kind_words(looks)
         # Only an `Outline` has a color to read: one of another kind is `_block_faults`' to
@@ -6907,9 +6993,11 @@ def _block_faults(trial: Trial) -> list[Finding]:
         elif isinstance(action, Update) and "looks" in action.changes():
             shown(f"{action.stimulus!r}'s appearance", action.looks)
     blocks = [part for looks in _appearances(trial) for part in _parts(looks, params)]
-    for attr in ("background", "background_left", "background_right"):
+    for attr in _SCREEN_LIGHTS:
         blocks += _parts(getattr(trial, attr), params)
-        kind(f"the trial's {attr.replace('_', ' ')}", getattr(trial, attr), absolute,
+        kind(f"the trial's {_light_named(attr)}", getattr(trial, attr), absolute,
+             "an absolute light, Gray or xyY: the whole screen with nothing on it"
+             if attr == "between" else
              "an absolute light, Gray or xyY: what a contrast or a cone color is relative to")
     for part in blocks:
         name = type(part).__name__

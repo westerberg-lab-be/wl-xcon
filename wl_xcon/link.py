@@ -310,7 +310,15 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: (`service.Service._nicknames`), and `Stranded.demo`, whether a stranded session is a demo's,
 #: wherever it was found, so `/health` never names a demo's animal or its departure. Nothing else
 #: changed meaning. A reader of 23 refuses 24 and 24 refuses 23, by name, for all three shapes.
-SCHEMA = 24
+#: 25 (build E's Task 6, 2026-11-21, which took 24 on its branch and became 25 at its merge after the
+#: rig readings build's 24; its design's §5.2 item 4, "the per-refresh reports feed
+#: telemetry"): **what the display showed** (`Telemetry.display`, a `DisplayRow`): the refresh, the
+#: surface format and whether it is the development window, as the run began on it; the refreshes it
+#: showed late in the last trial and in the session; the reports its ring lost before a boundary read
+#: them; and whether it is alive. `None` before any run. The build's later tasks add their fields to
+#: 25 before it is released. A reader of 24 refuses 25 and 25 refuses 24, by name, for all three
+#: shapes.
+SCHEMA = 25
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
 #: categorical setting's choices as segments, and a frame is re-encoded at every trial boundary, so
@@ -817,8 +825,9 @@ class Control:
     withdrawal as its bar stops holding) and `decline` (a person's hold of one; the pop-out
     search build, 2026-11-07), `withdrawn` (a waiting change taken back by a person, each setting
     of the act; the console interface rework, which the change log records as a `withdrawn` row),
-    or `warning` (a warning said as it
-    happens, since the PI's rulings on XC-352, 2026-10-11);
+    `display` (a display that failed: the trial it ended `FAULT`, a layout too large for its slot
+    among them, or the screen between trials it could not show; build E's Task 6), or `warning` (a
+    warning said as it happens, since the PI's rulings on XC-352, 2026-10-11);
     `by` is who sent it, `None` for a mark's stamp, whose sender arrives with its note;
     `at` is on the session's anchored clock; `said` is the sentence after the kind.
     The session record (`record.CONTROLS`) keeps every one but a `warning`, a `suggestion` and a
@@ -956,6 +965,31 @@ class StaircaseRow:
     down: int
     up: int
     hardest: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class DisplayRow:
+    """**What the display showed, for the console** (schema 25; build E's Task 6;
+    `taskd.Session.display_state`), read at each trial boundary, never in a frame: the display's
+    refresh (millihertz), the surface format in use and whether it is the development window
+    ("development: not timing-valid"), from its mode as the run began on it; the refreshes it showed
+    late (`shm.LATE`: the frame before repeated, never an idle one) in the last trial and in the
+    session; the reports its ring wrote over before the boundary read them, in the last trial and in
+    the session, so a count lost never reads as none late; the frames it never took (`missed`: not
+    taken `display.CATCH_UP` refreshes past the first, so the trial went on without them; build E's
+    whole-build review, I1), in the last trial and in the session; and whether it is alive now. The
+    screen log that keeps every report is build F's."""
+
+    refresh_mhz: int
+    format: str
+    development: bool
+    late_last_trial: int
+    late_session: int
+    unread_last_trial: int
+    unread_session: int
+    missed_last_trial: int
+    missed_session: int
+    alive: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -1586,6 +1620,9 @@ class Telemetry:
     #: rig's word that a withdrawal was done: the page says "withdrawn" on this alone, never on a
     #: change waiting no more, which a change applied does too. `()` by default, and between runs.
     withdrawals: tuple = ()
+    #: **What the display showed** (schema 25; build E's Task 6; `taskd.Session.display_state`): a
+    #: `DisplayRow`, or `None` before any run.
+    display: "DisplayRow | None" = None
 
     @classmethod
     def of(cls, session, tally, scheduler, index: int) -> "Telemetry":
@@ -1840,6 +1877,8 @@ class Telemetry:
             groups=tuple(GroupRow(*row) for row in session.groups),
             # The whole-build review's I1 (schema 23): the acts withdrawn, by command id.
             withdrawals=tuple(session.withdrawals),
+            # Build E's Task 6 (schema 25): what the display showed, read at this boundary.
+            display=session.display_state,
         )
 
 
@@ -2126,6 +2165,8 @@ _SUGGESTION_FIELDS = ("change", "move", "block", "to", "correct", "of", "at_hard
 _MEMBER_FIELDS = tuple(f.name for f in fields(PoolMember))
 _STAIRCASE_FIELDS = tuple(f.name for f in fields(StaircaseRow))
 _BARS_FIELDS = tuple(f.name for f in fields(Bars))
+#: The fields of the display's row on the wire (`DisplayRow`; schema 25), every one, nothing more.
+_DISPLAY_FIELDS = tuple(f.name for f in fields(DisplayRow))
 
 
 def _telemetry_out(telemetry: Telemetry) -> dict:
@@ -2316,6 +2357,9 @@ def _telemetry_out(telemetry: Telemetry) -> dict:
         # The departure's instant and the Nickname (schema 24; the rig readings build).
         "left_cage_at": telemetry.left_cage_at,
         "nickname": telemetry.nickname,
+        # What the display showed (schema 25; build E's Task 6).
+        "display": (None if telemetry.display is None
+                    else {name: getattr(telemetry.display, name) for name in _DISPLAY_FIELDS}),
     }
 
 
@@ -2669,6 +2713,27 @@ def _staircase_in(data: dict | None) -> StaircaseRow | None:
                         up=data["up"], hardest=data["hardest"])
 
 
+def _display_in(data: object) -> DisplayRow | None:
+    """The display's row off the wire (schema 25), each field checked by its kind: exactly its
+    fields, the counts whole numbers 0 or above, the refresh above 0, the format a word and the two
+    flags bools; anything else a malformed frame (`TypeError`)."""
+    if data is None:
+        return None
+    if not isinstance(data, dict) or sorted(data) != sorted(_DISPLAY_FIELDS):
+        raise TypeError(f"the display's row carries {', '.join(_DISPLAY_FIELDS)}, not "
+                        f"{_quoted(data)}")
+    for name in ("refresh_mhz", "late_last_trial", "late_session", "unread_last_trial",
+                 "unread_session", "missed_last_trial", "missed_session"):
+        value = data[name]
+        if isinstance(value, bool) or not isinstance(value, int) or value < (
+                1 if name == "refresh_mhz" else 0):
+            raise TypeError(f"the display's {name} is a whole number, not {_quoted(value)}")
+    if not isinstance(data["format"], str):
+        raise TypeError(f"the display's format is a word, not {_quoted(data['format'])}")
+    return DisplayRow(**{**{name: data[name] for name in _DISPLAY_FIELDS},
+                         "development": _flag(data["development"]), "alive": _flag(data["alive"])})
+
+
 def _bars_in(data: dict | None) -> Bars | None:
     """The trainer's panel's last answers off the wire (schema 20), each field read by name."""
     if data is None:
@@ -2834,6 +2899,7 @@ def _telemetry_from(data: dict) -> Telemetry:
         withdrawals=_cids_of(data["withdrawals"]),
         left_cage_at=_instant_or_none(data["left_cage_at"]),
         nickname=None if data["nickname"] is None else _word_of(data["nickname"]),
+        display=_display_in(data["display"]),
     )
 
 
@@ -3681,11 +3747,24 @@ def _actor(by: object, name: str) -> Actor:
     is refused rather than recorded as written by nobody. **A bare string is refused
     too**: since b2b a name with nothing to say what kind it is is not an actor. `name`
     is what the refusal is filed under -- the parameter for a setting, the command's
-    kind otherwise."""
+    kind otherwise.
+
+    **A command sent as the rig itself is refused** (`actor.System`; build E's Task 9): only the
+    rig acts as the system -- its automatic pause and resume around a display that died -- and it
+    never does so over the wire, so a console that sends as it is refused, and its refusal names
+    nobody (`_sender`'s rule)."""
     try:
         who = actors.from_map(by)
     except actors.NotAnActor:
         who = None
+    if isinstance(who, actors.System):
+        raise CommandRefused(
+            name,
+            None,
+            f"a {name!r} command says it was sent by {who}, and only the rig itself acts as the "
+            f"system, never over the link: a console sends as a box or a wl.works member, so it "
+            f"is refused",
+        )
     if who is None or not who.name.strip():
         raise CommandRefused(
             name,
@@ -3700,10 +3779,13 @@ def _actor(by: object, name: str) -> Actor:
 def _sender(by: object) -> Actor | None:
     """Who a malformed command said it was from, when it said so readably, for its
     refusal's row; `None` otherwise. **Under `_actor`'s rule**: a blank box name, which
-    `actor.from_map` reads because a record can hold one, names nobody here."""
+    `actor.from_map` reads because a record can hold one, names nobody here, and so does the rig
+    itself (`actor.System`), which never sends a command."""
     try:
         who = actors.from_map(by)
     except actors.NotAnActor:
+        return None
+    if isinstance(who, actors.System):
         return None
     return who if who.name.strip() else None
 
@@ -4416,16 +4498,25 @@ class Absent:
         return 0
 
     def idle(self, timeout: float) -> int:
-        """Nothing can arrive, so the wait is the whole of it. A session with no
-        console is never paused -- nothing can send `Pause` -- so this is not
-        reached; it waits rather than returning at once so that, if it ever were,
-        a paused loop would not spin."""
+        """Nothing can arrive, so the wait is the whole of it. **A session with no
+        console is paused only by the rig itself** (`taskd.SYSTEM_DISPLAY`, since build
+        E's Task 9: its display process died): no console can send `Pause`, and none can
+        send `Resume` or `Stop` either, so the paused loop waits here, pass after pass,
+        until the display is back in the session's mode and the rig resumes it, or the
+        out-of-cage limit (or a scheduled stop) ends it. It waits rather than returning
+        at once, so that loop does not spin."""
         time.sleep(timeout)
         return 0
 
     def gaze_into(self, buffer: bytearray) -> int:
         """Nothing ever arrives: `-1`, none waiting."""
         return -1
+
+
+#: **How many idles in a row `Simulated` hands nothing over before it raises** (build E's whole-build
+#: review, M1): far past any test's script of a pause (`tests/test_display_fault.py`'s budget is 60)
+#: and a few seconds of a spinning paused loop, so a session nothing can end fails its test.
+IDLE_LIMIT = 5000
 
 
 @dataclass
@@ -4454,8 +4545,12 @@ class Simulated:
     #: A name for the gaze channel `gazes` is, so a simulated link is one a demo can be steered
     #: on; `None` for a test of a link with none.
     gaze_endpoint: "str | None" = "simulated"
+    #: Consecutive `idle` calls with nothing handed over since (no command queued or drained, no
+    #: mark): `idle`'s guard against a session held paused that nothing can end.
+    _idle_run: int = field(default=0, repr=False)
 
     def queue(self, command) -> None:
+        self._idle_run = 0
         self._queued.append(command)
 
     def publish(self, telemetry: Telemetry | Idle | Drawn) -> None:
@@ -4463,6 +4558,8 @@ class Simulated:
 
     def drain(self) -> list[Command]:
         taken, self._queued = self._queued, []
+        if taken:
+            self._idle_run = 0
         return taken
 
     def mark_signal(self) -> int:
@@ -4470,8 +4567,25 @@ class Simulated:
 
     def idle(self, timeout: float) -> int:
         """Never waits: a simulated session's clocks are the test's, not this
-        host's. A test that scripts what arrives while paused overrides this."""
-        return self.mark_signal()
+        host's. A test that scripts what arrives while paused overrides this.
+
+        **Bounded** (build E's whole-build review, M1): since the rig pauses a session
+        itself when its display dies (`taskd.SYSTEM_DISPLAY`), a simulated session can be
+        held paused with nothing to end it -- a no-op display failed and never recovered,
+        no command queued, a wall clock that never reaches the out-of-cage limit -- and a
+        paused loop on a link that never waits spins a core. After `IDLE_LIMIT`
+        consecutive idles with nothing handed over it raises, so such a test fails rather
+        than hangs."""
+        mark = self.mark_signal()
+        if mark:
+            self._idle_run = 0
+            return mark
+        self._idle_run += 1
+        if self._idle_run > IDLE_LIMIT:
+            raise RuntimeError(
+                f"a simulated session was held paused with nothing to end it: {IDLE_LIMIT} "
+                f"idles in a row with no command and no mark (link.IDLE_LIMIT)")
+        return 0
 
     def gaze_into(self, buffer: bytearray) -> int:
         """The oldest report a test sent, read into `buffer` as `recv_into` reads one, cut to the

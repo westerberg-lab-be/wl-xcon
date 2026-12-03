@@ -56,14 +56,15 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from wl_xcon import pointer, saccade, service  # noqa: E402
-from wl_xcon.cli import _load_task  # noqa: E402
+from wl_xcon import pointer, saccade  # noqa: E402
+from wl_xcon.cli import _load_rig, _load_task  # noqa: E402
 from wl_xcon.run import Recorded, run_trial  # noqa: E402
 from wl_xcon.task import After, On, Outcome, State, Trial  # noqa: E402
 
 TASK = Path("tasks") / "popout_search.py"
-#: A demo's frame period, `service.FRAME_PERIOD`'s.
-FRAME = service.FRAME_PERIOD
+#: A demo's frame period: its display's, the rig file's refresh on the no-op display (build E's
+#: Task 7; `service.FRAME_PERIOD`, 1/240, until then).
+FRAME = 1 / _load_rig(ROOT / "tasks" / "rig.py").refresh_hz
 #: The page's animation frames, at 60 Hz, and its still pointer's report interval, in seconds.
 ANIMATION = 1 / 60
 STILL = 0.1

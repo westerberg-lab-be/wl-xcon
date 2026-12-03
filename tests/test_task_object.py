@@ -242,8 +242,11 @@ def test_a_tasks_settings_are_its_structures_union_the_defaults_first():
     against". Each name once; the default structure's declaration first."""
     a, b = _trial(WINDOW), _trial(CONTRAST, hold=LONGER_HOLD)
 
-    assert Task({"a": a, "b": b}, default="b").params == [LONGER_HOLD, CONTRAST, WINDOW]
-    assert Task({"a": a, "b": b}, default="a").params == [HOLD, WINDOW, CONTRAST]
+    # Then every task's own two (the screen between trials, DISP-35), whatever it declares.
+    every = list(vocabulary.between_settings({"a": a, "b": b}))
+    assert Task({"a": a, "b": b}, default="b").params == [LONGER_HOLD, CONTRAST, WINDOW, *every]
+    assert Task({"a": a, "b": b}, default="a").params == [HOLD, WINDOW, CONTRAST, *every]
+    assert [param.name for param in every] == ["between_trials", "between_trials_gray"]
 
 
 #: The findings `check_task` adds to a structure's own (engine build C1).

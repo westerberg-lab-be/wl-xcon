@@ -1,0 +1,36 @@
+display_proof: /home/jakewesterberg/wl-build-e/scratch/gpuinv/bin/wlx-display-devlocal offscreen --paced 500 --seconds 120 --path /dev/shm/wlx-display-proof
+NOT THE PROOF: a headless rehearsal on `wlx-display offscreen --paced 500` at 500 Hz, which shows the tool runs end to end and nothing about the desktop's display: 3112 frames, 0 late, 3112 of 3112 frames' work inside 4.17 ms (100.000%)
+why: 3112 frames not shown at the refresh after the tick they were written after
+
+what: the pop-out (wl-xtasks tasks/popout_search.py, plan training, values {'inter_trial': 0.25, 'timeout': 0.25}), the simulated eye's seed 5, through taskd.Session on display.Display; rig file tools/display_proof_rig.py
+mode, as the display reports it: 3840 × 2160 px at 500.000 Hz, format a2b10g10r10 (10 bits), dithered False, present timing False, panel None, GPU NVIDIA GeForce RTX 4080 SUPER, driver 2580660800 (Vulkan 1.4.351)
+formats offered: A8B8G8R8_UNORM_PACK32 SRGB_NONLINEAR, A8B8G8R8_SRGB_PACK32 SRGB_NONLINEAR, A2B10G10R10_UNORM_PACK32 SRGB_NONLINEAR, A1R5G5B5_UNORM_PACK16 SRGB_NONLINEAR, B8G8R8A8_UNORM SRGB_NONLINEAR, A2B10G10R10_UNORM_PACK32 HDR10_ST2084_EXT
+format used: a2b10g10r10
+warning display-mode-mismatch: the display reports its refresh as 500 Hz, and the rig file says 120 Hz: the session runs in the mode the display reports, drawn and timed in it, so check the panel's mode or the rig file (build E design §5.6)
+warning display-mode-mismatch: the display reports its panel identity as none, and the rig file says 'Samsung Odyssey G8 (DP-0)': the session runs in the mode the display reports, drawn and timed in it, so check the panel's mode or the rig file (build E design §5.6)
+warning display-no-present-timing: the display has no present timing (VK_EXT_present_timing), so it paces by the vblank counter and records no first-pixel time for any refresh: when each frame reached the panel is the driver's count, not a timestamp (build E design §5.3)
+warning display-output-table-unchecked: the card's output table is unchecked, not checked to be the identity: a table that is not would change every level the calibration maps between the GPU's codes and the panel's light (build E design §5.4)
+warning display-timing-unvalidated: no timing record (V1) exists for this graphics, NVIDIA GeForce RTX 4080 SUPER with driver 2580660800 (Vulkan 1.4.351): its frame timing is the driver's own report, unvalidated against light until V1 measures it (engine spec §11.7)
+
+frames: 3112 in 3 trials (at least 1200 needed); refreshes reported: 3312; frames no report showed: 0; reports lost: 0; frames past the arrays: 0
+late (refreshes flagged late while the rig streamed): 0 late
+frame N at refresh N+1 (shown at the refresh after the tick it was written after): 0 of 3112; exceptions: [(1, 1), (1, 2), (1, 3), (1, 4), (1, 5), (1, 6), (1, 7), (1, 8), (1, 9), (1, 10), (1, 11), (1, 12), (1, 13), (1, 14), (1, 15), (1, 16), (1, 17), (1, 18), (1, 19), (1, 20)]
+
+work (the rig's decision and write, tick wake to frame block written, plus the GPU's draw of the refresh that showed it):
+  inside 4.17 ms (1/240 s; the pass mark, at least 99.9%): 3112 of 3112 (100.000%)
+  inside 2.0 ms (1/500 s; the stretch, reported, not a pass mark): 3054 of 3112 (98.136%)
+  work, every frame: n 3112: p50 1.790 ms, p99 2.236 ms, p99.9 2.594 ms, max 2.673 ms
+  the rig's part: n 3112: p50 0.075 ms, p99 0.513 ms, p99.9 0.872 ms, max 0.951 ms
+  the GPU's draw: n 3112: p50 1.717 ms, p99 1.756 ms, p99.9 1.773 ms, max 1.776 ms
+  first (a trial's first frame, timed from the trial's start): work n 3: p50 1.807 ms, p99 1.896 ms, p99.9 1.896 ms, max 1.896 ms; rig p50 0.095 ms, max 0.124 ms; GPU p50 1.713 ms, max 1.771 ms
+  onset (a frame whose screen changed: resolved and published): work n 7: p50 1.982 ms, p99 2.161 ms, p99.9 2.161 ms, max 2.161 ms; rig p50 0.279 ms, max 0.430 ms; GPU p50 1.708 ms, max 1.730 ms
+  steady (every other frame): work n 3102: p50 1.790 ms, p99 2.236 ms, p99.9 2.594 ms, max 2.673 ms; rig p50 0.075 ms, max 0.951 ms; GPU p50 1.717 ms, max 1.776 ms
+  where the time goes, in the 58 frames over 2.0 ms (the stretch): the rig's part p50 0.551 ms, the GPU's p50 1.717 ms; the rig's part alone over 2.0 ms in 0, the GPU's alone in 0; by kind: first 0, onset 3, steady 55
+
+decision to first pixel out (driver timestamps, not light):
+  first pixels known: 0 of 3112 frames (3112 unknown: none under no present timing or headless, or not yet arrived when read)
+  from the frame block written (the decision done): n 0: p50 -, p99 -, p99.9 -, max -
+  from the tick wake (the decision begun; first frames left out): n 0: p50 -, p99 -, p99.9 -, max -
+
+Driver timestamps, not light. No number here is anything beyond this folder's files, made by tools/display_proof.py.
+exit 0

@@ -340,6 +340,117 @@ def test_a_module_is_cut_between_shards_and_each_part_listed_under_it():
 
 
 # ---------------------------------------------------------------------------
+# --by-time (XC-500, 2026-12-02): the nightly's chunks hold near-equal measured time,
+# not near-equal counts, because 57 `check` functions weighed thirty times 57 others
+# ---------------------------------------------------------------------------
+
+
+@functools.cache
+def _weights() -> dict[str, float]:
+    return gate.load_weights()
+
+
+@pytest.mark.parametrize("n", _COUNTS)
+def test_by_time_every_function_lands_in_exactly_one_shard_in_order(n):
+    """The count cut's first property, kept: laid end to end, the shards are the list."""
+    shards = [
+        _functions_of(gate.shard_plan(_MODULES, k, n, _functions(), _weights()))
+        for k in range(1, n + 1)
+    ]
+    assert [target for shard in shards for target in shard] == _targets()
+
+
+@pytest.mark.parametrize("n", [12, 36, 100])
+def test_by_time_each_shard_is_within_one_functions_weight_of_its_share(n):
+    """What the cut is for: no shard holds more than its share and one function's weight,
+    where by count `check`'s shards held thirty times what others did."""
+    each = dict(zip(_targets(), gate.target_weights(_targets(), _weights())))
+    share, heaviest = sum(each.values()) / n, max(each.values())
+    for k in range(1, n + 1):
+        held = sum(each[target] for target in _functions_of(
+            gate.shard_plan(_MODULES, k, n, _functions(), _weights())
+        ))
+        assert share - heaviest <= held <= share + heaviest, (k, held, share, heaviest)
+
+
+def test_by_time_cuts_where_the_weight_reaches_each_share_not_the_count():
+    """One heavy function is a shard alone; the light ones after it share the other."""
+    functions = {"a": ["f", "g"], "b": ["h", "i"]}
+    weights = {"a.f": 3.0, "a.g": 1.0, "b.h": 1.0, "b.i": 1.0}
+    assert [gate.shard_plan(["b", "a"], k, 2, functions, weights) for k in (1, 2)] == [
+        [("a", ["f"])],
+        [("a", ["g"]), ("b", ["h", "i"])],
+    ]
+    # By count the same list is cut in half.
+    assert gate.shard_plan(["b", "a"], 1, 2, functions) == [("a", ["f", "g"])]
+
+
+def test_a_last_function_weighing_nothing_still_lands_in_the_last_shard():
+    functions = {"a": ["p", "q", "r"]}
+    weights = {"a.p": 1.0, "a.q": 1.0, "a.r": 0.0}
+    assert [gate.shard_plan(["a"], k, 2, functions, weights) for k in (1, 2)] == [
+        [("a", ["p"])],
+        [("a", ["q", "r"])],
+    ]
+
+
+def test_a_function_no_sweep_weighed_takes_its_modules_median_and_a_new_module_all():
+    weights = {"a.f": 1.0, "a.g": 3.0, "a.h": 8.0, "b.i": 0.5}
+    targets = [("a", "f"), ("a", "new"), ("b", "i"), ("c", "new")]
+    assert gate.target_weights(targets, weights) == [1.0, 3.0, 0.5, 2.0]
+
+
+def test_a_shard_cut_by_nothing_weighed_falls_back_to_counts():
+    functions = {"a": ["p", "q", "r", "s"]}
+    weights = {"a.p": 0.0, "a.q": 0.0, "a.r": 0.0, "a.s": 0.0}
+    assert [gate.shard_plan(["a"], k, 2, functions, weights) for k in (1, 2)] == [
+        [("a", ["p", "q"])],
+        [("a", ["r", "s"])],
+    ]
+
+
+@pytest.mark.parametrize("bad", [-1.0, float("nan"), float("inf"), "0.5"])
+def test_a_weight_that_is_no_finite_number_at_least_zero_is_refused(tmp_path, bad):
+    import json
+
+    path = tmp_path / "weights.json"
+    path.write_text(json.dumps({"weights": {"a.f": 1.0, "a.g": bad}}))
+    with pytest.raises(SystemExit, match="a.g weighs"):
+        gate.load_weights(path)
+
+
+def test_by_time_without_a_shard_is_refused(monkeypatch, capsys):
+    monkeypatch.setattr(gate.subprocess, "run", _no_subprocess)
+    monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--all", "--by-time"])
+    with pytest.raises(SystemExit):
+        gate.main()
+    assert "--by-time cuts --shard's chunks" in capsys.readouterr().err
+
+
+def test_a_shard_cut_by_time_builds_its_map_under_map_from_and_says_what_it_weighs(
+    monkeypatch, capsys
+):
+    """Its weights were measured under a map, so a shard of a few heavy functions builds
+    one rather than running each function's whole suite unmapped."""
+    monkeypatch.setattr(gate.subprocess, "run", _no_subprocess)
+    small = next(
+        k for k in range(1, 37)
+        if 0 < sum(len(names) for _, names in gate.shard_plan(
+            _MODULES, k, 36, _functions(), _weights()
+        )) < _MAP_FROM
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["mutation_gate.py", "--all", "--shard", f"{small}/36", "--by-time", "--dry-run"],
+    )
+    assert gate.main() == 0
+    out = capsys.readouterr().out
+    assert "(cut by time)" in out and "map: would build for" in out
+    assert "map-runs of mutants" in out
+
+
+# ---------------------------------------------------------------------------
 # --shard: bad values are refused, not guessed at
 # ---------------------------------------------------------------------------
 
@@ -668,9 +779,11 @@ def test_a_failing_part_fails_the_shard_and_names_its_module(monkeypatch, capsys
     assert f"MUTATION GATE FAILED: {failing}" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("n", [12, 36], ids=["push", "nightly"])
+@pytest.mark.parametrize(
+    ("n", "by_time"), [(12, False), (36, True), (36, False)], ids=["push", "nightly", "by-count-36"]
+)
 def test_the_shard_counts_ci_runs_through_mutate_run_every_function_exactly_once(
-    monkeypatch, n
+    monkeypatch, n, by_time
 ):
     """Test the path, not the piece. Each shard's real commands are handed to
     `tools/mutate.py`'s own `main()` -- its `--only` parsing and refusal, `--map`'s
@@ -681,7 +794,8 @@ def test_the_shard_counts_ci_runs_through_mutate_run_every_function_exactly_once
     selection, and the shard runs one restored suite; a call without a map brackets
     its part with one baseline and one restored suite, as before. Twelve is a push's
     count and thirty-six the nightly's since 2026-11-09 (twenty-four from
-    2026-10-22); `test_each_mutation_job_runs_...` holds the workflow to both."""
+    2026-10-22); `test_each_mutation_job_runs_...` holds the workflow to both. The
+    nightly cuts by time (`--by-time`), so every one of its shards builds its map."""
     spec = importlib.util.spec_from_file_location(
         "wlx_mutate_for_gate_test", gate.ROOT / "tools" / "mutate.py"
     )
@@ -734,7 +848,10 @@ def test_the_shard_counts_ci_runs_through_mutate_run_every_function_exactly_once
 
     monkeypatch.setattr(gate.subprocess, "run", through_mutate)
     for k in range(1, n + 1):
-        monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--all", "--shard", f"{k}/{n}"])
+        cut = ["--by-time"] if by_time else []
+        monkeypatch.setattr(
+            sys, "argv", ["mutation_gate.py", "--all", "--shard", f"{k}/{n}", *cut]
+        )
         assert gate.main() == 0, k
 
     assert mutated == _targets()
@@ -742,11 +859,14 @@ def test_the_shard_counts_ci_runs_through_mutate_run_every_function_exactly_once
     assert under_map, "no mutant ran under a map"
     assert all(selection == () for selection in under_map), set(map(repr, under_map))
     assert all(selection is unset for mapped, selection in handed if not mapped)
+    weights = _weights() if by_time else None
     sizes = [
-        sum(len(names) for _, names in gate.shard_plan(_MODULES, k, n, _functions()))
+        sum(len(names) for _, names in gate.shard_plan(_MODULES, k, n, _functions(), weights))
         for k in range(1, n + 1)
     ]
-    assert len(maps) == sum(size >= _MAP_FROM for size in sizes)
+    assert len(maps) == sum(size >= (1 if by_time else _MAP_FROM) for size in sizes)
+    if by_time:
+        assert any(0 < size < _MAP_FROM for size in sizes), "no small shard to prove the map"
     restored_calls = sum(command == [*_MUTATE, "--restored"] for command in calls)
     assert restored_calls == len(maps)
     unmapped_module_calls = sum(
@@ -800,6 +920,18 @@ def test_each_mutation_job_runs_every_shard_of_its_own_count_once(job, n):
     the PI, 2026-11-09: "36 jobs, re-run first"), and 12 for a push ("Push runs
     stay at 12")."""
     assert _gate_shards(job) == [(k, n) for k in range(1, n + 1)]
+
+
+@pytest.mark.parametrize(("job", "by_time"), [("mutation", False), ("mutation-full", True)])
+def test_the_nightly_cuts_by_time_and_a_push_by_count(job, by_time):
+    """`--by-time` on the nightly alone, whose shard 4 outgrew six hours by count; a
+    push's twelve jobs keep the count cut, unchanged."""
+    import yaml
+
+    spec = yaml.safe_load(_WORKFLOW.read_text())["jobs"][job]
+    (step,) = [step for step in spec["steps"] if "tools/mutation_gate.py" in step.get("run", "")]
+    (command,) = [line for line in step["run"].splitlines() if "tools/mutation_gate.py" in line]
+    assert ("--by-time" in shlex.split(command.replace(_SHARD, "1"))) is by_time
 
 
 # ---------------------------------------------------------------------------

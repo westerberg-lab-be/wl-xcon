@@ -1,0 +1,15 @@
+[package]
+name = "wlx-peer"
+description = "A test peer: the display's side of the region and the scene reader, driven from tests/test_display_region.py and tests/test_display_wire.py"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "wlx-peer"
+path = "src/main.rs"
+
+[dependencies]
+wlx_shm = { path = "../shm" }
+wlx_scene = { path = "../scene" }
