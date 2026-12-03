@@ -1,7 +1,8 @@
 # Every key published to the lab's Zotero group and read by wl.works. A key here is
 # permanent: library.bib must keep an entry under it (tests/test_references.py), and a
 # withdrawn paper stays in library.bib with a note saying `withdrawn YYYY-MM-DD: <why>`.
-# Add a key here when its entry is added to library.bib; never remove one.
+# Add a key here in the commit that adds its entry to library.bib; never remove one that has
+# reached main (a typo in a key still only on a branch may be fixed in both files).
 # (ADR-0010, amended 2026-12-03; docs/references/README.md, "The published contract".)
 # Written 2026-12-03 from library.bib's 258 keys.
 abuhaila2025recent

@@ -12,15 +12,17 @@ approved 2026-12-03 ("Yes, build it"), is `docs/superpowers/specs/2026-12-03-zot
   the fields `library.bib` carries (`TABLE`), keeps Extra's other lines, and never sends
   attachments, notes, collections, tags or relations.
 - **Never deletes**, even an item whose key left the file: it is reported. A key on two
-  items, a DOI on two items, an item carrying two keys: touched by nobody, reported.
+  items, a DOI on two items, an item carrying two keys: touched by nobody, reported. A report
+  names a group item by its opaque Zotero key and type only (`Item.name`): the run log is public.
 - **No key, sync off**: without `ZOTERO_API_KEY` it says so and exits 0.
 
     python3 tools/zotero_sync.py              # a dry run: reads, plans, writes nothing
     python3 tools/zotero_sync.py --write      # what the workflow runs
 
 Exit 0 when the plan was written (or, dry, listed), reports or not; 1 when the group could
-not be read or a write failed; 2 when `library.bib` is malformed or holds what the table
-cannot map. Standard library only (urllib), as `tools/check_references.py` is; it reads the
+not be read or a write failed; 2, before any request, when `library.bib` is malformed, holds
+what the table cannot map or would drop without a word, or breaks the published contract
+(`preflight`: published keys both ways, a withdrawn note's form, one DOI to an entry). Standard library only (urllib), as `tools/check_references.py` is; it reads the
 library with that file's parser, so the sync, the checker and the test read one format.
 """
 
@@ -150,15 +152,17 @@ CREATORS["incollection"]["bookauthor"] = "bookAuthor"
 RAW = frozenset({"url", "doi"})
 #: Read into `date` rather than mapped one to one.
 DATE_FIELDS = frozenset({"year", "month"})
-#: What is not sent, and why. `note` above all: the lab's record of what was opened.
-DROPPED: dict[str, str] = {
-    "note": "never sent: the lab's own record of what was opened",
-    "shortauthor": "the key carries it; Zotero has no such field",
-    "howpublished": "no field of `document` holds it",
-    "chapter": "`bookSection` has no chapter field",
-    "publisher": "on a `techreport` only: `report` has `institution`",
-    "volume": "on a `misc` only: `document` has no volume",
-    "pages": "on a `misc` only: `document` has no pages",
+#: What is not sent, and why, by `(entry type, field)`; `None` is every type. `note` above
+#: all: the lab's record of what was opened. A drop that depends on the type names the type, so
+#: `pages` on a `@techreport` (Zotero's `report` has pages) is not dropped without a word.
+DROPPED: dict[tuple[str | None, str], str] = {
+    (None, "note"): "never sent: the lab's own record of what was opened",
+    (None, "shortauthor"): "the key carries it; Zotero has no such field",
+    ("misc", "howpublished"): "no field of `document` holds it",
+    ("incollection", "chapter"): "`bookSection` has no chapter field",
+    ("techreport", "publisher"): "`report` has `institution`, which the entry carries",
+    ("misc", "volume"): "`document` has no volume",
+    ("misc", "pages"): "`document` has no pages",
 }
 MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 
@@ -213,6 +217,18 @@ _AND = re.compile(r"\s+and\s+")
 _COMMA = re.compile(r",\s*")
 
 
+#: BibTeX's "et al.": a last name `others` is not an author.
+ET_AL = "others"
+
+
+def creators_of(names: str, kind: str) -> list[dict[str, str]]:
+    """Every name in a BibTeX name list as a creator, a trailing `and others` dropped."""
+    split = _split_top(names, _AND)
+    if split and split[-1] == ET_AL:
+        split = split[:-1]
+    return [creator(name, kind) for name in split]
+
+
 def creator(name: str, kind: str) -> dict[str, str]:
     """One BibTeX name as a Zotero creator: `Family, Given` is `lastName`/`firstName`, a
     body wholly in braces (`{CIE}`) is one `name`, and a name with no comma is split at
@@ -231,11 +247,8 @@ def creator(name: str, kind: str) -> dict[str, str]:
     return {"creatorType": kind, "firstName": delatex(given), "lastName": delatex(family)}
 
 
-def normalize_doi(doi: str) -> str:
-    """Lowercase, with a `https://doi.org/` (or `http`, `dx.`) or `doi:` prefix stripped."""
-    doi = doi.strip().lower()
-    doi = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", doi)
-    return doi.strip()
+#: One definition of a DOI's identity, the one `library.bib`'s uniqueness test reads.
+normalize_doi = references.normalize_doi
 
 
 @dataclass(frozen=True)
@@ -266,9 +279,9 @@ def target(entry) -> Target:
         if year:
             fields["date"] = f"{year}-{MONTHS.index(month) + 1:02d}" if month else year
         creators = [
-            creator(name, kind)
+            one
             for bib, kind in CREATORS[entry.type].items()
-            for name in _split_top(entry.fields.get(bib, ""), _AND)
+            for one in creators_of(entry.fields.get(bib, ""), kind)
         ]
     except ValueError as error:
         raise Unmappable(f"{entry.key}: {error}") from error
@@ -279,7 +292,26 @@ def unmapped(entry) -> set[str]:
     """The fields of `entry` that neither the table, the creators, the date nor `DROPPED`
     accounts for: what a new kind of field in the library would silently lose."""
     known = set(TABLE.get(entry.type, {})) | set(CREATORS.get(entry.type, {})) | DATE_FIELDS
-    return set(entry.fields) - known - set(DROPPED)
+    dropped = {name for kind, name in DROPPED if kind in (None, entry.type)}
+    return set(entry.fields) - known - dropped
+
+
+def preflight(entries, published: list[str]) -> list[str]:
+    """Why this library must not be published, before any request: the published-keys rules
+    both ways, the withdrawn-note form and one DOI to an entry (`tools/check_references.py`,
+    which `tests/test_references.py` holds the repository to), and any field the table would
+    drop without a word. `zotero.yml` runs on a push to main beside CI, not after it, so the
+    sync holds itself to what the suite would."""
+    problems = references.published_problems(entries, published)
+    problems += references.withdrawal_problems(entries)
+    problems += references.doi_problems(entries)
+    problems += [
+        f"{entry.key}: the table would drop {', '.join(sorted(unmapped(entry)))} without a word; "
+        "map it or add it to DROPPED"
+        for entry in entries
+        if unmapped(entry)
+    ]
+    return problems
 
 
 # ---------------------------------------------------------------------------
@@ -292,11 +324,20 @@ _DOI_LINE = re.compile(r"^\s*doi:\s*(\S+)\s*$", re.IGNORECASE)
 
 @dataclass(frozen=True)
 class Item:
-    """A top-level item of the group: its Zotero key, its version and its `data`."""
+    """A top-level item of the group: its Zotero key, its version, its `data`, and whether it
+    was read from the trash."""
 
     key: str
     version: int
     data: dict
+    trashed: bool = False
+
+    @property
+    def name(self) -> str:
+        """How a report names it: the opaque Zotero key and the item type, nothing a person
+        wrote. Run logs of this public repository are public, and the group may not be (the
+        review's I4): its citation keys, titles and creators stay out of them."""
+        return f"item {self.key} ({self.data.get('itemType') or '?'})"
 
     @property
     def keys(self) -> set[str]:
@@ -386,8 +427,8 @@ def _changes(t: Target, item: Item) -> tuple[dict, str]:
             changes["creators"] = t.creators
     else:
         report = (
-            f"{t.key}: item {item.key} is a {data.get('itemType')!r}, the entry a "
-            f"{t.item_type!r}; key written, fields left as they are"
+            f"{t.key}: {item.name} is not a {t.item_type!r} as the entry is; key written, "
+            "fields left as they are"
         )
     if data.get("itemType") not in NOT_REGULAR and str(data.get("citationKey") or "") != t.key:
         changes["citationKey"] = t.key
@@ -398,47 +439,55 @@ def _changes(t: Target, item: Item) -> tuple[dict, str]:
 
 
 def plan(targets: list[Target], items: list[Item]) -> Plan:
-    """What the sync would do: pure, so every rule of the contract is testable."""
-    result = Plan()
-    regular = [item for item in items if item.data.get("itemType") not in NOT_REGULAR]
-    by_key: dict[str, list[Item]] = {}
-    by_doi: dict[str, list[Item]] = {}
-    for item in regular:
-        for key in item.keys:
-            by_key.setdefault(key, []).append(item)
-        for doi in item.dois:
-            by_doi.setdefault(doi, []).append(item)
-    ours = {t.key for t in targets}
+    """What the sync would do: pure, so every rule of the contract is testable.
 
-    two_keys = {item.key for item in regular if len(item.keys) > 1}
-    for item in regular:
-        if item.key in two_keys:
-            result.reports.append(
-                f"item {item.key} carries {len(item.keys)} keys ({', '.join(sorted(item.keys))}): "
-                "left alone"
-            )
+    A report names our own keys (library.bib is public) and the group's items only by
+    `Item.name`, never by a key, title or creator of theirs."""
+    result = Plan()
+    live = [i for i in items if i.data.get("itemType") not in NOT_REGULAR and not i.trashed]
+    trash = [i for i in items if i.data.get("itemType") not in NOT_REGULAR and i.trashed
+             and not i.data.get("parentItem")]
+
+    def index(group: list[Item]) -> tuple[dict, dict]:
+        by_key: dict[str, list[Item]] = {}
+        by_doi: dict[str, list[Item]] = {}
+        for item in group:
+            for key in item.keys:
+                by_key.setdefault(key, []).append(item)
+            for doi in item.dois:
+                by_doi.setdefault(doi, []).append(item)
+        return by_key, by_doi
+
+    by_key, by_doi = index(live)
+    trash_key, trash_doi = index(trash)
+    ours = {t.key for t in targets}
+    two_keys = {item.key for item in live if len(item.keys) > 1}
+    reported: set[str] = set()  # items a report already names
+
+    def names(group: list[Item]) -> str:
+        return ", ".join(i.name for i in sorted(group, key=lambda i: i.key))
 
     matches: list[tuple[Target, Item, str]] = []
     for t in targets:
         key_items = by_key.get(t.key, [])
         doi_items = by_doi.get(t.doi, []) if t.doi else []
         if len(key_items) > 1:
-            names = ", ".join(sorted(i.key for i in key_items))
-            result.reports.append(f"{t.key}: the key is on {len(key_items)} items ({names}): touched neither")
+            result.reports.append(f"{t.key}: the key is on {len(key_items)} items ({names(key_items)}): touched neither")
         elif len(doi_items) > 1:
-            names = ", ".join(sorted(i.key for i in doi_items))
-            result.reports.append(f"{t.key}: DOI {t.doi} is on {len(doi_items)} items ({names}): touched neither")
+            result.reports.append(f"{t.key}: DOI {t.doi} is on {len(doi_items)} items ({names(doi_items)}): touched neither")
         elif key_items:
             matches.append((t, key_items[0], "key"))
         elif doi_items:
-            other = doi_items[0].keys - {t.key}
-            if other:
-                result.reports.append(
-                    f"{t.key}: item {doi_items[0].key} has its DOI but carries the key "
-                    f"{', '.join(sorted(other))}: left alone"
-                )
+            if doi_items[0].keys - {t.key}:
+                result.reports.append(f"{t.key}: {doi_items[0].name} has its DOI but carries another key: left alone")
+                reported.add(doi_items[0].key)
             else:
                 matches.append((t, doi_items[0], "doi"))
+        elif binned := trash_key.get(t.key, []) or (trash_doi.get(t.doi, []) if t.doi else []):
+            result.reports.append(
+                f"{t.key}: {names(binned)} in the group's trash: not created again (a person trashed it; "
+                "restore it, or empty it from the trash for the next run to create it)"
+            )
         else:
             result.actions.append(Action(CREATE, t.key, payload=_new_item(t)))
 
@@ -447,13 +496,12 @@ def plan(targets: list[Target], items: list[Item]) -> Plan:
         claims.setdefault(item.key, []).append(t.key)
     for t, item, how in matches:
         if item.key in two_keys:
-            result.reports.append(f"{t.key}: its item {item.key} carries two keys: left alone")
+            result.reports.append(f"{t.key}: {item.name} carries more than one key: left alone")
+            reported.add(item.key)
             continue
         if len(claims[item.key]) > 1:
             if claims[item.key][0] == t.key:
-                result.reports.append(
-                    f"item {item.key} is claimed by {', '.join(claims[item.key])}: touched by neither"
-                )
+                result.reports.append(f"{item.name} is claimed by {', '.join(claims[item.key])}: touched by neither")
             continue
         changes, report = _changes(t, item)
         if report:
@@ -462,14 +510,15 @@ def plan(targets: list[Target], items: list[Item]) -> Plan:
         payload = {"key": item.key, **changes} if changes else None
         result.actions.append(Action(kind, t.key, item.key, sorted(changes), payload))
 
-    for item in regular:
-        foreign = item.keys - ours
-        if foreign and not item.keys & ours and item.key not in two_keys:
-            result.reports.append(
-                f"item {item.key} carries the key {', '.join(sorted(foreign))}, which is not in "
-                "library.bib: left alone, never deleted"
-            )
-        elif not item.keys and not any(item is m[1] for m in matches):
+    matched = {item.key for _, item, _ in matches}
+    for item in live:
+        if item.key in reported or item.key in matched:
+            continue
+        if item.key in two_keys:
+            result.reports.append(f"{item.name} carries more than one key: left alone")
+        elif item.keys - ours:
+            result.reports.append(f"{item.name} carries a key not in library.bib: left alone, never deleted")
+        elif not item.keys:
             result.others += 1
     return result
 
@@ -483,10 +532,22 @@ def plan(targets: list[Target], items: list[Item]) -> Plan:
 Transport = Callable[[str, str, dict, "bytes | None", float], "tuple[int, dict, bytes]"]
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect. urllib's own handler copies the request's headers, the API key
+    among them, to wherever a 3xx points, another host included, and turns a redirected POST
+    into a GET (the review's M7). Refused, a 3xx comes back as its status and stops the run."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
 def urllib_transport(method, url, headers, body, timeout):
     request = urllib.request.Request(url, data=body, headers=headers, method=method)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with _OPENER.open(request, timeout=timeout) as response:
             return response.status, dict(response.headers.items()), response.read()
     except urllib.error.HTTPError as error:
         return error.code, dict((error.headers or {}).items()), error.read() or b""
@@ -540,28 +601,45 @@ class Client:
             return status, answer, payload
         raise AssertionError("unreachable")  # pragma: no cover
 
+    def _pages(self, path: str, trashed: bool) -> tuple[list[Item], set[str]]:
+        """Every item at `path`, in pages of `PAGE`, and the library versions the pages gave.
+        `Total-Results`, when given, decides when the read is done, and the count must come out
+        to it: a short page with more to come is a part of the group (the review's M3), and a
+        plan against part of the group creates what it did not see."""
+        items: list[Item] = []
+        versions: set[str] = set()
+        while True:
+            query = urllib.parse.urlencode({"format": "json", "limit": PAGE, "start": len(items)})
+            status, headers, body = self.request("GET", f"{self.prefix}/{path}?{query}")
+            if status != 200:
+                raise SyncError(f"reading the group: HTTP {status} {body[:200]!r}")
+            versions.add(_header(headers, "Last-Modified-Version"))
+            page = json.loads(body or b"[]")
+            if not isinstance(page, list):
+                raise SyncError(f"reading the group: {path} did not answer a list")
+            items += [Item(o["key"], int(o["version"]), o.get("data") or {}, trashed) for o in page]
+            total = _header(headers, "Total-Results")
+            if total.isdigit():
+                if len(items) >= int(total) or not page:
+                    if len(items) != int(total):
+                        raise SyncError(f"reading the group: {len(items)} items of {total} in {path}")
+                    return items, versions
+            elif len(page) < PAGE:
+                return items, versions
+
     def read(self) -> tuple[list[Item], int]:
-        """Every top-level item (trash excluded) and the library's version, read in pages of
-        `PAGE`. Pages that disagree on the version mean the group moved under the read:
-        read again, at most `ROUNDS` times."""
+        """Every top-level item, `/items/top` (which leaves the trash out), and every item in
+        the trash, `/items/trash` (web_api/v3/basics, read 2026-12-03), with the library's
+        version. Pages that disagree on the version mean the group moved under the read: read
+        again, at most `ROUNDS` times."""
         for _ in range(ROUNDS):
-            items, versions, start = [], set(), 0
-            while True:
-                query = urllib.parse.urlencode({"format": "json", "limit": PAGE, "start": start})
-                status, headers, body = self.request("GET", f"{self.prefix}/items/top?{query}")
-                if status != 200:
-                    raise SyncError(f"reading the group: HTTP {status} {body[:200]!r}")
-                versions.add(_header(headers, "Last-Modified-Version"))
-                page = json.loads(body or b"[]")
-                items += [Item(o["key"], int(o["version"]), o.get("data") or {}) for o in page]
-                start += len(page)
-                total = _header(headers, "Total-Results")
-                if not page or (total.isdigit() and start >= int(total)) or len(page) < PAGE:
-                    break
-            if len(versions) == 1 and next(iter(versions)).isdigit():
-                return items, int(next(iter(versions)))
+            top, versions = self._pages("items/top", False)
+            trash, more = self._pages("items/trash", True)
+            versions |= more
             if "" in versions:
                 raise SyncError("reading the group: no Last-Modified-Version in the answer")
+            if len(versions) == 1 and next(iter(versions)).isdigit():
+                return top + trash, int(next(iter(versions)))
         raise SyncError(f"the group kept changing while it was read ({ROUNDS} tries)")
 
     def write(self, objects: list[dict], version: int) -> tuple[int, dict]:
@@ -581,6 +659,8 @@ class Client:
         if status != 200:
             raise SyncError(f"writing to the group: HTTP {status} {body[:200]!r}")
         answer = json.loads(body or b"{}")
+        if not isinstance(answer, dict):
+            raise SyncError("writing to the group: the answer is not Zotero's write answer")
         failed = answer.get("failed") or {}
         if any(int((f or {}).get("code") or 0) == 412 for f in failed.values()):
             raise Conflict()
@@ -595,10 +675,12 @@ class Client:
 # ---------------------------------------------------------------------------
 
 
-def describe(result: Plan, *, entries: int, items: int, version: int) -> list[str]:
+def describe(result: Plan, *, entries: int, items: list[Item], version: int) -> list[str]:
     """The plan as lines a person reads: counts, then each action and each report."""
+    trashed = sum(item.trashed for item in items)
     lines = [
-        f"library.bib: {entries} entries; the group: {items} items (library version {version})",
+        f"library.bib: {entries} entries; the group: {len(items) - trashed} items and {trashed} in "
+        f"the trash (library version {version})",
         f"  {len(result.of(CREATE))} to create, {len(result.of(ADOPT))} to adopt, "
         f"{len(result.of(UPDATE))} to update, {len(result.of(UNCHANGED))} left alone as they are, "
         f"{len(result.reports)} reported, {result.others} other items not ours",
@@ -633,6 +715,7 @@ def main(argv: list[str] | None = None, *, transport: Transport = urllib_transpo
                       help="list what would be created, adopted, updated and reported (the default)")
     mode.add_argument("--write", action="store_true", help="write to the group (the workflow)")
     parser.add_argument("--library", type=Path, default=LIBRARY)
+    parser.add_argument("--published", type=Path, default=references.PUBLISHED)
     parser.add_argument("--group", default=GROUP)
     args = parser.parse_args(argv)
     say = lambda line="": print(line, file=out, flush=True)  # noqa: E731
@@ -650,6 +733,13 @@ def main(argv: list[str] | None = None, *, transport: Transport = urllib_transpo
     except (references.Malformed, Unmappable) as error:
         say(f"{args.library}: {error}")
         return 2
+    problems = preflight(entries, references.published_keys(args.published.read_text(encoding="utf-8")))
+    if problems:
+        say(f"refused, nothing read or written: {args.library} breaks the published contract")
+        for problem in problems:
+            say(f"  {problem}")
+        _summary(env, ["Refused: library.bib breaks the published contract."] + problems)
+        return 2
 
     client = Client(key, args.group, transport, sleep)
     write = args.write
@@ -658,7 +748,7 @@ def main(argv: list[str] | None = None, *, transport: Transport = urllib_transpo
         for round_ in range(1, ROUNDS + 1):
             items, version = client.read()
             result = plan(targets, items)
-            lines = describe(result, entries=len(entries), items=len(items), version=version)
+            lines = describe(result, entries=len(entries), items=items, version=version)
             for line in lines:
                 say(line)
             if not write:

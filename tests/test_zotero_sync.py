@@ -18,6 +18,7 @@ from __future__ import annotations
 import importlib.util
 import io
 import json
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -35,6 +36,20 @@ sys.modules[_SPEC.name] = zs  # `dataclass` looks its module up while building `
 _SPEC.loader.exec_module(zs)
 
 KEY = {"ZOTERO_API_KEY": "not-a-real-key"}
+
+
+class _NoNetwork:
+    """In place of the module's opener in every test: a request that reaches it fails the test.
+    A test of the real transport replaces it with its own (2026-12-03: one request went out
+    while the transport moved to `_OPENER` and its test still replaced `urlopen`)."""
+
+    def open(self, request, timeout=None):
+        pytest.fail(f"a test reached the network: {request.get_method()} {request.full_url}")
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    monkeypatch.setattr(zs, "_OPENER", _NoNetwork())
 PREFIX = "https://api.zotero.org/groups/6787402"
 
 
@@ -42,11 +57,15 @@ class FakeZotero:
     """A Zotero group as web_api/v3 describes it (read 2026-12-03), held in memory.
 
     `/items/top` pages with `limit`/`start` and answers `Total-Results` and the library's
-    `Last-Modified-Version`; a child (`parentItem`) or a trashed item is not top-level. A
+    `Last-Modified-Version`; a child (`parentItem`) or a trashed item is not top-level, and
+    `/items/trash` holds every trashed item, children included. A
     `POST /items` of at most 50 objects needs `If-Unmodified-Since-Version` to be the
     library's version (else 412), creates an object without a `key`, and updates one with
     a `key` by `PATCH` semantics: only the properties sent change. Any other write method
     fails the test, `DELETE` above all.
+
+    It does not refuse a field the item type lacks, as Zotero would (a 400 for that object):
+    `SCHEMA_42` and the table's test hold the table to the schema instead (the review's M8).
     """
 
     def __init__(self, items=(), version=10):
@@ -80,12 +99,16 @@ class FakeZotero:
 
     def _read(self, url):
         parsed = urllib.parse.urlsplit(url)
-        assert parsed.path.endswith("/items/top"), url
         query = dict(urllib.parse.parse_qsl(parsed.query))
+        if parsed.path.endswith("/items/top"):
+            wanted = lambda i: not i["deleted"] and not i["data"].get("parentItem")  # noqa: E731
+        else:
+            assert parsed.path.endswith("/items/trash"), url
+            wanted = lambda i: i["deleted"]  # noqa: E731
         top = [
             {"key": i["key"], "version": i["version"], "data": {**i["data"], "key": i["key"]}}
             for i in self.items.values()
-            if not i["deleted"] and not i["data"].get("parentItem")
+            if wanted(i)
         ]
         start, limit = int(query.get("start", 0)), int(query.get("limit", 25))
         assert 1 <= limit <= 100
@@ -146,12 +169,16 @@ def _article(key="schnapf1988spectral", doi="10.1017/S0952523800001917", extra="
     )
 
 
-def _run(tmp_path, bib, fake, *args, env=KEY, sleep=None):
+def _run(tmp_path, bib, fake, *args, env=KEY, sleep=None, published=None):
+    """`main` on `bib`, its published list every key in it unless `published` says otherwise."""
     library = tmp_path / "library.bib"
     library.write_text(bib, encoding="utf-8")
+    keys = published if published is not None else [e.key for e in zs.references.parse(bib)]
+    listed = tmp_path / "published-keys.txt"
+    listed.write_text("# published\n" + "".join(f"{key}\n" for key in keys), encoding="utf-8")
     out = io.StringIO()
     code = zs.main(
-        ["--library", str(library), *args],
+        ["--library", str(library), "--published", str(listed), *args],
         transport=fake,
         env=env,
         sleep=sleep or (lambda seconds: None),
@@ -369,7 +396,8 @@ def test_a_doi_on_two_items_touches_neither_and_is_reported(tmp_path):
     code, out = _run(tmp_path, _article(), fake, "--write")
     assert code == 0, out
     assert fake.writes() == []
-    assert "DOI 10.1017/s0952523800001917 is on 2 items (DUPE0001, DUPE0002): touched neither" in out
+    assert ("DOI 10.1017/s0952523800001917 is on 2 items (item DUPE0001 (journalArticle), "
+            "item DUPE0002 (journalArticle)): touched neither") in out
     assert {i["data"]["title"] for i in fake.items.values()} == {"x", "y"}
 
 
@@ -387,7 +415,8 @@ def test_a_key_on_two_items_touches_neither_and_is_reported(tmp_path):
     fake.add("KEYS0002", _schnapf_data(DOI="", extra="Citation Key: schnapf1988spectral", title="y"))
     code, out = _run(tmp_path, _article(), fake, "--write")
     assert code == 0 and fake.writes() == []
-    assert "the key is on 2 items (KEYS0001, KEYS0002): touched neither" in out
+    assert ("the key is on 2 items (item KEYS0001 (journalArticle), item KEYS0002 (journalArticle)): "
+            "touched neither") in out
 
 
 def test_an_item_carrying_two_keys_is_left_alone(tmp_path):
@@ -396,7 +425,8 @@ def test_an_item_carrying_two_keys_is_left_alone(tmp_path):
                                        extra="Citation Key: schnapf1988other", title="x"))
     code, out = _run(tmp_path, _article(), fake, "--write")
     assert code == 0 and fake.writes() == []
-    assert "item TWO00001 carries 2 keys" in out
+    assert "schnapf1988spectral: item TWO00001 (journalArticle) carries more than one key: left alone" in out
+    assert "schnapf1988other" not in out  # the other key is not ours to print (the review's I4)
 
 
 def test_an_item_found_by_doi_that_carries_another_key_is_left_alone(tmp_path):
@@ -405,16 +435,22 @@ def test_an_item_found_by_doi_that_carries_another_key_is_left_alone(tmp_path):
     fake.add("OTHER001", _schnapf_data(citationKey="Schnapf1988"))
     code, out = _run(tmp_path, _article(), fake, "--write")
     assert code == 0 and fake.writes() == []
-    assert "item OTHER001 has its DOI but carries the key Schnapf1988: left alone" in out
+    assert "item OTHER001 (journalArticle) has its DOI but carries another key: left alone" in out
+    assert "Schnapf1988" not in out
 
 
-def test_an_item_two_entries_would_claim_is_touched_by_neither(tmp_path):
-    fake = FakeZotero()
-    fake.add("CLAIM001", _schnapf_data())
-    bib = _bib(_article(), _article(key="schnapf1988spectralb"))
-    code, out = _run(tmp_path, bib, fake, "--write")
-    assert code == 0 and fake.writes() == []
-    assert "item CLAIM001 is claimed by schnapf1988spectral, schnapf1988spectralb" in out
+def test_an_item_two_entries_would_claim_is_touched_by_neither():
+    """Two entries with one DOI are refused before any request (`preflight`), so this is the
+    plan's own guard, held directly: neither entry touches the item."""
+    item = zs.Item("CLAIM001", 1, _schnapf_data())
+    one, two = (zs.target(e) for e in zs.references.parse(
+        _bib(_article(), _article(key="schnapf1988spectralb"))))
+    result = zs.plan([one, two], [item])
+    assert result.writes() == []
+    assert result.reports == [
+        "item CLAIM001 (journalArticle) is claimed by schnapf1988spectral, schnapf1988spectralb: "
+        "touched by neither"
+    ]
 
 
 def test_nothing_is_ever_deleted_and_a_key_that_left_the_file_is_reported(tmp_path):
@@ -424,7 +460,8 @@ def test_nothing_is_ever_deleted_and_a_key_that_left_the_file_is_reported(tmp_pa
     code, out = _run(tmp_path, _article(), fake, "--write")
     assert code == 0, out
     assert all(method in ("GET", "POST") for method, _ in fake.requests)
-    assert "item GONE0001 carries the key gone2000paper, which is not in library.bib: left alone, never deleted" in out
+    assert "item GONE0001 (journalArticle) carries a key not in library.bib: left alone, never deleted" in out
+    assert "gone2000paper" not in out
     assert {"GONE0001", "THEIRS01"} <= set(fake.items)
     assert not any(obj.get("key") in ("GONE0001", "THEIRS01") for obj in fake.writes())
     assert "1 other items not ours" in out
@@ -475,7 +512,7 @@ def test_an_item_of_another_type_gets_the_key_only_and_is_reported(tmp_path):
     assert code == 0, out
     (sent,) = fake.writes()
     assert set(sent) == {"key", "citationKey", "extra"}
-    assert "item PREPRINT is a 'preprint', the entry a 'journalArticle'" in out
+    assert "item PREPRINT (preprint) is not a 'journalArticle' as the entry is" in out
 
 
 def test_an_item_as_the_entry_has_it_is_left_alone(tmp_path):
@@ -494,7 +531,7 @@ def test_the_dry_run_is_the_default_and_writes_nothing(tmp_path):
         code, out = _run(tmp_path, _bib(_article(), _article(key="baylor1987spectral", doi="10.1/b")),
                          fake, *args)
         assert code == 0, out
-        assert [m for m, _ in fake.requests] == ["GET"] and fake.posts == []
+        assert [m for m, _ in fake.requests] == ["GET", "GET"] and fake.posts == []
         assert "dry run, nothing is written" in out
         assert "1 to create, 1 to adopt" in out
 
@@ -536,7 +573,7 @@ def test_a_version_conflict_is_read_again_and_planned_again(tmp_path):
     code, out = _run(tmp_path, _article(), fake, "--write")
     assert code == 0, out
     assert "the group changed after it was read (412); reading it again (round 1 of 3)" in out
-    assert [m for m, _ in fake.requests] == ["GET", "POST", "GET", "POST"]
+    assert [m for m, _ in fake.requests] == ["GET", "GET", "POST", "GET", "GET", "POST"]
     assert len(fake.items) == 1
 
 
@@ -557,7 +594,7 @@ def test_conflicts_are_bounded(tmp_path):
     code, out = _run(tmp_path, _article(), fake, "--write")
     assert code == 1
     assert "gave up: the group changed under every one of 3 rounds" in out
-    assert [m for m, _ in fake.requests].count("GET") == zs.ROUNDS
+    assert [m for m, _ in fake.requests].count("GET") == 2 * zs.ROUNDS  # top and trash, a round
 
 
 def test_a_failed_object_fails_the_run_and_says_which(tmp_path):
@@ -595,8 +632,9 @@ def test_reading_pages_through_the_group(tmp_path):
         fake.add(f"OTHER{i:03d}", {"itemType": "book", "title": f"b{i}", "tags": []})
     items, version = zs.Client("k", transport=fake).read()
     assert len(items) == 130 and version == fake.version
-    starts = [dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(u).query))["start"] for _, u in fake.requests]
-    assert starts == ["0", "100"]
+    read = [(urllib.parse.urlsplit(u).path.rsplit("/", 1)[1],
+             dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(u).query))["start"]) for _, u in fake.requests]
+    assert read == [("top", "0"), ("top", "100"), ("trash", "0")]
 
 
 def test_a_group_that_moves_under_the_read_is_read_again():
@@ -613,7 +651,7 @@ def test_a_group_that_moves_under_the_read_is_read_again():
         return status, answer, payload
 
     items, version = zs.Client("k", transport=moving).read()
-    assert len(pages) == 4 and len(items) == 130 and version == fake.version
+    assert len(pages) == 6 and len(items) == 130 and version == fake.version
 
 
 # ---------------------------------------------------------------------------
@@ -634,7 +672,7 @@ def test_without_a_key_the_sync_is_off_and_succeeds(tmp_path, env):
 
 
 def test_the_transport_sends_the_key_the_version_and_a_neutral_agent(monkeypatch):
-    """No network: `urlopen` is replaced. No personal detail goes into a request."""
+    """No network: the opener is replaced. No personal detail goes into a request."""
     asked = []
 
     class Answer(io.BytesIO):
@@ -647,24 +685,79 @@ def test_the_transport_sends_the_key_the_version_and_a_neutral_agent(monkeypatch
         def __exit__(self, *exc):
             return False
 
-    def urlopen(request, timeout):
-        asked.append((request.get_method(), request.full_url, dict(request.header_items()), timeout))
-        return Answer(b"[]")
+    class Opener:
+        def open(self, request, timeout):
+            asked.append((request.get_method(), request.full_url, dict(request.header_items()), timeout))
+            return Answer(b"[]")
 
-    monkeypatch.setattr(zs.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(zs, "_OPENER", Opener())
     items, version = zs.Client("the-key").read()
     assert (items, version) == ([], 5)
-    method, url, headers, timeout = asked[0]
-    assert (method, url) == ("GET", f"{PREFIX}/items/top?format=json&limit=100&start=0")
+    assert [(m, u) for m, u, _, _ in asked] == [
+        ("GET", f"{PREFIX}/items/top?format=json&limit=100&start=0"),
+        ("GET", f"{PREFIX}/items/trash?format=json&limit=100&start=0"),
+    ]
+    _, _, headers, timeout = asked[0]
     assert headers == {"Zotero-api-key": "the-key", "Zotero-api-version": "3",
                        "User-agent": "wl-xcon-zotero-sync/1.0"}
     assert timeout == zs.TIMEOUT_SECONDS
 
-    def refused(request, timeout):
-        raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {"X": "y"}, io.BytesIO(b"no"))
+    class Refusing:
+        def open(self, request, timeout):
+            raise urllib.error.HTTPError(request.full_url, 403, "Forbidden", {"X": "y"}, io.BytesIO(b"no"))
 
-    monkeypatch.setattr(zs.urllib.request, "urlopen", refused)
+    monkeypatch.setattr(zs, "_OPENER", Refusing())
     assert zs.urllib_transport("GET", PREFIX, {}, None, 1) == (403, {"X": "y"}, b"no")
+
+
+def test_a_redirect_is_refused_and_the_key_never_follows_it(monkeypatch):
+    """The review's M7, on two local servers and no other network: the first answers a POST
+    with a 302 to the second, on another port. The real opener must not follow it, so the second
+    never sees the key, and the run stops on the 302."""
+    import http.server
+    import threading
+
+    seen = []
+
+    class Target(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append(dict(self.headers))  # a followed 302 arrives here as a GET
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    class Redirect(Target):
+        def do_POST(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))  # read it all, or the
+            self.send_response(302)  # client's send can meet a reset socket
+            self.send_header("Location", f"http://127.0.0.1:{target.server_port}/elsewhere")
+            self.end_headers()
+
+    target = http.server.HTTPServer(("127.0.0.1", 0), Target)
+    redirect = http.server.HTTPServer(("127.0.0.1", 0), Redirect)
+    for server in (target, redirect):
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(zs, "_OPENER", zs.urllib.request.build_opener(zs._NoRedirect))
+        status, _, _ = zs.urllib_transport(
+            "POST", f"http://127.0.0.1:{redirect.server_port}/items",
+            {"Zotero-API-Key": "the-key"}, b"[]", 5)
+    finally:
+        for server in (target, redirect):
+            server.shutdown()
+            server.server_close()
+    assert status == 302 and seen == []
+    client = zs.Client("k", transport=lambda *a: (302, {"Location": "x"}, b""))
+    with pytest.raises(zs.SyncError, match="HTTP 302"):
+        client.write([{}], 1)
+
+
+def test_a_write_answer_that_is_not_an_object_stops_the_run():
+    client = zs.Client("k", transport=lambda *a: (200, {"Last-Modified-Version": "2"}, b"[]"))
+    with pytest.raises(zs.SyncError, match="not Zotero's write answer"):
+        client.write([{}], 1)
 
 
 def test_a_refused_read_stops_the_run(tmp_path):
@@ -712,11 +805,204 @@ def test_the_workflow_runs_on_main_pushes_of_the_library_and_by_hand_only():
     assert spec["permissions"] == {"contents": "read"}
 
 
+MODE = "${{ (github.event_name == 'push' || inputs.write) && '--write' || '--dry-run' }}"
+
+
+def _mode(event: str, write: bool | None) -> str:
+    """`MODE` as GitHub evaluates it: `a && b || c` is `b` when `a` is truthy, else `c`; an
+    input not given (a push) is null, which is falsy."""
+    return "--write" if (event == "push" or bool(write)) else "--dry-run"
+
+
 def test_the_workflow_writes_from_main_in_the_zotero_environment():
     (job,) = _workflow()["jobs"].values()
     assert job["environment"] == "zotero"
     assert job["if"] == "github.ref == 'refs/heads/main'"
     (step,) = [s for s in job["steps"] if "tools/zotero_sync.py" in s.get("run", "")]
-    assert step["run"].split() == ["python3", "tools/zotero_sync.py", "--write"]
-    assert step["env"] == {"ZOTERO_API_KEY": "${{ secrets.ZOTERO_API_KEY }}"}
+    assert step["run"] == 'python3 tools/zotero_sync.py "$MODE"'
+    assert step["env"] == {"ZOTERO_API_KEY": "${{ secrets.ZOTERO_API_KEY }}", "MODE": MODE}
     assert "ci.yml" not in str(WORKFLOW)
+
+
+def test_the_button_is_a_dry_run_unless_its_box_is_ticked_and_a_push_writes():
+    """The PI's ruling on the review's I1: pressing Run workflow shows what would happen."""
+    spec = _workflow()
+    write = spec.get("on", spec.get(True))["workflow_dispatch"]["inputs"]["write"]
+    assert (write["type"], write["default"]) == ("boolean", False)
+    assert _mode("push", None) == "--write"
+    assert _mode("workflow_dispatch", False) == "--dry-run"
+    assert _mode("workflow_dispatch", True) == "--write"
+
+
+def test_the_actions_holding_the_key_are_pinned_by_commit():
+    """The review's M6: a moved tag would run new code beside the write key."""
+    (job,) = _workflow()["jobs"].values()
+    uses = [step["uses"] for step in job["steps"] if "uses" in step]
+    assert uses and all(re.fullmatch(r"actions/[a-z-]+@[0-9a-f]{40}", use) for use in uses), uses
+    (checkout,) = [step for step in job["steps"] if step.get("uses", "").startswith("actions/checkout@")]
+    assert checkout["with"]["persist-credentials"] is False
+
+
+# ---------------------------------------------------------------------------
+# Refused before any request: the published contract (the review's I2 and I3)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "bib, published, said",
+    [
+        (_article(), ["schnapf1988spectral", "gone2000paper"],
+         "published key 'gone2000paper' is not in library.bib"),
+        (_article(), [], "key 'schnapf1988spectral' is not in published-keys.txt"),
+        (_article(extra="  note2 = {x},\n").replace("note2", "keywords"), None,
+         "schnapf1988spectral: the table would drop keywords without a word"),
+        (_article().replace("full text PRIVATE", "full text; withdrawn PRIVATE"), None,
+         "schnapf1988spectral: says withdrawn, but not `withdrawn YYYY-MM-DD: <why>`"),
+        (_bib(_article(), _article(key="schnapf1988spectralb", doi="https://doi.org/10.1017/s0952523800001917")),
+         None, "DOI 10.1017/s0952523800001917 is on 2 entries (schnapf1988spectral, schnapf1988spectralb)"),
+    ],
+)
+def test_a_library_that_breaks_the_contract_is_refused_before_any_request(tmp_path, bib, published, said):
+    """`zotero.yml` runs beside CI, not after it, so the sync holds itself to the suite's rules:
+    published keys both ways, the withdrawn note's form, one DOI to an entry, and no field
+    dropped without a word."""
+    fake = FakeZotero()
+    code, out = _run(tmp_path, bib, fake, "--write", published=published)
+    assert code == 2, out
+    assert fake.requests == []
+    assert "refused, nothing read or written" in out and said in out
+
+
+def test_the_preflight_passes_the_library_as_it_stands():
+    entries = zs.references.parse(LIBRARY.read_text(encoding="utf-8"))
+    published = zs.references.published_keys(zs.references.PUBLISHED.read_text(encoding="utf-8"))
+    assert zs.preflight(entries, published) == []
+
+
+def test_a_drop_that_depends_on_the_type_is_not_a_drop_for_another():
+    """The review's M2: `pages` is dropped on a `@misc` (`document` has none) but a
+    `@techreport`'s `report` has pages, so there it is a field the table would lose."""
+    misc, report = zs.references.parse(
+        "@misc{a2000b,\n  pages = {1--2},\n}\n\n@techreport{c2001d,\n  pages = {1--2},\n}\n")
+    assert zs.unmapped(misc) == set() and zs.unmapped(report) == {"pages"}
+    (article,) = zs.references.parse("@article{e2002f,\n  publisher = {P},\n}\n")
+    assert zs.unmapped(article) == {"publisher"}
+
+
+# ---------------------------------------------------------------------------
+# What a report may name (the review's I4)
+# ---------------------------------------------------------------------------
+
+
+def test_reports_name_the_groups_items_by_opaque_key_and_type_only(tmp_path):
+    """The run log of this public repository is public, and the group may not be: a lab
+    member's citation keys, titles and creators never reach it. Our own keys may."""
+    fake = FakeZotero()
+    secret = {"title": "UNPUBLISHED-TITLE", "creators": [{"creatorType": "author", "lastName": "PRIVATE-AUTHOR"}]}
+    fake.add("FOREIGN1", {"itemType": "book", "citationKey": "smith2027secret", **secret})
+    fake.add("FOREIGN2", {"itemType": "book", "extra": "Citation Key: doe2027hidden\nCitation Key: doe2027other", **secret})
+    fake.add("FOREIGN3", {"itemType": "journalArticle", "DOI": "10.1017/S0952523800001917",
+                          "citationKey": "roe2027private", **secret})
+    fake.add("FOREIGN4", {"itemType": "preprint", "citationKey": "schnapf1988spectralb", **secret})
+    summary = tmp_path / "summary.md"
+    code, out = _run(tmp_path, _bib(_article(), _article(key="schnapf1988spectralb", doi="10.1/b")),
+                     fake, env={**KEY, "GITHUB_STEP_SUMMARY": str(summary)})
+    assert code == 0, out
+    for text in (out, summary.read_text()):
+        for private in ("smith2027secret", "doe2027hidden", "doe2027other", "roe2027private",
+                        "UNPUBLISHED-TITLE", "PRIVATE-AUTHOR"):
+            assert private not in text, private
+    assert "item FOREIGN1 (book) carries a key not in library.bib" in out
+    assert "item FOREIGN2 (book) carries more than one key: left alone" in out
+    assert "item FOREIGN3 (journalArticle) has its DOI but carries another key" in out
+    assert "schnapf1988spectralb: item FOREIGN4 (preprint) is not a 'journalArticle'" in out
+
+
+# ---------------------------------------------------------------------------
+# The minor findings
+# ---------------------------------------------------------------------------
+
+
+def test_and_others_is_not_an_author():
+    """The review's M1: `siegle2021survey` ends `and others`, BibTeX's et al."""
+    (entry,) = zs.references.parse(
+        "@article{a2000b,\n  author = {Doe, Jane and Roe, Rick and others},\n  title = {T},\n}\n")
+    assert [c["lastName"] for c in zs.target(entry).creators] == ["Doe", "Roe"]
+    library = zs.references.parse(LIBRARY.read_text(encoding="utf-8"))
+    for entry in library:
+        assert all(c.get("lastName") != "others" for c in zs.target(entry).creators), entry.key
+
+
+def test_a_short_page_with_more_to_come_is_read_on():
+    """The review's M3: `Total-Results`, when given, decides when the read is done."""
+    fake = FakeZotero()
+    for i in range(130):
+        fake.add(f"OTHER{i:03d}", {"itemType": "book", "title": f"b{i}"})
+
+    def short_pages(method, url, headers, body, timeout):
+        status, answer, payload = fake(method, url, headers, body, timeout)
+        return status, answer, json.dumps(json.loads(payload)[:40]).encode()
+
+    items, _ = zs.Client("k", transport=short_pages).read()
+    assert len(items) == 130
+
+
+def test_a_read_that_comes_out_short_of_its_total_stops_the_run():
+    fake = FakeZotero()
+    for i in range(130):
+        fake.add(f"OTHER{i:03d}", {"itemType": "book", "title": f"b{i}"})
+
+    def lying(method, url, headers, body, timeout):
+        status, answer, payload = fake(method, url, headers, body, timeout)
+        return status, {**answer, "Total-Results": "500"}, payload
+
+    with pytest.raises(zs.SyncError, match="130 items of 500"):
+        zs.Client("k", transport=lying).read()
+
+
+@pytest.mark.parametrize("carries", [{"citationKey": "schnapf1988spectral"}, {}])
+def test_an_item_in_the_trash_is_not_created_again(tmp_path, carries):
+    """The review's M4: trashing it was a person's call, found by our key or our DOI."""
+    fake = FakeZotero()
+    fake.add("BINNED01", _schnapf_data(**carries), deleted=True)
+    fake.add("CHILD001", {"itemType": "note", "parentItem": "BINNED01", "note": "x"}, deleted=True)
+    code, out = _run(tmp_path, _article(), fake, "--write")
+    assert code == 0, out
+    assert fake.posts == [] and len(fake.items) == 2
+    assert "schnapf1988spectral: item BINNED01 (journalArticle) in the group's trash: not created again" in out
+    assert "2 in the trash" in out  # the item and its child note
+
+
+def test_a_write_answer_without_the_next_version_stops_the_run(tmp_path):
+    """The review's M8: without the library's next version a second batch could only guess."""
+    fake = FakeZotero()
+
+    def forgetful(method, url, headers, body, timeout):
+        status, answer, payload = fake(method, url, headers, body, timeout)
+        return status, ({} if method == "POST" else answer), payload
+
+    code, out = _run(tmp_path, _article(), forgetful, "--write")
+    assert code == 1
+    assert "stopped: a write's answer carried no Last-Modified-Version; stopping" in out
+
+
+def test_a_conflict_on_the_second_batch_creates_nothing_twice(tmp_path):
+    """The review's M8: the first batch is written, someone writes, the second batch meets a
+    412; the re-read finds the first fifty by key and creates only the one left."""
+    fake = FakeZotero()
+    original = fake._write
+
+    def someone_writes_between(headers, objects):
+        if len(fake.posts) == 1 and not getattr(fake, "bumped", False):
+            fake.bumped = True
+            fake.version += 1
+        return original(headers, objects)
+
+    fake._write = someone_writes_between
+    entries = [_article(key=f"schnapf1988spectral{chr(98 + i // 26)}{chr(97 + i % 26)}",
+                        doi=f"10.1/{i}") for i in range(51)]
+    code, out = _run(tmp_path, _bib(*entries), fake, "--write")
+    assert code == 0, out
+    assert "reading it again (round 1 of 3)" in out
+    assert len(fake.items) == 51
+    assert [len(post) for post in fake.posts] == [50, 1]

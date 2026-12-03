@@ -115,10 +115,11 @@ PI "Yes, build it"). **The file in this repository is the record.** The group is
 way**: nothing comes back, and a correction made in Zotero to a field the file carries is overwritten by
 the next sync. Make it here instead.
 
-`tools/zotero_sync.py` does it, and `.github/workflows/zotero.yml` runs it with `--write` on every push to
-`main` that changes `library.bib`, and by hand (Actions → zotero → Run workflow); never on a pull request.
-By hand it is a dry run: it reads the group and lists what it would create, adopt, update, leave alone and
-report, and writes nothing.
+`tools/zotero_sync.py` does it, and `.github/workflows/zotero.yml` runs it: with `--write` on every push
+to `main` that changes `library.bib`, and by hand (Actions → zotero → Run workflow) as a **dry run unless
+the `write` box is ticked** (the PI, 2026-12-03); never on a pull request. A dry run reads the group and
+lists what it would create, adopt, update, leave alone and report, and writes nothing; the list is on the
+run's summary page.
 
 ```
 ZOTERO_API_KEY=... python3 tools/zotero_sync.py            # dry run
@@ -126,6 +127,28 @@ ZOTERO_API_KEY=... python3 tools/zotero_sync.py --write    # what the workflow r
 ```
 
 Without `ZOTERO_API_KEY` it prints that sync is off and exits 0, so CI stays green until the key exists.
+
+**Before any request it refuses** (exit 2, naming the problem) a library that breaks the published
+contract below: a published key missing, a key not on the published list, a withdrawn note without its
+date, two entries with one DOI, or a field the table would drop without a word. The workflow runs beside
+CI, not after it, so the sync holds itself to the suite's rules (`tools/check_references.py` holds them
+for both).
+
+**Switching it on** (the PI; nothing is written until step 4 is ticked):
+
+1. **The environment.** GitHub → `westerberg-lab-be/wl-xcon` → Settings → Environments → New environment,
+   named exactly `zotero`. Set "Deployment branches and tags" to "Selected branches and tags", add a
+   Branch rule `main`. This rule is the real boundary: the workflow's own `if:` is part of a file a
+   branch could edit.
+2. **The key.** zotero.org → Settings → Security → API keys → "Create new private key": no access to the
+   personal library; read and write to group 6787402 only, not "All groups" (that the page offers a
+   per-group choice is UNVERIFIED, design §5).
+3. **The secret.** In the `zotero` environment, "Add secret": `ZOTERO_API_KEY`, the key.
+4. **A dry run first.** Actions → zotero → Run workflow on `main`, the `write` box unticked. Read its
+   summary: what it would create, adopt and update, and every report. Then run it again with the box
+   ticked. After the first write, and after a lab member's Zotero has synced the group, run a dry run once
+   more and expect `0 to update`: whether Zotero's desktop client moves the `Citation Key:` Extra line into
+   the native field is UNVERIFIED, and if it does, each run would append the line again.
 
 - **Matching**, in order: by our key, in the item's `citationKey` field or an Extra line
   `Citation Key: <key>`; then by DOI, case-insensitive, any `https://doi.org/` or `doi:` prefix stripped;
@@ -135,11 +158,15 @@ Without `ZOTERO_API_KEY` it prints that sync is off and exits 0, so CI stays gre
   entry carries, through the table in the design (`docs/superpowers/specs/2026-12-03-zotero-sync-design.md`
   §3). Attachments, child notes, collections and tags are never touched, nor Extra's other lines. `note` is
   never sent.
-- **Never deleted, and reported instead**: an item whose key is no longer in the file. **Touched by
+- **Never deleted, and reported instead**: an item whose key is no longer in the file. **Not created
+  again, and reported**: an entry whose item is in the group's trash (a person trashed it). **Touched by
   nobody, and reported**: a key on two items, a DOI on two items, an item that carries two keys, an item
-  found by DOI that carries someone else's key. Resolve these in Zotero (merge the duplicates, say); the
-  next run picks them up. Reports are printed and written to the workflow run's summary; they do not fail
-  the run.
+  found by DOI that carries someone else's key. A person resolves each in Zotero by hand, keeping the item
+  that holds the attachments and notes; **the sync never merges**. The next run picks up what was
+  resolved. Reports are printed and written to the workflow run's summary; they do not fail the run.
+- **What a report names.** This repository is public, so its run logs are too, and the group may not be:
+  a report names an item of the group by its opaque Zotero item key and its type only, never its citation
+  key, title or creators. Our own keys appear, since `library.bib` is public.
 - **The API**, what was verified in Zotero's documentation and schema on 2026-12-03 and what was not:
   the design, §5.
 
@@ -165,4 +192,7 @@ What wl.works and anything else reading the library may rely on (the PI with wl.
    so a new entry's key goes on the list in the commit that adds it. A key is never renamed and never
    reused. A paper that should no longer be cited stays in the file with a dated note:
    `note = {checked YYYY-MM-DD: ...; withdrawn YYYY-MM-DD: <why>}` (the test reads the date).
+   **What no test catches**: one commit removing a key from both `library.bib` and `published-keys.txt`.
+   A reviewer reads every removed line of `published-keys.txt`; a key may leave it only while it has not
+   reached `main`.
 4. **Never deleted** from the group by the sync, even when an entry is withdrawn.

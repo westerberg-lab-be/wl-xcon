@@ -114,7 +114,8 @@ record**, and everything in the decision above stands; what changes is how the o
 - **One way, file to group** (group `6787402`): `tools/zotero_sync.py`, run by
   `.github/workflows/zotero.yml` on a push to `main` that changes `library.bib` and by hand, never on a pull
   request, in a GitHub environment `zotero` that holds the key and is limited to `main`. Without the key it
-  says sync is off and succeeds. By hand it is a dry run unless given `--write`. Nothing comes back from the
+  says sync is off and succeeds. By hand, and on the Actions button, it is a dry run unless asked to write.
+  Before any request it refuses a library that breaks the published contract below. Nothing comes back from the
   group: a correction is made in `library.bib`, and the next push carries it. The Better BibTeX import and
   export described above is superseded as the route in; a person may still export, but an export is never
   the record.

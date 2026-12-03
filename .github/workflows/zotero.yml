@@ -5,9 +5,13 @@ name: zotero
 # wl.works, approved 2026-12-03: docs/superpowers/specs/2026-12-03-zotero-sync-design.md).
 #
 # Its own file, not ci.yml: it holds a write key, so it runs only where the key may be used.
-# - On a push to main that changes the library, and by hand. Never on pull_request (a
-#   branch's library is not the record) and never on a schedule (nothing changes without a
+# - On a push to main that changes the library, writing; and by hand, as a dry run unless the
+#   `write` box is ticked (the PI's ruling on the review's I1, 2026-12-03: pressing the button
+#   shows what would happen, and writing is a second, deliberate press). Never on pull_request
+#   (a branch's library is not the record) and never on a schedule (nothing changes without a
 #   push).
+# - The real boundary is the environment's deployment-branch rule (main only), which the PI
+#   sets: the `if:` below is part of this file, and a branch could edit it.
 # - Only on main (`if:` below), in the `zotero` environment, which holds the secret
 #   ZOTERO_API_KEY and whose deployment branches the PI limits to main. GitHub's docs (read
 #   2026-12-03): "Secrets stored in an environment are only available to workflow jobs that
@@ -21,6 +25,11 @@ on:
     branches: [main]
     paths: [docs/references/library.bib]
   workflow_dispatch:
+    inputs:
+      write:
+        description: "Write to the group (unticked: a dry run that writes nothing)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,11 +46,18 @@ jobs:
     environment: zotero
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      # Pinned by commit, not by a tag that can move, because this job holds a write key (the
+      # review's M6): v7.0.1 and v7.1.0, the commits their v7 tags named on 2026-12-03.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
         with:
           python-version: "3.13"
       - name: Sync library.bib to the lab's Zotero group
         env:
           ZOTERO_API_KEY: ${{ secrets.ZOTERO_API_KEY }}
-        run: python3 tools/zotero_sync.py --write
+          # A push writes; a dispatch writes only with its box ticked. A boolean input, so
+          # nothing typed into the form reaches the shell.
+          MODE: ${{ (github.event_name == 'push' || inputs.write) && '--write' || '--dry-run' }}
+        run: python3 tools/zotero_sync.py "$MODE"

@@ -76,8 +76,11 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
   - **`zotero-sync`** (from `b71281be`; the PI's "Yes, build it", 2026-12-03, the contract settled with
     wl.works; design `docs/superpowers/specs/2026-12-03-zotero-sync-design.md`): `library.bib` copied one way
     into the lab's Zotero group by `tools/zotero_sync.py` and `.github/workflows/zotero.yml`, never deleting;
-    published keys permanent (`docs/references/published-keys.txt`, ADR-0010 amended). Off until the PI
-    creates the `zotero` environment and its `ZOTERO_API_KEY` secret; merges on his yes by name.
+    published keys permanent (`docs/references/published-keys.txt`, ADR-0010 amended). Whole-build review
+    APPROVE WITH FIXES, all fixed. Merges on his yes by name; then **off until the PI**: (1) creates the
+    environment `zotero` with deployment branches limited to `main`, (2) a Zotero key with write access to
+    group 6787402 only, (3) its secret `ZOTERO_API_KEY`, and (4) runs the button unticked (a dry run) before
+    ticking `write` (`docs/references/README.md`, "Switching it on").
   - **Numbers taken twice**: main now holds `link.SCHEMA` 25, so drawings takes 26 at its merge; pitfall and
     backlog numbers likewise renumber past what main holds.
 
