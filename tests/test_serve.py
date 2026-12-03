@@ -31,6 +31,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import _sync
 from _frames import ENDPOINT, frame, idle
 from _ports import endpoints as free_endpoints
 from _rig import DIRECT, PATH as RIG_FILE, RIG
@@ -4184,6 +4185,7 @@ class _Taskd:
                 rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
                 allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
                 root=root, link=link, card=self._card, wall_clock=self.wall,
+                sync_box=_sync.box(root, self.wall),
             )
             try:
                 service.serve(self.stop)

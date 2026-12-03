@@ -318,7 +318,14 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: them; and whether it is alive. `None` before any run. The build's later tasks add their fields to
 #: 25 before it is released. A reader of 24 refuses 25 and 25 refuses 24, by name, for all three
 #: shapes.
-SCHEMA = 25
+#: 26 (the sync box client, XC-460, 2026-12-03; its design §6, "The idle frame carries which box"):
+#: `Idle.sync_box`, **which sync box this rig's sessions take their number from**: `"none"` (no
+#: `--sync-box`: every real open refused), `"simulated"`, or the box's `HOST:PORT`
+#: (`syncbox.Http.address`), so a page's New session dialog can say where the number comes from.
+#: Nothing else changed meaning. The plan's call 5: the next number free at merge (`drawings` takes
+#: 26 at its own merge, so whichever merges second renumbers). A reader of 25 refuses 26 and 26
+#: refuses 25, by name, for all three shapes.
+SCHEMA = 26
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
 #: categorical setting's choices as segments, and a frame is re-encoded at every trial boundary, so
@@ -1212,6 +1219,10 @@ class Idle:
     #: Stardust)`. Read once per housekeeping pass, never in a trial; empty by default, and for an
     #: animal with none or with a file not used.
     nicknames: tuple = ()
+    #: **Which sync box the rig's sessions take their number from** (schema 26; the sync box
+    #: client's design §6): `"none"`, `"simulated"` or `"HOST:PORT"`, the service's
+    #: `sync_box.address`. `"none"` by default, as a service named no box.
+    sync_box: str = "none"
 
     @classmethod
     def of(
@@ -1231,11 +1242,13 @@ class Idle:
         gaze: bool = False,
         controls=(),
         nicknames=(),
+        sync_box: str = "none",
     ) -> "Idle":
         """One idle frame: the service's refusals and the link's, capped at
         `REFUSAL_HISTORY` and counted, as `Telemetry.of` caps a session's; and the last
         closed session's summary, the warnings an open asks to accept, whether the service is a
-        demo's and whether a demo can open here, and the offered animals' Nicknames, as given."""
+        demo's and whether a demo can open here, the offered animals' Nicknames and which sync box
+        the rig names, as given."""
         combined = tuple(refusals) + tuple(link.refused)
         kept = combined[-REFUSAL_HISTORY:]
         return cls(
@@ -1254,6 +1267,7 @@ class Idle:
             gaze=gaze,
             controls=tuple(controls)[-CONTROL_HISTORY:],
             nicknames=tuple((folder, nickname) for folder, nickname in nicknames),
+            sync_box=sync_box,
         )
 
 
@@ -2127,6 +2141,8 @@ def encode(telemetry: Telemetry | Idle | Drawn) -> bytes:
                 ],
                 # The offered animals' Nicknames, each `[folder, Nickname]` (schema 24).
                 "nicknames": [[folder, nickname] for folder, nickname in telemetry.nicknames],
+                # Which sync box the rig names (schema 26).
+                "sync_box": telemetry.sync_box,
             },
             use_bin_type=True,
         )
@@ -2577,6 +2593,7 @@ def _idle_from(data: dict) -> Idle:
             for c in data["controls"]
         ),
         nicknames=_nicknames_in(data["nicknames"]),
+        sync_box=_word_of(data["sync_box"]),
     )
 
 

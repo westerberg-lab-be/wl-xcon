@@ -37,6 +37,7 @@ from pathlib import Path
 
 import pytest
 
+import _sync
 from _calibrations import PRIMARIES, measured
 from _rig import DIRECT
 from wl_xcon import cones, photometry, simeye
@@ -1518,7 +1519,9 @@ def test_the_page_starts_the_popout_on_a_too_dim_panel_its_point_at_the_top(tmp_
     link = _StopsTheRun(4)
     service = Service(rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=TASK_FILE.parent,
                       allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
-                      root=root, link=link, seed=lambda: 5)
+                      root=root, link=link, seed=lambda: 5,
+                      # The service's own wall, read once the service exists.
+                      sync_box=_sync.box(root, lambda: service.wall_now()))
     link.service = service
     service.calibration = DIM  # the rig's panel, as its calibration record would load it
 

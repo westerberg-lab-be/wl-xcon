@@ -33,7 +33,9 @@ from __future__ import annotations
 import datetime
 import http.client
 import json
+import math
 import re
+import socket
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -144,13 +146,56 @@ def _why(error: BaseException, bound_s: float) -> str:
     return type(error).__name__
 
 
+class _Deadline(socket.socket):
+    """A connected socket whose every wait ends by one instant, `deadline` on `time.monotonic`:
+    before each send or receive its timeout is set to what is left, and once nothing is left it
+    raises `TimeoutError` without waiting. `http.client` reads the answer through this socket's
+    own `recv_into` (`socket.makefile`), so the bound is over the whole reply, however it is cut."""
+
+    deadline: float
+
+    @classmethod
+    def after(cls, connected: socket.socket, seconds: float) -> "_Deadline":
+        """`connected`, taken over (its own object detached), bounded `seconds` from now."""
+        made = cls(fileno=connected.detach())
+        made.deadline = time.monotonic() + seconds
+        made._left()
+        return made
+
+    def _left(self) -> None:
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("timed out")
+        self.settimeout(left)
+
+    def recv_into(self, *args, **kwargs):
+        self._left()
+        return super().recv_into(*args, **kwargs)
+
+    def recv(self, *args, **kwargs):
+        self._left()
+        return super().recv(*args, **kwargs)
+
+    def send(self, *args, **kwargs):
+        self._left()
+        return super().send(*args, **kwargs)
+
+    def sendall(self, *args, **kwargs):
+        # A timeout bounds `sendall` as a whole (Python 3.5 on), so what is left bounds it.
+        self._left()
+        return super().sendall(*args, **kwargs)
+
+
 class Http:
     """The real box at `host:port`, its token in `token_file`.
 
     Resends on no answer, a 503 or a 500, `attempts` times in all, `gap_s` apart, the same body
     each time: an open's `request_id` makes it safe to resend (wl-sync `sessions.open_session`), and
-    a close names its session. Every other answer is final. `connect_s` bounds the connection,
-    `reply_s` each wait for the box's bytes once the request is going.
+    a close names its session. Every other answer is final. `connect_s` bounds the connection, and
+    `reply_s` the rest of a try, **a deadline over the whole of it**, from the connection made to
+    the answer's last byte read (`_Deadline`), never a limit on each read: a box dripping its answer
+    a byte at a time is cut off at `reply_s` as one that never answers is (the ruling of
+    2026-12-03). So a try waits at most `connect_s + reply_s`.
     """
 
     def __init__(
@@ -169,8 +214,9 @@ class Http:
             raise ValueError(f"port {port} is not 1 to 65535")
         if attempts < 1:
             raise ValueError("attempts must be at least 1")
-        if connect_s <= 0 or reply_s <= 0 or gap_s < 0:
-            raise ValueError("the timeouts must be above 0 and the gap not below it")
+        if (not all(math.isfinite(value) for value in (connect_s, reply_s, gap_s))
+                or connect_s <= 0 or reply_s <= 0 or gap_s < 0):
+            raise ValueError("the timeouts must be numbers above 0 and the gap one not below it")
         self.host, self.port, self.token_file = host, port, Path(token_file)
         self.connect_s, self.reply_s, self.attempts, self.gap_s = connect_s, reply_s, attempts, gap_s
         self._sleep = sleep
@@ -266,11 +312,11 @@ class Http:
         try:
             try:
                 connection.connect()
+                connection.sock = _Deadline.after(connection.sock, self.reply_s)
             except TimeoutError:
                 raise _NoAnswer(f"no connection within {self.connect_s:g} s", sent=False) from None
             except OSError as error:
                 raise _NoAnswer(_why(error, self.connect_s), sent=False) from None
-            connection.sock.settimeout(self.reply_s)
             try:
                 connection.putrequest(method, path, skip_accept_encoding=True)
                 connection.putheader("Accept", "application/json")

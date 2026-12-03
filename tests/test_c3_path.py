@@ -38,6 +38,7 @@ from pathlib import Path
 
 import pytest
 
+import _sync
 import _sessions
 from _rig import DIRECT, RIG
 from _rig import PATH as RIG_FILE
@@ -212,7 +213,7 @@ def _service(folders, script: dict, wall: float = WALL) -> Service:
         rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
         root=root, link=_Page(script), seed=lambda: SEED, wall_clock=recording,
-        card=recording.card,
+        card=recording.card, sync_box=_sync.box(root, recording),
     )
 
 

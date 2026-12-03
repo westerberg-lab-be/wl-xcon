@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import _sync
 from _calibrations import BACKGROUND, LINEAR, OBSERVER, PRIMARIES, SPECTRA, measured, promptly
 from _frames import view
 from _ports import endpoints as free_endpoints
@@ -128,11 +129,12 @@ def _made(
     folders, *, link=None, wall=None, seed=lambda: 7, card=None, rig=RIG, rig_path=RIG_FILE
 ) -> Service:
     subjects, tasks, root = folders
+    wall = wall if wall is not None else _Wall()
     return Service(
         rig=rig, rig_path=rig_path, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
         root=root, link=link if link is not None else Simulated(), seed=seed,
-        wall_clock=wall if wall is not None else _Wall(),
+        wall_clock=wall, sync_box=_sync.box(root, wall),
         **({} if card is None else {"card": card}),
     )
 

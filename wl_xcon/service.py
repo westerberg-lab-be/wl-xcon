@@ -77,6 +77,7 @@ import dataclasses
 import fcntl
 import gc
 import json
+import math
 import os
 import re
 import secrets
@@ -101,6 +102,7 @@ from wl_xcon import preflight as _preflight
 from wl_xcon import shm as _shm
 from wl_xcon import resume as _resume_mod
 from wl_xcon import stranded as _stranded
+from wl_xcon import syncbox
 from wl_xcon import warnlist
 from wl_xcon.actor import Actor
 from wl_xcon.bounds import Bounds, Exceeded
@@ -134,6 +136,21 @@ HOUSEKEEPING_S = 1.0
 #: head-fixation at open, its release at the end, an applied setting, and each run's
 #: start and end (the b3a-1 plan, decision 12).
 FRAMEWORK_CODES = ("HEAD_FIXED", "HEAD_RELEASED", "PARAM_CHANGED", "RUN_START", "RUN_END")
+
+#: **The four bounds of a real sync box's exchanges** (XC-460; the sync box client's design §5):
+#: each as `(flag, args name, syncbox.Http's keyword, default, unit)`. Each default is an
+#: engineering default and unmeasured, said so on `wlx taskd`'s startup lines; none is a timing
+#: claim. With them an open waits at most 3 x (2 + 10) + 2 x 1 = 38 s for a box that never
+#: answers: arithmetic of the settings, not a measurement.
+SYNC_BOUNDS = (
+    ("--sync-connect-timeout", "sync_connect_timeout", "connect_s", 2.0, " s"),
+    ("--sync-reply-timeout", "sync_reply_timeout", "reply_s", 10.0, " s"),
+    ("--sync-attempts", "sync_attempts", "attempts", 3, ""),
+    ("--sync-retry-gap", "sync_retry_gap", "gap_s", 1.0, " s"),
+)
+#: Every flag that names or bounds the sync box, as `(flag, args name)`: what `--demo` refuses.
+SYNC_FLAGS = (("--sync-box", "sync_box"), ("--sync-token-file", "sync_token_file")) + tuple(
+    (flag, name) for flag, name, *_ in SYNC_BOUNDS)
 
 #: **What `wlx taskd --display` paces each session on** (build E's Task 7): `noop`, the default, a
 #: `display.NoOp` in the rig file's mode (`NoOp.at`), drawing nothing; `process`, the display
@@ -608,6 +625,7 @@ class Service:
         pace_clock: Callable[[], float] = time.perf_counter,
         pace_sleep: Callable[[float], None] = time.sleep,
         display=None,
+        sync_box=syncbox.Absent(),
     ) -> None:
         missing = [
             name for name in FRAMEWORK_CODES if name not in allocation.task_events.values()
@@ -625,6 +643,13 @@ class Service:
                 "refused: a demo service's card and pump are the simulators, always (demo mode "
                 "§3.2): its rewards are counted and never delivered, and its event codes go to no "
                 "sync box, and it was given another"
+            )
+        if demo_service and not isinstance(sync_box, syncbox.Absent):
+            # The sync box client's design §4: "A demo never asks the box", so a demo service names
+            # none, as its card and pump are the simulators always.
+            raise SystemExit(
+                f"refused: a demo service names no sync box: a demo never asks one, its number its "
+                f"own, and it was given {_printable(str(sync_box.address))}"
             )
         if demo_service and demo_root is not None:
             raise SystemExit(
@@ -673,6 +698,12 @@ class Service:
             )
         self.link = link
         self._card, self._pump, self._seed = card, pump, seed
+        #: **The sync box a real session's number comes from** (XC-460; the sync box client's
+        #: design §2): `syncbox.Http`, `syncbox.Simulated`, or `syncbox.Absent`, which refuses every
+        #: call, when none is named. Asked only while no session is open here, never in a session,
+        #: a run or a trial; today once at startup (`_say_started`), and by the open, the close and
+        #: the resume as the plan's Tasks 3 to 5 wire them.
+        self.sync_box = sync_box
         #: Injected by a test; otherwise the service's own anchored wall.
         self.wall_clock = wall_clock
         self._clock = SessionClock()
@@ -838,6 +869,8 @@ class Service:
                 demo=self.demo_service,
                 gaze=self.link.gaze_endpoint is not None
                 and (self.demo_service or self.demo_root is not None),
+                # Schema 26 (the sync box client's design §6): which box the number comes from.
+                sync_box=self.sync_box.address,
             )
         )
 
@@ -2210,10 +2243,13 @@ def run(args) -> int:
     `--subjects` and `--root` are required, and **`--demo-root DIR`** names where a demo opened
     here goes, made if absent once the service has taken it. **A rig service holds the rig lock,
     shared, for its life** (`RIG_LOCK`; demo mode's Task 10), taken once its refusals are past and
-    before its link binds; while `wlx demo` holds it, it says so and waits for the demo to end."""
+    before its link binds; while `wlx demo` holds it, it says so and waits for the demo to end.
+    **The sync box's flags are refused first where they make no sense** (`_sync_refused`; XC-460):
+    any beside `--demo`, a real box without its token file, and the rest."""
     rig = _load_rig(args.rig)
     allocation = _load_allocation(args.allocation)
     demo = args.demo
+    _sync_refused(args)
     if demo is not None:
         beside = [flag for flag, given in (("--subjects", args.subjects), ("--root", args.root),
                                            ("--demo-root", args.demo_root)) if given is not None]
@@ -2270,10 +2306,11 @@ def run(args) -> int:
         os.close(held)
 
 
-def _say_started(service: Service, link, demo) -> None:
+def _say_started(service: Service, link, demo, defaulted: tuple = ()) -> None:
     """**`wlx taskd`'s startup lines**, each flushed (the whole-build review's M6): where it
-    publishes, its demo folder, each stranded session, each record in the demo folder that is no
-    demo (its re-review, N2) and a refused calibration. Said inside `_serve`'s `try` (XC-512): the
+    publishes, its demo folder, the sync box (`_say_sync_box`, the bounds in `defaulted` labeled),
+    each stranded session, each record in the demo folder that is no demo (its re-review, N2) and
+    a refused calibration. Said inside `_serve`'s `try` (XC-512): the
     first line is the one a supervisor or a test waits for, and a Ctrl-C taken while the rest are
     said -- the demo folder read for them -- is an interrupt like any, not an uncaught
     `KeyboardInterrupt`."""
@@ -2296,6 +2333,7 @@ def _say_started(service: Service, link, demo) -> None:
         if service.demo_root is not None:
             print(f"  demos: written under {service.demo_root}, apart from --root",
                   flush=True)
+    _say_sync_box(service, defaulted)
     for found in service.stranded:
         print(
             f"  stranded: session {found.session_id} "
@@ -2339,6 +2377,140 @@ def _say_started(service: Service, link, demo) -> None:
         )
 
 
+def _say_sync_box(service: Service, defaulted: tuple) -> None:
+    """**The sync box on `wlx taskd`'s startup lines** (XC-460; the sync box client's design §3,
+    §5): which box, a real one's token file (its path, never its contents) and its four bounds,
+    "(default, unmeasured)" beside each flag in `defaulted`; then **one `GET /session`**, its answer
+    said. **Never a refusal**: a box that cannot be asked is a warning line and the service serves,
+    so a stranded session's return can still be recorded. A session the box holds that is not
+    stranded here is warned of: its close was missed, and the next open closes it (§3). A demo
+    service and a rig naming no box ask nothing."""
+    box = service.sync_box
+    if service.demo_service:
+        print("  sync box: none; a demo never asks one, its number its own", flush=True)
+        return
+    if isinstance(box, syncbox.Absent):
+        print("  sync box: none named (--sync-box), so every real session's open is refused: a "
+              "session's number comes only from the box", flush=True)
+        return
+    address = _printable(str(box.address))
+    if isinstance(box, syncbox.Simulated):
+        print("  sync box: simulated, in this process (--sync-box simulated): numbers minted one "
+              "above this rig's own folders, for tests and development; no real box is asked",
+              flush=True)
+    elif isinstance(box, syncbox.Http):
+        print(f"  sync box: {address}, its token read from {_printable(str(box.token_file))} at "
+              f"each open and close", flush=True)
+        print("  sync box settings: " + ", ".join(
+            f"{flag} {getattr(box, keyword):g}{unit}"
+            + (" (default, unmeasured)" if flag in defaulted else "")
+            for flag, _, keyword, _, unit in SYNC_BOUNDS), flush=True)
+    else:
+        print(f"  sync box: {address}", flush=True)
+    try:
+        current = box.current()
+    except syncbox.Refused as refused:
+        print(f"  warning: the sync box at {address} could not be asked which session is open: "
+              f"{_printable(refused.sentence)}; wlx taskd serves on, and each open asks the box "
+              f"again", flush=True)
+        return
+    if current.session_id is None:
+        print("  sync box: no session open on it", flush=True)
+        return
+    held = _printable(current.session_id)
+    since = f" (opened {_printable(str(current.opened_at))})" if current.opened_at else ""
+    if any(found.session_id == current.session_id for found in service.stranded):
+        print(f"  sync box: session {held} open on it{since}, the session stranded here",
+              flush=True)
+    else:
+        print(f"  warning: the sync box at {address} holds session {held} open{since}, which this "
+              f"rig has no stranded session for: its close was missed, and the next open here "
+              f"closes it", flush=True)
+
+
+def _host_port(text: str) -> tuple[str, int] | None:
+    """`HOST:PORT` as `(host, port)`, the host bracketed for IPv6 or not, the port ASCII digits 1
+    to 65535; `None` for anything else."""
+    host, colon, port = text.rpartition(":")
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    if (not colon or not host or not port.isascii() or not port.isdigit()
+            or not 0 < int(port) < 65536
+            or any(ch.isspace() or not ch.isprintable() for ch in host)):
+        return None
+    return host, int(port)
+
+
+def _sync_given(args) -> list[str]:
+    """The sync box's flags given on `args`, in `SYNC_FLAGS`' order."""
+    return [flag for flag, name in SYNC_FLAGS if getattr(args, name, None) is not None]
+
+
+def _sync_refused(args) -> None:
+    """**The sync box's flags, refused where they make no sense** (XC-460; the sync box client's
+    design §4, §5), each before anything is made: any beside `--demo` (a demo never asks a box);
+    `--sync-box` neither `HOST:PORT` nor `simulated`; a real box without `--sync-token-file`; a
+    token file beside `simulated` or no box; a bound beside no real box, which would bound nothing
+    (my call); and a bound that is no bound -- a timeout not above 0, a gap below 0, either not
+    finite, fewer than one attempt."""
+    given = _sync_given(args)
+    if args.demo is not None:
+        if given:
+            raise SystemExit(
+                f"refused: {' and '.join(given)} cannot be given beside --demo: a demo never asks "
+                f"a sync box, its number its own (demo-YYYYMMDD-HHMMSS). Nothing was made"
+            )
+        return
+    named = getattr(args, "sync_box", None)
+    simulated = named == "simulated"
+    if named is not None and not simulated and _host_port(named) is None:
+        raise SystemExit(
+            f"refused: --sync-box takes HOST:PORT, a port 1 to 65535, or simulated, not "
+            f"{_printable(repr(named))}"
+        )
+    real = named is not None and not simulated
+    elsewhere = ("--sync-box simulated answers in this process" if simulated
+                 else "no --sync-box is named")
+    if getattr(args, "sync_token_file", None) is not None and not real:
+        raise SystemExit(
+            f"refused: --sync-token-file is a real box's, and {elsewhere}, so nothing would "
+            f"read it"
+        )
+    if real and getattr(args, "sync_token_file", None) is None:
+        raise SystemExit(
+            f"refused: --sync-box {_printable(named)} is a real box, and its token file is "
+            f"required: --sync-token-file PATH, a copy of the box's own"
+        )
+    for flag, name, _, _, _ in SYNC_BOUNDS:
+        value = getattr(args, name, None)
+        if value is None:
+            continue
+        if not real:
+            raise SystemExit(f"refused: {flag} bounds a real box's exchanges, and {elsewhere}, so "
+                             f"it would bound nothing")
+        if name == "sync_attempts":
+            if value < 1:
+                raise SystemExit(f"refused: {flag} {value} is not a whole number, 1 or more")
+        elif not math.isfinite(value) or (value < 0 if name == "sync_retry_gap" else value <= 0):
+            needs = "0 or above" if name == "sync_retry_gap" else "above 0"
+            raise SystemExit(f"refused: {flag} {value:g} is not a number of seconds, {needs}")
+
+
+def _sync_box(args, root: Path, wall_clock: Callable[[], float]):
+    """**The box `args` name**, its flags past `_sync_refused`: `syncbox.Http` with each bound
+    given or its default (`SYNC_BOUNDS`), `syncbox.Simulated` minting above `root` on `wall_clock`,
+    or `syncbox.Absent`."""
+    named = getattr(args, "sync_box", None)
+    if named is None:
+        return syncbox.Absent()
+    if named == "simulated":
+        return syncbox.Simulated(root, wall_clock)
+    host, port = _host_port(named)
+    bounds = {keyword: default if getattr(args, name, None) is None else getattr(args, name)
+              for _, name, keyword, default, _ in SYNC_BOUNDS}
+    return syncbox.Http(host, port, args.sync_token_file, **bounds)
+
+
 def _serve(args, rig: Rig, allocation: Allocation, parts: list) -> int:
     """`run`'s own, once its refusals are past and, for a rig service, the rig lock is held: the
     link bound, the service built, and served until interrupted."""
@@ -2353,6 +2525,9 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list) -> int:
         raise SystemExit(str(refused)) from refused
     with link:
         subjects, root = (args.subjects, args.root) if demo is None else demo_folder(demo)
+        # The simulated box reads the service's own wall (`Service.wall_now`), bound once it exists.
+        service = None
+        box = _sync_box(args, root, lambda: service.wall_now())
         service = Service(
             rig=rig,
             rig_path=str(args.rig),
@@ -2365,6 +2540,7 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list) -> int:
             demo_service=demo is not None,
             demo_root=args.demo_root,
             display=display_for(getattr(args, "display", "noop"), rig),
+            sync_box=box,
         )
         if args.demo_root is not None:
             try:
@@ -2375,7 +2551,8 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list) -> int:
                     f"folder: {why.strerror}"
                 ) from why
         try:
-            _say_started(service, link, demo)
+            _say_started(service, link, demo, defaulted=tuple(
+                flag for flag, name, *_ in SYNC_BOUNDS if getattr(args, name, None) is None))
             service.serve(threading.Event())
         except KeyboardInterrupt:
             open_session = service.session is not None

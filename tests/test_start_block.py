@@ -32,6 +32,7 @@ from pathlib import Path
 
 import pytest
 
+import _sync
 import _sessions
 from _frames import view
 from _rig import DIRECT, PATH as RIG_FILE, RIG
@@ -276,10 +277,11 @@ def _folders(tmp_path, stages: list[str]) -> tuple:
 
 def _service(folders) -> Service:
     subjects, tasks, root = folders
+    wall = _Wall()
     return Service(
         rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION, root=root,
-        link=Simulated(), seed=lambda: SEED, wall_clock=_Wall(),
+        link=Simulated(), seed=lambda: SEED, wall_clock=wall, sync_box=_sync.box(root, wall),
     )
 
 
@@ -958,11 +960,11 @@ class _Ticking:
 def _ticking_service(folders, clock: str = "ticking") -> Service:
     """A service whose wall clock moves on at every read, or (`constant`) never, as `_service`'s."""
     subjects, tasks, root = folders
+    wall = _Ticking() if clock == "ticking" else _Wall()
     return Service(
         rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION, root=root,
-        link=Simulated(), seed=lambda: SEED,
-        wall_clock=_Ticking() if clock == "ticking" else _Wall(),
+        link=Simulated(), seed=lambda: SEED, wall_clock=wall, sync_box=_sync.box(root, wall),
     )
 
 

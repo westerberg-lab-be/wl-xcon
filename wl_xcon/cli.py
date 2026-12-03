@@ -1786,6 +1786,40 @@ def main(argv: list[str] | None = None) -> int:
         "--rig, a mismatch a warning. The display process runs on Linux only: elsewhere, and "
         "wherever it is not running, process refuses every open, saying so",
     )
+    # **The sync box** (XC-460; the sync box client's design §5): a real session's number comes only
+    # from it. Each bound defaults to `None` here, so the service can say which it defaulted
+    # (`service.SYNC_BOUNDS`, "(default, unmeasured)"). Refused beside --demo (§4).
+    service_parser.add_argument(
+        "--sync-box", default=None, metavar="HOST:PORT|simulated",
+        help="the sync box a real session's number comes from (wl-sync's endpoint, as "
+        "wl-rig-sync0.local:8740), or simulated, wl-sync's rules in this process for tests and "
+        "development. Without it every real open is refused, since no number can come from a box; "
+        "a demo never asks one. Refused beside --demo",
+    )
+    service_parser.add_argument(
+        "--sync-token-file", type=Path, default=None, metavar="PATH",
+        help="the file holding the box's bearer token, a copy of the box's own, read at every open "
+        "and close so fixing it needs no restart, and never printed. Required beside HOST:PORT, "
+        "refused beside simulated",
+    )
+    service_parser.add_argument(
+        "--sync-connect-timeout", type=float, default=None, metavar="S",
+        help="seconds to wait for the box's connection, each try (default 2, unmeasured)",
+    )
+    service_parser.add_argument(
+        "--sync-reply-timeout", type=float, default=None, metavar="S",
+        help="seconds to wait for the box's whole answer once connected, each try: a deadline, not "
+        "a limit on each read (default 10, above the box's own 5 s wait; unmeasured)",
+    )
+    service_parser.add_argument(
+        "--sync-attempts", type=int, default=None, metavar="N",
+        help="tries in all on no answer, a 503 or a 500, each with the same request "
+        "(default 3, unmeasured)",
+    )
+    service_parser.add_argument(
+        "--sync-retry-gap", type=float, default=None, metavar="S",
+        help="seconds between tries (default 1, as wl-sync's MATLAB client; unmeasured)",
+    )
     service_parser.add_argument(
         "--link", required=True, metavar="PUB,REP[,MARK[,GAZE]]",
         help="the endpoints this service binds, as `wlx run --link` takes them; `wlx "

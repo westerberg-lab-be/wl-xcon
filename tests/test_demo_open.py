@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+import _sync
 from _rig import PATH as RIG_FILE
 from _rig import RIG
 from _sessions import OPEN_ACCEPTED, WALL, typed
@@ -102,11 +103,16 @@ def _made(folders, *, link=None, rig=RIG, rig_path=RIG_FILE, pace=None, **over) 
     """A plain `Service`: `_open`'s own demo path, no stand-in for it."""
     subjects, tasks, root = folders
     pace = pace if pace is not None else _Pace()
+    wall = _Wall()
+    if not over.get("demo_service"):
+        # A rig service's opens take their number from a box (`tests/_sync.py`); a demo service
+        # names none.
+        over.setdefault("sync_box", _sync.box(root, wall))
     return Service(
         rig=rig, rig_path=rig_path, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
         root=root, link=link if link is not None else Simulated(), seed=lambda: 7,
-        wall_clock=_Wall(), pace_clock=pace.clock, pace_sleep=pace.sleep, **over,
+        wall_clock=wall, pace_clock=pace.clock, pace_sleep=pace.sleep, **over,
     )
 
 

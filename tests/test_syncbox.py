@@ -438,6 +438,107 @@ def test_a_connection_dropped_after_the_request_is_unknown_and_resent(silent, to
     assert len(server.requests) == 3 and all(b"r-drop" in sent for sent in server.requests)
 
 
+class _Drip(_Silent):
+    """Reads the request, then answers wl-sync's 200 to an open one byte at a time, `gap_s` apart:
+    every byte comes well within any one wait, and the whole answer takes far longer than any."""
+
+    def __init__(self, gap_s: float):
+        self.gap_s = gap_s
+        super().__init__(hang_up=False)
+
+    def _serve(self):
+        try:
+            peer, _ = self.socket.accept()
+        except OSError:
+            return
+        self.held.append(peer)
+        try:
+            self.requests.append(self._read(peer))
+            body = json.dumps(_opened()).encode()
+            answer = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
+                      + str(len(body)).encode() + b"\r\n\r\n" + body)
+            for byte in answer:
+                peer.sendall(bytes([byte]))
+                time.sleep(self.gap_s)
+        except OSError:
+            pass
+
+
+def test_a_reply_that_drips_is_bounded_by_reply_s_over_the_whole_reply(token_file):
+    """The ruling of 2026-12-03: `reply_s` is a deadline over the whole reply, not a limit on each
+    read, so a box that sends its answer a byte at a time is still cut off at `reply_s`. Here each
+    byte comes 0.02 s after the last, and the answer's ~150 bytes take ~3 s; `reply_s` is 0.3 s."""
+    server = _Drip(gap_s=0.02)
+    try:
+        box = Http("127.0.0.1", server.port, token_file, connect_s=1.0, reply_s=0.3, attempts=1,
+                   sleep=_Sleep())
+        began, ended = time.monotonic(), []
+
+        def ask():
+            try:
+                ended.append(box.open("r-drip"))
+            except Refused as refused:
+                ended.append(refused)
+
+        asking = threading.Thread(target=ask, daemon=True)
+        asking.start()
+        asking.join(timeout=10)
+        took = time.monotonic() - began
+        assert ended, "the open was still waiting after 10 s"
+        (refused,) = ended
+        assert isinstance(refused, Refused), f"the dripped answer was read whole in {took:.2f} s"
+        assert took < 1.5, f"the wait ran {took:.2f} s against a 0.3 s deadline"
+        assert (refused.status, refused.unknown) == (None, True)
+        assert "no answer within 0.3 s" in refused.sentence and "1 try" in refused.sentence
+        assert len(server.requests) == 1
+    finally:
+        server.close()
+
+
+def test_a_deadline_passed_between_reads_times_out_at_once():
+    """`_Deadline`: once its instant has passed, the next read raises `TimeoutError` without
+    waiting -- never a negative timeout, which `socket.settimeout` refuses with a `ValueError`
+    that no caller would read as a box that did not answer."""
+    from wl_xcon.syncbox import _Deadline
+
+    ours, theirs = socket.socketpair()
+    try:
+        bounded = _Deadline.after(ours, 0.05)
+        time.sleep(0.1)
+        began = time.monotonic()
+        with pytest.raises(TimeoutError):
+            bounded.recv(1)
+        with pytest.raises(TimeoutError):
+            bounded.recv_into(bytearray(1))
+        with pytest.raises(TimeoutError):
+            bounded.sendall(b"x")
+        with pytest.raises(TimeoutError):
+            bounded.send(b"x")
+        assert time.monotonic() - began < 0.05
+        bounded.close()
+    finally:
+        theirs.close()
+
+
+def test_a_deadline_bounds_a_read_by_what_is_left():
+    from wl_xcon.syncbox import _Deadline
+
+    ours, theirs = socket.socketpair()
+    try:
+        bounded = _Deadline.after(ours, 0.2)
+        theirs.sendall(b"ab")
+        assert bounded.recv(1) == b"a"
+        assert 0 < bounded.gettimeout() <= 0.2
+        began = time.monotonic()
+        assert bounded.recv(1) == b"b"
+        with pytest.raises(TimeoutError):
+            bounded.recv(1)
+        assert time.monotonic() - began < 1.0
+        bounded.close()
+    finally:
+        theirs.close()
+
+
 # ---- the token ------------------------------------------------------------------------------------
 
 
@@ -606,6 +707,19 @@ def test_absent_refuses_every_call_saying_no_box_is_named():
 
 def test_http_names_its_address(token_file):
     assert Http("wl-rig-sync0.local", 8740, token_file).address == "wl-rig-sync0.local:8740"
+
+
+@pytest.mark.parametrize("setting", ["connect_s", "reply_s", "gap_s"])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -1.0])
+def test_http_refuses_a_bound_that_is_no_number_above_zero(token_file, setting, value):
+    """`wlx taskd` builds `Http` from its flags (Task 2): a `nan` passes every `<=` test, and an
+    `inf` would wait forever, so neither is a bound."""
+    with pytest.raises(ValueError, match="numbers above 0"):
+        Http("127.0.0.1", 8740, token_file, **{setting: value})
+
+
+def test_http_takes_a_gap_of_zero(token_file):
+    assert Http("127.0.0.1", 8740, token_file, gap_s=0.0).gap_s == 0.0
 
 
 # ---- Simulated ------------------------------------------------------------------------------------
