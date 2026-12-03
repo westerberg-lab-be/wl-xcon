@@ -1,7 +1,8 @@
 # The session number from the sync box (XC-460)
 
-**Status: draft, awaiting the PI's approval.** Written 2026-12-03. It needs his welfare review too: it changes one
-welfare-listed function, `Service._open` (§7).
+**Status: approved by the PI, 2026-12-03, with its five welfare items (§7)** ("Approve design and items", in the UI),
+and question 2 answered "Carry on, with a warning". It changes one welfare-listed function, `Service._open` (§7);
+the built change returns to him for his welfare review of the code before merge.
 
 Read at wl-xcon `main` `b71281be` (branch `jan-path`) and wl-sync `main` `d10df6c` (2026-11-22). wl-sync's session
 code, its design and its MATLAB client are byte-identical there to `fc18551`, the commit wl-preproc pins
@@ -63,7 +64,7 @@ the box.
 | Close, the box says that session is not open | The end stands; a note says so. Nothing is done to whatever is open. |
 | **Resume after a crash** | The rig reads `GET /session`. The box naming this session: carry on. |
 | Resume, the box names another session | **Refused**, saying which: its records would land in another visit's folder (an anti-goal of both repositories). End session stays open to the operator. *My call.* |
-| Resume, the box has none open, or cannot be reached | **Resumes with a warning** saying the box cannot confirm it. The number is already the box's, so nothing is typed. *My proposal; question 2.* |
+| Resume, the box has none open, or cannot be reached | **Resumes with a warning** saying the box cannot confirm it. The number is already the box's, so nothing is typed. *The PI, 2026-12-03: "Carry on, with a warning".* |
 | A session ended without its return, or the service stopped | Nothing is told: the visit goes on, and the box keeps the session open for the resume. |
 | **Startup** | One `GET /session`, said on `wlx taskd`'s first lines. A session open on the box that this rig has no record of is a warning: the next open closes it. |
 
