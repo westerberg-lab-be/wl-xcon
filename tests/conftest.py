@@ -126,6 +126,9 @@ def _host_clock(request, monkeypatch):
     this seam with its own patches, and its service then reads this host's clock, which
     `WLX_HOST_CLOCK=unread` makes unknown: such a test sets its patch back by hand instead (lab-time
     Task 5). A module-scoped fixture is built before this runs and reads it unknown too."""
+    # chrony's held reading (`hostclock._held`, the pairs' since the whole-build review's I1)
+    # starts empty in every test, so one test's reading never reaches another's pairs.
+    monkeypatch.setattr(hostclock, "_held", None)
     if request.node.get_closest_marker("real_host_clock") is not None:
         return
 

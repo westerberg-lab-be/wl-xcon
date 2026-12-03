@@ -1680,8 +1680,9 @@ task's marks in a trial's frames included.
   claimed for a pair.
 - **`opened`** is the `now` of that process's `session opened` or `session resumed` row in `welfare_notes.jsonl`: the
   same reading, the join you asked for (W2).
-- **`sync`** is the host clock's state, read just after (`read_at` is `a2`). `null` means unknown, which you read as
-  not synchronized (W5). `offset` and `error` are in seconds.
+- **`sync`** is the host clock's state as of `read_at`: at an `open` and a `close` read just after (`read_at` is
+  `a2`); at a `pair`, taken as the next section says, with `read_at` that reading's own instant. `null` means unknown,
+  which you read as not synchronized (W5). `offset` and `error` are in seconds; `error` is a bound, never an estimate.
 - **`open`** is written as the process opens, after its welfare note; **`pair`** at the first boundary at least
   `PAIR_EVERY_S` = 60 s (your "once a minute", an engineering default) on the anchored clock after the process's last
   clock row, so between trials only, and a trial runs to its end first: two rows can be as far apart as a trial is
@@ -1706,27 +1707,54 @@ starts on a line of its own, so the torn line stays one line: skip it. Our own r
 ## Where `sync` comes from, and what it is worth
 
 - **`source`** is `chrony` at `open` and `close`, read from `chronyc -n tracking`, bounded at 1.0 s
-  (`hostclock.CHRONY_TIMEOUT_S`, an engineering default), falling back to the kernel, then to `none`. At a `pair` it
-  is `kernel`, one `adjtimex(2)` call, falling back to `none`: a pair is written where a Stop or a reward may be
-  waiting, so it never runs a subprocess. A Mac reads `none`.
+  (`hostclock.CHRONY_TIMEOUT_S`, an engineering default), falling back to the kernel, then to `none`. A Mac reads
+  `none`.
+- **A `pair` row's `sync`, exactly** (changed 2026-12-03 after our whole-build review, its I1 and I2, before the
+  merge; told to you before the values change, as our XC-610 planned). A pair is written where a Stop or a reward may
+  be waiting, so it never runs a subprocess and never waits on one. No key is added; the shape is amendment 73's:
+  `{"kind": "pair", "process": int, "at": float, "host": float, "spread": float, "sync": {"source": "chrony" |
+  "kernel" | "none", "synchronized": bool | null, "offset": null, "error": float | null, "read_at": float}}`.
+  - **`sync.source` says where that row's `synchronized` and `error` came from.** `"chrony"`: chrony's latest
+    reading, held, taken from a background read (`wlx taskd` reads chrony on a thread of its own every 60 s between
+    runs) or from the process's `open`. `"kernel"`: one `adjtimex(2)` call at the pair. `"none"`: neither said
+    anything.
+  - **`sync.read_at` is that reading's own instant**, on the process's anchored clock. For `"chrony"` it is earlier
+    than the pair's `at` by the reading's age (the pair's `a2` less the age on the steady clock), and `error` is
+    chrony's bound at that instant. For `"kernel"` it is the pair's own `a2`.
+  - **A held chrony reading is too old after `HELD_CHRONY_MAX_AGE_S` = 120 s** (a design choice, an engineering
+    default, not a measurement): two of the background reader's minutes. Older, the pair reads the kernel. In a run
+    nothing reads chrony, so from two minutes after the last reading a run's pairs are the kernel's. A chrony read
+    that answers without a state and a bound (chronyd gone) drops the held reading at once.
+  - **From the kernel, `error` is `maxerror`**, the kernel's "Maximum error", a bound that grows by 500 µs a second
+    once no daemon refreshes it (Linux's `second_overflow`, read at its master on 2026-12-03), and `synchronized` is
+    true only when the kernel says synchronized (not `TIME_ERROR`, `STA_UNSYNC` clear) **and** `maxerror` is under
+    `KERNEL_SYNC_BOUND_S` = 1.0 s (a design choice, an engineering default); false otherwise.
+  - **So a chronyd that stops shows in every pair within 2,000 s of its last update** (`STOPPED_DAEMON_SHOWS_WITHIN_S`,
+    from those constants, not measured): the held reading goes by 120 s, and `maxerror` reaches 1.0 s by 2,000 s.
+    Before the change a pair would have read synchronized until the kernel's own 16 s limit, about nine hours.
+  - **`sync.offset` is `null` on every pair.** Under chrony the kernel's offset is 0.0, which is not a measurement,
+    and a held chrony offset is not the host's at the pair. The host's offset is in the `open` and `close` rows,
+    chrony's.
 - **chrony's `offset`** is its `System time`, positive when the host is fast: "fast of NTP time" gives a positive
   offset and "slow of NTP time" a negative one. **That mapping is UNVERIFIED**: it is the plain reading of chrony's
   words, and settling it needs a deliberately offset clock, which needs root (our XC-608). Its **`error`** is chrony's
   documented bound, `|System time| + Root dispersion + 0.5 * Root delay`.
-- **The kernel's state** is not synchronized when `adjtimex` returns `TIME_ERROR` or sets `STA_UNSYNC`, and
-  synchronized otherwise. Its `error` is `esterror`.
+- **The kernel's state**, wherever it is read (a pair, or an `open` or `close` whose chrony said nothing), is as
+  above: `error` `maxerror`, `offset` null, synchronized only under the 1.0 s bound. On Linux, chrony leaves
+  `STA_UNSYNC` set unless its `rtcsync` is configured (chrony's `sys_timex.c`), so such a host's kernel reads not
+  synchronized; wh-dws0's read clear.
 
 **Measured 2026-12-03 on wh-dws0**, a Fedora desktop running chronyd, read only, as an ordinary user
 (`docs/measurements/wh-dws0/2026-12-03-lab-time.md` here; this host's own, not a rig's):
 - An unprivileged user may run `chronyc tracking`, and it prints the fields read in seconds.
 - **The kernel's `synchronized` agreed with chrony's on all 61 rows of ten minutes** (every 10 s), the host
-  synchronized throughout. The step to not synchronized was not seen (our XC-609).
+  synchronized throughout, as the kernel's status read then, before the `maxerror` bound was added. The step to not
+  synchronized was not seen (our XC-609).
 - **Under chrony the kernel's `offset` reads 0** on every row (its PLL off), while chrony read the host 167 to 225 µs
-  fast. So **a `pair` row's `offset` of 0.0 from the kernel is not a measured zero**: it carries nothing. The host's
-  offset is in the `open` and `close` rows, chrony's. (Whether the kernel's reader should write null there instead is
-  our XC-610; you would be told before it changes.)
-- Each reader's own error bound, as it reports it: chrony's 4.9 to 5.9 ms, the kernel's `esterror` 0.82 to 0.85 ms.
-  Neither was checked against a reference.
+  fast: it carries nothing, which is why a pair now writes null (above).
+- Each reader's own error, as it reports it: chrony's bound 4.9 to 5.9 ms, and the kernel's `esterror`, an
+  estimate, 0.82 to 0.85 ms, which pairs wrote as `error` before the change; the kernel's bound, `maxerror`, which
+  they write since, was not recorded in that run (our XC-609 records it). Neither was checked against a reference.
 - **A pair's `spread` of 0 means "below one float step of the anchored clock"**, not "exact". `at` is POSIX seconds
   near 1.8 × 10⁹, where one step of a double is 2.38 × 10⁻⁷ s. Of 10,000 pairs there, 4,032 read 0, 5,961 one step,
   and the largest 2.62 µs; on our development Mac 8,217 of 10,000 read 0

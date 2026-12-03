@@ -305,8 +305,10 @@ def test_a_pair_due_in_a_paused_pass_never_reads_chrony(tmp_path, monkeypatch):
 
     monkeypatch.setattr(hostclock, "chrony", chrony)
     monkeypatch.setattr(hostclock, "kernel",
-                        lambda read_at: hostclock.Reading("kernel", True, 0.0, 0.002, read_at))
+                        lambda read_at: hostclock.Reading("kernel", True, None, 0.002, read_at))
     jump, pump, card = [0.0], Pump(), Card()
+    # The steady clock the held reading's age is counted on follows the wall's jump.
+    monkeypatch.setattr(hostclock, "_monotonic", lambda: jump[0])
     link = _PressAndStop(jump, pump)
     session = Session(_spec(tmp_path, trials=5), card=card, pump=pump, link=link,
                       wall_clock=lambda: WALL_NOW + session.now() + jump[0])
@@ -329,14 +331,130 @@ def test_a_pair_due_in_a_paused_pass_never_reads_chrony(tmp_path, monkeypatch):
     assert session.stop_kind == "operator"
     assert len(pump.delivered) == link.before + 1 and card.codes.count(MANUAL_REWARD) == 1
     (pair,) = [row for row in _clock(session.directory) if row["kind"] == "pair"]
-    assert pair["sync"]["source"] in ("kernel", "none")
-    assert pair["sync"]["source"] == "kernel", "the stub's reading"
+    assert pair["sync"] == {"source": "chrony", "synchronized": True, "offset": None,
+                            "error": 0.001, "read_at": pytest.approx(pair["at"] - jump[0])}, (
+        "the open's chrony reading, held and taken, not read: its own instant, offset null")
     assert pair["at"] >= WALL_NOW + hostclock.PAIR_EVERY_S
     assert asked == [False], "chrony read for the open alone"
 
     session.end()
     assert asked == [False, False], "and for the close"
     assert _clock(session.directory)[-1]["sync"]["source"] == "chrony"
+
+
+@pytest.mark.real_host_clock
+def test_a_chronyd_that_stops_answering_turns_pairs_unsynchronized(tmp_path, monkeypatch):
+    """**The whole-build review's I1, the path.** A session's pairs, a minute apart, through
+    `Session.publish`, with chrony and the kernel on seams and the steady clock the test's. While
+    chronyd answers, each pair carries chrony's reading held from the open (`source` chrony,
+    chrony's bound). Then chronyd stops answering, mid-run, where no background reader reads
+    again: once the held reading is `HELD_CHRONY_MAX_AGE_S` old the pairs read the kernel,
+    whose `maxerror` chronyd no longer refreshes and the kernel grows by
+    `KERNEL_MAXERROR_GROWTH` a second (Linux's `second_overflow`). From
+    `STOPPED_DAEMON_SHOWS_WITHIN_S` after chronyd's last update every pair is not
+    synchronized, its `error` the grown bound, long before the kernel's own `STA_UNSYNC` at
+    16 s. No pair reads chrony."""
+    monkeypatch.delenv(hostclock.ENV, raising=False)
+    steady, stopped_at = [0.0], [None]
+    monkeypatch.setattr(hostclock, "_monotonic", lambda: steady[0])
+    chrony_asked = []
+
+    def chrony(read_at, *args, **kwargs):
+        chrony_asked.append(steady[0])
+        if stopped_at[0] is not None:
+            return hostclock.Reading("chrony", None, None, None, read_at)
+        return hostclock.Reading("chrony", True, 2e-4, 5e-3, read_at)
+
+    def adjtimex():
+        # chronyd writes `maxerror` as it updates the clock (chrony's `set_sync_status`); once
+        # it stops, the kernel adds `MAXFREQ` a second to it (Linux's `second_overflow`).
+        since = 0.0 if stopped_at[0] is None else steady[0] - stopped_at[0]
+        return 0, 0, 0, round(5000 + since * hostclock.KERNEL_MAXERROR_GROWTH * 1e6), 800
+
+    real_kernel = hostclock.kernel
+    monkeypatch.setattr(hostclock, "chrony", chrony)
+    monkeypatch.setattr(hostclock, "kernel", lambda read_at: real_kernel(read_at, call=adjtimex))
+    session = Session(_spec(tmp_path, task="", trials=0, values={}, bounds=_far_bounds()),
+                      card=Card(), pump=Pump(), link=Simulated(), service=True)
+    jump = [0.0]
+    session.wall_clock = lambda: WALL_NOW + session.now() + jump[0]
+    session.left_cage(at=WALL_NOW)
+    session.head_fixed(at=session.wall_now())
+    session.open(how="wlx taskd")
+    assert chrony_asked == [0.0]
+
+    step = hostclock.PAIR_EVERY_S
+    for minute in range(1, 41):
+        steady[0] = jump[0] = minute * step
+        if minute == 2:
+            stopped_at[0] = steady[0]
+        session.publish()
+
+    rows = _clock(session.directory)
+    opened, pairs = rows[0], [row for row in rows if row["kind"] == "pair"]
+    assert len(pairs) == 40 and chrony_asked == [0.0], "every pair taken, none read chrony"
+    for minute, pair in enumerate(pairs, start=1):
+        sync, now = pair["sync"], minute * step
+        assert sync["offset"] is None, minute
+        if now <= hostclock.HELD_CHRONY_MAX_AGE_S:
+            assert (sync["source"], sync["synchronized"], sync["error"]) == ("chrony", True, 5e-3)
+            assert sync["read_at"] == pytest.approx(pair["at"] - now), "its own instant"
+            assert sync["read_at"] == pytest.approx(opened["sync"]["read_at"], abs=1e-3)
+        else:
+            assert sync["source"] == "kernel", minute
+            grown = 5e-3 + (now - stopped_at[0]) * hostclock.KERNEL_MAXERROR_GROWTH
+            assert sync["error"] == pytest.approx(grown, abs=1e-6), minute
+        if now - stopped_at[0] >= hostclock.STOPPED_DAEMON_SHOWS_WITHIN_S:
+            assert sync["synchronized"] is False, minute
+    assert pairs[-1]["sync"]["synchronized"] is False
+    assert 40 * step - stopped_at[0] >= hostclock.STOPPED_DAEMON_SHOWS_WITHIN_S, "it was reached"
+    assert hostclock.STOPPED_DAEMON_SHOWS_WITHIN_S == 2000.0
+    assert hostclock.KERNEL_MAXERROR_GROWTH == 500e-6
+
+
+@pytest.mark.real_host_clock
+def test_a_pair_is_written_while_a_chrony_read_is_under_way(tmp_path, monkeypatch):
+    """**A pair never waits on chrony** (I1's ruling), on the path: while `wlx taskd`'s
+    background reader is held inside `chronyc` on its own thread, a boundary's pair is written
+    at once, from the reading held before (the open's)."""
+    monkeypatch.delenv(hostclock.ENV, raising=False)
+    monkeypatch.setattr(hostclock, "_monotonic", lambda: 0.0)
+    inside, go, calls = threading.Event(), threading.Event(), []
+
+    def chrony(read_at, *args, **kwargs):
+        calls.append(threading.current_thread().name)
+        if len(calls) > 1:
+            inside.set()
+            assert go.wait(5.0), "the test never let chronyc answer"
+        return hostclock.Reading("chrony", True, 2e-4, 5e-3, read_at)
+
+    monkeypatch.setattr(hostclock, "chrony", chrony)
+    monkeypatch.setattr(hostclock, "kernel", hostclock.unread)
+    session, jump = _moved(tmp_path)
+    reader = threading.Thread(target=hostclock.for_warning, args=(WALL_NOW,), name="reader")
+    reader.start()
+    try:
+        assert inside.wait(5.0)
+        jump[0] = hostclock.PAIR_EVERY_S
+        boundary = threading.Thread(target=session.publish)
+        boundary.start()
+        boundary.join(5.0)
+        waited = boundary.is_alive()
+    finally:
+        go.set()
+        reader.join(5.0)
+        boundary.join(5.0)
+    assert not waited, "the boundary waited on chronyc"
+    assert calls == ["MainThread", "reader"], "the open's read, then the reader's; no pair's"
+    kinds = [(row["kind"], row["sync"]["source"]) for row in _clock(session.directory)]
+    assert kinds == [("open", "chrony"), ("pair", "chrony")]
+
+
+def _far_bounds():
+    """`_bounds` with an out-of-cage ceiling past the 40 minutes a test runs its wall."""
+    from test_lab_time_words import _bounds
+
+    return _bounds(out_of_cage=100_000.0)
 
 
 # --- the close ----------------------------------------------------------------------------------

@@ -29,7 +29,8 @@ beside it. Its numbers are the only ones anyone may quote for them, and only for
   or why there is none; and what `hostclock.chrony` read from it.
 - `agree.csv`: every `AGREE_EVERY_S` for `--agree-minutes`, both readers side by side, with what
   each read raw: chronyc's `Leap status`, `System time` and `Last offset` text, and `adjtimex`'s
-  state, `status`, `offset` and `esterror` as the kernel returned them. Minute zero is one row.
+  state, `status`, `offset`, `maxerror` and `esterror` as the kernel returned them (`maxerror`
+  since the whole-build review's I1: the kernel reader's `error` since). Minute zero is one row.
 - `summary.txt`: per file, the median, the 99th percentile (linear interpolation) and the
   maximum; the machine (`platform.uname` without its node name, which the folder names, and the
   CPU), the commit, `git status --short`, the Python version, the load average before and after
@@ -254,8 +255,8 @@ def agree_row(k: int, elapsed_s: float, wall_now) -> tuple:
     fields = {}
     if runs and isinstance(runs[0], subprocess.CompletedProcess):
         fields = _tracking_fields(runs[0].stdout)
-    raw = calls[0] if calls and isinstance(calls[0], tuple) else (None, None, None, None)
-    state, status, offset, esterror = raw
+    raw = calls[0] if calls and isinstance(calls[0], tuple) else (None,) * 5
+    state, status, offset, maxerror, esterror = raw
     if chrony.synchronized is None or kernel.synchronized is None:
         agree = "unknown"
     else:
@@ -266,7 +267,8 @@ def agree_row(k: int, elapsed_s: float, wall_now) -> tuple:
             fields.get("Last offset", ""),
             kernel.source, _cell(kernel.synchronized), _cell(kernel.offset),
             _cell(kernel.error), _cell(state), _cell(status),
-            "" if status is None else f"0x{status:04x}", _cell(offset), _cell(esterror), agree)
+            "" if status is None else f"0x{status:04x}", _cell(offset), _cell(maxerror),
+            _cell(esterror), agree)
 
 
 def measure_agreement(minutes: float, wall_now, sleep=time.sleep,
@@ -463,7 +465,8 @@ def main(argv=None) -> int:
                 "chrony_offset_s", "chrony_error_s", "chrony_leap_status", "chrony_system_time",
                 "chrony_last_offset", "kernel_source", "kernel_synchronized", "kernel_offset_s",
                 "kernel_error_s", "kernel_state", "kernel_status", "kernel_status_hex",
-                "kernel_offset_raw", "kernel_esterror_raw", "synchronized_agree"), agreed)
+                "kernel_offset_raw", "kernel_maxerror_raw", "kernel_esterror_raw",
+                "synchronized_agree"), agreed)
     loads.append(("after agreement", _load()))
     finished = datetime.now().astimezone()
 

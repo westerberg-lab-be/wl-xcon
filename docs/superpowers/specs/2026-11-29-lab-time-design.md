@@ -116,7 +116,11 @@ A flush with nothing new opens no file.
 - **`open` rows also carry `"opened": float`.** That is the `now` of that process's `session opened` or `session resumed` row in `welfare_notes.jsonl`: the same reading, `opened_wall_at`. This is the join wl-preproc asked for. It checks the two against each other and refuses that process's map when they disagree (W2).
 - **`sync`** is `{"source": "chrony" | "kernel" | "none", "synchronized": bool | null, "offset": float | null, "error": float | null, "read_at": float}`, as accepted.
   - `null` means unknown, which wl-preproc reads as not synchronized (W5).
-  - `offset` and `error` are in seconds. `read_at` is the anchored instant the state was read.
+  - `offset` and `error` are in seconds. `error` is a bound, never an estimate, as of `read_at`. `read_at` is the anchored instant the state was read.
+  - **On a `pair` row** (the whole-build review's I1 and I2, 2026-12-03; wl-preproc told before the change):
+    - `offset` is `null`, always. Under chrony the kernel's offset is 0.0, which is not a measurement, and a held chrony offset is not the host's at the pair. The host's offset is in the `open` and `close` rows, chrony's.
+    - `source` says where `synchronized` and `error` came from: `"chrony"` when the pair took chrony's latest reading, held (§3.4); `"kernel"` when it read the kernel; `"none"` when neither said anything.
+    - `read_at` is that reading's own instant on the process's anchored clock. For `"chrony"` it is earlier than the pair's `at`, by the reading's age, at most `HELD_CHRONY_MAX_AGE_S` = 120 s (a design choice, an engineering default, not a measurement), and `error` is chrony's bound at `read_at`. For `"kernel"` it is the pair's own `a2`.
 
 **When each row is written:**
 - **`open`:** in `Session.open`, after its note and the record's open (:1828-1834). In `Session.resume`, after its note (:1894-1899).
@@ -131,7 +135,10 @@ A flush with nothing new opens no file.
 - **`open` and `close`** read chrony (§3.4). They fall back to the kernel, then to `none`.
   - They are written outside any run: before the first run exists, and after the session's end. No trial, Stop or reward waits on them.
   - The read is bounded by `CHRONY_TIMEOUT_S = 1.0`, an engineering default, not a measurement.
-- **Every `pair`** reads the kernel's `adjtimex` status (§3.4), one system call, falling back to `none`. This holds in a run, while paused and between runs.
+- **Every `pair`** takes chrony's latest reading, held, while it is at most `HELD_CHRONY_MAX_AGE_S` = 120 s old on the steady clock, and otherwise reads the kernel's `adjtimex` status (§3.4), one system call, falling back to `none`. It never runs chrony and never waits on a chrony read under way. This holds in a run, while paused and between runs.
+  - **The held reading** is the latest that `for_row("open")`, `for_row("close")` or `for_warning` took from chrony: `wlx taskd`'s background reader takes one every `service.HOST_CLOCK_EVERY_S` = 60 s between runs, so between runs a pair always finds one; in a run nothing reads chrony, so from two minutes after the last reading the pairs read the kernel. `wlx run` reads it once, for its warning. A chrony read that answers without a state and a bound drops the one held, at once.
+  - **When the kernel is read** its `error` is `maxerror`, and it is not synchronized unless the kernel says synchronized and `maxerror` is under `KERNEL_SYNC_BOUND_S` = 1.0 s (§3.4).
+  - **So a chronyd that stops answering shows in every pair within `STOPPED_DAEMON_SHOWS_WITHIN_S` = 2,000 s of its last update**, from the two sources' constants (§3.4), not measured: the held reading goes by 120 s, and the kernel's `maxerror` reaches 1.0 s by 2,000 s. The kernel's own `STA_UNSYNC` would take 32,000 s, about nine hours, which is what a pair read before the review.
   - The PI's rule for the drawings build (2026-11-25) was that a check must never delay a Stop or a reward while paused. A manual reward can come in a paused pass or between runs (`Session._manual_reward`), so no pair ever waits on a subprocess.
   - **Measured 2026-12-03** (§6, `docs/measurements/wh-dws0/2026-12-03-lab-time.md`): on wh-dws0, a chronyd host, the kernel's `synchronized` agreed with chrony's on all 61 rows of ten minutes, the host synchronized throughout. The step to not synchronized was not seen.
 
@@ -160,20 +167,24 @@ The module has three readers. None of them ever raises: a fault is an unknown re
 - **Settled on wh-dws0, 2026-12-03** (§6, `docs/measurements/wh-dws0/2026-12-03-lab-time.md`): chronyc prints each field read here in seconds, and an unprivileged user (uid 1000) ran `chronyc tracking`, exit status 0. The measurement records chronyc's raw output.
 
 **`kernel()`** makes one read-only call to Linux's `adjtimex(2)`, through `ctypes` from the standard library: `modes` = 0, which "Ordinary users" may make.
-- **`synchronized`** is false when the call returns `TIME_ERROR` or `status` has `STA_UNSYNC` set, and true otherwise.
-- **`offset`** is `offset`, in nanoseconds when `STA_NANO` is set and microseconds otherwise, converted to seconds. **`error`** is `esterror` ("Estimated error (microseconds)"), converted to seconds.
+- **`synchronized`** is false when the call returns `TIME_ERROR`, `status` has `STA_UNSYNC` set, or `maxerror` is at or past `KERNEL_SYNC_BOUND_S` = 1.0 s, and true otherwise (the whole-build review's I1).
+- **`error`** is `maxerror` ("Maximum error (microseconds)"), converted to seconds: the bound, not `esterror`'s estimate, which read 0.82 to 0.85 ms on wh-dws0 while chrony's bound read 4.9 to 5.9 ms.
+- **`offset`** is never read, and is `null` on every kernel reading (I2, XC-610): under chrony it is 0, which carries nothing, and under a kernel PLL it is the phase still being slewed (UNVERIFIED). Neither is the host's offset from its source.
+- **Why 1.0 s, a design choice, an engineering default, not a measurement.** chronyd writes `maxerror` at each update from a source it may select (chrony's `sys_timex.c` `set_sync_status`, `reference.c` `update_sync_status`, `sources.c` `SRC_UpdateStatus`), and between updates the kernel adds 500 µs a second (`KERNEL_MAXERROR_GROWTH`: Linux's `kernel/time/ntp.c` `second_overflow`, `time_maxerror += MAXFREQ / NSEC_PER_USEC`, `MAXFREQ 500000`), setting `STA_UNSYNC` only past `NTP_PHASE_LIMIT`, 16 s. chrony's default longest poll is 1024 s (`doc/chrony.conf.adoc`), so a healthy chronyd at its default adds at most 0.512 s between updates. Each read at its source's master on 2026-12-03 (chrony `372462ca`, Linux `d06ce6f1`). How far under the bound a rig's chronyd keeps `maxerror` is not measured: wh-dws0's run recorded `esterror`, not `maxerror` (XC-609).
+- **chrony on Linux leaves `STA_UNSYNC` set unless `rtcsync` is configured** (`sys_timex.c`: "On Linux clear the UNSYNC flag only if rtcsync is enabled"). On such a host the kernel reads not synchronized while chrony is; wh-dws0 read it clear.
 - **The source** is Linux man-pages 6.19, adjtimex(2), dated 2026-02-08, read at man7.org on 2026-11-29.
 - **The buffer** is zeroed and larger than the kernel's `struct timex`. Only its leading fields are read, laid out as the man page and `<sys/timex.h>` give them.
 - **Off Linux**, or when the call fails, the reading is `none`.
 - **Measured on wh-dws0, 2026-12-03** (§6, `docs/measurements/wh-dws0/2026-12-03-lab-time.md`):
-  - chronyd keeps `STA_UNSYNC` and `esterror` current: this reading's `synchronized` agreed with chrony's on all 61 rows, state `TIME_OK` and `STA_UNSYNC` clear throughout, and `esterror` moved. The step to not synchronized was not seen;
-  - under chrony the kernel's `offset` reads 0 (its PLL off, `STA_PLL` clear): it carries nothing, so its meaning and sign are moot.
+  - chronyd keeps `STA_UNSYNC` and `esterror` current: this reading's `synchronized` (then without the `maxerror` rule) agreed with chrony's on all 61 rows, state `TIME_OK` and `STA_UNSYNC` clear throughout, and `esterror` moved. The step to not synchronized was not seen, and `maxerror` was not recorded, so the agreement under the `maxerror` rule is unmeasured (XC-609);
+  - under chrony the kernel's `offset` reads 0 (its PLL off, `STA_PLL` clear): it carries nothing, so it is no longer read.
 
 **`unread()`** returns `source: "none"`, everything unknown.
 
 **Two entry points name the order:**
-- `for_row(where)` uses chrony, then the kernel, then none, for `open` and `close`, and the kernel, then none, for `pair`.
+- `for_row(where)` uses chrony, then the kernel, then none, for `open` and `close`. For `pair` it takes chrony's held reading while it is at most `HELD_CHRONY_MAX_AGE_S` = 120 s old, then the kernel, then none (§3.3).
 - `for_warning()` uses chrony, then the kernel, then none.
+- **Every chrony read the two make is held** for the pairs, with the steady clock's instant it was asked at. One with a state and a bound replaces the held reading whole; any other drops it. A pair reads the held reading without a lock and calls no reader for it.
 
 **Tests are seamed in two ways.**
 - **The environment:** `WLX_HOST_CLOCK=unread` makes every entry point return `unread()`. It can only make a reading *less* certain. No setting anywhere makes an unread clock read as synchronized.
@@ -246,7 +257,7 @@ This build edits only these, none of them listed:
 - **Another sentence made false.** If the builder finds another sentence in `welfare.py` that lab time makes false, it stops and reports it. It does not edit it, because only the approved sentence may change. `Rig`'s "one clock read ... per reward and never per frame" (`welfare.py:1238-1243`) stays true: that sentence is about `Rig`'s own `wall_clock`, and `Rig` is not wrapped.
 
 **Indirect effects, for the PI's welfare summary at the merge.** Nothing listed changed in these, but each behaves a little differently:
-1. **Paused passes write a little.** `_hold`, unchanged, calls the run's `publish`, which calls `_publish`. Each paused pass now flushes the words strobed since the last pass, and writes a pair at most once a minute. The pair reads the kernel, never chrony.
+1. **Paused passes write a little.** `_hold`, unchanged, calls the run's `publish`, which calls `_publish`. Each paused pass now flushes the words strobed since the last pass, and writes a pair at most once a minute. The pair takes chrony's held reading or reads the kernel, never running chrony.
 2. **A small cost between a reward's code and its pump command.** `_manual_reward`, unchanged, strobes through `Timed`. A manual reward's code is now followed by one clock read and two stores under a lock before its pump command. The same holds between a task's reward `Mark` and its `Reward` in a trial. The cost is measured, not stated (§6).
 3. **The open lists one more warning.** `Service._open`, unchanged, lists `open_warnings`, which now includes the host clock. An open whose state is not confirmed lists one more warning to accept. That is the PI's ruling, and the refusal rule is the one he approved earlier.
 4. **The open and the close each gain a chrony read.** `Session.open` and `Session.end`, called by `Service._open`, `_start` and `_end` (all unchanged), each gain a row with a bounded chrony read (`CHRONY_TIMEOUT_S`). It comes after the welfare note, so no welfare row is delayed.
@@ -273,7 +284,13 @@ It also writes an **agreement table**: for 10 minutes, every 10 s, both readers 
 A new section, "**ANSWERED 2026-11-20 (by message): lab time, `words.jsonl` and `clock.jsonl`**". It records:
 - **The shapes as accepted.** The two file names; both row shapes and the overflow row, as §3.1 and §3.3 give them; processes from 0; `n` from 0 within each process, with a lost word taking its `n`; the checksum words included.
 - **The instant.** It is read just after the emit returned, and no accuracy is stated until measured.
-- **The sources.** `source` is `chrony` at `open` and `close` and `kernel` at a `pair`, falling back to `none`. The sign of `offset` is positive when the host is fast. chrony's `error` is its documented bound.
+- **The sources.** `source` is `chrony` at `open` and `close`, falling back to the kernel, then `none`. The sign of `offset` is positive when the host is fast. chrony's `error` is its documented bound.
+- **A pair's `sync`, since the whole-build review (I1, I2; told before the values changed, as XC-610 planned)**, stated explicitly as wl-preproc asked on 2026-12-03:
+  - `sync.source` says where the row's `synchronized` and `error` came from: `"chrony"`, chrony's latest reading, held from a background read (or the open's), or `"kernel"`, the kernel read at the pair; `"none"` when neither said anything.
+  - `sync.read_at` is that reading's own instant on the process's anchored clock: for `"chrony"`, the pair's instant less the reading's age; for `"kernel"`, the pair's own.
+  - A held chrony reading older than `HELD_CHRONY_MAX_AGE_S` = **120 s** (a design choice, an engineering default, not a measurement) is not taken: the pair reads the kernel, which is synchronized only when the kernel says so and its `maxerror`, the pair's `error`, is under `KERNEL_SYNC_BOUND_S` = **1.0 s** (a design choice too), and false otherwise.
+  - `sync.offset` is `null` on every pair.
+  - No key was added; the shape is amendment 73's.
 - **The resume row already exists.** `session resumed` has carried each resumed process's open since `a5959cef`, and `open.opened` equals its `now`. Their amendment 27's "whose `at`" should read "whose `now` (and `was`)". Their `pending-wl-xcon-amendments.md:43-50` and amendment 27 still say that a resumed process writes none, which W2 corrected. Both edits are theirs.
 - **What comes later.** The states half of XC-288 §3.2 comes later, in a file of its own.
 - **The demo case.** `config.json`'s `session_kind` is present on every session (W6). A demo's instants are on the anchored clock, as a rig session's are.

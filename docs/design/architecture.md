@@ -1334,8 +1334,17 @@ writes none. Each row reads the anchored clock, the host's own (`time.time`) and
 anchored clock again, and records the host clock's synchronization state. **Only the
 `open` and the `close` ask chrony** (`chronyc -n tracking`, bounded by
 `hostclock.CHRONY_TIMEOUT_S`, after the welfare note is written), **and the open's
-warning**; a `pair` reads the kernel's `adjtimex(2)` alone, so no Stop or manual reward
-during a run ever waits on a subprocess. **The open warns whenever the host clock is not
+warning**; a `pair` never runs a subprocess, so no Stop or manual reward during a run ever
+waits on one. **A pair takes chrony's latest reading, held** (the whole-build review's I1,
+2026-12-03): every chrony read those make is held, and a pair takes it, without a lock and
+never waiting on a read under way, while it is at most `hostclock.HELD_CHRONY_MAX_AGE_S`
+(120 s, a design choice) old, its `read_at` the reading's own instant; otherwise it reads the
+kernel's `adjtimex(2)`, whose `error` is `maxerror`, the kernel's bound, and which reads as
+synchronized only while that is under `hostclock.KERNEL_SYNC_BOUND_S` (1.0 s, a design
+choice). So a chronyd that stops shows in every pair within
+`hostclock.STOPPED_DAEMON_SHOWS_WITHIN_S` (2,000 s, from chrony's and Linux's source
+constants, not measured) of its last update. A pair's `offset` is null, always (I2): the
+kernel's is no measurement, and the host's offset is in the `open` and `close` rows. **The open warns whenever the host clock is not
 confirmed synchronized**, its state unknown included (`warnlist.HOST_CLOCK`, the PI's
 "Warn for unknown too"): a warning in every kind, never a refusal. `wlx taskd` reads it as
 it starts and again on a thread of its own once the reading it holds is
@@ -1349,7 +1358,8 @@ resumed process is numbered one past the largest on file, and a torn line in eit
 is skipped and said on the changes feed, never refusing the resume. **Rigs run chrony**
 (the PI, 2026-11-20), synchronizing over NTP to `time.wl.works` once that route lands
 (XC-103). On a chronyd host the kernel's state agreed with chrony's on every row of ten
-minutes, synchronized throughout, and the kernel's offset read 0, so it carries nothing
+minutes, synchronized throughout (read before the `maxerror` bound, which that run did not
+record: XC-609), and the kernel's offset read 0, so it carries nothing
 (`docs/measurements/wh-dws0/2026-12-03-lab-time.md`); the sign of chrony's "slow" and "fast"
 is UNVERIFIED (XC-608). Application integration
 is otherwise still pull-based and reuses `wl-preproc`'s existing lab-host protocol: live

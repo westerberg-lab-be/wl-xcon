@@ -11,13 +11,23 @@ word log (`next_process`); `taskd.Session` decides when (its `open`, `resume`, `
 **Three readers, none of which ever raises.** A fault of any kind is an unknown reading
 (`synchronized` None) with its source named, because lab time never refuses an animal's session:
 - `chrony` runs `chronyc -n tracking`, bounded by `CHRONY_TIMEOUT_S`;
-- `kernel` makes one read-only `adjtimex(2)` call, on Linux only;
+- `kernel` makes one read-only `adjtimex(2)` call, on Linux only. Its `error` is `maxerror`, the
+  kernel's bound, and it reads as synchronized only while that is under `KERNEL_SYNC_BOUND_S`;
+  its `offset` is never read (the whole-build review's I1 and I2);
 - `unread` reads nothing: source `"none"`, everything unknown.
 
 **Two entry points name the order**, so that no Stop or reward ever waits on a subprocess
 (the plan's Global Constraints): `for_row("pair", ...)` never runs chrony, and only the open, the
 close and the warning do, outside any run. Callers use them as `hostclock.for_row(...)` and
 `hostclock.for_warning(...)`, never imported by name, so the suite's fixture can replace them.
+
+**A pair takes chrony's latest reading, held** (the whole-build review's I1). Every chrony read
+the entry points make (the open's, the close's, and `wlx taskd`'s background reader's for the
+warning) is held, with the steady clock's instant it was asked at; one that answers without a state
+and a bound drops the one held. A pair takes the held reading, never reading chrony and never
+waiting on a read under way, while it is at most `HELD_CHRONY_MAX_AGE_S` old, and reads the kernel
+otherwise. So a chronyd that stops answering shows in every pair within
+`STOPPED_DAEMON_SHOWS_WITHIN_S` of its last update, not after the kernel's own 16 s limit.
 
 **The seams (spec §3.4).** `WLX_HOST_CLOCK=unread` (`ENV`) makes both entry points return
 `unread` and call no reader; it can only make a reading less certain, and no value of it makes a
@@ -34,6 +44,10 @@ both entry points in the suite's own process with a synchronized reading whose s
   to not synchronized was not seen;
 - under chrony the kernel's `offset` reads 0: it carries nothing, so its sign is moot.
 
+The run recorded the kernel's `esterror`, which this reader read then, and not `maxerror`, which
+it reads since the whole-build review (I1): how far under `KERNEL_SYNC_BOUND_S` a healthy chronyd
+keeps `maxerror` was not measured there (XC-609).
+
 **UNVERIFIED:** the sign of "slow" and "fast" in `System time` (read here as the plain words say).
 Settling it needs a deliberately offset clock, which needs root.
 """
@@ -47,6 +61,7 @@ import os
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
@@ -76,6 +91,47 @@ CLOCK = "clock.jsonl"
 #: two rows can reach a trial's length.
 PAIR_EVERY_S = 60.0
 
+#: **How old chrony's held reading may be when a pair takes it**, in seconds on the steady clock
+#: (the whole-build review's I1). A design choice, an engineering default, not a measurement: two
+#: of `service.HOST_CLOCK_EVERY_S`, so between runs, where `wlx taskd` reads chrony once a minute
+#: on a thread of its own, a pair always finds one, and in a run, where nothing reads chrony, a
+#: pair turns to the kernel two minutes after the last reading.
+HELD_CHRONY_MAX_AGE_S = 120.0
+
+#: **The kernel's `maxerror` at or past which its reading is not synchronized**, in seconds (the
+#: whole-build review's I1). A design choice, an engineering default, not a measurement. chronyd
+#: writes `maxerror` at each update from a source it may select (chrony's `sys_timex.c`
+#: `set_sync_status`, from `reference.c`'s `update_sync_status`, called from `sources.c`'s
+#: `SRC_UpdateStatus`), and the kernel adds `KERNEL_MAXERROR_GROWTH` to it each second between
+#: (below); chrony's default longest poll is 1024 s ("maxpoll ... The default is 10 (1024
+#: seconds)", `doc/chrony.conf.adoc`), so a healthy chronyd at its default adds at most 0.512 s
+#: between updates, under this bound. Both read at their sources' master on 2026-12-03 (chrony
+#: `372462ca`, Linux `d06ce6f1`); not seen on a rig (XC-609).
+KERNEL_SYNC_BOUND_S = 1.0
+
+#: **What the kernel adds to `maxerror` each second**, in seconds a second: Linux's
+#: `kernel/time/ntp.c` `second_overflow`, "Bump the maxerror field", `time_maxerror += MAXFREQ /
+#: NSEC_PER_USEC`, with `MAXFREQ 500000 /* max frequency error (ns/s) */` (`include/linux/
+#: timex.h`): 500 µs a second, until it passes `NTP_PHASE_LIMIT` (16 s) and the kernel sets
+#: `STA_UNSYNC`. Read at Linux's master `d06ce6f1` on 2026-12-03; a source's constant, not a
+#: measurement of any host.
+KERNEL_MAXERROR_GROWTH = 500e-6
+
+#: **How soon after a chronyd's last update every pair reads not synchronized**, in seconds, from
+#: the constants above and not measured: a held reading is dropped by `HELD_CHRONY_MAX_AGE_S`, and
+#: the kernel's `maxerror`, which chronyd last wrote at or above zero, reaches
+#: `KERNEL_SYNC_BOUND_S` by `KERNEL_SYNC_BOUND_S / KERNEL_MAXERROR_GROWTH`. The kernel's own
+#: `STA_UNSYNC` would take 16 s of `maxerror`: 32,000 s.
+STOPPED_DAEMON_SHOWS_WITHIN_S = max(HELD_CHRONY_MAX_AGE_S,
+                                    KERNEL_SYNC_BOUND_S / KERNEL_MAXERROR_GROWTH)
+
+#: The steady clock a held reading's age is counted on; a seam the tests replace.
+_monotonic = time.monotonic
+
+#: **chrony's latest reading and the steady instant it was asked at**, or None when none is held
+#: (`_hold`). Replaced whole, never changed in place, so a pair reads it without a lock.
+_held: tuple | None = None
+
 
 @dataclass(frozen=True, slots=True)
 class Reading:
@@ -83,8 +139,9 @@ class Reading:
 
     `synchronized`, `offset` and `error` are None when unknown, which wl-preproc reads as not
     synchronized. `offset` is the host clock's offset from its source's clock in seconds,
-    positive when the host is fast. `error` is a bound on the host clock's error in seconds, as
-    its source gives one. `read_at` is the anchored instant the state was read.
+    positive when the host is fast; only chrony gives one. `error` is a bound on the host clock's
+    error in seconds, as its source gives one, at `read_at`. `read_at` is the anchored instant the
+    state was read: for a pair that takes chrony's held reading, that reading's own instant.
     """
 
     source: str
@@ -223,9 +280,9 @@ class _Timex(ctypes.Structure):
 _BUFFER_BYTES = 512
 
 
-def _adjtimex() -> tuple[int, int, int, int]:
-    """One read-only `adjtimex(2)` call (`modes` = 0): its state, `status`, `offset` and
-    `esterror`. Raises off Linux or when libc cannot be loaded."""
+def _adjtimex() -> tuple[int, int, int, int, int]:
+    """One read-only `adjtimex(2)` call (`modes` = 0): its state, `status`, `offset`,
+    `maxerror` and `esterror`. Raises off Linux or when libc cannot be loaded."""
     if not sys.platform.startswith("linux"):
         raise OSError("adjtimex(2) is Linux's")
     libc = ctypes.CDLL(None, use_errno=True)
@@ -234,7 +291,7 @@ def _adjtimex() -> tuple[int, int, int, int]:
     buffer = (ctypes.c_char * _BUFFER_BYTES)()            # zeroed, so `modes` is 0
     state = libc.adjtimex(ctypes.byref(buffer))
     timex = _Timex.from_buffer(buffer)
-    return state, timex.status, timex.offset, timex.esterror
+    return state, timex.status, timex.offset, timex.maxerror, timex.esterror
 
 
 def kernel(read_at: float, call=_adjtimex) -> Reading:
@@ -246,27 +303,38 @@ def kernel(read_at: float, call=_adjtimex) -> Reading:
       This reader passes 0.
     - The call returns the clock state; `TIME_ERROR` is "The system clock is not synchronized to
       a reliable server", and `STA_UNSYNC` is "Clock unsynchronized". Either reads as not
-      synchronized; any other state as synchronized.
-    - `offset` is "Time offset; nanoseconds, if STA_NANO status flag is set, otherwise
-      microseconds", converted to seconds here. `esterror` is "Estimated error (microseconds)", converted to
-      seconds as `error`.
-    - Under chronyd (wh-dws0, `docs/measurements/wh-dws0/2026-12-03-lab-time.md`): this reading's
-      `synchronized` agreed with chrony's on all 61 rows of ten minutes, the host synchronized
-      throughout (state `TIME_OK`, `STA_UNSYNC` clear), and `esterror` moved, so chronyd keeps it
-      current. The step to not synchronized was not seen. The kernel's `offset` read 0 on every
-      row, with the kernel's PLL off (`status` 0, so `STA_PLL` clear): under chrony `offset`
-      carries nothing, its sign is moot, and a 0.0 here is not a measured zero.
+      synchronized, **and so does a `maxerror` at or past `KERNEL_SYNC_BOUND_S`** (the
+      whole-build review's I1): the kernel sets `STA_UNSYNC` itself only once `maxerror` passes
+      16 s (`KERNEL_MAXERROR_GROWTH`), which a chronyd that stopped would take about nine hours
+      to reach. Any other state reads as synchronized.
+    - **`error` is `maxerror`**, "Maximum error (microseconds)", converted to seconds: the bound
+      the field promises, which grows once no daemon refreshes it. Never `esterror`, "Estimated
+      error", an estimate; on wh-dws0 it read 0.82 to 0.85 ms while chrony's bound read 4.9 to
+      5.9 ms (`agree.csv`).
+    - **`offset` is never read**: the reading's is None (I2, XC-610). Under chronyd
+      (wh-dws0, `docs/measurements/wh-dws0/2026-12-03-lab-time.md`) the kernel's `offset` read
+      0 on every row, with its PLL off, while chrony read the host 167 to 225 µs fast; under a
+      kernel PLL it is the phase still being slewed (UNVERIFIED). Neither is the host's offset.
+    - Under chronyd on wh-dws0, this reading's `synchronized` (then without the `maxerror` rule)
+      agreed with chrony's on all 61 rows of ten minutes, the host synchronized throughout (state
+      `TIME_OK`, `STA_UNSYNC` clear). The step to not synchronized was not seen, and `maxerror`
+      was not recorded (XC-609).
+    - **chrony on Linux leaves `STA_UNSYNC` set unless `rtcsync` is configured** (chrony's
+      `sys_timex.c`, "On Linux clear the UNSYNC flag only if rtcsync is enabled", read at
+      `372462ca` on 2026-12-03), so on such a host this reading is not synchronized even while
+      chrony is; wh-dws0 read it clear.
 
     Off Linux, or when the call fails (it returns -1, or raises), the reading is `unread`'s.
     `call` is the system call unless a test injects one.
     """
     try:
-        state, status, offset, esterror = call()
+        state, status, _offset, maxerror, _esterror = call()
         if state < 0:
             return unread(read_at)
-        synchronized = not (state == TIME_ERROR or status & STA_UNSYNC)
-        scale = 1e-9 if status & STA_NANO else 1e-6
-        return Reading("kernel", synchronized, offset * scale, esterror * 1e-6, read_at)
+        error = maxerror * 1e-6
+        synchronized = not (state == TIME_ERROR or status & STA_UNSYNC
+                            or error >= KERNEL_SYNC_BOUND_S)
+        return Reading("kernel", synchronized, None, error, read_at)
     except Exception:                         # a reader fault is an unknown reading, never a raise
         return unread(read_at)
 
@@ -279,19 +347,52 @@ def _known(reading: Reading) -> bool:
                 and reading.error is None)
 
 
-def _first(read_at: float, readers) -> Reading:
+def _hold(reading: Reading, asked_at: float) -> None:
+    """Hold chrony's `reading`, asked at `asked_at` on the steady clock, for the pairs: only one
+    with a state and a bound; any other drops the one held, so a chronyd that stops answering is
+    not taken for one that still does."""
+    global _held
+    known = reading.synchronized is not None and reading.error is not None
+    _held = (reading, asked_at) if known else None
+
+
+def _chrony_then_kernel(read_at: float) -> Reading:
+    """chrony, held (`_hold`), then the kernel, then none."""
     if os.environ.get(ENV) == "unread":
         return unread(read_at)
-    for reader in readers:
-        reading = reader(read_at)
-        if _known(reading):
-            return reading
-    return unread(read_at)
+    asked_at = _monotonic()
+    reading = chrony(read_at)
+    _hold(reading, asked_at)
+    if _known(reading):
+        return reading
+    reading = kernel(read_at)
+    return reading if _known(reading) else unread(read_at)
+
+
+def _for_pair(read_at: float) -> Reading:
+    """**A pair's reading, never running chrony and never waiting on it** (the whole-build
+    review's I1): chrony's held reading while it is at most `HELD_CHRONY_MAX_AGE_S` old, its
+    `read_at` its own instant (the pair's less its age on the steady clock); otherwise the
+    kernel, then none. **Its `offset` is None always** (I2, XC-610): chrony's held offset is
+    not the host's at the pair, and the kernel's is no offset at all."""
+    if os.environ.get(ENV) == "unread":
+        return unread(read_at)
+    held = _held
+    if held is not None:
+        reading, asked_at = held
+        age = _monotonic() - asked_at
+        if 0.0 <= age <= HELD_CHRONY_MAX_AGE_S:
+            return Reading("chrony", reading.synchronized, None, reading.error, read_at - age)
+    reading = kernel(read_at)
+    if not _known(reading):
+        return unread(read_at)
+    return Reading(reading.source, reading.synchronized, None, reading.error, reading.read_at)
 
 
 def for_row(kind: str, read_at: float) -> Reading:
     """The reading for a clock row of `kind` (spec §3.3): chrony, then the kernel, then none for
-    an `"open"` or a `"close"`; the kernel, then none, for a `"pair"`, which never runs chrony.
+    an `"open"` or a `"close"`; for a `"pair"`, which never runs chrony, chrony's held reading
+    while it is fresh, then the kernel, then none (`_for_pair`).
 
     A reader wholly unknown (no state, nothing parsed) gives way to the next. An unknown `kind` is
     the caller's bug, not a reader's fault, and raises `ValueError`.
@@ -299,14 +400,14 @@ def for_row(kind: str, read_at: float) -> Reading:
     if kind not in _KINDS:
         raise ValueError(f"no clock row kind {kind!r}: one of {_KINDS}")
     if kind == "pair":
-        return _first(read_at, (kernel,))
-    return _first(read_at, (chrony, kernel))
+        return _for_pair(read_at)
+    return _chrony_then_kernel(read_at)
 
 
 def for_warning(read_at: float) -> Reading:
     """The reading the open's host-clock warning is made from (spec §4): chrony, then the kernel,
-    then none, as for an open."""
-    return _first(read_at, (chrony, kernel))
+    then none, as for an open. chrony's reading is held for the pairs (`_hold`)."""
+    return _chrony_then_kernel(read_at)
 
 
 # --- the clock log -----------------------------------------------------------------------------
@@ -325,7 +426,8 @@ def write_row(directory: Path, kind: str, process: int, *, wall_now: Callable[[]
     wall_now()`, then `at = (a1 + a2) / 2` and `spread = a2 - a1`, in seconds. `spread` is
     recorded so wl-preproc can weight each row, and no precision is claimed for one. The host
     clock's state is read after, `for_row(kind, read_at=a2)`: chrony, bounded by
-    `CHRONY_TIMEOUT_S`, for an `"open"` or a `"close"`; the kernel alone for a `"pair"`.
+    `CHRONY_TIMEOUT_S`, for an `"open"` or a `"close"`; for a `"pair"`, chrony's held reading
+    while fresh, else the kernel, never a subprocess.
 
     `wall_now` is the session's anchored clock (`Session.wall_now`), `host_time` the host's own
     (`Session.host_time`, `time.time`). An `"open"` row is given `opened`, that process's

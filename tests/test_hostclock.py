@@ -16,6 +16,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
@@ -153,25 +155,38 @@ def test_the_kernel_reader_on_this_platform():
 
 @pytest.mark.real_host_clock
 def test_the_kernel_reading_from_its_status():
-    """The man page's rule on a fake call: `TIME_ERROR` or `STA_UNSYNC` is not synchronized,
-    `STA_NANO` makes `offset` nanoseconds, and `esterror` is microseconds."""
-    def call(state, status, offset, esterror):
-        return lambda: (state, status, offset, esterror)
+    """The man page's rule on a fake call: `TIME_ERROR` or `STA_UNSYNC` is not synchronized.
+    **`error` is `maxerror`**, the kernel's bound ("Maximum error"), never `esterror`, its
+    estimate (the whole-build review's I1): the two differ here, and only `maxerror` is read. A
+    `maxerror` at or past `KERNEL_SYNC_BOUND_S` is not synchronized, whatever the status says.
+    **`offset` is never read** (I2, XC-610): under chrony the kernel's is 0 and means nothing, so
+    it is unknown on every kernel reading, `STA_NANO` or not."""
+    def call(state, status, offset, maxerror, esterror):
+        return lambda: (state, status, offset, maxerror, esterror)
 
-    assert hostclock.kernel(T, call(0, 0, 250, 40)) == Reading(
-        "kernel", True, pytest.approx(250e-6), pytest.approx(40e-6), T)
-    nano = hostclock.kernel(T, call(1, hostclock.STA_NANO, -250, 40))
-    assert nano.synchronized is True and nano.offset == pytest.approx(-250e-9)
-    assert hostclock.kernel(T, call(hostclock.TIME_ERROR, 0, 0, 0)).synchronized is False
-    assert hostclock.kernel(T, call(0, hostclock.STA_UNSYNC, 0, 0)).synchronized is False
+    assert hostclock.kernel(T, call(0, 0, 250, 5000, 40)) == Reading(
+        "kernel", True, None, pytest.approx(5000e-6), T)
+    nano = hostclock.kernel(T, call(1, hostclock.STA_NANO, -250, 5000, 40))
+    assert nano.synchronized is True and nano.offset is None
+    assert nano.error == pytest.approx(5e-3), "maxerror, in microseconds whatever STA_NANO says"
+    assert hostclock.KERNEL_SYNC_BOUND_S == 1.0
+    bound_us = round(hostclock.KERNEL_SYNC_BOUND_S * 1e6)
+    assert hostclock.kernel(T, call(0, 0, 0, bound_us - 1, 40)).synchronized is True
+    past = hostclock.kernel(T, call(0, 0, 0, bound_us, 40))
+    assert past.synchronized is False and past.error == pytest.approx(1.0)
+    assert past.source == "kernel" and past.offset is None
+    assert hostclock.kernel(T, call(hostclock.TIME_ERROR, 0, 0, 0, 0)).synchronized is False
+    assert hostclock.kernel(T, call(0, hostclock.STA_UNSYNC, 0, 0, 0)).synchronized is False
     assert hostclock.kernel(
-        T, call(0, hostclock.STA_UNSYNC | hostclock.STA_NANO, 0, 0)).synchronized is False
+        T, call(0, hostclock.STA_UNSYNC | hostclock.STA_NANO, 0, 0, 0)).synchronized is False
     assert (hostclock.TIME_ERROR, hostclock.STA_UNSYNC, hostclock.STA_NANO) == (5, 0x40, 0x2000)
+    assert [name for name, _ in hostclock._Timex._fields_] == [
+        "modes", "offset", "freq", "maxerror", "esterror", "status"]
 
     def fails():
         raise OSError(1, "Operation not permitted")
     assert unknown(hostclock.kernel(T, fails), "none")
-    assert unknown(hostclock.kernel(T, call(-1, 0, 0, 0)), "none")
+    assert unknown(hostclock.kernel(T, call(-1, 0, 0, 0, 0)), "none")
 
 
 class Spies:
@@ -196,6 +211,8 @@ SYNC_CHRONY = Reading("chrony", True, 1e-6, 2e-6, T)
 SYNC_KERNEL = Reading("kernel", True, 3e-6, 4e-6, T)
 BLANK_CHRONY = Reading("chrony", None, None, None, T)
 BLANK_KERNEL = Reading("none", None, None, None, T)
+#: What a pair writes from `SYNC_KERNEL`: its offset null, always (the whole-build review's I2).
+PAIR_KERNEL = Reading("kernel", True, None, 4e-6, T)
 
 
 @pytest.mark.real_host_clock
@@ -203,7 +220,7 @@ def test_the_order_of_readers(monkeypatch):
     monkeypatch.delenv(ENV, raising=False)
 
     spies = Spies(monkeypatch, SYNC_CHRONY, SYNC_KERNEL)
-    assert hostclock.for_row("pair", T) is SYNC_KERNEL
+    assert hostclock.for_row("pair", T) == PAIR_KERNEL, "nothing held: the kernel, offset null"
     assert spies.calls == ["kernel"]
     for kind in ("open", "close"):
         spies.calls.clear()
@@ -247,6 +264,99 @@ def test_the_order_of_readers(monkeypatch):
 
 
 @pytest.mark.real_host_clock
+def test_a_pair_takes_the_held_chrony_reading_while_it_is_fresh(monkeypatch):
+    """**A pair's `sync` is chrony's latest reading, held** (the whole-build review's I1): every
+    chrony read the open, the close and the warning's reader make is held, and a pair takes the
+    held one while it is at most `HELD_CHRONY_MAX_AGE_S` old on the steady clock, its `read_at`
+    the reading's own instant (the pair's instant less its age), its `offset` null and its
+    `error` chrony's bound. **Taking it calls no reader.** Past the age, or once a chrony read
+    answers without a state and a bound, the pair reads the kernel."""
+    monkeypatch.delenv(ENV, raising=False)
+    steady = [100.0]
+    monkeypatch.setattr(hostclock, "_monotonic", lambda: steady[0])
+    spies = Spies(monkeypatch, SYNC_CHRONY, SYNC_KERNEL)
+    assert hostclock.HELD_CHRONY_MAX_AGE_S == 120.0
+
+    assert hostclock.for_row("pair", T) == PAIR_KERNEL, "nothing held yet"
+    hostclock.for_warning(T)                                 # the background reader's read
+    spies.calls.clear()
+    steady[0] += 30.0
+    held = Reading("chrony", True, None, 2e-6, T)
+    assert hostclock.for_row("pair", T + 30.0) == held, "read_at is the reading's own instant"
+    steady[0] = 100.0 + hostclock.HELD_CHRONY_MAX_AGE_S
+    assert hostclock.for_row("pair", T + hostclock.HELD_CHRONY_MAX_AGE_S) == held
+    assert spies.calls == [], "a held reading is taken, never read"
+
+    steady[0] += 0.001
+    assert hostclock.for_row("pair", T) == PAIR_KERNEL, "too old: the kernel"
+    assert spies.calls == ["kernel"]
+
+    hostclock.for_row("open", T)                             # an open's read is held too
+    spies.calls.clear()
+    assert hostclock.for_row("pair", T) == held and spies.calls == []
+    hostclock.for_row("close", T)
+    spies.calls.clear()
+    assert hostclock.for_row("pair", T) == held and spies.calls == []
+
+    spies.answers["chrony"] = BLANK_CHRONY                   # chronyd stopped answering
+    hostclock.for_warning(T)
+    spies.calls.clear()
+    assert hostclock.for_row("pair", T) == PAIR_KERNEL, "the held reading is dropped at once"
+    assert spies.calls == ["kernel"]
+
+    spies.answers["chrony"] = Reading("chrony", False, 1e-3, 9e-3, T)
+    hostclock.for_warning(T)
+    assert hostclock.for_row("pair", T) == Reading("chrony", False, None, 9e-3, T)
+
+    spies.answers["chrony"] = Reading("chrony", True, 1e-6, None, T)    # a state, no bound
+    hostclock.for_warning(T)
+    assert hostclock.for_row("pair", T) == PAIR_KERNEL, "only a state with a bound is held"
+
+    spies.answers["chrony"] = SYNC_CHRONY
+    hostclock.for_warning(T)
+    monkeypatch.setenv(ENV, "unread")
+    assert hostclock.for_row("pair", T) == Reading("none", None, None, None, T)
+
+
+@pytest.mark.real_host_clock
+def test_a_pair_never_waits_on_a_chrony_read_under_way(monkeypatch):
+    """**A pair never waits on chrony** (I1's ruling): while the warning's reader is held inside
+    `chronyc` on another thread, a pair is taken at once from the reading held before, and the
+    read under way is held only once it answers."""
+    monkeypatch.delenv(ENV, raising=False)
+    monkeypatch.setattr(hostclock, "_monotonic", lambda: 0.0)
+    inside, go = threading.Event(), threading.Event()
+    answers = [Reading("chrony", True, 1e-6, 2e-3, T)]
+
+    def chrony(read_at, *args, **kwargs):
+        if len(answers) > 1:
+            inside.set()
+            assert go.wait(5.0), "the test never let chronyc answer"
+        return answers[-1]
+
+    def kernel(read_at, *args, **kwargs):
+        raise AssertionError("a fresh held reading needs no kernel read")
+
+    monkeypatch.setattr(hostclock, "chrony", chrony)
+    monkeypatch.setattr(hostclock, "kernel", kernel)
+    hostclock.for_warning(T)
+    answers.append(Reading("chrony", False, 1e-6, 7e-3, T))
+    reader = threading.Thread(target=hostclock.for_warning, args=(T,))
+    reader.start()
+    try:
+        assert inside.wait(5.0)
+        began = time.monotonic()
+        pair = hostclock.for_row("pair", T)
+        took = time.monotonic() - began
+    finally:
+        go.set()
+        reader.join(5.0)
+    assert pair == Reading("chrony", True, None, 2e-3, T), "the reading held before"
+    assert took < 1.0, "the pair did not wait for chronyc"
+    assert hostclock.for_row("pair", T) == Reading("chrony", False, None, 7e-3, T)
+
+
+@pytest.mark.real_host_clock
 def test_unread_by_the_environment(monkeypatch):
     real_unread = hostclock.unread
     spies = Spies(monkeypatch, SYNC_CHRONY, SYNC_KERNEL)
@@ -258,10 +368,10 @@ def test_unread_by_the_environment(monkeypatch):
     assert spies.calls == []
 
     monkeypatch.setenv(ENV, "anything-else")
+    assert hostclock.for_row("pair", T) == PAIR_KERNEL
     assert hostclock.for_row("open", T) is SYNC_CHRONY
-    assert hostclock.for_row("pair", T) is SYNC_KERNEL
     assert hostclock.for_warning(T) is SYNC_CHRONY
-    assert spies.calls == ["chrony", "kernel", "chrony"]
+    assert spies.calls == ["kernel", "chrony", "chrony"]
 
     # No value of the variable makes an unread clock read as synchronized.
     spies = Spies(monkeypatch, BLANK_CHRONY, BLANK_KERNEL)
