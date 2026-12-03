@@ -4,7 +4,10 @@
 - **Date:** 2026-12-02.
 - **Read at:** wl-xcon `main` `13822ba5` (this branch, `paradigms`, cut from it); wl-xtasks `main` `3de82c2` and its
   `drawings-revision` branch (`bd15a5b`), which changes the pop-out and merges first; wl.works `main` `0d5467f0`;
-  wl-preproc `main` `c6a59e5`.
+  wl-preproc `main` `c6a59e5`. **Every wl-xcon `file:line` re-pointed** (Task 0, 2026-12-03) to `paradigms` at
+  `860bd498`, which merges `main` `b71281be`, `drawings` `73372a67` and `lab-time` `e656e371` (the PI chose to start
+  before the two reach `main`); the pop-out's (§5.12) to wl-xtasks `drawings-revision` `bd15a5b`. wl.works' and
+  wl-preproc's stay at the heads above.
 - **Inputs:** his answers in order (`.superpowers/brainstorm/paradigms-answers-2026-12-02.md`, main checkout,
   git-ignored), the homework brief beside it (`paradigms-prep-2026-12-02.md`), his rulings of 2026-11-20 as wl.works'
   task-pages spec records them (wl.works `docs/superpowers/specs/2026-11-20-task-pages-design.md` §0, answers 9-16),
@@ -19,8 +22,8 @@ Where this document makes a choice the PI did not, it says **Call:**. Every call
 ## 1. Intent
 
 A task today stands alone: a file in wl-xtasks' `tasks/`, named by its file stem (`wl_xcon/levels.py:58-61`), recorded
-by the path it was given (`wl_xcon/taskd.py:7828`, `RunSpec(task=str(task))` at `wl_xcon/service.py:1922`), with no
-name, code, author or paradigm of its own (`wl_xcon/task.py:3288-3330`). The PI wants a layer above it.
+by the path it was given (`wl_xcon/taskd.py:8815`, `RunSpec(task=str(task))` at `wl_xcon/service.py:2043`), with no
+name, code, author or paradigm of its own (`wl_xcon/task.py:3499-3541`). The PI wants a layer above it.
 
 What a paradigm is for, in his words of 2026-11-20 (wl.works' task-pages spec §0, answer 9): all three of *"Group pages
 and data"*, *"Tasks build on it"* and *"Recorded in every session"*, and *"it can house paradigm-specific functions and
@@ -108,7 +111,7 @@ One code per task (answer 4, *"Each task"*), 100-255 (2026-11-20). Checked again
   holds 1-7 (`events.py:107-113`), which the PI rules are renumbered in place (answer 5b; §5.13.1).
 - wl.works refuses a code outside 100-255 and makes a code write-once (its task-pages spec §3).
 - **wl-xcon has never strobed a code but 0.** `UNALLOCATED_TASK_CODE` (`wl_xcon/encode.py:43`) is the only value ever
-  passed to `words_for_run` and `words_for_block` (`taskd.py:7733, 8285`; `git log -S` over `taskd.py` finds no other
+  passed to `words_for_run` and `words_for_block` (`taskd.py:8718, 9311`; `git log -S` over `taskd.py` finds no other
   argument in either call's history). That answers wl.works' ask to confirm no shipped task ran under a low code.
 
 ### 3.3 Every setting a console setting
@@ -122,19 +125,19 @@ The PI, 2026-11-07: *"everything should be adjustable in the console"*. Here tha
 ### 3.4 No welfare-listed code changes
 Nothing in `tests/welfare_manifest.json` changes; `tools/welfare_diff.py` reads `SAME` for every item at the merge.
 The welfare-listed code this design passes near, and how it stays untouched:
-- **`service.Service._start`** (`service.py:1867-1931`) builds the run's `RunSpec` from the task path and the values
+- **`service.Service._start`** (`service.py:1988-2052`) builds the run's `RunSpec` from the task path and the values
   sent. It stays byte-identical: the config is checked before it is called and attached to the `RunSpec` it built after
-  it returns, in `Service._route` (`service.py:835`, the `StartRun` branch at `:863-864`), which is not listed (§5.8).
-- **`service._folder_name`** (`service.py:297-303`) gates task file names arriving over the wire (`_task`,
-  `service.py:1687-1707`). Unchanged: a task is still sent by its file name. Config names are held to §3.1's rule by
+  it returns, in `Service._route` (`service.py:923`, the `StartRun` branch at `:951-952`), which is not listed (§5.8).
+- **`service._folder_name`** (`service.py:328-334`) gates task file names arriving over the wire (`_task`,
+  `service.py:1808-1828`). Unchanged: a task is still sent by its file name. Config names are held to §3.1's rule by
   new code before any path is built.
 - **`taskd.Session.set`** and **`taskd.Session._schedule`** hold the values a run starts and changes with. Unchanged: a
   config's values reach the run as ordinary starting values in `StartRun.values`.
-- **`link._setting`** (`link.py:3711`) decides what one value may be (a finite number or a word), called by `_values`
-  (`link.py:3859-3876`). Unchanged; a config's values must be ones it accepts (§5.6).
-- **`cli._load_bounds`** shares `cli._from_source` (`cli.py:80-95`). `_from_source` is **not changed**; parts are
+- **`link._setting`** (`link.py:3946`) decides what one value may be (a finite number or a word), called by `_values`
+  (`link.py:4104-4121`). Unchanged; a config's values must be ones it accepts (§5.6).
+- **`cli._load_bounds`** shares `cli._from_source` (`cli.py:82-97`). `_from_source` is **not changed**; parts are
   loaded by new code that calls it (§5.4).
-- **Bounded settings** (`declarations.BOUNDED`, `declarations.py:101`): **call:** a config may not set one. Reward size
+- **Bounded settings** (`declarations.BOUNDED`, `declarations.py:102`): **call:** a config may not set one. Reward size
   stays the trainer's and the animal's bounds'; reward size by condition is already queued as a welfare-reviewed
   feature (the PI, 2026-11-06), and configs do not open a second way in.
 
@@ -143,8 +146,8 @@ The welfare-listed code this design passes near, and how it stays untouched:
 start and end rows and changes the **meaning of one**, `task`, from a path to the declared name (§5.9). A reader tells a
 new row from an old one by **`task_file`, which every new start row writes and no old one has**. The change is told to
 wl-preproc in `docs/pending-wl-preproc-amendments.md` and accepted by it **before** wl-xcon's build merges, as XC-543's
-fields were. `link.SCHEMA` (24 on `main`, `link.py:313`) takes the next free number at the merge (`StartRun.config`,
-`Preflight.configs`, the offered tasks' titles).
+fields were. `link.SCHEMA` (26 after Task 0 merged main, `drawings` and `lab-time`; `link.py:332`) takes the next
+free number at the merge (`StartRun.config`, `Preflight.configs`, the offered tasks' titles).
 
 ### 3.6 Warnings over refusals, except duplicate names
 The PI, 2026-10-11: warn with an explanation, refuse rarely. This design refuses at the rig only:
@@ -179,7 +182,7 @@ The engineering forks this document settled, each marked as a call where it is m
 - **Config format**: data (JSON or TOML) or a Python declaration like a task. Python, for one format the PI reviews,
   comments beside values, and a docstring; values held to what the console can send (§5.2).
 - **How a task reaches a part**: a normal `import` (which caches modules for the service's lifetime and writes
-  `__pycache__` into the library, the two things `_from_source` exists to avoid, `cli.py:80-90`), or an import scoped to
+  `__pycache__` into the library, the two things `_from_source` exists to avoid, `cli.py:82-92`), or an import scoped to
   one load that reads every part from source (§5.4). Scoped.
 - **How the config reaches the record without touching `_start`**: through `_start` (a welfare review), through the
   starting values (a fake setting), or attached in `_route` (§5.8). `_route`.
@@ -200,8 +203,8 @@ wl-xtasks/
   stimuli/                               as now
 ```
 
-- **Tasks stay flat in `tasks/`.** The rig offers `*.py` directly under `--tasks` (`service.py:1138-1144`) and accepts
-  a task by one file name (`_task`, `service.py:1687-1707`); a subfolder of tasks would need `_folder_name`'s rule
+- **Tasks stay flat in `tasks/`.** The rig offers `*.py` directly under `--tasks` (`service.py:1232-1238`) and accepts
+  a task by one file name (`_task`, `service.py:1808-1828`); a subfolder of tasks would need `_folder_name`'s rule
   widened, which is welfare-listed. A folder in `tasks/` is invisible to both, so the config folders cost nothing.
 - **A config folder is named by its task's declared name**, not its file stem, so renaming the task's file orphans
   nothing. *"Next to its task"* (answer 2).
@@ -214,8 +217,8 @@ wl-xtasks/
 
 ### 5.2 The declared fields
 
-**On `Task`** (`wl_xcon/task.py:3288`), new fields, each with a default so that every existing task's hash is
-unchanged (`canonical` writes only fields away from their defaults, `declarations.py:155-200`):
+**On `Task`** (`wl_xcon/task.py:3499`), new fields, each with a default so that every existing task's hash is
+unchanged (`canonical` writes only fields away from their defaults, `declarations.py:175-220`):
 
 | Field (Python) | Index name | What | In the task's version |
 |---|---|---|---|
@@ -227,7 +230,7 @@ unchanged (`canonical` writes only fields away from their defaults, `declaration
 | `home: str = ""` | `paradigm.home` | its one home paradigm, by name | **yes** (answer 13) |
 | `also_in: tuple[str, ...] = ()` | `paradigm.alsoIn` | the other paradigms it belongs to | no |
 
-`Task` refuses, as it is built (its shape is refused as it is built, `task.py:3290-3296`): a `name`, `home` or
+`Task` refuses, as it is built (its shape is refused as it is built, `task.py:3501-3507`): a `name`, `home` or
 `also_in` entry that breaks §3.1's rule; `home` repeated in `also_in`; a `code` not 0 and not 100-255. These are values
 that cannot be, not limits on the experimenter. **Call:** the summary and description stay the module docstring, as
 wl.works' contract already reads them (task-pages spec §2).
@@ -257,7 +260,7 @@ written as module constants passed in (`knowledge=KNOWLEDGE`); the module may ca
 **`Config`** (new, same module): `name`, `task` (the declared name of the one task it belongs to, answer 14), `title`,
 `designed_by`, `purpose` (one or more sentences), `settings: dict[str, float | str]`. **Call: Python, like a task**,
 loaded with `_from_source`; its values are restricted to what `link._setting` accepts, a finite number that is not a
-`bool` or a word, because they become the run's starting values exactly as the console sends them (`link.py:3859-3876`).
+`bool` or a word, because they become the run's starting values exactly as the console sends them (`link.py:4104-4121`).
 A config **lists only the settings it sets**; every other setting starts at the task's own start. **Call:** a config
 sets starting values only; a draw's range set on a card is not part of a config (§6).
 
@@ -272,14 +275,14 @@ and CI read them with the parser (`ast`), without running a file (§5.7). **Call
 
 ### 5.3 Hashing and versions
 
-**A task's version is its `content_hash`, as today** (`declarations.py:290-296`), carried as `versions.task` and read by
-wl-preproc as `task_hash` (`events/rigruns.py:293-294`). `content()` (`declarations.py:273-287`) hashes the task with
+**A task's version is its `content_hash`, as today** (`declarations.py:312-317`), carried as `versions.task` and read by
+wl-preproc as `task_hash` (`events/rigruns.py:293-294`). `content()` (`declarations.py:293-309`) hashes the task with
 `name`, `title`, `designed_by`, `design_documents`, `code` and `also_in` **reset to their defaults first**, so none of
 them moves it. `home` is hashed: the PI ruled a change of home a new version (answer 13).
 
 **It covers the shared parts a task uses, by construction.** A part delivers declarations (stimuli, states, settings,
 looks) into the built `Task`, and `content_hash` hashes the built `Task`, not its file. `canonical` refuses anything that
-is not a declaration (`declarations.py:197-200`), so nothing a part contributes to how a task runs can sit outside the
+is not a declaration (`declarations.py:217-220`), so nothing a part contributes to how a task runs can sit outside the
 hash. A fix to a part that changes what a task declares changes that task's version; each task using it moves, each by
 what it takes from the part. An edit to a part that changes nothing a task declares (a comment, a docstring, a branch
 of a builder that task never takes) leaves that task's version as it is: the declared task is unchanged, which is the
@@ -303,7 +306,7 @@ neither, and import no part.
 
 **A task imports a part as `from parts.<name> import ...`** and nothing else of the library (**call:** CI checks, with
 the parser, that a task or part imports only from `wl_xcon`, `parts` and the standard library). `_load_task`
-(`cli.py:97-121`) runs the task's code with a **load-scoped `__import__`** in the module's builtins: `parts` and
+(`cli.py:99-123`) runs the task's code with a **load-scoped `__import__`** in the module's builtins: `parts` and
 `parts.<name>` resolve to `<root>/parts/<name>.py`, each compiled from source by `_from_source` (unchanged) into a
 fresh module once per load, shared within that load, never put in `sys.modules`, never cached on disk; every other
 import goes to the normal machinery. A part that imports another part goes through the same scoped import. The load
@@ -315,7 +318,7 @@ found at `<root>/tasks/<task name>/<config name>.py`, both names held to §3.1's
 
 ### 5.5 `wlx describe` and `tasks/index.json`
 
-`wlx describe <library>` (new subcommand in `wl_xcon/cli.py`, beside `check` at `cli.py:1343`) loads every task, part,
+`wlx describe <library>` (new subcommand in `wl_xcon/cli.py`, beside `check` at `cli.py:1345`) loads every task, part,
 config, paradigm and `DESIGNING` entry under the library root and writes `<library>/tasks/index.json`.
 `wlx describe <library> --check --against <index>` builds the same index in memory, runs every check in §5.6 against
 it and against the earlier index given (main's), and exits 1 with one line per failure, or 0. **Call:** JSON with
@@ -385,7 +388,7 @@ on any of:
    retired one. So a paradigm still named by a task cannot be removed: *"a paradigm with no tasks left can be retired"*
    (answer 12), and none other.
 4. **Configs**: a config's `task` names no task, or a task other than the one its folder is named for (*"exactly one
-   task"*, answer 14); a setting it names is not among that task's settings (`Task.params`, `task.py:3409-3418`); a value
+   task"*, answer 14); a setting it names is not among that task's settings (`Task.params`, `task.py:3620-3636`); a value
    `link._setting` would refuse; a bounded setting (§3.4); a value the pre-flight's starting-values item would refuse
    (`preflight.values`, `preflight.py:419`), run on `preflight.starting(task, config.settings)`
    (`preflight.py:208-212`), the task's starts with the config's values over them, for the plain run and each plan.
@@ -405,7 +408,7 @@ the four folders; both are wl-xtasks' edits, made with the migration.
 ### 5.7 The rig: names, duplicates and codes
 
 All in the pre-flight's task checks item (`preflight.task`, which loads the task at `preflight.py:105`; not
-welfare-listed) and in `Session.run` (`taskd.py:7557`; not welfare-listed):
+welfare-listed) and in `Session.run` (`taskd.py:8505`; not welfare-listed):
 - **A duplicate name fails the task checks item**, so the run is refused, naming both files: the task's declared name
   equals another task file's under `--tasks`, read with the parser. A duplicate config name within a task's folder
   fails it likewise.
@@ -419,43 +422,43 @@ welfare-listed) and in `Session.run` (`taskd.py:7557`; not welfare-listed):
 ### 5.8 The console: picking a config at run start
 
 - **The task picker** shows each offered task's title with its declared name beside it, read by the parser from each
-  file (the frame's `offered_tasks`, `link.py:1150`, gains name and title; the value sent stays the file name, so
+  file (the frame's `offered_tasks`, `link.py:1197`, gains name and title; the value sent stays the file name, so
   `_task` and `_folder_name` are unchanged).
-- **The pre-flight offers the task's configs** beside its plans: `Preflight` (`link.py:889`, `plans` at `:899`) gains
-  `configs`, each `{name, title, purpose, version, settings}`, filled by `Service._start_offers` (`service.py:1831`; not
+- **The pre-flight offers the task's configs** beside its plans: `Preflight` (`link.py:911`, `plans` at `:921`) gains
+  `configs`, each `{name, title, purpose, version, settings}`, filled by `Service._start_offers` (`service.py:1952`; not
   welfare-listed) from `<root>/tasks/<loaded.name>/`, the loaded task's declared name; a task declaring none offers
   no configs. A config file that does not load is left out of the offer and named in a line under the select, never
-  a pre-flight item (`_start_offers` already fails nothing, `service.py:1840-1842`).
+  a pre-flight item (`_start_offers` already fails nothing, `service.py:1961-1963`).
 - **New run shows a Config select beside Plan**, first option *None: the task's own starting values*. Picking one
   loads its settings into the run's starting values on the Task parameters tab, the pre-flight is taken again for them
   (`CheckRun`, as any edit does), and each value that then differs from the config's shows a small *changed from
   <config title>* mark. Every value stays editable (§3.3). Polished per the PI's rule of 2026-11-20: no clipped or
   overlapping text, tested in the build.
 - **A run that goes on from an interrupted one** preselects the config that run recorded. **Call.**
-- **`StartRun` gains `config: str | None = None`** (`link.py:3030-3047`, parsed in `_command_from`, `link.py:3967`,
-  and written in its payload at `:3546-3553`). `Service._route` (`service.py:835`), on a `StartRun` naming a config:
+- **`StartRun` gains `config: str | None = None`** (`link.py:3186-3203`, parsed in `_command_from`, `link.py:4212`,
+  and written in its payload at `:3760-3767`). `Service._route` (`service.py:923`), on a `StartRun` naming a config:
   1. reads the config and refuses the start, saying why, if it cannot be read or names another task (§3.6);
   2. calls `self._start(command)`, unchanged;
-  3. if `_start` set `self._starting` in this call (it is `None` before, `_between_runs`, `service.py:1682-1684`),
-     replaces its `RunSpec` with one carrying the config read in step 1: `RunSpec` (`taskd.py:649-665`) gains
+  3. if `_start` set `self._starting` in this call (it is `None` before, `_between_runs`, `service.py:1803-1805`),
+     replaces its `RunSpec` with one carrying the config read in step 1: `RunSpec` (`taskd.py:685-701`) gains
      `config: RunConfig | None = None` (name, version, settings).
-  `step` then runs it as today (`service.py:773-777`). `_start` decides exactly what it decided before; the config is a
+  `step` then runs it as today (`service.py:861-865`). `_start` decides exactly what it decided before; the config is a
   label it never sees, and the values it judged are the values that run.
 
 ### 5.9 The run record
 
-**A run's start row** (`record.run_row("start", ...)`, `taskd.py:7823-7911`) changes one field and gains these:
+**A run's start row** (`record.run_row("start", ...)`, `taskd.py:8810-8898`) changes one field and gains these:
 
 | Field | Value |
 |---|---|
-| `task` | **the task's declared name** (was the path given; `taskd.py:7828`); the file stem when it declares none |
+| `task` | **the task's declared name** (was the path given; `taskd.py:8815`); the file stem when it declares none |
 | `task_file` | the path given, as `task` held until now (**call:** kept, and its presence marks the new form, §3.5) |
 | `task_code` | the code strobed, 0 when none (**call:** the record says it without the neural stream) |
 | `paradigm_home` | **the home paradigm the task declared in the version that ran, at run time**, or null |
 | `paradigm_also_in` | the also-in paradigms it declared then, `[]` when none |
 | `config` | the config's name, or null |
 | `config_settings` | the config's settings as read at the start (**call:** so the record needs no wl-xtasks file to know them), or null |
-| `config_changed` | `[{"name", "config", "run"}]`: each of the task's settings (`Task.params`) whose session-level starting value, as the row's `resolved` writes it (`taskd.py:7888`), differs from the config's (the config's own value, else the task's start), with both values, sorted by name; null with no config. A condition's or block's own per-trial values are not settings changes and are not compared |
+| `config_changed` | `[{"name", "config", "run"}]`: each of the task's settings (`Task.params`) whose session-level starting value, as the row's `resolved` writes it (`taskd.py:8875`), differs from the config's (the config's own value, else the task's start), with both values, sorted by name; null with no config. A condition's or block's own per-trial values are not settings changes and are not compared |
 | `versions` | as today, `{"task": content_hash, "allocation": ...}`, plus `"config"` (its version or null), `"paradigms"` (`{name: version}` for the home and each also-in, null where unread) and `"parts"` (`{name: version}` for every part the task loaded) |
 
 **A run's end row** gains **`config_changed`**, the same shape, with the run's values at its end; null with no
@@ -469,7 +472,7 @@ never "unknown": an older row, which has no `task_file`, simply lacks the fields
 
 **Where the changed settings sit: both, per change and per run.** **Call:**
 - **Per change, as it happens: the existing change log, unchanged.** Each live change is one row of
-  `parameter_changes.jsonl` (`record.change`, `record.py:811-880`): `change` (the act's id), `kind`, `name`, `was`,
+  `parameter_changes.jsonl` (`record.change`, `record.py:820-889`): `change` (the act's id), `kind`, `name`, `was`,
   `now`, `by`, `at`, `at_local`, `trial_number` (the first trial it applies to) and `run`. It gains no field: its
   writers sit on the path from the welfare-listed `Session.set`, and the run's config is already on the run's start
   row, joined by `run`. A value changed and changed back is here, and only here.
@@ -481,29 +484,29 @@ never "unknown": an older row, which has no `task_file`, simply lacks the fields
 So "every setting changed from the config's values during the run" (answers 6, 8) is the end row's list for where the
 run finished, and `parameter_changes.jsonl`'s rows for that run for every move in between.
 
-**Where `Session.run` gets them** (`taskd.py:7557`, not welfare-listed): the task and its parts' versions from the
-load at `taskd.py:7606`; the home's and each also-in's version by loading `<root>/paradigms/<name>.py` then; the
+**Where `Session.run` gets them** (`taskd.py:8505`, not welfare-listed): the task and its parts' versions from the
+load at `taskd.py:8554`; the home's and each also-in's version by loading `<root>/paradigms/<name>.py` then; the
 config from `RunSpec.config`, read once in `_route` (§5.8) and never re-read.
 
 **`paradigm_home` is the home at run time.** A task's home may change in a later version (answer 13); the record keeps
 the home that version declared, and **wl.works shows a run under that recorded home**, never under the task's current
 one (§5.13.2).
 
-**Elsewhere in the record:** each `trial_starts.jsonl` line's `task` (`record.py:758-766`, called at `taskd.py:8292`)
+**Elsewhere in the record:** each `trial_starts.jsonl` line's `task` (`record.py:767-775`, called at `taskd.py:9318`)
 is the declared name. The session's levels key on it (`levels.start_run`, `levels.py:96-104`; `task_name` of a declared
 name is the name). `/health`'s task reading shows it. **The previous-session lookup** (`resume._last`,
 `resume.py:189-196`, which matches `Path(row["task"]).name` to the task's file name) matches the start row's `task` to
 the declared name, and an old row (one with no `task_file`) by its file name as now. The resume check
-(`taskd.py:6660`) still compares `versions.task`, unchanged.
+(`taskd.py:7395`) still compares `versions.task`, unchanged.
 
 ### 5.10 The run-start code
 
 `Session.run` strobes **`task.code`** where it strobes `UNALLOCATED_TASK_CODE` today, in both places:
 - **the run's escape**, wl-preproc's `RUN_START` (`0x8006`), `words_for_run(levels.runs, task.code)` at
-  `taskd.py:7733`, before anything of the run is strobed or written; wl-preproc lists it as the run's `task_code`
+  `taskd.py:8718`, before anything of the run is strobed or written; wl-preproc lists it as the run's `task_code`
   (`listing/entry.py:179`);
 - **each block's escape**, `BLOCK_START` (`0x8002`), `words_for_block(position.block_in_session, task.code)` at
-  `taskd.py:8285`, which wl-preproc reads as the block's task type (`schema/eye.py:505-506`, `current_task_type`).
+  `taskd.py:9311`, which wl-preproc reads as the block's task type (`schema/eye.py:505-506`, `current_task_type`).
 
 A task declaring no code strobes 0, as today. Nothing else about the escapes changes (`encode.py:113-128`).
 
@@ -526,8 +529,8 @@ commits, each behind wl-xtasks' CI and wl-xcon's full suite:
 1. **The parts move; the hash does not.** A test pins the pop-out's `content_hash` as `main` holds it after
    `drawings-revision`, and its `render_task` review byte for byte; both stay identical through this commit. Into
    `parts/`: **`fixation`** (the two looks and their hues, `_looks` and `_hues`, and the fixation point, `FIX`;
-   `tasks/popout_search.py:185-214` at `3de82c2`), **`ring`** (`_ring`, `:217`) and **`next_saccade`** (the answer
-   rule `SEARCHED`, `:679`). **Call:** the catch answer `CAUGHT` (`:732`) and the four `Special`s (`:977-980`) stay in
+   `tasks/popout_search.py:212-241` at `bd15a5b`), **`ring`** (`_ring`, `:244`) and **`next_saccade`** (the answer
+   rule `SEARCHED`, `:757`). **Call:** the catch answer `CAUGHT` (`:810`) and the four `Special`s (`:1082-1085`) stay in
    the task, *"maybe special trials"* (2026-11-20) until a second task needs them. Each part exports its settings for
    the task to splice into `params` at the place they hold now, so the order, and the hash, are kept; the exact cut of
    each part's code is the builder's, held by the two pins. The science is unchanged by construction: the built `Task`
@@ -590,7 +593,7 @@ PI, as every change to the library is.
   moves both hashes; changing only its comment moves neither and moves the part's version.
 - **A name, title, designer, design document, code or also-in moves no hash**; a home does.
 - **The scoped import reads a part from source each load**: a part rewritten at the same size within the second loads
-  as rewritten (the case `_from_source` exists for, `cli.py:83-88`); nothing lands in `sys.modules` or `__pycache__`.
+  as rewritten (the case `_from_source` exists for, `cli.py:85-90`); nothing lands in `sys.modules` or `__pycache__`.
 - **A duplicate name refuses the run** at the rig and fails CI, including `popout_search` against `popoutsearch`.
 - **A config's start is recorded**: the record's `config`, `config_settings`, `config_changed` (at start and end) and
   every version, for a run with a value edited before the start and another during it; `_start`'s bytes unchanged
