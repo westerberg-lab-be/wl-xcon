@@ -22,7 +22,7 @@ from _rig import PATH as RIG_FILE
 from _rig import RIG
 from _sessions import OPEN_ACCEPTED, WALL, typed
 from _zmq_release import _every_zmq_context_released  # noqa: F401
-from wl_xcon import cli, dio, health, pointer, stranded
+from wl_xcon import cli, codelog, dio, health, pointer, stranded
 from wl_xcon import service as service_module
 from wl_xcon import taskd as taskd_module
 from wl_xcon.actor import Box
@@ -442,16 +442,22 @@ def test_build_with_demo_runs_on_the_factories_it_is_given(tmp_path):
     mine, my_pump = dio.Simulated(), SimulatedPump()
     service = _rig_service(tmp_path, card=_Card, pump=_Pump)
     given = service._session_for(_demo(), card=lambda: mine, pump=lambda: my_pump, demo=True)
-    assert given.card is mine and given.pump is my_pump and made == []
+    # Each session's card is the one it was built on, inside the word log's wrapper (lab-time
+    # Call 7): `_build` builds on the factory's card.
+    assert type(given.card) is codelog.Timed
+    assert given.card.inner is mine and given.pump is my_pump and made == []
     own = service._session_for(_open())
-    assert made == [own.card] and type(own.pump) is _Pump, "a live session's are the service's"
+    assert type(own.card) is codelog.Timed
+    assert made == [own.card.inner] and type(own.pump) is _Pump, "a live session's are the service's"
     built, _ = service._build(session_id="x", animal="REFERENCE", deployment="rig_fixed",
                               view="direct", session_kind="training", delivered_today=0.0,
                               card=lambda: mine, pump=lambda: my_pump, demo=False)
-    assert built.card is mine and built.pump is my_pump
+    assert type(built.card) is codelog.Timed
+    assert built.card.inner is mine and built.pump is my_pump
 
     _step(service, _demo())
-    card, pump = service.session.card, service.session.pump
+    assert type(service.session.card) is codelog.Timed
+    card, pump = service.session.card.inner, service.session.pump
     assert (type(card), type(pump)) == (dio.Simulated, SimulatedPump), "the demo path's own"
     assert len(made) == 1
     _steered(service)

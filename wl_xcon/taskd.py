@@ -45,6 +45,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from wl_xcon import codelog
 from wl_xcon import display as _display
 from wl_xcon import link as _link
 from wl_xcon import shm as _shm
@@ -95,7 +96,7 @@ from wl_xcon.scheduler import (
 )
 from wl_xcon.simeye import NOISE_DEG, Eye
 from wl_xcon.simulate import Census, Subject, Tally, agent
-from wl_xcon.run import LONGEST_TRIAL_S, run_trial
+from wl_xcon.run import LONGEST_TRIAL_S, longest_trial_frames, run_trial
 from wl_xcon.screen import Resolver
 from wl_xcon.task import (
     COUNTED, OWED, SPENT, UNPAID, ByCriterion, Entered, Exited, ObjectWindows, Outcome, P, Param,
@@ -1713,6 +1714,17 @@ class Session:
     #: The refresh, in mHz, of a display back in another mode that the changes feed has said while
     #: this pause lasts, so each pass of the paused loop does not say it again.
     _other_mode_said: object = field(init=False, default=None, repr=False)
+    #: **The word log** (lab-time spec §3.1, XC-391): `self.card` as `__post_init__` wrapped it,
+    #: a `codelog.Timed` that logs every word the card sends with its instant on `wall_now`, and
+    #: is written to `xcon/words.jsonl` at boundaries only (`_lab_time`, `run()`'s `finally`,
+    #: `end`). An alias, so a test that later replaces `self.card` cannot unhook the writes.
+    _words: object = field(init=False, default=None, repr=False)
+    #: **This process's number** in the log (spec §3.2): 0 from `open`; `None` before `open` (or,
+    #: once lab-time Task 4 sets it there, `resume`), and nothing is written while it is.
+    _process: int | None = field(init=False, default=None, repr=False)
+    #: A write of the log failed and the changes feed has said so; cleared by the next write that
+    #: succeeds, so each outage is said once (`_flush_words`).
+    _words_unwritten: bool = field(init=False, default=False, repr=False)
 
     def __post_init__(self) -> None:
         kind_named(self.spec.session_kind)
@@ -1743,6 +1755,15 @@ class Session:
             already_today=self.spec.already_delivered_today,
             deployment=self.spec.deployment,
             warn_within=self.spec.warn_within,
+        )
+        # **The word log, wrapped before `Rig` is built on the card** (lab-time spec §3.1): every
+        # word the session sends, the task's marks in a trial's frames included, goes through
+        # this one `codelog.Timed`. Its arrays are sized from the longest trial (XC-288 §3) and
+        # allocated here, once; `Rig` itself is not wrapped and does not change.
+        self.card = self._words = codelog.Timed(
+            self.card,
+            clock=self.wall_now,
+            capacity=longest_trial_frames(self.spec.frame_period) + 256,
         )
         # `wall_now`, the one clock every welfare instant is read on (P4d-2a spec §10,
         # Ruling 8): `self._anchored`, the session's `SessionClock`, unless a test
@@ -1902,6 +1923,9 @@ class Session:
             self.spec.root, self.spec.session_id, self.spec.subject
         )
         self._record.configure(self._fixed_config())
+        # **Process 0 of the word log** (lab-time spec §3.2): a session opened afresh has a new
+        # folder. Any word strobed before this is written under it, at the next boundary.
+        self._process = 0
         if self.service:
             self.phase = "between_runs"
 
@@ -2055,6 +2079,8 @@ class Session:
             )
         self.ended_wall_at = self.wall_now()
         self._note("session ended", self.ended_wall_at, None, how)
+        # The session's last words (lab-time spec §3.1), whatever followed the last boundary.
+        self._flush_words()
         if self._record is not None:
             self._record.close()
             self._record = None
@@ -7761,10 +7787,45 @@ class Session:
     def _publish(self) -> None:
         """One frame from the state the loop last left -- the body of `run()`'s
         `publish`, kept callable after the loop so `await_return` publishes the same
-        shape rather than a second one."""
+        shape rather than a second one.
+
+        **Lab time's boundary step first** (`_lab_time`; the lab-time plan's Call 2): every
+        boundary comes through here -- each trial's, each pass of the paused loop (through
+        `run()`'s `publish`, so the welfare-listed `_hold` is unchanged), each between-runs pass
+        and each of `await_return`'s heartbeats -- and no frame of a trial does."""
+        self._lab_time()
         self.link.publish(
             _link.Telemetry.of(self, self._tally, self._scheduler, self._index)
         )
+
+    def _lab_time(self) -> None:
+        """Lab time's step at a boundary (lab-time spec §3.5): the words sent since the last
+        boundary written to `xcon/words.jsonl`. Nothing before `open` gives the process its
+        number. Never called in a trial's frames."""
+        self._flush_words()
+
+    def _flush_words(self) -> None:
+        """Write the word log's new rows (`codelog.Timed.flush`), as this process's.
+
+        **A failed write never stops a session** (the plan's Global Constraints: lab time never
+        refuses an animal's session). The words it took are held by the log and written first
+        at the next flush that can; the failure is said once on the changes feed, as a
+        `warning`, until a write succeeds again."""
+        if self._process is None:
+            return
+        try:
+            self._words.flush(self.directory, self._process)
+        except OSError as failed:
+            if not self._words_unwritten:
+                self._words_unwritten = True
+                self._feed(
+                    "warning", None, self.wall_now(),
+                    f"the word log ({codelog.WORDS}) could not be written "
+                    f"({type(failed).__name__}: {failed}); its words are kept and written at "
+                    f"the next boundary that can, and the session goes on",
+                )
+            return
+        self._words_unwritten = False
 
     def run(
         self,
@@ -8825,8 +8886,14 @@ class Session:
             # the run's end row, from here on every way out**, so a fault is in
             # `runs.jsonl` too; **then the close**, which depends on neither write.
             try:
-                if self._stamps:
-                    self._settle_stamps(self._index)
+                try:
+                    if self._stamps:
+                        self._settle_stamps(self._index)
+                finally:
+                    # **The words, on every way out** (lab-time spec §3.1): a trial that
+                    # faulted or was interrupted keeps every word it sent, and so does the run's
+                    # end, written here rather than at a boundary that will not come.
+                    self._lab_time()
             finally:
                 try:
                     # The open block, ended with the run (a stop, a limit, a fault), if nothing

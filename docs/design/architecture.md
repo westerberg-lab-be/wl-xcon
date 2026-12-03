@@ -973,8 +973,14 @@ Nothing else changes.
   PC's plain-http page is unchanged: a box name, loopback only. **`taskd`'s REP socket
   still trusts a member map from any local sender** (`actor.from_map`; XC-218), so
   loopback remains what bounds it. The welfare-critical list below is not widened.
-- **Hardware truth:** every trial event gets a strobed word into the recorders and a JSONL
-  record carrying the word, frame index and monotonic time. **Each trial is framed in the
+- **Hardware truth:** every trial event gets a strobed word into the recorders, and every
+  word the card sends, escapes and payload words included, is logged in the order sent to
+  `xcon/words.jsonl`, each with its instant on the session's anchored clock
+  (`Session.wall_now`) and no frame index (lab-time spec §3.1, XC-391). The log is
+  `codelog.Timed`, wrapped around the card in `Session.__post_init__` before `welfare.Rig` is
+  built on it, and it is written at boundaries only: first in `Session._publish`, in `run()`'s
+  `finally` and in `Session.end`; a write that fails is said once on the changes feed and
+  never stops the session. **Each trial is framed in the
   stream** (XC-155): `TRIAL_START` (32) and its `TRIAL_NUMBER` escape (`0x8001`, four
   words) at the boundary before its first frame, and `TRIAL_END` (33) after its outcome
   marker. A trial with no outcome (a hang) still gets `TRIAL_END`; a trial that faults or
