@@ -71,7 +71,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from wl_xcon import demoscreen, exact, screen, service, viewport  # noqa: E402
+from wl_xcon import demoscreen, exact, screen, viewport  # noqa: E402
 from wl_xcon.cli import _load_rig, _load_task  # noqa: E402
 from wl_xcon.geometry import stand_in_housings  # noqa: E402
 from wl_xcon.photometry import SRGB  # noqa: E402
@@ -116,7 +116,9 @@ def heaviest(task, geometry):
     shown = {action.stimulus.name: action.stimulus for _, action in actions_of(task.trial)
              if isinstance(action, Show)}
     visible = {name: shown[name] for name in SHOWN}
-    return screen.resolve(visible, values, task.trial, geometry, frame_period=service.FRAME_PERIOD,
+    # A demo's frame period: the rig file's refresh, on the no-op display (build E's Task 7).
+    frame_period = 1 / _load_rig(ROOT / "tasks" / "rig.py").refresh_hz
+    return screen.resolve(visible, values, task.trial, geometry, frame_period=frame_period,
                           frame=1, calibration=SRGB)
 
 

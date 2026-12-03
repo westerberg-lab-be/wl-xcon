@@ -93,3 +93,22 @@ def test_shown_takes_an_actor_a_legacy_string_and_nobody():
 
 def test_the_limit_is_the_wires():
     assert actor.TEXT_LIMIT == link.TEXT_LIMIT
+
+
+def test_a_system_actor_round_trips_and_says_what_it_is():
+    """**The rig itself** (build E's Task 9; wl-preproc accepted it as written, 2026-11-24): its map is
+    its kind and its name alone, read back as itself; it prints as a person reads it; a map with
+    anything more, or a name that is not text, is not one."""
+    from wl_xcon.actor import System
+
+    display = System("display")
+    assert actor.to_map(display) == {"kind": "system", "name": "display"}
+    assert actor.from_map({"kind": "system", "name": "display"}) == display
+    assert actor.read({"kind": "system", "name": "display"}) == display
+    assert str(display) == "the rig (display process)"
+    assert actor.shown(display) == "the rig (display process)"
+    for not_one in ({"kind": "system"}, {"kind": "system", "name": ""},
+                    {"kind": "system", "name": "display", "account": "a"},
+                    {"kind": "system", "name": 3}):
+        with pytest.raises(actor.NotAnActor):
+            actor.from_map(not_one)

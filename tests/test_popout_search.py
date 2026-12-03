@@ -1713,9 +1713,13 @@ def test_the_popout_declares_the_companion_designs_sections(task):
     setting has its section**, none falling to Other; the times name none and go to Timing by
     their unit; the training ones sit under `TRAINING_SECTION`, which the Training tab gathers
     (Task 10)."""
-    from wl_xcon.task import OTHER, TRAINING_SECTION, section_of
+    from wl_xcon.task import BETWEEN_SECTION, EVERY_TASKS, OTHER, TRAINING_SECTION, section_of
 
-    assert {param.name: section_of(param) for param in task.params} == SECTIONS
+    # The task's own; every task's own two (the screen between trials, DISP-35) sit in Stimuli.
+    assert {param.name: section_of(param) for param in task.params
+            if param.name not in EVERY_TASKS} == SECTIONS
+    assert {section_of(param) for param in task.params if param.name in EVERY_TASKS} == {
+        BETWEEN_SECTION}
     assert OTHER not in {section_of(param) for param in task.params}
     times = {name for name, section in SECTIONS.items() if section == "Timing"}
     assert list(dict.fromkeys(SECTIONS.values()))[:4] == [
@@ -1787,9 +1791,13 @@ def test_the_popouts_bounds_are_impossible_ones_with_reasons(task):
     is no hole**: a disc of 0°, or colors at 0 cd/m², is refused where it is set
     (`check.laid_out`)."""
     from wl_xcon.check import UNEXPLAINED_LIMIT, unpooled
-    from wl_xcon.task import BELOW_ONE, BELOW_ZERO, FRACTION_TOP, limit_reason
+    from wl_xcon.task import BELOW_ONE, BELOW_ZERO, EVERY_TASKS, FRACTION_TOP, limit_reason
 
-    numbers = {param.name: param for param in task.params if not param.choices}
+    # The task's own; every task's own gray (DISP-35) is held to its lowest of 0 alone.
+    numbers = {param.name: param for param in task.params
+               if not param.choices and param.name not in EVERY_TASKS}
+    (gray,) = [param for param in task.params if param.name == "between_trials_gray"]
+    assert (gray.low, gray.high, limit_reason(gray, "low")) == (0.0, None, BELOW_ZERO)
     assert {name: (param.low, param.high) for name, param in numbers.items()} == BOUNDS
     for name, param in numbers.items():
         for side, bound in (("low", param.low), ("high", param.high)):

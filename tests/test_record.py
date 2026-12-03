@@ -422,6 +422,206 @@ def test_each_look_drawn_in_a_color_sets_light_writes_its_light_xy(tmp_path):
     assert "light_xy" in plain and plain["light_xy"] is None
 
 
+def _light_entries(entries: list[dict]):
+    """Every entry of a line's `stimuli` that carries `light_xy` where the record writes it: each
+    entry, each of its `objects`, and each object of each eye's own (`left`, `right`), by a path
+    naming it."""
+    for at, entry in enumerate(entries):
+        yield f"stimuli[{at}]", entry
+        for eye in ("left", "right"):
+            for index, each in enumerate((entry.get(eye) or {}).get("objects") or ()):
+                yield f"stimuli[{at}].{eye}.objects[{index}]", each
+        for index, each in enumerate(entry.get("objects") or ()):
+            yield f"stimuli[{at}].objects[{index}]", each
+
+
+def _assert_light_beside_its_xy(entries: list[dict]) -> int:
+    """**XC-562's shape on every entry**: `light_xyz_cd_m2` wherever `light_xy` is written, null
+    exactly where it is null, otherwise three floats whose chromaticity, `(X/(X+Y+Z),
+    Y/(X+Y+Z))`, is `light_xy` within 1e-12. The count of lights written."""
+    lit = 0
+    for path, entry in _light_entries(entries):
+        assert "light_xy" in entry, path
+        assert "light_xyz_cd_m2" in entry, path
+        xy, xyz = entry["light_xy"], entry["light_xyz_cd_m2"]
+        assert (xy is None) == (xyz is None), (path, xy, xyz)
+        if xyz is None:
+            continue
+        assert len(xyz) == 3 and all(isinstance(v, float) for v in xyz), (path, xyz)
+        total = sum(xyz)
+        assert xyz[0] / total == pytest.approx(xy[0], abs=1e-12), path
+        assert xyz[1] / total == pytest.approx(xy[1], abs=1e-12), path
+        lit += 1
+    return lit
+
+
+def test_each_look_drawn_in_a_color_sets_light_writes_its_light_in_cd_m2(tmp_path):
+    """**`light_xyz_cd_m2`** (XC-562; the shape wl-preproc's requester accepted 2026-11-28): beside
+    each `light_xy`, on every `stimuli[]` entry and every `objects[]` entry, an eye's own among
+    them, the CIE 1931 XYZ in cd/m² of the light the look is drawn in, **the value the rig draws
+    it with** (`photometry.colorset_xyz`, what `screen` asks), null exactly where `light_xy` is
+    null. **Its Y is CIE luminance, not the look's macaque luminance** (`photometry.macaque_row`):
+    the light's macaque luminance, `macaque_row · XYZ`, is its fraction of the set's held
+    luminance at every saturation, and Y equals it only for a light of D65's chromaticity, the
+    one the model scales to give its own cd/m²."""
+    from wl_xcon import photometry
+    from wl_xcon.task import Array, Disc, P, Stimulus
+
+    isohue = photometry.ColorSet.load(Path(__file__).parent / "fixtures" / "isohue.json")
+    white = photometry.ColorSet("white", colors={"white": photometry.D65,
+                                                 "red": isohue.colors["red"]},
+                                apex=photometry.D65, luminance_cd_m2=20.0)
+    red = photometry.ColorSetLight(isohue, "red", saturation=P("pale"))
+    blue = photometry.ColorSetLight(isohue, "blue", fraction=0.5)
+    d65 = photometry.ColorSetLight(white, "white", fraction=0.25)
+    placed = (
+        _shown(Stimulus("odd", at=(5.0, 0.0), looks=Disc(size=1.0, color=red)), 3),
+        _shown(Stimulus("gray", at=(0.0, 0.0), looks=Disc(size=0.5, color=photometry.Gray(20.0))),
+               3),
+        _shown(Stimulus("ring", at=(0.0, 0.0), looks=Array(
+            n=3, radius=4.0, looks=Disc(size=1.0, color=red), among=Disc(size=1.0, color=blue))),
+            3),
+        _shown(Stimulus("white", at=(-5.0, 0.0), looks=Disc(size=1.0, color=d65)), 3),
+    )
+    record = SessionRecord.open(tmp_path, session_id="2027-01-14_01", subject="A")
+    record.trial(index=1, outcome="correct", params={"pale": 0.5}, run=0,
+                 position=Position.lone(1), fluid_ml=0.0, last_reward_at=None, placed=placed,
+                 calibration=photometry.SRGB)
+    entries = json.loads((record.directory / "trials.jsonl").read_text())["stimuli"]
+    assert _assert_light_beside_its_xy(entries) == 5
+    odd, gray, ring, flat = entries
+
+    def drawn(light) -> list[float]:
+        return list(photometry.colorset_xyz(light, photometry.SRGB))
+
+    pale = photometry.ColorSetLight(isohue, "red", saturation=0.5)
+    assert odd["light_xyz_cd_m2"] == drawn(pale)
+    assert gray["light_xyz_cd_m2"] is None and ring["light_xyz_cd_m2"] is None
+    assert [each["light_xyz_cd_m2"] for each in ring["objects"]] == [drawn(pale)] + [drawn(blue)] * 2
+    assert flat["light_xyz_cd_m2"] == drawn(d65)
+
+    # What Y is: the macaque luminance is held at the light's fraction of the set's; Y is CIE
+    # luminance, equal to it at D65 alone (`macaque_row`'s scale), not at the isohue colors.
+    for entry, light in ((odd, pale), (ring["objects"][1], blue), (flat, d65)):
+        held = light.fraction * light.at()
+        assert photometry.macaque_cd_m2(entry["light_xyz_cd_m2"], photometry.SRGB) == (
+            pytest.approx(held, rel=1e-12))
+    assert flat["light_xyz_cd_m2"][1] == pytest.approx(0.25 * 20.0, rel=1e-12)
+    for entry, light in ((odd, pale), (ring["objects"][1], blue)):
+        assert abs(entry["light_xyz_cd_m2"][1] - light.fraction * light.at()) > 0.01, (
+            "Y is CIE luminance, which an isohue color's macaque luminance is not")
+
+    (plain,) = _stimuli_of(tmp_path / "plain", placed[:1], {"pale": 0.5})
+    assert "light_xyz_cd_m2" in plain and plain["light_xyz_cd_m2"] is None
+
+
+def test_each_eyes_objects_carry_their_own_light_in_cd_m2(tmp_path):
+    """XC-562 wherever `light_xy` is per eye: **a per-eye array's objects** (engine spec §5.4),
+    under each eye's `left` and `right`, each carry the light of their own look -- the odd one's
+    and each distractor's, in that eye -- and a per-eye stimulus that is no array carries its one
+    light on its entry, as its `light_xy` is, none under an eye."""
+    from wl_xcon import photometry
+    from wl_xcon.task import Array, Disc, P, Polar, Stimulus
+
+    isohue = photometry.ColorSet.load(Path(__file__).parent / "fixtures" / "isohue.json")
+    red = photometry.ColorSetLight(isohue, "red", saturation=0.4)
+    green = photometry.ColorSetLight(isohue, "green", fraction=0.6)
+    pair = Stimulus("pair", at=(0.0, 0.0), at_left=(2.5, 1.0), at_right=Polar(3.0, 30.0),
+                    looks=Array(n=3, radius=1.0, phase=0.0, target=P("target_index"),
+                                looks=Disc(size=0.5, color=red),
+                                among=Disc(size=0.5, color=green)))
+    dot = Stimulus("dot", at=(0.0, 0.0), at_left=(1.0, 0.0), at_right=(-1.0, 0.0),
+                   looks=Disc(size=0.5, color=green))
+    record = SessionRecord.open(tmp_path, session_id="2027-01-14_01", subject="A")
+    record.trial(index=1, outcome="correct", params={"target_index": 2}, run=0,
+                 position=Position.lone(1), fluid_ml=0.0, last_reward_at=None,
+                 placed=(_shown(pair, 5), _shown(dot, 5, 1)), calibration=photometry.SRGB)
+    entries = json.loads((record.directory / "trials.jsonl").read_text())["stimuli"]
+    assert _assert_light_beside_its_xy(entries) == 7
+    both, lone = entries
+
+    odd = list(photometry.colorset_xyz(red, photometry.SRGB))
+    among = list(photometry.colorset_xyz(green, photometry.SRGB))
+    assert both["light_xyz_cd_m2"] is None and "objects" not in both
+    for eye in ("left", "right"):
+        assert [each["light_xyz_cd_m2"] for each in both[eye]["objects"]] == [among, among, odd]
+        assert [each["light_xy"] for each in both[eye]["objects"]] == [
+            list(photometry.colorset_xy(green, photometry.SRGB)[0])] * 2 + [
+            list(photometry.colorset_xy(red, photometry.SRGB)[0])]
+    assert lone["light_xyz_cd_m2"] == among
+    assert not {"light_xy", "light_xyz_cd_m2"} & (set(lone["left"]) | set(lone["right"]))
+
+
+def test_a_ring_or_bar_drawn_in_a_color_sets_light_writes_its_light(tmp_path):
+    """**XC-565**: a ring (`Annulus`) and a `Bar`, each drawn as one flat light as a disc is
+    (`screen.as_look`), write `light_xy` and `light_xyz_cd_m2` when a color set's light draws them,
+    on a stimulus's entry and on an array's object, the one light `screen` draws them with
+    (`photometry.colorset_light`), where both were null before; the chromaticity of the XYZ is
+    `light_xy` within 1e-12. **A ring in a fixed color**, no set's light, still writes both null."""
+    from wl_xcon import photometry
+    from wl_xcon.task import Annulus, Array, Bar, Disc, P, Stimulus
+
+    isohue = photometry.ColorSet.load(Path(__file__).parent / "fixtures" / "isohue.json")
+    red = photometry.ColorSetLight(isohue, "red", saturation=P("pale"))
+    blue = photometry.ColorSetLight(isohue, "blue", fraction=0.5)
+    placed = (
+        _shown(Stimulus("ring", at=(0.0, 0.0), looks=Annulus(inner=0.15, outer=0.3, color=red)),
+               3),
+        _shown(Stimulus("bar", at=(5.0, 0.0), looks=Bar(length=4.0, width=0.5, color=blue)), 3),
+        _shown(Stimulus("gray", at=(0.0, 5.0), looks=Annulus(color=photometry.Gray(20.0))), 3),
+        _shown(Stimulus("set", at=(0.0, 0.0), looks=Array(
+            n=3, radius=4.0, looks=Annulus(color=red), among=Disc(size=1.0, color=blue))), 3),
+    )
+    record = SessionRecord.open(tmp_path, session_id="2027-01-14_01", subject="A")
+    record.trial(index=1, outcome="correct", params={"pale": 0.5}, run=0,
+                 position=Position.lone(1), fluid_ml=0.0, last_reward_at=None, placed=placed,
+                 calibration=photometry.SRGB)
+    entries = json.loads((record.directory / "trials.jsonl").read_text())["stimuli"]
+    assert _assert_light_beside_its_xy(entries) == 5
+    ring, bar, gray, array = entries
+
+    pale = photometry.ColorSetLight(isohue, "red", saturation=0.5)
+    for entry, light in ((ring, pale), (bar, blue), (array["objects"][0], pale),
+                         (array["objects"][1], blue)):
+        (x, y), xyz = photometry.colorset_light(light, photometry.SRGB)
+        assert entry["light_xy"] == [x, y], entry
+        assert entry["light_xyz_cd_m2"] == list(xyz), entry
+        assert entry["light_xyz_cd_m2"] == list(photometry.colorset_xyz(light, photometry.SRGB))
+    assert gray["light_xy"] is None and gray["light_xyz_cd_m2"] is None
+
+
+def test_every_look_drawn_as_one_flat_light_has_its_light_recorded():
+    """XC-565, against the next kind left out: **every named look `screen` draws as one flat light**
+    (`screen.as_look` gives it a `look.Flat` fill), given a color set's light, has that light read
+    by the record (`record._light`), so a kind added to `as_look` cannot again write null where
+    the rig draws a set's light, as `Annulus` and `Bar` did; and a kind `screen` does not draw flat
+    writes null."""
+    import dataclasses
+
+    from wl_xcon import look, photometry, screen, task
+    from wl_xcon.record import _light
+
+    isohue = photometry.ColorSet.load(Path(__file__).parent / "fixtures" / "isohue.json")
+    red = photometry.ColorSetLight(isohue, "red")
+    kinds = [kind for kind in vars(task).values()
+             if isinstance(kind, type) and issubclass(kind, task.Appearance)
+             and "color" in {f.name for f in dataclasses.fields(kind)}]
+    flat = []
+    for kind in kinds:
+        shown = kind(color=red)
+        try:
+            drawn = screen.as_look(shown, {})
+        except screen.NotYetDrawable:
+            drawn = None
+        xy, xyz = _light(shown, {}, photometry.SRGB)
+        if drawn is not None and isinstance(drawn.fill, look.Flat):
+            flat.append(kind.__name__)
+            assert xy is not None and xyz is not None, kind.__name__
+        else:
+            assert (xy, xyz) == (None, None), kind.__name__
+    assert {"Disc", "Square", "Bar", "Cross", "Polygon", "Annulus"} <= set(flat), flat
+
+
 def _stimuli_of(folder, placed, params) -> list[dict]:
     """The `stimuli` of one line written with no calibration (a census's)."""
     record = SessionRecord.open(folder, session_id="2027-01-14_01", subject="A")
@@ -1050,3 +1250,66 @@ def test_the_record_writes_each_objects_size_and_window(tmp_path):
     # No object window: both keys still written, the window null; a size in degrees as itself.
     (alone,) = _line(tmp_path / "plain", (ring,), params={"disc_size": 1.0})
     assert [(o["size_deg"], o["window_deg"]) for o in alone["objects"]] == [(1.0, None)] * 4
+
+
+def test_a_system_pause_and_resume_are_recorded_as_wl_preproc_will_read_them(tmp_path):
+    """**The path, not the piece** (build E's Task 9; wl-preproc's answer of 2026-11-24): a session
+    the rig paused when its display died and resumed when it was back, then paused again by the rig,
+    taken over by a person and resumed by them, on an allocation with `PAUSE` and `RESUME`; and one
+    without either. wl-preproc's reader of `controls.jsonl` (`wl_preproc/events/rigrecords.py`,
+    `WLX_REQUIRE_PREPROC` as the other contract tests) takes every row with no problem, the rig's as
+    `by_kind` `system`, `by_name` `display`, nothing else of an actor; the rig's pause with its
+    `PAUSE` code and its resume with `RESUME`; a person's pause over the rig's coded as having
+    strobed nothing (`event_code` null, "right as ruled", their point 4); and on the allocation
+    without the codes the rig's rows coded the same way, so it times them through the clock fit."""
+    try:
+        from wl_preproc.events.rigrecords import read_rig_records
+    except ImportError as exc:  # pragma: no cover - exercised by the CI job
+        if _REQUIRED:
+            raise AssertionError(
+                f"WLX_REQUIRE_PREPROC=1 but wl-preproc is not importable ({exc})") from exc
+        pytest.skip("wl-preproc checkout not beside this repo")
+    from test_display_fault import PAUSE_CODE, RESUME_CODE, _noop, _Paused, _session, _without
+    from wl_xcon.link import Pause, Resume
+
+    def read(root, session):
+        records = read_rig_records(session.directory.parent)
+        assert records.problems == ()
+        return [(c.kind, c.by_kind, c.by_name, c.by_account, c.event_code, c.coded, c.trial_index)
+                for c in records.controls]
+
+    # 1. Coded: the rig pauses at the fault and resumes on wait 2; the second trial's display dies
+    # between trials, the rig pauses, a person takes the pause over and resumes it.
+    client = _noop(at=40)
+    seen = [0]
+
+    def die_after_second(condition, values, result):
+        seen[0] += 1
+        if seen[0] == 2:
+            client.fail()
+
+    link = _Paused(script={3: [Pause(by=Box("jake"))], 5: [Resume(by=Box("jake"))]},
+                   acts={2: client.recover, 4: client.recover})
+    coded = _session(tmp_path / "coded", link, client)
+    coded.observe = die_after_second
+    coded.run()
+
+    assert read(tmp_path / "coded", coded) == [
+        ("pause", "system", "display", None, PAUSE_CODE, True, 1),
+        ("resume", "system", "display", None, RESUME_CODE, True, 1),
+        ("pause", "system", "display", None, PAUSE_CODE, True, 2),
+        ("pause", "box", "jake", None, None, True, 2),
+        ("resume", "box", "jake", None, RESUME_CODE, True, 2),
+    ]
+
+    # 2. Unmarked: an allocation with neither code; the rig's rows strobed nothing, and say so.
+    client = _noop(at=40)
+    link = _Paused(acts={2: client.recover})
+    unmarked = _session(tmp_path / "unmarked", link, client)
+    _without(unmarked, "PAUSE", "RESUME")
+    unmarked.run()
+
+    assert read(tmp_path / "unmarked", unmarked) == [
+        ("pause", "system", "display", None, None, True, 1),
+        ("resume", "system", "display", None, None, True, 1),
+    ]

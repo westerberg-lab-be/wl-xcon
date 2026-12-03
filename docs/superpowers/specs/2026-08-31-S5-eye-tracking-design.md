@@ -23,7 +23,7 @@ calibration, merged that same day.
 DPI's reach** (PI). The OpenIrisDPI paper puts P4's visibility at about 10° of gaze in
 macaques [@ressmeyer2026openirisdpi]. The lab's stimuli go to about 15°, and this spec's own
 calibration targets already reach 10.8–15.3° in direct view and 10.2–14.4° through the
-stereoscope's ±12° mask on the PG27UCDM with the screen at 50 cm (`calibration.constellation`,
+stereoscope's ±12° mask, on the PG32UCDM3 at 57 cm as on the PG27UCDM at 50 cm before 2026-12-01 (`calibration.constellation`,
 per setup since 2026-09-28, §2; 10.8–16.3° on the 31.5" panel,
 `docs/research/2026-09-27-panel-27-vs-32.md`). Where P4 cannot be vouched for, gaze comes from
 `pupil − CR1` instead:
@@ -108,7 +108,7 @@ uses, and their leverage drags the quadratic away from where stimuli actually go
 **Amended 2026-09-28: the constellation is placed per setup** (`2026-09-28-direct-view-design.md`
 §6). The same 3×3 plus four intermediates, scaled to a **calibration region** rather than the
 field: **±15° × ±15° in direct view**, the stimulus range [@srresearch2020faq;
-@blignaut2014mapping], since 75% of direct view's ±30.5° field would put targets beyond both the
+@blignaut2014mapping], since 75% of direct view's ±31.5° field would put targets beyond both the
 stimuli and P4; and **the mask's ±12° in the stereoscope**. `tools/calibration_design.py` was
 rerun for each, by 2026-09-05's method, and each setup has its own reach (`calibration.REACH`):
 **85% in direct view, 100% in the stereoscope**, inside the same 0.85 margin. **Both are close

@@ -1,4 +1,5 @@
-"""Who sent a command: a name typed at the rig PC, or a wl.works member (P4d-2b b2b).
+"""Who sent a command: a name typed at the rig PC, or a wl.works member (P4d-2b b2b); or who
+acted when nobody did, the rig itself (build E's Task 9).
 
 Spec: `docs/superpowers/specs/2026-10-02-p4d2b-b2b-remote-signin-design.md` §6, and S9a
 §6, which designed the split.
@@ -12,6 +13,13 @@ wl.works vouched for, and so "we do not know who" can never print as a name.
 - `Member` is a person wl.works signed in. **`wlx serve` makes one** from a wl.works
   token it has checked offline (b2b slice 2, built 2026-10-05), and only it does so on
   purpose; `from_map` still makes one from any member map that reaches `taskd` (XC-218).
+- `System` is the rig itself, acting when nobody pressed anything: the session's automatic
+  pause when its display process dies and its resume when the display is back (build E's
+  design §5.7 and §9 item 3, the PI's "Resume by itself" of 2026-11-20). `name` says which
+  part of the rig acted; `display` is the only one written. **Only the rig makes one**: the
+  wire refuses a command whose `by` is a system actor (`link._actor`), so every row that
+  carries one is the rig's own. wl-preproc accepted the kind as written on 2026-11-24
+  (`docs/pending-wl-preproc-amendments.md`).
 
 **No dependencies**, so `bounds` stays pure and `welfare` imports no transport.
 
@@ -56,13 +64,26 @@ class Member:
         return f"{self.name} (wl.works)"
 
 
-Actor = Box | Member
+@dataclass(frozen=True, slots=True)
+class System:
+    """**The rig itself** (build E's Task 9): a part of it that acted with nobody pressing anything,
+    by `name` (`"display"`: the display process). Prints as a person reads it, *the rig (display
+    process)*; its map is its kind and its name alone."""
+
+    name: str
+
+    def __str__(self) -> str:
+        return f"the rig ({self.name} process)"
+
+
+Actor = Box | Member | System
 
 _MEMBER_FIELDS = ("name", "account", "issuer", "token_id")
 
 
 class NotAnActor(ValueError):
-    """A `by` that is not a box name or a member, as a map. The message is a sentence."""
+    """A `by` that is not a box name, a member or the rig itself, as a map. The message is a
+    sentence."""
 
 
 def to_map(by: Actor) -> dict:
@@ -72,7 +93,9 @@ def to_map(by: Actor) -> dict:
         return {"kind": "box", "name": by.name}
     if isinstance(by, Member):
         return {"kind": "member", **{field: getattr(by, field) for field in _MEMBER_FIELDS}}
-    raise TypeError(f"an actor is a Box or a Member, not {type(by).__name__}")
+    if isinstance(by, System):
+        return {"kind": "system", "name": by.name}
+    raise TypeError(f"an actor is a Box, a Member or a System, not {type(by).__name__}")
 
 
 def to_map_or_none(by: Actor | None) -> dict | None:
@@ -94,7 +117,8 @@ def from_map(data: object) -> Actor:
     """`to_map`'s form back to an actor, every field checked. Raises `NotAnActor`.
 
     A box's name may be empty here, because a record can hold one; whether the wire
-    accepts an empty name is the wire's rule (`link._actor`)."""
+    accepts an empty name is the wire's rule (`link._actor`). So is whether it accepts the rig
+    itself: a record holds a system actor, and the wire refuses one."""
     if not isinstance(data, dict):
         raise NotAnActor("who sent it is a box name or a wl.works member, given as a map")
     kind = data.get("kind")
@@ -108,7 +132,11 @@ def from_map(data: object) -> Actor:
                 "a member is its kind, name, account, issuer and token_id, and nothing else"
             )
         return Member(**{field: _text(data[field], f"a member's {field}") for field in _MEMBER_FIELDS})
-    raise NotAnActor("an actor's kind is box or member")
+    if kind == "system":
+        if set(data) != {"kind", "name"}:
+            raise NotAnActor("the rig as an actor is its kind and the name of its part, and nothing else")
+        return System(_text(data["name"], "the name of the rig's part"))
+    raise NotAnActor("an actor's kind is box, member or system")
 
 
 def read(value: object) -> Actor | str | None:

@@ -1,0 +1,12 @@
+[package]
+name = "wlx_scene"
+description = "The display's reader of the rig service's layout message (wl_xcon/display.py): the setup and the screen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+wlx_shm = { path = "../shm" }
+serde.workspace = true
+rmp-serde.workspace = true

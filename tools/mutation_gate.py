@@ -16,6 +16,14 @@ module was kept whole and the modules balanced by function count, which left
 `serve` (60 functions) alone on one machine for 2h42m of a push's gate (run
 36737681413, read 2026-09-30) however many machines there were. See `shard_plan`.
 
+**The nightly cuts by time (`--by-time`, since 2026-12-02; XC-500).** Equal counts
+stopped being equal work: build E's sweep 46424030115 gave shard 4 (57 `check`
+functions) 10.0 map-runs of mutants and shard 18 (57 functions) 0.3, and its next,
+46622835141, cancelled shard 4 at six hours twice. Each function now weighs what its
+mutant took in full sweeps' logs (`SWEEP_WEIGHTS`, written by `tools/sweep_weights.py`),
+and the same contiguous order is cut where the weight, not the count, reaches each
+shard's share. Every by-time shard builds its map, whatever its count (`run`).
+
 **A new module cannot silently escape the gate.** Every file in `wl_xcon/`
 must appear in `RETURNS` or in `EXEMPT` with a reason, and this script fails if one
 does not. That is the actual hazard here -- `findings.py` was added earlier today and
@@ -51,9 +59,13 @@ baseline and restored suite (`run`).
 from __future__ import annotations
 
 import argparse
+import bisect
 import functools
 import importlib.util
+import json
+import math
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -120,6 +132,12 @@ RETURNS: dict[str, str] = {
     "colordef": "None",
     "declarations": "None",
     "variation": "None",
+    # Build E: the display's shared-memory region (ADR-0013). Its tests need Linux and the built
+    # display/ binaries, so the mutation jobs build them and set WLX_REQUIRE_DISPLAY=protocol.
+    "shm": "None",
+    # Build E: what crosses to the display (the layout message, the setup, the live numbers). Its
+    # Rust reader's tests are `display` tests; its own run everywhere.
+    "display": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,
@@ -157,6 +175,14 @@ GLOBAL = (
 #: mutant, so it pays from roughly 15 functions. The first nightly under the CI-time
 #: build measures both sides, and this is tuned from what it reads.
 MAP_FROM = 15
+
+#: **What `--by-time` cuts by** (XC-500): each function's mutant measured in *map-runs*,
+#: its seconds in a full sweep's log over the seconds that shard's map took, so a function
+#: weighs the same whichever of GitHub's runners measured it. `tools/sweep_weights.py`
+#: writes it from full sweeps' logs; refreshing it means a new dated file and this line.
+SWEEP_WEIGHTS = (
+    ROOT / "docs" / "measurements" / "github-actions" / "2026-12-02-sweep-weights" / "weights.json"
+)
 
 
 def declared_modules() -> set[str]:
@@ -291,9 +317,16 @@ def _chunk(total: int, k: int, n: int) -> tuple[int, int]:
 
 
 def shard_plan(
-    modules: list[str], k: int, n: int, functions: dict[str, list[str]] | None = None
+    modules: list[str],
+    k: int,
+    n: int,
+    functions: dict[str, list[str]] | None = None,
+    weights: dict[str, float] | None = None,
 ) -> list[tuple[str, list[str]]]:
     """Shard `k` of `n`: `[(module, [function, ...]), ...]`, in `shard_targets` order.
+
+    Given `weights` (`load_weights`; `--by-time`), the chunks hold near-equal weight
+    instead of near-equal counts (`_weighted_chunk`), in the same order and as contiguous.
 
     **Split by function, not by module (PI, 2026-09-30; the module docstring says
     why).** A module is cut wherever its chunk ends, and each machine runs
@@ -309,7 +342,10 @@ def shard_plan(
     computes the same shards while seeing only its own `k`.
     """
     targets = shard_targets(modules, functions)
-    start, end = _chunk(len(targets), k, n)
+    if weights is None:
+        start, end = _chunk(len(targets), k, n)
+    else:
+        start, end = _weighted_chunk(target_weights(targets, weights), k, n)
     plan: list[tuple[str, list[str]]] = []
     for module, name in targets[start:end]:
         if plan and plan[-1][0] == module:
@@ -317,6 +353,52 @@ def shard_plan(
         else:
             plan.append((module, [name]))
     return plan
+
+
+def load_weights(path: Path = SWEEP_WEIGHTS) -> dict[str, float]:
+    """`{"module.function": map-runs}` from `path` (`SWEEP_WEIGHTS`), refusing a weight that
+    is negative or not a finite number: either would bend every boundary after it."""
+    weights = json.loads(path.read_text(encoding="utf-8"))["weights"]
+    for name, weight in weights.items():
+        if not isinstance(weight, (int, float)) or not math.isfinite(weight) or weight < 0:
+            raise SystemExit(f"{path}: {name} weighs {weight!r}, not a finite number >= 0")
+    return {name: float(weight) for name, weight in weights.items()}
+
+
+def target_weights(targets: list[tuple[str, str]], weights: dict[str, float]) -> list[float]:
+    """Each target's weight, in order: its own; for a function no sweep has weighed yet,
+    its module's median; for a module none has, the median of every weight."""
+    by_module: dict[str, list[float]] = {}
+    for name, weight in weights.items():
+        by_module.setdefault(name.split(".", 1)[0], []).append(weight)
+    medians = {module: statistics.median(each) for module, each in by_module.items()}
+    overall = statistics.median(weights.values()) if weights else 1.0
+    return [
+        weights.get(f"{module}.{name}", medians.get(module, overall))
+        for module, name in targets
+    ]
+
+
+def _weighted_chunk(weights: list[float], k: int, n: int) -> tuple[int, int]:
+    """`[start, end)` of the `k`-th (1-based) of `n` contiguous chunks of near-equal weight.
+
+    A target belongs to the chunk its weight's midpoint falls in, the whole weight cut at
+    `n` equal marks, so no chunk is more than one target's weight off its share. Every
+    target lands in exactly one chunk, in order. Weighing nothing, it is `_chunk`.
+    """
+    total = sum(weights)
+    if total <= 0:
+        return _chunk(len(weights), k, n)
+    middles = []
+    before = 0.0
+    for weight in weights:
+        middles.append(before + weight / 2)
+        before += weight
+
+    def mark(j: int) -> int:
+        return len(weights) if j >= n else bisect.bisect_left(middles, j * total / n)
+
+    return mark(k - 1), mark(k)
 
 
 def parse_shard(value: str) -> tuple[int, int]:
@@ -364,20 +446,22 @@ def function_count(plan: list[tuple[str, list[str] | None]]) -> int:
     )
 
 
-def _way(count: int, *, dry: bool = False) -> str:
+def _way(count: int, *, dry: bool = False, map_from: int = MAP_FROM) -> str:
     """The line saying whether a job of `count` functions builds a map: printed before
     the build, so it says `building`, and `mutate.py --build-map` then prints its own
-    `map:` line with what it built and its time; a dry run says `would build`."""
-    if count >= MAP_FROM:
+    `map:` line with what it built and its time; a dry run says `would build`. A shard cut
+    by time builds one at any count (`map_from` 1; `run` says why)."""
+    if count >= map_from:
         verb = "would build" if dry else "building"
-        return f"map: {verb} for {count} function(s) (MAP_FROM = {MAP_FROM})"
+        why = f"MAP_FROM = {MAP_FROM}" if map_from == MAP_FROM else "cut by time"
+        return f"map: {verb} for {count} function(s) ({why})"
     return (
         f"no map: {count} function(s), under MAP_FROM = {MAP_FROM}; "
         f"each module runs its own baseline and restored suite"
     )
 
 
-def run(plan: list[tuple[str, list[str] | None]]) -> int:
+def run(plan: list[tuple[str, list[str] | None]], *, map_from: int = MAP_FROM) -> int:
     """One `mutate.py --all` per module, in order: the whole module when its entry
     is `None`, and `--only` its part of the module when a shard cut it.
 
@@ -387,10 +471,14 @@ def run(plan: list[tuple[str, list[str] | None]]) -> int:
     outside the repository so it is no part of the tree it describes, and is removed
     however the job ends. A map that cannot be built fails the job before any
     module runs. Under `MAP_FROM` the commands are exactly those before the map.
+
+    `map_from` is 1 for a shard cut by time (`--by-time`): such a cut can make a shard of a
+    few heavy functions, each weighed running its mapped selection, and unmapped each would
+    run the whole suite instead.
     """
     count = function_count(plan)
-    print(f"\n{_way(count)}", flush=True)
-    if count < MAP_FROM:
+    print(f"\n{_way(count, map_from=map_from)}", flush=True)
+    if count < map_from:
         return _sweep(plan, None)
     scratch = tempfile.mkdtemp(prefix="wlx-mutation-map-")
     try:
@@ -475,8 +563,18 @@ def main() -> int:
             "shard_plan)"
         ),
     )
+    parser.add_argument(
+        "--by-time",
+        action="store_true",
+        help=(
+            "with --shard: chunks of near-equal measured time, not count (SWEEP_WEIGHTS; "
+            "the nightly), each building its map"
+        ),
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
+    if args.by_time and not args.shard:
+        parser.error("--by-time cuts --shard's chunks; give --shard K/N as well")
 
     missing = undeclared()
     if missing:
@@ -522,13 +620,26 @@ def main() -> int:
                 f"does not parse). Fix it, or move it to EXEMPT with a reason."
             )
             return 1
-        total = len(shard_targets(modules, functions))
-        chosen = shard_plan(modules, k, n, functions)
+        targets = shard_targets(modules, functions)
+        total = len(targets)
+        weights = load_weights() if args.by_time else None
+        chosen = shard_plan(modules, k, n, functions, weights)
         count = sum(len(names) for _, names in chosen)
         print(
             f"  shard {k}/{n}: {count} of {total} function(s), in {len(chosen)} "
             f"module(s) -- contiguous by module name, then by function"
         )
+        if weights is not None:
+            # What the cut expects, so a log can be held to it: each map-run is this job's
+            # own map's seconds (`SWEEP_WEIGHTS`).
+            each = dict(zip(targets, target_weights(targets, weights)))
+            mine = sum(each[(module, name)] for module, names in chosen for name in names)
+            unweighed = sum(f"{module}.{name}" not in weights for module, name in targets)
+            print(
+                f"  cut by time: {mine:.2f} of {sum(each.values()):.2f} map-runs of mutants "
+                f"({SWEEP_WEIGHTS.relative_to(ROOT)}); {unweighed} function(s) not in it "
+                f"weighed at their module's median"
+            )
         for module, names in chosen:
             print(f"    {module} ({len(names)}): {', '.join(names)}")
         if not chosen:
@@ -542,11 +653,12 @@ def main() -> int:
     if not modules:
         print("  nothing this change could have affected; the nightly sweep covers the rest")
         return 0
+    map_from = 1 if args.by_time else MAP_FROM
     if args.dry_run:
         # `run`'s own line, so a dry run says whether the job would build a map.
-        print(f"  {_way(function_count(plan), dry=True)}")
+        print(f"  {_way(function_count(plan), dry=True, map_from=map_from)}")
         return 0
-    return run(plan)
+    return run(plan, map_from=map_from)
 
 
 if __name__ == "__main__":

@@ -372,18 +372,18 @@ def readings(
             *refused,
         ]
         if frame.stranded:
-            rows.append(
-                (
-                    "stranded",
-                    "Stranded",
-                    " · ".join(
-                        f"{found.session_id} · {found.subject or 'record unreadable'} · "
-                        + ("demo · " if found.demo_folder else "")
-                        + "return not recorded"
-                        for found in frame.stranded
-                    ),
-                )
-            )
+            # Each animal by its ID, as `subject` names it, and "demo" for every demo, one under
+            # a rig's `--root` (`demo`) as one in its demo folder (`demo_folder`): the PI,
+            # 2026-11-29, "Use the ID, mark demos" (XC-564). A demo keeps its folder's spelling,
+            # `REFERENCE`: the test monkey is no animal of wl.works' and has no ID (the PI's
+            # approval of the rig readings merge, 2026-11-29).
+            def named(found: Stranded) -> str:
+                demo = found.demo_folder or found.demo
+                who = found.subject if demo else _names.animal_id(found.subject)
+                return (f"{found.session_id} · {who or 'record unreadable'} · "
+                        + ("demo · " if demo else "") + "return not recorded")
+
+            rows.append(("stranded", "Stranded", " · ".join(map(named, frame.stranded))))
         first = _stranded_first(frame)
         if first is not None:
             # Q1 (the PI, 2026-11-21): the animal and its departure, and no `session`, so

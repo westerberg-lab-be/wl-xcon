@@ -1,6 +1,6 @@
 # Where this build is
 
-**Last updated 2026-11-29**, at the commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page
+**Last updated 2026-12-03**, at the commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page
 is the current state only, and stays one page** (the PI, 2026-11-07, after a whole-project audit). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`, unchanged: read one
 there only when this page or a backlog line sends you to it. A session ends by updating this page (CLAUDE.md).
@@ -19,7 +19,7 @@ from then). **Hardware verified: none.**
 |---|---|
 | DIO out | `dio.py`: the card's protocol, `Simulated` and `Absent` (refuses); no driver until the card is on the bench (pitfall P10). |
 | Gaze in | UDP ingest, replay, calibration and online saccade detection (version 11, in step with wl-preproc's), no hardware. |
-| Frame on screen | **Built on the `build-e` branch, unmerged**: the display process, its 120 Hz proof passed on wh-dws0's G8 with the GPU clocks locked (`docs/measurements/wh-dws0/2026-11-24-display-proof/` on that branch). |
+| Frame on screen | **Built (build E, merged 2026-12-03)**: the display process (`display/`, Rust + Vulkan; `wlx display`), its 120 Hz proof passed on wh-dws0's G8 with the GPU clocks locked (`docs/measurements/wh-dws0/2026-11-24-display-proof/`); to repeat on the PG32UCDM3 at purchase (XC-588). |
 | Reward out | End to end to a simulated pump, the day's total and its floor accounted; no pump calibration until the rig. |
 
 **The session number** comes from the sync box (wl-sync's `/session` routes, since 2026-10-19); the PI, 2026-11-07:
@@ -27,7 +27,25 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 
 ## Where the branches are
 **The repositories moved** to the `westerberg-lab-be` organization on 2026-11-21 (`f637bc99`; old URLs redirect).
-- **`main` is rig readings' merge** (this page's commit), on the PI's "Merge it" (2026-11-29): each animal has an ID
+- **`main` is build E's merge** (this page's commit), on the PI's "Merge it" (2026-12-03): the display process, its
+  fault path (a dead display pauses the session as the rig, `{"kind":"system","name":"display"}`, and resumes it; the
+  PI's ten welfare items approved 2026-11-24, the `_hold` docstring corrected), telemetry schema 25, the mutation
+  harness's memory cap (a runaway mutant is caught, P37) and the nightly cut by measured time (XC-500 closed). Evidence:
+  full sweep 46907918253 on `6d69d3bb`, 36 of 36 jobs read clean (1.8-3.1 h each); push CI clean; wh-dws0's display
+  tests 179 passed; welfare diff: only `taskd.Session._hold` DIFFERS, approved.
+  Before it, **the 32-inch display's merge** (`13822ba5`, "Merge it", 2026-12-02): the rig
+  display is the ASUS PG32UCDM3 (31.5" tandem QD-OLED, DP 2.1a UHBR20) at 57 cm in both setups (the PI, "32 aus",
+  "57 cm"); S0, the decisions, the optics drawing, the direct-view geometry and `tasks/rig.py` follow; open at
+  acceptance: 10-bit, whether pixel shift, the proximity sensor and pixel cleaning can be turned off, the stereoscope's
+  194 x 172 mm mirror (XC-588: repeat the 120 Hz proof on it). Push CI 46781778058 on `11ade420` clean.
+  Before it, **the ring-light and stranded-line merge** (`02ad4b34`, "Merge it", 2026-12-02):
+  a ring or bar drawn in a color set's light writes `light_xy` and `light_xyz_cd_m2` (XC-565); `/health`'s stranded
+  line names the animal's ID, keeps `REFERENCE` for the demo monkey and marks every demo (XC-564). Push CI
+  46767150789 on `9a6c1c42` clean.
+  Before it, **light-xyz's merge** (`d05b736e`, "Merge it now", 2026-11-29): every trial line's
+  `stimuli[]` and `objects[]` entry writing `light_xy` also writes `light_xyz_cd_m2`, the CIE XYZ the rig drew it with
+  (XC-562, wl-preproc's ask; a ring's light since XC-565). Push CI 46269179805 on `6ecfdff7` clean.
+  Before it, **rig readings' merge** (`c418b8db`, "Merge it", 2026-11-29): each animal has an ID
   (at most 8 lowercase, element-animal's `subject`) and a Nickname; the New session dialog offers animals as radios;
   `/health` publishes the session, ID, kind, task and `out_since` for wl.works (telemetry schema 24). The PI approved
   `out_since` as built (welfare item 1, 2026-11-29). Evidence: push CI 46157643501 on `365bf3ea`, tests and its 12
@@ -52,14 +70,11 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 - **Built, unmerged, local, each already up to date with `293a66e1`** (merged 2026-11-24, each behind a full suite;
   ledgers in each worktree's `.superpowers/sdd/`). Each merges this main in, is pushed for CI, and merges on the PI's
   yes by name:
-  - **`build-e`** (the display process; `77f030f8`): complete. 120 Hz proof passed, the fallback seen on screen,
-    the PI's welfare approval of its ten items (2026-11-24; the `_hold` docstring corrected, no code changed). At
-    its merge: the renumbers its `fix-report.md` lists, and wl-preproc pulled to `b75cc85` first.
   - **`drawings`** (the setting drawings; spec `docs/superpowers/specs/2026-11-20-setting-drawings-design.md` and
     plan on the branch): 15 tasks built, whole-build review APPROVE WITH FIXES, its fix wave running (the PI
     2026-11-25: the rig's draft check is made fast or turned off, never delaying a Stop or reward while paused).
-  - **Numbers taken twice**: main now holds `link.SCHEMA` 24, so build-e and drawings each take the next free
-    number at their merge; pitfall and backlog numbers likewise renumber past what main holds.
+  - **Numbers taken twice**: main now holds `link.SCHEMA` 25, so drawings takes 26 at its merge; pitfall and
+    backlog numbers likewise renumber past what main holds.
 
 ## What exists
 - **Tasks**: the task object and its load check (`task.py`, `check.py`), engine builds A1 to C3; five reference
@@ -83,8 +98,7 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 
 ## What is next (the PI, 2026-11-07 to 2026-11-21)
 In order:
-1. **The merges**, each on his yes by name after clean CI: build-e,
-   then the drawings once its fix wave and re-review are done and he has tried it.
+1. **The merges**, each on his yes by name after clean CI: the drawings once its fix wave and re-review are done and he has tried it.
 2. **Lab time: XC-391, XC-392, XC-393** (design approved, `.superpowers/brainstorm/lab-time-draft.md` in the main
    checkout).
 3. **The XC-505 warning**'s follow-ups, if any, after its merge.

@@ -1,0 +1,21 @@
+[package]
+name = "wlx-display"
+description = "The program that owns the animal's screen and draws it (build E): direct, window, list and offscreen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "wlx-display"
+path = "src/main.rs"
+
+[dependencies]
+wlx_scene = { path = "../scene" }
+wlx_gpu = { path = "../gpu" }
+wlx_shm = { path = "../shm" }
+ash.workspace = true
+libc.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+winit.workspace = true

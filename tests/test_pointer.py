@@ -74,7 +74,7 @@ from wl_xcon.task import (
 from wl_xcon.taskd import Session, SessionSpec
 from wl_xcon.welfare import Deployment, Simulated as Pump
 
-#: The session's frame period, `service.FRAME_PERIOD`'s: 240 Hz.
+#: The session's frame period: the rig file's 240 Hz (`tasks/rig.py`, `display.NoOp.at`).
 FRAME = 1 / 240
 #: Where the injected clock starts: anywhere but zero, so a pace that never reads it is caught.
 T0 = 100.0

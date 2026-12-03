@@ -50,14 +50,19 @@ it" of 2026-11-14: a state waiting on a saccade that a trial can enter before th
 detector's per-trial warm-up is over, at load and at the values set, a live change's included)
 and, for a value outside its declared range at a run's start or live, `outside-range` and, for a
 wait longer than any the task declares, `longer-than-declared`, by his answer of 2026-10-12);
-today's pre-flight unknowns, the pump calibration and the eye tracker (S9a §10); and the animal's
-names (the rig readings design §4; the PI, 2026-11-21, REC-29): a folder that gives no animal ID
-(`animal ID`), two folders under `--subjects` that give one (`animal ID shared`), and a Nickname
-file that is not used (`nickname not used`), each asked with a session's first run, never for a
-demo or the test monkey `REFERENCE`. **What
-later builds add**, each waiting on the build named: dithering and a timing record older than a
-graphics change (E, V1); a pattern near the pixel limit, and a screen, mode or care-feature
-mismatch (E); frame-clock faults (E, F); a lossy image (A4).
+today's pre-flight unknowns, the pump calibration and the eye tracker (S9a §10); since build E's
+Task 7, **the display's mode** against the rig file's (`of_display`): a mismatch in resolution,
+refresh, bit depth or panel identity, variable refresh on or not known, an output with no 10-bit
+format drawn dithered to 8 bits (`display-dithered`, `of_dither`, Task 4's), no present timing, an
+output table not checked, a graphics no timing record (V1) has validated, each accepted in every
+kind, and the development window, accepted in none (the plan's Call 8); and the animal's names (the
+rig readings design §4; the PI, 2026-11-21, REC-29): a folder that gives no animal ID (`animal
+ID`), two folders under `--subjects` that give one (`animal ID shared`), and a Nickname file that
+is not used (`nickname not used`), each asked with a session's first run, never for a demo or the
+test monkey `REFERENCE`. **What later builds add**, each waiting on the build named: a timing
+record older than a graphics change (V1, which `display-timing-unvalidated` stands for until it
+exists); a pattern near the pixel limit and a care-feature mismatch (E); frame-clock faults (E,
+F); a lossy image (A4).
 
 **Not built: a warning appearing during a run outside its kinds** (spec §19.3's pause at the
 next trial). Nothing in this build can: the calibration is loaded once, as `wlx taskd` starts;
@@ -69,7 +74,9 @@ for a wait longer than any the task declares, and each warning the task's checks
 to it and not as declared (`overlapping-windows`, `crowded-array`, `unrealizable-color`,
 `wrong-setup` and the rest, each prefixed "with 'x' at v, outside its declared range"); one its
 session's kind does not accept refuses the value instead (`taskd.Session._beyond_range`).
-XC-276 waits on build E, the first that can.
+Build E adds none that can (a display's mode is checked as a session opens, and a display back in
+another mode keeps the session paused); XC-276 is open, and build E's pause by the rig at a
+boundary (`taskd.SYSTEM_DISPLAY`) is the pause it can follow.
 """
 
 from __future__ import annotations
@@ -82,6 +89,7 @@ from datetime import date
 
 from wl_xcon import animals as _animals
 from wl_xcon import link as _link
+from wl_xcon.display import NO_DISPLAY, Mode, drawn_pixels, scaled_patch
 from wl_xcon.findings import SESSION_KINDS, kind_named
 from wl_xcon.geometry import Rig, SubjectSettings
 from wl_xcon.photometry import SRGB_WHITE_CD_M2, Calibration
@@ -100,6 +108,26 @@ HALF_IPD_OUTSIDE = "half-IPD outside the optics"
 SETTINGS_NOT_READ = "settings not read"
 #: A pause the allocation cannot mark (`taskd.Session._pause`; the PI, 2026-10-11, XC-352's D5).
 PAUSE_UNMARKED = "pause unmarked"
+#: An output with no 10-bit format, drawn dithered to 8 bits (`of_dither`; build E's design §5.4).
+DITHERED = "display-dithered"
+#: The display's mode against the rig file's (`of_display`; build E's Task 7).
+MODE_MISMATCH = "display-mode-mismatch"
+VARIABLE_REFRESH = "display-variable-refresh"
+NO_PRESENT_TIMING = "display-no-present-timing"
+OUTPUT_TABLE_UNCHECKED = "display-output-table-unchecked"
+TIMING_UNVALIDATED = "display-timing-unvalidated"
+DEVELOPMENT = "display-development"
+#: **A session that is no demo on the no-op display** (`of_display`'s `demo`; build E's Task 7's
+#: concern 2): `wlx taskd --display noop`, its default, paces at the rig file's rate and shows the
+#: animal nothing. A warning in every kind (the PI's "warnings over refusals").
+DISPLAY_NONE = "display-none"
+#: **How far a reported refresh may be from the rig file's and still be its rate**, as a share of
+#: the rig's (the plan's Review Focus 4): 0.01%. Above the rounding a report carries (a millihertz
+#: is 0.0008% of 120 Hz), so 119.999 Hz is 120 Hz's; well below the 0.1% of a 1000/1001 rate, so
+#: 119.88 Hz is not. The builder's engineering default (build E's Task 7; DISP-06's note), chosen,
+#: not measured. Either way the session runs at the reported rate.
+REFRESH_WITHIN = 1e-4
+
 #: An animal's names (`of_animal`; the rig readings design §4): a folder that gives no animal ID,
 #: two folders that give one, and a Nickname file there and not used.
 ANIMAL_ID = "animal ID"
@@ -303,6 +331,136 @@ def of_ignored_settings(path) -> list[Entry]:
     return [Entry(SETTINGS_NOT_READ, (
         f"--subject-settings {path} holds the stereoscope's half-IPD, and direct view reads "
         f"nothing from it, so this session ignores it"), SESSION_KINDS)]
+
+
+def of_dither(mode_format: str) -> list[Entry]:
+    """**The display draws in `mode_format`, an 8-bit format, because its output offers no 10-bit
+    one** (build E's design §5.4): each channel is dithered to 8 bits by a fixed 4 × 4 pattern, the
+    same every frame, and the light shown is the one `exact.dither` models, which the display's
+    codes are held to. **A warning in every kind** (warnings over refusals, the PI's rule of
+    2026-10-11): the light is still known pixel by pixel; it is the finest steps that change
+    (DISP-33). `mode_format` is the format the display reports in use, as it names it. Called by
+    `of_display`, for a mode the display reports dithered (build E's Task 7)."""
+    if not isinstance(mode_format, str) or not mode_format.strip():
+        raise ValueError(f"a display's format is named, not {mode_format!r}")
+    return [Entry(DITHERED, (
+        f"the display draws in {mode_format.strip()}, an 8-bit format, because its output offers no "
+        f"10-bit one: each channel is dithered to 8 bits by a fixed 4 × 4 ordered pattern, the same "
+        f"every frame, so a step finer than one 8-bit code is a mix of neighboring codes across "
+        f"pixels; the light shown is modeled by exact.dither, which the display's codes are held to "
+        f"(build E design §5.4, DISP-33)"), SESSION_KINDS)]
+
+
+def _hz(mhz: int | float) -> str:
+    return f"{mhz / 1000:g} Hz"
+
+
+def of_display(mode: Mode, rig: Rig, *, demo: bool = False) -> list[Entry]:
+    """**The display's mode as it reports it, against the rig file's** (build E's design §5.6: "a
+    mismatch is a warning", the PI, 2026-10-07), each a warning in every kind but the development
+    window's, which is accepted in none (the plan's Call 8; spec §11.4: it "serves simulations, demo
+    mode and tests only"). In order:
+
+    - `display-mode-mismatch`, one for each of the resolution, the refresh (beyond
+      `REFRESH_WITHIN`), the bit depth and, when the rig file names one, the panel's identity, its
+      sentence naming the rig file's and the reported; **the resolution's says the session draws at
+      the display's** (the PI's decision of 2026-11-24, "Draw at the display's"; `display.setup_for`),
+      every size the same in degrees and the patches the same on the panel;
+    - `display-variable-refresh`: variable refresh on, or not known;
+    - `display-dithered` (`of_dither`): an output with no 10-bit format, drawn dithered to 8 bits;
+    - `display-no-present-timing`: no first-pixel times (no `VK_EXT_present_timing`);
+    - `display-output-table-unchecked`: the card's output table not checked to be the identity;
+    - `display-timing-unvalidated`: no timing record (V1) for this graphics, always until V1 (spec
+      §11.7);
+    - `display-development`: the development window, not timing-valid.
+
+    **A no-op display** (`display.NoOp`: its GPU `display.NO_DISPLAY`) draws and presents nothing, so
+    only what it says of the panel's mode is held to the rig file (the mismatches and variable
+    refresh; none, for `NoOp.at(rig)`), never its timing, its output table or its graphics; **and
+    in a session that is no demo** (`demo` false) it is `display-none`, accepted in every kind:
+    the screen shows the animal nothing, which `wlx taskd --display process` would draw on (build
+    E's Task 7's concern 2: `--display noop` is `wlx taskd`'s default). A demo draws on its page,
+    so it is not said there. Pure: between runs, never in a frame."""
+    entries: list[Entry] = []
+
+    def mismatch(what: str, rigs: str, reported: str | None) -> None:
+        """`reported` None: the display reports none."""
+        report = (f"does not report its {what}" if reported is None
+                  else f"reports its {what} as {reported}")
+        entries.append(Entry(MODE_MISMATCH, (
+            f"the display {report}, and the rig file says "
+            f"{rigs}: the session runs in the mode the display reports, drawn and timed in it, "
+            f"so check the panel's mode or the rig file (build E design §5.6)"), SESSION_KINDS))
+
+    def counted(n: int, unit: str) -> str | None:
+        return f"{n} {unit}" if n > 0 else None
+
+    width, height = rig.pixels
+    if (mode.width_px, mode.height_px) != (width, height):
+        drawn = drawn_pixels(rig, mode)
+        if drawn == (width, height):
+            # None reported (a test peer's region): drawn at the rig file's pixels.
+            entries.append(Entry(MODE_MISMATCH, (
+                f"the display does not report its resolution, and the rig file says "
+                f"{width} × {height} px: the session draws at the rig file's, so check the panel's "
+                f"mode or the rig file (build E design §5.6)"), SESSION_KINDS))
+        else:
+            task = scaled_patch(rig.task_patch, rig.pixels, drawn)
+            flip = scaled_patch(rig.flip_patch, rig.pixels, drawn)
+            entries.append(Entry(MODE_MISMATCH, (
+                f"the display reports its resolution as {drawn[0]} × {drawn[1]} px, and the rig "
+                f"file says {width} × {height} px: the session draws at the display's. Sizes are "
+                f"worked out in degrees on the rig file's {rig.panel_width_cm:g} × "
+                f"{rig.panel_height_cm:g} cm panel, so each stimulus keeps its size in degrees (its "
+                f"pixels scale with the display's), and the light-sensor patches keep their size on "
+                f"the panel (now {task.width_px} × {task.height_px} and {flip.width_px} × "
+                f"{flip.height_px} px); check the panel's mode or the rig file (build E design "
+                f"§5.6)"), SESSION_KINDS))
+    rig_mhz = rig.refresh_hz * 1000
+    if abs(mode.refresh_mhz - rig_mhz) > REFRESH_WITHIN * rig_mhz:
+        mismatch("refresh", _hz(rig_mhz), _hz(mode.refresh_mhz))
+    if mode.bits != rig.bit_depth:
+        mismatch("bit depth", f"{rig.bit_depth} bits a channel", counted(mode.bits, "bits a channel"))
+    if rig.panel_identity is not None and mode.panel != rig.panel_identity:
+        mismatch("panel identity", repr(rig.panel_identity),
+                 "none" if mode.panel is None else repr(mode.panel))
+    if mode.variable_refresh is not False:
+        said = "on" if mode.variable_refresh else "not known to be off"
+        entries.append(Entry(VARIABLE_REFRESH, (
+            f"the display reports variable refresh {said}: a panel that varies its refresh shows "
+            f"each frame when it is ready rather than at a fixed period, so the frame clock the "
+            f"session is timed by may not be the panel's; turn it off in the panel's settings "
+            f"(build E design §5.6)"), SESSION_KINDS))
+    if mode.gpu == NO_DISPLAY:
+        if not demo:
+            entries.append(Entry(DISPLAY_NONE, (
+                "no display: the screen shows the animal nothing, each trial paced at the rig "
+                "file's refresh alone; run wlx taskd --display process to draw on it"),
+                SESSION_KINDS))
+        return entries
+    if mode.dithered:
+        entries += of_dither(mode.format)
+    if not mode.present_timing:
+        entries.append(Entry(NO_PRESENT_TIMING, (
+            "the display has no present timing (VK_EXT_present_timing), so it paces by the vblank "
+            "counter or, on an output without one, by the clock, and records no first-pixel time "
+            "for any refresh: when each frame reached the panel is the driver's count, or the "
+            "clock's, not a timestamp (build E design §5.3)"), SESSION_KINDS))
+    if mode.output_table != "identity":
+        entries.append(Entry(OUTPUT_TABLE_UNCHECKED, (
+            f"the card's output table is {mode.output_table}, not checked to be the identity: a "
+            f"table that is not would change every level the calibration maps between the GPU's "
+            f"codes and the panel's light (build E design §5.4)"), SESSION_KINDS))
+    entries.append(Entry(TIMING_UNVALIDATED, (
+        f"no timing record (V1) exists for this graphics, {mode.gpu} with driver {mode.driver}: "
+        f"its frame timing is the driver's own report, unvalidated against light until V1 measures "
+        f"it (engine spec §11.7)"), SESSION_KINDS))
+    if mode.development:
+        entries.append(Entry(DEVELOPMENT, (
+            "the display is the development window, labeled on screen \"development: not "
+            "timing-valid\": it serves simulations, demo mode and tests only, so no session kind "
+            "accepts it (engine spec §11.4)"), ()))
+    return entries
 
 
 #: What an `animal ID` warning asks for, said once, in each of its sentences.

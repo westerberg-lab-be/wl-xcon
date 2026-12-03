@@ -785,7 +785,8 @@ def test_the_readings_say_no_session_is_open_and_which_animal_is_stranded(zone):
 
     assert "session" not in rows
     assert rows["state"] == "idle · no session open · an animal's return is not recorded"
-    assert rows["stranded"] == "2027-01-13_01 · B(lt) · return not recorded"
+    # By the ID, as `subject` (XC-564; the PI, 2026-11-29, "Use the ID, mark demos").
+    assert rows["stranded"] == "2027-01-13_01 · b(lt) · return not recorded"
     assert (rows["subject"], rows["out_since"]) == ("b(lt)", "1970-01-01T01:00:01+01:00")
 
 
@@ -812,7 +813,7 @@ def test_a_rigs_stranded_demo_is_said_as_a_demos_and_degrades_nothing():
         "idle · no session open · an animal's return is not recorded"
     )
     assert rows(beside)["stranded"]["value"] == (
-        "2027-01-13_01 · B · return not recorded · "
+        "2027-01-13_01 · b · return not recorded · "
         "demo-20261114-101010 · REFERENCE · demo · return not recorded"
     )
     refused = rows(alone, REFUSED)
@@ -1006,7 +1007,36 @@ def test_a_stranded_animal_is_published_by_its_id_and_departure_and_nothing_atta
     assert not {"session", "session_kind", "task"} & set(values)
     assert body["verdict"] == "degraded"
     assert [r["key"] for r in body["readings"] if r["featured"]] == ["stranded"]
-    assert values["stranded"] == "2027-01-14_01 · Ziggy · return not recorded"
+    assert values["stranded"] == "2027-01-14_01 · ziggy · return not recorded"
+
+
+def test_the_stranded_line_names_the_animal_by_its_id_and_marks_a_demo():
+    """XC-564, the PI's answer of 2026-11-29, "Use the ID, mark demos": the `stranded` display
+    reading names each animal by its ID (`animals.animal_id`), as `subject` does beside it, never
+    its folder's spelling (`Ziggy`), and **says "demo" for every demo**: one stranded under a rig's
+    `--root` (`Stranded.demo`) as one in its demo folder (`demo_folder`), once for one that is
+    both. **A demo keeps its folder's spelling, `REFERENCE`**: the test monkey is no animal of
+    wl.works' and has no ID (the PI's approval of the rig readings merge, 2026-11-29). The ordinary
+    case is unchanged: an animal whose folder is its ID, and a record that cannot be read."""
+
+    def line(*found):
+        return _keys(_body(idle(stranded=found)))["stranded"]
+
+    assert line(Stranded("2027-01-14_01", "Ziggy", LEFT)) == (
+        "2027-01-14_01 · ziggy · return not recorded")
+    assert line(Stranded("2027-01-14_01", "Ziggy", LEFT))[len("2027-01-14_01 · "):].startswith(
+        _keys(_body(idle(stranded=(Stranded("2027-01-14_01", "Ziggy", LEFT),))))["subject"])
+    assert line(Stranded("demo-20270114-0900", "REFERENCE", LEFT, demo=True)) == (
+        "demo-20270114-0900 · REFERENCE · demo · return not recorded")
+    assert line(Stranded("demo-20270114-0900", "REFERENCE", LEFT, demo=True,
+                         demo_folder=True)) == (
+        "demo-20270114-0900 · REFERENCE · demo · return not recorded")
+    assert line(Stranded("demo-20270114-0800", "REFERENCE", LEFT, demo_folder=True)) == (
+        "demo-20270114-0800 · REFERENCE · demo · return not recorded")
+    assert line(Stranded("2027-01-14_02", "nala", LEFT)) == (
+        "2027-01-14_02 · nala · return not recorded")
+    assert line(Stranded("2027-01-14_03", "", None)) == (
+        "2027-01-14_03 · record unreadable · return not recorded")
 
 
 def test_of_two_stranded_animals_the_first_to_leave_is_published():

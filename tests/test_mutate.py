@@ -19,8 +19,8 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
-from types import SimpleNamespace
 from typing import NamedTuple
 
 import pytest
@@ -1012,6 +1012,18 @@ def test_the_progress_plugin_writes_only_when_its_variable_names_a_file(tmp_path
 _UNMUTATED = "def covered():\n    return [1]\n"
 
 
+def _answered_by(run):
+    """`mutate_tool._execute`, the one place a suite's process starts, answered by `run`: a
+    stand-in for `subprocess.run` that returns a `CompletedProcess`, so a test reads the
+    command pytest is given, and the module as it was on disk while that command ran."""
+
+    def execute(command, *, cwd, env, timeout):
+        done = run(command, cwd=cwd, env=env, timeout=timeout, capture_output=True, text=True)
+        return mutate_tool.Ended(done.stdout, done.returncode, "")
+
+    return execute
+
+
 def test_only_a_mutants_suite_is_stopped_at_its_third_failure(monkeypatch, tmp_path, capsys):
     """`--maxfail=3` on the mutant's run and on neither unmutated one. Those two are
     there to show the whole suite passing, and a red one names every test that
@@ -1036,11 +1048,7 @@ def test_only_a_mutants_suite_is_stopped_at_its_third_failure(monkeypatch, tmp_p
         stdout = "1 failed in 0.01s\n" if mutated else "1 passed in 0.01s\n"
         return subprocess.CompletedProcess(command, int(mutated), stdout=stdout, stderr="")
 
-    monkeypatch.setattr(
-        mutate_tool,
-        "subprocess",
-        SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired),
-    )
+    monkeypatch.setattr(mutate_tool, "_execute", _answered_by(run))
     monkeypatch.setattr("sys.argv", ["mutate.py", str(target), "covered"])
 
     assert mutate_tool.main() == 0
@@ -1951,11 +1959,7 @@ def test_every_suite_run_of_a_selected_mutant_carries_the_progress_file_and_the_
         )
         return subprocess.CompletedProcess(command, 1, stdout=stdout, stderr="")
 
-    monkeypatch.setattr(
-        mutate_tool,
-        "subprocess",
-        SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired),
-    )
+    monkeypatch.setattr(mutate_tool, "_execute", _answered_by(run))
     tally = mutate_tool.Tally()
 
     caught, text = mutate_tool.mutate(
@@ -1998,17 +2002,13 @@ def test_a_65_kb_id_reaches_the_plugin_by_file_not_argv(monkeypatch, tmp_path):
     )
     big = f"test_big.py::test_big[{'x' * 65537}]"
     argv = []
-    real_run = subprocess.run
+    real_execute = mutate_tool._execute
 
     def recording(command, **kwargs):
         argv.append(list(command))
-        return real_run(command, **kwargs)
+        return real_execute(command, **kwargs)
 
-    monkeypatch.setattr(
-        mutate_tool,
-        "subprocess",
-        SimpleNamespace(run=recording, TimeoutExpired=subprocess.TimeoutExpired),
-    )
+    monkeypatch.setattr(mutate_tool, "_execute", recording)
 
     caught, text = mutate_tool.mutate(toy.target, "covered", "[]", limit=60, of=1, selection=(big,))
 
@@ -2400,3 +2400,180 @@ def test_restored_runs_one_unmutated_suite_and_fails_on_red(monkeypatch, capsys,
     assert "restored: 10 passed" in printed if green else "restored: 1 failed" in printed, printed
     if not green:
         assert "FAILED tests/test_x.py::test_y - boom" in printed, printed
+
+
+# ---------------------------------------------------------------------------
+# A suite that runs away (build E's lost runners, 2026-11-29 to 2026-12-01; `MEMORY_FRACTION`).
+# Two mutants held a simulated session paused with nothing to end it, its loop appending a
+# frame each pass, and the runner died before the time limit, with no verdict. A run is now
+# killed, with everything it started, once its processes hold the cap together, and a mutant's
+# run that ran away is caught, saying so. These toys run under `_TOY_CAP`; each hoard stops by
+# itself at `_HOARD_CHUNKS` x 4 MB, so a harness that failed to stop one fails its test, as a
+# survivor, and never takes the machine.
+# ---------------------------------------------------------------------------
+
+_TOY_CAP = 160 * 2**20
+_TOY_SAMPLE = 0.1
+_HOARD_CHUNKS = 120
+
+_HOARD = (
+    "import time\n"
+    "def hoard():\n"
+    "    kept = []\n"
+    f"    for _ in range({_HOARD_CHUNKS}):\n"
+    "        kept.append(b'x' * (4 << 20))\n"
+    "        time.sleep(0.03)\n"
+)
+
+#: Hoards only under the mutation, in pytest's own process.
+_HOARDS = (
+    "from toy_target import covered\n"
+    + _HOARD
+    + "def test_hoards():\n"
+    "    if covered() != [1]:\n"
+    "        hoard()\n"
+)
+
+#: Hoards only under the mutation, in a child it starts in a session of its own, so neither
+#: pytest's process nor its process group holds the memory; the child then holds it for 30 s,
+#: so a child the harness left running is still there to be seen.
+_CHILD_HOARDS = (
+    "import subprocess, sys\n"
+    "from toy_target import covered\n"
+    f"HOARD = {_HOARD + 'hoard()' + chr(10) + 'time.sleep(30)' + chr(10)!r}\n"
+    "def test_child_hoards():\n"
+    "    if covered() == [1]:\n"
+    "        return\n"
+    "    child = subprocess.Popen([sys.executable, '-c', HOARD], start_new_session=True)\n"
+    "    open('child.pid', 'w').write(str(child.pid))\n"
+    "    child.wait(timeout=20)\n"
+)
+
+
+@pytest.fixture
+def capped(monkeypatch):
+    """The toy cap, read every `_TOY_SAMPLE` seconds."""
+    monkeypatch.setattr(mutate_tool, "_memory_cap", lambda: _TOY_CAP)
+    monkeypatch.setattr(mutate_tool, "SAMPLE_SECONDS", _TOY_SAMPLE)
+
+
+def _gone(pid: int, within: float = 10.0) -> bool:
+    """Whether process `pid` has ended (and been reaped) within `within` seconds."""
+    deadline = time.monotonic() + within
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.1)
+    return False
+
+
+def test_a_mutant_whose_suite_runs_away_is_caught_saying_so_long_before_its_limit(
+    monkeypatch, tmp_path, capped
+):
+    """The full run (no map): killed at the cap, not the limit, and caught, naming the test it
+    was running -- the line `main` prints as `caught`."""
+    toy = _toy_selected(monkeypatch, tmp_path, {"test_hoards.py": _HOARDS})
+
+    caught, text = mutate_tool.mutate(toy.target, "covered", "[]", limit=60, of=1)
+
+    assert toy.calls == [{"timeout": 60, "maxfail": 3}], toy.calls
+    assert caught is True, text
+    assert text.startswith("the suite failed: the mutant ran away -- ran away after "), text
+    assert f"over its cap of {_TOY_CAP // 2**20} MB" in text, text
+    assert "running test_hoards.py::test_hoards for " in text, text
+    (run,) = toy.runs
+    assert run.ran_away and not run.timed_out and not run.passed, run
+    assert run.peak > _TOY_CAP, run
+    assert run.seconds < 30, run
+    assert toy.target.read_text() == _UNMUTATED
+    assert not mutate_tool.SENTINEL.exists()
+
+
+def test_a_selected_run_that_runs_away_is_confirmed_unmutated_and_caught(
+    monkeypatch, tmp_path, capped
+):
+    """Under `--map`: the selected run runs away, its test, run again unmutated, passes under the
+    same cap, and the verdict is the selection's, with no full run."""
+    toy = _toy_selected(
+        monkeypatch, tmp_path, {"test_hoards.py": _HOARDS, "test_other.py": _BYSTANDER}
+    )
+    chosen = "test_hoards.py::test_hoards"
+
+    caught, text = mutate_tool.mutate(
+        toy.target, "covered", "[]", limit=60, of=2, selection=(chosen,)
+    )
+
+    assert caught is True, text
+    assert text.startswith("[selected 1 of 2] the suite failed: the mutant ran away"), text
+    assert len(toy.calls) == 2, toy.calls
+    picked, confirm = toy.runs
+    assert picked.ran_away and confirm.passed and confirm.ran == (chosen,), toy.runs
+    assert toy.target.read_text() == _UNMUTATED
+
+
+def test_a_runaway_is_summed_over_every_process_the_suite_started_and_all_are_killed(
+    monkeypatch, tmp_path, capped
+):
+    """The memory is a child's, in a session of its own: counted with pytest's, and the child
+    killed with it, though neither pytest's process group nor a kill of pytest reaches it."""
+    toy = _toy_selected(monkeypatch, tmp_path, {"test_child.py": _CHILD_HOARDS})
+
+    caught, text = mutate_tool.mutate(toy.target, "covered", "[]", limit=60, of=1)
+
+    assert caught is True, text
+    assert "ran away" in text and "2 process(es)" in text, text
+    child = int((toy.target.parent / "child.pid").read_text())
+    assert _gone(child), f"the hoarding child {child} outlived its suite"
+
+
+def test_a_suite_stopped_at_its_limit_leaves_nothing_it_started_running(monkeypatch, tmp_path):
+    """A timeout used to kill pytest alone (`subprocess.run`'s), and a child it started -- a
+    display process, a browser -- ran on after it. Now the whole family goes."""
+    suite = tmp_path / "suite"
+    suite.mkdir()
+    (suite / "test_child.py").write_text(
+        "import subprocess, sys, time\n"
+        "def test_child_sleeps():\n"
+        "    child = subprocess.Popen(\n"
+        f"        [sys.executable, '-c', 'import time; time.sleep({3 * _TOY_SLEEP})'],\n"
+        "        start_new_session=True)\n"
+        "    open('child.pid', 'w').write(str(child.pid))\n"
+        f"    time.sleep({_TOY_SLEEP})\n"
+    )
+    monkeypatch.setattr(mutate_tool, "_clear_pycache", lambda: None)
+    monkeypatch.setenv("PYTEST_DISABLE_PLUGIN_AUTOLOAD", "1")
+
+    run = mutate_tool._run_suite(suite, timeout=_TOY_LIMIT)
+
+    assert run.timed_out and not run.ran_away, run
+    child = int((suite / "child.pid").read_text())
+    assert _gone(child), f"the child {child} outlived its suite's timeout"
+
+
+def test_the_baseline_line_prints_its_peak_beside_the_cap(monkeypatch, tmp_path, capsys):
+    """How far the unmutated suite runs below the cap is measured on every sweep's machine:
+    the baseline's line says what its run held at most, and the cap."""
+    target = tmp_path / "module.py"
+    target.write_text(_UNMUTATED)
+    monkeypatch.setattr(mutate_tool, "SENTINEL", tmp_path / "sentinel.json")
+    monkeypatch.setattr(mutate_tool, "_clear_pycache", lambda: None)
+    monkeypatch.setattr(mutate_tool, "_restore_any_interrupted_run", lambda: None)
+    monkeypatch.setattr(mutate_tool, "_memory_cap", lambda: 8192 * 2**20)
+
+    def suite(**kwargs):
+        mutated = target.read_text() != _UNMUTATED
+        return mutate_tool.SuiteRun(
+            not mutated, "1 failed in 0.1s" if mutated else "1 passed in 0.1s", [], started=1,
+            peak=3679 * 2**20,
+        )
+
+    monkeypatch.setattr(mutate_tool, "_run_suite", suite)
+
+    assert _main(monkeypatch, str(target), "covered") == 0
+
+    baseline = next(
+        line for line in capsys.readouterr().out.splitlines() if line.startswith("baseline:")
+    )
+    assert "1 passed in 0.1s; at most 3679 MB resident, of a 8192 MB cap" in baseline, baseline

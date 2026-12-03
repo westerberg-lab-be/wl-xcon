@@ -32,15 +32,16 @@ from enum import Enum
 
 from wl_xcon.photometry import ColorSet, ColorSetLight
 from wl_xcon.task import (
-    BACKGROUND, CLEAR_CUT, CRITERION, EASIER, EXPECTED, HARDER, NEITHER, NOT_DIFFICULTY, STIMULUS,
-    Meaning, Reward, Task, Unchanged, actions_of,
+    BACKGROUND, BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY, CLEAR_CUT, CRITERION, EASIER, EXPECTED, HARDER,
+    NEITHER, NOT_DIFFICULTY, STIMULUS, Meaning, Reward, Task, Unchanged, actions_of,
 )
 
 #: Where a resolved meaning came from: the shared list, the task's own declaration of a setting only
-#: it has, or the task's override of a shared one.
+#: it has, the task's override of a shared one, or every task's own settings' (`EVERY_TASK`).
 SHARED = "shared list"
 OWN = "this task"
 OVERRIDE = "overrides the shared list"
+EVERY_TASK = "every task's"
 
 #: **The shared list**: every setting two or more reference task files use with one meaning (the
 #: engine C1 plan's call 5; its Appendix B, items 4 to 19, 22 and 23, as the PI confirmed them on
@@ -108,10 +109,27 @@ BOUNDED: dict[str, Meaning] = {
 }
 
 
+#: **The meanings of every task's own settings** (`task.EVERY_TASKS`, the screen between trials;
+#: DISP-35, the PI, 2026-11-21): the builder's, not the shared list's, which the PI confirmed item by
+#: item. What the screen shows between trials is no difficulty setting and neither a criterion nor a
+#: trial's stimulus: nothing is scored on it and no trial is shown on it. **No part of a task's
+#: content** (`content`): every task carries them alike, so they would move every hash and say
+#: nothing of the task.
+EVERY_TASKS_MEANINGS: dict[str, Meaning] = {
+    BETWEEN_TRIALS: Meaning(NOT_DIFFICULTY, NEITHER, note=(
+        "what the screen shows between trials, with nothing on it: no trial is shown or scored on "
+        "it, so it makes no trial easier or harder")),
+    BETWEEN_TRIALS_GRAY: Meaning(NOT_DIFFICULTY, NEITHER, note=(
+        "the luminance of the gray the screen shows between trials when it shows one: no trial is "
+        "shown or scored on it")),
+}
+
+
 def resolved(task: Task) -> dict[str, tuple[Meaning, str]]:
     """Each of `task`'s settings (`Task.params`) with its meaning and where that came from: the
     task's own declaration first -- an override when the name is on the shared list -- else the
-    shared list's. **A setting with neither is left out**, and `check.check_task` refuses the task,
+    shared list's, else, for every task's own settings, theirs (`EVERY_TASKS_MEANINGS`,
+    `EVERY_TASK`). **A setting with none is left out**, and `check.check_task` refuses the task,
     naming it."""
     found: dict[str, tuple[Meaning, str]] = {}
     for param in task.params:
@@ -120,6 +138,8 @@ def resolved(task: Task) -> dict[str, tuple[Meaning, str]]:
             found[param.name] = (own, OVERRIDE if param.name in COMMON else OWN)
         elif param.name in COMMON:
             found[param.name] = (COMMON[param.name], SHARED)
+        elif param.name in EVERY_TASKS_MEANINGS:
+            found[param.name] = (EVERY_TASKS_MEANINGS[param.name], EVERY_TASK)
     return found
 
 
@@ -280,7 +300,9 @@ def content(task: Task) -> dict:
     return {
         "format": FORMAT,
         "task": canonical(task),
-        "meanings": canonical({name: meaning for name, (meaning, _) in resolved(task).items()}),
+        # Every task's own settings' meanings are no part of it (`EVERY_TASKS_MEANINGS`).
+        "meanings": canonical({name: meaning for name, (meaning, source) in resolved(task).items()
+                               if source != EVERY_TASK}),
         "bounded": canonical(
             {ref: BOUNDED[ref] for ref in rewarded_through(task) if ref in BOUNDED}
         ),

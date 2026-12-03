@@ -778,8 +778,8 @@ luminance waits on build F (XC-305).
 7. **After a graphics change**, the warnings list says so until a matching V1 exists [@bridges2020timing;
    @plant2016reminder].
 8. **The OLED's own maintenance** is scheduled outside sessions, or a session refuses to open while it
-   is due [@dimigen2026advantages; @asus2026rogb] (UNVERIFIED whether the PG27UCDM allows
-   either).
+   is due [@dimigen2026advantages; @asus2026rogb; @asus2026rogd] (UNVERIFIED whether the rig's
+   panel allows either: the PG32UCDM3 since 2026-12-01, the PG27UCDM before).
 
 ## 12. Calibration procedures and test screens (N§9, N§R5)
 
@@ -1247,7 +1247,7 @@ summary before its build merges:
 2. **`Service._open`**: the session kind; a refusal while the OLED's maintenance is due.
    *Engine build B, 2026-10-08*: the session kind is built (carried through `Service._session_for`),
    with the open's one new refusal, the warnings its kind accepts left unaccepted. The refusal while
-   the OLED's maintenance is due is not built: whether the PG27UCDM allows a schedule is UNVERIFIED
+   the OLED's maintenance is due is not built: whether the panel (the PG32UCDM3 since 2026-12-01) allows a schedule is UNVERIFIED
    and needs the panel (XC-278, call 16).
 3. **`Session.set`**: instant parameters, never a bounded setting; presets, revert and carried values
    never carry a bounded setting (§17.6).

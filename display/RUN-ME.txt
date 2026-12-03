@@ -1,0 +1,257 @@
+THIS FILE: the first sitting's steps (Task 8 Step 5, Task 10 Step 3; run 2026-11-24, the proof
+passed), HOW A SITTING RUNS REMOTELY (the way that sitting actually ran), and THE SHORT SECOND
+SITTING (Task 10c: the fallback without present timing, run again; run 2026-11-24 at 16:43 UTC, it
+ran). Every section is now a record of what was asked; for a sitting on wh-dws0 again, the last two
+say how one runs.
+
+
+BUILD E, TASK 8, STEP 5: THE DISPLAY'S FIRST RUN ON THE MONITOR (about a minute in all)
+
+What it is: the new display program takes the monitor directly (no desktop in between) for two
+runs of 10 seconds each, and records when each frame went out, as the NVIDIA driver reports it
+(driver timestamps, not light). Nothing is installed, nothing runs as a service, no sudo.
+
+WHAT YOU DO
+
+1. Save your work and log out of the desktop.
+2. At the login screen (plasmalogin) press Ctrl+Alt+F3 and log in on the text console.
+3. LOCK THE GPU'S CLOCKS (your decision of 2026-11-24, "Lock the clocks"). Type this one line; it
+   asks for your password (it needs root), changes nothing else, and lasts until the computer
+   restarts or until you reset it (the last line of this sitting, below):
+
+      sudo nvidia-smi -lgc 2715,2715
+
+   It prints a line of what it set; if it prints an error instead, tell the controller before going
+   on (the proof's runs would be no valid proof without the lock). Why 2715 MHz: it is the
+   highest graphics clock this RTX 4080 SUPER held through a whole run of our drawer (the GPU-draw
+   investigation's 500 Hz headless run, 2026-11-24: P0 at 2715 MHz throughout, no power or heat
+   limit active); the 3105 MHz at the top of its table is a boost step it never held under our load.
+   Without the lock the driver lowers the clocks during a 120 Hz run (seen headless, 2026-11-24),
+   and the draw slows with them. You do not need to type anything else unless the controller asks
+   you to (step 6).
+4. Tell the controller you are at the text console. The controller starts the runs over SSH.
+
+WHAT YOU WILL SEE (twice, about 10 s each, a few seconds apart)
+
+- For a moment the monitor goes black: the program has taken it.
+- Then a steady dark gray over the whole monitor, with a round patch of soft light and dark gray
+  stripes in the middle (about a seventh of the screen's width), drifting slowly (2 cycles a
+  second).
+- Two small squares, about 100 x 100 pixels, in the bottom corners. The bottom-right one flickers
+  black/white every frame, so it may just look gray. The bottom-left one stays steady.
+- After about 10 s the text console comes back by itself. Then the second run, which looks the
+  same.
+
+If the screen stays dark after both runs: press Ctrl+Alt+F4, then Ctrl+Alt+F3.
+Each run ends by itself; the program also ends itself 27 s after it starts, whatever happens, and
+the monitor is given back the moment it ends.
+
+GETTING YOUR DESKTOP BACK
+
+Press Ctrl+Alt+F1 (or F2) for the login screen and log in as usual. Nothing on the desktop changed.
+
+5. If the login screen still holds the monitor, the program refuses ("cannot take the display")
+   and nothing appears. Then, only if you choose to, at the text console:
+      sudo systemctl stop plasmalogin      (then the controller runs it again, or step 6)
+      sudo systemctl start plasmalogin     (afterwards, to get the login screen back)
+
+6. IF SSH CANNOT TAKE THE MONITOR, type this one line at the text console yourself:
+
+      bash ~/wl-build-e/wl-xcon/tools/display_first_light.sh
+
+   You will see the same two runs; it prints "first light: results in ..." at the end.
+   To stop early: Ctrl+C (twice if nothing happens).
+
+THE COMMANDS (the controller's, over SSH, from the Mac)
+
+   ssh wh-dws0 'loginctl show-seat seat0 -p ActiveSession'      # no graphical session active
+   ssh wh-dws0 'bash ~/wl-build-e/wl-xcon/tools/display_first_light.sh'
+
+   Each run is `wlx-display direct --seconds 10 --path /dev/shm/wlx-display-first-light`, the first
+   paced by present timing, the second with --no-present-timing (the vblank counter), each with the
+   test peer `tools/display_first_light.py` streaming the gray screen and the grating. Results:
+   ~/wl-build-e/first-light/<UTC time>/ (each run's display lines and stderr, the peer's peer.csv,
+   reports.csv and summary.json, and SHA256SUMS). Copy them the same minute:
+
+   rsync -a wh-dws0:wl-build-e/first-light/ <worktree>/.superpowers/sdd/2026-11-20-build-e/first-light/
+
+   STOP and report before changing anything if any frame written in time is not shown at the next
+   refresh (the peer's on_time_not_shown_next_count above 0, or direct's shown_at_another_refresh
+   above 0, at a depth of two images).
+
+
+BUILD E, TASK 10, STEP 3: THE DESKTOP PROOF, RIGHT AFTER FIRST LIGHT (about three minutes more)
+
+The same sitting: stay at the text console after first light. Only if first light showed every
+frame at the next refresh (the STOP line above) does the controller go on to this.
+
+What it is: two more runs of a little over a minute each, a few seconds apart. In each, the display
+program takes the monitor again, and the rig's own software plays the pop-out task on it with a
+simulated monkey's eye (nothing to do for you), for at least 60 seconds of frames (7200 at 120 Hz:
+your decision of 2026-11-24, "At least 60 seconds"), then gives the monitor back by itself. It
+records how long the rig took to make each frame, when the driver says each one went out (driver
+timestamps, not light), and the GPU's clocks every tenth of a second (read only). The first run is
+the proof itself; the second is the same with present timing turned off, to see the fallback (it
+has no pass mark). Nothing is installed, nothing runs as a service, and the runs need no sudo: the
+clock lock you typed in step 3 stays on through both. A run whose clocks left the lock is "not a
+valid proof, whatever its numbers", and its summary says so first.
+
+WHAT YOU WILL SEE (twice, a little over a minute each)
+
+- For a moment the monitor goes black: the program has taken it.
+- Then a plain gray screen. A small point appears in the middle; a short while later one colored
+  disc appears a little way out from it; after a second or two they go and the gray is plain
+  again for a quarter of a second. This repeats about thirty times in each run. The disc's
+  direction changes from trial to trial.
+- The same two small squares in the bottom corners as in first light: the bottom-right one
+  flickers every frame (it may just look gray), the bottom-left one changes whenever the screen
+  does.
+- Then the text console comes back by itself, and after a few seconds the second run, which
+  looks the same.
+
+If the screen stays dark after both runs: press Ctrl+Alt+F4, then Ctrl+Alt+F3.
+Each run stops the program itself once its frames are in; the program also ends by itself 150 s
+after it starts, and its watchdog ends it 15 s after that whatever happens. The monitor is given
+back the moment it ends.
+
+UNLOCK THE CLOCKS when the controller says both runs are done, before going back to the desktop.
+Type this one line at the text console; it asks for your password:
+
+      sudo nvidia-smi -rgc
+
+It puts the GPU's clocks back as the driver sets them (a restart would too).
+
+GETTING YOUR DESKTOP BACK: as above, Ctrl+Alt+F1 (or F2) and log in as usual.
+
+IF SSH CANNOT TAKE THE MONITOR, type this one line at the text console yourself:
+
+      bash ~/wl-build-e/wl-xcon/tools/display_proof.sh
+
+   It prints "display proof: results in ..." at the end. To stop early: Ctrl+C (twice if nothing
+   happens). It first prints the GPU's clock now, and a WARNING if it is not at the lock: then type
+   the step 3 line, sudo nvidia-smi -lgc 2715,2715, and the script again.
+
+THE COMMANDS (the controller's, over SSH, from the Mac, right after first light's)
+
+   ssh wh-dws0 'loginctl show-seat seat0 -p ActiveSession'      # still no graphical session
+   ssh wh-dws0 'WLX_PROOF_COMMIT=<the commit rsynced there> bash ~/wl-build-e/wl-xcon/tools/display_proof.sh'
+
+   The first run is `tools/display_proof.py --rig tools/display_proof_rig.py --refreshes 7200
+   --clock-lock 2715,2715`, which starts `wlx-display direct --seconds 150 --path
+   /dev/shm/wlx-display-proof` itself and samples `nvidia-smi --query-gpu=timestamp,name,pstate,
+   clocks.gr,clocks.mem -lms 100` (read-only) beside it; the second adds --no-present-timing.
+   Results: ~/wl-build-e/proof/<UTC time>/, a folder for each run (frames.csv, refreshes.csv,
+   clocks.csv, nvidia-smi.csv, run.json, summary.txt, the display's own lines, list.json and the
+   session's record) and SHA256SUMS. Copy them the same minute:
+
+   rsync -a wh-dws0:wl-build-e/proof/ <worktree>/.superpowers/sdd/2026-11-20-build-e/proof/
+
+   Each summary.txt's first line is its verdict, its second whether the clocks were HELD at the
+   lock. The first run's is PASS only with at least 7200 frames (60 s), none late, at least 99.9% of
+   the frames' work inside 4.17 ms, every frame reported and shown at the refresh after its tick
+   (design §9.1, amended 2026-11-24), and the graphics clock inside the lock in every sample of the
+   session; a run whose clocks were not held is "NO PROOF ... not a valid proof, whatever its
+   numbers". The second run's says "NO PASS MARK": its late count, its warning and its clocks are
+   reported.
+
+   STOP and report to the PI before anything is changed if the first run's verdict is not PASS
+   (design §9.1: "A miss of either stops the build and reports before anything is changed").
+
+
+HOW A SITTING RUNS REMOTELY (as the sitting of 2026-11-24 ran; nobody at the console)
+
+The PI types each command in his own terminal on his laptop, as one `ssh -t` command (sudo asks
+for his password through it). The controller runs the scripts from the Mac over
+`ssh -o BatchMode=yes wh-dws0 '...'`. Two things an SSH login lacks, learned that day:
+
+- An SSH login has no seat's device access. The cards' device nodes, /dev/dri/card0 and card1, are
+  root:video 0660, and logind gives the seat's own login an ACL on them, never an SSH one. Without
+  either, `direct` is refused with "cannot take the display: vkCreateSwapchainKHR:
+  ERROR_INITIALIZATION_FAILED", the same sentence as a held output (pitfall P35, XC-575).
+  (/dev/dri/renderD* are 0666 already: the off-screen tests never needed this.)
+- A manual ACL does not last: taking the output removed card1's ACL entry after one run, so the next
+  was refused again. The `video` group lasts. Each `ssh` command is a fresh login, so the group
+  applies from the controller's next command on; nothing else is needed.
+
+1. THE PI, ONE COMMAND (stop the login screen, lock the clocks, join `video` for the sitting):
+
+      ssh -t wh-dws0 'sudo systemctl stop plasmalogin && sudo nvidia-smi -lgc 2715,2715 && sudo usermod -aG video jakewesterberg'
+
+   nvidia-smi prints: GPU clocks set to "(gpuClkMin 2715, gpuClkMax 2715)" for GPU 00000000:01:00.0,
+   and a warning that persistence mode is disabled; the lock held anyway at the first sitting (2715
+   MHz in every sample, even idle in P5). The screen goes to the text console or dark: fine.
+   (On 2026-11-24 these were three commands, and a `sudo setfacl -m u:jakewesterberg:rw
+   /dev/dri/card0 /dev/dri/card1` in between, which the group makes unnecessary.)
+
+2. THE CONTROLLER checks, then runs, each from the Mac:
+
+      ssh -o BatchMode=yes wh-dws0 'id -nG | tr " " "\n" | grep -x video; systemctl is-active plasmalogin; loginctl show-seat seat0 -p ActiveSession; nvidia-smi --query-gpu=pstate,clocks.gr --format=csv,noheader'
+          # video; inactive; ActiveSession= (empty); a clock of 2715
+      ssh -o BatchMode=yes wh-dws0 'bash ~/wl-build-e/wl-xcon/tools/display_first_light.sh'
+      ssh -o BatchMode=yes wh-dws0 'WLX_PROOF_COMMIT=<the commit rsynced there> bash ~/wl-build-e/wl-xcon/tools/display_proof.sh'
+      rsync -a wh-dws0:wl-build-e/first-light/ wh-dws0:wl-build-e/proof/ ...   (as each section says)
+
+   Each script ends by itself; a display that dies now ends its run at once with "the display
+   process exited (exit N): ...; no proof" (or "no first light"), and stops its sampler (XC-574).
+   To stop a script early, kill it by the PID `pgrep -f` prints from the Mac side's own shell,
+   never `ssh wh-dws0 'pkill -f ...'`: the remote shell's own command line holds the pattern and is
+   killed with it (pitfall P36).
+
+3. THE PI, THE AFTER-COMMAND, once the controller says the runs are done and copied (it undoes
+   step 1; the setfacl part matters only if a manual ACL was set, and may say card1 has no such
+   entry):
+
+      ssh -t wh-dws0 'sudo gpasswd -d jakewesterberg video; sudo setfacl -x u:jakewesterberg /dev/dri/card0 /dev/dri/card1; sudo nvidia-smi -rgc; sudo systemctl start plasmalogin'
+
+   The controller then checks: plasmalogin active, seat0's session back, no user ACL entry on the
+   cards (getfacl), the GPU back in P8 at its idle clock, `video` without him (getent group video).
+
+
+BUILD E, TASK 10c: THE SHORT SECOND SITTING (about two minutes of runs)
+
+What it is: the display's fallback without present timing (`--no-present-timing`, paced by the
+vblank counter, VK_EXT_display_control) failed in both runs at the first sitting: "Vulkan refused
+waiting for a vblank: TIMEOUT". The likely cause, fixed in Task 10c: that path waited for a vblank
+before it had presented any image, and an output taken through VK_KHR_display may not be scanned
+out before its first present, so the vblank event never fired (the fix: `VblankWarmUp` in
+display/wlx-display/src/direct.rs). Only the screen could say whether that was it.
+
+DONE, 2026-11-24 at 16:43 UTC (the PI's second sitting, remote): it ran. First light without
+present timing, 1201 refreshes, none late, every one at the refresh after its tick; the 60 s
+fallback run, 7294 frames, none late, every one at N+1, the clocks held, reported with no pass mark
+(docs/measurements/wh-dws0/2026-11-24-display-proof/README.md; driver counts, not light).
+
+Steps 1 and 3 of HOW A SITTING RUNS REMOTELY, above, and between them, the controller runs:
+
+   a. first light, both runs (the second is the fallback; about 30 s in all):
+
+      ssh -o BatchMode=yes wh-dws0 'bash ~/wl-build-e/wl-xcon/tools/display_first_light.sh'
+
+   b. only if a's no-timing run streamed (its peer's summary.json: ticks_answered above 1000 and
+      on_time_not_shown_next_count 0), the proof's fallback run alone (a little over a minute; no
+      pass mark, its late count and its warning reported):
+
+      ssh -o BatchMode=yes wh-dws0 'cd ~/wl-build-e/wl-xcon && ~/wl-build-e/venv/bin/python tools/display_proof.py --rig tools/display_proof_rig.py --refreshes 7200 --clock-lock 2715,2715 --display direct --no-present-timing --seconds 150 --path /dev/shm/wlx-display-proof --out ~/wl-build-e/proof/$(date -u +%Y%m%dT%H%M%SZ)/proof-120hz-no-present-timing'
+
+   c. copy both the same minute:
+
+      rsync -a wh-dws0:wl-build-e/first-light/ <worktree>/.superpowers/sdd/2026-11-20-build-e/first-light/
+      rsync -a wh-dws0:wl-build-e/proof/ <worktree>/.superpowers/sdd/2026-11-20-build-e/proof/
+
+   What each outcome says, from display-no-timing.err (first light) or display.err (the proof):
+   - it ran (the start line's "pacing": "vblank counter", the peer's ticks answered, its frames shown
+     at the next refresh): the cause was the missing first present. Commit the folders as a
+     measurement (driver counts, not light; without present timing no first pixel is known).
+   - "a vblank was waited for before any image was presented": the fix is not in the build that ran
+     (rsync the branch's head and run again).
+   - "the output gave N of the 3 vblanks waited for in 2 s after 2 black frames were presented ...;
+     the vblank counter read A, then B 100 ms later": the cause was not (only) the first present.
+     B above A (the counter moves, about 12 a tenth of a second at 120 Hz) says the output refreshes
+     but VK_EXT_display_control's fence never signals on this driver for an output taken through
+     VK_KHR_display: the next design paces by FIFO's own blocking and reads the counter, as spike S
+     did (tools/spike_vulkan/timing/). B equal to A says the output does not refresh at all under
+     this path. Either way: STOP, copy the files, and report; change nothing on the screen.
+   - "cannot take the display": step 1's group or the login screen (above).
+
+   Nothing here needs the clock lock to be valid (the fallback has no pass mark), but keep step 1 as
+   it is, so its numbers sit beside the proof's under the same clocks.

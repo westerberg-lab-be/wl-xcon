@@ -1,9 +1,11 @@
 """Display geometry, and the check that a stimulus can actually be shown.
 
-The numbers come from S0 §5.2's formula and the optics drawing: the ASUS PG27UCDM's
-published active area, 589.97 × 332.93 mm (ASUS spec page, read 2026-09-28), split into
-two viewports. The screen is fixed 50 cm from the eyes in both setups (PI, 2026-09-28), so
-the stereoscope's folded path is `D = Z + HW − E`: 63.15 cm at the drawing's `E` = 1.6 cm.
+The numbers come from S0 §5.2's formula and the optics drawing: the ASUS PG32UCDM3's
+published active area, 699.48 × 394.73 mm (ASUS spec page, read 2026-12-01), split into
+two viewports. The screen is fixed 57 cm from the eyes in both setups (PI, 2026-12-01), so
+the stereoscope's folded path is `D = Z + HW − E`: 72.89 cm at the drawing's `E` = 1.6 cm.
+(The PG27UCDM at 50 cm until 2026-12-01; tests that build a geometry of their own for a
+property any panel has keep its numbers as fixtures.)
 
 **Each property is asserted directly.** Before 2026-09-28 the four extents were covered
 only by `tests/test_gaze.py` computing a constellation at import, so a mutation reached
@@ -34,25 +36,25 @@ from wl_xcon.geometry import (
     separation_deg,
 )
 
-#: The PG27UCDM through the stereoscope, the screen at 50 cm, `E` = 1.6 cm
-#: (S0 §5.1, §5.2; PI 2026-09-27, 2026-09-28).
+#: The PG32UCDM3 through the stereoscope, the screen at 57 cm, `E` = 1.6 cm
+#: (S0 §5.1, §5.2; PI 2026-12-01).
 STEREOSCOPE = Geometry.stereoscope(
-    panel_width_cm=58.997, panel_height_cm=33.293, screen_distance_cm=50.0, half_ipd_cm=1.6
+    panel_width_cm=69.948, panel_height_cm=39.473, screen_distance_cm=57.0, half_ipd_cm=1.6
 )
 
 
 def test_each_viewport_is_a_quarter_of_the_width_and_half_the_height():
     """The panel is split down the middle: each eye's viewport is half the active
     width and all of its height, so its half-extents are W/4 and H/2."""
-    assert STEREOSCOPE.half_width_cm == pytest.approx(14.749, abs=0.001)
-    assert STEREOSCOPE.half_height_cm == pytest.approx(16.647, abs=0.001)
+    assert STEREOSCOPE.half_width_cm == pytest.approx(17.487, abs=0.001)
+    assert STEREOSCOPE.half_height_cm == pytest.approx(19.7365, abs=0.001)
 
 
 def test_the_extents_come_from_the_active_area_not_a_diagonal():
-    """ASUS's active area is not exactly 16:9 (1.772:1), and its "26.5-inch viewable"
+    """ASUS's active area is not exactly 16:9 (1.772:1), and its "31.5 inch viewable"
     is rounded. Width and height are each their own input, so changing one must not
     move the other."""
-    wider = Geometry(panel_width_cm=60.0, panel_height_cm=33.293, viewing_distance_cm=63.0)
+    wider = Geometry(panel_width_cm=60.0, panel_height_cm=39.473, viewing_distance_cm=63.0)
 
     assert wider.half_width_cm == pytest.approx(15.0)
     assert wider.half_height_cm == pytest.approx(STEREOSCOPE.half_height_cm)
@@ -62,7 +64,7 @@ def test_the_stereoscope_path_is_the_screen_distance_plus_the_lateral_run():
     """The periscope carries each eye's axis from x = ∓E out to its viewport's center at
     ∓W/4, and that run is optical path the screen's physical distance does not show:
     `D = Z + W/4 − E`."""
-    assert STEREOSCOPE.viewing_distance_cm == pytest.approx(63.149, abs=0.001)
+    assert STEREOSCOPE.viewing_distance_cm == pytest.approx(72.887, abs=0.001)
 
     other = Geometry.stereoscope(
         panel_width_cm=60.0, panel_height_cm=30.0, screen_distance_cm=40.0, half_ipd_cm=2.0
@@ -74,31 +76,33 @@ def test_the_stereoscope_path_is_the_screen_distance_plus_the_lateral_run():
 
 def test_the_path_is_per_animal_because_the_screen_is_fixed():
     """With the screen fixed, wider-set eyes need less lateral run, so the path is
-    shorter and the field wider: IPD 30-38 mm spans 63.25-62.85 cm."""
+    shorter and the field wider: IPD 30-38 mm spans 72.99-72.59 cm."""
     narrow = Geometry.stereoscope(
-        panel_width_cm=58.997, panel_height_cm=33.293, screen_distance_cm=50.0, half_ipd_cm=1.5
+        panel_width_cm=69.948, panel_height_cm=39.473, screen_distance_cm=57.0, half_ipd_cm=1.5
     )
     wide = Geometry.stereoscope(
-        panel_width_cm=58.997, panel_height_cm=33.293, screen_distance_cm=50.0, half_ipd_cm=1.9
+        panel_width_cm=69.948, panel_height_cm=39.473, screen_distance_cm=57.0, half_ipd_cm=1.9
     )
 
-    assert narrow.viewing_distance_cm == pytest.approx(63.249, abs=0.001)
-    assert wide.viewing_distance_cm == pytest.approx(62.849, abs=0.001)
-    assert narrow.half_field_h_deg == pytest.approx(13.126, abs=0.001)
-    assert wide.half_field_h_deg == pytest.approx(13.207, abs=0.001)
+    assert narrow.viewing_distance_cm == pytest.approx(72.987, abs=0.001)
+    assert wide.viewing_distance_cm == pytest.approx(72.587, abs=0.001)
+    assert narrow.half_field_h_deg == pytest.approx(13.474, abs=0.001)
+    assert wide.half_field_h_deg == pytest.approx(13.545, abs=0.001)
 
 
 def test_field_matches_the_optics_drawing():
     """If this drifts from `2026-08-31-stereoscope-optics-drawing.md` §3, one of
     the two is wrong and the rig will be built to whichever nobody checked."""
-    assert STEREOSCOPE.half_field_h_deg == pytest.approx(13.146, abs=0.001)
-    assert STEREOSCOPE.half_field_v_deg == pytest.approx(14.768, abs=0.001)
+    assert STEREOSCOPE.half_field_h_deg == pytest.approx(13.491, abs=0.001)
+    assert STEREOSCOPE.half_field_v_deg == pytest.approx(15.151, abs=0.001)
 
 
 def test_pixels_per_degree_matches_the_optics_drawing():
-    """S0 §5.2's mean over the viewport: 1920 px across 2 × 13.15°."""
+    """The reported mean over the viewport: 1920 px across 2 × 13.49°. The documents give
+    per-place figures since 2026-12-01 (69.8 at the center, 73.9 at the edge), and the mean
+    lies between them."""
     assert STEREOSCOPE.pixels_per_degree(horizontal_pixels=1920) == pytest.approx(
-        73.02, abs=0.005
+        71.16, abs=0.005
     )
 
 
@@ -116,9 +120,9 @@ def test_the_mask_fits_inside_the_field_for_every_ipd():
     stops nothing on one side."""
     for half_ipd_cm in (1.5, 1.6, 1.9):
         field = Geometry.stereoscope(
-            panel_width_cm=58.997,
-            panel_height_cm=33.293,
-            screen_distance_cm=50.0,
+            panel_width_cm=69.948,
+            panel_height_cm=39.473,
+            screen_distance_cm=57.0,
             half_ipd_cm=half_ipd_cm,
         )
         for x in (-12.0, 12.0):
@@ -136,17 +140,17 @@ def test_a_position_outside_the_field_is_not_showable():
 
 
 def test_the_field_edge_is_where_the_drawing_puts_it():
-    """±13.5°, the reference tasks' bound for the screen at 43.85 cm, is outside the
-    field with the screen at 50 cm."""
-    assert STEREOSCOPE.can_show(13.14, 0.0)
-    assert STEREOSCOPE.can_show(-13.14, 0.0)
-    assert not STEREOSCOPE.can_show(13.16, 0.0)
-    assert not STEREOSCOPE.can_show(-13.16, 0.0)
+    """±13.5°, the reference tasks' bound for the screen at 43.85 cm, is still just outside
+    the field with the screen at 57 cm, whose edge is 13.491°."""
+    assert STEREOSCOPE.can_show(13.48, 0.0)
+    assert STEREOSCOPE.can_show(-13.48, 0.0)
+    assert not STEREOSCOPE.can_show(13.50, 0.0)
+    assert not STEREOSCOPE.can_show(-13.50, 0.0)
     assert not STEREOSCOPE.can_show(13.5, 0.0)
-    assert STEREOSCOPE.can_show(0.0, 14.76)
-    assert STEREOSCOPE.can_show(0.0, -14.76)
-    assert not STEREOSCOPE.can_show(0.0, 14.78)
-    assert not STEREOSCOPE.can_show(0.0, -14.78)
+    assert STEREOSCOPE.can_show(0.0, 15.14)
+    assert STEREOSCOPE.can_show(0.0, -15.14)
+    assert not STEREOSCOPE.can_show(0.0, 15.16)
+    assert not STEREOSCOPE.can_show(0.0, -15.16)
 
 
 # ---------------------------------------------------------------------------
@@ -160,7 +164,7 @@ HOUSINGS = STAND_IN_RIG.housings
 
 #: The same screen through the stereoscope at `E` = 1.6 cm, stopped by the PI's ±12° mask.
 MASKED = Geometry.stereoscope(
-    58.997, 33.293, screen_distance_cm=50.0, half_ipd_cm=1.6, mask_deg=12.0
+    69.948, 39.473, screen_distance_cm=57.0, half_ipd_cm=1.6, mask_deg=12.0
 )
 
 
@@ -170,9 +174,9 @@ def test_stand_in_housings_are_the_tests_rigs_own():
     stand in with the same two -- one per bottom corner of the panel given, never fitted to one."""
     written = (
         geometry.Housing(left_cm=0.0, right_cm=4.0, bottom_cm=0.0, top_cm=3.0, margin_cm=0.5),
-        geometry.Housing(left_cm=54.997, right_cm=58.997, bottom_cm=0.0, top_cm=3.0, margin_cm=0.5),
+        geometry.Housing(left_cm=65.948, right_cm=69.948, bottom_cm=0.0, top_cm=3.0, margin_cm=0.5),
     )
-    made = geometry.stand_in_housings(58.997)
+    made = geometry.stand_in_housings(69.948)
 
     assert len(made) == 2
     for housing, literal in zip(made, written):
@@ -188,22 +192,22 @@ def test_direct_view_is_the_whole_panel_at_the_screens_own_distance():
     """No periscope, so no lateral run: the path is `Z`, and the viewport is the whole
     panel, seen by both eyes."""
     assert DIRECT.view == "direct"
-    assert DIRECT.viewing_distance_cm == 50.0
-    assert DIRECT.half_width_cm == pytest.approx(29.4985)
-    assert DIRECT.half_height_cm == pytest.approx(16.6465)
+    assert DIRECT.viewing_distance_cm == 57.0
+    assert DIRECT.half_width_cm == pytest.approx(34.974)
+    assert DIRECT.half_height_cm == pytest.approx(19.7365)
 
 
 def test_direct_views_field_is_the_spec_tables():
-    """The direct-view spec §2's table: ±30.5° × ±18.4° at `Z` = 50 cm."""
-    assert DIRECT.half_field_h_deg == pytest.approx(30.539, abs=0.001)
-    assert DIRECT.half_field_v_deg == pytest.approx(18.414, abs=0.001)
+    """The direct-view spec §2's table: ±31.5° × ±19.1° at `Z` = 57 cm."""
+    assert DIRECT.half_field_h_deg == pytest.approx(31.532, abs=0.001)
+    assert DIRECT.half_field_v_deg == pytest.approx(19.099, abs=0.001)
 
 
 def test_pixels_per_degree_in_direct_view_are_across_the_whole_panel():
-    """S0 §5.2's mean, with the viewport the whole panel: 3840 px across 2 × 30.54°.
-    (The spec's 56.8 is the center's, a different statistic.)"""
+    """The reported mean, with the viewport the whole panel: 3840 px across 2 × 31.53°.
+    (The spec's 54.6 is the center's, a different statistic.)"""
     assert DIRECT.pixels_per_degree(horizontal_pixels=3840) == pytest.approx(
-        62.87, abs=0.005
+        60.89, abs=0.005
     )
 
 
@@ -302,29 +306,29 @@ def test_a_stimulus_under_a_housing_cannot_be_shown():
     assert DIRECT.can_show(-29.0, 0.0), "the side of the panel, above the housing"
     assert DIRECT.can_show(0.0, -18.0), "the bottom of the panel, between them"
     assert DIRECT.can_show(16.0, 0.0)
-    assert not DIRECT.can_show(31.0, 0.0), "off the panel"
-    assert not DIRECT.can_show(0.0, 18.5), "off the panel"
+    assert not DIRECT.can_show(32.0, 0.0), "off the panel"
+    assert not DIRECT.can_show(0.0, 19.2), "off the panel"
 
 
 def test_a_housings_margin_is_part_of_it():
     """The margin is recorded beside each rectangle and widens it on every side.
-    4.5 cm in from the left edge is 26.565° left of center at 50 cm; 3.5 cm up from
-    the bottom is 14.731° below it."""
+    4.5 cm in from the left edge is 28.130° left of center at 57 cm; 3.5 cm up from
+    the bottom is 15.900° below it."""
     housing = HOUSINGS[0]
     assert housing.covers(4.5, 1.0) and not housing.covers(4.51, 1.0)
     assert housing.covers(-0.5, 1.0) and not housing.covers(-0.51, 1.0)
     assert housing.covers(2.0, 3.5) and not housing.covers(2.0, 3.51)
     assert housing.covers(2.0, -0.5) and not housing.covers(2.0, -0.51)
 
-    assert not DIRECT.can_show(-26.6, -16.0)
-    assert DIRECT.can_show(-26.5, -16.0)
-    assert not DIRECT.can_show(-29.0, -14.8)
-    assert DIRECT.can_show(-29.0, -14.6)
+    assert not DIRECT.can_show(-28.2, -16.0)
+    assert DIRECT.can_show(-28.1, -16.0)
+    assert not DIRECT.can_show(-29.0, -15.95)
+    assert DIRECT.can_show(-29.0, -15.85)
 
 
 def test_the_mask_is_the_stereoscopes_field():
     """The PI's removable mask at the panel, ±12° to start (2026-09-28): inside the
-    viewport's ±13.15° × ±14.77°, so it sets both edges."""
+    viewport's ±13.49° × ±15.15°, so it sets both edges."""
     assert MASKED.half_field_h_deg == 12.0
     assert MASKED.half_field_v_deg == 12.0
     assert MASKED.can_show(11.99, -11.99)
@@ -336,10 +340,10 @@ def test_a_mask_wider_than_the_viewport_stops_nothing():
     """The mask can only narrow the field. One cut wider than the viewport leaves the
     viewport's own edge, which is where the mirrors end."""
     wide = Geometry.stereoscope(
-        58.997, 33.293, screen_distance_cm=50.0, half_ipd_cm=1.6, mask_deg=20.0
+        69.948, 39.473, screen_distance_cm=57.0, half_ipd_cm=1.6, mask_deg=20.0
     )
-    assert wide.half_field_h_deg == pytest.approx(13.146, abs=0.001)
-    assert wide.half_field_v_deg == pytest.approx(14.768, abs=0.001)
+    assert wide.half_field_h_deg == pytest.approx(13.491, abs=0.001)
+    assert wide.half_field_v_deg == pytest.approx(15.151, abs=0.001)
 
 
 def test_the_mask_covers_pixels_and_does_not_rescale_them():
@@ -348,7 +352,7 @@ def test_the_mask_covers_pixels_and_does_not_rescale_them():
     assert MASKED.pixels_per_degree(horizontal_pixels=1920) == pytest.approx(
         STEREOSCOPE.pixels_per_degree(horizontal_pixels=1920)
     )
-    assert MASKED.pixels_per_degree(horizontal_pixels=1920) == pytest.approx(73.02, abs=0.005)
+    assert MASKED.pixels_per_degree(horizontal_pixels=1920) == pytest.approx(71.16, abs=0.005)
 
 
 # ---------------------------------------------------------------------------
@@ -357,11 +361,12 @@ def test_the_mask_covers_pixels_and_does_not_rescale_them():
 
 
 def test_the_rigs_settings_are_its_screen_its_distance_and_its_mask():
-    """"The rig's settings hold everything the geometry needs": the PG27UCDM's
-    published active area, `Z` = 50 cm in both setups, and the mask at ±12° (PI,
-    2026-09-28)."""
-    assert (RIG.panel_width_cm, RIG.panel_height_cm) == (58.997, 33.293)
-    assert RIG.screen_distance_cm == 50.0
+    """"The rig's settings hold everything the geometry needs": the PG32UCDM3's
+    published active area and `Z` = 57 cm in both setups (PI, 2026-12-01), and the mask
+    at ±12° (PI, 2026-09-28)."""
+    assert (RIG.panel_width_cm, RIG.panel_height_cm) == (69.948, 39.473)
+    assert RIG.screen_distance_cm == 57.0
+    assert RIG.pixels == (3840, 2160)
     assert RIG.mask_deg == 12.0
 
 
@@ -384,11 +389,63 @@ def test_the_rig_gives_the_stereoscope_its_mask_and_the_subjects_path():
     tabulates."""
     assert RIG.stereoscope(half_ipd_cm=1.6) == MASKED
     assert RIG.stereoscope(half_ipd_cm=1.9).viewing_distance_cm == pytest.approx(
-        62.849, abs=0.001
+        72.587, abs=0.001
     )
     for half_ipd_cm in (1.5, 1.6, 1.9):
         field = RIG.stereoscope(half_ipd_cm=half_ipd_cm)
         assert (field.half_field_h_deg, field.half_field_v_deg) == (12.0, 12.0)
+
+
+def test_a_rigs_patches_default_to_100_px_in_the_bottom_corners():
+    """Build E's design §5.5: the task and flip patches are rig settings, 100 × 100 px by default
+    (DISP-32), the task patch bottom left and the flip patch bottom right; `tasks/rig.py` writes them
+    out. Each corner puts its rectangle where its name says, rows from the panel's top."""
+    patch = geometry.Patch("top-left")
+    assert (patch.width_px, patch.height_px) == (100, 100)
+    bare = geometry.Rig(panel_width_cm=58.997, panel_height_cm=33.293, screen_distance_cm=50.0,
+                        mask_deg=12.0, half_ipd_range_cm=(1.5, 1.9), pixels=(3840, 2160))
+    assert bare.task_patch == geometry.Patch("bottom-left", 100, 100)
+    assert bare.flip_patch == geometry.Patch("bottom-right", 100, 100)
+    assert (RIG.task_patch, RIG.flip_patch) == (bare.task_patch, bare.flip_patch)
+    assert bare.task_patch.rect(bare.pixels) == (0, 2060, 100, 2160)
+    assert bare.flip_patch.rect(bare.pixels) == (3740, 2060, 3840, 2160)
+    assert geometry.Patch("top-left", 30, 20).rect((640, 480)) == (0, 0, 30, 20)
+    assert geometry.Patch("top-right", 30, 20).rect((640, 480)) == (610, 0, 640, 20)
+    assert geometry.Patch("bottom-right", 30, 20).rect((640, 480)) == (610, 460, 640, 480)
+    for corner, width in (("middle", 100), ("bottom-left", 0), ("bottom-left", 1.5),
+                          ("bottom-left", True)):
+        with pytest.raises(ValueError, match="corners|positive whole number of pixels"):
+            geometry.Patch(corner, width_px=width)
+
+
+def test_overlapping_patches_are_refused():
+    """Each patch is its own sensor's, so a rig file whose two share a pixel is malformed: refused at
+    construction, with a sentence that names both rectangles."""
+    with pytest.raises(ValueError, match=r"patches are not drawable: the task patch \(0, 2060, 100, "
+                                         r"2160\) and the flip patch \(0, 2110, 50, 2160\) overlap"):
+        replace(RIG, flip_patch=geometry.Patch("bottom-left", width_px=50, height_px=50))
+    # Wide enough to meet in the middle of the bottom strip.
+    with pytest.raises(ValueError, match="overlap"):
+        replace(RIG, task_patch=geometry.Patch("bottom-left", width_px=2000),
+                flip_patch=geometry.Patch("bottom-right", width_px=1841))
+    # Side by side, touching but sharing no pixel, is two patches.
+    replace(RIG, task_patch=geometry.Patch("bottom-left", width_px=2000),
+            flip_patch=geometry.Patch("bottom-right", width_px=1840))
+    # One above the other in the same column, apart, is too.
+    replace(RIG, flip_patch=geometry.Patch("top-left"))
+
+
+def test_a_patch_off_the_panel_is_refused():
+    with pytest.raises(ValueError, match=r"the flip patch does not fit: a 100 × 2161 px patch leaves a "
+                                         r"panel of 3840 × 2160 px"):
+        replace(RIG, flip_patch=geometry.Patch("bottom-right", height_px=2161))
+    with pytest.raises(ValueError, match="the task patch does not fit: a 3841 × 100 px patch"):
+        replace(RIG, task_patch=geometry.Patch("bottom-left", width_px=3841))
+    # The whole panel's width fits, as long as the other patch is elsewhere.
+    replace(RIG, task_patch=geometry.Patch("bottom-left", width_px=3840),
+            flip_patch=geometry.Patch("top-right"))
+    with pytest.raises(ValueError, match="a rig's pixels are its panel's"):
+        replace(RIG, pixels=(3840, 0))
 
 
 def test_subject_settings_refuse_a_blank_subject_or_an_impossible_half_ipd():
@@ -445,7 +502,7 @@ def test_the_vergence_offset_is_atan_e_over_d_per_eye_and_none_in_direct_view():
     stereo = RIG.stereoscope(half_ipd_cm=1.6)
     assert stereo.vergence_half_deg == pytest.approx(
         math.degrees(math.atan(1.6 / stereo.viewing_distance_cm)))
-    assert 2 * stereo.vergence_half_deg == pytest.approx(2.9, abs=0.01)  # optics drawing §6
+    assert 2 * stereo.vergence_half_deg == pytest.approx(2.515, abs=0.01)  # optics drawing §6
     assert DIRECT.vergence_half_deg == 0.0
 
 

@@ -21,7 +21,8 @@ from wl_xcon import photometry
 from wl_xcon import task as vocabulary
 from wl_xcon.cli import _load_bounds
 from wl_xcon.declarations import (
-    BOUNDED, COMMON, FORMAT, OVERRIDE, OWN, SHARED, canonical, content, content_hash, resolved,
+    BOUNDED, COMMON, EVERY_TASK, EVERY_TASKS_MEANINGS, FORMAT, OVERRIDE, OWN, SHARED, canonical,
+    content, content_hash, resolved,
 )
 from wl_xcon.task import (
     BACKGROUND,
@@ -67,14 +68,30 @@ def _task(*params: Param, **meanings: Meaning) -> Task:
     return Task({"wait": trial}, default="wait", meanings=meanings)
 
 
+#: **Every task's own settings, resolved** (the screen between trials, `task.between_settings`;
+#: DISP-35): on every task, after its own, each its `EVERY_TASKS_MEANINGS` meaning.
+EVERY = {name: (meaning, EVERY_TASK) for name, meaning in EVERY_TASKS_MEANINGS.items()}
+
+
 def test_a_setting_on_the_shared_list_inherits_its_meaning():
-    assert resolved(_task(HOLD)) == {"fix_hold": (COMMON["fix_hold"], SHARED)}
+    assert resolved(_task(HOLD)) == {"fix_hold": (COMMON["fix_hold"], SHARED), **EVERY}
 
 
 def test_a_setting_only_one_task_has_takes_that_tasks_meaning():
     own = Meaning(CLEAR_CUT, STIMULUS, raising=EASIER)
 
-    assert resolved(_task(CONTRAST, contrast=own)) == {"contrast": (own, OWN)}
+    assert resolved(_task(CONTRAST, contrast=own)) == {"contrast": (own, OWN), **EVERY}
+
+
+def test_every_tasks_own_settings_have_their_meaning_and_are_no_part_of_its_content():
+    """The screen between trials (DISP-35): each of its two settings resolves to its own meaning,
+    no difficulty setting, on every task; and neither is in the task's content, so its hash is
+    the task's alone."""
+    assert set(EVERY) == {"between_trials", "between_trials_gray"}
+    assert all(meaning.kind == NOT_DIFFICULTY and meaning.role == NEITHER
+               for meaning, _ in EVERY.values())
+    task = _task(HOLD)
+    assert set(content(task)["meanings"]) == {"fix_hold"}
 
 
 def test_a_task_may_override_a_shared_meaning_and_it_is_marked_an_override():
@@ -82,11 +99,11 @@ def test_a_task_may_override_a_shared_meaning_and_it_is_marked_an_override():
     override = Meaning(EXPECTED, CRITERION, raising=HARDER, note="a long hold breaks some animals",
                        overrides="this task trains holding")
 
-    assert resolved(_task(HOLD, fix_hold=override)) == {"fix_hold": (override, OVERRIDE)}
+    assert resolved(_task(HOLD, fix_hold=override)) == {"fix_hold": (override, OVERRIDE), **EVERY}
 
 
 def test_a_setting_with_no_meaning_is_left_out_for_the_check_to_refuse():
-    assert resolved(_task(HOLD, CONTRAST)) == {"fix_hold": (COMMON["fix_hold"], SHARED)}
+    assert resolved(_task(HOLD, CONTRAST)) == {"fix_hold": (COMMON["fix_hold"], SHARED), **EVERY}
 
 
 def test_the_shared_list_holds_every_setting_two_reference_task_files_use_alike():
@@ -421,6 +438,9 @@ DEFAULTS = {
         "background": None,
         "background_left": None,
         "background_right": None,
+        # Build E's Task 7: the screen between trials (DISP-35), at its default in every task
+        # written before it, so no task's hash moves.
+        "between": None,
         "periphery": "true_angle",
         "counting": None,
     },
