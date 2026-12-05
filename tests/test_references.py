@@ -375,6 +375,68 @@ def test_every_note_says_when_the_paper_was_opened_and_how_much_of_it():
 
 
 # ---------------------------------------------------------------------------
+# Published keys: permanent from wl.works' first read (ADR-0010, amended 2026-12-03)
+# ---------------------------------------------------------------------------
+
+PUBLISHED = DOCS / "references" / "published-keys.txt"
+#: The rules live in `tools/check_references.py`, where `tools/zotero_sync.py` reads them too and
+#: refuses to publish a library that breaks one; these tests hold the repository to them.
+
+
+def test_published_keys_reads_one_key_a_line():
+    assert refs.published_keys("# a comment\nalpha1990one\n\n beta1991two \n") == [
+        "alpha1990one",
+        "beta1991two",
+    ]
+
+
+def _published() -> list[str]:
+    return refs.published_keys(PUBLISHED.read_text(encoding="utf-8"))
+
+
+def test_every_published_key_stays_in_the_library_and_every_key_is_published():
+    """A key is permanent once wl.works has read it from the lab's Zotero group (the PI with
+    wl.works, 2026-12-03): a document anywhere may cite it. So `library.bib` keeps every key on
+    `published-keys.txt`, and a withdrawn paper stays with a dated note. The sync publishes every
+    entry on its first push to main, so a new entry's key goes on the list in the commit that adds
+    it: a key off the list is one whose permanence nothing would hold."""
+    assert _published(), "docs/references/published-keys.txt holds no keys"
+    assert refs.published_problems(_entries(), _published()) == []
+
+
+def test_the_published_rules_name_both_directions():
+    entries = refs.parse("@misc{a2000b,\n  title = {B},\n}\n")
+    assert refs.published_problems(entries, ["a2000b"]) == []
+    (missing,) = refs.published_problems(entries, ["a2000b", "c2001d"])
+    assert missing.startswith("published key 'c2001d' is not in library.bib") and "withdrawn" in missing
+    (unlisted,) = refs.published_problems(entries, [])
+    assert unlisted.startswith("key 'a2000b' is not in published-keys.txt")
+
+
+def test_a_withdrawn_entry_says_when_and_why():
+    entry = (
+        "@misc{{a2000b,\n  author = {{{{A}}}},\n  title = {{B}},\n  year = {{2000}},\n"
+        "  note = {{checked 2026-10-08: abstract; {tail}}},\n}}\n"
+    )
+    assert refs.withdrawal_problems(refs.parse(entry.format(tail="withdrawn 2026-12-03: retracted"))) == []
+    for tail in ("withdrawn", "withdrawn 2026-13-03: retracted", "withdrawn 2026-12-03:"):
+        assert refs.withdrawal_problems(refs.parse(entry.format(tail=tail))) != [], tail
+    assert refs.withdrawal_problems(_entries()) == []
+
+
+def test_no_two_entries_share_a_doi():
+    """In Zotero a DOI finds one item; two entries under one DOI would make one DOI on two items,
+    which the sync reports and never touches again (the review's I2). Case and a
+    `https://doi.org/` or `doi:` prefix do not make two DOIs."""
+    two = refs.parse(
+        "@misc{a2000b,\n  doi = {10.1/X},\n}\n\n@misc{c2001d,\n  doi = {https://doi.org/10.1/x},\n}\n"
+    )
+    assert refs.doi_problems(two) == ["DOI 10.1/x is on 2 entries (a2000b, c2001d): one DOI, one entry"]
+    assert refs.doi_problems(two[:1]) == []
+    assert refs.doi_problems(_entries()) == []
+
+
+# ---------------------------------------------------------------------------
 # Citations in the documents
 # ---------------------------------------------------------------------------
 

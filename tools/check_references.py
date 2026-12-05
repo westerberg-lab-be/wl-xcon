@@ -35,6 +35,7 @@ reads and the file the test passes are read by one definition of the format.
 from __future__ import annotations
 
 import argparse
+import datetime
 import http.client
 import json
 import re
@@ -48,6 +49,7 @@ from typing import Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 LIBRARY = ROOT / "docs" / "references" / "library.bib"
+PUBLISHED = ROOT / "docs" / "references" / "published-keys.txt"
 CROSSREF = "https://api.crossref.org/works/"
 #: A neutral tool identifier and nothing else: no person's name, address, account or
 #: user name goes into a network request (the lab's rule from 2026-10-08).
@@ -83,7 +85,7 @@ class Malformed(ValueError):
     """A line the subset does not allow. The message starts with its line number."""
 
 
-def _balanced(value: str) -> bool:
+def balanced(value: str) -> bool:
     depth = 0
     for char in value:
         depth += {"{": 1, "}": -1}.get(char, 0)
@@ -124,7 +126,7 @@ def parse(text: str) -> list[Entry]:
         field = FIELD.match(line) or MONTH.match(line)
         if not field:
             raise Malformed(f"line {number}: expected `field = {{value}},` or `}}`, got {line!r}")
-        if not _balanced(field["value"]):
+        if not balanced(field["value"]):
             raise Malformed(f"line {number}: unbalanced braces in {field['name']!r}")
         if field["name"] in current[2]:
             raise Malformed(f"line {number}: {field['name']!r} given twice in {current[1]!r}")
@@ -132,6 +134,76 @@ def parse(text: str) -> list[Entry]:
     if current is not None:
         raise Malformed(f"line {current[3]}: entry {current[1]!r} is never closed with `}}`")
     return entries
+
+
+# ---------------------------------------------------------------------------
+# The published contract: rules on the library as a whole (ADR-0010, amended 2026-12-03)
+# ---------------------------------------------------------------------------
+# `tests/test_references.py` holds the repository to these, and `tools/zotero_sync.py`
+# refuses to publish a library that breaks one: one definition, read by both.
+
+
+def published_keys(text: str) -> list[str]:
+    """The keys in `published-keys.txt`'s form: one a line, `#` lines and blank lines skipped."""
+    return [line.strip() for line in text.splitlines() if line.strip() and not line.startswith("#")]
+
+
+def published_problems(entries: list[Entry], published: list[str]) -> list[str]:
+    """What breaks "keys are permanent": a published key the library lacks, or a key in the
+    library not on the list (the sync publishes every key on its first push to main)."""
+    keys = {entry.key for entry in entries}
+    problems = [
+        f"published key {key!r} is not in library.bib: a published key is permanent; restore its "
+        "entry, and withdraw it with `withdrawn YYYY-MM-DD: <why>` in its note rather than deleting it"
+        for key in sorted(set(published) - keys)
+    ]
+    problems += [
+        f"key {key!r} is not in published-keys.txt: add it in the commit that adds the entry"
+        for key in sorted(keys - set(published))
+    ]
+    return problems
+
+
+WITHDRAWN = re.compile(r"\bwithdrawn\b", re.IGNORECASE)
+WITHDRAWN_DATED = re.compile(r"\bwithdrawn (\d{4}-\d{2}-\d{2}): \S")
+
+
+def withdrawal_problems(entries: list[Entry]) -> list[str]:
+    """Every note that says withdrawn without `withdrawn YYYY-MM-DD: <why>`, a real date."""
+    problems = []
+    for entry in entries:
+        note = entry.fields.get("note", "")
+        if not WITHDRAWN.search(note):
+            continue
+        dated = WITHDRAWN_DATED.search(note)
+        try:
+            ok = bool(dated) and bool(datetime.date.fromisoformat(dated[1]))
+        except ValueError:
+            ok = False
+        if not ok:
+            problems.append(f"{entry.key}: says withdrawn, but not `withdrawn YYYY-MM-DD: <why>`")
+    return problems
+
+
+def normalize_doi(doi: str) -> str:
+    """Lowercase, with a `https://doi.org/` (or `http`, `dx.`) or `doi:` prefix stripped."""
+    doi = doi.strip().lower()
+    doi = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", doi)
+    return doi.strip()
+
+
+def doi_problems(entries: list[Entry]) -> list[str]:
+    """Two entries with one DOI (case and prefix aside). In Zotero a DOI finds one item, so
+    two entries under it would make one DOI on two items, which the sync then freezes."""
+    seen: dict[str, list[str]] = {}
+    for entry in entries:
+        if doi := normalize_doi(entry.fields.get("doi", "")):
+            seen.setdefault(doi, []).append(entry.key)
+    return [
+        f"DOI {doi} is on {len(keys)} entries ({', '.join(keys)}): one DOI, one entry"
+        for doi, keys in sorted(seen.items())
+        if len(keys) > 1
+    ]
 
 
 # ---------------------------------------------------------------------------
