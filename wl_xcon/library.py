@@ -759,17 +759,6 @@ def _same_names(names: dict[str, str]) -> dict[str, list[str]]:
     return {key: files for key, files in grouped.items() if len(files) > 1}
 
 
-def _loaded_name(path: Path) -> str | None:
-    """The name the task `path` loads as, or `None` for a file that loads as no one task or does
-    not load, which is no task the rig can run, and so duplicates none."""
-    from wl_xcon import cli
-
-    try:
-        return cli._load_task_parts(path).task.name
-    except (Exception, SystemExit):  # noqa: BLE001 -- another file's fault is not this run's
-        return None
-
-
 def rig_findings(path: Path, loaded: LoadedTask) -> tuple[list[str], list]:
     """**What the rig says of a task among its library** (§3.6, §5.7; the plan's Ruling 4): the
     refusals the pre-flight's task checks item fails with and `Session.run` refuses with, and the
@@ -780,12 +769,13 @@ def rig_findings(path: Path, loaded: LoadedTask) -> tuple[list[str], list]:
     rig refuses a duplicate"):
     - **a duplicate task name**: the loaded task's declared name (authoritative for the file
       run) equal, as wl.works compares names (`normalise`), to the name another `*.py` beside it
-      declares, read with the parser (`declared`), **or to the name it loads as** (the whole-build
-      review's I1: a task built in a helper, or a literal call replaced after it, is read by its
-      load), naming both files. A file loading as no task -- wl-xcon's own `rig.py`,
-      `allocation.py` and bounds files -- or not loading, and a name that breaks the rule, which
-      no task can load under, are passed over. Each other file is loaded at the pre-flight or
-      the run's start, never in a trial.
+      declares, read with the parser (`declared`) and **never run** (spec §5.2, §5.7: a manual
+      reward or a Stop waits on this thread), naming both files. A file declaring nothing -- no
+      `Task(...)` call, a `name` that is not a literal, as wl-xcon's own `rig.py`,
+      `allocation.py` and bounds files -- and a name that breaks the rule, which no task can load
+      under, are passed over. A task named other than by its literal -- built in a helper, or a
+      literal call replaced after it -- is CI's to refuse (`leftOut` and check 2; the whole-build
+      review's I1 and the re-review's ruling), never the rig's.
     - **a duplicate config name**: two `<library>/tasks/<name>/*.py` whose stems, each holding to
       the rule (a config's name is its file's stem, `load_config`), are one name as wl.works
       compares them, naming both files. A stem that breaks the rule is no config's name:
@@ -811,23 +801,12 @@ def rig_findings(path: Path, loaded: LoadedTask) -> tuple[list[str], list]:
     gone = "so the run is refused until one of the two files is removed"
     if task.name:
         for other, said in others:
-            how = None
-            if (said.name is not None and valid_name(said.name)
-                    and normalise(said.name) == normalise(task.name)):
+            if said.name is None or not valid_name(said.name):
+                continue
+            if normalise(said.name) == normalise(task.name):
                 how = (f"both declare the task name {task.name!r}" if said.name == task.name
                        else f"declare the task names {task.name!r} and {said.name!r}, one name "
                             f"as wl.works compares names ({normalise(task.name)!r})")
-            elif (loaded_as := _loaded_name(other)) and normalise(loaded_as) == normalise(
-                    task.name):
-                # **What the other file loads as** (the whole-build review's I1): a task built in
-                # a helper, or a literal call replaced after it, declares nothing the parser
-                # reads, or another name, and is the same task name all the same.
-                how = (f"both load as the task name {task.name!r}" if loaded_as == task.name
-                       else f"load as the task names {task.name!r} and {loaded_as!r}, one name "
-                            f"as wl.works compares names ({normalise(task.name)!r})")
-                how += (f" ({other.name} names it other than by the literal in a Task(...) "
-                        f"call the parser reads)")
-            if how is not None:
                 refusals.append(f"{path.name} and {other.name} {how}; two tasks never share a "
                                 f"name, {gone}")
     if task.code:
@@ -1707,14 +1686,17 @@ def _declared_otherwise(path: Path, kind: str, entry: dict) -> list[str]:
     Compared for a task's `name`, `title`, `code`, `home` and `also_in`, and a paradigm's or
     config's `name` and `title`: one that is not a literal, said as before; **one declared
     as a literal and loaded as another** (a `dataclasses.replace` of the call, a later
-    assignment), naming both; and where the parser cannot tell which call declares, that."""
+    assignment), naming both; and where the parser cannot tell which call declares, that. **A
+    title is compared only where the parser reads one** (the re-review's Minor 2): §5.2 makes
+    names and a task's code literals, never a title, which the rig's offer shows as `""` where
+    it is not one."""
     said = declared(path, kind)
     loaded = _loaded_as(kind, entry)
     fragments: list[str] = []
     for key, value in loaded.items():
         parsed = _parsed_as(said, key)
         empty = () if key == "also_in" else (0 if key == "code" else "")
-        if parsed == value or parsed is None and value == empty:
+        if parsed == value or parsed is None and (value == empty or key == "title"):
             continue
         if parsed is None:
             fragments.append(f"its {key} is not a literal in its {kind}(...) call; the rig and "

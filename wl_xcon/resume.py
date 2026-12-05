@@ -23,6 +23,7 @@ from wl_xcon import actor as actors
 from wl_xcon import link as _link
 from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.levels import Levels, task_name
+from wl_xcon.library import declared, valid_name
 from wl_xcon.record import (
     ACCEPTED_WARNINGS, CONTROLS, KINDS, RUNS, STROBED, TRIAL_STARTS, XCON_DIRNAME,
 )
@@ -206,23 +207,22 @@ def _counted_as(task: str, read: dict[str, str]) -> str:
     """**The task a row's `task` is counted as in the session's levels** (the paradigms design
     §5.9; the whole-build review's Minor 4): a declared name, as a new row writes it, is itself;
     **an old row's path** (a row written before the paradigms build) is the name the file there
-    loads as now (`Session.run` counts a run by `task.name`, or its file's stem for a task declaring
-    none), so a task whose declared name is not its file's stem is one task across the upgrade;
-    a path no file loads from now is its stem (`levels.task_name`), as before. `read` holds each
-    path's answer for one read of the record, never across reads.
+    declares now, **read with the parser and never run** (`library.declared`; the re-review's
+    ruling: `stranded.find` reads the record at every `wlx taskd` start), so a task whose declared
+    name is not its file's stem is one task across the upgrade; a path whose file declares no
+    name the parser reads, or is gone, is its stem (`levels.task_name`), as before. `read` holds
+    each path's answer for one read of the record, never across reads.
 
-    **Its limit**: an old row whose file has since been renamed, under a declared name other than
-    the old file's stem, is counted by that stem, a second task. No task does so today: each
-    declares its stem (wl-xcon's fixtures, the pop-out)."""
+    **Its limits** (pitfalls P46; XC-634): an old row whose file has since been renamed, under a
+    declared name other than the old file's stem, or whose task is named other than by the
+    literal in its `Task(...)` call (which CI refuses), is counted by its stem, a second task. No
+    task does so today: each declares its stem (wl-xcon's fixtures, the pop-out)."""
     if task not in read:
         name = task_name(task)
         if Path(task).suffix == ".py":
-            from wl_xcon.cli import _load_task
-
-            try:
-                name = _load_task(Path(task)).name or name
-            except (Exception, SystemExit):  # noqa: BLE001 -- a file that does not load is its stem
-                pass
+            said = declared(Path(task)).name
+            if said is not None and valid_name(said):
+                name = said
         read[task] = name
     return read[task]
 

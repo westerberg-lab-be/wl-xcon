@@ -19,6 +19,7 @@ a file changes a copy in `tmp_path`."""
 from __future__ import annotations
 
 import shutil
+import threading
 from pathlib import Path
 
 import pytest
@@ -31,7 +32,7 @@ from wl_xcon import preflight
 from wl_xcon.actor import Box
 from wl_xcon.cli import _load_allocation, _load_task, _load_task_parts
 from wl_xcon.findings import SESSION_KINDS
-from wl_xcon.library import LoadedTask, rig_findings
+from wl_xcon.library import LoadedTask, check_index, describe, index_text, rig_findings
 from wl_xcon.link import CheckRun
 from wl_xcon.photometry import SRGB
 from wl_xcon.taskd import RunSpec
@@ -39,6 +40,8 @@ from wl_xcon.taskd import RunSpec
 FIXTURE = Path(__file__).resolve().parent / "fixtures" / "library"
 #: wl-xcon's own `tasks/`, which holds non-task files beside its task fixtures.
 OWN_TASKS = Path(__file__).resolve().parent.parent / "tasks"
+#: The lab's reference library, for `describe` of the fixture library.
+LIBRARY_BIB = Path(__file__).resolve().parent.parent / "docs" / "references" / "library.bib"
 
 
 @pytest.fixture()
@@ -127,14 +130,14 @@ def test_a_duplicate_name_fails_the_task_checks_item_naming_both_files(lib, case
     assert _findings(one) == ([], [])
 
 
-def test_a_name_the_parser_cannot_read_is_judged_by_its_load(lib):
-    """Another file whose `name` is not a literal declares nothing the parser reads, **so its load
-    is read** (the whole-build review's I1): loading as the task's name, it is a duplicate; and a
-    name that breaks the rule is no task's name, which no load or index holds."""
+def test_a_name_the_parser_cannot_read_is_passed_over(lib):
+    """Ruling 4: another file whose `name` is not a literal declares nothing the parser reads, so
+    the rig, which never runs it (spec §5.2, §5.7), finds no duplicate in it; `describe --check`'s
+    check 2 fails it instead (the whole-build review's I1). And a name that breaks the rule is no
+    task's name, which no load or index holds."""
     one, two = lib / "tasks" / "one.py", lib / "tasks" / "two.py"
     _rewrite(two, 'name="two"', 'name="o" + "ne"')
-    (refused,) = _findings(one)[0]
-    assert "one.py" in refused and "two.py" in refused and "load as" in refused
+    assert _findings(one)[0] == []
     _rewrite(two, 'name="o" + "ne"', 'name="One"')
     assert _findings(one)[0] == []
     _rewrite(two, 'name="One"', 'name="one"')
@@ -159,26 +162,71 @@ def _replaced_after(text: str, name: str) -> str:
             + text[head + len("TASK = Task(\n"):end] + f", name={name!r})\n" + text[end + 1:])
 
 
-@pytest.mark.parametrize("how", [_built_by_a_helper, _replaced_after],
-                         ids=["built by a helper", "replaced after its literal call"])
-def test_a_file_loading_as_the_tasks_name_is_a_duplicate_however_it_is_written(lib, how):
-    """**The rig's duplicate refusal reads each other file's load as well as its declaration**
-    (the whole-build review's I1, both its reproductions): `three.py` loading as the task `one`,
-    though the parser reads no name in it, or the name `three`, fails `one.py`'s task checks
-    item naming both files, and `three.py`'s too; with it gone, `one.py` passes."""
+@pytest.mark.parametrize("how, said", [
+    (_built_by_a_helper, "its Task(...) is not a literal call at module level"),
+    (_replaced_after, "declares the name 'three', but the file loads as 'one'"),
+], ids=["built by a helper", "replaced after its literal call"])
+def test_a_file_loading_as_the_tasks_name_is_passed_over_at_the_rig_and_failed_by_check_2(
+        lib, how, said):
+    """**Where the guarantee lives** (the whole-build review's I1, its two reproductions, and the
+    re-review's ruling): `three.py` loading as the task `one` though the parser reads no name in
+    it, or the name `three`, is passed over by the rig, which reads its neighbors with the parser
+    and never runs them (spec §5.2, §5.7), so `one.py`'s task checks pass; and `describe
+    --check`'s check 2 fails `three.py`, naming how, so no such library passes CI."""
     one, three = lib / "tasks" / "one.py", lib / "tasks" / "three.py"
     three.write_text(how(_declaring(ONE_STATE_TASK, name="three", home="beta"), "one"))
     assert _load_task(three).name == "one"
 
-    for checked, beside in ((one, three), (three, one)):
-        item, loaded, _ = _checks(checked)
-        refusals, _ = _findings(checked)
-        assert (item.name, item.result) == (preflight.TASK_CHECKS, preflight.FAIL), item.said
-        assert len(refusals) == 1 and refusals[0] in item.said
-        assert checked.name in refusals[0] and beside.name in refusals[0]
-
-    three.unlink()
+    assert _findings(one)[0] == []
     assert _checks(one)[0].result == preflight.PASS
+
+    problems: list[str] = []
+    built = describe(lib, references=LIBRARY_BIB, allocation=None, earlier=None,
+                     problems=problems)
+    lines = check_index(lib, built, index_text(built), None, problems=problems)
+    assert [line for line in lines if line.startswith("2 tasks/three.py: ") and said in line], lines
+
+
+#: A neighbor task file that announces it ran, by writing `marker`, then does `body`.
+NEIGHBOR = """from pathlib import Path
+
+Path({marker!r}).write_text("ran")
+{body}
+"""
+
+
+@pytest.mark.parametrize("body", [
+    "import time\n\ntime.sleep(3600)",
+    "while True:\n    pass",
+    "raise KeyboardInterrupt",
+], ids=["sleeps", "loops", "raises KeyboardInterrupt"])
+def test_a_neighbor_task_file_is_never_run_by_a_check_or_a_start(tmp_path, body):
+    """**The rig reads its neighbors with the parser and never runs them** (spec §5.2, §5.7; the
+    re-review's ruling): a manual reward or a Stop waits on the service thread, so a neighbor
+    under `--tasks` that sleeps, loops or raises `KeyboardInterrupt` as it loads must never be
+    run by the pre-flight's task checks or by `Session.run`'s start. Proven by the file writing a
+    marker the moment it runs: both finish, and the marker is never written."""
+    session = _service_session(tmp_path)
+    tasks = tmp_path / "tasks"
+    path = _one_state(tasks, "first.py", name="first")
+    marker = tmp_path / "ran.txt"
+    (tasks / "neighbor.py").write_text(NEIGHBOR.format(marker=str(marker), body=body))
+    raised: list[BaseException] = []
+
+    def check_and_start() -> None:
+        try:
+            assert _checks(path)[0].result == preflight.PASS
+            session.run(RunSpec(task=str(path), trials=50, seed=2, values={}, blocks=_plan("X")))
+        except BaseException as error:  # noqa: BLE001 -- said below, never lost in the thread
+            raised.append(error)
+
+    worker = threading.Thread(target=check_and_start, daemon=True)
+    worker.start()
+    worker.join(timeout=60)
+
+    assert not worker.is_alive(), "a check or a start is held by the neighbor"
+    assert not marker.exists(), "the neighbor was run"
+    assert raised == [] and session.run_index == 0
 
 
 def test_a_duplicate_config_name_fails_it(lib):

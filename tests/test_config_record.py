@@ -290,7 +290,11 @@ def _searched(tmp_path, name: str = "search") -> tuple:
     stem, unless given), and a `standard` config of it in `tasks/<name>/`."""
     folders = staged._folders(tmp_path, [staged.ALONE, staged.CROWD])
     tasks = folders[1]
-    (tasks / "search.py").write_text((tasks / "search.py").read_text()
+    text = (tasks / "search.py").read_text()
+    # In its literal `Task(...)` call too, which the parser reads (a resumed session's old rows,
+    # `resume._counted_as`), as in the replace after it, which the load is.
+    assert text.count('name="visual_search"') == 1
+    (tasks / "search.py").write_text(text.replace('name="visual_search"', f"name={name!r}")
                                      + f"\nTASK = _dataclasses.replace(TASK, name={name!r})\n")
     (tasks / name).mkdir()
     (tasks / name / "standard.py").write_text(_config_text(

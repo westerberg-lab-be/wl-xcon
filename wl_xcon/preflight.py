@@ -103,7 +103,7 @@ def task(path: Path, allocation, geometry, calibration, deployment=None,
     search build's Task 6). **Timings are counted in the session's frames** (`frame_period`,
     `check.FRAME_PERIOD` where none is named; XC-505's warning). **And a duplicate name fails it**
     (the paradigms design §5.7; `library.rig_findings`): its declared name another task file beside
-    it declares or loads as, or two of its configs sharing one, naming both files; a shared code or a home or
+    it declares, or two of its configs sharing one, naming both files; a shared code or a home or
     also-in paradigm the rig cannot read is a warning among its findings."""
     try:
         parts = _load_task_parts(path)

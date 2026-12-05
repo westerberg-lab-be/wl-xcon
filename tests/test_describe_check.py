@@ -679,6 +679,17 @@ def test_a_task_declaring_other_than_it_loads_fails_check_2(lib, bib, changed, w
     assert _check(lib, bib) == []
 
 
+def test_a_title_the_parser_cannot_read_is_not_check_2s(lib, bib):
+    """**A title is compared only where the parser reads one** (the re-review's Minor 2): spec
+    §5.2 makes names and a task's code literals, not titles, so a task, paradigm or config whose
+    title is not a literal fails no check; one declared as a literal and loaded as another does
+    (`test_a_task_declaring_other_than_it_loads_fails_check_2`)."""
+    _rewrite(lib / "tasks" / "two.py", 'title="Two"', 'title="T" + "wo"')
+    _rewrite(lib / "paradigms" / "beta.py", 'title="Beta"', 'title=f"{\'Beta\'}"')
+    _rewrite(lib / "tasks" / "one" / "standard.py", 'title="Standard"', 'title="Stan" + "dard"')
+    assert _check(lib, bib) == []
+
+
 def test_a_paradigm_or_config_declaring_other_than_it_loads_fails_check_2(lib, bib):
     """The same rule for a `Paradigm(...)` and a `Config(...)` call: its title declared other than
     the file loads as fails check 2, naming both."""

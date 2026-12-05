@@ -49,8 +49,8 @@ the moment it becomes someone's active job. Review this file at every milestone 
 | **P42** | **A time typed from a frozen wall, judged by the host's clock** | Medium | A test that types a time from `_sessions.WALL` (the host clock when the module loaded) hands the code it sends it to that same wall (`wall_clock=lambda: _sessions.WALL`), never the host's clock, whose gap from the wall grows with the suite; and a second test runs it as if the module had loaded long before |
 | **P43** | **A relative path after `git -C`** | Low | `git -C DIR` runs as if started in `DIR`, so `-F msg` is read from inside `DIR`; every path a commit chain hands git after `-C` is absolute, or the chain stops after its suites have passed, with nothing committed |
 | **P44** | **A fixture given a name, copied by tests** | Medium | Once a task declares a name, a test that writes a variant beside a copy of it writes two files declaring one name, which the rig refuses as a duplicate, as designed; a test that copies a declared task takes the name out (`_sessions.fixture_text`, `_sessions.undeclaring`) or gives the copy its own |
-| **P45** | **A parser's read believed without the load** | Medium | A guarantee judged on what the parser reads in a file (a declared name, a code) holds only for files the parser can read, and only while the file loads as what it declares; the rig reads each other task file's load too, and `describe --check`'s check 2 fails any difference |
-| **P46** | **A record keyed by a file and by a name** | Low | Rows written before the paradigms build name a task by its path, later ones by its declared name; a resumed session counts an old row as the task its file loads as now, and the previous-session lookup finds an old row by file name only, so a renamed file declaring a name other than its old stem, or a task that gained a name other than its stem, splits one task in two |
+| **P45** | **A parser's read believed without the load** | Medium | A guarantee judged on what the parser reads in a file (a declared name, a code) holds only for files the parser can read, and only while the file loads as what it declares; CI holds the file to it (`describe`'s `leftOut` and check 2), and the rig, which must never run a neighbor file on the thread a Stop waits on, trusts what CI passed |
+| **P46** | **A record keyed by a file and by a name** | Low | Rows written before the paradigms build name a task by its path, later ones by its declared name; a resumed session counts an old row as the name its file declares now (read with the parser), and the previous-session lookup finds an old row by file name only, so a renamed file declaring a name other than its old stem, or a task that gained a name other than its stem, splits one task in two |
 
 ## Expanded notes
 
@@ -640,17 +640,20 @@ codes by the parser's read of each file (`library.declared`), never running it, 
 rig's offer cheap. The whole-build review (2026-12-05) found two files the parser reads wrong: a task built
 in a helper (`TASK = build("one", 100)`), which makes no `Task(...)` call the parser sees, and
 `dataclasses.replace(Task(name="two"), name="one")`, which the parser reads as `two`. Both load as `one`,
-so CI passed a library holding two tasks named `one` and the rig started either. Mitigation: `describe`
-loads every `tasks/*.py` and puts one that loads as a task without a literal call in `leftOut`; check 2
-holds the parser's name, title, code, home and also-in to the load; and the rig's duplicate refusal reads
-each other file's load as well as its declaration. A guarantee that rests on reading code without running
-it states what it assumes of the code, and a check holds the code to it.
+so CI passed a library holding two tasks named `one` and the rig started either. Mitigation, in CI only:
+`describe` loads every `tasks/*.py` and puts one that loads as a task without a literal call in `leftOut`;
+check 2 holds the parser's name, code, home and also-in (and a title it reads) to the load. The rig still
+reads its neighbors with the parser and never runs them (§5.2, §5.7): a fix wave that made it load them put
+every neighbor's code, unbounded, on the thread a manual reward and a Stop wait on, and was reverted
+(the re-review, 2026-12-05). A guarantee that rests on reading code without running it states what it
+assumes of the code, and a check that may run the code (CI) holds the code to it.
 
 **P46 — A record keyed by a file and by a name.** A start row written before the paradigms build names its
 task by the path it was given, a later one by the declared name (§5.9). A resumed session counts an old
-row as the task its file loads as now (`resume._counted_as`), so one task declaring a name other than its
-stem stays one task across the upgrade. What is left: an old row whose file has since been renamed is
-counted by its old stem, and the previous-session lookup (`resume._of`) finds an old row by its file name
+row as the name its file declares now, read with the parser and never run (`resume._counted_as`:
+`stranded.find` reads the record at every `wlx taskd` start), so one task declaring a name other than its
+stem stays one task across the upgrade. What is left: an old row whose file has since been renamed, or
+whose task is named other than by its literal (which CI refuses), is counted by its old stem, and the previous-session lookup (`resume._of`) finds an old row by its file name
 and a new one by its declared name, never by the other (Review Focus 3), so a task that gained a name
 other than its stem, or a renamed file under such a name, reads as two. No task does either today: each
 declares its stem. Give a task its stem as its name (XC-634).
