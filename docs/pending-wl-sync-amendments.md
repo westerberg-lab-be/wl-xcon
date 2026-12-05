@@ -19,7 +19,7 @@ only while no session is open on the rig; a box that cannot be reached refuses t
 number is refused. A resume the box cannot confirm carries on with a warning (the PI, 2026-12-03: "Carry on, with a
 warning"); one the box holds another session for is refused. The PI approved the design's welfare items 1 to 5 on
 2026-12-03, and reviews the built `Service._open` before the merge. `tests/test_syncbox_contract.py` runs the client
-against `wl_sync.endpoint` itself. Nothing is asked of wl-sync; no open against a real box is measured yet (XC-591).)*
+against `wl_sync.endpoint` itself. Nothing is asked of wl-sync; no open against a real box is measured yet (XC-626).)*
 XC-327 kept a remainder (its PFI line and the line-out's grounding); **wl-sync drew both later on 2026-10-18 and
 XC-327 is closed**: see "ANSWERED 2026-10-18, later" below.
 

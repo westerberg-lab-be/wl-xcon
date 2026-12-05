@@ -356,14 +356,18 @@ class Demo:
 
     def open(self) -> Telemetry:
         """Open the demo's session for `REFERENCE`, left the cage a minute ago, accepting the open's
-        warnings, as the page's New session sends it; its first frame."""
-        self.until(lambda f: isinstance(f, Idle), "idle frame")
+        warnings, as the page's New session sends it; its first frame. **Those the idle frame
+        lists** (as `wlx demo` accepts them), with `OPEN_ACCEPTED`: this module-scoped service is
+        built outside the suite's per-test host-clock seam, so it reads this host's clock, as
+        `WLX_HOST_CLOCK=unread` leaves it, and lists the host clock's warning (lab-time spec §4)."""
+        idle = self.until(lambda f: isinstance(f, Idle), "idle frame")
         departure = datetime.fromtimestamp(time.time() - 60).astimezone().isoformat(
             timespec="seconds")
         self.send(OpenSession(
             by=BY, session_id=SESSION, animal="REFERENCE", deployment="rig_fixed",
             view="direct", session_kind="training", departure=departure, delivered_today=0.0,
-            answer=None, amend_to=None, amend_reason="", accepted=OPEN_ACCEPTED,
+            answer=None, amend_to=None, amend_reason="",
+            accepted=OPEN_ACCEPTED + tuple((row.code, row.detail) for row in idle.warnings),
         ))
         opened = self.until(lambda f: isinstance(f, Telemetry) or (isinstance(f, Idle)
                                                                     and f.refusals), "open")

@@ -27,7 +27,7 @@ import _sync
 from _rig import PATH as RIG_FILE
 from _rig import RIG
 from _sessions import OPEN_ACCEPTED, WALL, typed
-from wl_xcon import dio, pointer
+from wl_xcon import codelog, dio, pointer
 from wl_xcon.actor import Box
 from wl_xcon.cli import _load_allocation, _load_rig
 from wl_xcon.geometry import stand_in_housings
@@ -259,7 +259,9 @@ def test_a_live_open_for_reference_is_unchanged(tmp_path):
     assert isinstance(opened, Telemetry) and opened.demo is False
     session = service.session
     assert session.spec.demo is None
-    assert cards == [session.card] and valves == [session.pump], "the service's own"
+    # The session's card is the service's, inside the word log's wrapper (lab-time Call 7).
+    assert type(session.card) is codelog.Timed
+    assert cards == [session.card.inner] and valves == [session.pump], "the service's own"
     assert "demo" not in _config(service.root, SESSION)
     assert sorted(p.name for p in service.root.iterdir()) == [SESSION]
     assert not service.demo_root.exists()
@@ -283,7 +285,9 @@ def test_a_demo_session_gets_the_simulated_card_and_pump_whatever_the_service_wa
     demo = _step(service, _demo())
     assert isinstance(demo, Telemetry) and demo.demo is True
     session = service.session
-    assert (type(session.card), type(session.pump)) == (dio.Simulated, SimulatedPump)
+    # The demo's card is the simulator, inside the word log's wrapper (lab-time Call 7).
+    assert type(session.card) is codelog.Timed
+    assert (type(session.card.inner), type(session.pump)) == (dio.Simulated, SimulatedPump)
     assert cards == [] and valves == [], "neither of the rig's own was made"
     given = _step(service, ManualReward(by=BY))
     assert session.pump.delivered == [REWARD_ML]
@@ -295,7 +299,8 @@ def test_a_demo_session_gets_the_simulated_card_and_pump_whatever_the_service_wa
 
     _step(service, _open())
     live = service.session
-    assert cards == [live.card] and valves == [live.pump], "a live open's are the rig's"
+    assert type(live.card) is codelog.Timed
+    assert cards == [live.card.inner] and valves == [live.pump], "a live open's are the rig's"
     _step(service, ManualReward(by=BY))
     assert live.pump.delivered == [REWARD_ML]
     assert session.pump.delivered == [REWARD_ML], "the demo's simulator untouched by it"
@@ -339,7 +344,9 @@ def test_in_a_demo_service_every_open_is_a_demo(tmp_path):
     assert isinstance(opened, Telemetry) and opened.demo is True
     session = service.session
     assert session.spec.demo is not None and session.spec.root == root
-    assert (type(session.card), type(session.pump)) == (dio.Simulated, SimulatedPump)
+    # The demo's card is the simulator, inside the word log's wrapper (lab-time Call 7).
+    assert type(session.card) is codelog.Timed
+    assert (type(session.card.inner), type(session.pump)) == (dio.Simulated, SimulatedPump)
     assert _config(root, SESSION)["demo"]["gaze"] == "mouse"
 
 

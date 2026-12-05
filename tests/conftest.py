@@ -28,6 +28,8 @@ from pathlib import Path
 
 import pytest
 
+from wl_xcon import hostclock
+
 _ROOT = Path(__file__).resolve().parents[1]
 
 #: Beside the repo (local), then inside it (CI). First one that exists wins; a
@@ -105,6 +107,40 @@ def zmq_cleanup():
 #: each process a test starts, names its own.
 os.environ.setdefault(
     "WLX_RIG_LOCK", str(Path(tempfile.mkdtemp(prefix="wlx-suite-")) / "wlx-taskd.lock"))
+
+
+#: **The host clock the suite's subprocesses read** (lab-time spec §3.4): none, so every `wlx` a
+#: test starts reads its clock as unknown and warns, deterministically on every host. Set, not
+#: defaulted, so a developer's own environment cannot make a test's subprocess read a real clock.
+#: It can only make a reading less certain.
+os.environ[hostclock.ENV] = "unread"
+
+
+@pytest.fixture(autouse=True)
+def _host_clock(request, monkeypatch):
+    """The suite's own process reads a fixed synchronized host clock whose source is `"test"`
+    (lab-time spec §3.4), so no test's rows or warnings depend on the computer running it. A
+    test marked `real_host_clock` tests the readers themselves and is left alone.
+
+    **Patched on the test's own `monkeypatch`**, so a test that calls `monkeypatch.undo()` ends
+    this seam with its own patches, and its service then reads this host's clock, which
+    `WLX_HOST_CLOCK=unread` makes unknown: such a test sets its patch back by hand instead (lab-time
+    Task 5). A module-scoped fixture is built before this runs and reads it unknown too."""
+    # chrony's held reading (`hostclock._held`, the pairs' since the whole-build review's I1)
+    # starts empty in every test, so one test's reading never reaches another's pairs.
+    monkeypatch.setattr(hostclock, "_held", None)
+    if request.node.get_closest_marker("real_host_clock") is not None:
+        return
+
+    def for_row(kind, read_at):
+        assert kind in ("open", "pair", "close"), kind
+        return hostclock.Reading("test", True, None, None, read_at)
+
+    def for_warning(read_at):
+        return hostclock.Reading("test", True, None, None, read_at)
+
+    monkeypatch.setattr(hostclock, "for_row", for_row)
+    monkeypatch.setattr(hostclock, "for_warning", for_warning)
 
 
 # ---------------------------------------------------------------------------

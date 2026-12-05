@@ -2460,6 +2460,7 @@ def test_no_run_starts_while_the_warnings_cannot_be_listed_and_one_does_once_the
     def broken(self):
         raise RuntimeError("broken on purpose")
 
+    real = Service.calibration_warnings
     monkeypatch.setattr(Service, "calibration_warnings", broken)
     _step(service, _open(accepted=()))
 
@@ -2467,7 +2468,9 @@ def test_no_run_starts_while_the_warnings_cannot_be_listed_and_one_does_once_the
     assert ("pre-flight failed, so the run does not start: warnings: the warnings could not be "
             "listed: RuntimeError: broken on purpose") in _refused(refused)[-1]
     assert _runs(service.root) == []
-    monkeypatch.undo()
+    # Only this patch, not `undo()`: that would end the suite's host-clock seam too
+    # (`tests/conftest.py`), and the service would then read this host's clock.
+    monkeypatch.setattr(Service, "calibration_warnings", real)
 
     started = _step(service, _start())
     assert started.run_index == 0
@@ -2616,9 +2619,12 @@ def test_every_warning_a_start_accepts_is_named_in_the_item_it_accepted(tmp_path
     def broken(self):
         raise RuntimeError("broken on purpose")
 
+    real = Service.calibration_warnings
     monkeypatch.setattr(Service, "calibration_warnings", broken)
     _step(service, _open(accepted=()))
-    monkeypatch.undo()
+    # Only this patch, not `undo()`: that would end the suite's host-clock seam too
+    # (`tests/conftest.py`), and the service would then read this host's clock.
+    monkeypatch.setattr(Service, "calibration_warnings", real)
 
     service._start(_start(task="visual_search_training.py", values=dict(SEARCH_VALUES)))
 

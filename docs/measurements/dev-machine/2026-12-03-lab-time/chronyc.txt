@@ -1,0 +1,7 @@
+chronyc -n tracking, run by hostclock.chrony with LC_ALL=C and a timeout of 1.0 s (hostclock.CHRONY_TIMEOUT_S)
+chronyc on PATH: not found
+effective uid: 501 (not root)
+
+no output: chronyc did not complete (FileNotFoundError: [Errno 2] No such file or directory: 'chronyc')
+
+hostclock.chrony read it as: Reading(source='chrony', synchronized=None, offset=None, error=None, read_at=1796291751.1525543)

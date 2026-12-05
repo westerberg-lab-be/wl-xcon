@@ -1,0 +1,47 @@
+lab-time measurement: tools/measure_lab_time.py (lab-time spec §6)
+This host's own cost, not a rig's unless this host is a rig.
+
+started: 2026-12-03T13:56:35+01:00
+finished: 2026-12-03T14:06:39+01:00
+command: python tools/measure_lab_time.py --out /private/tmp/claude-501/-Users-jakewesterberg-GitHub-wl-xcon/4e9472e4-813d-44dc-a368-91630da8d513/scratchpad/remeasure/mac --commit 879db2d6
+commit: 879db2d6701d36b7e54e017d55b48d51667109d3 (--commit 879db2d6 was given and differs)
+git status --short: (clean)
+script sha256: a64a8c51c73ed3ea820f65ab5cbe6e353c328fde400419e1910dd4c16e14f826
+wl_xcon: /Users/jakewesterberg/GitHub/wl-xcon/.claude/worktrees/lab-time/wl_xcon
+codelog.py sha256: 7ee044a4861ea92bbe06fc77e4b26d8490b91a585e6b45c7295caec4667ca529
+hostclock.py sha256: 21abc8aabb9a533fde7d2eab3b4128dbc43c72dcdb5832b903f11a1c142bbe43
+machine (platform.uname, its node name left out): system='Darwin', release='27.3.0', version='Darwin Kernel Version 27.3.0: Mon Nov  9 23:52:11 PST 2026; root:xnu-13432.60.70.0.3~25/RELEASE_ARM64_T6031', machine='arm64'
+cpu: Apple M3 Max
+cpus: 14
+python: CPython 3.13.9
+effective uid: 501 (not root)
+collector enabled: yes
+perf_counter: mach_absolute_time(), resolution 4.16667e-08 s
+anchored clock: welfare.SessionClock through taskd.Session.wall_now; one float step at its reading is 2.38419e-07 s (math.ulp)
+load average (1, 5, 15 min):
+  before: 5.19, 6.82, 7.48
+  after chronyc: 5.19, 6.82, 7.48
+  after emit: 5.19, 6.82, 7.48
+  after pairs: 5.19, 6.82, 7.48
+  after flush: 5.19, 6.82, 7.48
+  after readers: 5.19, 6.82, 7.48
+  after agreement: 8.75, 8.60, 7.98
+WLX_HOST_CLOCK: unset (the readers here are called directly and do not read it)
+
+chronyc on PATH: no
+chronyd process: not seen
+chronyc answered: no (Reading(source='chrony', synchronized=None, offset=None, error=None, read_at=1796302595.500147))
+chronyd present: no
+kernel reader present: no (Reading(source='none', synchronized=None, offset=None, error=None, read_at=1796302595.503253))
+
+per file: n, median, p99 (linear interpolation), max
+emit.csv added_ns (Timed.emit minus Simulated.emit): n 100000, median 291 ns, p99 501 ns, max 1.03819e+07 ns
+emit.csv timed_ns (Timed.emit): n 100000, median 459 ns, p99 1167 ns, max 1.03824e+07 ns
+emit.csv bare_ns (Simulated.emit): n 100000, median 167 ns, p99 292 ns, max 482959 ns
+pairs.csv spread_s: n 10000, median 0 s, p99 1.19209e-06 s, max 1.19209e-06 s
+flush.csv duration_ns, 36256 words: n 10, median 5.97496e+07 ns, p99 6.04634e+07 ns, max 6.04697e+07 ns
+flush.csv duration_ns, 20 words: n 10, median 158250 ns, p99 206108 ns, max 207750 ns
+readers.csv kernel duration_ns: n 1000, median 6625 ns, p99 15500.8 ns, max 21292 ns
+readers.csv chrony duration_ns: n 1000, median 2.70671e+06 ns, p99 4.62696e+06 ns, max 5.17896e+06 ns
+agree.csv: 61 rows; synchronized agree 0, disagree 0, one or both unknown 61
+chronyc.txt: no raw output; it says why

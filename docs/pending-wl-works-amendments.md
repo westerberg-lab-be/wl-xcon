@@ -460,6 +460,14 @@ for time needs a route to it that does not exist today, on UDP 123 only.
 > following wl.works, which runs the server. ADR-0009 and architecture.md now write `time.wl.works`; REC-23 carries
 > a dated revision. The 2026-10-11 note above, which says wl-xcon asserts no name, is history. The route is still row 60's.
 
+> **Told 2026-12-03 (lab time, its spec §7; nothing asked): every rig runs chrony** (the PI, 2026-11-20), NTP to
+> `time.wl.works` once XC-103 lands; S0's hosts design and wl-orchestrator's machine stacks configure it, as wl.works
+> told wl-preproc that ordinary NTP (chrony) on the rig and eye-tracker computers is enough until row 60's appliance
+> exists (wl-preproc's spec, amendment 51). Since the lab-time build the rig reads chrony's state at each session's
+> open and close, records it in `xcon/clock.jsonl`, and warns at the open whenever its clock is not confirmed
+> synchronized; so the synchronized clock is now also the last-resort timing of a session whose sync box failed,
+> never the alignment while the sync box runs.
+
 **This is not the AST guardrail changing.** `wl-preproc`'s "never initiates a connection"
 check (`tests/test_cli_guardrails.py`, read from source 2026-09-20) is a static walk over
 *application source*, asserting nothing in that package opens an outbound socket. A

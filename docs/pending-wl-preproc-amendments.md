@@ -14,11 +14,13 @@ sections below keep their headings as sent. **And one from the pop-out search, o
 
 **Told, not asked (XC-475, 2026-12-03):** a new warning code, `pool-swaps-at-two-objects`, a value in `warnings.jsonl`'s `code`, not a shape. The last section of this file.
 
-**Told before the change, at wl-preproc's request (XC-565, built 2026-12-01):** a ring (`Annulus`) and a `Bar` drawn in a color set's light now write `light_xy` and `light_xyz_cd_m2`, where both were null; built on branch `ring-light-stranded`. Its reader already names this null case, and only its words go stale. The last section of this file.
+**Told before the change, at wl-preproc's request (XC-565, built 2026-12-01):** a ring (`Annulus`) and a `Bar` drawn in a color set's light now write `light_xy` and `light_xyz_cd_m2`, where both were null; built on branch `ring-light-stranded`. Its reader already names this null case, and only its words go stale. Its section is headed "TOLD BEFORE THE CHANGE", third from the end.
 
-**Answered 2026-11-28 (XC-562, wl-preproc's own ask, by message):** each look's light in cd/m², `light_xyz_cd_m2`, beside its `light_xy`, the shape its requester accepted; built 2026-11-29 on branch `light-xyz`, its commit named to wl-preproc at its merge: "Merge light-xyz: write each look's light XYZ beside its chromaticity", 2026-11-29. The last section of this file.
+**Answered 2026-11-20 (XC-391 to XC-393, by message), built 2026-12-03 on branch `lab-time`:** lab time's two files, `xcon/words.jsonl` (every word the card sent, with its instant on the anchored clock) and `xcon/clock.jsonl` (each process's open, its clock pairs and its close), in the shapes accepted, processes from 0; with the two corrections to its amendment 27 that are wl-preproc's to make, and what the measurements of 2026-12-03 say about the host clock's state. Its section is headed "ANSWERED 2026-11-20 (by message): lab time", second from the end.
 
-**Answered 2026-11-19 (XC-529, by message from wl-preproc's session):** the console interface rework's one new change kind, `withdrawn`, accepted as named by the PI: appended after `shaping`, not strobed, `was` equal to `now`, `cid`, `withdrawn` and `staged_by` as written, one row for each setting a withdrawn act covers, all sharing one fresh change id; Apply all adds no shape; a refused withdrawal writes no row. The last section of this file, kept as sent.
+**Answered 2026-11-28 (XC-562, wl-preproc's own ask, by message):** each look's light in cd/m², `light_xyz_cd_m2`, beside its `light_xy`, the shape its requester accepted; built 2026-11-29 on branch `light-xyz`, its commit named to wl-preproc at its merge: "Merge light-xyz: write each look's light XYZ beside its chromaticity", 2026-11-29. Its section is headed "ANSWERED 2026-11-28", fourth from the end.
+
+**Answered 2026-11-19 (XC-529, by message from wl-preproc's session):** the console interface rework's one new change kind, `withdrawn`, accepted as named by the PI: appended after `shaping`, not strobed, `was` equal to `now`, `cid`, `withdrawn` and `staged_by` as written, one row for each setting a withdrawn act covers, all sharing one fresh change id; Apply all adds no shape; a refused withdrawal writes no row. Its section is headed "ANSWERED 2026-11-19 — the console interface rework", kept as sent.
 
 **Opened and answered 2026-11-24 (build E, Task 9; wl-preproc's session, by message): a third kind of actor, the
 rig itself, `{"kind": "system", "name": "display"}`, accepted as written.** Nothing renamed; a pause that strobed nothing
@@ -1598,7 +1600,7 @@ written.
 - **A ring, an `Annulus`, writes neither key today** though it may be drawn in a color set's light (the pop-out's
   fixation point at the go): `light_xy` reads a sized look's color and a `Look`'s flat fill alone. XC-565 widens both
   together, and you will be told before their values change.
-  *(Done 2026-12-01, XC-565: the last section.)*
+  *(Done 2026-12-01, XC-565: the section after this one.)*
 
 ---
 
@@ -1635,6 +1637,153 @@ still writes both null.*
   so that clause is true only of records written before it; the reader's code reads the keys by name
   (`events/rigfields.py`'s `XYZ` kind) and needs no change, and a test here still runs `read_rig_trials` over a
   pop-out session's lines, its ring's light now among them, with no problem reported.
+
+---
+
+# ANSWERED 2026-11-20 (by message): lab time, `words.jsonl` and `clock.jsonl` (XC-391 to XC-393, built 2026-12-03)
+
+> **Accepted 2026-11-20 by message**, with one change, processes numbered from 0; your spec records it as amendment
+> 73 (wl-preproc `c957b28`, read 2026-12-03). **Built on branch `lab-time`** (its spec
+> `superpowers/specs/2026-11-29-lab-time-design.md`); **the commit is to be named** to wl-preproc when it merges.
+> Nothing is asked. This answers your asks 1 to 3 of 2026-10-19 (your `pending-wl-xcon-amendments.md`, "what a session
+> without the sync box is timed by") and gives the shapes exactly as the code writes them, read from a fuzzed
+> session's files (`tools/fuzz_sessions.py`), with what our measurements of 2026-12-03 say about them.
+
+## The two files
+
+Both are in the session's `xcon/` folder, one JSON object per line, appended at boundaries (never in a trial's frames).
+Every session writes them, demos included; `config.json`'s `session_kind` is on every session (your W6), and a demo's
+instants are on its anchored clock, as a rig session's are.
+
+**`xcon/words.jsonl`: every word the card sent**, escapes, payload words and checksum words included, in the order
+sent, with nothing between them. Every word goes through one object (`codelog.Timed`, the session's card), the
+task's marks in a trial's frames included.
+- A word: `{"at": float, "n": int, "process": int, "word": int}` (written with its keys sorted, as here).
+  - `process`: the process's number, from 0 (below).
+  - `n`: the word's index within its process, from 0, contiguous over every word sent, a lost word included, so a
+    gap in `n` is a loss even without the row below (your W3).
+  - `word`: 0 to 65535, as given to the card.
+  - `at`: POSIX seconds on that process's anchored clock (`Session.wall_now`), read just after the card's emit
+    returned, so after the strobe. **No accuracy is stated for it**: its offset from the strobe edge waits on a
+    measurement against the sync box with the real card (our XC-063 and XC-611).
+- An overflow: `{"after_n": int | null, "lost": int, "process": int}`, written at the flush where the loss happened,
+  after the words kept. `after_n` is the last word kept before the loss, null when none was kept since the last
+  flush. Split decoding there (your W4): `decode_stream` would misframe across the gap. A log holds a trial's longest
+  run of frames plus 256 words between flushes, so none is expected.
+- A process that faults (an exception it raises) writes exactly the words sent up to the fault. A word whose emit
+  raised is not written: it was not sent.
+- **A process that is killed** (SIGKILL, an OOM, a power cut, a segfault in a native extension) **may have lost the
+  words it sent after its last boundary**, with no `lost` row and no gap in `n`: a kill runs no `finally`, and the
+  words are written only at boundaries, never in a trial's frames (the hot-path rule). That is at most one trial's
+  words (`run.LONGEST_TRIAL_S`, 300 s) and what the boundary after it sent. **Its `clock.jsonl` has its `open` and no
+  `close` row, and that is how you tell** (you read a missing `close` as this case, your answer of 2026-12-03);
+  compare its `trials` rows to its words to see which trial was strobed and not logged. Our
+  `test_a_killed_process_leaves_no_close_and_the_next_is_numbered` kills a process mid-trial and pins this, and that
+  its next resume is numbered past it. (Corrected 2026-12-03 after our whole-build review, its I3: this note said
+  only that a dying process writes no `close`.)
+
+**`xcon/clock.jsonl`: each process's open, its pairs and its close.** Every row has one shape, its keys in this order:
+`{"kind": "open" | "pair" | "close", "process": int, "at": float, "host": float, "spread": float, "sync": {"source":
+"chrony" | "kernel" | "none", "synchronized": bool | null, "offset": float | null, "error": float | null,
+"read_at": float}}`. An `open` row also carries `"opened": float`, last.
+- **`at`, `host` and `spread`** are read as one moment: `a1 = wall_now(); host = time.time(); a2 = wall_now()`, then
+  `at = (a1 + a2) / 2` and `spread = a2 - a1`, in seconds. `spread` is there for your weighting (W5); no precision is
+  claimed for a pair.
+- **`opened`** is the `now` of that process's `session opened` or `session resumed` row in `welfare_notes.jsonl`: the
+  same reading, the join you asked for (W2).
+- **`sync`** is the host clock's state as of `read_at`: at an `open` and a `close` read just after (`read_at` is
+  `a2`); at a `pair`, taken as the next section says, with `read_at` that reading's own instant. `null` means unknown,
+  which you read as not synchronized (W5). `offset` and `error` are in seconds; `error` is a bound, never an estimate.
+- **`open`** is written as the process opens, after its welfare note; **`pair`** at the first boundary at least
+  `PAIR_EVERY_S` = 60 s (your "once a minute", an engineering default) on the anchored clock after the process's last
+  clock row, so between trials only, and a trial runs to its end first: two rows can be as far apart as a trial is
+  long, up to 300 s (`run.LONGEST_TRIAL_S`); **`close`** as the session ends, after its note. A process that dies
+  writes no `close`: the missing row is the signal, as it is for `runs.jsonl`.
+
+**A torn line.** A process killed mid-write can leave either file's last line without its newline. The next append
+starts on a line of its own, so the torn line stays one line: skip it. Our own reader does, and says so.
+
+## Processes and the open
+
+- `Session.open` is process 0. A resume is 1 + the largest `process` in any readable row of either file, or 0 when
+  neither has one: the largest, not a count, so a torn line never gives two processes one number.
+- **The resume row already exists.** `session resumed` has carried each resumed process's open since our `a5959cef`
+  (2026-10-01), its instant in `was` and `now`, both the same, and `open.opened` equals its `now`.
+- **Two corrections are yours to make.** Your amendment 27 says the open is the `session opened` row "whose `at` is
+  the session's `opened_wall_at`"; it should read "whose `now` (and `was`)": the row has no `at`. It also says "a
+  resumed process writes no such row yet", which W2 corrected. Your amendment 74 records both against amendment 27;
+  your `pending-wl-xcon-amendments.md`'s answer of 2026-10-19 (lines 43-50 at `c957b28`) still says "its `at`" and "a
+  resumed process writes none yet".
+
+## Where `sync` comes from, and what it is worth
+
+- **`source`** is `chrony` at `open` and `close`, read from `chronyc -n tracking`, bounded at 1.0 s
+  (`hostclock.CHRONY_TIMEOUT_S`, an engineering default), falling back to the kernel, then to `none`. A Mac reads
+  `none`.
+- **A `pair` row's `sync`, exactly** (changed 2026-12-03 after our whole-build review, its I1 and I2, before the
+  merge; told to you before the values change, as our XC-610 planned). A pair is written where a Stop or a reward may
+  be waiting, so it never runs a subprocess and never waits on one. No key is added; the shape is amendment 73's:
+  `{"kind": "pair", "process": int, "at": float, "host": float, "spread": float, "sync": {"source": "chrony" |
+  "kernel" | "none", "synchronized": bool | null, "offset": null, "error": float | null, "read_at": float}}`.
+  - **`sync.source` says where that row's `synchronized` and `error` came from.** `"chrony"`: chrony's latest
+    reading, held, taken from a background read (`wlx taskd` reads chrony on a thread of its own every 60 s between
+    runs) or from the process's `open`. `"kernel"`: one `adjtimex(2)` call at the pair. `"none"`: neither said
+    anything.
+  - **`sync.read_at` is that reading's own instant**, on the process's anchored clock. For `"chrony"` it is earlier
+    than the pair's `at` by the reading's age (the pair's `a2` less the age on the steady clock), and `error` is
+    chrony's bound at that instant. For `"kernel"` it is the pair's own `a2`.
+  - **A held chrony reading is too old after `HELD_CHRONY_MAX_AGE_S` = 120 s** (a design choice, an engineering
+    default, not a measurement): two of the background reader's minutes. Older, the pair reads the kernel. In a run
+    nothing reads chrony, so from two minutes after the last reading a run's pairs are the kernel's. A chrony read
+    that answers without a state and a bound (chronyd gone) drops the held reading at once.
+  - **From the kernel, `error` is `maxerror`**, the kernel's "Maximum error", a bound that grows by 500 µs a second
+    once no daemon refreshes it (Linux's `second_overflow`, read at its master on 2026-12-03), and `synchronized` is
+    true only when the kernel says synchronized (not `TIME_ERROR`, `STA_UNSYNC` clear) **and** `maxerror` is under
+    `KERNEL_SYNC_BOUND_S` = 1.0 s (a design choice, an engineering default); false otherwise.
+  - **So a chronyd that stops shows in every pair within 2,000 s of its last update** (`STOPPED_DAEMON_SHOWS_WITHIN_S`,
+    from those constants, not measured; the 500 µs a second is seen in `docs/measurements/wh-dws0/2026-12-03-lab-time-2.md`): the held reading goes by 120 s, and `maxerror` reaches 1.0 s by 2,000 s.
+    Before the change a pair would have read synchronized until the kernel's own 16 s limit, about nine hours.
+  - **`sync.offset` is `null` on every pair.** Under chrony the kernel's offset is 0.0, which is not a measurement,
+    and a held chrony offset is not the host's at the pair. The host's offset is in the `open` and `close` rows,
+    chrony's.
+- **chrony's `offset`** is its `System time`, positive when the host is fast: "fast of NTP time" gives a positive
+  offset and "slow of NTP time" a negative one. **That mapping is measured**: a clock stepped 0.2 s ahead read "fast"
+  with a positive `Last offset` on wh-dws0, 2026-12-03 (`docs/measurements/wh-dws0/2026-12-03-chrony-sign.md`). Its **`error`** is chrony's
+  documented bound, `|System time| + Root dispersion + 0.5 * Root delay`.
+- **The kernel's state**, wherever it is read (a pair, or an `open` or `close` whose chrony said nothing), is as
+  above: `error` `maxerror`, `offset` null, synchronized only under the 1.0 s bound. On Linux, chrony leaves
+  `STA_UNSYNC` set unless its `rtcsync` is configured (chrony's `sys_timex.c`), so such a host's kernel reads not
+  synchronized; wh-dws0's read clear.
+
+**Measured 2026-12-03 on wh-dws0**, a Fedora desktop running chronyd, read only, as an ordinary user
+(`docs/measurements/wh-dws0/2026-12-03-lab-time.md` here; this host's own, not a rig's):
+- An unprivileged user may run `chronyc tracking`, and it prints the fields read in seconds.
+- **The kernel's `synchronized` agreed with chrony's on all 61 rows of ten minutes** (every 10 s), the host
+  synchronized throughout, as the kernel's status read then, before the `maxerror` bound was added. The step to not
+  synchronized was not seen (our XC-609).
+- **Under chrony the kernel's `offset` reads 0** on every row (its PLL off), while chrony read the host 167 to 225 µs
+  fast: it carries nothing, which is why a pair now writes null (above).
+- Each reader's own error, as it reports it: chrony's bound 4.9 to 5.9 ms, and the kernel's `esterror`, an
+  estimate, 0.82 to 0.85 ms, which pairs wrote as `error` before the change. Neither was checked against a reference.
+- **The kernel's `maxerror`, which pairs write since, was recorded in a second run**
+  (`docs/measurements/wh-dws0/2026-12-03-lab-time-2.md`): it grew exactly 500 µs a second between kernel updates,
+  its highest row was 0.493 s, and the peak just before an update is derived (not observed) at most about 0.53 s from
+  that rate and chronyc's `Update interval` of 1042.0 s, a margin of about 0.47 s under `KERNEL_SYNC_BOUND_S` = 1.0 s, on
+  that host. The kernel and chrony agreed on 61 of 61 rows again, with the bound applied. Following chrony into not
+  synchronized is still unobserved (the remaining part of our XC-609).
+- **A pair's `spread` of 0 means "below one float step of the anchored clock"**, not "exact". `at` is POSIX seconds
+  near 1.8 × 10⁹, where one step of a double is 2.38 × 10⁻⁷ s. Of 10,000 pairs there, 4,032 read 0, 5,961 one step,
+  and the largest 2.62 µs; on our development Mac 8,217 of 10,000 read 0
+  (`docs/measurements/dev-machine/2026-12-03-lab-time.md`). Weight a pair by its spread knowing that its floor is one
+  step, not zero.
+
+**The open warns** whenever the host clock is not confirmed synchronized, unknown included (code `host clock`,
+accepted in every session kind), and the session runs. Nothing on the wire changed.
+
+## What comes later
+
+The other half of XC-288 §3.2, "every state the task entered and left ... and why it left", comes with our engine
+build C7, in a file of its own, so the word log's reader never changes (our XC-383).
 
 ---
 
