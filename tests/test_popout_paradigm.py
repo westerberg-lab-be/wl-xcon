@@ -129,3 +129,26 @@ def test_the_popout_imports_only_wl_xcon_parts_and_the_standard_library():
     assert {file.name: _foreign_imports(file) for file in files} == {file.name: [] for file in files}
     parts = {name for name in _imported(task) if name.split(".")[0] == "parts"}
     assert parts == (set() if step == 0 else {f"parts.{name}" for name in PARTS})
+
+
+def test_the_popout_declares_its_identity():
+    """From step 2 the pop-out declares who it is (§5.12 step 2): its name, title, designer, design
+    documents and code, which `declared` reads by the parser and the loaded task carries. The hash
+    pin above holds at the same step, so none of it moves the hash. Before step 2 it declares
+    none."""
+    root = _xtasks()
+    step = _step(root)
+    path = root / "tasks" / "popout_search.py"
+    task = _load_task(path)
+    said = declared(path)
+    if step < 2:
+        assert (task.name, task.title, task.designed_by, task.design_documents, task.code) == (
+            "", "", (), (), 0)
+        return
+    assert (task.name, task.title, task.designed_by, task.design_documents, task.code) == (
+        "popout_search", "Pop-out search", ("the PI",),
+        ("wl-xcon:docs/superpowers/specs/2026-11-07-popout-search-design.md",
+         "wl-xcon:docs/superpowers/specs/2026-11-16-popout-revision-design.md"), 100)
+    assert (said.name, said.title, said.code, said.literal) == (
+        "popout_search", "Pop-out search", 100, True)
+    assert content_hash(task) == POPOUT_HASH_0
