@@ -46,6 +46,9 @@ the moment it becomes someone's active job. Review this file at every milestone 
 | **P39** | **Text flush with a drawing's side, read as cut** | Medium | A label a pixel or two from the edge of what it sits in reads as cut, though nothing is clipped; a layout test asks for a margin (the harness fails text within 1.5 px of a drawing's side, drawings keep 6 px inside), never mere containment |
 | **P40** | **A timing of repeats that measures a cache** | Medium | Once a result is kept, every repeat after the first of the same input reads the keep, so a p99 of fifty repeats is one cold run and forty-nine look-ups; a tool timing something that keeps results forgets the keep before each repeat, or times inputs the keep has never seen |
 | **P41** | **An append after a torn line joins the next row to it** | Medium | A process killed mid-write leaves a JSONL file's last line without a newline, and the next plain append lands on that line, lost inside it; every append to `words.jsonl` and `clock.jsonl` goes through `codelog.append_lines`, which starts on a line of its own |
+| **P42** | **A time typed from a frozen wall, judged by the host's clock** | Medium | A test that types a time from `_sessions.WALL` (the host clock when the module loaded) hands the code it sends it to that same wall (`wall_clock=lambda: _sessions.WALL`), never the host's clock, whose gap from the wall grows with the suite; and a second test runs it as if the module had loaded long before |
+| **P43** | **A relative path after `git -C`** | Low | `git -C DIR` runs as if started in `DIR`, so `-F msg` is read from inside `DIR`; every path a commit chain hands git after `-C` is absolute, or the chain stops after its suites have passed, with nothing committed |
+| **P44** | **A fixture given a name, copied by tests** | Medium | Once a task declares a name, a test that writes a variant beside a copy of it writes two files declaring one name, which the rig refuses as a duplicate, as designed; a test that copies a declared task takes the name out (`_sessions.fixture_text`, `_sessions.undeclaring`) or gives the copy its own |
 
 ## Expanded notes
 
@@ -600,3 +603,32 @@ build's Task 4, found while writing `test_a_torn_line_never_refuses_a_resume`). 
 last byte is not one, so the torn line stays one line and the rows after it are whole. `record.py`'s appenders
 do not: `welfare_notes.jsonl` is read by `stranded.find`, which fails closed on a torn line by design, so a
 person repairs that file before its session is resumed.
+
+**P42 — A time typed from a frozen wall, judged by the host's clock.** `tests/_sessions.py` types the times a person
+would type (`typed`, a departure a minute ago) from `WALL`, the host clock when the module loaded at a worker's
+start. The pop-out's page-start test sent one to a `Service` reading the host's own clock. Locally it passed; in CI's
+37-minute suite the test ran more than 30 minutes after its worker loaded the module, so the departure lay beyond
+`welfare.CONFIRM_MARK_WITHIN` (1800 s), and the open was owed a confirmation and refused, correctly (run
+47098768724, 2026-12-03; fixed on the drawings branch, `6de45232`, merged into paradigms). Nothing in the product was
+wrong: the test compared two clocks that part further the longer the suite runs, so it failed only late in a long
+run, and passed whenever it was run to look at it. Mitigation: a service a typed time is sent to reads the same wall
+(`wall_clock=lambda: _sessions.WALL`, as `_sessions`' own builders do), and
+`tests/test_popout_search.py::test_the_page_starts_the_popout_however_long_ago_its_typed_times_were_anchored` runs the
+path with the module as if loaded 31 minutes earlier. A test that fails only late in a full suite: ask which of its
+times were taken when, and on which clock.
+
+**P43 — A relative path after `git -C`.** The paradigms build's commit chain ran both suites (about 35 minutes), then
+`git -C $X commit -F $L/msg-xtasks-T11.txt` with `$L` relative to wl-xcon's worktree. `git -C` runs as if started in
+`$X`, the wl-xtasks worktree, so git looked for the message there, found none, and the chain stopped: the wl-xtasks
+files staged, nothing committed in either repository (Task 11, 2026-12-05). Committing outside the chain then broke the
+rule that a commit stands behind its own suite. Mitigation: every path a chain hands git after `-C` is absolute
+(`L=$PWD/.superpowers/...`, or the absolute path written out), the form every later task of that build used.
+
+**P44 — A fixture given a name, copied by tests.** The paradigms build's Task 10 gave wl-xcon's five reference tasks
+their declared names (`name="<stem>"`). Twenty tests in `test_service` and `test_taskd` failed at once: each wrote a
+variant of `fixation_detection.py` beside a copy of it, so two files declared `fixation_detection`, and the rig
+refused the duplicate, the design working as intended (2026-12-03). A declared name belongs to one file in a
+library; a test that makes a second file from a fixture must decide what that file is called. Mitigation: the
+variants are written undeclared, as they were before, through one helper (`_sessions.fixture_text(stem)`, the
+fixture's text with its `name` taken out, and `_sessions.undeclaring` for any keyword), and a test that needs a
+second declared task gives it its own name. Before giving fixtures an identity, grep the tests that copy them.

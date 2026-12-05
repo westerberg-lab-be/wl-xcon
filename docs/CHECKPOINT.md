@@ -27,7 +27,7 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 
 ## Where the branches are
 **The repositories moved** to the `westerberg-lab-be` organization on 2026-11-21 (`f637bc99`; old URLs redirect).
-- **`main` is the Zotero sync's merge** (this page's commit), on the PI's "Merge it" (2026-12-05): `library.bib`
+- **`main` is the Zotero sync's merge** (`2891818b`), on the PI's "Merge it" (2026-12-05): `library.bib`
   copied one way into the lab's Zotero group (6787402) by `tools/zotero_sync.py` and `.github/workflows/zotero.yml`,
   never deleting, matching by key then DOI; published keys permanent (`docs/references/published-keys.txt`, ADR-0010
   amended; a new entry's key joins the list in the same commit). Design `docs/superpowers/specs/2026-12-03-zotero-sync-design.md`;
@@ -85,20 +85,38 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
   `89f7b94`: nothing to read. Before it: the console build (`293a66e1`, 2026-11-21).
   **wl-xtasks' main is `3de82c2`**; **wl-preproc's is `b75cc85`** (it accepts build E's `system` actor and counts
   the rig's pauses apart, `training_records.system_pauses`).
-- **Built, unmerged, local, each already up to date with `293a66e1`** (merged 2026-11-24, each behind a full suite;
-  ledgers in each worktree's `.superpowers/sdd/`). Each merges this main in, is pushed for CI, and merges on the PI's
-  yes by name:
+- **Built, unmerged, each behind a full suite** (ledgers in each worktree's `.superpowers/sdd/`). Each merges main in,
+  is pushed for CI, and merges on the PI's yes by name, in this order:
   - **`drawings`** (the setting drawings; spec `docs/superpowers/specs/2026-11-20-setting-drawings-design.md` and
-    plan on the branch): 15 tasks built, whole-build review APPROVE WITH FIXES, its fix wave running (the PI
-    2026-11-25: the rig's draft check is made fast or turned off, never delaying a Stop or reward while paused).
-  - **Numbers taken twice**: main now holds `link.SCHEMA` 25, so drawings takes 26 at its merge; pitfall and
-    backlog numbers likewise renumber past what main holds.
+    plan on the branch; pushed, head `93eb4aab`, main `2891818b` merged in): 15 tasks, whole-build review and fix wave
+    (the PI 2026-11-25: the rig's draft check turned off until fast, XC-595), its full sweep's uncovered and surviving
+    functions pinned (`30c32720`). Next: its push CI and the merge ask.
+  - **`jan-path`** (the sync box client, XC-460; spec `docs/superpowers/specs/2026-12-03-sync-box-client-design.md`
+    and plan on the branch, from `b71281be`; main `7c0845b6` merged in 2026-12-05): 6 tasks built, each behind a full
+    suite. Next: the whole-build review, the hand sweep of `wl_xcon/syncbox.py`, and the merge ask, whose welfare diff
+    against `b71281be` shows `service.Service._open` `DIFFERS`, for the PI's review of the code (and `welfare.py`,
+    lab time's, already approved).
+  - **`paradigms`** (spec `docs/superpowers/specs/2026-12-02-paradigms-design.md`, plan beside it, ADR-0014; on
+    `drawings` `93eb4aab` and main `2891818b`): **built, Tasks 0-14 (2026-12-03 to 2026-12-05), awaiting its
+    whole-build review and the PI.** `wl_xcon/library.py` (names, paradigms, configs, parts, versions, `wlx describe`
+    and `--check`); a config picked at a run's start, attached in `Service._route` after the unchanged `_start`; the
+    record names the declared task, code, paradigms, config, what changed and every version; telemetry schema 27;
+    welfare diff against `b71281be`: nothing to read. With it wl-xtasks `paradigms` `a6ef27c` (the pop-out in
+    `parts/`, `popout_search`, code 100, home `search_and_attention`, its `standard` config, the index and its CI),
+    which merges after ours. wl-preproc reads the record's fields (its main `7051ea2`). **Open with the PI** (the
+    plan's Task 15): the paradigm's words (one draft line from his planner, in both fields); `designed_by` "the PI";
+    the pop-out's version moving once; the screenshots and a config's start to try; whether wl-xtasks' index check
+    is required there; whether a designing task's `home` is checked. After the merges: XC-628, XC-619, XC-618.
+  - **Numbers taken twice**: `link.SCHEMA` is 25 on main, 26 on drawings and jan-path, 27 here; each takes the next
+    number main does not hold at its merge. Pitfalls: main's P38 is P41 on drawings and here, jan-path adds a P39,
+    this branch P42-P44. Backlog: jan-path holds XC-626 and XC-627, so this branch took XC-628 to XC-633.
 
 ## What exists
 - **Tasks**: the task object and its load check (`task.py`, `check.py`), engine builds A1 to C3; five reference
-  tasks in `tasks/` are engine fixtures; real tasks come from wl-xtasks, written with the PI. **The first real task,
-  the pop-out search**, is wl-xtasks' `tasks/popout_search.py` (its main, `64929fe`), tested here by path
-  (`tests/test_popout_search.py`); its design `docs/superpowers/specs/2026-11-07-popout-search-design.md`. Two facts
+  tasks in `tasks/` are engine fixtures (on `paradigms` each declares its stem as its name); real tasks come from
+  wl-xtasks, written with the PI. **The first real task, the pop-out search**, is wl-xtasks' `tasks/popout_search.py`
+  (its main, `64929fe`), tested here by path (`tests/test_popout_search.py`; on `paradigms` also
+  `tests/test_popout_paradigm.py`); its design `docs/superpowers/specs/2026-11-07-popout-search-design.md`. Two facts
   a session gets wrong: a crashed session's first run goes on from the run its process stopped in
   (`Session._going_on`), the previous session's end only *shown* at a start; a value held at a staircase's hardest
   level counts toward moving up.
@@ -114,17 +132,17 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
   fluid is a floor; each delivery's size is a ceiling; a task names how reward is configured, never how much. **The
   record**: the session folder `xcon/` that wl-preproc reads (`record.py`).
 
-## What is next (the PI, 2026-11-07 to 2026-12-03)
+## What is next (the PI, 2026-11-07 to 2026-12-05)
 In order:
-1. **The merges**, each on his yes by name after clean CI: `drawings` (its full sweep's findings pinned and swept again), then `jan-path` (the sync-box client XC-460 and
-   XC-475's warning; his welfare review of the built `Service._open` first), then `paradigms`.
-2. **Paradigms above tasks**: being built on `paradigms` (Tasks 0-10 done 2026-12-03/04, on top of drawings and
-   lab time); then the drawings export for wl.works (XC-613 on that branch; design and plan approved).
+1. **The merges**, each on his yes by name after clean CI: `drawings`, then `jan-path` (the sync-box client XC-460 and
+   XC-475's warning; his welfare review of the built `Service._open` first), then `paradigms` (wl-xcon's, then
+   wl-xtasks').
+2. **Paradigms above tasks**: built; its whole-build review, then the PI's asks above. Then the drawings export for
+   wl.works (XC-613; design and plan approved, on `paradigms`).
 3. **The XC-505 warning**'s follow-ups, if any.
 4. **Side work on the January path**: the operator's guide (XC-014), the default limits file (XC-459, a welfare
    design with the PI), wl-preproc's C3 fixture (XC-510).
 5. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
-
 
 **How the work is run** (the PI, 2026-11-07): a plan is a design and a list of tests, built once; one review of the
 whole build, and his welfare review of any welfare-listed change; side work only on the January path; a rare edge case
@@ -134,14 +152,16 @@ is settled from his stated principles and told to him in one line; every merge w
 - **Suite**: `WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p
   no:cacheprovider -n auto` (a `wl-preproc` checkout or link at the root, at `d8fe06b` or later, and a `wl-xtasks`
   one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **6717 passed on
-  `main`**; none skipped.
+  `main`**; none skipped. On `paradigms` the `wl-xtasks` link is wl-xtasks' `paradigms` worktree, and one test
+  skips by design (the pop-out's Task 0 bytes, XC-628); its WebKit leg is `WLX_BROWSER=webkit` on
+  `tests/test_page_browser.py`.
 - **CI**: each push sweeps the changed modules with mutants (`tools/mutation_gate.py`), the nightly all, in 36 shards,
   8 at once, skipping a night on which our `main`, wl-preproc and wl-xtasks are unchanged since the last full pass.
   A job of 15 functions or more builds one coverage map first, runs each mutant's mapped tests before the full suite
   (each quick catch confirmed unmutated) and one restored suite at its end; its tally, `SELECTION NOT INDEPENDENT`
   and `QUICK AND FULL DISAGREE` lists say how each verdict was reached (`tools/mutate.py --map`). A big branch runs
   the sweep by hand before its merge (`gh workflow run ci.yml --ref <branch>`). Read every shard's log to its closing
-  line; the run's summary can be wrong.
+  line; the run's summary can be wrong. wl-xcon's CI reads wl-xtasks' branch named like ours, else its main.
 - **The neighbors** are read weekly, by their handover files (the PI, 2026-11-07): wl-preproc, wl-sync, wl-works,
   wl-xtasks. Last read: 2026-11-07, by the audit; wl-preproc answered XC-491 and XC-502 on 2026-11-14 and its
   handover was read at `d8fe06b`. Open asks of each: `docs/pending-*-amendments.md`.
