@@ -21,6 +21,7 @@ from pathlib import Path
 
 from wl_xcon import actor as actors
 from wl_xcon import animals as _names
+from wl_xcon import hostclock as _hostclock
 from wl_xcon import link as _link
 from wl_xcon import marks as _marks
 from wl_xcon import warnlist
@@ -2109,16 +2110,18 @@ def main(argv: list[str] | None = None) -> int:
         named = ([] if args.subject == _service.REFERENCE
                  else warnlist.of_animal(args.subject, None, nickname))
         # **The warnings this session runs with** (engine spec §19.2-19.3): the calibration's,
-        # the deployment's and the task's. `wlx run` takes no pre-flight (XC-159), so none of
-        # today's unknowns is among them. A task warning its kind does not accept was refused
-        # above, and one of the rig's would be here (since XC-352's E1 and E2, 2026-10-11, none
-        # is); the rest are accepted by the flag, or the session does not start. Said through
-        # `_printable`: a task's warning quotes the task.
+        # the deployment's, the host clock's when it is not confirmed synchronized (the lab-time
+        # spec §4, read once here through `hostclock.for_warning`) and the task's. `wlx run` takes
+        # no pre-flight (XC-159), so none of today's unknowns is among them. A task warning its
+        # kind does not accept was refused above, and one of the rig's would be here (since
+        # XC-352's E1 and E2, 2026-10-11, none is); the rest are accepted by the flag, or the
+        # session does not start. Said through `_printable`: a task's warning quotes the task.
         warnings = (
             (warnlist.of_unloaded(unloaded) if unloaded else [])
             + warnlist.of_calibration(calibration, date.fromtimestamp(time.time()),
                                       unloaded=bool(unloaded))
             + warnlist.of_deployment(deployment)
+            + warnlist.of_host_clock(_hostclock.for_warning(time.time()))
             + setup
             + named
             + warnlist.of_findings(findings)

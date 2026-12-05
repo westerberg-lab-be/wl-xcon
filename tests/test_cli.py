@@ -4696,6 +4696,24 @@ def test_a_missing_file_exits_one_with_no_traceback(tmp_path):
     assert "Traceback" not in done.stderr and "missing.py" in done.stderr
 
 
+def test_a_wlx_run_in_its_own_process_lists_the_host_clock(tmp_path):
+    """**The suite's seam reaches a child** (the lab-time plan's Call 4): `tests/conftest.py` sets
+    `WLX_HOST_CLOCK=unread` for subprocesses, so a `wlx run` started as a person starts it reads
+    nothing on any host and lists the host clock's warning (spec §4), which `--accept-warnings`
+    accepts, shows whole and records. The session runs."""
+    from wl_xcon import hostclock, warnlist
+
+    (entry,) = warnlist.of_host_clock(hostclock.unread(0.0))
+
+    done = _wlx(*_run_args(tmp_path, "--out-of-cage-at", _hhmm()))
+
+    assert done.returncode == 0, done.stderr
+    assert f"  warning accepted: host clock: {entry.detail}" in done.stdout.splitlines()
+    rows = [json.loads(line) for line in
+            (tmp_path / "2027-01-14_01" / "xcon" / "warnings.jsonl").read_text().splitlines()]
+    assert [r["how"] for r in rows if r["code"] == "host clock"] == ["--accept-warnings"]
+
+
 # --- `wlx run --subject` is held to the rule `wlx taskd` holds an animal to (XC-161) ------------
 
 

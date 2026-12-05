@@ -1,6 +1,6 @@
 # Where this build is
 
-**Last updated 2026-12-03**, at the commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page
+**Last updated 2026-12-05**, at the commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page
 is the current state only, and stays one page** (the PI, 2026-11-07, after a whole-project audit). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`, unchanged: read one
 there only when this page or a backlog line sends you to it. A session ends by updating this page (CLAUDE.md).
@@ -27,7 +27,17 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 
 ## Where the branches are
 **The repositories moved** to the `westerberg-lab-be` organization on 2026-11-21 (`f637bc99`; old URLs redirect).
-- **`main` is build E's merge** (this page's commit), on the PI's "Merge it" (2026-12-03): the display process, its
+- **`main` is lab time's merge** (this page's commit), on the PI's "Merge it" (2026-12-03): XC-391, XC-392 and
+  XC-393. Every word sent to the card is timed into `xcon/words.jsonl` (`codelog.Timed`; emit allocation-free, a
+  flush outside the emit lock); each process writes `xcon/clock.jsonl` (open, pairs at boundaries 60 s or more
+  apart, close; a pair's `sync` from chrony's held reading at most 120 s old, else the kernel's `maxerror`, its
+  `offset` null); `hostclock` reads chrony and the kernel, and an open warns `host clock` whenever the clock is not
+  confirmed synchronized (read on a background thread, so a reward never waits on it). All five chrony facts are
+  measured on wh-dws0 (`docs/measurements/wh-dws0/2026-12-03-*`; the sign by a deliberate clock step the PI ran).
+  Welfare: only `welfare.py`'s approved docstring (the PI, 2026-11-20). Evidence: push CI 47096003172 (879db2d6, 7
+  modules, 432 functions swept, no survivor), 47114459087 and 47118349290, every job read to its close; told to
+  wl-preproc (pair-row meanings) and wl.works. Follow-up: XC-625.
+  Before it, **build E's merge** (`b71281be`), on the PI's "Merge it" (2026-12-03): the display process, its
   fault path (a dead display pauses the session as the rig, `{"kind":"system","name":"display"}`, and resumes it; the
   PI's ten welfare items approved 2026-11-24, the `_hold` docstring corrected), telemetry schema 25, the mutation
   harness's memory cap (a runaway mutant is caught, P37) and the nightly cut by measured time (XC-500 closed). Evidence:
@@ -96,16 +106,18 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
   fluid is a floor; each delivery's size is a ceiling; a task names how reward is configured, never how much. **The
   record**: the session folder `xcon/` that wl-preproc reads (`record.py`).
 
-## What is next (the PI, 2026-11-07 to 2026-11-21)
+## What is next (the PI, 2026-11-07 to 2026-12-03)
 In order:
-1. **The merges**, each on his yes by name after clean CI: the drawings once its fix wave and re-review are done and he has tried it.
-2. **Lab time: XC-391, XC-392, XC-393** (design approved, `.superpowers/brainstorm/lab-time-draft.md` in the main
-   checkout).
-3. **The XC-505 warning**'s follow-ups, if any, after its merge.
-4. **Paradigms above tasks**, designed with wl.works.
-5. **Side work on the January path**: the sync-box client (XC-460), the operator's guide (XC-014), the default limits
-   file (XC-459, a welfare design with the PI), wl-preproc's C3 fixture (XC-510).
-6. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
+1. **The merges**, each on his yes by name after clean CI: `drawings` (its full sweep read), then `zotero-sync`
+   (the library's one-way Zotero sync, built 2026-12-03, CI clean), then `jan-path` (the sync-box client XC-460 and
+   XC-475's warning; his welfare review of the built `Service._open` first), then `paradigms`.
+2. **Paradigms above tasks**: being built on `paradigms` (Tasks 0-10 done 2026-12-03/04, on top of drawings and
+   lab time); then the drawings export for wl.works (XC-613 on that branch; design and plan approved).
+3. **The XC-505 warning**'s follow-ups, if any.
+4. **Side work on the January path**: the operator's guide (XC-014), the default limits file (XC-459, a welfare
+   design with the PI), wl-preproc's C3 fixture (XC-510).
+5. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
+
 
 **How the work is run** (the PI, 2026-11-07): a plan is a design and a list of tests, built once; one review of the
 whole build, and his welfare review of any welfare-listed change; side work only on the January path; a rare edge case

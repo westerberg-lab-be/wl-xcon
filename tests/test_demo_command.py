@@ -301,7 +301,10 @@ def test_a_scripted_pointer_drives_a_trial_through_its_wlx_serve(wlx, zmq_cleanu
     scripted pointer posting to its `wlx serve` as the box's page does, reading the screens the rig
     publishes: the rig's own eye rules score the look to the odd disc correct. **Its pre-flight
     says that `--set fix_hold=` does nothing** (the pop-out revision's whole-build review, M5): the
-    task draws `fix_hold` every trial."""
+    task draws `fix_hold` every trial. **Its open accepted the host clock's warning, printed** (the
+    lab-time spec §4): its `wlx taskd --demo` reads no clock under the suite's
+    `WLX_HOST_CLOCK=unread`, as one does on a host without chrony, and the run still starts."""
+    from wl_xcon import hostclock, warnlist
     from wl_xcon.preflight import DRAWN_GIVEN
 
     demo = wlx.demo(str(_popout()), "--no-browser", "--trials", "1", *SHORT)
@@ -309,6 +312,8 @@ def test_a_scripted_pointer_drives_a_trial_through_its_wlx_serve(wlx, zmq_cleanu
     (values,) = [line for line in demo.out if line.startswith("wlx demo: pre-flight pass    "
                                                               "starting values: ")]
     assert f"{DRAWN_GIVEN} ('fix_hold')" in values, values
+    (clock,) = warnlist.of_host_clock(hostclock.unread(0.0))
+    assert f"wlx demo: warning accepted: host clock: {clock.detail}" in demo.out
     trials = started["folder"] / "demo" / "sessions" / started["session"] / "xcon" / "trials.jsonl"
     screens = zmq_cleanup(ZmqConsole(started["link"][0], None, settle_s=0.0,
                                      receive_timeout_s=0.05))

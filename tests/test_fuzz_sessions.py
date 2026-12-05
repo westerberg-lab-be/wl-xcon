@@ -11,6 +11,10 @@ merge, 1,000 sessions and every control (docs/CHECKPOINT.md); here, on every pus
 - two of its controls are each found, in the invariant the fuzzer names for it, on seeds 0 to 4:
   `bounded` (C10: a revert also sets the reward size, which no revert may reach) and
   `impossible` (C12: the live refusal of trials no animal can get right switched off);
+- every session that ran writes lab time's two files (lab-time spec §3.1, §3.3, §10): its
+  `xcon/words.jsonl` holds every word its card sent and decodes, through wl-preproc's
+  `decode_stream`, to the events those codes decode to, and its `xcon/clock.jsonl` an `open` row
+  for each process, numbered from 0, and a `close` row last, since the fuzzer ends each session;
 - replay mode agrees on seeds 0 and 1 (C1: one seed gives the same draws, order and repeats in
   two processes; C2: a draw added of a setting no state reads moves no condition or repeat), and
   its own two controls are each found on seed 0: `pid` (C1, a draw mixing in the process id) and
@@ -35,6 +39,7 @@ checkout skips locally and fails under `WLX_REQUIRE_PREPROC=1`, which CI sets.
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import subprocess
@@ -108,6 +113,74 @@ def _kinds(report: str) -> dict[str, int]:
         if line.startswith("finding kinds "):
             return ast.literal_eval(line[len("finding kinds ") :])
     raise AssertionError(f"the fuzzer's report has no finding kinds:\n{report}")
+
+
+#: The file `tools/fuzz_sessions.py` writes beside each session's task folder that ran: every word
+#: its card sent, in order (the card's own `codes`), which the session's word log is held to.
+SENT = "sent_codes.json"
+
+
+def _jsonl(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+def _decoded(stream) -> list[tuple]:
+    """Each event as `(type, code, escape, words, reason)`, its time left out: the card's codes
+    are decoded with stand-in times, the word log's with its own."""
+    return [
+        (type(event).__name__, getattr(event, "code", None), getattr(event, "escape", None),
+         getattr(event, "words", None), getattr(event, "reason", None))
+        for event in decode_stream(stream)
+    ]
+
+
+def test_fuzzed_sessions_carry_words_and_clock(tmp_path):
+    """Lab time in the fuzzer's sessions (lab-time spec §10, "Other checks"): every session that
+    ran has `xcon/words.jsonl`, every word its card sent with its instant, decoding as the card's
+    codes decode; and `xcon/clock.jsonl`, an `open` row per process, numbered from 0 and
+    contiguous, its `opened` the `session opened` note's `now`, and the `close` row last."""
+    report = _fuzz(tmp_path, "5", "none", "0")
+    said = _line(report, "control=")
+    assert said["with_findings"] == "0", f"the fuzzer found something:\n{report}"
+    ran = int(said["ran"])
+    assert ran >= 3, f"only {ran} of 5 sessions ran:\n{report}"
+    sent = sorted((tmp_path / "fuzz").glob(f"c3fuzz*/{SENT}"))
+    assert len(sent) == ran, (
+        f"{ran} sessions ran and {len(sent)} left the codes their card sent ({SENT}):\n{report}"
+    )
+    for codes_path in sent:
+        folders = list(codes_path.parent.glob("task/*/xcon"))
+        assert len(folders) == 1, f"{codes_path.parent}: session folders {folders}"
+        xcon = folders[0]
+        codes = json.loads(codes_path.read_text())
+        assert codes, f"{xcon}: its card sent nothing"
+
+        words = _jsonl(xcon / "words.jsonl")
+        assert not [row for row in words if "lost" in row], f"{xcon}: words were lost"
+        assert [row["process"] for row in words] == [0] * len(words), xcon
+        assert [row["n"] for row in words] == list(range(len(words))), xcon
+        assert [row["word"] for row in words] == codes, (
+            f"{xcon}: the word log holds {len(words)} words, the card sent {len(codes)}"
+        )
+        instants = [row["at"] for row in words]
+        assert instants == sorted(instants), f"{xcon}: an instant went back"
+        logged = _decoded([(row["at"], row["word"]) for row in words])
+        assert logged == _decoded([(float(i), code) for i, code in enumerate(codes)]), xcon
+        assert logged, xcon
+
+        clock = _jsonl(xcon / "clock.jsonl")
+        opens = [row for row in clock if row["kind"] == "open"]
+        processes = sorted({row["process"] for row in clock} | {row["process"] for row in words})
+        assert [row["process"] for row in opens] == list(range(len(opens))) == processes, (
+            f"{xcon}: open rows for processes {[row['process'] for row in opens]}, rows from "
+            f"{processes}"
+        )
+        opened = [row["now"] for row in _jsonl(xcon / "welfare_notes.jsonl")
+                  if row["kind"] == "session opened"]
+        assert [row["opened"] for row in opens] == opened, xcon
+        assert clock[0]["kind"] == "open" and clock[-1]["kind"] == "close", (
+            f"{xcon}: clock rows {[row['kind'] for row in clock]}"
+        )
 
 
 def test_twenty_sessions_find_nothing(tmp_path):
