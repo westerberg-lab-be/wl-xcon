@@ -368,7 +368,7 @@ def test_check_4_configs(lib, bib):
         ('{"dot_luminance": 30.0}', '{"gone": 1.0}', ("'gone'", "does not declare")),
         ('{"dot_luminance": 30.0}', '{"reward_correct": 1.0}', ("'reward_correct'", "bounded")),
         ('{"dot_luminance": 30.0}', '{"dot_luminance": True}', ("'dot_luminance'",)),
-        ('{"dot_luminance": 30.0}', '{"dot_luminance": 90.0}', ("'dot_luminance'", "range")),
+        ('{"dot_luminance": 30.0}', '{"dot_luminance": 90.0}', ("'dot_luminance'", "hard limit")),
     ):
         _rewrite(standard, old, new)
         _one_line(_check(lib, bib), 4, "tasks/one/standard.py", *words)
@@ -607,9 +607,89 @@ def test_the_checks_read_the_index_they_are_given(lib, bib):
     four["title"], four["designDocuments"] = " ", []
     lines = check_index(lib, built, index_text(built), None, problems=[])
     assert [line.split(":")[0] for line in lines] == [
-        "4 tasks/one/standard.py", "4 tasks/one/standard.py", "5 tasks/two.py",
+        "2 tasks/two.py", "4 tasks/one/standard.py", "4 tasks/one/standard.py", "5 tasks/two.py",
         "7 designing.py", "7 designing.py"], lines
-    assert "'reward_correct', a bounded setting" in lines[0]
-    assert "'dot_luminance' is a value the console could not send" in lines[1]
-    assert "300" in lines[2]
-    assert "no title" in lines[3] + lines[4] and "no design document" in lines[3] + lines[4]
+    # The code given is not the one the file's call declares (the whole-build review's I1).
+    assert "declares the code 102" in lines[0] and "300" in lines[0]
+    assert "'reward_correct', a bounded setting" in lines[1]
+    assert "'dot_luminance' is a value the console could not send" in lines[2]
+    assert "300" in lines[3]
+    assert "no title" in lines[4] + lines[5] and "no design document" in lines[4] + lines[5]
+
+
+# --- the parser's read held to the load (the whole-build review's I1) ---------------------------
+
+#: **The review's first reproduction**: `tasks/three.py` builds its task in a helper, so the file
+#: makes no `Task(...)` call in its own statements and the parser reads nothing, yet it loads as
+#: the task `one`, code 103.
+HELPER_BUILT = (TWO.replace("TASK = Task(\n", "def build(name, code):\n    return Task(\n")
+                .replace('name="two"', "name=name").replace("code=102", "code=code")
+                + '\nTASK = build("one", 103)\n')
+
+
+def _replaced(text: str, call: str, **changed) -> str:
+    """`text` with its `<call>(...)` wrapped in `dataclasses.replace(..., **changed)`: **the
+    review's second reproduction**, a literal call the parser reads, and a load that is not it."""
+    head = text.index(f"= {call}(\n")
+    end = text.index("\n)\n", head) + 2
+    given = ", ".join(f"{key}={value!r}" for key, value in changed.items())
+    return ("import dataclasses\n" + text[:head] + f"= dataclasses.replace({call}(\n"
+            + text[head + len(f"= {call}(\n"):end] + f", {given})\n" + text[end + 1:])
+
+
+def test_a_task_built_by_a_helper_is_left_out_and_fails_check_2(lib, bib):
+    """A task file whose `Task(...)` is no call in its own statements (I1's first reproduction)
+    is in `leftOut` with one sentence, never passed over as a file that is no task, so check 2
+    fails it; a file loading as no task is still passed over (Ruling 4)."""
+    _write(lib / "tasks" / "three.py", HELPER_BUILT)
+    index = _index(lib, bib)
+    assert [task["file"] for task in index["tasks"]] == ["tasks/one.py", "tasks/two.py"]
+    assert len(index["leftOut"]) == 1, index["leftOut"]
+    said = index["leftOut"][0]
+    assert said.startswith("tasks/three.py: its Task(...) is not a literal call at module level")
+    assert "'one'" in said
+    _one_line(_check(lib, bib), 2, "tasks/three.py", "not a literal call at module level")
+
+    _write(lib / "tasks" / "three.py", '"""No task: a helper beside the tasks."""\n\nX = 1\n')
+    assert _index(lib, bib)["leftOut"] == [] and _check(lib, bib) == []
+
+
+@pytest.mark.parametrize("changed, words", [
+    ({"name": "one"}, ("the name 'two'", "loads as 'one'")),
+    ({"title": "Two, retitled"}, ("the title 'Two'", "loads as 'Two, retitled'")),
+    ({"code": 104}, ("the code 102", "loads as 104")),
+    ({"home": "alpha"}, ("the home 'beta'", "loads as 'alpha'")),
+], ids=["name", "title", "code", "home"])
+def test_a_task_declaring_other_than_it_loads_fails_check_2(lib, bib, changed, words):
+    """**Check 2 holds the parser's read to the load** (I1's second reproduction): a task whose
+    literal `Task(...)` call declares one name, title, code or home and whose file loads as
+    another fails check 2, naming both; the name `one` is also `tasks/one.py`'s, a duplicate, and
+    its config `standard` is then listed under both."""
+    _write(lib / "tasks" / "two.py", _replaced(TWO, "Task", **changed))
+    lines = _check(lib, bib)
+    mine = [line for line in lines if line.startswith("2 tasks/two.py: ")]
+    assert len(mine) == 1, lines
+    for word in words:
+        assert word in mine[0], (word, lines)
+    duplicate = [line for line in lines if line.startswith(("2 tasks/one.py: ",
+                                                            "2 tasks/one/standard.py: "))]
+    assert len(duplicate) == (2 if "name" in changed else 0), lines
+    assert len(lines) == len(mine) + len(duplicate), lines
+    _write(lib / "tasks" / "two.py", TWO)
+    assert _check(lib, bib) == []
+
+
+def test_a_paradigm_or_config_declaring_other_than_it_loads_fails_check_2(lib, bib):
+    """The same rule for a `Paradigm(...)` and a `Config(...)` call: its title declared other than
+    the file loads as fails check 2, naming both."""
+    beta = lib / "paradigms" / "beta.py"
+    beta.write_text(_replaced(beta.read_text(), "Paradigm", title="Beta, retitled"))
+    _one_line(_check(lib, bib), 2, "paradigms/beta.py", "the title 'Beta'",
+              "loads as 'Beta, retitled'")
+    shutil.copy(FIXTURE / "paradigms" / "beta.py", beta)
+    standard = lib / "tasks" / "one" / "standard.py"
+    standard.write_text(_replaced(STANDARD, "Config", title="Standard, retitled"))
+    _one_line(_check(lib, bib), 2, "tasks/one/standard.py", "the title 'Standard'",
+              "loads as 'Standard, retitled'")
+    standard.write_text(STANDARD)
+    assert _check(lib, bib) == []

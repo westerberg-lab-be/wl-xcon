@@ -97,11 +97,11 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
     against `b71281be` shows `service.Service._open` `DIFFERS`, for the PI's review of the code (and `welfare.py`,
     lab time's, already approved).
   - **`paradigms`** (spec `docs/superpowers/specs/2026-12-02-paradigms-design.md`, plan beside it, ADR-0014; on
-    `drawings` `93eb4aab` and main `2891818b`): **built, Tasks 0-14 (2026-12-03 to 2026-12-05), awaiting its
-    whole-build review and the PI.** `wl_xcon/library.py` (names, paradigms, configs, parts, versions, `wlx describe`
+    `drawings` `93eb4aab` and main `2891818b`): **built, Tasks 0-14 (2026-12-03 to 2026-12-05); its whole-build
+    review (0 Critical, 3 Important, 5 Minor) answered by one fix wave the same day; awaiting the PI.** `wl_xcon/library.py` (names, paradigms, configs, parts, versions, `wlx describe`
     and `--check`); a config picked at a run's start, attached in `Service._route` after the unchanged `_start`; the
     record names the declared task, code, paradigms, config, what changed and every version; telemetry schema 27;
-    welfare diff against `b71281be`: nothing to read. With it wl-xtasks `paradigms` `a6ef27c` (the pop-out in
+    welfare diff against `b71281be`: nothing to read. With it wl-xtasks `paradigms` (`a6ef27c` and the fix wave's commit; the pop-out in
     `parts/`, `popout_search`, code 100, home `search_and_attention`, its `standard` config, the index and its CI),
     which merges after ours. wl-preproc reads the record's fields (its main `7051ea2`). **Open with the PI** (the
     plan's Task 15): the paradigm's words (one draft line from his planner, in both fields); `designed_by` "the PI";
@@ -109,7 +109,7 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
     is required there; whether a designing task's `home` is checked. After the merges: XC-628, XC-619, XC-618.
   - **Numbers taken twice**: `link.SCHEMA` is 25 on main, 26 on drawings and jan-path, 27 here; each takes the next
     number main does not hold at its merge. Pitfalls: main's P38 is P41 on drawings and here, jan-path adds a P39,
-    this branch P42-P44. Backlog: jan-path holds XC-626 and XC-627, so this branch took XC-628 to XC-633.
+    this branch P42-P46. Backlog: jan-path holds XC-626 and XC-627, so this branch took XC-628 to XC-634.
 
 ## What exists
 - **Tasks**: the task object and its load check (`task.py`, `check.py`), engine builds A1 to C3; five reference

@@ -26,9 +26,11 @@ from test_rig_names import _declaring, _undeclaring
 from test_service import (
     BY, EIGHT_HOURS, TASK, VALUES, _open, _refused, _runs, _service, _start, _step,
 )
+from wl_xcon import preflight
 from wl_xcon import service as service_module
-from wl_xcon.library import Config, config_version
+from wl_xcon.library import Config, config_for_start, config_version, offered_configs
 from wl_xcon.link import CheckRun, ConfigRow, ConfigSetting, Idle, StartRun, decode, encode
+from wl_xcon.task import After, On, Outcome, P, Param, State, Task, Trial
 from wl_xcon.taskd import RunConfig
 
 STANDARD = {"fix_luminance": 30.0, "fix_hold": 0.5}
@@ -302,8 +304,63 @@ def test_a_config_naming_a_setting_the_task_no_longer_declares_is_left_out_and_r
     (line,) = checked.configs_unread
     assert line.startswith("tasks/fixation/old.py: ") and named in line
     if case == "a value outside its range":
-        assert "outside the range" in line and "10.5" in line
+        # **Said as the hard limit it is** (the controller's ruling on the whole-build review's
+        # I3): the setting's limit is hard for a typed value too, which is why it is not offered.
+        assert "10.5" in line and "past the hard limit" in line and "(0 to 10)" in line
+        assert "typed" in line and "not offered" in line
     assert line in _refused_before_start(service, monkeypatch, "old")
+
+
+def _worded() -> Task:
+    """A task with a categorical setting of words, a whole one and a bounded number."""
+    trial = Trial(
+        start="wait",
+        params=[Param("side", unit="side", choices=("left", "right"), start="left"),
+                Param("count", unit="objects", low=1, high=12, start=4, whole=True,
+                      why="the fixture's widest ring"),
+                Param("wait_for", unit="s", low=0.0, high=10.0, start=1.0,
+                      why="the fixture's longest wait")],
+        states=[State("wait", go=[On(After(P("wait_for")), Outcome.CORRECT)])],
+    )
+    return Task({"wait": trial}, default="wait", name="worded")
+
+
+@pytest.mark.parametrize("settings, offered", [
+    ({"side": "right"}, True),
+    ({"side": "up"}, False),
+    ({"side": 1.0}, False),
+    ({"count": 12}, True),
+    ({"count": 2.5}, False),
+    ({"wait_for": 10}, True),
+    ({"wait_for": "long"}, False),
+], ids=["a choice", "a word no choice", "a number for words", "a whole number", "a fraction",
+        "a number", "a word for a number"])
+def test_a_configs_words_are_judged_by_the_offers_rule(tmp_path, settings, offered):
+    """**The whole-build review's Minor 3**: a config's word, or its number where the setting
+    takes words, is judged by the offer's one rule as the pre-flight's starting values item judges
+    it -- a word none of a setting's choices, a word where it takes a number, a fraction where it
+    takes a whole number -- so a config is left out of the offer exactly when a start from it is
+    refused by that item (Ruling 5), and offered when that item passes."""
+    task = _worded()
+    folder = tmp_path / "tasks" / "worded"
+    folder.mkdir(parents=True)
+    (folder / "picked.py").write_text(_config_text("picked", task="worded", settings=settings))
+
+    configs, unread = offered_configs(tmp_path, task)
+
+    item = preflight.values(task, dict(settings))
+    assert (item.result == preflight.PASS) is offered, item.said
+    if offered:
+        assert [config.name for config in configs] == ["picked"] and unread == ()
+        assert config_for_start(tmp_path, task, "picked").settings == settings
+        return
+    assert configs == ()
+    (line,) = unread
+    (key,) = settings
+    assert line.startswith("tasks/worded/picked.py: ") and repr(key) in line, line
+    with pytest.raises(SystemExit) as refused:
+        config_for_start(tmp_path, task, "picked")
+    assert str(refused.value.code) == line
 
 
 def test_a_refused_start_attaches_nothing(tmp_path):

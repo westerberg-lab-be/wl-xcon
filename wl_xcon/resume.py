@@ -192,12 +192,39 @@ def _of(row: dict, task: str, name: str | None) -> bool:
     paradigms design §5.9): **a row with `task_file`**, written since the paradigms build, by its
     `task`, the declared name, against `name` -- so a task file renamed under one name is found --
     and, for a task declaring none, by its `task_file`'s file name; **an older row**, whose `task`
-    is the path it was given, by its file name, as before."""
+    is the path it was given, by its file name, as before. Never the one by the other (Review
+    Focus 3), so a row written while its task declared no name is not found once the task
+    declares one other than its stem (pitfalls P46)."""
     if "task_file" in row:
         if name:
             return row.get("task") == name
         return Path(str(row.get("task_file"))).name == task
     return Path(str(row.get("task"))).name == task
+
+
+def _counted_as(task: str, read: dict[str, str]) -> str:
+    """**The task a row's `task` is counted as in the session's levels** (the paradigms design
+    §5.9; the whole-build review's Minor 4): a declared name, as a new row writes it, is itself;
+    **an old row's path** (a row written before the paradigms build) is the name the file there
+    loads as now (`Session.run` counts a run by `task.name`, or its file's stem for a task declaring
+    none), so a task whose declared name is not its file's stem is one task across the upgrade;
+    a path no file loads from now is its stem (`levels.task_name`), as before. `read` holds each
+    path's answer for one read of the record, never across reads.
+
+    **Its limit**: an old row whose file has since been renamed, under a declared name other than
+    the old file's stem, is counted by that stem, a second task. No task does so today: each
+    declares its stem (wl-xcon's fixtures, the pop-out)."""
+    if task not in read:
+        name = task_name(task)
+        if Path(task).suffix == ".py":
+            from wl_xcon.cli import _load_task
+
+            try:
+                name = _load_task(Path(task)).name or name
+            except (Exception, SystemExit):  # noqa: BLE001 -- a file that does not load is its stem
+                pass
+        read[task] = name
+    return read[task]
 
 
 def _last(session_id: str, runs: list, lines: list, changes: list, controls: list,
@@ -410,6 +437,11 @@ def _read(directory: Path, departure: float) -> Restoration:
     # row is written before the run's first strobe, so every run number strobed is here.
     # Trials and blocks are taken from the starts, the largest of each.
     levels = Levels()
+    read: dict[str, str] = {}
+
+    def counted(task: str) -> str:
+        return _counted_as(task, read)
+
     for row in run_rows:
         if any(key not in row for key in RUN_NUMBERS):
             raise Unresumable(
@@ -418,8 +450,9 @@ def _read(directory: Path, departure: float) -> Restoration:
                 f"recording; end it instead"
             )
         # **One task, old rows and new** (the paradigms design §5.9): a row with `task_file` names
-        # it by its declared name, an older one by its path, whose stem `task_name` takes.
-        name = levels.task = task_name(row["task"])
+        # it by its declared name, an older one by its path, counted as the task its file loads
+        # as now (`counted`; the whole-build review's Minor 4).
+        name = levels.task = counted(row["task"])
         levels.runs = max(levels.runs, int(row["run_in_session"]))
         levels.task_runs[name] = max(levels.task_runs.get(name, 0), int(row["run_in_task"]))
         levels.order[name] = max(levels.order.get(name, 0), int(row["task_in_session"]))
@@ -427,12 +460,12 @@ def _read(directory: Path, departure: float) -> Restoration:
         levels.task_blocks.setdefault(name, 0)
         levels.task_tallies.setdefault(name, Tally())
     for row in starts:
-        name = task_name(row["task"])
+        name = counted(row["task"])
         levels.trials = max(levels.trials, int(row["trial_number"]))
         levels.blocks = max(levels.blocks, int(row["block_in_session"]))
         levels.task_trials[name] = max(levels.task_trials.get(name, 0), int(row["trial_in_task"]))
         levels.task_blocks[name] = max(levels.task_blocks.get(name, 0), int(row["block_in_task"]))
-    tasks = {int(row["trial_number"]): task_name(row["task"]) for row in starts}
+    tasks = {int(row["trial_number"]): counted(row["task"]) for row in starts}
     for line in lines:
         number = int(line["trial_number"])
         if number not in tasks:

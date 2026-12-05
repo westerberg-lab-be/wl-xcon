@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import shutil
 from pathlib import Path
 
@@ -54,6 +55,20 @@ def _jsonl(path: Path) -> list[dict]:
 
 def _xcon(service, session_id: str = "2027-01-14_01") -> Path:
     return service.root / session_id / "xcon"
+
+
+def _their_runs(xcon: Path):
+    """**The record read by wl-preproc's own reader** (`read_rig_runs`, at the suite's link, main
+    b7c0238; the whole-build review's Minor 2: test the path, not the piece), for the reference
+    animal every service here records."""
+    try:
+        from wl_preproc.events.rigruns import read_rig_runs
+    except ImportError as exc:  # pragma: no cover - exercised by the CI job
+        if os.environ.get("WLX_REQUIRE_PREPROC") == "1":
+            raise AssertionError(
+                f"WLX_REQUIRE_PREPROC=1 but wl-preproc is not importable ({exc})") from exc
+        pytest.skip("wl-preproc checkout not beside this repo")
+    return read_rig_runs(xcon.parent, "REFERENCE")
 
 
 def _library(service) -> Path:
@@ -129,6 +144,19 @@ def test_a_configs_run_records_what_changed_at_start_and_end(tmp_path):
     assert (changed["kind"], changed["was"], changed["now"], changed["run"]) == (
         "set", 10.0, 12.0, 0)
     assert not [key for key in changed if "config" in key or "paradigm" in key], changed
+    # **As wl-preproc reads it** (Minor 2): every config field the run wrote, with no problem.
+    read = _their_runs(_xcon(service))
+    assert read.problems == ()
+    (run,) = read.runs
+    assert (run.new_form, run.task, Path(run.task_file).name, run.task_code) == (
+        True, "fixation", TASK, 101)
+    assert (run.paradigm_home, run.paradigm_also_in) == ("alpha", ("beta",))
+    assert (run.config, run.config_settings, run.config_version) == (
+        "standard", STANDARD, config_version(standard))
+    assert run.config_changed_at_start == start["config_changed"]
+    assert run.config_changed_at_end == end["config_changed"]
+    assert (run.paradigm_versions, run.part_versions) == (
+        start["versions"]["paradigms"], start["versions"]["parts"])
 
 
 def test_a_run_with_no_config_writes_nulls_exactly(tmp_path):
@@ -257,16 +285,16 @@ def test_config_changed_compares_in_the_records_form():
 
 # --- Review Focus 2: a renamed task file -------------------------------------------------------
 
-def _searched(tmp_path) -> tuple:
-    """`test_start_block`'s folders, its `search.py` declaring the name `search`, and a `standard`
-    config of it in `tasks/search/`."""
+def _searched(tmp_path, name: str = "search") -> tuple:
+    """`test_start_block`'s folders, its `search.py` declaring the name `name` (`search`, its
+    stem, unless given), and a `standard` config of it in `tasks/<name>/`."""
     folders = staged._folders(tmp_path, [staged.ALONE, staged.CROWD])
     tasks = folders[1]
     (tasks / "search.py").write_text((tasks / "search.py").read_text()
-                                     + "\nTASK = _dataclasses.replace(TASK, name='search')\n")
-    (tasks / "search").mkdir()
-    (tasks / "search" / "standard.py").write_text(_config_text(
-        "standard", task="search", settings={"fix_hold": staged.VALUES["fix_hold"]}))
+                                     + f"\nTASK = _dataclasses.replace(TASK, name={name!r})\n")
+    (tasks / name).mkdir()
+    (tasks / name / "standard.py").write_text(_config_text(
+        "standard", task=name, settings={"fix_hold": staged.VALUES["fix_hold"]}))
     return folders
 
 
@@ -336,11 +364,11 @@ def _old_form(xcon: Path, run: int) -> None:
     (xcon / "trial_starts.jsonl").write_text("".join(json.dumps(line) + "\n" for line in starts))
 
 
-def _stranded(tmp_path, old: int) -> tuple:
-    """A session of two runs of `search`, each from `standard`, the second stopped with its process
-    by Ctrl-C; the rows of run `old` rewritten as before the upgrade; then resumed by a second
-    service over the same root."""
-    folders = _searched(tmp_path)
+def _stranded(tmp_path, old: int, name: str = "search") -> tuple:
+    """A session of two runs of `search.py` (declaring `name`), each from `standard`, the second
+    stopped with its process by Ctrl-C; the rows of run `old` rewritten as before the upgrade;
+    then resumed by a second service over the same root."""
+    folders = _searched(tmp_path, name)
     first = staged._service(folders)
     staged._step(first, staged._open())
     staged._plays(first, ["right"])
@@ -389,6 +417,35 @@ def test_a_session_resumed_across_the_upgrade_reads_old_and_new_rows(tmp_path, o
     start = [row for row in _jsonl(xcon / "runs.jsonl") if row["event"] == "start"][-1]
     assert (start["run"], start["task"], start["run_in_task"], start["task_in_session"]) == (
         2, "search", 3, 1)
+    # **The mixed file as wl-preproc reads it** (Minor 2): the old run in the old form, with none
+    # of the new fields; each new one in the new form, its config as its row recorded it.
+    read = _their_runs(xcon)
+    assert read.problems == ()
+    written = {row["run"]: row for row in _jsonl(xcon / "runs.jsonl") if row["event"] == "start"}
+    forms = {run.index: (run.new_form, run.config, run.config_changed_at_start)
+             for run in read.runs}
+    assert forms[old] == (False, None, None)
+    assert forms[new] == (True, "standard", written[new]["config_changed"])
+    assert written[new]["config_changed"], "the run's own values differ from the config's"
+    assert forms[2] == (True, None, None)
+
+
+@pytest.mark.parametrize("old", [0, 1], ids=["the earlier run old", "the stopped run old"])
+def test_old_rows_count_as_the_name_their_file_declares_now(tmp_path, old):
+    """**The whole-build review's Minor 4**: a task whose declared name (`seek`) is not its file's
+    stem (`search`). An old row names its file, a new one the declared name; the levels rebuild
+    each old row as the task its file loads as now, so the session holds one task and its next
+    run is that task's third."""
+    folders, second = _stranded(tmp_path, old, name="seek")
+    staged._plays(second, ["right"])
+    staged._step(second, staged._start(start_block="Alone"))
+
+    assert second.session._levels.task_runs == {"seek": 3}
+    assert second.session._levels.order == {"seek": 1}
+    start = [row for row in _jsonl(staged._xcon(folders) / "runs.jsonl")
+             if row["event"] == "start"][-1]
+    assert (start["run"], start["task"], start["run_in_task"], start["task_in_session"]) == (
+        2, "seek", 3, 1)
 
 
 def test_a_continued_run_names_the_config_it_goes_on_from(tmp_path):

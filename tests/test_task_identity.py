@@ -44,6 +44,9 @@ POPOUT_BYTES_T0 = {
     "tasks/popout_search.py": "fd5f9e433a1e501801cc1f8e54506d1fd54906cfe7e3d12bee2e6ddeaed49522",
     "stimuli/isohue.json": "9fd0c3d329b5dd85c088cbbe55cd65ec2f6445c280ae97a9dfc5287901ebb381",
 }
+#: **Its hash once it declares its home** (`tests/test_popout_paradigm.py`'s `POPOUT_HASH_3`,
+#: computed in the plan's Task 13): the one move of the migration.
+POPOUT_HASH_3 = "sha256:1ac7ab3c54db1bb70af7286eaf690f41b7f1219b4a9ee493f34d0901818c0ac1"
 XTASKS = next((c for c in (ROOT / "wl-xtasks", ROOT.parent / "wl-xtasks")
                if (c / "tasks" / "popout_search.py").is_file()), None)
 
@@ -123,18 +126,23 @@ def test_reference_tasks_declare_their_stems(name):
     assert content_hash(task) == HASHES_T0[name]
 
 
-def test_the_popouts_hash_is_unchanged_while_its_files_are_task_0s():
+def test_the_popouts_hash_is_task_0s_until_it_declares_its_home():
+    """**Never skipped where a checkout is required** (the whole-build review's Minor 1; it skipped
+    in every environment once no checkout held bd15a5b's bytes): the checkout's pop-out hashes to
+    `POPOUT_T0` at every migration step before it declares its home -- Task 0's bytes among them,
+    and the identity fields arriving move nothing -- and to `POPOUT_HASH_3` from it (the PI's
+    answer 13: a home is part of what a task declares). Task 0's bytes declare no home."""
     if XTASKS is None:
         if os.environ.get("WLX_REQUIRE_XTASKS") == "1":  # pragma: no cover - CI's
             pytest.fail("WLX_REQUIRE_XTASKS=1 but no wl-xtasks checkout holding "
                         "tasks/popout_search.py was found")
         pytest.skip("no wl-xtasks checkout holding tasks/popout_search.py")
-    held = {path: hashlib.sha256((XTASKS / path).read_bytes()).hexdigest()
-            for path in POPOUT_BYTES_T0}
-    if held != POPOUT_BYTES_T0:
-        pytest.skip("the checkout's pop-out is not Task 0's bytes (bd15a5b); its pins are "
-                    "tests/test_popout_paradigm.py's")
-    assert content_hash(_load_task(XTASKS / "tasks" / "popout_search.py")) == POPOUT_T0
+    path = XTASKS / "tasks" / "popout_search.py"
+    home = declared(path).home
+    held = {name: hashlib.sha256((XTASKS / name).read_bytes()).hexdigest()
+            for name in POPOUT_BYTES_T0}
+    assert not (held == POPOUT_BYTES_T0 and home), "Task 0's bytes declare no home"
+    assert content_hash(_load_task(path)) == (POPOUT_HASH_3 if home else POPOUT_T0)
 
 
 @pytest.mark.parametrize("bad", BAD_NAMES)

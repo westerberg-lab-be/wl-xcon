@@ -642,6 +642,49 @@ def load_designing(root: Path) -> tuple[Designing, ...]:
     return found
 
 
+def _past_hard_limit(key: str, value: float, task_name: str, low, high) -> str:
+    """**A config's value past its setting's limit, said as the hard limit it is** (Review Focus 1;
+    the controller's rulings of Task 3 and of the whole-build review's I3): every declared bound is
+    a hard limit (the PI, 2026-11-16; `check.PAST_LIMIT`), a typed value's too, so a config holding
+    one is not offered. The offer, the start's refusal and `describe --check`'s check 4 say it in
+    these words."""
+    return (f"it sets {key!r} to {value:g}, past the hard limit the task {task_name!r} declares "
+            f"for it ({'no least' if low is None else f'{low:g}'} to "
+            f"{'no most' if high is None else f'{high:g}'}); a setting's limits are hard, so "
+            f"{value:g} typed for it is refused at the start too, and a config holding it is not "
+            f"offered")
+
+
+def _value_unread(task_name: str, param, key: str, value: object) -> str | None:
+    """**Why one of a config's values is not offered**, or `None` (the plan's Ruling 5; the
+    whole-build review's Minor 3): **as the pre-flight's starting values item judges it**
+    (`preflight.values`) -- a value none of a categorical setting's choices, a word where the
+    setting takes a number, a fraction where it takes a whole number -- **and past the setting's
+    hard limit** (`_past_hard_limit`), so a config is left out exactly when a start from it would
+    be refused. A value the comparison cannot be made with is not offered either."""
+    refused = ("; the pre-flight's starting values item refuses it at the start, so it is not "
+               "offered")
+    try:
+        if param.choices:
+            if value not in param.choices:
+                return (f"it sets {key!r} to {value!r}, which is none of the choices the task "
+                        f"{task_name!r} offers for it{refused}")
+            return None
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return (f"it sets {key!r} to {value!r}, a word, where the task {task_name!r} takes "
+                    f"a number for it{refused}")
+        if param.whole and not float(value).is_integer():
+            return (f"it sets {key!r} to {value:g}, where the task {task_name!r} takes a whole "
+                    f"number for it{refused}")
+        low, high = _bound(param.low), _bound(param.high)
+        if low is not None and value < low or high is not None and value > high:
+            return _past_hard_limit(key, value, task_name, low, high)
+    except Exception as broken:  # noqa: BLE001 -- a task's declarations are code's output
+        return (f"its {key!r} could not be judged against the task's declaration: "
+                f"{type(broken).__name__}: {broken}")
+    return None
+
+
 def _offered(root: Path, task: Task, config_name: str, ceilings) -> Config:
     """**The one rule** (the plan's Ruling 5) for one config of `task`, named by its file's stem:
     the `Config`, or `_Unread` saying why the rig neither offers it nor starts a run from it."""
@@ -658,20 +701,9 @@ def _offered(root: Path, task: Task, config_name: str, ceilings) -> Config:
         raise _Unread(f"it sets {', '.join(map(repr, capped))}, which this session's bounds "
                       f"cap; a config never sets a capped setting")
     for key, value in config.settings.items():
-        # **A value outside the range the task declares for it** (Review Focus 1; the
-        # controller's ruling of Task 3): a config written for another version of its task, as
-        # one naming a setting the task no longer declares is; `describe --check`'s check 4 says
-        # it in the same words (`_config_lines`).
-        param = declared_[key]
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            continue
-        low, high = _bound(param.low), _bound(param.high)
-        if low is not None and value < low or high is not None and value > high:
-            raise _Unread(
-                f"it sets {key!r} to {value:g}, outside the range the task {task.name!r} "
-                f"declares for it ({'no least' if low is None else f'{low:g}'} to "
-                f"{'no most' if high is None else f'{high:g}'}); a config written for another "
-                f"version of its task is not offered")
+        why = _value_unread(task.name, declared_[key], key, value)
+        if why is not None:
+            raise _Unread(why)
     return config
 
 
@@ -681,8 +713,9 @@ def offered_configs(root: Path, task: Task, ceilings=frozenset()
     Ruling 5): every `<root>/tasks/<task.name>/*.py`, sorted. Offered: those that load as
     `load_config` loads them (named as their file, belonging to the task, nothing bounded) and set
     only settings among `task.params`, none of them among `ceilings` (the session's
-    `spec.bounds.ceilings`: the PI's "bounded or welfare-capped") and each number within the range
-    the task declares for it (Review Focus 1). Each other is one line,
+    `spec.bounds.ceilings`: the PI's "bounded or welfare-capped"), each value one the pre-flight's
+    starting values item takes and each number within its setting's hard limit (`_value_unread`;
+    Review Focus 1). Each other is one line,
     `"tasks/<task>/<file>: <why>"`. A task declaring no name, or with no folder, has none.
 
     **The one rule for the offer and the start** (`config_for_start`): a start naming a config is
@@ -726,6 +759,17 @@ def _same_names(names: dict[str, str]) -> dict[str, list[str]]:
     return {key: files for key, files in grouped.items() if len(files) > 1}
 
 
+def _loaded_name(path: Path) -> str | None:
+    """The name the task `path` loads as, or `None` for a file that loads as no one task or does
+    not load, which is no task the rig can run, and so duplicates none."""
+    from wl_xcon import cli
+
+    try:
+        return cli._load_task_parts(path).task.name
+    except (Exception, SystemExit):  # noqa: BLE001 -- another file's fault is not this run's
+        return None
+
+
 def rig_findings(path: Path, loaded: LoadedTask) -> tuple[list[str], list]:
     """**What the rig says of a task among its library** (§3.6, §5.7; the plan's Ruling 4): the
     refusals the pre-flight's task checks item fails with and `Session.run` refuses with, and the
@@ -736,10 +780,12 @@ def rig_findings(path: Path, loaded: LoadedTask) -> tuple[list[str], list]:
     rig refuses a duplicate"):
     - **a duplicate task name**: the loaded task's declared name (authoritative for the file
       run) equal, as wl.works compares names (`normalise`), to the name another `*.py` beside it
-      declares, read with the parser (`declared`), naming both files. A file declaring nothing --
-      no `Task(...)` call, a `name` that is not a literal, as wl-xcon's own `rig.py`,
-      `allocation.py` and bounds files -- and a name that breaks the rule, which no task can load
-      under, are passed over.
+      declares, read with the parser (`declared`), **or to the name it loads as** (the whole-build
+      review's I1: a task built in a helper, or a literal call replaced after it, is read by its
+      load), naming both files. A file loading as no task -- wl-xcon's own `rig.py`,
+      `allocation.py` and bounds files -- or not loading, and a name that breaks the rule, which
+      no task can load under, are passed over. Each other file is loaded at the pre-flight or
+      the run's start, never in a trial.
     - **a duplicate config name**: two `<library>/tasks/<name>/*.py` whose stems, each holding to
       the rule (a config's name is its file's stem, `load_config`), are one name as wl.works
       compares them, naming both files. A stem that breaks the rule is no config's name:
@@ -765,12 +811,23 @@ def rig_findings(path: Path, loaded: LoadedTask) -> tuple[list[str], list]:
     gone = "so the run is refused until one of the two files is removed"
     if task.name:
         for other, said in others:
-            if said.name is None or not valid_name(said.name):
-                continue
-            if normalise(said.name) == normalise(task.name):
+            how = None
+            if (said.name is not None and valid_name(said.name)
+                    and normalise(said.name) == normalise(task.name)):
                 how = (f"both declare the task name {task.name!r}" if said.name == task.name
                        else f"declare the task names {task.name!r} and {said.name!r}, one name "
                             f"as wl.works compares names ({normalise(task.name)!r})")
+            elif (loaded_as := _loaded_name(other)) and normalise(loaded_as) == normalise(
+                    task.name):
+                # **What the other file loads as** (the whole-build review's I1): a task built in
+                # a helper, or a literal call replaced after it, declares nothing the parser
+                # reads, or another name, and is the same task name all the same.
+                how = (f"both load as the task name {task.name!r}" if loaded_as == task.name
+                       else f"load as the task names {task.name!r} and {loaded_as!r}, one name "
+                            f"as wl.works compares names ({normalise(task.name)!r})")
+                how += (f" ({other.name} names it other than by the literal in a Task(...) "
+                        f"call the parser reads)")
+            if how is not None:
                 refusals.append(f"{path.name} and {other.name} {how}; two tasks never share a "
                                 f"name, {gone}")
     if task.code:
@@ -1154,6 +1211,31 @@ def _is_task_file(path: Path) -> bool:
     return bool(_module_level_calls(ast.parse(path.read_bytes(), filename=str(path)), "Task"))
 
 
+#: **A task the parser cannot read** (the whole-build review's I1), as `leftOut` says it.
+NOT_A_LITERAL_CALL = "its Task(...) is not a literal call at module level"
+
+
+def _no_call(root: Path, path: Path, file: str, problems: _Problems) -> None:
+    """**A `tasks/*.py` making no `Task(...)` call in its own statements** (the plan's Ruling 4;
+    the whole-build review's I1): loaded, as every library file is, so a task built another way --
+    in a helper, a part's builder -- is never passed over as a file that is no task. One that loads
+    as no task is passed over (wl-xcon's own `rig.py`, an allocation); one that loads as a task, or
+    does not load, is one `leftOut` line, which check 2 (or 8) fails."""
+    try:
+        namespace = _namespace(path, root)
+    except _Unread as why:
+        problems.left(file, _said(SystemExit(f"it makes no Task(...) call at module level, and "
+                                             f"{why}"), path, file))
+        return
+    names = [value.name for value in namespace.values() if isinstance(value, Task)]
+    if names:
+        problems.left(file, (
+            f"{file}: {NOT_A_LITERAL_CALL}: it loads as the task "
+            f"{', '.join(repr(name) for name in names)}, and the rig and CI read a task's name, "
+            f"title and code with the parser, never running the file, so a task file declares "
+            f"them in one Task(...) call in its own statements"))
+
+
 def _relative(path: Path, root: Path) -> str:
     return path.relative_to(root).as_posix()
 
@@ -1218,7 +1300,8 @@ def _task_entry(root: Path, path: Path, allocation, allocation_name: str,
                 problems: _Problems) -> dict | None:
     """One task's entry (§5.5; wl.works' task-pages spec §2), or `None` and a problem line where
     the file does not parse, does not load or cannot be hashed. A file making no `Task(...)` call
-    is no task and no problem."""
+    is no task and no problem when it loads as none (`_no_call`), and a problem when it loads as
+    one."""
     from wl_xcon import cli
     from wl_xcon.declarations import content_hash
     from wl_xcon.review import render_task
@@ -1226,6 +1309,7 @@ def _task_entry(root: Path, path: Path, allocation, allocation_name: str,
     file = _relative(path, root)
     try:
         if not _is_task_file(path):
+            _no_call(root, path, file, problems)
             return None
         loaded = cli._load_task_parts(path)
         task = loaded.task
@@ -1537,7 +1621,8 @@ def _check_1(written: str | None, built: dict) -> list[str]:
     at = next((n for n, (a, b) in enumerate(zip(ours, theirs), 1) if a != b),
               min(len(ours), len(theirs)) + 1)
     return [f"1 {file}: it is not what `wlx describe` writes (first difference at line {at}); "
-            f"run `wlx describe` and commit the index it writes"]
+            f"run `wlx describe` --against the index this one follows (main's), so the names it "
+            f"retired stay retired, and commit the index it writes"]
 
 
 def _members(built: dict) -> dict[tuple, list[tuple[str, str, str]]]:
@@ -1596,31 +1681,62 @@ def _duplicates(built: dict) -> list[str]:
     return lines
 
 
-def _non_literal(path: Path, kind: str, entry: dict) -> list[str]:
-    """Which of the names (and a task's code) the file gives other than as a literal (§5.2), read
-    against what it loaded as; `["declaration"]` where the parser cannot tell which call
-    declares."""
-    said = declared(path, kind)
-    if said.literal and said.name is not None:
-        return []
-    fields = []
-    if entry.get("name") and said.name is None:
-        fields.append("name")
+def _loaded_as(kind: str, entry: dict) -> dict[str, object]:
+    """What a described file loaded as, by the keyword its declaring call gives it, each in the
+    form `_parsed_as` gives the parser's read."""
+    loaded: dict[str, object] = {"name": entry.get("name") or "", "title": entry.get("title") or ""}
     if kind == "Task":
-        if entry.get("taskCode") and said.code is None:
-            fields.append("code")
-        if entry.get("paradigm", {}).get("home") and said.home is None:
-            fields.append("home")
-        if entry.get("paradigm", {}).get("alsoIn") and said.also_in is None:
-            fields.append("also_in")
-    return fields or ([] if said.literal else ["declaration"])
+        paradigm = entry.get("paradigm", {})
+        loaded.update(code=entry.get("taskCode") or 0, home=paradigm.get("home") or "",
+                      also_in=tuple(sorted(paradigm.get("alsoIn") or ())))
+    return loaded
+
+
+def _parsed_as(said: Declared, key: str) -> object:
+    """The parser's read of `key`, `None` where it read none, in `_loaded_as`'s form."""
+    value = getattr(said, key)
+    if value is None:
+        return None
+    return tuple(sorted(value)) if key == "also_in" else value
+
+
+def _declared_otherwise(path: Path, kind: str, entry: dict) -> list[str]:
+    """**Each way the parser's read of a file differs from what it loads as** (§5.2; the
+    whole-build review's I1): the rig judges a name, a title and a code by the parser's read
+    (`declared`), never running the file, and wl.works shows the load's, so the two are one.
+    Compared for a task's `name`, `title`, `code`, `home` and `also_in`, and a paradigm's or
+    config's `name` and `title`: one that is not a literal, said as before; **one declared
+    as a literal and loaded as another** (a `dataclasses.replace` of the call, a later
+    assignment), naming both; and where the parser cannot tell which call declares, that."""
+    said = declared(path, kind)
+    loaded = _loaded_as(kind, entry)
+    fragments: list[str] = []
+    for key, value in loaded.items():
+        parsed = _parsed_as(said, key)
+        empty = () if key == "also_in" else (0 if key == "code" else "")
+        if parsed == value or parsed is None and value == empty:
+            continue
+        if parsed is None:
+            fragments.append(f"its {key} is not a literal in its {kind}(...) call; the rig and "
+                             f"CI read it with the parser, never running the file")
+        else:
+            shown = (lambda v: f"{v}" if key == "code" else repr(v))
+            fragments.append(
+                f"its {kind}(...) call declares the {key} {shown(parsed)}, but the file loads as "
+                f"{shown(value)}; a declaration is the literal in its {kind}(...) call, which the "
+                f"rig and CI read with the parser, never running the file")
+    if not fragments and not said.literal:
+        fragments.append(f"its declaration is not a literal in its {kind}(...) call; the rig and "
+                         f"CI read it with the parser, never running the file")
+    return fragments
 
 
 def _check_2(root: Path, built: dict, left: set[str]) -> list[str]:
     """**2. Names** (the citation keys and the files that did not load are said by `check_index`):
     a task declaring no name, title, designer or design document; a paradigm no title, summary,
-    description or designer; a name (or a task's code) that is not a literal; a part's file stem
-    breaking the rule; a name equal to another at its level (`_duplicates`)."""
+    description or designer; a name (or a task's code) that is not a literal, or that the file
+    loads as other than its call declares (`_declared_otherwise`; the whole-build review's I1); a
+    part's file stem breaking the rule; a name equal to another at its level (`_duplicates`)."""
     lines: list[str] = []
     for paradigm in built.get("paradigms", ()):
         file = paradigm.get("file", "")
@@ -1631,9 +1747,8 @@ def _check_2(root: Path, built: dict, left: set[str]) -> list[str]:
             if not paradigm.get(field_):
                 lines.append(f"2 {file}: it declares no {said}; a paradigm declares its name, "
                              f"title, summary, description and designers")
-        for what in _non_literal(root / file, "Paradigm", paradigm):
-            lines.append(f"2 {file}: its {what} is not a literal in its Paradigm(...) call; the "
-                         f"rig and CI read it with the parser, never running the file")
+        lines += [f"2 {file}: {said}"
+                  for said in _declared_otherwise(root / file, "Paradigm", paradigm)]
     for task in built.get("tasks", ()):
         file = task.get("file", "")
         if file in left:
@@ -1643,17 +1758,13 @@ def _check_2(root: Path, built: dict, left: set[str]) -> list[str]:
             if not task.get(field_):
                 lines.append(f"2 {file}: it declares no {said}; a task declares its name, title, "
                              f"designers and at least one design document")
-        for what in _non_literal(root / file, "Task", task):
-            lines.append(f"2 {file}: its {what} is not a literal in its Task(...) call; the rig "
-                         f"and CI read it with the parser, never running the file")
+        lines += [f"2 {file}: {said}" for said in _declared_otherwise(root / file, "Task", task)]
         for config in task.get("configs", ()):
             config_file = config.get("file", "")
             if config_file in left:
                 continue
-            for what in _non_literal(root / config_file, "Config", config):
-                lines.append(f"2 {config_file}: its {what} is not a literal in its Config(...) "
-                             f"call; the rig and CI read it with the parser, never running the "
-                             f"file")
+            lines += [f"2 {config_file}: {said}"
+                      for said in _declared_otherwise(root / config_file, "Config", config)]
     for path in sorted((root / "parts").glob("*.py")):
         if not valid_name(path.stem):
             lines.append(f"2 {_relative(path, root)}: its stem {path.stem!r}, the part's name, "
@@ -1764,11 +1875,7 @@ def _config_lines(file: str, task_name: str, task: Task, settings: dict) -> list
         number = not isinstance(value, (str, bool)) and isinstance(value, (int, float))
         low, high = _bound(param.low), _bound(param.high)
         if number and (low is not None and value < low or high is not None and value > high):
-            lines.append(
-                f"4 {file}: it sets {key!r} to {value:g}, outside the range the task "
-                f"{task_name!r} declares for it ({'no least' if low is None else f'{low:g}'} to "
-                f"{'no most' if high is None else f'{high:g}'}); a config written for another "
-                f"version of its task is not offered")
+            lines.append(f"4 {file}: {_past_hard_limit(key, value, task_name, low, high)}")
     lines += [f"4 {file}: the pre-flight's starting values item refuses a run from it in {said}"
               for said in _config_runs(task, known)]
     return lines

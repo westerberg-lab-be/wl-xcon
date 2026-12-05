@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-634.**
+**Next free ID: XC-635.**
 
 ## Brainstorms queued for the PI
 
@@ -360,8 +360,9 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 - **XC-597** `wlx run`'s viewports line, which fills `SessionSpec.viewports` from the rig file, has no test of its own: `Service._build`'s is tested, `cli`'s call is read, not run (the setting drawings plan's Task 6 report). — 2026-11-25, [setting drawings plan, Task 15](superpowers/plans/2026-11-24-setting-drawings.md) — waits on: nothing
 - **XC-604** A drawn card of a non-seconds setting (a ring's turn) still shows the profile, the density and the hazard, and the hazard means nothing for a turn; hide it for a turn. — 2026-11-28, [drawings try-out revision design](superpowers/specs/2026-11-27-drawings-tryout-revision-design.md) — waits on: nothing
 - **XC-605** The polish matrix (`STRESS_DRAFTS`) has no hue-pick stress; add one, so a color card's widest caption ("one color: the target differs in brightness only") is checked for overlap at 1280 and 390 px by the matrix and not only by one test. — 2026-11-28, [drawings try-out revision design](superpowers/specs/2026-11-27-drawings-tryout-revision-design.md) — waits on: nothing
-- **XC-628** Drop `tests/test_popout_paradigm.py`'s pins for the pop-out's migration steps 0 to 2, and `tests/test_task_identity.py::test_the_popouts_hash_is_unchanged_while_its_files_are_task_0s` (which skips once the checkout's pop-out is not wl-xtasks `bd15a5b`'s bytes), in one commit behind a full suite, so only step 3 is asserted (the paradigms plan's Ruling 6, its Task 15). — 2026-12-05, [the paradigms plan, Rulings](superpowers/plans/2026-12-02-paradigms.md#rulings) — waits on: wl-xcon's `paradigms` merging, then wl-xtasks'
+- **XC-628** Drop `tests/test_popout_paradigm.py`'s pins for the pop-out's migration steps 0 to 2, and `tests/test_task_identity.py::test_the_popouts_hash_is_task_0s_until_it_declares_its_home`'s `POPOUT_T0` half, in one commit behind a full suite, so only step 3 is asserted (the paradigms plan's Ruling 6, its Task 15). — 2026-12-05, [the paradigms plan, Rulings](superpowers/plans/2026-12-02-paradigms.md#rulings) — waits on: wl-xcon's `paradigms` merging, then wl-xtasks'
 - **XC-633** `library.normalise` removes Python's `\s` class, which differs from JavaScript's (wl.works' `normaliseTaskName`) outside ASCII (`\x1c` to `\x1f` and U+FEFF among them); no rule-valid name holds one, so match JavaScript's class exactly before `normalise` compares free text such as a title (the paradigms plan's Task 2 report). — 2026-12-03, [the paradigms design §3.1](superpowers/specs/2026-12-02-paradigms-design.md#31-permanent-names-one-rule) — waits on: a comparison of free text
+- **XC-634** `resume._of` finds a new-form row by its declared name and an old one by its file name, never the one by the other (Review Focus 3), so a run recorded while its task declared no name is not found once the task declares a name other than its file's stem, and an old row of a file since renamed counts by its old stem in a resumed session's levels (pitfalls P46); no task does either today. Record whether a start row's task declared its name, or rule that a task's name is its stem. — 2026-12-05, [the whole-build review's Minor 4, pitfalls P46](pitfalls.md) — waits on: a task declaring a name other than its stem
 
 ## Needs the rig
 

@@ -127,16 +127,58 @@ def test_a_duplicate_name_fails_the_task_checks_item_naming_both_files(lib, case
     assert _findings(one) == ([], [])
 
 
-def test_a_name_the_parser_cannot_read_is_passed_over(lib):
-    """Ruling 4: another file whose `name` is not a literal declares nothing, so it duplicates
-    nothing; and a name that breaks the rule is no task's name, which no load or index holds."""
+def test_a_name_the_parser_cannot_read_is_judged_by_its_load(lib):
+    """Another file whose `name` is not a literal declares nothing the parser reads, **so its load
+    is read** (the whole-build review's I1): loading as the task's name, it is a duplicate; and a
+    name that breaks the rule is no task's name, which no load or index holds."""
     one, two = lib / "tasks" / "one.py", lib / "tasks" / "two.py"
     _rewrite(two, 'name="two"', 'name="o" + "ne"')
-    assert _findings(one)[0] == []
+    (refused,) = _findings(one)[0]
+    assert "one.py" in refused and "two.py" in refused and "load as" in refused
     _rewrite(two, 'name="o" + "ne"', 'name="One"')
     assert _findings(one)[0] == []
     _rewrite(two, 'name="One"', 'name="one"')
     assert len(_findings(one)[0]) == 1
+
+
+def _built_by_a_helper(text: str, name: str) -> str:
+    """**The whole-build review's first reproduction of I1**: `text`'s `TASK = Task(...)` built
+    in a helper instead, so the file makes no `Task(...)` call the parser reads, and loads as
+    `name`."""
+    text = _declaring(text, name="NAME").replace('name="NAME"', "name=name")
+    return (text.replace("TASK = Task(\n", "def build(name):\n    return Task(\n")
+            + f"\nTASK = build({name!r})\n")
+
+
+def _replaced_after(text: str, name: str) -> str:
+    """**Its second reproduction**: `text`'s literal `Task(...)` call, which the parser reads,
+    wrapped in `dataclasses.replace(..., name=name)`, which the load is."""
+    head = text.index("TASK = Task(\n")
+    end = text.index("\n)\n", head) + 2
+    return ("import dataclasses\n" + text[:head] + "TASK = dataclasses.replace(Task(\n"
+            + text[head + len("TASK = Task(\n"):end] + f", name={name!r})\n" + text[end + 1:])
+
+
+@pytest.mark.parametrize("how", [_built_by_a_helper, _replaced_after],
+                         ids=["built by a helper", "replaced after its literal call"])
+def test_a_file_loading_as_the_tasks_name_is_a_duplicate_however_it_is_written(lib, how):
+    """**The rig's duplicate refusal reads each other file's load as well as its declaration**
+    (the whole-build review's I1, both its reproductions): `three.py` loading as the task `one`,
+    though the parser reads no name in it, or the name `three`, fails `one.py`'s task checks
+    item naming both files, and `three.py`'s too; with it gone, `one.py` passes."""
+    one, three = lib / "tasks" / "one.py", lib / "tasks" / "three.py"
+    three.write_text(how(_declaring(ONE_STATE_TASK, name="three", home="beta"), "one"))
+    assert _load_task(three).name == "one"
+
+    for checked, beside in ((one, three), (three, one)):
+        item, loaded, _ = _checks(checked)
+        refusals, _ = _findings(checked)
+        assert (item.name, item.result) == (preflight.TASK_CHECKS, preflight.FAIL), item.said
+        assert len(refusals) == 1 and refusals[0] in item.said
+        assert checked.name in refusals[0] and beside.name in refusals[0]
+
+    three.unlink()
+    assert _checks(one)[0].result == preflight.PASS
 
 
 def test_a_duplicate_config_name_fails_it(lib):
