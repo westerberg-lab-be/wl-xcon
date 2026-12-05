@@ -11123,11 +11123,22 @@ def test_explanations_survive_storage_that_throws(rig, tmp_path, blocked):
 def test_toggling_explanations_sends_nothing_and_keeps_the_pane(rig, tmp_path):
     """Review Focus 5: with a draft standing and its pane open, three presses ask the network for
     nothing and redraw nothing (`data-drawn` as it was); the draft and the opened setting are kept,
-    the SVGs keep their heights, and the polish rules hold after each press."""
-    _show(rig, _described(tmp_path))
+    the SVGs keep their heights, and the polish rules hold after each press.
+
+    **The draft's own ask settled first**: the draft asks the rig `ASK_QUIET_MS` after it is typed,
+    and asks again every `REASK_MS` while unanswered, each a `POST /draft-check` the switch did not
+    send. A loaded host can take longer than either between the draft and the last press, so the
+    ask is waited for at the rig and answered `estimate-only`, after which the page asks that draft
+    nothing more (`test_a_rig_whose_checks_are_off_says_so_and_is_not_asked_again`); the listener
+    goes on once the answer is shown."""
+    made = _described(tmp_path)
+    _show(rig, made)
     page = rig.browser_page()
     _sign_in(page)
     _drafted_36(page)
+    rig.wait_for(lambda: len(rig.dispatch.asked) >= 1)
+    _answer(rig, made, _judged(rig.dispatch.asked[-1], state="estimate-only"))
+    _until_words(page, "w.lines.some((line) => line.source === 'rig' && line.kind === 'state')")
     _has_switch(page)
     _frames_pass(page, 4)
     before = _pane_state(page)

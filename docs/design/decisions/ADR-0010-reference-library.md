@@ -1,6 +1,6 @@
 # ADR-0010: The reference library is BibTeX in wl-xcon; a Zotero group is optional
 
-- Status: Accepted 2026-10-08
+- Status: Accepted 2026-10-08; **amended 2026-12-03: the file is copied one way into the lab's Zotero group, and published keys are permanent** (the PI, "Yes, build it"; see "Amended 2026-12-03" below)
 - Date: 2026-10-08
 - Deciders: PI
 
@@ -103,3 +103,33 @@ The PI's answers record his choices; where a reason below is not his quoted word
 - **Not settled here:** how wl-xtasks' own documents resolve a key against this file — a path to a
   wl-xcon checkout, a copy, or a check in wl-xtasks — is for wl-xtasks to decide when it first cites
   one.
+
+## Amended 2026-12-03: one way into the lab's Zotero group, and published keys are permanent
+
+The PI settled the contract with wl.works, which reads the lab's Zotero group, and approved the build on
+2026-12-03 ("Yes, build it"). The design is `docs/superpowers/specs/2026-12-03-zotero-sync-design.md`; the
+published contract is in `docs/references/README.md`, "The published contract". **The file stays the
+record**, and everything in the decision above stands; what changes is how the optional group is filled.
+
+- **One way, file to group** (group `6787402`): `tools/zotero_sync.py`, run by
+  `.github/workflows/zotero.yml` on a push to `main` that changes `library.bib` and by hand, never on a pull
+  request, in a GitHub environment `zotero` that holds the key and is limited to `main`. Without the key it
+  says sync is off and succeeds. By hand, and on the Actions button, it is a dry run unless asked to write.
+  Before any request it refuses a library that breaks the published contract below. Nothing comes back from the
+  group: a correction is made in `library.bib`, and the next push carries it. The Better BibTeX import and
+  export described above is superseded as the route in; a person may still export, but an export is never
+  the record.
+- **Matching**: by our key (the item's `citationKey`, or an Extra line `Citation Key: <key>`), then by DOI,
+  else a new item. Only the fields the file carries are written; attachments, child notes, collections and
+  tags are never touched, nor Extra's other lines. **Nothing is ever deleted**, though a Zotero key could:
+  an item whose key left the file is reported. A key or a DOI on two items is reported and neither touched.
+  `note` is never sent.
+- **Keys are permanent from wl.works' first read.** `docs/references/published-keys.txt` lists every
+  published key, and `tests/test_references.py` fails when `library.bib` lacks one, or holds a key the list
+  does not (a new entry is published by its first push to main). A paper that is withdrawn stays in the
+  file, its note saying `withdrawn YYYY-MM-DD: <why>`. So the key rule above holds for every new key, and
+  no published key is ever renamed to follow it.
+- **The BibTeX subset is part of the contract**: a change to what the parser reads is told to wl.works
+  first.
+- **Still no new dependency**: the sync uses Python's standard library (`urllib`) against Zotero's web API
+  v3, so ADR-0004's inventory does not change.

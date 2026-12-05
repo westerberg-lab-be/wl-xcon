@@ -8483,8 +8483,10 @@ class Session:
         """**A `pair` row, when `hostclock.PAIR_EVERY_S` has passed** on the anchored clock since
         this process's last clock row (spec §3.3): never before its `open`, nor after `end`.
 
-        **It reads the kernel alone** (`hostclock.for_row("pair", ...)`), one system call, never
-        chrony's subprocess: a boundary is where a Stop and a manual reward are taken, in a run's
+        **It never waits on chrony's subprocess** (`hostclock.for_row("pair", ...)`): it takes the
+        chrony reading the background reader already holds while it is at most
+        `hostclock.HELD_CHRONY_MAX_AGE_S` old, and otherwise reads the kernel, one system call (the
+        whole-build review's I1; `sync.source` says which). A boundary is where a Stop and a manual reward are taken, in a run's
         paused passes and between runs (`_hold`, `_manual_reward`), and neither may wait on one
         (the plan's Global Constraints). Nor does it wait on `_clock_lock`: while `end` holds it
         for the `close`, the pair is left, and once `ended_wall_at` is set none is written."""

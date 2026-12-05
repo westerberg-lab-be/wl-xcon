@@ -6501,6 +6501,53 @@ def test_a_place_group_shows_its_position_only_when_chosen():
     assert ".box.group .gp.off { display: none; }" in web._CSS
 
 
+def test_a_place_groups_line_says_its_position_only_when_chosen_and_what_waits():
+    """`web._placed_said` and its `held` and `becomes` without a browser: CI's sweep runs no browser
+    test, and no other test reads the words, so a mutant of any of the three survived (sweep
+    47076395914, shard 35: NOT COVERED). `(now, shown)` for "Target position"'s line and its box's
+    head: "any" while the place is any, whatever the position holds or has staged; else the
+    position; before a run's first trial each row's declared start; and what waits after an arrow.
+    A group holding no place setting, or two, says nothing of its own."""
+    jake = Box("jake")
+    anywhere, at_three = _placed_rows("any", 3)
+    place, position = _placed_rows("chosen", 2)
+
+    assert web._placed_said([anywhere, at_three], {}) == ("any", "any")
+    assert web._placed_said([anywhere, at_three], {
+        "target_position": Staged("target_position", 3, 5, jake, False)}) == ("any", "any")
+    assert web._placed_said([place, position], {}) == ("2", "2")
+    # Before a run's first trial a row holds no value: its declared start is what plays.
+    assert web._placed_said([replace(place, value=None, start="chosen"),
+                             replace(position, value=None, start=4)], {}) == ("4", "4")
+    assert web._placed_said([replace(anywhere, value=None, start="any"),
+                             replace(at_three, value=None, start=4)], {}) == ("any", "any")
+    # A place's words in force are its choice.
+    assert web._placed_said([replace(place, value=None, words="chosen"), position], {}) == (
+        "2", "2")
+
+    def staged(*changes) -> dict:
+        return {change.name: change for change in changes}
+
+    assert web._placed_said([anywhere, at_three], staged(
+        Staged("target_place", "any", "chosen", jake, False))) == ("any", "any → 3")
+    assert web._placed_said([place, position], staged(
+        Staged("target_place", "chosen", "any", jake, False))) == ("2", "2 → any")
+    assert web._placed_said([place, position], staged(
+        Staged("target_position", 2, 5, jake, False))) == ("2", "2 → 5")
+    assert web._placed_said([place, position], staged(
+        Staged("target_place", "chosen", "any", jake, False),
+        Staged("target_position", 2, 5, jake, False))) == ("2", "2 → any")
+    assert web._placed_said([place, position], staged(
+        Staged("target_position", 2, None, jake, False, kind="hand_back", hands_back=True,
+               to="run"))) == ("2", "2 → the run, which gives it no value")
+    assert web._placed_said([place, position], staged(
+        Staged("target_position", 2, 7, jake, False, kind="revert", hands_back=True,
+               to="run"))) == ("2", "2 → handed back to the run's 7")
+
+    assert web._placed_said([position], {}) is None
+    assert web._placed_said([place, position, replace(place, name="other_place")], {}) is None
+
+
 def test_the_trimmed_words_are_the_plans():
     """The drawings' try-out revision's Task 5 (the PI: "there is a lot of explanatory text
     occupying space. reduce or remove"): each drawing's words trimmed to the plan's, one short line
