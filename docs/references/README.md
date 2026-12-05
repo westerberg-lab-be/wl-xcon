@@ -8,6 +8,9 @@ methods section can be written from the same entries.
 - [`library.bib`](library.bib) — one BibTeX entry per paper.
 - [`decisions.md`](decisions.md) — one entry per decision: when and by whom, where it is recorded,
   and its basis, published or not.
+- [`published-keys.txt`](published-keys.txt) — every key published to the lab's Zotero group, each
+  permanent ("The published contract", below).
+- `tools/zotero_sync.py` copies the library into that group, one way ("The lab's Zotero group", below).
 - `tests/test_references.py` keeps the library, the decisions and every citation in `docs/` consistent; `tools/check_references.py` checks each DOI
   against Crossref on demand.
 
@@ -83,8 +86,10 @@ disagrees, so a key never says 1987 for a 1988 paper.
    and a **Caveat** where there is one: what the literature says against or beside a decision that
    was made knowing it. A new decision takes the next free id in its area (after COL-31, the next
    color decision is COL-32); an id already given is never reused.
-4. **Run the test:** `python -m pytest -q tests/test_references.py`.
-5. **Run the checker** (it needs the network, so it is not part of the suite):
+4. **List its key** in [`published-keys.txt`](published-keys.txt): the first push to `main` publishes it to
+   the lab's Zotero group, and from then it is permanent ("The published contract", below).
+5. **Run the test:** `python -m pytest -q tests/test_references.py`.
+6. **Run the checker** (it needs the network, so it is not part of the suite):
    `python3 tools/check_references.py`. One line per entry — `ok`, `MISMATCH` with what disagreed
    (year, first author or title against Crossref's record of the DOI), `unreachable` with why, or
    `no DOI` — and a count. It exits 1 on any mismatch, 2 if nothing mismatched but something could not
@@ -102,53 +107,92 @@ onto a second line, `@string` and `@comment` are refused with their line number.
 test knows are `article`, `incollection`, `inproceedings`, `book`, `techreport` and `misc`; another is
 added to the test with the fields it needs when the library first holds one.
 
-## Zotero (optional)
+## The lab's Zotero group
 
-The lab uses Zotero, so the library can live in a Zotero group as well as here (the PI's "1 and, as an
-option, 3", ADR-0010), and **the lab's Zotero runs Better BibTeX** (the PI, 2026-10-08). The route is
-therefore Better BibTeX's: import `library.bib` into the lab's group with the keys pinned, and export
-back with the keys kept. **The file in this repository is the record**; a Zotero copy is a convenience,
-and anything it changes comes back only through a commit that passes the test.
+The lab uses Zotero, so the library is also in the lab's Zotero group (`6787402`), and wl.works reads it
+there (the PI's "1 and, as an option, 3", ADR-0010; the sync, ADR-0010 amended 2026-12-03, approved by the
+PI "Yes, build it"). **The file in this repository is the record.** The group is filled from it **one
+way**: nothing comes back, and a correction made in Zotero to a field the file carries is overwritten by
+the next sync. Make it here instead.
 
-1. **The group.** File → New Library → "New Group…" in Zotero, or "Create a New Group" on zotero.org; a
-   private group's page is seen only by its members and those invited (zotero.org/support/groups, read
-   2026-10-08).
-2. **Import, keys pinned.** File → "Import…" → "A file", choosing `library.bib`; Zotero imports BibTeX
-   and BibLaTeX (zotero.org/support/kb/importing_standardized_formats, last updated 2018-11-04, read
-   2026-10-08). That the items land in the library selected at the time, such as the group: UNVERIFIED.
-   That Better BibTeX pins each entry's own key on import: UNVERIFIED — its documentation does not say;
-   a Zotero forum thread does (forums.zotero.org/discussion/comment/363614, 2020-09-04, read
-   2026-10-08: a participant writes that with Better BibTeX installed "it will pin the citation keys on
-   import", and that a key shown as "Citation Key" in Extra is pinned and preserved). Check after
-   importing that each item shows its key.
-3. **Export, keys kept.** File → "Export Library…", or right-click a collection → "Export Collection…"
-   (zotero.org/support/kb/exporting, last updated 2025-11-24, read 2026-10-08), choosing the format
-   "Better BibTeX" (retorque.re/zotero-better-bibtex/installation/bundled-translators/, read
-   2026-10-08). Better BibTeX's documentation says the standard exporters generate keys "at time of
-   export" and that it "allows you to fix keys to any value of your choosing"
-   (retorque.re/zotero-better-bibtex/citing/, read 2026-10-08; latest release v9.0.71, 2026-10-07).
-   Zotero's exporting page warns that reimported items may have minor changes in a few fields, or with
-   some formats lose fields. Export over `library.bib`, read the diff, and run the test before
-   committing: a changed key fails it (the key rule, and every citation of the old key in
-   `decisions.md`), and so does a `note` that lost its `checked` line.
-4. **What Better BibTeX writes, unverified.** Its documentation, read 2026-10-08, does not say how it
-   writes `month`, how it lays out fields, or what it does with a BibTeX `note` on import and export;
-   its export preferences give `note` as an example of a field a user may choose to omit
-   (retorque.re/zotero-better-bibtex/preferences/export/, read 2026-10-08). Whether it keeps
-   `shortauthor` and `howpublished` through an import and an export: UNVERIFIED (not looked up). A
-   lost `shortauthor` fails the test where the short name is not the name in full (`vesa2026dsc`,
-   `nc3rs2012refining`); elsewhere (`{CIE}`), like a lost `howpublished`, it shows only in the diff.
-   The test is the check: whatever the export changes shows in the diff, and whatever it writes
-   outside the subset fails with its line.
+`tools/zotero_sync.py` does it, and `.github/workflows/zotero.yml` runs it: with `--write` on every push
+to `main` that changes `library.bib`, and by hand (Actions → zotero → Run workflow) as a **dry run unless
+the `write` box is ticked** (the PI, 2026-12-03); never on a pull request. A dry run reads the group and
+lists what it would create, adopt, update, leave alone and report, and writes nothing; the list is on the
+run's summary page.
 
-**Without Better BibTeX** (Zotero's own BibTeX translator, `BibTeX.js` in github.com/zotero/translators
-at commit 6d4490d, read 2026-10-08; not tried in a running Zotero): on import it reads an entry's key
-but keeps it only as an internal identifier, and it turns a BibTeX `note` into a child note; on export
-it takes the key from a `Citation Key: <key>` line in the item's Extra field, else from the item's
-`citationKey` property (`BibTeX.js` line 1281, `if (item.citationKey) return item.citationKey`; whether
-Zotero ever sets it: UNVERIFIED), else makes a new one of the form `author_title_year`, and it writes
-child notes as `annote` when notes are exported (the default). Its layout is one field per line,
-tab-indented, with a trailing comma, every value braced except `month`, which it writes as a bare month
-macro (`month = mar`); the test reads that. A value with a line break in it, such as an abstract, is
-refused, so delete `abstract` fields before committing. So without the plugin every key is typed into
-Extra by hand, and every `note` restored after an export.
+```
+ZOTERO_API_KEY=... python3 tools/zotero_sync.py            # dry run
+ZOTERO_API_KEY=... python3 tools/zotero_sync.py --write    # what the workflow runs
+```
+
+Without `ZOTERO_API_KEY` it prints that sync is off and exits 0, so CI stays green until the key exists.
+
+**Before any request it refuses** (exit 2, naming the problem) a library that breaks the published
+contract below: a published key missing, a key not on the published list, a withdrawn note without its
+date, two entries with one DOI, or a field the table would drop without a word. The workflow runs beside
+CI, not after it, so the sync holds itself to the suite's rules (`tools/check_references.py` holds them
+for both).
+
+**Switching it on** (the PI; nothing is written until step 4 is ticked):
+
+1. **The environment.** GitHub → `westerberg-lab-be/wl-xcon` → Settings → Environments → New environment,
+   named exactly `zotero`. Set "Deployment branches and tags" to "Selected branches and tags", add a
+   Branch rule `main`. This rule is the real boundary: the workflow's own `if:` is part of a file a
+   branch could edit.
+2. **The key.** zotero.org → Settings → Security → API keys → "Create new private key": no access to the
+   personal library; read and write to group 6787402 only, not "All groups" (that the page offers a
+   per-group choice is UNVERIFIED, design §5).
+3. **The secret.** In the `zotero` environment, "Add secret": `ZOTERO_API_KEY`, the key.
+4. **A dry run first.** Actions → zotero → Run workflow on `main`, the `write` box unticked. Read its
+   summary: what it would create, adopt and update, and every report. Then run it again with the box
+   ticked. After the first write, and after a lab member's Zotero has synced the group, run a dry run once
+   more and expect `0 to update`: whether Zotero's desktop client moves the `Citation Key:` Extra line into
+   the native field is UNVERIFIED, and if it does, each run would append the line again.
+
+- **Matching**, in order: by our key, in the item's `citationKey` field or an Extra line
+  `Citation Key: <key>`; then by DOI, case-insensitive, any `https://doi.org/` or `doi:` prefix stripped;
+  otherwise the item is created. An entry without a DOI (31 of 258 on 2026-12-03) matches by key only. A
+  published paper and its preprint have different DOIs, so they stay two items.
+- **Adopting or updating** writes our key as `citationKey` and as the Extra line, and only the fields the
+  entry carries, through the table in the design (`docs/superpowers/specs/2026-12-03-zotero-sync-design.md`
+  §3). Attachments, child notes, collections and tags are never touched, nor Extra's other lines. `note` is
+  never sent.
+- **Never deleted, and reported instead**: an item whose key is no longer in the file. **Not created
+  again, and reported**: an entry whose item is in the group's trash (a person trashed it). **Touched by
+  nobody, and reported**: a key on two items, a DOI on two items, an item that carries two keys, an item
+  found by DOI that carries someone else's key. A person resolves each in Zotero by hand, keeping the item
+  that holds the attachments and notes; **the sync never merges**. The next run picks up what was
+  resolved. Reports are printed and written to the workflow run's summary; they do not fail the run.
+- **What a report names.** This repository is public, so its run logs are too, and the group may not be:
+  a report names an item of the group by its opaque Zotero item key and its type only, never its citation
+  key, title or creators. Our own keys appear, since `library.bib` is public.
+- **The API**, what was verified in Zotero's documentation and schema on 2026-12-03 and what was not:
+  the design, §5.
+
+The route before 2026-12-03, importing `library.bib` by hand through Better BibTeX and exporting back, is
+superseded as the way in (ADR-0010 keeps its account). A person may still export from Zotero; an export is
+never the record, and comes back only through a commit that passes the test.
+
+## The published contract
+
+What wl.works and anything else reading the library may rely on (the PI with wl.works, 2026-12-03):
+
+1. **The path**: `docs/references/library.bib` in `westerberg-lab-be/wl-xcon`, branch `main`; and the same
+   entries in the lab's Zotero group `6787402`, each carrying its key as `citationKey` and as
+   `Citation Key: <key>` in Extra.
+2. **The format**: the BibTeX subset in "The format the test reads", above, which
+   `tools/check_references.py`'s `parse` reads with Python's standard library: `@type{key,` alone on its
+   line, one braced `field = {value},` a line, `month` as a bare month macro the one unbraced value, `}`
+   alone on its line, blank lines between entries; the types `article`, `incollection`, `inproceedings`,
+   `book`, `techreport` and `misc`. **Any change to the subset is told to wl.works first**, before the
+   commit that makes it.
+3. **Keys are permanent** from wl.works' first read. `published-keys.txt` lists every key published;
+   `tests/test_references.py` fails if `library.bib` lacks one of them, or holds a key the list does not,
+   so a new entry's key goes on the list in the commit that adds it. A key is never renamed and never
+   reused. A paper that should no longer be cited stays in the file with a dated note:
+   `note = {checked YYYY-MM-DD: ...; withdrawn YYYY-MM-DD: <why>}` (the test reads the date).
+   **What no test catches**: one commit removing a key from both `library.bib` and `published-keys.txt`.
+   A reviewer reads every removed line of `published-keys.txt`; a key may leave it only while it has not
+   reached `main`.
+4. **Never deleted** from the group by the sync, even when an entry is withdrawn.

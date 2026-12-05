@@ -27,7 +27,15 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 
 ## Where the branches are
 **The repositories moved** to the `westerberg-lab-be` organization on 2026-11-21 (`f637bc99`; old URLs redirect).
-- **`main` is lab time's merge** (this page's commit), on the PI's "Merge it" (2026-12-03): XC-391, XC-392 and
+- **`main` is the Zotero sync's merge** (this page's commit), on the PI's "Merge it" (2026-12-05): `library.bib`
+  copied one way into the lab's Zotero group (6787402) by `tools/zotero_sync.py` and `.github/workflows/zotero.yml`,
+  never deleting, matching by key then DOI; published keys permanent (`docs/references/published-keys.txt`, ADR-0010
+  amended; a new entry's key joins the list in the same commit). Design `docs/superpowers/specs/2026-12-03-zotero-sync-design.md`;
+  whole-build review and re-review, all fixed; push CI 47128641542 and 47130250597 clean (no module in the gate's
+  scope; 65 hand-breaks caught). **Off until the PI** (1) creates the environment `zotero` limited to `main`, (2) a
+  Zotero key with write access to group 6787402, (3) its secret `ZOTERO_API_KEY`, and (4) runs the button unticked
+  (a dry run) before ticking `write` (`docs/references/README.md`, "Switching it on").
+  Before it, **lab time's merge** (`7c0845b6`), on the PI's "Merge it" (2026-12-03): XC-391, XC-392 and
   XC-393. Every word sent to the card is timed into `xcon/words.jsonl` (`codelog.Timed`; emit allocation-free, a
   flush outside the emit lock); each process writes `xcon/clock.jsonl` (open, pairs at boundaries 60 s or more
   apart, close; a pair's `sync` from chrony's held reading at most 120 s old, else the kernel's `maxerror`, its
@@ -108,8 +116,7 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 
 ## What is next (the PI, 2026-11-07 to 2026-12-03)
 In order:
-1. **The merges**, each on his yes by name after clean CI: `drawings` (its full sweep read), then `zotero-sync`
-   (the library's one-way Zotero sync, built 2026-12-03, CI clean), then `jan-path` (the sync-box client XC-460 and
+1. **The merges**, each on his yes by name after clean CI: `drawings` (its full sweep's findings pinned and swept again), then `jan-path` (the sync-box client XC-460 and
    XC-475's warning; his welfare review of the built `Service._open` first), then `paradigms`.
 2. **Paradigms above tasks**: being built on `paradigms` (Tasks 0-10 done 2026-12-03/04, on top of drawings and
    lab time); then the drawings export for wl.works (XC-613 on that branch; design and plan approved).
