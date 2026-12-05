@@ -3993,16 +3993,14 @@ def _popout_own(tmp_path, **over):
     for the summary and editor build's Task 3: "a new test on the wl-xtasks pop-out's own rows"):
     nothing changed in them -- no long plain name, no staged change -- but a setting that holds no
     value yet shown at its task's start (`Param.start`), as a run shows it."""
-    import importlib.util
-
+    from wl_xcon.cli import _load_task
     from wl_xcon.link import GroupRow, ParamRow
     from _demo import POPOUT, xtasks_or_skip
 
     session = _popout_session(tmp_path)
-    spec = importlib.util.spec_from_file_location("popout_own", xtasks_or_skip() / POPOUT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    starts = {param.name: param.start for param in module.TASK.params}
+    # Loaded as the rig loads it, since its shared parts resolve only through the load's own
+    # import (the paradigms design §5.4), never a plain one.
+    starts = {param.name: param.start for param in _load_task(xtasks_or_skip() / POPOUT).params}
     rows = tuple(ParamRow.of(*row) for row in session.parameters)
     rows = tuple(dataclasses.replace(row, value=starts[row.name])
                  if row.value is None and isinstance(starts.get(row.name), (int, float)) else row
@@ -6466,15 +6464,12 @@ def _popout_started(tmp_path, **over):
     """`_popout_frame` with each setting that holds no value yet at its task's start (the pop-out's
     `Param.start`), as a run shows them: the values a line says, and so how much of its width
     they take."""
-    import importlib.util
-
+    from wl_xcon.cli import _load_task
     from _demo import POPOUT, xtasks_or_skip
 
     made = _popout_frame(tmp_path, **over)
-    spec = importlib.util.spec_from_file_location("popout_started", xtasks_or_skip() / POPOUT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    starts = {param.name: param.start for param in module.TASK.params}
+    # As `_popout_own` loads it: as the rig does, its parts through the load's own import.
+    starts = {param.name: param.start for param in _load_task(xtasks_or_skip() / POPOUT).params}
     return dataclasses.replace(made, params=tuple(
         dataclasses.replace(row, value=starts[row.name])
         if row.value is None and isinstance(starts.get(row.name), (int, float)) else row
@@ -8663,15 +8658,12 @@ def _started_looks() -> dict:
     """**Each fixation look as a run starts it** (the pop-out's `Param.start`, in the rig's words,
     `review.appearance_words`), a row's `words` (`ParamRow.of`): the hold look a disc, the act look
     a ring."""
-    import importlib.util
-
+    from wl_xcon.cli import _load_task
     from wl_xcon.review import appearance_words
     from _demo import POPOUT, xtasks_or_skip
 
-    spec = importlib.util.spec_from_file_location("popout_looks", xtasks_or_skip() / POPOUT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    starts = {param.name: param.start for param in module.TASK.params}
+    # As `_popout_own` loads it: as the rig does, its parts through the load's own import.
+    starts = {param.name: param.start for param in _load_task(xtasks_or_skip() / POPOUT).params}
     return {name: {"words": appearance_words(starts[name])} for name in ("fix_look", "fix_act_look")}
 
 
