@@ -42,6 +42,7 @@ the moment it becomes someone's active job. Review this file at every milestone 
 | **P35** | **An SSH login has no seat's device access** | Medium | A program that takes an output needs the cards' device nodes, which logind grants the seat's own login (an ACL) and not an SSH one; give the user lasting access (the `video` group) before a remote sitting, and on the rig in its boot unit (XC-585) -- see expanded note |
 | **P36** | **`pkill -f` over SSH kills its own shell** | Low | A remote `pkill -f PATTERN` matches the remote shell whose command line holds the pattern; kill by a recorded PID, or a pattern that cannot match itself (`[w]lx-display`) -- see expanded note |
 | **P37** | **A test's bound inside the code under mutation is mutated with it** | High | `link.Simulated.idle` bounds a paused session nothing can end (`IDLE_LIMIT`), and the scripted links in `tests/test_display_fault.py` count their waits in `idle`: emptying `idle`, or `taskd.Session._hold`, its only caller there, left the paused loop spinning and appending a frame a pass, and three of build E's sweeps lost GitHub's runner with no verdict (2026-11-29 to 2026-12-01). A test's own bound is a convenience; the guarantee is the harness's: every suite run `tools/mutate.py` makes is killed, with everything it started, once its processes hold half the machine's memory, and a mutant's run that ran away is caught, saying so (`MEMORY_FRACTION`) |
+| **P38** | **An append after a torn line joins the next row to it** | Medium | A process killed mid-write leaves a JSONL file's last line without a newline, and the next plain append lands on that line, lost inside it; every append to `words.jsonl` and `clock.jsonl` goes through `codelog.append_lines`, which starts on a line of its own |
 
 ## Expanded notes
 
@@ -557,3 +558,12 @@ command line holds the pattern, so it killed its own shell and the cleanup had t
 It is the same trap as waiting with `until ! pgrep -f X`, which never ends because the waiter matches itself.
 Mitigation: kill the PID a tool recorded when it started a process, or write the pattern so that it cannot match
 itself (`pkill -f '[w]lx-display'`), and check with `ps` afterwards.
+
+**P38 — An append after a torn line joins the next row to it.** A process killed while writing a JSONL row
+leaves its last line without a newline, and the next process's plain `open(..., "a")` write then lands on that
+same line: its first row is lost inside the torn one, and a reader that skips the line skips both (the lab-time
+build's Task 4, found while writing `test_a_torn_line_never_refuses_a_resume`). Mitigation: every append to
+`words.jsonl` and `clock.jsonl` goes through `codelog.append_lines`, which writes a newline first when the file's
+last byte is not one, so the torn line stays one line and the rows after it are whole. `record.py`'s appenders
+do not: `welfare_notes.jsonl` is read by `stranded.find`, which fails closed on a torn line by design, so a
+person repairs that file before its session is resumed.

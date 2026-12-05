@@ -1,0 +1,48 @@
+lab-time measurement: tools/measure_lab_time.py (lab-time spec §6)
+This host's own cost, not a rig's unless this host is a rig.
+
+started: 2026-12-03T10:55:51+01:00
+finished: 2026-12-03T11:05:56+01:00
+command: python tools/measure_lab_time.py --out docs/measurements/dev-machine/2026-12-03-lab-time
+commit: c26283c20953b65e2dde35bfcd2e1d8d2dd640bd
+git status --short:
+  ?? docs/measurements/dev-machine/2026-12-03-lab-time/
+script sha256: 064d96134cf36355b6627c73c2273c6bd9c8b401ce59de18fb649df33b53a034
+wl_xcon: /Users/jakewesterberg/GitHub/wl-xcon/.claude/worktrees/lab-time/wl_xcon
+codelog.py sha256: 2ae2f983fffaf31749d776484db73aade0e2bacb0552d8e45b8d6fb63b629cf4
+hostclock.py sha256: 44894e159ea2c81c7e463740311f18178c040b4f680ac28bf052111373368cc5
+machine (platform.uname, its node name left out): system='Darwin', release='27.3.0', version='Darwin Kernel Version 27.3.0: Mon Nov  9 23:52:11 PST 2026; root:xnu-13432.60.70.0.3~25/RELEASE_ARM64_T6031', machine='arm64'
+cpu: Apple M3 Max
+cpus: 14
+python: CPython 3.13.9
+effective uid: 501 (not root)
+collector enabled: yes
+perf_counter: mach_absolute_time(), resolution 4.16667e-08 s
+anchored clock: welfare.SessionClock through taskd.Session.wall_now; one float step at its reading is 2.38419e-07 s (math.ulp)
+load average (1, 5, 15 min):
+  before: 11.76, 21.23, 27.21
+  after chronyc: 11.76, 21.23, 27.21
+  after emit: 11.76, 21.23, 27.21
+  after pairs: 11.76, 21.23, 27.21
+  after flush: 11.76, 21.23, 27.21
+  after readers: 11.30, 20.98, 27.09
+  after agreement: 5.66, 8.55, 16.99
+WLX_HOST_CLOCK: unset (the readers here are called directly and do not read it)
+
+chronyc on PATH: no
+chronyd process: not seen
+chronyc answered: no (Reading(source='chrony', synchronized=None, offset=None, error=None, read_at=1796291751.1525543))
+chronyd present: no
+kernel reader present: no (Reading(source='none', synchronized=None, offset=None, error=None, read_at=1796291751.1570842))
+
+per file: n, median, p99 (linear interpolation), max
+emit.csv added_ns (Timed.emit minus Simulated.emit): n 100000, median 333 ns, p99 542 ns, max 1.10444e+07 ns
+emit.csv timed_ns (Timed.emit): n 100000, median 500 ns, p99 1167 ns, max 1.10445e+07 ns
+emit.csv bare_ns (Simulated.emit): n 100000, median 167 ns, p99 333 ns, max 558791 ns
+pairs.csv spread_s: n 10000, median 0 s, p99 1.19209e-06 s, max 3.09944e-06 s
+flush.csv duration_ns, 36256 words: n 10, median 6.34875e+07 ns, p99 6.54429e+07 ns, max 6.54485e+07 ns
+flush.csv duration_ns, 20 words: n 10, median 241688 ns, p99 279028 ns, max 280250 ns
+readers.csv kernel duration_ns: n 1000, median 6333 ns, p99 13334.4 ns, max 135583 ns
+readers.csv chrony duration_ns: n 1000, median 3.46892e+06 ns, p99 6.16088e+06 ns, max 8.38233e+07 ns
+agree.csv: 61 rows; synchronized agree 0, disagree 0, one or both unknown 61
+chronyc.txt: no raw output; it says why

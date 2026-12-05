@@ -703,7 +703,11 @@ def test_the_display_marks_run_where_they_can_and_say_so_elsewhere(tmp_path, sys
                           if k.startswith("pytest_") or k == "display_binary"}})
         '''))
     (tmp_path / "test_probe.py").write_text(_PROBE)
-    env = {**os.environ, "WLX_REQUIRE_DISPLAY": flag}
+    # The suite's conftest imports `wl_xcon` (lab time's host-clock fixture), and the probe runs
+    # from `tmp_path`, so this checkout goes first on the path: a venv installed from another
+    # checkout would otherwise give the conftest that checkout's package.
+    path = os.pathsep.join(filter(None, [str(ROOT), os.environ.get("PYTHONPATH", "")]))
+    env = {**os.environ, "WLX_REQUIRE_DISPLAY": flag, "PYTHONPATH": path}
     done = subprocess.run(
         [sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", "-p", "no:xdist",
          "-W", "ignore::pytest.PytestUnknownMarkWarning", str(tmp_path)],

@@ -125,6 +125,8 @@ RETURNS: dict[str, str] = {
     "resume": "None",
     "viewport": "None",
     "warnlist": "None",
+    "hostclock": "None",
+    "codelog": "None",
     "cones": "None",
     "cam16": "None",
     "colordef": "None",

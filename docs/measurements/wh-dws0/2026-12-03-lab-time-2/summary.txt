@@ -1,0 +1,47 @@
+lab-time measurement: tools/measure_lab_time.py (lab-time spec §6)
+This host's own cost, not a rig's unless this host is a rig.
+
+started: 2026-12-03T13:56:37+01:00
+finished: 2026-12-03T14:06:38+01:00
+command: python tools/measure_lab_time.py --out /home/jakewesterberg/wl-build-e/lab-time-out/2026-12-03-lab-time-2 --commit 879db2d6
+commit: 879db2d6 (given with --commit, not read: no git checkout here)
+git status --short: not known (no git checkout here)
+script sha256: a64a8c51c73ed3ea820f65ab5cbe6e353c328fde400419e1910dd4c16e14f826
+wl_xcon: /home/jakewesterberg/wl-build-e/lab-time/wl_xcon
+codelog.py sha256: 7ee044a4861ea92bbe06fc77e4b26d8490b91a585e6b45c7295caec4667ca529
+hostclock.py sha256: 21abc8aabb9a533fde7d2eab3b4128dbc43c72dcdb5832b903f11a1c142bbe43
+machine (platform.uname, its node name left out): system='Linux', release='7.2.8-200.fc44.x86_64', version='#1 SMP PREEMPT_DYNAMIC Fri Sep 25 21:05:44 UTC 2026', machine='x86_64'
+cpu: AMD Ryzen 7 9850X3D 8-Core Processor
+cpus: 16
+python: CPython 3.14.8
+effective uid: 1000 (not root)
+collector enabled: yes
+perf_counter: clock_gettime(CLOCK_MONOTONIC), resolution 1e-09 s
+anchored clock: welfare.SessionClock through taskd.Session.wall_now; one float step at its reading is 2.38419e-07 s (math.ulp)
+load average (1, 5, 15 min):
+  before: 0.09, 0.05, 0.01
+  after chronyc: 0.09, 0.05, 0.01
+  after emit: 0.09, 0.05, 0.01
+  after pairs: 0.09, 0.05, 0.01
+  after flush: 0.09, 0.05, 0.01
+  after readers: 0.09, 0.05, 0.01
+  after agreement: 0.19, 0.09, 0.02
+WLX_HOST_CLOCK: unset (the readers here are called directly and do not read it)
+
+chronyc on PATH: /usr/bin/chronyc
+chronyd process: seen
+chronyc answered: yes (Reading(source='chrony', synchronized=True, offset=-6.665e-05, error=0.0055874205, read_at=1796302597.3257587))
+chronyd present: yes
+kernel reader present: yes (Reading(source='kernel', synchronized=True, offset=None, error=0.272549, read_at=1796302597.3270993))
+
+per file: n, median, p99 (linear interpolation), max
+emit.csv added_ns (Timed.emit minus Simulated.emit): n 100000, median 270 ns, p99 810 ns, max 189467 ns
+emit.csv timed_ns (Timed.emit): n 100000, median 411 ns, p99 972 ns, max 292713 ns
+emit.csv bare_ns (Simulated.emit): n 100000, median 150 ns, p99 671 ns, max 175191 ns
+pairs.csv spread_s: n 10000, median 2.38419e-07 s, p99 2.38419e-07 s, max 1.66893e-06 s
+flush.csv duration_ns, 36256 words: n 10, median 6.23541e+07 ns, p99 6.2698e+07 ns, max 6.27074e+07 ns
+flush.csv duration_ns, 20 words: n 10, median 60779.5 ns, p99 78380.7 ns, max 79911 ns
+readers.csv kernel duration_ns: n 1000, median 13886 ns, p99 31932.1 ns, max 79560 ns
+readers.csv chrony duration_ns: n 1000, median 422979 ns, p99 789443 ns, max 1.48596e+06 ns
+agree.csv: 61 rows; synchronized agree 61, disagree 0, one or both unknown 0
+chronyc.txt: one raw output, exit status 0

@@ -1,0 +1,191 @@
+chrony sign check, 2026-12-03T13:27:54.936784157Z, uid 0
+--- chronyc -n tracking before
+Reference ID    : 6795A8B5 (103.149.168.181)
+Stratum         : 2
+Ref time (UTC)  : Thu Dec 03 13:21:59 2026
+System time     : 0.000054836 seconds fast of NTP time
+Last offset     : -0.000038181 seconds
+RMS offset      : 0.000093396 seconds
+Frequency       : 10.179 ppm slow
+Residual freq   : +0.000 ppm
+Skew            : 0.008 ppm
+Root delay      : 0.008054643 seconds
+Root dispersion : 0.001331874 seconds
+Update interval : 1042.6 seconds
+Leap status     : Normal
+--- stepped the clock 0.2 s ahead (from 1796304474.938654560 to 1796304475.138655): this computer is now FAST by construction
+200 OK
+--- t+1s 13:27:56.141325366
+System time     : 0.103714213 seconds fast of NTP time
+Last offset     : +0.103798203 seconds
+Leap status     : Normal
+--- t+2s 13:27:57.144443091
+System time     : 0.103358425 seconds fast of NTP time
+Last offset     : +0.103798203 seconds
+Leap status     : Normal
+--- t+3s 13:27:58.146606813
+System time     : 0.074278660 seconds fast of NTP time
+Last offset     : +0.008441003 seconds
+Leap status     : Normal
+--- t+4s 13:27:59.148870913
+System time     : 0.008109172 seconds fast of NTP time
+Last offset     : +0.008441003 seconds
+Leap status     : Normal
+--- t+5s 13:28:00.151721926
+System time     : 0.029541770 seconds fast of NTP time
+Last offset     : +0.032844234 seconds
+Leap status     : Normal
+--- t+6s 13:28:01.154621619
+System time     : 0.023614926 seconds fast of NTP time
+Last offset     : +0.032844234 seconds
+Leap status     : Normal
+--- t+7s 13:28:02.157655926
+System time     : 0.037277121 seconds fast of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+8s 13:28:03.159925424
+System time     : 0.023159495 seconds fast of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+9s 13:28:04.162621778
+System time     : 0.009040224 seconds fast of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+10s 13:28:05.165592480
+System time     : 0.000008318 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+11s 13:28:06.168785806
+System time     : 0.000008317 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+12s 13:28:07.171772863
+System time     : 0.000008317 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+13s 13:28:08.174592283
+System time     : 0.000008316 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+14s 13:28:09.176988033
+System time     : 0.000008316 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+15s 13:28:10.179915878
+System time     : 0.000008315 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+16s 13:28:11.182734336
+System time     : 0.000008315 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+17s 13:28:12.185661690
+System time     : 0.000008314 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+18s 13:28:13.188001183
+System time     : 0.000008314 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+19s 13:28:14.190385762
+System time     : 0.000008313 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+20s 13:28:15.193565963
+System time     : 0.000008313 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+21s 13:28:16.197084854
+System time     : 0.000008312 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+22s 13:28:17.199876522
+System time     : 0.000008312 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+23s 13:28:18.202520310
+System time     : 0.000008311 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+24s 13:28:19.204810761
+System time     : 0.000008311 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+25s 13:28:20.207908677
+System time     : 0.000008310 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+26s 13:28:21.210804441
+System time     : 0.000008310 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+27s 13:28:22.213954876
+System time     : 0.000008309 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+28s 13:28:23.215976600
+System time     : 0.000008309 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+29s 13:28:24.218577397
+System time     : 0.000008308 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+30s 13:28:25.221403259
+System time     : 0.000008308 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+31s 13:28:26.224722122
+System time     : 0.000008307 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+32s 13:28:27.227883238
+System time     : 0.000008307 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+33s 13:28:28.230502961
+System time     : 0.000008306 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+34s 13:28:29.233213916
+System time     : 0.000008306 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+35s 13:28:30.235499918
+System time     : 0.000008306 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+36s 13:28:31.238879677
+System time     : 0.000008305 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+37s 13:28:32.242009002
+System time     : 0.000008305 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+38s 13:28:33.244831959
+System time     : 0.000008304 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+39s 13:28:34.247503970
+System time     : 0.000008304 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- t+40s 13:28:35.250249070
+System time     : 0.000008303 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+Leap status     : Normal
+--- chronyc -n tracking after
+Reference ID    : 6795A8B5 (103.149.168.181)
+Stratum         : 2
+Ref time (UTC)  : Thu Dec 03 13:28:00 2026
+System time     : 0.000008303 seconds slow of NTP time
+Last offset     : +0.023839369 seconds
+RMS offset      : 0.030742884 seconds
+Frequency       : 10.179 ppm slow
+Residual freq   : +92.663 ppm
+Skew            : 0.072 ppm
+Root delay      : 0.008259842 seconds
+Root dispersion : 0.029336160 seconds
+Update interval : 2.1 seconds
+Leap status     : Normal

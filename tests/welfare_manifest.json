@@ -14,8 +14,8 @@
       "kind": "module",
       "path": "wl_xcon/welfare.py",
       "doc": "`wl_xcon/welfare.py`",
-      "sha256": "796f46a0036fa294d28fbe976de10ee49978b100530293e17d0d9a366200330d",
-      "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271"
+      "sha256": "83dbb91785d63c05deef8678d580c0d217d3d495069b67852ee57fc57447fe88",
+      "approved": "the PI, 2026-11-20, asked in the UI: 'Approve the sentence' (lab time: welfare.steady_seconds' docstring says the anchored clock is also read once per code the card sends, in a trial's frames too; comment only)"
     },
     {
       "name": "marks.py",
