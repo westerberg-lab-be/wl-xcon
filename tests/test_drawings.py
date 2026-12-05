@@ -205,6 +205,37 @@ def test_a_task_with_no_list_is_placed_by_structure(allocation):
     assert "unused" not in found
 
 
+def test_a_setting_that_places_a_window_or_a_stimulus_draws_the_screen(allocation):
+    """`_roles`' `position` (sweep 47076395914, shard 15: it survived the full suite returning
+    `None`: the pop-out's centers are numbers, and no other test's task gives one by a setting): a
+    setting that is a window's or a shown stimulus's center -- a whole position, a `Polar`'s eccentricity or direction, or
+    either of an (x, y) pair -- draws on the screen, and nothing else; a center in numbers names
+    none."""
+    extra = (Param("spot", unit="position", choices=(Polar(5.0, 0.0), Polar(5.0, 90.0)),
+                   start=Polar(5.0, 0.0)),
+             Param("ecc", unit="deg", low=0.0, start=5.0), Param("dir", unit="deg", start=45.0),
+             Param("sx", unit="deg", start=1.0), Param("sy", unit="deg", start=-1.0))
+    states = [
+        State("between", go=[On(After(P("iti")), "find")]),
+        State("find", enter=[Show(Stimulus("fix", at=P("spot"), looks=Disc(size=P("dot")))),
+                             Show(Stimulus("probe", at=Polar(P("ecc"), P("dir")),
+                                           looks=Disc(size=0.2))),
+                             Show(Stimulus("cue", at=(P("sx"), P("sy")), looks=Disc(size=0.2))),
+                             Mark(4096)],
+              go=[On(Entered("fix"), "keep"), On(After(P("acq")), Outcome.NO_FIXATION)]),
+        State("keep", go=[On(Hold("fix", P("keep")), Outcome.CORRECT, do=[Mark(4110)]),
+                          On(Exited("fix"), Outcome.FIXATION_BREAK)]),
+    ]
+    windows = [Window("fix", at=P("spot"), radius=P("win"), on="fix")]
+    found = _describe(_small(extra=extra, windows=windows, states=states), allocation)["drawings"]
+    for name in ("spot", "ecc", "dir", "sx", "sy"):
+        assert found.get(name) == ["screen"], (name, found.get(name))
+    # A window's center alone places its setting too.
+    alone = [Window("fix", at=Polar(P("ecc"), P("dir")), radius=P("win"), on="fix")]
+    found = _describe(_small(extra=extra[1:3], windows=alone), allocation)["drawings"]
+    assert found["ecc"] == found["dir"] == ["screen"]
+
+
 # --- The timeline -----------------------------------------------------------------------------
 
 

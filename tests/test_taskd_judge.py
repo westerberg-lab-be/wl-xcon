@@ -281,6 +281,72 @@ def test_a_judge_finds_what_a_real_change_would(tmp_path, monkeypatch, draft):
         assert "crowded-array" in [said.split(":")[0] for said in judged.new]
 
 
+def _widened(task, values, *_, **__) -> list:
+    """`check.beyond_range` as it was before every declared bound became a hard limit (XC-516): a
+    value outside its range only warns, saying which are outside and the ring's radius it was
+    judged with, so what it was judged over shows in the words."""
+    from wl_xcon.check import _outside
+    from wl_xcon.findings import SESSION_KINDS, Finding
+
+    declared = {param.name: param for param in task.params}
+    outside = sorted(name for name, value in values.items()
+                     if name in declared and _outside(declared[name], value))
+    if not outside:
+        return []
+    return [Finding("widened", f"{', '.join(outside)} outside, ring_radius at "
+                    f"{values.get('ring_radius'):g}", blocking=False, accepted_in=SESSION_KINDS)]
+
+
+#: The drafts a widened check warns of, each with the warnings the judge says of it: a value judged
+#: over the draft's values ahead of it, a draw's ends over all of the draft's (the ring's radius
+#: after the draw), and a draw both of whose ends warn alike, said once. The session's ring is 8.
+_WIDENED = {
+    "ahead": (_values(("ring_radius", 6), ("set_size", 40)),
+              ["widened: set_size outside, ring_radius at 6"]),
+    "after": (lambda by: (*_drawn("fix_hold", -0.1, 0.5)(by), *_draft(("ring_radius", 6), by=by)),
+              ["widened: fix_hold outside, ring_radius at 6"]),
+    "both ends": (_drawn("fix_hold", -0.2, -0.1), ["widened: fix_hold outside, ring_radius at 8"]),
+}
+
+
+@pytest.mark.parametrize("draft", sorted(_WIDENED))
+def test_a_judge_warns_over_the_drafts_own_values_as_a_real_change_does(
+        tmp_path, monkeypatch, draft):
+    """`_judged`'s `note` and `Session._ahead_with` (sweep 47076395914, shard 31: NOT COVERED).
+    Since XC-516 every value past a declared bound is refused first, so nothing reaches them unless
+    the widened check only warns, as `_widened` does here: then the judge says each warning not yet
+    accepted, once, `code: detail`, judged over what applying the draft would hold -- the values
+    ahead of it in the draft, and for a draw's ends every value of the draft -- and a real
+    `ApplyMany` of the same draft at the same boundary writes exactly those to `warnings.jsonl`."""
+    monkeypatch.setattr(Session, "JUDGE_WHILE_RUNNING", True)
+    monkeypatch.setattr("wl_xcon.taskd.beyond_range", _widened)
+    made, said = _WIDENED[draft]
+    judged, _ = _judged_at(tmp_path / "a", made(DRAFT))
+    assert judged.state == "judged" and judged.refused is None, judged
+    assert [one for one in judged.new if one.startswith("widened:")] == said
+
+    rows = {}
+    link = _Boundary({AT: [ApplyMany(changes=made(JAKE), cid="draft", by=JAKE)]},
+                     before=lambda s: rows.__setitem__("before", len(_warned(s))))
+    real = _session(tmp_path / "b", link)
+    assert not [why for (_, _, why), (cid, _) in zip(real.refusals, real.answers) if cid == "draft"]
+    assert [f"{row['code']}: {row['detail']}" for row in _warned(real)[rows["before"]:]] == list(
+        judged.new)
+
+
+def test_a_judge_leaves_out_a_warning_already_accepted(tmp_path, monkeypatch):
+    """A warning the session has accepted already is not new (`note`'s `_warnings`): a set size
+    of 40 applied before the boundary, the same 40 judged again says nothing of it."""
+    monkeypatch.setattr(Session, "JUDGE_WHILE_RUNNING", True)
+    monkeypatch.setattr("wl_xcon.taskd.beyond_range", _widened)
+    first = ApplyMany(changes=_draft(("set_size", 40), by=JAKE), cid="first", by=JAKE)
+    judged, session = _judged_at(tmp_path, _draft(("set_size", 40)), script={1: [first]})
+    assert judged.state == "judged" and judged.refused is None, judged
+    accepted = "widened: set_size outside, ring_radius at 8"
+    assert accepted in [f"{row['code']}: {row['detail']}" for row in _warned(session)]
+    assert accepted not in judged.new
+
+
 def test_a_judge_refuses_as_set_does(tmp_path, monkeypatch):
     """What `set` itself refuses of a value, the judge refuses in `set`'s own sentence without
     calling it: a name the task does not declare, a choice it does not offer, a word for a number,
