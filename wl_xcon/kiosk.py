@@ -79,13 +79,18 @@ run ends -- its stop, its plan, a fault -- is stopped.
 **A manual reward names no animal** (the PI's item 6 as he changed it, 2026-12-06): it is given at the
 spout and charged to the animal the camera sees drinking it, or recorded unattributed, `received_by`
 empty and `basis` `unattributed`, when it sees none or cannot tell which (`received`), for the staff
-view to list; one addressed to a lane is refused, and a lane's `Session` gives none of its own.
+view to list; one addressed to a lane is refused, and a lane's `Session` gives none of its own. **A
+press is capped** (the PI, 2026-12-06, asked in the UI: "Animal's reward limit";
+`welfare.manual_cap`) by the per-trial reward limit of the animal confirmed at the spout, or, with
+none confirmed, the smallest among the lanes; past it, or with no lane's limit, it is refused
+(`ManualRefused`), never trimmed. It strobes `MANUAL_REWARD` first, as a rig's press does.
 **A trial's reward is charged only to the lane its trial is bound to** (`charge`, the only path to a
 dose; the PI's item 11): a lane's `Session.rig` hands it to the kiosk with the binding of the trial
 in flight, and any other binding, or none, is refused (`Unbound`). **No kiosk reward is a dose count
-charged as mL** (the controller's ruling on Task 8's concern 1): until a dose turns into mL through
-the pump's calibration record (the plan's Task 11), a manual reward (`manual_reward`) and a lane's
-trial reward (`charge`) each raise `Unconverted` before anything is given or charged.
+charged as mL** (the controller's ruling on Task 8's concern 1; the PI's item 12): a dose turns into
+mL through the pump's calibration record (the plan's Task 11), and with none a manual reward
+(`manual_reward`) and a lane's trial reward (`charge`) each raise `Uncalibrated` before anything is
+given or charged.
 
 **The lab day** (the plan's Call 7) is the local date in `Europe/Brussels` (`LAB_ZONE`), wl.works'
 own rule: it turns at local midnight, not every 24 h. `lab_day(wall)` is the day a wall instant
@@ -122,7 +127,7 @@ from wl_xcon.cli import _load_bounds, _load_task
 from wl_xcon.record import _local
 from wl_xcon.run import Interrupted, longest_trial_frames
 from wl_xcon.task import Outcome
-from wl_xcon.taskd import RunSpec, Session, Turn
+from wl_xcon.taskd import MANUAL_REWARD_ENTRY, RunSpec, Session, Turn
 
 #: **The lab day's zone** (the plan's Call 7): wl.works' own rule, the next local midnight in
 #: Brussels (its plan 16 spec §4.3, read at wl-works `5d974d84`, 2026-12-06). `welfare`'s since the
@@ -184,6 +189,14 @@ class Uncalibrated(RuntimeError):
     (`Kiosk.manual_reward`) and a lane's trial reward (`Kiosk.charge`) -- when the kiosk holds no
     calibration record, as `welfare.Absent` refuses rather than quietly doing nothing. No lane opens
     without one, so a trial's reward reaches it only if the record is taken away under a lane."""
+
+
+class ManualRefused(RuntimeError):
+    """**A manual press refused, nothing given, charged or strobed** (`Kiosk.manual_reward`):
+    past its cap, or with no lane's limit to cap it (the PI, 2026-12-06, asked in the UI:
+    "Animal's reward limit"; `welfare.manual_cap`), or with no `MANUAL_REWARD` code to show it
+    in the recording, as a rig's press is refused (`taskd.Session._manual_reward`). The message is
+    a sentence for the console."""
 
 
 class Unbound(RuntimeError):
@@ -451,14 +464,16 @@ class LaneParts:
     bounds_path, assigned)`, the lane's `taskd.Session`, built and not opened, `assigned` the
     assignment as its `config.json` holds it (`assignment.recorded`); `preflight(session, task,
     values, plan, start_block)`, the pre-flight taken now and the run's warnings not yet accepted,
-    as a console's start takes them; `warn(sentence)`, the feed a warning goes to; and `seed()`, a
-    run's seed."""
+    as a console's start takes them; `warn(sentence)`, the feed a warning goes to; `seed()`, a
+    run's seed; and `manual_code`, the code the service's allocation gives `MANUAL_REWARD`, which a
+    manual press strobes (XC-644), or `None` when it gives none."""
 
     tasks: Path
     session: Callable[..., Session]
     preflight: Callable[..., tuple]
     warn: Callable[[str], None]
     seed: Callable[[], int]
+    manual_code: int | None
 
 
 class Inbox:
@@ -1140,26 +1155,50 @@ class Kiosk:
         """**A manual reward at the kiosk** (the PI's item 6 as he changed it, 2026-12-06): the
         setting's doses (`Settings.manual_doses`, three to start), given at the spout, whoever is
         there, through `welfare.Ledger.give` -- charged in the session's ledger as the next dose,
-        earned by nobody, before the pump runs -- with a `manual_reward` row saying who pressed. It
-        is received by the animal seen drinking it, or, with none seen or none told apart, recorded
-        unattributed, in no animal's figures, listed for staff (`ledger.unattributed()`) and warned
-        on the console (`_attribute`); a staff assertion holding now binds its animal as the drinker,
-        here. Its mL are returned. **Refused** with no calibration record (`Uncalibrated`): nothing
-        is given or charged. No lane's `Welfare` is charged: it names no animal and nobody earned
-        it."""
+        earned by nobody, before the pump runs -- with a `manual_reward` row saying who pressed,
+        the cap, whose limit it was and who was seen. It is received by the animal seen drinking
+        it, or, with none seen or none told apart, recorded unattributed, in no animal's figures,
+        listed for staff (`ledger.unattributed()`) and warned on the console (`_attribute`); a staff
+        assertion holding now binds its animal as the drinker, here. Its mL are returned. No lane's
+        `Welfare` is charged: it names no animal and nobody earned it.
+
+        **Capped** (the PI, 2026-12-06, asked in the UI: "Animal's reward limit";
+        `welfare.manual_cap`): never past the per-trial reward limit -- `reward_correct`'s maximum,
+        in doses (`taskd.MANUAL_REWARD_ENTRY`) -- of the animal confirmed at the spout now (the
+        camera's at the threshold, or a staff assertion: `identity.confirmed`); with nobody
+        confirmed, or one with no limit, the smallest among the kiosk's lanes. **`MANUAL_REWARD` is
+        strobed first** on the shared card, through the kiosk's word log, as a rig's press strobes
+        it (XC-644); it names no animal, as the press names none.
+
+        **Refused**, nothing given, charged or strobed: with no calibration record
+        (`Uncalibrated`); and (`ManualRefused`) with no lane's limit to cap it, past its cap --
+        never trimmed -- or with no `MANUAL_REWARD` code in the allocation."""
         if self.ended:
             raise RuntimeError(f"kiosk session {self.session_id} has ended; it gives no reward")
         calibration = self.calibration
         if calibration is None:
             raise Uncalibrated(f"a manual reward is given at the spout and charged to the animal "
                                f"seen drinking it, and {self.uncalibrated}; no reward was given")
+        doses = self.settings.manual_doses
+        seen = _identity.confirmed(self.identity.latest(), self.settings.threshold)
+        try:
+            cap, cap_of = _welfare.manual_cap(
+                MANUAL_REWARD_ENTRY, doses, seen,
+                {animal: lane.session.welfare for animal, lane in self.lanes.items()})
+        except _welfare.Exceeded as refused:
+            raise ManualRefused(f"{refused}; no reward was given") from None
+        code = None if self.parts is None else self.parts.manual_code
+        if code is None:
+            raise ManualRefused("this session's allocation has no MANUAL_REWARD event code, so "
+                                "the recording could not show the reward; no reward was given")
         self._issued_doses += 1
         dose = self._issued_doses
-        doses = self.settings.manual_doses
         at = self.wall()
         self._owed[dose] = (None, self._asserted())
-        ml = self.ledger.give(dose, doses, calibration.ml_per_dose, at, self.pump)
-        self.log.row("manual_reward", at, by=_actor_map(by), dose=dose, doses=doses, ml=ml)
+        self._words.emit(code)
+        ml = self.ledger.give(dose, doses, calibration.ml_per_dose, at, self.pump, cap=cap)
+        self.log.row("manual_reward", at, by=_actor_map(by), dose=dose, doses=doses, ml=ml,
+                     cap=cap, cap_of=cap_of, seen=seen, event_code=code)
         return ml
 
     def _asserted(self) -> tuple | None:
@@ -1278,7 +1317,8 @@ def _doses(bounds, bounds_path: Path) -> dict:
 
 
 __all__ = ["Binding", "CALIBRATION_FIELDS", "DOSES", "DOSE_CALIBRATION", "DoseCalibration", "FACES",
-           "Inbox", "KINDS", "LAB_ZONE", "Kiosk", "Lane", "LaneParts", "NO_WORLD", "PAUSED",
+           "Inbox", "KINDS", "LAB_ZONE", "Kiosk", "Lane", "LaneParts", "ManualRefused", "NO_WORLD",
+           "PAUSED",
            "REVOLUTIONS", "RUNNING", "SEEN_DRINKING", "SESSION_LOG", "STOPPED", "SessionLog",
            "Settings", "UNATTRIBUTED", "UNCALIBRATED", "Unbound", "Uncalibrated", "Watch", "bind",
            "lab_day", "read_dose_calibration", "received"]

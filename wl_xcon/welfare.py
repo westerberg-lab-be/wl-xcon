@@ -70,7 +70,7 @@ from __future__ import annotations
 
 import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
@@ -1479,6 +1479,46 @@ def attribute(
     return Attribution(dose, animal, animal, CREDITED_TO_EARNER, source, by)
 
 
+def manual_cap(
+    ref: str, doses: float, seen: str | None, lanes: Mapping[str, Welfare]
+) -> tuple[float, str]:
+    """**A kiosk manual press's cap, in doses, and whose limit it is** (the PI,
+    2026-12-06, asked in the UI: "Animal's reward limit"). A press of `doses` can never
+    exceed the per-trial reward limit of the animal `seen` at the spout -- its lane's
+    `ref` ceiling's maximum, in doses, the limit no console may set a trial's reward
+    past (`Ceiling`), as a rig's manual reward is one delivery of `ref` within its
+    ceiling (`taskd.MANUAL_REWARD_ENTRY`). **Nobody seen, the camera unable to tell
+    which animal (`seen` `None`), or an animal seen with no such limit**: the smallest
+    such limit among the kiosk's `lanes` (each lane's `Welfare`, by animal). A lane
+    whose `ref` is absent or not in doses has none.
+
+    **Refused** (`Exceeded`), nothing given: no lane holding a limit, and a press past
+    its cap -- never trimmed to it."""
+    _whole("a manual press's count of doses", doses)
+    limits: dict[str, float] = {}
+    for animal, held in lanes.items():
+        ceiling = held.bounds.ceilings.get(ref)
+        if ceiling is not None and ceiling.unit == DOSES:
+            limits[animal] = ceiling.maximum
+    if seen in limits:
+        whose = seen
+    elif limits:
+        whose = min(limits, key=lambda animal: (limits[animal], animal))
+    else:
+        raise Exceeded(
+            f"no lane of this kiosk has a {ref!r} ceiling in doses, so no animal's "
+            f"per-trial reward limit caps a manual press; nothing was given"
+        )
+    cap = limits[whose]
+    if doses > cap:
+        raise Exceeded(
+            f"a manual press of {doses:g} doses is past {whose}'s per-trial reward limit of "
+            f"{cap:g} doses ({ref!r}'s maximum), and a press is never trimmed; nothing was "
+            f"given"
+        )
+    return cap, whose
+
+
 @dataclass(frozen=True, slots=True)
 class DayFigures:
     """**One animal's water on one lab day** (the design §5.5): received while seen
@@ -1536,13 +1576,24 @@ class Ledger:
         self._charges[number] = _Charge(animal, ml, int(doses), day)
 
     def give(self, dose: int, doses: float, ml_per_dose: float, wall: float,
-             pump: Pump) -> float:
+             pump: Pump, *, cap: float) -> float:
         """**A dose nobody earned -- a kiosk's manual reward -- to the pump** (the PI's
         item 6 as he changed it): `doses` doses at `ml_per_dose`, charged here as dose
         number `dose`, earned by nobody, before `pump` runs, as `Welfare.deliver_doses`
         charges a lane's. Whoever is seen drinking it receives it (`attributed`); nobody
-        seen, it is unattributed, in no animal's figures."""
+        seen, it is unattributed, in no animal's figures.
+
+        **Held to `cap`** (the PI, 2026-12-06, asked in the UI: "Animal's reward
+        limit"), the press's cap in doses (`manual_cap`), required so no caller gives a
+        press uncapped: a press past it is refused before anything is charged or
+        pumped, never trimmed to it."""
+        _magnitude("a manual press's cap", cap)
         ml = dose_ml(doses, ml_per_dose)
+        if doses > cap:
+            raise Exceeded(
+                f"a manual press of {doses:g} doses is past its cap of {cap:g} doses, and "
+                f"a press is never trimmed; nothing was charged or given"
+            )
         self.charged(dose, None, ml, wall, doses=doses)
         pump.deliver(ml)
         return ml

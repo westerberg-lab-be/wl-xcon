@@ -373,6 +373,20 @@ the console for staff to assign (`Ledger.unattributed`). Each boundary asks iden
 doses still owed (`identity.drank`), and the kiosk's end credits any it never answered for. The
 dose rows on disk and the staff view are the plan's Task 15.
 
+**A manual press's cap** (the PI, 2026-12-06, asked in the UI: "Animal's reward limit"). A kiosk
+manual press can never exceed the per-trial reward limit -- `reward_correct`'s maximum, in doses,
+the limit no console may set a trial's reward past -- of the animal confirmed at the spout (the
+camera's at the threshold, or a staff assertion); with nobody confirmed, the camera unsure, or an
+animal with no such limit, the smallest among the kiosk's lanes; with no lane holding one, it is
+refused. A press past its cap is refused with a reason, never trimmed. **Changed in `welfare.py`**:
+`welfare.manual_cap` gives the cap and whose limit it is, refusing a press past it or with none
+(`Exceeded`); `Ledger.give` takes the cap as a required argument and refuses a press past it before
+anything is charged or pumped. `Kiosk.manual_reward` (not listed) asks the cap, refuses as
+`kiosk.ManualRefused` (shown on the console by `Service._route`, not listed), strobes the
+allocation's `MANUAL_REWARD` first on the shared card through the kiosk's word log, as a rig's press
+does (`LaneParts.manual_code`; refused with no code; closes XC-644), and records the cap, whose it was and
+who was seen in its `manual_reward` row. `kiosk.Kiosk.charge` and `kiosk.bind` are unchanged.
+
 **The three `taskd` functions are `Session._ends`, `Session._hold` and
 `Session._manual_reward`** (P4d-2b b2a, 2026-09-28; the third since the PI's 2026-09-28
 amendment). `_ends` is the one place the trial loop asks `welfare.must_stop`, between

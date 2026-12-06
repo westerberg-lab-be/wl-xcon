@@ -20,6 +20,10 @@
   revolution), snapshotted into the kiosk's folder at its open. **No record, no conversion**: no
   lane opens and no manual reward is given, saying why; a dose count is never charged as mL.
 - **A dose past the animal's ceiling is refused**, and each dose is held to the bound animal's own.
+- **A manual press is capped** (the PI, 2026-12-06, asked in the UI: "Animal's reward limit") by the
+  per-trial reward limit of the animal seen at the spout, or the smallest lane's when none is seen or
+  the camera is unsure; past it, or with no lane's limit, refused, never trimmed. It strobes
+  `MANUAL_REWARD` first, as a rig's press does (XC-644).
 - **The kiosk's lanes have no daily figure from wl.works** (XC-438): `shortfall()` is `None`.
 
 On the simulated cage (`tests/_cage.py`, whose pump's calibration is 2 x 23.5 uL a dose, not the
@@ -48,12 +52,13 @@ ML = _cage.ML_PER_DOSE
 STAFF = _cage.STAFF
 
 
-def _opened(tmp_path, drinks=None, *, animals=None, calibrated=True, touches=None):
+def _opened(tmp_path, drinks=None, *, animals=None, calibrated=True, touches=None, script=()):
     """A kiosk on a cage whose camera answers `drinks` (dose to drinker, `None` for nobody), its
-    staff source over the camera as its identity (`identity.Asserted`), nobody at the screen; each
-    lane opened from now on scripted to touch `touches`' window (the target by default)."""
-    cage = _cage.Cage(tmp_path, animals or [_cage.Animal(animal) for animal in ANIMALS], [],
-                      drinks or {})
+    staff source over the camera as its identity (`identity.Asserted`), nobody at the screen unless
+    `script` says otherwise; each lane opened from now on scripted to touch `touches`' window (the
+    target by default)."""
+    cage = _cage.Cage(tmp_path, animals or [_cage.Animal(animal) for animal in ANIMALS],
+                      list(script), drinks or {})
     service = _service(cage, calibrated=calibrated)
     service.identity = cage.asserted
     _step(service, _kiosk_open())
@@ -443,6 +448,9 @@ def test_the_manual_press_is_a_console_setting(tmp_path):
         with pytest.raises(ValueError, match="manual_doses"):
             kiosk.Settings(manual_doses=bad)
     cage, service = _opened(tmp_path, {1: "ab01"})
+    # A press is capped by a lane's per-trial reward limit (the PI, 2026-12-06): ab01's is 5.
+    _bounds(cage, "ab01", '"reward_correct": Ceiling(value=1, maximum=5, unit="doses")')
+    _lanes(service, cage, "ab01")
     service.kiosk.settings = dataclasses.replace(service.kiosk.settings, manual_doses=5)
 
     assert service.kiosk.manual_reward(BY) == 5 * ML
@@ -454,6 +462,7 @@ def test_a_manual_reward_under_a_staff_assertion_is_received_by_the_asserted_ani
     """While a staff member asserts ab01 is at the kiosk, a manual reward is received by ab01,
     `staff_asserted`, naming who asserted it, bound when it was given."""
     cage, service = _opened(tmp_path, {1: "cd02"})
+    _lanes(service, cage, "ab01", "cd02")
     cage.asserted.enroll(True, STAFF)
     cage.asserted.assert_("ab01", STAFF)
 
@@ -464,6 +473,158 @@ def test_a_manual_reward_under_a_staff_assertion_is_received_by_the_asserted_ani
     assert _attributed(service, 1) == welfare.Attribution(
         dose=1, earned_by=None, received_by="ab01", basis="seen_drinking",
         identity_source="staff_asserted", asserted_by=STAFF)
+
+
+# --- the manual press's cap (the PI, 2026-12-06, asked in the UI: "Animal's reward limit") ---------
+#
+# A press can never exceed the per-trial reward limit -- `reward_correct`'s maximum, in doses -- of
+# the animal seen at the spout; with nobody seen, or the camera unsure which, the smallest such limit
+# among the kiosk's lanes; with no lane holding one, refused. A press above its cap is refused with a
+# reason, never trimmed. And it strobes `MANUAL_REWARD` first, as a rig's does (XC-644).
+
+
+def _capped(tmp_path, script=(), *, doses: int, ab01: int = 2, cd02: int = 5):
+    """A kiosk whose ab01 and cd02 have lanes with per-trial reward limits of `ab01` and `cd02`
+    doses, its camera playing `script`, a press giving `doses`."""
+    cage, service = _opened(tmp_path, script=script)
+    _bounds(cage, "ab01", f'"reward_correct": Ceiling(value=1, maximum={ab01}, unit="doses")')
+    _bounds(cage, "cd02", f'"reward_correct": Ceiling(value=1, maximum={cd02}, unit="doses")')
+    _lanes(service, cage, "ab01", "cd02")
+    service.kiosk.settings = dataclasses.replace(service.kiosk.settings, manual_doses=doses)
+    return cage, service
+
+
+def _press(service, cage, seconds: float) -> float:
+    """A press on the kiosk at `seconds` on the cage's clock."""
+    cage.clock.advance(max(0.0, seconds - cage.clock()))
+    return service.kiosk.manual_reward(BY)
+
+
+def _refused_press(service, cage, seconds: float, *says: str) -> None:
+    """A press at `seconds` refused (`kiosk.ManualRefused`), saying each of `says` and that nothing
+    was given; and nothing was: no dose pumped, charged or strobed, and no `manual_reward` row."""
+    pumped, codes = list(cage.pump.delivered), list(cage.card.codes)
+    charged, rows = service.kiosk.ledger.charged_ml(), len(_rows(cage, "manual_reward"))
+    with pytest.raises(kiosk.ManualRefused) as refused:
+        _press(service, cage, seconds)
+    why = str(refused.value)
+    for said in says + ("no reward was given",):
+        assert said in why, why
+    assert cage.pump.delivered == pumped and cage.card.codes == codes
+    assert service.kiosk.ledger.charged_ml() == charged
+    assert len(_rows(cage, "manual_reward")) == rows
+
+
+def test_a_manual_press_is_capped_by_the_reward_limit_of_the_animal_seen(tmp_path):
+    """cd02 at the spout: a press of 4 doses is within its limit (5), though past ab01's (2), and is
+    given, its row saying the cap and whose it is. ab01 at the spout: the same press is past ab01's
+    limit and refused, naming it."""
+    cage, service = _capped(tmp_path, [_cage.arrive(1.0, "cd02"), _cage.swap(3.0, "ab01")],
+                            doses=4)
+
+    assert _press(service, cage, 2.0) == 4 * ML
+
+    (row,) = _rows(cage, "manual_reward")
+    assert (row["doses"], row["cap"], row["cap_of"], row["seen"]) == (4, 5, "cd02", "cd02"), row
+    _refused_press(service, cage, 4.0, "4 doses is past ab01's per-trial reward limit of 2")
+    assert cage.pump.delivered == [4 * ML]
+
+
+def test_a_manual_press_with_nobody_seen_is_capped_by_the_smallest_lanes_limit(tmp_path):
+    """Nobody at the spout: the cap is the smallest limit among the lanes, ab01's 2, so a press of 3
+    is refused naming it, and through the console too, nothing given; a press of 2 is given."""
+    cage, service = _capped(tmp_path, doses=3)
+
+    _refused_press(service, cage, 1.0, "3 doses is past ab01's per-trial reward limit of 2")
+    (why,) = _refused(_step(service, link.ManualReward(by=BY)))
+    assert "per-trial reward limit" in why and "no reward was given" in why, why
+    assert cage.pump.delivered == []
+
+    service.kiosk.settings = dataclasses.replace(service.kiosk.settings, manual_doses=2)
+    assert _press(service, cage, 2.0) == 2 * ML
+    (row,) = _rows(cage, "manual_reward")
+    assert (row["cap"], row["cap_of"], row["seen"]) == (2, "ab01", None), row
+
+
+def test_a_manual_press_the_camera_cannot_place_is_capped_by_the_smallest_lanes_limit(tmp_path):
+    """cd02 seen below the threshold, then several faces, then an unknown one: the camera cannot
+    tell which animal is at the spout, so the cap is the smallest limit, ab01's 2, and a press of 4
+    -- within cd02's 5, given while cd02 is seen at the threshold -- is refused each time."""
+    cage, service = _capped(tmp_path, [_cage.arrive(1.0, "cd02"), _cage.unsure(2.0, 2.0),
+                                       _cage.several(5.0), _cage.unknown(7.0)], doses=4)
+
+    assert _press(service, cage, 1.5) == 4 * ML
+    for seconds in (3.0, 6.0, 8.0):
+        _refused_press(service, cage, seconds, "ab01's per-trial reward limit of 2")
+    assert cage.pump.delivered == [4 * ML]
+
+
+def test_a_manual_press_under_a_staff_assertion_is_capped_by_the_asserted_animals_limit(tmp_path):
+    """A staff assertion stands for the camera (item 10): cd02 asserted, a press of 4 is within its
+    limit and given."""
+    cage, service = _capped(tmp_path, doses=4)
+    cage.asserted.enroll(True, STAFF)
+    cage.asserted.assert_("cd02", STAFF)
+
+    assert _press(service, cage, 1.0) == 4 * ML
+    (row,) = _rows(cage, "manual_reward")
+    assert (row["cap_of"], row["seen"]) == ("cd02", "cd02"), row
+
+
+def test_a_manual_press_past_its_cap_is_refused_never_trimmed(tmp_path):
+    """ab01 at the spout, its limit 3 (the cage's): a press of 4 is refused whole -- not trimmed to
+    3, nothing pumped, charged, strobed or attributed -- and a press of 3 is given whole."""
+    cage, service = _capped(tmp_path, [_cage.arrive(1.0, "ab01")], doses=4, ab01=3)
+
+    _refused_press(service, cage, 2.0, "4 doses is past ab01's per-trial reward limit of 3")
+    assert cage.pump.delivered == [] and service.kiosk.ledger.pending() == ()
+
+    service.kiosk.settings = dataclasses.replace(service.kiosk.settings, manual_doses=3)
+    assert _press(service, cage, 3.0) == 3 * ML
+    assert cage.pump.delivered == [3 * ML] and service.kiosk.ledger.pending() == (1,)
+
+
+def test_a_manual_press_with_no_lane_to_cap_it_is_refused(tmp_path):
+    """No lane open, so no animal's limit to cap a press by: refused, saying so, through the console
+    and at the kiosk, nothing given."""
+    cage, service = _opened(tmp_path, script=[_cage.arrive(1.0, "ab01")])
+
+    (why,) = _refused(_step(service, link.ManualReward(by=BY)))
+    assert "no lane" in why and "no reward was given" in why, why
+    _refused_press(service, cage, 2.0, "no lane")
+    assert cage.pump.delivered == [] and service.kiosk.ledger.pending() == ()
+
+
+def test_a_manual_reward_strobes_MANUAL_REWARD_before_the_pump_runs(tmp_path):
+    """XC-644: a press strobes the allocation's `MANUAL_REWARD` on the kiosk's shared card, through
+    its word log, before the pump runs -- as a rig's does -- and its row says the code."""
+    cage, service = _capped(tmp_path, doses=2)
+    code = service.allocation.code_for("MANUAL_REWARD")
+    before, logged = len(cage.card.codes), service.kiosk._words.sent
+    strobed_by_then = []
+    deliver = cage.pump.deliver
+
+    def pumped(ml: float) -> None:
+        strobed_by_then.append(list(cage.card.codes[before:]))
+        deliver(ml)
+
+    cage.pump.deliver = pumped
+
+    _press(service, cage, 1.0)
+
+    assert strobed_by_then == [[code]] and cage.card.codes[before:] == [code]
+    assert service.kiosk._words.sent == logged + 1
+    (row,) = _rows(cage, "manual_reward")
+    assert row["event_code"] == code, row
+
+
+def test_a_manual_reward_with_no_MANUAL_REWARD_code_is_refused(tmp_path):
+    """An allocation giving `MANUAL_REWARD` no code: the recording could not show the press, so it
+    is refused, saying so, nothing given -- as a rig's is."""
+    cage, service = _capped(tmp_path, doses=2)
+    service.kiosk.parts = dataclasses.replace(service.kiosk.parts, manual_code=None)
+
+    _refused_press(service, cage, 1.0, "MANUAL_REWARD")
 
 
 # --- XC-438 ---------------------------------------------------------------------------------------

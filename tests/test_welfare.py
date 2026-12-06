@@ -1927,19 +1927,32 @@ ENTRY_POINTS = {
     ),
     "Ledger.give.dose": (
         MAGNITUDE,
-        lambda v: welfare_module.Ledger().give(v, 3, ML_PER_DOSE, WALL_NOW, Simulated()),
+        lambda v: welfare_module.Ledger().give(v, 3, ML_PER_DOSE, WALL_NOW, Simulated(),
+                                               cap=3),
     ),
     "Ledger.give.doses": (
         MAGNITUDE,
-        lambda v: welfare_module.Ledger().give(1, v, ML_PER_DOSE, WALL_NOW, Simulated()),
+        lambda v: welfare_module.Ledger().give(1, v, ML_PER_DOSE, WALL_NOW, Simulated(),
+                                               cap=3),
     ),
     "Ledger.give.ml_per_dose": (
         MAGNITUDE,
-        lambda v: welfare_module.Ledger().give(1, 3, v, WALL_NOW, Simulated()),
+        lambda v: welfare_module.Ledger().give(1, 3, v, WALL_NOW, Simulated(), cap=3),
     ),
     "Ledger.give.wall": (
         INSTANT,
-        lambda v: welfare_module.Ledger().give(1, 3, ML_PER_DOSE, v, Simulated()),
+        lambda v: welfare_module.Ledger().give(1, 3, ML_PER_DOSE, v, Simulated(), cap=3),
+    ),
+    # A manual press's cap is a count of doses, as the press is (the PI, 2026-12-06,
+    # asked in the UI: "Animal's reward limit").
+    "Ledger.give.cap": (
+        MAGNITUDE,
+        lambda v: welfare_module.Ledger().give(1, 1, ML_PER_DOSE, WALL_NOW, Simulated(),
+                                               cap=v),
+    ),
+    "manual_cap.doses": (
+        MAGNITUDE,
+        lambda v: welfare_module.manual_cap("reward_correct", v, None, {"ab01": _lane()}),
     ),
     "Ledger.floor.ml": (MAGNITUDE, lambda v: welfare_module.Ledger().floor("ab01", v)),
     "attribute.dose": (
@@ -2944,7 +2957,7 @@ def test_a_manual_dose_is_charged_before_the_pump_and_earned_by_nobody():
     runs; a pump that raises leaves it charged."""
     ledger, pump = welfare_module.Ledger(), Simulated()
 
-    assert ledger.give(1, 3, ML_PER_DOSE, WALL_NOW, pump) == 3 * ML_PER_DOSE
+    assert ledger.give(1, 3, ML_PER_DOSE, WALL_NOW, pump, cap=3) == 3 * ML_PER_DOSE
 
     assert pump.delivered == [3 * ML_PER_DOSE] and ledger.pending() == (1,)
     assert ledger.day("ab01", _day()).earned_ml == 0.0
@@ -2954,7 +2967,7 @@ def test_a_manual_dose_is_charged_before_the_pump_and_earned_by_nobody():
             raise RuntimeError("the pump did not answer")
 
     with pytest.raises(RuntimeError):
-        ledger.give(2, 3, ML_PER_DOSE, WALL_NOW, Failing())
+        ledger.give(2, 3, ML_PER_DOSE, WALL_NOW, Failing(), cap=3)
     assert ledger.pending() == (1, 2)
 
 
@@ -2964,3 +2977,73 @@ def test_the_ledgers_sources_are_identitys():
     from wl_xcon import identity
 
     assert welfare_module.SOURCES == identity.SOURCES
+
+
+# --- a manual press's cap (the PI, 2026-12-06, asked in the UI: "Animal's reward limit") -------
+
+
+def _limited(**maxima) -> dict:
+    """Kiosk lanes' `Welfare`s by animal, each with a `reward_correct` of 1 dose up to its maximum."""
+    return {animal: _lane(maximum=maximum) for animal, maximum in maxima.items()}
+
+
+def test_a_manual_press_is_capped_by_the_seen_animals_reward_limit():
+    """The animal seen at the spout has a lane: the cap is its per-trial reward limit, its
+    `reward_correct` maximum in doses -- cd02's 5, not ab01's smaller 2 -- and whose it is."""
+    lanes = _limited(ab01=2, cd02=5)
+
+    assert welfare_module.manual_cap("reward_correct", 4, "cd02", lanes) == (5, "cd02")
+    assert welfare_module.manual_cap("reward_correct", 2, "ab01", lanes) == (2, "ab01")
+
+
+def test_a_manual_press_nobody_is_seen_at_is_capped_by_the_smallest_lanes_limit():
+    """Nobody seen, the camera unsure (`None`), or an animal seen with no lane: the cap is the
+    smallest per-trial reward limit among the kiosk's lanes, and whose it is."""
+    lanes = _limited(cd02=5, ab01=2, ef03=4)
+
+    assert welfare_module.manual_cap("reward_correct", 2, None, lanes) == (2, "ab01")
+    assert welfare_module.manual_cap("reward_correct", 2, "gh04", lanes) == (2, "ab01")
+
+
+def test_a_lane_whose_reward_is_not_in_doses_or_absent_sets_no_cap():
+    """Only a `reward_correct` in doses is a lane's limit: a lane with it in mL, or without it, is
+    passed over, so cd02's 5 is the cap even with nobody seen; and with no lane holding one the
+    press is refused, saying so."""
+    mls = _lane(value=0.1, maximum=0.4, unit="mL")
+    lanes = {"ab01": mls, "ef03": Welfare(bounds=Bounds(
+        subject="ef03", ceilings={}, minima={"daily_fluid": Floor(value=250.0, unit="mL")}),
+        pump=Simulated(), already_today=None, deployment=Deployment.CAGE_SIDE),
+        "cd02": _lane(maximum=5)}
+
+    assert welfare_module.manual_cap("reward_correct", 3, None, lanes) == (5, "cd02")
+    assert welfare_module.manual_cap("reward_correct", 3, "ab01", lanes) == (5, "cd02")
+    del lanes["cd02"]
+    with pytest.raises(Exceeded, match="no lane .*reward_correct.* in doses"):
+        welfare_module.manual_cap("reward_correct", 1, None, lanes)
+    with pytest.raises(Exceeded, match="no lane"):
+        welfare_module.manual_cap("reward_correct", 1, None, {})
+
+
+def test_a_manual_press_past_its_cap_is_refused_never_trimmed():
+    """A press of one dose more than the cap is refused, naming the animal whose limit it is and
+    the two counts; a press at the cap is not."""
+    lanes = _limited(ab01=2, cd02=5)
+
+    with pytest.raises(Exceeded, match="6 doses is past cd02's per-trial reward limit of 5"):
+        welfare_module.manual_cap("reward_correct", 6, "cd02", lanes)
+    with pytest.raises(Exceeded, match="3 doses is past ab01's per-trial reward limit of 2"):
+        welfare_module.manual_cap("reward_correct", 3, None, lanes)
+    assert welfare_module.manual_cap("reward_correct", 5, "cd02", lanes) == (5, "cd02")
+
+
+def test_a_manual_dose_past_its_cap_is_refused_before_it_is_charged_or_given():
+    """`Ledger.give` holds the press to the cap it is given, too: a press past it is refused before
+    anything is charged or pumped -- never trimmed to the cap -- and one at it is given."""
+    ledger, pump = welfare_module.Ledger(), Simulated()
+
+    with pytest.raises(Exceeded, match="past its cap of 2"):
+        ledger.give(1, 3, ML_PER_DOSE, WALL_NOW, pump, cap=2)
+
+    assert pump.delivered == [] and ledger.pending() == () and ledger.charged_ml() == 0.0
+    assert ledger.give(1, 2, ML_PER_DOSE, WALL_NOW, pump, cap=2) == 2 * ML_PER_DOSE
+    assert pump.delivered == [2 * ML_PER_DOSE]

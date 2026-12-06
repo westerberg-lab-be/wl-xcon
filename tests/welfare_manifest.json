@@ -14,8 +14,8 @@
       "kind": "module",
       "path": "wl_xcon/welfare.py",
       "doc": "`wl_xcon/welfare.py`",
-      "sha256": "ab94a90136642b34d106606c21bbd4afb709bcf380e65fd365e485c45dcefe19",
-      "approved": "the PI, 2026-11-20, asked in the UI: 'Approve the sentence' (lab time: welfare.steady_seconds' docstring says the anchored clock is also read once per code the card sends, in a trial's frames too; comment only); the PI, 2026-12-06, asked in the UI: kiosk welfare review items 8, 10 and 12 as written and item 6 as he changed it (the kiosk plan's Task 11: Welfare.deliver refuses a reward in doses; Welfare.deliver_doses, dose_ml, lab_day, Attribution, attribute, DayFigures and Ledger added)"
+      "sha256": "77fbdd1076d3b1367b24e71e5d94a7a225bdf2bacd5381872eeeb61382f7a8a7",
+      "approved": "the PI, 2026-11-20, asked in the UI: 'Approve the sentence' (lab time: welfare.steady_seconds' docstring says the anchored clock is also read once per code the card sends, in a trial's frames too; comment only); the PI, 2026-12-06, asked in the UI: kiosk welfare review items 8, 10 and 12 as written and item 6 as he changed it (the kiosk plan's Task 11: Welfare.deliver refuses a reward in doses; Welfare.deliver_doses, dose_ml, lab_day, Attribution, attribute, DayFigures and Ledger added); and the PI, 2026-12-06, asked in the UI: a manual press capped by the seen animal's per-trial reward limit, or the smallest lane's when none is seen"
     },
     {
       "name": "marks.py",

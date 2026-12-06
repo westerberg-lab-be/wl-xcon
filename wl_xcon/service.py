@@ -1116,10 +1116,11 @@ class Service:
             # **A manual reward is the kiosk's, naming no animal** (the PI's item 6 as he changed it,
             # 2026-12-06): given, charged to the animal seen drinking it, or recorded unattributed;
             # refused with no dose calibration record (`kiosk.Uncalibrated`; the plan's Task 11),
-            # nothing given.
+            # past its cap, with no lane's limit to cap it, or with no MANUAL_REWARD code
+            # (`kiosk.ManualRefused`; the PI, 2026-12-06: "Animal's reward limit"), nothing given.
             try:
                 self.kiosk.manual_reward(command.by)
-            except _kiosk.Uncalibrated as refused:
+            except (_kiosk.Uncalibrated, _kiosk.ManualRefused) as refused:
                 self._refuse("reward", command.by,
                              f"a kiosk session is open ({self.kiosk.session_id}), and {refused}")
         elif self.kiosk is not None and not isinstance(command, _link.DefineColor):
@@ -1649,11 +1650,16 @@ class Service:
     def _lane_parts(self) -> _kiosk.LaneParts:
         """**What the open kiosk opens its lanes with** (`kiosk.LaneParts`; the kiosk plan's Task
         8): this service's tasks folder, its build of a lane's session (`_lane_session`), its
-        pre-flight, as a console's start takes it (`_preflight`), its idle feed for a warning, and
-        its seeds."""
+        pre-flight, as a console's start takes it (`_preflight`), its idle feed for a warning, its
+        seeds, and the code its allocation gives `MANUAL_REWARD`, or `None` when it gives none
+        (looked up, never invented: `codes.Allocation.code_for`; XC-644)."""
+        try:
+            manual_code = self.allocation.code_for("MANUAL_REWARD")
+        except KeyError:
+            manual_code = None
         return _kiosk.LaneParts(tasks=self.tasks, session=self._lane_session,
                                 preflight=self._preflight, warn=self._kiosk_warning,
-                                seed=self._seed)
+                                seed=self._seed, manual_code=manual_code)
 
     def _kiosk_warning(self, sentence: str) -> None:
         """A kiosk's warning on the idle feed, as its open's are."""

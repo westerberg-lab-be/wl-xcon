@@ -690,7 +690,7 @@ made by the PI and conditional on the reporting above.
 
 **"Is this refusal earned?" should be a lookup, not a reading.** §5.2c earns the
 `_finite`/`_magnitude` refusals as a class — two messages every numeric entry point reaches
-— but `welfare.py` has **forty-five** `raise` sites and `bounds.py` **five**, and a
+— but `welfare.py` has **forty-eight** `raise` sites and `bounds.py` **five**, and a
 reviewer sitting at `returned_to_cage`'s five would not find them there. Every one is below,
 with the failure it was written against and where the argument lives.
 
@@ -761,11 +761,14 @@ wl_xcon/` lands on the `raise`. Interpolated values are elided.
 | `is attributed only once it is charged` | Water received that was never charged: a drinker's figure the pump's commanded total cannot account for | kiosk design §5.5 |
 | `is attributed already, and a dose is counted once` | **A dose received twice**, by two drinkers or by one twice | kiosk design §5.5 |
 | `cannot move who earned it` | Who earned a dose is fixed when it is charged, before the pump runs; an attribution moving it would let one dose be earned by two animals | kiosk design §5.5 |
+| `a manual press of … doses is past its cap of` | **A manual press given past its cap**, or trimmed to it: `Ledger.give` holds the press to the cap it is required to be given, before anything is charged or pumped, so no caller gives one uncapped | the PI, 2026-12-06, asked in the UI: "Animal's reward limit" |
+| `per-trial reward limit caps a manual press` | **A manual press with nothing to cap it**: no lane of the kiosk holds a `reward_correct` in doses, so no animal's limit is known, and a press bounded only by its own setting is refused | the PI, 2026-12-06, asked in the UI: "Animal's reward limit" |
+| `'s per-trial reward limit of` | **A manual press past the limit of the animal at the spout**, or, with nobody seen or the camera unsure, of the smallest lane's: its `reward_correct` maximum in doses, which a rig's press stays within as one delivery of it | the PI, 2026-12-06, asked in the UI: "Animal's reward limit"; `taskd.Session._manual_reward` |
 
-**Fifty refusals. Two rows are the §5.2c guards** — `is not a real number` and
-`cannot be negative`, which every numeric entry point reaches — **and forty-eight are
-structural** (thirteen of them the kiosk's doses, added with the kiosk plan's Task 11 on
-2026-12-06). (This said "nine of them are the two guards"; that figure counted neither rows
+**Fifty-three refusals. Two rows are the §5.2c guards** — `is not a real number` and
+`cannot be negative`, which every numeric entry point reaches — **and fifty-one are
+structural** (sixteen of them the kiosk's doses: thirteen added with the kiosk plan's Task 11 on
+2026-12-06, and three with its manual press's cap the same day). (This said "nine of them are the two guards"; that figure counted neither rows
 nor `raise` sites and could not be reproduced from either, so it is replaced with two that
 `tests/test_welfare.py` checks.) Every message is kept verbatim in the code — they are what an
 operator reads — and this table is the index into why each exists.
