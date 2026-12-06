@@ -1741,13 +1741,21 @@ class Service:
             if refused is not None:
                 self._refuse("open", command.by, f"{refused}. Nothing was recorded")
                 return
+            # **The card and the pump are built before the box is asked** (the Task 7 review's
+            # Important finding; item 1's order): a factory that raises refuses the open through
+            # the handler a rig open's build uses (`_built`), with no number asked and nothing
+            # written.
+            apparatus = self._built("open", command.by, lambda: (self._card(), self._pump()))
+            if apparatus is None:
+                return
+            card, pump = apparatus
             opened = self._sync_open(command.by)
             if opened is None:
                 return
             number = opened[0].session_id
             kiosk = _kiosk.Kiosk(number, self.root, self.subjects, group, settings, self.identity,
-                                 self.panel, self._card(), self._pump(), self.display,
-                                 self.sync_box, wall=self.wall_now)
+                                 self.panel, card, pump, self.display, self.sync_box,
+                                 wall=self.wall_now)
             try:
                 kiosk.open(command.by, session_kind=command.session_kind,
                            accepted=tuple((entry.code, entry.detail) for entry in offered))

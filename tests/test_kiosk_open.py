@@ -180,20 +180,33 @@ def test_a_kiosk_open_is_refused_while_a_session_is_open_or_stranded(tmp_path):
         assert expected in said, (case, said)
 
 
+def _no_device():
+    raise OSError("no DIO device at /dev/ttyACM0")
+
+
 @pytest.mark.parametrize("case", ["no camera or panel", "a typed number", "a demo",
-                                  "warnings not accepted", "no number from the box"])
+                                  "warnings not accepted", "no number from the box",
+                                  "a rig deployment", "a card that cannot be made",
+                                  "a pump that cannot be made"])
 def test_a_refused_kiosk_open_writes_nothing(tmp_path, case):
     """Every refusal a kiosk open has comes before anything is written: a service with no camera
     and no touch panel (a rig's), a typed number, a demo (the demo-mode kiosk is its own path), its
-    warnings not accepted, and a box that gives no number."""
+    warnings not accepted, a box that gives no number, a rig's deployment (which the wire refuses
+    first, and `_open` again), and a card or a pump whose factory raises, built before the box is
+    asked (the Task 7 review's Important finding)."""
     cage = _cage_of(tmp_path)
     service = _service(cage, apparatus=case != "no camera or panel")
     if case == "no number from the box":
         cage.box.faults = ["unreachable"]
+    if case == "a card that cannot be made":
+        service._card = _no_device
+    if case == "a pump that cannot be made":
+        service._pump = _no_device
     command = {
         "a typed number": _kiosk_open(session_id=FIRST),
         "a demo": _kiosk_open(demo=True),
         "warnings not accepted": _kiosk_open(accepted=()),
+        "a rig deployment": _kiosk_open(deployment="rig_fixed"),
     }.get(case, _kiosk_open())
 
     frame = _step(service, command)
@@ -207,9 +220,29 @@ def test_a_refused_kiosk_open_writes_nothing(tmp_path, case):
         "a demo": "a demo kiosk",
         "warnings not accepted": "a session opens once its warnings are accepted",
         "no number from the box": "Not opened: ",
+        "a rig deployment": "a kiosk session is cage_side, and this open's deployment is "
+                            "'rig_fixed'",
+        "a card that cannot be made": "OSError: no DIO device at /dev/ttyACM0",
+        "a pump that cannot be made": "OSError: no DIO device at /dev/ttyACM0",
     }[case] in said, said
     if case != "no number from the box":
         assert cage.box.asked == [], "refused before the box is asked"
+
+
+def test_a_kiosk_open_clears_a_departures_question_left_unanswered(tmp_path):
+    """A rig open's far departure posed its question and was never answered; a kiosk then opens.
+    The question was about an open that did not happen, so the kiosk's idle frame no longer
+    carries it."""
+    cage = _cage_of(tmp_path)
+    service = _service(cage, rig_animal=True)
+    far = datetime.fromtimestamp(cage.clock.wall() - 3 * 3600).astimezone()
+    asked = _step(service, _open(departure=far.isoformat(timespec="seconds")))
+    assert asked.question is not None and service.session is None
+
+    frame = _step(service, _kiosk_open())
+
+    assert service.kiosk is not None and service.question is None
+    assert frame.question is None
 
 
 def test_a_kiosk_open_says_a_session_the_box_closed_for_it(tmp_path):

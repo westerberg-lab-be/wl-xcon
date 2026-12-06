@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-638.**
+**Next free ID: XC-639.**
 
 ## Brainstorms queued for the PI
 
@@ -266,6 +266,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 - **XC-635** Each lane counts its own runs and blocks (`Levels`), so lanes interleaved in one kiosk session strobe `RUN_START` and `BLOCK_START` escapes numbered from 1 in each lane into one recording, and one lane's block or run opens while another's is still open in the stream: the kiosk's stream framing of runs and blocks (one counter for each, as for trials, or none) is to be decided and told to wl-xpreproc before a kiosk records. — 2026-12-06, [the kiosk plan, Task 4](superpowers/plans/2026-12-06-kiosk-several-animals.md#task-4-a-session-that-can-be-a-lane) — waits on: the plan's Task 14 and its Task 20 ask of wl-xpreproc
 - **XC-636** Give the kiosk's commands their wire forms: `link.ToLane`, `Enroll`, `AssertAnimal`, `EndAssertion`, `EditAssignment` and `ApproveAssignment` exist (`link.KioskCommand`) but are not in `link.Command`, so none is encoded, decoded or listed in `_COMMAND_EXPOSURE`, and `serve.parse_command`'s `open` takes no `kiosk` block, so no page can open a kiosk yet; each joins with the task that routes it. — 2026-12-06, [the kiosk plan, Task 7](superpowers/plans/2026-12-06-kiosk-several-animals.md#task-7-the-kiosk-session-in-service-items-1-7) — waits on: the plan's Tasks 8 to 10 (routing) and 18 (the page)
 - **XC-637** A kiosk's boundaries are paced by `Service.step`'s housekeeping wait (`link.idle(HOUSEKEEPING_S)`, up to 1 s for a console) before each `Kiosk.step`, which suits an idle kiosk and not one serving trials back to back: the pass that runs a lane's trial is to pace on the display, as a run's loop does, and drain the link at each boundary without waiting. — 2026-12-06, [the kiosk plan, Task 7](superpowers/plans/2026-12-06-kiosk-several-animals.md#task-7-the-kiosk-session-in-service-items-1-7) — waits on: the plan's Tasks 8 and 10 (a lane's trial run from `Kiosk.step`)
+- **XC-638** `shutdown` writes no kiosk `closed`; a kiosk.end or kiosk.step fault escapes Service.step: stopping `wlx taskd` with a kiosk open leaves its `session.jsonl` without a `closed` row, and an `OSError` from `Kiosk.end` (its `closed` row) or from `Kiosk.step` (the display, identity or a `seen` row) ends the service's loop, so the kiosk is left open with nothing said; the restart's finding and resuming of an open kiosk, and how a kiosk's faults are contained, are the plan's. — 2026-12-06, [the kiosk plan, Task 7's review](superpowers/plans/2026-12-06-kiosk-several-animals.md#task-12-restart-and-resume-item-3) — waits on: the plan's Task 12
 
 ## Debt
 
