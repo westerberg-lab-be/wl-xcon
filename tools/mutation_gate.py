@@ -141,6 +141,9 @@ RETURNS: dict[str, str] = {
     # XC-460: the sync box client. Its tests run a stub box and, under WLX_REQUIRE_PREPROC, wl-sync's
     # own endpoint, both on 127.0.0.1.
     "syncbox": "None",
+    # wl-xonline's Task 2: the trial stream, each trial's line for the live-analysis PC. Its tests
+    # bind on 127.0.0.1 and run the pop-out search from wl-xtasks.
+    "trialstream": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,

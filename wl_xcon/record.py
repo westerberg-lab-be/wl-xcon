@@ -584,6 +584,10 @@ class SessionRecord:
     #: notice. `close` turns a non-zero drop count into one notice row -- see `refusal`.
     _refusals_written: int = 0
     _refusals_dropped: int = 0
+    #: **The last trial line written**, the string `trial` wrote before its `\n`, or `None`
+    #: before the first: what `taskd.Session.run` offers the trial stream (`trialstream`), so
+    #: the line on the wire is the file's line by construction, never a second serialization.
+    last_line: str | None = None
 
     @classmethod
     def open(cls, root: Path, session_id: str, subject: str) -> SessionRecord:
@@ -702,57 +706,60 @@ class SessionRecord:
         staircase gave -- false where it moved nothing on it (a special trial, a value a person
         held, an outcome that is neither, a frozen trial), null where no staircase runs. **Returns the line's `stimuli`**, so the session can say on the changes feed
         that one could not be resolved (`taskd`, once a run).
+
+        **The line has two readers**: wl-preproc, from the file, and wl-xonline, the live-analysis
+        PC, which reads the same string from the trial stream (`trialstream`; `last_line` holds it).
+        A change that renames or removes a key is told to both (wl-xonline's plan, Call 1).
         """
         stimuli = _stimuli(placed, params, object_windows, calibration)
         if self._trials is None:
             self._trials = (self.directory / "trials.jsonl").open("a", encoding="utf-8")
-        self._trials.write(
-            json.dumps(
-                {
-                    "index": index,
-                    "run": run,
-                    **position.as_record(),
-                    "subject": self.subject,
-                    "outcome": outcome,
-                    "params": params,
-                    "block": block,
-                    "condition": condition,
-                    "fluid_ml": fluid_ml,
-                    "last_reward_at": last_reward_at,
-                    "counting": counting,
-                    "shown": shown,
-                    "repeat_of": repeat_of,
-                    "at_once": at_once,
-                    "previous": previous,
-                    "drummed": drummed,
-                    "drumming": drumming,
-                    "aids": list(aids),
-                    "structure": structure,
-                    "trial_kind": trial_kind,
-                    "stepped": stepped,
-                    "overridden": list(overridden),
-                    "drawn": {} if drawn is None else dict(drawn),
-                    "live": list(live),
-                    # Engine build C3's lines: the keys are always here so a line's shape does
-                    # not move, `planned` null outside a designed block.
-                    "eased": list(eased),
-                    "planned": planned,
-                    "shaping": shaping,
-                    # The pop-out search build's fix round: each color set this trial drew at a
-                    # luminance its run had not yet written, realized on the run's panel, by set
-                    # name (`taskd.Session._realize`); null on every other line. Named
-                    # `color_realized` at wl-preproc's ask (2026-11-14, XC-491): "a bare
-                    # `realized` beside a trial's other fields reads as if the trial itself were
-                    # realized". The start row's `color_sets[name].realized` keeps its name.
-                    "color_realized": color_realized,
-                    "stimuli": stimuli,
-                },
-                sort_keys=True,
-                default=_written,
-            )
-            + "\n"
+        line = json.dumps(
+            {
+                "index": index,
+                "run": run,
+                **position.as_record(),
+                "subject": self.subject,
+                "outcome": outcome,
+                "params": params,
+                "block": block,
+                "condition": condition,
+                "fluid_ml": fluid_ml,
+                "last_reward_at": last_reward_at,
+                "counting": counting,
+                "shown": shown,
+                "repeat_of": repeat_of,
+                "at_once": at_once,
+                "previous": previous,
+                "drummed": drummed,
+                "drumming": drumming,
+                "aids": list(aids),
+                "structure": structure,
+                "trial_kind": trial_kind,
+                "stepped": stepped,
+                "overridden": list(overridden),
+                "drawn": {} if drawn is None else dict(drawn),
+                "live": list(live),
+                # Engine build C3's lines: the keys are always here so a line's shape does
+                # not move, `planned` null outside a designed block.
+                "eased": list(eased),
+                "planned": planned,
+                "shaping": shaping,
+                # The pop-out search build's fix round: each color set this trial drew at a
+                # luminance its run had not yet written, realized on the run's panel, by set
+                # name (`taskd.Session._realize`); null on every other line. Named
+                # `color_realized` at wl-preproc's ask (2026-11-14, XC-491): "a bare
+                # `realized` beside a trial's other fields reads as if the trial itself were
+                # realized". The start row's `color_sets[name].realized` keeps its name.
+                "color_realized": color_realized,
+                "stimuli": stimuli,
+            },
+            sort_keys=True,
+            default=_written,
         )
+        self._trials.write(line + "\n")
         self._trials.flush()
+        self.last_line = line
         return stimuli
 
     def trial_start(self, position: Position, *, run: int, task: str) -> None:
