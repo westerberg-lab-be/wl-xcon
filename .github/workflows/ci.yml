@@ -592,13 +592,20 @@ jobs:
     # (1.53 + its mutants' map-runs) times its map's seconds, the 1.53 being its map and
     # its restored suite: within about 2% for every job of both sweeps that ran to its end
     # (their job times are kept beside the weights). Each function now
-    # weighs what its mutant took in those two sweeps' logs (`SWEEP_WEIGHTS` in
+    # weighs what its mutant took in a full sweep's logs (`SWEEP_WEIGHTS` in
     # `tools/mutation_gate.py`, written by `tools/sweep_weights.py`), and the same
-    # contiguous order is cut at equal weight: 2.53-3.05 map-runs a shard, 6 to 130
-    # functions, the heaviest predicted at 3.2 h on the slowest runner seen. Every
-    # by-time shard builds its map, whatever its count. The cut prints its own
-    # map-runs, so each nightly measures the prediction; a shard that strays far from it
-    # is the sign to weigh again from a newer sweep.
+    # contiguous order is cut at equal weight. Every by-time shard builds its map,
+    # whatever its count. The cut prints its own map-runs, so each nightly measures the
+    # prediction; a shard that strays far from it is the sign to weigh again.
+    #
+    # **Weighed again 2026-12-06**, from sweep 47513514864 (`drawings`), whose shard 15
+    # hit six hours as the sweep before it had: the first weights had never timed
+    # `drawings` and weighed its 51 functions at the median of every weight, 0.0086
+    # map-runs each, where those reached took 0.11-0.68. The 59 functions that shard never
+    # timed are estimated (`estimates.json` beside the weights; its README gives the rule).
+    # The cut: 2.49-3.14 map-runs a shard, 7 to 171 functions, the heaviest predicted at
+    # 3.69 h on the slowest runner seen (a 2813 s map). `tests/test_mutation_gate.py`
+    # holds that prediction under 4 h, which 36 shards meet and 24 would not (4.61 h).
     #
     # **Run unless the plan found a pass** (`nightly-plan`): on `schedule` a night whose
     # three SHAs already passed is skipped; on `workflow_dispatch` there is no lookup,
