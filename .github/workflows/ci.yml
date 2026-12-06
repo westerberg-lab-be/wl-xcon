@@ -607,6 +607,15 @@ jobs:
     # 3.69 h on the slowest runner seen (a 2813 s map). `tests/test_mutation_gate.py`
     # holds that prediction under 4 h, which 36 shards meet and 24 would not (4.61 h).
     #
+    # **On `paradigms`, weighed from its own sweep**, 47539866157, whose shard 15 hit six
+    # hours on `drawings` for the same reason, a third time on a branch
+    # (`docs/measurements/github-actions/2026-12-06-paradigms-sweep-weights/`): 1901
+    # functions measured; the 434 it never timed (shard 15's tail, shards 32-36 still
+    # running) estimated, 364 of them by the drawings sweep's measurements. The cut:
+    # 2.67-3.15 map-runs a shard, 7 to 204 functions, the heaviest predicted at 3.83 h on
+    # the slowest runner seen (a 2914 s map, this sweep's shard 27); 30 shards would give
+    # 4.27 h and 24 5.00 h.
+    #
     # **Run unless the plan found a pass** (`nightly-plan`): on `schedule` a night whose
     # three SHAs already passed is skipped; on `workflow_dispatch` there is no lookup,
     # so `hit` is empty and the sweep runs. Its two neighbor checkouts take the plan's

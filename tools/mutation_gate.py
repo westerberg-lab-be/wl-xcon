@@ -187,9 +187,16 @@ MAP_FROM = 15
 #: An `estimates.json` beside it weighs what no log timed (`load_weights`). Since
 #: 2026-12-06: sweep 47513514864, whose shard 15 hit six hours on `drawings`, a module
 #: the 2026-12-02 weights had never timed and so weighed at the median of every weight,
-#: 0.0086 map-runs, where its functions measured 0.11-0.68.
+#: 0.0086 map-runs, where its functions measured 0.11-0.68. On `paradigms`, sweep
+#: 47539866157, whose shard 15 hit six hours on `drawings` the same way: this branch's
+#: own weights, the drawings sweep's measurements standing in for what it never timed.
 SWEEP_WEIGHTS = (
-    ROOT / "docs" / "measurements" / "github-actions" / "2026-12-06-sweep-weights" / "weights.json"
+    ROOT
+    / "docs"
+    / "measurements"
+    / "github-actions"
+    / "2026-12-06-paradigms-sweep-weights"
+    / "weights.json"
 )
 
 

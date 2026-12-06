@@ -981,11 +981,13 @@ def test_the_nightly_cuts_by_time_and_a_push_by_count(job, by_time):
 
 #: A job's time, in the model every completed job of sweep 47513514864 fit to within 1.3%
 #: (the weights' README): `_JOB_FIXED_S` plus (`_JOB_PER_MAP`, its map and its restored
-#: suite, plus its mutants' map-runs) times its map's seconds. `_SLOWEST_MAP_S` is the
-#: slowest map of any sweep read, that sweep's shard 3; 2453 s was the slowest before it.
+#: suite, plus its mutants' map-runs) times its map's seconds; every completed job of
+#: sweep 47539866157 (`paradigms`) fit it too, within 1.2%. `_SLOWEST_MAP_S` is the slowest
+#: map of any sweep read, that sweep's shard 27; 2813 s (the drawings sweep's shard 3) and
+#: 2453 s were the slowest before it.
 _JOB_FIXED_S = 150
 _JOB_PER_MAP = 1.53
-_SLOWEST_MAP_S = 2813
+_SLOWEST_MAP_S = 2914
 #: GitHub cancels a job at six hours; the cut is held two under it, for a slower runner
 #: and for weights a newer tree has outgrown (sweep 47513514864's shard 15 was cut at a
 #: predicted 3.7 h on such a runner, and needed about 10).
