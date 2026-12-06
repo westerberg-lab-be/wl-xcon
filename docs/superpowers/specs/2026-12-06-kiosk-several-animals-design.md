@@ -64,6 +64,12 @@ wl-xcon leads the redesign, because today a session is one animal from open to c
 
 **How to build it:** lanes per animal (§4, approach A).
 
+**Relayed by `wl-touchtrain`, PI decisions of 2026-12-06** (its D17-D20; to be confirmed with the PI on reading):
+- **D17 staff-asserted identity:** during face-ID enrollment, a staff member asserts the animal's identity from the tablet console. That assertion gates trials and credits doses, and is recorded as "staff-asserted", not "camera".
+- **D18 no animals before this is built:** no cage sessions with animals until this redesign is built; bench work proceeds meanwhile.
+- **D19 the kiosk moves between cages,** with enrollment per group.
+- **D20:** the ECD approval covers this use.
+
 ## 3. Goals, non-goals, anti-goals
 
 **Goals**
@@ -148,6 +154,11 @@ Each lane keeps the scheduled stops `_ends` already offers (by clock, trial coun
   - `Absent`: refuses with a reason, never answers "nobody".
 - **What it reports,** stamped on the host clock: at most one confirmed animal with its confidence, or nobody, or an unknown face, or several faces. Per dose, it also reports who it saw drink (§5.5).
 - **Settings:** the confirmation threshold and the walk-away grace are console settings. Their defaults are engineering defaults until the camera is measured.
+- **Two sources (D17):** a confirmation comes from the camera or from a staff member asserting it on the tablet console during enrollment.
+  - Either one gates a trial and credits a dose.
+  - Every trial and dose row records its `identity_source`: `camera` or `staff_asserted`, the latter with who asserted it.
+  - While a staff assertion holds, the camera's answers are logged but do not override it. The assertion ends when the staff member ends it, or when the session's enrollment mode ends (my call).
+- **The group (D19):** the kiosk moves between cages. A kiosk session names the cage and group it serves, the face model in use is that group's enrollment, and "any recognized face" means any face enrolled in that group.
 
 **Starting a trial.** A trial starts only when exactly one animal is confirmed, with a lane that may run. If the session is restricted to named animals (§5.8), the animal must be one of them. Starting binds the trial to that lane, and a reward can only be charged to the bound lane's `Welfare`.
 
@@ -165,6 +176,24 @@ Each lane keeps the scheduled stops `_ends` already offers (by clock, trial coun
   - The code is in S2's vocabulary but not yet in `codes.py`.
   - It needs an allocation from wl-xpreproc's codec (ADR-0007) before the build that uses it.
 - `Simulated` and the demo pointer answer the same guard.
+
+### 5.4a The kiosk's DIO: `wl-touchtrain`'s USB bridge
+
+`wl-touchtrain` proposes (its spec §6.4-6.5 and §14, not yet approved by the PI) that the kiosk host, which has no DIO card, reaches the recorder through a USB microcontroller on the reduced sync module's carrier. The bridge drives:
+- the 16 code bits and the strobe;
+- `rwd_cmd`;
+- the dose line to `wl-juicer`;
+- the status light.
+
+**wl-xcon's side, accepted 2026-12-06 subject to the PI's approval of that spec:**
+- **wl-xcon owns the USB port** as the first hardware form of `dio.Card`, built against `wl-touchtrain`'s published interface note. Nothing imports `wl-touchtrain`.
+- **The note is versioned.** wl-xcon refuses a bridge whose protocol version it does not know.
+- **Every word's send instant** is already logged by `codelog.Timed`, allocation-free. It must be stamped on the clock evdev reports touches in, or that clock's reading must be logged beside it, so the offline host-to-recorder fit can place touches. Which of the two is the builder's call, written into the note.
+- **The dose command** goes through `Welfare.deliver` before the bridge sends `dose(k)`, as the pump does today. The bridge's dose path is the kiosk's `Pump` form and is welfare-listed (§5.9).
+- **Heartbeat and session state:** the service sends the heartbeat and session-open state that drive the cage's status light, from outside the trial loop.
+- **A failed or unacknowledged write** is a fault (§5.6). The kiosk pauses; it never carries on silently.
+- **The scale-sample stream** (the drip catch) is logged in the session log as evidence of water received at the cage, per lab day.
+- **No latency is claimed** for the USB path until a `tools/` script measures it.
 
 ### 5.5 Reward and water
 
@@ -274,10 +303,13 @@ These are listed for the PI's review as numbered items when the plan exists. Non
 6. **`taskd.Session._manual_reward`:** a manual reward names its animal.
 7. **The wire's refusal of `cage_side`** (`link.py`), lifted for the kiosk only.
 8. **`welfare.py`:** the `earned_by` / `received_by` / `basis` attribution, and daily figures that reset at the lab day.
+9. **The bridge's dose path** (§5.4a): the kiosk's `Pump` form, sending `dose(k)` only after `Welfare.deliver`.
+10. **Staff-asserted identity crediting doses** (§5.3, D17).
 
 ## 6. Constraints
 
 - **Welfare-listed code** changes only with the PI's named approval (§5.9).
+- **No animals at the kiosk until this is built** (D18).
 - **Sim first:** every piece ships with a simulated-cage test, with scripted animals arriving, leaving, swapping, unsure spells, unknown faces and shared drinking, before any hardware.
 - **Hot path:** no allocation or I/O per frame. Lane switches happen only at trial boundaries.
 - **No timing claim** for face ID, touch or the grace until a `tools/` measurement exists.
