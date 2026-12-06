@@ -537,7 +537,7 @@ commits, each behind wl-xtasks' CI and wl-xcon's full suite:
    each part's code is the builder's, held by the two pins. The science is unchanged by construction: the built `Task`
    is the same object.
 2. **The identity fields; the hash does not move.** `name="popout_search"`, `title="Pop-out search"`,
-   `designed_by` (the PI, as the design documents name him), `design_documents` (wl-xcon's
+   `designed_by` ("Jake Westerberg", the PI's answer of 2026-12-06), `design_documents` (wl-xcon's
    `docs/superpowers/specs/2026-11-07-popout-search-design.md` and `2026-11-16-popout-revision-design.md`), `code=100`
    (**call:** the first code, to the first task). Same pins.
 3. **The home; the hash moves once.** `home="search_and_attention"` and `paradigms/search_and_attention.py` (title

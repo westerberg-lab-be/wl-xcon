@@ -104,7 +104,7 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
     welfare diff against `b71281be`: nothing to read. With it wl-xtasks `paradigms` (`a6ef27c` and the fix wave's commit; the pop-out in
     `parts/`, `popout_search`, code 100, home `search_and_attention`, its `standard` config, the index and its CI),
     which merges after ours. wl-preproc reads the record's fields (its main `7051ea2`). **Open with the PI** (the
-    plan's Task 15): the paradigm's words (one draft line from his planner, in both fields); `designed_by` "the PI";
+    plan's Task 15): the paradigm's words (one draft line from his planner, in both fields); `designed_by` is "Jake Westerberg" (the PI, 2026-12-06);
     the pop-out's version moving once; the screenshots and a config's start to try; whether wl-xtasks' index check
     is required there; whether a designing task's `home` is checked. After the merges: XC-628, XC-619, XC-618.
   - **Numbers taken twice**: `link.SCHEMA` is 25 on main, 26 on drawings and jan-path, 27 here; each takes the next

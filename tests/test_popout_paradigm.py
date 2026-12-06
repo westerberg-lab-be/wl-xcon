@@ -160,7 +160,7 @@ def test_the_popout_declares_its_identity():
             "", "", (), (), 0)
         return
     assert (task.name, task.title, task.designed_by, task.design_documents, task.code) == (
-        "popout_search", "Pop-out search", ("the PI",),
+        "popout_search", "Pop-out search", ("Jake Westerberg",),
         ("wl-xcon:docs/superpowers/specs/2026-11-07-popout-search-design.md",
          "wl-xcon:docs/superpowers/specs/2026-11-16-popout-revision-design.md"), 100)
     assert (said.name, said.title, said.code, said.literal) == (
@@ -190,7 +190,7 @@ def test_the_popouts_hash_moves_once_at_its_home():
 STANDARD = Config(
     name="standard", task="popout_search", title="Standard",
     purpose="The pop-out as designed: every setting starts at the task's own start.",
-    settings={}, designed_by=("the PI",))
+    settings={}, designed_by=("Jake Westerberg",))
 
 
 def test_the_standard_config_sets_nothing_and_is_offered():
