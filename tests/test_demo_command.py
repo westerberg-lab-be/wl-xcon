@@ -388,6 +388,105 @@ def test_sigint_ends_it_with_its_folder_gone_and_the_return_recorded(wlx, zmq_cl
     assert wlx.lock_free()
 
 
+#: **A sync box that raises if asked, in every process `wlx demo` starts** (XC-460; the sync box
+#: client's plan, Task 2): a `sitecustomize` on `PYTHONPATH`, which `wlx demo` passes to its
+#: children, that patches `wl_xcon.syncbox` as it is imported -- lazily, through an import hook, so
+#: the `wl_xcon` imported is the one each process would import anyway -- so that building a real or
+#: simulated box, or asking any box anything, writes a line to `WLX_TEST_SYNC_ASKED` and raises.
+_RAISING_BOX = '''
+import importlib.machinery
+import os
+import sys
+
+_MARKER = os.environ["WLX_TEST_SYNC_ASKED"]
+
+
+def _break(module):
+    def asked(what):
+        def call(*args, **kwargs):
+            with open(_MARKER, "a", encoding="utf-8") as said:
+                said.write(f"{os.getpid()} {what}\\n")
+            raise AssertionError(f"a demo asked the sync box: {what}")
+        return call
+
+    for name in ("Absent", "Simulated", "Http"):
+        made = getattr(module, name)
+        for verb in ("open", "close", "current"):
+            setattr(made, verb, asked(f"{name}.{verb}"))
+    for name in ("Simulated", "Http"):
+        setattr(getattr(module, name), "__init__", asked(f"{name}()"))
+
+
+class _Hook:
+    def find_spec(self, name, path, target=None):
+        if name != "wl_xcon.syncbox":
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(name, path)
+        if spec is None:
+            return None
+        run = spec.loader.exec_module
+
+        def exec_module(module):
+            run(module)
+            _break(module)
+
+        spec.loader.exec_module = exec_module
+        return spec
+
+
+sys.meta_path.insert(0, _Hook())
+'''
+
+
+def test_wlx_demo_runs_with_no_sync_box(wlx, tmp_path, zmq_cleanup):
+    """The sync box client's Review Focus 5 (its design §4: "`wlx demo` keeps working with no
+    box"): `wlx demo` end to end -- started, its session opened and its run waiting, Ctrl-C, the
+    session ended with its return recorded -- **with a box that raises if asked** in each of its
+    processes; nothing builds or asks one, and its `wlx taskd --demo` says it asks none."""
+    hooks, asked = tmp_path / "hooks", tmp_path / "asked.txt"
+    hooks.mkdir()
+    (hooks / "sitecustomize.py").write_text(_RAISING_BOX, encoding="utf-8")
+    wlx.env["PYTHONPATH"] = os.pathsep.join(
+        [str(hooks)] + ([wlx.env["PYTHONPATH"]] if wlx.env.get("PYTHONPATH") else []))
+    wlx.env["WLX_TEST_SYNC_ASKED"] = str(asked)
+
+    demo = wlx.demo(str(_popout()), "--no-browser")
+    started = _started(demo)
+    frames = zmq_cleanup(ZmqConsole(started["link"][0], None, receive_timeout_s=PATIENCE_S))
+    frames.receive()
+    demo.ctrl_c()
+    assert demo.ended() == 130, demo.said()
+    assert (f"wlx demo: session {started['session']} ended, its return recorded now"
+            in demo.out), demo.said()
+    assert [line for line in demo.out if "sync box:" in line] == [
+        "  sync box: none; a demo never asks one, its number its own"], demo.said()
+    assert not asked.exists(), asked.read_text()
+
+
+def test_the_raising_box_raises_where_a_box_is_asked(tmp_path):
+    """The hook above, proven able to fail: in a process given it, asking the box raises and is
+    written down, so `test_wlx_demo_runs_with_no_sync_box` would see a demo that asked one."""
+    hooks, asked = tmp_path / "hooks", tmp_path / "asked.txt"
+    hooks.mkdir()
+    (hooks / "sitecustomize.py").write_text(_RAISING_BOX, encoding="utf-8")
+    probe = ("from wl_xcon import syncbox\n"
+             "try:\n    syncbox.Absent().current()\nexcept AssertionError as e:\n    print(e)\n"
+             "try:\n    syncbox.Simulated('.', lambda: 0.0)\nexcept AssertionError as e:\n"
+             "    print(e)\n"
+             "import wl_xcon, sys; print(wl_xcon.__file__)\n")
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT), str(hooks)]),
+               WLX_TEST_SYNC_ASKED=str(asked))
+    done = subprocess.run([sys.executable, "-c", probe], cwd=tmp_path, env=env,
+                          capture_output=True, text=True, timeout=PATIENCE_S)
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    assert lines[:2] == ["a demo asked the sync box: Absent.current",
+                         "a demo asked the sync box: Simulated()"]
+    assert Path(lines[2]).resolve().parent == ROOT / "wl_xcon", "the probe imported another wl_xcon"
+    assert [line.split(" ", 1)[1] for line in asked.read_text().splitlines()] == [
+        "Absent.current", "Simulated()"]
+
+
 def test_keep_copies_the_session_folder_first(wlx, tmp_path):
     """§5 item 6: `--keep DIR` copies the session's folder there before the demo's own is deleted:
     its whole record, the run started with `--set`'s value over the task's own (§5 item 4, the

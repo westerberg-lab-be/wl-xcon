@@ -23,6 +23,7 @@ from pathlib import Path
 
 import pytest
 
+import _sync
 from _rig import PATH as RIG_FILE
 from _rig import RIG
 from _sessions import OPEN_ACCEPTED, WALL, typed
@@ -102,11 +103,16 @@ def _made(folders, *, link=None, rig=RIG, rig_path=RIG_FILE, pace=None, **over) 
     """A plain `Service`: `_open`'s own demo path, no stand-in for it."""
     subjects, tasks, root = folders
     pace = pace if pace is not None else _Pace()
+    wall = _Wall()
+    if not over.get("demo_service"):
+        # A rig service's opens take their number from a box (`tests/_sync.py`); a demo service
+        # names none.
+        over.setdefault("sync_box", _sync.box(root))
     return Service(
         rig=rig, rig_path=rig_path, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
         root=root, link=link if link is not None else Simulated(), seed=lambda: 7,
-        wall_clock=_Wall(), pace_clock=pace.clock, pace_sleep=pace.sleep, **over,
+        wall_clock=wall, pace_clock=pace.clock, pace_sleep=pace.sleep, **over,
     )
 
 
@@ -119,8 +125,10 @@ def _rig_service(tmp_path, *, demo_root=True, animals=("M1", "REFERENCE"), tasks
 
 
 def _open(**over) -> OpenSession:
+    """A real open, as a rig's page sends it: no number, which comes from the sync box (XC-460;
+    `tests/_sync.py`, the first `SESSION`)."""
     fields = dict(
-        by=BY, session_id=SESSION, animal="REFERENCE", deployment="rig_fixed", view="direct",
+        by=BY, session_id="", animal="REFERENCE", deployment="rig_fixed", view="direct",
         session_kind="training", departure=typed(60), delivered_today=0.0, answer=None,
         amend_to=None, amend_reason="", accepted=OPEN_ACCEPTED,
     )
@@ -327,11 +335,12 @@ def test_in_a_demo_service_every_open_is_a_demo(tmp_path):
     shutil.copy(f"tasks/{TASK}", tasks / TASK)
     service = _made((subjects, tasks, root), demo_service=True)
 
-    refused = _step(service, _open(animal="M1", demo=False))
+    # A demo service's every open is a demo, its number its own.
+    refused = _step(service, _open(animal="M1", demo=False, session_id=SESSION))
     assert _refused(refused) == [FOR_REFERENCE_ALONE] and service.session is None
     assert list(root.iterdir()) == []
 
-    opened = _step(service, _open(demo=False))
+    opened = _step(service, _open(demo=False, session_id=SESSION))
     assert isinstance(opened, Telemetry) and opened.demo is True
     session = service.session
     assert session.spec.demo is not None and session.spec.root == root

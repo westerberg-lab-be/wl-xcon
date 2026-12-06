@@ -138,6 +138,9 @@ RETURNS: dict[str, str] = {
     # Build E: what crosses to the display (the layout message, the setup, the live numbers). Its
     # Rust reader's tests are `display` tests; its own run everywhere.
     "display": "None",
+    # XC-460: the sync box client. Its tests run a stub box and, under WLX_REQUIRE_PREPROC, wl-sync's
+    # own endpoint, both on 127.0.0.1.
+    "syncbox": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,

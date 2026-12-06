@@ -38,6 +38,7 @@ from pathlib import Path
 
 import pytest
 
+import _sync
 import _sessions
 from _rig import DIRECT, RIG
 from _rig import PATH as RIG_FILE
@@ -212,14 +213,14 @@ def _service(folders, script: dict, wall: float = WALL) -> Service:
         rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
         root=root, link=_Page(script), seed=lambda: SEED, wall_clock=recording,
-        card=recording.card,
+        card=recording.card, sync_box=_sync.box(root),
     )
 
 
 def _open() -> dict:
     """The page's open: the animal head-fixed, its departure a minute before the wall, every
-    warning an open lists accepted."""
-    return {"kind": "open", "by": "jake", "session_id": SESSION, "animal": "REFERENCE",
+    warning an open lists accepted, and no number, which the sync box gives (XC-460): `SESSION`."""
+    return {"kind": "open", "by": "jake", "session_id": "", "animal": "REFERENCE",
             "deployment": "rig_fixed", "view": "direct", "session_kind": "training",
             "departure": typed(60), "delivered_today": 0.0, "answer": None, "amend_to": None,
             "amend_reason": "", "accepted": [list(key) for key in OPEN_ACCEPTED]}

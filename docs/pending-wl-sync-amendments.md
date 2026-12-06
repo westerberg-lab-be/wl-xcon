@@ -10,6 +10,16 @@ answered (XC-089 to XC-092, XC-327, XC-328); **XC-087 and XC-088, the two full s
 is accepted, and the PI decided, asked in the UI on 2026-11-07, that if the box cannot be reached the rig refuses to
 open the session and says why ("Refuse to open, say why"). Both are closed; the client is backlog XC-460. XC-384's
 read of the delivered line is not served by it, as wl-sync's answer says.)*
+*(Dated note, 2026-12-03: **wl-sync's design §3.6 is built here** (XC-460 closed; branch `jan-path`, unmerged; design
+[`superpowers/specs/2026-12-03-sync-box-client-design.md`](superpowers/specs/2026-12-03-sync-box-client-design.md),
+read against wl-sync `d10df6c`, whose session code is byte-identical to wl-preproc's pin `fc18551`). `wlx taskd` asks
+the box for each real session's number at an open (`POST /session/open`, resent under its `request_id` as the
+handover's "Retrying" says), tells it at the close (`POST /session/close`) and reads it at a resume (`GET /session`),
+only while no session is open on the rig; a box that cannot be reached refuses the open and says why, and a typed
+number is refused. A resume the box cannot confirm carries on with a warning (the PI, 2026-12-03: "Carry on, with a
+warning"); one the box holds another session for is refused. The PI approved the design's welfare items 1 to 5 on
+2026-12-03, and reviews the built `Service._open` before the merge. `tests/test_syncbox_contract.py` runs the client
+against `wl_sync.endpoint` itself. Nothing is asked of wl-sync; no open against a real box is measured yet (XC-626).)*
 XC-327 kept a remainder (its PFI line and the line-out's grounding); **wl-sync drew both later on 2026-10-18 and
 XC-327 is closed**: see "ANSWERED 2026-10-18, later" below.
 

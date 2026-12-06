@@ -38,7 +38,7 @@ from wl_xcon.actor import Actor, Box, Member
 from wl_xcon.bounds import Exceeded
 from wl_xcon.check import (
     IMPOSSIBLE, _outside, _staircase_levels, beyond_range, check_task, impossible,
-    in_reach, parameters_used, undrawable, unplaced, unpooled, unstarted,
+    in_reach, parameters_used, pool_swaps, undrawable, unplaced, unpooled, unstarted,
 )
 from wl_xcon.check import laid_out as check_laid_out
 from wl_xcon.cli import _load_bounds, _load_subject_settings, _load_task, _setup_words
@@ -263,8 +263,10 @@ def laid_out(task: Task | None, given: dict, plan: str | None, allocation, geome
     item** (`values`'s `refused`; a stimulus off the field), and **each warning is offered for
     acceptance at the start** with the run's others (`Service._preflight`), each naming the plan,
     block and condition where the run first meets it, and one met at several said once. A check
-    that raises is a blocking finding saying it could not be run (`LAYOUT_UNJUDGED`). Returns the
-    findings, as
+    that raises is a blocking finding saying it could not be run (`LAYOUT_UNJUDGED`). **And two
+    objects whose looks the pool swaps** (`check.pool_swaps`, `pool-swaps-at-two-objects`; XC-475),
+    a warning judged over the blocks the run plays at its starting values, each staircase read
+    there rather than over its settings' declared ranges. Returns the findings, as
     `beyond` does. Timings are counted in the session's frames (`frame_period`; XC-505's
     warning). Between runs, never in a frame."""
     if task is None:
@@ -304,6 +306,12 @@ def laid_out(task: Task | None, given: dict, plan: str | None, allocation, geome
                     said.append(finding)
                     found.append(dataclasses.replace(finding, detail=f"in {where}: "
                                                                      f"{finding.detail}"))
+        # **Two objects whose looks the pool swaps** (XC-475; the PI, 2026-12-03, "Check the
+        # actual settings, warn"): over the blocks the run plays at its starting values, a block's
+        # staircase read at them (`check.pool_swaps`), a warning each block names itself in.
+        run = "the plain run" if plan is None else f"plan {plan!r}"
+        found += [dataclasses.replace(finding, detail=f"in {run}, {finding.detail}")
+                  for finding in pool_swaps(task, _played(task, plan), start, specials="set")]
         return found
     except Exception as broken:  # noqa: BLE001 -- the checks run on code; their fault refuses
         return [Finding(LAYOUT_UNJUDGED, (

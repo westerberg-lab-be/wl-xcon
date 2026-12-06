@@ -68,6 +68,13 @@ changes the PI approved (demo mode §8; 2026-11-07, "Approve both and the design
 animal but `REFERENCE` is refused before anything is written, and a demo is built on the simulated
 card and pump, and on an unmeasured rig the stand-in field, whatever the service was built with. A
 demo command reaching `_session_for` by any other path is refused, never quietly a live session.
+
+**A real session's number comes from the sync box** (XC-460; the sync box client's design §3 and
+§7, the PI's welfare approval of 2026-12-03): `Service._open` asks `sync_box` for it only after
+every refusal it has and the departure's decision, and before the departure is marked, the first
+thing written; a box that gives no number refuses the open with nothing written; a typed number is
+refused. A resume reads it (`Service._sync_read`): the box naming another session refuses it,
+and one that cannot confirm it is a warning (the PI, 2026-12-03). A demo never asks the box.
 """
 
 from __future__ import annotations
@@ -77,6 +84,7 @@ import dataclasses
 import fcntl
 import gc
 import json
+import math
 import os
 import re
 import secrets
@@ -86,6 +94,7 @@ import tempfile
 import threading
 import time
 import traceback
+import uuid
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
@@ -102,6 +111,7 @@ from wl_xcon import preflight as _preflight
 from wl_xcon import shm as _shm
 from wl_xcon import resume as _resume_mod
 from wl_xcon import stranded as _stranded
+from wl_xcon import syncbox
 from wl_xcon import warnlist
 from wl_xcon.actor import Actor
 from wl_xcon.bounds import Bounds, Exceeded
@@ -142,6 +152,36 @@ HOST_CLOCK_EVERY_S = 60.0
 #: head-fixation at open, its release at the end, an applied setting, and each run's
 #: start and end (the b3a-1 plan, decision 12).
 FRAMEWORK_CODES = ("HEAD_FIXED", "HEAD_RELEASED", "PARAM_CHANGED", "RUN_START", "RUN_END")
+
+#: **The four bounds of a real sync box's exchanges** (XC-460; the sync box client's design §5):
+#: each as `(flag, args name, syncbox.Http's keyword, default, unit)`. Each default is an
+#: engineering default and unmeasured, said so on `wlx taskd`'s startup lines; none is a timing
+#: claim. With them an open waits at most 3 x (2 + 10) + 2 x 1 = 38 s for a box that never
+#: answers: arithmetic of the settings, not a measurement. The connect timeout bounds the name's
+#: lookup as well, one budget across every address it gives (`syncbox.Http._connect`; the
+#: whole-build review's I1), so the arithmetic holds for a name as for an IP address.
+SYNC_BOUNDS = (
+    ("--sync-connect-timeout", "sync_connect_timeout", "connect_s", 2.0, " s"),
+    ("--sync-reply-timeout", "sync_reply_timeout", "reply_s", 10.0, " s"),
+    ("--sync-attempts", "sync_attempts", "attempts", 3, ""),
+    ("--sync-retry-gap", "sync_retry_gap", "gap_s", 1.0, " s"),
+)
+#: Every flag that names or bounds the sync box, as `(flag, args name)`: what `--demo` refuses.
+SYNC_FLAGS = (("--sync-box", "sync_box"), ("--sync-token-file", "sync_token_file")) + tuple(
+    (flag, name) for flag, name, *_ in SYNC_BOUNDS)
+
+#: **The stand-in number a real open's session is built on until the box gives its own** (XC-460;
+#: the sync box client's plan, call 1): never written, since nothing is written before the
+#: departure is marked, and `Service._open` gives the session the box's number before that. No
+#: number the box could give (`syncbox.usable` refuses it), so it can never name a session.
+PENDING = "pending-sync-box"
+#: The name of a session's exchanges with the sync box, one JSON row each, in its `xcon` folder
+#: (the design §6; informational, read by no code).
+SYNC_ROWS = "sync_box.jsonl"
+#: **What a real open with a number is told** (the design §2, welfare item 4): the number is the
+#: box's alone.
+TYPED_NUMBER = ("the session number comes from the sync box; this open named one, so nothing was "
+                "recorded")
 
 #: **What `wlx taskd --display` paces each session on** (build E's Task 7): `noop`, the default, a
 #: `display.NoOp` in the rig file's mode (`NoOp.at`), drawing nothing; `process`, the display
@@ -402,6 +442,30 @@ def _fault(broken: BaseException) -> str:
         return type(broken).__name__
 
 
+def _box_named(box) -> str:
+    """The sync box as a sentence names it: "the simulated sync box", or "the sync box at
+    HOST:PORT"."""
+    if box.address == "simulated":
+        return "the simulated sync box"
+    return f"the sync box at {_printable(str(box.address))}"
+
+
+def _not_opened(why: str, then: str, *, lost: bool = False) -> str:
+    """**What an open the sync box gave no number for is told** (the design §6): what happened, that
+    the number comes only from the box, that nothing was recorded, and what to do. `lost` when the
+    box may have opened a session: the next open asks for it again (the plan's call 2)."""
+    again = (", and if the box did open a session, the next open asks for it again and gets it "
+             "back" if lost else "")
+    return (f"Not opened: {why}. The session number comes only from the sync box, so no session "
+            f"opens without it. Nothing was recorded{again}; {then}")
+
+
+def _missed_close(box, closed: str) -> str:
+    """The warning when the box closed `closed` to open this session (the design §3)."""
+    return (f"{_box_named(box)} closed session {_printable(closed)} as it opened this one: that "
+            f"session's close was missed, so the box went on recording into it until now")
+
+
 def _local(at: float) -> str:
     """An instant as this host's local date and time, to the second, with its zone."""
     return time.strftime("%Y-%m-%d %H:%M:%S (%Z)", time.localtime(at))
@@ -616,6 +680,7 @@ class Service:
         pace_clock: Callable[[], float] = time.perf_counter,
         pace_sleep: Callable[[float], None] = time.sleep,
         display=None,
+        sync_box=syncbox.Absent(),
     ) -> None:
         missing = [
             name for name in FRAMEWORK_CODES if name not in allocation.task_events.values()
@@ -633,6 +698,13 @@ class Service:
                 "refused: a demo service's card and pump are the simulators, always (demo mode "
                 "§3.2): its rewards are counted and never delivered, and its event codes go to no "
                 "sync box, and it was given another"
+            )
+        if demo_service and not isinstance(sync_box, syncbox.Absent):
+            # The sync box client's design §4: "A demo never asks the box", so a demo service names
+            # none, as its card and pump are the simulators always.
+            raise SystemExit(
+                f"refused: a demo service names no sync box: a demo never asks one, its number its "
+                f"own, and it was given {_printable(str(sync_box.address))}"
             )
         if demo_service and demo_root is not None:
             raise SystemExit(
@@ -681,6 +753,21 @@ class Service:
             )
         self.link = link
         self._card, self._pump, self._seed = card, pump, seed
+        #: **The sync box a real session's number comes from** (XC-460; the sync box client's
+        #: design §2): `syncbox.Http`, `syncbox.Simulated`, or `syncbox.Absent`, which refuses every
+        #: call, when none is named. Asked only while no session is open here, never in a session,
+        #: a run or a trial: once at startup (`_say_started`) and by a real open (`_sync_open`,
+        #: since the plan's Task 3), and told of each real session's close once it has closed
+        #: (`_ended`, since Task 4), and read by a resume once every refusal it has is passed
+        #: (`_sync_read`, since Task 5).
+        self.sync_box = sync_box
+        #: **The `request_id` of the last open the box gave no number for** (the plan's call 2, as
+        #: the ruling of 2026-12-03 on the whole-build review's I2 amends it): a lost answer, a 500,
+        #: or any refusal after them. The next real open sends it again, so a box that did open
+        #: gives that session back rather than closing it for a new one; cleared only once an open
+        #: succeeds, and forgotten with the process (the box then closes that session at the next
+        #: open, warned).
+        self._sync_request: str | None = None
         #: Injected by a test; otherwise the service's own anchored wall.
         self.wall_clock = wall_clock
         self._clock = SessionClock()
@@ -864,7 +951,7 @@ class Service:
         self._run(run, rows, by, accepted)
         if self._ending is not None:
             ending, self._ending = self._ending, None
-            self._end(ending)
+            self._ended(ending)
         self.publish()
 
     def publish(self) -> None:
@@ -898,6 +985,8 @@ class Service:
                 demo=self.demo_service,
                 gaze=self.link.gaze_endpoint is not None
                 and (self.demo_service or self.demo_root is not None),
+                # Schema 26 (the sync box client's design §6): which box the number comes from.
+                sync_box=self.sync_box.address,
             )
         )
 
@@ -939,12 +1028,7 @@ class Service:
                 self.controls.clear()
                 self.closed = None
         elif isinstance(command, _link.EndSession):
-            if self.session is None and self._demo_stranded(command.session_id) is not None:
-                self._end_stranded_demo(command)
-            elif self.session is None and self._astray(command.session_id) is not None:
-                self._in_its_folder(command, lambda: self._end(command))
-            else:
-                self._end(command)
+            self._ended(command)
         elif isinstance(command, _link.CheckRun):
             self._check(command)
         elif isinstance(command, _link.StartRun):
@@ -1244,14 +1328,22 @@ class Service:
         (demo mode §8, its second change), so a demo never becomes a live session by a path that
         did not. **A demo's session id is free in both of a rig's folders, and on a rig service no
         demo opens while one in its demo folder is stranded** (the stranded rule within a demo's
-        own folder, demo mode §3.2); a real session's id is free in its demo folder too, so an End
-        naming one names one session."""
+        own folder, demo mode §3.2).
+
+        **A real open names no number** (XC-460; the sync box client's design §2, welfare item 4):
+        its `session_id` must be `""`, a typed one refused (`TYPED_NUMBER`), and it is built on
+        `PENDING`, which nothing writes; `_open` gives it the box's number, checked free in both
+        folders (`_sync_open`), so an End naming one names one session, before its departure is
+        marked."""
         if command.demo and not demo:
             raise ValueError(
                 "a demo opens only through Service._open's demo path, and this one did not come "
                 "through it, so nothing was recorded"
             )
-        for what, name in (("session id", command.session_id), ("animal", command.animal)):
+        if not demo and command.session_id != "":
+            raise ValueError(TYPED_NUMBER)
+        named = (("session id", command.session_id),) if demo else ()
+        for what, name in (*named, ("animal", command.animal)):
             if not _folder_name(name):
                 raise ValueError(
                     f"a {what} is one folder name -- letters, digits, '_', '.' and '-', "
@@ -1265,14 +1357,14 @@ class Service:
                 f"no demo opens while a demo's return is not recorded: {names}, in "
                 f"{self.demo_root}. Record its return with End session, naming its session"
             )
-        for folder in (self.root,) if self.demo_root is None else (self.root, self.demo_root):
+        for folder in self._session_folders() if demo else ():
             if (folder / command.session_id).exists():
                 raise ValueError(
                     f"session id {command.session_id!r} is already used under {folder}; "
                     f"every session has its own"
                 )
         session, _bounds = self._build(
-            session_id=command.session_id, animal=command.animal,
+            session_id=command.session_id if demo else PENDING, animal=command.animal,
             deployment=command.deployment, view=command.view,
             session_kind=command.session_kind,
             delivered_today=command.delivered_today,
@@ -1281,6 +1373,11 @@ class Service:
             demo=demo,
         )
         return session
+
+    def _session_folders(self) -> tuple[Path, ...]:
+        """Every folder a session of this service is written in: `--root`, and `--demo-root` where
+        there is one."""
+        return (self.root,) if self.demo_root is None else (self.root, self.demo_root)
 
     def _session_root(self, demo: bool) -> Path:
         """**Where a session is written**: `--root`; a demo service's demo there too, its own
@@ -1486,7 +1583,17 @@ class Service:
         today, is one of them, accepted in every kind. If the
         warnings cannot be listed, the open goes ahead with none offered, says so on the
         session's feed, and no run starts until they can be (call 31). Each accepted one is
-        written once the service holds the session."""
+        written once the service holds the session.
+
+        **And a real session's number from the sync box** (XC-460; the sync box client's design §7,
+        its welfare items 1 to 4, approved by the PI on 2026-12-03): the box is asked (`_sync_open`)
+        only after every refusal above and the departure's decision, a far departure asked and
+        answered, and before the departure is marked, the first thing written; a box that gives no
+        usable number refuses the open with nothing written; a departure refused after the box gave
+        a number is refused as before, and the box told to close that number (`_sync_release`); a
+        typed number is refused (`_session_for`), so a far departure's question is bound to the
+        animal, deployment and setup it was asked for and no longer to a number. A demo keeps its
+        own number and never asks the box."""
         if self.session is not None:
             self._refuse(
                 "open",
@@ -1572,7 +1679,6 @@ class Service:
                 amend_reason=command.amend_reason,
                 by=command.by,
             )
-            _marks.depart(session, decision)
         except _marks.Owed as owed:
             self.question = _link.Question(
                 mark="departure",
@@ -1591,6 +1697,23 @@ class Service:
             return
         except (argparse.ArgumentTypeError, Exceeded) as refused:
             self._refuse("open", command.by, str(refused))
+            return
+        # **The box's number, asked last** (the sync box client's design §7, items 1 and 2): every
+        # refusal above has passed and the departure is decided, and nothing is written yet. A box
+        # that gives no usable number refuses the open, saying why, with nothing written.
+        opened = None
+        if not command.demo:
+            opened = self._sync_open(command.by)
+            if opened is None:
+                return
+            session.spec.session_id = opened[0].session_id
+        try:
+            _marks.depart(session, decision)
+        except (argparse.ArgumentTypeError, Exceeded) as refused:
+            self._refuse("open", command.by, str(refused))
+            if opened is not None:
+                # Item 3: refused as before, and the box told to close the number it gave.
+                self._sync_release(opened[0].session_id, command.by)
             return
         # Marked: whatever was asked is answered, or moot now a session is open.
         self.question = None
@@ -1611,6 +1734,96 @@ class Service:
         # reaches `wlx taskd`'s fault handler, which records a held session's return as not
         # recorded and its end, so the next start finds it stranded.
         session.accept(offered, by=command.by, how="open", run=None)
+        if opened is not None:
+            # A session the box closed to open this one (the design §3): its close was missed.
+            if opened[0].closed is not None:
+                session.say("warning", None, _missed_close(self.sync_box, opened[0].closed))
+            # The exchange, the session's own row, written once the service holds it (§6). The
+            # row is informational: one that cannot be written is a warning, as at a close or a
+            # resume, never a fault (XC-592, the PI's welfare approval of 2026-12-03).
+            try:
+                self._sync_row(session.directory, opened[1])
+            except OSError as unwritten:
+                session.say("warning", None, (
+                    f"the exchange with {_box_named(self.sync_box)} at session "
+                    f"{session.spec.session_id}'s open was not written to its {SYNC_ROWS} "
+                    f"({_said(unwritten)}). The session is open"))
+
+    def _sync_open(self, by: Actor) -> tuple[syncbox.Opened, dict] | None:
+        """**A real open's number, from the sync box** (XC-460; the sync box client's design §3):
+        `None` once the open is refused, saying why, nothing written; otherwise the box's answer
+        and its `sync_box.jsonl` row, which `_open` writes once it holds the session. Only `_open`
+        asks, and only after its refusals, so never while a session is open or stranded here: the
+        box would close that session for this one (§1).
+
+        The request is the one an earlier open left (`_sync_request`), so a box that did open gives
+        that session back, or a new one; **kept until an open succeeds**, whatever refuses it (the
+        ruling of 2026-12-03 on the whole-build review's I2): a refusal says nothing of an earlier
+        request's outcome, so a lost open, then a box unreachable, then an open still get the
+        lost open's session, and resending a request the box never acted on is harmless. **The number is checked whatever the
+        box** (the plan's Global Constraints): `syncbox.usable` (`YYYY-MM-DD_NN`, ASCII digits, a
+        real day, index 01 to 99), one folder name (`_folder_name`), and free in every folder this
+        service writes a session in; a used one is refused and the box told to close it (*my call*,
+        §3), a malformed one refused alone, since no box would take it back."""
+        box = self.sync_box
+        request = self._sync_request or uuid.uuid4().hex
+        self._sync_request = request
+        at = self.wall_now()
+        try:
+            opened = box.open(request)
+        except syncbox.Refused as refused:
+            # Kept, whatever the refusal: it says nothing of an earlier request's outcome (the
+            # ruling of 2026-12-03 on the whole-build review's I2).
+            then = ("name the rig's box with wlx taskd --sync-box, then open again"
+                    if isinstance(box, syncbox.Absent) else "open again once the box can answer")
+            self._refuse("open", by, _not_opened(_printable(refused.sentence), then,
+                                                 lost=refused.unknown))
+            return None
+        self._sync_request = None
+        number = opened.session_id
+        why = syncbox.usable(number)
+        if why is None and not _folder_name(number):
+            why = f"{number!r} is not one folder name"
+        if why is not None:
+            self._refuse("open", by, _not_opened(
+                f"{_box_named(box)} gave no usable session number: {_printable(why)}",
+                "check the box, whose numbers are YYYY-MM-DD_NN, then open again"))
+            return None
+        used = next((folder for folder in self._session_folders() if (folder / number).exists()),
+                    None)
+        if used is not None:
+            self._refuse("open", by, _not_opened(
+                f"{_box_named(box)} gave session number {number}, which is already used under "
+                f"{used}, and every session has its own; the box is told to close it",
+                "open again for the box's next number"))
+            self._sync_release(number, by)
+            return None
+        row = {"at": at, "asked": "open", "address": box.address, "request_id": request,
+               "answer": {"session_id": number, "opened_at": opened.opened_at,
+                          "closed": opened.closed}}
+        return opened, row
+
+    def _sync_release(self, number: str, by: Actor | None) -> None:
+        """**The box told to close `number`, which no session here will use** (the design §3): one
+        already used here, or one whose departure was then refused (welfare item 3). A box that
+        cannot be told is said on the feed, never a fault: its next open closes that session, and
+        says so (`_missed_close`)."""
+        try:
+            self.sync_box.close(number)
+        except syncbox.Refused as refused:
+            self._refuse("open", by, (
+                f"{_box_named(self.sync_box)} was not told to close the unused session number "
+                f"{number}: {_printable(refused.sentence)}. Its next open closes it"))
+
+    def _sync_row(self, directory: Path, row: dict) -> None:
+        """**One exchange with the sync box**, a row of `directory`'s `sync_box.jsonl` (the design
+        §6; the plan's call 4): `at`, `asked`, `address`, and where they apply `request_id`,
+        `status`, `answer` and `said`. Informational: read by no code here. **Never the token**: no
+        row is given it, and a box's words reach a row only through `syncbox`'s sentences, which
+        strike it out."""
+        directory.mkdir(parents=True, exist_ok=True)
+        with (directory / SYNC_ROWS).open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(row, sort_keys=True) + "\n")
 
     def _resume(self, command: _link.ResumeSession) -> None:
         """**Not on the welfare-critical list** (the PI, 2026-10-02: "None of them"), though
@@ -1635,7 +1848,13 @@ class Service:
         **A demo is never resumed, only ended** (demo mode §8, Review Focus 7): one in this rig's
         demo folder, or any whose `config.json` carries `demo` (`Restoration.demo`), is refused
         and marked so (`DEMO_UNRESUMED`), as `Service` marks each as it finds it, so a crashed demo
-        never comes back as a live session."""
+        never comes back as a live session.
+
+        **Then the sync box is read** (XC-460; the sync box client's design §3, `_sync_read`),
+        after every refusal above and before `Session.resume` writes: the box naming another
+        session refuses the resume, nothing written; the box holding none, or not answering, is a
+        warning on the resumed session's feed, and the resume goes on (the PI, 2026-12-03: "Carry
+        on, with a warning"). The exchange is a row of its `sync_box.jsonl` once it is resumed."""
         if self.session is not None:
             self._refuse(command.KIND, command.by,
                          f"a session is open ({self.session.spec.session_id}); a stranded "
@@ -1760,6 +1979,9 @@ class Service:
         # pre-flight lists `open_warnings`, which holds it, so the first run asks it as it reads
         # then; added here too, that run would ask it twice ("host clock ×2"). A session resumed
         # waiting for its return runs nothing, so it is never asked.
+        read = self._sync_read(command, found.session_id)
+        if read is None:
+            return
         try:
             session.resume(restoration, by=command.by, how="wlx taskd")
         except (Exceeded, TypeError, ValueError) as refused:
@@ -1775,6 +1997,70 @@ class Service:
         if self.question is not None and self.question.session_id == found.session_id:
             self.question = None
         self.stranded.remove(found)
+        self._sync_resumed(session, *read)
+
+    def _sync_read(self, command: _link.ResumeSession,
+                   number: str) -> tuple[dict, str | None] | None:
+        """**Which session the sync box holds, read before a resume writes** (XC-460; the sync box
+        client's design §3): `None` once the resume is refused, saying why, nothing written;
+        otherwise the exchange's `sync_box.jsonl` row and the warning its session's feed is given,
+        or `None` for none. Asked by `_resume` only after every refusal it has, so a resume refused
+        by the rig never reaches the box, and never while a session is open here. A read only: a
+        resume never opens or closes a session on the box.
+
+        - **The box names this session**: it goes on recording into the session's folder, so the
+          resume carries on, with no warning.
+        - **The box names another**: refused, saying which (*my call*, the design's table): resumed,
+          this visit's records from the box would land in another visit's folder. A plain refusal,
+          never a mark, so the session stays stranded and End session is still offered; a box that
+          later names none, or this one, lets it resume.
+        - **The box holds none, cannot be asked, or none is named**: the resume carries on with a
+          warning that the box cannot confirm it (the PI, 2026-12-03: "Carry on, with a warning").
+          The number is already the box's, so nothing is typed. With none open, wl-sync records
+          into its unassigned folder (`sessions.unassigned_dir`, wl-sync `d10df6c`), not this
+          session's, until the rig's next open."""
+        box = self.sync_box
+        row: dict = {"at": self.wall_now(), "asked": "current", "address": box.address}
+        try:
+            current = box.current()
+        except syncbox.Refused as refused:
+            row.update(said=refused.sentence, status=refused.status)
+            if isinstance(box, syncbox.Absent):
+                return row, (
+                    f"no sync box can confirm session {number}: {_printable(refused.sentence)}. "
+                    f"The session resumes, and no box records this visit into its folder")
+            return row, (
+                f"{_box_named(box)} cannot confirm session {number}, since it could not be asked "
+                f"which session it holds: {_printable(refused.sentence)}. The session resumes, and "
+                f"whether the box records this visit into its folder is unknown")
+        row.update(answer={"session_id": current.session_id, "opened_at": current.opened_at})
+        if current.session_id == number:
+            return row, None
+        if current.session_id is None:
+            return row, (
+                f"{_box_named(box)} cannot confirm session {number}: it holds no open session, so "
+                f"for the rest of this visit it records into its unassigned folder, not session "
+                f"{number}'s. The session resumes")
+        self._refuse(command.KIND, command.by, (
+            f"{_box_named(box)} holds session {_printable(current.session_id)}, not {number}: "
+            f"resumed, this visit's records from the box would land in another visit's folder, "
+            f"so session {number} is not resumed, and nothing was written. Record its animal's "
+            f"return with End session instead"))
+        return None
+
+    def _sync_resumed(self, session: Session, row: dict, warning: str | None) -> None:
+        """**A resumed session given what `_sync_read` found**: its warning on the session's feed,
+        and the exchange one row of its `sync_box.jsonl`, written now that it is resumed. A row
+        that cannot be written is a warning too, never a fault: the row is informational."""
+        if warning is not None:
+            session.say("warning", None, warning)
+        try:
+            self._sync_row(session.directory, row)
+        except OSError as unwritten:
+            session.say("warning", None, (
+                f"the exchange with {_box_named(self.sync_box)} at session "
+                f"{session.spec.session_id}'s resume was not written to its {SYNC_ROWS} "
+                f"({_said(unwritten)}). The session resumes"))
 
     # --- runs -----------------------------------------------------------------------
 
@@ -2079,6 +2365,118 @@ class Service:
 
     # --- ending ---------------------------------------------------------------------
 
+    def _ended(self, command: _link.EndSession) -> None:
+        """**An `EndSession`, then the sync box told of each real session it closed** (XC-460; the
+        sync box client's design §3 and §7, welfare item 5): asked by `_route`, and by `step` for an
+        End that arrived during a run, once the run has returned. The End is taken as it always was
+        -- a stranded demo's in its demo folder (`_end_stranded_demo`), a real session astray there
+        in its own (`_in_its_folder`), and every other by `_end`, and so `_close_stranded`, both
+        welfare-critical and **unchanged** -- and only once it has returned is the box told.
+
+        **Told only of a session the End closed**: the open one, once `_end` has recorded its
+        return and closed it (`self.session` is `None` after); a stranded one, once its return is
+        recorded (it has left `stranded`). An End that ends nothing -- refused, a far return's
+        question posed, or no return given, so the session waits for its animal -- tells the box
+        nothing, and the box keeps the session open, as it does when `wlx taskd` stops (`shutdown`
+        tells it nothing). **A demo never tells it** (the design §4): a session whose spec is a
+        demo's, on a demo service or a rig's, and a stranded one marked a demo's, in a demo folder
+        (`stranded_demos`, never noted here) or under `--root`. Nor does a number the box could not
+        have given (`syncbox.usable`), one typed before the box, which no box would take back (as
+        `_sync_open` releases none). **The open session is held here by its number and folder
+        only**, never the session, so `_end`'s collection of it still frees it.
+
+        **Telling the box never holds up or changes the end** (`_sync_close`): whatever it answers,
+        the end has already been recorded, and the box's failure is a warning on the idle feed.
+        **The idle frame is published before the box is told**, so the console shows the end while
+        the box is asked (the whole-build review's M3)."""
+        held = None
+        if self.session is not None and self.session.spec.demo is None:
+            held = (self.session.spec.session_id, self.session.directory)
+        astray = {found.session_id for found in self.stranded_astray}
+        stranded = [
+            (found.session_id,
+             (self.demo_root if found.session_id in astray else self.root)
+             / found.session_id / XCON_DIRNAME)
+            for found in self.stranded if not found.demo
+        ]
+        self._end_routed(command)
+        closed = []
+        if held is not None and self.session is None:
+            closed.append(held)
+        left = {found.session_id for found in self.stranded}
+        closed.extend(entry for entry in stranded if entry[0] not in left)
+        closed = [entry for entry in closed if syncbox.usable(entry[0]) is None]
+        if closed:
+            # The end is recorded, so the console is shown it now, never held until the box
+            # answers, which may take up to its bounds (the whole-build review's M3).
+            self.publish()
+        for number, directory in closed:
+            self._sync_close(number, directory)
+
+    def _end_routed(self, command: _link.EndSession) -> None:
+        """The End taken where its session is: a stranded demo's in the demo folder, a real
+        session astray there in its own, and every other by `_end` (`_ended`)."""
+        if self.session is None and self._demo_stranded(command.session_id) is not None:
+            self._end_stranded_demo(command)
+        elif self.session is None and self._astray(command.session_id) is not None:
+            self._in_its_folder(command, lambda: self._end(command))
+        else:
+            self._end(command)
+
+    def _sync_close(self, number: str, directory: Path) -> None:
+        """**The sync box told that session `number` has closed** (the design §3), once its return
+        is recorded and it has closed here (`_ended`); the exchange one row of its
+        `sync_box.jsonl`, in `directory`. **Never a fault, and never a change to the end**: a box
+        that cannot be told is a warning on the idle feed saying why and that its next open closes
+        that session (wl-sync closes an open session for a new one), so until then its recording
+        lands in that session's folder; a box that says the session was not open is a note naming
+        the one it holds, and nothing is done to that one; a row that cannot be written is said in
+        the same way. The token is in none of it: `syncbox`'s sentences strike it out."""
+        box = self.sync_box
+        at = self.wall_now()
+        row: dict = {"at": at, "asked": "close", "address": box.address}
+        said: list[tuple[str, str]] = []
+        try:
+            answer = box.close(number)
+        except syncbox.Refused as refused:
+            row.update(said=refused.sentence, status=refused.status)
+            told = (f"{_box_named(box)} may not have been told" if refused.unknown
+                    else "no sync box was told" if isinstance(box, syncbox.Absent)
+                    else f"{_box_named(box)} was not told")
+            said.append(("warning", (
+                f"{told} that session {number} closed: "
+                f"{_printable(refused.sentence)}. The session's end stands; the box's next open "
+                f"closes {number}, so until then the box goes on recording into its folder")))
+        else:
+            if answer.already is None:
+                row.update(answer={"closed": number})
+            else:
+                holds = None if answer.already == "none" else answer.already
+                row.update(answer={"open": holds, **({"earlier": True} if answer.earlier else {})})
+                where = ("no session is open on it" if holds is None
+                         else f"session {_printable(holds)} is open on it, and nothing was done to "
+                              f"that one")
+                if answer.earlier:
+                    # The whole-build review's M4: what wl-sync's handover ("Retrying") calls the
+                    # expected outcome of a resent close, never a session that "was not open".
+                    said.append(("note", (
+                        f"{_box_named(box)} had already closed session {number} when told it "
+                        f"closed: an earlier try of this close, whose answer was lost, may have "
+                        f"closed it; {where}. The session's end stands")))
+                else:
+                    said.append(("note", (
+                        f"{_box_named(box)} says session {number} was not open on it when told it "
+                        f"closed: {where}. The session's end stands")))
+        try:
+            self._sync_row(directory, row)
+        except OSError as unwritten:
+            said.append(("warning", (
+                f"the exchange with {_box_named(box)} at session {number}'s close was not written "
+                f"to its {SYNC_ROWS} ({_said(unwritten)}). The session's end stands")))
+        for kind, sentence in said:
+            self.controls.append(_link.Control(kind=kind, by=None, at=at, said=sentence))
+            del self.controls[: -_link.CONTROL_HISTORY]
+
     def _end(self, command: _link.EndSession) -> None:
         """**Welfare-critical.** End the open session (P4d-2b spec §6.2): refused before
         anything is marked when it names another session or answers a question nobody
@@ -2274,10 +2672,13 @@ def run(args) -> int:
     `--subjects` and `--root` are required, and **`--demo-root DIR`** names where a demo opened
     here goes, made if absent once the service has taken it. **A rig service holds the rig lock,
     shared, for its life** (`RIG_LOCK`; demo mode's Task 10), taken once its refusals are past and
-    before its link binds; while `wlx demo` holds it, it says so and waits for the demo to end."""
+    before its link binds; while `wlx demo` holds it, it says so and waits for the demo to end.
+    **The sync box's flags are refused first where they make no sense** (`_sync_refused`; XC-460):
+    any beside `--demo`, a real box without its token file, and the rest."""
     rig = _load_rig(args.rig)
     allocation = _load_allocation(args.allocation)
     demo = args.demo
+    _sync_refused(args)
     if demo is not None:
         beside = [flag for flag, given in (("--subjects", args.subjects), ("--root", args.root),
                                            ("--demo-root", args.demo_root)) if given is not None]
@@ -2334,10 +2735,11 @@ def run(args) -> int:
         os.close(held)
 
 
-def _say_started(service: Service, link, demo) -> None:
+def _say_started(service: Service, link, demo, defaulted: tuple = ()) -> None:
     """**`wlx taskd`'s startup lines**, each flushed (the whole-build review's M6): where it
-    publishes, its demo folder, each stranded session, each record in the demo folder that is no
-    demo (its re-review, N2) and a refused calibration. Said inside `_serve`'s `try` (XC-512): the
+    publishes, its demo folder, the sync box (`_say_sync_box`, the bounds in `defaulted` labeled),
+    each stranded session, each record in the demo folder that is no demo (its re-review, N2) and
+    a refused calibration. Said inside `_serve`'s `try` (XC-512): the
     first line is the one a supervisor or a test waits for, and a Ctrl-C taken while the rest are
     said -- the demo folder read for them -- is an interrupt like any, not an uncaught
     `KeyboardInterrupt`."""
@@ -2360,6 +2762,7 @@ def _say_started(service: Service, link, demo) -> None:
         if service.demo_root is not None:
             print(f"  demos: written under {service.demo_root}, apart from --root",
                   flush=True)
+    _say_sync_box(service, defaulted)
     for found in service.stranded:
         print(
             f"  stranded: session {found.session_id} "
@@ -2403,6 +2806,148 @@ def _say_started(service: Service, link, demo) -> None:
         )
 
 
+def _say_sync_box(service: Service, defaulted: tuple) -> None:
+    """**The sync box on `wlx taskd`'s startup lines** (XC-460; the sync box client's design §3,
+    §5): which box, a real one's token file (its path, never its contents) and its four bounds,
+    "(default, unmeasured)" beside each flag in `defaulted`; then **one `GET /session`**, its answer
+    said. **Never a refusal**: a box that cannot be asked is a warning line and the service serves,
+    so a stranded session's return can still be recorded. A session the box holds that is not
+    stranded here is warned of: its close was missed, and the next open closes it (§3). A demo
+    service and a rig naming no box ask nothing."""
+    box = service.sync_box
+    if service.demo_service:
+        print("  sync box: none; a demo never asks one, its number its own", flush=True)
+        return
+    if isinstance(box, syncbox.Absent):
+        print("  sync box: none named (--sync-box), so every real session's open is refused: a "
+              "session's number comes only from the box", flush=True)
+        return
+    address = _printable(str(box.address))
+    if isinstance(box, syncbox.Simulated):
+        print("  sync box: simulated, in this process (--sync-box simulated): numbers minted one "
+              "above this rig's own folders, for tests and development; no real box is asked",
+              flush=True)
+    elif isinstance(box, syncbox.Http):
+        print(f"  sync box: {address}, its token read from {_printable(str(box.token_file))} at "
+              f"each open and close", flush=True)
+        print("  sync box settings: " + ", ".join(
+            f"{flag} {getattr(box, keyword):g}{unit}"
+            + (" (default, unmeasured)" if flag in defaulted else "")
+            for flag, _, keyword, _, unit in SYNC_BOUNDS), flush=True)
+    else:
+        print(f"  sync box: {address}", flush=True)
+    try:
+        current = box.current()
+    except syncbox.Refused as refused:
+        print(f"  warning: the sync box at {address} could not be asked which session is open: "
+              f"{_printable(refused.sentence)}; wlx taskd serves on, and each open asks the box "
+              f"again", flush=True)
+        return
+    if current.session_id is None:
+        print("  sync box: no session open on it", flush=True)
+        return
+    held = _printable(current.session_id)
+    since = f" (opened {_printable(str(current.opened_at))})" if current.opened_at else ""
+    if any(found.session_id == current.session_id for found in service.stranded):
+        print(f"  sync box: session {held} open on it{since}, the session stranded here",
+              flush=True)
+    else:
+        print(f"  warning: the sync box at {address} holds session {held} open{since}, which this "
+              f"rig has no stranded session for: its close was missed, and the next open here "
+              f"closes it", flush=True)
+
+
+def _host_port(text: str) -> tuple[str, int] | None:
+    """`HOST:PORT` as `(host, port)`, the host bracketed for IPv6 or not, the port ASCII digits 1
+    to 65535; `None` for anything else, a host no resolver takes among it (the whole-build review's
+    M1: one the IDNA codec refuses, as a label over 63 characters or an empty one, which the
+    resolver would raise as no `OSError`)."""
+    host, colon, port = text.rpartition(":")
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    if (not colon or not host or not port.isascii() or not port.isdigit()
+            or not 0 < int(port) < 65536
+            or any(ch.isspace() or not ch.isprintable() for ch in host)):
+        return None
+    try:
+        host.encode("idna")
+    except UnicodeError:
+        return None
+    return host, int(port)
+
+
+def _sync_given(args) -> list[str]:
+    """The sync box's flags given on `args`, in `SYNC_FLAGS`' order."""
+    return [flag for flag, name in SYNC_FLAGS if getattr(args, name, None) is not None]
+
+
+def _sync_refused(args) -> None:
+    """**The sync box's flags, refused where they make no sense** (XC-460; the sync box client's
+    design §4, §5), each before anything is made: any beside `--demo` (a demo never asks a box);
+    `--sync-box` neither `HOST:PORT` nor `simulated`; a real box without `--sync-token-file`; a
+    token file beside `simulated` or no box; a bound beside no real box, which would bound nothing
+    (my call); and a bound that is no bound -- a timeout not above 0, a gap below 0, either not
+    finite, fewer than one attempt. **Not yet**: `simulated` beside a real card or pump, refused here
+    once `wlx taskd` can be given one, which waits on XC-063 (the backlog's XC-627)."""
+    given = _sync_given(args)
+    if args.demo is not None:
+        if given:
+            raise SystemExit(
+                f"refused: {' and '.join(given)} cannot be given beside --demo: a demo never asks "
+                f"a sync box, its number its own (demo-YYYYMMDD-HHMMSS). Nothing was made"
+            )
+        return
+    named = getattr(args, "sync_box", None)
+    simulated = named == "simulated"
+    if named is not None and not simulated and _host_port(named) is None:
+        raise SystemExit(
+            f"refused: --sync-box takes HOST:PORT, a port 1 to 65535, or simulated, not "
+            f"{_printable(repr(named))}; HOST is a name whose every label is 1 to 63 characters, "
+            f"or an IP address, best, since it needs no lookup"
+        )
+    real = named is not None and not simulated
+    elsewhere = ("--sync-box simulated answers in this process" if simulated
+                 else "no --sync-box is named")
+    if getattr(args, "sync_token_file", None) is not None and not real:
+        raise SystemExit(
+            f"refused: --sync-token-file is a real box's, and {elsewhere}, so nothing would "
+            f"read it"
+        )
+    if real and getattr(args, "sync_token_file", None) is None:
+        raise SystemExit(
+            f"refused: --sync-box {_printable(named)} is a real box, and its token file is "
+            f"required: --sync-token-file PATH, a copy of the box's own"
+        )
+    for flag, name, _, _, _ in SYNC_BOUNDS:
+        value = getattr(args, name, None)
+        if value is None:
+            continue
+        if not real:
+            raise SystemExit(f"refused: {flag} bounds a real box's exchanges, and {elsewhere}, so "
+                             f"it would bound nothing")
+        if name == "sync_attempts":
+            if value < 1:
+                raise SystemExit(f"refused: {flag} {value} is not a whole number, 1 or more")
+        elif not math.isfinite(value) or (value < 0 if name == "sync_retry_gap" else value <= 0):
+            needs = "0 or above" if name == "sync_retry_gap" else "above 0"
+            raise SystemExit(f"refused: {flag} {value:g} is not a number of seconds, {needs}")
+
+
+def _sync_box(args, root: Path, wall_clock: Callable[[], float]):
+    """**The box `args` name**, its flags past `_sync_refused`: `syncbox.Http` with each bound
+    given or its default (`SYNC_BOUNDS`), `syncbox.Simulated` minting above `root` on `wall_clock`,
+    or `syncbox.Absent`."""
+    named = getattr(args, "sync_box", None)
+    if named is None:
+        return syncbox.Absent()
+    if named == "simulated":
+        return syncbox.Simulated(root, wall_clock)
+    host, port = _host_port(named)
+    bounds = {keyword: default if getattr(args, name, None) is None else getattr(args, name)
+              for _, name, keyword, default, _ in SYNC_BOUNDS}
+    return syncbox.Http(host, port, args.sync_token_file, **bounds)
+
+
 def _serve(args, rig: Rig, allocation: Allocation, parts: list) -> int:
     """`run`'s own, once its refusals are past and, for a rig service, the rig lock is held: the
     link bound, the service built, and served until interrupted."""
@@ -2417,6 +2962,9 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list) -> int:
         raise SystemExit(str(refused)) from refused
     with link:
         subjects, root = (args.subjects, args.root) if demo is None else demo_folder(demo)
+        # The simulated box reads the service's own wall (`Service.wall_now`), bound once it exists.
+        service = None
+        box = _sync_box(args, root, lambda: service.wall_now())
         service = Service(
             rig=rig,
             rig_path=str(args.rig),
@@ -2429,6 +2977,7 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list) -> int:
             demo_service=demo is not None,
             demo_root=args.demo_root,
             display=display_for(getattr(args, "display", "noop"), rig),
+            sync_box=box,
         )
         if args.demo_root is not None:
             try:
@@ -2439,7 +2988,8 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list) -> int:
                     f"folder: {why.strerror}"
                 ) from why
         try:
-            _say_started(service, link, demo)
+            _say_started(service, link, demo, defaulted=tuple(
+                flag for flag, name, *_ in SYNC_BOUNDS if getattr(args, name, None) is None))
             service.serve(threading.Event())
         except KeyboardInterrupt:
             open_session = service.session is not None
