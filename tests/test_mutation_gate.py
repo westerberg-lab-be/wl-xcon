@@ -976,12 +976,13 @@ def _needs(job: dict) -> list[str]:
     return [needs] if isinstance(needs, str) else list(needs)
 
 
-def test_the_mutation_jobs_are_capped_at_12_nightly_and_4_a_push():
+def test_the_mutation_jobs_are_capped_at_8_nightly_and_4_a_push():
     """The PI's cap (2026-11-21): the check "is holding up other repos on
-    occasion". Raised to 12 by the PI on 2026-12-06 (20 jobs in progress org-wide,
-    19 of them ours). The sweep's 36 jobs run 12 at a time, a push's 12 run 4."""
+    occasion". Kept at 8 on 2026-12-06 (20 jobs in progress org-wide, 19 of them
+    ours; the aim is less usage, never a higher cap). The sweep's 36 jobs run 8 at
+    a time, a push's 12 run 4."""
     jobs = _jobs()
-    assert jobs["mutation-full"]["strategy"]["max-parallel"] == 12
+    assert jobs["mutation-full"]["strategy"]["max-parallel"] == 8
     assert jobs["mutation"]["strategy"]["max-parallel"] == 4
 
 

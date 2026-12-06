@@ -18,7 +18,7 @@ on:
     # the alternative when thirty-six parallel Actions jobs are not available (a local
     # sweep run as parallel lanes in separate `git archive` copies of the tree; the
     # harness mutates files in place, so separate copies are what let the lanes run
-    # at once). A dispatch is capped at 12 jobs at once as the nightly is (same job,
+    # at once). A dispatch is capped at 8 jobs at once as the nightly is (same job,
     # `mutation-full`), and it never looks up a quiet night (`nightly-plan`): a hand
     # dispatch always sweeps.
 
@@ -26,14 +26,14 @@ on:
 # sweep first"). The organization is on GitHub's free plan, which runs at most 20 jobs
 # at once across ALL its repositories; on 2026-12-06 20 were in progress, 19 of them
 # wl-xcon's, so every other repository's runs starved behind them. Two halves: the
-# sweep takes at most 12 slots (`max-parallel` on `mutation-full`, below), and a new
+# sweep takes at most 8 slots (`max-parallel` on `mutation-full`, below), and a new
 # push or pull-request commit cancels the older run of the same ref.
 #
 # The group is workflow + ref + event name. The event name is what keeps the rest safe:
 # a push to a branch has its own group, so it can never cancel that branch's
 # `workflow_dispatch` sweep, and `schedule` and `workflow_dispatch` have groups of
-# their own. `cancel-in-progress` is true for `push` and `pull_request` only: at 12 at
-# a time a sweep takes about 12 h or more (an estimate, not measured), and a nightly
+# their own. `cancel-in-progress` is true for `push` and `pull_request` only: at 8 at
+# a time a sweep takes about 11 h (an estimate, the CI-time design §7, not measured), and a nightly
 # that cancelled its predecessor would cancel it forever.
 #
 # **Queued runs and the sweep.** GitHub's docs (Control the concurrency of workflows
@@ -45,7 +45,7 @@ on:
 # one: kept on purpose, the newest night sweeps the newest tree, as since 2026-11-21.
 # The same holds for hand dispatches of one ref: a second dispatch waits for the first,
 # a third replaces the second. A dispatch is not held by a nightly (different event,
-# different group), so a nightly and a dispatch can run 12 + 12 of the sweep's jobs.
+# different group), so a nightly and a dispatch can run 8 + 8 of the sweep's jobs.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
@@ -494,7 +494,7 @@ jobs:
     # module the shard touched used to run both. The verdict column is unchanged; a tag says where each verdict
     # came from, and a closing tally gives each kind's count and seconds.
     #
-    # **Eight at once from 2026-11-21, twelve since 2026-12-06** (the PI: the check "is holding up other repos
+    # **Eight at once since 2026-11-21** (the PI: the check "is holding up other repos
     # on occasion"; `max-parallel` cited at `mutation` above). It caps the share of the
     # account's runners a sweep takes, at the cost of wall time; it applies to the hand
     # dispatch too, which is the same job. The estimates, each the CI-time design's §7
@@ -506,8 +506,8 @@ jobs:
     # "holding up other repos" share is the one its repositories have together. Its
     # concurrent-job limit is UNVERIFIED (`gh api user`, the design §5's probe, reads a
     # user, not the organization). A hand dispatch is in a group of its own (`concurrency`
-    # at the top), so one during a nightly runs 12 + 12 of these jobs, and a push's
-    # `mutation` up to 4 more: over GitHub Free's whole limit of 20 (the design §5). Left so: putting a dispatch in the
+    # at the top), so one during a nightly runs 8 + 8 of these jobs, and a push's
+    # `mutation` up to 4 more: 20, GitHub Free's whole limit (the design §5). Left so: putting a dispatch in the
     # nightly's group trades a merge's wait for runner share, which is the PI's call.
     #
     # **Cut by time since 2026-12-02** (`--by-time`; XC-500). Equal counts were not equal
@@ -539,9 +539,10 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      # 12 at once (the PI, 2026-12-06, raised from 8): 20 jobs were in progress org-wide,
-      # 19 of them wl-xcon's, on GitHub Free's limit of 20; see `concurrency` above.
-      max-parallel: 12
+      # 8 at once (the PI, 2026-11-21; kept on 2026-12-06, when 20 jobs were in progress
+      # org-wide, 19 of them wl-xcon's, on GitHub Free's limit of 20: the aim is less usage,
+      # so the cap is not raised; 9587726c raised it to 12 in error); see `concurrency` above.
+      max-parallel: 8
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
                 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
