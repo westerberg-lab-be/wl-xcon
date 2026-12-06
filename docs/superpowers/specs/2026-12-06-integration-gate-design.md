@@ -1,7 +1,8 @@
 # The integration gate: what a task must pass to enter wl-xtasks (short design, 2026-12-06)
 
 Status: **approved by the PI, 2026-12-06** ("Approve it", in the UI). The second of three projects: the base
-analyses (`2026-12-06-base-analyses-design.md`, the package wl-xeval), then this gate, then the task builder.
+analyses (the package wl-xeval; its design is `docs/superpowers/specs/2026-12-06-base-analyses-design.md` in
+wl-xeval), then this gate, then the task builder.
 
 ## Why
 
