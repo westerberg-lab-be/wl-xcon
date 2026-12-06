@@ -420,10 +420,12 @@ def test_who_read_the_stream_is_said_as_it_starts_and_as_it_closes(tmp_path, spi
     admitted and how often, and how many were refused, in `wlx run` and in `wlx taskd`."""
     keys = _keys(tmp_path)
     capsys.readouterr()
-    for argv in (_run(tmp_path, *_stream(keys)), _taskd(tmp_path, *_stream(keys))):
+    for argv, sent in ((_run(tmp_path, *_stream(keys)), "2 lines"),
+                       (_taskd(tmp_path, *_stream(keys)), "0 lines")):
         assert main(argv) == 0, argv[0]
         out = " ".join(capsys.readouterr().out.split())
-        assert "trial stream: closed; no reader was admitted, and 0 were refused" in out, out
+        assert (f"trial stream: closed; {sent} sent, 0 dropped, 0 failed; no reader was "
+                f"admitted, and 0 were refused") in out, out
     assert all(callable(say) for say in spies["say"]) and len(spies["say"]) == 2
     spies["say"][0]("trial stream: reader live-pc admitted")
     assert "trial stream: reader live-pc admitted" in capsys.readouterr().out
@@ -431,8 +433,10 @@ def test_who_read_the_stream_is_said_as_it_starts_and_as_it_closes(tmp_path, spi
     stream.admissions.update({"live-pc": 2, "laptop": 1})
     from wl_xcon.cli import _trial_stream_closing_words
 
+    stream.dropped, stream.failed = 3, 1
     assert _trial_stream_closing_words(stream) == (
-        "closed; admitted laptop 1 time and live-pc 2 times, and 0 were refused")
+        "closed; 2 lines sent, 3 dropped, 1 failed; admitted laptop 1 time and live-pc 2 times, "
+        "and 0 were refused")
 
 
 def test_a_reader_made_on_its_own_computer_is_listed_by_its_public_key_alone(

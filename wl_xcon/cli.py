@@ -106,7 +106,8 @@ TRIAL_STREAM_KEY_HELP = (
 )
 TRIAL_STREAM_HWM_HELP = (
     "lines held for one --trial-stream reader that falls behind before newer ones are dropped, "
-    "never waited for (ZeroMQ's send high-water mark), 1 or more; "
+    "never waited for (ZeroMQ's send high-water mark), and on each side of the stream's own "
+    "in-process hand-off to its relay, 1 or more; "
     f"{TRIAL_STREAM_HWM} (default, a choice, unmeasured)"
 )
 
@@ -198,16 +199,19 @@ def _say_trial_stream(line: str) -> None:
 
 
 def _trial_stream_closing_words(stream) -> str:
-    """Who read the stream, said as it closes (M6): each reader admitted and how often, by name,
-    and how many were refused."""
+    """What the stream did, said as it closes (M6; the re-review of 2026-12-06, R2): the lines
+    sent, dropped and failed, so a stream that died early is seen; each reader admitted and how
+    often, by name; and how many were refused."""
+    lines = (f"{stream.sent} line{'' if stream.sent == 1 else 's'} sent, {stream.dropped} "
+             f"dropped, {stream.failed} failed")
     admitted = sorted(dict(stream.admissions).items())
     refused = f"and {stream.refused} were refused"
     if not admitted:
-        return f"closed; no reader was admitted, {refused}"
+        return f"closed; {lines}; no reader was admitted, {refused}"
     each = [f"{_printable(name)} {count} time{'' if count == 1 else 's'}"
             for name, count in admitted]
     listed = each[0] if len(each) == 1 else ", ".join(each[:-1]) + " and " + each[-1]
-    return f"closed; admitted {listed}, {refused}"
+    return f"closed; {lines}; admitted {listed}, {refused}"
 
 
 def _trial_stream_words(stream, key_file) -> str:

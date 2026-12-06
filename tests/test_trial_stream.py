@@ -997,7 +997,7 @@ def test_idle_connections_without_a_key_are_reaped_and_the_rigs_own_files_still_
 
 
 _FLOODER = """
-import sys, time, zmq
+import sys, zmq
 from wl_xcon import trialstream as t
 key = t.read_reader_key(sys.argv[1])
 context = zmq.Context()
@@ -1009,30 +1009,38 @@ sub.connect(sys.argv[2])
 print("connected", flush=True)
 for line in sys.stdin:
     round_ = int(line)
-    for i in range(5000):
-        sub.setsockopt(zmq.SUBSCRIBE, b"%d-%05d-" % (round_, i) + b"x" * 880)
-    sub.setsockopt(zmq.SUBSCRIBE, b"%d-big-" % round_ + b"x" * (1 << 20))
+    for i in range(int(sys.argv[3])):
+        sub.setsockopt(zmq.SUBSCRIBE, b"%d-%05d-" % (round_, i) + b"x" * (int(sys.argv[4]) - 9))
     print("sent", flush=True)
 """
 
-#: The bound on one `offer` right after a listed reader's flood of subscriptions: well above an
-#: unhindered offer here (tens of microseconds) and well below what the flood cost the trial thread
-#: when `offer`'s own socket read the subscriptions (30 ms for one 1 MB subscription, the review of
-#: 2026-12-06). A choice for this test, not a measurement of the rig.
-FLOODED_OFFER_S = 0.020
+#: The flood: subscriptions a round, and each one's size, under `MAX_INBOUND_BYTES` with its
+#: framing and CURVE's (a subscription of 1,000 bytes is over it, and is dropped with its
+#: connection, measured 2026-12-06), so every one is admitted and read: the work it puts on
+#: whichever thread reads it is the point.
+FLOOD_COUNT, FLOOD_BYTES = 20_000, 900
+
+#: The bound on one `offer` right after a listed reader's flood: well above an unhindered offer
+#: here (tens of microseconds; the dev machine's p99 126 us under load, 2026-12-06) and below what
+#: one round of the flood cost `offer` when its own socket read the subscriptions. A choice for
+#: this test, not a measurement of the rig.
+FLOODED_OFFER_S = 0.005
 
 
 def test_a_listed_readers_subscription_flood_never_reaches_offer(tmp_path):
     """**I1, work on the trial thread.** A PUB reads its readers' subscriptions in whichever call
     next touches it, and libzmq reads every one queued (`xpub_t::xread_activated`, "while
     (pipe_->read (&msg))", libzmq 4.3.5, read 2026-12-06); `ZMQ_MAXMSGSIZE` bounds each one's size
-    but not their number. A listed reader, in a process of its own, sends three rounds of 5,000
-    subscriptions of 900 bytes and one of 1 MB. After each round, `offer`'s next call takes under
-    `FLOODED_OFFER_S`, in at least two rounds of the three, so one stall of the host cannot fail
-    it; the subscriptions are read on the stream's relay, never by `offer`."""
+    but not their number. A listed reader, in a process of its own, sends three rounds of
+    `FLOOD_COUNT` distinct subscriptions of `FLOOD_BYTES` each, every one under the inbound bound,
+    so it stays connected throughout (admitted once) and every one is read. After each round,
+    `offer`'s next call takes under `FLOODED_OFFER_S` in at least two rounds of the three, so one
+    stall of the host cannot fail it: the subscriptions are read on the stream's relay, never by
+    `offer`."""
     keys = _keys(tmp_path)
     with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig) as stream:
-        child = _child(tmp_path, _FLOODER, str(keys.folder / "live-pc.key"), stream.endpoint)
+        child = _child(tmp_path, _FLOODER, str(keys.folder / "live-pc.key"), stream.endpoint,
+                       str(FLOOD_COUNT), str(FLOOD_BYTES))
         try:
             assert child.stdout.readline().strip() == "connected"
             deadline = time.monotonic() + 10
@@ -1043,15 +1051,55 @@ def test_a_listed_readers_subscription_flood_never_reaches_offer(tmp_path):
             for round_ in range(3):
                 child.stdin.write(f"{round_}\n")
                 child.stdin.flush()
-                assert child.stdout.readline().strip() == "sent"
+                assert child.stdout.readline().strip() == "sent", "the flooding reader died"
                 time.sleep(1.0)
                 start = time.perf_counter()
                 _offer(stream, 1, start=round_)
                 took.append(time.perf_counter() - start)
+            admitted = stream.admitted
         finally:
             child.kill()
             child.wait(timeout=10)
-    assert sum(t < FLOODED_OFFER_S for t in took) >= 2, [f"{t * 1000:.1f} ms" for t in took]
+    assert admitted == 1, "the flood stayed under the bound, so its reader was never dropped"
+    assert sum(t < FLOODED_OFFER_S for t in took) >= 2, [f"{t * 1000:.2f} ms" for t in took]
+
+
+def test_a_subscription_over_the_inbound_bound_drops_its_reader(tmp_path, readers, monkeypatch):
+    """**I1, the bound on a listed reader.** A subscription over `MAX_INBOUND_BYTES` is refused
+    with its connection (`ZMQ_MAXMSGSIZE`), whoever sends it: the PUB's monitor reports the reader
+    disconnected after its handshake. (2 KB: the reader's own pyzmq is not this test's subject.)"""
+    from zmq.utils.monitor import recv_monitor_message
+
+    watched = f"inproc://test-monitor-{time.monotonic_ns()}"
+    real_bind = zmq.Socket.bind
+
+    def bind(self, address):
+        if self.type == zmq.PUB:
+            self.monitor(watched, zmq.EVENT_HANDSHAKE_SUCCEEDED | zmq.EVENT_DISCONNECTED)
+        return real_bind(self, address)
+
+    monkeypatch.setattr(zmq.Socket, "bind", bind)
+    keys = _keys(tmp_path)
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig) as stream:
+        events = stream._ctx.socket(zmq.PAIR)
+        events.setsockopt(zmq.LINGER, 0)
+        try:
+            events.connect(watched)
+            sub = readers(stream.endpoint, keys.reader)
+            seen: list = []
+            deadline = time.monotonic() + 10
+            while zmq.EVENT_HANDSHAKE_SUCCEEDED not in seen and time.monotonic() < deadline:
+                if events.poll(50):
+                    seen.append(recv_monitor_message(events)["event"])
+            assert zmq.EVENT_HANDSHAKE_SUCCEEDED in seen, seen
+            sub.setsockopt(zmq.SUBSCRIBE, b"x" * (2 * trialstream.MAX_INBOUND_BYTES))
+            deadline = time.monotonic() + 5
+            while zmq.EVENT_DISCONNECTED not in seen and time.monotonic() < deadline:
+                if events.poll(50):
+                    seen.append(recv_monitor_message(events)["event"])
+            assert zmq.EVENT_DISCONNECTED in seen, f"an over-bound subscription was taken: {seen}"
+        finally:
+            events.close(linger=0)
 
 
 _HEARTBEAT_READER = """
@@ -1236,3 +1284,84 @@ def test_each_readers_first_admission_is_said_with_its_public_key_never_a_secret
     assert "127.0.0.1" in line, line
     for secret in (keys.rig.secret, *(key.secret for key in keys.readers.values())):
         assert secret.decode() not in line
+
+
+# --- The re-review of 2026-12-06 (R2, R3, N2) -------------------------------------------------
+
+
+def _stalled(frontend, backend, *args):
+    """A relay that never forwards: it waits on its PULL for what a PULL never is (writable),
+    until the context ends, which ends it as it ends the real proxy."""
+    frontend.poll(timeout=None, flags=zmq.POLLOUT)
+
+
+def test_the_hand_off_to_a_stalled_relay_is_bounded_and_its_overflow_counted(tmp_path,
+                                                                               monkeypatch):
+    """**R3.** The in-process hand-off holds at most the PUSH's and the PULL's high-water marks,
+    `2 * hwm`, whatever the relay does: with a relay that never forwards, 10,000 offers at
+    `hwm=10` leave at most 20 sent and the rest counted `dropped`, none `failed`, and the stream
+    still closes."""
+    monkeypatch.setattr(zmq, "proxy", _stalled)
+    keys = _keys(tmp_path)
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=10, key=keys.rig) as stream:
+        _offer(stream, 10_000)
+        counts = (stream.seq, stream.sent, stream.dropped, stream.failed)
+    seq, sent, dropped, failed = counts
+    assert seq == 10_000 and failed == 0, counts
+    assert 0 < sent <= 2 * 10, counts
+    assert sent + dropped == 10_000, counts
+
+
+def test_a_relay_that_dies_says_so_and_every_later_line_is_dropped(tmp_path, monkeypatch):
+    """**R2.** A relay whose proxy fails says so through `say`, as a dead gate does, naming why
+    and what follows; every later line is counted `dropped`, never raised."""
+    def broken(frontend, backend, *args):
+        raise zmq.ZMQError(zmq.EFAULT, "broken on purpose")
+
+    monkeypatch.setattr(zmq, "proxy", broken)
+    keys = _keys(tmp_path)
+    said: list = []
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=10, key=keys.rig, say=said.append) as stream:
+        stream._relay.join(timeout=10)
+        _offer(stream, 50)
+        counts = (stream.sent, stream.dropped, stream.failed)
+    assert len(said) == 1 and "relay stopped" in said[0] and "broken on purpose" in said[0], said
+    assert "dropped" in said[0], said
+    assert counts[1] >= 50 - 2 * 10 and counts[2] == 0, counts
+
+
+def test_a_relay_that_cannot_bind_is_a_sentence_naming_why_at_once(tmp_path):
+    """**M2, the relay's half.** The PUB's port already taken: the constructor refuses within a
+    few seconds, well inside `STARTUP_WAIT_S`, with a sentence naming the cause, never a wait
+    for the startup bound that loses it."""
+    import socket as _socket
+
+    keys = _keys(tmp_path)
+    holder = _socket.socket()
+    holder.bind(("127.0.0.1", 0))
+    holder.listen()
+    taken = f"tcp://127.0.0.1:{holder.getsockname()[1]}"
+    try:
+        started = time.monotonic()
+        with pytest.raises(RuntimeError) as refused:
+            trialstream.ZmqTrialStream(taken, hwm=10, key=keys.rig)
+        took = time.monotonic() - started
+    finally:
+        holder.close()
+    assert took < trialstream.STARTUP_WAIT_S / 2, f"{took:.1f} s"
+    assert f"PUB on {taken} could not start" in str(refused.value), refused.value
+    assert "in use" in str(refused.value), refused.value
+
+
+def test_a_public_key_with_a_character_outside_ascii_is_no_key(tmp_path):
+    """**N2.** A mistyped key is refused, never listed with its stray character replaced by `?`,
+    which is a Z85 character."""
+    keys = _keys(tmp_path)
+    rig_file = keys.folder / "rig.key"
+    before = rig_file.read_bytes()
+    typo = "é" + zmq.curve_keypair()[0].decode()[1:]
+    with pytest.raises(trialstream.KeyRefused, match="not a CURVE key"):
+        trialstream.list_reader(rig_file, name="typo", public=typo)
+    with pytest.raises(trialstream.KeyRefused, match="not a CURVE key"):
+        trialstream.make_reader_key_alone(tmp_path / "typo.key", rig_public=typo)
+    assert rig_file.read_bytes() == before and not (tmp_path / "typo.key").exists()

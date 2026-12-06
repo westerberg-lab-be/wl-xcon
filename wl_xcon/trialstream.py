@@ -435,7 +435,7 @@ def _listable(rig: Path | str, name: str, public: bytes | None = None) -> tuple[
         raise KeyRefused(f"{_RIG} {rig}'s list of readers is not its last section, so a reader "
                          f"cannot be added at its end; move the list there")
     if public is not None:
-        if not _is_z85_key(public.decode("ascii", "replace")):
+        if not _is_z85_key(public.decode("ascii")):
             raise KeyRefused("the reader's public key is not a CURVE key (40 characters of Z85)")
         if public == rig_key.public:
             raise KeyRefused(
@@ -479,15 +479,24 @@ def make_reader_key(path: Path | str, *, rig: Path | str, name: str) -> ReaderKe
     return made
 
 
+def _ascii_key(value: bytes | str, what: str) -> bytes:
+    """`value` as ASCII bytes, or refused as no CURVE key: a stray character is never replaced
+    by `?`, which is itself a Z85 character (the re-review of 2026-12-06, N2)."""
+    try:
+        return value.encode("ascii") if isinstance(value, str) else value.decode(
+            "ascii").encode("ascii")
+    except (UnicodeEncodeError, UnicodeDecodeError):
+        raise KeyRefused(f"{what} is not a CURVE key (40 characters of Z85)") from None
+
+
 def make_reader_key_alone(path: Path | str, *, rig_public: bytes | str) -> ReaderKey:
     """**A reader's key made on the reader's own computer** (the review of 2026-12-06, M5): its
     keypair and the rig's public key `rig_public`, written to `path`, readable by its owner only.
     Nothing is listed: the rig lists the reader by its public key alone (`list_reader`), so the
     secret never leaves the computer it was made on. Refused if `rig_public` is no CURVE key, if
     `path` exists, or if it is inside a git checkout."""
-    if isinstance(rig_public, str):
-        rig_public = rig_public.encode("ascii", "replace")
-    if not _is_z85_key(rig_public.decode("ascii", "replace")):
+    rig_public = _ascii_key(rig_public, "the rig's public key")
+    if not _is_z85_key(rig_public.decode("ascii")):
         raise KeyRefused("the rig's public key is not a CURVE key (40 characters of Z85)")
     return _reader_file(path, rig_public)
 
@@ -495,8 +504,7 @@ def make_reader_key_alone(path: Path | str, *, rig_public: bytes | str) -> Reade
 def list_reader(rig: Path | str, *, name: str, public: bytes | str) -> Reader:
     """**The reader `name` listed in the rig's key file by its public key alone** (M5): a line
     added at the list's end. Refused, with nothing written, as `_listable` refuses."""
-    if isinstance(public, str):
-        public = public.encode("ascii", "replace")
+    public = _ascii_key(public, "the reader's public key")
     rig_file, _ = _listable(rig, name, public)
     _append(rig_file, name, public)
     return Reader(name=name, public=public)
@@ -636,13 +644,16 @@ class _Relay(threading.Thread):
     - `SNDHWM` `hwm`, `LINGER` 0, CURVE with the rig's secret, the ZAP domain enforced.
 
     Opens, uses and closes its two sockets on this thread alone, and ends when the context is
-    terminated (the proxy returns `ContextTerminated`). `bound` is set on every way out of its
+    terminated (the proxy returns `ContextTerminated`). **A relay that stops for any other
+    reason says so** (`say`; the re-review of 2026-12-06, R2), and every later line is counted
+    `dropped`, its PULL gone. `bound` is set on every way out of its
     start, `endpoint` what the PUB bound, `error` why it did not."""
 
-    def __init__(self, context, endpoint: str, inbound: str, hwm: int, secret: bytes) -> None:
+    def __init__(self, context, endpoint: str, inbound: str, hwm: int, secret: bytes,
+                 say=None) -> None:
         super().__init__(name="wlx-trial-stream-relay", daemon=True)
         self._context, self._endpoint, self._inbound = context, endpoint, inbound
-        self._hwm, self._secret = hwm, secret
+        self._hwm, self._secret, self._say = hwm, secret, say
         self.bound = threading.Event()
         self.endpoint: str | None = None
         self.error: BaseException | None = None
@@ -682,8 +693,10 @@ class _Relay(threading.Thread):
             zmq.proxy(pull, pub)
         except zmq.ContextTerminated:
             return
-        except zmq.ZMQError:
-            return
+        except Exception as error:  # noqa: BLE001 -- said; the stream then drops every line
+            _say_safely(self._say, (
+                f"trial stream: its relay stopped ({type(error).__name__}: {error}); every later "
+                f"line is dropped until wlx run or wlx taskd starts again"))
         finally:
             for sock in sockets:
                 sock.close(linger=0)
@@ -758,7 +771,7 @@ class ZmqTrialStream:
             self._gate = _Gate(self._ctx, allowed, self._counts, self.admissions, say)
             self._start(self._gate, "key gate")
             inbound = f"inproc://wlx-trial-stream-{self.publisher}"
-            self._relay = _Relay(self._ctx, endpoint, inbound, hwm, key.secret)
+            self._relay = _Relay(self._ctx, endpoint, inbound, hwm, key.secret, say)
             self._start(self._relay, f"PUB on {endpoint}")
             self.endpoint = self._relay.endpoint
             out = self._ctx.socket(zmq.PUSH)

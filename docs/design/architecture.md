@@ -1040,7 +1040,7 @@ change and says it on the feed, the change going through), never at load. XC-343
   secret, and never in the record. **It exposes** every trial's full
   line, the animal, the outcome and the fluid given among it, to each listed reader, and takes
   nothing back. **It never opens the command socket, and never unlocks it**: `--trial-stream`
-  binds one PUB (and its gate's REP on ZAP's in-process address), and `--link` stays loopback
+  binds one PUB (and, in-process alone, its gate's REP on ZAP's address and its relay's PULL), and `--link` stays loopback
   unless `--link-allow-remote`, whatever the stream binds.
 - **The screen** (taskd <-> `wlx-display`, since build E): **shared memory**, one region
   `/dev/shm/wlx-display` (ADR-0013, the fourth path beside ADR-0003's three): the layout in one of two
