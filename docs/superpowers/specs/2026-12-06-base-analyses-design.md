@@ -1,6 +1,7 @@
 # Base analyses: every task's own first look at a session (design, 2026-12-06)
 
-Status: **draft, awaiting the PI's approval.** The first of three projects the PI set out on 2026-12-06, in
+Status: **approved by the PI, 2026-12-06** ("Approve it", in the UI); the package is **`wl-xeval`** (his pick), its
+repository created under westerberg-lab-be and registered in wl-orchestrator on his "Yes, create it". The first of three projects the PI set out on 2026-12-06, in
 this order: the base analyses, then the integration gate, then the task builder. Written in wl-xcon's design
 folder until the new package exists; it moves there with its first commit.
 
@@ -16,7 +17,7 @@ gate, a task built in the builder enters wl-xtasks without the PI's review, so i
 ## Goals
 
 1. **Shared analysis blocks** in a new Python package. The PI chose "a new package, run after wl-preproc" and
-   Python. The name proposed is `wl-xanalysis`, beside wl-xcon, wl-xtasks and wl-xviz.
+   Python. Its name is `wl-xeval` (the PI, 2026-12-06), beside wl-xcon, wl-xtasks, wl-xviz and wl-xpreproc.
    - Blocks are modular and shared across tasks, as task parts are.
    - Each task picks the blocks it includes. The PI: "much like the task code itself, many of the base analyses
      can be built modularly and shared across tasks and tasks can select which base analyses it should
@@ -142,4 +143,4 @@ Calls made here (the PI may overrule):
 
 ## Open for the PI
 
-- The package name (`wl-xanalysis` proposed), and creating its GitHub repository.
+- Nothing open in the design. The pop-out's expectation values are proposed to him in the plan.
