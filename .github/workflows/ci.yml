@@ -344,39 +344,51 @@ jobs:
     # job fails or is skipped, all jobs that need it are skipped", workflow syntax,
     # `needs`, read 2026-11-21): the run reads red, never a green that swept nothing.
     #
-    # **The skip (Q3, the PI 2026-11-21: "All three unchanged").** A night is skipped
-    # only when our `main`, wl-xtasks' and wl-preproc's are all unchanged since the
-    # last fully passing nightly. The key names all three: `github.sha` (on `schedule`,
-    # "Last commit on default branch", events that trigger workflows, read 2026-11-21)
-    # and the two pins. `mutation-full-passed` saves it after a scheduled sweep whose
-    # every shard succeeded; `passed` looks it up, on `schedule` only, so a hand
+    # **The skip (Q3, the PI 2026-11-21: "All three unchanged"; by tree since 2026-12-06,
+    # "Nightly only if main changed").** A night is skipped only when a full sweep has
+    # already passed this exact tree of our `main` with the same wl-xtasks and wl-preproc
+    # heads. The key names all three: the TREE of the commit the run checked out
+    # (`git rev-parse HEAD^{tree}`; on `schedule` that is "Last commit on default branch",
+    # events that trigger workflows, read 2026-11-21), and the two pins. A tree, not a
+    # commit SHA: a merge commit whose files equal a branch tip that a hand dispatch
+    # already swept names the same tree, so the night after such a merge sweeps nothing
+    # twice. That holds only when the merge changed nothing the branch had not already
+    # swept: if `main` moved after the branch last took it in, the merge's tree differs
+    # from the tip's and the nightly sweeps it.
+    #
+    # **Where passes are found.** `mutation-full-passed` (below) is named by the key and
+    # runs after every shard of a scheduled OR dispatched sweep succeeded. `passed` asks
+    # the Actions API for it (`tools/sweep_passed.py`: runs of this workflow, schedule and
+    # dispatch, in the last 7 days, whose job of that name succeeded; `actions: read`, the
+    # job's token). A dispatch on a branch lives in that branch's cache scope, which the
+    # default branch cannot read, so a cache could not carry a branch's pass to the
+    # nightly; the API reads across refs. The lookup runs on `schedule` only, so a hand
     # dispatch always sweeps. Floating pip dependencies are not in the key (the design
     # §8 accepts it: a dispatch, and the next change to `main`, cover them).
     #
-    # **It fails closed.** `actions/cache/restore@v6` (its `restore/action.yml`, v6.1.0,
-    # read 2026-11-21; `using: node24`) with `lookup-only` "check[s] if a cache entry
-    # exists ... without downloading", and its `cache-hit` output is "a boolean value to
-    # indicate an exact match was found for the primary key". Its source
-    # (`src/restoreImpl.ts` at v6, read 2026-11-21) sets `cache-hit` only when an entry
-    # was found -- on a miss "`cache-hit` is intentionally not set" -- and on an error
-    # it marks the step failed without setting it. `continue-on-error: true` keeps that
-    # error from failing the plan ("Prevents a job from failing when a step fails",
-    # workflow syntax). So a miss, an error, an entry evicted ("not been accessed in
-    # over 7 days", dependency caching reference, read 2026-11-21), a skipped lookup
-    # (any dispatch) or any new SHA leaves `hit` empty or `false` -- "If an output
-    # evaluates to an empty string, the output is not set" (workflow syntax, job
-    # outputs) -- and `mutation-full` runs on anything but the string `'true'`. A
-    # scheduled run may read and write caches in the default branch's scope
-    # (`schedule` is among the triggers that "can create or overwrite caches in the
-    # default branch's scope", dependency caching reference, read 2026-11-21).
+    # **It fails closed.** Any error in the lookup (the API, a rate limit, a bad name)
+    # exits non-zero and writes no output (`continue-on-error: true` keeps that from
+    # failing the plan), leaving `hit` empty -- "If an output evaluates to an empty
+    # string, the output is not set" (workflow syntax, job outputs) -- and
+    # `mutation-full` runs on anything but the string `'true'`. That the API reports a
+    # job's evaluated `name:` (which carries the key) is UNVERIFIED until the first
+    # passing sweep after this change; until then a lookup finds nothing and every night
+    # sweeps, as before.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     outputs:
       preproc: ${{ steps.pins.outputs.preproc }}
       xtasks: ${{ steps.pins.outputs.xtasks }}
       key: ${{ steps.pins.outputs.key }}
-      hit: ${{ steps.passed.outputs.cache-hit }}
+      hit: ${{ steps.passed.outputs.hit }}
     steps:
+      - uses: actions/checkout@v7
+      - name: Name this run's tree
+        id: tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
       - name: Pin wl-preproc's and wl-xtasks' heads for every shard
         id: pins
         run: |
@@ -393,17 +405,18 @@ jobs:
           {
             echo "preproc=$preproc"
             echo "xtasks=$xtasks"
-            echo "key=mutation-full-passed-${{ github.sha }}-$preproc-$xtasks"
+            echo "key=mutation-full-passed-${{ steps.tree.outputs.tree }}-$preproc-$xtasks"
           } >> "$GITHUB_OUTPUT"
-      - name: Look up a full pass of these three SHAs (schedule only)
+      - name: Look up a full pass of this tree and these two heads (schedule only)
         id: passed
         if: github.event_name == 'schedule'
-        uses: actions/cache/restore@v6
         continue-on-error: true
-        with:
-          path: .mutation-full-passed
-          key: ${{ steps.pins.outputs.key }}
-          lookup-only: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if hit="$(python3 tools/sweep_passed.py "${{ github.repository }}" "${{ steps.tree.outputs.tree }}" "${{ steps.pins.outputs.preproc }}" "${{ steps.pins.outputs.xtasks }}")" && [ "$hit" = true ]; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+          fi
 
   mutation-full:
     # The full sweep -- every module in RETURNS, nothing left out by a diff -- split
@@ -583,9 +596,10 @@ jobs:
         run: python tools/mutation_gate.py --all --shard ${{ matrix.shard }}/36 --by-time
 
   mutation-full-passed:
-    # Saves the key `nightly-plan` looks up, after a scheduled sweep whose every shard
-    # succeeded, and only then: a key saved after a partial sweep would skip the next
-    # night on a tree nobody fully checked. `needs` both jobs (the key is the plan's
+    # Names, by its own `name:`, the tree and the two heads a sweep fully passed, and runs
+    # only then (scheduled or dispatched, since 2026-12-06): `nightly-plan` finds it through
+    # the Actions API (`tools/sweep_passed.py`). A name for a partial sweep would skip the
+    # next night on a tree nobody fully checked. `needs` both jobs (the key is the plan's
     # output); with no status function in `if`, GitHub applies `success()` as well ("A
     # default status check of `success()` is applied unless you include one of these
     # functions", expressions, read 2026-11-21), so a failed, cancelled or skipped
@@ -593,21 +607,16 @@ jobs:
     # job's `result` is `success` only when every one of its jobs succeeded is not
     # stated on the docs pages read (UNVERIFIED as documentation; `needs.<job_id>.result`
     # is one of `success`, `failure`, `cancelled` or `skipped`, contexts, read
-    # 2026-11-21). A dispatch never saves, so the skip is first exercised by the
-    # scheduled night after a fully passing nightly with nothing changed.
+    # 2026-11-21).
     #
-    # The entry holds the run id, for whoever wonders which run passed. A save that
-    # fails is only a warning (`actions/cache/save@v6`'s `src/saveImpl.ts` logs it and
-    # returns; `save/action.yml`, v6.1.0, `using: node24`, read 2026-11-21), so it never
-    # turns a passing sweep red; the cost is that the next quiet night sweeps anyway.
+    # A dispatch's pass counts too, so a branch swept before its merge is not swept again
+    # the night after it, when the merge's tree equals the swept tip's (`nightly-plan`).
+    # The job saves nothing now (a cache could not cross refs), so it cannot fail a green
+    # sweep; the cost of its absence is that the next quiet night sweeps anyway.
     needs: [nightly-plan, mutation-full]
-    if: github.event_name == 'schedule' && needs.mutation-full.result == 'success'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.mutation-full.result == 'success'
+    name: ${{ needs.nightly-plan.outputs.key }}
     runs-on: ubuntu-latest
     steps:
       - name: Record which run passed
-        run: echo "${{ github.run_id }}" > .mutation-full-passed
-      - name: Save the pass under the three SHAs' key
-        uses: actions/cache/save@v6
-        with:
-          path: .mutation-full-passed
-          key: ${{ needs.nightly-plan.outputs.key }}
+        run: echo "run ${{ github.run_id }} swept ${{ needs.nightly-plan.outputs.key }}"

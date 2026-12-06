@@ -145,7 +145,9 @@ is settled from his stated principles and told to him in one line; every merge w
   one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **6717 passed on
   `main`**; none skipped.
 - **CI**: each push sweeps the changed modules with mutants (`tools/mutation_gate.py`), the nightly all, in 36 shards,
-  12 at once (the PI, 2026-12-06: the org's 20-job limit was starved; a push cancels its branch's older run, a sweep is never cancelled), skipping a night on which our `main`, wl-preproc and wl-xtasks are unchanged since the last full pass.
+  12 at once (the PI, 2026-12-06: the org's 20-job limit was starved; a push cancels its branch's older run, a sweep is never cancelled), skipping a night when a full sweep (the nightly's or a branch's hand dispatch) has already passed the same
+  *tree* of `main` with the same wl-preproc and wl-xtasks heads (`nightly-plan`, found through the Actions API by
+  `tools/sweep_passed.py`; a merge equal to the swept branch tip counts, one after `main` moved on does not).
   A job of 15 functions or more builds one coverage map first, runs each mutant's mapped tests before the full suite
   (each quick catch confirmed unmutated) and one restored suite at its end; its tally, `SELECTION NOT INDEPENDENT`
   and `QUICK AND FULL DISAGREE` lists say how each verdict was reached (`tools/mutate.py --map`). A big branch runs

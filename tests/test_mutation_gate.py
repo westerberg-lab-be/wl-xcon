@@ -998,7 +998,7 @@ def test_every_nightly_shard_checks_out_the_neighbors_nightly_plan_pinned():
         ), repository
         assert plan["outputs"][name] == f"${{{{ steps.pins.outputs.{name} }}}}"
     (key_line,) = [line for line in pins["run"].splitlines() if "key=" in line]
-    assert "mutation-full-passed-${{ github.sha }}-" in key_line
+    assert "mutation-full-passed-${{ steps.tree.outputs.tree }}-" in key_line
     assert "$preproc" in key_line and "$xtasks" in key_line
     assert plan["outputs"]["key"] == "${{ steps.pins.outputs.key }}"
 
@@ -1015,7 +1015,7 @@ def _run_pins(tmp_path, heads: dict[str, str]) -> tuple[subprocess.CompletedProc
     for each repository in `heads` with what it is given, and nothing for any
     other URL."""
     script = _step(_jobs()["nightly-plan"], id="pins")["run"]
-    script = script.replace("${{ github.sha }}", "a" * 40)
+    script = script.replace("${{ steps.tree.outputs.tree }}", "a" * 40)
     assert "${{" not in script, script
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -1064,19 +1064,23 @@ def test_the_pins_step_outputs_both_heads_and_the_key_and_refuses_anything_else(
 def test_a_quiet_night_is_looked_up_on_a_schedule_only_and_fails_closed():
     """Looked up on `schedule` alone, so a hand dispatch always sweeps; and an
     error in the lookup is not a failed plan (`continue-on-error`) but an empty
-    `cache-hit`, which is not `'true'`, so the sweep runs."""
+    `hit`, which is not `'true'`, so the sweep runs. The key is the tree of the
+    checked-out commit, not its SHA (2026-12-06), so a merge equal to a swept
+    branch tip counts."""
     jobs = _jobs()
     plan = jobs["nightly-plan"]
     assert "github.event_name == 'schedule'" in plan["if"]
     assert "github.event_name == 'workflow_dispatch'" in plan["if"]
+    assert plan["permissions"] == {"actions": "read", "contents": "read"}
+    tree = _step(plan, id="tree")
+    assert "git rev-parse 'HEAD^{tree}'" in tree["run"]
     passed = _step(plan, id="passed")
-    assert passed["uses"] == "actions/cache/restore@v6"
     assert passed["continue-on-error"] is True
     assert passed["if"] == "github.event_name == 'schedule'"
-    assert passed["with"]["lookup-only"] is True
-    assert passed["with"]["key"] == "${{ steps.pins.outputs.key }}"
-    assert passed["with"]["path"] == _KEY
-    assert plan["outputs"]["hit"] == "${{ steps.passed.outputs.cache-hit }}"
+    assert passed["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert "tools/sweep_passed.py" in passed["run"]
+    assert "steps.tree.outputs.tree" in passed["run"]
+    assert plan["outputs"]["hit"] == "${{ steps.passed.outputs.hit }}"
 
     full = jobs["mutation-full"]
     assert "needs.nightly-plan.outputs.hit != 'true'" in full["if"]
@@ -1084,21 +1088,19 @@ def test_a_quiet_night_is_looked_up_on_a_schedule_only_and_fails_closed():
     assert "github.event_name == 'workflow_dispatch'" in full["if"]
 
 
-def test_the_pass_is_saved_only_after_every_shard_of_a_scheduled_sweep():
-    """A key saved after a partial sweep would skip the next night on a tree
-    nobody fully checked. The save needs every shard (`mutation-full`'s result)
-    and runs on `schedule` alone, at the key the lookup reads."""
+def test_the_pass_is_named_only_after_every_shard_of_a_scheduled_or_dispatched_sweep():
+    """A name for a partial sweep would skip the next night on a tree nobody fully
+    checked. The job needs every shard (`mutation-full`'s result), runs for a
+    dispatch as well as a night (a branch's pre-merge sweep is what the nightly
+    after its merge finds), and is named by the key the lookup searches for."""
     jobs = _jobs()
     saved = jobs["mutation-full-passed"]
     assert saved["needs"] == ["nightly-plan", "mutation-full"]
     assert "github.event_name == 'schedule'" in saved["if"]
+    assert "github.event_name == 'workflow_dispatch'" in saved["if"]
     assert "needs.mutation-full.result == 'success'" in saved["if"]
-    save = _step(saved, uses="actions/cache/save@v6")
-    assert save["with"]["key"] == "${{ needs.nightly-plan.outputs.key }}"
-    restore = _step(jobs["nightly-plan"], id="passed")
-    assert save["with"]["path"] == restore["with"]["path"] == _KEY
-    before = saved["steps"][: saved["steps"].index(save)]
-    assert any(_KEY in step.get("run", "") for step in before), before
+    assert saved["name"] == "${{ needs.nightly-plan.outputs.key }}"
+    assert _KEY not in str(saved)  # nothing is cached: a branch's cache cannot reach main's
 
 
 def test_pushes_cancel_their_predecessors_and_sweeps_are_never_cancelled():
