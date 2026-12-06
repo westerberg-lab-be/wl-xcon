@@ -12313,7 +12313,12 @@ def test_the_starting_values_show_labels_not_names(rig):
     page.fill(f'{shown} .cfgrow[data-setting="target_x"] input', "12")
     within = page.is_visible(f'{shown} .cfgrow[data-setting="target_x"] .beyond')
     # A percent's field shows the fraction x100, and sends the fraction, as the editor's does.
+    # Leaving the typed field (this click) is its `change`, which takes the pre-flight again for
+    # target_x 12: counted only once it has landed, or a loaded runner's late one answers the
+    # wait for the config's below (CI run 47629244490).
     page.click('label[for="t-runtime"]')
+    rig.wait_for(lambda: len(_checks(rig)) == before + 2)
+    typed = _checks(rig)[-1].values
     picking = len(_checks(rig))
     page.select_option("#config-sel", "gentle_start")
     rig.wait_for(lambda: len(_checks(rig)) == picking + 1)
@@ -12329,5 +12334,6 @@ def test_the_starting_values_show_labels_not_names(rig):
     assert stepped == ("0.55", True)
     assert _checks(rig)[before].values == {**STANDARD_VALUES, "fix_hold": 0.55}
     assert beyond == web.START_BEYOND and within is False
+    assert typed == {**STANDARD_VALUES, "fix_hold": 0.55, "target_x": 12}
     assert percent == "5"
     assert _checks(rig)[-1].values == {"fix_hold": 0.25, "fade_in_step": 0.05}
