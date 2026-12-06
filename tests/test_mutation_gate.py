@@ -976,11 +976,12 @@ def _needs(job: dict) -> list[str]:
     return [needs] if isinstance(needs, str) else list(needs)
 
 
-def test_the_mutation_jobs_are_capped_at_8_nightly_and_4_a_push():
+def test_the_mutation_jobs_are_capped_at_12_nightly_and_4_a_push():
     """The PI's cap (2026-11-21): the check "is holding up other repos on
-    occasion". The nightly's 36 jobs run 8 at a time, a push's 12 run 4."""
+    occasion". Raised to 12 by the PI on 2026-12-06 (20 jobs in progress org-wide,
+    19 of them ours). The sweep's 36 jobs run 12 at a time, a push's 12 run 4."""
     jobs = _jobs()
-    assert jobs["mutation-full"]["strategy"]["max-parallel"] == 8
+    assert jobs["mutation-full"]["strategy"]["max-parallel"] == 12
     assert jobs["mutation"]["strategy"]["max-parallel"] == 4
 
 
@@ -1100,12 +1101,18 @@ def test_the_pass_is_saved_only_after_every_shard_of_a_scheduled_sweep():
     assert any(_KEY in step.get("run", "") for step in before), before
 
 
-def test_scheduled_runs_queue_behind_each_other():
-    """A nightly still running when the next one fires: the second waits rather
-    than cancelling the first, and so sees the first's pass if it saved one."""
+def test_pushes_cancel_their_predecessors_and_sweeps_are_never_cancelled():
+    """The PI's decision of 2026-12-06: a new push cancels the branch's older run,
+    but a scheduled or dispatched sweep waits instead (an event-name group keeps a
+    push out of a dispatch's group, and false keeps the next nightly from killing
+    the last)."""
     concurrency = _workflow()["concurrency"]
-    assert concurrency["cancel-in-progress"] is False
-    assert "github.event_name == 'schedule'" in concurrency["group"]
+    assert concurrency["group"] == (
+        "${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}"
+    )
+    assert concurrency["cancel-in-progress"] == (
+        "${{ github.event_name == 'push' || github.event_name == 'pull_request' }}"
+    )
 
 
 def test_the_test_job_still_runs_every_night():
