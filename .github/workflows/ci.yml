@@ -106,13 +106,24 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        # Both ends of the supported range. The ceiling is PsychoPy's: 2026.2.3
-        # declares <3.13, so 3.13 cannot run the display layer. 3.13 stays in the
-        # matrix deliberately, testing the core -- schema, checks, encoder, runner,
+        # Both ends of the supported range, and the middle. The ceiling is PsychoPy's:
+        # 2026.2.3 declares <3.13, so 3.13 cannot run the display layer. 3.13 stays in
+        # the matrix deliberately, testing the core -- schema, checks, encoder, runner,
         # record -- which has no display dependency and must not acquire one. If a
         # 3.13 job ever fails on an import, something has leaked through
         # DisplayAdapter and that is worth failing over.
-        python: ["3.11", "3.12", "3.13"]
+        #
+        # **One Python on a branch's pushes** (the PI, 2026-12-06: less CI usage). A
+        # push to any branch but `main` runs the middle one, 3.12, alone; `main`'s
+        # pushes, the nightly, a dispatch and a pull request run all three, so a leak
+        # through DisplayAdapter is still caught at the latest by the pull request or
+        # the merge to `main`, not on every push of a branch. `jobs.<job_id>.strategy`
+        # may read the `github` context (contexts, "Context availability", read
+        # 2026-12-06) and `fromJSON` turns a string into an array (expressions, read
+        # 2026-12-06). That `a && b || c` returns `b` or `c` is not stated on that page
+        # (UNVERIFIED as documentation; this file's concurrency group used it from
+        # 2026-11-21 to 2026-12-06). `tests/test_mutation_gate.py` evaluates it per event.
+        python: ${{ fromJSON(github.event_name == 'push' && github.ref != 'refs/heads/main' && '["3.12"]' || '["3.11", "3.12", "3.13"]') }}
     steps:
       # Every job's actions run on Node.js 24 (XC-403, 2026-10-27): each one's `action.yml` at
       # these majors says `using: node24`, read that day; v4 and v5 said node20, which GitHub
