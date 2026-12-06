@@ -1684,6 +1684,9 @@ class Session:
     )
     #: The loop's own state, kept so a frame can still be built after it returns.
     _tally: Tally | None = field(init=False, default=None, repr=False)
+    #: **The scheduled stop `_ends` last saw, and the trials ended `animal_changed` in its run as it
+    #: first saw it** (the kiosk plan's Task 9): what a trial-count stop counts those from.
+    _stop_seen: tuple = field(init=False, default=(None, 0), repr=False)
     _scheduler: Scheduler | None = field(init=False, default=None, repr=False)
     _index: int = field(init=False, default=0, repr=False)
     #: The session's anchored wall clock, created with it: what `wall_now` reads when
@@ -5658,7 +5661,16 @@ class Session:
         *scheduled stop (...) set by NAME* -- when its clock time has come on the
         session's anchored clock, the target trial count has been reached, or
         `welfare`'s session fluid has reached it. `welfare` is read, never asked to
-        decide."""
+        decide.
+
+        **A kiosk lane's stops are its own** (the kiosk plan's Task 9; the PI's welfare
+        approval of 2026-12-06, item 5): each lane is a `Session`, so its clock, trial
+        count and fluid are its animal's, and cage-side `must_stop` holds no duration
+        bound. **A trial ended `animal_changed` is no trial toward a trial count**, which
+        counts for neither animal (the PI); one ended `left` is the animal's own and
+        counts. Those since the stop was set are taken off: `_ends` sees a new stop in the
+        pass that set it, before any trial, and keeps how many its run had ended so
+        (`_stop_seen`). A rig's trial never ends so, and its count is as it was."""
         wall = self.wall_now()
         stop = self.welfare.must_stop(wall)
         if stop:
@@ -5668,10 +5680,13 @@ class Session:
         if self.scheduled_stop is None:
             return False
         kind, target, by, said = self.scheduled_stop
+        changed = 0 if self._tally is None else self._tally.outcomes[Outcome.ANIMAL_CHANGED]
+        if self._stop_seen[0] is not self.scheduled_stop:
+            self._stop_seen = (self.scheduled_stop, changed)
         due = (
             wall >= target
             if kind == "clock"
-            else index >= target
+            else index - (changed - self._stop_seen[1]) >= target
             if kind == "trials"
             else self.welfare.session_total() >= target - FLUID_TOLERANCE_ML
         )
@@ -5771,7 +5786,23 @@ class Session:
         one it goes on to `wlx taskd`, which ends on it, records the return as not
         recorded, and leaves the animal stranded for its next start.
 
+        **A kiosk lane gives none** (the kiosk plan's Task 9; the PI's welfare review of
+        2026-12-06, item 6, as he changed it): a kiosk's manual reward names no animal --
+        it is given at the spout and charged to the animal seen drinking it, or recorded
+        unattributed (`kiosk.Kiosk.manual_reward`) -- so one reaching a lane's session by
+        any path is refused first, in every phase, nothing given. A rig's is as it was.
+
         Welfare-critical (`docs/design/architecture.md`): it delivers fluid."""
+        if self.spec.lane is not None:
+            self._refuse(
+                "reward",
+                by,
+                "a manual reward in a kiosk names no animal: it is given at the spout and "
+                "charged to the animal seen at the spout drinking it, or recorded "
+                "unattributed when the camera sees none or cannot tell which (the PI, "
+                "2026-12-06), never by an animal's lane; no reward was given",
+            )
+            return
         if self.phase == "running":
             if self.stopped_because:
                 self._refuse(

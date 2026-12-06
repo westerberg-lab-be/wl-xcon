@@ -157,8 +157,8 @@
       "path": "wl_xcon/taskd.py",
       "qualname": "Session._ends",
       "doc": "`Session._ends`",
-      "sha256": "e51fe3cbb3b31b3569105940992978eef5fa10974d9fbb761b1d2f3f25f8d2ef",
-      "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271"
+      "sha256": "2deb7646b6fe95cdf95789ae4e14b4b830bcd44a4d98028d33401d1a9d606f25",
+      "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271; and the PI, 2026-12-06, asked in the UI: kiosk welfare review item 5 approved as written (docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md §5.9, item 5: each animal's own stops by clock, trial count or fluid, per lane, with no duration bound cage-side; a trial ended animal_changed never counts toward a lane's trial-count stop and one ended left does, the controller's ruling from the PI's 'counts for neither'; built in the kiosk plan's Task 9)"
     },
     {
       "name": "taskd.Session._hold",
@@ -175,8 +175,8 @@
       "path": "wl_xcon/taskd.py",
       "qualname": "Session._manual_reward",
       "doc": "`Session._manual_reward`",
-      "sha256": "6095cecd0cf01cd2a90942d42a1e231dda91da641d9534bbb42a437d10c745b9",
-      "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271"
+      "sha256": "5b4b8c64d5085b010dd7abd291e5ca300bab964d7f122b4a55905190c1e85c05",
+      "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271; and the PI, 2026-12-06, asked in the UI: kiosk welfare review item 6, changed by the PI: charged to the animal seen at the spout, or unattributed (docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md §5.9, item 6: a kiosk's manual reward names no animal, so a kiosk lane's session gives none of its own, refused in every phase with nothing given; a rig's unchanged; built in the kiosk plan's Task 9)"
     },
     {
       "name": "taskd.OUTSIDE_A_RUN",

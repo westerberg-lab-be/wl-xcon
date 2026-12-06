@@ -45,6 +45,32 @@ opens once what refused it is mended. **What a kiosk opens lanes with is its ser
 service takes one, the feed a warning goes to; a kiosk without them refuses to open a lane rather
 than open one from nothing.
 
+**Each animal's controls** (the plan's Task 9, after the PI's welfare approval of 2026-12-06, items
+4, 5 and 6). A command for one animal is sent inside a `link.ToLane` naming it (`route`); a kiosk
+refuses one that names no animal (`service.Service._route`). **Its pause, resume and stop are the
+kiosk's** (`Lane.state`, with `lane_paused`, `lane_resumed` and `lane_stopped` rows), never its
+`Session`'s pause, which would hold every animal: a paused lane takes no turn and its arrivals are
+still `seen` rows; a stopped one ends its run there and takes none again this session. **Every other
+command goes to that lane's `Session`** at the boundary its run is parked at, so a setting is judged
+against that animal's own bounds (`Session.set`, item 4) and applies from its next trial, and a
+scheduled stop -- by clock, trial count or fluid -- is that lane's alone (`Session._ends`, item 5),
+with no duration bound cage-side. **An assignment edited mid-session** is proposed as a new version;
+a change to its settings alone is staged for the lane's next trial and the version recorded in the
+lane's `config.json`, so the animal's next kiosk session carries on from it (the controller's ruling
+for Tasks 9 and 14); a change to its task, plan, stage or run length is its next session's
+(`assignment_edit` says which). **`turn(animal)`** is one pass of a running lane's run, the one way a
+lane's trial runs: the plan's Task 10 turns the lane of the animal bound at each boundary; until it
+does, `step` turns none. A lane whose run ends -- its stop, its plan, a fault -- is stopped.
+
+**A manual reward names no animal** (the PI's item 6 as he changed it, 2026-12-06): it is given at the
+spout and charged to the animal the camera sees drinking it, or recorded unattributed, `received_by`
+empty and `basis` `unattributed`, when it sees none or cannot tell which (`received`), for the staff
+view to list; one addressed to a lane is refused, and a lane's `Session` gives none of its own.
+**No kiosk reward is a dose count charged as mL** (the controller's ruling on Task 8's concern 1):
+until a dose turns into mL through the pump's calibration record (the plan's Task 11), a manual
+reward (`manual_reward`) and a lane's trial reward (its `Session.rig`, `_Unpaid`) each raise
+`Unconverted` before anything is given or charged.
+
 **The lab day** (the plan's Call 7) is the local date in `Europe/Brussels` (`LAB_ZONE`), wl.works'
 own rule: it turns at local midnight, not every 24 h. `lab_day(wall)` is the day a wall instant
 falls on.
@@ -57,7 +83,9 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Callable, Generator
+import os
+import tempfile
+from collections.abc import Callable, Generator, Mapping
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
@@ -67,6 +95,7 @@ from zoneinfo import ZoneInfo
 from wl_xcon import assignment as _assignment
 from wl_xcon import codelog
 from wl_xcon import identity as _identity
+from wl_xcon import link as _link
 from wl_xcon import preflight as _preflight
 from wl_xcon import warnlist
 from wl_xcon.actor import Actor
@@ -76,7 +105,7 @@ from wl_xcon.assignment import KIOSK_DIRNAME
 from wl_xcon.cli import _load_bounds, _load_task
 from wl_xcon.record import _local
 from wl_xcon.run import longest_trial_frames
-from wl_xcon.taskd import RunSpec, Session
+from wl_xcon.taskd import RunSpec, Session, Turn
 
 #: **The lab day's zone** (the plan's Call 7): wl.works' own rule, the next local midnight in
 #: Brussels (its plan 16 spec §4.3, read at wl-works `5d974d84`, 2026-12-06).
@@ -97,10 +126,25 @@ KINDS = (
 DOSES = "doses"
 #: **The unit a kiosk reward is never in**: a rig's reward volume.
 MILLILITERS = "mL"
-#: **The trials of a lane's plain run** (its assignment naming no plan): a lane runs until the
-#: session ends or its own stops end it (the plan's Task 9), so this only bounds a run nothing
-#: else ends. Engineering default; it is a console setting with XC-639.
-PLAIN_TRIALS = 100_000
+#: **A lane's states** (`Lane.state`; the plan's Task 9): trials run, none run until it is resumed,
+#: or none run again this session.
+RUNNING, PAUSED, STOPPED = "running", "paused", "stopped"
+#: **Who received a dose** (`received`; the PI's item 6 as he changed it, 2026-12-06): the animal
+#: seen drinking it, or nobody it can be charged to.
+SEEN_DRINKING, UNATTRIBUTED = "seen_drinking", "unattributed"
+#: **Why no kiosk reward is given yet** (`Unconverted`): the controller's ruling on the plan's Task 8,
+#: concern 1, until its Task 11.
+UNCONVERTED = (
+    "a kiosk reward is a whole number of doses, and no dose turns into mL until the pump's "
+    "calibration record in the session snapshot converts it (the kiosk plan's Task 11): a dose count "
+    "is never charged as mL, so no reward was given and nothing was charged")
+
+
+class Unconverted(RuntimeError):
+    """**A kiosk reward refused, nothing given and nothing charged** (`UNCONVERTED`): raised by every
+    kiosk reward path -- a manual reward (`Kiosk.manual_reward`) and a lane's trial reward
+    (`_Unpaid`) -- before `Welfare.deliver`, as `welfare.Absent` refuses rather than quietly doing
+    nothing. The plan's Task 11 replaces each raise with the conversion."""
 
 
 def lab_day(wall: float) -> str:
@@ -156,18 +200,22 @@ class Settings:
 class Lane:
     """**One animal's lane** (the module docstring): its `session`, a `taskd.Session` in lane form,
     and its run's generator, `trials`, parked at a boundary (`Session.trials`); its `state`,
-    `"running"`, `"paused"` or `"stopped"` (the plan's Task 9); the trials it has run (`count`), the
+    `RUNNING`, `PAUSED` or `STOPPED` (the plan's Task 9); the trials it has run (`count`), the
     kiosk's number of its last (`last_index`), when it was last confirmed (`last_seen`), and when the
-    break it is on began (`break_began`), each `None` until there is one."""
+    break it is on began (`break_began`), each `None` until there is one; the index of the boundary
+    its run is parked at, the trial its next pass would run (`boundary`); and the assignment it runs
+    under, as its `config.json` records it (`assigned`, `assignment.recorded`'s map)."""
 
     animal: str
     session: Session
     trials: Generator
-    state: str = "running"
+    state: str = RUNNING
     count: int = 0
     last_index: int | None = None
     last_seen: float | None = None
     break_began: float | None = None
+    boundary: int = 0
+    assigned: dict | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -188,10 +236,12 @@ class LaneParts:
 
 
 class Inbox:
-    """**A lane's link** (`taskd.Session.link`): the commands routed to its animal (`queue`, the
-    plan's Task 9) drained at its boundaries, and nothing else. It keeps only the last frame its
-    session published (`latest`), since the page is the kiosk's, never waits, and has no marks, no
-    gaze and no refusals of its own."""
+    """**A lane's link** (`taskd.Session.link`), drained at its boundaries. Nothing the kiosk routes
+    waits here: `Kiosk.route` hands a lane's commands to its session at the boundary it is parked at
+    (the plan's Task 9), since one drained at its next pass would be staged after that pass applies
+    what is staged, and so apply a trial late. It keeps only the last frame its session published
+    (`latest`), since the page is the kiosk's, never waits, and has no marks, no gaze and no refusals
+    of its own."""
 
     refused: tuple = ()
     refused_dropped: int = 0
@@ -219,6 +269,22 @@ class Inbox:
 
     def gaze_into(self, buffer: bytearray) -> int:
         return 0
+
+
+class _Unpaid:
+    """**A lane's trial effects** (`run.Effects`, its `Session.rig`) until a dose turns into mL: its
+    marks strobed on the kiosk's card, its reward refused (`Unconverted`) before `Welfare.deliver`,
+    so no dose count is ever charged as mL. The plan's Task 10 routes a lane's reward to the kiosk's
+    charge, and its Task 11 converts it."""
+
+    def __init__(self, card) -> None:
+        self.card = card
+
+    def mark(self, code: int) -> None:
+        self.card.emit(code)
+
+    def reward(self, ref: str) -> None:
+        raise Unconverted(f"{ref!r}: {UNCONVERTED}")
 
 
 class _Wall:
@@ -387,6 +453,9 @@ class Kiosk:
                                     _assignment.recorded(held))
         except Exception as refused:  # noqa: BLE001 -- the welfare refusals among them
             raise _NoLane(f"its session could not be built: {refused}") from None
+        # **No dose count is charged as mL** (the controller's ruling on Task 8's concern 1): its
+        # trials' rewards refuse until Task 11 (`_Unpaid`), before its run starts.
+        session.rig = _Unpaid(session.card)
         torn = None
         try:
             went = _assignment.carried(self.root, animal, held, task)
@@ -412,16 +481,18 @@ class Kiosk:
             item for item in checked.items
             if item.name in named and item.name != _preflight.WARNINGS)
         session.open(how="kiosk")
-        run = RunSpec(task=str(task_path), trials=PLAIN_TRIALS, seed=parts.seed(), values=values,
+        # A plain run plays the assignment's own length (XC-639): a console setting.
+        run = RunSpec(task=str(task_path), trials=held.trials, seed=parts.seed(), values=values,
                       plan=held.plan, start_block=start_block)
         trials = session.trials(
             run, preflight_rows=_preflight.rows(checked, held.approved_by, held.acknowledged),
             by=held.approved_by, accepted=accepted)
         try:
-            next(trials)
+            boundary = next(trials)
         except Exception as refused:  # noqa: BLE001 -- the run's own backstop refusals
             raise _NoLane(f"its run did not start: {refused}") from None
-        lane = Lane(animal=animal, session=session, trials=trials, last_seen=at)
+        lane = Lane(animal=animal, session=session, trials=trials, last_seen=at,
+                    boundary=boundary, assigned=_assignment.recorded(held))
         return lane, {
             "animal": animal, "version": held.version, "task": held.task, "plan": held.plan,
             "approved_by": _actor_map(held.approved_by), "approved_at": held.approved_at,
@@ -455,12 +526,187 @@ class Kiosk:
                 # An arrival with no lane asks for one (the module docstring).
                 self.open_lane(animal, at)
 
+    def route(self, command: _link.ToLane) -> None:
+        """**A command for one animal's lane** (the module docstring; the plan's Task 9, items 4 and
+        5): `Pause`, `Resume` and `Stop` set the lane's state, each with its row, a stop ending its
+        run there; an `EditAssignment` proposes a new version of the animal's assignment (`_edit`);
+        every other command is handed to the lane's `Session` at the boundary its run is parked at,
+        which judges it as a rig's judges it, against the lane's own bounds, and stages it for the
+        lane's next trial. Refused (`link.CommandRefused`, with nothing done): a manual reward, which
+        names no animal here (item 6); an animal with no lane; and any command for a lane stopped
+        for the session."""
+        if self.ended:
+            raise RuntimeError(f"kiosk session {self.session_id} has ended; it routes nothing")
+        inner, animal = command.command, command.animal
+        by = getattr(inner, "by", None)
+        name = inner.name if isinstance(inner, _link.SetParameter) else inner.KIND
+
+        def refused(why: str) -> _link.CommandRefused:
+            return _link.CommandRefused(name, by, why)
+
+        if isinstance(inner, _link.ManualReward):
+            raise refused(
+                f"a manual reward in a kiosk names no animal: it is given at the spout and charged "
+                f"to the animal seen at the spout drinking it, or recorded unattributed when the "
+                f"camera sees none or cannot tell which (the PI, 2026-12-06), so one sent to "
+                f"{animal}'s lane is refused; no reward was given")
+        lane = self.lanes.get(animal)
+        if lane is None:
+            raise refused(f"{animal} has no lane in kiosk session {self.session_id}: a lane opens "
+                          f"as its animal is first confirmed, from its bounds and its approved "
+                          f"assignment; nothing was done")
+        if lane.state == STOPPED:
+            raise refused(f"{animal}'s lane is stopped for the rest of kiosk session "
+                          f"{self.session_id}; nothing was done")
+        at = self.wall()
+        if isinstance(inner, _link.Pause):
+            if lane.state == PAUSED:
+                raise refused(f"{animal}'s lane is paused already; nothing was done")
+            lane.state = PAUSED
+            self.log.row("lane_paused", at, animal=animal, by=_actor_map(by))
+        elif isinstance(inner, _link.Resume):
+            if lane.state != PAUSED:
+                raise refused(f"{animal}'s lane is not paused, so there is nothing to resume; "
+                              f"nothing was done")
+            lane.state = RUNNING
+            self.log.row("lane_resumed", at, animal=animal, by=_actor_map(by))
+        elif isinstance(inner, _link.Stop):
+            # The lane's run ends here, at the boundary it is parked at, with who stopped it: its
+            # `Session` takes the stop and one pass ends the run, with no trial.
+            self._stopped(lane, at, by, f"stopped by {by}")
+            lane.session._command(inner, lane.boundary)
+            try:
+                lane.trials.send(Turn.RUN)
+            except StopIteration:
+                return
+            raise RuntimeError(f"{animal}'s lane took its stop and its run did not end")
+        elif isinstance(inner, _link.EditAssignment):
+            self._edit(lane, inner, at, refused)
+        else:
+            lane.session._command(inner, lane.boundary)
+            lane.session.publish()
+
+    def _edit(self, lane: Lane, edit: _link.EditAssignment, at: float,
+              refused: Callable[[str], _link.CommandRefused]) -> None:
+        """**An assignment edited mid-session** (`route`): judged as `assignment.propose` judges it,
+        then -- when it changes the lane's settings alone -- its changed settings handed to the
+        lane's `Session` as one apply (`link.ApplyMany`), judged together and refused whole, staged
+        for its next trial; only then proposed, the lane's `config.json` recording the version it
+        now runs under (the controller's ruling for Tasks 9 and 14), and an `assignment_edit` row
+        saying it applies from the lane's next trial. A change to the run itself -- its task, plan,
+        stage or length -- or a setting taken away is its next session's: proposed, the lane
+        playing on under the version its `config.json` keeps. Refused whole, nothing proposed: an
+        edit of another animal's assignment, one `propose` refuses, one the lane refuses."""
+        animal, by = lane.animal, edit.by
+        if edit.animal != animal:
+            raise refused(f"an edit of {edit.animal}'s assignment was sent to {animal}'s lane; "
+                          f"nothing was proposed")
+        if not isinstance(edit.fields, Mapping):
+            raise refused("an assignment edit is a map of the fields it sets; nothing was proposed")
+        try:
+            new = _assignment.recorded(_assignment.proposed(self.subjects, animal, edit.fields, by))
+        except (_assignment.Refused, _assignment.Torn) as why:
+            raise refused(f"{animal}'s assignment is not edited: {why}; nothing was proposed") \
+                from None
+        runs = lane.assigned
+        changed = [field for field in _assignment.FIELDS if new[field] != runs[field]]
+        live = (set(changed) <= {"values"} and set(runs["values"]) <= set(new["values"]))
+        if live:
+            values = runs["values"]
+            changes = tuple(_link.SetParameter(name, value, by)
+                            for name, value in new["values"].items() if values.get(name) != value)
+            session = lane.session
+            heard = len(session.refusals) + session.refusals_dropped
+            if changes:
+                session._command(_link.ApplyMany(changes=changes, cid=f"assignment-v{new['version']}",
+                                                 by=by), lane.boundary)
+            if len(session.refusals) + session.refusals_dropped != heard:
+                raise refused(f"{animal}'s lane refused the edit's settings ({session.refusals[-1][2]}); "
+                              f"nothing was proposed")
+        held = _assignment.recorded(
+            _assignment.propose(self.subjects, animal, edit.fields, by, clock=self.wall))
+        if live:
+            _rerecord(lane.session.directory, held)
+            lane.assigned = held
+            lane.session.publish()
+        self.log.row("assignment_edit", at, animal=animal, by=_actor_map(by),
+                     version=held["version"], was=runs["version"], fields=changed,
+                     applies="next_trial" if live else "next_session")
+
+    def turn(self, animal: str) -> bool:
+        """**One pass of `animal`'s lane's run** (the module docstring): whether it took one. A lane
+        paused or stopped, or none, takes none. A run that ends at its pass -- its own scheduled stop,
+        its plan or its trials done -- stops the lane, saying why; one that raises -- a fault, a
+        reward refused (`Unconverted`) -- stops it too, and the exception goes on."""
+        if self.ended:
+            raise RuntimeError(f"kiosk session {self.session_id} has ended; no lane takes a turn")
+        lane = self.lanes.get(animal)
+        if lane is None or lane.state != RUNNING:
+            return False
+        try:
+            lane.boundary = lane.trials.send(Turn.RUN)
+        except StopIteration:
+            self._stopped(lane, self.wall(), None, lane.session.stopped_because)
+        except BaseException as fault:
+            self._stopped(lane, self.wall(), None, lane.session.stopped_because
+                          or f"{type(fault).__name__}: {fault}")
+            raise
+        return True
+
+    def _stopped(self, lane: Lane, at: float, by: Actor | None, why: str) -> None:
+        """The lane stopped for the session, with its row: who stopped it, if a person did, and why."""
+        lane.state = STOPPED
+        self.log.row("lane_stopped", at, animal=lane.animal,
+                     by=None if by is None else _actor_map(by), why=why)
+
+    def manual_reward(self, by: Actor) -> None:
+        """**A manual reward at the kiosk** (the PI's item 6 as he changed it, 2026-12-06): given at
+        the spout, whoever is there, and charged to the animal the camera sees drinking it, or
+        recorded unattributed when it sees none or cannot tell which (`received`). **Refused until a
+        dose turns into mL** (`Unconverted`): nothing is given, charged or strobed. The plan's Task 11
+        gives it."""
+        if self.ended:
+            raise RuntimeError(f"kiosk session {self.session_id} has ended; it gives no reward")
+        raise Unconverted(f"a manual reward is given at the spout and charged to the animal seen "
+                          f"drinking it, never to an animal it names; {UNCONVERTED}")
+
     def end(self, by: Actor) -> None:
         """**Write `closed`**, with who ended it, once. The service tells the box."""
         if self.ended:
             raise RuntimeError(f"kiosk session {self.session_id} has already ended")
         self.log.row("closed", self.wall(), by=_actor_map(by))
         self.ended = True
+
+
+def received(drank: _identity.Drank) -> tuple[str | None, str]:
+    """**Who received a dose, as identity answered for it** (the PI's item 6 as he changed it,
+    2026-12-06; the design §5.5): the animal seen drinking it, `SEEN_DRINKING`, a camera's or a staff
+    member's (its `source` says which); or nobody, `UNATTRIBUTED`, when none was seen or several
+    could not be told apart -- `received_by` empty, for the staff view to list. A manual reward is
+    charged to whoever this names, never to an animal it was addressed to."""
+    if drank.animal is None:
+        return None, UNATTRIBUTED
+    return drank.animal, SEEN_DRINKING
+
+
+def _rerecord(directory: Path, assigned: dict) -> None:
+    """**The assignment a lane now runs under, in its `config.json`** (`Kiosk._edit`; the controller's
+    ruling for Tasks 9 and 14): the one key `assignment.carried` reads, replaced, the file written
+    whole to a temporary file beside it and renamed over it, so a crash leaves the old one. The
+    session log's `assignment_edit` rows keep what it ran under before."""
+    path = directory / "config.json"
+    config = json.loads(path.read_text(encoding="utf-8"))
+    config[_assignment.CONFIG_KEY] = assigned
+    handle, temporary = tempfile.mkstemp(dir=directory, prefix=".config.json.")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(json.dumps(config, indent=2, sort_keys=True))
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 def _whole_doses(value: object) -> bool:
@@ -486,5 +732,6 @@ def _doses(bounds, bounds_path: Path) -> dict:
     return rewards
 
 
-__all__ = ["DOSES", "Inbox", "KINDS", "LAB_ZONE", "Kiosk", "Lane", "LaneParts", "PLAIN_TRIALS",
-           "SESSION_LOG", "SessionLog", "Settings", "lab_day"]
+__all__ = ["DOSES", "Inbox", "KINDS", "LAB_ZONE", "Kiosk", "Lane", "LaneParts", "PAUSED", "RUNNING",
+           "SEEN_DRINKING", "SESSION_LOG", "STOPPED", "SessionLog", "Settings", "UNATTRIBUTED",
+           "UNCONVERTED", "Unconverted", "lab_day", "received"]

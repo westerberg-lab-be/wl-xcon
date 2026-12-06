@@ -591,7 +591,12 @@ _UNRESUMED = "the session could not be resumed"
 #: The service's own commands: taken between runs, never handed to a run.
 _SERVICE_COMMANDS = (
     _link.OpenSession, _link.CheckRun, _link.StartRun, _link.EndSession, _link.ResumeSession,
+    _link.ToLane,
 )
+#: **Why a lane command is refused with no kiosk open** (the kiosk plan's Task 9): it names one
+#: animal's lane of a kiosk session, and a one-animal session has none.
+NO_KIOSK = ("no kiosk session is open, and a lane command is for one animal's lane of a kiosk "
+            "session; nothing was done")
 
 #: **The service's commands taken in any phase** (the console settings build's Task 8): never a
 #: run's, and never refused for a run in progress -- a new color is saved as its set's proposed
@@ -664,6 +669,9 @@ class _Routed:
                 # A new color is the service's in any phase, a run's never (the console settings
                 # build's Task 8): saved as its set's proposed file at this boundary, between trials.
                 service._define_color(command)
+            elif isinstance(command, _link.ToLane):
+                # A one-animal session's run has no lanes (the kiosk plan's Task 9).
+                service.session.refuse(command.KIND, command.by, NO_KIOSK)
             elif isinstance(command, _SERVICE_COMMANDS):
                 service.session.refuse(
                     command.KIND,
@@ -1081,14 +1089,33 @@ class Service:
                 self.closed = None
         elif isinstance(command, _link.EndSession):
             self._ended(command)
+        elif self.kiosk is not None and isinstance(command, _link.ToLane):
+            # **A command for one animal's lane** (the kiosk plan's Call 5 and Task 9; the PI's
+            # welfare approval of 2026-12-06, items 4 and 5): the kiosk routes it, or refuses it with
+            # nothing done.
+            try:
+                self.kiosk.route(command)
+            except _link.CommandRefused as refused:
+                self._refuse(refused.name, refused.by, refused.why)
+        elif self.kiosk is not None and isinstance(command, _link.ManualReward):
+            # **A manual reward is the kiosk's, naming no animal** (the PI's item 6 as he changed it,
+            # 2026-12-06): charged to the animal seen drinking it, or recorded unattributed; refused
+            # until a dose turns into mL (`kiosk.Unconverted`; the plan's Task 11), nothing given.
+            try:
+                self.kiosk.manual_reward(command.by)
+            except _kiosk.Unconverted as refused:
+                self._refuse("reward", command.by,
+                             f"a kiosk session is open ({self.kiosk.session_id}), and {refused}")
         elif self.kiosk is not None and not isinstance(command, _link.DefineColor):
-            # **A kiosk takes no command of one session's run** (the kiosk plan's Call 5): its lanes,
-            # each one animal's, open from their assignments (its Task 8) and take their commands
-            # from its Task 9 (`link.ToLane`); until then every such command is refused, nothing
-            # done. A resume too: no session is resumed beside a kiosk, as none opens beside it
+            # **A kiosk takes a command of one animal's run only naming the animal** (the kiosk
+            # plan's Call 5), inside a lane command (above): sent bare, it is refused, nothing done.
+            # A resume too: no session is resumed beside a kiosk, as none opens beside it
             # (`_open`). **A start or a check, saying where a lane's run comes from** (the design
             # §5.1 and §5.9, item 2): `_start` is never reached in a kiosk.
-            why = "it takes no command of one session's run"
+            why = ("a command for one animal's run must name the animal, inside a lane command "
+                   "(`lane`), and this one names none")
+            if isinstance(command, _link.ResumeSession):
+                why = "no session is resumed beside it"
             if isinstance(command, (_link.StartRun, _link.CheckRun)):
                 why = ("a lane starts only from its animal's approved assignment "
                        "(subjects/<animal>/kiosk.json), as its animal is first confirmed, never "
@@ -1116,6 +1143,9 @@ class Service:
                 self.closed = None
         elif isinstance(command, _link.DefineColor):
             self._define_color(command)
+        elif isinstance(command, _link.ToLane):
+            # With no kiosk open (above), a lane command has no lane (the kiosk plan's Task 9).
+            self._refuse(command.KIND, command.by, NO_KIOSK)
         elif self.session is not None:
             self.session.receive(command)
         elif isinstance(command, _link.ManualReward):

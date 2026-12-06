@@ -68,7 +68,9 @@ def test_an_assignment_round_trips_and_its_history_grows_one_row_per_change(subj
         at=STAMP, by=JAKE, version=1,
         what={"task": {"was": None, "now": "search.py"}, "plan": {"was": None, "now": "train"},
               "start_block": {"was": None, "now": "Warm"},
-              "values": {"was": None, "now": {"set_size": 6, "reward_correct": 0.15}}})]
+              "values": {"was": None, "now": {"set_size": 6, "reward_correct": 0.15}},
+              # A plain run's length, at its default until a person sets one (XC-639).
+              "trials": {"was": None, "now": assignment.PLAIN_TRIALS}})]
 
     approved = assignment.approve(subjects, ANIMAL, ["pump calibration"], TECH,
                                   clock=_clock(WALL + 60))
@@ -205,13 +207,21 @@ def test_a_proposal_is_refused_where_it_is_not_what_an_assignment_holds(subjects
     for fields in ({"plan": "train"}, {**FIRST, "colour": 1}, {**FIRST, "task": "x/search.py"},
                    {**FIRST, "task": "search"}, {**FIRST, "plan": None},
                    {**FIRST, "values": {"reward_correct": float("nan")}},
-                   {**FIRST, "values": {"reward_correct": object()}}):
+                   {**FIRST, "values": {"reward_correct": object()}},
+                   # A plain run's length (XC-639): a whole number of trials from 1.
+                   {**FIRST, "trials": 0}, {**FIRST, "trials": 2.0}, {**FIRST, "trials": True},
+                   {**FIRST, "trials": None}, {**FIRST, "trials": 2**63}):
         with pytest.raises(Refused):
             assignment.propose(subjects, ANIMAL, fields, JAKE)
+        with pytest.raises(Refused):
+            assignment.proposed(subjects, ANIMAL, fields, JAKE)
     assert not assignment.path(subjects, ANIMAL).exists()
     assert not (subjects / "zz99").exists()
+    dry = assignment.proposed(subjects, ANIMAL, {**FIRST, "values": {"steps": (1, 2)}}, JAKE)
+    assert not assignment.path(subjects, ANIMAL).exists()
     held = assignment.propose(subjects, ANIMAL, {**FIRST, "values": {"steps": (1, 2)}}, JAKE)
     assert held.values == {"steps": [1, 2]} == assignment.load(subjects, ANIMAL).values
+    assert dry == held and held.trials == assignment.PLAIN_TRIALS
 
 
 def test_another_animals_file_is_refused(subjects):

@@ -3507,13 +3507,21 @@ class Revert:
 @dataclass(frozen=True, slots=True)
 class ToLane:
     """**A command for one animal's lane of a kiosk session** (the kiosk plan's Call 5): `command`,
-    for `animal`'s lane alone. A kiosk takes a session command only inside one, naming its animal.
-    Wire kind `"lane"`; built here, its decoding and routing the plan's Task 9."""
+    for `animal`'s lane alone. A kiosk takes a session command only inside one, naming its animal
+    (`kiosk.Kiosk.route`, the plan's Task 9; the PI's welfare approval of 2026-12-06, items 4 and 5).
+    Wire kind `"lane"`: the animal and the command as its own kind's fields, decoded by its own
+    kind's rule (`_command_from`); one of `LANE_KINDS`, never another lane command or a command for
+    the service."""
 
     KIND: ClassVar[str] = "lane"
 
     animal: str
     command: "Command"
+
+    @property
+    def by(self) -> Actor:
+        """Who sent it: its command's sender, as every refusal of it names."""
+        return self.command.by
 
 
 @dataclass(frozen=True, slots=True)
@@ -3598,18 +3606,29 @@ Command = (
     | SetChoice
     | ApplyMany
     | Withdraw
+    | ToLane
     | DefineColor
     | Revert
     | Decline
 )
 
-#: **The kiosk's commands** (the kiosk plan's Task 7 interfaces), **not yet among what the link
+#: **The kiosk's commands** (the kiosk plan's Task 7 interfaces) **not yet among what the link
 #: accepts** (`Command`, which `_COMMAND_EXPOSURE` and a remote bind's refusal list): none has a wire
 #: form yet. Each joins `Command`, with its encoding, decoding and its line in `_COMMAND_EXPOSURE`,
-#: in the kiosk plan's task that routes it: `ToLane` its Task 9, `Enroll`, `AssertAnimal` and
-#: `EndAssertion` its Task 10, `EditAssignment` and `ApproveAssignment` its Tasks 8 and 9 (XC-636).
-#: A `Service` with a kiosk open refuses each, as every command of one session's run.
-KioskCommand = ToLane | Enroll | AssertAnimal | EndAssertion | EditAssignment | ApproveAssignment
+#: in the kiosk plan's task that routes it (XC-636): `Enroll`, `AssertAnimal` and `EndAssertion` its
+#: Task 10; `EditAssignment`, which its Task 9 routes inside a `ToLane` from a `Service`'s own link
+#: (`kiosk.Kiosk.route`), and `ApproveAssignment`, with the kiosk's page (its Task 18). `ToLane`
+#: joined `Command` with its Task 9.
+KioskCommand = Enroll | AssertAnimal | EndAssertion | EditAssignment | ApproveAssignment
+
+#: **What a lane command may carry** (`ToLane`; the kiosk plan's Task 9): the kinds of one session's
+#: run, by their wire names. Never another lane command, nor a command for the service -- an open, a
+#: check, a start, an end, a resume of a session, a color's definition -- which names no lane.
+LANE_KINDS = frozenset({
+    "set", "stop", "pause", "resume", "mark", "schedule", "cancel", "reward", "clear", "drum",
+    "training", "shaping", "next_block", "back_block", "decline", "hand_back", "range", "form",
+    "color", "choice", "apply_many", "withdraw", "revert",
+})
 
 #: The kinds of scheduled stop, in the order a person is offered them.
 SCHEDULE_KINDS = ("clock", "trials", "fluid")
@@ -3807,6 +3826,10 @@ def _encode_command(command: Command) -> bytes:
                    "changes": [_change_fields(change) for change in command.changes]}
     elif isinstance(command, Withdraw):
         payload = {"kind": "withdraw", "by": actors.to_map(command.by), "cid": command.cid}
+    elif isinstance(command, ToLane):
+        # The kiosk plan's Task 9: the animal, and the command as its own kind's fields.
+        payload = {"kind": ToLane.KIND, "animal": command.animal,
+                   "command": msgpack.unpackb(_encode_command(command.command), raw=False)}
     else:
         raise TypeError(f"no wire encoding for {command!r}")
     return msgpack.packb(payload, use_bin_type=True)
@@ -4540,7 +4563,28 @@ def _command_from(data: dict) -> Command:
     if kind == Withdraw.KIND:
         by = _actor(data.get("by"), kind)
         return Withdraw(cid=_named_cid(data, kind, by), by=by)
+    if kind == ToLane.KIND:
+        return _lane(data)
     raise ValueError(f"unknown command kind on the wire: {_quoted(kind)}")
+
+
+def _lane(data: dict) -> ToLane:
+    """**A lane command, every field checked** (`ToLane`; the kiosk plan's Task 9): its animal, an
+    animal ID, and its command, a map of one of `LANE_KINDS`, decoded by its own kind's rule. Refused
+    otherwise (`CommandRefused`), naming the lane command and whoever its command says sent it."""
+    inner = data.get("command")
+    by = _sender(inner.get("by")) if isinstance(inner, dict) else None
+    animal = data.get("animal")
+    if not isinstance(animal, str) or not is_id(animal):
+        raise CommandRefused(ToLane.KIND, by, (
+            f"a lane command names its animal by its ID (1 to 8 lowercase letters or digits), and "
+            f"{_quoted(animal)} is not one, so it is refused"))
+    if not isinstance(inner, dict) or inner.get("kind") not in LANE_KINDS:
+        what = _quoted(inner.get("kind") if isinstance(inner, dict) else inner)
+        raise CommandRefused(ToLane.KIND, by, (
+            f"a lane command carries a command for one animal's run, and {what} is not one -- "
+            f"never another lane command, nor one for the service -- so it is refused"))
+    return ToLane(animal=animal, command=_command_from(inner))
 
 
 #: **The most animals a kiosk block names**, enrolled or on its roster: a bound on one packet's
@@ -4874,6 +4918,7 @@ _COMMAND_EXPOSURE = {
     "start": ("taskd", "start a run, acknowledging its unknown pre-flight items"),
     "end": ("taskd", "end a session, recording the animal's return time"),
     "resume_session": ("taskd", "resume a stranded session"),
+    "lane": ("taskd", "send one animal's lane of a kiosk session a command for its run"),
     "define_color": ("taskd", "write a new color as a color set's proposed file, in the stimuli folder beside its tasks folder"),
 }
 

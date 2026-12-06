@@ -8,7 +8,7 @@ a shape chosen to move to wl.works later:
     {"schema": 1, "animal": "<id>", "current": {...}, "history": [...]}
 
 `current` is the assignment as it stands (`recorded`'s map: `task`, `plan`, `start_block`,
-`values`, `acknowledged`, `approved_by`, `approved_at`, `version`), and `history` one row per
+`values`, `trials`, `acknowledged`, `approved_by`, `approved_at`, `version`), and `history` one row per
 change (`Change`): when, who, the version it left, and each changed field's `was` and `now`, as the
 file holds them (an actor as `actor.to_map`'s map, the acknowledged items as a list). The file is
 written whole to a temporary file beside it and renamed over it, so a crash leaves the old one.
@@ -25,6 +25,12 @@ judges a value against the animal's bounds; a lane's `Session` does that as it d
 to its value, in the task's own units, a reward in mL among them. JSON-normalized as written (a
 tuple becomes a list), and refused where JSON cannot hold it exactly (`nan`, `inf`).
 
+**And a plain run's length** (`trials`, XC-639; the kiosk plan's Task 9): the trials a lane whose
+assignment names no plan plays, as a console's start gives a rig's run its trials (`RunSpec.trials`;
+the PI, 2026-11-07: every task number is a console setting). A whole number from 1, and
+`PLAIN_TRIALS` until a person sets one, an engineering default: so many that only the session's end
+or the lane's own stops end the run. A planned run's lengths are its plan's.
+
 **A file that cannot be read is refused** (`Torn`), naming its path: never read as no assignment,
 so a lane cannot open from nothing, and never written over, so what was there can be mended by
 hand.
@@ -32,10 +38,13 @@ hand.
 **Carrying over** (`carried`): a lane goes on where the animal's last kiosk session left it, read
 with `taskd.went_on` as a resumed run is, while the assignment is the one that record ran under;
 from the assignment as it now stands otherwise. Approving again changes no task, stage or setting,
-so it carries; a proposal is a new version, so it does not.
+so it carries; a proposal is a new version, so it does not -- **unless its lane took it mid-session**:
+a kiosk lane whose settings alone were edited records the new version in its `config.json` as it
+takes them (`kiosk.Kiosk.route`; the kiosk plan's Task 9), so its next session carries on from it.
 
-Standard library only but for the rig's own `actor`, `animals`, `record`, `resume` and `taskd`. It
-runs at the console's request and at a lane's open, never in a trial's frames.
+Standard library only but for the rig's own `actor`, `animals`, `link` (the wire's bound on a
+trial count), `record`, `resume` and `taskd`. It runs at the console's request and at a lane's open,
+never in a trial's frames.
 """
 
 from __future__ import annotations
@@ -55,6 +64,7 @@ from wl_xcon import actor as actors
 from wl_xcon import resume
 from wl_xcon.actor import Actor, Box, Member
 from wl_xcon.animals import is_id
+from wl_xcon.link import TRIALS_LIMIT
 from wl_xcon.record import CONTROLS, RUNS, XCON_DIRNAME
 
 if TYPE_CHECKING:
@@ -71,14 +81,19 @@ CONFIG_KEY = "assignment"
 #: **The kiosk session's shared folder**, `<session_id>/kiosk/` (the design §5.7; the plan's Call
 #: 6): what tells a kiosk session's folder from a rig's, whose record is `<session_id>/xcon/`.
 KIOSK_DIRNAME = "kiosk"
-#: What a proposal may set: the task file, the plan, the stage it starts at, and the settings.
-FIELDS = ("task", "plan", "start_block", "values")
+#: What a proposal may set: the task file, the plan, the stage it starts at, the settings, and a plain
+#: run's length.
+FIELDS = ("task", "plan", "start_block", "values", "trials")
+#: **A plain run's length until a person sets one** (XC-639): engineering default, unmeasured, and a
+#: console setting (`trials`), so many trials that only the session's end or the lane's own stops
+#: (the kiosk plan's Task 9) end its run.
+PLAIN_TRIALS = 100_000
 #: What says where a lane goes, and so whether a record ran under the assignment (`carried`).
 _CARRIES = ("version", *FIELDS)
 #: `current`'s keys, in the order `recorded` gives them.
 _CURRENT = (*FIELDS, "acknowledged", "approved_by", "approved_at", "version")
 #: The fields as they stand before an animal's first proposal, so its row names each one it sets.
-_NOTHING = {"task": None, "plan": None, "start_block": None, "values": None,
+_NOTHING = {"task": None, "plan": None, "start_block": None, "values": None, "trials": None,
             "acknowledged": [], "approved_by": None, "approved_at": None}
 
 
@@ -96,8 +111,8 @@ class Assignment:
     """**An animal's standing assignment** as it stands: its task file (one file name ending
     `.py`, as a rig's start names one), the plan it plays and the stage it starts at (`None`, the
     plain run or the first stage), its settings, the pre-flight items acknowledged at its approval,
-    who approved it and when (`None` until a person does), and its version, from 1, one more at each
-    proposal."""
+    who approved it and when (`None` until a person does), its version, from 1, one more at each
+    proposal, and a plain run's length (`trials`; the module docstring)."""
 
     animal: str
     task: str
@@ -108,6 +123,7 @@ class Assignment:
     approved_by: Actor | None
     approved_at: str | None
     version: int
+    trials: int = PLAIN_TRIALS
 
     @property
     def approved(self) -> bool:
@@ -143,6 +159,7 @@ def recorded(assignment: Assignment) -> dict:
         "plan": assignment.plan,
         "start_block": assignment.start_block,
         "values": assignment.values,
+        "trials": assignment.trials,
         "acknowledged": list(assignment.acknowledged),
         "approved_by": actors.to_map_or_none(assignment.approved_by),
         "approved_at": assignment.approved_at,
@@ -171,6 +188,20 @@ def propose(subjects: Path, animal: str, fields: Mapping, by: Actor, *,
     `task`). Its acknowledgements and approval are cleared: they were another version's. Refused:
     anyone but a person, a field that is not one of `FIELDS` or not of its kind, a stage without a
     plan, an animal with no folder under `subjects`, and a proposal that changes nothing."""
+    file, read, was, now = _proposal(subjects, animal, fields, by)
+    return _write(file, animal, read, was, now, by, clock)
+
+
+def proposed(subjects: Path, animal: str, fields: Mapping, by: Actor) -> Assignment:
+    """**What `propose` would write, written nowhere**: the new version, refused as `propose` refuses
+    it, so a caller may judge it before it is proposed (a kiosk lane's edit, `kiosk.Kiosk.route`)."""
+    _, _, _, now = _proposal(subjects, animal, fields, by)
+    return _assignment(now, animal)
+
+
+def _proposal(subjects: Path, animal: str, fields: Mapping, by: Actor) -> tuple:
+    """`propose`'s file, what it read, the assignment as it was and as it would be; `Refused` as
+    `propose` says."""
     _person(by)
     file = path(subjects, animal)
     if not file.parent.is_dir():
@@ -185,7 +216,7 @@ def propose(subjects: Path, animal: str, fields: Mapping, by: Actor, *,
     was = _NOTHING if read is None else recorded(read[0])
     merged = {name: was[name] for name in FIELDS}
     if read is None:
-        merged["values"] = {}
+        merged["values"], merged["trials"] = {}, PLAIN_TRIALS
     merged.update(fields)
     _fields(merged)
     merged["values"] = _settings(merged["values"])
@@ -194,7 +225,7 @@ def propose(subjects: Path, animal: str, fields: Mapping, by: Actor, *,
                       f"{read[0].version} as proposed")
     now = {**merged, "acknowledged": [], "approved_by": None, "approved_at": None,
            "version": 1 if read is None else read[0].version + 1}
-    return _write(file, animal, read, was, now, by, clock)
+    return file, read, was, now
 
 
 def approve(subjects: Path, animal: str, acknowledged: Collection[str], by: Actor, *,
@@ -299,7 +330,7 @@ def _person(by: object) -> None:
 
 
 def _fields(fields: dict) -> None:
-    task, plan, start_block, values = (fields[name] for name in FIELDS)
+    task, plan, start_block, values, trials = (fields[name] for name in FIELDS)
     if (not isinstance(task, str) or not task.endswith(".py") or "/" in task or "\\" in task
             or task.startswith(".") or len(task) > actors.TEXT_LIMIT):
         raise Refused(f"an assignment's task is one task file's name ending .py, and {task!r} "
@@ -312,6 +343,9 @@ def _fields(fields: dict) -> None:
         raise Refused("an assignment's stage is a stage of its plan, and it names no plan")
     if not isinstance(values, dict) or not all(isinstance(name, str) for name in values):
         raise Refused("an assignment's settings are a map of each setting's name to its value")
+    if not isinstance(trials, int) or isinstance(trials, bool) or not 1 <= trials <= TRIALS_LIMIT:
+        raise Refused(f"an assignment's plain run is a whole number of trials from 1 to "
+                      f"{TRIALS_LIMIT}, and {trials!r} is not one")
 
 
 def _settings(values: dict) -> dict:
@@ -406,7 +440,7 @@ def _assignment(data: object, animal: str) -> Assignment:
     _finite(data["values"])
     return Assignment(
         animal=animal, task=data["task"], plan=data["plan"], start_block=data["start_block"],
-        values=data["values"], acknowledged=tuple(acknowledged),
+        values=data["values"], trials=data["trials"], acknowledged=tuple(acknowledged),
         approved_by=None if data["approved_by"] is None else actors.from_map(data["approved_by"]),
         approved_at=approved_at, version=version)
 
