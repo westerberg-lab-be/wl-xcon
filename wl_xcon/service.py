@@ -98,7 +98,7 @@ import uuid
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
-from typing import TypeVar
+from typing import NoReturn, TypeVar
 
 from wl_xcon import animals as _names
 from wl_xcon import cli as _cli
@@ -158,6 +158,20 @@ FRAMEWORK_CODES = ("HEAD_FIXED", "HEAD_RELEASED", "PARAM_CHANGED", "RUN_START", 
 #: a kiosk's open (the kiosk plan's Task 7), refused there naming the ask while no allocation gives
 #: it (`codes.UNNUMBERED`); a rig session never strobes it and is never asked for it.
 KIOSK_CODES = ("RESPONSE_TOUCH",)
+
+#: **What the kiosk's entry points wait for** (the kiosk plan's Task 5): `wlx taskd --kiosk` and
+#: `wlx demo --kiosk` exist and refuse, naming it (`refuse_kiosk`), rather than serving a rig
+#: session or a one-animal demo in its place. The plan's Task 7 replaces `wlx taskd --kiosk`'s
+#: refusal with the kiosk session; its Task 13, `wlx demo --kiosk`'s with the demo-mode kiosk.
+KIOSK_WAITS_FOR = "the kiosk session, plan Task 7, after the PI's welfare approval (Task 6)"
+
+
+def refuse_kiosk(command: str, then: str | None = None) -> NoReturn:
+    """**`command` is not built: refused, naming what it waits for** (`KIOSK_WAITS_FOR`, and
+    `then`, what it waits for after that), before anything is loaded, bound or made."""
+    after = "" if then is None else f", then {then}"
+    raise SystemExit(f"refused: {command} is not built yet: it waits for {KIOSK_WAITS_FOR}"
+                     f"{after}. Nothing was loaded or made")
 
 #: **The four bounds of a real sync box's exchanges** (XC-460; the sync box client's design §5):
 #: each as `(flag, args name, syncbox.Http's keyword, default, unit)`. Each default is an
@@ -2680,7 +2694,10 @@ def run(args) -> int:
     shared, for its life** (`RIG_LOCK`; demo mode's Task 10), taken once its refusals are past and
     before its link binds; while `wlx demo` holds it, it says so and waits for the demo to end.
     **The sync box's flags are refused first where they make no sense** (`_sync_refused`; XC-460):
-    any beside `--demo`, a real box without its token file, and the rest."""
+    any beside `--demo`, a real box without its token file, and the rest. **`--kiosk` is refused
+    first**, naming what it waits for (`refuse_kiosk`)."""
+    if args.kiosk:
+        refuse_kiosk("wlx taskd --kiosk")
     rig = _load_rig(args.rig)
     allocation = _load_allocation(args.allocation)
     demo = args.demo

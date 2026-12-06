@@ -1,6 +1,6 @@
 # One kiosk session, several animals (design, 2026-12-06)
 
-- **Status:** approved by the PI, 2026-12-06 ("Approve, write the plan", in the UI).
+- **Status:** approved by the PI, 2026-12-06 ("Approve, write the plan", in the UI). Welfare review (§5.9, plan Task 6) answered by the PI in the UI, 2026-12-06: items 1-5, 7, 8 and 10 approved as written; 6 changed; 9 and 11 join the welfare list; 12 is a dose count.
 - **Extends:** S13 (`2026-08-31-S13-kiosk-design.md`). S13 §2-§4 stand: no out-of-cage clock (`CAGE_SIDE`), one welfare module, wl.works polls and alerts. This design answers S13 §5 (recording) for a group cage.
 - **Hardware:** `wl-touchtrain` owns it (camera, touch panel, reduced sync module, `wl-juicer` dose and witness lines). Until it exists, everything here runs on simulated inputs.
 
@@ -190,7 +190,7 @@ Each lane keeps the scheduled stops `_ends` already offers (by clock, trial coun
 - **The note is versioned.** wl-xcon refuses a bridge whose protocol version it does not know.
 - **Every word's send instant** is already logged by `codelog.Timed`, allocation-free. It must be stamped on the clock evdev reports touches in, or that clock's reading must be logged beside it, so the offline host-to-recorder fit can place touches. Agreed with `wl-touchtrain` 2026-12-06: both sides use `CLOCK_MONOTONIC`. wl-xcon sets the touch device's evdev clock with `EVIOCSCLOCKID(CLOCK_MONOTONIC)` and logs each word's monotonic send instant beside its anchored wall-clock stamp.
 - **The dose command** goes through `Welfare.deliver` before the bridge sends `dose(k)`, as the pump does today. The bridge's dose path is the kiosk's `Pump` form and is welfare-listed (§5.9).
-- **Volume per dose** (agreed with `wl-touchtrain` 2026-12-06, from its reading of wl-juicer's spec §2.2.1 and §9): a dose's volume is revolutions per dose (a wl-juicer DIP setting it announces on the witness line) × a gravimetric µL per revolution calibrated per fluid and tube batch, nominally 50 µL, drifting down with tube wear. Both come from the session snapshot's calibration record, never the bridge, which carries counts only. `wl-touchtrain` suggests a kiosk reward be set as a whole number of doses, its volume derived as k × the calibrated µL; how a kiosk reward and its ceiling are expressed is a welfare question for the PI (plan Task 6).
+- **Volume per dose** (agreed with `wl-touchtrain` 2026-12-06, from its reading of wl-juicer's spec §2.2.1 and §9): a dose's volume is revolutions per dose (a wl-juicer DIP setting it announces on the witness line) × a gravimetric µL per revolution calibrated per fluid and tube batch, nominally 50 µL, drifting down with tube wear. Both come from the session snapshot's calibration record, never the bridge, which carries counts only. `wl-touchtrain` suggests a kiosk reward be set as a whole number of doses, its volume derived as k × the calibrated µL; **Ruled by the PI 2026-12-06 (§5.9 item 12):** a kiosk reward setting is a whole number of doses, with its volume in mL shown beside it from the calibration record.
 - **Heartbeat and session state:** the service sends the heartbeat and session-open state that drive the cage's status light, from outside the trial loop. Proposed period 250 ms and timeout 1 s, to be confirmed in `wl-touchtrain`'s firmware plan. If heartbeats stop for the timeout, the MCU drops the dose enable and sends no dose until a fresh session-open; doses already queued in `wl-juicer` may complete and are witnessed.
 - **A failed or unacknowledged write** is a fault (§5.6). The kiosk pauses; it never carries on silently.
 - **The scale-sample stream** (the drip catch) is logged in the session log as evidence of water received at the cage, per lab day.
@@ -301,11 +301,15 @@ These are listed for the PI's review as numbered items when the plan exists. Non
 3. **`_unended`, `_close_stranded` and `stranded.py`:** the open-without-close signal for cage-side sessions, and resuming rather than closing.
 4. **`link._setting` and `taskd.Session.set`:** edits addressed to a lane, checked against that lane's bounds.
 5. **`taskd.Session._ends`:** per lane, with per-lane pause and stop.
-6. **`taskd.Session._manual_reward`:** a manual reward names its animal.
+6. **`taskd.Session._manual_reward`:** ~~a manual reward names its animal~~. **Changed by the PI 2026-12-06:** a manual reward is charged to whichever animal the camera sees at the spout, not to a named target. When the camera sees none, or cannot tell which, the dose is still given and is recorded unattributed (`received_by` empty, `basis` `unattributed`), and the staff view lists it so someone can assign it later.
 7. **The wire's refusal of `cage_side`** (`link.py`), lifted for the kiosk only.
 8. **`welfare.py`:** the `earned_by` / `received_by` / `basis` attribution, and daily figures that reset at the lab day.
-9. **The bridge's dose path** (§5.4a): the kiosk's `Pump` form, sending `dose(k)` only after `Welfare.deliver`.
+9. **The bridge's dose path** (§5.4a): the kiosk's `Pump` form, sending `dose(k)` only after `Welfare.deliver`. **Joins the welfare list** (PI 2026-12-06).
 10. **Staff-asserted identity crediting doses** (§5.3, D17).
+11. **`kiosk.bind` and `kiosk.Kiosk.charge`:** no reward without exactly one bound animal, and a dose charged only to the bound lane's `Welfare`. **Join the welfare list** (PI 2026-12-06).
+12. **A kiosk reward is a whole number of doses** (§5.4a), its mL shown from the calibration record (PI 2026-12-06).
+
+Item 7's `link._command_from` stays off the list (PI 2026-12-06). Items 9 and 11 enter `tests/welfare_manifest.json` in the commits that create them, each naming this approval.
 
 ## 6. Constraints
 

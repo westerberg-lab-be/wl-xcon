@@ -1823,6 +1823,12 @@ def main(argv: list[str] | None = None) -> int:
         help="seconds between tries (default 1, as wl-sync's MATLAB client; unmeasured)",
     )
     service_parser.add_argument(
+        "--kiosk", action="store_true",
+        help="serve a kiosk: one home-cage session in which several face-identified animals each "
+        "run their own task (the kiosk design, 2026-12-06). Not built yet: refused, naming what it "
+        "waits for, before anything is loaded",
+    )
+    service_parser.add_argument(
         "--link", required=True, metavar="PUB,REP[,MARK[,GAZE]]",
         help="the endpoints this service binds, as `wlx run --link` takes them; `wlx "
         "serve --link` takes the same value. Loopback only unless --link-allow-remote. The "
@@ -1913,6 +1919,12 @@ def main(argv: list[str] | None = None) -> int:
         "(refused at the start if it does); without it the demo leaves nothing behind",
     )
     demo_parser.add_argument(
+        "--kiosk", nargs="+", default=None, metavar="ANIMAL",
+        help="a demo kiosk: these animals at one screen, the keys choosing who is there and the "
+        "mouse as the touch panel. Not built yet: refused, naming what it waits for, before "
+        "anything starts",
+    )
+    demo_parser.add_argument(
         "--no-browser", action="store_true",
         help="print the demo screen's address rather than opening the default browser on it",
     )
@@ -1920,6 +1932,12 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "demo":
+        if args.kiosk is not None:
+            # Refused before the demo starts anything (the kiosk plan's Task 5): its Task 13 builds
+            # the demo-mode kiosk on the kiosk session.
+            from wl_xcon import service as _service
+
+            _service.refuse_kiosk("wlx demo --kiosk", "the demo-mode kiosk, plan Task 13")
         # Imported here, as `serve` and `taskd` are: no other subcommand starts children.
         from wl_xcon import demo as _demo
 

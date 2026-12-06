@@ -329,6 +329,8 @@ items, not files), and records his answer by name and date in the design's statu
 
 **Done when** his approval is recorded by name. No task after this one starts before.
 
+**Answered by the PI in the UI, 2026-12-06** (the design's §5.9 has each change): items 1-5, 7, 8 and 10 approved as written; **6 changed** (a manual reward is charged to the animal seen at the spout, or recorded unattributed if none); **9 and 11 join the welfare list**; **12: a kiosk reward is a whole number of doses**, mL shown from the calibration record. Tasks 8, 11, 12 and 21 carry these.
+
 ---
 
 ## Phase B: welfare-listed (after Task 6)
