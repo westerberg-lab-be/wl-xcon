@@ -77,22 +77,26 @@ class _Kiosked(Service):
         return built
 
 
-def _service(cage, *, touch: bool = True, apparatus: bool = True, rig_animal: bool = False):
+def _service(cage, *, touch: bool = True, apparatus: bool = True, rig_animal: bool = False,
+             calibrated: bool = True):
     """A service on `cage`'s apparatus and wall, its box minting above `cage.sessions`, its kiosk
-    lanes playing the cage's panel (`_Kiosked`); with `rig_animal`, `REFERENCE` beside the cage's
-    animals, with the eight-hour bounds a rig open takes. Without `apparatus`, a rig service's: no
-    camera, no panel."""
+    lanes playing the cage's panel (`_Kiosked`), its pump's dose calibration record the cage's
+    unless not `calibrated` (the kiosk plan's Task 11); with `rig_animal`, `REFERENCE` beside the
+    cage's animals, with the eight-hour bounds a rig open takes. Without `apparatus`, a rig
+    service's: no camera, no panel."""
     if rig_animal:
         (cage.subjects / "REFERENCE").mkdir()
         shutil.copy(EIGHT_HOURS, cage.subjects / "REFERENCE" / "bounds.py")
         shutil.copy("tasks/reference_subject.py", cage.subjects / "REFERENCE" / "settings.py")
     if apparatus:
-        return _Kiosked(
+        service = _Kiosked(
             cage, rig=RIG, rig_path=RIG_FILE, subjects=cage.subjects, tasks=cage.tasks,
             allocation=_allocation(touch), allocation_path=ALLOCATION, root=cage.sessions,
             link=link.Simulated(), card=lambda: cage.card, pump=lambda: cage.pump,
             wall_clock=cage.clock.wall, display=cage.display, sync_box=cage.box,
             identity=cage.identity, panel=cage.panel)
+        service.dose_calibration = cage.dose_calibration if calibrated else None
+        return service
     return Service(
         rig=RIG, rig_path=RIG_FILE, subjects=cage.subjects, tasks=cage.tasks,
         allocation=_allocation(touch), allocation_path=ALLOCATION, root=cage.sessions,
@@ -164,7 +168,7 @@ def test_a_kiosk_open_takes_one_number_and_makes_its_kiosk_folder(tmp_path):
     assert [verb for verb, _ in cage.box.asked] == ["open"], "one number, asked once"
     assert sorted(path.name for path in cage.sessions.iterdir()) == [FIRST]
     assert sorted(path.name for path in (cage.sessions / FIRST).iterdir()) == ["kiosk"]
-    assert _kinds(cage.sessions) == ["opened"]
+    assert _kinds(cage.sessions) == ["opened", "calibration"]
     opened = _log(cage.sessions)[0]
     assert opened["kind"] == "opened" and opened["at"] == at
     assert opened["by"] == actors.to_map(BY)
@@ -354,14 +358,14 @@ def test_ending_the_kiosk_writes_closed_and_tells_the_box(tmp_path):
 
     wrong = _step(service, _end(returned=None, session_id="2027-01-13_01"))
 
-    assert service.kiosk is not None and _kinds(cage.sessions) == ["opened"]
+    assert service.kiosk is not None and _kinds(cage.sessions) == ["opened", "calibration"]
     assert f"the session open is the kiosk {FIRST}" in " ".join(_refused(wrong))
     assert [verb for verb, _ in cage.box.asked] == ["open"]
 
     frame = _step(service, _end(returned=None))
 
     assert service.kiosk is None and isinstance(frame, Idle) and frame.kiosk is None
-    assert _kinds(cage.sessions) == ["opened", "closed"]
+    assert _kinds(cage.sessions) == ["opened", "calibration", "closed"]
     closed = _log(cage.sessions)[-1]
     assert closed["by"] == actors.to_map(BY) and closed["at"] == cage.clock.wall()
     assert cage.box.asked[-1] == ("close", FIRST)
@@ -382,25 +386,26 @@ def test_a_kiosk_end_with_a_return_time_ends_it_and_says_none_was_recorded(tmp_p
     frame = _step(service, _end(returned="now"))
 
     assert service.kiosk is None
-    assert _kinds(cage.sessions) == ["opened", "closed"]
+    assert _kinds(cage.sessions) == ["opened", "calibration", "closed"]
     said = " ".join(control.said for control in frame.controls)
     assert "records no return" in said, said
 
 
 def test_a_command_for_a_run_is_refused_while_a_kiosk_is_open(tmp_path):
     """While a kiosk is open, a command for one session's run reaches no lane and nothing else: it
-    is refused, saying so, and nothing is written."""
+    is refused, saying so, and nothing is written. (A manual reward is the kiosk's own since the
+    kiosk plan's Task 9, and given since its Task 11: `tests/test_kiosk_doses.py`.)"""
     cage = _cage_of(tmp_path)
     service = _service(cage)
     _step(service, _kiosk_open())
 
-    frame = _step(service, link.ManualReward(by=BY), link.Pause(by=BY),
+    frame = _step(service, link.Pause(by=BY),
                   link.ResumeSession(session_id="2027-01-12_01", by=BY))
 
     said = _refused(frame)
-    assert len(said) == 3 and all("a kiosk session is open" in why for why in said), said
+    assert len(said) == 2 and all("a kiosk session is open" in why for why in said), said
     assert cage.pump.delivered == [] and cage.card.codes == []
-    assert _kinds(cage.sessions) == ["opened"]
+    assert _kinds(cage.sessions) == ["opened", "calibration"]
 
 
 def test_a_rig_open_is_unchanged(tmp_path):

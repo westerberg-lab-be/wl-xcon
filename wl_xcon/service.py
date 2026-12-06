@@ -717,6 +717,7 @@ class Service:
         sync_box=syncbox.Absent(),
         identity: _identity.Identity | None = None,
         panel=None,
+        dose_calibration: Path | None = None,
     ) -> None:
         missing = [
             name for name in FRAMEWORK_CODES if name not in allocation.task_events.values()
@@ -802,6 +803,10 @@ class Service:
         #: (`_open`). **The kiosk session open**, a `kiosk.Kiosk`, or `None`: one number for the
         #: whole kiosk, and while it is open no other session opens.
         self.identity, self.panel = identity, panel
+        #: **The pump's dose calibration record** a kiosk opens with (`kiosk.Kiosk.calibrate`; the
+        #: kiosk plan's Task 11): a file the service is started with, or `None`, and then no kiosk
+        #: reward is given. Where it comes from in the end is wl-juicer's calibration (XC-642).
+        self.dose_calibration = dose_calibration
         self.kiosk: _kiosk.Kiosk | None = None
         #: **The `request_id` of the last open the box gave no number for** (the plan's call 2, as
         #: the ruling of 2026-12-03 on the whole-build review's I2 amends it): a lost answer, a 500,
@@ -1082,6 +1087,10 @@ class Service:
                 self.refusals_dropped = 0
                 del self.controls[:kept]
                 self.closed = None
+                # **The pump's calibration record, snapshotted for the kiosk** (the kiosk plan's Task
+                # 11; the PI's item 12): read once, as it opens; with none, no dose has a volume and
+                # the kiosk says so on the feed, after the feed starts afresh (above).
+                self.kiosk.calibrate(self.dose_calibration)
             if idle and self.session is not None:
                 # **The idle feed starts afresh with each session** (the b3a-1 final
                 # review, Minor 7): its refusals were about the time before this one --
@@ -1105,11 +1114,12 @@ class Service:
                 self._refuse(refused.name, refused.by, refused.why)
         elif self.kiosk is not None and isinstance(command, _link.ManualReward):
             # **A manual reward is the kiosk's, naming no animal** (the PI's item 6 as he changed it,
-            # 2026-12-06): charged to the animal seen drinking it, or recorded unattributed; refused
-            # until a dose turns into mL (`kiosk.Unconverted`; the plan's Task 11), nothing given.
+            # 2026-12-06): given, charged to the animal seen drinking it, or recorded unattributed;
+            # refused with no dose calibration record (`kiosk.Uncalibrated`; the plan's Task 11),
+            # nothing given.
             try:
                 self.kiosk.manual_reward(command.by)
-            except _kiosk.Unconverted as refused:
+            except _kiosk.Uncalibrated as refused:
                 self._refuse("reward", command.by,
                              f"a kiosk session is open ({self.kiosk.session_id}), and {refused}")
         elif self.kiosk is not None and not isinstance(command, _link.DefineColor):

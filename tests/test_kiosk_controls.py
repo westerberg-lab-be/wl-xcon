@@ -15,9 +15,10 @@ and §5.9's items 4, 5 and 6, the PI's welfare review in the UI of 2026-12-06):
   or recorded unattributed when it sees none or cannot tell which**, never to an animal it is
   addressed to: a kiosk's manual reward names no animal, and a lane's `Session` refuses one of its own.
 - **A kiosk reward is never a dose count handed to `Welfare.deliver` as mL** (the controller's ruling
-  on Task 8's concern 1): until doses turn into mL through the pump's calibration record (the plan's
-  Task 11), every kiosk reward path, the manual one and a lane's trial alike, raises
-  `kiosk.Unconverted`, nothing given and nothing charged.
+  on Task 8's concern 1): doses turn into mL through the pump's calibration record (the plan's Task
+  11): a manual reward is the setting's doses, charged to no lane, and a lane's trial reward its own
+  doses, charged to it; with the record gone, a lane's reward raises `kiosk.Uncalibrated`, nothing
+  given and nothing charged. `tests/test_kiosk_doses.py` has the rest.
 - **An assignment edited mid-session** (`link.EditAssignment` inside a `ToLane`) is proposed as a new
   version: its settings are staged for the lane's next trial and the version is recorded in the
   lane's `config.json`, so the animal's next kiosk session carries on from it (the controller's
@@ -461,22 +462,18 @@ def test_a_manual_reward_addressed_to_an_animal_is_refused(tmp_path):
         assert _lane_refusals(lane) == []
 
 
-def test_a_kiosk_manual_reward_gives_nothing_until_a_dose_turns_into_ml(tmp_path):
-    """Sent to the kiosk, a manual reward is one dose, for whoever drinks it; but until a dose turns
-    into mL through the pump's calibration record (the plan's Task 11) it is refused, naming why:
-    nothing is given, charged to any lane or strobed."""
+def test_a_kiosk_manual_reward_is_given_and_charged_to_no_lane(tmp_path):
+    """Sent to the kiosk, a manual reward is the setting's doses (three to start, the PI's), at the
+    pump's calibrated volume, for whoever drinks it (the plan's Task 11): given, refused nowhere, and
+    charged to no lane's `Welfare`, since it names no animal and nobody earned it."""
     cage, service, _ = _both(tmp_path)
-    codes = list(cage.card.codes)
 
     frame = _step(service, link.ManualReward(by=BY))
 
-    (why,) = _refused(frame)
-    assert "calibration" in why and "no reward was given" in why, why
-    assert cage.pump.delivered == [] and cage.card.codes == codes
+    assert _refused(frame) == []
+    assert cage.pump.delivered == [pytest.approx(3 * _cage.ML_PER_DOSE)]
     for lane in service.kiosk.lanes.values():
-        assert lane.session.welfare.commanded == 0.0
-    with pytest.raises(kiosk.Unconverted, match="calibration"):
-        service.kiosk.manual_reward(BY)
+        assert lane.session.welfare.commanded == 0.0 and lane.session.welfare.deliveries == 0
 
 
 def test_a_lanes_own_manual_reward_is_refused(tmp_path):
@@ -504,23 +501,30 @@ def test_who_receives_a_manual_reward_is_who_was_seen_drinking_it_or_nobody():
                                 by=_cage.STAFF)) == ("cd02", "seen_drinking")
 
 
-def test_a_lanes_trial_reward_is_refused_until_a_dose_turns_into_ml(tmp_path):
+def test_a_lanes_trial_reward_is_refused_with_its_calibration_gone(tmp_path):
     """A correct touch in a lane commands its reward, a whole number of doses, charged to the animal
-    the trial is bound to (the kiosk plan's Task 10, `Kiosk.charge`); until a dose turns into mL
-    (Task 11) the charge raises `kiosk.Unconverted` before `Welfare.deliver`: nothing is given or
-    charged, the lane's run ends on it as a fault, and the lane stops, saying why."""
+    the trial is bound to (the kiosk plan's Task 10, `Kiosk.charge`), at the calibrated volume of a
+    dose (Task 11). With the kiosk's calibration gone under an open lane the charge raises
+    `kiosk.Uncalibrated` before `Welfare.deliver`: nothing is given or charged, the lane's run ends
+    on it as a fault, and the lane stops, saying why. The kiosk goes on: with its record back, cd02's
+    lane opens and runs."""
     cage, service, _ = _cage_of(tmp_path, [_cage.arrive(5.0, "ab01")], touches={"ab01": "target"})
+    calibration = service.kiosk.calibration
+    _at(service, cage, 4.0)
+    assert service.kiosk.open_lane("ab01", cage.clock.wall()) is not None
+    service.kiosk.calibration = None
 
-    with pytest.raises(kiosk.Unconverted):
+    with pytest.raises(kiosk.Uncalibrated):
         _at(service, cage, 5.0)
 
     a = service.kiosk.lanes["ab01"]
     assert cage.pump.delivered == [] and a.session.welfare.commanded == 0.0
     assert a.state == "stopped"
     (stopped,) = _rows(cage, "lane_stopped")
-    assert "Unconverted" in stopped["why"] and stopped["by"] is None
+    assert "Uncalibrated" in stopped["why"] and stopped["by"] is None
     (_, end) = _runs(a.session.directory)
     assert end["stop_kind"] == "fault"
+    service.kiosk.calibration = calibration
     assert service.kiosk.open_lane("cd02", cage.clock.wall()) is not None
     assert service.kiosk.turn("cd02") and service.kiosk.lanes["cd02"].state == "running"
 

@@ -15,9 +15,9 @@ kiosk is built from:
   `assertion_ends`, `enrolling_ends`) on the cage's clock: staff assertions (D17);
 - `panel`, a `touch.Simulated` **touching for whichever animal is at the screen, at its
   accuracy** (below), stopping as `panel_off` says;
-- `pump` (`welfare.Simulated`), `card` (`dio.Simulated`), `box` (`syncbox.Simulated`, minting
-  above `sessions` on the cage's wall clock), `group` (the cage's `identity.Group`, every animal
-  enrolled);
+- `pump` (`welfare.Simulated`) and its `dose_calibration` record (`CALIBRATION`), `card`
+  (`dio.Simulated`), `box` (`syncbox.Simulated`, minting above `sessions` on the cage's wall
+  clock), `group` (the cage's `identity.Group`, every animal enrolled);
 - `clock`, the host's monotonic clock in the cage, **moved by `display`**: every refresh of the
   cage's no-op display (`Paced`) moves it one refresh on, so a script's seconds are a trial's
   frames, and a test moves it by hand with `clock.advance`; `clock.wall()` is its wall;
@@ -48,6 +48,7 @@ confirmation threshold default (its Call 8), what an unsure spell is under.
 
 from __future__ import annotations
 
+import json
 import math
 import random
 from collections.abc import Iterable, Mapping, Sequence
@@ -102,6 +103,20 @@ BOUNDS = Bounds(
     minima={{"daily_fluid": Floor(value=250.0, unit="mL")}},
 )
 '''
+
+
+#: **The cage's pump calibration** (the kiosk plan's Task 11; the design §5.4a): revolutions per dose
+#: and the gravimetric uL per revolution, as a kiosk's dose calibration record holds them
+#: (`kiosk.DoseCalibration`), written to `Cage.dose_calibration`. Placeholder numbers, deliberately
+#: not wl-juicer's nominal 50 uL a dose, so a test can tell the record's volume from a guess and
+#: from a dose count taken as mL.
+REVOLUTIONS_PER_DOSE = 2
+UL_PER_REVOLUTION = 23.5
+#: One dose of the cage's pump, in mL: 2 x 23.5 uL.
+ML_PER_DOSE = REVOLUTIONS_PER_DOSE * UL_PER_REVOLUTION / 1000.0
+CALIBRATION = {"revolutions_per_dose": REVOLUTIONS_PER_DOSE, "ul_per_revolution": UL_PER_REVOLUTION,
+               "fluid": "water", "tube_batch": "test-batch", "measured_on": "2027-01-10",
+               "measured_by": "staff"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -553,6 +568,9 @@ class Cage:
         self.panel = Panel(self.touches, self.clock, panel_stopped)
 
         self.pump = welfare.Simulated()
+        #: The cage's dose calibration record (`CALIBRATION`), which a kiosk service is given.
+        self.dose_calibration = self.root / "dose_calibration.json"
+        self.dose_calibration.write_text(json.dumps(CALIBRATION), encoding="utf-8")
         self.card = dio.Simulated()
         self.box = _sync.box(self.sessions, self.clock.wall)
 

@@ -1886,6 +1886,71 @@ ENTRY_POINTS = {
             warn_within=v,
         ),
     ),
+    # --- the kiosk: doses (the kiosk plan's Task 11; the PI's items 8 and 12) ------
+    # A dose count and a dose's calibrated volume are magnitudes, and a whole count
+    # besides; the wall a dose is charged at is an instant, since its lab day is read
+    # from it; a dose's number is an identifier, held to a whole number from 1 after
+    # it is held to being a real one.
+    "dose_ml.doses": (MAGNITUDE, lambda v: welfare_module.dose_ml(v, ML_PER_DOSE)),
+    "dose_ml.ml_per_dose": (MAGNITUDE, lambda v: welfare_module.dose_ml(1, v)),
+    "lab_day.wall": (INSTANT, lambda v: welfare_module.lab_day(v)),
+    "Welfare.deliver_doses.ml_per_dose": (
+        MAGNITUDE,
+        lambda v: _lane().deliver_doses("reward_correct", v, WALL_NOW, dose=1,
+                                        ledger=welfare_module.Ledger()),
+    ),
+    "Welfare.deliver_doses.wall_now": (
+        INSTANT,
+        lambda v: _lane().deliver_doses("reward_correct", ML_PER_DOSE, v, dose=1,
+                                        ledger=welfare_module.Ledger()),
+    ),
+    "Welfare.deliver_doses.dose": (
+        MAGNITUDE,
+        lambda v: _lane().deliver_doses("reward_correct", ML_PER_DOSE, WALL_NOW, dose=v,
+                                        ledger=welfare_module.Ledger()),
+    ),
+    "Ledger.charged.dose": (
+        MAGNITUDE,
+        lambda v: welfare_module.Ledger().charged(v, "ab01", 0.05, WALL_NOW, doses=1),
+    ),
+    "Ledger.charged.ml": (
+        MAGNITUDE,
+        lambda v: welfare_module.Ledger().charged(1, "ab01", v, WALL_NOW, doses=1),
+    ),
+    "Ledger.charged.wall": (
+        INSTANT,
+        lambda v: welfare_module.Ledger().charged(1, "ab01", 0.05, v, doses=1),
+    ),
+    "Ledger.charged.doses": (
+        MAGNITUDE,
+        lambda v: welfare_module.Ledger().charged(1, "ab01", 0.05, WALL_NOW, doses=v),
+    ),
+    "Ledger.give.dose": (
+        MAGNITUDE,
+        lambda v: welfare_module.Ledger().give(v, 3, ML_PER_DOSE, WALL_NOW, Simulated()),
+    ),
+    "Ledger.give.doses": (
+        MAGNITUDE,
+        lambda v: welfare_module.Ledger().give(1, v, ML_PER_DOSE, WALL_NOW, Simulated()),
+    ),
+    "Ledger.give.ml_per_dose": (
+        MAGNITUDE,
+        lambda v: welfare_module.Ledger().give(1, 3, v, WALL_NOW, Simulated()),
+    ),
+    "Ledger.give.wall": (
+        INSTANT,
+        lambda v: welfare_module.Ledger().give(1, 3, ML_PER_DOSE, v, Simulated()),
+    ),
+    "Ledger.floor.ml": (MAGNITUDE, lambda v: welfare_module.Ledger().floor("ab01", v)),
+    "attribute.dose": (
+        MAGNITUDE,
+        lambda v: welfare_module.attribute(v, ("ab01", "camera", None), None),
+    ),
+    "Attribution.dose": (
+        MAGNITUDE,
+        lambda v: welfare_module.Attribution(v, "ab01", "ab01", "seen_drinking", "camera",
+                                             None),
+    ),
 }
 
 #: Numeric surface that is deliberately *not* an entry point, each with its reason.
@@ -1951,6 +2016,17 @@ NOT_ENTRY_POINTS = {
     "Rig.wall_clock": (
         "a callable, not a number; the instant it returns is Welfare.deliver.wall_now"
     ),
+    # A day's figures are sums of charges the ledger checked as they came in, and a
+    # floor it checked as it was set: outputs, compared against no limit (the PI
+    # chose track only, the kiosk design §5.5).
+    "_whole.value": "the guard itself",
+    "_number.value": "the guard itself",
+    "_Charge.ml": "a private row Ledger.charged builds from values it has just checked",
+    "_Charge.doses": "as _Charge.ml",
+    "DayFigures.received_seen_ml": "an output, summed from checked charges",
+    "DayFigures.received_credited_ml": "an output, summed from checked charges",
+    "DayFigures.earned_ml": "an output, summed from checked charges",
+    "DayFigures.floor_ml": "an output, the floor Ledger.floor checked",
 }
 
 
@@ -2632,3 +2708,259 @@ def test_fluid_is_restored_only_before_any_delivery():
 def test_restored_fluid_must_be_a_real_amount(bad):
     with pytest.raises(Exceeded):
         _welfare().restore_fluid(bad, None)
+
+
+# --- the kiosk: a dose turned into volume, and who earned and drank it --------
+#
+# The kiosk plan's Task 11, after the PI's welfare review of 2026-12-06 in the UI:
+# item 8 (`earned_by` / `received_by` / `basis`, daily figures reset at the lab day,
+# no dose counted twice), item 10 (a staff-asserted drinker), item 6 as he changed
+# it (a manual reward charged to whoever drinks it, or unattributed) and item 12 (a
+# kiosk reward is a whole number of doses, its volume from the pump's calibration).
+
+#: One dose's calibrated volume, mL: deliberately not the nominal 0.05.
+ML_PER_DOSE = 0.047
+
+
+def _dose_bounds(value: float = 1, maximum: float = 3, unit: str = "doses") -> Bounds:
+    """A kiosk animal's bounded config: a reward in doses, the floor, no out-of-cage ceiling."""
+    return Bounds(
+        subject="ab01",
+        ceilings={"reward_correct": Ceiling(value=value, maximum=maximum, unit=unit)},
+        minima={"daily_fluid": Floor(value=250.0, unit="mL")},
+    )
+
+
+def _lane(pump=None, **over) -> Welfare:
+    """A kiosk lane's `Welfare`: cage-side, no daily figure from wl.works (XC-438)."""
+    return Welfare(bounds=_dose_bounds(**over), pump=pump or Simulated(),
+                   already_today=None, deployment=Deployment.CAGE_SIDE)
+
+
+def _day(wall: float = WALL_NOW) -> str:
+    return welfare_module.lab_day(wall)
+
+
+def test_a_kiosk_reward_is_its_dose_count_times_the_calibrated_volume():
+    """Two doses of 0.047 mL: the pump is commanded 0.094 mL, the lane charged it, before the pump
+    runs, and the ledger has it earned by the lane's animal."""
+    lane, ledger = _lane(value=2), welfare_module.Ledger()
+
+    ml = lane.deliver_doses("reward_correct", ML_PER_DOSE, WALL_NOW, dose=1, ledger=ledger)
+
+    assert ml == 2 * ML_PER_DOSE
+    assert lane.pump.delivered == [ml] and lane.commanded == ml and lane.deliveries == 1
+    assert lane.last_delivery_wall_at == WALL_NOW
+    assert ledger.day("ab01", _day()).earned_ml == ml and ledger.pending() == (1,)
+    assert ledger.charged_ml() == ml
+
+
+def test_a_dose_count_is_never_charged_as_ml():
+    """A reward in doses through the mL path is refused, nothing charged or given; and a reward in mL
+    is not turned into doses either."""
+    lane = _lane()
+    with pytest.raises(Exceeded, match="doses"):
+        lane.deliver("reward_correct", WALL_NOW)
+    assert lane.pump.delivered == [] and lane.commanded == 0.0 and lane.deliveries == 0
+
+    # A whole number of mL, so only the unit can refuse it.
+    millilitres, ledger = _lane(value=1.0, maximum=2.0, unit="mL"), welfare_module.Ledger()
+    with pytest.raises(Exceeded, match="is in 'mL', and a kiosk reward is a whole number of doses"):
+        millilitres.deliver_doses("reward_correct", ML_PER_DOSE, WALL_NOW, dose=1, ledger=ledger)
+    assert millilitres.pump.delivered == [] and ledger.charged_ml() == 0.0
+    with pytest.raises(Exceeded, match="no ceiling"):
+        _lane().deliver_doses("reward_wrong", ML_PER_DOSE, WALL_NOW, dose=1, ledger=ledger)
+
+
+@pytest.mark.parametrize("value, maximum", [(4, 3), (1.5, 3)])
+def test_a_kiosk_reward_past_its_ceiling_or_not_whole_is_refused_before_the_charge(value, maximum):
+    lane, ledger = _lane(value=value, maximum=maximum), welfare_module.Ledger()
+
+    with pytest.raises(Exceeded, match="maximum" if value > maximum else "whole"):
+        lane.deliver_doses("reward_correct", ML_PER_DOSE, WALL_NOW, dose=1, ledger=ledger)
+
+    assert lane.pump.delivered == [] and lane.commanded == 0.0
+    assert ledger.pending() == () and ledger.charged_ml() == 0.0
+
+
+def test_a_kiosk_dose_is_in_the_ledger_before_the_pump_runs():
+    """A pump that raises leaves the dose charged -- in the lane and in the ledger, owed an
+    attribution -- as `deliver` leaves a rig's: no fluid unaccounted."""
+
+    class Failing:
+        def deliver(self, ml: float) -> None:
+            raise RuntimeError("the pump did not answer")
+
+    lane, ledger = _lane(pump=Failing()), welfare_module.Ledger()
+
+    with pytest.raises(RuntimeError, match="did not answer"):
+        lane.deliver_doses("reward_correct", ML_PER_DOSE, WALL_NOW, dose=1, ledger=ledger)
+
+    assert lane.commanded == ML_PER_DOSE and ledger.pending() == (1,)
+    assert lane.last_delivery_wall_at is None
+
+
+def test_a_dose_volume_is_a_whole_count_times_a_positive_volume():
+    assert welfare_module.dose_ml(3, 0.05) == 3 * 0.05
+    assert welfare_module.dose_ml(2.0, ML_PER_DOSE) == 2 * ML_PER_DOSE
+    assert welfare_module.dose_ml(0, ML_PER_DOSE) == 0.0
+    with pytest.raises(Exceeded, match="whole"):
+        welfare_module.dose_ml(1.5, ML_PER_DOSE)
+    with pytest.raises(Exceeded, match="no volume"):
+        welfare_module.dose_ml(1, 0.0)
+
+
+def test_who_receives_a_dose():
+    """The animal seen drinking receives it, by the camera or a staff assertion; nobody seen, the
+    earner is credited it, with the binding's source; a dose nobody earned (a manual reward) and
+    nobody was seen drinking is unattributed."""
+    attribute = welfare_module.attribute
+    camera, staff = ("ab01", "camera", None), ("ab01", "staff_asserted", Box("staff"))
+
+    assert attribute(1, camera, ("cd02", "camera", None)) == welfare_module.Attribution(
+        1, "ab01", "cd02", "seen_drinking", "camera", None)
+    assert attribute(2, camera, ("ab01", "staff_asserted", Box("staff"))) == (
+        welfare_module.Attribution(2, "ab01", "ab01", "seen_drinking", "staff_asserted",
+                                   Box("staff")))
+    assert attribute(3, staff, None) == welfare_module.Attribution(
+        3, "ab01", "ab01", "credited_to_earner", "staff_asserted", Box("staff"))
+    assert attribute(4, None, ("cd02", "camera", None)) == welfare_module.Attribution(
+        4, None, "cd02", "seen_drinking", "camera", None)
+    assert attribute(5, None, None) == welfare_module.Attribution(
+        5, None, None, "unattributed", None, None)
+
+
+@pytest.mark.parametrize("fields", [
+    (1, "ab01", "cd02", "credited_to_earner", "camera", None),
+    (1, "ab01", None, "credited_to_earner", "camera", None),
+    (1, None, "ab01", "credited_to_earner", "camera", None),
+    (1, None, None, "credited_to_earner", "camera", None),
+    (1, "ab01", None, "seen_drinking", "camera", None),
+    (1, None, "ab01", "unattributed", "camera", None),
+    (1, "ab01", None, "unattributed", None, None),
+    (1, None, None, "unattributed", "camera", None),
+    (1, None, None, "unattributed", None, Box("staff")),
+    (1, "ab01", "ab01", "drank_it", "camera", None),
+    (1, "ab01", "ab01", "seen_drinking", "staff_asserted", None),
+    (1, "ab01", "ab01", "seen_drinking", "camera", Box("staff")),
+    (1, "ab01", "ab01", "seen_drinking", "rumour", None),
+    (0, "ab01", "ab01", "seen_drinking", "camera", None),
+    (1.5, "ab01", "ab01", "seen_drinking", "camera", None),
+    (1, "", "ab01", "seen_drinking", "camera", None),
+])
+def test_an_attribution_that_contradicts_itself_is_refused(fields):
+    with pytest.raises(Exceeded):
+        welfare_module.Attribution(*fields)
+
+
+def test_the_ledger_counts_each_dose_once():
+    """A dose is charged once and attributed once, only after its charge, to the animal it was
+    charged as earned by."""
+    ledger = welfare_module.Ledger()
+    ledger.charged(1, "ab01", ML_PER_DOSE, WALL_NOW, doses=1)
+
+    with pytest.raises(Exceeded, match="once"):
+        ledger.charged(1, "ab01", ML_PER_DOSE, WALL_NOW, doses=1)
+    with pytest.raises(Exceeded, match="charged"):
+        ledger.attributed(welfare_module.attribute(2, ("ab01", "camera", None), None))
+    with pytest.raises(Exceeded, match="earned"):
+        ledger.attributed(welfare_module.attribute(1, ("cd02", "camera", None), None))
+    ledger.attributed(welfare_module.attribute(1, ("ab01", "camera", None), None))
+    with pytest.raises(Exceeded, match="once"):
+        ledger.attributed(welfare_module.attribute(1, ("ab01", "camera", None),
+                                                   ("cd02", "camera", None)))
+    assert ledger.pending() == () and len(ledger.attributions()) == 1
+    assert ledger.day("ab01", _day()).received_credited_ml == ML_PER_DOSE
+    assert ledger.day("cd02", _day()).received_seen_ml == 0.0
+
+
+def test_each_figure_comes_from_its_own_side():
+    """ab01 earns two doses; cd02 drinks the first, nobody is seen drinking the second; a manual
+    reward nobody earned goes to ab01. Earned counts the charges, received the attributions, and
+    each total equals what was charged: no dose counted twice, none dropped."""
+    ledger = welfare_module.Ledger()
+    ledger.floor("ab01", 250.0)
+    earner = ("ab01", "camera", None)
+    # Volumes a binary fraction holds exactly, so the sums compare exactly.
+    ledger.charged(1, "ab01", 0.25, WALL_NOW, doses=2)
+    ledger.charged(2, "ab01", 0.125, WALL_NOW, doses=1)
+    ledger.charged(3, None, 0.375, WALL_NOW, doses=3)
+    assert ledger.day("ab01", _day()).earned_ml == 0.375
+    assert ledger.day("ab01", _day()).received_seen_ml == 0.0
+
+    ledger.attributed(welfare_module.attribute(1, earner, ("cd02", "camera", None)))
+    ledger.attributed(welfare_module.attribute(2, earner, None))
+    ledger.attributed(welfare_module.attribute(3, None, ("ab01", "camera", None)))
+
+    a, b = ledger.day("ab01", _day()), ledger.day("cd02", _day())
+    assert a == welfare_module.DayFigures(received_seen_ml=0.375, received_credited_ml=0.125,
+                                          earned_ml=0.375, floor_ml=250.0)
+    assert b == welfare_module.DayFigures(received_seen_ml=0.25, received_credited_ml=0.0,
+                                          earned_ml=0.0, floor_ml=None)
+    received = a.received_seen_ml + a.received_credited_ml + b.received_seen_ml
+    assert received == ledger.charged_ml() == 0.75
+
+
+def test_daily_figures_reset_at_the_brussels_lab_day():
+    """A dose charged a second before Brussels midnight is the day before's, whenever it is
+    attributed; one charged at midnight is the next day's. The lab day is local midnight, not every
+    24 h: 2027-03-28 has 23 hours."""
+    from datetime import datetime
+
+    zone = welfare_module.LAB_ZONE
+    assert str(zone) == "Europe/Brussels"
+    midnight = datetime(2027, 1, 15, tzinfo=zone).timestamp()
+    ledger = welfare_module.Ledger()
+    earner = ("ab01", "camera", None)
+    ledger.charged(1, "ab01", 0.05, midnight - 1, doses=1)
+    ledger.charged(2, "ab01", 0.05, midnight, doses=1)
+    ledger.attributed(welfare_module.attribute(1, earner, ("ab01", "camera", None)))
+    ledger.attributed(welfare_module.attribute(2, earner, ("ab01", "camera", None)))
+
+    assert ledger.day("ab01", "2027-01-14").received_seen_ml == 0.05
+    assert ledger.day("ab01", "2027-01-15").received_seen_ml == 0.05
+    assert ledger.day("ab01", "2027-01-14").earned_ml == 0.05
+    spring = datetime(2027, 3, 28, tzinfo=zone).timestamp()
+    assert welfare_module.lab_day(spring + 23 * 3600 - 1) == "2027-03-28"
+    assert welfare_module.lab_day(spring + 23 * 3600) == "2027-03-29"
+
+
+def test_an_unattributed_dose_is_in_no_animals_figures_and_is_listed():
+    ledger = welfare_module.Ledger()
+    ledger.charged(1, None, 0.15, WALL_NOW, doses=3)
+    ledger.charged(2, None, 0.15, WALL_NOW, doses=3)
+
+    ledger.attributed(welfare_module.attribute(1, None, None))
+    ledger.attributed(welfare_module.attribute(2, None, ("cd02", "camera", None)))
+
+    (listed,) = ledger.unattributed()
+    assert listed.dose == 1 and listed.received_by is None and listed.basis == "unattributed"
+    assert ledger.day("ab01", _day()) == welfare_module.DayFigures(0.0, 0.0, 0.0, None)
+    assert ledger.charged_ml() == 0.3
+
+
+def test_a_manual_dose_is_charged_before_the_pump_and_earned_by_nobody():
+    """`Ledger.give`, a manual reward's path to the pump: charged, earned by nobody, before the pump
+    runs; a pump that raises leaves it charged."""
+    ledger, pump = welfare_module.Ledger(), Simulated()
+
+    assert ledger.give(1, 3, ML_PER_DOSE, WALL_NOW, pump) == 3 * ML_PER_DOSE
+
+    assert pump.delivered == [3 * ML_PER_DOSE] and ledger.pending() == (1,)
+    assert ledger.day("ab01", _day()).earned_ml == 0.0
+
+    class Failing:
+        def deliver(self, ml: float) -> None:
+            raise RuntimeError("the pump did not answer")
+
+    with pytest.raises(RuntimeError):
+        ledger.give(2, 3, ML_PER_DOSE, WALL_NOW, Failing())
+    assert ledger.pending() == (1, 2)
+
+
+def test_the_ledgers_sources_are_identitys():
+    """Who saw a drinker is said with identity's words (`identity.SOURCES`), which `welfare` does not
+    import."""
+    from wl_xcon import identity
+
+    assert welfare_module.SOURCES == identity.SOURCES

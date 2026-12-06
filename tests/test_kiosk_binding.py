@@ -12,8 +12,8 @@ identity gates trials and credits doses, recorded `staff_asserted` with who asse
   the grace ends it `left`; unsure is ignored; a finger down on the panel during the grace keeps it.
 - **An unknown face between trials** starts nothing and is a row with a camera frame, the frames
   bounded per session.
-- **A reward is charged only to the bound lane** (`Kiosk.charge`), and until the plan's Task 11 a
-  dose is never charged as mL: every charge raises `kiosk.Unconverted` before `Welfare.deliver`.
+- **A reward is charged only to the bound lane** (`Kiosk.charge`), at the pump's calibrated volume
+  of a dose (the plan's Task 11; `tests/test_kiosk_doses.py` has the doses themselves).
 - **A staff assertion gates trials**, each line saying `staff_asserted` and who asserted it, while
   the camera's answers are logged and override nothing; one left on while the camera confirms
   another animal is warned, naming both, once each (Review Focus 4), and it ends with the session.
@@ -477,11 +477,11 @@ def test_unknown_face_frames_stop_at_their_bounds(tmp_path, bounds, kept):
 
 
 def test_a_reward_is_charged_only_to_the_bound_lane(tmp_path, monkeypatch):
-    """ab01, bound, touches the target: its reward is asked of `Kiosk.charge` with ab01's binding,
-    the trial in flight's, and -- until a dose turns into mL (Task 11) -- refused there
-    (`Unconverted`) before any `Welfare.deliver`. A charge with another binding, or none, is refused
-    (`Unbound`), and cd02's lane, its reward reaching the kiosk with no trial of its own in flight,
-    is refused too: nothing is given or charged to any lane."""
+    """ab01, bound, touches the target: each reward is asked of `Kiosk.charge` with ab01's binding,
+    the trial in flight's, and charged to ab01's lane alone, at the calibrated volume of its doses
+    (Task 11). A charge with another binding, or none, is refused (`Unbound`), and cd02's lane, its
+    reward reaching the kiosk with no trial of its own in flight, is refused too: nothing more is
+    given, and nothing is charged to cd02."""
     cage = _cage_of(tmp_path, [_cage.arrive(5.0, "ab01")],
                     [_cage.Animal("ab01", accuracy=1.0, rt_s=0.3),
                      _cage.Animal("cd02", accuracy=1.0, rt_s=0.3)])
@@ -496,19 +496,23 @@ def test_a_reward_is_charged_only_to_the_bound_lane(tmp_path, monkeypatch):
 
     monkeypatch.setattr(kiosk.Kiosk, "charge", spied)
 
-    with pytest.raises(kiosk.Unconverted):
-        _until(service, cage, 6.0)
+    _until(service, cage, 6.0)
 
-    assert asked == [(kiosk.Binding("ab01", "camera", None), "reward_correct", True)]
+    assert asked and set(asked) == {(kiosk.Binding("ab01", "camera", None), "reward_correct", True)}
     made = service.kiosk
-    assert made.lanes["ab01"].state == kiosk.STOPPED and b.state == kiosk.RUNNING
+    a = made.lanes["ab01"]
+    paid = list(cage.pump.delivered)
+    assert paid == [_cage.ML_PER_DOSE] * len(asked)
+    assert a.session.welfare.commanded == pytest.approx(sum(paid))
+    assert a.session.welfare.deliveries == len(asked)
     with pytest.raises(kiosk.Unbound):
         made.charge(kiosk.Binding("cd02", "camera", None), "reward_correct")
     with pytest.raises(kiosk.Unbound):
         made.charge(None, "reward_correct")
     with pytest.raises(kiosk.Unbound):
         b.session.rig.reward("reward_correct")
-    _unpaid(cage, service)
+    assert cage.pump.delivered == paid and a.session.welfare.deliveries == len(paid)
+    assert b.session.welfare.commanded == 0.0 and b.session.welfare.deliveries == 0
 
 
 def test_a_staff_assertion_gates_a_trial_and_is_recorded_as_staff_asserted(tmp_path):

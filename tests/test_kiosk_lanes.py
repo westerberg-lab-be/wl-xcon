@@ -34,6 +34,7 @@ from test_kiosk_open import ENROLLED, FIRST, _kiosk_open, _log, _service
 from test_service import BY, _refused, _step
 from wl_xcon import actor as actors
 from wl_xcon import assignment, codelog, dio, kiosk, link, preflight
+from wl_xcon.bounds import Ceiling
 from wl_xcon.cli import _load_bounds
 from wl_xcon.run import Scripted
 from wl_xcon.task import Touched
@@ -53,7 +54,7 @@ def _at(service, cage, seconds: float):
 def _opened(cage, script, animals=None):
     """A kiosk opened on a cage of `animals` (each of `ENROLLED`, all with bounds and an approved
     assignment, by default, each touching the distractor: since the kiosk plan's Task 10 each
-    boundary runs the trial of the animal at the screen, and a reward is refused until its Task 11)
+    boundary runs the trial of the animal at the screen, unrewarded)
     playing `script`, and its service."""
     cage = _cage.Cage(cage, animals or [_cage.Animal(animal, accuracy=0.0) for animal in ENROLLED],
                       script)
@@ -193,10 +194,15 @@ def _earlier(cage, held: assignment.Assignment) -> Path:
     card = dio.Simulated()
     words = codelog.Timed(card, clock=cage.clock.wall, capacity=4096)
     path = cage.tasks / PLANNED
+    # Run as a plain `Session`, not a kiosk lane, so its reward is given through `Welfare.deliver`,
+    # which takes mL and refuses a dose count (the kiosk plan's Task 11): this folder is the record
+    # a lane reads, and the volume its trials were paid is no part of it.
+    bounds = _load_bounds(cage.subjects / "ab01" / "bounds.py")
+    bounds.ceilings["reward_correct"] = Ceiling(0.05, 0.1, "mL")
     spec = SessionSpec(
         task=str(path), allocation="tasks/allocation.py", root=cage.sessions,
         session_id=EARLIER, subject="ab01", trials=3, frame_period=cage.frame_period / 1000.0,
-        seed=3, values={}, bounds=_load_bounds(cage.subjects / "ab01" / "bounds.py"),
+        seed=3, values={}, bounds=bounds,
         already_delivered_today=None, deployment=Deployment.CAGE_SIDE, geometry=_cage._rig.DIRECT,
         session_kind="training", calibration=_cage._rig.RIG and __import__(
             "wl_xcon.photometry", fromlist=["SRGB"]).SRGB,
@@ -388,7 +394,7 @@ def test_a_console_start_is_refused_in_a_kiosk_naming_the_assignment(tmp_path):
     (said,) = _refused(frame)
     assert "a lane starts only from its animal's approved assignment" in said, said
     assert service.kiosk.lanes == {} and cage.card.codes == []
-    assert [row["kind"] for row in _log(cage.sessions)] == ["opened", "seen"]
+    assert [row["kind"] for row in _log(cage.sessions)] == ["opened", "calibration", "seen"]
 
 
 def test_a_kiosk_opens_no_lane_without_its_services_parts(tmp_path):

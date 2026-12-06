@@ -14,8 +14,8 @@
       "kind": "module",
       "path": "wl_xcon/welfare.py",
       "doc": "`wl_xcon/welfare.py`",
-      "sha256": "83dbb91785d63c05deef8678d580c0d217d3d495069b67852ee57fc57447fe88",
-      "approved": "the PI, 2026-11-20, asked in the UI: 'Approve the sentence' (lab time: welfare.steady_seconds' docstring says the anchored clock is also read once per code the card sends, in a trial's frames too; comment only)"
+      "sha256": "ab94a90136642b34d106606c21bbd4afb709bcf380e65fd365e485c45dcefe19",
+      "approved": "the PI, 2026-11-20, asked in the UI: 'Approve the sentence' (lab time: welfare.steady_seconds' docstring says the anchored clock is also read once per code the card sends, in a trial's frames too; comment only); the PI, 2026-12-06, asked in the UI: kiosk welfare review items 8, 10 and 12 as written and item 6 as he changed it (the kiosk plan's Task 11: Welfare.deliver refuses a reward in doses; Welfare.deliver_doses, dose_ml, lab_day, Attribution, attribute, DayFigures and Ledger added)"
     },
     {
       "name": "marks.py",
@@ -248,8 +248,8 @@
       "path": "wl_xcon/kiosk.py",
       "qualname": "Kiosk.charge",
       "doc": "`kiosk.Kiosk.charge`",
-      "sha256": "35b3490bbd80bfc3b1a151cdca2ee2504ec225d145ec9d2c616837e469b412b6",
-      "approved": "the PI, 2026-12-06, asked in the UI: kiosk welfare review item 11, kiosk.bind and kiosk.Kiosk.charge join the welfare list"
+      "sha256": "f933098f2337e4aea15f1a8f3600e6e17dadcf3129ad5822b8ff8cac2bb4fba0",
+      "approved": "the PI, 2026-12-06, asked in the UI: kiosk welfare review item 11, kiosk.bind and kiosk.Kiosk.charge join the welfare list; and items 8, 10 and 12 as written (the kiosk plan's Task 11: the charge refuses with no calibration record, then gives the lane's doses through Welfare.deliver_doses at the calibrated volume, as the next dose in the kiosk's ledger, a staff assertion holding then bound as its drinker)"
     }
   ]
 }

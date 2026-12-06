@@ -39,6 +39,14 @@ refusal messages an operator actually reads.
   no head-fixation marks.
 - **`Rig` is the only route from a task's `Reward` to fluid**, so "can anything
   deliver reward without the day's accounting seeing it" is a one-file question.
+  **A kiosk's two routes are here too** (the kiosk plan's Task 11; the PI's welfare
+  review of 2026-12-06, items 6, 8, 10 and 12): a lane's reward through
+  `Welfare.deliver_doses`, a whole number of doses times the pump's calibrated volume
+  of a dose (`dose_ml`), and a manual reward, which nobody earned, through
+  `Ledger.give`. Each is charged in the kiosk's `Ledger` before the pump runs, and
+  attributed once identity answers who drank it (`attribute`): earned and received are
+  summed from their own sides, so no dose is counted twice, per lab day (`lab_day`,
+  Brussels midnight). The end of this file has it.
 - A missing floor, a missing mark, an unconfigured pump, a value that is not a real
   number, or a negative magnitude all **refuse**: in each case the bad thing is
   indistinguishable from a benign one to anything that answers zero. *An instant is
@@ -48,7 +56,10 @@ refusal messages an operator actually reads.
   keeps paying. A refusal to claim the day went well, not a refusal to pay.
 
 **No millilitres-to-open-time conversion lives here**: the pump calibration has never
-been measured, so `Pump` takes millilitres and P7 owns the driver. **The out-of-cage
+been measured, so `Pump` takes millilitres and P7 owns the driver. **A kiosk's doses
+are turned into millilitres here** (`dose_ml`), from a calibrated volume the caller
+reads from the pump's calibration record and passes in, so no file path enters this
+file and nothing here guesses a dose's volume. **The out-of-cage
 marks get no event code** -- PI, 2026-09-20, closing S8 open item 8: they are
 operator-entered rather than measured, so a hardware timestamp would add precision to
 a number that never had it, and our own log and the session directory already carry
@@ -61,8 +72,10 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from datetime import datetime
 from enum import Enum
 from typing import Protocol
+from zoneinfo import ZoneInfo
 
 from wl_xcon.actor import Actor
 from wl_xcon.bounds import (
@@ -510,7 +523,63 @@ class Welfare:
         `SessionClock` (above), the one clock every welfare instant is read on
         (P4d-2a Ruling 8).
         """
+        ceiling = self.bounds.ceilings.get(ref)
+        if ceiling is not None and ceiling.unit == DOSES:
+            # **A dose count is never charged as mL** (the kiosk plan's Task 11; the PI's
+            # item 12): one dose taken as a millilitre is twenty times a nominal dose.
+            raise Exceeded(
+                f"{ref!r} for subject {self.bounds.subject!r} is {ceiling.value} doses, a "
+                f"kiosk reward, and a dose count is never charged as mL; it is charged "
+                f"through deliver_doses, at the pump's calibrated volume of a dose. "
+                f"Nothing was charged or given"
+            )
         ml = self.bounds.value(ref)
+        self.commanded += ml
+        self.deliveries += 1
+        self.pump.deliver(ml)
+        self.last_delivery_wall_at = wall_now
+        return ml
+
+    def deliver_doses(
+        self, ref: str, ml_per_dose: float, wall_now: float, *, dose: int, ledger: Ledger
+    ) -> float:
+        """**A kiosk reward: the only path from a lane's `Reward` to fluid** (the kiosk
+        plan's Task 11; the PI's welfare review of 2026-12-06, items 8 and 12), as
+        `deliver` is a rig's. `ref`'s value is a whole number of doses (unit `DOSES`),
+        and its volume is that count times `ml_per_dose`, the pump's calibrated volume
+        of one dose (`dose_ml`), which the caller takes from the calibration record and
+        never guesses.
+
+        **Refused, nothing charged or given**: a `ref` with no ceiling, one not in doses,
+        a value that is not a whole number, and **a value past its own maximum** -- a
+        bounded config can be written that way, and `Bounds.set` holds the maximum only
+        when a console sets the value, so it is held here too, where the dose is.
+
+        **Charged before the pump runs, as `deliver` charges**: first in `ledger`, as dose
+        number `dose`, earned by this lane's animal (`Ledger.charged`, which refuses a
+        number charged before), then here -- `commanded`, `deliveries` -- so a pump that
+        raises leaves the dose charged in both. `wall_now` is the instant its lab day is
+        read from, and kept as `last_delivery_wall_at` once the pump returns."""
+        ceiling = self.bounds.ceilings.get(ref)
+        if ceiling is None:
+            raise Exceeded(
+                f"{ref!r} has no ceiling in the bounded config for subject "
+                f"{self.bounds.subject!r}, so no reward of it is given; nothing was charged"
+            )
+        if ceiling.unit != DOSES:
+            raise Exceeded(
+                f"{ref!r} for subject {self.bounds.subject!r} is in {ceiling.unit!r}, and a "
+                f"kiosk reward is a whole number of doses (the PI, 2026-12-06); nothing was "
+                f"charged or given"
+            )
+        if ceiling.value > ceiling.maximum:
+            raise Exceeded(
+                f"{ref!r} for subject {self.bounds.subject!r} is {ceiling.value} doses, past "
+                f"its maximum of {ceiling.maximum}; a dose past the animal's ceiling is "
+                f"refused, and nothing was charged or given"
+            )
+        ml = dose_ml(ceiling.value, ml_per_dose)
+        ledger.charged(dose, self.bounds.subject, ml, wall_now, doses=ceiling.value)
         self.commanded += ml
         self.deliveries += 1
         self.pump.deliver(ml)
@@ -1264,3 +1333,275 @@ class Rig:
 
     def reward(self, ref: str) -> None:
         self.welfare.deliver(ref, wall_now=self.wall_clock())
+
+
+# --- the kiosk: a dose's volume, who earned it and who drank it -------------
+#
+# The kiosk plan's Task 11 (docs/superpowers/plans/2026-12-06-kiosk-several-animals.md),
+# after the PI's welfare review of 2026-12-06, asked in the UI: item 8 (each dose's
+# `earned_by`, `received_by` and `basis`, daily figures reset at the lab day, no dose
+# counted twice), item 10 (staff-asserted identity credits doses, recorded with who
+# asserted it), item 6 as he changed it (a manual reward is charged to the animal seen
+# drinking it, or given and recorded unattributed) and item 12 (a kiosk reward is a
+# whole number of doses). The design's §5.4a and §5.5 carry the arguments.
+
+#: **A kiosk reward's unit** (the PI, 2026-12-06, item 12): a whole number of doses,
+#: each the pump's calibrated volume, which `dose_ml` turns into mL and nothing guesses.
+DOSES = "doses"
+
+#: **The lab day's zone** (the kiosk plan's Call 7): local midnight in Brussels, wl.works'
+#: own rule (its plan 16 spec §4.3, read at wl-works `5d974d84`, 2026-12-06), so a day is
+#: 23 or 25 hours at a clock change, never every 24 h. Here because the daily figures
+#: reset on it; `kiosk.LAB_ZONE` is this one.
+LAB_ZONE = ZoneInfo("Europe/Brussels")
+
+#: **Who saw a drinker**: identity's sources (`identity.SOURCES`), named here so this
+#: module imports no apparatus; a test holds the two equal.
+SOURCES = ("camera", "staff_asserted")
+
+#: **A dose's basis** (the design §5.5; the PI's items 6 and 8): received by the animal
+#: seen drinking it; received by its earner because nobody was seen; or, for a dose
+#: nobody earned -- a manual reward -- that nobody was seen drinking, received by no one.
+SEEN_DRINKING = "seen_drinking"
+CREDITED_TO_EARNER = "credited_to_earner"
+UNATTRIBUTED = "unattributed"
+BASES = (SEEN_DRINKING, CREDITED_TO_EARNER, UNATTRIBUTED)
+
+
+def lab_day(wall: float) -> str:
+    """The lab day `wall` (POSIX seconds) falls on: its date in `LAB_ZONE`,
+    `YYYY-MM-DD`. A dose belongs to the day it was charged (the kiosk plan's Call 7)."""
+    _finite("the wall instant a lab day is read from", wall)
+    return datetime.fromtimestamp(wall, LAB_ZONE).date().isoformat()
+
+
+def _whole(what: str, value: float) -> None:
+    """A count entering the welfare path: a magnitude, and a whole number."""
+    _magnitude(what, value)
+    if isinstance(value, bool) or not float(value).is_integer():
+        raise Exceeded(
+            f"{what} is {value!r}, and a count of doses is a whole number; a part of a "
+            f"dose is not a volume the pump can give"
+        )
+
+
+def _number(what: str, value: float) -> int:
+    """A dose's number: a real, whole number from 1."""
+    _whole(what, value)
+    if value < 1:
+        raise Exceeded(f"{what} is {value!r}; doses are numbered from 1")
+    return int(value)
+
+
+def dose_ml(doses: float, ml_per_dose: float) -> float:
+    """**The volume of `doses` doses, in mL** (the PI's item 12): the whole number
+    `doses` times `ml_per_dose`, the pump's calibrated volume of one dose (revolutions
+    per dose times the calibrated volume of a revolution, the design §5.4a), from its
+    calibration record. Refused: a count that is not a whole number from 0, and a
+    calibrated volume that is not a real number above 0 -- a dose of no volume would
+    make every figure of the day read as nothing given."""
+    _whole("a reward's count of doses", doses)
+    _magnitude("the calibrated volume of a dose", ml_per_dose)
+    if ml_per_dose <= 0.0:
+        raise Exceeded(
+            f"the calibrated volume of a dose is {ml_per_dose!r} mL, and a dose of no "
+            f"volume is a calibration nobody measured; nothing is converted"
+        )
+    return int(doses) * ml_per_dose
+
+
+@dataclass(frozen=True, slots=True)
+class Attribution:
+    """**Who earned dose number `dose`, and who drank it** (the design §5.5; the PI's
+    item 8): `earned_by`, the animal whose trial earned it, or `None` for a manual
+    reward, which nobody earned; `received_by`, the animal that drank it, or `None`;
+    `basis`, `SEEN_DRINKING`, `CREDITED_TO_EARNER` or `UNATTRIBUTED`; and how the
+    animal it names was known: `identity_source`, one of `SOURCES` (`None` for an
+    unattributed dose), and `asserted_by`, who asserted it, for `staff_asserted` and
+    only then (item 10). **Refuses a record that contradicts itself**, so a dose's two
+    sides can be summed without a second reading of what each means."""
+
+    dose: int
+    earned_by: str | None
+    received_by: str | None
+    basis: str
+    identity_source: str | None
+    asserted_by: Actor | None
+
+    def __post_init__(self) -> None:
+        _number("a dose's number", self.dose)
+        for what, animal in (("earned_by", self.earned_by), ("received_by", self.received_by)):
+            if animal is not None and not (isinstance(animal, str) and animal):
+                raise Exceeded(f"a dose's {what} is an animal ID or nobody, not {animal!r}")
+        why = None
+        if self.basis == SEEN_DRINKING:
+            if self.received_by is None:
+                why = "a dose seen drunk names the animal seen drinking it"
+        elif self.basis == CREDITED_TO_EARNER:
+            if self.earned_by is None or self.received_by != self.earned_by:
+                why = "a dose credited to its earner is received by the animal that earned it"
+        elif self.basis == UNATTRIBUTED:
+            if self.earned_by is not None or self.received_by is not None:
+                why = ("only a dose nobody earned is unattributed, and it is received by no "
+                       "one: an earned dose nobody was seen drinking is credited to its earner")
+            elif self.identity_source is not None or self.asserted_by is not None:
+                why = "an unattributed dose names no source, since nobody was named"
+        else:
+            why = f"a dose's basis is one of {BASES}, not {self.basis!r}"
+        if why is None and self.basis != UNATTRIBUTED:
+            if self.identity_source not in SOURCES:
+                why = f"a dose's identity_source is one of {SOURCES}, not {self.identity_source!r}"
+            elif (self.identity_source == "staff_asserted") != (self.asserted_by is not None):
+                why = "a staff assertion names who asserted it, and only a staff assertion does"
+        if why is not None:
+            raise Exceeded(f"dose {self.dose}'s attribution is refused: {why}")
+
+
+def attribute(
+    dose: int,
+    earner: tuple[str, str, Actor | None] | None,
+    drinker: tuple[str, str, Actor | None] | None,
+) -> Attribution:
+    """**Dose `dose`'s attribution** (the design §5.5; the PI's items 6, 8 and 10).
+    `earner` is the trial's binding -- `(animal, source, asserted_by)` -- or `None` for
+    a manual reward; `drinker` is the animal seen drinking it, by the camera or by a
+    staff assertion, in the same form, or `None` for nobody. **The animal seen drinking
+    receives it**; nobody seen, **the earner is credited it**, with the binding's own
+    source; nobody earned it and nobody was seen, **it is unattributed**. Tuples rather
+    than `identity` types, so this module imports no apparatus."""
+    earned_by = None if earner is None else earner[0]
+    if drinker is not None:
+        animal, source, by = drinker
+        return Attribution(dose, earned_by, animal, SEEN_DRINKING, source, by)
+    if earner is None:
+        return Attribution(dose, None, None, UNATTRIBUTED, None, None)
+    animal, source, by = earner
+    return Attribution(dose, animal, animal, CREDITED_TO_EARNER, source, by)
+
+
+@dataclass(frozen=True, slots=True)
+class DayFigures:
+    """**One animal's water on one lab day** (the design §5.5): received while seen
+    drinking, received as credited to it as the earner, earned, and its floor beside
+    them (`None` for an animal with no lane, whose bounds were never read). **Tracked,
+    not enforced**: the PI chose track only, so no limit reads these."""
+
+    received_seen_ml: float
+    received_credited_ml: float
+    earned_ml: float
+    floor_ml: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Charge:
+    earned_by: str | None
+    ml: float
+    doses: int
+    day: str
+
+
+class Ledger:
+    """**A kiosk session's doses, each counted once** (the design §5.5; the PI's item 8).
+
+    A dose is **charged** -- its number, who earned it (`None` for a manual reward),
+    its volume and the wall instant whose lab day it belongs to -- before the pump runs
+    (`charged`; `Welfare.deliver_doses`, `give`), and **attributed** once identity
+    answers who drank it (`attributed`). **Earned water is summed from the charges
+    alone, received water from the attributions alone**, so a dose drunk by another
+    animal is earned by one and received by the other and counted once in every total;
+    a number charged twice, or attributed twice, before its charge, or to another
+    earner than it was charged to, is refused. **A day is the lab day the dose was
+    charged on** (`lab_day`), whenever it is attributed. In memory: the kiosk's dose
+    rows on disk are the kiosk plan's Task 15's."""
+
+    def __init__(self) -> None:
+        self._charges: dict[int, _Charge] = {}
+        self._attributions: dict[int, Attribution] = {}
+        self._floors: dict[str, float] = {}
+
+    def charged(self, dose: int, animal: str | None, ml: float, wall: float, *,
+                doses: float) -> None:
+        """Dose number `dose`, `doses` doses of `ml` mL in all, earned by `animal` (or by
+        nobody), charged at `wall`. Refused: a number charged already, and any figure
+        that is not a real one."""
+        number = _number("a dose's number", dose)
+        _magnitude("a dose's volume", ml)
+        _whole("a dose's count of doses", doses)
+        day = lab_day(wall)
+        if number in self._charges:
+            raise Exceeded(
+                f"dose {number} is charged already, and a dose is charged once; nothing was "
+                f"charged again"
+            )
+        self._charges[number] = _Charge(animal, ml, int(doses), day)
+
+    def give(self, dose: int, doses: float, ml_per_dose: float, wall: float,
+             pump: Pump) -> float:
+        """**A dose nobody earned -- a kiosk's manual reward -- to the pump** (the PI's
+        item 6 as he changed it): `doses` doses at `ml_per_dose`, charged here as dose
+        number `dose`, earned by nobody, before `pump` runs, as `Welfare.deliver_doses`
+        charges a lane's. Whoever is seen drinking it receives it (`attributed`); nobody
+        seen, it is unattributed, in no animal's figures."""
+        ml = dose_ml(doses, ml_per_dose)
+        self.charged(dose, None, ml, wall, doses=doses)
+        pump.deliver(ml)
+        return ml
+
+    def attributed(self, attribution: Attribution) -> None:
+        """Who drank a charged dose. Refused: a dose not charged, one attributed
+        already, and an attribution naming another earner than the charge."""
+        dose = attribution.dose
+        charge = self._charges.get(dose)
+        if charge is None:
+            raise Exceeded(f"dose {dose} is attributed only once it is charged, and it is not")
+        if dose in self._attributions:
+            raise Exceeded(
+                f"dose {dose} is attributed already, and a dose is counted once; its "
+                f"attribution stands"
+            )
+        if attribution.earned_by != charge.earned_by:
+            raise Exceeded(
+                f"dose {dose} was charged as earned by {charge.earned_by}, before the pump "
+                f"ran, and an attribution saying {attribution.earned_by} cannot move who "
+                f"earned it"
+            )
+        self._attributions[dose] = attribution
+
+    def floor(self, animal: str, ml: float) -> None:
+        """`animal`'s daily floor, in mL, set as its lane opens, shown beside its figures."""
+        _magnitude(f"{animal}'s daily floor", ml)
+        self._floors[animal] = ml
+
+    def pending(self) -> tuple[int, ...]:
+        """The doses charged and not yet attributed, by number."""
+        return tuple(dose for dose in self._charges if dose not in self._attributions)
+
+    def attributions(self) -> tuple[Attribution, ...]:
+        return tuple(self._attributions.values())
+
+    def unattributed(self) -> tuple[Attribution, ...]:
+        """**The doses received by no one** (the PI's item 6), for the staff view to list
+        and someone to assign."""
+        return tuple(a for a in self._attributions.values() if a.basis == UNATTRIBUTED)
+
+    def charged_ml(self) -> float:
+        """Every dose charged, in mL: the pump's commanded total."""
+        return sum(charge.ml for charge in self._charges.values())
+
+    def day(self, animal: str, lab_day: str) -> DayFigures:
+        """**`animal`'s figures for `lab_day`**: received, from the attributions alone,
+        while seen and as credited; earned, from the charges alone; and its floor."""
+        seen = credited = earned = 0.0
+        for dose, charge in self._charges.items():
+            if charge.day != lab_day:
+                continue
+            if charge.earned_by == animal:
+                earned += charge.ml
+            attribution = self._attributions.get(dose)
+            if attribution is None or attribution.received_by != animal:
+                continue
+            if attribution.basis == SEEN_DRINKING:
+                seen += charge.ml
+            else:
+                credited += charge.ml
+        return DayFigures(seen, credited, earned, self._floors.get(animal))

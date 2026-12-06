@@ -103,10 +103,9 @@ import os
 import tempfile
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import date
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from wl_xcon import assignment as _assignment
 from wl_xcon import codelog
@@ -114,6 +113,7 @@ from wl_xcon import identity as _identity
 from wl_xcon import link as _link
 from wl_xcon import preflight as _preflight
 from wl_xcon import warnlist
+from wl_xcon import welfare as _welfare
 from wl_xcon.actor import Actor
 from wl_xcon.actor import to_map as _actor_map
 from wl_xcon.animals import is_id
@@ -125,8 +125,9 @@ from wl_xcon.task import Outcome
 from wl_xcon.taskd import RunSpec, Session, Turn
 
 #: **The lab day's zone** (the plan's Call 7): wl.works' own rule, the next local midnight in
-#: Brussels (its plan 16 spec §4.3, read at wl-works `5d974d84`, 2026-12-06).
-LAB_ZONE = ZoneInfo("Europe/Brussels")
+#: Brussels (its plan 16 spec §4.3, read at wl-works `5d974d84`, 2026-12-06). `welfare`'s since the
+#: plan's Task 11, whose daily figures reset on it (`welfare.LAB_ZONE`).
+LAB_ZONE = _welfare.LAB_ZONE
 #: The session log's file, in `<sid>/kiosk/`.
 SESSION_LOG = "session.jsonl"
 #: **The kinds of row the session log takes** (the plan's Interfaces, across its tasks): anything
@@ -134,27 +135,36 @@ SESSION_LOG = "session.jsonl"
 KINDS = (
     "opened", "closed", "seen", "unknown_face", "swap", "lane_opened", "lane_refused",
     "lane_paused", "lane_resumed", "lane_stopped", "assignment_edit", "fault", "fault_cleared",
-    "restarted", "lab_day", "assertion", "scale",
+    "restarted", "lab_day", "assertion", "scale", "calibration", "manual_reward",
 )
 
 
 #: **A kiosk reward's unit** (the PI, 2026-12-06, item 12): a whole number of doses, each the
-#: pump's calibrated volume.
-DOSES = "doses"
+#: pump's calibrated volume (`welfare.DOSES`).
+DOSES = _welfare.DOSES
 #: **The unit a kiosk reward is never in**: a rig's reward volume.
 MILLILITERS = "mL"
 #: **A lane's states** (`Lane.state`; the plan's Task 9): trials run, none run until it is resumed,
 #: or none run again this session.
 RUNNING, PAUSED, STOPPED = "running", "paused", "stopped"
 #: **Who received a dose** (`received`; the PI's item 6 as he changed it, 2026-12-06): the animal
-#: seen drinking it, or nobody it can be charged to.
-SEEN_DRINKING, UNATTRIBUTED = "seen_drinking", "unattributed"
-#: **Why no kiosk reward is given yet** (`Unconverted`): the controller's ruling on the plan's Task 8,
-#: concern 1, until its Task 11.
-UNCONVERTED = (
-    "a kiosk reward is a whole number of doses, and no dose turns into mL until the pump's "
-    "calibration record in the session snapshot converts it (the kiosk plan's Task 11): a dose count "
-    "is never charged as mL, so no reward was given and nothing was charged")
+#: seen drinking it, or nobody it can be charged to (`welfare`'s bases).
+SEEN_DRINKING, UNATTRIBUTED = _welfare.SEEN_DRINKING, _welfare.UNATTRIBUTED
+#: **The pump's calibration record's snapshot**, in `<sid>/kiosk/` (the design §5.4a: "both come
+#: from the session snapshot's calibration record"), written at the kiosk's open (`Kiosk.calibrate`).
+DOSE_CALIBRATION = "dose_calibration.json"
+#: **A dose calibration record's fields** (`DoseCalibration`), each required and no other taken.
+CALIBRATION_FIELDS = ("revolutions_per_dose", "ul_per_revolution", "fluid", "tube_batch",
+                      "measured_on", "measured_by")
+#: **Revolutions per dose, as wl-juicer's dose sequencer takes them**: 1 to 4 (its DIP setting,
+#: announced on the witness line; `wl_juicer/supervisor.py` `MIN_REVOLUTIONS, MAX_REVOLUTIONS = 1,
+#: 4`, read at wl-juicer `4f3ed4a`, 2026-12-06).
+REVOLUTIONS = (1, 4)
+#: **Why a kiosk with no calibration record converts nothing** (`Uncalibrated`; the PI's item 12).
+UNCALIBRATED = (
+    "no dose calibration record was given to this kiosk, so no dose has a known volume: a kiosk "
+    "reward is a whole number of doses, each the pump's calibrated volume (revolutions per dose "
+    "times the gravimetric uL per revolution, wl-juicer §9), and none is guessed")
 
 
 #: **Why a lane opens with no world of its own** (XC-640): a lane's trials play the kiosk's touch
@@ -168,11 +178,12 @@ NO_WORLD = ("its trials have no world: a lane plays the kiosk's touch panel (tou
 FACES = "faces"
 
 
-class Unconverted(RuntimeError):
-    """**A kiosk reward refused, nothing given and nothing charged** (`UNCONVERTED`): raised by every
-    kiosk reward path -- a manual reward (`Kiosk.manual_reward`) and a lane's trial reward
-    (`Kiosk.charge`) -- before `Welfare.deliver`, as `welfare.Absent` refuses rather than quietly
-    doing nothing. The plan's Task 11 replaces each raise with the conversion."""
+class Uncalibrated(RuntimeError):
+    """**A kiosk reward refused for want of a dose's volume, nothing given and nothing charged**
+    (the PI's item 12; `UNCALIBRATED`): raised by every kiosk reward path -- a manual reward
+    (`Kiosk.manual_reward`) and a lane's trial reward (`Kiosk.charge`) -- when the kiosk holds no
+    calibration record, as `welfare.Absent` refuses rather than quietly doing nothing. No lane opens
+    without one, so a trial's reward reaches it only if the record is taken away under a lane."""
 
 
 class Unbound(RuntimeError):
@@ -181,9 +192,9 @@ class Unbound(RuntimeError):
     trial in flight is bound to, and refuses any other, nothing given and nothing charged."""
 
 
-def lab_day(wall: float) -> str:
-    """The lab day `wall` (POSIX seconds) falls on: its date in `LAB_ZONE`, `YYYY-MM-DD`."""
-    return datetime.fromtimestamp(wall, LAB_ZONE).date().isoformat()
+#: **The lab day `wall` (POSIX seconds) falls on**: its date in `LAB_ZONE`, `YYYY-MM-DD`
+#: (`welfare.lab_day`, whose daily figures reset on it).
+lab_day = _welfare.lab_day
 
 
 def _number(value: object) -> bool:
@@ -201,8 +212,10 @@ class Settings:
     the walk-away grace, `grace_s` seconds, at least 0; the unknown-face frames kept, at most
     `frames` and `frame_bytes` in a session, whole numbers from 0; and the bridge's heartbeat,
     `heartbeat_s`, and its timeout, `heartbeat_timeout_s`, above 0 and the timeout not below the
-    heartbeat (wl-touchtrain's proposal, §5.4a). **Refuses what cannot be** (`ValueError`), the
-    one rule the wire's kiosk block is held to too (`link._command_from`)."""
+    heartbeat (wl-touchtrain's proposal, §5.4a). And the doses a manual reward's press gives,
+    `manual_doses`, a whole number from 1: **three to start, the PI's number** (2026-12-06), not an
+    engineering default. **Refuses what cannot be** (`ValueError`), the one rule the wire's kiosk
+    block is held to too (`link._command_from`)."""
 
     threshold: float = 0.90
     grace_s: float = 2.0
@@ -210,6 +223,7 @@ class Settings:
     frame_bytes: int = 64 * 2**20
     heartbeat_s: float = 0.25
     heartbeat_timeout_s: float = 1.0
+    manual_doses: int = 3
 
     def __post_init__(self) -> None:
         if not _number(self.threshold) or not 0.0 < self.threshold <= 1.0:
@@ -228,6 +242,70 @@ class Settings:
         if self.heartbeat_timeout_s < self.heartbeat_s:
             raise ValueError(f"a kiosk's heartbeat_timeout_s ({self.heartbeat_timeout_s!r}) is "
                              f"not below its heartbeat_s ({self.heartbeat_s!r})")
+        if not _whole(self.manual_doses) or self.manual_doses < 1:
+            raise ValueError(f"a kiosk's manual_doses is a whole number of doses from 1, and "
+                             f"{self.manual_doses!r} is not one")
+
+
+@dataclass(frozen=True, slots=True)
+class DoseCalibration:
+    """**The pump's calibration record, as a kiosk takes it** (the design §5.4a; the PI's item 12):
+    a dose is `revolutions_per_dose` revolutions of wl-juicer's pump (its DIP setting, 1 to 4), each
+    `ul_per_revolution` uL, measured gravimetrically for one `fluid` and one `tube_batch`
+    (wl-juicer §9: "run 100 doses into a tared vessel, weigh, divide"), on `measured_on` (an ISO
+    date) by `measured_by`. **The smallest record that converts a dose**, defined here (the plan's
+    Task 11) until the real one reaches the session snapshot from wl-juicer's calibration (XC-642).
+    **Refuses what cannot be** (`ValueError`, naming the field)."""
+
+    revolutions_per_dose: int
+    ul_per_revolution: float
+    fluid: str
+    tube_batch: str
+    measured_on: str
+    measured_by: str
+
+    def __post_init__(self) -> None:
+        low, high = REVOLUTIONS
+        if not _whole(self.revolutions_per_dose) or not low <= self.revolutions_per_dose <= high:
+            raise ValueError(f"a dose calibration's revolutions_per_dose is a whole number from "
+                             f"{low} to {high} (wl-juicer's), not {self.revolutions_per_dose!r}")
+        if not _number(self.ul_per_revolution) or self.ul_per_revolution <= 0.0:
+            raise ValueError(f"a dose calibration's ul_per_revolution is a volume above 0, not "
+                             f"{self.ul_per_revolution!r}")
+        for name in ("fluid", "tube_batch", "measured_by"):
+            value = getattr(self, name)
+            if not (isinstance(value, str) and value.strip()):
+                raise ValueError(f"a dose calibration's {name} is named, not {value!r}")
+        try:
+            date.fromisoformat(self.measured_on)
+        except (TypeError, ValueError):
+            raise ValueError(f"a dose calibration's measured_on is an ISO date, not "
+                             f"{self.measured_on!r}") from None
+
+    @property
+    def ml_per_dose(self) -> float:
+        """One dose's volume in mL: revolutions per dose times uL per revolution."""
+        return self.revolutions_per_dose * self.ul_per_revolution / 1000.0
+
+
+def read_dose_calibration(path: Path) -> DoseCalibration:
+    """**A dose calibration record from `path`**: one JSON object holding exactly
+    `CALIBRATION_FIELDS`. `ValueError` saying why for anything else -- not JSON, a field missing,
+    unknown or not what it must be -- and `OSError` for a file that cannot be read."""
+    try:
+        record = json.loads(Path(path).read_text(encoding="utf-8"))
+    except json.JSONDecodeError as broken:
+        raise ValueError(f"{path} is not JSON ({broken})") from None
+    if not isinstance(record, dict):
+        raise ValueError(f"{path} is not one JSON object of {', '.join(CALIBRATION_FIELDS)}")
+    missing = [name for name in CALIBRATION_FIELDS if name not in record]
+    unknown = sorted(set(record) - set(CALIBRATION_FIELDS))
+    if missing or unknown:
+        raise ValueError(f"{path} is a dose calibration of exactly "
+                         f"{', '.join(CALIBRATION_FIELDS)}; "
+                         + "; ".join(([f"missing {', '.join(missing)}"] if missing else [])
+                                     + ([f"unknown {', '.join(unknown)}"] if unknown else [])))
+    return DoseCalibration(**{name: record[name] for name in CALIBRATION_FIELDS})
 
 
 @dataclass(frozen=True, slots=True)
@@ -521,6 +599,19 @@ class Kiosk:
         self._frames = 0
         self._frame_bytes = 0
         self._frames_warned = False
+        #: **The session's doses** (`welfare.Ledger`; the plan's Task 11, the PI's items 6, 8, 10 and
+        #: 12): each charged before the pump runs, attributed once identity answers who drank it.
+        self.ledger = _welfare.Ledger()
+        #: **The pump's calibration record, as snapshotted at the open** (`calibrate`), or `None`,
+        #: with why (`uncalibrated`): no dose has a volume without it.
+        self.calibration: DoseCalibration | None = None
+        self.uncalibrated = UNCALIBRATED
+        #: The doses issued, one counter for the session, from 1; and, for each dose owed an
+        #: attribution, its earner -- the trial's binding as `(animal, source, by)`, or `None` for a
+        #: manual reward -- and its drinker if a staff assertion held when it was given (bound then;
+        #: the Task 1 carry), else `None`, for identity to answer (`_attribute`).
+        self._issued_doses = 0
+        self._owed: dict[int, tuple[tuple | None, tuple | None]] = {}
         self.ended = False
 
     def open(self, by: Actor, *, session_kind: str, accepted: tuple = ()) -> None:
@@ -540,6 +631,36 @@ class Kiosk:
     def lanes_from(self, parts: LaneParts) -> None:
         """**What this kiosk opens its lanes with**: its service's (`LaneParts`)."""
         self.parts = parts
+
+    def calibrate(self, path: Path | None) -> None:
+        """**The pump's calibration record, snapshotted for the session** (the design §5.4a; the
+        PI's item 12), called once, as the kiosk opens: read from `path`, kept as `calibration`,
+        copied whole into `<sid>/kiosk/dose_calibration.json` and said in a `calibration` row with
+        the volume of a dose. A record changed afterwards changes nothing in this session. **With no
+        record, or one that cannot be read**, the kiosk converts nothing (`uncalibrated` says why):
+        a `calibration` row and one warning, no lane opens, and no manual reward is given; never a
+        guessed volume."""
+        at = self.wall()
+        if path is None:
+            self.calibration, self.uncalibrated = None, UNCALIBRATED
+        else:
+            try:
+                self.calibration = read_dose_calibration(path)
+            except (OSError, ValueError) as unread:
+                self.calibration = None
+                self.uncalibrated = (f"the dose calibration record {path} cannot be read ({unread}), "
+                                     f"so no dose has a known volume and none is guessed")
+        calibration = self.calibration
+        if calibration is None:
+            self.log.row("calibration", at, record=None, ml_per_dose=None, why=self.uncalibrated)
+            self._warn(f"kiosk session {self.session_id} gives no reward: {self.uncalibrated}. No "
+                       f"lane opens and no manual reward is given until a kiosk opens with one")
+            return
+        record = asdict(calibration)
+        with (self.directory / DOSE_CALIBRATION).open("x", encoding="utf-8") as handle:
+            handle.write(json.dumps(record, indent=2, sort_keys=True))
+        self.log.row("calibration", at, record=record, ml_per_dose=calibration.ml_per_dose,
+                     why=None, source=str(path))
 
     def words(self, frame_period: float) -> codelog.Timed:
         """**The kiosk's word log**: every lane strobes through this one `codelog.Timed` over the
@@ -577,6 +698,8 @@ class Kiosk:
             return None
         self._refused.pop(animal, None)
         self.lanes[animal] = lane
+        # Its floor beside its daily figures (`welfare.DayFigures`), from its own bounds.
+        self.ledger.floor(animal, lane.session.welfare.bounds.minima[_welfare.DAILY_FLUID].value)
         self.log.row("lane_opened", at, **opened)
         return lane
 
@@ -590,6 +713,9 @@ class Kiosk:
             raise _NoLane(f"it is not enrolled in group {group.group}, cage {group.cage}")
         if not group.may_work(animal):
             raise _NoLane(f"it is not on this session's roster ({', '.join(sorted(group.roster))})")
+        if self.calibration is None:
+            # The PI's item 12: no dose has a volume, so no trial is run that a reward would end.
+            raise _NoLane(self.uncalibrated)
         bounds_path = self.subjects / animal / "bounds.py"
         if not bounds_path.is_file():
             raise _NoLane(f"it has no bounds file, {bounds_path}")
@@ -718,6 +844,7 @@ class Kiosk:
                 # An arrival with no lane asks for one (the module docstring).
                 self.open_lane(animal, at)
         self._staff(reading)
+        self._attribute()
         binding = bind(reading, self)
         if binding is not None:
             self.turn(binding.animal, binding)
@@ -934,8 +1061,8 @@ class Kiosk:
         refused. A trial it runs is the lane's `count` unless it ended `animal_changed`, which
         counts for neither animal and is a `swap` row naming both. A run that ends at its pass --
         its own scheduled stop, its plan or its trials done -- stops the lane, saying why; one that
-        raises -- a fault, a reward refused (`Unconverted`, `Unbound`) -- stops it too, and the
-        exception goes on."""
+        raises -- a fault, a reward refused (`Uncalibrated`, `Unbound`, a dose past its ceiling)
+        -- stops it too, and the exception goes on."""
         if self.ended:
             raise RuntimeError(f"kiosk session {self.session_id} has ended; no lane takes a turn")
         if binding is not None and binding.animal != animal:
@@ -973,14 +1100,17 @@ class Kiosk:
         return True
 
     def charge(self, binding: Binding | None, ref: str) -> float:
-        """**The only path to a dose** (the design §5.3; the PI's welfare approval of 2026-12-06,
-        items 10 and 11): the reward `ref` of the trial in flight, charged to the lane that trial is
-        bound to and no other, through that lane's own `Welfare.deliver`, its own ceiling, the mL a
-        dose is from the pump's calibration record. **Refused** (`Unbound`), nothing given or
-        charged: no binding, one that is not the trial in flight's, or one whose lane is gone or not
-        running. **Until a dose turns into mL** (the plan's Task 11; the controller's ruling on Task
-        8's concern 1) every charge is refused (`Unconverted`) before `Welfare.deliver`: a dose
-        count is never charged as mL.
+        """**The only path from a trial's reward to a dose** (the design §5.3 and §5.5; the PI's
+        welfare approval of 2026-12-06, items 8, 10, 11 and 12): the reward `ref` of the trial in
+        flight, charged to the lane that trial is bound to and no other, through that lane's own
+        `Welfare.deliver_doses` -- its own ceiling, its value a whole number of doses, each the
+        volume the pump's calibration record gives (`calibration.ml_per_dose`) -- and in the
+        session's `ledger` as the next dose, earned by the bound animal, before the pump runs. Its
+        mL are returned. **Who drank it** is asked of identity at the boundaries after
+        (`_attribute`), unless a staff assertion holds now, whose animal is bound as its drinker
+        here, at the charge (item 10). **Refused**, nothing given or charged: no binding, one that is
+        not the trial in flight's, or one whose lane is gone or not running (`Unbound`); and no
+        calibration record (`Uncalibrated`): a dose count is never charged as mL.
 
         Welfare-critical (`docs/design/architecture.md`): it is how a reward reaches fluid."""
         if self.ended:
@@ -990,7 +1120,15 @@ class Kiosk:
             raise Unbound(f"{ref!r} is refused: a reward is charged only to the animal the trial in "
                           f"flight is bound to, and {binding!r} is not that trial's binding; no "
                           f"reward was given and nothing was charged")
-        raise Unconverted(f"{ref!r} for {binding.animal}: {UNCONVERTED}")
+        calibration = self.calibration
+        if calibration is None:
+            raise Uncalibrated(f"{ref!r} for {binding.animal} is refused: {self.uncalibrated}; no "
+                               f"reward was given and nothing was charged")
+        self._issued_doses += 1
+        dose = self._issued_doses
+        self._owed[dose] = ((binding.animal, binding.source, binding.by), self._asserted())
+        return lane.session.welfare.deliver_doses(
+            ref, calibration.ml_per_dose, lane.session.wall_now(), dose=dose, ledger=self.ledger)
 
     def _stopped(self, lane: Lane, at: float, by: Actor | None, why: str) -> None:
         """The lane stopped for the session, with its row: who stopped it, if a person did, and why."""
@@ -998,23 +1136,79 @@ class Kiosk:
         self.log.row("lane_stopped", at, animal=lane.animal,
                      by=None if by is None else _actor_map(by), why=why)
 
-    def manual_reward(self, by: Actor) -> None:
-        """**A manual reward at the kiosk** (the PI's item 6 as he changed it, 2026-12-06): given at
-        the spout, whoever is there, and charged to the animal the camera sees drinking it, or
-        recorded unattributed when it sees none or cannot tell which (`received`). **Refused until a
-        dose turns into mL** (`Unconverted`): nothing is given, charged or strobed. The plan's Task 11
-        gives it."""
+    def manual_reward(self, by: Actor) -> float:
+        """**A manual reward at the kiosk** (the PI's item 6 as he changed it, 2026-12-06): the
+        setting's doses (`Settings.manual_doses`, three to start), given at the spout, whoever is
+        there, through `welfare.Ledger.give` -- charged in the session's ledger as the next dose,
+        earned by nobody, before the pump runs -- with a `manual_reward` row saying who pressed. It
+        is received by the animal seen drinking it, or, with none seen or none told apart, recorded
+        unattributed, in no animal's figures, listed for staff (`ledger.unattributed()`) and warned
+        on the console (`_attribute`); a staff assertion holding now binds its animal as the drinker,
+        here. Its mL are returned. **Refused** with no calibration record (`Uncalibrated`): nothing
+        is given or charged. No lane's `Welfare` is charged: it names no animal and nobody earned
+        it."""
         if self.ended:
             raise RuntimeError(f"kiosk session {self.session_id} has ended; it gives no reward")
-        raise Unconverted(f"a manual reward is given at the spout and charged to the animal seen "
-                          f"drinking it, never to an animal it names; {UNCONVERTED}")
+        calibration = self.calibration
+        if calibration is None:
+            raise Uncalibrated(f"a manual reward is given at the spout and charged to the animal "
+                               f"seen drinking it, and {self.uncalibrated}; no reward was given")
+        self._issued_doses += 1
+        dose = self._issued_doses
+        doses = self.settings.manual_doses
+        at = self.wall()
+        self._owed[dose] = (None, self._asserted())
+        ml = self.ledger.give(dose, doses, calibration.ml_per_dose, at, self.pump)
+        self.log.row("manual_reward", at, by=_actor_map(by), dose=dose, doses=doses, ml=ml)
+        return ml
+
+    def _asserted(self) -> tuple | None:
+        """**The drinker a staff assertion names now** (item 10; the Task 1 carry: bound when the
+        dose is given, never at a later ask), as `(animal, "staff_asserted", by)`; or `None`, when
+        none holds, for identity to answer at a later boundary."""
+        reading = self.identity.latest()
+        if reading.source != "staff_asserted":
+            return None
+        return (reading.animal, reading.source, reading.by)
+
+    def _attribute(self, final: bool = False) -> None:
+        """**Who drank each dose still owed an attribution** (the design §5.5; the PI's items 6, 8 and
+        10), asked at each boundary: the drinker bound when it was given (a staff assertion), else
+        identity's answer (`identity.drank`) -- the animal seen at the spout, or nobody. An answer
+        that has not come waits for a later boundary; so does a staff assertion's, which did not hold
+        when the dose was given and so does not take it. Each answered dose is attributed once
+        (`welfare.attribute`, `Ledger.attributed`): seen drinking, credited to its earner, or, for a
+        manual reward nobody was seen drinking, unattributed, warned on the console for staff to
+        assign. **`final`** (the kiosk's end): every dose still unanswered is attributed as if
+        nobody was seen -- credited to its earner, or unattributed -- so none is left uncounted."""
+        ledger = self.ledger
+        for dose in ledger.pending():
+            earner, drinker = self._owed.get(dose, (None, None))
+            if drinker is None:
+                answer = self.identity.drank(dose)
+                if answer is not None and answer.source != "staff_asserted":
+                    if answer.animal is not None:
+                        drinker = (answer.animal, answer.source, answer.by)
+                elif not final:
+                    continue
+            attribution = _welfare.attribute(dose, earner, drinker)
+            ledger.attributed(attribution)
+            self._owed.pop(dose, None)
+            if attribution.basis == UNATTRIBUTED:
+                self._warn(f"dose {dose}, a manual reward in kiosk session {self.session_id}, was "
+                           f"seen drunk by no animal: it was given and is recorded unattributed, in "
+                           f"no animal's figures, for staff to assign")
 
     def end(self, by: Actor) -> None:
-        """**Write `closed`**, with who ended it, once. The service tells the box. **A staff
-        assertion ends with it** (the plan's Call 9): enrollment is turned off, which ends the
-        assertion, each an `assertion` row, so none outlives the session."""
+        """**Write `closed`**, with who ended it, once. The service tells the box. **Every dose is
+        attributed first** (`_attribute`, final): none is left uncounted. **A staff assertion ends
+        with it** (the plan's Call 9): enrollment is turned off, which ends the assertion, each an
+        `assertion` row, so none outlives the session."""
         if self.ended:
             raise RuntimeError(f"kiosk session {self.session_id} has already ended")
+        # Every dose given is attributed before the close, identity asked a last time, and one it
+        # never answered for credited to its earner, or unattributed (`_attribute`).
+        self._attribute(final=True)
         enroll = getattr(self.identity, "enroll", None)
         if enroll is not None:
             enroll(False, by)
@@ -1061,7 +1255,8 @@ def _whole_doses(value: object) -> bool:
 def _doses(bounds, bounds_path: Path) -> dict:
     """**A kiosk reward is a whole number of doses** (the PI, 2026-12-06, item 12): each reward
     ceiling of a lane's bounds, by name, `{"doses": value, "maximum": maximum}`; `_NoLane` for
-    one in mL, or a value or a maximum that is not a whole number of doses."""
+    one in mL, a value or a maximum that is not a whole number of doses, or a value past its
+    maximum."""
     rewards = {}
     for name, ceiling in bounds.ceilings.items():
         if ceiling.unit == MILLILITERS:
@@ -1073,11 +1268,17 @@ def _doses(bounds, bounds_path: Path) -> dict:
             if not _whole_doses(value):
                 raise _NoLane(f"{bounds_path}'s {name!r} has the {what} {value!r}, and a kiosk "
                               f"reward is a whole number of doses (the PI, 2026-12-06)")
+        if ceiling.value > ceiling.maximum:
+            # A dose past the animal's ceiling is refused (the plan's Global Constraints); the
+            # charge refuses it too (`welfare.Welfare.deliver_doses`), where the dose is.
+            raise _NoLane(f"{bounds_path}'s {name!r} is {ceiling.value!r} doses, past its own "
+                          f"maximum of {ceiling.maximum!r}")
         rewards[name] = {"doses": int(ceiling.value), "maximum": int(ceiling.maximum)}
     return rewards
 
 
-__all__ = ["Binding", "DOSES", "FACES", "Inbox", "KINDS", "LAB_ZONE", "Kiosk", "Lane", "LaneParts",
-           "NO_WORLD", "PAUSED", "RUNNING", "SEEN_DRINKING", "SESSION_LOG", "STOPPED", "SessionLog",
-           "Settings", "UNATTRIBUTED", "UNCONVERTED", "Unbound", "Unconverted", "Watch", "bind",
-           "lab_day", "received"]
+__all__ = ["Binding", "CALIBRATION_FIELDS", "DOSES", "DOSE_CALIBRATION", "DoseCalibration", "FACES",
+           "Inbox", "KINDS", "LAB_ZONE", "Kiosk", "Lane", "LaneParts", "NO_WORLD", "PAUSED",
+           "REVOLUTIONS", "RUNNING", "SEEN_DRINKING", "SESSION_LOG", "STOPPED", "SessionLog",
+           "Settings", "UNATTRIBUTED", "UNCALIBRATED", "Unbound", "Uncalibrated", "Watch", "bind",
+           "lab_day", "read_dose_calibration", "received"]
