@@ -72,9 +72,10 @@ def spies(monkeypatch):
             super().__init__(*args, **kwargs)
 
     class _Stream(trialstream.ZmqTrialStream):
-        def __init__(self, endpoint, *, hwm, key) -> None:
+        def __init__(self, endpoint, *, hwm, key, **kwargs) -> None:
             seen["streams"].append((self, hwm))
-            super().__init__(endpoint, hwm=hwm, key=key)
+            seen.setdefault("say", []).append(kwargs.get("say"))
+            super().__init__(endpoint, hwm=hwm, key=key, **kwargs)
 
     monkeypatch.setattr("wl_xcon.link.ZmqLink", _Link)
     monkeypatch.setattr("wl_xcon.trialstream.ZmqTrialStream", _Stream)
@@ -152,8 +153,9 @@ def test_the_flag_is_off_by_default(tmp_path, spies):
 
 def test_the_rep_socket_is_never_opened_by_this_flag(tmp_path, spies):
     """**`wlx run --trial-stream` without `--link`** makes exactly one socket any other host could
-    reach, a PUB at the stream's endpoint; the only other is its key's gate, a REP bound on ZAP's
-    in-process address alone (RFC 27), which nothing off this process can reach. **With `--link`
+    reach, a PUB at the stream's endpoint; the others are in-process alone, which nothing off
+    this process can reach: its key's gate, a REP bound on ZAP's address (RFC 27), and its
+    relay's PULL with the PUSH `offer` sends on (the review of 2026-12-06, I1). **With `--link`
     on loopback as well**, `ZmqLink` is built with `allow_remote=False` and its REP reads back
     127.0.0.1. **And the same for `wlx taskd`.**"""
     keys = _keys(tmp_path)
@@ -161,7 +163,9 @@ def test_the_rep_socket_is_never_opened_by_this_flag(tmp_path, spies):
     assert spies["links"] == []
     assert _network(spies["binds"]) == [(zmq.PUB, LOOPBACK)], spies["binds"]
     assert [bind for bind in spies["binds"] if bind[0] == zmq.REP] == [(zmq.REP, ZAP)]
-    assert sorted(spies["sockets"]) == sorted([zmq.PUB, zmq.REP])
+    assert sorted(spies["sockets"]) == sorted([zmq.PUB, zmq.REP, zmq.PULL, zmq.PUSH])
+    assert {kind for kind, address in spies["binds"] if address.startswith("inproc://")} == {
+        zmq.REP, zmq.PULL}, "the gate's REP and the relay's PULL bind in-process alone"
 
     for argv in (_run(tmp_path, "--link", f"{LOOPBACK},{LOOPBACK}", *_stream(keys)),
                  _taskd(tmp_path, *_stream(keys))):
@@ -381,3 +385,112 @@ def test_the_key_command_makes_the_rigs_key_and_a_readers_never_over_one(tmp_pat
                                   "--rig", str(rig_file), "--name", "live-pc"])
     assert (rig_file.read_bytes(), reader_file.read_bytes()) == before
     assert not (tmp_path / "keys" / "x.key").exists()
+
+
+# --- The review of 2026-12-06 (I1, M3, M5, M6) ---------------------------------------------------
+
+
+def test_a_high_water_mark_of_zero_is_refused_and_never_called_no_limit(tmp_path, spies, capsys):
+    """**M3.** 0 is ZeroMQ's no limit, a dead reader's every line queued for hours: refused, in
+    both commands, and the help no longer offers it."""
+    keys = _keys(tmp_path)
+    for argv in (_run(tmp_path, *_stream(keys), "--trial-stream-hwm", "0"),
+                 _taskd(tmp_path, *_stream(keys), "--trial-stream-hwm", "0")):
+        said = _refused(argv)
+        assert "--trial-stream-hwm 0 is not a number of lines, 1 or more" in said, said
+    assert spies["sockets"] == []
+    assert "no limit" not in _help(capsys, "run")
+
+
+def test_the_examples_bind_the_rigs_lab_address_never_every_interface(tmp_path):
+    """**I1.** `tcp://0.0.0.0` binds every interface the rig has; the help and the refusal give
+    the rig's own lab address instead."""
+    from wl_xcon import cli
+
+    assert "0.0.0.0" not in cli.TRIAL_STREAM_HELP
+    assert "RIG_LAB_ADDRESS" in cli.TRIAL_STREAM_HELP
+    keys = _keys(tmp_path)
+    said = _refused(_run(tmp_path, *_stream(keys, "garbage")))
+    assert "0.0.0.0" not in said and "RIG_LAB_ADDRESS" in said, said
+
+
+def test_who_read_the_stream_is_said_as_it_starts_and_as_it_closes(tmp_path, spies, capsys):
+    """**M6.** Each command gives its stream a `say` that prints, so each listed reader's first
+    admission reaches the command's own output; and as the stream closes, its line says who was
+    admitted and how often, and how many were refused, in `wlx run` and in `wlx taskd`."""
+    keys = _keys(tmp_path)
+    capsys.readouterr()
+    for argv in (_run(tmp_path, *_stream(keys)), _taskd(tmp_path, *_stream(keys))):
+        assert main(argv) == 0, argv[0]
+        out = " ".join(capsys.readouterr().out.split())
+        assert "trial stream: closed; no reader was admitted, and 0 were refused" in out, out
+    assert all(callable(say) for say in spies["say"]) and len(spies["say"]) == 2
+    spies["say"][0]("trial stream: reader live-pc admitted")
+    assert "trial stream: reader live-pc admitted" in capsys.readouterr().out
+    stream = spies["streams"][0][0]
+    stream.admissions.update({"live-pc": 2, "laptop": 1})
+    from wl_xcon.cli import _trial_stream_closing_words
+
+    assert _trial_stream_closing_words(stream) == (
+        "closed; admitted laptop 1 time and live-pc 2 times, and 0 were refused")
+
+
+def test_a_reader_made_on_its_own_computer_is_listed_by_its_public_key_alone(
+        tmp_path, capsys, readers):
+    """**M5.** The reader's secret never travels: `wlx trial-stream-key reader PATH --public-only
+    --rig-public Z85`, run on the reader, makes its key there and prints only its public half;
+    `wlx trial-stream-key add --rig RIG --name NAME --public Z85`, run on the rig, lists it. The
+    stream then admits that reader as any other."""
+    rig_file, mine = tmp_path / "rig" / "rig.key", tmp_path / "pc" / "live-pc.key"
+    assert main(["trial-stream-key", "rig", str(rig_file)]) == 0
+    made = capsys.readouterr().out
+    import re
+
+    (public_of_rig,) = re.findall(r"public key: '([^']{40})'", made)
+    before = rig_file.read_bytes()
+    assert main(["trial-stream-key", "reader", str(mine), "--public-only", "--rig-public",
+                 public_of_rig]) == 0
+    out = capsys.readouterr().out
+    reader = trialstream.read_reader_key(mine)
+    assert mine.stat().st_mode & 0o777 == 0o600
+    assert reader.rig.decode() == public_of_rig
+    assert reader.public.decode() in out and reader.secret.decode() not in out
+    assert rig_file.read_bytes() == before, "a reader made on its own computer lists nothing"
+    assert f"--public '{reader.public.decode()}'" in out, out
+
+    assert main(["trial-stream-key", "add", "--rig", str(rig_file), "--name", "live-pc",
+                 "--public", reader.public.decode()]) == 0
+    listed = trialstream.read_rig_key(rig_file)
+    assert listed.readers == (trialstream.Reader(name="live-pc", public=reader.public),)
+    assert listed.secret.decode() not in capsys.readouterr().out
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=listed) as stream:
+        sub = readers(stream.endpoint, reader)
+        _joined(stream, sub)
+        stream.offer("{}", session="s", task="t", run=0, demo=False)
+        assert [line for _, line in _read_all(sub, 1, within=10)] == [b"{}"]
+
+
+def test_a_reader_listed_by_its_public_key_is_refused_as_any_listing_is(tmp_path):
+    """`add` refuses a key that is no CURVE key, a name taken, the rig's own key, and a key
+    listed already, with the rig's file unchanged; `reader --public-only` refuses a missing or
+    bad rig key and the rig-side flags beside it; `reader` without `--public-only` needs `--rig`
+    and `--name`."""
+    keys = _keys(tmp_path)
+    rig_file = keys.folder / "rig.key"
+    before = rig_file.read_bytes()
+    fresh = zmq.curve_keypair()[0].decode()
+    listed = keys.reader.public.decode()
+    for public, name, said in (("abc", "b", "not a CURVE key"), (fresh, "live-pc", "already"),
+                               (keys.rig.public.decode(), "b", "the rig's own public key"),
+                               (listed, "b", "is listed already, for live-pc")):
+        refused = _refused(["trial-stream-key", "add", "--rig", str(rig_file), "--name", name,
+                            "--public", public])
+        assert said in refused, (public, refused)
+    assert rig_file.read_bytes() == before
+    path = str(tmp_path / "new.key")
+    for extra, said in (([], "--public-only needs --rig-public"),
+                        (["--rig-public", "abc"], "not a CURVE key"),
+                        (["--rig-public", fresh, "--rig", str(rig_file)], "--public-only")):
+        assert said in _refused(["trial-stream-key", "reader", path, "--public-only", *extra])
+    assert "needs --rig and --name" in _refused(["trial-stream-key", "reader", path])
+    assert not (tmp_path / "new.key").exists()

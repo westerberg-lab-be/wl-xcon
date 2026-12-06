@@ -158,7 +158,7 @@ def _run(condition: str, xtasks: Path, trials: int, seed: int, hwm: int, key_fil
             while not select.select([reader.stdout], [], [], 0.02)[0]:
                 if time.monotonic() > deadline:
                     raise SystemExit("measure_trial_stream: the keyed reader never joined")
-                stream._pub.send_multipart([b"probe", b""])
+                stream._out.send_multipart([b"probe", b""])
             assert reader.stdout.readline().strip() == "joined"
         session = _session(work / condition.replace(" ", "-"), xtasks, trials, seed, stream)
         session.run()
@@ -167,7 +167,7 @@ def _run(condition: str, xtasks: Path, trials: int, seed: int, hwm: int, key_fil
             while not select.select([reader.stdout], [], [], 0.05)[0]:
                 if time.monotonic() > deadline:
                     raise SystemExit("measure_trial_stream: the reader never said what it read")
-                stream._pub.send_multipart([b"end", b""])
+                stream._out.send_multipart([b"end", b""])
             read = int(reader.stdout.readline())
     finally:
         if reader is not None:
@@ -244,9 +244,13 @@ def main(argv=None) -> int:
         f"`training` plan, seed {a.seed}) on the simulated eye and the tests' stand-in rig, "
         f"stopped after {a.trials} trials, unpaced. Each offer timed with `time.perf_counter_ns` "
         f"around the call, the stream on `tcp://127.0.0.1:0` with `hwm` {a.hwm}, served with "
-        f"the rig's key and listing one reader (CURVE). Two sessions, one per condition: no "
+        f"the rig's key and listing one reader (CURVE). `offer` sends on the stream's "
+        f"in-process PUSH; its PUB runs on a relay thread (`zmq.proxy`), with "
+        f"`MAXMSGSIZE` {trialstream.MAX_INBOUND_BYTES}, `HANDSHAKE_IVL` "
+        f"{trialstream.HANDSHAKE_MS} ms and heartbeats every {trialstream.HEARTBEAT_IVL_MS} ms "
+        f"(timeout {trialstream.HEARTBEAT_TIMEOUT_MS} ms). Two sessions, one per condition: no "
         f"reader; one listed reader on this host, in a process of its own, joined before the "
-        f"session and reading throughout.",
+        f"session and reading throughout. What reaches the reader, and when, is not measured.",
         "",
         "| condition | offers | sent / dropped / failed | read by the reader | min (us) | "
         "median (us) | p90 (us) | p99 (us) | max (us) |",

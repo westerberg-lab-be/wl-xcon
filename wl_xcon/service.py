@@ -2985,6 +2985,10 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None)
         raise SystemExit(str(refused)) from refused
     with link, contextlib.ExitStack() as held:
         stream = held.enter_context(_cli._open_trial_stream(args, stream_key))
+        if stream_key is not None:
+            # Registered after the stream, so said before it closes (the review of 2026-12-06, M6).
+            held.callback(lambda: print(
+                f"  trial stream: {_cli._trial_stream_closing_words(stream)}", flush=True))
         subjects, root = (args.subjects, args.root) if demo is None else demo_folder(demo)
         # The simulated box reads the service's own wall (`Service.wall_now`), bound once it exists.
         service = None

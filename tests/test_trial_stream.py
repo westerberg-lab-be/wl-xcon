@@ -159,7 +159,7 @@ def _joined(stream, sub, *, within: float = 10.0) -> None:
     socket directly, so they take no `seq`, and every one received is read away."""
     deadline = time.monotonic() + within
     while time.monotonic() < deadline:
-        stream._pub.send_multipart([b"probe", b""])
+        stream._out.send_multipart([b"probe", b""])
         if sub.poll(20):
             break
     else:
@@ -286,7 +286,7 @@ def test_a_broken_socket_never_reaches_the_trial_loop(tmp_path, monkeypatch):
         def broken(*args, **kwargs):
             raise zmq.ZMQError(zmq.ENOTSOCK, "broken on purpose")
 
-        monkeypatch.setattr(stream._pub, "send_multipart", broken)
+        monkeypatch.setattr(stream._out, "send_multipart", broken)
         session = _session(tmp_path / "broken", stream=stream)
         session.run()
         assert (stream.seq, stream.sent, stream.dropped, stream.failed) == (
@@ -306,7 +306,7 @@ def test_an_offer_never_raises_whatever_the_socket_does(tmp_path, monkeypatch):
         def flaky(*args, **kwargs):
             raise next(raised)
 
-        monkeypatch.setattr(stream._pub, "send_multipart", flaky)
+        monkeypatch.setattr(stream._out, "send_multipart", flaky)
         _offer(stream, 3)
         assert (stream.seq, stream.sent, stream.dropped, stream.failed) == (3, 0, 1, 2)
     # And after `close`, an offer is still counted, never raised.
@@ -322,15 +322,15 @@ def test_seq_rises_on_every_offer_sent_or_dropped(tmp_path, readers, monkeypatch
         sub = readers(stream.endpoint, keys.reader)
         _joined(stream, sub)
         _offer(stream, 2)
-        real = stream._pub.send_multipart
+        real = stream._out.send_multipart
         outcomes = iter([zmq.Again(), zmq.ZMQError(zmq.EFSM)])
 
         def once_each(*args, **kwargs):
             raise next(outcomes)
 
-        monkeypatch.setattr(stream._pub, "send_multipart", once_each)
+        monkeypatch.setattr(stream._out, "send_multipart", once_each)
         _offer(stream, 2, start=2)
-        monkeypatch.setattr(stream._pub, "send_multipart", real)
+        monkeypatch.setattr(stream._out, "send_multipart", real)
         _offer(stream, 2, start=4)
         got = _read_all(sub, 4, within=10)
     assert [json.loads(envelope)["seq"] for envelope, _ in got] == [0, 1, 4, 5]
@@ -398,9 +398,10 @@ def test_the_offer_is_at_the_boundary_and_nowhere_else():
 
 
 def test_the_stream_opens_one_network_socket_a_pub_and_its_key_gate(tmp_path, monkeypatch):
-    """The plan's "binds one PUB and nothing else", under the PI's key ruling: the one socket
-    any other host can reach is the PUB. The only other is the key's gate, a REP bound on
-    ZAP's own in-process address (RFC 27), which nothing off this process can reach. Read
+    """The plan's "binds one PUB and nothing else", under the PI's key ruling and the review's
+    relay (2026-12-06, I1): the one socket any other host can reach is the PUB. The others are
+    in-process alone, which nothing off this process can reach: the key's gate, a REP bound on
+    ZAP's own address (RFC 27), and the relay's PULL, which the stream's PUSH connects to. Read
     from the code with `ast`, and at run time by a spy on `zmq.Context.socket` and
     `zmq.Socket.bind`."""
     keys = _keys(tmp_path)
@@ -408,11 +409,11 @@ def test_the_stream_opens_one_network_socket_a_pub_and_its_key_gate(tmp_path, mo
                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                and node.func.attr == "socket"]
     kinds = sorted(ast.unparse(node.args[0]) for node in sockets)
-    assert kinds == ["zmq.PUB", "zmq.REP"], kinds
+    assert kinds == ["zmq.PUB", "zmq.PULL", "zmq.PUSH", "zmq.REP"], kinds
     binds = [ast.unparse(node.args[0]) for node in ast.walk(_parsed(PACKAGE / "trialstream.py"))
              if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
              and node.func.attr == "bind"]
-    assert sorted(binds) == ["ZAP_ENDPOINT", "endpoint"], binds
+    assert sorted(binds) == ["ZAP_ENDPOINT", "self._endpoint", "self._inbound"], binds
     assert trialstream.ZAP_ENDPOINT == "inproc://zeromq.zap.01"
 
     made, bound = [], []
@@ -428,10 +429,13 @@ def test_the_stream_opens_one_network_socket_a_pub_and_its_key_gate(tmp_path, mo
 
     monkeypatch.setattr(zmq.Context, "socket", socket)
     monkeypatch.setattr(zmq.Socket, "bind", bind)
-    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig):
-        pass
-    assert sorted(made) == sorted([zmq.PUB, zmq.REP]), made
-    assert sorted(bound) == sorted([(zmq.PUB, LOOPBACK), (zmq.REP, "inproc://zeromq.zap.01")])
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig) as stream:
+        inbound = f"inproc://wlx-trial-stream-{stream.publisher}"
+    assert sorted(made) == sorted([zmq.PUB, zmq.REP, zmq.PULL, zmq.PUSH]), made
+    assert sorted(bound) == sorted([(zmq.PUB, LOOPBACK), (zmq.REP, "inproc://zeromq.zap.01"),
+                                    (zmq.PULL, inbound)])
+    assert [bind for bind in bound if not bind[1].startswith("inproc://")] == [
+        (zmq.PUB, LOOPBACK)]
 
 
 # --- The envelope, and the record's line ------------------------------------------------------
@@ -700,12 +704,17 @@ def _refusal(read, path: Path) -> str:
 
 
 def _write(path: Path, content) -> None:
+    """`content` at `path`, its owner's alone as a key file is made: a folder for `"FOLDER"`,
+    nothing for `None`."""
     if content == "FOLDER":
         path.mkdir()
-    elif isinstance(content, bytes):
+        return
+    if isinstance(content, bytes):
         path.write_bytes(content)
     elif content is not None:
         path.write_text(content, encoding="utf-8")
+    if content is not None:
+        path.chmod(0o600)
 
 
 def test_a_rig_key_file_that_cannot_be_the_rigs_key_is_refused_naming_it_never_its_contents(
@@ -811,16 +820,17 @@ def test_the_stream_takes_tcp_only_and_the_rigs_key_listing_a_reader(tmp_path):
 
 
 def test_closing_releases_the_socket_the_gate_and_the_context(tmp_path):
-    """`close()` closes the PUB, the gate's thread closes its own socket and ends, and the
-    context terminates; a second `close()` does nothing."""
+    """`close()` closes the stream's PUSH, the gate's and the relay's threads close their own
+    sockets and end, and the context terminates; a second `close()` does nothing."""
     keys = _keys(tmp_path)
     stream = trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig)
-    gate = stream._gate
-    assert gate.is_alive()
+    gate, relay = stream._gate, stream._relay
+    assert gate.is_alive() and relay.is_alive()
     stream.close()
     gate.join(timeout=10)
-    assert not gate.is_alive()
-    assert stream._ctx.closed and stream._pub.closed
+    relay.join(timeout=10)
+    assert not gate.is_alive() and not relay.is_alive()
+    assert stream._ctx.closed and stream._out.closed
     stream.close()
 
 
@@ -836,7 +846,8 @@ def test_an_unclosed_stream_in_a_reference_cycle_is_released_by_the_collector(tm
     try:
         stream = trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig)
         stream._cycle = stream
-        context, gate, pub = stream._ctx, stream._gate, weakref.ref(stream._pub)
+        context, gate, relay = stream._ctx, stream._gate, stream._relay
+        pub = weakref.ref(stream._out)
         del stream
         collector = threading.Thread(target=gc.collect, daemon=True)
         collector.start()
@@ -846,4 +857,382 @@ def test_an_unclosed_stream_in_a_reference_cycle_is_released_by_the_collector(tm
         if was_enabled:
             gc.enable()
     gate.join(timeout=10)
-    assert context.closed and not gate.is_alive() and pub() is None
+    relay.join(timeout=10)
+    assert context.closed and not gate.is_alive() and not relay.is_alive() and pub() is None
+
+
+# --- Hardening: the review of 2026-12-06 (I1, M1-M4, M6) ---------------------------------------
+
+
+def _host_port(endpoint: str) -> tuple[str, int]:
+    host, _, port = endpoint.removeprefix("tcp://").rpartition(":")
+    return host, int(port)
+
+
+#: A ZMTP 3.0 greeting naming CURVE, as a client sends it (ZeroMQ RFC 23): the signature, the
+#: version, the mechanism padded to 20 bytes, as-server 0, and the filler.
+GREETING = b"\xff" + b"\x00" * 8 + b"\x7f" + b"\x03\x00" + b"CURVE".ljust(20, b"\x00") + b"\x00" * 32
+
+
+def _closed_by_the_rig(sock, *, within: float) -> bool:
+    """Whether the rig closes `sock` within `within` seconds: end of stream or a reset."""
+    import socket as _socket
+
+    deadline = time.monotonic() + within
+    while time.monotonic() < deadline:
+        sock.settimeout(max(0.01, deadline - time.monotonic()))
+        try:
+            if sock.recv(65536) == b"":
+                return True
+        except (ConnectionResetError, BrokenPipeError):
+            return True
+        except _socket.timeout:
+            return False
+    return False
+
+
+def test_an_oversized_frame_from_a_host_without_a_key_is_cut_off_and_the_stream_goes_on(
+        tmp_path, readers, monkeypatch):
+    """**I1, memory.** ZeroMQ's decoder sizes a frame by the length its sender declares, before
+    any key is checked, and only `ZMQ_MAXMSGSIZE` bounds it. A bare TCP client sends the greeting
+    and a command frame declaring 64 MiB: the rig closes it within a second, rather than wait
+    for, and hold, the 64 MiB. The handshake's own timeout is held at a minute here, so it is
+    the size bound that closes it. A listed reader then reads every line offered."""
+    import socket as _socket
+
+    monkeypatch.setattr("wl_xcon.trialstream.HANDSHAKE_MS", 60_000)
+    keys = _keys(tmp_path)
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig) as stream:
+        raw = _socket.create_connection(_host_port(stream.endpoint), timeout=5)
+        try:
+            raw.sendall(GREETING)
+            raw.sendall(b"\x06" + (64 << 20).to_bytes(8, "big") + b"\x00" * 65536)
+            assert _closed_by_the_rig(raw, within=1.0), "the rig kept a 64 MiB frame coming"
+        finally:
+            raw.close()
+        sub = readers(stream.endpoint, keys.reader)
+        _joined(stream, sub)
+        _offer(stream, 5)
+        got = _read_all(sub, 5, within=10)
+    assert [json.loads(line)["i"] for _, line in got] == list(range(5))
+    assert trialstream.MAX_INBOUND_BYTES < 64 << 20
+
+
+def test_a_line_far_longer_than_the_inbound_bound_reaches_a_reader_whole(tmp_path, readers):
+    """`ZMQ_MAXMSGSIZE` bounds what the rig *receives*, never what it sends (zmq_setsockopt(3):
+    "Limits the size of the inbound message"): a line 64 times the bound reaches a listed reader
+    byte for byte."""
+    keys = _keys(tmp_path)
+    line = json.dumps({"pad": "x" * (64 * trialstream.MAX_INBOUND_BYTES)})
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig) as stream:
+        sub = readers(stream.endpoint, keys.reader)
+        _joined(stream, sub)
+        stream.offer(line, session="s", task="t", run=0, demo=False)
+        got = _read_all(sub, 1, within=10)
+    assert [part for _, part in got] == [line.encode("utf-8")]
+
+
+_CHILD = """
+import os, select, sys, resource
+from wl_xcon import trialstream as t
+t.HANDSHAKE_MS = int(sys.argv[2])
+stream = t.ZmqTrialStream("tcp://127.0.0.1:0", hwm=1000, key=t.read_rig_key(sys.argv[1]))
+used = len(os.listdir("/dev/fd"))
+soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+resource.setrlimit(resource.RLIMIT_NOFILE, (used + int(sys.argv[4]), hard))
+print(stream.endpoint, flush=True)
+opened = failed = 0
+while not select.select([sys.stdin], [], [], 0.02)[0]:
+    try:
+        with open(sys.argv[3], "a"):
+            opened += 1
+    except OSError:
+        failed += 1
+print(opened, failed, flush=True)
+stream.close()
+"""
+
+
+def _child(tmp_path: Path, script: str, *args: str):
+    import os
+    import subprocess
+    import sys
+
+    path = tmp_path / "child.py"
+    path.write_text(script, encoding="utf-8")
+    env = {**os.environ, "PYTHONPATH": str(ROOT), "PYTHONDONTWRITEBYTECODE": "1"}
+    return subprocess.Popen([sys.executable, str(path), *args], cwd=ROOT, env=env, text=True,
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+
+def test_idle_connections_without_a_key_are_reaped_and_the_rigs_own_files_still_open(tmp_path):
+    """**I1, descriptors.** libzmq has no connection cap, and holds each connection until its
+    handshake ends or times out. In a rig process allowed 40 descriptors beyond those it holds,
+    three waves of 30 bare connections that send nothing are each closed by the rig within its
+    handshake interval (test-sized here, 300 ms), and the rig opens its own file throughout, every
+    time. Without the bound, the second wave alone would take the last descriptors."""
+    import socket as _socket
+
+    keys = _keys(tmp_path)
+    child = _child(tmp_path, _CHILD, str(keys.folder / "rig.key"), "300",
+                   str(tmp_path / "probe.txt"), "40")
+    try:
+        endpoint = child.stdout.readline().strip()
+        assert endpoint.startswith("tcp://127.0.0.1:"), endpoint
+        for wave in range(3):
+            idle = [_socket.create_connection(_host_port(endpoint), timeout=5) for _ in range(30)]
+            try:
+                reaped = [_closed_by_the_rig(sock, within=5.0) for sock in idle]
+            finally:
+                for sock in idle:
+                    sock.close()
+            assert all(reaped), f"wave {wave}: {reaped.count(False)} of 30 never reaped"
+        child.stdin.write("stop\n")
+        child.stdin.flush()
+        opened, failed = map(int, child.stdout.readline().split())
+    finally:
+        child.kill()
+        child.wait(timeout=10)
+    assert failed == 0 and opened > 0, (opened, failed)
+
+
+_FLOODER = """
+import sys, time, zmq
+from wl_xcon import trialstream as t
+key = t.read_reader_key(sys.argv[1])
+context = zmq.Context()
+sub = context.socket(zmq.SUB)
+sub.setsockopt(zmq.SNDHWM, 0)
+t.keyed(sub, key)
+sub.setsockopt(zmq.SUBSCRIBE, b"")
+sub.connect(sys.argv[2])
+print("connected", flush=True)
+for line in sys.stdin:
+    round_ = int(line)
+    for i in range(5000):
+        sub.setsockopt(zmq.SUBSCRIBE, b"%d-%05d-" % (round_, i) + b"x" * 880)
+    sub.setsockopt(zmq.SUBSCRIBE, b"%d-big-" % round_ + b"x" * (1 << 20))
+    print("sent", flush=True)
+"""
+
+#: The bound on one `offer` right after a listed reader's flood of subscriptions: well above an
+#: unhindered offer here (tens of microseconds) and well below what the flood cost the trial thread
+#: when `offer`'s own socket read the subscriptions (30 ms for one 1 MB subscription, the review of
+#: 2026-12-06). A choice for this test, not a measurement of the rig.
+FLOODED_OFFER_S = 0.020
+
+
+def test_a_listed_readers_subscription_flood_never_reaches_offer(tmp_path):
+    """**I1, work on the trial thread.** A PUB reads its readers' subscriptions in whichever call
+    next touches it, and libzmq reads every one queued (`xpub_t::xread_activated`, "while
+    (pipe_->read (&msg))", libzmq 4.3.5, read 2026-12-06); `ZMQ_MAXMSGSIZE` bounds each one's size
+    but not their number. A listed reader, in a process of its own, sends three rounds of 5,000
+    subscriptions of 900 bytes and one of 1 MB. After each round, `offer`'s next call takes under
+    `FLOODED_OFFER_S`, in at least two rounds of the three, so one stall of the host cannot fail
+    it; the subscriptions are read on the stream's relay, never by `offer`."""
+    keys = _keys(tmp_path)
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig) as stream:
+        child = _child(tmp_path, _FLOODER, str(keys.folder / "live-pc.key"), stream.endpoint)
+        try:
+            assert child.stdout.readline().strip() == "connected"
+            deadline = time.monotonic() + 10
+            while stream.admitted < 1 and time.monotonic() < deadline:
+                time.sleep(0.02)
+            assert stream.admitted >= 1, "the flooding reader is a listed one"
+            took = []
+            for round_ in range(3):
+                child.stdin.write(f"{round_}\n")
+                child.stdin.flush()
+                assert child.stdout.readline().strip() == "sent"
+                time.sleep(1.0)
+                start = time.perf_counter()
+                _offer(stream, 1, start=round_)
+                took.append(time.perf_counter() - start)
+        finally:
+            child.kill()
+            child.wait(timeout=10)
+    assert sum(t < FLOODED_OFFER_S for t in took) >= 2, [f"{t * 1000:.1f} ms" for t in took]
+
+
+_HEARTBEAT_READER = """
+import sys, zmq
+from wl_xcon import trialstream as t
+context = zmq.Context()
+sub = context.socket(zmq.SUB)
+t.keyed(sub, t.read_reader_key(sys.argv[1]))
+sub.setsockopt(zmq.SUBSCRIBE, b"")
+sub.connect(sys.argv[2])
+print("connected", flush=True)
+while True:
+    sub.recv_multipart()
+"""
+
+
+def test_a_reader_that_stops_answering_is_reaped(tmp_path, monkeypatch):
+    """**M3.** A live PC that loses power never closes its TCP connection. The PUB sends ZeroMQ
+    heartbeats (`ZMQ_HEARTBEAT_IVL`, `ZMQ_HEARTBEAT_TIMEOUT`), so a reader that stops answering is
+    disconnected and its queue freed. A listed reader, in a process of its own, handshakes and is
+    then stopped (`SIGSTOP`): the PUB's monitor reports it disconnected within 5 s, the heartbeat
+    test-sized here (100 ms, timed out at 500 ms)."""
+    import signal
+
+    from zmq.utils.monitor import recv_monitor_message
+
+    monkeypatch.setattr("wl_xcon.trialstream.HEARTBEAT_IVL_MS", 100)
+    monkeypatch.setattr("wl_xcon.trialstream.HEARTBEAT_TIMEOUT_MS", 500)
+    watched = f"inproc://test-monitor-{time.monotonic_ns()}"
+    real_bind = zmq.Socket.bind
+
+    def bind(self, address):
+        if self.type == zmq.PUB:
+            self.monitor(watched, zmq.EVENT_HANDSHAKE_SUCCEEDED | zmq.EVENT_DISCONNECTED)
+        return real_bind(self, address)
+
+    monkeypatch.setattr(zmq.Socket, "bind", bind)
+    keys = _keys(tmp_path)
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig) as stream:
+        events = stream._ctx.socket(zmq.PAIR)
+        events.setsockopt(zmq.LINGER, 0)
+        events.connect(watched)
+        child = _child(tmp_path, _HEARTBEAT_READER, str(keys.folder / "live-pc.key"),
+                       stream.endpoint)
+        seen = []
+        try:
+            assert child.stdout.readline().strip() == "connected"
+
+            def wait_for(event, within):
+                deadline = time.monotonic() + within
+                while time.monotonic() < deadline:
+                    if events.poll(50):
+                        seen.append(recv_monitor_message(events)["event"])
+                        if seen[-1] == event:
+                            return True
+                return False
+
+            assert wait_for(zmq.EVENT_HANDSHAKE_SUCCEEDED, 10), seen
+            child.send_signal(signal.SIGSTOP)
+            assert wait_for(zmq.EVENT_DISCONNECTED, 5), f"a stopped reader stayed: {seen}"
+        finally:
+            child.kill()
+            child.wait(timeout=10)
+            events.close(linger=0)
+
+
+def test_a_high_water_mark_of_zero_is_refused(tmp_path):
+    """**M3.** `hwm=0` is ZeroMQ's "no limit": every line queued for a dead reader until TCP gives
+    up, for hours, across a service's sessions. Refused."""
+    keys = _keys(tmp_path)
+    with pytest.raises(ValueError, match="hwm"):
+        trialstream.ZmqTrialStream(LOOPBACK, hwm=0, key=keys.rig)
+
+
+def test_the_gates_mechanism_check_refuses_one_credential_that_is_not_curve():
+    """**M1.** A mechanism carrying exactly one credential equal to a listed key, GSSAPI's
+    principal, is refused by the mechanism check alone."""
+    listed = z85.decode(zmq.curve_keypair()[0])
+    request = [b"1.0", b"id-7", trialstream.ZAP_DOMAIN.encode(), b"127.0.0.1", b"", b"GSSAPI",
+               listed]
+    assert trialstream._answer(request, {listed: "live-pc"})[2] == b"400"
+    request[5] = b"CURVE"
+    assert trialstream._answer(request, {listed: "live-pc"})[2] == b"200"
+
+
+def test_a_gate_that_fails_before_binding_is_a_sentence_never_a_hang(tmp_path, monkeypatch):
+    """**M2.** The gate's socket failing between its creation and its bind (its first option
+    refused here) ends the stream's construction with a sentence, within a bounded wait, never a
+    `wlx run` or `wlx taskd` that never starts. Run on a thread with a bounded join, so a hang is
+    a failure, not a hung suite."""
+    keys = _keys(tmp_path)
+    real = zmq.Socket.setsockopt
+
+    def setsockopt(self, option, value):
+        if self.type == zmq.REP:
+            raise zmq.ZMQError(zmq.EINVAL, "refused on purpose")
+        return real(self, option, value)
+
+    monkeypatch.setattr(zmq.Socket, "setsockopt", setsockopt)
+    outcome: list = []
+
+    def build():
+        try:
+            trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig).close()
+            outcome.append(None)
+        except Exception as refused:  # noqa: BLE001 -- what the test reads
+            outcome.append(refused)
+
+    worker = threading.Thread(target=build, daemon=True)
+    worker.start()
+    worker.join(timeout=30)
+    assert not worker.is_alive(), "the stream's construction hung on a gate that never bound"
+    (refused,) = outcome
+    assert isinstance(refused, RuntimeError), refused
+    assert "key gate could not start" in str(refused) and "refused on purpose" in str(refused)
+
+
+def test_a_thread_that_never_says_it_bound_is_a_sentence_within_the_startup_wait(monkeypatch):
+    """**M2's backstop.** Were a gate or relay never to say it bound, the constructor waits
+    `STARTUP_WAIT_S` and no longer (test-sized here, 0.2 s), then refuses with a sentence."""
+    monkeypatch.setattr("wl_xcon.trialstream.STARTUP_WAIT_S", 0.2)
+
+    class Silent(threading.Thread):
+        def __init__(self):
+            super().__init__(daemon=True)
+            self.bound, self.error = threading.Event(), None
+
+        def run(self):
+            pass
+
+    outcome: list = []
+
+    def start():
+        try:
+            trialstream.ZmqTrialStream._start(Silent(), "key gate")
+        except RuntimeError as refused:
+            outcome.append(str(refused))
+
+    worker = threading.Thread(target=start, daemon=True)
+    worker.start()
+    worker.join(timeout=10)
+    assert not worker.is_alive(), "the constructor waited without end"
+    assert outcome == ["the trial stream's key gate did not start within 0.2 s"], outcome
+
+
+def test_a_rig_key_others_can_read_or_write_is_refused(tmp_path):
+    """**M4.** A rig key others can write lets any account on the host add a reader; one they can
+    read lets them pass as the rig. Refused, naming the file and its mode and never its contents,
+    as every key refusal is; 0600 and 0400 read."""
+    keys = _keys(tmp_path)
+    path = keys.folder / "rig.key"
+    for mode in (0o644, 0o640, 0o604, 0o660, 0o606, 0o620):
+        path.chmod(mode)
+        said = _refusal(trialstream.read_rig_key, path)
+        assert str(path) in said and oct(mode)[2:] in said and "chmod 600" in said, (mode, said)
+        assert keys.rig.secret.decode() not in said
+        with pytest.raises(trialstream.KeyRefused, match="chmod 600"):
+            trialstream.make_reader_key(keys.folder / f"{mode}.key", rig=path, name=f"r{mode}")
+    for mode in (0o600, 0o400):
+        path.chmod(mode)
+        assert trialstream.read_rig_key(path).public == keys.rig.public
+    path.chmod(0o600)
+
+
+def test_each_readers_first_admission_is_said_with_its_public_key_never_a_secret(
+        tmp_path, readers):
+    """**M6.** Who read a session, said afterward: the stream says each listed reader's first
+    admission once (its name, its public key, where from), through `say`, and counts every
+    admission by name (`admissions`). A reader that connects again is counted, not said again.
+    No secret is ever said."""
+    keys = _keys(tmp_path, "live-pc", "laptop")
+    said: list = []
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig, say=said.append) as stream:
+        for _ in range(2):
+            sub = readers(stream.endpoint, keys.readers["live-pc"])
+            _joined(stream, sub)
+            sub.close(linger=0)
+        admissions = dict(stream.admissions)
+    assert admissions == {"live-pc": 2}, admissions
+    (line,) = said
+    assert "live-pc" in line and keys.readers["live-pc"].public.decode() in line, line
+    assert "127.0.0.1" in line, line
+    for secret in (keys.rig.secret, *(key.secret for key in keys.readers.values())):
+        assert secret.decode() not in line
