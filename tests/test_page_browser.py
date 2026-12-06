@@ -7193,20 +7193,20 @@ STRESS_DRAFTS: dict[str, dict] = {
     "color_luminance 80": {"color_luminance": "80"},
     # Task 11's, the shares', the answers counted's and the staircase's: every special kind at 30%
     # (120 in all: 20 cells drawn past the grid, the words of what past 100 does); the window to
-    # move up at its longest, 200 answers; the crowd stepping one disc from one (twelve rings);
-    # and the fade-in at its finest step, 5% (nineteen brightness pairs).
+    # move up at its longest, 200 answers; and the fade-in at its finest step, 5% (nineteen
+    # brightness pairs). The crowd stepping one disc from one went with Crowd's staircase (the PI,
+    # 2026-12-06, BAS-06).
     "every share 30": {"target_absent_percent": "30", "odd_place_empty_percent": "30",
                        "distractor_alone_percent": "30", "odd_one_alone_percent": "30"},
     "move_up_window 200": {"move_up_window": "200"},
-    "crowd_step 1 crowd_floor 1": {"crowd_step": "1", "crowd_floor": "1"},
     "fade_in_step 0.05": {"fade_in_step": "5"},
     # Task 4 of the drawings' try-out revision, "Array layouts" and "Target position": the PI's
     # two layouts (eight discs at 4); three layouts of the crowd's hardest ring (36 discs, every
     # position numbered); a chosen position past a 4-disc ring, drawn as any with its words; and
     # the target at none of the color brightness (black on the ground).
-    "layouts 0 45": {"array_rotation/values": "0, 45"},
+    "layouts 0 45": {"array_rotation/values": "0, 45", "set_size": "4"},
     "layouts 0 15 30 at 12": {"array_rotation/values": "0, 15, 30", "set_size": "12"},
-    "place 11 at 4": {"choice:target_place": "chosen", "target_position": "11"},
+    "place 11 at 4": {"choice:target_place": "chosen", "target_position": "11", "set_size": "4"},
     "target_fraction 0": {"target_fraction": "0"},
 }
 
@@ -7488,7 +7488,7 @@ def _typed_setting(key: str) -> str:
 
 def _already_in_force(made, key: str, typed: str) -> bool:
     """Whether a `STRESS_DRAFTS` field types the value its setting holds in force (the pop-out's
-    `go_delay` 0, `blink_grace` 0, `crowd_step` 1): no draft, then, but the value every pane is
+    `go_delay` 0, `blink_grace` 0): no draft, then, but the value every pane is
     drawn at, so the matrix's pass at rest already draws that stress. A drawn side's field, a
     choice or a tick is always a draft."""
     if ":" in key or "/" in key:
@@ -7504,11 +7504,10 @@ def _already_in_force(made, key: str, typed: str) -> bool:
 
 
 #: **The values in force the polish matrix runs at** (the whole-build review's M4): the pop-out's
-#: own, but where a stress draft types the pop-out's own value -- `go_delay` 0, `blink_grace` 0,
-#: `crowd_step` 1 -- another value is in force, so each stress is a real draft, drawn teal and
-#: dashed beside the in-force outline.
+#: own, but where a stress draft types the pop-out's own value -- `go_delay` 0, `blink_grace` 0
+#: -- another value is in force, so each stress is a real draft, drawn teal and dashed beside the
+#: in-force outline.
 MATRIX_IN_FORCE = {"go_delay": {"value": 0.2}, "blink_grace": {"value": 0.1},
-                   "crowd_step": {"value": 2},
                    # And the rows a run gives "Array layouts" and "Target position" (`_RUN_ROWS`).
                    "array_rotation": {"switch": "drawn"}, "target_place": {"value": "any"}}
 
@@ -7906,7 +7905,8 @@ def test_a_draft_that_cannot_send_draws_the_value_in_force_with_its_words(rig, t
         if words is None:
             assert state["merged"]["values"]["set_size"] == 1 and state["cannot"] == [], state
         else:
-            assert state["merged"]["values"]["set_size"] == 4, (typed, state["merged"]["values"])
+            # 6, Crowd's start since the PI's answer of 2026-12-06 (BAS-06).
+            assert state["merged"]["values"]["set_size"] == 6, (typed, state["merged"]["values"])
             assert state["cannot"] == [f"Number of discs: {words} · drawn at the value in force"], (
                 typed, state["cannot"])
     assert rig.dispatch.seen == []
@@ -8019,7 +8019,7 @@ def test_the_caption_says_your_edit_not_sent_only_while_a_draft_stands(rig, tmp_
     field = '#params input[data-param="set_size"]'
     assert _pane_state(page)["captions"] and not any(said in one for one in _pane_state(page)["captions"])
 
-    for typed, stands in (("6", True), ("4", False)):
+    for typed, stands in (("8", True), ("6", False)):  # 6 in force (the PI, 2026-12-06, BAS-06)
         before = _pane_state(page)["drawn"]
         page.fill(field, typed)
         _until_drawn(page, "set_size", before)
@@ -8095,8 +8095,9 @@ def test_opening_and_drafting_never_moves_the_editors_top(rig, tmp_path):
         _open_drawn(page, "set_size" if width == 1280 else "fix_window")
         opened = page.evaluate(top)
         before = _pane_state(page)["drawn"]
+        # A draft away from the value in force: set_size's is 6 since the PI's answer of 2026-12-06.
         page.fill('#params input[data-param="set_size"]' if width == 1280 else
-                  '#params input[data-param="fix_window"]', "6")
+                  '#params input[data-param="fix_window"]', "8" if width == 1280 else "6")
         _until_drawn(page, "set_size" if width == 1280 else "fix_window", before)
         drafted = page.evaluate(top)
         _open_drawn(page, "ring_radius" if width == 1280 else "disc_size")
@@ -8696,7 +8697,8 @@ def test_the_screen_draws_the_panel_in_cm_with_each_circle_its_own(rig, tmp_path
     # 39.473 cm height reads 39.4729985 at 57 cm, 1.5e-6 off.
     assert eye["panel"]["w"] / eye["s"] == pytest.approx(vp.width_px * vp.pitch_cm[0], abs=1e-5)
     assert eye["panel"]["h"] / eye["s"] == pytest.approx(vp.height_px * vp.pitch_cm[1], abs=1e-5)
-    places = [on_circle_deg(0.0, 0.0, 8.0, 0.0 + 360.0 * i / 4) for i in range(4)]
+    # Crowd's six discs, its start since the PI's answer of 2026-12-06 (BAS-06).
+    places = [on_circle_deg(0.0, 0.0, 8.0, 0.0 + 360.0 * i / 6) for i in range(6)]
     want = {("ring", None): (0.0, 0.0, 8.0), ("window", None): (0.0, 0.0, 1.5),
             ("look", None): (0.0, 0.0, 0.15)}
     for at, (x, y) in enumerate(places):
@@ -8725,7 +8727,7 @@ def test_the_screen_draws_the_panel_in_cm_with_each_circle_its_own(rig, tmp_path
         else:
             apart += 1
             assert abs(across(a) - across(b)) > 1e-3, (a["what"], b["what"])
-    assert apart == 4, "the fixation window against each disc's window, at one size"
+    assert apart == 6, "the fixation window against each disc's window, at one size"
 
 
 def test_the_screen_labels_only_the_opened_dimension_along_the_widest_gap(rig, tmp_path):
@@ -9046,9 +9048,9 @@ def test_a_stereoscope_shows_both_eyes(rig, tmp_path):
         assert eye["panel"]["w"] / eye["s"] == pytest.approx(vp.width_px * vp.pitch_cm[0], abs=1e-6)
         assert eye["masks"] == ["field"], eye["eye"]
         discs = [one for one in eye["items"] if one["what"] == "disc" and one["force"] is None]
-        assert len(discs) == 4
+        assert len(discs) == 6  # Crowd's start since the PI's answer of 2026-12-06 (BAS-06)
         for one in discs:
-            x, y = on_circle_deg(0.0, 0.0, 8.0, 360.0 * one["index"] / 4)
+            x, y = on_circle_deg(0.0, 0.0, 8.0, 360.0 * one["index"] / 6)
             assert (one["x"], one["y"]) == pytest.approx((x + shift, y), abs=1e-9), eye["eye"]
             assert _same_points(eye, one["loops"][0], _circle(vp, one["x"], one["y"], one["r"]))
         (fix_window,) = [one for one in eye["items"] if one["what"] == "window"]
@@ -9284,17 +9286,17 @@ def test_pairings_draw_one_array_per_ticked_pairing_named(rig, tmp_path):
     for tile in drawn["tiles"]:
         assert tile["state"] == "kept" and tile["frame"] is None
         roles = [disc["role"] for disc in tile["discs"]]
-        assert len(roles) == 4 and roles.count("odd") == 1, roles
+        assert len(roles) == 6 and roles.count("odd") == 1, roles  # Crowd's 6 (the PI, 2026-12-06)
         for disc in tile["discs"]:
             hue, fraction = (tile["odd"], 1.0) if disc["role"] == "odd" else (tile["among"], 0.1)
             assert disc["srgb"] == _pool_hex(hue, 15.0, fraction), (tile["caption"], disc)
             assert not disc["clipped"]
     assert drawn["caption"].lower().startswith(web.DRAWING_WORDS["captions"]["pairings"])
 
-    _type_drafts(page, {"set_size": "6"})
+    _type_drafts(page, {"set_size": "8"})
     _open_drawn(page, "distractor_fraction")
     _open_drawn(page, "pairings")
-    assert [len(tile["discs"]) for tile in _colored(page, "pairings")["tiles"]] == [6, 6]
+    assert [len(tile["discs"]) for tile in _colored(page, "pairings")["tiles"]] == [8, 8]
     assert page.evaluate(_DRAWING_OVERLAPS, "#params") == []
     assert rig.dispatch.seen == [], "drawing sends nothing"
 
@@ -10115,10 +10117,10 @@ def test_share_fills_differ_in_grayscale(rig, tmp_path):
 
 def test_answers_counted_marks_the_bars_cell(rig, tmp_path):
     """§5.2, item 8: each bar's window as cells, the bar's cell marked by the scheduler's rule
-    (`WLX_DRAWINGS.needed`): to move up "at least 40 of the last 50" at 80% of 50 (cells 1-39
-    the right answers before it, 41-50 empty), to move back "fewer than 25 of the last 50" at 50%;
-    the opened bar's cell teal; the window drafted at 200, 200 cells and the bar's cell 160, the one
-    in force (40) a quiet dashed outline."""
+    (`WLX_DRAWINGS.needed`): to move up "at least 38 of the last 50" at 75% of 50, the PI's bar
+    since 2026-12-06 (BAS-01) (cells 1-37 the right answers before it, 39-50 empty), to move back
+    "fewer than 25 of the last 50" at 50%; the opened bar's cell teal; the window drafted at 200,
+    200 cells and the bar's cell 150, the one in force (38) a quiet dashed outline."""
     _show(rig, _described(tmp_path))
     page = rig.browser_page()
     _sign_in(page)
@@ -10128,10 +10130,10 @@ def test_answers_counted_marks_the_bars_cell(rig, tmp_path):
     rows = {row["move"]: row for row in _planned(page, "answers", "#training-params")["rows"]}
     assert sorted(rows) == ["back", "up"], rows
     up, back = rows["up"], rows["back"]
-    assert (up["needed"], up["window"], len(up["cells"]), up["bar"]) == (40, 50, 50, [40])
-    assert up["cells"][:39] == ["an-right"] * 39 and up["cells"][40:] == ["an-empty"] * 10
-    assert "an-open" in up["cells"][39]
-    assert up["says"].endswith("80%: at least 40 of the last 50"), up["says"]
+    assert (up["needed"], up["window"], len(up["cells"]), up["bar"]) == (38, 50, 50, [38])
+    assert up["cells"][:37] == ["an-right"] * 37 and up["cells"][38:] == ["an-empty"] * 12
+    assert "an-open" in up["cells"][37]
+    assert up["says"].endswith("75%: at least 38 of the last 50"), up["says"]
     assert (back["needed"], back["window"], back["bar"]) == (25, 50, [25])
     assert back["says"].endswith("50%: fewer than 25 of the last 50"), back["says"]
     assert "an-open" not in back["cells"][24]
@@ -10142,17 +10144,17 @@ def test_answers_counted_marks_the_bars_cell(rig, tmp_path):
                  "[data-kind=\"answers\"] g.an-row[data-move=\"up\"]'); "
                  "return !!row && row.getAttribute('data-window') === '200'; })()")
     up = next(row for row in _planned(page, "answers", "#training-params")["rows"] if row["move"] == "up")
-    assert (up["needed"], up["window"], len(up["cells"]), up["bar"], up["force"]) == (160, 200, 200, [160], [40])
-    assert up["says"].endswith("at least 160 of the last 200"), up["says"]
+    assert (up["needed"], up["window"], len(up["cells"]), up["bar"], up["force"]) == (150, 200, 200, [150], [38])
+    assert up["says"].endswith("at least 150 of the last 200"), up["says"]
     assert page.evaluate(_DRAWING_OVERLAPS, "#training-params") == []
     assert rig.dispatch.seen == []
 
 
 def test_the_margin_is_a_band(rig, tmp_path):
     """§5.2, item 8, "the margin as a band": the suggestion margin's answers under the counts a
-    suggestion standing still holds at (`Scheduler.holds`): 3 below the bar to move up (37-39)
-    and 3 from the bar to move back (25-27), teal with the margin opened; drafted at 5, 35-39 and
-    25-29; drafted at 0, no band."""
+    suggestion standing still holds at (`Scheduler.holds`): 3 below the bar to move up (35-37, the
+    bar at 75% since the PI's answer of 2026-12-06) and 3 from the bar to move back (25-27), teal
+    with the margin opened; drafted at 5, 33-37 and 25-29; drafted at 0, no band."""
     _show(rig, _described(tmp_path))
     page = rig.browser_page()
     _sign_in(page)
@@ -10164,10 +10166,10 @@ def test_the_margin_is_a_band(rig, tmp_path):
 
     shown = rows()
     assert sorted(shown) == ["back", "up"], shown
-    assert (shown["up"]["band"], shown["back"]["band"]) == ("37 39", "25 27")
+    assert (shown["up"]["band"], shown["back"]["band"]) == ("35 37", "25 27")
     assert shown["up"]["bands"] == ["an-band an-open"] * 3 and len(shown["back"]["bands"]) == 3
     field = '#training-params .box[data-card="suggestion_margin"] input[data-param="suggestion_margin"]'
-    for typed, up, back in (("5", "35 39", "25 29"), ("0", None, None)):
+    for typed, up, back in (("5", "33 37", "25 29"), ("0", None, None)):
         before = _pane_state(page, "#training-params")["drawn"]
         page.fill(field, typed)
         _until_drawn(page, "suggestion_margin", before, "#training-params")
@@ -10182,8 +10184,8 @@ def test_the_staircase_levels_run_floor_to_hardest(rig, tmp_path):
     """§5.2, item 9: a staircase's levels from its floor to its hardest, `task.Steps.levels`' own:
     the fade-in's ten (10% to 100% by 10%) as brightness pairs, each distractor at its level of the
     odd disc's brightness (`photometry.srgb_hex`'s swatch), the floor's framed teal with the floor
-    opened; at a 5% step nineteen, every value teal with the step opened; the crowd's from 4 to 12
-    discs as tiny rings of that many, from 1 with the floor drafted at 1."""
+    opened; at a 5% step nineteen, every value teal with the step opened. The crowd's, from 4 to 12
+    discs as tiny rings of that many, went with Crowd's staircase (the PI, 2026-12-06, BAS-06)."""
     from wl_xcon.task import Steps
 
     made = _described(tmp_path)
@@ -10218,17 +10220,6 @@ def test_the_staircase_levels_run_floor_to_hardest(rig, tmp_path):
     assert [tile["level"] for tile in shown] == want and len(want) == 19
     assert all("lv-open" in tile["valueCls"] for tile in shown)
 
-    _open_drawn(page, "crowd_floor", "#training-params")
-    shown = tiles()
-    assert [tile["level"] for tile in shown] == list(range(int(values["crowd_floor"]), 13))
-    assert all(len(tile["discs"]) == tile["level"] for tile in shown)
-    before = _pane_state(page, "#training-params")["drawn"]
-    page.fill('#training-params .box[data-card="crowd_floor"] input[data-param="crowd_floor"]', "1")
-    _until_drawn(page, "crowd_floor", before, "#training-params")
-    shown = tiles()
-    assert [tile["level"] for tile in shown] == list(range(1, 13))
-    assert [len(tile["discs"]) for tile in shown] == list(range(1, 13))
-    assert "draft" in shown[0]["frame"]
     assert page.evaluate(_DRAWING_OVERLAPS, "#training-params") == []
     assert rig.dispatch.seen == []
 

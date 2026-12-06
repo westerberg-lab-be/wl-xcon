@@ -317,8 +317,8 @@ def test_the_probe_is_scored_as_a_search_and_steps_nothing(task, tmp_path):
     """§4's fourth kind, *odd one alone*: only the odd one shows, **scored as a normal trial** --
     landing on it and holding it is correct and paid, a look to empty space an abort with the
     timeout -- and, a special trial, **it steps no staircase** ("Only normal trials move it"): a run
-    of probes alone in Crowd leaves its set size where it started, each line saying it did not
-    step."""
+    of probes alone in Fade-in leaves its distractors' brightness where it started, each line saying
+    it did not step. Fade-in's, since Crowd has no staircase (the PI, 2026-12-06, BAS-06)."""
     right, _, log = _play_in(task, "odd_one_alone", [LOOK, ("go", 48, ODD_ONE)], set_size=9)
     assert right.outcome is Outcome.CORRECT and _rewards(log) == [("reward", "reward_correct")]
     astray, eye, log = _play_in(task, "odd_one_alone", [LOOK, ("go", 48, EMPTY)], set_size=9)
@@ -327,10 +327,12 @@ def test_the_probe_is_scored_as_a_search_and_steps_nothing(task, tmp_path):
                 if type(action).__name__ == "Show" and action.stimulus.name == "search"]
     assert (array.n, array.looks, array.found_by) == (1, P("odd_color"), "look")
 
-    session, lines = _session(tmp_path, stop=25, values={"odd_one_alone_percent": 100})
+    session, lines = _session(tmp_path, stop=25, start_block="Fade-in",
+                              values={"odd_one_alone_percent": 100})
     assert {line["trial_kind"] for line in lines} == {"odd_one_alone"}
     assert {line["stepped"] for line in lines} == {False}
-    assert {line["params"]["set_size"] for line in lines} == {4}, "Crowd stays at its first level"
+    assert {line["params"]["distractor_fraction"] for line in lines} == {0.1}, (
+        "Fade-in stays at its first level")
     assert Counter(line["outcome"] for line in lines)["correct"] >= 10
 
 
@@ -369,8 +371,9 @@ PLACES = {"any": {}, "chosen": {"target_place": "chosen", "target_position": 2}}
 def test_a_place_is_drawn_on_every_special_kind(task, tmp_path, kind, place):
     """The drawings' try-out revision (its plan's Task 3): **every kind's array reads "Target
     position"**, so a catch's place follows the search's -- *target absent*'s `odd_place`, the
-    place a target would hold, and *target place empty*'s empty disc are drawn among the ring's
-    four at "any", each seen, and sit at 2 where 2 is chosen -- and the lone kinds' one disc is
+    place a target would hold, and *target place empty*'s empty disc are drawn among Crowd's six
+    at "any" (its start since the PI's answer of 2026-12-06), each seen, and sit at 2 where 2 is
+    chosen -- and the lone kinds' one disc is
     always place 0, its ring holding no other."""
     share, _ = KINDS[kind]
     _, lines = _session(tmp_path, stop=40, values={share: 100, **PLACES[place]})
@@ -389,7 +392,7 @@ def test_a_place_is_drawn_on_every_special_kind(task, tmp_path, kind, place):
     if kind in ("distractor_alone", "odd_one_alone"):
         assert set(places) == {0}, places
     elif place == "any":
-        assert set(places) == {0, 1, 2, 3}, places
+        assert set(places) == set(range(6)), places
     else:
         assert set(places) == {2}, places
 
@@ -628,10 +631,11 @@ def test_the_special_trials_section_holds_the_four_shares_and_catch_hold(task):
 
 def test_the_full_task_is_crowd_at_12_every_pairing_distractors_at_full(task, tmp_path):
     """§5: "Full task": **the Crowd stage at its hardest, with all 12 discs, distractors at full and
-    every pairing**. The training switch's *full task* plays it from the next trial: Crowd, its
-    staircase held at 12, its condition's distractors at full, the pool holding all twelve."""
+    every pairing**. The training switch's *full task* plays it from the next trial: Crowd at 12
+    discs (its own setting since Crowd lost its staircase, the PI, 2026-12-06), its condition's
+    distractors at full, the pool holding all twelve."""
     (plan,) = task.plans.values()
-    assert plan.full == FullTask("Crowd", {"pairings": 4095})
+    assert plan.full == FullTask("Crowd", {"pairings": 4095, "set_size": 12})
     assert task.pool.unpooled(4095) is None and len(task.pool.choices) == 12
 
     session, lines = _session(tmp_path, stop=6, start_block="Fade-in",
@@ -691,7 +695,8 @@ def test_every_outcome_of_every_structure_is_reached_by_the_hazard_subject(task)
 
 def test_a_simulated_session_with_specials_runs_end_to_end_through_the_simulated_eye(task,
                                                                                     tmp_path):
-    """§4, the path, not the piece: **a session of Crowd with each kind at 10%**, its animal the
+    """§4, the path, not the piece: **a session of Fade-in with each kind at 10%** (Fade-in's, whose
+    staircase steps, since Crowd has none: the PI, 2026-12-06, BAS-06), its animal the
     simulated eye with a false-alarm rate of 0.1 (`SessionSpec.false_alarm_rate`): every kind
     appears, with its outcomes -- catches held and broken, probes answered -- the staircase steps on
     normal trials alone, every line's `trial_kind` and `stepped` say so, and **wl-preproc reads the
@@ -707,8 +712,8 @@ def test_a_simulated_session_with_specials_runs_end_to_end_through_the_simulated
             raise AssertionError(
                 f"WLX_REQUIRE_PREPROC=1 but wl-preproc is not importable ({exc})") from exc
         pytest.skip("wl-preproc checkout not beside this repo")
-    session, lines = _session(tmp_path, stop=220, values=dict.fromkeys(SHARES, 10),
-                              false_alarm_rate=0.1)
+    session, lines = _session(tmp_path, stop=220, start_block="Fade-in",
+                              values=dict.fromkeys(SHARES, 10), false_alarm_rate=0.1)
 
     kinds = Counter(line["trial_kind"] for line in lines)
     assert set(kinds) == {"normal", *KINDS} and all(kinds[kind] >= 8 for kind in KINDS), kinds
@@ -718,7 +723,7 @@ def test_a_simulated_session_with_specials_runs_end_to_end_through_the_simulated
     assert outcomes[("odd_one_alone", "correct")] >= 5, outcomes
     assert all(line["stepped"] is False for line in lines if line["trial_kind"] != "normal")
     assert any(line["stepped"] for line in lines if line["trial_kind"] == "normal")
-    levels = [line["params"]["set_size"] for line in lines]
+    levels = [line["params"]["distractor_fraction"] for line in lines]
     for before, after, line in zip(levels, levels[1:], lines):
         if line["trial_kind"] != "normal":
             assert before == after, "a special trial moved the staircase"
@@ -995,27 +1000,28 @@ def test_a_staircases_line_follows_its_level_as_it_steps(tmp_path):
     """The re-review's N1: a staircase's summary line said the run's start as its level ("by its
     staircase · 4") while the staircase stood at 9, its row's value never stepped. **The line takes
     the level from the frame's own staircase row** (`Telemetry.staircase`), so on a session of
-    Crowd whose staircase steps, each frame's line for `set_size` says the value at the level that
-    frame's staircase is at, and over the session it says more than one."""
+    Fade-in, whose staircase steps (Crowd has none since the PI's answer of 2026-12-06), each frame's
+    line for `distractor_fraction` says the value at the level that frame's staircase is at, and
+    over the session it says more than one."""
     from _frames import view
     from wl_xcon import web
     from wl_xcon.link import Telemetry
 
-    session, lines = _session(tmp_path, stop=60)
+    session, lines = _session(tmp_path, stop=60, start_block="Fade-in")
     frames = [frame for frame in session.link.published
               if isinstance(frame, Telemetry) and frame.staircase is not None and frame.params]
     assert frames, "no frame of the run carried its staircase"
     said = []
     for frame in frames:
-        assert frame.staircase.setting == "set_size"
-        (row,) = [row for row in frame.params if row.name == "set_size"]
+        assert frame.staircase.setting == "distractor_fraction"
+        (row,) = [row for row in frame.params if row.name == "distractor_fraction"]
         if row.source != "staircase":
             continue
         level = frame.staircase.levels[frame.staircase.level]
         summary = web._summary(frame, view(can_write=True), False)
-        line = summary[summary.index('data-open="set_size"'):]
+        line = summary[summary.index('data-open="distractor_fraction"'):]
         line = line[:line.index("</button>")]
         assert f">by its staircase · {web._number_said(row, level)}<" in line, (level, line)
         said.append(level)
     assert len(set(said)) >= 2, said
-    assert len({line["params"]["set_size"] for line in lines}) >= 2
+    assert len({line["params"]["distractor_fraction"] for line in lines}) >= 2

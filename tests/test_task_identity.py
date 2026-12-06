@@ -47,6 +47,10 @@ POPOUT_BYTES_T0 = {
 #: **Its hash once it declares its home** (`tests/test_popout_paradigm.py`'s `POPOUT_HASH_3`,
 #: computed in the plan's Task 13): the one move of the migration.
 POPOUT_HASH_3 = "sha256:1ac7ab3c54db1bb70af7286eaf690f41b7f1219b4a9ee493f34d0901818c0ac1"
+#: **The pop-out as the PI approved it on 2026-12-06** (BAS-01, BAS-06; wl-xtasks `popout-analysis`
+#: a53bd3b), with its home: `test_popout_paradigm.py`'s `POPOUT_HASH_APPROVED`, which a checkout
+#: declaring its home now holds in `POPOUT_HASH_3`'s place.
+POPOUT_HASH_APPROVED = "sha256:cf56a51c55954ae8f8334b10deea2ce713cd5ab585e5320f63bfc935f577a960"
 XTASKS = next((c for c in (ROOT / "wl-xtasks", ROOT.parent / "wl-xtasks")
                if (c / "tasks" / "popout_search.py").is_file()), None)
 
@@ -131,7 +135,8 @@ def test_the_popouts_hash_is_task_0s_until_it_declares_its_home():
     in every environment once no checkout held bd15a5b's bytes): the checkout's pop-out hashes to
     `POPOUT_T0` at every migration step before it declares its home -- Task 0's bytes among them,
     and the identity fields arriving move nothing -- and to `POPOUT_HASH_3` from it (the PI's
-    answer 13: a home is part of what a task declares). Task 0's bytes declare no home."""
+    answer 13: a home is part of what a task declares), since the PI's answers of 2026-12-06 the
+    approved task's `POPOUT_HASH_APPROVED`. Task 0's bytes declare no home."""
     if XTASKS is None:
         if os.environ.get("WLX_REQUIRE_XTASKS") == "1":  # pragma: no cover - CI's
             pytest.fail("WLX_REQUIRE_XTASKS=1 but no wl-xtasks checkout holding "
@@ -142,7 +147,7 @@ def test_the_popouts_hash_is_task_0s_until_it_declares_its_home():
     held = {name: hashlib.sha256((XTASKS / name).read_bytes()).hexdigest()
             for name in POPOUT_BYTES_T0}
     assert not (held == POPOUT_BYTES_T0 and home), "Task 0's bytes declare no home"
-    assert content_hash(_load_task(path)) == (POPOUT_HASH_3 if home else POPOUT_T0)
+    assert content_hash(_load_task(path)) == (POPOUT_HASH_APPROVED if home else POPOUT_T0)
 
 
 @pytest.mark.parametrize("bad", BAD_NAMES)

@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-635.**
+**Next free ID: XC-636.**
 
 ## Brainstorms queued for the PI
 
@@ -363,6 +363,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 - **XC-628** Drop `tests/test_popout_paradigm.py`'s pins for the pop-out's migration steps 0 to 2, and `tests/test_task_identity.py::test_the_popouts_hash_is_task_0s_until_it_declares_its_home`'s `POPOUT_T0` half, in one commit behind a full suite, so only step 3 is asserted (the paradigms plan's Ruling 6, its Task 15). — 2026-12-05, [the paradigms plan, Rulings](superpowers/plans/2026-12-02-paradigms.md#rulings) — waits on: wl-xcon's `paradigms` merging, then wl-xtasks'
 - **XC-633** `library.normalise` removes Python's `\s` class, which differs from JavaScript's (wl.works' `normaliseTaskName`) outside ASCII (`\x1c` to `\x1f` and U+FEFF among them); no rule-valid name holds one, so match JavaScript's class exactly before `normalise` compares free text such as a title (the paradigms plan's Task 2 report). — 2026-12-03, [the paradigms design §3.1](superpowers/specs/2026-12-02-paradigms-design.md#31-permanent-names-one-rule) — waits on: a comparison of free text
 - **XC-634** `resume._of` finds a new-form row by its declared name and an old one by its file name, never the one by the other (Review Focus 3), so a run recorded while its task declared no name is not found once the task declares a name other than its file's stem, and in a resumed session's levels an old row counts by the name its file declares now, read with the parser, so one of a file since renamed, or of a task named other than by its literal (which CI refuses), counts by its old stem (pitfalls P46); no task does any of these today. Record whether a start row's task declared its name, or rule that a task's name is its stem. — 2026-12-05, [the whole-build review's Minor 4, pitfalls P46](pitfalls.md) — waits on: a task declaring a name other than its stem
+- **XC-635** Test the Training tab's staircase-levels drawing for a staircase on a set size (tiny rings of discs, one per level) on a task of its own, since the pop-out's Crowd, its only real-task case in `tests/test_page_browser.py`, lost its staircase. — 2026-12-06, [BAS-06](references/decisions.md#base-analyses-wl-xeval) — waits on: nothing
 
 ## Needs the rig
 

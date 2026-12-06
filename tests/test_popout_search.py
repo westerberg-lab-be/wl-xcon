@@ -336,14 +336,17 @@ def test_it_holds_the_pis_values(task):
     assert {name: starts.get(name) for name in (
         "disc_size", "ring_radius", "fix_size", "color_luminance", "move_up_bar",
         "move_up_window", "move_back_bar", "move_back_window", "staircase_down", "staircase_up",
-        "fade_in_step", "crowd_step", "fade_in_floor", "crowd_floor", "suggestion_margin")} == {
+        "fade_in_step", "fade_in_floor", "suggestion_margin", "set_size")} == {
         "disc_size": 1.0, "ring_radius": 8.0, "fix_size": 0.3, "color_luminance": 15.0,
-        "move_up_bar": 0.8, "move_up_window": 50, "move_back_bar": 0.5, "move_back_window": 50,
-        "staircase_down": 3, "staircase_up": 1, "fade_in_step": 0.1, "crowd_step": 1,
-        "fade_in_floor": 0.1, "crowd_floor": 4, "suggestion_margin": 3}
+        "move_up_bar": 0.75, "move_up_window": 50, "move_back_bar": 0.5, "move_back_window": 50,
+        "staircase_down": 3, "staircase_up": 1, "fade_in_step": 0.1, "fade_in_floor": 0.1,
+        "suggestion_margin": 3, "set_size": 6}
+    # The bar at 75% and Crowd at one number of discs, 6 to start, no staircase stepping it: the PI,
+    # 2026-12-06 (BAS-01, BAS-06), so `crowd_step` and `crowd_floor` are gone.
+    assert not {"crowd_step", "crowd_floor"} & set(starts)
     for name in ("move_up_bar", "move_up_window", "move_back_bar", "move_back_window",
-                 "staircase_down", "staircase_up", "fade_in_step", "crowd_step", "ring_radius",
-                 "fade_in_floor", "crowd_floor", "suggestion_margin"):
+                 "staircase_down", "staircase_up", "fade_in_step", "ring_radius",
+                 "fade_in_floor", "suggestion_margin"):
         assert task.meanings[name].kind == NOT_DIFFICULTY, name
     assert [param.name for param in task.params if param.start is None] == [
         "odd_color", "distractor_color"]
@@ -388,16 +391,11 @@ def test_it_holds_the_pis_values(task):
     counts = (P("staircase_down"), P("staircase_up"))
     assert (fade_in.staircase.levels, (fade_in.staircase.down, fade_in.staircase.up)) == (
         Steps(P("fade_in_floor"), 1.0, P("fade_in_step")), counts)
-    assert (crowd.staircase.levels, (crowd.staircase.down, crowd.staircase.up)) == (
-        Steps(P("crowd_floor"), 12, P("crowd_step")), counts)
+    assert crowd.staircase is None, "the staircase should not be used for crowding the array"
     faint = fade_in.staircase.at(starts)
     assert (faint.setting, faint.down, faint.up, faint.start) == ("distractor_fraction", 3, 1, None)
     assert faint.levels == (0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0)
     assert faint.nearest(starts["distractor_fraction"]) == 0, "Fade-in starts faint"
-    more = crowd.staircase.at(starts, whole=True)
-    assert (more.setting, more.levels, more.down, more.up, more.start) == (
-        "set_size", (4, 5, 6, 7, 8, 9, 10, 11, 12), 3, 1, None)
-    assert more.nearest(starts["set_size"]) == 0, "Crowd starts at 4"
     for name in ("set_size", "distractor_fraction"):
         assert (task.meanings[name].kind, task.meanings[name].raising) == (EXPECTED, HARDER), name
     assert task.meanings["pairings"].kind == NOT_DIFFICULTY
@@ -1092,7 +1090,7 @@ def test_a_trainer_overrides_a_stages_own_value_live(tmp_path, stage, setting, v
 def test_the_bar_to_move_up_reads_its_window_live(tmp_path):
     """The PI, 2026-11-07: "everything should be adjustable in the console, no?" The trainer sets
     `move_up_window` to 20 before Alone's second trial; the bar reads it at its next judgment and
-    restarts nothing (the window rolls): the rig suggests moving up on 80% of the last 20 answers,
+    restarts nothing (the window rolls): the rig suggests moving up on 75% of the last 20 answers,
     long before 50 are in, the panel's bar a window of 20, and the change is the setting's own
     `set` row."""
     trainer = _Locks("move_up_window", 20.0)
@@ -1106,12 +1104,12 @@ def test_the_bar_to_move_up_reads_its_window_live(tmp_path):
     assert [(row["kind"], row["name"], row["now"]) for row in changes][:1] == [
         ("set", "move_up_window", 20.0)]
     (up, *_) = [row for row in changes if row["kind"] == "suggested" and row["move"] == "up"]
-    assert (up["block"], up["bar"]["of"]) == ("Alone", 20) and up["bar"]["correct"] >= 16
+    assert (up["block"], up["bar"]["of"]) == ("Alone", 20) and up["bar"]["correct"] >= 15
     lines = _rows(session, "trials.jsonl")
     assert len(lines) < 50 and {line["block"] for line in lines} == {"Alone"}
     (first, *_) = [frame for frame in session.link.published
                    if frame.suggestion is not None and frame.suggestion.change == up["change"]]
-    assert (first.bars.up_of, first.bars.up_window, first.bars.up_at) == (20, 20, 0.8)
+    assert (first.bars.up_of, first.bars.up_window, first.bars.up_at) == (20, 20, 0.75)
 
 
 def test_a_staircase_step_changed_live_re_derives_its_levels(tmp_path):
@@ -1734,8 +1732,9 @@ SECTIONS = {
                      "distractor_fraction", "pairings"), "Colors"),
     **dict.fromkeys(("move_up_bar", "move_up_window", "move_back_bar", "move_back_window"),
                     "Training/bars"),
-    **dict.fromkeys(("staircase_down", "staircase_up", "fade_in_step", "crowd_step",
-                     "fade_in_floor", "crowd_floor"), "Training/staircases"),
+    # Fade-in's alone since Crowd lost its staircase (the PI, 2026-12-06, BAS-06).
+    **dict.fromkeys(("staircase_down", "staircase_up", "fade_in_step", "fade_in_floor"),
+                    "Training/staircases"),
     "suggestion_margin": "Training/suggestions",
 }
 
@@ -1804,17 +1803,14 @@ BOUNDS = {
     "suggestion_margin": (0, 20),
     **dict.fromkeys(("staircase_down", "staircase_up"), (1, 10)),
     "fade_in_step": (0.05, 1.0),
-    "crowd_step": (1, 8),
     "fade_in_floor": (0.0, 1.0),
-    "crowd_floor": (1, 11),
 }
 #: Why the training plan's settings keep both ends, as the task file says it.
 PLANNED_WHY = ("the training plan's load checks read its whole range, so it keeps both ends; "
                "the builder's")
 #: The settings that say it.
 PLANNED = ("move_up_bar", "move_up_window", "move_back_bar", "move_back_window",
-           "suggestion_margin", "staircase_down", "staircase_up", "fade_in_step", "crowd_step",
-           "crowd_floor")
+           "suggestion_margin", "staircase_down", "staircase_up", "fade_in_step")
 
 
 def test_the_popouts_bounds_are_impossible_ones_with_reasons(task):
@@ -2113,8 +2109,9 @@ def _play_at(task, moves, **values):
 
 def test_a_stages_floor_is_a_setting_and_a_step_that_makes_no_levels_is_warned(task, tmp_path):
     """The controller's rulings of 2026-11-08 on the re-review: **each staircase's easiest end is a
-    setting** (M-6: `fade_in_floor`, `crowd_floor`, the PI's 0.1 and 4 to start), so a trainer who
-    raises Fade-in's floor to 0.4 has it start there and never step below it; and **a step set far
+    setting** (M-6: `fade_in_floor`, the PI's 0.1 to start; Crowd's `crowd_floor` too, until
+    Crowd lost its staircase, BAS-06), so a trainer who raises Fade-in's floor to 0.4 has it start
+    there and never step below it; and **a step set far
     below its range, which makes no levels, is warned as it is set** (M-4,
     `staircase-steps-unmade`: the staircase keeps the levels it had, while the lines record the
     step set). Nothing is warned inside the declared ranges."""
@@ -2144,27 +2141,34 @@ def test_a_stages_floor_is_a_setting_and_a_step_that_makes_no_levels_is_warned(t
     assert "the staircase keeps the levels it had" in found[0].detail
 
 
-def test_the_pis_margin_holds_a_suggestion_until_37_of_50_and_back_until_27(task):
+def test_the_pis_margin_holds_a_suggestion_until_35_of_50_and_back_until_27(task):
     """The PI, 2026-11-08: "Stay up until 3 below" -- "With the 80% bar, it appears at 40 of 50 and
-    goes only below 37. The 3 is itself a console setting." The pop-out's `suggestion_margin`, 3
-    to start, read live (`Scheduler.holds`): the move up met at 40 of 50 holds at 37 and not at
-    36; at a margin of 0 it holds only where met. In mirror, the move back met under 25 of 50 holds
-    while fewer than 28 are right -- missed by no more than 3 answers -- and goes at 28."""
+    goes only below 37. The 3 is itself a console setting." The bar is 75% since the PI's answer of
+    2026-12-06 (BAS-01), so at the starts it appears at 38 of 50 and goes only below 35. The
+    pop-out's `suggestion_margin`, 3 to start, read live (`Scheduler.holds`): the move up met at 38
+    of 50 holds at 35 and not at 34; at a margin of 0 it holds only where met. In mirror, the move
+    back met under 25 of 50 holds while fewer than 28 are right -- missed by no more than 3 answers
+    -- and goes at 28."""
     from wl_xcon.scheduler import MOVE_BACK, MOVE_UP
 
     values = {param.name: param.start for param in task.params if param.start is not None}
+    assert values["move_up_bar"] == 0.75
     up = _scheduler(task, values)
-    for outcome in [Outcome.CORRECT] * 40 + [Outcome.WRONG_TARGET] * 10:
+    # The window rolls: the next right answer drops the first wrong one, and each wrong one after
+    # drops a right one.
+    for outcome in [Outcome.WRONG_TARGET] + [Outcome.CORRECT] * 37 + [Outcome.WRONG_TARGET] * 12:
         up.judged(outcome, True, True, False, True)
-    assert up.bar(MOVE_UP)[:2] == (40, 50) and up.suggestion.move == "up"
-    for right in (39, 38, 37):
+    assert up.bar(MOVE_UP)[:2] == (37, 50) and up.suggestion is None, "37 of 50 is under 75%"
+    up.judged(Outcome.CORRECT, True, True, False, True)
+    assert up.bar(MOVE_UP)[:2] == (38, 50) and up.suggestion.move == "up"
+    for right in (37, 36, 35):
         up.judged(Outcome.WRONG_TARGET, True, True, False, True)
         assert up.bar(MOVE_UP)[0] == right and up.holds(MOVE_UP) and up.suggestion is None
     values["suggestion_margin"] = 0
     assert not up.holds(MOVE_UP)
     values["suggestion_margin"] = 3
     up.judged(Outcome.WRONG_TARGET, True, True, False, True)
-    assert up.bar(MOVE_UP)[0] == 36 and not up.holds(MOVE_UP)
+    assert up.bar(MOVE_UP)[0] == 34 and not up.holds(MOVE_UP)
 
     back = _scheduler(task, values, start=1)
     for outcome in [Outcome.WRONG_TARGET] * 26 + [Outcome.CORRECT] * 24:
@@ -2203,10 +2207,11 @@ def test_a_stage_the_animal_returns_to_picks_up_where_it_left(task, tmp_path):
     """The PI, 2026-11-08, asked in the UI: "Pick up where it left" -- "Fade-in resumes at the step
     the animal reached before moving up; if it struggles there, the staircase eases" -- and "Pick
     up there too": "Any stage the animal returns to resumes where it left". A run in Fade-in is
-    moved up to Crowd, back to Fade-in, and up to Crowd again: **each return resumes at the level
-    its staircase was at when the run left that stage**, never at its floor or nearest the run's
+    moved up to Crowd, back to Fade-in, and up to Crowd again: **a return to Fade-in resumes at the
+    level its staircase was at when the run left it**, never at its floor or nearest the run's
     value, as a stage first visited starts (TSK-57 as amended), and its line says the staircase
-    gave it."""
+    gave it. Crowd has no staircase since the PI's answer of 2026-12-06 (BAS-06), so both its
+    visits show its one number of discs, 6 to start."""
     trainer = _Moves({26: NextBlock(by=JAKE), 46: BackBlock(by=JAKE), 58: NextBlock(by=JAKE)},
                      stop_at=64)
     session = _opened(replace(_spec(tmp_path, seed=5, start_block="Fade-in"), accuracy=0.95),
@@ -2223,14 +2228,14 @@ def test_a_stage_the_animal_returns_to_picks_up_where_it_left(task, tmp_path):
         visits[-1][1].append(line)
     assert [block for block, _ in visits] == ["Fade-in", "Crowd", "Fade-in", "Crowd"]
     (_, fade_left), (_, crowd_left), _ = trainer.left
-    assert fade_left > 0.1 and crowd_left > 4, "the stages left above where they start"
+    assert fade_left > 0.1, "Fade-in left above where it starts"
+    assert crowd_left is None, "no staircase in Crowd"
     back = visits[2][1][0]
     assert back["params"]["distractor_fraction"] == fade_left
     assert back["drawn"]["distractor_fraction"] == "staircase"
-    up = visits[3][1][0]
-    assert up["params"]["set_size"] == crowd_left and up["drawn"]["set_size"] == "staircase"
-    # A stage first visited starts as it always has: Crowd at 4.
-    assert visits[1][1][0]["params"]["set_size"] == 4
+    for _, crowd in visits[1::2]:
+        assert {line["params"]["set_size"] for line in crowd} == {6}
+        assert all(line["drawn"].get("set_size") != "staircase" for line in crowd)
 
 
 def test_a_margin_that_can_reach_a_bars_count_is_warned_at_load_and_live(task, tmp_path):
@@ -2261,7 +2266,8 @@ def test_a_margin_that_can_reach_a_bars_count_is_warned_at_load_and_live(task, t
     session.run()
     warned = [said for kind, _, _, said in session.controls if kind == "warning"
               and said.startswith("margin-reaches-bar")]
-    assert len(warned) == 1 and "as few as 4 right answers" in warned[0]
+    # 75% of a 5-answer window, the bar since the PI's answer of 2026-12-06 (BAS-01).
+    assert len(warned) == 1 and "as few as 3.75 right answers" in warned[0]
 
 
 
@@ -2269,10 +2275,10 @@ def test_a_margin_that_can_reach_a_bars_count_is_warned_at_load_and_live(task, t
 
 #: **The pop-out's counts** (the console interface design's goal 6; the PI, 2026-11-19, of a set
 #: size: "there should not be a decimal option for entry"): every setting that can only be a whole
-#: number -- the set size, the pool's value, the bars' windows, the margin, the staircases' counts,
-#: Crowd's step and floor -- and nothing legitimately fractional.
+#: number -- the set size, the pool's value, the bars' windows, the margin, the staircases' counts
+#: -- and nothing legitimately fractional.
 WHOLE = ("set_size", "pairings", "move_up_window", "move_back_window", "suggestion_margin",
-         "staircase_down", "staircase_up", "crowd_step", "crowd_floor", "target_absent_percent",
+         "staircase_down", "staircase_up", "target_absent_percent",
          "odd_place_empty_percent", "distractor_alone_percent", "odd_one_alone_percent",
          "target_position")
 #: The units that count, each held whole: a special kind's share of trials among them since the
@@ -2368,7 +2374,7 @@ def test_the_popouts_training_rules_read_as_sentences(task, tmp_path):
     item 4); **the two bars are percents**, with the distractors' brightness and Fade-in's
     step and floor (the PI, 2026-11-19), and the fixation point's saturations, and no other
     setting is; at the starts the rules
-    read "Move up when at least 80% of the last 50 answers at the hardest step are right". **The
+    read "Move up when at least 75% of the last 50 answers at the hardest step are right". **The
     path to the page**: a session on the task sends each group and each setting's plain name, help,
     wholeness and percent, and the Training tab draws each rule as one box whose sentence holds its
     fields, its settings drawing no box of their own."""
@@ -2397,7 +2403,7 @@ def test_the_popouts_training_rules_read_as_sentences(task, tmp_path):
         "Of every 100 trials: 0 target absent, 0 target place empty, 0 a distractor alone, 0 the "
         "target alone; a catch is held 0.5",
         "The target at any position 0",
-        "Move up when at least 80% of the last 50 answers at the hardest step are right",
+        "Move up when at least 75% of the last 50 answers at the hardest step are right",
         "Move back when fewer than 50% of the last 50 answers are right",
         "One level harder after 3 right in a row, one level easier after 1 wrong in a row"]
 
@@ -2492,7 +2498,9 @@ TARGET_WORDS = {
                                 "place left empty, a catch trial."),
     "odd_one_alone_percent": ("Target alone trials",
                               "The percent of trials with the target alone, scored as a search."),
-    "set_size": ("Number of discs", "How many discs are on the ring, the target included."),
+    # Crowd's one count since the PI's answer of 2026-12-06 (BAS-06), the pop-out's own setting.
+    "set_size": ("Number of discs", "How many discs are on the ring in Crowd, the target included; "
+                 "Alone shows one and Fade-in four."),
     "odd_color": ("Target color",
                   "The target's color, taken each trial from the pairings ticked."),
     "color_luminance": ("Color brightness",
@@ -2785,28 +2793,29 @@ def test_trials_at_a_chosen_position_count_toward_no_move(task, tmp_path, stage,
 def test_a_trial_at_a_chosen_position_leaves_the_staircase_where_it_is(task, tmp_path):
     """The PI, 2026-11-29, on the fix wave's question 9: **"Don't step it"** -- while "Target
     position" is chosen, a trial leaves the stage's staircase where it is, as it is kept out of
-    moving up and back (TRN-15), since the animal could be answering by place. **Crowd at 95%
-    right**, whose staircase on the number of discs steps on right answers at "any" (its lines
-    `stepped`, the set size moving off its floor), **steps nothing at a chosen position over 60
-    trials**: each line's `stepped` false, the set size held at the staircase's floor; and a run
-    gone on from the record (`taskd.went_on`) leaves its staircase where the run did."""
+    moving up and back (TRN-15), since the animal could be answering by place. **Fade-in at 95%
+    right**, whose staircase on the distractors' brightness steps on right answers at "any" (its
+    lines `stepped`, the brightness moving off its floor), **steps nothing at a chosen position over
+    60 trials**: each line's `stepped` false, the brightness held at the staircase's floor; and a
+    run gone on from the record (`taskd.went_on`) leaves its staircase where the run did. Fade-in's,
+    since Crowd has no staircase (the PI, 2026-12-06, BAS-06)."""
     from wl_xcon import resume
     from wl_xcon.taskd import went_on
 
-    floor = {param.name: param.start for param in task.params}["crowd_floor"]
+    floor = {param.name: param.start for param in task.params}["fade_in_floor"]
 
-    anywhere, _ = _watched(tmp_path / "any", stage="Crowd", accuracy=0.95, values={})
+    anywhere, _ = _watched(tmp_path / "any", stage="Fade-in", accuracy=0.95, values={})
     lines = _rows(anywhere, "trials.jsonl")
     assert any(line["stepped"] for line in lines)
-    assert {line["params"]["set_size"] for line in lines} != {floor}
+    assert {line["params"]["distractor_fraction"] for line in lines} != {floor}
 
-    chosen, _ = _watched(tmp_path / "chosen", stage="Crowd", accuracy=0.95, values=CHOSEN)
+    chosen, _ = _watched(tmp_path / "chosen", stage="Fade-in", accuracy=0.95, values=CHOSEN)
     lines = _rows(chosen, "trials.jsonl")[:60]
-    assert len(lines) == 60 and {line["block"] for line in lines} == {"Crowd"}
+    assert len(lines) == 60 and {line["block"] for line in lines} == {"Fade-in"}
     right = [line for line in lines if line["outcome"] == "correct"]
     assert len(right) >= 30, Counter(line["outcome"] for line in lines)
     assert [line["stepped"] for line in lines] == [False] * 60
-    assert {line["params"]["set_size"] for line in lines} == {floor}
+    assert {line["params"]["distractor_fraction"] for line in lines} == {floor}
     restored = resume.read(chosen.directory, departure=1_700_000_000.0)
     went = went_on(task, restored.last_run)
     assert went.climb is not None and went.climb.value == floor, went.climb
