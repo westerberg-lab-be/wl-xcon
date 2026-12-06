@@ -282,11 +282,21 @@ def test_check_2_names(lib, bib, tmp_path):
     for name, code in (("popout_search", 104), ("popoutsearch", 105)):
         _write(lib / "tasks" / f"{name}.py",
                TWO.replace('name="two"', f'name="{name}"').replace("code=102", f"code={code}"))
-    _one_line(_check(lib, bib), 2, "tasks/popout_search.py", "'popoutsearch'",
+    # The line names the level the two share (`_level_said`, which the full sweep of run
+    # 47539866157 found no test reading): a task's by its word, a config's by its task.
+    _one_line(_check(lib, bib), 2, "tasks/popout_search.py",
+              "the task name 'popout_search' is the same name as 'popoutsearch'",
               "tasks/popoutsearch.py")
     (lib / "tasks" / "popoutsearch.py").unlink()
     assert _check(lib, bib) == []
     (lib / "tasks" / "popout_search.py").unlink()
+    _write(lib / "tasks" / "one" / "stan_dard.py", STANDARD.replace('name="standard"',
+                                                                   'name="stan_dard"'))
+    _one_line(_check(lib, bib), 2, "tasks/one/stan_dard.py",
+              "the config of the task 'one' name 'stan_dard' is the same name as 'standard'",
+              "tasks/one/standard.py")
+    (lib / "tasks" / "one" / "stan_dard.py").unlink()
+    assert _check(lib, bib) == []
 
     earlier = _index(lib, bib)
     earlier["retired"] = [{"level": "task", "name": "two"}]
