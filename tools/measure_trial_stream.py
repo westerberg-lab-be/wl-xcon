@@ -7,7 +7,7 @@ each of those offers, with `time.perf_counter_ns` around the call, in a simulate
 pop-out search (wl-xtasks) on the simulated eye, in two conditions:
 
 1. **no reader**: the stream bound and nobody connected;
-2. **a reading reader**: one SUB holding the stream's key, in a process of its own on the same
+2. **a reading reader**: one SUB holding a listed reader's key, in a process of its own on the same
    host (so it never competes for the trial process's interpreter, as the live PC's would not),
    joined before the session starts and reading throughout.
 
@@ -116,9 +116,9 @@ def _session(root: Path, xtasks: Path, trials: int, seed: int, stream) -> Sessio
 
 def _reader(endpoint: str, key_file: str) -> int:
     """The reading reader, in a process of its own so it never competes with the trial process
-    for its interpreter: connect with the key, say `joined` once a probe arrives, read every
-    message, and at the `end` probe print how many lines it read."""
-    key = trialstream.read_key(key_file)
+    for its interpreter: connect with its reader's key, say `joined` once a probe arrives, read
+    every message, and at the `end` probe print how many lines it read."""
+    key = trialstream.read_reader_key(key_file)
     context = zmq.Context()
     sub = context.socket(zmq.SUB)
     sub.setsockopt(zmq.LINGER, 0)
@@ -143,15 +143,16 @@ def _reader(endpoint: str, key_file: str) -> int:
         context.term()
 
 
-def _run(condition: str, xtasks: Path, trials: int, seed: int, hwm: int, key_file: Path,
+def _run(condition: str, xtasks: Path, trials: int, seed: int, hwm: int, key_files: tuple,
          work: Path) -> dict:
-    stream = _Timed("tcp://127.0.0.1:0", hwm=hwm, key=trialstream.read_key(key_file),
+    rig_file, reader_file = key_files
+    stream = _Timed("tcp://127.0.0.1:0", hwm=hwm, key=trialstream.read_rig_key(rig_file),
                     trials=trials)
     reader, read = None, None
     try:
         if condition == "a reading reader":
             reader = subprocess.Popen(
-                [sys.executable, __file__, "--read", stream.endpoint, str(key_file)],
+                [sys.executable, __file__, "--read", stream.endpoint, str(reader_file)],
                 stdout=subprocess.PIPE, text=True)
             deadline = time.monotonic() + 20
             while not select.select([reader.stdout], [], [], 0.02)[0]:
@@ -209,9 +210,10 @@ def main(argv=None) -> int:
     load_before = os.getloadavg()[0]
     with tempfile.TemporaryDirectory() as scratch:
         work = Path(scratch)
-        key_file = work / "stream.key_secret"
-        trialstream.make_key(key_file)
-        results = [_run(condition, xtasks, a.trials, a.seed, a.hwm, key_file, work)
+        key_files = (work / "rig.key", work / "reader.key")
+        trialstream.make_rig_key(key_files[0])
+        trialstream.make_reader_key(key_files[1], rig=key_files[0], name="measure")
+        results = [_run(condition, xtasks, a.trials, a.seed, a.hwm, key_files, work)
                    for condition in ("no reader", "a reading reader")]
     load_after = os.getloadavg()[0]
     command = "python tools/measure_trial_stream.py " + " ".join(argv)
@@ -241,9 +243,10 @@ def main(argv=None) -> int:
         f"A simulated session of the pop-out search (wl-xtasks `{TASK.as_posix()}`, its "
         f"`training` plan, seed {a.seed}) on the simulated eye and the tests' stand-in rig, "
         f"stopped after {a.trials} trials, unpaced. Each offer timed with `time.perf_counter_ns` "
-        f"around the call, the stream on `tcp://127.0.0.1:0` with `hwm` {a.hwm} and its key "
-        f"(CURVE). Two sessions, one per condition: no reader; one keyed reader on this host, in "
-        f"a process of its own, joined before the session and reading throughout.",
+        f"around the call, the stream on `tcp://127.0.0.1:0` with `hwm` {a.hwm}, served with "
+        f"the rig's key and listing one reader (CURVE). Two sessions, one per condition: no "
+        f"reader; one listed reader on this host, in a process of its own, joined before the "
+        f"session and reading throughout.",
         "",
         "| condition | offers | sent / dropped / failed | read by the reader | min (us) | "
         "median (us) | p90 (us) | p99 (us) | max (us) |",

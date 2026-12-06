@@ -80,6 +80,7 @@ and one that cannot confirm it is a warning (the PI, 2026-12-03). A demo never a
 from __future__ import annotations
 
 import argparse
+import contextlib
 import dataclasses
 import fcntl
 import gc
@@ -112,6 +113,7 @@ from wl_xcon import shm as _shm
 from wl_xcon import resume as _resume_mod
 from wl_xcon import stranded as _stranded
 from wl_xcon import syncbox
+from wl_xcon import trialstream
 from wl_xcon import warnlist
 from wl_xcon.actor import Actor
 from wl_xcon.bounds import Bounds, Exceeded
@@ -681,6 +683,7 @@ class Service:
         pace_sleep: Callable[[float], None] = time.sleep,
         display=None,
         sync_box=syncbox.Absent(),
+        trial_stream=trialstream.Off(),
     ) -> None:
         missing = [
             name for name in FRAMEWORK_CODES if name not in allocation.task_events.values()
@@ -752,6 +755,12 @@ class Service:
                 f"{type(refused).__name__}: {refused}"
             )
         self.link = link
+        #: **Where every session here publishes each trial's record line** (`trialstream`;
+        #: wl-xonline's plan, Task 3): `--trial-stream`'s `ZmqTrialStream`, one for the service's
+        #: life, so a reader sees every session it holds on one publisher, `seq` unbroken; or
+        #: `trialstream.Off()`, publishing nothing. Owned by `_serve`, which closes it; handed to
+        #: each session by `_build`.
+        self.trial_stream = trial_stream
         self._card, self._pump, self._seed = card, pump, seed
         #: **The sync box a real session's number comes from** (XC-460; the sync box client's
         #: design §2): `syncbox.Http`, `syncbox.Simulated`, or `syncbox.Absent`, which refuses every
@@ -1522,6 +1531,7 @@ class Service:
             card=card(),
             pump=pump(),
             link=routed,
+            trial_stream=self.trial_stream,
             service=True,
             wall_clock=self.wall_clock,
             run_world=None if record is None else self._demo_worlds(
@@ -2674,7 +2684,10 @@ def run(args) -> int:
     shared, for its life** (`RIG_LOCK`; demo mode's Task 10), taken once its refusals are past and
     before its link binds; while `wlx demo` holds it, it says so and waits for the demo to end.
     **The sync box's flags are refused first where they make no sense** (`_sync_refused`; XC-460):
-    any beside `--demo`, a real box without its token file, and the rest."""
+    any beside `--demo`, a real box without its token file, and the rest. **The trial stream's
+    flags are refused, and the rig's key read, before the lock is taken or anything binds**
+    (`cli._trial_stream_key`; wl-xonline's plan, Task 3); the stream itself is opened after the
+    link (`_serve`), so a link refused binds no stream."""
     rig = _load_rig(args.rig)
     allocation = _load_allocation(args.allocation)
     demo = args.demo
@@ -2712,8 +2725,11 @@ def run(args) -> int:
             "where its page's pointer reports arrive, so with none no page could steer it. "
             "Nothing was made"
         )
+    # **The trial stream's flags, and the rig's key read, before anything is made or bound**
+    # (wl-xonline's plan, Task 3): a key that will not read is a sentence naming its file now.
+    stream_key = _cli._trial_stream_key(args, parts)
     if demo is not None:
-        return _serve(args, rig, allocation, parts)
+        return _serve(args, rig, allocation, parts, stream_key)
     # **A rig service holds the rig lock for its life** (`RIG_LOCK`; demo mode §5 item 3), shared,
     # so `wlx demo` is refused beside it; while a demo holds it, this one says so and waits for the
     # demo to end rather than serving beside it, since its frames would share the processor.
@@ -2730,12 +2746,13 @@ def run(args) -> int:
             print("taskd: interrupted", file=sys.stderr)
             return 130
     try:
-        return _serve(args, rig, allocation, parts)
+        return _serve(args, rig, allocation, parts, stream_key)
     finally:
         os.close(held)
 
 
-def _say_started(service: Service, link, demo, defaulted: tuple = ()) -> None:
+def _say_started(service: Service, link, demo, defaulted: tuple = (),
+                 stream_file=None) -> None:
     """**`wlx taskd`'s startup lines**, each flushed (the whole-build review's M6): where it
     publishes, its demo folder, the sync box (`_say_sync_box`, the bounds in `defaulted` labeled),
     each stranded session, each record in the demo folder that is no demo (its re-review, N2) and
@@ -2762,6 +2779,10 @@ def _say_started(service: Service, link, demo, defaulted: tuple = ()) -> None:
         if service.demo_root is not None:
             print(f"  demos: written under {service.demo_root}, apart from --root",
                   flush=True)
+    if not isinstance(service.trial_stream, trialstream.Off):
+        # After the first line, which a demo's starter reads alone (`wlx demo`).
+        print(f"  trial stream: {_cli._trial_stream_words(service.trial_stream, stream_file)}",
+              flush=True)
     _say_sync_box(service, defaulted)
     for found in service.stranded:
         print(
@@ -2948,9 +2969,11 @@ def _sync_box(args, root: Path, wall_clock: Callable[[], float]):
     return syncbox.Http(host, port, args.sync_token_file, **bounds)
 
 
-def _serve(args, rig: Rig, allocation: Allocation, parts: list) -> int:
+def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None) -> int:
     """`run`'s own, once its refusals are past and, for a rig service, the rig lock is held: the
-    link bound, the service built, and served until interrupted."""
+    link bound, then the trial stream with `stream_key` (`trialstream.Off()` without one), so a
+    link refused binds no stream; the service built, and served until interrupted, the stream
+    closed with the link."""
     demo = args.demo
     pub, rep, *more = parts
     try:
@@ -2960,7 +2983,8 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list) -> int:
         )
     except _link.RemoteBindRefused as refused:
         raise SystemExit(str(refused)) from refused
-    with link:
+    with link, contextlib.ExitStack() as held:
+        stream = held.enter_context(_cli._open_trial_stream(args, stream_key))
         subjects, root = (args.subjects, args.root) if demo is None else demo_folder(demo)
         # The simulated box reads the service's own wall (`Service.wall_now`), bound once it exists.
         service = None
@@ -2978,6 +3002,7 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list) -> int:
             demo_root=args.demo_root,
             display=display_for(getattr(args, "display", "noop"), rig),
             sync_box=box,
+            trial_stream=stream,
         )
         if args.demo_root is not None:
             try:
@@ -2989,7 +3014,8 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list) -> int:
                 ) from why
         try:
             _say_started(service, link, demo, defaulted=tuple(
-                flag for flag, name, *_ in SYNC_BOUNDS if getattr(args, name, None) is None))
+                flag for flag, name, *_ in SYNC_BOUNDS if getattr(args, name, None) is None),
+                stream_file=getattr(args, "trial_stream_key", None))
             service.serve(threading.Event())
         except KeyboardInterrupt:
             open_session = service.session is not None

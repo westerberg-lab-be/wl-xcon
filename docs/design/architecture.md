@@ -47,6 +47,13 @@ Contracts here are proposals until frozen at milestone M0.
 **Two rigs in v1** (the breakout spec budgets cabling for two; five boards are fabbed, so
 headroom exists). One config file per rig.
 
+**The live-analysis PC** (`wl-xonline`, its design and plan of 2026-12-06, approved by the PI):
+one more lab host beside each rig, reading the task PC's **trial stream** over the lab network
+(Message contracts below), running each task's declared live analyses on the trials seen so far,
+and serving the results read-only, for the console's Live analysis pane (wl-xonline's plan, Task
+8, on wl-xcon's `live-pane` branch; not built) and for wl.works (asked, its W1). It reads only: it never reaches the console link, its command (REP) socket or its mark socket, and sends
+the rig nothing. Only a reader the rig's key file lists can read the stream.
+
 ## The task PC's interface
 
 Fixed in copper by `wl-sync`'s breakout board. See that repo's `hardware/README.md` and
@@ -75,6 +82,7 @@ are detected at the display surface.
 | `rhxfeatd` | Intan host | C++/Rust | RHX Spike Output socket -> features -> ZMQ PUB; bounded reader | Synthetic spike-raster publisher |
 | `labhost` | Task PC | Python | The pull-only endpoint wl-works polls — **a surface of `console` since 2026-09-19, not its own process** (S9a §7): same server, separate path, separate auth. Served as `GET /health` by `wlx serve` (`health.py`, P4d-2b b1): `HealthResponse` schema 1, contract-tested against wl-preproc's own model; a bearer token read from a file outside the repository, compared with `hmac.compare_digest`, one `401` for every credential failure — the rules of wl-preproc's `responder/handler.py`. Exactly one reading is featured, the most urgent (PI, 2026-09-26), because wl-works shows only the first. **Five readings are a contract, read by key** (the rig readings design, 2026-11-21): `session` (the bare session id), `subject` (the animal ID, `animals.animal_id` of the folder; the Nickname is never sent), `session_kind`, `task` and `out_since` (the recorded departure, `Telemetry.left_cage_at`, ISO 8601 with its offset); with no session open, a stranded animal's `subject` and `out_since` alone, so nothing attaches; a demo publishes none. The rig's appendix of the lab-host protocol, `docs/ops/lab-host-protocol-rig.md`, says each one's presence and absence; every other reading is display | Contract tests |
 | `syncbox` | Task PC | Python | **The sync box client** (XC-460; design `docs/superpowers/specs/2026-12-03-sync-box-client-design.md`, approved by the PI 2026-12-03 with its welfare items 1 to 5, and his answer for a resume the box cannot confirm, "Carry on, with a warning"; built on `jan-path`, and the built `Service._open` returns to him for his welfare review before the merge): a real session's number, `YYYY-MM-DD_NN`, comes only from the sync box, which mints it. `wl_xcon/syncbox.py`, standard library only, has three forms with one face (`open(request_id)`, `close(session_id)`, `current()`, `address`), each failure a `Refused` (a plain sentence, the box's status, and `unknown` where the box may have acted): **`Http`**, the real box, wl-sync's endpoint as read in its source (`GET /session`; `POST /session/open` and `/session/close` with the box's bearer token, read from its file at every call and never put in a message), resending on no answer, a 503 or a 500 with the same body, every bound a setting (default, unmeasured), its reply bound a deadline over the whole reply, never a limit on each read (`_Deadline`; the ruling of 2026-12-03), and its connection bound one budget over the name's lookup, run on a worker thread waited on within it, and every address the lookup gives (`_connect`; the ruling of 2026-12-03 on the whole-build review's I1), so a try waits at most `connect_s + reply_s`, the lookup included; a rig is best given the box by IP address, which needs no lookup; **`Simulated`**, wl-sync's rules in process (one above the day's highest folder, a resent open by its `request_id`, a close by its id, `closed` on a missed close, the `_99` limit), with faults to take in order; **`Absent`**, used when no box is named, refusing every call. `usable` is the number's whole check. **The rig talks to the box only when no session is open in the service** (the design's §2): before an open's session exists, after a close, before a resume, and once at startup; nothing in `taskd.Session`, a run or a trial calls `syncbox`, so no frame waits on it, and `POST /session/open`, which closes whatever session the box holds, is never sent while a session is open or stranded here. **On `wlx taskd`** (the plan's Task 2): `--sync-box HOST:PORT` (with `--sync-token-file PATH`, required) or `simulated` names it, `--sync-connect-timeout`, `--sync-reply-timeout`, `--sync-attempts` and `--sync-retry-gap` bound a real one (2 s, 10 s, 3 and 1 s by default, each said "(default, unmeasured)" on the startup lines; `service.SYNC_BOUNDS`), every one refused beside `--demo`, a token file or a bound refused where no real box is named (`service._sync_refused`); `Service.sync_box` is the box, `Absent` by default; the startup lines say which box and ask it once which session is open, a box that cannot be asked a warning, never a refusal, and a session it holds that is not stranded here warned of (`service._say_sync_box`); the idle frame says which box (`Idle.sync_box`, telemetry schema 26). **The open** (the plan's Task 3; welfare-listed, below): a real open sends no number (`OpenSession.session_id` `""`, a typed one refused), and `Service._open` asks the box last (`Service._sync_open`), the number checked whatever the box (`usable`, one folder name, free under `--root` and `--demo-root`, a used one refused and the box told to close it), a lost answer's `request_id` resent by the next open (`Service._sync_request`), a session the box closed to open this one a warning on its feed, and each exchange one row of the session's `xcon/sync_box.jsonl`; a demo never asks; the New session dialog shows which box where the id was, and with none named disables *open session* but for a demo. **The close** (the plan's Task 4): once an End has recorded a real session's return and closed it -- the open one, a stranded one, one astray in the demo folder -- the box is told to close its number (`Service._ended`, `Service._sync_close`), the exchange a row of that session's `sync_box.jsonl`; a box that cannot be told is a warning on the idle feed that its next open closes that session, one that says it was not open a note naming the one it holds, and neither changes the end; an End that ends nothing, an end awaiting its return, `wlx taskd` stopping, a demo and a stranded number no box gives tell it nothing. **The resume** (the plan's Task 5): once every refusal `Service._resume` has is passed, and before `Session.resume` writes, the box is read (`GET /session`, `Service._sync_read`): naming this session, the resume carries on; naming another, it is refused, saying which, nothing written, and End session still offered (*my call*, the design's table); holding none, not answering, or none named, it carries on with a warning on the session's feed that the box cannot confirm it (the PI, 2026-12-03: "Carry on, with a warning"). The exchange is a row of the session's `sync_box.jsonl`. `_resume` is not welfare-listed. | `Simulated`; `Http` against a stub and, in `tests/test_syncbox_contract.py`, against wl-sync's own endpoint |
+| `trialstream` | Task PC | Python | **Each trial's record line, published for the live-analysis PC** (`wl_xcon/trialstream.py`; wl-xonline's plan, Tasks 2 and 3, 2026-12-06): one PUB socket of its own, beside the console link and never inside it, offered each trial's `trials.jsonl` line at the trial boundary, right after `record.trial` writes and flushes it, and never in a frame; an offer never blocks or raises. Off by default: `wlx run` and `wlx taskd` open it with `--trial-stream ENDPOINT` and `--trial-stream-key PATH`, the rig's key read before anything binds; `wlx trial-stream-key` makes the rig's key and each reader's. `wlx taskd` holds one stream for its life, so every session it holds goes out on one publisher. Readable only by the readers the rig's key lists (CURVE and a ZAP gate of its own; Message contracts below). Not welfare-critical: it reads the record and sends nothing to the trial loop | None needed: the tests read it with a SUB of their own, on the simulated sessions |
 | `openiris` | OpenIris PC | (existing C#) | dDPI tracking; UDP 9003; remote API; analog out | UDP replay server |
 
 Welfare-critical modules requiring human review: reward scheduling and per-delivery limits,
@@ -982,6 +990,36 @@ change and says it on the feed, the change going through), never at load. XC-343
   and PUSH/PULL for an operator's mark signal — eight bytes, read by the trial loop once
   per frame and stamped in the frame it arrives (P4d-2b b2a). Bearer token, rate limit,
   and a write-arbitration rule for concurrent writers.
+- **Trial stream** (taskd -> the live-analysis PC, `wl-xonline`; `trialstream.py`, wl-xonline's
+  plan, Tasks 2 and 3, 2026-12-06): **ZMQ PUB on a socket of its own**, beside the console link,
+  whose sockets and `link.SCHEMA` it leaves untouched. **Each trial's line is one two-part
+  message**, sent atomically (zmq_send(3), read 2026-12-06): part 0, the envelope, compact JSON
+  with its keys sorted, `schema` (`trialstream.SCHEMA`, 1), `publisher` (16 hex characters,
+  fixed for the stream's life), `seq` (from 0, rising by 1 on every line offered, sent or
+  dropped, so a reader sees a lost line as a gap), `session`, `task` (what `trial_starts.jsonl`
+  writes for the trial's run), `run` and `demo`; part 1, the line's UTF-8 bytes exactly as
+  `trials.jsonl` holds them, without the `\n`. **`SCHEMA` covers the framing and the envelope's
+  keys only**, and rises when either changes. The line inside carries no version, as
+  `trials.jsonl` carries none: its shape is the record's, versioned with it, and **a change
+  that renames or removes a key of the line is told to wl-xonline as it is told to wl-preproc**
+  (the plan's Call 1). Offered at the trial boundary only, never in a frame: sent with
+  `DONTWAIT`, never blocking and never raising; a line a PUB drops at its high-water mark
+  (`--trial-stream-hwm`, 1000 by default, a choice, unmeasured) is silent here and seen only as
+  the reader's gap in `seq`. No heartbeat. **Off by default; readable only by the readers the
+  rig lists** (the PI, 2026-12-06, "Require a key", replacing the plan's "no authentication";
+  separate keys, ruled on Task 2's review): the rig's key file (`--trial-stream-key`, made by
+  `wlx trial-stream-key rig`) holds the stream's CURVE keypair and a `readers` section, one line
+  per reader, its name and public key; each reader's own file (`wlx trial-stream-key reader`)
+  holds its keypair and the rig's public key, and is copied to that reader alone. The PUB is a
+  CURVE server whose ZAP gate (RFC 27), on the stream's own context, admits only a listed
+  reader's public key, which CURVE's vouch lets a reader claim only with its secret; the ZAP
+  domain is enforced, so with no gate nobody is let in. A reader is revoked alone by deleting its
+  line and starting `wlx run` or `wlx taskd` again: the list is read once, before anything
+  binds, and CURVE asks the gate only at a reader's handshake. **It exposes** every trial's full
+  line, the animal, the outcome and the fluid given among it, to each listed reader, and takes
+  nothing back. **It never opens the command socket, and never unlocks it**: `--trial-stream`
+  binds one PUB (and its gate's REP on ZAP's in-process address), and `--link` stays loopback
+  unless `--link-allow-remote`, whatever the stream binds.
 - **The screen** (taskd <-> `wlx-display`, since build E): **shared memory**, one region
   `/dev/shm/wlx-display` (ADR-0013, the fourth path beside ADR-0003's three): the layout in one of two
   generation-numbered slots only when it changes, the frame number and live numbers in a seqlock block each
@@ -1417,6 +1455,13 @@ on 2026-10-11, and sends a rig no action and no data. No welfare-affecting actio
 reward, stimulation, session start, parameter change — is ever published through the
 protocol, since wl-works' permission model is flat by design. Drafted at
 `docs/pending-wl-works-amendments.md`.
+
+**The live-analysis PC's views are pulled too** (wl-xonline's design, 2026-12-06): wl.works pulls
+`GET /views` from it with a bearer token, as it pulls `GET /health` from a rig, and shows them on
+an open session's page labeled live, never as the session's report. That is wl-xonline's ask of
+wl.works (its `docs/pending-wl-works-amendments.md`, W1 to W4), not yet built there; `wlx serve`
+is to fetch the same views for the console's Live analysis pane (wl-xonline's plan, Task 8, on
+wl-xcon's `live-pane` branch; not built). Neither the live PC nor the rig pushes them anywhere.
 
 Behavioral visualization lives here; **neural visualization stays in `wl-expviz`**.
 

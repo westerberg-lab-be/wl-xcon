@@ -10,8 +10,11 @@ What these tests pin, each from the plan's Global Constraints or the PI's ruling
 - **No trial waits on the stream**: a reader that never reads cannot hold an offer, and a broken
   socket never reaches the trial loop.
 - **The offer is at the boundary and nowhere else**, read from the code with `ast`.
-- **The PI's ruling, "Require a key" (2026-12-06)**: a reader without the stream's key sees
-  nothing, a reader with it sees every line, and with no ZAP handler nobody is let in.
+- **The PI's ruling, "Require a key" (2026-12-06), with separate keys** (the controller's ruling
+  on Task 2's review): the rig holds the stream's keypair and lists each reader's public key; a
+  listed reader sees every line, an unlisted one with a valid keypair sees nothing, a reader
+  removed from the list sees nothing once the stream starts again, and with no ZAP handler
+  nobody is let in.
 
 The pop-out search is read from wl-xtasks (`test_popout_search.XTASKS`), as its own tests read it.
 """
@@ -102,16 +105,31 @@ def _lines(session: Session, name: str = "trials.jsonl") -> list[bytes]:
     return (session.directory / name).read_bytes().splitlines()
 
 
-def _key(tmp_path: Path):
-    """A stream key, made for the test in its own folder."""
-    return trialstream.make_key(tmp_path / "keys" / "stream.key_secret")
+class _Keys:
+    """The rig's key, read back from its file, and its listed readers' keys by name; `reader` is
+    the first."""
+
+    def __init__(self, rig, readers: dict, folder: Path) -> None:
+        self.rig, self.readers, self.folder = rig, readers, folder
+        self.reader = next(iter(readers.values()))
+
+
+def _keys(tmp_path: Path, *names: str) -> _Keys:
+    """The rig's key and one listed reader's key per name (`live-pc` alone by default), made
+    for the test in a folder of its own."""
+    folder = tmp_path / "keys"
+    trialstream.make_rig_key(folder / "rig.key")
+    readers = {name: trialstream.make_reader_key(folder / f"{name}.key", rig=folder / "rig.key",
+                                                 name=name)
+               for name in (names or ("live-pc",))}
+    return _Keys(trialstream.read_rig_key(folder / "rig.key"), readers, folder)
 
 
 @pytest.fixture
 def readers():
     """Make SUB sockets in a context of the test's own, each closed and the context terminated
-    at teardown. `make(endpoint, security)`: `security` is a `trialstream.Key` (the key's
-    reader), `None` (no security at all), or `(server_public, public, secret)`, a CURVE client's
+    at teardown. `make(endpoint, security)`: `security` is a `trialstream.ReaderKey` (a reader's
+    own key), `None` (no security at all), or `(server_public, public, secret)`, a CURVE client's
     own choice of keys."""
     context = zmq.Context()
     made: list = []
@@ -120,7 +138,7 @@ def readers():
         sub = context.socket(zmq.SUB)
         made.append(sub)
         sub.setsockopt(zmq.LINGER, 0)
-        if isinstance(security, trialstream.Key):
+        if isinstance(security, trialstream.ReaderKey):
             trialstream.keyed(sub, security)
         elif security is not None:
             server, public, secret = security
@@ -172,9 +190,9 @@ def test_the_line_on_the_wire_is_the_line_in_the_file(tmp_path, readers):
     """Call 2: each message is two parts; part 1 is the `trials.jsonl` line's bytes without its
     `\\n`, in the file's order; part 0 is the envelope, its seven keys exactly, `seq` from 0, the
     folder's session id, and the task its trial's start row names."""
-    key = _key(tmp_path)
-    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=key) as stream:
-        sub = readers(stream.endpoint, key)
+    keys = _keys(tmp_path)
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig) as stream:
+        sub = readers(stream.endpoint, keys.reader)
         _joined(stream, sub)
         got: list = []
         reader = threading.Thread(target=lambda: got.extend(_read_all(sub, TRIALS)), daemon=True)
@@ -210,18 +228,18 @@ def test_the_record_is_byte_identical_with_the_stream_on_or_off(tmp_path, reader
     nobody reads; a stream whose (keyed) reader connects and never reads, `hwm=1`. Every file of
     the record folder is byte-identical across the three (the host clock is held, so
     `clock.jsonl`'s `host` stamps agree too), and so is the trial count."""
-    key = _key(tmp_path)
+    keys = _keys(tmp_path)
     folders, counts = [], []
     off = _session(tmp_path / "off")
     off.run()
     folders.append(off.directory)
-    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=key) as stream:
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig) as stream:
         unread = _session(tmp_path / "nobody", stream=stream)
         unread.run()
         folders.append(unread.directory)
         counts.append(stream.seq)
-    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1, key=key) as stream:
-        sub = readers(stream.endpoint, key)
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1, key=keys.rig) as stream:
+        sub = readers(stream.endpoint, keys.reader)
         _joined(stream, sub)
         stuck = _session(tmp_path / "stuck", stream=stream)
         stuck.run()
@@ -244,9 +262,9 @@ def test_no_trial_waits_on_a_subscriber_that_never_reads(tmp_path, readers):
     """A reader that joined and never reads, at `hwm=1`: 10,000 offers on a worker thread finish
     well inside 30 s, each counted sent or dropped. A blocking send would leave the worker
     running, and the bounded join turns that into a failure, never a hung suite."""
-    key = _key(tmp_path)
-    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1, key=key) as stream:
-        sub = readers(stream.endpoint, key)
+    keys = _keys(tmp_path)
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1, key=keys.rig) as stream:
+        sub = readers(stream.endpoint, keys.reader)
         _joined(stream, sub)
         worker = threading.Thread(target=_offer, args=(stream, 10_000), daemon=True)
         worker.start()
@@ -261,10 +279,10 @@ def test_no_trial_waits_on_a_subscriber_that_never_reads(tmp_path, readers):
 def test_a_broken_socket_never_reaches_the_trial_loop(tmp_path, monkeypatch):
     """Every send raises `zmq.ZMQError`: the session runs to its trial count, each offer is
     counted `failed`, and its record is the `Off` run's, byte for byte."""
-    key = _key(tmp_path)
+    keys = _keys(tmp_path)
     off = _session(tmp_path / "off")
     off.run()
-    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=key) as stream:
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig) as stream:
         def broken(*args, **kwargs):
             raise zmq.ZMQError(zmq.ENOTSOCK, "broken on purpose")
 
@@ -281,8 +299,8 @@ def test_a_broken_socket_never_reaches_the_trial_loop(tmp_path, monkeypatch):
 def test_an_offer_never_raises_whatever_the_socket_does(tmp_path, monkeypatch):
     """`zmq.Again` is `dropped`, any other `zmq.ZMQError` is `failed`, and so is anything else a
     send could raise: nothing goes back to the trial loop."""
-    key = _key(tmp_path)
-    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1, key=key) as stream:
+    keys = _keys(tmp_path)
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1, key=keys.rig) as stream:
         raised = iter([zmq.Again(), zmq.ZMQError(zmq.EFSM), RuntimeError("anything")])
 
         def flaky(*args, **kwargs):
@@ -299,9 +317,9 @@ def test_an_offer_never_raises_whatever_the_socket_does(tmp_path, monkeypatch):
 def test_seq_rises_on_every_offer_sent_or_dropped(tmp_path, readers, monkeypatch):
     """`seq` counts offers, not sends: a dropped or failed line takes its number, so the reader
     sees the gap as a gap (Review Focus 2)."""
-    key = _key(tmp_path)
-    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=key) as stream:
-        sub = readers(stream.endpoint, key)
+    keys = _keys(tmp_path)
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig) as stream:
+        sub = readers(stream.endpoint, keys.reader)
         _joined(stream, sub)
         _offer(stream, 2)
         real = stream._pub.send_multipart
@@ -385,7 +403,7 @@ def test_the_stream_opens_one_network_socket_a_pub_and_its_key_gate(tmp_path, mo
     ZAP's own in-process address (RFC 27), which nothing off this process can reach. Read
     from the code with `ast`, and at run time by a spy on `zmq.Context.socket` and
     `zmq.Socket.bind`."""
-    key = _key(tmp_path)
+    keys = _keys(tmp_path)
     sockets = [node for node in ast.walk(_parsed(PACKAGE / "trialstream.py"))
                if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
                and node.func.attr == "socket"]
@@ -410,7 +428,7 @@ def test_the_stream_opens_one_network_socket_a_pub_and_its_key_gate(tmp_path, mo
 
     monkeypatch.setattr(zmq.Context, "socket", socket)
     monkeypatch.setattr(zmq.Socket, "bind", bind)
-    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=key):
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig):
         pass
     assert sorted(made) == sorted([zmq.PUB, zmq.REP]), made
     assert sorted(bound) == sorted([(zmq.PUB, LOOPBACK), (zmq.REP, "inproc://zeromq.zap.01")])
@@ -469,34 +487,60 @@ def test_a_session_streams_nothing_by_default(tmp_path):
     assert isinstance(session.trial_stream, trialstream.Off)
 
 
-# --- The key (the PI, 2026-12-06: "Require a key") --------------------------------------------
+# --- The keys (the PI, 2026-12-06: "Require a key"; separate keys) -----------------------------
 
 
-def _strangers(key: trialstream.Key) -> dict:
-    """Readers without the key, each as `readers` takes its security."""
+def _strangers(keys: _Keys) -> dict:
+    """Readers the rig does not list, each as `readers` takes its security."""
     other_public, other_secret = zmq.curve_keypair()
     _, wrong_secret = zmq.curve_keypair()
     return {
         "no security at all": None,
-        "a key of its own, not knowing the stream's": (other_public, other_public, other_secret),
-        "the stream's public key, its own keypair": (key.public, other_public, other_secret),
-        "the stream's public key as its own, a secret not its own": (
-            key.public, key.public, wrong_secret),
+        "a keypair of its own, not knowing the rig's public key": (
+            other_public, other_public, other_secret),
+        "a listed reader's public key, without its secret": (
+            keys.rig.public, keys.reader.public, wrong_secret),
+        "the rig's own public key as its own, without its secret": (
+            keys.rig.public, keys.rig.public, wrong_secret),
     }
 
 
-def test_a_reader_without_the_key_sees_nothing_and_one_with_it_sees_every_line(tmp_path, readers):
-    """**A reader without the key sees nothing**: no line, no envelope, not that the stream
-    exists beyond its port answering. Four strangers connect beside the keyed reader: one with no
-    security, one with keys of its own, one that knows the stream's public key but holds its own
-    keypair (the gate refuses it), and one that claims the stream's public key as its own without
-    its secret (CURVE's vouch fails). Lines are offered over a second, and the keyed reader gets
-    every one while the strangers get none, half a second after."""
-    key = _key(tmp_path)
-    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=key) as stream:
+def _unlisted(keys: _Keys):
+    """A reader with a valid keypair of its own and the rig's public key, whom the rig does not
+    list: exactly what a listed reader holds, but for the list."""
+    public, secret = zmq.curve_keypair()
+    return trialstream.ReaderKey(public=public, secret=secret, rig=keys.rig.public)
+
+
+def _heard(stream, listening: dict, *, lines: int = 20) -> dict:
+    """Offer `lines` lines over a second, then half a second more: how many lines each of
+    `listening`'s readers holds, read away (a probe of `_joined`'s is no line)."""
+    for i in range(lines):
+        _offer(stream, 1, start=i)
+        time.sleep(0.05)
+    time.sleep(0.5)
+    heard = {}
+    for name, sub in listening.items():
+        got = 0
+        while sub.poll(0):
+            got += sub.recv_multipart()[0] != b"probe"
+        heard[name] = got
+    return heard
+
+
+def test_a_listed_reader_receives_and_an_unlisted_one_with_a_valid_keypair_gets_nothing(
+        tmp_path, readers):
+    """**The ruling's first two cases.** A listed reader gets every line. A reader holding a
+    valid keypair of its own and the rig's public key, which the rig does not list, gets nothing:
+    the gate refuses it, and `refused >= 1` proves the gate was asked. So do four other
+    strangers: one with no security, one with keys that do not know the rig, one that claims a
+    listed reader's public key without its secret, and one that claims the rig's own."""
+    keys = _keys(tmp_path)
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig) as stream:
         strangers = {name: readers(stream.endpoint, security)
-                     for name, security in _strangers(key).items()}
-        sub = readers(stream.endpoint, key)
+                     for name, security in _strangers(keys).items()}
+        unlisted = readers(stream.endpoint, _unlisted(keys))
+        sub = readers(stream.endpoint, keys.reader)
         _joined(stream, sub)
         for i in range(20):
             _offer(stream, 1, start=i)
@@ -504,21 +548,53 @@ def test_a_reader_without_the_key_sees_nothing_and_one_with_it_sees_every_line(t
         got = _read_all(sub, 20, within=10)
         time.sleep(0.5)
         heard = {name: stranger.poll(0) for name, stranger in strangers.items()}
+        heard["a valid keypair the rig does not list"] = unlisted.poll(0)
         refused = stream.refused
+        assert stream.readers == ("live-pc",)
     assert [json.loads(line)["i"] for _, line in got] == list(range(20))
-    assert heard == dict.fromkeys(strangers, 0), heard
-    assert refused >= 1, "the reader holding its own keypair was turned away by the key's gate"
+    assert heard == dict.fromkeys(heard, 0), heard
+    assert refused >= 1, "the unlisted reader was turned away by the gate"
+
+
+def test_removing_a_reader_from_the_list_stops_it(tmp_path, readers):
+    """**The ruling's third case: one reader revoked alone.** The rig lists `live-pc` and
+    `laptop`, and both read. `laptop`'s line is deleted from the rig's key file, and the stream
+    starts again from the file: `live-pc` still reads every line, and `laptop`, its key
+    unchanged, gets nothing, refused by the gate."""
+    keys = _keys(tmp_path, "live-pc", "laptop")
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig) as stream:
+        both = {name: readers(stream.endpoint, key) for name, key in keys.readers.items()}
+        for sub in both.values():
+            _joined(stream, sub)
+        before = _heard(stream, both)
+    assert before == {"live-pc": 20, "laptop": 20}, before
+
+    rig_file = keys.folder / "rig.key"
+    text = rig_file.read_text(encoding="ascii")
+    line = f'    laptop = "{keys.readers["laptop"].public.decode()}"\n'
+    assert text.count(line) == 1
+    rig_file.write_text(text.replace(line, ""), encoding="ascii")
+    revoked = trialstream.read_rig_key(rig_file)
+    assert [reader.name for reader in revoked.readers] == ["live-pc"]
+
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=revoked) as stream:
+        both = {name: readers(stream.endpoint, key) for name, key in keys.readers.items()}
+        _joined(stream, both["live-pc"])
+        after = _heard(stream, both)
+        refused = stream.refused
+    assert after == {"live-pc": 20, "laptop": 0}, after
+    assert refused >= 1, "the removed reader was turned away by the gate"
 
 
 def test_with_no_gate_nobody_is_let_in(tmp_path, readers, monkeypatch):
     """**Fail closed.** Without a ZAP handler, libzmq's CURVE server lets in any reader that knows
     the server's public key unless the domain is enforced (`ZMQ_ZAP_ENFORCE_DOMAIN`; libzmq
     4.3.5's `curve_server.cpp`, `process_initiate`). Here the gate binds where libzmq never asks,
-    and even the keyed reader gets nothing."""
-    key = _key(tmp_path)
+    and even the listed reader gets nothing."""
+    keys = _keys(tmp_path)
     monkeypatch.setattr("wl_xcon.trialstream.ZAP_ENDPOINT", "inproc://not-the-zap-address")
-    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=key) as stream:
-        sub = readers(stream.endpoint, key)
+    with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig) as stream:
+        sub = readers(stream.endpoint, keys.reader)
         for i in range(20):
             _offer(stream, 1, start=i)
             time.sleep(0.05)
@@ -527,132 +603,218 @@ def test_with_no_gate_nobody_is_let_in(tmp_path, readers, monkeypatch):
         assert stream.admitted == 0
 
 
-def test_the_gate_answers_only_this_streams_key(tmp_path):
-    """The ZAP reply (RFC 27): 200 for CURVE in this stream's domain with this key's public key,
-    400 for anything else, the request id echoed; 500 for a request too short to answer."""
-    key = _key(tmp_path)
-    raw = z85.decode(key.public)
+def test_the_gate_answers_only_listed_readers(tmp_path):
+    """The ZAP reply (RFC 27): 200 for CURVE in this stream's domain with a listed reader's
+    public key, its name the user id; 400 for anything else, the request id echoed; 500 for a
+    request too short to answer."""
+    first, second = (z85.decode(zmq.curve_keypair()[0]) for _ in range(2))
+    allowed = {first: "live-pc", second: "laptop"}
     other = z85.decode(zmq.curve_keypair()[0])
 
     def request(*, version=b"1.0", domain=trialstream.ZAP_DOMAIN.encode(), mechanism=b"CURVE",
-                credentials=(raw,)):
+                credentials=(first,)):
         return [version, b"id-7", domain, b"127.0.0.1", b"", mechanism, *credentials]
 
-    def status(frames):
-        reply = trialstream._answer(frames, raw)
+    def answer(frames):
+        reply = trialstream._answer(frames, allowed)
         assert reply[0] == b"1.0" and len(reply) == 6
-        return reply[1], reply[2]
+        return reply[1], reply[2], reply[4]
 
-    assert status(request()) == (b"id-7", b"200")
-    assert status(request(credentials=(other,))) == (b"id-7", b"400")
-    assert status(request(credentials=())) == (b"id-7", b"400")
-    assert status(request(credentials=(raw, raw))) == (b"id-7", b"400")
-    assert status(request(mechanism=b"NULL", credentials=())) == (b"id-7", b"400")
-    assert status(request(mechanism=b"PLAIN", credentials=(b"u", b"p"))) == (b"id-7", b"400")
-    assert status(request(domain=b"elsewhere")) == (b"id-7", b"400")
-    assert status(request(version=b"2.0")) == (b"id-7", b"400")
-    assert status([b"1.0"]) == (b"", b"500")
-
-
-def test_a_key_made_here_is_read_back_and_by_pyzmq(tmp_path):
-    """The key file is a ZeroMQ secret certificate (the ZPL form `zmq.auth.create_certificates`
-    writes), made readable by its owner only, so the live PC can load the same file with
-    pyzmq's own `zmq.auth.load_certificate`; and a file pyzmq made is read here."""
-    path = tmp_path / "stream.key_secret"
-    made = trialstream.make_key(path)
-    assert path.stat().st_mode & 0o777 == 0o600
-    assert trialstream.read_key(path) == made
-    assert zmq.auth.load_certificate(path) == (made.public, made.secret)
-    assert zmq.curve_public(made.secret) == made.public
-    assert made.secret.decode() not in repr(made) and made.secret.decode() not in str(made)
-
-    (tmp_path / "pyzmq").mkdir()
-    _, theirs = zmq.auth.create_certificates(str(tmp_path / "pyzmq"), "reader")
-    public, secret = zmq.auth.load_certificate(theirs)
-    assert (trialstream.read_key(theirs).public, trialstream.read_key(theirs).secret) == (
-        public, secret)
+    assert answer(request()) == (b"id-7", b"200", b"live-pc")
+    assert answer(request(credentials=(second,))) == (b"id-7", b"200", b"laptop")
+    assert answer(request(credentials=(other,))) == (b"id-7", b"400", b"")
+    assert answer(request(credentials=())) == (b"id-7", b"400", b"")
+    assert answer(request(credentials=(first, first))) == (b"id-7", b"400", b"")
+    assert answer(request(mechanism=b"NULL", credentials=())) == (b"id-7", b"400", b"")
+    assert answer(request(mechanism=b"PLAIN", credentials=(b"u", b"p"))) == (b"id-7", b"400", b"")
+    assert answer(request(domain=b"elsewhere")) == (b"id-7", b"400", b"")
+    assert answer(request(version=b"2.0")) == (b"id-7", b"400", b"")
+    assert trialstream._answer(request(), {})[2] == b"400", "an empty list admits nobody"
+    assert answer([b"1.0"])[:2] == (b"", b"500")
 
 
-def test_a_key_file_is_never_overwritten(tmp_path):
-    path = tmp_path / "stream.key_secret"
-    first = trialstream.make_key(path)
+def test_keys_made_here_are_read_back_and_by_pyzmq(tmp_path):
+    """Both files are ZeroMQ secret certificates (the ZPL form `zmq.auth.create_certificates`
+    writes), each readable by its owner only, so pyzmq's own `zmq.auth.load_certificate` loads
+    either. The reader's file names the rig's public key, and the rig's lists the reader."""
+    rig_file, reader_file = tmp_path / "rig.key", tmp_path / "live-pc.key"
+    rig = trialstream.make_rig_key(rig_file)
+    assert rig.readers == ()
+    reader = trialstream.make_reader_key(reader_file, rig=rig_file, name="live-pc")
+    for path in (rig_file, reader_file):
+        assert path.stat().st_mode & 0o777 == 0o600, path
+    assert trialstream.read_reader_key(reader_file) == reader
+    assert reader.rig == rig.public and reader.public != rig.public
+    read = trialstream.read_rig_key(rig_file)
+    assert (read.public, read.secret) == (rig.public, rig.secret)
+    assert read.readers == (trialstream.Reader(name="live-pc", public=reader.public),)
+    assert zmq.auth.load_certificate(rig_file) == (rig.public, rig.secret)
+    assert zmq.auth.load_certificate(reader_file) == (reader.public, reader.secret)
+    for key in (rig, read, reader):
+        assert key.secret.decode() not in repr(key) and key.secret.decode() not in str(key)
+
+
+def test_a_key_file_is_never_overwritten_and_a_refused_reader_writes_nothing(tmp_path):
+    rig_file, reader_file = tmp_path / "rig.key", tmp_path / "live-pc.key"
+    rig = trialstream.make_rig_key(rig_file)
     with pytest.raises(trialstream.KeyRefused, match="already exists"):
-        trialstream.make_key(path)
-    assert trialstream.read_key(path) == first
+        trialstream.make_rig_key(rig_file)
+    reader = trialstream.make_reader_key(reader_file, rig=rig_file, name="live-pc")
+    listed = rig_file.read_bytes()
+    with pytest.raises(trialstream.KeyRefused, match="already exists"):
+        trialstream.make_reader_key(reader_file, rig=rig_file, name="laptop")
+    assert rig_file.read_bytes() == listed, "a reader refused is not listed"
+    assert trialstream.read_reader_key(reader_file) == reader
+    assert trialstream.read_rig_key(rig_file).public == rig.public
 
 
-def _refusal(path: Path) -> str:
+def test_a_reader_is_added_only_under_a_new_name_at_the_end_of_the_list(tmp_path):
+    """A name that is no name, one listed already, or a rig file whose list is not its last
+    section: refused, the reader's file not made and the rig's file unchanged. A rig file
+    without its last newline still takes the reader on a line of its own."""
+    rig_file = tmp_path / "rig.key"
+    trialstream.make_rig_key(rig_file)
+    trialstream.make_reader_key(tmp_path / "a.key", rig=rig_file, name="live-pc")
+    listed = rig_file.read_bytes()
+    for name, said in (("", "is not one"), ("../x", "is not one"), ("a b", "is not one"),
+                       ("x" * 65, "is not one"), ("live-pc", "already")):
+        with pytest.raises(trialstream.KeyRefused, match=said):
+            trialstream.make_reader_key(tmp_path / "b.key", rig=rig_file, name=name)
+        assert not (tmp_path / "b.key").exists() and rig_file.read_bytes() == listed, name
+
+    rig_file.write_bytes(listed + b"extra\n")
+    with pytest.raises(trialstream.KeyRefused, match="not its last section"):
+        trialstream.make_reader_key(tmp_path / "b.key", rig=rig_file, name="laptop")
+    assert not (tmp_path / "b.key").exists()
+
+    rig_file.write_bytes(listed.rstrip(b"\n"))
+    laptop = trialstream.make_reader_key(tmp_path / "b.key", rig=rig_file, name="laptop")
+    assert [r.name for r in trialstream.read_rig_key(rig_file).readers] == ["live-pc", "laptop"]
+    assert trialstream.read_rig_key(rig_file).readers[1].public == laptop.public
+
+
+def _refusal(read, path: Path) -> str:
     with pytest.raises(trialstream.KeyRefused) as refused:
-        trialstream.read_key(path)
+        read(path)
     return str(refused.value)
 
 
-def test_a_key_file_that_cannot_be_the_key_is_refused_naming_the_file_never_its_contents(
+def _write(path: Path, content) -> None:
+    if content == "FOLDER":
+        path.mkdir()
+    elif isinstance(content, bytes):
+        path.write_bytes(content)
+    elif content is not None:
+        path.write_text(content, encoding="utf-8")
+
+
+def test_a_rig_key_file_that_cannot_be_the_rigs_key_is_refused_naming_it_never_its_contents(
         tmp_path):
     """As the sync box's token file is (`syncbox.Http._token`): each refusal is a sentence that
     names the file by its path and never quotes what it holds."""
-    made = trialstream.make_key(tmp_path / "good.key_secret")
-    secret = made.secret.decode()
+    keys = _keys(tmp_path)
+    secret = keys.rig.secret.decode()
+    public = keys.rig.public.decode()
+    pair = f'curve\n    public-key = "{public}"\n    secret-key = "{secret}"\n'
+    reader = keys.reader.public.decode()
+    other = zmq.curve_keypair()[0].decode()
     cases = {
         "missing": (None, "does not exist"),
         "folder": ("FOLDER", "is a folder"),
-        "public-only": (f'curve\n    public-key = "{made.public.decode()}"\n',
-                        "holds no secret key"),
-        "not-z85": (f'curve\n    public-key = "{made.public.decode()}"\n'
-                    f'    secret-key = "{secret[:-1]}~"\n', "not a CURVE key"),
-        "short": ('curve\n    public-key = "abc"\n    secret-key = "def"\n', "not a CURVE key"),
-        "halves": (f'curve\n    public-key = "{zmq.curve_keypair()[0].decode()}"\n'
-                   f'    secret-key = "{secret}"\n', "do not belong together"),
+        "public-only": (f'curve\n    public-key = "{public}"\nreaders\n', "holds no secret key"),
+        "not-z85": (f'curve\n    public-key = "{public}"\n    secret-key = "{secret[:-1]}~"\n'
+                    f"readers\n", "not a CURVE key"),
+        "short": ('curve\n    public-key = "abc"\n    secret-key = "def"\nreaders\n',
+                  "not a CURVE key"),
+        "halves": (f'curve\n    public-key = "{other}"\n    secret-key = "{secret}"\nreaders\n',
+                   "do not belong together"),
         "binary": (b"\xff\xfe\x00", "is not"),
         "empty": ("", "holds no"),
+        "no-list": (pair, "has no list of readers"),
+        "empty-list": (pair + "readers\n", "lists no reader"),
+        "bad-name": (pair + f'readers\n    a/b = "{reader}"\n', "whose name is not one"),
+        "twice": (pair + f'readers\n    a = "{reader}"\n    a = "{other}"\n', "the reader a twice"),
+        "not-a-key": (pair + 'readers\n    a = "abc"\n', "reader a has no CURVE public key"),
+        "own": (pair + f'readers\n    a = "{public}"\n', "the rig's own public key"),
+        "shared": (pair + f'readers\n    a = "{reader}"\n    b = "{reader}"\n',
+                   "one public key for two readers, a and b"),
+        "a-readers": ((keys.folder / "live-pc.key").read_text(), "is a reader's key"),
     }
     for name, (content, expected) in cases.items():
-        path = tmp_path / f"{name}.key_secret"
-        if content == "FOLDER":
-            path.mkdir()
-        elif isinstance(content, bytes):
-            path.write_bytes(content)
-        elif content is not None:
-            path.write_text(content, encoding="utf-8")
-        sentence = _refusal(path)
+        path = tmp_path / f"{name}.key"
+        _write(path, content)
+        sentence = _refusal(trialstream.read_rig_key, path)
         assert expected in sentence, (name, sentence)
         assert str(path) in sentence, (name, sentence)
         assert secret not in sentence and secret[:-1] not in sentence, name
 
 
+def test_a_reader_key_file_that_cannot_be_a_readers_key_is_refused_naming_it(tmp_path):
+    keys = _keys(tmp_path)
+    mine = (keys.folder / "live-pc.key").read_text()
+    secret = keys.reader.secret.decode()
+    cases = {
+        "missing": (None, "does not exist"),
+        "the-rigs": ((keys.folder / "rig.key").read_text(), "is the rig's key"),
+        "no-rig": (mine.split("stream\n")[0], "names no rig"),
+        "bad-rig": (mine.replace(keys.rig.public.decode(), "abc"), "rig-public-key is not a CURVE"),
+        "halves": (mine.replace(keys.reader.public.decode(), zmq.curve_keypair()[0].decode()),
+                   "do not belong together"),
+    }
+    for name, (content, expected) in cases.items():
+        path = tmp_path / f"{name}.key"
+        _write(path, content)
+        sentence = _refusal(trialstream.read_reader_key, path)
+        assert expected in sentence, (name, sentence)
+        assert str(path) in sentence, (name, sentence)
+        assert secret not in sentence and keys.rig.secret.decode() not in sentence, name
+
+
 def test_a_key_file_inside_a_checkout_is_refused(tmp_path):
     """One `git add` from public, as `serve.read_token` refuses the /health token there."""
+    keys = _keys(tmp_path)
     checkout = tmp_path / "repo"
     (checkout / ".git").mkdir(parents=True)
-    outside = trialstream.make_key(tmp_path / "outside.key_secret")
-    inside = checkout / "keys" / "stream.key_secret"
-    inside.parent.mkdir()
-    inside.write_bytes((tmp_path / "outside.key_secret").read_bytes())
-    assert "inside a git checkout" in _refusal(inside)
+    (checkout / "keys").mkdir()
+    for made in ("rig.key", "live-pc.key"):
+        (checkout / "keys" / made).write_bytes((keys.folder / made).read_bytes())
+    assert "inside a git checkout" in _refusal(trialstream.read_rig_key,
+                                               checkout / "keys" / "rig.key")
+    assert "inside a git checkout" in _refusal(trialstream.read_reader_key,
+                                               checkout / "keys" / "live-pc.key")
     with pytest.raises(trialstream.KeyRefused, match="inside a git checkout"):
-        trialstream.make_key(checkout / "new.key_secret")
-    assert outside.public
+        trialstream.make_rig_key(checkout / "new.key")
+    with pytest.raises(trialstream.KeyRefused, match="inside a git checkout"):
+        trialstream.make_reader_key(checkout / "new.key", rig=keys.folder / "rig.key", name="b")
+    assert [r.name for r in trialstream.read_rig_key(keys.folder / "rig.key").readers] == [
+        "live-pc"], "a reader refused is not listed"
 
 
-def test_the_stream_takes_tcp_only_and_a_key(tmp_path):
+def test_the_stream_takes_tcp_only_and_the_rigs_key_listing_a_reader(tmp_path):
     """CURVE secures TCP (zmq_setsockopt(3), `ZMQ_CURVE_SERVER`: "when using the TCP
-    transport"), so only `tcp://` is taken; and there is no stream without a key."""
-    key = _key(tmp_path)
+    transport"), so only `tcp://` is taken; and there is no stream without the rig's key, nor
+    one with a key that lists nobody."""
+    keys = _keys(tmp_path)
     for endpoint in ("ipc:///tmp/wlx-stream", "inproc://stream", "garbage", ""):
         with pytest.raises(ValueError, match="tcp://"):
-            trialstream.ZmqTrialStream(endpoint, hwm=1000, key=key)
+            trialstream.ZmqTrialStream(endpoint, hwm=1000, key=keys.rig)
     with pytest.raises(TypeError):
         trialstream.ZmqTrialStream(LOOPBACK, hwm=1000)  # type: ignore[call-arg]
+    with pytest.raises(TypeError, match="rig's key"):
+        trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.reader)  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="lists no reader"):
+        trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=trialstream.RigKey(
+            public=keys.rig.public, secret=keys.rig.secret, readers=()))
     for hwm in (-1, 1.5, True):
         with pytest.raises(ValueError, match="hwm"):
-            trialstream.ZmqTrialStream(LOOPBACK, hwm=hwm, key=key)  # type: ignore[arg-type]
+            trialstream.ZmqTrialStream(LOOPBACK, hwm=hwm, key=keys.rig)  # type: ignore[arg-type]
 
 
 def test_closing_releases_the_socket_the_gate_and_the_context(tmp_path):
     """`close()` closes the PUB, the gate's thread closes its own socket and ends, and the
     context terminates; a second `close()` does nothing."""
-    key = _key(tmp_path)
-    stream = trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=key)
+    keys = _keys(tmp_path)
+    stream = trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig)
     gate = stream._gate
     assert gate.is_alive()
     stream.close()
@@ -668,11 +830,11 @@ def test_an_unclosed_stream_in_a_reference_cycle_is_released_by_the_collector(tm
     the socket, the gate and the context without hanging the collecting thread (`link._release`
     has the deadlock this guards against). A daemon collector and a bounded join make a hang a
     failure."""
-    key = _key(tmp_path)
+    keys = _keys(tmp_path)
     was_enabled = gc.isenabled()
     gc.disable()
     try:
-        stream = trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=key)
+        stream = trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig)
         stream._cycle = stream
         context, gate, pub = stream._ctx, stream._gate, weakref.ref(stream._pub)
         del stream

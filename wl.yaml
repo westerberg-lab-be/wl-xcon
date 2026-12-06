@@ -131,6 +131,22 @@ publishes:
       readings on GET /health. Shape not agreed yet; the amendment proposing both
       is docs/pending-wl-works-amendments.md.
 
+  - name: trial-stream
+    kind: wire-protocol
+    stability: provisional
+    what: >-
+      Each trial's record line, published at the trial boundary for the
+      live-analysis PC (wl-xonline): a ZeroMQ PUB socket of its own beside the
+      console link, one two-part message a trial -- an envelope (schema 1:
+      publisher, seq, session, task, run, demo) and the trials.jsonl line's own
+      bytes. Off by default; `wlx run` and `wlx taskd` open it with
+      --trial-stream and --trial-stream-key. Readable only by the readers the
+      rig's key file lists (CURVE, a keypair per reader, made by `wlx
+      trial-stream-key`). The envelope is versioned by trialstream.SCHEMA; the
+      line's shape is the record's, and a key renamed or removed is told to
+      wl-xonline as to wl-preproc. Contract in docs/design/architecture.md,
+      "Message contracts".
+
   - name: task-definition
     kind: python-model
     stability: planned

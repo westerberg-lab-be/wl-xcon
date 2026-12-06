@@ -28,21 +28,29 @@ neither is raised. The two parts go together or not at all: zmq_send(3), "0MQ en
 delivery of messages: peers shall receive either all message parts of a message or none at all"
 (the same site, updated 2026-07-26, read 2026-12-06).
 
-**Who can read it: only a holder of the key** (the PI, 2026-12-06, "Require a key", replacing
-the plan's Call 7). The key is one CURVE keypair in one file, a ZeroMQ secret certificate
-(`make_key`, `read_key`), copied to the live-analysis PC as the sync box's token is copied to
-the rig. The rig serves CURVE with it, and its gate (`_answer`, a ZAP handler, RFC 27) admits a
-reader only if that reader's long-term public key is the key's own, which CURVE lets a reader
-claim only by holding the key's secret: the client's vouch is a box only that secret can make,
-opened before the gate is asked (libzmq 4.3.5's `src/curve_server.cpp`, `process_initiate`, read
-2026-12-06). **A reader without the key sees nothing**: no line, no envelope, no count. One with
-no security, or a key of its own, fails the handshake; one that knows the key's public half but
-not its secret fails CURVE's vouch, or is refused by the gate. Lines are also encrypted on the
-wire. The gate fails closed: the socket names a ZAP domain and enforces it, so with no handler
-bound libzmq refuses every reader rather than admitting any (`ZMQ_ZAP_ENFORCE_DOMAIN`,
-zmq_setsockopt(3), and `process_initiate`'s "else ... event_handshake_failed_no_detail", the same
-reading). CURVE is pyzmq's, through the libsodium its wheels have bundled since 22.0 (pyzmq's
-changelog, read 2026-12-06): no new dependency.
+**Who can read it: only a reader the rig lists** (the PI, 2026-12-06, "Require a key",
+replacing the plan's Call 7; separate keys, the controller's ruling on Task 2's review). **The
+rig's key** (`make_rig_key`, `read_rig_key`) is the stream's CURVE keypair, a ZeroMQ secret
+certificate, followed by a `readers` section listing each allowed reader by name and public key;
+it never leaves the rig. **Each reader's key** (`make_reader_key`, `read_reader_key`) is that
+reader's own CURVE keypair and the rig's public key, copied to the reader (the live-analysis
+PC) as the sync box's token is copied to the rig. The rig serves CURVE with its keypair, and its
+gate (`_answer`, a ZAP handler, RFC 27) admits a reader only if that reader's long-term public
+key is a listed one, which CURVE lets a reader claim only by holding the matching secret: the
+client's vouch is a box only that secret can make, opened before the gate is asked (libzmq
+4.3.5's `src/curve_server.cpp`, `process_initiate`, read 2026-12-06). **So one reader is revoked
+alone**: its line is deleted from the rig's list, and the next `wlx run` or `wlx taskd` reads the
+list without it. The list is read once, as the stream starts; CURVE asks the gate only at a
+reader's handshake, so a reader already connected keeps reading until the stream restarts.
+**A reader not listed sees nothing**: no line, no envelope, no count. One with no security, or
+keys that do not know the rig's public key, fails the handshake; one with a valid keypair of its
+own that the rig does not list is refused by the gate; one that claims a listed key without its
+secret fails CURVE's vouch. Lines are also encrypted on the wire. The gate fails closed: the
+socket names a ZAP domain and enforces it, so with no handler bound libzmq refuses every reader
+rather than admitting any (`ZMQ_ZAP_ENFORCE_DOMAIN`, zmq_setsockopt(3), and `process_initiate`'s
+"else ... event_handshake_failed_no_detail", the same reading). CURVE is pyzmq's, through the
+libsodium its wheels have bundled since 22.0 (pyzmq's changelog, read 2026-12-06): no new
+dependency.
 
 **Imports `zmq` only inside what needs it**, so `taskd` holds an `Off` with no transport
 installed (`tests/test_no_transport_leak.py`).
@@ -53,6 +61,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
+import re
 import secrets
 import threading
 import weakref
@@ -74,10 +83,19 @@ _Z85 = frozenset(
     "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-:+=^!/*?&<>()[]{}@%$#"
 )
 
-_BANNER = (
-    "#   ****  wl-xcon trial stream key: the rig's and the live-analysis PC's, one file  ****\n"
-    "#   ZeroMQ CURVE secret certificate. Do not share it beyond those two computers, and\n"
-    "#   never commit it: whoever holds it reads every trial's line.\n"
+_RIG_BANNER = (
+    "#   ****  wl-xcon trial stream: the rig's key  ****\n"
+    "#   ZeroMQ CURVE secret certificate, and the readers allowed to read the stream.\n"
+    "#   It stays on the rig: never copy it elsewhere, never commit it. A reader is\n"
+    "#   listed below by `wlx trial-stream-key reader`, and revoked by deleting its\n"
+    "#   line and starting wlx run or wlx taskd again.\n"
+)
+
+_READER_BANNER = (
+    "#   ****  wl-xcon trial stream: one reader's key  ****\n"
+    "#   ZeroMQ CURVE secret certificate, and the rig it reads. Copy it to that reader\n"
+    "#   alone (the live-analysis PC), then delete it where it was made. Never commit\n"
+    "#   it: whoever holds it reads every trial's line while the rig lists it.\n"
 )
 
 
@@ -110,20 +128,46 @@ class Off:
         self.close()
 
 
-# --- The key ---------------------------------------------------------------------------------
+# --- The keys ----------------------------------------------------------------------------------
 
 
 class KeyRefused(Exception):
-    """The key file cannot be the stream's key: a sentence naming the file, never its contents."""
+    """A key file cannot be what it was given as: a sentence naming the file, never its
+    contents."""
 
 
 @dataclass(frozen=True)
-class Key:
-    """The stream's key: one CURVE keypair, each half as Z85 text (40 bytes). The secret never
-    appears in its `repr`."""
+class Reader:
+    """One reader the rig lets read the stream: its name, as the rig's key file lists it, and
+    its public key, Z85 text (40 bytes)."""
+
+    name: str
+    public: bytes
+
+
+@dataclass(frozen=True)
+class RigKey:
+    """The rig's key: the stream's CURVE keypair, each half Z85 text, and the readers it lets
+    in. It stays on the rig. The secret never appears in its `repr`."""
 
     public: bytes
     secret: bytes = field(repr=False)
+    readers: tuple[Reader, ...] = ()
+
+
+@dataclass(frozen=True)
+class ReaderKey:
+    """One reader's key: its own CURVE keypair and the rig's public key, each Z85 text. It is
+    copied to that reader (the live-analysis PC), as the sync box's token is copied to the rig.
+    The secret never appears in its `repr`."""
+
+    public: bytes
+    secret: bytes = field(repr=False)
+    rig: bytes
+
+
+#: A reader's name in the rig's list: what a person types and reads, never a path or a key.
+_READER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
 
 def _checkout_containing(path: Path) -> Path | None:
@@ -154,35 +198,48 @@ def _curve_public(secret: bytes) -> bytes | None:
         return None
 
 
-def make_key(path: Path | str) -> Key:
-    """A new stream key, written to `path` as a ZeroMQ secret certificate (the form pyzmq's
-    `zmq.auth.create_certificates` writes and `zmq.auth.load_certificate` reads), readable by its
-    owner only. Refused if the file exists, or is inside a git checkout."""
-    import zmq
-
-    where = f"the trial stream's key file {path}"
-    resolved = _outside_checkouts(Path(path), "the trial stream's key file")
-    public, secret = zmq.curve_keypair()
-    text = (f"{_BANNER}\nmetadata\ncurve\n    public-key = \"{public.decode('ascii')}\"\n"
-            f"    secret-key = \"{secret.decode('ascii')}\"\n")
-    resolved.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        handle = os.open(resolved, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:
-        raise KeyRefused(f"{where} already exists; a key is never overwritten, since the "
-                         f"live-analysis PC holds a copy of it") from None
-    with os.fdopen(handle, "w", encoding="ascii") as out:
-        out.write(text)
-    return Key(public=public, secret=secret)
+def _is_z85_key(value: str) -> bool:
+    return len(value) == 40 and set(value) <= _Z85
 
 
-def read_key(path: Path | str) -> Key:
-    """The stream's key, read from its file now. Refused, naming the file and never its
-    contents (as `syncbox.Http._token` refuses its token file): inside a git checkout, missing,
-    a folder, unreadable, not text, without a secret key, a half that is no CURVE key, or two
-    halves that are not one keypair."""
-    where = f"the trial stream's key file {path}"
-    resolved = _outside_checkouts(Path(path), "the trial stream's key file")
+class _Parsed:
+    """A key file read as ZeroMQ's certificate text (ZPL, ZeroMQ RFC 4, as far as these files
+    use it): each unindented line opens a section, each indented `name = "value"` belongs to the
+    section above it, and a `#` line is a comment. `sections` keeps each section's pairs in the
+    file's order; `last` is the last section the file opens."""
+
+    def __init__(self, text: str) -> None:
+        self.sections: dict[str, list[tuple[str, str]]] = {}
+        self.last: str | None = None
+        current: str | None = None
+        for raw in text.splitlines():
+            stripped = raw.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            name, equals, value = stripped.partition("=")
+            if raw[:1] not in (" ", "\t"):
+                # A section, or a property at the root, which no key file here uses.
+                current = None if equals else stripped
+                if current is not None:
+                    self.sections.setdefault(current, [])
+                    self.last = current
+                continue
+            if current is not None and equals:
+                self.sections[current].append((name.strip(), value.strip().strip("'\"")))
+
+    def first(self, section: str, name: str) -> str | None:
+        for key, value in self.sections.get(section, ()):
+            if key == name:
+                return value
+        return None
+
+
+def _read(path: Path | str, what: str) -> tuple[Path, _Parsed]:
+    """`path`'s text, parsed; refused, naming the file and never its contents (as
+    `syncbox.Http._token` refuses its token file), inside a git checkout, missing, a folder,
+    unreadable, or not ASCII text."""
+    where = f"{what} {path}"
+    resolved = _outside_checkouts(Path(path), what)
     try:
         raw = resolved.read_bytes()
     except FileNotFoundError:
@@ -197,66 +254,209 @@ def read_key(path: Path | str) -> Key:
         text = raw.decode("ascii")
     except UnicodeDecodeError:
         raise KeyRefused(f"{where} is not a key file: it is not ASCII text") from None
-    halves: dict[str, str] = {}
-    for line in text.splitlines():
-        name, equals, value = line.strip().partition("=")
-        if equals and name.strip() in ("public-key", "secret-key"):
-            halves.setdefault(name.strip(), value.strip().strip("'\""))
-    if "secret-key" not in halves:
+    return resolved, _Parsed(text)
+
+
+def _keypair(parsed: _Parsed, where: str) -> tuple[bytes, bytes]:
+    """The `curve` section's two halves, each a CURVE key, belonging together."""
+    secret = parsed.first("curve", "secret-key")
+    public = parsed.first("curve", "public-key")
+    if secret is None:
         raise KeyRefused(
-            f"{where} holds no secret key: the stream's key is the whole certificate (the "
-            f"`.key_secret` file), not its public half")
-    if "public-key" not in halves:
+            f"{where} holds no secret key: a key file is the whole certificate, its secret "
+            f"half with its public one")
+    if public is None:
         raise KeyRefused(f"{where} holds no public key beside its secret one")
-    for half in ("public-key", "secret-key"):
-        value = halves[half]
-        if len(value) != 40 or not set(value) <= _Z85:
+    for half, value in (("public-key", public), ("secret-key", secret)):
+        if not _is_z85_key(value):
             raise KeyRefused(f"{where}'s {half} is not a CURVE key (40 characters of Z85)")
-    public, secret = halves["public-key"].encode("ascii"), halves["secret-key"].encode("ascii")
-    if _curve_public(secret) != public:
+    if _curve_public(secret.encode("ascii")) != public.encode("ascii"):
         raise KeyRefused(f"{where}'s public and secret keys do not belong together")
-    return Key(public=public, secret=secret)
+    return public.encode("ascii"), secret.encode("ascii")
 
 
-def keyed(socket, key: Key) -> None:
-    """Make `socket` (a reader's SUB, before it connects) a CURVE client holding the stream's
-    key: the key's public half as the server's and as its own, and its secret. What the
-    live-analysis PC does with the same file."""
-    socket.curve_serverkey = key.public
-    socket.curve_publickey = key.public
-    socket.curve_secretkey = key.secret
+_RIG = "the trial stream's rig key file"
+_READER = "the trial stream's reader key file"
 
 
-def _answer(request: list, allowed: bytes) -> list:
+def _rig(path: Path | str) -> tuple[Path, _Parsed, RigKey]:
+    """The rig's key file, read and checked whole, its list of readers perhaps empty."""
+    where = f"{_RIG} {path}"
+    resolved, parsed = _read(path, _RIG)
+    if "stream" in parsed.sections:
+        raise KeyRefused(
+            f"{where} is a reader's key (it names a rig to read), not the rig's: give the file "
+            f"`wlx trial-stream-key rig` made")
+    public, secret = _keypair(parsed, where)
+    if "readers" not in parsed.sections:
+        raise KeyRefused(
+            f"{where} has no list of readers: the rig's key is made with `wlx trial-stream-key "
+            f"rig`, which writes one")
+    readers: list[Reader] = []
+    names: set[str] = set()
+    keys: dict[str, str] = {}
+    for name, value in parsed.sections["readers"]:
+        if not _READER_NAME.fullmatch(name):
+            raise KeyRefused(
+                f"{where} lists a reader whose name is not one: letters, digits, '_', '.' and "
+                f"'-', starting with a letter or digit, at most 64")
+        if name in names:
+            raise KeyRefused(f"{where} lists the reader {name} twice")
+        if not _is_z85_key(value):
+            raise KeyRefused(f"{where}'s reader {name} has no CURVE public key (40 characters "
+                             f"of Z85)")
+        if value.encode("ascii") == public:
+            raise KeyRefused(
+                f"{where}'s reader {name} holds the rig's own public key: each reader has a "
+                f"keypair of its own, made with `wlx trial-stream-key reader`")
+        if value in keys:
+            raise KeyRefused(f"{where} lists one public key for two readers, {keys[value]} and "
+                             f"{name}")
+        names.add(name)
+        keys[value] = name
+        readers.append(Reader(name=name, public=value.encode("ascii")))
+    return resolved, parsed, RigKey(public=public, secret=secret, readers=tuple(readers))
+
+
+def read_rig_key(path: Path | str) -> RigKey:
+    """The rig's key, read from its file now: the stream's keypair and the readers it lets in.
+    Refused, naming the file and never its contents: inside a git checkout, missing, a folder,
+    unreadable, not text, a reader's key, without a secret key, a half that is no CURVE key, two
+    halves that are not one keypair, no list of readers or an empty one, a reader's name that is
+    no name or is listed twice, a reader's key that is no CURVE key, is the rig's own, or is
+    listed for two readers."""
+    _, _, key = _rig(path)
+    if not key.readers:
+        raise KeyRefused(
+            f"{_RIG} {path} lists no reader, so nobody could read the stream: add one with "
+            f"`wlx trial-stream-key reader PATH --rig {path} --name NAME`")
+    return key
+
+
+def read_reader_key(path: Path | str) -> ReaderKey:
+    """A reader's key, read from its file now: its own keypair and the rig's public key.
+    Refused as `read_rig_key` refuses, and as the rig's key, or one that names no rig."""
+    where = f"{_READER} {path}"
+    _, parsed = _read(path, _READER)
+    if "readers" in parsed.sections:
+        raise KeyRefused(
+            f"{where} is the rig's key (it lists readers), not a reader's; the rig's key never "
+            f"leaves the rig")
+    public, secret = _keypair(parsed, where)
+    rig = parsed.first("stream", "rig-public-key")
+    if rig is None:
+        raise KeyRefused(f"{where} names no rig to read: a reader's key is made with `wlx "
+                         f"trial-stream-key reader`, which writes the rig's public key in it")
+    if not _is_z85_key(rig):
+        raise KeyRefused(f"{where}'s rig-public-key is not a CURVE key (40 characters of Z85)")
+    return ReaderKey(public=public, secret=secret, rig=rig.encode("ascii"))
+
+
+def _create(path: Path, text: str, where: str) -> None:
+    """Write `text` to a new file at `path`, readable by its owner only; never over one."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    except FileExistsError:
+        raise KeyRefused(f"{where} already exists; a key file is never overwritten") from None
+    with os.fdopen(handle, "w", encoding="ascii") as out:
+        out.write(text)
+
+
+def _certificate(banner: str, public: bytes, secret: bytes) -> str:
+    return (f"{banner}\nmetadata\ncurve\n    public-key = \"{public.decode('ascii')}\"\n"
+            f"    secret-key = \"{secret.decode('ascii')}\"\n")
+
+
+def make_rig_key(path: Path | str) -> RigKey:
+    """A new rig key, written to `path` as a ZeroMQ secret certificate (the form pyzmq's
+    `zmq.auth.create_certificates` writes and `zmq.auth.load_certificate` reads) followed by an
+    empty list of readers, readable by its owner only. Refused if the file exists, or is inside
+    a git checkout."""
+    import zmq
+
+    resolved = _outside_checkouts(Path(path), _RIG)
+    public, secret = zmq.curve_keypair()
+    _create(resolved, _certificate(_RIG_BANNER, public, secret) + "readers\n",
+            f"{_RIG} {path}")
+    return RigKey(public=public, secret=secret, readers=())
+
+
+def make_reader_key(path: Path | str, *, rig: Path | str, name: str) -> ReaderKey:
+    """A new reader's key, written to `path` as a ZeroMQ secret certificate with the rig's
+    public key, readable by its owner only, **and the reader listed in the rig's key file**
+    under `name`, a line added at its end. Refused, with nothing written, if `name` is no name
+    or is listed already, if the rig's file is not the rig's key or its list is not its last
+    section, if `path` exists, or if either is inside a git checkout."""
+    import zmq
+
+    if not isinstance(name, str) or not _READER_NAME.fullmatch(name):
+        raise KeyRefused(
+            f"a reader's name is letters, digits, '_', '.' and '-', starting with a letter or "
+            f"digit, at most 64, and {name!r} is not one")
+    rig_file, parsed, rig_key = _rig(rig)
+    if any(reader.name == name for reader in rig_key.readers):
+        raise KeyRefused(f"{_RIG} {rig} lists a reader {name} already; a reader is listed "
+                         f"once, under a name of its own")
+    if parsed.last != "readers":
+        raise KeyRefused(f"{_RIG} {rig}'s list of readers is not its last section, so a reader "
+                         f"cannot be added at its end; move the list there")
+    resolved = _outside_checkouts(Path(path), _READER)
+    public, secret = zmq.curve_keypair()
+    _create(resolved, _certificate(_READER_BANNER, public, secret)
+            + f"stream\n    rig-public-key = \"{rig_key.public.decode('ascii')}\"\n",
+            f"{_READER} {path}")
+    ends_in_newline = rig_file.read_bytes().endswith(b"\n")
+    with open(rig_file, "a", encoding="ascii") as out:
+        out.write(("" if ends_in_newline else "\n")
+                  + f"    {name} = \"{public.decode('ascii')}\"\n")
+    return ReaderKey(public=public, secret=secret, rig=rig_key.public)
+
+
+def keyed(socket, reader: ReaderKey) -> None:
+    """Make `socket` (a reader's SUB, before it connects) a CURVE client holding `reader`'s
+    key: the rig's public key as the server's, and the reader's own keypair. What the
+    live-analysis PC does with its key file."""
+    socket.curve_serverkey = reader.rig
+    socket.curve_publickey = reader.public
+    socket.curve_secretkey = reader.secret
+
+
+def _answer(request: list, allowed: dict) -> list:
     """The ZAP reply to `request`, as a REP socket gives and takes them (its empty delimiter
     removed), RFC 27: version, request id, status code, status text, user id, metadata. **200
-    only** for version 1.0, this stream's domain, CURVE, and exactly one credential equal to
-    `allowed` (the key's 32-byte public key), compared in constant time; 400 for anything else;
-    500 for a request too short to read."""
+    only** for version 1.0, this stream's domain, CURVE, and exactly one credential equal to a
+    listed reader's 32-byte public key (`allowed`, each key to its reader's name), compared in
+    constant time against every one, the reader's name its user id; 400 for anything else; 500
+    for a request too short to read."""
     if len(request) < 6:
         return [b"1.0", request[1] if len(request) > 1 else b"", b"500", b"malformed request",
                 b"", b""]
     version, request_id, domain, _address, _identity, mechanism, *credentials = request
+    who = None
+    if len(credentials) == 1:
+        for public, name in allowed.items():
+            if hmac.compare_digest(credentials[0], public):
+                who = name
     admitted = (
         version == b"1.0"
         and domain == ZAP_DOMAIN.encode("utf-8")
         and mechanism == b"CURVE"
-        and len(credentials) == 1
-        and hmac.compare_digest(credentials[0], allowed)
+        and who is not None
     )
     if admitted:
-        return [b"1.0", request_id, b"200", b"OK", b"live-analysis", b""]
-    return [b"1.0", request_id, b"400", b"not this stream's key", b"", b""]
+        return [b"1.0", request_id, b"200", b"OK", who.encode("utf-8"), b""]
+    return [b"1.0", request_id, b"400", b"not a listed reader", b"", b""]
 
 
 class _Gate(threading.Thread):
-    """The key's ZAP handler: a REP socket on `ZAP_ENDPOINT` in the stream's own context,
+    """The readers' ZAP handler: a REP socket on `ZAP_ENDPOINT` in the stream's own context,
     answered on this thread (`_answer`). It opens, uses and closes its socket on this thread
     alone. **It ends when the context is terminated**: its blocked receive returns
     `ContextTerminated`, it closes its socket, and the termination waiting on that socket
     returns. A gate that dies leaves no handler, and the stream then refuses every reader."""
 
-    def __init__(self, context, allowed: bytes, counts: dict) -> None:
+    def __init__(self, context, allowed: dict, counts: dict) -> None:
         super().__init__(name="wlx-trial-stream-gate", daemon=True)
         self._context, self._allowed, self._counts = context, allowed, counts
         self.bound = threading.Event()
@@ -307,13 +507,13 @@ def _release(context, sockets: list) -> None:
 
 class ZmqTrialStream:
     """The stream: one PUB socket bound at `endpoint` (TCP only), sending with high-water mark
-    `hwm`, readable only with `key`. `endpoint` is what ZeroMQ bound (`LAST_ENDPOINT`), a port
-    0 resolved. `publisher`, fixed for the stream's life; `seq`, lines offered; `sent`,
-    `dropped` (`zmq.Again`) and `failed` (anything else), their outcomes; `admitted` and
-    `refused`, the gate's answers. Construction may raise, before any session runs; `offer`
-    never does."""
+    `hwm`, served with the rig's `key` and readable only by the readers it lists. `endpoint` is
+    what ZeroMQ bound (`LAST_ENDPOINT`), a port 0 resolved; `readers`, the listed readers'
+    names. `publisher`, fixed for the stream's life; `seq`, lines offered; `sent`, `dropped`
+    (`zmq.Again`) and `failed` (anything else), their outcomes; `admitted` and `refused`, the
+    gate's answers. Construction may raise, before any session runs; `offer` never does."""
 
-    def __init__(self, endpoint: str, *, hwm: int, key: Key) -> None:
+    def __init__(self, endpoint: str, *, hwm: int, key: RigKey) -> None:
         if not isinstance(endpoint, str) or not endpoint.startswith("tcp://"):
             raise ValueError(
                 f"the trial stream takes a tcp:// endpoint, not {endpoint!r}: its key is CURVE, "
@@ -322,8 +522,10 @@ class ZmqTrialStream:
         if isinstance(hwm, bool) or not isinstance(hwm, int) or hwm < 0:
             raise ValueError(f"the trial stream's hwm is a whole number of messages, 0 or more "
                              f"(0: no limit), not {hwm!r}")
-        if not isinstance(key, Key):
-            raise TypeError("the trial stream needs its key (trialstream.read_key)")
+        if not isinstance(key, RigKey):
+            raise TypeError("the trial stream needs the rig's key (trialstream.read_rig_key)")
+        if not key.readers:
+            raise ValueError("the rig's key lists no reader, so nobody could read the stream")
         import zmq
         from zmq.utils import z85
 
@@ -333,6 +535,7 @@ class ZmqTrialStream:
                 "install pyzmq from its wheels, which bundle libsodium")
         self._zmq = zmq
         self.publisher = secrets.token_hex(8)
+        self.readers = tuple(reader.name for reader in key.readers)
         self.seq = self.sent = self.dropped = self.failed = 0
         self._counts = {"admitted": 0, "refused": 0}
         self.endpoint: str | None = None
@@ -344,7 +547,8 @@ class ZmqTrialStream:
         self._finalizer = weakref.finalize(self, _release, self._ctx, self._sockets)
         try:
             # The gate first, so no reader can reach the PUB before its key is checked.
-            self._gate = _Gate(self._ctx, z85.decode(key.public), self._counts)
+            allowed = {z85.decode(reader.public): reader.name for reader in key.readers}
+            self._gate = _Gate(self._ctx, allowed, self._counts)
             self._gate.start()
             self._gate.bound.wait()
             if self._gate.error is not None:

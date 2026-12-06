@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-628.**
+**Next free ID: XC-637.**
 
 ## Brainstorms queued for the PI
 
@@ -113,6 +113,8 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 - **XC-493** A load check that warns when a task fixes a number in its declarations -- a literal size, time, luminance, bar, window or staircase count or step where a setting (`P`) could stand -- so the PI's rule that every number is a console setting holds for the next task; each literal a task keeps on purpose carries its reason beside it, which the check reads past. — 2026-11-07, [TSK-75](references/decisions.md#tsk-75--every-number-a-task-uses-is-a-setting-the-trainer-may-change-in-the-console-starting-at-the-pis-value-a-number-stays-fixed-only-with-its-reason-written-beside-it) — waits on: nothing
 - **XC-544** A special trials group's remainder says "N normal search" in the pop-out's words, `web.NORMAL_REST`, since a frame names no task's default structure; carry the words from the task (a field on `link.GroupRow`, or the default structure's name on the frame, a telemetry change) when a second task declares special trials. — 2026-11-19, [pop-out revision plan, Amendments, item 4](superpowers/plans/2026-11-16-popout-revision.md#amendments-2026-11-19-built-on-console-build-2026-11-17-before-it-merges) — waits on: a second task with special trials
 - **XC-557** Order a mutant's selected tests most-specific-first (the tests reaching fewest functions before the widely reaching ones), so a quick catch comes sooner: in sweep 45355914942 a shard's 21 mutants of widely reached functions each selected about 2035 of 6715 tests. — 2026-11-24, [CI-time design](superpowers/specs/2026-11-21-ci-time-design.md) — waits on: nothing
+- **XC-635** A neural live format, for whoever builds `neurofeatd` and `rhxfeatd`: a second, trial-aligned output beside the closed-loop one (per trial, per channel or unit, spike counts in windows aligned to the trial's events, with the channel-map hash and the source sample indices, on a PUB of its own with its own schema), since the latest-wins feature contract cannot rebuild a trial-by-trial map; designed only after the recording PCs' headroom is measured with it running (wl-xonline's ask N1). — 2026-12-06, [wl-xonline's N1](https://github.com/westerberg-lab-be/wl-xonline/blob/main/docs/pending-wl-xcon-amendments.md#n1-a-neural-live-format-for-whoever-builds-neurofeatd-and-rhxfeatd) — waits on: the build of `neurofeatd` and `rhxfeatd`, and that measurement
+- **XC-636** The chosen object: a later trials.jsonl key saying which object of an array the eye chose (its index in `objects`), routed through wl-preproc's amendments as every record key is, so a live or offline block can read target against distractor by the distractor chosen, not only by target place (wl-xonline's ask N2). — 2026-12-06, [wl-xonline's N2](https://github.com/westerberg-lab-be/wl-xonline/blob/main/docs/pending-wl-xcon-amendments.md#n2-the-chosen-object) — waits on: nothing (an ask to wl-preproc first)
 
 ## Deferred defects
 
