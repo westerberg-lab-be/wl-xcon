@@ -174,7 +174,7 @@ Each lane keeps the scheduled stops `_ends` already offers (by clock, trial coun
 - `Hardware` reads the panel through evdev with its kernel timestamps, kept as the touch's own time.
 - Each touch a guard decides on strobes `RESPONSE_TOUCH` to the reduced sync module, the only route touch has to the recording clock (S2 §5.1).
   - The code is in S2's vocabulary but not yet in `codes.py`.
-  - It needs an allocation from wl-xpreproc's codec (ADR-0007) before the build that uses it.
+  - It is a `TaskEvent` (S2 §5.1), whose numbering ADR-0007 gives to wl-xtasks; the ask goes there, and wl-xpreproc is told (corrected 2026-12-06 from "wl-xpreproc's codec", found while planning).
 - `Simulated` and the demo pointer answer the same guard.
 
 ### 5.4a The kiosk's DIO: `wl-touchtrain`'s USB bridge
