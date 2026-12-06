@@ -16,7 +16,7 @@ He made the check required on wl-xtasks' main the same day ("Required").
   - wl-xtasks' CI runs it on every proposed change.
   - The check must pass before anything merges into wl-xtasks main (branch protection, the PI's "Required").
   - The task builder shows the same list to a lab member before they submit.
-- **The nine checks:**
+- **The ten checks:**
   1. **It loads,** and the task checks pass (`check`: no impossible trial, no unreachable state, every number a
      setting).
   2. **The library checks pass:** the eight checks of `wlx describe --check`, plus `leftOut` empty.
@@ -33,6 +33,12 @@ He made the check required on wl-xtasks' main the same day ("Required").
      every citation key resolves in the reference library.
   9. **Its base analysis:** its wl-xeval declaration loads, and its blocks run on the simulated sessions' output
      without error.
+  10. **Its live analysis:** its wl-xonline blocks load and run on the simulated session's live streams (the
+      rig's trial stream, and simulated neural features where the task records) without error.
+
+  The PI, 2026-12-06: "having an xpreproc, xeval, and xonline is a gate. the data must be interpretable at these
+  stages before a new xtask is deployed". Checks 3-4, 9 and 10 are those three stages: wl-xpreproc reads its
+  record, wl-xeval analyzes it afterwards, and wl-xonline analyzes it live.
 
 ## Approaches
 
@@ -43,8 +49,9 @@ He made the check required on wl-xtasks' main the same day ("Required").
 
 ## Left to the plan
 
-- Where the command lives. It needs wl-xcon (checks 1-7), wl-preproc's reader (checks 3-4) and wl-xeval
-  (check 9).
+- Where the command lives. It needs wl-xcon (checks 1-7), wl-xpreproc's reader (checks 3-4), wl-xeval (check 9)
+  and wl-xonline (check 10).
 - Each check's exact pass rule and time bound.
 - How check 6's timings are judged without a measurement claim.
-- The order it is built in: after wl-xeval's behavior blocks exist, since check 9 needs them.
+- The order it is built in: after wl-xeval's behavior blocks and wl-xonline's first blocks exist, since checks 9
+  and 10 need them.
