@@ -163,3 +163,38 @@ consumes:
       This controller implements wl-preproc's lab-host protocol rather than a
       second one, so wl-works polls one shape across both lab hosts and its own
       contract tests -- which already run against a fake wl-preproc -- carry over.
+
+learnings:
+  - at: docs/pitfalls.md
+    topics: [testing, mutation, checks, ci]
+    what: >-
+      The controller's risk register (P1 to P39), each with its mitigation:
+      unmeasured timing, skipped contract tests, a mutation harness whose exit
+      code is not its verdict, a subset that is not the suite, a test's bound
+      mutated with the code under test. wl-xeval and wl-xonline inherited
+      their pitfalls from it.
+
+tools:
+  - name: mutate
+    at: tools/mutate.py
+    topics: [testing, mutation]
+    what: >-
+      Proves a test can fail: neuters one function (or sweeps a module with
+      --all), runs the suite and reports whether a test noticed, clearing
+      __pycache__ around every step.
+
+  - name: mutation-gate
+    at: tools/mutation_gate.py
+    topics: [testing, mutation, ci]
+    what: >-
+      Selects the modules a change needs mutated and cuts the functions into
+      shards (by count, or by time for the nightly) so a push pays only for
+      what it touched.
+
+  - name: suite-progress
+    at: tools/suite_progress/
+    topics: [testing, mutation]
+    what: >-
+      The pytest plugin and coverage config mutate.py loads: records which
+      tests started, failed and finished, so a killed suite still says what it
+      had done, and maps tests to the lines they reach.
