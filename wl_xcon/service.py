@@ -1059,6 +1059,9 @@ class Service:
             kept = len(self.controls)
             self._open(command)
             if idle and self.kiosk is not None:
+                # **What the kiosk opens its lanes with** (the kiosk plan's Task 8): this service's
+                # build of a lane's session, its pre-flight and its feed (`_lane_parts`).
+                self.kiosk.lanes_from(self._lane_parts())
                 # As for a session (below), the idle feed starts afresh with a kiosk, keeping only
                 # what its open said itself (`_open`): a box's missed close, a row not written.
                 self.refusals.clear()
@@ -1080,14 +1083,20 @@ class Service:
             self._ended(command)
         elif self.kiosk is not None and not isinstance(command, _link.DefineColor):
             # **A kiosk takes no command of one session's run** (the kiosk plan's Call 5): its lanes,
-            # each one animal's, open from its Task 8 and take their commands from its Task 9
-            # (`link.ToLane`); until then every such command is refused, nothing done. A resume
-            # too: no session is resumed beside a kiosk, as none opens beside it (`_open`).
+            # each one animal's, open from their assignments (its Task 8) and take their commands
+            # from its Task 9 (`link.ToLane`); until then every such command is refused, nothing
+            # done. A resume too: no session is resumed beside a kiosk, as none opens beside it
+            # (`_open`). **A start or a check, saying where a lane's run comes from** (the design
+            # §5.1 and §5.9, item 2): `_start` is never reached in a kiosk.
+            why = "it takes no command of one session's run"
+            if isinstance(command, (_link.StartRun, _link.CheckRun)):
+                why = ("a lane starts only from its animal's approved assignment "
+                       "(subjects/<animal>/kiosk.json), as its animal is first confirmed, never "
+                       "from a console's start")
             self._refuse(
                 command.name if isinstance(command, _link.SetParameter) else command.KIND,
                 getattr(command, "by", None),
-                f"a kiosk session is open ({self.kiosk.session_id}), and it takes no command of "
-                f"one session's run; nothing was done",
+                f"a kiosk session is open ({self.kiosk.session_id}), and {why}; nothing was done",
             )
         elif isinstance(command, _link.CheckRun):
             self._check(command)
@@ -1590,6 +1599,56 @@ class Service:
             display_setup=display_setup,
         )
         return session, bounds
+
+    def _lane_parts(self) -> _kiosk.LaneParts:
+        """**What the open kiosk opens its lanes with** (`kiosk.LaneParts`; the kiosk plan's Task
+        8): this service's tasks folder, its build of a lane's session (`_lane_session`), its
+        pre-flight, as a console's start takes it (`_preflight`), its idle feed for a warning, and
+        its seeds."""
+        return _kiosk.LaneParts(tasks=self.tasks, session=self._lane_session,
+                                preflight=self._preflight, warn=self._kiosk_warning,
+                                seed=self._seed)
+
+    def _kiosk_warning(self, sentence: str) -> None:
+        """A kiosk's warning on the idle feed, as its open's are."""
+        self.controls.append(_link.Control(kind="warning", by=None, at=self.wall_now(),
+                                           said=_link.cut(sentence, _link.NOTE_LIMIT)))
+        del self.controls[: -_link.CONTROL_HISTORY]
+
+    def _lane_session(self, kiosk: _kiosk.Kiosk, animal: str, bounds: Bounds, bounds_path: Path,
+                      assigned: dict) -> Session:
+        """**`animal`'s lane of `kiosk`, built and not opened** (the kiosk plan's Call 1 and Task 8):
+        a `taskd.Session` whose `SessionSpec.lane` is the animal, under `bounds` as loaded from
+        `bounds_path`, cage-side -- its `Welfare` refusing an `out_of_cage` ceiling -- in the
+        kiosk's session folder, its `config.json` holding the assignment as `assigned`; in direct
+        view, at the display's frame period, as `_build` builds a rig's; on the kiosk's pump, its
+        word log over the shared card, its clock and its trial counter, and an `Inbox` of its own
+        for a link. No departure, and no daily figure from wl.works (`None`: a cage-side lane's
+        shortfall is unknown, XC-438)."""
+        try:
+            mode = self.display.mode()
+        except (_display.Unwired, _shm.RegionRefused, _shm.Unsupported) as down:
+            raise ValueError(f"the display process is not running: {down}") from None
+        geometry = self.rig.direct()
+        display_setup = None
+        if self.display.wants_screens:
+            display_setup = _display.setup_for(self.rig, geometry, self.calibration, mode)
+        return Session(
+            SessionSpec(
+                task="", allocation=self.allocation_path, root=self.root,
+                session_id=kiosk.session_id, subject=animal, trials=0,
+                frame_period=mode.frame_period, seed=0, values={}, bounds=bounds,
+                already_delivered_today=None, deployment=Deployment.CAGE_SIDE,
+                geometry=geometry, session_kind=kiosk.session_kind,
+                calibration=self.calibration, bounds_config=str(bounds_path),
+                rig_config=self.rig_path,
+                setup_warnings=tuple(warnlist.of_display(mode, self.rig, demo=False)),
+                lane=animal, assignment=assigned,
+            ),
+            pump=kiosk.pump, link=_kiosk.Inbox(), service=True, display=self.display,
+            display_setup=display_setup, words=kiosk.words(mode.frame_period),
+            anchored=kiosk.anchored, next_index=kiosk.next_index,
+        )
 
     def _demo_worlds(self, routed: _Routed, rig: Rig, geometry, session_id: str,
                      record: Demo, frame_period: float) -> Callable[[RunSpec], Callable]:

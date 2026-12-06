@@ -394,7 +394,8 @@ def test_a_rig_open_is_unchanged(tmp_path):
 def test_a_step_idles_the_display_and_logs_each_change_of_who_is_confirmed(tmp_path):
     """One boundary: the display refreshes once (the cage's clock moves on it, never on the host's),
     and the session log gets a `seen` row each time the confirmed animal changes, never one per
-    boundary; the first boundary's included. No lane opens here (the kiosk plan's Task 8)."""
+    boundary; the first boundary's included. Each animal's first confirmation opens its lane (the
+    kiosk plan's Task 8; `tests/test_kiosk_lanes.py`), and its return opens none again."""
     cage = _cage.Cage(tmp_path, [_cage.Animal(animal) for animal in ENROLLED],
                       [_cage.arrive(0.05, "ab01"), _cage.unsure(0.10, 0.05),
                        _cage.swap(0.20, "cd02"), _cage.leave(0.30), _cage.unknown(0.35),
@@ -414,7 +415,9 @@ def test_a_step_idles_the_display_and_logs_each_change_of_who_is_confirmed(tmp_p
     assert seen == [(None, "nobody"), ("ab01", "confirmed"), (None, "confirmed"), ("ab01", "confirmed"),
                     ("cd02", "confirmed"), (None, "nobody"), (None, "unknown"),
                     (None, "several")], seen
-    assert service.kiosk.lanes == {}
+    assert sorted(service.kiosk.lanes) == ["ab01", "cd02"]
+    assert [row["animal"] for row in _log(cage.sessions) if row["kind"] == "lane_opened"] == [
+        "ab01", "cd02"]
 
 
 def test_a_kiosk_never_opens_into_a_folder_that_exists(tmp_path):

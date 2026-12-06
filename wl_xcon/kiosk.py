@@ -16,10 +16,34 @@ the whole session** (`next_index`), so trial numbers are unique across every lan
 
 **`step()`** is one trial boundary: the display refreshes once (`display.idle`), identity is read
 once, and the session log gets a `seen` row whenever the animal confirmed changes (`identity.
-confirmed` at the threshold), never one per boundary. **It runs no trial**: lanes open and run from
-the plan's Task 8 (`Kiosk.open_lane`) and Task 10 (`bind`), and until they do nothing of a kiosk can
-reach an animal: `wlx taskd --kiosk` refuses (`service.refuse_kiosk`), and only a service given a
-camera and a panel opens a kiosk.
+confirmed` at the threshold), never one per boundary. **Each arrival of an animal with no lane asks
+for one** (`open_lane`). **It runs no trial**: lanes run from the plan's Task 10 (`bind`), and until
+they do no trial of a kiosk reaches an animal: `wlx taskd --kiosk` refuses (`service.refuse_kiosk`),
+and only a service given a camera and a panel opens a kiosk.
+
+**A lane** (`Lane`; the plan's Task 8, after the PI's welfare approval of 2026-12-06, item 2) is one
+animal's `taskd.Session` in lane form (the plan's Call 1), opened the first time the animal is
+confirmed (`open_lane`) from what is the animal's alone: `subjects/<animal>/bounds.py`, held to
+`bounds.subject == animal` as `service.Service._build` holds a rig's; a `Welfare` cage-side, built by
+the lane's session, whose refusal of an `out_of_cage` ceiling stands; and its **approved standing
+assignment** (`assignment`), whose acknowledged pre-flight items are what `preflight.gate` asks of
+the pre-flight taken as the lane opens (the design §5.1: "a lane starts from an approved assignment
+with no person present", for the kiosk only). Its run starts there, and is parked at its first
+boundary (`Lane.trials`), **where the animal's last kiosk session under the same assignment left
+it** (`assignment.carried`), or from the assignment as it stands. **A last kiosk record that cannot
+be read** (`assignment.Torn`) is warned by name and the lane starts from the assignment as it
+stands: the controller's ruling, warnings over refusals, the animal still works. **A kiosk reward is
+a whole number of doses** (the PI's item 12): a lane's bounds holding a reward ceiling in mL, or a
+fraction of a dose, refuse the lane; its mL, from the pump's calibration record in the session
+snapshot, is not shown here, since no calibration record exists yet (the plan's Task 21).
+
+**An animal refused a lane** gets no trials, a `lane_refused` row and **one warning by name** for
+each reason it is refused (Review Focus 5: once a session, not once per arrival), and its arrivals
+are still `seen` rows; nothing is written in its folder. Each later arrival asks again, so a lane
+opens once what refused it is mended. **What a kiosk opens lanes with is its service's**
+(`LaneParts`, `lanes_from`): the lane's session as the service builds one, the pre-flight as the
+service takes one, the feed a warning goes to; a kiosk without them refuses to open a lane rather
+than open one from nothing.
 
 **The lab day** (the plan's Call 7) is the local date in `Europe/Brussels` (`LAB_ZONE`), wl.works'
 own rule: it turns at local midnight, not every 24 h. `lab_day(wall)` is the day a wall instant
@@ -33,18 +57,26 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from wl_xcon import assignment as _assignment
+from wl_xcon import codelog
 from wl_xcon import identity as _identity
+from wl_xcon import preflight as _preflight
+from wl_xcon import warnlist
 from wl_xcon.actor import Actor
 from wl_xcon.actor import to_map as _actor_map
+from wl_xcon.animals import is_id
 from wl_xcon.assignment import KIOSK_DIRNAME
+from wl_xcon.cli import _load_bounds, _load_task
 from wl_xcon.record import _local
+from wl_xcon.run import longest_trial_frames
+from wl_xcon.taskd import RunSpec, Session
 
 #: **The lab day's zone** (the plan's Call 7): wl.works' own rule, the next local midnight in
 #: Brussels (its plan 16 spec §4.3, read at wl-works `5d974d84`, 2026-12-06).
@@ -58,6 +90,17 @@ KINDS = (
     "lane_paused", "lane_resumed", "lane_stopped", "assignment_edit", "fault", "fault_cleared",
     "restarted", "lab_day", "assertion", "scale",
 )
+
+
+#: **A kiosk reward's unit** (the PI, 2026-12-06, item 12): a whole number of doses, each the
+#: pump's calibrated volume.
+DOSES = "doses"
+#: **The unit a kiosk reward is never in**: a rig's reward volume.
+MILLILITERS = "mL"
+#: **The trials of a lane's plain run** (its assignment naming no plan): a lane runs until the
+#: session ends or its own stops end it (the plan's Task 9), so this only bounds a run nothing
+#: else ends. Engineering default; it is a console setting with XC-639.
+PLAIN_TRIALS = 100_000
 
 
 def lab_day(wall: float) -> str:
@@ -109,6 +152,86 @@ class Settings:
                              f"not below its heartbeat_s ({self.heartbeat_s!r})")
 
 
+@dataclass(slots=True)
+class Lane:
+    """**One animal's lane** (the module docstring): its `session`, a `taskd.Session` in lane form,
+    and its run's generator, `trials`, parked at a boundary (`Session.trials`); its `state`,
+    `"running"`, `"paused"` or `"stopped"` (the plan's Task 9); the trials it has run (`count`), the
+    kiosk's number of its last (`last_index`), when it was last confirmed (`last_seen`), and when the
+    break it is on began (`break_began`), each `None` until there is one."""
+
+    animal: str
+    session: Session
+    trials: Generator
+    state: str = "running"
+    count: int = 0
+    last_index: int | None = None
+    last_seen: float | None = None
+    break_began: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class LaneParts:
+    """**What a kiosk opens its lanes with, its service's** (`service.Service`, `Kiosk.lanes_from`):
+    `tasks`, the folder an assignment's task is named in; `session(kiosk, animal, bounds,
+    bounds_path, assigned)`, the lane's `taskd.Session`, built and not opened, `assigned` the
+    assignment as its `config.json` holds it (`assignment.recorded`); `preflight(session, task,
+    values, plan, start_block)`, the pre-flight taken now and the run's warnings not yet accepted,
+    as a console's start takes them; `warn(sentence)`, the feed a warning goes to; and `seed()`, a
+    run's seed."""
+
+    tasks: Path
+    session: Callable[..., Session]
+    preflight: Callable[..., tuple]
+    warn: Callable[[str], None]
+    seed: Callable[[], int]
+
+
+class Inbox:
+    """**A lane's link** (`taskd.Session.link`): the commands routed to its animal (`queue`, the
+    plan's Task 9) drained at its boundaries, and nothing else. It keeps only the last frame its
+    session published (`latest`), since the page is the kiosk's, never waits, and has no marks, no
+    gaze and no refusals of its own."""
+
+    refused: tuple = ()
+    refused_dropped: int = 0
+    gaze_endpoint = None
+
+    def __init__(self) -> None:
+        self._queued: list = []
+        self.latest = None
+
+    def queue(self, command) -> None:
+        self._queued.append(command)
+
+    def publish(self, telemetry) -> None:
+        self.latest = telemetry
+
+    def drain(self) -> list:
+        taken, self._queued = self._queued, []
+        return taken
+
+    def mark_signal(self) -> int:
+        return 0
+
+    def idle(self, timeout: float) -> int:
+        return 0
+
+    def gaze_into(self, buffer: bytearray) -> int:
+        return 0
+
+
+class _Wall:
+    """The kiosk's one wall as a lane's anchored clock (`taskd.Session.anchored`)."""
+
+    def __init__(self, wall: Callable[[], float]) -> None:
+        self.now = wall
+
+
+class _NoLane(Exception):
+    """Why an animal gets no lane, in a sentence."""
+
+
 class SessionLog:
     """**A kiosk session's log**, `<sid>/kiosk/session.jsonl` (§5.7): one JSON row a line, each its
     `kind` (one of `KINDS`), its wall instant `at` with `at_local` beside it, and its fields as
@@ -148,8 +271,16 @@ class Kiosk:
         #: `<sid>/kiosk/`: the shared files (§5.7).
         self.directory = self.root / session_id / KIOSK_DIRNAME
         self.log = SessionLog(self.directory)
-        #: The lanes, by animal: one per animal that has worked this session (the plan's Task 8).
-        self.lanes: dict[str, object] = {}
+        #: The lanes, by animal: one per animal whose lane opened this session (`open_lane`).
+        self.lanes: dict[str, Lane] = {}
+        #: Why each animal refused a lane was last refused, by animal: a reason warned once.
+        self._refused: dict[str, str] = {}
+        #: What lanes open with (`lanes_from`), the kiosk's kind of session (`open`), its word log
+        #: over the shared card (`words`), made with the first lane, and the lanes' one clock.
+        self.parts: LaneParts | None = None
+        self.session_kind: str | None = None
+        self._words: codelog.Timed | None = None
+        self.anchored = _Wall(wall)
         self._issued = 0
         #: The animal confirmed at the last boundary, or `None`; and what that reading saw.
         self._seen: tuple[str | None, str] | None = None
@@ -161,12 +292,142 @@ class Kiosk:
         folder must be new (`FileExistsError` otherwise), so a kiosk never writes into another
         session's."""
         self.directory.mkdir(parents=True, exist_ok=False)
+        self.session_kind = session_kind
         group = self.group
         self.log.row("opened", self.wall(), by=_actor_map(by), cage=group.cage,
                      group=group.group, enrolled=sorted(group.enrolled),
                      roster=sorted(group.roster), settings=asdict(self.settings),
                      session_kind=session_kind,
                      accepted=[list(pair) for pair in accepted])
+
+    def lanes_from(self, parts: LaneParts) -> None:
+        """**What this kiosk opens its lanes with**: its service's (`LaneParts`)."""
+        self.parts = parts
+
+    def words(self, frame_period: float) -> codelog.Timed:
+        """**The kiosk's word log**: every lane strobes through this one `codelog.Timed` over the
+        shared card (the plan's Call 1), sized as a session sizes its own, from the longest trial
+        at `frame_period`, and made once, with the first lane."""
+        if self._words is None:
+            self._words = codelog.Timed(
+                self.card, clock=self.wall,
+                capacity=longest_trial_frames(frame_period) + 256)
+        return self._words
+
+    def open_lane(self, animal: str, at: float) -> Lane | None:
+        """**`animal`'s lane, opened from its bounds and its approved assignment** (the module
+        docstring), its run started and parked at its first boundary, with a `lane_opened` row;
+        or `None`, with a `lane_refused` row and one warning by name for each reason it is
+        refused. Its lane, if it has one already. Raises `RuntimeError` without its service's
+        parts (`lanes_from`)."""
+        if self.parts is None:
+            raise RuntimeError(
+                f"kiosk session {self.session_id} has no lane parts: a kiosk opens lanes only "
+                f"with what its service gives it (Kiosk.lanes_from), so no lane opens for "
+                f"{animal}")
+        lane = self.lanes.get(animal)
+        if lane is not None:
+            return lane
+        try:
+            lane, opened = self._lane(animal, at)
+        except _NoLane as refused:
+            why = str(refused)
+            if self._refused.get(animal) != why:
+                self._refused[animal] = why
+                self.log.row("lane_refused", at, animal=animal, why=why)
+                self.parts.warn(f"{animal} gets no lane and no trials in kiosk session "
+                                f"{self.session_id}: {why}. Its arrivals are logged")
+            return None
+        self._refused.pop(animal, None)
+        self.lanes[animal] = lane
+        self.log.row("lane_opened", at, **opened)
+        return lane
+
+    def _lane(self, animal: str, at: float) -> tuple[Lane, dict]:
+        """`open_lane`'s lane and its row's fields, or `_NoLane` saying why not."""
+        parts = self.parts
+        if not (isinstance(animal, str) and is_id(animal)):
+            raise _NoLane(f"{animal!r} is not an animal ID")
+        bounds_path = self.subjects / animal / "bounds.py"
+        if not bounds_path.is_file():
+            raise _NoLane(f"it has no bounds file, {bounds_path}")
+        try:
+            bounds = _load_bounds(bounds_path)
+        except SystemExit as refused:
+            raise _NoLane(f"{bounds_path} did not load: {refused}") from None
+        except Exception as broken:  # noqa: BLE001 -- a bounds file is code
+            raise _NoLane(f"{bounds_path} did not load: {type(broken).__name__}: "
+                          f"{broken}") from None
+        if bounds.subject != animal:
+            raise _NoLane(f"{bounds_path} holds {bounds.subject!r}'s bounded config, and this "
+                          f"folder is {animal!r}'s; ceilings belong to an animal")
+        rewards = _doses(bounds, bounds_path)
+        try:
+            held = _assignment.load(self.subjects, animal)
+        except _assignment.Torn as torn:
+            raise _NoLane(f"its assignment cannot be read ({torn})") from None
+        if held is None:
+            raise _NoLane(f"it has no assignment ({_assignment.path(self.subjects, animal)})")
+        if not held.approved:
+            raise _NoLane(f"its assignment, version {held.version}, is not approved: a lane "
+                          f"starts only from an approved assignment")
+        task_path = parts.tasks / held.task
+        if not task_path.is_file():
+            raise _NoLane(f"its assignment's task {held.task!r} is not a task file under "
+                          f"{parts.tasks}")
+        try:
+            task = _load_task(task_path)
+        except SystemExit as refused:
+            raise _NoLane(f"its assignment's task {held.task!r} did not load: {refused}") from None
+        except Exception as broken:  # noqa: BLE001 -- a task file is code
+            raise _NoLane(f"its assignment's task {held.task!r} did not load: "
+                          f"{type(broken).__name__}: {broken}") from None
+        try:
+            session = parts.session(self, animal, bounds, bounds_path,
+                                    _assignment.recorded(held))
+        except Exception as refused:  # noqa: BLE001 -- the welfare refusals among them
+            raise _NoLane(f"its session could not be built: {refused}") from None
+        torn = None
+        try:
+            went = _assignment.carried(self.root, animal, held, task)
+        except _assignment.Torn as unread:
+            # The controller's ruling (Task 3's call 3): never a refusal; warned by name.
+            torn, went = str(unread), None
+            parts.warn(f"{animal}'s last kiosk record cannot be read ({unread}); its lane "
+                       f"starts from its assignment as it stands, version {held.version}")
+        if went is not None and went.position is None:
+            went = None
+        session.carried_on = went
+        start_block = None if went is not None else held.start_block
+        values = dict(held.values)
+        checked, owed = parts.preflight(session, task_path, values, held.plan, start_block)
+        why = _preflight.gate(checked, held.acknowledged)
+        if why is not None:
+            raise _NoLane(f"{why} (its assignment's approval, version {held.version}, "
+                          f"acknowledges {', '.join(held.acknowledged) or 'nothing'})")
+        session.preflight = checked
+        named = set(held.acknowledged)
+        accepted = list(owed) if _preflight.WARNINGS in named else []
+        accepted += warnlist.of_unknowns(
+            item for item in checked.items
+            if item.name in named and item.name != _preflight.WARNINGS)
+        session.open(how="kiosk")
+        run = RunSpec(task=str(task_path), trials=PLAIN_TRIALS, seed=parts.seed(), values=values,
+                      plan=held.plan, start_block=start_block)
+        trials = session.trials(
+            run, preflight_rows=_preflight.rows(checked, held.approved_by, held.acknowledged),
+            by=held.approved_by, accepted=accepted)
+        try:
+            next(trials)
+        except Exception as refused:  # noqa: BLE001 -- the run's own backstop refusals
+            raise _NoLane(f"its run did not start: {refused}") from None
+        lane = Lane(animal=animal, session=session, trials=trials, last_seen=at)
+        return lane, {
+            "animal": animal, "version": held.version, "task": held.task, "plan": held.plan,
+            "approved_by": _actor_map(held.approved_by), "approved_at": held.approved_at,
+            "acknowledged": list(held.acknowledged), "goes_on": None if went is None else went.stage,
+            "torn": torn, "rewards": rewards,
+        }
 
     def next_index(self) -> int:
         """**The next trial's number**: one counter for the whole session, from 1 (§5.7)."""
@@ -186,9 +447,13 @@ class Kiosk:
         if self._seen is None or self._seen[0] != animal or (
                 animal is None and self._seen[1] != reading.seen):
             self._seen = seen
-            self.log.row("seen", self.wall(), animal=animal, seen=reading.seen,
+            at = self.wall()
+            self.log.row("seen", at, animal=animal, seen=reading.seen,
                          confidence=reading.confidence, source=reading.source,
                          by=None if reading.by is None else _actor_map(reading.by))
+            if animal is not None and animal not in self.lanes:
+                # An arrival with no lane asks for one (the module docstring).
+                self.open_lane(animal, at)
 
     def end(self, by: Actor) -> None:
         """**Write `closed`**, with who ended it, once. The service tells the box."""
@@ -198,4 +463,28 @@ class Kiosk:
         self.ended = True
 
 
-__all__ = ["KINDS", "LAB_ZONE", "Kiosk", "SESSION_LOG", "SessionLog", "Settings", "lab_day"]
+def _whole_doses(value: object) -> bool:
+    return _number(value) and float(value).is_integer()
+
+
+def _doses(bounds, bounds_path: Path) -> dict:
+    """**A kiosk reward is a whole number of doses** (the PI, 2026-12-06, item 12): each reward
+    ceiling of a lane's bounds, by name, `{"doses": value, "maximum": maximum}`; `_NoLane` for
+    one in mL, or a value or a maximum that is not a whole number of doses."""
+    rewards = {}
+    for name, ceiling in bounds.ceilings.items():
+        if ceiling.unit == MILLILITERS:
+            raise _NoLane(f"{bounds_path}'s {name!r} is in mL, and a kiosk reward is a whole "
+                          f"number of doses (unit {DOSES!r}; the PI, 2026-12-06)")
+        if ceiling.unit != DOSES:
+            continue
+        for what, value in (("value", ceiling.value), ("maximum", ceiling.maximum)):
+            if not _whole_doses(value):
+                raise _NoLane(f"{bounds_path}'s {name!r} has the {what} {value!r}, and a kiosk "
+                              f"reward is a whole number of doses (the PI, 2026-12-06)")
+        rewards[name] = {"doses": int(ceiling.value), "maximum": int(ceiling.maximum)}
+    return rewards
+
+
+__all__ = ["DOSES", "Inbox", "KINDS", "LAB_ZONE", "Kiosk", "Lane", "LaneParts", "PLAIN_TRIALS",
+           "SESSION_LOG", "SessionLog", "Settings", "lab_day"]

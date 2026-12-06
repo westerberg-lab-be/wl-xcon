@@ -1357,6 +1357,15 @@ def _carried(task: Task, went: _WentOn, scheduler: Scheduler) -> tuple:
     return offered, widen
 
 
+def _went_from(last, subject: str) -> str:
+    """**What a run goes on from, its sentence's head** (`Session.continues`, the run's `resumed`
+    feed row): the run a resumed session's process stopped in (`last`, a `resume.LastRun`), or,
+    with none, a kiosk lane's animal's last kiosk session (`Session.carried_on`)."""
+    if last is None:
+        return f"it goes on from where {subject}'s last kiosk session left it: "
+    return f"it goes on from run {last.run + 1}, which stopped with its process: "
+
+
 def _went_said(task: Task, went: _WentOn, *, counted: bool = True, standing=()) -> str:
     """Where a run left its plan, in words (`went_on`): its stage; its staircase's level and, with
     `counted`, its count toward a step; its pool; and each suggestion `standing`."""
@@ -7015,6 +7024,12 @@ class Session:
     #: search build's Task 6), which its first run may go on from (`_going_on`), `None` once that
     #: run has started and for a session never resumed.
     _last_run: object = field(init=False, default=None, repr=False)
+    #: **Where a kiosk lane's first run goes on from** (the kiosk plan's Task 8; the kiosk design
+    #: §5.1, "Carrying over"): its animal's last kiosk session's run under the same assignment
+    #: (`assignment.carried`), set by `kiosk.Kiosk.open_lane` before the lane's run starts, which
+    #: plays that assignment's plan, naming no block to start at; `None` once that run has started,
+    #: and for every session that is no lane.
+    carried_on: _WentOn | None = field(init=False, default=None, repr=False)
 
     def _going_on(self, task: Task, plan: str | None, start_block: str | None) -> _WentOn | None:
         """**Where this run goes on from the run a resumed session's process stopped in**, or
@@ -7026,7 +7041,10 @@ class Session:
         taskd`'s terminal ended it (`INTERRUPTED`). Never one a person or its plan ended, which
         had ended, as in a session never stranded, nor a run of a task file since changed. **A
         record it cannot read back is no refusal**: the run starts at its plan's first block, as
-        any run does, and its pre-flight says nothing goes on."""
+        any run does, and its pre-flight says nothing goes on. **A kiosk lane's goes on from where
+        its animal's last kiosk session left it** (`carried_on`), for a planned run naming no block."""
+        if self.carried_on is not None:
+            return self.carried_on if plan is not None and start_block is None else None
         last = self._last_run
         if last is None or plan is None or start_block is not None:
             return None
@@ -7065,7 +7083,7 @@ class Session:
             order=played.order, start=went.position, values=lambda: starting,
             params={param.name: param for param in task.params})
         standing = [offered for offered in _carried(task, went, scheduler) if offered is not None]
-        return (f"it goes on from run {self._last_run.run + 1}, which stopped with its process: "
+        return (_went_from(self._last_run, self.spec.subject)
                 + _went_said(task, went, standing=standing))
 
     def _climbing(self) -> _Climb | None:
@@ -8318,6 +8336,7 @@ class Session:
         self._laid = None
         # Only a resumed session's first run may go on from the run its process stopped in.
         went_from, self._last_run = self._last_run, None
+        self.carried_on = None
         # Nothing has varied in a block of this run yet, and no line is counted (engine build C3).
         self._varied = {}
         self._tallies = {}
@@ -8458,8 +8477,8 @@ class Session:
             standing = [offered for offered in (self._suggested, self._widening)
                         if offered is not None]
             self._feed("resumed", None, self.wall_now(),
-                       f"this run goes on from run {went_from.run + 1}, which stopped with its "
-                       f"process: " + _went_said(task, going, standing=standing))
+                       "this run " + _went_from(went_from, self.spec.subject)[3:]
+                       + _went_said(task, going, standing=standing))
         #: Whether the allocation's own `RUN_END` code (4136) went out: only on an
         #: ending by design, and only when the allocation has one. wl-preproc's
         #: `RUN_END` marker (4, XC-205) goes out on every ending by design and is not

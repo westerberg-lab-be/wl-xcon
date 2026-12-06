@@ -89,15 +89,16 @@ WALL = _sync.on_the_day()
 #: The panel's one viewport: a kiosk's screen is seen whole, in direct view.
 VIEWPORT = viewport.viewports(_rig.RIG, _rig.DIRECT)[0]
 
-#: A cage-side bounded config: a reward entry and the daily floor, and no out-of-cage ceiling,
-#: which `Welfare` refuses cage-side. Placeholder numbers, as `_sessions.bounds`'s: no protocol's.
+#: A cage-side bounded config: a reward entry, a whole number of doses as a kiosk reward is (the
+#: PI's item 12, 2026-12-06; `kiosk.DOSES`), and the daily floor, and no out-of-cage ceiling, which
+#: `Welfare` refuses cage-side. Placeholder numbers, as `_sessions.bounds`'s: no protocol's.
 BOUNDS_SOURCE = '''"""A simulated cage's animal's bounds: placeholder numbers, no protocol's."""
 
 from wl_xcon.bounds import Bounds, Ceiling, Floor
 
 BOUNDS = Bounds(
     subject={animal!r},
-    ceilings={{"reward_correct": Ceiling(value=0.15, maximum=0.40, unit="mL")}},
+    ceilings={{"reward_correct": Ceiling(value=1, maximum=3, unit="doses")}},
     minima={{"daily_fluid": Floor(value=250.0, unit="mL")}},
 )
 '''
