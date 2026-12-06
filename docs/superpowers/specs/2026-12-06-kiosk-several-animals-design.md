@@ -1,0 +1,313 @@
+# One kiosk session, several animals (design, 2026-12-06)
+
+- **Status:** draft for the PI.
+- **Extends:** S13 (`2026-08-31-S13-kiosk-design.md`). S13 §2-§4 stand: no out-of-cage clock (`CAGE_SIDE`), one welfare module, wl.works polls and alerts. This design answers S13 §5 (recording) for a group cage.
+- **Hardware:** `wl-touchtrain` owns it (camera, touch panel, reduced sync module, `wl-juicer` dose and witness lines). Until it exists, everything here runs on simulated inputs.
+
+## 1. Why
+
+The PI, 2026-12-06:
+- one prototype kiosk on a standard quad cage housing a social group of rhesus;
+- staff start the session;
+- **one cage session in which several animals work**, chosen over one session per animal after hearing its cost;
+- camera face ID, with no trial until one animal is confirmed;
+- the animals on fluid control, with fluid credited per animal.
+
+wl-xcon leads the redesign, because today a session is one animal from open to close. Its welfare account, its record and its task state all assume that.
+
+## 2. What the PI decided (2026-12-06, asked in the UI)
+
+**Animals and their tasks**
+- **Who may work:** by default, any face the model recognizes. A setup can restrict the session to named animals. He suggested wl.works for that setup.
+- **Each animal's own task:** "when animal a is detected, the kiosk does task x, when animal b is detected, the kiosk does task y". Each animal keeps its own task, stage, staircase level and settings. One animal's progress never moves another's.
+- **A standing assignment per animal:**
+  - Each animal has a saved kiosk assignment (task, stage, settings). A person approves it once, and only a person changes it.
+  - Its lane starts from that assignment and carries on where its last kiosk session ended within it.
+  - An animal with no assignment gets no trials.
+- **Where the assignment lives:** "build in console with intention to migrate to wl.works".
+- **Per animal, mid-session:** staff can change one animal's assignment, from its next trial. They can also pause or stop one animal while the others carry on.
+
+**Who is at the kiosk**
+- **No trial until exactly one animal is confirmed.**
+- **An unknown or undecided face:** no trial starts. The event is logged with a camera frame for staff.
+- **A different animal takes over mid-trial:** the trial is aborted as "animal changed", with no reward. It counts for neither animal.
+- **Unsure mid-trial** (two faces, an unknown face, or low confidence, with no other animal confirmed): ignored. The trial carries on for the animal it is bound to, unless a different animal is confirmed.
+- **The animal walks away mid-trial:** a short grace, then the trial ends as "left", with no reward. It counts for that animal as left, not as an error.
+
+**Water**
+- **Track only:** the system records and shows each animal's water. Supplements and limits stay with staff and the existing fluid-control procedure.
+- **Each dose is held to the confirmed animal's own per-dose ceiling.**
+- **Received:**
+  - A dose counts as received by the animal the camera sees drink it.
+  - If no confirmed animal is seen drinking it, it is credited to the animal that earned it. It reaches wl.works as received, marked "credited to earner". wl.works is told of this decision and shows the mark.
+- **A dose drunk by an animal other than the one that earned it:** both records hold it. The earner's shows it earned and drunk by the other animal; the drinker's shows it received. Totals never count it twice.
+
+**The session**
+- **Length:** staff start it and staff end it. There is no time limit.
+- **Unattended for stretches:** problems must reach staff who are away from the console.
+- **Past the lab day:** a session may run across days. Each animal's water and trial totals reset at the lab day's boundary and are filed per day.
+- **On a fault** (camera down, pump fault, reservoir empty):
+  - new trials pause;
+  - staff are warned with the reason;
+  - the session carries on once the fault is fixed.
+- **After a crash or restart:** the same session resumes, with the same number and each animal where it was. Staff get a warning and an alert that it restarted.
+
+**The data**
+- **Split per animal:** "split record per animal, but ensure there is information on what was done between trials". If A does some trials, then B does 5, then A comes back, A's record must show that the trials across that time were not continuous.
+- **Numbering:** one kiosk session number from the sync box. Each animal's record is filed under its ID inside it. wl.works files one ELN session per animal, linked to the kiosk session. The sync box still holds one open session.
+
+**What staff see**
+- each animal's water so far;
+- who is at the kiosk now, with the camera image and the face-ID confidence;
+- each animal's performance, task and stage;
+- unknown faces and swaps.
+
+**How to build it:** lanes per animal (§4, approach A).
+
+## 3. Goals, non-goals, anti-goals
+
+**Goals**
+- One session in which any number of identified animals each run their own task, under their own welfare account, into their own record.
+- Every decision of §2 enforced in code, and tested on simulated faces, touches and animals before any hardware exists.
+
+**Non-goals**
+- **Face recognition itself:** the model, its training and enrollment belong to `wl-touchtrain`. wl-xcon consumes an identity stream.
+- **A daily water minimum or maximum enforced per animal:** the PI chose track only.
+- **Neural recording or eye tracking at the kiosk.**
+
+**Anti-goals.** Each of these would make the design a failure even if it ran:
+- a trial, and so a reward, started without exactly one confirmed animal to bind it to;
+- one animal's progress, staircase or settings changed by another animal's trials;
+- a crash that leaves any animal without a correct record up to the crash;
+- a kiosk welfare path weaker than the rig's, or a second copy of it (S13 §4);
+- a water figure reaching wl.works without saying how it was attributed;
+- a dose counted twice.
+
+## 4. Approaches
+
+- **A. One kiosk session with a lane per animal (chosen by the PI).**
+  - **How it works:**
+    - The session holds a lane for each animal: its bounds, its `Welfare` (`CAGE_SIDE`), its task, scheduler, levels and values, and its record writer.
+    - Face ID picks the lane before each trial.
+    - Each lane's record is written live. A lane that resumes after a break writes a gap row first.
+  - **Cost:** the session core stops assuming one subject, and most of that code is welfare-listed.
+- **B. A supervisor resuming an ordinary one-animal session per animal.** Rejected.
+  - Every switch would go through crash-recovery resume, which warns on each resume and talks to the sync box.
+  - A busy kiosk switches hundreds of times a day.
+- **C. One labeled stream, split per animal at close.** Rejected.
+  - A crash or a failed split leaves no per-animal record.
+  - Lanes and per-animal welfare are needed during the session anyway.
+
+## 5. The design
+
+### 5.1 Standing assignments
+
+**What an assignment is.** An animal's assignment holds its task, stage and settings, and the start checks a person accepted for it. It is kept with the animal's files on the kiosk host (`subjects/<animal>/kiosk.json`, beside `bounds.py`), in a shape chosen to move to wl.works later.
+
+**Changing it.**
+- It is created and changed only on the kiosk's console page.
+- Each change is a row in the animal's assignment history, recording who made it, when, and what changed.
+- **The pre-flight moves to the assignment.**
+  - The checks `preflight.gate` asks a person to acknowledge today are acknowledged when the assignment is approved, by name, as they are at a rig's start today.
+  - A lane starts from an approved assignment with no person present.
+  - This replaces, for the kiosk only, the rig rule "the trainer picks each day" (2026-11-07) with "the trainer approves a standing assignment".
+
+**Carrying over.** A lane starts where the animal's last kiosk session ended within the same assignment: same stage, staircase level and pool position, recovered from that animal's last kiosk record the way `_WentOn` recovers a resumed run. If the assignment changed since then, the lane starts from the assignment as it now stands.
+
+### 5.2 The kiosk session and its lanes
+
+**Service**
+- `Service` gains a kiosk session alongside its one-animal session. It takes one number from the sync box at open and releases it at close, as `_open` and `_end` do today.
+- The rules "one open session" and "none while one is stranded" apply to the kiosk session as a whole.
+
+**Opening a lane.** A lane opens the first time an animal is confirmed in the session. It loads:
+- `subjects/<animal>/bounds.py`, with the same `bounds.subject == animal` check that `_build` makes;
+- a `Welfare` with `Deployment.CAGE_SIDE`. Its existing refusal of an `out_of_cage` ceiling stands;
+- the animal's approved assignment.
+
+A recognized animal with no bounds file or no approved assignment gets no lane and no trials, and staff are warned by name. Its confirmations are still logged.
+
+**What is shared and what each lane owns**
+- **Shared:** the card and `codelog.Timed`, the display, the pump, the camera, the touch panel, the host clock and `clock.jsonl`.
+- **Each lane owns** everything the trial loop holds per run today: `values`, the scheduler, `Levels`, the climb and the staged edits.
+
+**Choosing whose trial runs.** At each trial boundary the loop asks identity (§5.3) who is confirmed, switches to that animal's lane, applies that lane's staged edits, and runs its next trial. Lanes that are not running keep their state in memory, untouched.
+
+**Per-animal control.** Staff can, without touching the other lanes:
+- edit one lane's assignment, which takes effect at its next trial;
+- pause one lane: the animal is confirmed but gets no trials, and its arrivals are logged;
+- stop one lane for the rest of the session.
+
+Each lane keeps the scheduled stops `_ends` already offers (by clock, trial count or fluid), with no duration bound for `CAGE_SIDE` (S13 §4.0).
+
+### 5.3 Identity: a new input
+
+- **Shape:** an apparatus `Identity` (Protocol) beside the card, pump and sync box, with three forms:
+  - `Hardware`: `wl-touchtrain`'s camera stream;
+  - `Simulated`: scripted arrivals, departures, swaps, unsure spells and unknown faces;
+  - `Absent`: refuses with a reason, never answers "nobody".
+- **What it reports,** stamped on the host clock: at most one confirmed animal with its confidence, or nobody, or an unknown face, or several faces. Per dose, it also reports who it saw drink (§5.5).
+- **Settings:** the confirmation threshold and the walk-away grace are console settings. Their defaults are engineering defaults until the camera is measured.
+
+**Starting a trial.** A trial starts only when exactly one animal is confirmed, with a lane that may run. If the session is restricted to named animals (§5.8), the animal must be one of them. Starting binds the trial to that lane, and a reward can only be charged to the bound lane's `Welfare`.
+
+**During a trial**
+- **A different animal is confirmed:** the trial aborts with outcome `animal_changed`. No reward, and it counts for neither animal.
+- **Unsure** (several faces, an unknown face, confidence below the threshold): ignored. The trial runs on for the bound animal.
+- **Nobody in view for longer than the grace:** the trial ends with outcome `left`. No reward; counted as left. A touch during the grace counts toward the trial (my call: the grace exists so that a brief loss of the face changes nothing).
+- **An unknown face between trials:** no trial starts. A row goes in the session log with a camera frame. Frames are bounded in count and bytes per session.
+
+### 5.4 Touch: a new input
+
+- Touch becomes a `World`, like gaze, answering `task.Touched`. Today only the demo pointer answers it.
+- `Hardware` reads the panel through evdev with its kernel timestamps, kept as the touch's own time.
+- Each touch a guard decides on strobes `RESPONSE_TOUCH` to the reduced sync module, the only route touch has to the recording clock (S2 §5.1).
+  - The code is in S2's vocabulary but not yet in `codes.py`.
+  - It needs an allocation from wl-xpreproc's codec (ADR-0007) before the build that uses it.
+- `Simulated` and the demo pointer answer the same guard.
+
+### 5.5 Reward and water
+
+**Charging a dose.** A dose is charged to the bound lane's `Welfare` before the pump runs, as `Welfare.deliver` does today.
+
+**The per-dose ceiling.** It is the animal's own `Ceiling.maximum`, held where it is held today: when a value is set (`Bounds.validate`/`set`, through `Session.set`, `link._setting` and `_apply_staged`), against that lane's bounds. A console edit to one animal's reward is checked against that animal's bounds only.
+
+**Who drank it.** `Identity` reports, for each dose, the animal seen at the spout during and after it, or nobody.
+- Whether that comes from the kiosk camera's view of the spout, a separate spout camera, or a lick sensor with face ID is `wl-touchtrain`'s to say. wl-xcon consumes one answer per dose.
+- Each dose row records:
+  - `earned_by`;
+  - `received_by`;
+  - `basis`: `seen_drinking`, or `credited_to_earner` when nobody was seen.
+
+**Where the dose is recorded.**
+- **It goes in both records when they differ.**
+  - The earner's record holds the dose as earned and drunk by the other animal.
+  - The drinker's record holds it as received.
+- **A drinker with no lane** (no bounds file or no assignment) still gets its received rows, in its own folder under the session.
+- **Counting.** Totals count received water from the received side only and earned water from the earned side only, so no dose is counted twice. A test holds this.
+
+**Each animal's daily figures.** Each animal has:
+- received while seen;
+- received as credited to the earner;
+- earned;
+- its floor, as the target beside them.
+
+All reset at the lab day's boundary (local lab time). No limit acts on them: the PI chose track only.
+
+**What reaches wl.works.** Received water goes to wl.works as received, each entry carrying its `basis`. wl.works is told of the PI's decision on `credited_to_earner` when the listing is built.
+
+**The reservoir.** It is shared. Reconciliation (commanded, delivered, the reservoir's drop: XC-384, XC-389) runs for the session as a whole, per lab day. Per-animal figures come only from the attribution above.
+
+**Earlier water that day.** The kiosk has no read of it (XC-438). Until it does, each animal's day counts as uncountable, as S13 §4 rules: `shortfall()` answers `None`.
+
+### 5.6 Faults, restarts and alerts
+
+**Faults.**
+- **What pauses the kiosk:** the camera stopping, `Identity` going absent, a pump fault, the reservoir reading empty, or the touch panel stopping.
+- **While paused:** no new trial starts, and the screen shows its between-trials look. A running trial ends without reward and is recorded as `fault`.
+- **Coming back:** the kiosk resumes by itself when the fault clears.
+- Each pause and resume is a session-log row with its reason.
+
+**Restarts.** A kiosk session open with no close row is found at restart. It resumes:
+- with the same session number, through the existing resume path, which asks the sync box;
+- with each lane rebuilt from its own record, the way `_WentOn` rebuilds a run;
+- with a `restarted` row in the session log, and in every lane's record as a gap row.
+
+**Alerts.**
+- `/health` answers `down` with the reason while paused (XC-436), and reports a restart. wl.works polls and alerts the animals' people (XC-104).
+- How a restart is held long enough to be polled is the kiosk appendix's to define (XC-434).
+- The kiosk never calls out (S13 §4.1).
+- S13's residual stands: an unreachable kiosk looks idle. A local indicator at the cage is `wl-touchtrain`'s to consider.
+
+### 5.7 The record
+
+**Folders.** One kiosk session folder, `<session_id>/`, holds:
+- **`kiosk/`:** the shared files.
+  - `words.jsonl` and `clock.jsonl`;
+  - `session.jsonl`, the session log: identity changes, unknown faces with their frame files, swaps, faults and pauses, lanes opened, paused and stopped, assignment edits, restarts, and lab-day boundaries.
+- **`<animal>/xcon/`:** one folder per animal that worked or drank, shaped like an ordinary one-animal record:
+  - `config.json`, with that animal as `subject` and its assignment as it stood;
+  - `trials.jsonl`;
+  - `welfare_notes.jsonl`;
+  - the animal's dose rows.
+
+**Trial numbers.** Trial numbers are unique across the whole kiosk session, from one counter. That keeps the event-code recording joinable to each animal's trials, since codes carry no subject. Each trial row also carries the animal's own count (`trial_in_animal`).
+
+**Gap rows.** When a lane runs a trial after any break, it first writes a `gap` row into that animal's `trials.jsonl`. The row records:
+- when the break began and ended;
+- other animals' trials in it, as counts by animal;
+- idle time with nobody confirmed;
+- faults and pauses;
+- restarts;
+- lab-day boundaries crossed.
+
+The PI's case reads in A's record as a gap with "B: 5 trials".
+
+**After a crash.** Every lane's files are complete to the last written row, because they are written live. A kiosk session writes no departure row, so `stranded.find` does not find it. The open-without-close rule (§5.6) is its signal.
+
+### 5.8 The console and wl.works
+
+**The console page in kiosk mode**
+- **At the kiosk now:** the confirmed animal, its confidence, and a low-rate camera image.
+- **Animals:** one row per animal. Each row shows today's received water (seen, and credited to the earner), earned water, the floor, trials and percent correct, task and stage, its state (running, paused or stopped) and when it was last seen.
+- **Unknown faces and swaps:** counts and a list, each with its frame.
+- **Assignments:** each animal's standing assignment, its approval and pre-flight, and its history.
+
+Mock-ups go to the PI before the build, per the polish rule.
+
+**What wl.works reads**
+- `/health` and the listing carry the kiosk session and a `subjects` list, one entry per animal per lab day, as wl.works itself leaned.
+- wl.works files one ELN session per (kiosk session, animal, lab day).
+
+**The roster.** A setup naming the allowed animals is a console setting at start, empty by default (any recognized face). It is meant to move to wl.works with the assignments.
+
+**The protocol appendix.** The kiosk's appendix to the lab-host protocol (XC-434) is written with this build.
+
+### 5.9 Welfare-listed changes
+
+These are listed for the PI's review as numbered items when the plan exists. None is made without his named approval.
+1. **`Service._open` and `_end`:** a kiosk session, one number.
+2. **`Service._start` and `preflight.gate`:** the pre-flight acknowledged on a standing assignment, not at each start, for the kiosk only.
+3. **`_unended`, `_close_stranded` and `stranded.py`:** the open-without-close signal for cage-side sessions, and resuming rather than closing.
+4. **`link._setting` and `taskd.Session.set`:** edits addressed to a lane, checked against that lane's bounds.
+5. **`taskd.Session._ends`:** per lane, with per-lane pause and stop.
+6. **`taskd.Session._manual_reward`:** a manual reward names its animal.
+7. **The wire's refusal of `cage_side`** (`link.py`), lifted for the kiosk only.
+8. **`welfare.py`:** the `earned_by` / `received_by` / `basis` attribution, and daily figures that reset at the lab day.
+
+## 6. Constraints
+
+- **Welfare-listed code** changes only with the PI's named approval (§5.9).
+- **Sim first:** every piece ships with a simulated-cage test, with scripted animals arriving, leaving, swapping, unsure spells, unknown faces and shared drinking, before any hardware.
+- **Hot path:** no allocation or I/O per frame. Lane switches happen only at trial boundaries.
+- **No timing claim** for face ID, touch or the grace until a `tools/` measurement exists.
+- **Cross-repo**, each asked when its piece is built:
+  - **wl-xsync:** session routes unchanged; the reduced module serves the same routes.
+  - **wl-xpreproc:** must accept a kiosk session folder with per-animal records and no acquisition systems (S13 §5, candidate 3).
+  - **wl.works:** the `subjects` listing per lab day, `basis` on water, and later the assignments and the roster.
+  - **wl-touchtrain:** the identity stream with per-dose drinking, the panel, the frame-time line, the dose and witness lines.
+
+## 7. Build order
+
+1. **Identity input** (Simulated, Absent; the Hardware interface only).
+2. **Touch input** (Simulated and demo; evdev Hardware behind the interface).
+3. **Standing assignments and lanes,** the welfare-reviewed core:
+   - assignments with their history and pre-flight;
+   - the kiosk session and per-lane bounds, `Welfare` and task state;
+   - trial binding, swaps, walk-away, unsure and unknown faces;
+   - per-lane pause and stop.
+4. **The record and water:** per-animal folders, the session log, gap rows, dose attribution in both records, lab-day totals, and restart and resume.
+5. **The console kiosk page, `/health` and the listing,** with the PI shown the look first.
+6. **The cross-repo asks and the protocol appendix,** as each piece needs them.
+
+A demo-mode kiosk, with the mouse as touch and keys choosing the confirmed animal, comes with build 3, so the PI can try it before any hardware.
+
+## 8. Left to the builder
+
+- Lane storage and switching mechanics.
+- Exact row schemas: the gap row, the session log, the dose attribution, the assignment and its history.
+- Frame storage bounds.
+- Telemetry's shape for lanes.
+- How `Simulated` identity scripts a cage.
+- Test fixtures for many animals.
+- Whether trial numbers restart at a lab-day boundary (they must stay unique within the session).
