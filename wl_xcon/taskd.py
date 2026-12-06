@@ -1550,6 +1550,11 @@ class Session:
     #: raises a prebuilt `run.Interrupted` to end the trial on that frame (the kiosk plan's Call
     #: 3). Read as each run starts. **Hot path**: it must not block, log or allocate.
     each_frame_also: Callable[[int], None] | None = None
+    #: **A lane's: who its next trial is bound to** (the kiosk plan's Task 10; the PI's welfare
+    #: approval of 2026-12-06, item 10): `{"identity_source": ..., "asserted_by": ...}`, set by the
+    #: kiosk before each pass (`kiosk.Kiosk.turn`) and written on that trial's line (`trials.jsonl`).
+    #: `None` for a session that is no lane, whose lines carry neither key.
+    trial_identity: dict | None = None
     welfare: Welfare = field(init=False)
     rig: Rig = field(init=False)
     allocation: Allocation = field(init=False)
@@ -9125,6 +9130,8 @@ class Session:
                         if self.welfare.commanded > commanded_before
                         else None
                     ),
+                    # A lane's: who the trial was bound to (the kiosk plan's Task 10).
+                    identity=self.trial_identity,
                 )
                 new = [entry for entry in stimuli if entry["unresolved"]
                        and (entry["name"], entry["unresolved"]) not in self._unresolved_said]

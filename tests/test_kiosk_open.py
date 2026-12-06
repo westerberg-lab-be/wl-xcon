@@ -30,10 +30,12 @@ from _rig import RIG
 from _sessions import OPEN_ACCEPTED
 from test_service import ALLOCATION, BY, EIGHT_HOURS, _end, _open, _refused, _step, _strand
 from wl_xcon import actor as actors
-from wl_xcon import codes, kiosk, link
+from wl_xcon import codes, kiosk, link, touch
 from wl_xcon.cli import _load_allocation
 from wl_xcon.link import CommandRefused, EndSession, Idle, OpenSession, Telemetry
+from wl_xcon.run import Scripted
 from wl_xcon.service import Service
+from wl_xcon.task import Touched
 
 FIRST, SECOND = _sync.number(1), _sync.number(2)
 #: A test-only number for RESPONSE_TOUCH, which no allocation here gives (`codes.UNNUMBERED`): the
@@ -55,20 +57,47 @@ def _cage_of(tmp_path) -> _cage.Cage:
                       [_cage.arrive(5.0, "ab01")])
 
 
+class _Kiosked(Service):
+    """**A service whose kiosk lanes play the cage's touch panel**: each lane's trials a
+    `touch.World` over `cage.panel`, judged by `cage.contains` (the fixture task's windows where its
+    starting values place them), strobing `RESPONSE_TOUCH`. A lane's world over the kiosk's own panel
+    is not built (XC-640), so a lane built with none is refused (`kiosk.NO_WORLD`); this gives the
+    cage's, test-side, as each kiosk test needs one."""
+
+    def __init__(self, cage, **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.cage = cage
+
+    def _lane_session(self, kiosk_, animal, *args, **kwargs):
+        built = super()._lane_session(kiosk_, animal, *args, **kwargs)
+        cage = self.cage
+        strobe = touch.response_touch(built.card, self.allocation)
+        built.world = lambda trial, values, index: touch.World(
+            cage.panel, cage.contains, Scripted({}), strobe=strobe)
+        return built
+
+
 def _service(cage, *, touch: bool = True, apparatus: bool = True, rig_animal: bool = False):
-    """A service on `cage`'s apparatus and wall, its box minting above `cage.sessions`; with
-    `rig_animal`, `REFERENCE` beside the cage's animals, with the eight-hour bounds a rig open
-    takes. Without `apparatus`, a rig service's: no camera, no panel."""
+    """A service on `cage`'s apparatus and wall, its box minting above `cage.sessions`, its kiosk
+    lanes playing the cage's panel (`_Kiosked`); with `rig_animal`, `REFERENCE` beside the cage's
+    animals, with the eight-hour bounds a rig open takes. Without `apparatus`, a rig service's: no
+    camera, no panel."""
     if rig_animal:
         (cage.subjects / "REFERENCE").mkdir()
         shutil.copy(EIGHT_HOURS, cage.subjects / "REFERENCE" / "bounds.py")
         shutil.copy("tasks/reference_subject.py", cage.subjects / "REFERENCE" / "settings.py")
+    if apparatus:
+        return _Kiosked(
+            cage, rig=RIG, rig_path=RIG_FILE, subjects=cage.subjects, tasks=cage.tasks,
+            allocation=_allocation(touch), allocation_path=ALLOCATION, root=cage.sessions,
+            link=link.Simulated(), card=lambda: cage.card, pump=lambda: cage.pump,
+            wall_clock=cage.clock.wall, display=cage.display, sync_box=cage.box,
+            identity=cage.identity, panel=cage.panel)
     return Service(
         rig=RIG, rig_path=RIG_FILE, subjects=cage.subjects, tasks=cage.tasks,
         allocation=_allocation(touch), allocation_path=ALLOCATION, root=cage.sessions,
         link=link.Simulated(), card=lambda: cage.card, pump=lambda: cage.pump,
         wall_clock=cage.clock.wall, display=cage.display, sync_box=cage.box,
-        **({"identity": cage.identity, "panel": cage.panel} if apparatus else {}),
     )
 
 
@@ -395,13 +424,23 @@ def test_a_step_idles_the_display_and_logs_each_change_of_who_is_confirmed(tmp_p
     """One boundary: the display refreshes once (the cage's clock moves on it, never on the host's),
     and the session log gets a `seen` row each time the confirmed animal changes, never one per
     boundary; the first boundary's included. Each animal's first confirmation opens its lane (the
-    kiosk plan's Task 8; `tests/test_kiosk_lanes.py`), and its return opens none again."""
+    kiosk plan's Task 8; `tests/test_kiosk_lanes.py`), and its return opens none again. Each lane's
+    trial, which a boundary runs since the kiosk plan's Task 10, ends on its first frame here, so the
+    boundaries come as often as the spells change."""
     cage = _cage.Cage(tmp_path, [_cage.Animal(animal) for animal in ENROLLED],
                       [_cage.arrive(0.05, "ab01"), _cage.unsure(0.10, 0.05),
                        _cage.swap(0.20, "cd02"), _cage.leave(0.30), _cage.unknown(0.35),
                        _cage.several(0.38)])
     service = _service(cage)
     _step(service, _kiosk_open())
+    parts = service.kiosk.parts
+
+    def session(*args, **kwargs):
+        built = parts.session(*args, **kwargs)
+        built.world = lambda trial, values, index: Scripted({Touched("distractor"): 1})
+        return built
+
+    service.kiosk.lanes_from(dataclasses.replace(parts, session=session))
     before = cage.clock()
     _step(service)
     assert cage.clock() > before, "each service pass takes one kiosk boundary"

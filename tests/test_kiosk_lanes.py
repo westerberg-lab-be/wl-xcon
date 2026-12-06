@@ -52,8 +52,11 @@ def _at(service, cage, seconds: float):
 
 def _opened(cage, script, animals=None):
     """A kiosk opened on a cage of `animals` (each of `ENROLLED`, all with bounds and an approved
-    assignment, by default) playing `script`, and its service."""
-    cage = _cage.Cage(cage, animals or [_cage.Animal(animal) for animal in ENROLLED], script)
+    assignment, by default, each touching the distractor: since the kiosk plan's Task 10 each
+    boundary runs the trial of the animal at the screen, and a reward is refused until its Task 11)
+    playing `script`, and its service."""
+    cage = _cage.Cage(cage, animals or [_cage.Animal(animal, accuracy=0.0) for animal in ENROLLED],
+                      script)
     service = _service(cage)
     _step(service, _kiosk_open())
     assert service.kiosk is not None
@@ -111,8 +114,10 @@ def test_a_lane_opens_the_first_time_its_animal_is_confirmed(tmp_path):
 
     lane = service.kiosk.lanes["ab01"]
     assert isinstance(lane, kiosk.Lane)
+    # The boundary that opened it ran its first trial (the kiosk plan's Task 10): the session's
+    # first, by the kiosk's one counter.
     assert (lane.animal, lane.state, lane.count, lane.last_index, lane.break_began) == (
-        "ab01", "running", 0, None, None)
+        "ab01", "running", 1, 1, None)
     session = lane.session
     assert (session.spec.lane, session.spec.subject, session.spec.session_id) == (
         "ab01", "ab01", FIRST)
@@ -131,7 +136,7 @@ def test_a_lane_opens_the_first_time_its_animal_is_confirmed(tmp_path):
               if row["result"] == preflight.UNKNOWN}
     assert signed and set(signed) <= set(_cage.ACKNOWLEDGED)
     assert all(by == actors.to_map(_cage.STAFF) for by in signed.values())
-    assert lane.trials.gi_frame is not None, "the run is parked at its first boundary"
+    assert lane.trials.gi_frame is not None, "the run is parked at a boundary"
     (opened,) = _rows(cage, "lane_opened")
     assert (opened["animal"], opened["version"], opened["goes_on"]) == ("ab01", held.version, None)
     assert opened["approved_by"] == actors.to_map(_cage.STAFF)
@@ -214,7 +219,8 @@ def _earlier(cage, held: assignment.Assignment) -> Path:
 def test_a_lane_starts_where_its_last_kiosk_session_left_it(tmp_path):
     """The animal's last kiosk session under the same assignment left it in Hard, though the
     assignment starts at Warm: its lane's run starts in Hard, and its `lane_opened` row says so."""
-    cage = _cage.Cage(tmp_path / "cage", [_cage.Animal("ab01")], [_cage.arrive(5.0, "ab01")])
+    cage = _cage.Cage(tmp_path / "cage", [_cage.Animal("ab01", accuracy=0.0)],
+                      [_cage.arrive(5.0, "ab01")])
     held = _planned(tmp_path, cage)
     _earlier(cage, held)
     service = _service(cage)
@@ -235,7 +241,8 @@ def test_a_torn_last_kiosk_record_is_warned_by_name_and_the_lane_starts_from_its
     """The controller's ruling (Task 3's call 3): a last kiosk record cut short by a crash is no
     refusal. Staff are warned by name, saying which record, and the lane starts from the
     assignment as it stands -- Warm -- its `lane_opened` row saying why."""
-    cage = _cage.Cage(tmp_path / "cage", [_cage.Animal("ab01")], [_cage.arrive(5.0, "ab01")])
+    cage = _cage.Cage(tmp_path / "cage", [_cage.Animal("ab01", accuracy=0.0)],
+                      [_cage.arrive(5.0, "ab01")])
     held = _planned(tmp_path, cage)
     record = _earlier(cage, held)
     with (record / "trials.jsonl").open("a", encoding="utf-8") as handle:
@@ -295,7 +302,8 @@ def test_an_out_of_cage_ceiling_is_refused_cage_side(tmp_path):
 def test_no_assignment_or_an_unapproved_one_gets_no_lane_and_a_warning(tmp_path, case, said):
     """With no `kiosk.json`, an assignment changed since its approval, or one that cannot be read,
     the animal gets no lane and staff are warned by name; another animal's lane is untouched."""
-    animals = [_cage.Animal("ab01", assignment=case != "none"), _cage.Animal("cd02")]
+    animals = [_cage.Animal("ab01", accuracy=0.0, assignment=case != "none"),
+               _cage.Animal("cd02", accuracy=0.0)]
     cage, service = _opened(tmp_path, [_cage.arrive(5.0, "ab01"), _cage.swap(6.0, "cd02")],
                             animals)
     if case == "unapproved":
@@ -355,7 +363,8 @@ def test_an_enrolled_animal_without_bounds_is_warned_once_and_logged_each_arriva
     script = [_cage.arrive(5.0, "ab01"), _cage.swap(6.0, "cd02"), _cage.swap(7.0, "ab01"),
               _cage.swap(8.0, "cd02"), _cage.swap(9.0, "ab01"), _cage.swap(10.0, "cd02")]
     cage, service = _opened(tmp_path, script,
-                            [_cage.Animal("ab01"), _cage.Animal("cd02", bounds=False)])
+                            [_cage.Animal("ab01", accuracy=0.0),
+                             _cage.Animal("cd02", accuracy=0.0, bounds=False)])
 
     for at in (5.0, 6.0, 7.0, 8.0, 9.0, 10.0):
         _at(service, cage, at)

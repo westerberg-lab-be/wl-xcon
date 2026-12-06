@@ -232,6 +232,24 @@
       "doc": "`link._setting`",
       "sha256": "cc83cae583cfc1ae1a0ef2e9eead2b20ed65c4ed9d5f6587d37d9d3138d6331c",
       "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271"
+    },
+    {
+      "name": "kiosk.bind",
+      "kind": "function",
+      "path": "wl_xcon/kiosk.py",
+      "qualname": "bind",
+      "doc": "`kiosk.bind`",
+      "sha256": "82a8c1babe3e78102c6df59f1fb4a045b6c791aaf91163259bd255f5bf879553",
+      "approved": "the PI, 2026-12-06, asked in the UI: kiosk welfare review item 11, kiosk.bind and kiosk.Kiosk.charge join the welfare list"
+    },
+    {
+      "name": "kiosk.Kiosk.charge",
+      "kind": "function",
+      "path": "wl_xcon/kiosk.py",
+      "qualname": "Kiosk.charge",
+      "doc": "`kiosk.Kiosk.charge`",
+      "sha256": "35b3490bbd80bfc3b1a151cdca2ee2504ec225d145ec9d2c616837e469b412b6",
+      "approved": "the PI, 2026-12-06, asked in the UI: kiosk welfare review item 11, kiosk.bind and kiosk.Kiosk.charge join the welfare list"
     }
   ]
 }

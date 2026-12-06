@@ -14,12 +14,26 @@ the display -- and the box; its session log (`log`); its lanes, one per animal t
 (`lanes`, empty until the plan's Task 8 opens them: `Kiosk.open_lane`); and **one trial counter for
 the whole session** (`next_index`), so trial numbers are unique across every lane (§5.7).
 
-**`step()`** is one trial boundary: the display refreshes once (`display.idle`), identity is read
-once, and the session log gets a `seen` row whenever the animal confirmed changes (`identity.
-confirmed` at the threshold), never one per boundary. **Each arrival of an animal with no lane asks
-for one** (`open_lane`). **It runs no trial**: lanes run from the plan's Task 10 (`bind`), and until
-they do no trial of a kiosk reaches an animal: `wlx taskd --kiosk` refuses (`service.refuse_kiosk`),
-and only a service given a camera and a panel opens a kiosk.
+**`step()`** is one trial boundary, and at most one trial: the display refreshes once
+(`display.idle`), identity is read once, and the session log gets a `seen` row whenever who is at the
+kiosk changes (`identity.confirmed` at the threshold), never one per boundary. **Each arrival of an
+animal with no lane asks for one** (`open_lane`). **Then the trial is bound** (the plan's Task 10,
+after the PI's welfare approval of 2026-12-06, items 10 and 11; `bind`): exactly one animal
+confirmed -- by the camera at the threshold, or by a staff assertion (D17) -- of the group and its
+roster, with a running lane; and that lane's next trial runs (`turn`), its `Binding` saying who and
+how, on its line (`identity_source`, `asserted_by`). Nobody, an unknown face, several faces or a
+confidence below the threshold bind nothing, and **a lane switches only here**, between trials.
+**During the trial its lane's `Watch`** ends it `animal_changed` when another animal is confirmed --
+unpaid, counted for neither, a `swap` row naming both -- or `left` once nobody has been in view for
+the grace, a finger down on the panel keeping it; unsure is ignored. **An unknown face between
+trials** is an `unknown_face` row with the camera's frame, in `faces/`, the frames bounded per session
+(`Settings.frames`, `Settings.frame_bytes`). **While a staff assertion holds** the camera is still
+read, its changes `seen` rows overriding nothing, and its confirming another animal is warned, naming
+both, once for each assertion (Review Focus 4); the assertion's changes are `assertion` rows, and it
+ends with the session (`end`). **A lane's world is the kiosk's touch panel**, which is not built
+(XC-640): a lane whose session has no world is refused (`NO_WORLD`), never played by the simulated
+animal. No trial of a kiosk reaches an animal yet: `wlx taskd --kiosk` refuses
+(`service.refuse_kiosk`), and only a service given a camera and a panel opens a kiosk.
 
 **A lane** (`Lane`; the plan's Task 8, after the PI's welfare approval of 2026-12-06, item 2) is one
 animal's `taskd.Session` in lane form (the plan's Call 1), opened the first time the animal is
@@ -58,18 +72,20 @@ with no duration bound cage-side. **An assignment edited mid-session** is propos
 a change to its settings alone is staged for the lane's next trial and the version recorded in the
 lane's `config.json`, so the animal's next kiosk session carries on from it (the controller's ruling
 for Tasks 9 and 14); a change to its task, plan, stage or run length is its next session's
-(`assignment_edit` says which). **`turn(animal)`** is one pass of a running lane's run, the one way a
-lane's trial runs: the plan's Task 10 turns the lane of the animal bound at each boundary; until it
-does, `step` turns none. A lane whose run ends -- its stop, its plan, a fault -- is stopped.
+(`assignment_edit` says which). **`turn(animal, binding)`** is one pass of a running lane's run, the
+one way a lane's trial runs: `step` turns the lane of the animal bound at each boundary. A lane whose
+run ends -- its stop, its plan, a fault -- is stopped.
 
 **A manual reward names no animal** (the PI's item 6 as he changed it, 2026-12-06): it is given at the
 spout and charged to the animal the camera sees drinking it, or recorded unattributed, `received_by`
 empty and `basis` `unattributed`, when it sees none or cannot tell which (`received`), for the staff
 view to list; one addressed to a lane is refused, and a lane's `Session` gives none of its own.
-**No kiosk reward is a dose count charged as mL** (the controller's ruling on Task 8's concern 1):
-until a dose turns into mL through the pump's calibration record (the plan's Task 11), a manual
-reward (`manual_reward`) and a lane's trial reward (its `Session.rig`, `_Unpaid`) each raise
-`Unconverted` before anything is given or charged.
+**A trial's reward is charged only to the lane its trial is bound to** (`charge`, the only path to a
+dose; the PI's item 11): a lane's `Session.rig` hands it to the kiosk with the binding of the trial
+in flight, and any other binding, or none, is refused (`Unbound`). **No kiosk reward is a dose count
+charged as mL** (the controller's ruling on Task 8's concern 1): until a dose turns into mL through
+the pump's calibration record (the plan's Task 11), a manual reward (`manual_reward`) and a lane's
+trial reward (`charge`) each raise `Unconverted` before anything is given or charged.
 
 **The lab day** (the plan's Call 7) is the local date in `Europe/Brussels` (`LAB_ZONE`), wl.works'
 own rule: it turns at local midnight, not every 24 h. `lab_day(wall)` is the day a wall instant
@@ -104,7 +120,8 @@ from wl_xcon.animals import is_id
 from wl_xcon.assignment import KIOSK_DIRNAME
 from wl_xcon.cli import _load_bounds, _load_task
 from wl_xcon.record import _local
-from wl_xcon.run import longest_trial_frames
+from wl_xcon.run import Interrupted, longest_trial_frames
+from wl_xcon.task import Outcome
 from wl_xcon.taskd import RunSpec, Session, Turn
 
 #: **The lab day's zone** (the plan's Call 7): wl.works' own rule, the next local midnight in
@@ -140,11 +157,28 @@ UNCONVERTED = (
     "is never charged as mL, so no reward was given and nothing was charged")
 
 
+#: **Why a lane opens with no world of its own** (XC-640): a lane's trials play the kiosk's touch
+#: panel, a `touch.World` over it whose windows are each trial's at its values, and that is not built;
+#: a lane never plays the simulated animal a session falls back on (`taskd.Session._agent`), so one
+#: whose session was built with no world is refused.
+NO_WORLD = ("its trials have no world: a lane plays the kiosk's touch panel (touch.World, each "
+            "trial's windows at its values), which is not built yet (XC-640), and a lane never plays "
+            "the simulated animal")
+#: **The unknown-face frames' folder**, in `<sid>/kiosk/` (the plan's Call 6).
+FACES = "faces"
+
+
 class Unconverted(RuntimeError):
     """**A kiosk reward refused, nothing given and nothing charged** (`UNCONVERTED`): raised by every
     kiosk reward path -- a manual reward (`Kiosk.manual_reward`) and a lane's trial reward
-    (`_Unpaid`) -- before `Welfare.deliver`, as `welfare.Absent` refuses rather than quietly doing
-    nothing. The plan's Task 11 replaces each raise with the conversion."""
+    (`Kiosk.charge`) -- before `Welfare.deliver`, as `welfare.Absent` refuses rather than quietly
+    doing nothing. The plan's Task 11 replaces each raise with the conversion."""
+
+
+class Unbound(RuntimeError):
+    """**A reward refused for want of exactly one bound animal** (the design §5.3; the PI's welfare
+    approval of 2026-12-06, items 10 and 11): `Kiosk.charge` charges a dose only to the lane its
+    trial in flight is bound to, and refuses any other, nothing given and nothing charged."""
 
 
 def lab_day(wall: float) -> str:
@@ -196,6 +230,117 @@ class Settings:
                              f"not below its heartbeat_s ({self.heartbeat_s!r})")
 
 
+@dataclass(frozen=True, slots=True)
+class Binding:
+    """**Whose trial this is** (the design §5.3; the plan's Task 10): the one `animal` confirmed at
+    the boundary the trial started at, by `source` -- `"camera"`, or `"staff_asserted"` (D17; the
+    PI's welfare approval of 2026-12-06, item 10) with `by`, who asserted it, and only then. A trial
+    is bound once, as it starts, and its reward is charged to that lane alone (`Kiosk.charge`)."""
+
+    animal: str
+    source: str
+    by: Actor | None
+
+    def __post_init__(self) -> None:
+        if not (isinstance(self.animal, str) and is_id(self.animal)):
+            raise ValueError(f"a trial is bound to an animal by its ID, not {self.animal!r}")
+        if self.source not in _identity.SOURCES:
+            raise ValueError(f"a binding's source is one of {_identity.SOURCES}, not "
+                             f"{self.source!r}")
+        if (self.source == "staff_asserted") != (self.by is not None):
+            raise ValueError("a staff-asserted binding names who asserted it, and only it names "
+                             "anyone")
+
+
+def bind(reading: _identity.Reading, kiosk: "Kiosk") -> Binding | None:
+    """**The binding of a trial starting now, or `None` and no trial** (the design §5.3; the PI's
+    welfare approval of 2026-12-06, items 10 and 11): exactly one animal confirmed by `reading` --
+    the camera's at the kiosk's threshold, or a staff assertion (`identity.confirmed`) -- that may
+    work in the kiosk's group (enrolled, and on its roster when the roster names anyone;
+    `identity.Group.may_work`), with a lane that is running. Nobody, an unknown face, several faces,
+    a confidence below the threshold, an animal outside the group or its roster, and an animal with
+    no lane or a lane paused or stopped bind nothing.
+
+    Welfare-critical (`docs/design/architecture.md`): no reward without exactly one bound animal."""
+    animal = _identity.confirmed(reading, kiosk.settings.threshold)
+    if animal is None or not kiosk.group.may_work(animal):
+        return None
+    lane = kiosk.lanes.get(animal)
+    if lane is None or lane.state != RUNNING:
+        return None
+    return Binding(animal, reading.source, reading.by)
+
+
+class Watch:
+    """**Who is at the kiosk during a trial** (the design §5.3; the plan's Call 3): a lane's
+    `taskd.Session.each_frame_also`, asked once each frame of the lane's trials, which ends the
+    trial bound to `binding` by raising one of `ended`'s prebuilt `run.Interrupted`:
+
+    - **another animal confirmed** (the camera's at the threshold, or a staff assertion):
+      `ANIMAL_CHANGED`, unpaid and counted for neither (who it was is kept in `to`);
+    - **nobody in view for longer than the grace** (`settings.grace_s`, counted in frames at
+      `frame_period` seconds, as the trial loop counts its own graces): `LEFT`. **A finger down on
+      the panel during the grace keeps the trial** (the design's call: the grace exists so that a
+      brief loss of the face changes nothing): the grace starts again from the frame the finger
+      lifts, and the touch is the trial's, judged by its guards;
+    - **unsure** -- a confidence below the threshold, an unknown face, several faces: ignored, the
+      trial runs on for the bound animal; someone is in view, so the grace starts again.
+
+    With no binding (`arm(None)`) it does nothing. `also`, a per-frame hook the lane's session was
+    built with, is called after it. **Hot path**: reads two references and compares; builds
+    nothing, and ends a trial with an exception built once, at the kiosk's open."""
+
+    __slots__ = ("binding", "identity", "panel", "threshold", "grace", "changed", "left", "also",
+                 "gone", "to")
+
+    def __init__(self, binding: Binding | None, identity: _identity.Identity, panel,
+                 settings: Settings, ended: Mapping[Outcome, Interrupted], *,
+                 frame_period: float, also: Callable[[int], None] | None = None) -> None:
+        self.binding = binding
+        self.identity = identity
+        self.panel = panel
+        self.threshold = settings.threshold
+        #: The grace in frames, as `run`'s blink and tracker-loss graces are.
+        self.grace = settings.grace_s / frame_period
+        self.changed = ended[Outcome.ANIMAL_CHANGED]
+        self.left = ended[Outcome.LEFT]
+        self.also = also
+        #: The frame of this trial nobody has been in view since (no finger down), or 0.
+        self.gone = 0
+        #: The animal whose confirmation ended the trial `animal_changed`, or `None`.
+        self.to: str | None = None
+
+    def arm(self, binding: Binding | None) -> None:
+        """Watch a trial bound to `binding` (between trials), or none."""
+        self.binding = binding
+        self.gone = 0
+        self.to = None
+
+    def __call__(self, frame: int) -> None:
+        binding = self.binding
+        if binding is not None:
+            reading = self.identity.latest()
+            seen = reading.seen
+            if seen == "nobody":
+                touch = self.panel.latest()
+                if touch is not None and touch.down:
+                    self.gone = 0
+                elif self.gone == 0:
+                    self.gone = frame
+                elif frame - self.gone >= self.grace:
+                    raise self.left
+            else:
+                self.gone = 0
+                if seen == "confirmed":
+                    animal = _identity.confirmed(reading, self.threshold)
+                    if animal is not None and animal != binding.animal:
+                        self.to = animal
+                        raise self.changed
+        also = self.also
+        if also is not None:
+            also(frame)
+
+
 @dataclass(slots=True)
 class Lane:
     """**One animal's lane** (the module docstring): its `session`, a `taskd.Session` in lane form,
@@ -203,8 +348,10 @@ class Lane:
     `RUNNING`, `PAUSED` or `STOPPED` (the plan's Task 9); the trials it has run (`count`), the
     kiosk's number of its last (`last_index`), when it was last confirmed (`last_seen`), and when the
     break it is on began (`break_began`), each `None` until there is one; the index of the boundary
-    its run is parked at, the trial its next pass would run (`boundary`); and the assignment it runs
-    under, as its `config.json` records it (`assigned`, `assignment.recorded`'s map)."""
+    its run is parked at, the trial its next pass would run (`boundary`); the assignment it runs
+    under, as its `config.json` records it (`assigned`, `assignment.recorded`'s map); and its
+    `watch`, its session's per-frame hook (`Watch`; the plan's Task 10). **`count` takes no trial
+    ended `animal_changed`**, which counts for neither animal (the design §5.3)."""
 
     animal: str
     session: Session
@@ -216,6 +363,7 @@ class Lane:
     break_began: float | None = None
     boundary: int = 0
     assigned: dict | None = None
+    watch: Watch | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,20 +419,25 @@ class Inbox:
         return 0
 
 
-class _Unpaid:
-    """**A lane's trial effects** (`run.Effects`, its `Session.rig`) until a dose turns into mL: its
-    marks strobed on the kiosk's card, its reward refused (`Unconverted`) before `Welfare.deliver`,
-    so no dose count is ever charged as mL. The plan's Task 10 routes a lane's reward to the kiosk's
-    charge, and its Task 11 converts it."""
+class _Charged:
+    """**A lane's trial effects** (`run.Effects`, its `Session.rig`): its marks strobed on the
+    kiosk's card, and its reward the kiosk's to charge (`Kiosk.charge`), with the binding of the
+    trial in flight when that trial is this lane's, and none otherwise -- so a reward reaches no
+    `Welfare` but through the one lane its trial is bound to (the PI's welfare approval of
+    2026-12-06, item 11)."""
 
-    def __init__(self, card) -> None:
+    def __init__(self, kiosk: "Kiosk", animal: str, card) -> None:
+        self.kiosk = kiosk
+        self.animal = animal
         self.card = card
 
     def mark(self, code: int) -> None:
         self.card.emit(code)
 
     def reward(self, ref: str) -> None:
-        raise Unconverted(f"{ref!r}: {UNCONVERTED}")
+        kiosk = self.kiosk
+        bound = kiosk.bound
+        kiosk.charge(bound if bound is not None and bound.animal == self.animal else None, ref)
 
 
 class _Wall:
@@ -348,8 +501,26 @@ class Kiosk:
         self._words: codelog.Timed | None = None
         self.anchored = _Wall(wall)
         self._issued = 0
-        #: The animal confirmed at the last boundary, or `None`; and what that reading saw.
-        self._seen: tuple[str | None, str] | None = None
+        #: The animal confirmed at the last boundary, or `None`; what that reading saw; its source.
+        self._seen: tuple[str | None, str, str] | None = None
+        #: **The two ends of a trial a watch raises** (the plan's Call 3), built once, here, so
+        #: ending a trial makes nothing: one each, shared by every lane's watch.
+        self._ended = {outcome: Interrupted(outcome)
+                       for outcome in (Outcome.ANIMAL_CHANGED, Outcome.LEFT)}
+        #: **The binding of the trial in flight** (`turn`), or `None` between trials: the one lane a
+        #: reward may be charged to (`charge`).
+        self.bound: Binding | None = None
+        #: While a staff assertion holds: what the camera saw at the last boundary, logged as `seen`
+        #: rows overriding nothing; and the animals the camera confirmed against each assertion,
+        #: each warned once (the plan's Review Focus 4).
+        self._camera_seen: tuple[str | None, str] | None = None
+        self._disagreed: tuple[object, set[str]] | None = None
+        #: How many of the staff's assertion changes (`identity.Asserted.log`) are in the log.
+        self._assertions = 0
+        #: The unknown-face frames kept, their bytes, and whether their bound has been warned.
+        self._frames = 0
+        self._frame_bytes = 0
+        self._frames_warned = False
         self.ended = False
 
     def open(self, by: Actor, *, session_kind: str, accepted: tuple = ()) -> None:
@@ -414,6 +585,11 @@ class Kiosk:
         parts = self.parts
         if not (isinstance(animal, str) and is_id(animal)):
             raise _NoLane(f"{animal!r} is not an animal ID")
+        group = self.group
+        if animal not in group.enrolled:
+            raise _NoLane(f"it is not enrolled in group {group.group}, cage {group.cage}")
+        if not group.may_work(animal):
+            raise _NoLane(f"it is not on this session's roster ({', '.join(sorted(group.roster))})")
         bounds_path = self.subjects / animal / "bounds.py"
         if not bounds_path.is_file():
             raise _NoLane(f"it has no bounds file, {bounds_path}")
@@ -453,9 +629,16 @@ class Kiosk:
                                     _assignment.recorded(held))
         except Exception as refused:  # noqa: BLE001 -- the welfare refusals among them
             raise _NoLane(f"its session could not be built: {refused}") from None
-        # **No dose count is charged as mL** (the controller's ruling on Task 8's concern 1): its
-        # trials' rewards refuse until Task 11 (`_Unpaid`), before its run starts.
-        session.rig = _Unpaid(session.card)
+        if session.world is None and session.run_world is None:
+            raise _NoLane(NO_WORLD)
+        # **Its rewards are the kiosk's to charge** (`_Charged`, `charge`), to the lane its trial is
+        # bound to alone; and **its watch** asks who is at the kiosk each frame of its trials
+        # (`Watch`), keeping any hook its session was built with. Both before its run starts, which
+        # reads them.
+        session.rig = _Charged(self, animal, session.card)
+        watch = Watch(None, self.identity, self.panel, self.settings, self._ended,
+                      frame_period=session.spec.frame_period, also=session.each_frame_also)
+        session.each_frame_also = watch
         torn = None
         try:
             went = _assignment.carried(self.root, animal, held, task)
@@ -492,7 +675,7 @@ class Kiosk:
         except Exception as refused:  # noqa: BLE001 -- the run's own backstop refusals
             raise _NoLane(f"its run did not start: {refused}") from None
         lane = Lane(animal=animal, session=session, trials=trials, last_seen=at,
-                    boundary=boundary, assigned=_assignment.recorded(held))
+                    boundary=boundary, assigned=_assignment.recorded(held), watch=watch)
         return lane, {
             "animal": animal, "version": held.version, "task": held.task, "plan": held.plan,
             "approved_by": _actor_map(held.approved_by), "approved_at": held.approved_at,
@@ -506,25 +689,134 @@ class Kiosk:
         return self._issued
 
     def step(self) -> None:
-        """**One trial boundary** (the module docstring): the display refreshes once, identity is
-        read once, and a `seen` row is written when the confirmed animal changes. No trial runs:
-        lanes run from the plan's Tasks 8 and 10."""
+        """**One trial boundary, and at most one trial** (the module docstring; the plan's Task 10):
+        the display refreshes once and identity is read once; the session log gets a `seen` row
+        when who is at the kiosk changes -- the animal confirmed, what the camera saw, or its source
+        -- never one per boundary, an `unknown_face` row with a camera frame when an unknown face
+        arrives (`_unknown_face`), and an arrival with no lane asks for one (`open_lane`). While a
+        staff assertion holds, the camera is read too, its changes `seen` rows overriding nothing
+        (`_under_assertion`). Then **the trial is bound** (`bind`): exactly one animal confirmed,
+        that may work, with a running lane; and that lane's next trial runs (`turn`). Nothing else
+        binds a trial, and a lane switches only here, between trials."""
         if self.ended:
             raise RuntimeError(f"kiosk session {self.session_id} has ended; it takes no boundary")
         self.display.idle()
         reading = self.identity.latest()
         animal = _identity.confirmed(reading, self.settings.threshold)
-        seen = (animal, reading.seen)
-        if self._seen is None or self._seen[0] != animal or (
-                animal is None and self._seen[1] != reading.seen):
+        seen = (animal, reading.seen, reading.source)
+        last = self._seen
+        if last is None or last[0] != animal or last[2] != seen[2] or (
+                animal is None and last[1] != reading.seen):
             self._seen = seen
             at = self.wall()
             self.log.row("seen", at, animal=animal, seen=reading.seen,
                          confidence=reading.confidence, source=reading.source,
                          by=None if reading.by is None else _actor_map(reading.by))
+            if reading.seen == "unknown":
+                self._unknown_face(at)
             if animal is not None and animal not in self.lanes:
                 # An arrival with no lane asks for one (the module docstring).
                 self.open_lane(animal, at)
+        self._staff(reading)
+        binding = bind(reading, self)
+        if binding is not None:
+            self.turn(binding.animal, binding)
+
+    def ready(self) -> bool:
+        """**Whether the next boundary binds a trial** (`bind`, read now), so its service takes the
+        next pass at once rather than after a console's wait: trials run back to back, each paced
+        by the display (XC-637)."""
+        if self.ended:
+            return False
+        return bind(self.identity.latest(), self) is not None
+
+    def _staff(self, reading: _identity.Reading) -> None:
+        """**The staff's assertions, in the session log** (D17; the plan's Task 10): each change
+        `identity.Asserted.log` holds since the last boundary an `assertion` row; and while an
+        assertion holds, the camera read too (`_under_assertion`). An identity with no staff
+        source has neither."""
+        changes = getattr(self.identity, "log", None)
+        if changes is not None and len(changes) > self._assertions:
+            at = self.wall()
+            for change in changes[self._assertions:]:
+                self.log.row("assertion", at, what=change.what, animal=change.animal,
+                             by=_actor_map(change.by), mono=change.at)
+            self._assertions = len(changes)
+        camera = getattr(self.identity, "camera", None)
+        if reading.source == "staff_asserted" and camera is not None:
+            self._under_assertion(reading, camera())
+        else:
+            self._camera_seen = None
+            self._disagreed = None
+
+    def _under_assertion(self, asserted: _identity.Reading, reading: _identity.Reading) -> None:
+        """**The camera while a staff assertion holds** (the design §5.3): its answers are logged,
+        a `seen` row naming the assertion each time what it saw changes, and override nothing.
+        **When it confirms another animal than the one asserted** (the plan's Review Focus 4: an
+        assertion left on), a warning names both, on the console and as an `assertion` row, once
+        per spell: the spell ends when the camera sees nobody, confirms the animal asserted or
+        confirms a third, or the assertion changes; a reading it is unsure of ends none."""
+        animal = _identity.confirmed(reading, self.settings.threshold)
+        seen = (animal, reading.seen)
+        if self._camera_seen != seen:
+            self._camera_seen = seen
+            self.log.row("seen", self.wall(), animal=animal, seen=reading.seen,
+                         confidence=reading.confidence, source=reading.source, by=None,
+                         asserted=asserted.animal)
+        if animal is None:
+            if reading.seen == "nobody":
+                self._disagreed = None
+            return
+        if animal == asserted.animal:
+            self._disagreed = None
+            return
+        spell = self._disagreed
+        if spell is not None and spell[0] is asserted and spell[1] == animal:
+            return
+        self._disagreed = (asserted, animal)
+        by = asserted.by
+        at = self.wall()
+        self.log.row("assertion", at, what="camera_disagrees", animal=asserted.animal,
+                     by=_actor_map(by), camera=animal)
+        self._warn(f"{by} asserts {asserted.animal} is at the kiosk, and the camera confirms "
+                   f"{animal}: trials and doses go to {asserted.animal} while the assertion "
+                   f"holds; end it if {asserted.animal} is not there")
+
+    def _unknown_face(self, at: float) -> None:
+        """**An unknown face between trials** (the design §5.3): an `unknown_face` row, with the
+        camera's frame kept in `<sid>/kiosk/faces/` while the session's frames are within their
+        bounds (`Settings.frames` frames and `Settings.frame_bytes` bytes); past them, rows without
+        frames, saying so, and one warning for the session."""
+        settings = self.settings
+        frame = self.identity.frame()
+        kept = why = None
+        if frame is None:
+            why = "the camera gave no frame"
+        elif (self._frames >= settings.frames
+              or self._frame_bytes + len(frame) > settings.frame_bytes):
+            why = (f"the session's unknown-face frames are at their bounds ({settings.frames} "
+                   f"frames, {settings.frame_bytes} bytes)")
+            if not self._frames_warned:
+                self._frames_warned = True
+                self._warn(f"kiosk session {self.session_id} keeps no more unknown-face frames: "
+                           f"{why}; unknown faces are still logged, without a frame")
+        else:
+            self._frames += 1
+            self._frame_bytes += len(frame)
+            folder = self.directory / FACES
+            folder.mkdir(exist_ok=True)
+            name = f"face-{self._frames:04d}.{'pgm' if frame.startswith(b'P5') else 'bin'}"
+            with (folder / name).open("xb") as handle:
+                handle.write(frame)
+            kept = f"{FACES}/{name}"
+        self.log.row("unknown_face", at, frame=kept, bytes=None if frame is None else len(frame),
+                     why=why)
+
+    def _warn(self, sentence: str) -> None:
+        """A warning on the console, through its service (`LaneParts.warn`); a kiosk given no parts
+        has its session log alone."""
+        if self.parts is not None:
+            self.parts.warn(sentence)
 
     def route(self, command: _link.ToLane) -> None:
         """**A command for one animal's lane** (the module docstring; the plan's Task 9, items 4 and
@@ -633,25 +925,72 @@ class Kiosk:
                      version=held["version"], was=runs["version"], fields=changed,
                      applies="next_trial" if live else "next_session")
 
-    def turn(self, animal: str) -> bool:
+    def turn(self, animal: str, binding: Binding | None = None) -> bool:
         """**One pass of `animal`'s lane's run** (the module docstring): whether it took one. A lane
-        paused or stopped, or none, takes none. A run that ends at its pass -- its own scheduled stop,
-        its plan or its trials done -- stops the lane, saying why; one that raises -- a fault, a
-        reward refused (`Unconverted`) -- stops it too, and the exception goes on."""
+        paused or stopped, or none, takes none. **Its trial is bound to `binding`** (`bind`; `step`
+        gives it): the lane's watch watches for it (`Watch`), a reward is charged to it alone
+        (`charge`), and the trial's row says who it was bound to and how (`identity_source`, and
+        `asserted_by` for a staff assertion); a pass with none binds nothing, and a reward in it is
+        refused. A trial it runs is the lane's `count` unless it ended `animal_changed`, which
+        counts for neither animal and is a `swap` row naming both. A run that ends at its pass --
+        its own scheduled stop, its plan or its trials done -- stops the lane, saying why; one that
+        raises -- a fault, a reward refused (`Unconverted`, `Unbound`) -- stops it too, and the
+        exception goes on."""
         if self.ended:
             raise RuntimeError(f"kiosk session {self.session_id} has ended; no lane takes a turn")
+        if binding is not None and binding.animal != animal:
+            raise ValueError(f"a trial bound to {binding.animal} cannot be {animal}'s")
         lane = self.lanes.get(animal)
         if lane is None or lane.state != RUNNING:
             return False
+        session, watch = lane.session, lane.watch
+        session.trial_identity = {
+            "identity_source": None if binding is None else binding.source,
+            "asserted_by": None if binding is None or binding.by is None
+            else _actor_map(binding.by)}
+        issued = self._issued
+        self.bound = binding
+        watch.arm(binding)
         try:
             lane.boundary = lane.trials.send(Turn.RUN)
         except StopIteration:
-            self._stopped(lane, self.wall(), None, lane.session.stopped_because)
+            self._stopped(lane, self.wall(), None, session.stopped_because)
         except BaseException as fault:
-            self._stopped(lane, self.wall(), None, lane.session.stopped_because
+            self._stopped(lane, self.wall(), None, session.stopped_because
                           or f"{type(fault).__name__}: {fault}")
             raise
+        else:
+            if self._issued != issued:
+                lane.last_index = self._issued
+                if watch.to is not None:
+                    self.log.row("swap", self.wall(), animal=animal, to=watch.to,
+                                 index=self._issued)
+                else:
+                    lane.count += 1
+        finally:
+            self.bound = None
+            watch.arm(None)
         return True
+
+    def charge(self, binding: Binding | None, ref: str) -> float:
+        """**The only path to a dose** (the design §5.3; the PI's welfare approval of 2026-12-06,
+        items 10 and 11): the reward `ref` of the trial in flight, charged to the lane that trial is
+        bound to and no other, through that lane's own `Welfare.deliver`, its own ceiling, the mL a
+        dose is from the pump's calibration record. **Refused** (`Unbound`), nothing given or
+        charged: no binding, one that is not the trial in flight's, or one whose lane is gone or not
+        running. **Until a dose turns into mL** (the plan's Task 11; the controller's ruling on Task
+        8's concern 1) every charge is refused (`Unconverted`) before `Welfare.deliver`: a dose
+        count is never charged as mL.
+
+        Welfare-critical (`docs/design/architecture.md`): it is how a reward reaches fluid."""
+        if self.ended:
+            raise RuntimeError(f"kiosk session {self.session_id} has ended; it charges nothing")
+        lane = None if binding is None else self.lanes.get(binding.animal)
+        if binding is None or binding is not self.bound or lane is None or lane.state != RUNNING:
+            raise Unbound(f"{ref!r} is refused: a reward is charged only to the animal the trial in "
+                          f"flight is bound to, and {binding!r} is not that trial's binding; no "
+                          f"reward was given and nothing was charged")
+        raise Unconverted(f"{ref!r} for {binding.animal}: {UNCONVERTED}")
 
     def _stopped(self, lane: Lane, at: float, by: Actor | None, why: str) -> None:
         """The lane stopped for the session, with its row: who stopped it, if a person did, and why."""
@@ -671,9 +1010,15 @@ class Kiosk:
                           f"drinking it, never to an animal it names; {UNCONVERTED}")
 
     def end(self, by: Actor) -> None:
-        """**Write `closed`**, with who ended it, once. The service tells the box."""
+        """**Write `closed`**, with who ended it, once. The service tells the box. **A staff
+        assertion ends with it** (the plan's Call 9): enrollment is turned off, which ends the
+        assertion, each an `assertion` row, so none outlives the session."""
         if self.ended:
             raise RuntimeError(f"kiosk session {self.session_id} has already ended")
+        enroll = getattr(self.identity, "enroll", None)
+        if enroll is not None:
+            enroll(False, by)
+            self._staff(self.identity.latest())
         self.log.row("closed", self.wall(), by=_actor_map(by))
         self.ended = True
 
@@ -732,6 +1077,7 @@ def _doses(bounds, bounds_path: Path) -> dict:
     return rewards
 
 
-__all__ = ["DOSES", "Inbox", "KINDS", "LAB_ZONE", "Kiosk", "Lane", "LaneParts", "PAUSED", "RUNNING",
-           "SEEN_DRINKING", "SESSION_LOG", "STOPPED", "SessionLog", "Settings", "UNATTRIBUTED",
-           "UNCONVERTED", "Unconverted", "lab_day", "received"]
+__all__ = ["Binding", "DOSES", "FACES", "Inbox", "KINDS", "LAB_ZONE", "Kiosk", "Lane", "LaneParts",
+           "NO_WORLD", "PAUSED", "RUNNING", "SEEN_DRINKING", "SESSION_LOG", "STOPPED", "SessionLog",
+           "Settings", "UNATTRIBUTED", "UNCONVERTED", "Unbound", "Unconverted", "Watch", "bind",
+           "lab_day", "received"]

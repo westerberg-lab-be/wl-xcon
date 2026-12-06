@@ -26,9 +26,10 @@ and §5.9's items 4, 5 and 6, the PI's welfare review in the UI of 2026-12-06):
 - **XC-639: a plain lane's run length is its assignment's `trials`**, a console setting, its default
   an engineering default.
 
-Lanes are turned one pass at a time with `Kiosk.turn`, as the plan's Task 10 will turn the lane of the
-animal bound at each boundary; until then `Kiosk.step` runs no trial. Each lane plays a scripted
-world (`run.Scripted`), on the simulated cage (`tests/_cage.py`).
+Lanes are turned one pass at a time with `Kiosk.turn`, binding no one, as `Kiosk.step` turns the lane
+of the animal bound at each boundary (the plan's Task 10, `tests/test_kiosk_binding.py`); so most of
+these tests open their lanes with nobody at the screen. Each lane plays a scripted world
+(`run.Scripted`), on the simulated cage (`tests/_cage.py`).
 """
 
 from __future__ import annotations
@@ -97,12 +98,13 @@ def _cage_of(tmp_path, script, touches=None, animals=None):
 
 
 def _both(tmp_path, touches=None, animals=None):
-    """Both animals' lanes open: ab01 at 5 s, cd02 at 10 s, ab01 back at 15 s."""
-    cage, service, hooks = _cage_of(
-        tmp_path, [_cage.arrive(5.0, "ab01"), _cage.swap(10.0, "cd02"),
-                   _cage.swap(15.0, "ab01")], touches, animals)
-    for at in (5.0, 10.0, 15.0):
-        _at(service, cage, at)
+    """Both animals' lanes open, ab01's at 5 s and cd02's at 10 s, with nobody at the screen: since
+    the kiosk plan's Task 10 a boundary runs the trial of the animal there, and these tests turn
+    each lane by hand (`Kiosk.turn`), binding no one."""
+    cage, service, hooks = _cage_of(tmp_path, [], touches, animals)
+    for animal, at in (("ab01", 5.0), ("cd02", 10.0)):
+        cage.clock.advance(max(0.0, at - cage.clock()))
+        assert service.kiosk.open_lane(animal, cage.clock.wall()) is not None
     assert sorted(service.kiosk.lanes) == ["ab01", "cd02"]
     return cage, service, hooks
 
@@ -308,15 +310,17 @@ def test_a_lane_command_crosses_the_wire_whole():
 
 
 def test_a_paused_lane_gets_no_trials_and_its_arrivals_are_logged(tmp_path):
-    """Paused, ab01's lane takes no turn and runs no trial, while its comings and goings are still
-    `seen` rows and cd02's lane runs on; resumed, it runs again. A pause of a paused lane, or a
-    resume of a running one, is refused."""
+    """Paused, ab01's lane takes no turn and runs no trial, its arrivals binding none (the kiosk
+    plan's Task 10), while its comings and goings are still `seen` rows and cd02's lane runs on;
+    resumed, it runs again. A pause of a paused lane, or a resume of a running one, is refused."""
     cage, service, _ = _cage_of(tmp_path, [_cage.arrive(5.0, "ab01"), _cage.swap(10.0, "cd02"),
                                            _cage.swap(15.0, "ab01"), _cage.swap(20.0, "cd02"),
                                            _cage.swap(25.0, "ab01")])
     _at(service, cage, 5.0)
     _at(service, cage, 10.0)
     a, b = service.kiosk.lanes["ab01"], service.kiosk.lanes["cd02"]
+    ran, others = len(_starts(a)), len(_starts(b))
+    assert (ran, others) == (1, 1), "each arrival's boundary ran its animal's trial"
 
     _step(service, _to("ab01", link.Pause(by=BY)))
     assert a.state == "paused"
@@ -331,14 +335,15 @@ def test_a_paused_lane_gets_no_trials_and_its_arrivals_are_logged(tmp_path):
     _at(service, cage, 25.0)
     assert service.kiosk.turn("ab01") is False
 
-    assert _starts(a) == [] and len(_starts(b)) == 1
+    assert len(_starts(a)) == ran and len(_starts(b)) > others + 1
     assert len(_rows(cage, "seen", "ab01")) == 3
     _step(service, _to("ab01", link.Resume(by=BY)))
     assert a.state == "running"
     (resumed,) = _rows(cage, "lane_resumed")
     assert resumed["animal"] == "ab01"
+    assert len(_starts(a)) == ran + 1, "resumed, its animal at the screen runs at that boundary"
     assert service.kiosk.turn("ab01") is True
-    assert len(_starts(a)) == 1
+    assert len(_starts(a)) == ran + 2
     assert a.session.paused_at is None and b.session.paused_at is None
 
 
@@ -369,7 +374,7 @@ def test_a_stopped_lane_stays_stopped_for_the_session(tmp_path):
     _at(service, cage, 15.0)
     assert service.kiosk.lanes["ab01"] is a and a.state == "stopped"
     assert service.kiosk.turn("ab01") is False
-    assert len(_starts(a)) == 1
+    assert len(_starts(a)) == 2, "its arrival's trial and the one turned by hand, none after"
     assert [row["animal"] for row in _rows(cage, "lane_opened")] == ["ab01", "cd02"]
     assert service.kiosk.turn("cd02") is True
     assert service.kiosk.lanes["cd02"].state == "running"
@@ -500,21 +505,23 @@ def test_who_receives_a_manual_reward_is_who_was_seen_drinking_it_or_nobody():
 
 
 def test_a_lanes_trial_reward_is_refused_until_a_dose_turns_into_ml(tmp_path):
-    """A correct touch in a lane commands its reward, a whole number of doses; until a dose turns
-    into mL (Task 11) the reward raises `kiosk.Unconverted` before `Welfare.deliver`: nothing is
-    given or charged, the lane's run ends on it as a fault, and the lane stops, saying why."""
-    cage, service, _ = _both(tmp_path, touches={"ab01": "target"})
-    a = service.kiosk.lanes["ab01"]
+    """A correct touch in a lane commands its reward, a whole number of doses, charged to the animal
+    the trial is bound to (the kiosk plan's Task 10, `Kiosk.charge`); until a dose turns into mL
+    (Task 11) the charge raises `kiosk.Unconverted` before `Welfare.deliver`: nothing is given or
+    charged, the lane's run ends on it as a fault, and the lane stops, saying why."""
+    cage, service, _ = _cage_of(tmp_path, [_cage.arrive(5.0, "ab01")], touches={"ab01": "target"})
 
     with pytest.raises(kiosk.Unconverted):
-        service.kiosk.turn("ab01")
+        _at(service, cage, 5.0)
 
+    a = service.kiosk.lanes["ab01"]
     assert cage.pump.delivered == [] and a.session.welfare.commanded == 0.0
     assert a.state == "stopped"
     (stopped,) = _rows(cage, "lane_stopped")
     assert "Unconverted" in stopped["why"] and stopped["by"] is None
     (_, end) = _runs(a.session.directory)
     assert end["stop_kind"] == "fault"
+    assert service.kiosk.open_lane("cd02", cage.clock.wall()) is not None
     assert service.kiosk.turn("cd02") and service.kiosk.lanes["cd02"].state == "running"
 
 

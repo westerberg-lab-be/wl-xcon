@@ -626,6 +626,7 @@ class SessionRecord:
         calibration=None,
         trial_kind: str | None = None,
         stepped: bool | None = None,
+        identity: dict | None = None,
     ) -> list[dict]:
         """One trial's record, flushed before returning.
 
@@ -700,8 +701,12 @@ class SessionRecord:
         null in one declaring none, its `structure` the structure it played; `stepped`, whether its
         outcome counted on its block's staircase, a success or a failure on a trial whose value the
         staircase gave -- false where it moved nothing on it (a special trial, a value a person
-        held, an outcome that is neither, a frozen trial), null where no staircase runs. **Returns the line's `stimuli`**, so the session can say on the changes feed
-        that one could not be resolved (`taskd`, once a run).
+        held, an outcome that is neither, a frozen trial), null where no staircase runs. **And, for a kiosk lane's trial, who it was bound to** (`identity`,
+        the kiosk plan's Task 10; the PI's welfare approval of 2026-12-06, item 10): its
+        `identity_source`, `camera` or `staff_asserted`, and `asserted_by`, who asserted it, each null
+        for a pass the kiosk bound to no one; a session that is no lane gives none, and its lines
+        carry neither key. **Returns the line's `stimuli`**, so the session can say on the changes
+        feed that one could not be resolved (`taskd`, once a run).
         """
         stimuli = _stimuli(placed, params, object_windows, calibration)
         if self._trials is None:
@@ -746,6 +751,7 @@ class SessionRecord:
                     # realized". The start row's `color_sets[name].realized` keeps its name.
                     "color_realized": color_realized,
                     "stimuli": stimuli,
+                    **({} if identity is None else identity),
                 },
                 sort_keys=True,
                 default=_written,

@@ -978,9 +978,15 @@ class Service:
         mark, take every command waiting, publish one frame -- and then run a run
         accepted in this pass, finishing an `EndSession` that arrived during it. Each pass first
         starts a new reading of the host clock when one is due, on a thread of its own
-        (`_refresh_host_clock`)."""
+        (`_refresh_host_clock`).
+
+        **A kiosk serving trials does not wait** (XC-637; the kiosk plan's Task 10): while its next
+        boundary binds a trial (`kiosk.Kiosk.ready`), the pass drains the link without waiting, and
+        its trials run back to back, each paced by the display as a run's are; an idle kiosk waits
+        for a console as the service does."""
         self._refresh_host_clock()
-        mark = self.link.idle(HOUSEKEEPING_S)
+        serving = self.kiosk is not None and self.kiosk.ready()
+        mark = self.link.idle(0.0 if serving else HOUSEKEEPING_S)
         if mark:
             self._mark(mark)
         for command in self.link.drain():
