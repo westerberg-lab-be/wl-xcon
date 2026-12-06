@@ -10,6 +10,9 @@ sibling repositories ("Send all now"). They come from the engine spec
 This file did not exist before 2026-10-11; wl-xtasks had been asked nothing in writing except the earlier
 citation convention (XC-293, done by wl-xtasks in `ffeb62f`, 2026-10-08, and not re-asked).
 
+**A third, opened 2026-12-06 and not yet delivered: a code for `RESPONSE_TOUCH`** (the kiosk plan's Call 10), the
+section after the build F codes. It goes with the kiosk's other cross-repo asks (the kiosk plan's Task 20).
+
 **Read against** wl-xtasks `main` at `ffeb62f` (its `wl.yaml`: `lifecycle: scaffolded`, "The repository holds no
 code yet"; `task-event-vocabulary` published with stability `planned`). That is wl-xtasks' own state as its
 2026-10-11 handover read it, not rechecked here.
@@ -138,6 +141,44 @@ framing. No codes for the XC-288 training records, which are not strobed. No rev
 XC-289) are **not** to be allocated yet.
 **Blocks** wl-xcon build F (the stimulus codes) and build K (the anchor). Neither is the next build; C comes first.
 Backlog XC-330.
+
+---
+
+# OPEN — a code for RESPONSE_TOUCH
+
+*The kiosk plan's Task 2, 2026-12-06* ([`superpowers/plans/2026-12-06-kiosk-several-animals.md`](superpowers/plans/2026-12-06-kiosk-several-animals.md),
+its Call 10; the kiosk design [`superpowers/specs/2026-12-06-kiosk-several-animals-design.md`](superpowers/specs/2026-12-06-kiosk-several-animals-design.md)
+§5.4). Not yet delivered.
+
+## The ask
+
+Allocate one code, **`RESPONSE_TOUCH`**: the kiosk strobes it each time a task's `Touched(window)` guard decides on a
+touch, once per contact (a finger that rests on the panel strobes once; `wl_xcon/touch.py`, `World`). A touch has no
+hardware line, so this code is its only route to the recording clock (S2 §5.1's Response row:
+[`superpowers/specs/2026-08-31-S2-event-vocabulary-design.md`](superpowers/specs/2026-08-31-S2-event-vocabulary-design.md)).
+S2 §5.1 lists it with `RESPONSE_JOYSTICK` and `RESPONSE_LEVER` among the lab-wide `TaskEvent`s, 256-4095, whose
+numbering ADR-0007 gives to wl-xtasks. wl-xcon asks only for `RESPONSE_TOUCH`; whether its two neighbours are
+allocated in the same commit is wl-xtasks' to say.
+
+## What wl-xcon does meanwhile
+
+- **It writes no number.** The name is in `codes.FRAMEWORK_EVENTS` (the events the framework strobes itself), and
+  `codes.UNNUMBERED` points to this section. Neither `tasks/allocation.py` nor the provisional allocation gives it a
+  code, and a test holds it there (`tests/test_allocation_codes.py`).
+- **The strobe refuses until an allocation gives it.** `touch.response_touch(card, allocation)` looks the code up by
+  name and refuses (`touch.NotAllocated`), naming this ask. `service.KIOSK_CODES` names it as what a kiosk's
+  allocation must give. A kiosk's open is to check that list and refuse without it (the kiosk plan's Task 7, not
+  built on 2026-12-06).
+- **How a touch is timed does not rest on this code alone.** Each touch keeps its kernel stamp on `CLOCK_MONOTONIC`, and
+  each word's monotonic send instant is logged beside its anchored stamp (`words.jsonl`'s `mono`; agreed with
+  wl-touchtrain on 2026-12-06). So a fit over every strobe in a session places touches on the recorder's clock, and the
+  code also checks that fit (wl-touchtrain's interface note §6, branch `kiosk-design` at `f80f1b9`).
+
+## Not asked
+
+No renumbering. No range outside 256-4095 unless wl-xtasks places it elsewhere and says why. No codes for the
+kiosk's other new outcomes (`animal_changed`, `left`): the kiosk plan makes them `Outcome`s marked by wl-preproc's
+`TRIAL_ABORT` (its Call 4), not new `TaskEvent`s. Backlog XC-629.
 
 ---
 

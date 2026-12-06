@@ -144,6 +144,9 @@ RETURNS: dict[str, str] = {
     # The kiosk plan's Task 1: who is at the kiosk's screen (`Simulated`, `Keys`, `Absent`,
     # `Asserted`, `Group`, `confirmed`). Its tests need nothing outside the process.
     "identity": "None",
+    # The kiosk plan's Task 2: touch as a world (`Simulated`, `Absent`, `Evdev`, `parse`,
+    # `OnPanel`, `World`, `response_touch`). Its tests fake the device; nothing outside the process.
+    "touch": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,

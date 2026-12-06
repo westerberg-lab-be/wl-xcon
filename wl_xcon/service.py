@@ -153,6 +153,12 @@ HOST_CLOCK_EVERY_S = 60.0
 #: start and end (the b3a-1 plan, decision 12).
 FRAMEWORK_CODES = ("HEAD_FIXED", "HEAD_RELEASED", "PARAM_CHANGED", "RUN_START", "RUN_END")
 
+#: **The framework events a kiosk session strobes beyond `FRAMEWORK_CODES`, which its allocation
+#: must give** (the kiosk design §5.4; its plan's Task 2): a touch a guard decided on. Checked at
+#: a kiosk's open (the kiosk plan's Task 7), refused there naming the ask while no allocation gives
+#: it (`codes.UNNUMBERED`); a rig session never strobes it and is never asked for it.
+KIOSK_CODES = ("RESPONSE_TOUCH",)
+
 #: **The four bounds of a real sync box's exchanges** (XC-460; the sync box client's design §5):
 #: each as `(flag, args name, syncbox.Http's keyword, default, unit)`. Each default is an
 #: engineering default and unmeasured, said so on `wlx taskd`'s startup lines; none is a timing

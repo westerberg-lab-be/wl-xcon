@@ -12,6 +12,11 @@ sections below keep their headings as sent. **And one from the pop-out search, o
 **answered 2026-11-14** (wl-preproc's session, by message): accepted, with one rename, the trial line's `realized` now
 `color_realized`. **And one from demo mode, opened and answered 2026-11-14**, the last section.
 
+**Told, not asked, written 2026-12-06 and not yet delivered (the kiosk plan's Task 2):** a framework event named
+`RESPONSE_TOUCH`, its number asked of wl-xtasks, and a new key in every `words.jsonl` word row, `mono`, each word's
+send instant on the host's `CLOCK_MONOTONIC`. It goes with the kiosk's other asks (the kiosk plan's Task 20). The last
+section of this file.
+
 **Told, not asked (XC-475, 2026-12-03):** a new warning code, `pool-swaps-at-two-objects`, a value in `warnings.jsonl`'s `code`, not a shape. The last section of this file.
 
 **Told before the change, at wl-preproc's request (XC-565, built 2026-12-01):** a ring (`Annulus`) and a `Bar` drawn in a color set's light now write `light_xy` and `light_xyz_cd_m2`, where both were null; built on branch `ring-light-stranded`. Its reader already names this null case, and only its words go stale. Its section is headed "TOLD BEFORE THE CHANGE", third from the end.
@@ -1797,3 +1802,35 @@ build C7, in a file of its own, so the word log's reader never changes (our XC-3
   no right answer. A warning in every session kind, never a refusal (the PI, 2026-12-03, "Check the actual settings,
   warn"), accepted at a run's start (`how` `start`) or by whoever made the change that brought it about (`how` `set`).
   Its `detail` names the block, its conditions, the settings that gave two objects and the pairings.
+
+---
+
+# TOLD, NOT ASKED — `RESPONSE_TOUCH`, and each word's `mono` in `words.jsonl` (the kiosk plan's Task 2, 2026-12-06)
+
+> Nothing is asked. Written 2026-12-06 and not yet delivered: it goes with the kiosk's asks (the kiosk plan's Task 20,
+> [`superpowers/plans/2026-12-06-kiosk-several-animals.md`](superpowers/plans/2026-12-06-kiosk-several-animals.md)).
+> The kiosk design is [`superpowers/specs/2026-12-06-kiosk-several-animals-design.md`](superpowers/specs/2026-12-06-kiosk-several-animals-design.md)
+> §5.4 and §5.4a.
+
+- **`RESPONSE_TOUCH`**, a new framework event (`codes.FRAMEWORK_EVENTS`). A kiosk strobes it each time a task's
+  `Touched(window)` guard decides on a touch, once per contact. It is a `TaskEvent` (S2 §5.1), so **its number is
+  asked of wl-xtasks**, not of you (ADR-0007; our `pending-wl-xtasks-amendments.md`, "OPEN — a code for
+  RESPONSE_TOUCH"). No number exists yet, and no session strobes it until one does: the strobe refuses without one
+  (`touch.response_touch`). It rides your existing framing, like every `TaskEvent`.
+- **`mono` in every word row of `xcon/words.jsonl`.** A word row is now `{"at": float, "mono": float, "n": int,
+  "process": int, "word": int}`, keys sorted. The overflow row is unchanged and has no `mono`.
+  - `mono` is the host's `CLOCK_MONOTONIC` in seconds, read in the same emit just after `at`, both after the card's
+    emit returned, so after the strobe and on the same side of it for every word. Like `at`, **no accuracy is stated
+    for it**: its offset from the strobe edge is unmeasured.
+  - It is on every session's words, rig and demo included, not only a kiosk's. On a rig nothing else is stamped on
+    that clock, and you may ignore it.
+  - **Why it is there.** A kiosk's touch panel stamps each touch in the kernel on `CLOCK_MONOTONIC`. wl-xcon sets that
+    clock on the device (`EVIOCSCLOCKID`), as agreed with wl-touchtrain on 2026-12-06 (its interface note §6, branch
+    `kiosk-design` at `f80f1b9`). On a kiosk, a linear fit of the recorder's strobe stamps against `mono`, over every
+    strobe of a session, maps that clock onto the recorder's. Each touch is then placed from its own kernel stamp, and
+    `RESPONSE_TOUCH`'s strobe checks the fit.
+  - **No record writes a decided touch's own kernel stamp yet.** The world keeps the touch each strobe was for
+    (`touch.World.decided`), but no kiosk record row carries it (our XC-632). Until one does, a kiosk's touch is timed by
+    its `RESPONSE_TOUCH` strobe alone. The row's shape will be told before it is written.
+  - `mono` is not `clock.jsonl`'s `host`, which is `time.time()`. A process's `mono` values have no meaning across a
+    reboot.

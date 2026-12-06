@@ -257,16 +257,21 @@ def test_a_task_strobing_its_own_allocated_code_is_not_warned():
 
 def test_every_code_the_framework_strobes_itself_is_warned():
     """XC-382: the framework's codes are read from one list, `codes.FRAMEWORK_EVENTS`, and every
-    one the reference allocation gives is warned."""
+    one the reference allocation gives is warned. **It gives all but those whose number is asked
+    for** (`codes.UNNUMBERED`: `RESPONSE_TOUCH`, asked of wl-xtasks by the kiosk plan's Call 10),
+    and it gives none of those."""
     from tasks.allocation import ALLOCATION
-    from wl_xcon.codes import FRAMEWORK_EVENTS
+    from wl_xcon.codes import FRAMEWORK_EVENTS, UNNUMBERED
 
-    assert FRAMEWORK_EVENTS and set(FRAMEWORK_EVENTS) <= set(ALLOCATION.task_events.values())
+    given = set(ALLOCATION.task_events.values())
+    assert FRAMEWORK_EVENTS and set(FRAMEWORK_EVENTS) - given == set(UNNUMBERED)
     for name in FRAMEWORK_EVENTS:
+        if name in UNNUMBERED:
+            continue
         code = ALLOCATION.code_for(name)
         found = _framework_warnings(_marking(code))
         assert len(found) == 2 and f"gives {name!r}" in found[0].detail, name
-        # True of each of the ten (the review's m2): no row carries RUN_START, RUN_END,
+        # True of each one given (the review's m2): no row carries RUN_START, RUN_END,
         # HEAD_FIXED or SESSION_RESUMED today, so the sentence claims no row it leaves untimed.
         assert f"read the task's strobe as the framework's own {name}," in found[0].detail
         assert f"would leave any row carrying {code} untimed" in found[0].detail

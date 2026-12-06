@@ -28,9 +28,11 @@ TASK_SPECIFIC = range(4096, 32768)
 #: **The events the framework strobes itself, by the names it looks their codes up by**
 #: (`Allocation.code_for`, `taskd.Session._code`; XC-382), and the one list of them:
 #: head-fixation and its release, a setting applied live, a pause and its resume, an
-#: operator's mark, a manual reward, a run's start and end, and a stranded session resumed.
+#: operator's mark, a manual reward, a run's start and end, a stranded session resumed, and
+#: a kiosk's touch that a guard decided on (`RESPONSE_TOUCH`, `touch.response_touch`).
 #: **Names, not numbers**: the allocation numbers them (`tasks/allocation.py` today, 4128 to
-#: 4137, provisionally; wl-xtasks owns the final numbering). wl-preproc's frozen codec
+#: 4137, provisionally; wl-xtasks owns the final numbering). **`RESPONSE_TOUCH` has no number
+#: anywhere yet** (`UNNUMBERED`, below). wl-preproc's frozen codec
 #: (`wl_preproc/contracts/events.py`, read 2026-11-07) declares none of them by those numbers.
 #: It declares three values beside them: `Escape.RUN_START` (0x8006) and `Marker.RUN_END` (4),
 #: which the framework strobes beside the allocation's `RUN_START` and `RUN_END`
@@ -44,8 +46,21 @@ TASK_SPECIFIC = range(4096, 32768)
 #: list to the names it looks up.
 FRAMEWORK_EVENTS = (
     "HEAD_FIXED", "HEAD_RELEASED", "PARAM_CHANGED", "PAUSE", "RESUME", "OPERATOR_MARK",
-    "MANUAL_REWARD", "RUN_START", "RUN_END", "SESSION_RESUMED",
+    "MANUAL_REWARD", "RUN_START", "RUN_END", "SESSION_RESUMED", "RESPONSE_TOUCH",
 )
+
+#: **Framework events named here whose number is asked for and not given**, each with where the
+#: ask is. `RESPONSE_TOUCH` is a `TaskEvent` in S2 §5.1's vocabulary (its Response row: "Touch
+#: has no hardware line, so a code is its only route to the recording clock"), and ADR-0007 gives
+#: `TaskEvent` numbering to wl-xtasks, so the kiosk plan's Call 10 asks wl-xtasks for it and
+#: writes no number here, nor in `tasks/allocation.py`. Until an allocation gives it,
+#: `touch.response_touch` refuses, naming this ask; a kiosk's open is to refuse too
+#: (`service.KIOSK_CODES`, checked there by the kiosk plan's Task 7, not built on 2026-12-06).
+#: A name leaves this table in the commit that loads its number (XC-629).
+UNNUMBERED = {
+    "RESPONSE_TOUCH": "docs/pending-wl-xtasks-amendments.md, its section 'OPEN — a code for "
+                      "RESPONSE_TOUCH' (2026-12-06; backlog XC-629)",
+}
 
 
 @dataclass(frozen=True, slots=True)
