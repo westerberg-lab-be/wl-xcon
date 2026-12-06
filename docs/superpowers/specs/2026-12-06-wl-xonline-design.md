@@ -1,6 +1,6 @@
 # wl-xonline: each task's live analyses during a session (design, 2026-12-06)
 
-Status: **draft, awaiting the PI's approval** (builder check done, his answer and the calls folded in). A new lab package, chosen by the PI on 2026-12-06 ("A separate
+Status: **approved by the PI, 2026-12-06** ("Approve and create the repo", in the UI): its repository westerberg-lab-be/wl-xonline is created and registered when its plan's first task starts. A new lab package, chosen by the PI on 2026-12-06 ("A separate
 online repo", named "wl-xonline"). It sits beside:
 - wl-xeval, the offline base analyses (`2026-12-06-base-analyses-design.md`);
 - the integration gate (`2026-12-06-integration-gate-design.md`), whose check 10 needs this package;
