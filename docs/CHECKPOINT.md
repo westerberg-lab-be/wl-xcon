@@ -144,7 +144,8 @@ is settled from his stated principles and told to him in one line; every merge w
   no:cacheprovider -n auto` (a `wl-preproc` checkout or link at the root, at `d8fe06b` or later, and a `wl-xtasks`
   one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **6717 passed on
   `main`**; none skipped.
-- **CI**: each push sweeps the changed modules with mutants (`tools/mutation_gate.py`), the nightly all, in 36 shards,
+- **CI**: each push sweeps the changed modules with mutants (`tools/mutation_gate.py`; only that push's own change, against the
+  branch tip before it, or the merge-base with `main` on a first or forced push; the branch's whole range is swept once by hand before its merge), the nightly all, in 36 shards,
   12 at once (the PI, 2026-12-06: the org's 20-job limit was starved; a push cancels its branch's older run, a sweep is never cancelled), skipping a night when a full sweep (the nightly's or a branch's hand dispatch) has already passed the same
   *tree* of `main` with the same wl-preproc and wl-xtasks heads (`nightly-plan`, found through the Actions API by
   `tools/sweep_passed.py`; a merge equal to the swept branch tip counts, one after `main` moved on does not).

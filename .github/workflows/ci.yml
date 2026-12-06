@@ -310,11 +310,25 @@ jobs:
           WLX_REQUIRE_PREPROC: "1"
           WLX_REQUIRE_XTASKS: "1"
           WLX_REQUIRE_DISPLAY: protocol
+        # **A push sweeps only its own change** (the PI, 2026-12-06: "Pushes sweep only their
+        # own change"). The base is the push's `github.event.before`, the branch's tip before
+        # this push, so a push of three commits selects the three commits' files, not the whole
+        # branch's range since `main`; and `--changed-only` diffs `base...HEAD`, from the
+        # merge-base of the two, so a force push whose `before` is still in the repository
+        # but no longer an ancestor diffs from where the histories parted. That was already
+        # how this step read before 2026-12-06; the comment and `tests/test_mutation_gate.py`
+        # now say so. The escalations are the gate's own, untouched here (a deleted test, a
+        # file under neither RETURNS nor EXEMPT, the undeclared-module refusal); a GLOBAL
+        # path and `tasks/` do not escalate on a push, as above. What a push does not
+        # re-check, the branch's one full sweep before its merge (a `workflow_dispatch`,
+        # which `nightly-plan` then remembers by tree) and the nightly catch. A pull
+        # request compares with its base branch, as before.
         # A new branch's first push carries an all-zero `before`, and a force-push can
         # carry one that is no longer in history. The gate cannot diff against either
         # and, rightly, will not guess: it sweeps everything, in one job, for hours.
-        # So hand it `origin/main` instead -- what the branch will be merged into --
-        # and let it diff for real (2026-09-27).
+        # So hand it `origin/main` instead -- what the branch will be merged into; the
+        # gate's `...` diff then starts at the merge-base with it -- and let it diff for
+        # real (2026-09-27).
         run: |
           if [ -n "${{ github.base_ref }}" ]; then
             base="origin/${{ github.base_ref }}"

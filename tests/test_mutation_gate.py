@@ -1160,3 +1160,78 @@ def test_a_selected_module_with_no_functions_fails_every_shard(
         )
         assert gate.main() == 1, k
         assert "NO FUNCTIONS TO MUTATE: hollow" in capsys.readouterr().out
+
+
+# --- What a push is compared with (the PI, 2026-12-06: "Pushes sweep only their own change") -------
+
+
+def _push_step_base(tmp_path, *, before: str, base_ref: str = "") -> str:
+    """The `--base` the push gate step hands the gate, running its script as bash in a
+    scratch repository with a stand-in `python` that prints its arguments."""
+    script = _step(_jobs()["mutation"], name="Mutation gate (changed modules only, function shard ${{ matrix.shard }}/12)")["run"]
+    script = (
+        script.replace("${{ github.base_ref }}", base_ref)
+        .replace("${{ github.event.before }}", before)
+        .replace("${{ matrix.shard }}", "1")
+    )
+    assert "${{" not in script, script
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    fake = bin_dir / "python"
+    fake.write_text('#!/bin/sh\nwhile [ "$1" != --base ]; do shift; done\necho "$2"\n')
+    fake.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    done = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path / "repo", env=env,
+                          capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip()
+
+
+def _scratch_repo(tmp_path) -> dict[str, str]:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args):
+        done = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo,
+                              capture_output=True, text=True, check=True)
+        return done.stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    (repo / "a.txt").write_text("a")
+    git("add", "."); git("commit", "-qm", "root")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    git("checkout", "-q", "-b", "branch")
+    (repo / "b.txt").write_text("b")
+    git("add", "."); git("commit", "-qm", "first push")
+    first = git("rev-parse", "HEAD")
+    (repo / "c.txt").write_text("c")
+    git("add", "."); git("commit", "-qm", "second push")
+    git("checkout", "-q", "--detach", "HEAD~1")
+    (repo / "d.txt").write_text("d")
+    git("add", "."); git("commit", "-qm", "force-pushed over the second")
+    return {"first": first, "gone": "f" * 40, "git_root": str(repo)}
+
+
+def test_a_push_is_compared_with_the_branch_before_it_and_the_fallbacks_with_main(tmp_path):
+    ids = _scratch_repo(tmp_path)
+    assert _push_step_base(tmp_path, before=ids["first"]) == ids["first"]
+    for before in ("0" * 40, ids["gone"], ""):
+        assert _push_step_base(tmp_path, before=before) == "origin/main", before
+    assert _push_step_base(tmp_path, before=ids["first"], base_ref="develop") == "origin/develop"
+
+
+def test_the_gate_diffs_from_the_merge_base_so_a_force_push_selects_its_own_change(tmp_path):
+    """`before` still in the repository but no longer an ancestor of the new tip (a force
+    push): `before...HEAD` is the files changed since the two parted, here the replaced
+    commit's `d.txt` and not the other side's `c.txt`."""
+    ids = _scratch_repo(tmp_path)
+    repo = tmp_path / "repo"
+    c_commit = subprocess.run(["git", "rev-parse", "branch"], cwd=repo, capture_output=True,
+                              text=True, check=True).stdout.strip()
+    old_root = gate.ROOT
+    gate.ROOT = repo
+    try:
+        assert gate.changed_files(c_commit) == ["d.txt"]
+        assert gate.changed_files(ids["first"]) == ["d.txt"]
+    finally:
+        gate.ROOT = old_root
