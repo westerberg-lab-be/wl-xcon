@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-633.**
+**Next free ID: XC-634.**
 
 ## Brainstorms queued for the PI
 
@@ -261,6 +261,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 - **XC-569** A `Hide` and a `Show` of the same object in one transition read as no change to `display.Paced` (as to demo mode's `pointer.Pointing._changed`), so its place in the drawing order and its onset stay stale until the screen next changes; no task does this today (Task 6's concern 6). — 2026-11-21, [build E plan, Task 6](superpowers/plans/2026-11-20-build-e.md#task-6-the-python-client-display-noop-absent-paced-allocation-free-frames) — waits on: nothing
 - **XC-575** `direct`'s refusal "cannot take the display: vkCreateSwapchainKHR: ERROR_INITIALIZATION_FAILED; another program, such as the desktop or the login screen, probably holds it" names only a held output, but an SSH login without the cards' device access got the same refusal at the sitting of 2026-11-24, the login screen stopped (pitfall P35); the sentence should name both, or `direct` should check the device nodes' access first. — 2026-11-24, [build E plan, Task 8](superpowers/plans/2026-11-20-build-e.md#task-8-on-the-screen-direct-and-window-present-timing-the-fallback-the-formats) — waits on: nothing
 - **XC-589** `test_page_browser.py::test_a_reload_with_a_lapsed_token_renews_and_stays_signed_in` fails now and then on a loaded machine (the signed-in name not shown within 10 s after the reload): its token lasts 5 s and the test sleeps 6 s on the wall clock, so a slow sign-in can lapse the token early; seen 2026-12-01 in 1 full suite of 2 and 2 single runs of 15 on the display-32 branch, 0 of 14 single runs on main's code, a change that touches neither the page nor sign-in. — 2026-12-01, [the test](../tests/test_page_browser.py) — waits on: nothing
+- **XC-633** An animal whose ID is `kiosk`, a valid ID, shares its name with a kiosk session's shared folder `<sid>/kiosk/`, so its own record `<sid>/kiosk/xcon/` would sit inside the shared folder: `assignment.carried` reads it as the animal's record, but the kiosk's record writer should refuse that ID in a kiosk group or give the shared folder a name no animal ID can take. — 2026-12-06, [the kiosk plan, Task 14](superpowers/plans/2026-12-06-kiosk-several-animals.md#task-14-per-animal-folders-the-session-log-gap-rows) — waits on: the plan's Task 14
 
 ## Debt
 

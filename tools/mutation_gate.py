@@ -147,6 +147,9 @@ RETURNS: dict[str, str] = {
     # The kiosk plan's Task 2: touch as a world (`Simulated`, `Absent`, `Evdev`, `parse`,
     # `OnPanel`, `World`, `response_touch`). Its tests fake the device; nothing outside the process.
     "touch": "None",
+    # The kiosk plan's Task 3: standing assignments (`propose`, `approve`, `load`, `history`,
+    # `carried`). Its tests write into tmp_path and run one simulated session; nothing outside.
+    "assignment": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,
