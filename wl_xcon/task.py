@@ -76,6 +76,10 @@ class Outcome(Enum):
     NO_FIXATION = "no_fixation"
     NO_RESPONSE = "no_response"
     ABORT = "abort"
+    #: **The animal walked away from a kiosk mid-trial** (the kiosk plan's Call 4): ended by the
+    #: framework (`run.Interrupted`), never by a task's edge. It takes the animal's own count and
+    #: counts as left, not as an error.
+    LEFT = "left"
 
     # Breaks: a hold that was not maintained
     FIXATION_BREAK = "fixation_break"
@@ -92,6 +96,10 @@ class Outcome(Enum):
     # to tell whether to fix the animal or the camera.
     TRACKER_LOST = "tracker_lost"
     FAULT = "fault"
+    #: **Another animal was confirmed at a kiosk's screen mid-trial** (the kiosk plan's Call 4):
+    #: ended by the framework (`run.Interrupted`), never by a task's edge, unpaid, and no answer of
+    #: the animal the trial was bound to.
+    ANIMAL_CHANGED = "animal_changed"
 
     @property
     def family(self) -> "Family":
@@ -115,6 +123,7 @@ _FAMILY: dict[Outcome, Family] = {
     Outcome.NO_FIXATION: Family.NO_ENGAGEMENT,
     Outcome.NO_RESPONSE: Family.NO_ENGAGEMENT,
     Outcome.ABORT: Family.NO_ENGAGEMENT,
+    Outcome.LEFT: Family.NO_ENGAGEMENT,
     Outcome.FIXATION_BREAK: Family.BREAKS,
     Outcome.TARGET_BREAK: Family.BREAKS,
     Outcome.CATCH_BREAK: Family.BREAKS,
@@ -122,6 +131,7 @@ _FAMILY: dict[Outcome, Family] = {
     Outcome.BLINK_BREAK: Family.BREAKS,
     Outcome.TRACKER_LOST: Family.RIG,
     Outcome.FAULT: Family.RIG,
+    Outcome.ANIMAL_CHANGED: Family.RIG,
 }
 
 
@@ -1933,9 +1943,12 @@ ANSWERS = frozenset(
 )
 
 #: Ending before the decision, the animal not engaging or the rig failing: owed by default (§16.2;
-#: TSK-29), so the condition still gets its datum.
+#: TSK-29), so the condition still gets its datum. **And a kiosk's two** (the kiosk plan's Call 4):
+#: a trial ended because another animal came to the screen, or its animal walked away, leaves its
+#: condition owed in that animal's lane, as a fault does.
 REPEATED = frozenset(
-    {Outcome.FIXATION_BREAK, Outcome.NO_FIXATION, Outcome.TRACKER_LOST, Outcome.FAULT}
+    {Outcome.FIXATION_BREAK, Outcome.NO_FIXATION, Outcome.TRACKER_LOST, Outcome.FAULT,
+     Outcome.ANIMAL_CHANGED, Outcome.LEFT}
 )
 
 #: The breaks after the stimulus appears (§16.2's "other breaks"): leaving the target, a catch

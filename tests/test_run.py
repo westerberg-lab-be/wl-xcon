@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from wl_xcon.run import (
-    LONGEST_TRIAL_S, Quiet, Recorded, Scripted, longest_trial_frames, run_trial,
+    LONGEST_TRIAL_S, Interrupted, Quiet, Recorded, Scripted, longest_trial_frames, run_trial,
 )
 from wl_xcon.task import (
     After,
@@ -568,6 +568,41 @@ def test_each_frame_runs_on_a_frame_the_gaze_signal_was_lost_too():
     )
 
     assert frames == list(range(1, 21))
+
+
+def test_interrupted_ends_the_trial_unpaid_on_its_frame():
+    """The kiosk plan's Call 3: the per-frame hook raising `Interrupted` ends the trial as its
+    outcome on that frame, as a display's `Fault` does -- nothing drawn on it, no guard judged, so
+    the reward the trial would take on that very frame is never commanded, and nothing leaves
+    `run_trial` but the trial's result. The instance is the kiosk's, raised again in later trials,
+    so the loop lets go of its traceback."""
+    log: list = []
+    interrupted = Interrupted(Outcome.ANIMAL_CHANGED)
+    trial = Trial(
+        start="go",
+        states=[State("go", go=[On(After(0.04), Outcome.CORRECT,
+                                   do=[Mark(4102), Reward("reward_correct")])])],
+    )
+
+    def hook(frame: int) -> None:
+        log.append(("each", frame))
+        if frame == 4:
+            raise interrupted
+
+    effects = Recorded()
+    for _ in range(2):
+        log.clear()
+        result = run_trial(trial, _Watched(log), frame_period=0.01, effects=effects,
+                           each_frame=hook)
+        assert (result.outcome, result.frames) == (Outcome.ANIMAL_CHANGED, 4)
+        assert log[-2:] == [("display", 3), ("each", 4)]
+        assert interrupted.__traceback__ is None
+
+    assert effects.log == []
+    finished = run_trial(trial, _Watched([]), frame_period=0.01, effects=effects)
+    assert (finished.outcome, finished.frames) == (Outcome.CORRECT, 4)
+    assert effects.log == [("mark", 4102), ("reward", "reward_correct")]
+    assert Interrupted(Outcome.LEFT).outcome is Outcome.LEFT
 
 
 # --- XC-410: the world is told each state's first frame (a `SaccadeTo` counts a saccade whose eye

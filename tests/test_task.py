@@ -79,7 +79,7 @@ def test_the_families_are_the_groups_the_enums_comments_draw():
         Family.TARGET: ["correct", "early_response", "late_response"],
         Family.DISTRACTOR: ["wrong_target", "early_error", "late_error"],
         Family.WITHHOLD: ["correct_reject", "false_alarm"],
-        Family.NO_ENGAGEMENT: ["no_fixation", "no_response", "abort"],
+        Family.NO_ENGAGEMENT: ["no_fixation", "no_response", "abort", "left"],
         Family.BREAKS: [
             "fixation_break",
             "target_break",
@@ -87,7 +87,7 @@ def test_the_families_are_the_groups_the_enums_comments_draw():
             "motion_break",
             "blink_break",
         ],
-        Family.RIG: ["tracker_lost", "fault"],
+        Family.RIG: ["tracker_lost", "fault", "animal_changed"],
     }
 
 

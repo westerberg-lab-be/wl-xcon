@@ -55,11 +55,12 @@ def test_every_answer_counts_a_correct_rejection_and_a_false_alarm_among_them():
     assert {Outcome.CORRECT_REJECT, Outcome.FALSE_ALARM} <= ANSWERS
 
 
-def test_the_four_that_end_before_the_decision_are_owed_whatever_the_structure_says_of_breaks():
+def test_what_ends_before_the_decision_is_owed_whatever_the_structure_says_of_breaks():
     """§16.2; TSK-29: a fixation break, no fixation, a lost tracker and a fault are repeated by
-    default, so the condition still gets its datum."""
+    default, so the condition still gets its datum; and a kiosk's two, another animal confirmed at
+    the screen and the animal walking away (the kiosk plan's Call 4: owed, "as after `FAULT`")."""
     assert REPEATED == {Outcome.FIXATION_BREAK, Outcome.NO_FIXATION, Outcome.TRACKER_LOST,
-                        Outcome.FAULT}
+                        Outcome.FAULT, Outcome.ANIMAL_CHANGED, Outcome.LEFT}
     for after in (SPENT, OWED):
         table = Counting(after_stimulus=after)
         assert {table.of(outcome) for outcome in REPEATED} == {OWED}

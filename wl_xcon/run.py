@@ -49,6 +49,24 @@ class Fault(Exception):
     trial returns, ended `FAULT`, on the frame it was raised. Its sentence says what failed."""
 
 
+class Interrupted(Exception):
+    """**The trial ends as `outcome`, on the frame this is raised** (the kiosk plan's Call 3): raised
+    by the per-frame hook (`run_trial`'s `each_frame`) and caught by the trial loop (`_Loop.frame`)
+    as `Fault` is, so for `run_trial` it is no exception -- the trial returns, ended `outcome`, with
+    nothing drawn on that frame and no guard judged, so no reward of that frame is commanded. A
+    kiosk ends a trial so when another animal is confirmed at the screen (`ANIMAL_CHANGED`) or the
+    animal walks away (`LEFT`).
+
+    **Built once, before any trial, and raised again in each trial it ends** (the plan's Global
+    Constraints: the mid-trial ending raises a prebuilt exception), so ending a trial makes no
+    object of its own; the loop lets go of the traceback each raise leaves on it, which would
+    otherwise grow by its frames with every trial it ended."""
+
+    def __init__(self, outcome: Outcome) -> None:
+        super().__init__(outcome)
+        self.outcome = outcome
+
+
 class World(Protocol):
     """Whatever supplies the signals a guard asks about.
 
@@ -536,6 +554,7 @@ def run_trial(
     frame it names. `taskd.Session` passes its mark check, which strobes an
     operator's mark in the frame it arrives. **Hot path**: whatever is passed must
     not block, log or allocate when there is nothing to do; this loop does not check.
+    **It may end the trial** by raising `Interrupted`, on that frame, before it is drawn.
     """
     if max_frames is None:
         max_frames = longest_trial_frames(frame_period)
@@ -710,7 +729,15 @@ class _Loop:
     def frame(self, frame: int) -> bool:
         """Run frame `frame`; `True` when the trial ended on it, how in `ended_as`."""
         if self.each_frame is not None:
-            self.each_frame(frame)
+            # **The hook may end the trial here** (`Interrupted`; the kiosk plan's Call 3), before
+            # the frame is drawn or any guard judged, as a display's `Fault` below does. A `try`
+            # costs a frame nothing until it raises.
+            try:
+                self.each_frame(frame)
+            except Interrupted as interrupted:
+                interrupted.__traceback__ = None
+                self.ended_as = interrupted.outcome
+                return True
         world = self.world
         visible = self.visible
         # **A display that failed ends the trial here, as `FAULT`** (build E's plan, Call 5): no

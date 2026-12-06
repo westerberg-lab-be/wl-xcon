@@ -138,7 +138,7 @@ _TRIAL_NO_RESPONSE = 38
 
 
 def _standing_outcomes() -> dict[object, int]:
-    """Eighteen outcomes onto five markers.
+    """Twenty outcomes onto five markers.
 
     **The marker gives the class; the reason travels as a `TaskEvent` strobed just
     before it** -- the rule S2 §4 already established for `NO_FIXATION`. So four
@@ -182,6 +182,10 @@ def _standing_outcomes() -> dict[object, int]:
         # break rate stays a number about the animal.
         Outcome.TRACKER_LOST: _TRIAL_ABORT,
         Outcome.FAULT: _TRIAL_ABORT,
+        # A kiosk's two (the kiosk plan's Call 4): who was at the screen changed, or the animal
+        # left, mid-trial. Aborts, as the rig's own are; the outcome itself is in the record.
+        Outcome.ANIMAL_CHANGED: _TRIAL_ABORT,
+        Outcome.LEFT: _TRIAL_ABORT,
     }
 
 

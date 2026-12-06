@@ -39,8 +39,9 @@ ALLOCATION: Allocation = replace(
         4106: "CALIBRATION_TARGET_HELD",
         4107: "CALIBRATION_START",
         4108: "CALIBRATION_END",
-        # Outcome reasons. Eighteen outcomes share five markers, so these are what
-        # distinguish them in a recording -- strobed immediately before the marker.
+        # Outcome reasons. A task's eighteen outcomes share five markers, so these are
+        # what distinguish them in a recording -- strobed immediately before the marker.
+        # A kiosk's two (`animal_changed`, `left`) are the framework's and have none.
         4110: "OUTCOME_CORRECT",
         4111: "OUTCOME_EARLY_RESPONSE",
         4112: "OUTCOME_LATE_RESPONSE",
