@@ -54,8 +54,8 @@ FRAMEWORK_EVENTS = (
 #: has no hardware line, so a code is its only route to the recording clock"), and ADR-0007 gives
 #: `TaskEvent` numbering to wl-xtasks, so the kiosk plan's Call 10 asks wl-xtasks for it and
 #: writes no number here, nor in `tasks/allocation.py`. Until an allocation gives it,
-#: `touch.response_touch` refuses, naming this ask; a kiosk's open is to refuse too
-#: (`service.KIOSK_CODES`, checked there by the kiosk plan's Task 7, not built on 2026-12-06).
+#: `touch.response_touch` refuses, naming this ask; a kiosk's open refuses too
+#: (`service.KIOSK_CODES`, checked by `Service._open` since the kiosk plan's Task 7).
 #: A name leaves this table in the commit that loads its number (XC-629).
 UNNUMBERED = {
     "RESPONSE_TOUCH": "docs/pending-wl-xtasks-amendments.md, its section 'OPEN — a code for "

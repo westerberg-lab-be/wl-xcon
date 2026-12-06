@@ -57,8 +57,8 @@
       "path": "wl_xcon/service.py",
       "qualname": "Service._open",
       "doc": "`Service._open`",
-      "sha256": "93d81a1c8fcd37fb6bde0234c7fcfb3648a1732a6f82cd8115077fcc400ef17a",
-      "approved": "the PI, 2026-12-03, asked in the UI: 'Approve design and items' (the sync box client's welfare items 1-5, docs/superpowers/specs/2026-12-03-sync-box-client-design.md §7; items 1-4 are Service._open's: the box asked for a real session's number only after every refusal and the departure's decision and before the departure is marked; no number, the open refused with nothing written; a departure refused after the number, refused as before and the box told to close it; a typed number refused, the far departure's question bound to animal, deployment and setup); and the PI, 2026-12-03, asked in the UI: 'Approve the fix' (XC-592: the open's informational sync_box.jsonl row that cannot be written is a warning, as at a close or a resume, never a fault); the built code reviewed by the PI, 2026-12-06, asked in the UI: 'Approve and merge'"
+      "sha256": "965d637748797269b95961ad71701b9f53fef8fa1a41f6395065df8f43afacdf",
+      "approved": "the PI, 2026-12-03, asked in the UI: 'Approve design and items' (the sync box client's welfare items 1-5, docs/superpowers/specs/2026-12-03-sync-box-client-design.md §7; items 1-4 are Service._open's: the box asked for a real session's number only after every refusal and the departure's decision and before the departure is marked; no number, the open refused with nothing written; a departure refused after the number, refused as before and the box told to close it; a typed number refused, the far departure's question bound to animal, deployment and setup); and the PI, 2026-12-03, asked in the UI: 'Approve the fix' (XC-592: the open's informational sync_box.jsonl row that cannot be written is a warning, as at a close or a resume, never a fault); the built code reviewed by the PI, 2026-12-06, asked in the UI: 'Approve and merge'; and the PI, 2026-12-06, asked in the UI: kiosk welfare review items 1 and 7 approved as written (docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md §5.9, item 1: a kiosk session takes one number from the sync box at its open and the box is told at its end, 'one open session' and 'none while one is stranded' holding for the kiosk as a whole; built in the kiosk plan's Task 7)"
     },
     {
       "name": "service.Service._end",
@@ -66,8 +66,8 @@
       "path": "wl_xcon/service.py",
       "qualname": "Service._end",
       "doc": "`Service._end`",
-      "sha256": "916c10c09e3e6ce939d73459e99f1bdebe8d2c106c408aa0f4e0c6b9d10e434f",
-      "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271"
+      "sha256": "17ab7d255c380284930d5a95b3b8e68151796ecc524349e0377d74230e0fa465",
+      "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271; and the PI, 2026-12-06, asked in the UI: kiosk welfare review items 1 and 7 approved as written (docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md §5.9, item 1: a kiosk session takes one number from the sync box at its open and the box is told at its end, 'one open session' and 'none while one is stranded' holding for the kiosk as a whole; built in the kiosk plan's Task 7)"
     },
     {
       "name": "service.Service._unended",

@@ -54,6 +54,7 @@ from typing import ClassVar, Protocol
 from wl_xcon import actor as actors
 from wl_xcon import screen as screens
 from wl_xcon.actor import Actor
+from wl_xcon.animals import is_id
 from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.geometry import Housing
 from wl_xcon.scheduler import DRUM_SCOPES, TRAINING
@@ -325,7 +326,12 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: Nothing else changed meaning. The plan's call 5: the next number free at merge (`drawings` takes
 #: 26 at its own merge, so whichever merges second renumbers). A reader of 25 refuses 26 and 26
 #: refuses 25, by name, for all three shapes.
-SCHEMA = 26
+#: 27 (the kiosk plan's Task 7, 2026-12-06; the kiosk design §5.2): `Idle.kiosk`, **the number of
+#: the kiosk session open in this service**, or `None`: while one is open no session of one animal
+#: is, so the service publishes idle frames, and this says the rig is not free. Nothing else changed
+#: meaning. The plan: the next number free at merge (whichever branch merges second renumbers). A
+#: reader of 26 refuses 27 and 27 refuses 26, by name, for all three shapes.
+SCHEMA = 27
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
 #: categorical setting's choices as segments, and a frame is re-encoded at every trial boundary, so
@@ -1223,6 +1229,10 @@ class Idle:
     #: client's design §6): `"none"`, `"simulated"` or `"HOST:PORT"`, the service's
     #: `sync_box.address`. `"none"` by default, as a service named no box.
     sync_box: str = "none"
+    #: **The kiosk session open in this service** (schema 27; the kiosk plan's Task 7): its number,
+    #: or `None` while none is. A kiosk is not a session of one animal, so while it is open the
+    #: service publishes idle frames, and this says no other session opens (`Service._open`).
+    kiosk: str | None = None
 
     @classmethod
     def of(
@@ -1243,6 +1253,7 @@ class Idle:
         controls=(),
         nicknames=(),
         sync_box: str = "none",
+        kiosk: str | None = None,
     ) -> "Idle":
         """One idle frame: the service's refusals and the link's, capped at
         `REFUSAL_HISTORY` and counted, as `Telemetry.of` caps a session's; and the last
@@ -1268,6 +1279,7 @@ class Idle:
             controls=tuple(controls)[-CONTROL_HISTORY:],
             nicknames=tuple((folder, nickname) for folder, nickname in nicknames),
             sync_box=sync_box,
+            kiosk=kiosk,
         )
 
 
@@ -2143,6 +2155,8 @@ def encode(telemetry: Telemetry | Idle | Drawn) -> bytes:
                 "nicknames": [[folder, nickname] for folder, nickname in telemetry.nicknames],
                 # Which sync box the rig names (schema 26).
                 "sync_box": telemetry.sync_box,
+                # The kiosk session open, by its number (schema 27).
+                "kiosk": telemetry.kiosk,
             },
             use_bin_type=True,
         )
@@ -2594,6 +2608,7 @@ def _idle_from(data: dict) -> Idle:
         ),
         nicknames=_nicknames_in(data["nicknames"]),
         sync_box=_word_of(data["sync_box"]),
+        kiosk=None if data["kiosk"] is None else _word_of(data["kiosk"]),
     )
 
 
@@ -3060,6 +3075,26 @@ class ManualReward:
 
 
 @dataclass(frozen=True, slots=True)
+class KioskOpen:
+    """**A kiosk session's open** (the kiosk design §5.2, §5.8; its plan's Task 7), the block an
+    `OpenSession` carries for one: the cage and group the kiosk serves (D19), the group's enrolled
+    animals and the console's roster (none: any enrolled animal), and the kiosk's settings at the
+    start, each an engineering default, unmeasured (`kiosk.Settings`, whose rule the wire holds them
+    to): the confirmation threshold, the walk-away grace in seconds, and the unknown-face frames
+    kept, a count and bytes. **On the wire only with `deployment` `cage_side`**, and `cage_side`
+    only with it (`_command_from`; the PI's welfare approval of 2026-12-06, item 7)."""
+
+    cage: str
+    group: str
+    enrolled: tuple[str, ...]
+    roster: tuple[str, ...]
+    threshold: float
+    grace_s: float
+    frames: int
+    frame_bytes: int
+
+
+@dataclass(frozen=True, slots=True)
 class OpenSession:
     """Open a session in `wlx taskd` (P4d-2b spec §6.2): who sends it, the session id,
     the animal (a folder under `--subjects`), the deployment (`rig_fixed` or
@@ -3092,6 +3127,10 @@ class OpenSession:
     #: demo mode's Task 9 (`_encode_command`, `_command_from`, `serve.parse_command`): `open`'s
     #: `demo`, true or false, false where it is absent; the page's demo box sends it.
     demo: bool = False
+    #: **A kiosk session's block** (`KioskOpen`; the kiosk plan's Task 7), or `None` for a rig's. A
+    #: kiosk open names no animal, departure, fluid or answer (`animal` and `departure` `""`, the
+    #: rest `None`): its animals are its group's, and none leaves its cage.
+    kiosk: KioskOpen | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -3465,6 +3504,73 @@ class Revert:
     by: Actor
 
 
+@dataclass(frozen=True, slots=True)
+class ToLane:
+    """**A command for one animal's lane of a kiosk session** (the kiosk plan's Call 5): `command`,
+    for `animal`'s lane alone. A kiosk takes a session command only inside one, naming its animal.
+    Wire kind `"lane"`; built here, its decoding and routing the plan's Task 9."""
+
+    KIND: ClassVar[str] = "lane"
+
+    animal: str
+    command: "Command"
+
+
+@dataclass(frozen=True, slots=True)
+class Enroll:
+    """**Turn a kiosk's enrollment on or off** (the kiosk design §5.3): while it is on a staff member
+    may assert who is at the screen (`AssertAnimal`). Routed by the kiosk plan's Task 10."""
+
+    KIND: ClassVar[str] = "enroll"
+
+    on: bool
+    by: Actor
+
+
+@dataclass(frozen=True, slots=True)
+class AssertAnimal:
+    """**A staff member asserts who is at the kiosk's screen** (D17; `identity.Asserted.assert_`),
+    taken only while enrolling. Routed by the kiosk plan's Task 10."""
+
+    KIND: ClassVar[str] = "assert_animal"
+
+    animal: str
+    by: Actor
+
+
+@dataclass(frozen=True, slots=True)
+class EndAssertion:
+    """**End a staff assertion** (`identity.Asserted.end`). Routed by the kiosk plan's Task 10."""
+
+    KIND: ClassVar[str] = "end_assertion"
+
+    by: Actor
+
+
+@dataclass(frozen=True, slots=True)
+class EditAssignment:
+    """**Propose a new version of one animal's standing assignment** (`assignment.propose`): its
+    changed `fields`, unapproved until `ApproveAssignment`. Routed by the kiosk plan's Task 9."""
+
+    KIND: ClassVar[str] = "edit_assignment"
+
+    animal: str
+    fields: dict
+    by: Actor
+
+
+@dataclass(frozen=True, slots=True)
+class ApproveAssignment:
+    """**Approve one animal's standing assignment** (`assignment.approve`), acknowledging its
+    pre-flight items by name. Routed by the kiosk plan's Tasks 8 and 9."""
+
+    KIND: ClassVar[str] = "approve_assignment"
+
+    animal: str
+    acknowledged: tuple
+    by: Actor
+
+
 Command = (
     SetParameter
     | Stop
@@ -3496,6 +3602,14 @@ Command = (
     | Revert
     | Decline
 )
+
+#: **The kiosk's commands** (the kiosk plan's Task 7 interfaces), **not yet among what the link
+#: accepts** (`Command`, which `_COMMAND_EXPOSURE` and a remote bind's refusal list): none has a wire
+#: form yet. Each joins `Command`, with its encoding, decoding and its line in `_COMMAND_EXPOSURE`,
+#: in the kiosk plan's task that routes it: `ToLane` its Task 9, `Enroll`, `AssertAnimal` and
+#: `EndAssertion` its Task 10, `EditAssignment` and `ApproveAssignment` its Tasks 8 and 9 (XC-636).
+#: A `Service` with a kiosk open refuses each, as every command of one session's run.
+KioskCommand = ToLane | Enroll | AssertAnimal | EndAssertion | EditAssignment | ApproveAssignment
 
 #: The kinds of scheduled stop, in the order a person is offered them.
 SCHEDULE_KINDS = ("clock", "trials", "fluid")
@@ -3627,6 +3741,13 @@ def _encode_command(command: Command) -> bytes:
             "accepted": [list(pair) for pair in command.accepted],
             # Demo mode's Task 9: whether the session opened is a demo (`OpenSession.demo`).
             "demo": command.demo,
+            # The kiosk plan's Task 7: a kiosk session's block, or none for a rig's.
+            "kiosk": None if command.kiosk is None else {
+                "cage": command.kiosk.cage, "group": command.kiosk.group,
+                "enrolled": list(command.kiosk.enrolled), "roster": list(command.kiosk.roster),
+                "threshold": command.kiosk.threshold, "grace_s": command.kiosk.grace_s,
+                "frames": command.kiosk.frames, "frame_bytes": command.kiosk.frame_bytes,
+            },
         }
     elif isinstance(command, (CheckRun, StartRun)):
         payload = {
@@ -4115,7 +4236,23 @@ def _command_from(data: dict) -> Command:
                 "a deployment must be chosen -- head-fixed or chaired, with no default "
                 "(WEL-06) -- so this open is refused",
             )
-        if data.get("deployment") not in ("rig_fixed", "rig_chaired"):
+        # **`cage_side` only with a kiosk block, and a kiosk block only with `cage_side`** (the
+        # kiosk plan's Task 7; the PI's welfare approval of 2026-12-06, item 7): a one-animal
+        # session is on a rig, and the one session cage-side is a kiosk's, with its group.
+        block = data.get("kiosk")
+        if block is None and data.get("deployment") == "cage_side":
+            raise CommandRefused(
+                "open", by,
+                "cage_side opens only as a kiosk session, with its kiosk block -- a one-animal "
+                "session is rig_fixed or rig_chaired -- and this open has none, so it is refused",
+            )
+        if block is not None and data.get("deployment") != "cage_side":
+            raise CommandRefused(
+                "open", by,
+                f"a kiosk block opens a cage_side session, and this open's deployment is "
+                f"{_quoted(data.get('deployment'))}, so it is refused",
+            )
+        if block is None and data.get("deployment") not in ("rig_fixed", "rig_chaired"):
             raise CommandRefused(
                 "open", by,
                 f"a session's deployment is rig_fixed or rig_chaired, and "
@@ -4200,6 +4337,24 @@ def _command_from(data: dict) -> Command:
                 f"a session's accepted warnings are at most {ACKNOWLEDGED_LIMIT}, each a code of "
                 f"at most {TEXT_LIMIT} characters and its sentence of at most {NOTE_LIMIT}, and "
                 f"{_quoted(accepted)} is not that, so it is refused",
+            )
+        if block is not None:
+            named = [key for key in ("animal", "departure", "amend_to", "amend_reason")
+                     if data.get(key) not in (None, "")]
+            named += [key for key in ("answer", "delivered_today") if data.get(key) is not None]
+            if named:
+                raise CommandRefused(
+                    "open", by,
+                    f"a kiosk session names no animal, departure, fluid or answer -- its animals "
+                    f"are its group's, and none leaves its cage -- and this open names its "
+                    f"{', '.join(named)}, so it is refused",
+                )
+            return OpenSession(
+                by=by, session_id=number, animal="", deployment="cage_side", view=data["view"],
+                session_kind=data["session_kind"], departure="", delivered_today=None,
+                answer=None, amend_to=None, amend_reason="",
+                accepted=tuple((code, detail) for code, detail in accepted), demo=demo,
+                kiosk=_kiosk(block, by),
             )
         return OpenSession(
             by=by,
@@ -4386,6 +4541,55 @@ def _command_from(data: dict) -> Command:
         by = _actor(data.get("by"), kind)
         return Withdraw(cid=_named_cid(data, kind, by), by=by)
     raise ValueError(f"unknown command kind on the wire: {_quoted(kind)}")
+
+
+#: **The most animals a kiosk block names**, enrolled or on its roster: a bound on one packet's
+#: reach, not a rule about a group's size.
+KIOSK_ANIMALS_LIMIT = 32
+
+
+def _kiosk(data: object, by: Actor) -> KioskOpen:
+    """**A kiosk open's block, every field checked** (`KioskOpen`): the cage and the group as text;
+    the enrolled animals, at least one, and the roster, each animal ID once and the roster's all
+    enrolled; and the settings by `kiosk.Settings`' own rule. Refused otherwise, naming the field."""
+    if not isinstance(data, dict):
+        raise CommandRefused("open", by, f"a kiosk block is a map of its cage, group, animals and "
+                                         f"settings, and {_quoted(data)} is not one, so it is "
+                                         f"refused")
+    for key in ("cage", "group"):
+        value = data.get(key)
+        if not isinstance(value, str) or not value or len(value) > TEXT_LIMIT:
+            raise CommandRefused("open", by, f"a kiosk's {key} is text of 1 to {TEXT_LIMIT} "
+                                             f"characters, and {_quoted(value)} is not, so it is "
+                                             f"refused")
+    lists = {}
+    for key in ("enrolled", "roster"):
+        value = data.get(key)
+        if (not isinstance(value, (list, tuple)) or len(value) > KIOSK_ANIMALS_LIMIT
+                or not all(isinstance(animal, str) and is_id(animal) for animal in value)
+                or len(set(value)) != len(value) or (key == "enrolled" and not value)):
+            least = "at least one and " if key == "enrolled" else ""
+            raise CommandRefused("open", by, (
+                f"a kiosk's {key} animals are {least}at most {KIOSK_ANIMALS_LIMIT} animal IDs (1 "
+                f"to 8 lowercase letters or digits), each once, and {_quoted(value)} is not that, "
+                f"so it is refused"))
+        lists[key] = tuple(value)
+    stray = sorted(set(lists["roster"]) - set(lists["enrolled"]))
+    if stray:
+        raise CommandRefused("open", by, (
+            f"a kiosk's roster names animals its group enrolls, and {', '.join(stray)} is not "
+            f"enrolled, so it is refused"))
+    from wl_xcon.kiosk import Settings
+
+    try:
+        Settings(threshold=data.get("threshold"), grace_s=data.get("grace_s"),
+                 frames=data.get("frames"), frame_bytes=data.get("frame_bytes"))
+    except ValueError as refused:
+        raise CommandRefused("open", by, f"{refused}, so it is refused") from None
+    return KioskOpen(cage=data["cage"], group=data["group"], enrolled=lists["enrolled"],
+                     roster=lists["roster"], threshold=float(data["threshold"]),
+                     grace_s=float(data["grace_s"]), frames=data["frames"],
+                     frame_bytes=data["frame_bytes"])
 
 
 def _suggestion(data: dict, kind: str, by: Actor, *, optional: bool = False) -> int | None:

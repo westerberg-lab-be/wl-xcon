@@ -2713,7 +2713,8 @@ def test_each_session_command_the_page_sends_is_the_one_the_wire_would_decode(bo
         ({**OPEN_BODY, "session_id": 7}, "session_id is text of 0 to 200 characters"),
         ({**OPEN_BODY, "session_id": "x" * 201}, "session_id is text of 0 to 200 characters"),
         ({**OPEN_BODY, "departure": ""}, "departure is text of 1 to 200 characters"),
-        ({**OPEN_BODY, "deployment": "cage_side"}, "deployment is rig_fixed or rig_chaired"),
+        # The kiosk plan's Task 7 (item 7): cage_side only as a kiosk session, with its block.
+        ({**OPEN_BODY, "deployment": "cage_side"}, "cage_side opens only as a kiosk session"),
         ({**OPEN_BODY, "view": "both"}, "setup is direct or stereoscope"),
         ({**OPEN_BODY, "delivered_today": "lots"}, "delivered_today is mL or nothing"),
         ({**OPEN_BODY, "delivered_today": float("inf")}, "delivered_today is mL or nothing"),

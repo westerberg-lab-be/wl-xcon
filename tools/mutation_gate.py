@@ -150,6 +150,9 @@ RETURNS: dict[str, str] = {
     # The kiosk plan's Task 3: standing assignments (`propose`, `approve`, `load`, `history`,
     # `carried`). Its tests write into tmp_path and run one simulated session; nothing outside.
     "assignment": "None",
+    # The kiosk plan's Task 7: the kiosk session (`Kiosk`, `Settings`, `SessionLog`, `lab_day`). Its
+    # tests run the simulated cage in tmp_path; nothing outside the process.
+    "kiosk": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,

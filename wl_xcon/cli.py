@@ -1825,8 +1825,8 @@ def main(argv: list[str] | None = None) -> int:
     service_parser.add_argument(
         "--kiosk", action="store_true",
         help="serve a kiosk: one home-cage session in which several face-identified animals each "
-        "run their own task (the kiosk design, 2026-12-06). Not built yet: refused, naming what it "
-        "waits for, before anything is loaded",
+        "run their own task (the kiosk design, 2026-12-06). Not built yet: its session is, but not "
+        "its lanes, camera or bridge, so it is refused, naming them, before anything is loaded",
     )
     service_parser.add_argument(
         "--link", required=True, metavar="PUB,REP[,MARK[,GAZE]]",
@@ -1937,7 +1937,7 @@ def main(argv: list[str] | None = None) -> int:
             # the demo-mode kiosk on the kiosk session.
             from wl_xcon import service as _service
 
-            _service.refuse_kiosk("wlx demo --kiosk", "the demo-mode kiosk, plan Task 13")
+            _service.refuse_kiosk("wlx demo --kiosk", _service.DEMO_KIOSK_WAITS_FOR)
         # Imported here, as `serve` and `taskd` are: no other subcommand starts children.
         from wl_xcon import demo as _demo
 

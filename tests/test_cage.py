@@ -44,7 +44,10 @@ from wl_xcon.welfare import OUT_OF_CAGE, Deployment, Welfare
 
 from _rig import DIRECT
 
-WAITS = "the kiosk session, plan Task 7, after the PI's welfare approval (Task 6)"
+#: What `wlx taskd --kiosk` waits for since the kiosk plan's Task 7, which built the kiosk session:
+#: its lanes, its camera and its bridge.
+WAITS = ("the kiosk's lanes and trials, plan Tasks 8 to 12, its camera (wl-touchtrain's interface "
+         "note, identity-sample format (its spec §14)) and its bridge, plan Task 21")
 
 
 # --- what the cage writes ------------------------------------------------------------------------
@@ -323,4 +326,5 @@ def test_wlx_demo_kiosk_refuses_naming_what_it_waits_for(monkeypatch):
                   "--no-browser"])
     said = str(refused.value)
     assert said.startswith("refused: wlx demo --kiosk is not built yet")
-    assert WAITS in said and "the demo-mode kiosk, plan Task 13" in said
+    assert "the demo-mode kiosk, plan Task 13" in said
+    assert service.DEMO_KIOSK_WAITS_FOR == "the demo-mode kiosk, plan Task 13"
