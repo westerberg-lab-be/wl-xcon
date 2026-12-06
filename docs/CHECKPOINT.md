@@ -150,7 +150,8 @@ is settled from his stated principles and told to him in one line; every merge w
   (each quick catch confirmed unmutated) and one restored suite at its end; its tally, `SELECTION NOT INDEPENDENT`
   and `QUICK AND FULL DISAGREE` lists say how each verdict was reached (`tools/mutate.py --map`). A big branch runs
   the sweep by hand before its merge (`gh workflow run ci.yml --ref <branch>`). Read every shard's log to its closing
-  line; the run's summary can be wrong.
+  line; the run's summary can be wrong. Where the job-hours go: `tools/ci_usage.py` (baseline of
+  2026-11-29 to 2026-12-06: `docs/measurements/github-actions/2026-12-06-ci-usage/`).
 - **The neighbors** are read weekly, by their handover files (the PI, 2026-11-07): wl-preproc, wl-sync, wl-works,
   wl-xtasks. Last read: 2026-11-07, by the audit; wl-preproc answered XC-491 and XC-502 on 2026-11-14 and its
   handover was read at `d8fe06b`. Open asks of each: `docs/pending-*-amendments.md`.
