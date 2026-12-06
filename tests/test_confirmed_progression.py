@@ -639,11 +639,11 @@ def test_a_reader_of_19_refuses_a_later_frame_and_a_later_reader_refuses_19_by_n
     test) refuses a 19 frame."""
     sent = frame()
 
-    assert SCHEMA == sent.schema == 26
-    with pytest.raises(SchemaMismatch, match="carried schema 19 and this console reads schema 26"):
+    assert SCHEMA == sent.schema == 27
+    with pytest.raises(SchemaMismatch, match="carried schema 19 and this console reads schema 27"):
         decode(encode(replace(sent, schema=19)))
     monkeypatch.setattr(wire, "SCHEMA", 19)
-    with pytest.raises(SchemaMismatch, match="carried schema 26 and this console reads schema 19"):
+    with pytest.raises(SchemaMismatch, match="carried schema 27 and this console reads schema 19"):
         decode(encode(sent))
 
 

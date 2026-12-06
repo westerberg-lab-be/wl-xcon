@@ -1,6 +1,6 @@
 # Where this build is
 
-**Last updated 2026-12-05**, at the commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page
+**Last updated 2026-12-06**, at the commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page
 is the current state only, and stays one page** (the PI, 2026-11-07, after a whole-project audit). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`, unchanged: read one
 there only when this page or a backlog line sends you to it. A session ends by updating this page (CLAUDE.md).
@@ -27,7 +27,16 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 
 ## Where the branches are
 **The repositories moved** to the `westerberg-lab-be` organization on 2026-11-21 (`f637bc99`; old URLs redirect).
-- **`main` is the Zotero sync's merge** (this page's commit), on the PI's "Merge it" (2026-12-05): `library.bib`
+- **`main` is the January branch's merge** (this page's commit), on the PI's "Approve and merge" (2026-12-06), his
+  welfare review of the built `Service._open`. XC-460: a real session's number comes only from the sync box (wl-sync's
+  `/session`), asked inside `_open` after every refusal and before the first write; no number, no open, nothing
+  written; the box told of an end after it closes; a resume reads the box (same session fine, another refused, none
+  or unreachable carries on with a warning, his choice); bounded waits, the lookup included (I1); the demo never asks
+  a box. XC-475: `pool-swaps-at-two-objects`, a warning at the run's values (his "Check the actual settings, warn").
+  XC-592: an unwritten `sync_box.jsonl` row at the open is a warning. Welfare: `Service._open` DIFFERS, approved
+  2026-12-03 (items 1-5, XC-592) and its built code 2026-12-06. Evidence: full sweep 47509040783 and push 47509041146
+  on `a6e52de8`, every shard read to its close, clean; `link.SCHEMA` 26. Follow-ups: XC-626, XC-627.
+  Before it, **the Zotero sync's merge** (`2891818b`), on the PI's "Merge it" (2026-12-05): `library.bib`
   copied one way into the lab's Zotero group (6787402) by `tools/zotero_sync.py` and `.github/workflows/zotero.yml`,
   never deleting, matching by key then DOI; published keys permanent (`docs/references/published-keys.txt`, ADR-0010
   amended; a new entry's key joins the list in the same commit). Design `docs/superpowers/specs/2026-12-03-zotero-sync-design.md`;
@@ -91,7 +100,7 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
   - **`drawings`** (the setting drawings; spec `docs/superpowers/specs/2026-11-20-setting-drawings-design.md` and
     plan on the branch): 15 tasks built, whole-build review APPROVE WITH FIXES, its fix wave running (the PI
     2026-11-25: the rig's draft check is made fast or turned off, never delaying a Stop or reward while paused).
-  - **Numbers taken twice**: main now holds `link.SCHEMA` 25, so drawings takes 26 at its merge; pitfall and
+  - **Numbers taken twice**: main now holds `link.SCHEMA` 26, so drawings takes 27 and paradigms 28 at their merges; pitfall and
     backlog numbers likewise renumber past what main holds.
 
 ## What exists
@@ -116,8 +125,8 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 
 ## What is next (the PI, 2026-11-07 to 2026-12-03)
 In order:
-1. **The merges**, each on his yes by name after clean CI: `drawings` (its full sweep's findings pinned and swept again), then `jan-path` (the sync-box client XC-460 and
-   XC-475's warning; his welfare review of the built `Service._open` first), then `paradigms`.
+1. **The merges**, each on his yes by name after clean CI: `drawings` (its full sweep's findings pinned and swept
+   again), then `paradigms`.
 2. **Paradigms above tasks**: being built on `paradigms` (Tasks 0-10 done 2026-12-03/04, on top of drawings and
    lab time); then the drawings export for wl.works (XC-613 on that branch; design and plan approved).
 3. **The XC-505 warning**'s follow-ups, if any.

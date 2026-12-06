@@ -318,8 +318,16 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: them; and whether it is alive. `None` before any run. The build's later tasks add their fields to
 #: 25 before it is released. A reader of 24 refuses 25 and 25 refuses 24, by name, for all three
 #: shapes.
-#: 26 (the setting drawings build, 2026-11-24; its design's §5.5, its plan's Call 1), which took 24
-#: on its branch and became 26 at its merge after the rig readings build's 24 and build E's 25:
+#: 26 (the sync box client, XC-460, 2026-12-03; its design §6, "The idle frame carries which box"):
+#: `Idle.sync_box`, **which sync box this rig's sessions take their number from**: `"none"` (no
+#: `--sync-box`: every real open refused), `"simulated"`, or the box's `HOST:PORT`
+#: (`syncbox.Http.address`), so a page's New session dialog can say where the number comes from.
+#: Nothing else changed meaning. The plan's call 5: the next number free at merge (`drawings` takes
+#: 26 at its own merge, so whichever merges second renumbers). A reader of 25 refuses 26 and 26
+#: refuses 25, by name, for all three shapes.
+#: 27 (the setting drawings build, 2026-11-24; its design's §5.5, its plan's Call 1), which took 24
+#: on its branch, became 26 after the rig readings build's 24 and build E's 25, and became 27 at its
+#: merge after the sync box client's 26 (XC-460):
 #: **the rig's answers to unsent drafts** (`Telemetry.judged`, each a `Judged`: whose draft and
 #: which, the trial it was judged before, its state, the warnings it would give and clear, and the
 #: sentence it would be refused with), each asker's latest on every frame, at most
@@ -328,8 +336,8 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: (`Telemetry.drawings`; the plan's Task 6): names and structure, never values, made once as a run
 #: starts (`taskd.Session.drawings`), on every frame -- Task 5's measured verdict, *every frame*
 #: (docs/measurements/dev-machine/2026-11-24-drawings-size/) -- so a page that joins late has it.
-#: A reader of 25 refuses 26 and 26 refuses 25, by name, for all three shapes.
-SCHEMA = 26
+#: A reader of 26 refuses 27 and 27 refuses 26, by name, for all three shapes.
+SCHEMA = 27
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
 #: categorical setting's choices as segments, and a frame is re-encoded at every trial boundary, so
@@ -1225,6 +1233,10 @@ class Idle:
     #: Stardust)`. Read once per housekeeping pass, never in a trial; empty by default, and for an
     #: animal with none or with a file not used.
     nicknames: tuple = ()
+    #: **Which sync box the rig's sessions take their number from** (schema 26; the sync box
+    #: client's design §6): `"none"`, `"simulated"` or `"HOST:PORT"`, the service's
+    #: `sync_box.address`. `"none"` by default, as a service named no box.
+    sync_box: str = "none"
 
     @classmethod
     def of(
@@ -1244,11 +1256,13 @@ class Idle:
         gaze: bool = False,
         controls=(),
         nicknames=(),
+        sync_box: str = "none",
     ) -> "Idle":
         """One idle frame: the service's refusals and the link's, capped at
         `REFUSAL_HISTORY` and counted, as `Telemetry.of` caps a session's; and the last
         closed session's summary, the warnings an open asks to accept, whether the service is a
-        demo's and whether a demo can open here, and the offered animals' Nicknames, as given."""
+        demo's and whether a demo can open here, the offered animals' Nicknames and which sync box
+        the rig names, as given."""
         combined = tuple(refusals) + tuple(link.refused)
         kept = combined[-REFUSAL_HISTORY:]
         return cls(
@@ -1267,6 +1281,7 @@ class Idle:
             gaze=gaze,
             controls=tuple(controls)[-CONTROL_HISTORY:],
             nicknames=tuple((folder, nickname) for folder, nickname in nicknames),
+            sync_box=sync_box,
         )
 
 
@@ -1636,12 +1651,12 @@ class Telemetry:
     #: **What the display showed** (schema 25; build E's Task 6; `taskd.Session.display_state`): a
     #: `DisplayRow`, or `None` before any run.
     display: "DisplayRow | None" = None
-    #: **The rig's answers to unsent drafts** (schema 26; the setting drawings design's §5.5, its
+    #: **The rig's answers to unsent drafts** (schema 27; the setting drawings design's §5.5, its
     #: plan's Call 4; `taskd.Session._publish`): each asker's latest `Judged`, oldest answered
     #: first, at most `taskd.JUDGE_ASKERS`, on every frame until that asker's next replaces it, so
     #: latest-wins telemetry never loses one. `()` by default: no draft asked.
     judged: tuple = ()
-    #: **The run's description for the setting drawings** (schema 26; the setting drawings design's
+    #: **The run's description for the setting drawings** (schema 27; the setting drawings design's
     #: §5.1, its plan's Task 6; `drawings.describe`, made by `taskd.Session.drawings` once as a run
     #: starts): the run's task's settings' drawings by name and structure, never values, which come
     #: from `params` and `staged`. On every frame, Task 5's measured verdict (*every frame*;
@@ -1906,10 +1921,10 @@ class Telemetry:
             withdrawals=tuple(session.withdrawals),
             # Build E's Task 6 (schema 25): what the display showed, read at this boundary.
             display=session.display_state,
-            # The setting drawings build's Task 3 (schema 26): the answers `Session._publish`
+            # The setting drawings build's Task 3 (schema 27): the answers `Session._publish`
             # handed in, never read from the session here, since answering one is its to do.
             judged=tuple(judged),
-            # The setting drawings build's Task 6 (schema 26): the run's description, handed in by
+            # The setting drawings build's Task 6 (schema 27): the run's description, handed in by
             # `Session._publish`, as its answers are.
             drawings=drawings,
         )
@@ -2160,6 +2175,8 @@ def encode(telemetry: Telemetry | Idle | Drawn) -> bytes:
                 ],
                 # The offered animals' Nicknames, each `[folder, Nickname]` (schema 24).
                 "nicknames": [[folder, nickname] for folder, nickname in telemetry.nicknames],
+                # Which sync box the rig names (schema 26).
+                "sync_box": telemetry.sync_box,
             },
             use_bin_type=True,
         )
@@ -2393,12 +2410,12 @@ def _telemetry_out(telemetry: Telemetry) -> dict:
         # What the display showed (schema 25; build E's Task 6).
         "display": (None if telemetry.display is None
                     else {name: getattr(telemetry.display, name) for name in _DISPLAY_FIELDS}),
-        # The rig's answers to drafts (schema 26; the setting drawings build's Task 3).
+        # The rig's answers to drafts (schema 27; the setting drawings build's Task 3).
         "judged": [{"asker": answer.asker, "seq": answer.seq, "at_trial": answer.at_trial,
                     "state": answer.state, "new": list(answer.new),
                     "cleared": list(answer.cleared), "refused": answer.refused}
                    for answer in telemetry.judged],
-        # The run's description for the setting drawings (schema 26; the build's Task 6).
+        # The run's description for the setting drawings (schema 27; the build's Task 6).
         "drawings": telemetry.drawings,
     }
 
@@ -2617,6 +2634,7 @@ def _idle_from(data: dict) -> Idle:
             for c in data["controls"]
         ),
         nicknames=_nicknames_in(data["nicknames"]),
+        sync_box=_word_of(data["sync_box"]),
     )
 
 
@@ -2811,12 +2829,12 @@ def _groups_in(data: object) -> tuple:
     return tuple(groups)
 
 
-#: The fields of an answer to a draft on the wire (`Judged`; schema 26), every one, nothing more.
+#: The fields of an answer to a draft on the wire (`Judged`; schema 27), every one, nothing more.
 _JUDGED_FIELDS = frozenset({"asker", "seq", "at_trial", "state", "new", "cleared", "refused"})
 
 
 def _judged_in(data: object) -> tuple:
-    """**The rig's answers to drafts off the wire** (`Telemetry.judged`; schema 26): a list of
+    """**The rig's answers to drafts off the wire** (`Telemetry.judged`; schema 27): a list of
     answers, each a mapping of exactly `_JUDGED_FIELDS` -- its asker (`ASKER`), its draft's count
     and the trial it was judged before, whole numbers that are not `bool`s, its state one of
     `JUDGED_STATES`, its findings lists of words, its refusal a word or `None` -- else a malformed
@@ -2847,7 +2865,7 @@ def _judged_in(data: object) -> tuple:
 
 
 def _drawings_in(data: object) -> dict | None:
-    """**The run's description off the wire** (`Telemetry.drawings`; schema 26): a mapping with a
+    """**The run's description off the wire** (`Telemetry.drawings`; schema 27): a mapping with a
     whole-number `version` (not a `bool`), as made; anything else reads as none, never a malformed
     frame -- the drawings are a display's, read by the page alone, and a frame's welfare numbers
     are shown whatever its description holds."""
@@ -3141,7 +3159,9 @@ class OpenSession:
     the fluid already given today or `None`, and the answer to a far departure --
     `None`, `"confirm"`, or `"amend"` with the corrected time as typed and a reason --
     and the warnings the person accepted for the session, each its code and its sentence
-    (engine spec §19.3; the engine B plan, call 25)."""
+    (engine spec §19.3; the engine B plan, call 25). **The session id is `""` for a real
+    session** (XC-460): its number comes from the sync box, and a typed one is refused
+    (`service.Service._session_for`); a demo's is its own."""
 
     KIND: ClassVar[str] = "open"
 
@@ -4300,6 +4320,17 @@ def _command_from(data: dict) -> Command:
                     f"neither, so it is refused",
                 )
             delivered = float(delivered)
+        # **A real open names no number** (XC-460; the sync box client's design §2): the sync box
+        # gives it, so its `session_id` is `""`, which `Service._session_for` requires; a demo's is
+        # its own. Either is text of at most `TEXT_LIMIT` characters.
+        number = data.get("session_id")
+        if not isinstance(number, str) or len(number) > TEXT_LIMIT:
+            raise CommandRefused(
+                "open", by,
+                f"an 'open' command's session_id is text of 0 to {TEXT_LIMIT} characters, empty "
+                f"for a session whose number the sync box gives, and {_quoted(number)} is not, so "
+                f"it is refused",
+            )
         reason = data.get("amend_reason", "")
         if not isinstance(reason, str) or len(reason) > NOTE_LIMIT:
             raise CommandRefused(
@@ -4336,7 +4367,7 @@ def _command_from(data: dict) -> Command:
             )
         return OpenSession(
             by=by,
-            session_id=_word(data, "session_id", "open", by),
+            session_id=number,
             animal=_word(data, "animal", "open", by),
             deployment=data["deployment"],
             view=data["view"],

@@ -20,6 +20,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import _sync
 from _calibrations import BACKGROUND, LINEAR, OBSERVER, PRIMARIES, SPECTRA, measured, promptly
 from _frames import view
 from _ports import endpoints as free_endpoints
@@ -128,11 +129,12 @@ def _made(
     folders, *, link=None, wall=None, seed=lambda: 7, card=None, rig=RIG, rig_path=RIG_FILE
 ) -> Service:
     subjects, tasks, root = folders
+    wall = wall if wall is not None else _Wall()
     return Service(
         rig=rig, rig_path=rig_path, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
         root=root, link=link if link is not None else Simulated(), seed=seed,
-        wall_clock=wall if wall is not None else _Wall(),
+        wall_clock=wall, sync_box=_sync.box(root),
         **({} if card is None else {"card": card}),
     )
 
@@ -143,7 +145,7 @@ def _service(tmp_path, *, bounds=EIGHT_HOURS, animals=("REFERENCE",), link=None,
 
 def _open(**over) -> OpenSession:
     fields = dict(
-        by=BY, session_id="2027-01-14_01", animal="REFERENCE", deployment="rig_fixed",
+        by=BY, session_id="", animal="REFERENCE", deployment="rig_fixed",
         view="direct", session_kind="training", departure=typed(60), delivered_today=0.0,
         answer=None, amend_to=None, amend_reason="", accepted=OPEN_ACCEPTED,
     )
@@ -612,7 +614,7 @@ def test_a_sessions_frame_period_display_and_mode_warnings_are_its_displays(tmp_
     reported = replace(display.NoOp.at(RIG).mode(), refresh_mhz=119_880, gpu="GPU", driver="1",
                        format="a2b10g10r10", present_timing=True, output_table="identity")
     service.display = Drawing(reported)
-    _step(service, _open(session_id="2027-01-14_02"))
+    _step(service, _open())
     session = service.session
     assert session.spec.frame_period == 1000 / 119_880
     assert [e.code for e in session.spec.setup_warnings] == [
@@ -682,7 +684,7 @@ def test_a_display_at_another_resolution_draws_at_its_own_and_sizes_stay_in_degr
 
     # The same session's setup at the rig file's own pixels, as a display in its mode is given.
     service.display = Drawing(at_rig)
-    _step(service, _open(session_id="2027-01-14_02"))
+    _step(service, _open())
     full = service.session.display_setup
     assert full.pixels == RIG.pixels and full.task_patch == RIG.task_patch
 
@@ -911,17 +913,29 @@ def test_a_warning_only_training_accepts_is_asked_of_a_training_open_and_never_o
 
 
 def test_a_session_id_or_animal_that_is_not_one_folder_name_is_refused_and_nothing_is_written(tmp_path):
-    """Review Focus 1: each becomes a path, and arrives over the wire."""
+    """Review Focus 1: each becomes a path, and arrives over the wire. **A real open's id is
+    refused whatever it is** (XC-460): its number comes from the sync box, so none typed ever
+    becomes a path; a demo's own id is held to the folder rule."""
+    from wl_xcon.service import TYPED_NUMBER, demo_folder
+
     service = _service(tmp_path)
 
     for over in ({"session_id": "../2027-01-14_01"}, {"session_id": "a/b"},
                  {"session_id": "."}, {"animal": "../REFERENCE"}):
         frame = _step(service, _open(**over))
         assert isinstance(frame, Idle)
-        assert "one folder name" in _refused(frame)[-1], over
+        said = TYPED_NUMBER if "session_id" in over else "one folder name"
+        assert said in _refused(frame)[-1], over
 
     assert list(service.root.iterdir()) == []
     assert not (tmp_path / "2027-01-14_01").exists()
+
+    subjects, root = demo_folder(tmp_path / "demo")
+    demo = _service_with((subjects, service.tasks, root), demo_service=True)
+    for named in ("../2027-01-14_01", "a/b", "."):
+        frame = _step(demo, _open(session_id=named))
+        assert isinstance(frame, Idle) and "one folder name" in _refused(frame)[-1], named
+    assert not (tmp_path / "demo" / "2027-01-14_01").exists()
 
 
 @pytest.mark.parametrize(
@@ -968,13 +982,15 @@ def test_a_departure_past_the_animals_ceiling_is_refused_without_a_question(tmp_
     assert any("at or outside the limit" in why for why in _refused(frame))
 
 
-def test_a_session_id_already_used_under_the_root_is_refused(tmp_path):
+def test_a_number_used_under_the_root_is_never_the_one_a_session_opens_on(tmp_path):
+    """The box mints above the day's folders (XC-460), so a used number is skipped; one a box gives
+    that is used is refused (`tests/test_service_sync_open.py`)."""
     service = _service(tmp_path)
     (service.root / "2027-01-14_01").mkdir()
 
     frame = _step(service, _open())
 
-    assert any("already used" in why for why in _refused(frame))
+    assert frame.session_id == "2027-01-14_02"
 
 
 def test_a_far_departure_is_asked_confirm_or_amend_and_opens_once_confirmed(tmp_path):
@@ -984,7 +1000,9 @@ def test_a_far_departure_is_asked_confirm_or_amend_and_opens_once_confirmed(tmp_
     asked = _step(service, _open(departure=far))
 
     assert isinstance(asked, Idle)
-    assert (asked.question.mark, asked.question.session_id) == ("departure", "2027-01-14_01")
+    # The question of a real open names no session: its number is the box's, asked once it is
+    # answered (XC-460; welfare item 4).
+    assert (asked.question.mark, asked.question.session_id) == ("departure", "")
     assert asked.question.answers == ("confirm", "amend")
     assert list(service.root.iterdir()) == [], "the id is still free"
 
@@ -1123,13 +1141,14 @@ def test_a_confirm_for_another_time_or_session_than_the_one_asked_about_is_refus
     _step(service, _open(departure=far))
 
     other_time = _step(service, _open(departure=typed(4 * 3600), answer="confirm"))
-    other_session = _step(service, _open(session_id="2027-01-14_02", departure=far,
+    # A real open's question names no session (XC-460): a confirm naming one was never asked.
+    other_session = _step(service, _open(session_id=_sync.number(2), departure=far,
                                          answer="confirm"))
 
     assert "the warning shown was for" in _refused(other_time)[-1]
     assert "answers the warning" in _refused(other_session)[-1]
     assert list(service.root.iterdir()) == []
-    assert other_session.question.session_id == "2027-01-14_01", "still owed"
+    assert other_session.question.session_id == "", "still owed"
 
     assert _step(service, _open(departure=far, answer="confirm")).phase == "between_runs"
 
@@ -1190,7 +1209,7 @@ def test_two_opens_in_one_pass_open_one_session_and_refuse_the_other(tmp_path):
     """Review Focus 3."""
     service = _service(tmp_path, animals=("B", "REFERENCE"))
 
-    frame = _step(service, _open(), _open(session_id="2027-01-14_02", animal="B"))
+    frame = _step(service, _open(), _open(animal="B"))
 
     assert frame.session_id == "2027-01-14_01"
     assert any("a session is open for 'REFERENCE'" in why for why in _refused(frame))
@@ -1208,7 +1227,9 @@ def test_end_releases_the_head_takes_the_return_and_goes_back_to_idle(tmp_path):
     idle = _step(service, _end())
 
     assert isinstance(idle, Idle) and service.session is None
-    assert service.link.published[-2].phase == "closed", "one closed frame first"
+    # One closed frame first; then an idle one shown before the sync box is told (the sync box
+    # client's whole-build review, M3), and the pass's own.
+    assert [frame.phase for frame in service.link.published[-3:]] == ["closed", "idle", "idle"]
     assert card.codes == [4128, 4129]
     assert _kinds(service.root) == ["departure", "session opened", "returned", "session ended"]
 
@@ -1297,7 +1318,7 @@ def test_the_idle_frame_carries_the_closed_sessions_summary_until_the_next_open(
     refused = _step(service, _open(session_id="../outside"))
     assert isinstance(refused, Idle) and refused.closed == closed, "a refused open keeps it"
 
-    _step(service, _open(session_id="2027-01-14_02", animal="B", delivered_today=None))
+    _step(service, _open(animal="B", delivered_today=None))
     service.shutdown()
     after = _step(service)
 
@@ -1335,7 +1356,7 @@ def test_any_number_of_sessions_a_day_each_its_own_animal_and_welfare(tmp_path):
     first = service.session
     _step(service, _end())
 
-    frame = _step(service, _open(session_id="2027-01-14_02", animal="B", delivered_today=None))
+    frame = _step(service, _open(animal="B", delivered_today=None))
 
     second = service.session
     assert second is not first and second.welfare is not first.welfare
@@ -1927,7 +1948,7 @@ def test_two_folders_with_one_id_warn_at_either_animals_first_run(tmp_path, monk
     _step(service, _open(animal="Ab1"))
     first = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
     _step(service, _end())
-    _step(service, _open(animal="ab1", session_id="2027-01-14_02"))
+    _step(service, _open(animal="ab1"))
     second = _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
 
     # Each names itself first, then the other.
@@ -1980,7 +2001,7 @@ def test_a_demo_and_the_test_monkey_are_never_asked_about_an_id(tmp_path):
         _open(session_id="demo-20270114-1201", demo=True, animal="ZiggyStardust"), demo=True)
     assert _codes(built) == []
     assert _codes(service._session_for(
-        _open(session_id="2027-01-14_03", animal="ZiggyStardust"))) == [warnlist.ANIMAL_ID]
+        _open(animal="ZiggyStardust"))) == [warnlist.ANIMAL_ID]
 
 
 _BAD_NICKNAMES = {
@@ -2093,8 +2114,10 @@ def test_the_idle_frame_carries_the_offered_animals_nicknames(tmp_path):
 
 def _service_with(folders, **over) -> Service:
     """`_made`'s service with `over` passed on: a demo service (`demo_service`), or a rig's
-    demo folder (`demo_root`)."""
+    demo folder (`demo_root`); a rig service's opens take their number from a box (`_sync`)."""
     subjects, tasks, root = folders
+    if not over.get("demo_service"):
+        over.setdefault("sync_box", _sync.box(root))
     return Service(
         rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
@@ -2116,7 +2139,8 @@ def test_a_stranded_demo_is_marked_a_demo_wherever_it_was_found(tmp_path):
     tasks.mkdir()
     shutil.copy(f"tasks/{TASK}", tasks / TASK)
     first = _service_with((subjects, tasks, root), demo_service=True)
-    _step(first, _open())
+    # A demo service's every open is a demo, whose number is its own.
+    _step(first, _open(session_id="2027-01-14_01"))
     first.shutdown()
     again = _service_with((subjects, tasks, root), demo_service=True)
     frame = _step(again)
@@ -2142,13 +2166,13 @@ def test_a_stranded_demo_is_marked_a_demo_wherever_it_was_found(tmp_path):
     # A real session left in a folder now named as `--demo-root`, and one under `--root`.
     old = _folders(tmp_path / "old")
     real = _service_with(old)
-    _step(real, _open(session_id="2027-01-14_02"))
+    _step(real, _open())
     real.shutdown()
     new = _folders(tmp_path / "new")
     _strand(new[2])
     frame = _step(_service_with(new, demo_root=old[2]))
     assert sorted((s.session_id, s.demo_folder, s.demo) for s in frame.stranded) == [
-        ("2027-01-13_01", False, False), ("2027-01-14_02", False, False)]
+        ("2027-01-13_01", False, False), ("2027-01-14_01", False, False)]
 
 
 def test_a_starting_value_outside_its_range_starts_with_a_warning_unless_it_breaks_the_run(tmp_path):
@@ -2885,7 +2909,7 @@ def test_an_end_finished_after_a_run_ends_that_session_and_never_a_later_one(tmp
     service = _service(tmp_path, link=link)
     _step(service, _open())
     _step(service, _start(trials=1000))
-    _step(service, _open(session_id="2027-01-14_02"))
+    _step(service, _open())
 
     frame = _step(service, _start(trials=1))
 
@@ -2947,7 +2971,7 @@ def test_a_run_stopped_while_paused_leaves_no_pause_on_the_frames_between_runs(t
 def test_during_a_run_the_services_own_commands_are_refused_not_queued(tmp_path):
     """Review Focus 4: a second start sent while a run is in progress -- a double click --
     is refused, never started after the first."""
-    link = _Script({4: [_start(), _open(session_id="2027-01-14_02"),
+    link = _Script({4: [_start(), _open(),
                         CheckRun(by=BY, task=TASK, values={}),
                         ResumeSession(by=BY, session_id="2027-01-14_01")]})
     service = _service(tmp_path, link=link)
@@ -2980,8 +3004,10 @@ def test_an_end_in_the_same_pass_as_a_start_ends_the_session_and_starts_nothing(
     frame = _step(service, _start(), _end())
 
     assert isinstance(frame, Idle) and _runs(service.root) == []
-    closed = service.link.published[-2]
-    assert closed.phase == "closed"
+    # The closed frame, then an idle one shown before the sync box is told (its whole-build review,
+    # M3), and the pass's own.
+    closed = service.link.published[-3]
+    assert [shown.phase for shown in service.link.published[-3:]] == ["closed", "idle", "idle"]
     assert (closed.refusals[-1].name, closed.refusals[-1].why) == (
         "start", "the session was ended in the same pass, so the run does not start",
     )
@@ -3203,7 +3229,7 @@ def test_a_service_given_no_seed_records_a_fresh_one_in_each_runs_start_row(tmp_
     service = Service(
         rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
-        root=root, link=Simulated(), wall_clock=_Wall(),
+        root=root, link=Simulated(), wall_clock=_Wall(), sync_box=_sync.box(root),
     )
     _step(service, _open())
 
@@ -3232,7 +3258,9 @@ def _crashed(folders, *session_ids, delivered_today=0.0, run=False) -> None:
     `run`, and then dropped, with no end and no return."""
     services = [_made(folders) for _ in session_ids]
     for service, session_id in zip(services, session_ids):
-        _step(service, _open(session_id=session_id, delivered_today=delivered_today))
+        # Each service's box mints above the folders there: so in order, the numbers asked for.
+        _step(service, _open(delivered_today=delivered_today))
+        assert service.session.spec.session_id == session_id
         if run:
             _step(service, _start())
             _run_to_its_end(service)
@@ -3367,7 +3395,7 @@ def test_one_stranded_session_is_resumed_while_another_stays_stranded(tmp_path):
     _crashed(folders, "2027-01-14_01", "2027-01-14_02")
     service = _made(folders)
     assert [s.session_id for s in _step(service).stranded] == ["2027-01-14_01", "2027-01-14_02"]
-    _step(service, _open(session_id="2027-01-14_03"))
+    _step(service, _open())
     assert service.refusals != []
 
     frame = _step(service, ResumeSession(by=BY, session_id="2027-01-14_02"))
@@ -3378,7 +3406,7 @@ def test_one_stranded_session_is_resumed_while_another_stays_stranded(tmp_path):
     idle = _step(service, _end())
     assert isinstance(idle, Idle) and [s.session_id for s in idle.stranded] == ["2027-01-14_01"]
     assert idle.closed is not None and idle.closed.session_id == "2027-01-14_02"
-    refused = _step(service, _open(session_id="2027-01-14_03"))
+    refused = _step(service, _open())
     assert isinstance(refused, Idle)
     assert "no session opens while an animal's return is not recorded" in _refused(refused)[-1]
     assert not (folders[2] / "2027-01-14_03").exists()
@@ -3618,11 +3646,15 @@ def test_a_warning_accepted_after_a_torn_row_is_on_a_line_of_its_own_and_resumed
     path = folders[2] / "2027-01-14_01" / "xcon" / "warnings.jsonl"
     whole = path.read_text()
     path.write_text(whole[: len(whole) // 2])
+    # The rig's sync box outlives each service and holds the session, so it confirms each resume
+    # and adds no warning of its own (XC-460).
     second = _made(folders)
+    second.sync_box = first.sync_box
     _step(second, ResumeSession(by=BY, session_id="2027-01-14_01"))
     assert _step(second, _start()).run_index == 0
     _run_to_its_end(second)
     third = _made(folders)
+    third.sync_box = first.sync_box
 
     resumed = _step(third, ResumeSession(by=BY, session_id="2027-01-14_01"))
 
@@ -4684,6 +4716,13 @@ def test_two_crashes_and_their_resumes_repeat_no_number_in_one_recording(tmp_pat
 # --- wlx taskd -----------------------------------------------------------------
 
 
+def _only(root) -> str:
+    """The one session under `root`: `wlx taskd --sync-box simulated` numbers it on this host's
+    own day, which a test does not fix (`tests/_sync.py` fixes its own box's)."""
+    (folder,) = [path.name for path in root.iterdir()]
+    return folder
+
+
 def _taskd_args(folders, *extra, link="tcp://127.0.0.1:0,tcp://127.0.0.1:0") -> list[str]:
     subjects, tasks, root = folders
     return [
@@ -4749,7 +4788,8 @@ def test_wlx_taskd_display_process_off_linux_refuses_at_open(tmp_path, monkeypat
     assert not any((tmp_path / "a" / "sessions").iterdir())
 
     seen.clear()
-    assert main(_taskd_args(_folders(tmp_path / "b"), "--allocation", ALLOCATION)) == 0
+    assert main(_taskd_args(_folders(tmp_path / "b"), "--allocation", ALLOCATION, "--sync-box",
+                            "simulated")) == 0
     noop, session, period = seen
     assert isinstance(noop, display.NoOp) and noop.mode() == display.NoOp.at(RIG).mode()
     assert session is not None and period == 1 / 240
@@ -4767,8 +4807,8 @@ def test_wlx_taskd_serves_until_interrupted_and_says_what_it_left_open(tmp_path,
 
     monkeypatch.setattr(Service, "serve", serve)
 
-    assert main(_taskd_args(folders, "--allocation", ALLOCATION)) == 130
-    assert _kinds(folders[2])[-2:] == ["return not recorded", "session ended"]
+    assert main(_taskd_args(folders, "--allocation", ALLOCATION, "--sync-box", "simulated")) == 130
+    assert _kinds(folders[2], _only(folders[2]))[-2:] == ["return not recorded", "session ended"]
     assert "the return to the cage was not recorded" in capsys.readouterr().err
 
 
@@ -4791,8 +4831,8 @@ def test_wlx_taskd_stopped_by_a_fault_records_why_the_return_was_not_and_raises_
     monkeypatch.setattr(Service, "step", step)
 
     with pytest.raises(RuntimeError, match="the card stopped answering"):
-        main(_taskd_args(folders, "--allocation", ALLOCATION))
-    rows = _rows(folders[2])
+        main(_taskd_args(folders, "--allocation", ALLOCATION, "--sync-box", "simulated"))
+    rows = _rows(folders[2], _only(folders[2]))
     assert [row["kind"] for row in rows][-2:] == ["return not recorded", "session ended"]
     assert "RuntimeError: the card stopped answering" in rows[-2]["reason"]
     assert "the return to the cage was not recorded" in capsys.readouterr().err
@@ -4842,13 +4882,13 @@ def test_wlx_taskd_stopped_by_a_fault_that_cannot_be_said_still_records_the_retu
     monkeypatch.setattr(Service, "step", step)
 
     with pytest.raises(type(fault)) as raised:
-        main(_taskd_args(folders, "--allocation", ALLOCATION))
+        main(_taskd_args(folders, "--allocation", ALLOCATION, "--sync-box", "simulated"))
     assert raised.value is fault
-    rows = _rows(folders[2])
+    rows = _rows(folders[2], _only(folders[2]))
     assert [row["kind"] for row in rows][-2:] == ["return not recorded", "session ended"]
     assert rows[-2]["reason"] == f"wlx taskd stopped on a fault with the session open: {said}"
     assert f"taskd: stopped by {said.split(':')[0]} -- the session was open" in capsys.readouterr().err
-    assert [found.session_id for found in stranded.find(folders[2])] == ["2027-01-14_01"]
+    assert [found.session_id for found in stranded.find(folders[2])] == [_only(folders[2])]
 
 
 def test_wlx_taskd_says_at_its_terminal_when_the_calibration_record_will_not_load(
@@ -4966,6 +5006,7 @@ class _Rig:
                 rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
                 allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
                 root=root, link=link, card=self._card, wall_clock=self.wall,
+                sync_box=_sync.box(root),
             )
             try:
                 service.serve(self.stop)
@@ -5111,11 +5152,11 @@ def test_e2e_a_crash_leaves_the_animal_stranded_and_the_restarted_service_waits_
     with _Rig(tmp_path, monkeypatch, zmq_cleanup, folders=folders) as second:
         idle = second.seen(lambda f: isinstance(f, Idle))
         assert [s.session_id for s in idle.stranded] == ["2027-01-14_01"]
-        second.send(_open(session_id="2027-01-14_02", animal="B", departure=_now()))
+        second.send(_open(animal="B", departure=_now()))
         second.seen(lambda f: isinstance(f, Idle) and any("return is not recorded" in r.why for r in f.refusals))
         second.send(_end(session_id="2027-01-14_01"))
         second.seen(lambda f: isinstance(f, Idle) and f.stranded == ())
-        second.send(_open(session_id="2027-01-14_02", animal="B", departure=_now()))
+        second.send(_open(animal="B", departure=_now()))
         second.seen(lambda f: isinstance(f, Telemetry) and f.subject == "B")
 
     assert _kinds(folders[2], "2027-01-14_01") == ["departure", "session opened", "returned"]
@@ -5169,7 +5210,10 @@ def test_e2e_the_departure_and_the_return_meet_the_terminals_rules_over_the_wire
 
     assert asked.question.answers == ("confirm", "amend")
     assert far.question.answers == ("confirm", "re-type")
-    kinds = _kinds(rig.folders[2])
+    # The departure in the future was refused after the box gave its number, which it was told to
+    # close and never gives again (XC-460; welfare item 3): the session is the box's next.
+    assert sorted(path.name for path in rig.folders[2].iterdir()) == [_sync.number(2)]
+    kinds = _kinds(rig.folders[2], _sync.number(2))
     assert kinds == ["departure", "departure confirmed", "session opened", "returned",
                      "return confirmed", "session ended"]
 

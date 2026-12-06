@@ -2682,9 +2682,14 @@ def test_the_new_session_dialog_asks_what_an_open_needs_and_offers_no_now_for_th
     assert 'id="dn-subject-k">animal</span>' in document and 'aria-labelledby="dn-subject-k"' in document
     for field, label in (
         ("dn-deployment", "deployment"), ("dn-view", "setup"),
-        ("dn-left", "←cage at"), ("dn-id", "id"), ("dn-given", "given today, mL"),
+        ("dn-left", "←cage at"), ("dn-given", "given today, mL"),
     ):
         assert f'<label class="sub" for="{field}">{label}</label>' in document, field
+    # The number is the sync box's (XC-460): a demo's own id alone is typed, its row hidden until
+    # a demo is chosen, and a real session's line says where its number comes from.
+    assert '<label class="sub" for="dn-id" id="dn-id-k" hidden>id</label>' in document
+    assert re.search(r'<input[^>]*id="dn-id"[^>]* hidden>', document)
+    assert '<span class="sub" id="dn-number-k">session number</span><div id="dn-number">' in document
     assert (
         '<select id="dn-deployment" required><option value="">choose the deployment</option>'
         '<option value="rig_fixed">head-fixed</option><option value="rig_chaired">chaired</option></select>'
@@ -2694,6 +2699,60 @@ def test_the_new_session_dialog_asks_what_an_open_needs_and_offers_no_now_for_th
     assert " value=" not in left and "now" not in left
     assert '<button class="btn primary" id="dn-ok" type="button">open session</button>' in document
     assert "<title>xcon console</title>" in document and "expcontroller" not in document
+
+
+def test_the_new_session_dialog_says_which_sync_box_numbers_the_session():
+    """XC-460 (the sync box client's design §6): where the id field was, the dialog says where a real
+    session's number comes from, the box the idle frame names; with none named it says no session
+    can open, marked for the script, which disables *open session* but for a demo; a demo service's
+    dialog says nothing of a box, every number there its own."""
+    named = fragments(idle(sync_box="wl-rig-sync0.local:8740"), view())["dn-number"]
+    assert named == ('<span data-sync-box="wl-rig-sync0.local:8740">from the sync box at '
+                     '<span class="mono">wl-rig-sync0.local:8740</span></span>')
+    assert fragments(idle(sync_box="simulated"), view())["dn-number"] == (
+        '<span data-sync-box="simulated">from the simulated sync box</span>')
+    none = fragments(idle(sync_box="none"), view())["dn-number"]
+    assert none == (
+        '<span class="nm" data-sync-box="none">This rig names no sync box, so no session can open '
+        'here</span>')
+    assert web.NO_SYNC_BOX == "This rig names no sync box, so no session can open here"
+    assert fragments(idle(demo=True, sync_box="none"), view())["dn-number"] == ""
+    assert fragments(frame(), view())["dn-number"] == ""
+    evil = fragments(idle(sync_box="<b>&:1"), view())["dn-number"]
+    assert "<b>" not in evil and "&lt;b&gt;&amp;:1" in evil
+
+
+def test_the_dialogs_script_sends_no_number_but_a_demos_and_none_with_no_box():
+    """XC-460: the script shows the number's line or, for a demo, its id; sends `""` for a real
+    session; and with no box named disables *open session* (kept so through a sign-in, which would
+    otherwise enable it) and refuses to send any but a demo."""
+    shown = _function("showNumber")
+    for line in ('var demo = demoService() || demoTicked();', 'el("dn-id-k").hidden = !demo;',
+                 'el("dn-id").hidden = !demo;', 'el("dn-number-k").hidden = demo;',
+                 'el("dn-number").hidden = demo;', 'if (!demo && noBox()) {',
+                 'ok.setAttribute("data-nobox", "1");', "ok.disabled = true;",
+                 'ok.removeAttribute("data-nobox");',
+                 "ok.disabled = signinPage ? !(signedIn() && confirmed) : !canWrite;"):
+        assert line in shown, line
+    assert ("""return Boolean(el("dn-number").querySelector('[data-sync-box="none"]'));"""
+            in _function("noBox"))
+    sent = _function("openSession")
+    assert ('if (!demo && noBox()) { el("dn-msg").textContent = "not sent: " + '
+            'el("dn-number").textContent; return; }') in sent
+    assert sent.index("noBox()") < sent.index("post(")
+    assert "showNumber();" in _function("restoreDemoBox") and "showNumber();" in _function("openNew")
+    assert 'if (id === "dn-number") { showNumber(); }' in _function("swap")
+
+
+def test_a_new_sessions_departure_question_names_no_session_but_the_new_one():
+    """XC-460: a real open's far departure is asked before the box gives its number, so its question
+    names no session (`""`), and the banner says it is for the new session."""
+    asked = Question("departure", "", 1.0, "far", ("confirm", "amend"))
+    banner = fragments(idle(question=asked), view())["banners"]
+    assert "(new session)" in banner and "(session )" not in banner
+    assert 'data-mark="departure" data-session=""' in banner
+    named = Question("return", "2027-01-14_01", 1.0, "far", ("confirm", "re-type"))
+    assert "(session 2027-01-14_01)" in fragments(frame(question=named), view())["banners"]
 
 
 def test_end_session_asks_first_and_takes_the_return_now_or_later():
@@ -2838,7 +2897,7 @@ def test_a_new_session_is_sent_with_every_field_the_dialog_asks_as_typed():
     body = _function("openSession")
 
     for field in (
-        'session_id: el("dn-id").value.trim(),',
+        'session_id: demo ? el("dn-id").value.trim() : "",',
         "animal: animalChosen(),",
         'deployment: el("dn-deployment").value,',
         'view: el("dn-view").value,',
@@ -2876,8 +2935,10 @@ def test_the_new_session_dialog_forgets_what_was_typed_once_the_session_it_sent_
     assert (
         "var shown = el(\"end-actions\").querySelector('[data-cmd=\"end\"][data-session]');"
     ) in settle
-    assert 'if (!shown || shown.getAttribute("data-session") !== pendingOpen) { return; }' in settle
-    guard = settle.index('!== pendingOpen) { return; }')
+    # A real open sent no number (XC-460): the session the box numbered, whichever, is its own.
+    assert ('if (!shown || (pendingOpen !== "" && shown.getAttribute("data-session") !== '
+            'pendingOpen)) { return; }') in settle
+    guard = settle.index('pendingOpen)) { return; }')
     for cleared in ('el("dn-left").value = "";', 'el("dn-id").value = "";', 'el("dn-given").value = "";',
                     "radio.checked = radio.defaultChecked;", "pendingOpen = null;"):
         assert cleared in settle and settle.index(cleared) > guard, cleared
@@ -3252,8 +3313,8 @@ def test_every_renewal_is_the_one_in_flight_so_a_token_is_never_presented_twice(
 
 def test_a_held_reward_stays_held_through_a_sign_in_state_change():
     applied = _script_between("  function applySignIn() {", "  function startSignIn() {")
-    assert ('if (node.hasAttribute("data-held") || node.hasAttribute("data-demo-locked")) '
-            '{ return; }') in applied
+    assert ('if (node.hasAttribute("data-held") || node.hasAttribute("data-demo-locked") ||\n'
+            '          node.hasAttribute("data-nobox")) { return; }') in applied
     assert applied.index("data-held") < applied.index("node.disabled")
     swap = _script_between("  function swap(id, html) {", "  function release() {")
     assert swap.index("applySignIn();") < swap.index("holdReward();")
@@ -4624,8 +4685,8 @@ def test_the_dialog_on_a_demo_service_offers_reference_alone_with_now_filled():
     assert "two(now.getHours()) + two(now.getMinutes()) + two(now.getSeconds());" in fill
     opened = _script_between("  function openNew() {", "  function openSession() {")
     assert "if (demoService() || demoTicked()) { fillDemo(); }" in opened
-    assert "demo: demoService() || demoTicked()" in _script_between(
-        "  function openSession() {", "  function acceptedWarnings() {")
+    sent = _script_between("  function openSession() {", "  function acceptedWarnings() {")
+    assert "var demo = demoService() || demoTicked();" in sent and "demo: demo" in sent
     # The dialog holds the choice above its fields; a session's frame shows none.
     document = page(parts, stale_after_s=30.0, nonce="n", can_write=True)
     assert document.index('<div id="dn-demo">') < document.index('id="dn-subject"')

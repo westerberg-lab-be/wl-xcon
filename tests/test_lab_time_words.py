@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+import _sync
 from _rig import DIRECT, RIG
 from _rig import PATH as RIG_FILE
 from _sessions import OPEN_ACCEPTED, WALL, typed
@@ -362,13 +363,15 @@ def _service(tmp_path) -> Service:
         rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(Path("tasks/allocation.py")),
         allocation_path="tasks/allocation.py", root=root, link=Simulated(), seed=lambda: 7,
-        wall_clock=_Wall(),
+        wall_clock=_Wall(), sync_box=_sync.box(root),
     )
 
 
 def _open() -> OpenSession:
+    """A rig open: it names no number, which comes from the service's sync box (XC-460;
+    `tests/_sync.py`, its first, `2027-01-14_01`)."""
     return OpenSession(
-        by=BY, session_id="2027-01-14_01", animal="REFERENCE", deployment="rig_fixed",
+        by=BY, session_id="", animal="REFERENCE", deployment="rig_fixed",
         view="direct", session_kind="training", departure=typed(60), delivered_today=0.0,
         answer=None, amend_to=None, amend_reason="", accepted=OPEN_ACCEPTED,
     )

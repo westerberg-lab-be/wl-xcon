@@ -3497,6 +3497,199 @@ def _pairs_of(arrays: list[tuple[str, Array, _Made]], sources: dict[str, tuple],
             pairs[key][2].append(condition.name)
 
 
+#: **Two objects whose looks the pool swaps, at the run's values** (XC-475; the PI, 2026-12-03,
+#: asked in the UI: "Check the actual settings, warn"): a warning in every kind, never a refusal
+#: (`pool_swaps`). Judged at a run's start (`preflight.laid_out`) and on every change
+#: (`taskd.Session._layouts`), as the layout checks are, and not at load: XC-343's refusal judges a
+#: staircase over its settings' declared ranges (`_staircase_levels`), which would refuse the
+#: pop-out, whose Crowd floor is declared down to 1, at load.
+POOL_SWAPS_AT_TWO = "pool-swaps-at-two-objects"
+
+
+def pool_swaps(task: Task, blocks: list[Block], values: dict, *,
+               held: frozenset = frozenset(), ranges: dict | None = None,
+               forms: dict | None = None, specials: str = "set") -> list[Finding]:
+    """**`POOL_SWAPS_AT_TWO` where, at the run's values, an array can show exactly two objects and
+    the pool in force holds two pairings that swap** (`task.Pool`; XC-475; the PI, 2026-12-03,
+    "Check the actual settings, warn"): one pairing's odd look the other's distractors' and the
+    other way round, as blue among red beside red among blue. A trial then shows one blue disc and
+    one red one, and neither is the odd one out, so no answer is right -- XC-343's third
+    combination, which `impossible` refuses where a block's conditions swap two looks; **the
+    pool's swap is a warning**, which the trainer accepts and goes on.
+
+    Judged as `impossible` judges, with its arguments (`values` the run's merged values, `held`,
+    `ranges`, `forms`, `specials`), over each condition of each block, its factorial expanded,
+    and each special kind it can play, with two differences:
+
+    - **each pairing of the pool is judged as one trial's two looks together** (`_pairings_of`),
+      as the trial loop draws one into the odd look and the distractors' (`taskd.Session.
+      _pairing`), but a look a person holds or draws, whose value plays instead;
+    - **a block's staircase is read at the run's values** (`_levels_set`): its `Steps` from the
+      floor and by the step in force, never over their declared ranges, so a floor of 4 by 1 to
+      12 never shows two objects, and a floor of 2 does.
+
+    Only a pair the pool gives, in an array found by its look (`Array.found_by` `"look"`; a cued
+    array's swap is `CUED`'s, an array with no target has none), is warned; one finding for each
+    block, naming its conditions (`subjects`, `"block: condition"`), the settings that give two
+    objects and the pairings that swap. Nothing where the task has no pool. Between trials or
+    before a run, never in a frame; nothing in a task's declarations raises here."""
+    pool = getattr(task, "pool", None)
+    if not isinstance(pool, Pool):
+        return []
+    if specials not in ("set", "every"):
+        raise ValueError(f"specials is 'set' or 'every', not {specials!r}")
+    declared = {param.name: param for param in task.params}
+    changed = ranges if isinstance(ranges, dict) else {}
+    formed = forms if isinstance(forms, dict) else {}
+    played = _specials_judged(task, values, specials)
+    whole = _whole_numbers(task)
+    findings: list[Finding] = []
+    for block in blocks:
+        if isinstance(block, Block):
+            findings += _pool_swaps_in(task, pool, expanded(block), values, held, changed,
+                                       declared, formed, played, whole)
+    return findings
+
+
+def _pool_swaps_in(task: Task, pool: Pool, block: Block, values: dict, held: frozenset,
+                   ranges: dict, declared: dict[str, Param], forms: dict,
+                   specials: "list[Special]", whole: frozenset[str]) -> list[Finding]:
+    """`pool_swaps` for one block, its factorial expanded."""
+    conditions = [
+        condition for condition in block.conditions
+        if isinstance(condition, Condition) and isinstance(condition.values, dict)
+        and isinstance(condition.structure, (str, type(None)))
+    ] if isinstance(block.conditions, list) else []
+    staircase = block.staircase if isinstance(block.staircase, Staircase) else None
+    stepping = (staircase is not None and isinstance(staircase.setting, str)
+                and staircase.setting not in held and staircase.setting not in forms)
+    # Each distinct pair of looks the pool gives a two-object array: (looks, among, conditions,
+    # the pairing's name, cued, what gives two objects), `_swapped`'s first two fields.
+    pairs: dict[str, tuple] = {}
+    for condition in conditions:
+        played = _played_by(task, condition, specials)
+        if not played:
+            continue
+        sources = _sources(task, block, condition, values, held, ranges, declared, forms)
+        stepped = ""
+        if stepping:
+            levels, stepped = _levels_set(staircase, sources, staircase.setting in whole)
+            if levels:
+                sources[staircase.setting] = levels
+            else:
+                sources.pop(staircase.setting, None)  # nothing to judge it by: not judged
+        for _, structure in played:
+            for pooled, pairing in _pairings_of(pool, sources, held, forms):
+                for _, array, form in _arrays(structure, pooled):
+                    parts = dict(form.parts)
+                    if _targetless(array) or _counts(parts["n"], 2, 2) is not True:
+                        continue
+                    if not any(ref.name in (pool.odd, pool.distractor)
+                               for value in (array.looks, array.among)
+                               for ref in _iter_param_refs(value)):
+                        continue  # looks the pool gives neither of: `impossible`'s alone
+                    counted = [stepped if stepping and name == staircase.setting and stepped
+                               else f"{name!r} at {_value_said(pooled[name])}"
+                               for name in dict.fromkeys(ref.name
+                                                         for ref in _iter_param_refs(array.n))
+                               if name in pooled]
+                    key = repr((parts["looks"], parts["among"], _cued(array)))
+                    entry = pairs.setdefault(key, (parts["looks"], parts["among"], [], pairing,
+                                                   _cued(array), []))
+                    if condition.name not in entry[2]:
+                        entry[2].append(condition.name)
+                    entry[5].extend(said for said in counted if said not in entry[5])
+    swaps = [(one, other) for one, other in _swapped(list(pairs.values()))
+             if other is not one and not (one[4] and other[4])]
+    if not swaps:
+        return []
+    names = list(dict.fromkeys(name for one, other in swaps for name in (*one[2], *other[2])))
+    counted = list(dict.fromkeys(said for one, other in swaps for pair in (one, other)
+                                 for said in pair[5]))
+    shown = [f"{one[3]} and {other[3]}" for one, other in swaps[:3]]
+    if len(swaps) > 3:
+        shown.append(f"and {len(swaps) - 3} more")
+    return [Finding(POOL_SWAPS_AT_TWO, (
+        f"block {block.name!r}, {_conditions_said(names)}: at the values set, an array can show "
+        f"exactly two objects ({'; '.join(counted)}), and the pool {pool.setting!r} holds "
+        f"pairings that swap, each one's odd look the other's distractors' ({'; '.join(shown)}): "
+        f"a trial showing two objects, one in each look (two discs, one of each color), has no "
+        f"right answer, since neither is the odd one out; show three objects or more, or keep "
+        f"only one of each two pairings that swap in {pool.setting!r}"),
+        blocking=False, accepted_in=SESSION_KINDS,
+        subjects=tuple(f"{block.name}: {name}" for name in names))]
+
+
+def _pairings_of(pool: Pool, sources: dict[str, tuple], held: frozenset,
+                 forms: dict) -> list[tuple[dict[str, tuple], str]]:
+    """**A condition's sources as each pairing of the pool in force gives them** (`pool_swaps`):
+    the pool draws one of the pairings its setting holds into the odd look and the distractors'
+    on every trial (`taskd.Session._pairing`), **the two together**, so each pairing is judged as
+    its own trial's looks -- but a look a person holds (`held`) or draws (`forms`), whose value
+    plays instead, as the trial loop has it. Each with the pairing's name (`Pool.named`). None
+    where the pool gives neither look, or its setting holds no pool (`Pool.unpooled`: a run's
+    start, a live change and the loop's backstop refuse that)."""
+    given = [name for name in (pool.odd, pool.distractor)
+             if name not in held and name not in forms]
+    if not given:
+        return []
+    pairings = list(dict.fromkeys(
+        pairing for value in sources.get(pool.setting, ())
+        if pool.unpooled(value) is None for pairing in pool.pairings(value)))
+    return [({**sources, **{name: (look,) for name, look in zip((pool.odd, pool.distractor),
+                                                                pairing) if name in given}},
+             pool.named(pool.choices.index(pairing)))
+            for pairing in pairings]
+
+
+def _value_said(options: tuple) -> str:
+    """What a setting holds, for `pool_swaps`' sentence: one number as a person reads it (a
+    whole number sent over the wire as 2.0 is 2), else as `_held_said` says it."""
+    if len(options) == 1 and _is_number(options[0]):
+        return f"{options[0]:g}"
+    return _held_said(options)
+
+
+def _levels_set(staircase: Staircase, sources: dict[str, tuple], whole: bool) -> tuple[tuple, str]:
+    """**The levels a staircase gives its setting at the run's values** (`pool_swaps`), and how a
+    sentence says it reaches two: levels as written, or for `Steps` those from each floor its
+    start's setting holds in `sources` by each step its step's setting holds there (a draw's span
+    at its two ends), each once -- never over the settings' declared ranges, as
+    `_staircase_levels` reads them for the load. Empty where a setting it reads holds no number."""
+    levels = staircase.levels
+    if not isinstance(levels, Steps):
+        return tuple(levels), f"{staircase.setting!r} is 2 at a level of its staircase"
+
+    def options(part: object) -> list:
+        if not isinstance(part, P):
+            return [part]
+        found: list = []
+        for option in sources.get(part.name, ()):
+            if isinstance(option, _Spread):
+                found += [option.low, option.high]
+            elif _is_number(option):
+                found.append(option)
+        return found
+
+    def said(part: object) -> str:
+        if isinstance(part, P):
+            return f"{part.name!r} at {_value_said(sources[part.name])}"
+        return f"{part:g}"
+
+    made: list = []
+    for first in options(levels.start):
+        for step in options(levels.by):
+            try:
+                made += [level for level in levels.levels(step, whole=whole, start=first)
+                         if level not in made]
+            except ValueError:
+                continue
+    if not made:
+        return (), ""
+    return tuple(made), (f"{staircase.setting!r} steps to 2 on its staircase, from "
+                         f"{said(levels.start)} by {said(levels.by)}")
+
+
 def _targetless(array: object) -> bool:
     """Whether `array` has no target (`Array.found_by` `"none"`, a catch; the pop-out revision
     design's §8): its objects may all look alike, which is the catch, so neither look check judges

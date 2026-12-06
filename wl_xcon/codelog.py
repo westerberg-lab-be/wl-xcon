@@ -190,7 +190,7 @@ def append_lines(path: Path, text: str) -> None:
     """Append `text`, whole lines, to `path`, **starting on a line of its own**: a file whose
     last line a killed process left torn (no newline) gets one first, so the torn line stays one
     line a reader skips (lab-time spec §3.2) and the rows after it are not glued onto it
-    (`docs/pitfalls.md` P41). Used by this log and by `hostclock.write_row`'s `clock.jsonl`.
+    (`docs/pitfalls.md` P38). Used by this log and by `hostclock.write_row`'s `clock.jsonl`.
 
     **A write that fails part way is taken back** (the whole-build review's M1): a disk that
     fills or errs mid-write (ENOSPC, EIO) can leave complete rows on disk, and the caller writes

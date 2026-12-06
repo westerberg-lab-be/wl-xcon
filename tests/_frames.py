@@ -159,10 +159,12 @@ def view(**overrides) -> View:
 
 def idle(**overrides) -> Idle:
     """`wlx taskd` with no session open: nothing stranded, nothing owed, two animals and
-    one task to offer."""
+    one task to offer; and its sessions numbered by the simulated sync box (XC-460), so a page's
+    New session dialog can open one."""
     base = Idle(
         schema=SCHEMA,
         phase="idle",
+        sync_box="simulated",
         wall_at=1_700_000_041.5,
         stranded=(),
         question=None,

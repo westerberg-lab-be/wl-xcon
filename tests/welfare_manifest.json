@@ -57,8 +57,8 @@
       "path": "wl_xcon/service.py",
       "qualname": "Service._open",
       "doc": "`Service._open`",
-      "sha256": "e8b510c52dd4d71b2683192b90379d8c16377fc7469cbf62b53e5b8f48275274",
-      "approved": "the PI, 2026-11-07, asked in the UI: 'Approve both and the design' (demo mode's two Service._open changes: a demo refused for any animal but REFERENCE before anything is written; a demo session given the simulated card and pump, and on an unmeasured rig the stand-in field, whatever the service was built with)"
+      "sha256": "93d81a1c8fcd37fb6bde0234c7fcfb3648a1732a6f82cd8115077fcc400ef17a",
+      "approved": "the PI, 2026-12-03, asked in the UI: 'Approve design and items' (the sync box client's welfare items 1-5, docs/superpowers/specs/2026-12-03-sync-box-client-design.md §7; items 1-4 are Service._open's: the box asked for a real session's number only after every refusal and the departure's decision and before the departure is marked; no number, the open refused with nothing written; a departure refused after the number, refused as before and the box told to close it; a typed number refused, the far departure's question bound to animal, deployment and setup); and the PI, 2026-12-03, asked in the UI: 'Approve the fix' (XC-592: the open's informational sync_box.jsonl row that cannot be written is a warning, as at a close or a resume, never a fault); the built code reviewed by the PI, 2026-12-06, asked in the UI: 'Approve and merge'"
     },
     {
       "name": "service.Service._end",

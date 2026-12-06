@@ -175,6 +175,7 @@ FRAGMENT_IDS = (
     "end",
     "demo-under",
     "dn-demo",
+    "dn-number",
     "dn-subject",
     "dn-warnings",
     "drawings",
@@ -4280,12 +4281,16 @@ def _question_banner(question: Question, view: View) -> str:
         f'{_gate(view)}>{_e(answer)}{"…" if answer == "amend" else ""}</button>'
         for answer in question.answers
     )
+    # A real open's departure is asked before the sync box gives the session its number (XC-460),
+    # so its question names no session: it is for the new session the dialog sent.
+    session = (f"session {_e(question.session_id)}" if question.session_id
+               else "new session")
     return _banner(
         "warn",
         "Confirm",
         f"{_e(question.said)} · answer "
         f"{' or '.join(_e(answer) for answer in question.answers)} "
-        f"(session {_e(question.session_id)}) {buttons}",
+        f"({session}) {buttons}",
     )
 
 
@@ -4541,6 +4546,26 @@ def _dn_demo(frame: Idle, view: View) -> str:
     )
 
 
+#: **The New session dialog with no sync box named** (XC-460; the sync box client's design §6): no
+#: real session can open, and the dialog's *open session* is disabled; a demo still opens.
+NO_SYNC_BOX = "This rig names no sync box, so no session can open here"
+
+
+def _dn_number(frame: Idle) -> str:
+    """**Where a real session's number comes from**, in the New session dialog where its id was
+    (XC-460; the sync box client's design §6): the sync box the idle frame names (`Idle.sync_box`),
+    or, with none, `NO_SYNC_BOX`, which the script reads (`data-sync-box="none"`) to disable *open
+    session* for any session but a demo. Nothing on a demo service, whose every number is its own."""
+    if frame.demo:
+        return ""
+    box = frame.sync_box
+    if box == "none":
+        return f'<span class="nm" data-sync-box="none">{_e(NO_SYNC_BOX)}</span>'
+    said = ("from the simulated sync box" if box == "simulated"
+            else f'from the sync box at <span class="mono">{_e(box)}</span>')
+    return f'<span data-sync-box="{_e(box)}">{said}</span>'
+
+
 def _idle(frame: Idle, view: View) -> dict[str, str]:
     """The page while `wlx taskd` has no session open (P4d-2b spec §6.1: "the page shows
     *no session open* beside the form that opens one"): every pane as before any frame,
@@ -4570,6 +4595,7 @@ def _idle(frame: Idle, view: View) -> dict[str, str]:
     panes["setup"] = _idle_setup(frame, view)
     panes["demo-under"] = _demo_under(frame)
     panes["dn-demo"] = _dn_demo(frame, view)
+    panes["dn-number"] = _dn_number(frame)
     # A demo service offers `REFERENCE` alone, chosen (demo mode §4.1); a rig its animals.
     panes["dn-subject"] = _animal_choices(frame, view)
     panes["warnings"] = _warnings_pane(frame)
@@ -4928,6 +4954,7 @@ def fragments(frame: Telemetry | Idle | None, view: View) -> dict[str, str]:
         "end": _end(frame),
         "demo-under": _demo_under(frame),
         "dn-demo": "",
+        "dn-number": "",
         "dn-subject": _animal_choices(None, view),
         "dn-warnings": "",
         # The setting drawings' data (the setting drawings plan's Task 6): the run's description,
@@ -5871,7 +5898,10 @@ _PAGE_SCRIPT = """
     Array.prototype.forEach.call(document.querySelectorAll("[data-signin]"), function (node) {
       // A reward button held until its answer stays held, signed in or not, and the subject a
       // demo locks to REFERENCE stays locked (demo mode's Task 9).
-      if (node.hasAttribute("data-held") || node.hasAttribute("data-demo-locked")) { return; }
+      // And *open session* with no sync box named stays disabled for any session but a demo
+      // (`showNumber`; XC-460).
+      if (node.hasAttribute("data-held") || node.hasAttribute("data-demo-locked") ||
+          node.hasAttribute("data-nobox")) { return; }
       node.disabled = !usable;
       if (usable) {
         if (node.hasAttribute("title")) {
@@ -6341,7 +6371,8 @@ _PAGE_SCRIPT = """
   // and the session the return form is for.
   var lastOpen = null;
   var lastEnd = null;
-  // The session id of an open this page sent and has not yet seen open (`settleOpen`).
+  // The session id of an open this page sent and has not yet seen open (`settleOpen`): a demo's
+  // own, or "" for a real session, whose number the sync box gives (XC-460).
   var pendingOpen = null;
   var acked = {};
   // What a person picked in the run's start (the pop-out search build's Task 6): the stage, each
@@ -8377,6 +8408,7 @@ _PAGE_SCRIPT = """
     if (id === "demo-tag") { demoFrame(); }
     if (id === "dn-demo" || id === "dn-subject") { restoreDemoBox(); }
     if (id === "drawings" || id === "drawing-values") { queueDraw(); }
+    if (id === "dn-number") { showNumber(); }
   }
   // A press ended: the frames held under it shown, the newest of each; and every box made current.
   function release() {
@@ -8431,9 +8463,10 @@ _PAGE_SCRIPT = """
     // Summary's *end session* names it -- the New session dialog forgets what was typed
     // for it, so the next session's starts empty and with no animal chosen. A refused or
     // unanswered open keeps it, for a retry.
+    // A real open sent no number (XC-460): the session the box numbered is the one it sent.
     if (pendingOpen === null) { return; }
     var shown = el("end-actions").querySelector('[data-cmd="end"][data-session]');
-    if (!shown || shown.getAttribute("data-session") !== pendingOpen) { return; }
+    if (!shown || (pendingOpen !== "" && shown.getAttribute("data-session") !== pendingOpen)) { return; }
     el("dn-left").value = "";
     el("dn-id").value = "";
     el("dn-given").value = "";
@@ -8875,6 +8908,26 @@ _PAGE_SCRIPT = """
     var box = el("dn-demo-box");
     if (box) { box.checked = demoBoxed && !box.disabled; }
     lockSubject(demoTicked());
+    showNumber();
+  }
+  // The session's number (XC-460; the sync box client's design §6): a real session's comes from the
+  // sync box, so the dialog says which where the id was, and sends none; with no box named, open
+  // session is disabled. A demo's number is its own: its id is shown, filled for it.
+  function noBox() { return Boolean(el("dn-number").querySelector('[data-sync-box="none"]')); }
+  function showNumber() {
+    var demo = demoService() || demoTicked();
+    el("dn-id-k").hidden = !demo;
+    el("dn-id").hidden = !demo;
+    el("dn-number-k").hidden = demo;
+    el("dn-number").hidden = demo;
+    var ok = el("dn-ok");
+    if (!demo && noBox()) {
+      ok.setAttribute("data-nobox", "1");
+      ok.disabled = true;
+    } else if (ok.hasAttribute("data-nobox")) {
+      ok.removeAttribute("data-nobox");
+      ok.disabled = signinPage ? !(signedIn() && confirmed) : !canWrite;
+    }
   }
   function onFrame(event) {
     var payload = JSON.parse(event.data);
@@ -9160,6 +9213,7 @@ _PAGE_SCRIPT = """
     // A demo's departure and id, the clock's now (demo mode §4.1): every session on a demo
     // service, the demo box's on a rig.
     if (demoService() || demoTicked()) { fillDemo(); }
+    showNumber();
     // The animal chosen, or the first that can be; with none to choose, the deployment.
     var radios = Array.prototype.filter.call(animalRadios(), function (radio) { return !radio.disabled; });
     var first = radios.filter(function (radio) { return radio.checked; })[0] || radios[0];
@@ -9172,9 +9226,13 @@ _PAGE_SCRIPT = """
       el("dn-msg").textContent = "not sent: the fluid given today is mL, or blank when it is not known";
       return;
     }
+    // A demo, a demo service's every one or the box's (demo mode §4.1); any other session's
+    // number comes from the sync box, so it sends none (XC-460), and none opens with no box named.
+    var demo = demoService() || demoTicked();
+    if (!demo && noBox()) { el("dn-msg").textContent = "not sent: " + el("dn-number").textContent; return; }
     var request = {
       kind: "open",
-      session_id: el("dn-id").value.trim(),
+      session_id: demo ? el("dn-id").value.trim() : "",
       animal: animalChosen(),
       deployment: el("dn-deployment").value,
       view: el("dn-view").value,
@@ -9185,8 +9243,7 @@ _PAGE_SCRIPT = """
       amend_to: null,
       amend_reason: "",
       accepted: acceptedWarnings(),
-      // Whether the session is a demo (demo mode §4.1): a demo service's every one, or the box.
-      demo: demoService() || demoTicked()
+      demo: demo
     };
     if (!request.animal) { el("dn-msg").textContent = "not sent: choose the animal"; return; }
     if (!request.deployment) { el("dn-msg").textContent = "not sent: a deployment must be chosen"; return; }
@@ -9475,6 +9532,7 @@ _PAGE_SCRIPT = """
       demoBoxed = e.target.checked;
       if (demoBoxed) { fillDemo(); } else { unfillDemo(); }
       lockSubject(demoBoxed);
+      showNumber();
     }
     else if (e.target.id === "task-sel") {
       if (betweenRuns()) { el("plan-sel").value = ""; takePreflight(false); }
@@ -10348,7 +10406,8 @@ def page(
       <label class="sub" for="dn-view">setup</label><select id="dn-view"{off}><option value="direct">direct view</option><option value="stereoscope">stereoscope</option></select>
       <label class="sub" for="dn-kind">for</label><select id="dn-kind"{off}><option value="">choose what this session is for</option><option value="training">training</option><option value="piloting">piloting</option><option value="recording">recording</option></select>
       <label class="sub" for="dn-left">←cage at</label><input class="field mono" id="dn-left" autocomplete="off" placeholder="HH:MM, or 2027-01-13T22:40"{off}>
-      <label class="sub" for="dn-id">id</label><input class="field mono" id="dn-id" autocomplete="off" placeholder="as wlx run --session-id takes it"{off}>
+      <span class="sub" id="dn-number-k">session number</span><div id="dn-number">{p['dn-number']}</div>
+      <label class="sub" for="dn-id" id="dn-id-k" hidden>id</label><input class="field mono" id="dn-id" autocomplete="off" placeholder="a demo's own, filled for it"{off} hidden>
       <label class="sub" for="dn-given">given today, mL</label><input class="field mono" id="dn-given" inputmode="decimal" autocomplete="off" placeholder="blank when not known"{off}>
     </div>
     <div id="dn-warnings">{p['dn-warnings']}</div>
