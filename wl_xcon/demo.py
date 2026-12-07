@@ -117,6 +117,16 @@ _CHILD = (
     "sys.exit(main(sys.argv[1:]))\n"
 )
 
+#: **A demo kiosk's cage and group** (the kiosk plan's Task 13): names the demo gives, no cage's.
+KIOSK_CAGE = "demo"
+KIOSK_GROUP = "demo"
+#: **What a demo kiosk refuses beside `--kiosk`**: a lane runs its animal's standing assignment,
+#: direct view, cage-side, from where the assignment starts, so none of these is a demo kiosk's.
+KIOSK_REFUSES = (("--view stereoscope", lambda a: a.view != "direct"),
+                 ("--chaired", lambda a: a.chaired), ("--plan", lambda a: a.plan is not None),
+                 ("--start-block", lambda a: a.start_block is not None),
+                 ("--set", lambda a: bool(a.set)))
+
 _TASKD_LINE = re.compile(r"^wlx taskd: --link (\S+)$")
 _SERVE_LINE = re.compile(r"the console is at http://127\.0\.0\.1:(\d+)/")
 
@@ -380,9 +390,12 @@ class _Demo:
 
     # --- Starting ---------------------------------------------------------------------------
 
-    def start(self, *, rig: Path, tasks: Path, allocation: Path) -> int:
+    def start(self, *, rig: Path, tasks: Path, allocation: Path,
+              kiosk: "tuple[tuple[str, ...], str] | None" = None) -> int:
         """Both children started, each waited for until it says where it is; the console
-        connected. Returns `wlx serve`'s port."""
+        connected. Returns `wlx serve`'s port. **A demo kiosk's service** (`kiosk`, its animals and
+        their task's file name; the kiosk plan's Task 13) is `wlx taskd --demo` given them
+        (`--demo-kiosk`, `--demo-kiosk-task`), which makes each animal a demo subject."""
         token = self.folder / "health-token"
         descriptor = os.open(token, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(descriptor, "w") as written:
@@ -394,7 +407,8 @@ class _Demo:
             [package] + ([env["PYTHONPATH"]] if env.get("PYTHONPATH") else []))
         self.taskd = self._child("wlx taskd --demo", [
             "taskd", "--demo", str(self.folder / "demo"), "--rig", str(rig), "--tasks",
-            str(tasks), "--allocation", str(allocation), "--link", LINK], env)
+            str(tasks), "--allocation", str(allocation), "--link", LINK] + ([] if kiosk is None else [
+                "--demo-kiosk", *kiosk[0], "--demo-kiosk-task", kiosk[1]]), env)
         link = self.taskd.line(_TASKD_LINE, STARTED_WITHIN_S, self.interrupted).group(1)
         serve = self._child("wlx serve", [
             "serve", "--link", link, "--http", HTTP, "--health-token-file", str(token)], env)
@@ -494,6 +508,38 @@ class _Demo:
         print(f"wlx demo: session {self.session_id} opened for {_service.REFERENCE}, out of the "
               f"cage at {now.strftime('%H:%M')}, as {self.by}", flush=True)
 
+    def open_kiosk(self, animals: "tuple[str, ...]", *, kind: str) -> None:
+        """**The demo kiosk opened** (the kiosk plan's Task 13), as `open` opens a session: its
+        number the demo's own, `demo-YYYYMMDD-HHMMSS`, never a box's; `cage_side`, its group
+        `animals`, every one enrolled, at the kiosk's own settings' defaults (`kiosk.Settings`);
+        each warning the idle frame lists for the kind but a chaired session's accepted, and
+        printed. Its lanes start from their animals' assignments, so no run is started here."""
+        from wl_xcon import kiosk as _kiosk
+
+        idle = self.frame(lambda f: isinstance(f, _link.Idle), "frame from the demo service")
+        now = datetime.now()
+        self.session_id = now.strftime("demo-%Y%m%d-%H%M%S")
+        chaired = {entry.key for entry in warnlist.of_deployment(Deployment.RIG_CHAIRED)}
+        accepted = [row for row in idle.warnings
+                    if kind in row.accepted_in and (row.code, row.detail) not in chaired]
+        for row in accepted:
+            print(f"wlx demo: warning accepted: {_cli._printable(row.code)}: "
+                  f"{_cli._printable(row.detail)}")
+        settings = _kiosk.Settings()
+        self.answered(_link.OpenSession(
+            by=self.by, session_id=self.session_id, animal="",
+            deployment=Deployment.CAGE_SIDE.value, view="direct", session_kind=kind,
+            departure="", delivered_today=None, answer=None, amend_to=None, amend_reason="",
+            accepted=tuple((r.code, r.detail) for r in accepted), demo=True,
+            kiosk=_link.KioskOpen(
+                cage=KIOSK_CAGE, group=KIOSK_GROUP, enrolled=tuple(animals), roster=(),
+                threshold=settings.threshold, grace_s=settings.grace_s, frames=settings.frames,
+                frame_bytes=settings.frame_bytes, manual_doses=settings.manual_doses),
+        ), "open", lambda f: isinstance(f, _link.Idle) and f.kiosk == self.session_id,
+            "frame of the kiosk opened")
+        print(f"wlx demo: demo kiosk {self.session_id} opened for {', '.join(animals)}, as "
+              f"{self.by}", flush=True)
+
     def run(self, *, task: str, values: dict, plan: str | None, start_block: str | None,
             trials: int) -> None:
         """**The run checked and started** (§5 item 4): its pre-flight taken, each item printed,
@@ -532,6 +578,16 @@ class _Demo:
         open. Whichever session is open: the person may have ended this command's and opened
         another from the page."""
         latest = self.latest
+        if isinstance(latest, _link.Idle) and latest.kiosk is not None:
+            # **A demo kiosk is ended as a kiosk is** (the kiosk plan's Task 13): no return, since
+            # none of its animals left a cage.
+            ending = latest.kiosk
+            self.answered(
+                _link.EndSession(by=self.by, session_id=None, returned=None, confirm=False),
+                "end", lambda f: isinstance(f, _link.Idle) and f.kiosk is None,
+                "frame of the kiosk closed", children=[self.taskd])
+            print(f"wlx demo: demo kiosk {ending} ended", flush=True)
+            return
         if not isinstance(latest, _link.Telemetry) or latest.phase == "closed":
             return
         ending = latest.session_id
@@ -611,6 +667,20 @@ def _run(args) -> int:
     _cli._require_file(allocation, "--allocation")
     values = _values(args.set)
     deployment = Deployment.RIG_CHAIRED if args.chaired else Deployment.RIG_FIXED
+    kiosk = None
+    if args.kiosk is not None:
+        # **A demo kiosk** (the kiosk plan's Task 13): its animals and their task refused here,
+        # as its service would refuse them, before anything starts.
+        beside = [flag for flag, given in KIOSK_REFUSES if given(args)]
+        if beside:
+            raise _Ended(f"refused: a demo kiosk's lanes run their animals' standing assignments, "
+                         f"in direct view and cage-side, so {', '.join(beside)} cannot be given "
+                         f"beside --kiosk. Nothing was started")
+        refused = _service.demo_kiosk_refused(args.kiosk, task_path.name, tasks)
+        if refused is not None:
+            raise _Ended(f"refused: {refused}. Nothing was started")
+        kiosk = (tuple(args.kiosk), task_path.name)
+        deployment = Deployment.CAGE_SIDE
     _checked(task_path, allocation, rig, checkout, view=args.view, deployment=deployment,
              kind=args.session_kind)
 
@@ -628,22 +698,35 @@ def _run(args) -> int:
         status = 0
         try:
             try:
-                port = demo.start(rig=rig, tasks=tasks, allocation=allocation)
-                demo.open(view=args.view, deployment=deployment, kind=args.session_kind)
-                demo.run(task=task_path.name, values=values, plan=args.plan,
-                         start_block=args.start_block, trials=args.trials)
+                port = demo.start(rig=rig, tasks=tasks, allocation=allocation, kiosk=kiosk)
                 address = ADDRESS.format(port=port)
-                print(f"wlx demo: the demo screen is at {address}", flush=True)
-                print("wlx demo: the run's first trial waits for the pointer: point at the demo "
-                      "screen to begin it; whenever nobody points (after Escape) the run waits "
-                      "again. Ctrl-C here ends the demo", flush=True)
+                if kiosk is not None:
+                    demo.open_kiosk(kiosk[0], kind=args.session_kind)
+                    print(f"wlx demo: the demo screen is at {address}", flush=True)
+                    keys = ", ".join(f"{number} {animal}"
+                                     for number, animal in enumerate(kiosk[0], start=1))
+                    print(f"wlx demo: point at the demo screen, then press a number key to say who "
+                          f"is at the kiosk ({keys}); each animal's trials start once it is there, "
+                          f"and the mouse button down is its finger on the screen. Another number "
+                          f"key mid-trial ends that trial as animal_changed. Ctrl-C here ends the "
+                          f"demo", flush=True)
+                else:
+                    demo.open(view=args.view, deployment=deployment, kind=args.session_kind)
+                    demo.run(task=task_path.name, values=values, plan=args.plan,
+                             start_block=args.start_block, trials=args.trials)
+                    print(f"wlx demo: the demo screen is at {address}", flush=True)
+                    print("wlx demo: the run's first trial waits for the pointer: point at the "
+                          "demo screen to begin it; whenever nobody points (after Escape) the run "
+                          "waits again. Ctrl-C here ends the demo", flush=True)
                 if not args.no_browser:
                     webbrowser.open(address)
                 demo.watch()
             except KeyboardInterrupt:
                 status = 130
-                print("wlx demo: ending: the run stopped, the session ended with its return now, "
-                      "the rig service and its page stopped", file=sys.stderr, flush=True)
+                print("wlx demo: ending: " + (
+                    "the demo kiosk ended" if kiosk is not None else
+                    "the run stopped, the session ended with its return now")
+                    + ", the rig service and its page stopped", file=sys.stderr, flush=True)
                 _ending(demo)
             except _Ended as ended:
                 status = ended.status

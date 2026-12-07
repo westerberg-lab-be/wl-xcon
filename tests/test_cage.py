@@ -6,8 +6,8 @@ asks, and the fixture task those assignments name passes its load-time checks ca
 touches for whichever animal is at the screen, at that animal's accuracy, through a real
 `touch.World` on the cage's display-paced clock; a cage is the same for the same seed; an unsure
 spell returns to the animal it interrupted; staff assertions, shared drinking and a camera or panel
-stopping play as scripted; and `wlx taskd --kiosk` and `wlx demo --kiosk` refuse, naming what they
-wait for, before anything is loaded or started.
+stopping play as scripted; and `wlx taskd --kiosk` refuses, naming what it waits for, before
+anything is loaded. (`wlx demo --kiosk` is built since the plan's Task 13: `tests/test_kiosk_demo.py`.)
 
 Engine test material: every clock is the cage's; nothing sleeps; no timing claim rests on any
 number here (CLAUDE.md).
@@ -310,21 +310,3 @@ def test_wlx_taskd_kiosk_refuses_naming_what_it_waits_for(tmp_path):
     assert said.startswith("refused: wlx taskd --kiosk is not built yet")
     assert WAITS in said and service.KIOSK_WAITS_FOR == WAITS
     assert list(subjects.iterdir()) == [] and list(root.iterdir()) == []
-
-
-def test_wlx_demo_kiosk_refuses_naming_what_it_waits_for(monkeypatch):
-    """`wlx demo --kiosk` exists and refuses, naming the kiosk session and then the demo-mode
-    kiosk (plan Task 13), before the demo starts anything."""
-    from wl_xcon import demo
-
-    def started(args):
-        raise AssertionError("the demo started")
-
-    monkeypatch.setattr(demo, "run", started)
-    with pytest.raises(SystemExit) as refused:
-        cli.main(["demo", "tests/fixtures/touch_task.py", "--kiosk", "ab01", "cd02",
-                  "--no-browser"])
-    said = str(refused.value)
-    assert said.startswith("refused: wlx demo --kiosk is not built yet")
-    assert "the demo-mode kiosk, plan Task 13" in said
-    assert service.DEMO_KIOSK_WAITS_FOR == "the demo-mode kiosk, plan Task 13"

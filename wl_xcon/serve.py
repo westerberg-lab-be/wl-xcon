@@ -326,9 +326,13 @@ class Hub:
 
     def demo_running(self) -> bool:
         """**Whether the latest frame is a demo session's** (`Telemetry.demo`; demo mode §4.5),
-        the one a page steers. An idle frame is no session's, a demo service's included."""
+        the one a page steers, **or a demo kiosk's**: a demo service's idle frame naming the kiosk
+        open in it (`Idle.demo`, `Idle.kiosk`; the kiosk plan's Task 13), whose keys and touch are
+        the page's pointer. Any other idle frame is no session's, a demo service's included."""
         with self._lock:
             latest = self._frame
+        if isinstance(latest, _link.Idle):
+            return latest.demo and latest.kiosk is not None
         return isinstance(latest, _link.Telemetry) and latest.demo
 
     def _rate(self) -> float | None:

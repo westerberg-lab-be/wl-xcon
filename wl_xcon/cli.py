@@ -1830,6 +1830,16 @@ def main(argv: list[str] | None = None) -> int:
         "its lanes, camera or bridge, so it is refused, naming them, before anything is loaded",
     )
     service_parser.add_argument(
+        "--demo-kiosk", nargs="+", default=None, metavar="ANIMAL",
+        help="with --demo alone: a demo kiosk's service (`wlx demo --kiosk` starts it), these "
+        "animals each a demo subject in the demo's folder, the keys 1 to 9 choosing who is at the "
+        "screen and the page's mouse its touch panel; its task is --demo-kiosk-task",
+    )
+    service_parser.add_argument(
+        "--demo-kiosk-task", default=None, metavar="NAME",
+        help="the task file under --tasks each demo kiosk animal's standing assignment names",
+    )
+    service_parser.add_argument(
         "--link", required=True, metavar="PUB,REP[,MARK[,GAZE]]",
         help="the endpoints this service binds, as `wlx run --link` takes them; `wlx "
         "serve --link` takes the same value. Loopback only unless --link-allow-remote. The "
@@ -1922,9 +1932,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     demo_parser.add_argument(
         "--kiosk", nargs="+", default=None, metavar="ANIMAL",
-        help="a demo kiosk: these animals at one screen, the keys choosing who is there and the "
-        "mouse as the touch panel. Not built yet: refused, naming what it waits for, before "
-        "anything starts",
+        help="a demo kiosk: these animals (1 to 9 animal IDs) at one screen, each running TASK "
+        "from a standing assignment made for the demo, the number keys choosing who is there "
+        "(1 the first) and the mouse as the touch panel, its button the finger",
     )
     demo_parser.add_argument(
         "--no-browser", action="store_true",
@@ -1934,12 +1944,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     if args.command == "demo":
-        if args.kiosk is not None:
-            # Refused before the demo starts anything (the kiosk plan's Task 5): its Task 13 builds
-            # the demo-mode kiosk on the kiosk session.
-            from wl_xcon import service as _service
-
-            _service.refuse_kiosk("wlx demo --kiosk", _service.DEMO_KIOSK_WAITS_FOR)
         # Imported here, as `serve` and `taskd` are: no other subcommand starts children.
         from wl_xcon import demo as _demo
 

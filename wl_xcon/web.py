@@ -4329,6 +4329,14 @@ def _demo_tag(frame: Telemetry | Idle | None) -> str:
     if frame is None or not frame.demo:
         return ""
     title = "a demo: the mouse is the eye, and nothing here is an animal's data"
+    if isinstance(frame, Idle) and frame.kiosk is not None:
+        # **A demo kiosk** (the kiosk plan's Task 13): its drawings are its own, by its number,
+        # and a page steers it while it is open -- the keys say who is at the screen, the mouse
+        # button is the finger.
+        kiosk_title = ("a demo kiosk: the number keys say who is at the screen, the mouse button "
+                       "is the finger, and nothing here is an animal's data")
+        return (f'<span class="pill demo" data-demo="kiosk" data-session="{_e(frame.kiosk)}" '
+                f'data-steerable="1" title="{kiosk_title}">DEMO</span>')
     if isinstance(frame, Idle):
         return f'<span class="pill demo" data-demo="service" data-session="" title="{title}">DEMO</span>'
     steerable = ' data-steerable="1"' if frame.phase in ("between_runs", "running") else ""
@@ -4343,6 +4351,9 @@ def _demo_under(frame: Telemetry | Idle | None) -> str:
     (`Telemetry.recent_outcomes`), or that there is none yet, or no session; nothing off a demo."""
     if frame is None or not frame.demo:
         return ""
+    if isinstance(frame, Idle) and frame.kiosk is not None:
+        return (f'<span class="k">demo kiosk</span> <span class="nm">{_e(frame.kiosk)}: a number '
+                f'key says who is at the screen</span>')
     if isinstance(frame, Idle):
         return '<span class="nm">no session open</span>'
     if not frame.recent_outcomes:
@@ -7763,11 +7774,14 @@ _SCRIPT = """
   // none).
   var DEMO_WAITING = "the demo is not reading the pointer now; this page keeps its eye for the next run";
   var DEMO_STEERING = "steering: this page's pointer is the demo's eye";
+  // A demo kiosk's (the kiosk plan's Task 13): the mouse is a finger, not an eye.
+  var KIOSK_STEERING = "steering: this page's mouse is the kiosk's finger, its number keys who is there";
   function demoFrame() {
     var tag = el("demo-tag").querySelector("[data-demo]");
     demo.on = Boolean(tag);
     demo.session = tag ? tag.getAttribute("data-session") : "";
     demo.steerable = Boolean(tag && tag.hasAttribute("data-steerable"));
+    demo.kiosk = Boolean(tag && tag.getAttribute("data-demo") === "kiosk");
     el("replica-pane").hidden = demo.on;
     el("demo-pane").hidden = !demo.on;
     foldDemoKeys();
@@ -7956,7 +7970,7 @@ _SCRIPT = """
     var status = answer.status;
     if (status === "sent") {
       gaze.engaged = true;
-      steerSays("steering", DEMO_STEERING, "ok");
+      steerSays("steering", demo.kiosk ? KIOSK_STEERING : DEMO_STEERING, "ok");
     } else if (status === "steered_elsewhere") {
       gaze.engaged = false;
       steerSays("elsewhere", answer.said, "warn");

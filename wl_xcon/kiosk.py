@@ -763,11 +763,13 @@ class Kiosk:
         #: The last fault a boundary raised, said once while it repeats (`fault`; XC-638).
         self._fault_said: str | None = None
 
-    def open(self, by: Actor, *, session_kind: str, accepted: tuple = ()) -> None:
+    def open(self, by: Actor, *, session_kind: str, accepted: tuple = (),
+             demo: bool = False) -> None:
         """**Make `<sid>/kiosk/` and write `opened`**: who opened it, the cage, the group, its
-        enrolled animals and roster, its settings, what it is for, and the warnings accepted. The
-        folder must be new (`FileExistsError` otherwise), so a kiosk never writes into another
-        session's."""
+        enrolled animals and roster, its settings, what it is for, and the warnings accepted; and
+        **`demo` true, for a demo kiosk alone** (`wlx demo --kiosk`; the kiosk plan's Task 13), as a
+        demo session's `config.json` carries `demo` and no other session's does. The folder must be
+        new (`FileExistsError` otherwise), so a kiosk never writes into another session's."""
         self.directory.mkdir(parents=True, exist_ok=False)
         self.session_kind = session_kind
         group = self.group
@@ -775,7 +777,8 @@ class Kiosk:
                      group=group.group, enrolled=sorted(group.enrolled),
                      roster=sorted(group.roster), settings=asdict(self.settings),
                      session_kind=session_kind,
-                     accepted=[list(pair) for pair in accepted])
+                     accepted=[list(pair) for pair in accepted],
+                     **({"demo": True} if demo else {}))
 
     def lanes_from(self, parts: LaneParts) -> None:
         """**What this kiosk opens its lanes with**: its service's (`LaneParts`)."""

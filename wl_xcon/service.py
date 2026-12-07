@@ -115,7 +115,7 @@ from wl_xcon import resume as _resume_mod
 from wl_xcon import stranded as _stranded
 from wl_xcon import syncbox
 from wl_xcon import warnlist
-from wl_xcon.actor import Actor
+from wl_xcon.actor import Actor, Box
 from wl_xcon.bounds import Bounds, Exceeded
 from wl_xcon.cli import (
     _load_allocation,
@@ -169,8 +169,40 @@ KIOSK_WAITS_FOR = (
     f"the kiosk's lanes and trials, plan Tasks 8 to 12, its camera ({_identity.HARDWARE_WAITS_FOR})"
     f" and its bridge, plan Task 21"
 )
-#: **What `wlx demo --kiosk` waits for** (the kiosk plan's Task 5): the demo-mode kiosk.
-DEMO_KIOSK_WAITS_FOR = "the demo-mode kiosk, plan Task 13"
+#: **A demo kiosk animal's bounds** (`demo_kiosk_animals`; the kiosk plan's Task 13): cage-side, a
+#: reward a whole number of doses as a kiosk's is (the PI's item 12, 2026-12-06), and the daily
+#: floor, no out-of-cage ceiling. **Placeholder numbers, no protocol's**, as the simulated cage's
+#: (`tests/_cage.py`): a demo's pump is the simulator, which gives nothing.
+DEMO_KIOSK_BOUNDS = '''"""A demo kiosk animal's bounds, written by wlx demo --kiosk: placeholder
+numbers, no protocol's. Its pump is the simulator, which gives nothing."""
+
+from wl_xcon.bounds import Bounds, Ceiling, Floor
+
+BOUNDS = Bounds(
+    subject={animal!r},
+    ceilings={{"reward_correct": Ceiling(value=1, maximum=3, unit="doses")}},
+    minima={{"daily_fluid": Floor(value=250.0, unit="mL")}},
+)
+'''
+#: **A demo kiosk's dose calibration record** (`kiosk.DoseCalibration`), so its lanes run: a
+#: placeholder, named as one in its own fields, never a pump's measurement; wl-juicer's nominal
+#: 50 uL a dose (its §9) as one revolution of 50 uL.
+DEMO_KIOSK_CALIBRATION = {"revolutions_per_dose": 1, "ul_per_revolution": 50.0,
+                          "fluid": "none (a demo's simulated pump)", "tube_batch": "none (demo)",
+                          "measured_on": "2026-12-07", "measured_by": "nobody (wlx demo placeholder)"}
+#: **Who makes and approves a demo kiosk animal's standing assignment** (`assignment.propose`,
+#: `approve`, which take a person): the demo itself, a box actor, unverified.
+DEMO_KIOSK_BY = Box("wlx demo")
+#: **The pre-flight items a demo kiosk's assignments acknowledge**: what a demo on the simulators
+#: leaves unknown -- the simulated pump's calibration, an eye tracker nobody reads, and the
+#: warnings an open accepts -- as the simulated cage's do.
+DEMO_KIOSK_ACKNOWLEDGED = (_preflight.PUMP_CALIBRATION, _preflight.EYE_TRACKER,
+                           _preflight.WARNINGS)
+#: **What a demo kiosk's touches strobe while no allocation numbers `RESPONSE_TOUCH`** (XC-629):
+#: nothing, said once on its feed as it opens (`_open_demo_kiosk`). A demo records to no
+#: recorder, and its folder goes when the demo ends.
+DEMO_UNSTROBED = ("a demo kiosk's touches strobe nothing: RESPONSE_TOUCH has no number in this "
+                  "allocation (asked of wl-xtasks, XC-629), and a demo records to no recorder")
 
 
 def refuse_kiosk(command: str, waits_for: str) -> NoReturn:
@@ -320,6 +352,76 @@ def demo_folder(path: Path) -> tuple[Path, Path]:
         shutil.copyfile(source, subjects / REFERENCE / name)
     root.mkdir()
     return subjects, root
+
+
+def demo_kiosk_refused(animals, task: str, tasks: Path) -> str | None:
+    """**Why a demo kiosk's animals and task are refused**, or `None`: 1 to 9 distinct animal IDs,
+    one a number key (`identity.KEYS_ANIMALS`), none the kiosk's shared folder's name (XC-633);
+    and a task file under `tasks`. Asked by `run` before anything is made, and by
+    `demo_kiosk_animals` before it writes."""
+    from wl_xcon.assignment import KIOSK_DIRNAME
+
+    animals = tuple(animals)
+    if not 1 <= len(animals) <= _identity.KEYS_ANIMALS or len(set(animals)) != len(animals):
+        return (f"a demo kiosk has 1 to {_identity.KEYS_ANIMALS} distinct animals, one a number "
+                f"key, not {_printable(', '.join(map(str, animals)))}")
+    for animal in animals:
+        if not _names.is_id(animal) or animal == KIOSK_DIRNAME:
+            return (f"{_printable(repr(animal))} is not an animal ID a demo kiosk takes: 1 to 8 "
+                    f"lowercase letters or digits, and not {KIOSK_DIRNAME!r}")
+    if not (_folder_name(task) and (Path(tasks) / task).is_file()):
+        return (f"the demo kiosk's task {_printable(task)} is not a task file under "
+                f"{_printable(str(tasks))}")
+    return None
+
+
+def demo_kiosk_animals(subjects: Path, animals, task: str, tasks: Path) -> Path:
+    """**A demo kiosk's animals, each a demo subject** (`wlx taskd --demo DIR --demo-kiosk ...`;
+    the kiosk plan's Task 13), in the demo's own `subjects` (`demo_folder`), never a real animal's:
+    each animal's `bounds.py` (`DEMO_KIOSK_BOUNDS`) and an approved standing assignment naming
+    `task` (`assignment.propose`, `approve`, by `DEMO_KIOSK_BY`, acknowledging
+    `DEMO_KIOSK_ACKNOWLEDGED`); and the demo's dose calibration record beside `subjects`
+    (`DEMO_KIOSK_CALIBRATION`), whose path is returned, as `wlx taskd` is given one. **Refused
+    before anything is written**: 1 to 9 distinct animal IDs, none `REFERENCE`'s folder or the
+    kiosk's shared one (XC-633), and a task file under `tasks`."""
+    from wl_xcon import assignment as _assignment
+
+    refused = demo_kiosk_refused(animals, task, tasks)
+    if refused is not None:
+        raise SystemExit(f"refused: {refused}. Nothing was written for its animals")
+    for animal in animals:
+        folder = Path(subjects) / animal
+        folder.mkdir()
+        (folder / "bounds.py").write_text(DEMO_KIOSK_BOUNDS.format(animal=animal),
+                                          encoding="utf-8")
+        _assignment.propose(subjects, animal, {"task": task}, DEMO_KIOSK_BY)
+        _assignment.approve(subjects, animal, DEMO_KIOSK_ACKNOWLEDGED, DEMO_KIOSK_BY)
+    calibration = Path(subjects).parent / _kiosk.DOSE_CALIBRATION
+    calibration.write_text(json.dumps(DEMO_KIOSK_CALIBRATION, indent=2), encoding="utf-8")
+    return calibration
+
+
+def demo_kiosk_parts(link, rig: Rig, subjects: Path, animals, task: str, tasks: Path, *,
+                     seed: int | None = None, clock: Callable[[], float] = time.monotonic):
+    """**What a demo kiosk's service is built with** (the kiosk plan's Task 13), as `_serve` builds
+    it: its animals made demo subjects (`demo_kiosk_animals`); the rig with the stand-in housings
+    where its own are unmeasured (demo mode §3.6), and whether it was given them; and the
+    `Service` keywords -- one `pointer.Source` over `link`'s pointer reports (no noise: a finger
+    lands where the hand puts it), the keys over it as the camera (`pointer.Keyed`), the mouse as
+    the touch panel on the direct view's one viewport (`pointer.Panel`), the dose calibration
+    record, and the source. `clock` stamps a key's reading and a touch, the host's monotonic clock
+    by default."""
+    calibration = demo_kiosk_animals(subjects, animals, task, tasks)
+    stand_in = not rig.housings
+    if stand_in:
+        rig = dataclasses.replace(rig, housings=stand_in_housings(rig.panel_width_cm))
+    source = pointer.Source(link.gaze_into, seed=_fresh_seed() if seed is None else seed,
+                            noise_deg=0.0)
+    view = pointer.viewport.viewports(rig, rig.direct())[0]
+    return rig, stand_in, dict(
+        identity=pointer.Keyed(source, tuple(animals), clock=clock),
+        panel=pointer.Panel(source, view, clock=clock), dose_calibration=calibration,
+        pointer_source=source)
 
 
 def _within(inner: Path, outer: Path) -> bool:
@@ -718,6 +820,7 @@ class Service:
         identity: _identity.Identity | None = None,
         panel=None,
         dose_calibration: Path | None = None,
+        pointer_source: "pointer.Source | None" = None,
     ) -> None:
         missing = [
             name for name in FRAMEWORK_CODES if name not in allocation.task_events.values()
@@ -803,6 +906,17 @@ class Service:
         #: (`_open`). **The kiosk session open**, a `kiosk.Kiosk`, or `None`: one number for the
         #: whole kiosk, and while it is open no other session opens.
         self.identity, self.panel = identity, panel
+        #: **A demo kiosk's mouse** (`wlx taskd --demo DIR --demo-kiosk ...`; the kiosk plan's Task
+        #: 13): the page's pointer reports, which its keys (`identity`, a `pointer.Keyed`), its touch
+        #: panel (`panel`, a `pointer.Panel`) and each lane's worlds (`_demo_lane_worlds`) read; or
+        #: `None`, for every other service. Only a demo service is given one.
+        self.pointer_source = pointer_source
+        #: Whether this service's rig carries the stand-in housings in the place of unmeasured ones
+        #: (demo mode §3.6), as a demo kiosk's does (`_serve`): its drawing says so.
+        self.stand_in_housings = False
+        if pointer_source is not None and not demo_service:
+            raise SystemExit("refused: a demo kiosk's mouse is a demo service's alone (wlx demo "
+                             "--kiosk), never a rig's")
         #: **The pump's dose calibration record** a kiosk opens with (`kiosk.Kiosk.calibrate`; the
         #: kiosk plan's Task 11): a file the service is started with, or `None`, and then no kiosk
         #: reward is given. Where it comes from in the end is wl-juicer's calibration (XC-642).
@@ -1021,6 +1135,15 @@ class Service:
                 self.kiosk.step()
             except Exception as broken:  # noqa: BLE001 -- contained (XC-638)
                 self._kiosk_fault(broken)
+            if self.pointer_source is not None and self.kiosk is not None and not serving:
+                # **A demo kiosk's field, for its page to point at** (the kiosk plan's Task 13):
+                # published each pass that ran no trial, as a demo run's waiting trial publishes
+                # it (`pointer.Worlds.waiting`), since its keys act only over the drawing and no
+                # trial is drawn until a key says who is there.
+                self.link.publish(pointer.Drawing(
+                    self.rig, self.rig.direct(), self.calibration,
+                    session_id=self.kiosk.session_id,
+                    stand_in=self.stand_in_housings).field(self.kiosk._issued + 1))
             return
         if self._starting is None:
             return
@@ -1110,7 +1233,13 @@ class Service:
                 command = dataclasses.replace(command, demo=True)
             idle = self.session is None and self.kiosk is None
             kept = len(self.controls)
-            self._open(command)
+            if self.demo_service and command.kiosk is not None:
+                # **A demo kiosk opens by its own path** (the kiosk plan's Task 13; `_open`'s
+                # docstring: "the demo-mode kiosk is its own path"), never `_open`'s kiosk open,
+                # which asks the box for a real number.
+                self._open_demo_kiosk(command)
+            else:
+                self._open(command)
             if idle and self.kiosk is not None:
                 # **What the kiosk opens its lanes with** (the kiosk plan's Task 8): this service's
                 # build of a lane's session, its pre-flight and its feed (`_lane_parts`).
@@ -1681,6 +1810,75 @@ class Service:
         )
         return session, bounds
 
+    def _open_demo_kiosk(self, command: _link.OpenSession) -> None:
+        """**A demo kiosk opened** (`wlx demo --kiosk`; the kiosk plan's Task 13): on a demo service
+        given a demo kiosk's mouse (`pointer_source`), its keys and its panel, a kiosk session on
+        the simulators -- the card and the pump this service is refused anything but -- in the
+        demo's own folder, **numbered by the demo itself, never by a box** (`command.session_id`,
+        `demo-YYYYMMDD-HHMMSS` as `wlx demo` names it; the sync box client's design §4: "a demo
+        never asks the box"), and its group and settings the open's block. Its lanes are its
+        animals' demo subjects (`demo_kiosk_animals`), each playing the mouse (`_lane_session`).
+
+        **Refused, with nothing written**, as `_open` refuses a kiosk: while a session or a kiosk is
+        open, on a service with no demo kiosk's mouse, on another deployment than `cage_side`, with
+        a number that is not a demo's or is taken, with a group or settings that cannot be, and
+        with its warnings not accepted. **Said as it opens**, on its feed: that its touches strobe
+        nothing while no allocation numbers `RESPONSE_TOUCH` (`DEMO_UNSTROBED`)."""
+        refused = None
+        if self.session is not None or self.kiosk is not None:
+            refused = "a session or a kiosk is open here; end it before another opens"
+        elif self.pointer_source is None or self.identity is None or self.panel is None:
+            refused = ("this demo service serves no kiosk: `wlx demo --kiosk` starts one, its "
+                       "animals named as it starts")
+        elif command.deployment != Deployment.CAGE_SIDE.value:
+            refused = (f"a kiosk session is cage_side, and this open's deployment is "
+                       f"{command.deployment!r}")
+        elif not (command.session_id.startswith("demo-") and _folder_name(command.session_id)):
+            refused = (f"a demo kiosk is numbered by the demo, demo-YYYYMMDD-HHMMSS, never by a "
+                       f"box, and {_printable(repr(command.session_id))} is not such a number")
+        elif (self.root / command.session_id).exists():
+            refused = f"a session {command.session_id} is already in this demo's folder"
+        if refused is None:
+            block = command.kiosk
+            try:
+                group = _identity.Group(block.cage, block.group, frozenset(block.enrolled),
+                                        frozenset(block.roster))
+                settings = _kiosk.Settings(threshold=block.threshold, grace_s=block.grace_s,
+                                           frames=block.frames, frame_bytes=block.frame_bytes,
+                                           manual_doses=block.manual_doses)
+            except ValueError as wrong:
+                refused = _sentence_or(wrong, "the kiosk's group or settings cannot be")
+        if refused is None:
+            offered = [entry for entry in self.open_warnings(Deployment.CAGE_SIDE)
+                       if command.session_kind in entry.accepted_in]
+            unaccepted = warnlist.owed(offered, set(command.accepted))
+            if unaccepted:
+                refused = (f"a session opens once its warnings are accepted, and these are not, "
+                           f"as they read now: {warnlist.sentence(unaccepted)}")
+        if refused is not None:
+            self._refuse("open", command.by, f"{refused}. Nothing was recorded")
+            return
+        apparatus = self._built("open", command.by, lambda: (self._card(), self._pump()))
+        if apparatus is None:
+            return
+        card, pump = apparatus
+        kiosk = _kiosk.Kiosk(command.session_id, self.root, self.subjects, group, settings,
+                             self.identity, self.panel, card, pump, self.display, self.sync_box,
+                             wall=self.wall_now)
+        try:
+            kiosk.open(command.by, session_kind=command.session_kind,
+                       accepted=tuple((entry.code, entry.detail) for entry in offered), demo=True)
+        except OSError as unwritten:
+            self._refuse("open", command.by, (
+                f"demo kiosk {command.session_id}'s folder could not be made or its open written "
+                f"({_said(unwritten)})"))
+            return
+        self.question = None
+        self.kiosk = kiosk
+        if "RESPONSE_TOUCH" not in self.allocation.task_events.values():
+            self.controls.append(_link.Control(kind="warning", by=None, at=self.wall_now(),
+                                               said=DEMO_UNSTROBED))
+
     def _lane_parts(self) -> _kiosk.LaneParts:
         """**What the open kiosk opens its lanes with** (`kiosk.LaneParts`; the kiosk plan's Task
         8): this service's tasks folder, its build of a lane's session (`_lane_session`), its
@@ -1719,7 +1917,7 @@ class Service:
         display_setup = None
         if self.display.wants_screens:
             display_setup = _display.setup_for(self.rig, geometry, self.calibration, mode)
-        return Session(
+        session = Session(
             SessionSpec(
                 task="", allocation=self.allocation_path, root=self.root,
                 session_id=kiosk.session_id, subject=animal, trials=0,
@@ -1735,6 +1933,33 @@ class Service:
             display_setup=display_setup, words=kiosk.words(mode.frame_period),
             anchored=kiosk.anchored, next_index=kiosk.next_index,
         )
+        if self.pointer_source is not None:
+            # **A demo kiosk's lane plays the page's mouse** (the kiosk plan's Task 13): its touch
+            # world over the mouse as the panel; a real kiosk's lane has none yet (XC-640).
+            session.world = self._demo_lane_worlds(kiosk, session, geometry, mode.frame_period)
+        return session
+
+    def _demo_lane_worlds(self, kiosk: _kiosk.Kiosk, session: Session, geometry,
+                          frame_period: float) -> pointer.KioskWorlds:
+        """**A demo kiosk lane's worlds** (`pointer.KioskWorlds`; the kiosk plan's Task 13): the
+        touch world over the mouse as the panel (`self.panel`), each trial's windows at its values;
+        paced on this service's wall clock (`pace_clock`, `pace_sleep`), as a demo run is; its
+        screen drawn with the rig, the field and the calibration and published through the link,
+        as a demo's is (`_demo_worlds`); a decided touch strobing `RESPONSE_TOUCH` on the lane's
+        card if the allocation numbers it, else nothing (`DEMO_UNSTROBED`)."""
+        from wl_xcon import touch as _touch
+
+        try:
+            strobe = _touch.response_touch(session.card, self.allocation)
+        except _touch.NotAllocated:
+            def strobe() -> None:
+                return None
+        view = pointer.viewport.viewports(self.rig, geometry)[0]
+        pace = pointer.Pace(frame_period, clock=self._pace_clock, sleep=self._pace_sleep)
+        drawing = pointer.Drawing(self.rig, geometry, self.calibration,
+                                  session_id=kiosk.session_id, stand_in=self.stand_in_housings)
+        return pointer.KioskWorlds(self.pointer_source, self.panel, view, pace=pace,
+                                   strobe=strobe, drawing=drawing, publish=self.link.publish)
 
     def _demo_worlds(self, routed: _Routed, rig: Rig, geometry, session_id: str,
                      record: Demo, frame_period: float) -> Callable[[RunSpec], Callable]:
@@ -3123,6 +3348,18 @@ def run(args) -> int:
     yet."""
     if args.kiosk:
         refuse_kiosk("wlx taskd --kiosk", KIOSK_WAITS_FOR)
+    demo_kiosk = getattr(args, "demo_kiosk", None)
+    kiosk_task = getattr(args, "demo_kiosk_task", None)
+    if (demo_kiosk is not None or kiosk_task is not None) and args.demo is None:
+        raise SystemExit("refused: --demo-kiosk and --demo-kiosk-task are a demo kiosk's, beside "
+                         "--demo alone (wlx demo --kiosk starts one). Nothing was made")
+    if (demo_kiosk is None) != (kiosk_task is None):
+        raise SystemExit("refused: a demo kiosk names its animals (--demo-kiosk) and their task "
+                         "(--demo-kiosk-task), both or neither. Nothing was made")
+    if demo_kiosk is not None:
+        refused = demo_kiosk_refused(demo_kiosk, kiosk_task, args.tasks)
+        if refused is not None:
+            raise SystemExit(f"refused: {refused}. Nothing was made")
     rig = _load_rig(args.rig)
     allocation = _load_allocation(args.allocation)
     demo = args.demo
@@ -3413,6 +3650,14 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list) -> int:
         # The simulated box reads the service's own wall (`Service.wall_now`), bound once it exists.
         service = None
         box = _sync_box(args, root, lambda: service.wall_now())
+        kiosk_parts = {}
+        stand_in = False
+        if getattr(args, "demo_kiosk", None) is not None:
+            # **A demo kiosk's service** (the kiosk plan's Task 13): its animals demo subjects in
+            # the demo's folder, the page's mouse its keys and its touch panel, in direct view on
+            # the stand-in housings where the rig's are unmeasured (demo mode §3.6).
+            rig, stand_in, kiosk_parts = demo_kiosk_parts(
+                link, rig, subjects, args.demo_kiosk, args.demo_kiosk_task, args.tasks)
         service = Service(
             rig=rig,
             rig_path=str(args.rig),
@@ -3426,7 +3671,9 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list) -> int:
             demo_root=args.demo_root,
             display=display_for(getattr(args, "display", "noop"), rig),
             sync_box=box,
+            **kiosk_parts,
         )
+        service.stand_in_housings = stand_in
         if args.demo_root is not None:
             try:
                 args.demo_root.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,339 @@
+"""**The demo-mode kiosk** (the kiosk plan's Task 13; the kiosk design §6, "a demo-mode kiosk, with
+the mouse as touch and keys choosing the confirmed animal ... so the PI can try it before any
+hardware").
+
+`wlx demo --kiosk ab01 cd02 TASK` runs `wlx taskd --demo DIR --demo-kiosk ab01 cd02
+--demo-kiosk-task TASK` beside `wlx serve`: each animal a demo subject in the demo's own folder
+(`service.demo_kiosk_animals`), the page's number keys its camera (`pointer.Keyed`, read between
+trials too), the page's mouse its touch panel (`pointer.Panel`), the simulated card and pump, and no
+sync box: the kiosk numbered by the demo (`Service._open_demo_kiosk`). Each lane plays the mouse
+through the kiosk's own touch world (`pointer.KioskWorlds`, `touch.World` over the mouse).
+
+The service is built here as `wlx taskd` builds it (`service.demo_kiosk_parts`) and driven pass by
+pass over an in-process link whose pointer reports arrive at their moments on an injected wall clock
+(the demo's pace), so nothing sleeps. Engine test material: no timing claim rests on any number here
+(CLAUDE.md).
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from _rig import DIRECT, RIG
+from _rig import PATH as RIG_FILE
+from test_touch import _around, _deg, _px
+from wl_xcon import cli, link, pointer, run, syncbox, touch, viewport
+from wl_xcon import service as service_module
+from wl_xcon.actor import Box
+from wl_xcon.cli import _load_allocation
+from wl_xcon.link import EndSession, Idle, KioskOpen, OpenSession
+from wl_xcon.task import Touched
+
+ALLOCATION = Path("tasks/allocation.py")
+TASK = "touch_task.py"
+ANIMALS = ("ab01", "cd02")
+DEMO = "demo-20270114-1200"
+BY = Box("jake")
+#: The fixture task's target, where its starting values place it.
+TARGET = (8.0, 0.0)
+VP = viewport.viewports(RIG, DIRECT)[0]
+
+
+class _Pace:
+    """**The demo's wall clock, injected** (`Service(pace_clock=..., pace_sleep=...)`): its sleep
+    moves it on, so a trial's frames move it and nothing sleeps."""
+
+    def __init__(self) -> None:
+        self.t = 1_000.0
+
+    def clock(self) -> float:
+        return self.t
+
+    def sleep(self, seconds: float) -> None:
+        self.t += seconds
+
+
+class _Page(link.Simulated):
+    """**The link, its pointer reports sent by a page at their moments**: each report handed over
+    once the demo's clock has reached its moment, one a call, as the gaze socket hands them; the
+    number keys' running press counts kept, as the page keeps them."""
+
+    def setup(self, pace: _Pace) -> "_Page":
+        self.pace = pace
+        self.timed: list = []
+        self.seq = 0
+        self.presses = [0] * pointer.KEYS
+        return self
+
+    def point(self, x: float, y: float, *, at: float | None = None, button: bool = False,
+              key: int | None = None, over: bool = True) -> None:
+        if key is not None:
+            self.presses[key - 1] += 1
+        self.seq += 1
+        self.timed.append((self.pace.t if at is None else at, pointer.pack(
+            self.seq, x, y, over=over, b=False, button=button, held=0, presses=self.presses)))
+        self.timed.sort(key=lambda sent: sent[0])
+
+    def gaze_into(self, buffer: bytearray) -> int:
+        if not self.timed or self.timed[0][0] > self.pace.t + 1e-9:
+            return -1
+        message = self.timed.pop(0)[1]
+        buffer[: len(message)] = message
+        return len(message)
+
+
+class _Box(syncbox.Absent):
+    """**No sync box, watched**: `syncbox.Absent`, which refuses every call, each call counted."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked: list = []
+
+    def open(self, *args, **kwargs):
+        self.asked.append("open")
+        return super().open(*args, **kwargs)
+
+    def close(self, *args, **kwargs):
+        self.asked.append("close")
+        return super().close(*args, **kwargs)
+
+    def read(self, *args, **kwargs):
+        self.asked.append("read")
+        return super().read(*args, **kwargs)
+
+
+def _kiosk(tmp_path, box=None):
+    """**A demo kiosk's service, as `wlx taskd --demo DIR --demo-kiosk ab01 cd02` builds it**: the
+    demo's folder (`demo_folder`), its animals (`demo_kiosk_parts`), the touch fixture under its
+    `--tasks`; the page, its clock and the service."""
+    subjects, root = service_module.demo_folder(tmp_path / "demo")
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    shutil.copy(Path("tests/fixtures") / TASK, tasks / TASK)
+    pace = _Pace()
+    page = _Page().setup(pace)
+    rig, stand_in, parts = service_module.demo_kiosk_parts(
+        page, RIG, subjects, ANIMALS, TASK, tasks, seed=1, clock=pace.clock)
+    service = service_module.Service(
+        rig=rig, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
+        allocation=_load_allocation(ALLOCATION), allocation_path=str(ALLOCATION), root=root,
+        link=page, seed=lambda: 7, wall_clock=lambda: 1.8e9, demo_service=True,
+        pace_clock=pace.clock, pace_sleep=pace.sleep,
+        **({} if box is None else {"sync_box": box}), **parts)
+    service.stand_in_housings = stand_in
+    return service, page, root
+
+
+def _open(service, page) -> None:
+    """The demo kiosk opened as `wlx demo --kiosk` opens it: every warning its idle frame lists for
+    a training session accepted."""
+    service.publish()
+    idle = page.published[-1]
+    accepted = tuple((row.code, row.detail) for row in idle.warnings
+                     if "training" in row.accepted_in)
+    page.queue(OpenSession(
+        by=BY, session_id=DEMO, animal="", deployment="cage_side", view="direct",
+        session_kind="training", departure="", delivered_today=None, answer=None, amend_to=None,
+        amend_reason="", accepted=accepted, demo=True,
+        kiosk=KioskOpen(cage="demo", group="demo", enrolled=ANIMALS, roster=(), threshold=0.9,
+                        grace_s=2.0, frames=200, frame_bytes=64 * 2**20, manual_doses=3)))
+    service.step()
+    assert service.kiosk is not None and service.kiosk.session_id == DEMO, service.refusals
+
+
+def _log(root: Path) -> list[dict]:
+    return [json.loads(line)
+            for line in (root / DEMO / "kiosk" / "session.jsonl").read_text().splitlines()]
+
+
+def _trials(root: Path, animal: str) -> list[dict]:
+    path = root / DEMO / animal / "xcon" / "trials.jsonl"
+    if not path.exists():
+        return []
+    return [row for row in map(json.loads, path.read_text().splitlines()) if "outcome" in row]
+
+
+def test_a_demo_kiosk_runs_two_animals_by_key(tmp_path):
+    """Key 1 says `ab01` is at the screen, between trials: its lane opens from its demo assignment
+    and its trials run, the mouse button down on the target its finger, `correct`, its own folder
+    holding them. Key 2, between trials, says `cd02`: its own lane, its own trials. Each confirmed
+    animal is a `seen` row, the camera the keys."""
+    service, page, root = _kiosk(tmp_path)
+    _open(service, page)
+
+    page.point(0.0, 0.0, key=1)
+    service.step()
+    page.point(*TARGET, button=True)
+    service.step()
+    page.point(0.0, 0.0, key=2)
+    service.step()
+    page.point(*TARGET, button=True)
+    service.step()
+
+    first, second = _trials(root, "ab01"), _trials(root, "cd02")
+    assert first and second
+    assert first[-1]["outcome"] == "correct" and second[-1]["outcome"] == "correct"
+    assert {row["subject"] for row in first} == {"ab01"}
+    assert {row["subject"] for row in second} == {"cd02"}
+    rows = _log(root)
+    assert [row["animal"] for row in rows if row["kind"] == "lane_opened"] == list(ANIMALS)
+    seen = [row["animal"] for row in rows if row["kind"] == "seen" and row["seen"] == "confirmed"]
+    assert seen == list(ANIMALS)
+    assert sorted(path.name for path in (root / DEMO).iterdir()) == ["ab01", "cd02", "kiosk"]
+
+
+def test_the_mouse_touches_as_the_panel_does():
+    """**The mouse is the kiosk's touch panel** (`pointer.Panel`): put at a pixel's center in degrees
+    with its button down, it touches that pixel, and the kiosk's touch world over it answers
+    `Touched` as over a panel touched at that pixel (`touch.Simulated`), for 20 points around a
+    window's edge, 0.05 degrees of true visual angle inside it and outside it in turn, half inside.
+    Its button up, or the pointer off the drawing, touches nothing."""
+    from test_pointer import T0, _Clock, _Page as _Reports
+
+    cx, cy, radius = 20.0, 4.0, 2.0
+    contains = touch.OnPanel(VP, {"pad": (cx, cy, radius)})
+    table = [_px(*_around(cx, cy, radius + (-0.05 if k % 2 == 0 else 0.05), 18.0 * k))
+             for k in range(20)]
+
+    by_mouse, by_panel = [], []
+    for x_px, y_px in table:
+        clock = _Clock()
+        reports = _Reports(clock)
+        source = pointer.Source(reports.receive, seed=1, noise_deg=0.0)
+        mouse = pointer.Panel(source, VP, clock=clock)
+        reports.pointer(T0, *_deg(x_px, y_px), button=True)
+        source.look()
+        touched = mouse.latest()
+        assert (touched.x_px, touched.y_px, touched.down) == (x_px, y_px, True)
+        world = touch.World(mouse, contains, run.Quiet(), strobe=lambda: None)
+        by_mouse.append(world.happened(Touched("pad"), "s", 1))
+        panel = touch.World(touch.Simulated([touch.Touch(x_px, y_px, True, 1.0)], lambda: 2.0),
+                            contains, run.Quiet(), strobe=lambda: None)
+        by_panel.append(panel.happened(Touched("pad"), "s", 1))
+
+        reports.pointer(T0, *_deg(x_px, y_px), button=False)
+        source.look()
+        assert not mouse.latest().down
+        reports.pointer(T0, *_deg(x_px, y_px), button=True, over=False)
+        source.look()
+        assert not mouse.latest().down
+
+    assert by_mouse == by_panel
+    assert by_panel == [k % 2 == 0 for k in range(20)]
+
+
+def test_a_key_swap_mid_trial_ends_it_animal_changed(tmp_path):
+    """`ab01` is at the screen and its trial under way when key 2 is pressed, a second into it: the
+    trial ends `animal_changed` on that frame, unpaid, a `swap` row naming both; at the next
+    boundary `cd02`'s lane opens and its trial runs."""
+    service, page, root = _kiosk(tmp_path)
+    _open(service, page)
+    page.point(0.0, 0.0, key=1)
+    service.step()
+    started = len(_trials(root, "ab01"))
+
+    page.point(0.0, 0.0, at=page.pace.t + 1.0, key=2)
+    service.step()
+
+    ended = _trials(root, "ab01")
+    assert len(ended) == started + 1
+    assert ended[-1]["outcome"] == "animal_changed"
+    (swap,) = [row for row in _log(root) if row["kind"] == "swap"]
+    assert (swap["animal"], swap["to"]) == ("ab01", "cd02")
+    service.step()
+    assert _trials(root, "cd02")
+
+
+def test_a_demo_kiosk_never_asks_a_box_or_writes_a_real_folder(tmp_path):
+    """A demo kiosk is numbered by the demo and never asks a box, through its open, its trials and
+    its End; it writes only in the demo's own folder -- its animals' subjects and its session -- its
+    `opened` row says it is a demo, and the tasks folder is only read. `wlx taskd` refuses a demo
+    kiosk's flags beside a rig's folders, and a demo kiosk's animal that is no animal ID, before
+    anything is made."""
+    box = _Box()
+    service, page, root = _kiosk(tmp_path, box)
+    tasks_before = sorted(path.name for path in (tmp_path / "tasks").iterdir())
+    _open(service, page)
+    page.point(0.0, 0.0, key=1)
+    service.step()
+    page.point(*TARGET, button=True)
+    service.step()
+    page.queue(EndSession(by=BY, session_id=None, returned=None, confirm=False))
+    service.step()
+
+    assert service.kiosk is None and box.asked == []
+    rows = _log(root)
+    assert rows[0]["kind"] == "opened" and rows[0]["demo"] is True
+    assert rows[-1]["kind"] == "closed"
+    assert isinstance(page.published[-1], Idle) and page.published[-1].kiosk is None
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["demo", "tasks"]
+    assert sorted(path.name for path in (tmp_path / "tasks").iterdir()) == tasks_before
+    assert sorted(path.name for path in (tmp_path / "demo" / "subjects").iterdir()) == [
+        "REFERENCE", *ANIMALS]
+
+    rig_root, rig_subjects = tmp_path / "rig-root", tmp_path / "rig-subjects"
+    rig_root.mkdir()
+    rig_subjects.mkdir()
+    link_four = ",".join(["tcp://127.0.0.1:0"] * 4)
+    with pytest.raises(SystemExit) as refused:
+        cli.main(["taskd", "--rig", str(RIG_FILE), "--subjects", str(rig_subjects), "--root",
+                  str(rig_root), "--tasks", str(tmp_path / "tasks"), "--allocation",
+                  str(ALLOCATION), "--link", link_four, "--demo-kiosk", "ab01",
+                  "--demo-kiosk-task", TASK])
+    assert "beside --demo alone" in str(refused.value)
+    with pytest.raises(SystemExit) as refused:
+        cli.main(["taskd", "--rig", str(RIG_FILE), "--demo", str(tmp_path / "again"), "--tasks",
+                  str(tmp_path / "tasks"), "--allocation", str(ALLOCATION), "--link", link_four,
+                  "--demo-kiosk", "AB01", "--demo-kiosk-task", TASK])
+    assert "is not an animal ID" in str(refused.value)
+    assert list(rig_root.iterdir()) == [] and list(rig_subjects.iterdir()) == []
+    assert not (tmp_path / "again").exists()
+
+
+def test_wlx_demo_kiosk_refuses_what_a_lane_does_not_take(tmp_path, monkeypatch, capsys):
+    """`wlx demo --kiosk` refuses, before anything starts (the rig lock never asked), what a lane's
+    run does not take -- a plan, a stage, settings, the stereoscope, a chaired head: a lane runs its
+    animal's standing assignment, direct view, cage-side -- and an animal that is no animal ID."""
+    from wl_xcon import demo
+
+    def asked(**_):
+        raise AssertionError("the demo started")
+
+    monkeypatch.setattr(demo._service, "lock_rig", asked)
+    task = str(Path("tests/fixtures") / TASK)
+    assert cli.main(["demo", task, "--kiosk", "ab01", "--plan", "p", "--no-browser"]) == 1
+    assert "--plan cannot be given beside --kiosk" in capsys.readouterr().err
+    assert cli.main(["demo", task, "--kiosk", "ab01", "Cd02", "--no-browser"]) == 1
+    assert "'Cd02' is not an animal ID" in capsys.readouterr().err
+
+
+def test_the_page_steers_a_demo_kiosk_and_has_its_field(tmp_path):
+    """**Its page steers it** (demo mode §4.5, for a kiosk): while the demo kiosk is open its idle
+    frame names it, `wlx serve` takes the page's reports (`Hub.demo_running`), and the page's DEMO
+    tag names the kiosk and lets its pointer steer; a demo service's idle frame with no kiosk open
+    still takes none. **And its field is drawn between trials**, for the page to point at before a
+    key says who is there: a `Drawn` of the kiosk's number."""
+    from wl_xcon import serve, web
+
+    service, page, root = _kiosk(tmp_path)
+    service.publish()
+    closed = page.published[-1]
+    hub = serve.Hub(endpoint="tcp://127.0.0.1:1", gaze=True)
+    hub.offer(closed)
+    assert not hub.demo_running()
+
+    _open(service, page)
+    service.step()
+    idle = [frame for frame in page.published if isinstance(frame, Idle)][-1]
+    assert idle.demo and idle.kiosk == DEMO
+    hub.offer(idle)
+    assert hub.demo_running()
+    tag = web._demo_tag(idle)
+    assert 'data-demo="kiosk"' in tag and f'data-session="{DEMO}"' in tag
+    assert "data-steerable" in tag
+    fields = [frame for frame in page.published if isinstance(frame, link.Drawn)]
+    assert fields and fields[-1].session_id == DEMO
