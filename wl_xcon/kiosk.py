@@ -1078,6 +1078,11 @@ class Kiosk:
         because = ends[-1].get("stopped_because") if ends else None
         return isinstance(because, str) and because.startswith(ENDED_BY_END)
 
+    def upcoming_index(self) -> int:
+        """**The number the next trial will take**, none taken (`next_index` takes it): what a demo
+        kiosk's field between trials is drawn as (the kiosk plan's Task 13, its review's M7)."""
+        return self._issued + 1
+
     def next_index(self) -> int:
         """**The next trial's number**: one counter for the whole session, from 1 (§5.7)."""
         self._issued += 1

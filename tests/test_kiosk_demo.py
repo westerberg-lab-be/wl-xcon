@@ -18,15 +18,21 @@ pass over an in-process link whose pointer reports arrive at their moments on an
 from __future__ import annotations
 
 import json
+import re
 import shutil
+import time
 from pathlib import Path
 
 import pytest
 
 from _rig import DIRECT, RIG
 from _rig import PATH as RIG_FILE
+from test_demo_command import (  # `wlx`, the process tests' fixture
+    _ADDRESS, _FOLDER, _LINK, PATIENCE_S, _alive, _post_gaze, wlx,  # noqa: F401
+)
 from test_touch import _around, _deg, _px
 from wl_xcon import cli, link, pointer, run, syncbox, touch, viewport
+from wl_xcon import kiosk as kiosk_module
 from wl_xcon import service as service_module
 from wl_xcon.actor import Box
 from wl_xcon.cli import _load_allocation
@@ -244,6 +250,7 @@ def test_a_key_swap_mid_trial_ends_it_animal_changed(tmp_path):
     assert ended[-1]["outcome"] == "animal_changed"
     (swap,) = [row for row in _log(root) if row["kind"] == "swap"]
     assert (swap["animal"], swap["to"]) == ("ab01", "cd02")
+    assert not [row for row in _log(root) if row["kind"] == "charged"], "the swap was paid"
     service.step()
     assert _trials(root, "cd02")
 
@@ -337,3 +344,115 @@ def test_the_page_steers_a_demo_kiosk_and_has_its_field(tmp_path):
     assert "data-steerable" in tag
     fields = [frame for frame in page.published if isinstance(frame, link.Drawn)]
     assert fields and fields[-1].session_id == DEMO
+
+
+def test_a_fault_mid_trial_leaves_the_keys_working(tmp_path, monkeypatch):
+    """The Task 13 review, I1: ab01's first trial raises on its third frame. Its lane is stopped and
+    the fault said (XC-638), and the kiosk's keys are read again: key 2 says `cd02` is at the
+    screen, its lane opens and its trials run, `correct` under the button on the target."""
+    service, page, root = _kiosk(tmp_path)
+    _open(service, page)
+    shown = pointer.Touching.display
+    frames = [0]
+
+    def faulting(self, *args, **kwargs):
+        frames[0] += 1
+        if frames[0] == 3:
+            raise RuntimeError("a fault in the task, mid-trial")
+        return shown(self, *args, **kwargs)
+
+    monkeypatch.setattr(pointer.Touching, "display", faulting)
+    page.point(0.0, 0.0, key=1)
+    service.step()
+    monkeypatch.setattr(pointer.Touching, "display", shown)
+    assert service.kiosk.lanes["ab01"].state == kiosk_module.STOPPED
+    assert any(row["kind"] == "fault" for row in _log(root))
+
+    page.point(0.0, 0.0, key=2)
+    service.step()
+    page.point(*TARGET, button=True)
+    service.step()
+
+    assert "cd02" in service.kiosk.lanes
+    second = _trials(root, "cd02")
+    assert second and second[-1]["outcome"] == "correct", second
+
+
+def test_a_demo_kiosks_inputs_item_names_its_keys_and_refuses_a_task_waiting_on_inputs():
+    """The Task 13 review (the builder's concern 4): a demo kiosk's "demo inputs" item says what its
+    keys and button are -- never "no input but the gaze", for a touch task with no gaze -- and fails
+    a task waiting on an input, which its number keys, the animals', leave no key for."""
+    from test_preflight import _trial_waiting_on
+    from wl_xcon import preflight
+    from wl_xcon.task import Task
+
+    touched = preflight.demo_inputs(cli._load_task(Path("tests/fixtures") / TASK), ANIMALS)
+    assert touched.result == "pass", touched
+    assert touched.said == ("a demo kiosk: the number keys say who is at the screen (1 ab01, "
+                            "2 cd02), and the mouse button down on the screen is the finger")
+    waiting = preflight.demo_inputs(
+        Task(structures={"main": _trial_waiting_on("bar")}, default="main"), ANIMALS)
+    assert waiting.result == "fail" and "(bar)" in waiting.said, waiting
+
+
+# --- `wlx demo --kiosk`, as a person runs it --------------------------------------------------------
+
+_KIOSK_OPENED = re.compile(r"^wlx demo: demo kiosk (demo-\d{8}-\d{6}) opened for ab01, cd02, as ")
+
+
+def test_wlx_demo_kiosk_opens_runs_a_lane_and_ends_at_ctrl_c(wlx, tmp_path, zmq_cleanup):
+    """The Task 13 review, I2: **`wlx demo --kiosk ab01 cd02 TASK` as a person runs it**, its own
+    process with its two children. Its kiosk opens (`_Demo.open_kiosk`, on the service its
+    `--demo-kiosk` arguments made), its checks print what its keys are, and its page's pointer,
+    posted to its `wlx serve` as the box's page posts it, plays it: key 1 opens ab01's lane, and the
+    button down on the target scores a trial `correct`. Ctrl-C ends it (`_Demo.end`'s kiosk
+    branch): the kiosk closed, both children stopped, its folder deleted and `--keep`'s copy
+    holding the session log from `opened` to `closed`."""
+    kept = tmp_path / "kept"
+    demo = wlx.demo(str(Path("tests/fixtures") / TASK), "--kiosk", *ANIMALS, "--no-browser",
+                    "--keep", str(kept))
+    folder = Path(demo.line(_FOLDER).group(1))
+    endpoints = demo.line(_LINK).group(1).split(",")
+    session = demo.line(_KIOSK_OPENED).group(1)
+    port = int(demo.line(_ADDRESS).group(2))
+    children = wlx.children(demo)
+    assert any("a demo kiosk: the number keys say who is at the screen (1 ab01, 2 cd02)" in line
+               for line in demo.out), demo.said()
+    screens = zmq_cleanup(link.ZmqConsole(endpoints[0], None, settle_s=0.0,
+                                          receive_timeout_s=0.05))
+
+    presses, seq, aim, button, answers = [0] * pointer.KEYS, 0, (0.0, 0.0), False, []
+    trials: list[dict] = []
+    deadline, due = time.monotonic() + PATIENCE_S, time.monotonic()
+    while not any(row.get("outcome") == "correct" for row in trials):
+        assert time.monotonic() < deadline, ("no trial scored correct", answers, demo.said())
+        if time.monotonic() >= due:
+            seq += 1
+            if seq == 3:
+                presses[0] = 1  # key 1: ab01 is at the screen
+            answers.append(_post_gaze(port, {
+                "page": "scripted", "seq": seq, "x": aim[0], "y": aim[1], "over": True,
+                "b": False, "button": button, "held": 0, "presses": presses}))
+            due = time.monotonic() + 0.1
+        try:
+            frame = screens.receive()
+        except TimeoutError:
+            frame = None
+        if isinstance(frame, link.Drawn):
+            found = [w for w in frame.windows if w.name == "target"]
+            if found:
+                aim, button = (found[0].x_deg, found[0].y_deg), True
+        made = list(folder.glob(f"**/{session}/ab01/xcon/trials.jsonl"))
+        if made:
+            trials = [json.loads(line) for line in made[0].read_text().splitlines()]
+    assert {status for status, _ in answers} == {200}, answers
+
+    demo.ctrl_c()
+    assert demo.ended() == 130, demo.said()
+    assert f"wlx demo: demo kiosk {session} ended" in demo.out, demo.said()
+    assert not folder.exists() and wlx.folders() == []
+    assert not any(map(_alive, children.values())), "a child outlived wlx demo"
+    kinds = [json.loads(line)["kind"]
+             for line in (kept / "kiosk" / "session.jsonl").read_text().splitlines()]
+    assert kinds[0] == "opened" and kinds[-1] == "closed", kinds
+    assert "lane_opened" in kinds, kinds

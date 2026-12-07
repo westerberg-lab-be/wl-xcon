@@ -7775,7 +7775,7 @@ _SCRIPT = """
   var DEMO_WAITING = "the demo is not reading the pointer now; this page keeps its eye for the next run";
   var DEMO_STEERING = "steering: this page's pointer is the demo's eye";
   // A demo kiosk's (the kiosk plan's Task 13): the mouse is a finger, not an eye.
-  var KIOSK_STEERING = "steering: this page's mouse is the kiosk's finger, its number keys who is there";
+  var KIOSK_STEERING = "steering: this page's mouse is the kiosk's finger, its number keys say who is there";
   function demoFrame() {
     var tag = el("demo-tag").querySelector("[data-demo]");
     demo.on = Boolean(tag);

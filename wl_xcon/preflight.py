@@ -741,16 +741,22 @@ def unmeasured(pump: object, demo: bool = False) -> list[PreflightItem]:
     ]
 
 
-def demo_inputs(task: Task | None) -> PreflightItem:
+def demo_inputs(task: Task | None, animals: "tuple[str, ...]" = ()) -> PreflightItem:
     """**A demo's keys** (demo mode §3.4): **fail** for a task one of whose trial structures waits
     on more inputs than a demo has number keys (`pointer.KEYS`), naming those past them
     (`pointer.TooManyInputs`), since it cannot be played by hand; otherwise **pass**, naming each
     input's key. Every structure is asked, since a run's plan may play any, and each trial numbers
     its own (`pointer.worlds`). Each sentence is cut to `link.NOTE_LIMIT`, since a task names its
-    devices. A demo's pre-flight only (`service.Service._preflight`)."""
+    devices. A demo's pre-flight only (`service.Service._preflight`).
+
+    **A demo kiosk's** (`animals`, key k the k-th; the kiosk plan's Task 13, its review): the number
+    keys say who is at the screen and the mouse button is the finger, so it **passes** saying so,
+    and **fails** a task that waits on any input, which would have no key of its own."""
     if task is None:
         return PreflightItem(
             DEMO_INPUTS, FAIL, "the task did not load, so its inputs cannot be given keys")
+    if animals:
+        return _kiosk_inputs(task, tuple(animals))
     several = len(task.structures) > 1
     keyed = []
     for name, structure in task.structures.items():
@@ -766,6 +772,28 @@ def demo_inputs(task: Task | None) -> PreflightItem:
             DEMO_INPUTS, PASS, "the task waits on no input but the gaze, so no key is needed")
     return PreflightItem(DEMO_INPUTS, PASS, _link.cut(
         "each input the task waits on has a number key: " + "; ".join(keyed), _link.NOTE_LIMIT))
+
+
+def _kiosk_inputs(task: Task, animals: "tuple[str, ...]") -> PreflightItem:
+    """`demo_inputs` for a demo kiosk (its docstring)."""
+    waiting: list[str] = []
+    for structure in task.structures.values():
+        try:
+            found = pointer.inputs(structure)
+        except pointer.TooManyInputs:
+            return PreflightItem(DEMO_INPUTS, FAIL, (
+                "a demo kiosk's number keys say who is at the screen, and this task waits on more "
+                "inputs than a demo has keys; play it in a demo without --kiosk"))
+        waiting += [item.label for item in found if item.label not in waiting]
+    if waiting:
+        return PreflightItem(DEMO_INPUTS, FAIL, _link.cut(
+            "a demo kiosk's number keys say who is at the screen, so no key is left for the "
+            f"inputs this task waits on ({', '.join(waiting)}); play it in a demo without --kiosk",
+            _link.NOTE_LIMIT))
+    keys = ", ".join(f"{number} {animal}" for number, animal in enumerate(animals, start=1))
+    return PreflightItem(DEMO_INPUTS, PASS, _link.cut(
+        f"a demo kiosk: the number keys say who is at the screen ({keys}), and the mouse button "
+        "down on the screen is the finger", _link.NOTE_LIMIT))
 
 
 def gate(preflight: Preflight, acknowledged: Collection[str]) -> str | None:

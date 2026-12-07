@@ -187,11 +187,12 @@ def _values(assignments: list[str]) -> dict:
 
 
 def _checked(task_path: Path, allocation_path: Path, rig_path: Path, checkout: Path, *,
-             view: str, deployment: Deployment, kind: str) -> None:
+             view: str, deployment: Deployment, kind: str, animals: tuple = ()) -> None:
     """**The load checks `wlx check` runs** (§5 item 2), against the demo's own field -- in
     direct view the stand-in housings where the rig's are unmeasured (§3.6), through the stereoscope
     `REFERENCE`'s half-IPD -- and the rig's calibration or the default, judged for the session's
-    kind; and whether its inputs have keys (`preflight.demo_inputs`, `pointer.inputs`). Each
+    kind; and whether its inputs have keys (`preflight.demo_inputs`, `pointer.inputs`), or, for a
+    demo kiosk (`animals`), what its keys and button are. Each
     warning and finding printed as `wlx check --kind` prints it; a refusal ends it before anything
     starts."""
     rig = _cli._load_rig(rig_path)
@@ -227,7 +228,7 @@ def _checked(task_path: Path, allocation_path: Path, rig_path: Path, checkout: P
         kinds = f" (accepted in {', '.join(finding.accepted_in)})" if finding.is_warning else ""
         print(f"{marker} {_cli._printable(finding.code):28} "
               f"{_cli._printable(finding.detail)}{kinds}")
-    keys = _preflight.demo_inputs(task)
+    keys = _preflight.demo_inputs(task, animals)
     print(f"{'refused ' if keys.result == _preflight.FAIL else 'keys    '} "
           f"{keys.name:28} {_cli._printable(keys.said)}")
     refusing = len(outside) + sum(1 for f in findings if f.refuses(kind)) + (
@@ -682,7 +683,7 @@ def _run(args) -> int:
         kiosk = (tuple(args.kiosk), task_path.name)
         deployment = Deployment.CAGE_SIDE
     _checked(task_path, allocation, rig, checkout, view=args.view, deployment=deployment,
-             kind=args.session_kind)
+             kind=args.session_kind, animals=() if kiosk is None else kiosk[0])
 
     lock = _service.lock_rig(exclusive=True)
     if lock is None:

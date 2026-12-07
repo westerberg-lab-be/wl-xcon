@@ -1135,6 +1135,12 @@ class Service:
                 self.kiosk.step()
             except Exception as broken:  # noqa: BLE001 -- contained (XC-638)
                 self._kiosk_fault(broken)
+            finally:
+                if self.pointer_source is not None:
+                    # **Every trial the boundary ran has ended**, a fault's too (the Task 13
+                    # review, I1): a trial runs whole within `Kiosk.step`, and one that raised
+                    # never reached its world's `ended`, so its page's keys are read again here.
+                    self.pointer_source.trial_over()
             if self.pointer_source is not None and self.kiosk is not None and not serving:
                 # **A demo kiosk's field, for its page to point at** (the kiosk plan's Task 13):
                 # published each pass that ran no trial, as a demo run's waiting trial publishes
@@ -1143,7 +1149,7 @@ class Service:
                 self.link.publish(pointer.Drawing(
                     self.rig, self.rig.direct(), self.calibration,
                     session_id=self.kiosk.session_id,
-                    stand_in=self.stand_in_housings).field(self.kiosk._issued + 1))
+                    stand_in=self.stand_in_housings).field(self.kiosk.upcoming_index()))
             return
         if self._starting is None:
             return
@@ -2830,7 +2836,9 @@ class Service:
                     (_preflight.PUMP_CALIBRATION, _preflight.EYE_TRACKER),
                     lambda: _preflight.unmeasured(session.pump, demo=demo),
                 ),
-                *(_contained((_preflight.DEMO_INPUTS,), lambda: _preflight.demo_inputs(loaded))
+                *(_contained((_preflight.DEMO_INPUTS,), lambda: _preflight.demo_inputs(
+                    loaded, getattr(self.identity, "animals", ())
+                    if self.pointer_source is not None else ()))
                   if demo else ()),
             ),
             plan=plan,

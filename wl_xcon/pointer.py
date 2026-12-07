@@ -1094,6 +1094,8 @@ class Panel:
         self._half_w = view.width_px / 2 - 0.5
         self._half_h = view.height_px / 2 - 0.5
         self._touch = None
+        #: What the last read was made from (`latest`): its flags and position, in degrees.
+        self._flags, self._to_x, self._to_y = -1, math.nan, math.nan
 
     def pixel(self, x_deg: float, y_deg: float) -> "tuple[int, int]":
         """The panel's pixel showing `(x_deg, y_deg)`: rows run top to bottom, y is up."""
@@ -1109,10 +1111,16 @@ class Panel:
         flags = source._flags
         down = (flags & BUTTON != 0 and flags & OVER != 0 and not flags & B_HELD
                 and source._live(source._last))
+        touch = self._touch
+        # **Nothing built while nothing changed** (the Task 13 review, M6): the report in hand's
+        # position and flags, and the touch's `down`, as the last read left them.
+        if (touch is not None and touch.down == down and flags == self._flags
+                and source._to_x == self._to_x and source._to_y == self._to_y):
+            return touch
+        self._flags, self._to_x, self._to_y = flags, source._to_x, source._to_y
         # The report in hand's own position (`Source._adopt`'s `_to`), never one kept and not yet
         # taken.
         x_px, y_px = self.pixel(source._to_x, source._to_y) if flags & OVER else (-1, -1)
-        touch = self._touch
         if touch is None or touch.down != down or touch.x_px != x_px or touch.y_px != y_px:
             self._touch = self._touch_type(x_px, y_px, down, self._clock())
         return self._touch
@@ -1134,6 +1142,8 @@ class Keyed:
 
         self._source = source
         self.keys = Keys(source, animals, clock=clock)
+        #: Its animals, key k the k-th (`preflight.demo_inputs` names them).
+        self.animals = tuple(animals)
 
     def latest(self):
         self._source.look()
