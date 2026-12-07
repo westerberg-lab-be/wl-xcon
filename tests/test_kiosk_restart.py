@@ -1057,6 +1057,75 @@ def test_a_kiosk_end_whose_closed_row_cannot_be_written_is_refused_and_it_stays_
     assert service.kiosk is None and _kinds(cage.sessions)[-1] == "closed"
 
 
+
+def _unwritable_end(lane) -> None:
+    """`lane`'s end row cannot be written, as a full disk refuses it: its run's record raises on
+    the end row, every other row written."""
+    record = lane.session._record
+    real = record.run_row
+
+    def run_row(event, run, at, **fields):
+        if event == "end":
+            raise OSError("no space left on the device")
+        real(event, run, at, **fields)
+
+    record.run_row = run_row
+
+
+def test_a_refused_kiosk_end_says_its_lanes_runs_have_ended(tmp_path):
+    """The Task 12 re-review 3, N1: an End refused because a lane's end row cannot be written has
+    still ended every lane's parked run -- the others' saying so, the first's without its row -- so
+    the refusal says that: the kiosk still open, which lanes' runs have ended and that those animals
+    get no more trials in it, and never that nothing was ended nor that the `closed` row failed.
+    Sent again, the End closes it."""
+    cage, service = _opened(tmp_path)
+    ab01, cd02 = _lanes(service, cage, "ab01", "cd02")
+    _earn(service, "ab01")
+    _earn(service, "cd02")
+    _unwritable_end(ab01)
+
+    frame = _step(service, _end(returned=None))
+
+    assert service.kiosk is not None
+    said = " ".join(_refused(frame))
+    assert "no space left" in said and "still open" in said, said
+    assert "nothing was ended" not in said and "closed row" not in said, said
+    assert "ab01, cd02 have ended" in said and "no more trials" in said, said
+    assert _ends(ab01.session.directory) == []
+    (end,) = _ends(cd02.session.directory)
+    assert end["stopped_because"] == f"the kiosk session was ended by {BY}"
+
+    _step(service, _end(returned=None))
+
+    assert service.kiosk is None and _kinds(cage.sessions)[-1] == "closed"
+
+
+def test_a_kiosk_end_refused_before_its_lanes_ended_says_they_run_on(tmp_path):
+    """An End refused before it reached the lanes -- a kept `charged` row that cannot be written --
+    leaves their runs parked, and says so: the lanes run on."""
+    cage, service = _counted_open(tmp_path)
+    (ab01,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    real = service.kiosk._charges
+
+    class Unwritable:
+        def flush(self, kiosk):
+            raise OSError("no space left on the device")
+
+    service.kiosk._charges = Unwritable()
+
+    frame = _step(service, _end(returned=None))
+
+    said = " ".join(_refused(frame))
+    assert "still open" in said and "ab01 runs on" in said, said
+    assert "have ended" not in said, said
+    assert _ends(ab01.session.directory) == []
+
+    service.kiosk._charges = real
+    _step(service, _end(returned=None))
+
+    assert service.kiosk is None
+
 # --- Ctrl-C at wlx taskd: the process stopping, never a person ending a lane ----------------------
 
 

@@ -103,6 +103,7 @@ engineering default, unmeasured (the plan's Call 8). Standard library only.
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import json
 import math
 import os
@@ -1739,19 +1740,40 @@ class Kiosk:
             self.log.row("assertion", at, what="assertion_ended", animal=asserted,
                          by=_actor_map(RESTART), mono=None)
 
+    def parked(self) -> list[str]:
+        """**The animals whose lane's run is still parked at a boundary**, by ID: those whose runs
+        go on, never ended (`Session.close_run` ends only these). Every other lane's run has ended:
+        stopped by a staff member, by its own stops, by a fault, or by an End."""
+        return sorted(animal for animal, lane in self.lanes.items()
+                      if lane.trials is not None
+                      and inspect.getgeneratorstate(lane.trials) == inspect.GEN_SUSPENDED)
+
     def end(self, by: Actor) -> None:
         """**Write `closed`**, with who ended it, once. The service tells the box. **Every dose is
         attributed first** (`_attribute`, final): none is left uncounted. **A staff assertion ends
         with it** (the plan's Call 9): enrollment is turned off, which ends the assertion, each an
-        `assertion` row, so none outlives the session."""
+        `assertion` row, so none outlives the session.
+
+        **A write that fails refuses the End** (`OSError`, raised; `Service._ended` says so) with no
+        `closed` row, and sent again the End goes on from there. Every lane's run is ended before
+        one lane's failed end row is raised (the Task 12 re-review 3, N1), as `stopped` does, so a
+        refused End leaves no lane half-way: each run has ended, the failed one's without its end
+        row, which reads back as stopped with its process (`parked` says which still run)."""
         if self.ended:
             raise RuntimeError(f"kiosk session {self.session_id} has already ended")
         # A trial's `charged` rows a failed write left kept, written before the close (`_Charges`).
         self._charges.flush(self)
         # **Each lane's run still parked ends with the session, saying so** (`Session.close_run`;
         # the Task 12 re-review 2, I4): never left to the collector, which writes it no end row.
+        unwritten = None
         for lane in self.lanes.values():
-            lane.session.close_run(lane.trials, f"the kiosk session was ended by {by}", "operator")
+            try:
+                lane.session.close_run(lane.trials, f"the kiosk session was ended by {by}",
+                                       "operator")
+            except OSError as error:
+                unwritten = unwritten or error
+        if unwritten is not None:
+            raise unwritten
         # Every dose given is attributed before the close, identity asked a last time, and one it
         # never answered for credited to its earner, or unattributed (`_attribute`).
         self._attribute(final=True)

@@ -440,8 +440,11 @@ end row quietly (`Session.trials`), reading back as stopped with its process; on
 itself with no reason is a defect, refused loudly: no end row, and an error. A staff member's Stop of a lane still stops it. A fault
 out of a kiosk's boundary is said on the console and as a `fault` row naming the kiosk
 (the system actor `kiosk`), once while it repeats (`Service._kiosk_fault`, `Kiosk.fault`), the lane whose trial
-raised stopped by its turn; and an End whose `closed` row cannot be written is refused by
-`Service._ended`, the kiosk still open and the box told nothing.
+raised stopped by its turn; and an End a write fails is refused by `Service._ended`, the kiosk still
+open and the box told nothing. A lane's end row or the `closed` row failing comes after every lane's
+run has ended (`Kiosk.end` ends them all before it raises), so the refusal names the lanes whose runs
+have ended, whose animals get no more trials in it, and any that run on (`Kiosk.parked`), never
+"nothing was ended" (the Task 12 re-review 3, N1); sent again, the End closes it.
 
 **The three `taskd` functions are `Session._ends`, `Session._hold` and
 `Session._manual_reward`** (P4d-2b b2a, 2026-09-28; the third since the PI's 2026-09-28

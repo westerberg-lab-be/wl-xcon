@@ -2795,12 +2795,25 @@ class Service:
         except OSError as unwritten:
             if kiosk is None or self.kiosk is not kiosk:
                 raise
-            # **A kiosk whose `closed` row cannot be written is not ended** (XC-638): it stays open,
-            # the box told nothing, and the End can be sent again.
-            self._refuse("end", command.by, (
-                f"kiosk session {kiosk.session_id}'s closed row could not be written "
-                f"({_said(unwritten)}), so it is still open and nothing was ended; send End again "
-                f"once its folder can be written"))
+            # **A kiosk End that cannot write its rows is not ended** (XC-638): it stays open, the
+            # box told nothing, and the End can be sent again. **The refusal says what it did end**
+            # (the Task 12 re-review 3, N1): a failure at a lane's end row or the `closed` row comes
+            # after every lane's run has ended (`Kiosk.end`), so those animals get no more trials,
+            # read here from the runs themselves (`Kiosk.parked`), never assumed.
+            parked = kiosk.parked()
+            ended = sorted(set(kiosk.lanes) - set(parked))
+            said = [f"kiosk session {kiosk.session_id} could not be ended, since a write to its "
+                    f"folder failed ({_said(unwritten)}), so it is still open"]
+            if len(ended) == 1:
+                said.append(f"the run of its lane {ended[0]} has ended, so that animal gets no "
+                            f"more trials in it")
+            elif ended:
+                said.append(f"the runs of its lanes {', '.join(ended)} have ended, so those "
+                            f"animals get no more trials in it")
+            if parked:
+                said.append(f"{', '.join(parked)} {'runs' if len(parked) == 1 else 'run'} on")
+            said.append("send End again once its folder can be written")
+            self._refuse("end", command.by, "; ".join(said))
             return
         del kiosk
         closed = []
