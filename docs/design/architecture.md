@@ -434,8 +434,9 @@ as on a rig: `Kiosk.stopped` first ends each lane's parked run `INTERRUPTED` (`S
 and Ctrl-C mid-trial ends that trial and its run so and writes no `lane_stopped`, so every lane goes
 on at the restart with its stage, its block's count and a staff member's scheduled stop. A kiosk's
 End ends its lanes' parked runs saying who ended it; a run's generator is never left to the
-collector, and a run closed with no reason for its stop is refused an end row (`Session.trials`),
-reading back as stopped with its process. A staff member's Stop of a lane still stops it. A fault
+collector, and a run closed from outside with no reason for its stop (`GeneratorExit`) is refused an
+end row quietly (`Session.trials`), reading back as stopped with its process; one that ended by
+itself with no reason is a defect, refused loudly: no end row, and an error. A staff member's Stop of a lane still stops it. A fault
 out of a kiosk's boundary is said on the console and as a `fault` row naming the kiosk
 (the system actor `kiosk`), once while it repeats (`Service._kiosk_fault`, `Kiosk.fault`), the lane whose trial
 raised stopped by its turn; and an End whose `closed` row cannot be written is refused by

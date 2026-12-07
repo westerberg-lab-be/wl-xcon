@@ -8689,6 +8689,9 @@ class Session:
         #: `RUN_END` marker (4, XC-205) goes out on every ending by design and is not
         #: what this records. The end row's `strobed`.
         ended_strobed = False
+        #: Whether its generator was closed from outside (`GeneratorExit`: the collector's, or a
+        #: closer's -- `close_run` says why first): only then is an end with no reason no defect.
+        closed_outside = False
         #: Why the run ended `completed` (`END_REASONS`), for its end row; `None` otherwise.
         end_reason = None
         # **The per-frame mark check** (P4d-2b spec §5.1), handed to `run_trial` as
@@ -9336,6 +9339,9 @@ class Session:
             if self.spec.deployment is Deployment.RIG_FIXED and not self.service:
                 self.head_released(self.wall_now())
             return tally.census()
+        except GeneratorExit:
+            closed_outside = True
+            raise
         except KeyboardInterrupt:
             # **Ctrl-C at the terminal is an operator's stop** (P4d-2a final review
             # I4), made at `wlx run`'s own terminal rather than from a console. It is
@@ -9392,11 +9398,18 @@ class Session:
                 try:
                     if not self.stopped_because:
                         # **Never an end row without why it stopped** (the kiosk plan's Task 12
-                        # re-review 2, I4): a run closed with nobody saying why -- its generator
-                        # let go and closed by the collector, as a process exiting does -- is
-                        # refused one, and its record reads as a run stopped with its process
-                        # (`_with_its_process`), which it was. A run closed on purpose says why
-                        # first (`close_run`). Said by nobody: the collector has no one to tell.
+                        # re-review 2, I4, and round 7). A run closed from outside with nobody
+                        # saying why -- its generator let go and closed by the collector, as a
+                        # process exiting does -- is refused one quietly, and its record reads as
+                        # a run stopped with its process (`_with_its_process`), which it was: its
+                        # closer has no one to tell. A run closed on purpose says why first
+                        # (`close_run`). **A run that ended by itself with no reason is a defect
+                        # in this loop**, refused loudly: no end row, and the error goes on.
+                        if not closed_outside:
+                            raise RuntimeError(
+                                f"run {self.run_index} ended with no reason for its stop, so no "
+                                f"end row was written: a defect in the trial loop, which sets one "
+                                f"on every ending")
                         raise _NoReason
                     # The open block, ended with the run (a stop, a limit, a fault), if nothing
                     # above recorded how it ended.

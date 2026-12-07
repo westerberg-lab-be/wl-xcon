@@ -359,6 +359,27 @@ def test_the_run_a_session_spec_describes_is_run_0_in_every_file_it_writes(tmp_p
     assert session.run_index == 0
 
 
+def test_a_run_that_ends_with_no_reason_for_its_stop_is_refused_loudly(tmp_path):
+    """A run that ends by itself with nobody having said why is a defect in the loop, never a
+    quiet gap in the record (the kiosk plan's Task 12, round 7; "refuse rather than quietly do
+    nothing"): it raises, naming the run, and writes no end row. Made here by a card that clears
+    the reason as the run's end marker goes out."""
+    session = _session(_spec(tmp_path, trials=3))
+    emit = session.card.emit
+
+    def cleared(code, *args, **kwargs):
+        if code == RUN_END_MARKER:
+            session.stopped_because = ""
+        return emit(code, *args, **kwargs)
+
+    session.card.emit = cleared
+
+    with pytest.raises(RuntimeError, match="run 0 ended with no reason for its stop"):
+        session.run()
+
+    assert [row["event"] for row in _runs(session)] == ["start"]
+
+
 def test_a_run_is_strobed_where_it_starts_and_where_it_ends(tmp_path):
     """The run's markers sit outside its one block's (session-levels spec §4):
     `RUN_START`, then wl-preproc's run escape -- 0x8006, run 1, task code 0, and the

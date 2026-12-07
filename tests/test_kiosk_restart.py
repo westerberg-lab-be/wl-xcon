@@ -1169,6 +1169,19 @@ def test_a_run_ends_with_why_it_stopped_or_writes_no_end(tmp_path):
     assert ends == []
 
 
+def test_a_run_closed_from_outside_with_no_reason_writes_no_end_and_raises_nothing(tmp_path):
+    """Its generator closed from outside with no reason set (`GeneratorExit`, as the collector's or
+    a process's close is): no end row -- the record reads as stopped with its process -- and
+    nothing raised, since a closer has nothing it could do about it (round 7)."""
+    cage, service = _counted_open(tmp_path)
+    (lane,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+
+    lane.trials.close()
+
+    assert _ends(lane.session.directory) == []
+
+
 def test_a_kiosk_ended_ends_each_lanes_run_saying_so(tmp_path):
     """Its End ends each lane's run still parked, saying who ended the session
     (`Session.close_run`), so no run of a closed kiosk is left to the collector, which writes none."""
