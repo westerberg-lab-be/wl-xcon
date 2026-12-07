@@ -1065,7 +1065,11 @@ block. **And since the kiosk plan's Task 12 (the PI's answers of 2026-12-07, ask
 rigs and the kiosk alike: its stage's count goes on** -- "40 trials done before the crash leaves 60
 after": the trials that run played in the stage since it entered it count toward the stage's number
 of trials and its conditions' targets again (`taskd._stage_lines`, `Scheduler.carry`; a designed
-block's plan starts again, only its number of trials carried) -- **and a staff member's scheduled
+block's plan starts again, only its number of trials carried), **through any number of restarts**
+(the Task 12 re-review, I3): while the stopped run played only in the stage, the walk goes back
+through the runs before it (`resume.LastRun.before`, `taskd._stage_carry`), each one stopped with
+its process, of the same plan and task by its content, the run after it started in the stage, to
+where the stage was entered -- **and a staff member's scheduled
 stop survives the restart** (`taskd._stop_left`): the last `schedule` row of that run no `cancel` or
 `scheduled_stop` came after, held again from the next run's first boundary, its `schedule` row
 written again there (`carried`), a clock time and a session's mL as they were set -- one that fell

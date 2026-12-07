@@ -1117,6 +1117,32 @@ def _stage_lines(lines, stage: str) -> list[dict]:
     return kept[::-1]
 
 
+def _stage_carry(last, stage: str) -> list[dict]:
+    """**The trials played in `stage` since it was entered, through every restart** (the kiosk
+    plan's Task 12 re-review, I3: "40 trials done before the crash leaves 60 after" holds after a
+    second crash too): the stopped run's lines in the stage (`_stage_lines`) and, while all its
+    trials were in the stage, the lines of the run it went on from, and so on back -- each run
+    before (`resume.LastRun.before`) that stopped with its process, of the same plan and task by
+    its content, the next having started in the stage (its start row's `start_block`) -- to the
+    run in which the stage was entered, or one gone on from nothing. A run of no trial walks on."""
+    kept: list[dict] = []
+    run = last
+    while run is not None:
+        tail = _stage_lines(run.lines, stage)
+        kept[:0] = tail
+        if len(tail) < sum(line.get("kind", "trial") == "trial" for line in run.lines):
+            break
+        before = run.before
+        if (before is None or not _with_its_process(before)
+                or run.start.get("start_block") != stage
+                or before.start.get("plan") != run.start.get("plan")
+                or (before.start.get("versions") or {}).get("task")
+                != (run.start.get("versions") or {}).get("task")):
+            break
+        run = before
+    return kept
+
+
 def _stop_left(last) -> tuple | None:
     """**The scheduled stop a staff member set in a run that stopped with its process, as its next
     run holds it** (the PI, 2026-12-07, asked in the UI: "staff-set scheduled stops survive a
@@ -8505,7 +8531,8 @@ class Session:
                 # **Its block's count goes on** (the PI, 2026-12-07, asked in the UI: "40 trials
                 # done before the crash leaves 60 after"): the trials the stopped run played in the
                 # stage since it entered it, counted toward the stage again (`Scheduler.carry`).
-                scheduler.carry(_stage_lines(restarted.lines, going.stage))
+                # Through every restart before it, too (`_stage_carry`; the re-review, I3).
+                scheduler.carry(_stage_carry(restarted, going.stage))
         self._run_from = self._block_from = self._elapsed
         make_world = (self.world if self.world is not None
                       else self.run_world(run) if self.run_world is not None

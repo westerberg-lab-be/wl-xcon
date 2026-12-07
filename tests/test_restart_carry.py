@@ -18,7 +18,7 @@ from test_start_block import (
     _stranded_in, _xcon,
 )
 from wl_xcon import taskd
-from wl_xcon.link import CancelScheduledStop, ResumeSession, ScheduleStop
+from wl_xcon.link import BackBlock, CancelScheduledStop, NextBlock, ResumeSession, ScheduleStop
 from wl_xcon.resume import LastRun
 
 #: One stage, Alone, of fifty trials: long enough that only a stop ends it.
@@ -50,6 +50,169 @@ def test_a_plans_block_count_carries_into_the_resumed_run(tmp_path, killed, long
     assert [line["block"] for line in _run_lines(folders, 1)] == ["Long"] * 2 + ["Next"] * 2
     assert not [control for control in second.link.published[-1].controls
                 if "afresh" in control.said], "the same task: nothing dropped, nothing said"
+
+
+def _again(folders, service, played: int, *, killed: bool = True, commands=None):
+    """`service`'s next run plays `played` trials and its process stops before the next, by Ctrl-C
+    or, `killed`, with no end row; then a further service over the same root resumes the session."""
+    _plays(service, ["right"] * played, commands or {}, dies_at=played)
+    with pytest.raises(KeyboardInterrupt):
+        _step(service, _start())
+    path = _xcon(folders) / "runs.jsonl"
+    rows = _jsonl(path)
+    assert (rows[-1]["event"], rows[-1]["stopped_because"]) == (
+        "end", "interrupted at the terminal")
+    if killed:
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows[:-1]))
+    resumed = _service(folders)
+    _step(resumed)
+    frame = _step(resumed, ResumeSession(by=JAKE, session_id="2027-01-14_01"))
+    assert frame.phase == "between_runs"
+    return resumed
+
+
+@pytest.mark.parametrize("killed", [False, True], ids=["interrupted", "killed"])
+@pytest.mark.parametrize("first, between", [(3, [0]), (3, [1]), (2, [1, 1]), (1, [0, 2])],
+                         ids=["probe-none-between", "probe-one-between", "three-in-a-row",
+                              "three-one-empty"])
+def test_a_plans_block_count_carries_through_restarts_in_a_row(tmp_path, first, between, killed):
+    """The Task 12 re-review, I3 (its probe, on a rig): the count goes on through any number of
+    restarts, not one. Stage Long is five trials; `first` ran before the first stop, and each
+    resumed run `between` more -- none, too -- before the next. The last resumed run goes on in Long
+    for what is left of five, then Next: five in Long in all."""
+    stages = [_stage("Long", set_size=1, extra=", trials=5"), _stage("Next", set_size=1)]
+    folders, service = _stranded_in(tmp_path, stages, ["right"] * first, {}, killed=killed,
+                                    order="ByCriterion()")
+    for played in between:
+        service = _again(folders, service, played, killed=killed)
+    left = 5 - first - sum(between)
+    _plays(service, ["right"] * (left + 2))
+
+    _step(service, _start())
+
+    runs = range(len(between) + 2)
+    assert [line["block"] for run in runs for line in _run_lines(folders, run)] == (
+        ["Long"] * 5 + ["Next"] * 2)
+    assert [line["block"] for line in _run_lines(folders, runs[-1])] == ["Long"] * left + ["Next"] * 2
+
+
+TWO_STAGES = [_stage("Long", set_size=1, extra=", trials=5"), _stage("Next", set_size=1)]
+
+
+def _two_crashes(tmp_path, between):
+    """Stage Long of five trials: two Long trials and the process stops (killed); `between(folders)`
+    changes what it will; the resumed session's run, started at Long by name, plays one Long trial
+    and stops again; and a third service resumes it. The record's last run is the one of one."""
+    folders, second = _stranded_in(tmp_path, TWO_STAGES, ["right"] * 2, {}, killed=True,
+                                   order="ByCriterion()")
+    between(folders)
+    _plays(second, ["right"], {}, dies_at=1)
+    with pytest.raises(KeyboardInterrupt):
+        _step(second, _start(start_block="Long"))
+    path = _xcon(folders) / "runs.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in _jsonl(path)[:-1]))
+    third = _service(folders)
+    _step(third)
+    _step(third, ResumeSession(by=JAKE, session_id="2027-01-14_01"))
+    _plays(third, ["right"] * 6)
+    _step(third, _start())
+    return folders
+
+
+def test_a_block_count_walks_back_only_through_runs_gone_on_from_by_content(tmp_path):
+    """The walk back (`taskd._stage_carry`) stops at a run of a task since changed: the task file is
+    edited while the process is down the first time, so the run after it, started at Long, counts
+    Long afresh -- and the next, gone on from it, carries its one trial alone: four more Long."""
+    def edited(folders):
+        task = folders[1] / "search.py"
+        task.write_text(task.read_text().replace(
+            "], order=ByCriterion()", ", " + _stage("Last", set_size=1) + "], order=ByCriterion()",
+            1))
+
+    folders = _two_crashes(tmp_path, edited)
+
+    assert [line["block"] for line in _run_lines(folders, 2)] == ["Long"] * 4 + ["Next", "Last"]
+
+
+def test_a_block_count_walks_back_only_through_runs_gone_on_from_by_the_stage(tmp_path):
+    """Nor past a run that did not go on: the first stopped run's record is torn, so the run after
+    it starts at its plan's first block, Long, afresh (its start naming no block), and the next,
+    gone on from it, carries its one trial alone: four more Long."""
+    def torn(folders):
+        path = _xcon(folders) / "trials.jsonl"
+        lines = _jsonl(path)
+        del lines[0]["index"]
+        path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+
+    folders, second = _stranded_in(tmp_path, TWO_STAGES, ["right"] * 2, {}, killed=True,
+                                   order="ByCriterion()")
+    torn(folders)
+    # Read back again, torn: a further service resumes it before any run.
+    second = _service(folders)
+    _step(second)
+    _step(second, ResumeSession(by=JAKE, session_id="2027-01-14_01"))
+    again = _again(folders, second, 1)
+    _plays(again, ["right"] * 6)
+    _step(again, _start())
+
+    assert _jsonl(_xcon(folders) / "runs.jsonl")[1]["start_block"] is None
+    assert [line["block"] for line in _run_lines(folders, 2)] == ["Long"] * 4 + ["Next", "Next"]
+
+
+def test_a_block_count_walks_back_only_through_runs_stopped_with_their_process(tmp_path):
+    """Nor past a run a person ended: two Long trials and a person's Stop; the next run, started at
+    Long by name, plays one and the process stops. The run that goes on carries that one alone."""
+    folders = _folders(tmp_path, TWO_STAGES, "ByCriterion()")
+    first = _service(folders)
+    _step(first, _open())
+    _plays(first, ["right"] * 2)
+    _step(first, _start())
+    _plays(first, ["right"], {}, dies_at=1)
+    with pytest.raises(KeyboardInterrupt):
+        _step(first, _start(start_block="Long"))
+    path = _xcon(folders) / "runs.jsonl"
+    path.write_text("".join(json.dumps(row) + "\n" for row in _jsonl(path)[:-1]))
+    second = _service(folders)
+    _step(second)
+    _step(second, ResumeSession(by=JAKE, session_id="2027-01-14_01"))
+    _plays(second, ["right"] * 6)
+
+    _step(second, _start())
+
+    assert [line["block"] for line in _run_lines(folders, 2)] == ["Long"] * 4 + ["Next", "Next"]
+
+
+def test_a_block_count_walks_back_no_further_than_the_stages_entry(tmp_path):
+    """Nor past where the stage was entered again: two Long trials and the process stops; the run
+    that goes on plays one Long, is moved on to Next for one, back to Long for one, and stops. Long
+    entered again counts from there, so the run that goes on next carries one: four more Long."""
+    folders, second = _stranded_in(tmp_path, TWO_STAGES, ["right"] * 2, {}, killed=True,
+                                   order="ByCriterion()")
+    again = _again(folders, second, 3,
+                   commands={0: [NextBlock(by=JAKE)], 1: [BackBlock(by=JAKE)]})
+    _plays(again, ["right"] * 6)
+
+    _step(again, _start())
+
+    assert [line["block"] for line in _run_lines(folders, 1)] == ["Long", "Next", "Long"]
+    assert [line["block"] for line in _run_lines(folders, 2)] == ["Long"] * 4 + ["Next", "Next"]
+
+
+def test_a_staff_stop_after_trials_carries_through_restarts_in_a_row(tmp_path):
+    """The Task 12 re-review, I3's question for stops: a stop after five more trials, set at the
+    boundary after trial 0; two ran after it, the process stopped, the resumed run played one and
+    none, stopping each time. The last resumed run holds the two left, and ends on them."""
+    folders, service = _stranded_in(
+        tmp_path, LONG_STAGE, ["right"] * 3,
+        {0: [ScheduleStop(kind="trials", value=5, by=JAKE)]}, killed=True)
+    service = _again(folders, service, 1)
+    service = _again(folders, service, 0)
+    _plays(service, ["right"] * 10)
+
+    _step(service, _start())
+
+    assert len(_run_lines(folders, 3)) == 2
+    assert _end_row(folders, 3)["stopped_because"].startswith("scheduled stop")
 
 
 @pytest.mark.parametrize("killed", [False, True], ids=["interrupted", "killed"])

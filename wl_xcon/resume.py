@@ -82,6 +82,10 @@ class LastRun:
     lines: tuple
     changes: tuple
     controls: tuple
+    #: **The session's run before it, read back the same way**, and so on to its first (the kiosk
+    #: plan's Task 12 re-review, I3), or `None`: what a block's count walks back through, a restart
+    #: after a restart (`taskd._stage_carry`). Read for a stranded session's last run alone.
+    before: "LastRun | None" = None
 
 
 @dataclass(frozen=True)
@@ -189,23 +193,28 @@ def _changes(directory: Path) -> list[dict]:
 
 
 def _last(session_id: str, runs: list, lines: list, changes: list, controls: list,
-          task: str | None = None, plan: str | None = None) -> LastRun | None:
+          task: str | None = None, plan: str | None = None, *,
+          chained: bool = False) -> LastRun | None:
     """**A session's last run, from its record's rows** (`LastRun`; the pop-out search build's
     Task 6) -- its last run of the task file named `task` playing `plan`, where `task` is given --
-    or `None` for none."""
+    or `None` for none; `chained`, each run before it too (`LastRun.before`)."""
     starts = [row for row in runs if row.get("event") == "start" and (
         task is None or (Path(str(row.get("task"))).name == task and row.get("plan") == plan))]
     if not starts:
         return None
-    start = starts[-1]
-    run = start["run"]
-    end = next((row for row in runs if row.get("event") == "end" and row.get("run") == run), None)
-    return LastRun(
-        session_id=session_id, run=run, start=start, end=end,
-        lines=tuple(line for line in lines if line.get("run") == run),
-        changes=tuple(row for row in changes if row.get("run") == run),
-        controls=tuple(row for row in controls if row.get("run") == run),
-    )
+    found = None
+    for start in (starts if chained else starts[-1:]):
+        run = start["run"]
+        end = next((row for row in runs if row.get("event") == "end" and row.get("run") == run),
+                   None)
+        found = LastRun(
+            session_id=session_id, run=run, start=start, end=end,
+            lines=tuple(line for line in lines if line.get("run") == run),
+            changes=tuple(row for row in changes if row.get("run") == run),
+            controls=tuple(row for row in controls if row.get("run") == run),
+            before=found,
+        )
+    return found
 
 
 def previous(root: Path, subject: str, other_than: str, task: str,
@@ -522,7 +531,7 @@ def _read(directory: Path, departure: float | None, lane: bool = False) -> Resto
             else (False if isinstance(config["setup"].get("half_ipd_cm"), (int, float))
                   and not isinstance(config["setup"]["half_ipd_cm"], bool) else None)),
         change=max((c["change"] for c in changes if "change" in c), default=0),
-        last_run=_last(directory.parent.name, runs, lines, changes, controls),
+        last_run=_last(directory.parent.name, runs, lines, changes, controls, chained=True),
         demo="demo" in config,
     )
 

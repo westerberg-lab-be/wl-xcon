@@ -353,6 +353,41 @@ def test_a_plans_block_count_carries_across_a_restart(tmp_path):
     assert not [line for line in _warnings(again, "ab01") if "afresh" in line]
 
 
+@pytest.mark.parametrize("first, between", [(3, [0]), (3, [1]), (2, [1, 1]), (1, [0, 2])],
+                         ids=["probe-none-between", "probe-one-between", "three-in-a-row",
+                              "three-one-empty"])
+def test_a_plans_block_count_carries_through_restarts_in_a_row(tmp_path, first, between):
+    """The Task 12 re-review, I3 (its probe): the count goes on through any number of restarts, not
+    one. ab01's stage Long is five trials; `first` ran before the first crash, and each rebuilt lane
+    ran `between` more -- none, too -- before the next. Its last rebuilt lane goes on in Long for
+    what is left of five, then Next: five in Long in all, never the last run's count alone."""
+    cage = _cage.Cage(tmp_path / "cage", [_cage.Animal(animal) for animal in ANIMALS], [])
+    _counted_plan(tmp_path, cage)
+    service = _service(cage)
+    service.identity = cage.asserted
+    _step(service, _kiosk_open())
+    _scripted(service, {animal: "target" for animal in ANIMALS})
+    _lanes(service, cage, "ab01")
+    for _ in range(first):
+        _earn(service, "ab01")
+    # Each crashed service kept, as a crash leaves its record: a service dropped here would have
+    # its lanes' runs closed, and ended, by the collector.
+    crashed = [service]
+    for played in between:
+        again, _ = _restarted(cage)
+        crashed.append(again)
+        _lanes(again, cage, "ab01")
+        for _ in range(played):
+            _earn(again, "ab01")
+
+    again, _ = _restarted(cage)
+    (rebuilt,) = _lanes(again, cage, "ab01")
+    _play_out(again, "ab01", most=12)
+
+    assert [line["block"] for line in _lines(rebuilt)] == ["Long"] * 5 + ["Next"]
+    assert rebuilt.state == kiosk.STOPPED
+
+
 def test_a_task_file_edited_while_down_starts_the_lane_afresh_and_says_why(tmp_path):
     """The PI, 2026-12-07, asked in the UI: "start fresh". ab01's stage Long is five trials and three
     ran; its task file is edited while `wlx taskd` is down, so its last run's plan cannot be gone on
