@@ -350,6 +350,7 @@ def test_a_plans_block_count_carries_across_a_restart(tmp_path):
 
     assert [line["block"] for line in _lines(rebuilt)] == ["Long"] * 5 + ["Next"]
     assert rebuilt.state == kiosk.STOPPED
+    assert not [line for line in _warnings(again, "ab01") if "afresh" in line]
 
 
 def test_a_task_file_edited_while_down_starts_the_lane_afresh_and_says_why(tmp_path):
@@ -379,6 +380,7 @@ def test_a_task_file_edited_while_down_starts_the_lane_afresh_and_says_why(tmp_p
 
     (said,) = [line for line in _warnings(again, "ab01") if "afresh" in line]
     assert COUNTED_PLAN in said and "changed while the kiosk was down" in said
+    assert not [row for row in rebuilt.session._controls if "afresh" in row[3]], "said once"
     assert "scheduled stop" in said and "fluid" in said
     assert [line["block"] for line in _lines(rebuilt)] == ["Long"] * 3 + ["Long"] * 5 + ["Next"] * 2
     (carried,) = _carried_schedule(rebuilt)

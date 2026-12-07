@@ -767,6 +767,9 @@ def test_a_record_the_resumed_run_cannot_read_back_starts_it_at_its_first_block(
     assert checked.preflight.continues is None
     assert [(line["block"], line["params"]["set_size"]) for line in _run_lines(folders, 1)] == [
         ("Alone", 1)]
+    # Its task is the one that ran: nothing says it changed (`taskd.carry_dropped`).
+    assert not [control for control in third.link.published[-1].controls
+                if "afresh" in control.said]
 
 
 def test_the_pre_flight_says_what_the_resumed_run_comes_back_with_not_the_stopped_runs_values(

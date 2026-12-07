@@ -1082,6 +1082,28 @@ def _with_its_process(last) -> bool:
                                  or last.end.get("stopped_because") == INTERRUPTED)
 
 
+def carry_dropped(last, task: Task, plan: str | None, task_name: str, *, starts: str,
+                  at: str | None, down: str, stop: str) -> str | None:
+    """**Why a run that would go on from one its process stopped in starts its plan afresh**, as a
+    console warning (the PI, 2026-12-07, asked in the UI: "start fresh"; the lab's warnings with an
+    explanation), or `None` where nothing was dropped so: its task file changed while the process
+    was down -- the stopped run played `plan` of a task whose content (`content_hash`) is not
+    `task`'s -- so its stage and that stage's count belong to another task and are not carried,
+    while a staff member's scheduled stop and the fluid limits are the session's and still hold.
+    One sentence for a kiosk lane (`Kiosk._lane`) and a rig's resumed run (`Session.trials`):
+    `starts` names who starts, `at` the stage it starts at (`None`, its first), `down` what was
+    down, and `stop` what a person stops if the change was not meant."""
+    if plan is None or not _with_its_process(last) or last.start.get("plan") != plan:
+        return None
+    if (last.start.get("versions") or {}).get("task") == content_hash(task):
+        return None
+    return (f"{starts} its plan {plan!r} afresh, at {at or 'its first stage'}: its task "
+            f"{task_name!r} changed while {down} was down, so where its last run left the plan -- "
+            f"its stage and that stage's count of trials -- belongs to a task that is not this one "
+            f"and is not carried. Its scheduled stop and its fluid limits still hold. If the change "
+            f"was not meant, {stop} and put the task file back")
+
+
 def _stage_lines(lines, stage: str) -> list[dict]:
     """**The trials a run played in the stage it stopped in, since it last entered it**: its last
     lines, back to the first of another block (the PI, 2026-12-07, asked in the UI: "a plan's block
@@ -8609,6 +8631,14 @@ class Session:
             self._feed("resumed", None, self.wall_now(),
                        "this run " + _went_from(went_from, self.spec.subject)[3:]
                        + _went_said(task, going, standing=standing))
+        elif restarted is not None and run.start_block is None and self.spec.lane is None:
+            # **A rig's run whose task file changed while it was down starts afresh, saying why**
+            # (`carry_dropped`; the PI, 2026-12-07): a kiosk lane's is said by its kiosk.
+            dropped = carry_dropped(restarted, task, run.plan, Path(run.task).name,
+                                    starts="this run starts", at=None, down="wlx taskd",
+                                    stop="stop the run")
+            if dropped is not None:
+                self._feed("warning", None, self.wall_now(), dropped)
         #: Whether the allocation's own `RUN_END` code (4136) went out: only on an
         #: ending by design, and only when the allocation has one. wl-preproc's
         #: `RUN_END` marker (4, XC-205) goes out on every ending by design and is not

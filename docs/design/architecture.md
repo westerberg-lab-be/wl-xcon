@@ -1071,7 +1071,12 @@ stop survives the restart** (`taskd._stop_left`): the last `schedule` row of tha
 written again there (`carried`), a clock time and a session's mL as they were set -- one that fell
 due while the process was down ends the run there -- and a count of trials what is left of it, none
 ended `animal_changed`; a row it cannot read back holds nothing, said on the feed. A run a person
-or its plan ended carries neither, and a stop ends with its run, as it always has. A block is one
+or its plan ended carries neither, and a stop ends with its run, as it always has. **A run whose
+task file changed while the process was down starts its plan afresh and says why** (the PI,
+2026-12-07: "start fresh"; `taskd.carry_dropped`, one sentence for a rig's changes feed and a kiosk
+lane's warning): the console warning names the task, says its stage and that stage's count were
+played by another task and are not carried, and that its scheduled stop and its fluid limits still
+hold. A block is one
 stretch of trials under one type inside one run, opened by `BLOCK_START` before its first trial
 and closed by `BLOCK_END` after its last. **Time limits are read between trials, in the run loop,
 never in `Session._ends`**: on the time trials ran, pauses not counting; a drummed trial waiting

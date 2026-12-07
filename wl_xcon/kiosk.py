@@ -130,8 +130,7 @@ from wl_xcon.cli import _load_bounds, _load_task
 from wl_xcon.record import TRIAL_STARTS, XCON_DIRNAME, _local
 from wl_xcon.run import Interrupted, longest_trial_frames
 from wl_xcon.task import Outcome
-from wl_xcon.declarations import content_hash
-from wl_xcon.taskd import MANUAL_REWARD_ENTRY, RunSpec, Session, Turn, _with_its_process
+from wl_xcon.taskd import MANUAL_REWARD_ENTRY, RunSpec, Session, Turn, carry_dropped
 
 #: **The lab day's zone** (the plan's Call 7): wl.works' own rule, the next local midnight in
 #: Brussels (its plan 16 spec §4.3, read at wl-works `5d974d84`, 2026-12-06). `welfare`'s since the
@@ -964,20 +963,16 @@ class Kiosk:
             # an earlier session's.
             went = None if held.plan is None else session._going_on(task, held.plan, None)
             session.carried_on = None
-            last = restoration.last_run
-            if (went is None and held.plan is not None and _with_its_process(last)
-                    and last.start.get("plan") == held.plan
-                    and (last.start.get("versions") or {}).get("task") != content_hash(task)):
+            if went is None:
                 # **Its task file changed while the kiosk was down** (the PI, 2026-12-07, asked
-                # in the UI: "start fresh"): where its last run left the plan was played by another
-                # task, so nothing of it is carried, and the console says why.
-                parts.warn(
-                    f"{animal}'s lane starts its plan {held.plan!r} afresh, at "
-                    f"{held.start_block or 'its first stage'}: its task {held.task!r} changed "
-                    f"while the kiosk was down, so where its last run left the plan -- its stage "
-                    f"and that stage's count of trials -- belongs to a task that is not this one "
-                    f"and is not carried. Its scheduled stop and its fluid limits still hold. If "
-                    f"the change was not meant, stop its lane and put the task file back")
+                # in the UI: "start fresh"): nothing of its last run's plan is carried, and the
+                # console says why (`taskd.carry_dropped`, a rig's resume's words too).
+                dropped = carry_dropped(
+                    restoration.last_run, task, held.plan, held.task,
+                    starts=f"{animal}'s lane starts", at=held.start_block, down="the kiosk",
+                    stop="stop its lane")
+                if dropped is not None:
+                    parts.warn(dropped)
         else:
             try:
                 went = _assignment.carried(self.root, animal, held, task)

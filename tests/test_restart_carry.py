@@ -48,6 +48,8 @@ def test_a_plans_block_count_carries_into_the_resumed_run(tmp_path, killed, long
 
     assert [line["block"] for line in _run_lines(folders, 0)] == ["Long"] * 3
     assert [line["block"] for line in _run_lines(folders, 1)] == ["Long"] * 2 + ["Next"] * 2
+    assert not [control for control in second.link.published[-1].controls
+                if "afresh" in control.said], "the same task: nothing dropped, nothing said"
 
 
 @pytest.mark.parametrize("killed", [False, True], ids=["interrupted", "killed"])
@@ -139,3 +141,31 @@ def test_a_staff_stop_standing_when_a_person_stopped_the_run_is_not_carried(tmp_
     assert len(_run_lines(folders, 1)) == 6
     assert [row for row in _jsonl(_xcon(folders) / "controls.jsonl")
             if row["kind"] == "schedule" and row["run"] == 1] == []
+
+
+def test_a_task_file_edited_while_down_starts_the_rigs_run_afresh_and_says_why(tmp_path):
+    """The PI, 2026-12-07 (the lab's warnings with an explanation): as for a kiosk lane, a rig's
+    resumed run whose task file changed while `wlx taskd` was down starts its plan afresh -- Long's
+    five trials from none, after the three before -- its scheduled stop still held, and the console
+    says so, naming the task and why, and what still holds."""
+    stages = [_stage("Long", set_size=1, extra=", trials=5"), _stage("Next", set_size=1)]
+    folders, second = _stranded_in(
+        tmp_path, stages, ["right"] * 3, {0: [ScheduleStop(kind="trials", value=40, by=JAKE)]},
+        killed=True, order="ByCriterion()")
+    task = folders[1] / "search.py"
+    # Edited while the process was down: a third stage, so the plan is another.
+    task.write_text(task.read_text().replace(
+        "], order=ByCriterion()", ", " + _stage("Last", set_size=1) + "], order=ByCriterion()", 1))
+    _plays(second, ["right"] * 7)
+
+    _step(second, _start())
+
+    assert [line["block"] for line in _run_lines(folders, 1)] == ["Long"] * 5 + ["Next", "Last"]
+    said = [control.said for control in second.link.published[-1].controls
+            if control.kind == "warning" and "afresh" in control.said]
+    assert len(said) == 1, said
+    assert ("'search.py' changed while wlx taskd was down" in said[0]
+            and "scheduled stop" in said[0] and "fluid" in said[0])
+    (carried,) = [row for row in _jsonl(_xcon(folders) / "controls.jsonl")
+                  if row["kind"] == "schedule" and row["run"] == 1]
+    assert carried["carried"] is True
