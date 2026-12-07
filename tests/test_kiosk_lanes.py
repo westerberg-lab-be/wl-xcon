@@ -270,7 +270,8 @@ def test_a_torn_last_kiosk_record_is_warned_by_name_and_the_lane_starts_from_its
 
 def _block(*enrolled: str) -> link.KioskOpen:
     return link.KioskOpen(cage=_cage.CAGE, group=_cage.GROUP, enrolled=enrolled, roster=(),
-                          threshold=0.90, grace_s=2.0, frames=200, frame_bytes=64 * 2**20)
+                          threshold=0.90, grace_s=2.0, frames=200, frame_bytes=64 * 2**20,
+                          manual_doses=3)
 
 
 # --- refusals --------------------------------------------------------------------------------------

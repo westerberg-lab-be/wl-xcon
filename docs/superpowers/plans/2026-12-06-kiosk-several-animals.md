@@ -120,7 +120,8 @@ git-ignored: `.superpowers/sdd/2026-12-06-kiosk-several-animals/`.
    started, a dose to the day it was charged. Trial numbers do not restart at a boundary (§8).
 8. **Settings** (`kiosk.Settings`), each a console setting at the start, each "(engineering default, unmeasured)":
    confirmation threshold 0.90; walk-away grace 2.0 s; unknown-face frames at most 200 and 64 MiB per session;
-   heartbeat 0.25 s and its timeout 1.0 s (wl-touchtrain's proposal, §5.4a).
+   heartbeat 0.25 s and its timeout 1.0 s (wl-touchtrain's proposal, §5.4a); and the doses a manual press gives,
+   three to start (the PI, 2026-12-06; a console setting at the open since XC-643, the PI's of 2026-12-07).
 9. **A staff assertion ends** when its staff member ends it, when enrollment ends (§5.3), when the session ends, and at
    a restart: it is never restored.
 10. **Cross-repo asks are dated sections of the existing `docs/pending-*-amendments.md` files.** `RESPONSE_TOUCH` is a
@@ -566,7 +567,9 @@ swaps; assignments with approval, pre-flight and history), lab colors from `~/Gi
 
 **Interfaces:** consumes Tasks 7-16. `LaneRow(animal, nickname, received_seen_ml, received_credited_ml, earned_ml,
 floor_ml, trials, percent_correct, task, stage, state, last_seen)`; `AtKiosk(animal, confidence, source, asserted_by,
-image_at)`; the camera image at a low rate from `Identity.frame()` outside the trial loop.
+image_at)`; the camera image at a low rate from `Identity.frame()` outside the trial loop. The kiosk's open sets
+each setting its block carries (`link.KioskOpen`: threshold, grace, frames, frame bytes, and since XC-643 the manual
+press's doses, `manual_doses`, a whole number from 1, three to start), each a box in the console's settings-box pattern.
 
 **Tests:** `test_the_page_shows_who_is_at_the_kiosk_with_confidence_and_image`; `test_one_row_per_animal_with_its_water_trials_task_and_state`;
 `test_unknown_faces_and_swaps_are_counted_and_listed_with_frames`; `test_an_assignment_is_edited_approved_and_its_history_shown`;

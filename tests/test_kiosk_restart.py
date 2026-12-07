@@ -104,6 +104,17 @@ def test_a_kiosk_open_without_close_is_found_at_restart_and_resumed_with_its_num
     assert _kinds(cage.sessions)[-1] == "closed"
 
 
+def test_a_kiosk_resumes_with_the_manual_press_it_opened_with(tmp_path):
+    """XC-643: the manual press a console set at the kiosk's open is the restarted kiosk's too, read
+    back from its `opened` row, never the default."""
+    cage, service = _opened(tmp_path, manual_doses=4)
+
+    again, _ = _restarted(cage)
+
+    assert again.kiosk is not None and again.kiosk.held is None
+    assert again.kiosk.settings.manual_doses == 4
+
+
 def test_open_kiosks_finds_only_a_kiosk_left_open(tmp_path):
     """Only a kiosk folder whose log has no `closed` row is found: a rig's session folder, stranded or
     not, never; a closed kiosk never; and a log torn by a crash mid-write is still found, since its

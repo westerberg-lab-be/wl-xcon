@@ -3081,8 +3081,11 @@ class KioskOpen:
     animals and the console's roster (none: any enrolled animal), and the kiosk's settings at the
     start, each an engineering default, unmeasured (`kiosk.Settings`, whose rule the wire holds them
     to): the confirmation threshold, the walk-away grace in seconds, and the unknown-face frames
-    kept, a count and bytes. **On the wire only with `deployment` `cage_side`**, and `cage_side`
-    only with it (`_command_from`; the PI's welfare approval of 2026-12-06, item 7)."""
+    kept, a count and bytes; and **the doses a manual press gives**, `manual_doses`, a whole
+    number from 1, still capped by each animal's ceiling (`welfare.manual_cap`): three to start,
+    the PI's number, and a console setting since XC-643 (the PI, 2026-12-07, asked in the UI:
+    "Approve"). **On the wire only with `deployment` `cage_side`**, and `cage_side` only with it
+    (`_command_from`; the PI's welfare approval of 2026-12-06, item 7)."""
 
     cage: str
     group: str
@@ -3092,6 +3095,7 @@ class KioskOpen:
     grace_s: float
     frames: int
     frame_bytes: int
+    manual_doses: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -3766,6 +3770,7 @@ def _encode_command(command: Command) -> bytes:
                 "enrolled": list(command.kiosk.enrolled), "roster": list(command.kiosk.roster),
                 "threshold": command.kiosk.threshold, "grace_s": command.kiosk.grace_s,
                 "frames": command.kiosk.frames, "frame_bytes": command.kiosk.frame_bytes,
+                "manual_doses": command.kiosk.manual_doses,
             },
         }
     elif isinstance(command, (CheckRun, StartRun)):
@@ -4627,13 +4632,14 @@ def _kiosk(data: object, by: Actor) -> KioskOpen:
 
     try:
         Settings(threshold=data.get("threshold"), grace_s=data.get("grace_s"),
-                 frames=data.get("frames"), frame_bytes=data.get("frame_bytes"))
+                 frames=data.get("frames"), frame_bytes=data.get("frame_bytes"),
+                 manual_doses=data.get("manual_doses"))
     except ValueError as refused:
         raise CommandRefused("open", by, f"{refused}, so it is refused") from None
     return KioskOpen(cage=data["cage"], group=data["group"], enrolled=lists["enrolled"],
                      roster=lists["roster"], threshold=float(data["threshold"]),
                      grace_s=float(data["grace_s"]), frames=data["frames"],
-                     frame_bytes=data["frame_bytes"])
+                     frame_bytes=data["frame_bytes"], manual_doses=data["manual_doses"])
 
 
 def _suggestion(data: dict, kind: str, by: Actor, *, optional: bool = False) -> int | None:

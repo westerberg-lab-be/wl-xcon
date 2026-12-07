@@ -113,7 +113,8 @@ def _rig_open(cage) -> OpenSession:
 
 def _block(**over) -> "link.KioskOpen":
     fields = dict(cage=_cage.CAGE, group=_cage.GROUP, enrolled=ENROLLED, roster=(),
-                  threshold=0.90, grace_s=2.0, frames=200, frame_bytes=64 * 2**20)
+                  threshold=0.90, grace_s=2.0, frames=200, frame_bytes=64 * 2**20,
+                  manual_doses=3)
     fields.update(over)
     return link.KioskOpen(**fields)
 
@@ -178,6 +179,19 @@ def test_a_kiosk_open_takes_one_number_and_makes_its_kiosk_folder(tmp_path):
     (row,) = _box_rows(cage.sessions)
     assert row["asked"] == "open" and row["answer"]["session_id"] == FIRST
     assert [service.kiosk.next_index() for _ in range(3)] == [1, 2, 3]
+
+
+def test_a_kiosk_opens_with_the_manual_press_its_console_set(tmp_path):
+    """XC-643 (the PI, 2026-12-07, asked in the UI: "Approve"): the doses a manual press gives are a
+    console setting at the kiosk's open, carried by its block, not three for every kiosk; the
+    `opened` row records them, so a restart resumes with them."""
+    cage = _cage_of(tmp_path)
+    service = _service(cage)
+
+    _step(service, _kiosk_open(kiosk=_block(manual_doses=5)))
+
+    assert service.kiosk is not None and service.kiosk.settings.manual_doses == 5
+    assert _log(cage.sessions)[0]["settings"]["manual_doses"] == 5
 
 
 def test_a_kiosk_open_is_refused_while_a_session_is_open_or_stranded(tmp_path):
@@ -522,7 +536,7 @@ def test_the_session_log_appends_rows_of_its_kinds_and_refuses_others(tmp_path):
 
 
 def test_a_kiosk_open_crosses_the_wire_whole():
-    command = _kiosk_open(kiosk=_block(roster=("cd02",)))
+    command = _kiosk_open(kiosk=_block(roster=("cd02",), manual_doses=5))
     assert link._decode_command(link._encode_command(command)) == command
     assert link._decode_command(link._encode_command(_open())) == _open()
 
@@ -554,11 +568,25 @@ def test_a_kiosk_block_with_a_rig_deployment_is_refused(deployment):
     ("threshold", 1.5, "threshold"),
     ("grace_s", "2", "grace_s"),
     ("frames", -1, "frames"),
+    # XC-643: the manual press's doses, a whole number from 1, as `kiosk.Settings` holds it.
+    ("manual_doses", 0, "manual_doses"),
+    ("manual_doses", 2.5, "manual_doses"),
+    ("manual_doses", True, "manual_doses"),
+    ("manual_doses", None, "manual_doses"),
 ])
 def test_a_malformed_kiosk_block_is_refused(field, value, says):
     data = _wire(_kiosk_open())
     data["kiosk"][field] = value
     with pytest.raises(CommandRefused, match=says):
+        link._command_from(data)
+
+
+def test_a_kiosk_block_without_its_manual_press_is_refused():
+    """XC-643: the manual press's doses are on every kiosk block, as its other settings are."""
+    data = _wire(_kiosk_open())
+    assert data["kiosk"]["manual_doses"] == 3
+    del data["kiosk"]["manual_doses"]
+    with pytest.raises(CommandRefused, match="manual_doses"):
         link._command_from(data)
 
 

@@ -1867,7 +1867,8 @@ class Service:
                     group = _identity.Group(block.cage, block.group, frozenset(block.enrolled),
                                             frozenset(block.roster))
                     settings = _kiosk.Settings(threshold=block.threshold, grace_s=block.grace_s,
-                                               frames=block.frames, frame_bytes=block.frame_bytes)
+                                               frames=block.frames, frame_bytes=block.frame_bytes,
+                                               manual_doses=block.manual_doses)
                 except ValueError as wrong:
                     refused = _sentence_or(wrong, "the kiosk's group or settings cannot be")
             unlisted = None

@@ -41,7 +41,7 @@ import pytest
 import _cage
 from test_kiosk_controls import _scripted, _to
 from test_kiosk_lanes import _bounds, _rows, _warnings
-from test_kiosk_open import FIRST, _kiosk_open, _service
+from test_kiosk_open import FIRST, _block, _kiosk_open, _service
 from test_service import BY, _refused, _step
 from wl_xcon import kiosk, link, welfare
 from wl_xcon.bounds import Ceiling, Exceeded
@@ -52,16 +52,17 @@ ML = _cage.ML_PER_DOSE
 STAFF = _cage.STAFF
 
 
-def _opened(tmp_path, drinks=None, *, animals=None, calibrated=True, touches=None, script=()):
+def _opened(tmp_path, drinks=None, *, animals=None, calibrated=True, touches=None, script=(),
+            manual_doses=3):
     """A kiosk on a cage whose camera answers `drinks` (dose to drinker, `None` for nobody), its
     staff source over the camera as its identity (`identity.Asserted`), nobody at the screen unless
     `script` says otherwise; each lane opened from now on scripted to touch `touches`' window (the
-    target by default)."""
+    target by default); its manual press, `manual_doses`, set at its open as a console sets it."""
     cage = _cage.Cage(tmp_path, animals or [_cage.Animal(animal) for animal in ANIMALS],
                       list(script), drinks or {})
     service = _service(cage, calibrated=calibrated)
     service.identity = cage.asserted
-    _step(service, _kiosk_open())
+    _step(service, _kiosk_open(kiosk=_block(manual_doses=manual_doses)))
     assert service.kiosk is not None
     _scripted(service, touches or {animal: "target" for animal in ANIMALS})
     return cage, service
@@ -443,15 +444,15 @@ def test_a_manual_reward_nobody_is_seen_drinking_is_unattributed_and_listed_for_
 
 def test_the_manual_press_is_a_console_setting(tmp_path):
     """The press's dose count is a kiosk setting, three to start: a whole number from 1, anything
-    else refused; set to five, a press gives five doses."""
+    else refused; set to five at the kiosk's open, as a console sets it (XC-643), a press gives five
+    doses."""
     for bad in (0, -1, 2.5, True, float("nan")):
         with pytest.raises(ValueError, match="manual_doses"):
             kiosk.Settings(manual_doses=bad)
-    cage, service = _opened(tmp_path, {1: "ab01"})
+    cage, service = _opened(tmp_path, {1: "ab01"}, manual_doses=5)
     # A press is capped by a lane's per-trial reward limit (the PI, 2026-12-06): ab01's is 5.
     _bounds(cage, "ab01", '"reward_correct": Ceiling(value=1, maximum=5, unit="doses")')
     _lanes(service, cage, "ab01")
-    service.kiosk.settings = dataclasses.replace(service.kiosk.settings, manual_doses=5)
 
     assert service.kiosk.manual_reward(BY) == 5 * ML
 
@@ -485,12 +486,12 @@ def test_a_manual_reward_under_a_staff_assertion_is_received_by_the_asserted_ani
 
 def _capped(tmp_path, script=(), *, doses: int, ab01: int = 2, cd02: int = 5):
     """A kiosk whose ab01 and cd02 have lanes with per-trial reward limits of `ab01` and `cd02`
-    doses, its camera playing `script`, a press giving `doses`."""
-    cage, service = _opened(tmp_path, script=script)
+    doses, its camera playing `script`, a press giving `doses`, set at the kiosk's open as a
+    console sets it (XC-643)."""
+    cage, service = _opened(tmp_path, script=script, manual_doses=doses)
     _bounds(cage, "ab01", f'"reward_correct": Ceiling(value=1, maximum={ab01}, unit="doses")')
     _bounds(cage, "cd02", f'"reward_correct": Ceiling(value=1, maximum={cd02}, unit="doses")')
     _lanes(service, cage, "ab01", "cd02")
-    service.kiosk.settings = dataclasses.replace(service.kiosk.settings, manual_doses=doses)
     return cage, service
 
 
