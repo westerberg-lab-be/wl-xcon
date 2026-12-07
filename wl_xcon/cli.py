@@ -226,8 +226,9 @@ def _make_trial_stream_key(args) -> int:
     `... reader PATH --public-only --rig-public Z85`, on the reader (the review of 2026-12-06,
     M5); `... add --rig RIG --name NAME --public Z85`, on the rig: a key file made, never over
     one, readable by its owner only, or a reader listed; what was done said, a public key among
-    it (in single quotes, which Z85 never holds, so it pastes into a shell whole), and never a
-    secret."""
+    it (in single quotes, which Z85 never holds, so it pastes into a shell whole, and as
+    `--opt='KEY'`, since a Z85 key may begin with a dash and argparse would read it as an option),
+    and never a secret."""
     rig_words = _printable(str(args.rig)) if getattr(args, "rig", None) is not None else ""
     try:
         if args.which == "rig":
@@ -236,7 +237,9 @@ def _make_trial_stream_key(args) -> int:
                   f"listing no reader yet; it stays on the rig. Add each reader with `wlx "
                   f"trial-stream-key reader PATH --rig {_printable(str(args.path))} --name NAME`, "
                   f"or, made on the reader with --public-only, with `wlx trial-stream-key add`. "
-                  f"The rig's public key: '{made.public.decode('ascii')}'")
+                  f"The rig's public key: '{made.public.decode('ascii')}'. On a reader, make its "
+                  f"key there: wlx trial-stream-key reader PATH --public-only "
+                  f"--rig-public='{made.public.decode('ascii')}'")
             return 0
         if args.which == "add":
             _trialstream.list_reader(args.rig, name=args.name, public=args.public)
@@ -260,7 +263,7 @@ def _make_trial_stream_key(args) -> int:
             print(f"wlx trial-stream-key: this reader's key written to "
                   f"{_printable(str(args.path))}; it stays here. Its public key: '{public}'. On "
                   f"the rig, list it: wlx trial-stream-key add --rig RIG_KEY_FILE --name NAME "
-                  f"--public '{public}'")
+                  f"--public='{public}'")
             return 0
         if args.rig is None or args.name is None or args.rig_public is not None:
             raise SystemExit(
@@ -2094,7 +2097,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     reader_key_parser.add_argument(
         "--rig-public", default=None, metavar="Z85",
-        help="the rig's public key, as `wlx trial-stream-key rig` printed it, for --public-only",
+        help="the rig's public key, as `wlx trial-stream-key rig` printed it, for --public-only; "
+        "give it as --rig-public=KEY, since a key may begin with a dash",
     )
     add_key_help = (
         "list a reader by its public key alone, as `wlx trial-stream-key reader --public-only` "
@@ -2109,7 +2113,8 @@ def main(argv: list[str] | None = None) -> int:
         "with a letter or digit, at most 64, as live-pc",
     )
     add_key_parser.add_argument("--public", required=True, metavar="Z85",
-                                help="the reader's public key, 40 characters of Z85")
+                                help="the reader's public key, 40 characters of Z85; give it as "
+                                "--public=KEY, since a key may begin with a dash")
 
     demo_parser = sub.add_parser(
         "demo",

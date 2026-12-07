@@ -1027,7 +1027,7 @@ change and says it on the feed, the change going through), never at load. XC-343
   `wlx trial-stream-key rig`) holds the stream's CURVE keypair and a `readers` section, one line
   per reader, its name and public key; each reader's own file (`wlx trial-stream-key reader`)
   holds its keypair and the rig's public key, and is copied to that reader alone, or is made on
-  the reader itself (`wlx trial-stream-key reader --public-only --rig-public`), its secret never
+  the reader itself (`wlx trial-stream-key reader --public-only --rig-public=KEY`; a key is passed as `--opt=VALUE`, since a Z85 key may begin with a dash), its secret never
   leaving it, and listed on the rig by its public key alone (`wlx trial-stream-key add`). The
   rig's key is refused if anyone but its owner may read or write it. The PUB is a
   CURVE server whose ZAP gate (RFC 27), on the stream's own context, admits only a listed

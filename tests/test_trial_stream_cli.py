@@ -452,18 +452,18 @@ def test_a_reader_made_on_its_own_computer_is_listed_by_its_public_key_alone(
 
     (public_of_rig,) = re.findall(r"public key: '([^']{40})'", made)
     before = rig_file.read_bytes()
-    assert main(["trial-stream-key", "reader", str(mine), "--public-only", "--rig-public",
-                 public_of_rig]) == 0
+    assert main(["trial-stream-key", "reader", str(mine), "--public-only",
+                 f"--rig-public={public_of_rig}"]) == 0
     out = capsys.readouterr().out
     reader = trialstream.read_reader_key(mine)
     assert mine.stat().st_mode & 0o777 == 0o600
     assert reader.rig.decode() == public_of_rig
     assert reader.public.decode() in out and reader.secret.decode() not in out
     assert rig_file.read_bytes() == before, "a reader made on its own computer lists nothing"
-    assert f"--public '{reader.public.decode()}'" in out, out
+    assert f"--public='{reader.public.decode()}'" in out, out
 
     assert main(["trial-stream-key", "add", "--rig", str(rig_file), "--name", "live-pc",
-                 "--public", reader.public.decode()]) == 0
+                 f"--public={reader.public.decode()}"]) == 0
     listed = trialstream.read_rig_key(rig_file)
     assert listed.readers == (trialstream.Reader(name="live-pc", public=reader.public),)
     assert listed.secret.decode() not in capsys.readouterr().out
@@ -488,13 +488,48 @@ def test_a_reader_listed_by_its_public_key_is_refused_as_any_listing_is(tmp_path
                                (keys.rig.public.decode(), "b", "the rig's own public key"),
                                (listed, "b", "is listed already, for live-pc")):
         refused = _refused(["trial-stream-key", "add", "--rig", str(rig_file), "--name", name,
-                            "--public", public])
+                            f"--public={public}"])
         assert said in refused, (public, refused)
     assert rig_file.read_bytes() == before
     path = str(tmp_path / "new.key")
     for extra, said in (([], "--public-only needs --rig-public"),
-                        (["--rig-public", "abc"], "not a CURVE key"),
-                        (["--rig-public", fresh, "--rig", str(rig_file)], "--public-only")):
+                        (["--rig-public=abc"], "not a CURVE key"),
+                        ([f"--rig-public={fresh}", "--rig", str(rig_file)], "--public-only")):
         assert said in _refused(["trial-stream-key", "reader", path, "--public-only", *extra])
     assert "needs --rig and --name" in _refused(["trial-stream-key", "reader", path])
     assert not (tmp_path / "new.key").exists()
+
+
+def test_a_key_beginning_with_a_dash_works_in_the_command_lines_the_cli_prints(
+        tmp_path, capsys, monkeypatch):
+    """A Z85 key may begin with "-" (about 1 in 85 do), which argparse reads as an option when
+    it is a separate argument. The command lines the CLI prints for a person to copy give each
+    key as `--opt='KEY'`; run as printed, parsed back as a shell would, they work for a rig key
+    and a reader key that both begin with a dash."""
+    import re
+    import shlex
+
+    def dashed():
+        while not (pair := zmq.curve_keypair())[0].startswith(b"-"):
+            pass
+        return pair
+
+    pairs = [dashed(), dashed()]
+    monkeypatch.setattr(zmq, "curve_keypair", lambda: pairs.pop(0))
+    rig_file, mine = tmp_path / "rig.key", tmp_path / "mine.key"
+    assert main(["trial-stream-key", "rig", str(rig_file)]) == 0
+    (said,) = re.findall(r"wlx (trial-stream-key reader PATH --public-only .*)$",
+                         capsys.readouterr().out, re.M)
+    argv = [str(mine) if word == "PATH" else word for word in shlex.split(said)]
+    assert any(word.startswith("--rig-public=-") for word in argv), argv
+    assert main(argv) == 0
+    (said,) = re.findall(r"wlx (trial-stream-key add --rig RIG_KEY_FILE .*)$",
+                         capsys.readouterr().out, re.M)
+    argv = [{"RIG_KEY_FILE": str(rig_file), "NAME": "live-pc"}.get(word, word)
+            for word in shlex.split(said)]
+    assert any(word.startswith("--public=-") for word in argv), argv
+    assert main(argv) == 0
+    (listed,) = trialstream.read_rig_key(rig_file).readers
+    assert listed == trialstream.Reader(name="live-pc",
+                                        public=trialstream.read_reader_key(mine).public)
+    assert listed.public.startswith(b"-")
