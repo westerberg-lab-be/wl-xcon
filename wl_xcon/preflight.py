@@ -800,15 +800,20 @@ def _kiosk_inputs(task: Task, animals: "tuple[str, ...]") -> PreflightItem:
 DOT_UNDER_FINGER = "dot-under-finger"
 
 
-def finger(task: Task | None, values: dict, distance_cm: float, finger_mm: float) -> list:
+def finger(task: Task | None, values: dict, distance_cm: float,
+           finger_mm: "float | None") -> list:
     """**A dot a finger rests on, not drawn wider than the finger** (the kiosk plan's Task 13b; the
     PI, 2026-12-07: "the size of the fixation dot should be larger than the finger, so the animal
     can see it disappear"): one warning, `DOT_UNDER_FINGER`, for each stimulus a window a touch hold
     waits on (`task.HoldTouch`) shows, drawn as a `Disc` or a `Square`, whose width on the panel at
     its own place (`touch.width_mm`, forward through `D · tan`; never a mean pixels-per-degree) at
-    `values` is not more than `finger_mm`. **A warning, never a refusal** (the PI's warnings over
-    refusals, 2026-10-11), accepted in every kind. Another look is not judged. A kiosk lane's
-    pre-flight only (`service.Service._preflight`), at the run's starting values."""
+    `values` is not more than `finger_mm` -- or, given `None` (no width sent), the placeholder
+    `touch.FINGER_MM`, which the sentence names as unmeasured. **A warning, never a refusal** (the
+    PI's warnings over refusals, 2026-10-11), accepted in every kind. Another look is not judged.
+    A setting `values` gives as a span, `(least, most)` (a draw's two ends, as
+    `taskd.Session._layouts` judges them), is judged at each end. A kiosk lane's pre-flight
+    (`service.Service._preflight`), at the run's starting values, and each change of a value in
+    the run (`taskd.Session.layout_also`, the Task 13b review's M2)."""
     from wl_xcon.findings import SESSION_KINDS
     from wl_xcon.task import (Disc, HoldTouch, P, Show, Square, Update, Window, _value,
                               actions_of, position_of, size_at)
@@ -816,8 +821,14 @@ def finger(task: Task | None, values: dict, distance_cm: float, finger_mm: float
 
     if task is None:
         return []
+    placeholder = finger_mm is None
+    finger_mm = FINGER_MM if finger_mm is None else finger_mm
+    spans = {name: value for name, value in values.items() if isinstance(value, tuple)
+             and len(value) == 2 and all(isinstance(end, (int, float)) for end in value)}
+    ends = [values] if not spans else [
+        {**values, **{name: span[k] for name, span in spans.items()}} for k in (0, 1)]
     found: list = []
-    for structure in task.structures.values():
+    for values, structure in ((at, one) for at in ends for one in task.structures.values()):
         windows = {window.name: window for window in structure.windows
                    if isinstance(window, Window) and isinstance(window.on, str)}
         held = {windows[edge.guard.window].on for state in structure.states for edge in state.go
@@ -845,7 +856,7 @@ def finger(task: Task | None, values: dict, distance_cm: float, finger_mm: float
                 f"the dot {name!r} is {wide:.1f} mm across on the panel at ({x_deg:g}°, "
                 f"{y_deg:g}°), {size:g}° wide, which is not wider than a finger "
                 f"({finger_mm:g} mm, the kiosk's finger_mm"
-                f"{', its start value: a placeholder, not measured' if finger_mm == FINGER_MM else ''}"
+                f"{', none given: the placeholder, not measured' if placeholder else ''}"
                 f"); a finger resting on it can hide "
                 f"it, so the animal may not see it dim at go. Draw it larger, or set finger_mm "
                 f"to the lab's measured finger width", _link.NOTE_LIMIT),

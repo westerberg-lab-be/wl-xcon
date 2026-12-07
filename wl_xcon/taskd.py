@@ -1654,6 +1654,12 @@ class Session:
     #: raises a prebuilt `run.Interrupted` to end the trial on that frame (the kiosk plan's Call
     #: 3). Read as each run starts. **Hot path**: it must not block, log or allocate.
     each_frame_also: Callable[[int], None] | None = None
+    #: **Findings the layout checks add at a set of values** (`_layouts`), `(task, values) ->
+    #: list` of `Finding`s, or `None` for none: a kiosk lane's, the dot a finger rests on judged
+    #: against the kiosk's finger width (`preflight.finger`; the Task 13b review's M2), so a change
+    #: to a setting mid-run -- the dot's size, its place -- that leaves the dot no wider than a
+    #: finger is warned as any layout warning is (`_laid_out`), never refused. Between trials only.
+    layout_also: "Callable[[Task, dict], list] | None" = None
     #: **A lane's: who its next trial is bound to** (the kiosk plan's Task 10; the PI's welfare
     #: approval of 2026-12-06, item 10): `{"identity_source": ..., "asserted_by": ...}`, set by the
     #: kiosk before each pass (`kiosk.Kiosk.turn`) and written on that trial's line (`trials.jsonl`).
@@ -3121,6 +3127,10 @@ class Session:
                                     calibration=self.spec.calibration,
                                     deployment=self.spec.deployment, fixed=fixed,
                                     frame_period=self.spec.frame_period):
+                if any(_among(finding, [one]) for one, _ in found):
+                    continue
+                found.append((finding, where))
+            for finding in (() if self.layout_also is None else self.layout_also(task, these)):
                 if any(_among(finding, [one]) for one, _ in found):
                     continue
                 found.append((finding, where))

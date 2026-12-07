@@ -33,6 +33,7 @@ place is not wider than its `finger_mm` (`preflight.finger`).
 
 from wl_xcon.photometry import Gray
 from wl_xcon.task import (
+    NEITHER,
     NOT_DIFFICULTY,
     SPENT,
     STIMULUS,
@@ -59,9 +60,9 @@ from wl_xcon.task import (
     Window,
 )
 
-#: Why a hold keeps a highest: the state it is held in ends at a fixed 10 s, so a longer hold
-#: cannot finish (`hold-cut-short`, as `tasks/fixation_detection.py` says).
-HOLD_WHY_10 = "the state ends at 10 s, so a longer hold cannot finish"
+#: Why a hold keeps a highest: the state it is held in ends at `touch_bound`, 10 s at the least,
+#: so a longer hold cannot finish (`hold-cut-short`, as `tasks/fixation_detection.py` says).
+HOLD_WHY_10 = "the state ends at touch_bound, 10 s at the least, so a longer hold cannot finish"
 #: Why a luminance is at most 80 cd/m².
 WHITE = "white on the default calibration, the published sRGB 80 cd/m² (COL-29)"
 
@@ -70,9 +71,9 @@ FIX = Stimulus("fix", at=(0.0, 0.0),
 #: The go: the dot at `go_luminance`, the same size and place, on one uninterrupted presentation.
 DIMMED = Disc(size=P("fix_size"), color=Gray(P("go_luminance")))
 TARGET = Stimulus("target", at=(P("target_x"), P("target_y")),
-                  looks=Disc(size=2.0, color=Gray(P("target_luminance"))))
+                  looks=Disc(size=P("target_size"), color=Gray(P("target_luminance"))))
 DISTRACTOR = Stimulus("distractor", at=(P("distractor_x"), P("target_y")),
-                      looks=Disc(size=2.0, color=Gray(P("target_luminance"))))
+                      looks=Disc(size=P("target_size"), color=Gray(P("target_luminance"))))
 
 touch = Trial(
     start="await_touch",
@@ -101,6 +102,9 @@ touch = Trial(
         Param("fix_luminance", unit="cd/m2", low=0.0, high=80.0, start=40.0, why=WHITE),
         Param("go_luminance", unit="cd/m2", low=0.0, high=80.0, start=0.0, why=WHITE),
         Param("target_luminance", unit="cd/m2", low=0.0, high=80.0, start=40.0, why=WHITE),
+        Param("target_size", unit="deg", low=0.0, start=2.0),
+        Param("touch_bound", unit="s", low=10.0, start=10.0,
+              why="a bound shorter than the longest hold, 10 s, would end a hold it should not"),
     ],
     states=[
         State(
@@ -116,8 +120,8 @@ touch = Trial(
             go=[
                 On(HoldTouch("fix", P("fix_hold")), "targets"),
                 On(Untouched("fix"), Outcome.FIXATION_BREAK),
-                # A bound check 4 needs, longer than any legal `fix_hold`.
-                On(After(10.0), Outcome.NO_FIXATION),
+                # A bound check 4 needs, no shorter than any legal `fix_hold`.
+                On(After(P("touch_bound")), Outcome.NO_FIXATION),
             ],
         ),
         State(
@@ -127,7 +131,7 @@ touch = Trial(
                 On(HoldTouch("fix", P("target_hold")), "go",
                    do=[Update("fix", looks=DIMMED)]),
                 On(Untouched("fix"), Outcome.FIXATION_BREAK),
-                On(After(10.0), Outcome.NO_FIXATION),
+                On(After(P("touch_bound")), Outcome.NO_FIXATION),
             ],
         ),
         State(
@@ -158,5 +162,10 @@ TASK = Task(
             "the fixation dot's diameter, drawn wider than a finger so the animal sees it go")),
         "go_luminance": Meaning(NOT_DIFFICULTY, STIMULUS, note=(
             "the dot's luminance at go; at the background's it disappears")),
+        "target_size": Meaning(NOT_DIFFICULTY, STIMULUS, note=(
+            "the target's and the distractor's diameter")),
+        "touch_bound": Meaning(NOT_DIFFICULTY, NEITHER, note=(
+            "how long a hold state waits before ending the trial no_fixation: a bound, never "
+            "reached by a finger held or lifted, at least the longest hold")),
     },
 )

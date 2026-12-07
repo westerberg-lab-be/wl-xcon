@@ -396,6 +396,22 @@ def test_a_frame_of_a_touch_trial_builds_only_its_transitions(monkeypatch):
     assert sorted(took - _A_TRANSITION - _AN_UPDATE) == []
 
 
+def test_every_number_the_fixture_waits_or_draws_by_is_a_setting():
+    """The Task 13b review's M4 (the PI, 2026-11-07: every number in a task is a console
+    setting): every wait in the fixture is a setting's (`After(P(...))`), the hold states' bound
+    `touch_bound` among them, and the target's and the distractor's size is `target_size`, as the
+    trial's record of what it showed says."""
+    waits = [edge.guard.seconds for state in TRIAL.states for edge in state.go
+             if isinstance(edge.guard, After)]
+    assert waits and all(isinstance(seconds, P) for seconds in waits), waits
+    assert {seconds.name for seconds in waits} == {
+        "fix_acquisition", "touch_bound", "response_deadline"}
+    result, _, _ = _played(_whole(TARGET), {"target_size": 3.5})
+    sizes = {placed.stimulus.name: placed.stimulus.looks.size for placed in result.placed
+             if placed.stimulus.name in ("target", "distractor")}
+    assert sizes == {"target": P("target_size"), "distractor": P("target_size")}, sizes
+
+
 # --- the dot and the finger -------------------------------------------------------------------------
 
 
@@ -420,13 +436,17 @@ def test_a_fixation_dot_smaller_than_the_finger_warns():
     pixels-per-degree): the same 1.4° dot is narrower than the finger at the center and wider at
     40° out, where a degree spans more of the panel."""
     distance = 57.0
-    (warned,) = preflight.finger(TASK, {**STARTS, "fix_size": 1.0}, distance, 15.0)
+    (warned,) = preflight.finger(TASK, {**STARTS, "fix_size": 1.0}, distance, None)
     assert warned.code == preflight.DOT_UNDER_FINGER and not warned.blocking
     assert warned.is_warning and warned.accepted_in == SESSION_KINDS
     assert "'fix'" in warned.detail and "9.9 mm" in warned.detail and "15 mm" in warned.detail
-    assert "a placeholder, not measured" in warned.detail, "the start value is labeled (M1)"
-    (measured,) = preflight.finger(TASK, {**STARTS, "fix_size": 1.0}, distance, 16.0)
-    assert "placeholder" not in measured.detail
+    assert "none given: the placeholder, not measured" in warned.detail, "labeled (M1)"
+    # A width sent is never the placeholder, 15 mm measured included (the review's concern 3).
+    (measured,) = preflight.finger(TASK, {**STARTS, "fix_size": 1.0}, distance, 15.0)
+    assert "placeholder" not in measured.detail and "15 mm" in measured.detail
+    # A size given as a span, a draw's two ends, is judged at its smaller end.
+    assert preflight.finger(TASK, {**STARTS, "fix_size": (1.0, 3.0)}, distance, None)
+    assert preflight.finger(TASK, {**STARTS, "fix_size": (3.0, 4.0)}, distance, None) == []
     assert touch.width_mm(0.0, 0.0, 1.0, distance) == pytest.approx(
         2 * distance * math.tan(math.radians(0.5)) * 10.0)
 
@@ -500,12 +520,63 @@ def test_a_real_kiosk_opened_with_a_finger_width_takes_it_and_warns_by_it(tmp_pa
     opened = json.loads((cage.sessions / service.kiosk.session_id / "kiosk" / "session.jsonl")
                         .read_text().splitlines()[0])
     assert opened["settings"]["finger_mm"] == 31.0 and opened["finger_mm_placeholder"] is False
+    assert opened["finger_width_mm"] == 31.0
     assert preflight.DOT_UNDER_FINGER in _lane_warnings(tmp_path / "lane", None, 31.0)
 
     bare = msgpack.unpackb(link._encode_command(_kiosk_open()), raw=False)
     del bare["kiosk"]["finger_mm"]
-    assert link._decode_command(msgpack.packb(bare)).kiosk.finger_mm == touch.FINGER_MM
+    assert link._decode_command(msgpack.packb(bare)).kiosk.finger_mm is None
     assert preflight.DOT_UNDER_FINGER not in _lane_warnings(tmp_path / "start", None)
+
+
+def _opened_row(tmp_path, block) -> dict:
+    cage = _cage.Cage(tmp_path, [_cage.Animal("ab01"), _cage.Animal("cd02")], [])
+    service = _service(cage)
+    _step(service, _kiosk_open(kiosk=block))
+    path = cage.sessions / service.kiosk.session_id / "kiosk" / "session.jsonl"
+    return json.loads(path.read_text().splitlines()[0])
+
+
+def test_the_opened_record_says_whether_a_finger_width_was_sent_not_whether_it_is_15(tmp_path):
+    """The Task 13b review's concern 3: the kiosk's `opened` record marks the placeholder by
+    whether its open sent a finger width, never by its number. Sent none: `finger_mm` `None`, the
+    placeholder, judged at 15 mm. Sent 15 mm, as a lab that measured it would: not the
+    placeholder, though the number is the same."""
+    none = _opened_row(tmp_path / "none", _block())
+    sent = _opened_row(tmp_path / "sent", _block(finger_mm=15.0))
+    assert (none["settings"]["finger_mm"], none["finger_mm_placeholder"],
+            none["finger_width_mm"]) == (None, True, 15.0)
+    assert (sent["settings"]["finger_mm"], sent["finger_mm_placeholder"],
+            sent["finger_width_mm"]) == (15.0, False, 15.0)
+
+
+@pytest.mark.parametrize("size, warned", [(1.0, True), (4.0, False)])
+def test_a_mid_run_change_of_the_dots_size_is_judged_against_the_finger(tmp_path, size, warned):
+    """The Task 13b review's M2: the dot judged again whenever a setting changes mid-run, not only
+    at the run's start. ab01's lane, started with the fixture's 3° dot (30 mm, no warning), is sent
+    `fix_size` 1° (10 mm, under the 15 mm placeholder): the change goes through, a warning and
+    never a refusal, accepted into its `warnings.jsonl` as a change's warning (`how` `set`) and
+    said on its changes feed; and its next trial plays the 1° dot. Sent 4°, nothing is warned."""
+    from test_kiosk_controls import _both, _lines, _to
+    from wl_xcon import link as wire
+
+    cage, service, _ = _both(tmp_path)
+    kiosk_ = service.kiosk
+    a = kiosk_.lanes["ab01"]
+    assert kiosk_.turn("ab01")
+
+    _step(service, _to("ab01", wire.SetParameter("fix_size", size, _cage.STAFF)))
+    assert kiosk_.turn("ab01")
+
+    assert _lines(a)[-1]["params"]["fix_size"] == size
+    rows = [json.loads(line) for line in
+            (a.session.directory / "warnings.jsonl").read_text().splitlines()]
+    set_rows = [row for row in rows if row["code"] == preflight.DOT_UNDER_FINGER]
+    if warned:
+        (row,) = set_rows
+        assert row["how"] == "set" and "1° wide" in row["detail"] and "placeholder" in row["detail"]
+    else:
+        assert set_rows == []
 
 
 # --- the simulated cage ------------------------------------------------------------------------------

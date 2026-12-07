@@ -1940,6 +1940,12 @@ class Service:
             display_setup=display_setup, words=kiosk.words(mode.frame_period),
             anchored=kiosk.anchored, next_index=kiosk.next_index,
         )
+        # **The dot a finger rests on, judged again at each change of a value mid-run** (the Task
+        # 13b review's M2): against the kiosk's finger width as it is when the change comes, a
+        # warning as any layout warning is, never a refusal (`Session._laid_out`).
+        distance_cm = geometry.viewing_distance_cm
+        session.layout_also = lambda task, values: _preflight.finger(
+            task, values, distance_cm, kiosk.settings.finger_mm)
         if self.pointer_source is not None:
             # **A demo kiosk's lane plays the page's mouse** (the kiosk plan's Task 13): its touch
             # world over the mouse as the panel; a real kiosk's lane has none yet (XC-640).

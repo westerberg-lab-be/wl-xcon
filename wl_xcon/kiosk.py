@@ -291,8 +291,10 @@ class Settings:
     `manual_doses`, a whole number from 1: **three to start, the PI's number** (2026-12-06), not an
     engineering default. And **how wide a finger is on the panel**, `finger_mm`, above 0, which a
     lane's pre-flight warns a held dot no wider than (`preflight.finger`; the PI, 2026-12-07, the
-    dot "larger than the finger"): `touch.FINGER_MM` to start, **a placeholder, not a
-    measurement**, which the lab should measure (the kiosk plan's Task 13b). **Refuses what cannot
+    dot "larger than the finger"), or `None` where none was given: then `touch.FINGER_MM` is used
+    (`finger_width_mm`), **a placeholder, not a measurement**, which the lab should measure (the
+    kiosk plan's Task 13b). `None` is kept, not filled in, so a width staff sent -- 15 mm measured
+    included -- is told from the placeholder (the Task 13b review's concern 3). **Refuses what cannot
     be** (`ValueError`), the one rule the wire's kiosk block is held to too
     (`link._command_from`)."""
 
@@ -303,7 +305,7 @@ class Settings:
     heartbeat_s: float = 0.25
     heartbeat_timeout_s: float = 1.0
     manual_doses: int = 3
-    finger_mm: float = _touch.FINGER_MM
+    finger_mm: float | None = None
 
     def __post_init__(self) -> None:
         if not _number(self.threshold) or not 0.0 < self.threshold <= 1.0:
@@ -325,9 +327,15 @@ class Settings:
         if not _whole(self.manual_doses) or self.manual_doses < 1:
             raise ValueError(f"a kiosk's manual_doses is a whole number of doses from 1, and "
                              f"{self.manual_doses!r} is not one")
-        if not _number(self.finger_mm) or self.finger_mm <= 0.0:
+        if self.finger_mm is not None and (not _number(self.finger_mm) or self.finger_mm <= 0.0):
             raise ValueError(f"a kiosk's finger_mm is a width in mm above 0, and "
                              f"{self.finger_mm!r} is not one")
+
+    @property
+    def finger_width_mm(self) -> float:
+        """The finger width the kiosk judges by: `finger_mm` as given, or the placeholder,
+        `touch.FINGER_MM`, where none was."""
+        return _touch.FINGER_MM if self.finger_mm is None else self.finger_mm
 
 
 @dataclass(frozen=True, slots=True)
@@ -780,10 +788,10 @@ class Kiosk:
              demo: bool = False) -> None:
         """**Make `<sid>/kiosk/` and write `opened`**: who opened it, the cage, the group, its
         enrolled animals and roster, its settings, what it is for, and the warnings accepted;
-        **`finger_mm_placeholder`**, whether its finger width is the start value
-        (`touch.FINGER_MM`), a placeholder no one measured (the Task 13b review, M1), so a reader of
-        `settings` does not take its 15 mm for a measured finger -- a width set to the same number
-        reads as the placeholder too, the open carrying no word of a measurement; and
+        **`finger_mm_placeholder`**, true where the open sent no finger width, so the kiosk judges
+        by the start value (`touch.FINGER_MM`), a placeholder no one measured, and **`finger_width_mm`**,
+        the width it judges by (the Task 13b review, M1 and its concern 3): a width staff sent is
+        never the placeholder, 15 mm included; and
         **`demo` true, for a demo kiosk alone** (`wlx demo --kiosk`; the kiosk plan's Task 13), as a
         demo session's `config.json` carries `demo` and no other session's does. The folder must be
         new (`FileExistsError` otherwise), so a kiosk never writes into another session's."""
@@ -793,7 +801,8 @@ class Kiosk:
         self.log.row("opened", self.wall(), by=_actor_map(by), cage=group.cage,
                      group=group.group, enrolled=sorted(group.enrolled),
                      roster=sorted(group.roster), settings=asdict(self.settings),
-                     finger_mm_placeholder=self.settings.finger_mm == _touch.FINGER_MM,
+                     finger_mm_placeholder=self.settings.finger_mm is None,
+                     finger_width_mm=self.settings.finger_width_mm,
                      session_kind=session_kind,
                      accepted=[list(pair) for pair in accepted],
                      **({"demo": True} if demo else {}))

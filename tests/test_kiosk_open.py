@@ -176,7 +176,8 @@ def test_a_kiosk_open_takes_one_number_and_makes_its_kiosk_folder(tmp_path):
     assert opened["enrolled"] == list(ENROLLED) and opened["roster"] == []
     assert opened["settings"]["threshold"] == 0.90 and opened["settings"]["grace_s"] == 2.0
     # The finger width its open sent none of: the start value, labeled a placeholder (Task 13b, M1).
-    assert opened["settings"]["finger_mm"] == 15.0 and opened["finger_mm_placeholder"] is True
+    assert opened["settings"]["finger_mm"] is None and opened["finger_mm_placeholder"] is True
+    assert opened["finger_width_mm"] == 15.0
     (row,) = _box_rows(cage.sessions)
     assert row["asked"] == "open" and row["answer"]["session_id"] == FIRST
     assert [service.kiosk.next_index() for _ in range(3)] == [1, 2, 3]
