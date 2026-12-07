@@ -50,6 +50,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
+# **wl-preproc is wl-xpreproc since 2026-12-06** (its `6f39f2e`): the jobs check out
+# `westerberg-lab-be/wl-xpreproc` into the folder `wl-preproc` still, the name
+# `tests/conftest.py` and the tools search for, so one checkout serves both names.
+# Its source is under `wl_xpreproc/`; `wl_preproc` is an import alias with no files,
+# so a test that reads their source by path looks under the new name first.
+#
 # Every job below needs a `wl-preproc` checkout, and getting one has failed three
 # different ways. Recorded here because each looked fixed and was not:
 #
@@ -136,7 +142,7 @@ jobs:
       - name: Check out wl-preproc inside the workspace
         uses: actions/checkout@v7
         with:
-          repository: westerberg-lab-be/wl-preproc
+          repository: westerberg-lab-be/wl-xpreproc
           path: wl-preproc
       - name: Check out wl-xtasks's main inside the workspace
         uses: actions/checkout@v7
@@ -264,7 +270,7 @@ jobs:
       - name: Check out wl-preproc inside the workspace
         uses: actions/checkout@v7
         with:
-          repository: westerberg-lab-be/wl-preproc
+          repository: westerberg-lab-be/wl-xpreproc
           path: wl-preproc
       - name: Check out wl-xtasks's main inside the workspace
         uses: actions/checkout@v7
@@ -417,7 +423,7 @@ jobs:
       - name: Pin wl-preproc's and wl-xtasks' heads for every shard
         id: pins
         run: |
-          preproc="$(git ls-remote https://github.com/westerberg-lab-be/wl-preproc.git refs/heads/main | cut -f1)"
+          preproc="$(git ls-remote https://github.com/westerberg-lab-be/wl-xpreproc.git refs/heads/main | cut -f1)"
           xtasks="$(git ls-remote https://github.com/westerberg-lab-be/wl-xtasks.git refs/heads/main | cut -f1)"
           for sha in "$preproc" "$xtasks"; do
             if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
@@ -566,7 +572,7 @@ jobs:
       - name: Check out wl-preproc at the plan's pin inside the workspace
         uses: actions/checkout@v7
         with:
-          repository: westerberg-lab-be/wl-preproc
+          repository: westerberg-lab-be/wl-xpreproc
           ref: ${{ needs.nightly-plan.outputs.preproc }}
           path: wl-preproc
       - name: Check out wl-xtasks at the plan's pin inside the workspace

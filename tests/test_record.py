@@ -50,8 +50,14 @@ def _their_folder_name() -> str | None:
     plain literal assignment raises: the constant moving is exactly what this test is
     here to notice, and it must not pass because it could not find it.
     """
-    spec = importlib.util.find_spec("wl_preproc")
-    if spec is None or not spec.submodule_search_locations:
+    # wl-xpreproc's name first (renamed 2026-12-06, its `6f39f2e`): what is left under
+    # `wl_preproc` there is an alias with no source files, so its folder holds no `contracts/`.
+    # The old name is for a checkout from before the rename, and goes with the alias.
+    for name in ("wl_xpreproc", "wl_preproc"):
+        spec = importlib.util.find_spec(name)
+        if spec is not None and spec.submodule_search_locations:
+            break
+    else:
         return None
     source = Path(next(iter(spec.submodule_search_locations))) / "contracts" / "paths.py"
     for node in ast.parse(source.read_text(encoding="utf-8")).body:

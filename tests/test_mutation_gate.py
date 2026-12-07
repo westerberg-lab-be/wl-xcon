@@ -941,7 +941,9 @@ def test_the_nightly_cuts_by_time_and_a_push_by_count(job, by_time):
 # would be silent: a skip on a dispatch, a pass saved before every shard ran.
 # ---------------------------------------------------------------------------
 
-_NEIGHBORS = {"preproc": "westerberg-lab-be/wl-preproc", "xtasks": "westerberg-lab-be/wl-xtasks"}
+#: wl-preproc by its new name (wl-xpreproc since 2026-12-06): GitHub redirects the old URL, but
+#: the workflow names the repository it means.
+_NEIGHBORS = {"preproc": "westerberg-lab-be/wl-xpreproc", "xtasks": "westerberg-lab-be/wl-xtasks"}
 _KEY = ".mutation-full-passed"
 
 
