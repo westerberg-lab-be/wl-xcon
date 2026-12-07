@@ -1079,14 +1079,16 @@ class Service:
         **A kiosk open is left open, saying so** (XC-638; the kiosk plan's Task 12): a
         `service_stopped` row with `why` (`kiosk.Kiosk.stopped`), never `closed`, so the next start
         finds it (`kiosk.open_kiosks`) and resumes it with its number, as after a crash; the box is
-        told nothing, as for a session. A log that cannot be written is said on stderr."""
+        told nothing, as for a session. A write that fails as it stops is said on stderr."""
         kiosk, self.kiosk = self.kiosk, None
         if kiosk is not None:
             try:
                 kiosk.stopped(why, how="wlx taskd")
             except OSError as unwritten:
-                print(f"wlx taskd: kiosk session {kiosk.session_id}'s service_stopped row was not "
-                      f"written ({_said(unwritten)}); the next start resumes it", file=sys.stderr)
+                # A lane's end row, a kept `charged` row or the `service_stopped` row (`stopped`).
+                print(f"wlx taskd: a write to kiosk session {kiosk.session_id}'s folder failed as "
+                      f"it stopped ({_said(unwritten)}); the next start resumes it",
+                      file=sys.stderr)
         session, self.session = self.session, None
         if session is None:
             return

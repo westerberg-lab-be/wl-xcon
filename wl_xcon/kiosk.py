@@ -744,6 +744,10 @@ class Kiosk:
         #: **The trial's `charged` rows, until its end** (`_Charges`), made here, before any trial.
         self._charges = _Charges()
         self.ended = False
+        #: **Who asked this kiosk's End, while it is pending** (`end`), or `None`: set as an End
+        #: begins, so an End a write refused leaves it set, and while it is no lane opens
+        #: (`_lane`): no animal starts trials in a session staff are ending.
+        self.ending: Actor | None = None
         #: **Why this kiosk is held, not resumed, after a restart** (`resume`; the plan's Task 12), or
         #: `None`: a held kiosk takes no boundary, opens no lane and gives no reward, and its End
         #: closes it.
@@ -853,6 +857,9 @@ class Kiosk:
 
     def _lane(self, animal: str, at: float) -> tuple[Lane, dict]:
         """`open_lane`'s lane and its row's fields, or `_NoLane` saying why not."""
+        if self.ending is not None:
+            raise _NoLane(f"the session is being ended: {self.ending}'s End was refused, so no "
+                          f"lane opens in it; send End again once its folder can be written")
         parts = self.parts
         if not (isinstance(animal, str) and is_id(animal)):
             raise _NoLane(f"{animal!r} is not an animal ID")
@@ -1544,13 +1551,22 @@ class Kiosk:
         written here rather than left to the collector, so the restart goes on from it -- its stage,
         its block's count, a staff member's scheduled stop. A run that cannot write its end row
         leaves it unwritten, which reads the same; the first such error is raised once the rest
-        are done and the row written."""
+        are done and the row written.
+
+        **A trial's `charged` rows a failed write left kept are written next** (`_Charges.flush`;
+        the Task 12 re-review 1, N2), before `service_stopped`: they are the water record, and a
+        stop never drops them. One that fails again stays kept, and its error is raised as the
+        others are."""
         unwritten = None
         for lane in self.lanes.values():
             try:
                 lane.session.close_run(lane.trials, INTERRUPTED, "operator")
             except OSError as error:
                 unwritten = unwritten or error
+        try:
+            self._charges.flush(self)
+        except OSError as error:
+            unwritten = unwritten or error
         self.log.row("service_stopped", self.wall(), why=why, how=how)
         if unwritten is not None:
             raise unwritten
@@ -1761,6 +1777,8 @@ class Kiosk:
         row, which reads back as stopped with its process (`parked` says which still run)."""
         if self.ended:
             raise RuntimeError(f"kiosk session {self.session_id} has already ended")
+        # Pending from here until `closed` is written: no lane opens meanwhile (`_lane`).
+        self.ending = by
         # A trial's `charged` rows a failed write left kept, written before the close (`_Charges`).
         self._charges.flush(self)
         # **Each lane's run still parked ends with the session, saying so** (`Session.close_run`;

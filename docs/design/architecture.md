@@ -444,7 +444,12 @@ raised stopped by its turn; and an End a write fails is refused by `Service._end
 open and the box told nothing. A lane's end row or the `closed` row failing comes after every lane's
 run has ended (`Kiosk.end` ends them all before it raises), so the refusal names the lanes whose runs
 have ended, whose animals get no more trials in it, and any that run on (`Kiosk.parked`), never
-"nothing was ended" (the Task 12 re-review 3, N1); sent again, the End closes it.
+"nothing was ended" (the Task 12 re-review 3, N1); sent again, the End closes it. While an End is
+pending (`Kiosk.ending`, set as it begins) no lane opens: an animal arriving then gets a
+`lane_refused` row saying the session is being ended. And `Kiosk.stopped` writes a trial's `charged`
+rows a failed write kept, after the lanes' end rows and before `service_stopped`, so a stop never
+drops a dose from the water record; one that fails again stays kept and is said on stderr with the
+stop's other write errors (N2).
 
 **The three `taskd` functions are `Session._ends`, `Session._hold` and
 `Session._manual_reward`** (P4d-2b b2a, 2026-09-28; the third since the PI's 2026-09-28

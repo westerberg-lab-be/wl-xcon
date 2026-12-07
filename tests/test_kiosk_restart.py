@@ -1126,6 +1126,100 @@ def test_a_kiosk_end_refused_before_its_lanes_ended_says_they_run_on(tmp_path):
 
     assert service.kiosk is None
 
+
+def _unwritable(service, kind: str, times: int | None = None) -> list:
+    """The kiosk's session log refuses `kind` rows, as a full disk does: `times` of them, or every
+    one while the returned switch holds `True` (set it `False` to let them through)."""
+    log = service.kiosk.log
+    written = log.row
+    left = [times]
+    failing = [True]
+
+    def row(kind_, at, **fields):
+        if kind_ == kind and failing[0] and left[0] != 0:
+            if left[0] is not None:
+                left[0] -= 1
+            raise OSError("no space left on the device")
+        return written(kind_, at, **fields)
+
+    log.row = row
+    return failing
+
+
+def test_no_lane_opens_while_a_refused_end_is_pending(tmp_path):
+    """Staff are ending the session: once an End is refused, an animal arriving for the first time
+    gets no lane and no trials -- a `lane_refused` row and a warning saying the session is being
+    ended and to send End again -- and the End sent again closes the kiosk."""
+    cage, service = _opened(tmp_path, script=[_cage.arrive(5.0, "cd02")])
+    _lanes(service, cage, "ab01")
+    failing = _unwritable(service, "closed")
+    refused = _refused(_step(service, _end(returned=None)))
+    assert refused and service.kiosk is not None, refused
+
+    cage.clock.advance(max(0.0, 6.0 - cage.clock()))
+    _step(service)
+
+    assert "cd02" not in service.kiosk.lanes
+    (row,) = [row for row in _rows(cage, "lane_refused") if row["animal"] == "cd02"]
+    assert "being ended" in row["why"] and "End again" in row["why"], row
+    warned = _warnings(service, "cd02")
+    assert any("cd02 gets no lane" in w and "being ended" in w for w in warned), warned
+
+    failing[0] = False
+    _step(service, _end(returned=None))
+
+    assert service.kiosk is None and _kinds(cage.sessions)[-1] == "closed"
+
+
+def test_a_lane_opens_as_before_when_no_end_was_asked(tmp_path):
+    """The same arrival with no End asked opens cd02's lane: the refusal above is the End's."""
+    cage, service = _opened(tmp_path, script=[_cage.arrive(5.0, "cd02")])
+    _lanes(service, cage, "ab01")
+
+    cage.clock.advance(max(0.0, 6.0 - cage.clock()))
+    _step(service)
+
+    assert "cd02" in service.kiosk.lanes
+
+
+def test_a_charged_row_kept_by_a_failed_write_is_written_when_the_kiosk_stops(tmp_path):
+    """N2: `wlx taskd` stopping with a `charged` row kept by a failed write writes it before its
+    `service_stopped` row: the doses given are the water record, and a stop never drops them."""
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, "ab01")
+    _unwritable(service, "charged", times=1)
+    with pytest.raises(OSError):
+        _earn(service, "ab01")
+    assert _rows(cage, "charged") == []
+
+    service.shutdown("wlx taskd stopped with the session open")
+
+    kinds = [row["kind"] for row in _log(cage.sessions)]
+    assert kinds.count("charged") == 1, kinds
+    assert kinds.index("charged") < kinds.index("service_stopped"), kinds
+
+
+def test_a_charged_row_that_fails_again_at_the_stop_stays_kept_and_is_said(tmp_path, capsys):
+    """Its write failing again as the kiosk stops: the row stays kept, `service_stopped` is still
+    written, and the error is raised as the stop's other write errors are -- said on stderr by
+    `shutdown`, naming what failed."""
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, "ab01")
+    held = service.kiosk
+    _unwritable(service, "charged")
+    with pytest.raises(OSError):
+        _earn(service, "ab01")
+
+    service.shutdown("wlx taskd stopped with the session open")
+
+    assert _rows(cage, "charged") == []
+    assert held._charges.count > held._charges.written
+    assert len(_rows(cage, "service_stopped")) == 1
+    said = capsys.readouterr().err
+    assert "no space left" in said and held.session_id in said, said
+    with pytest.raises(OSError, match="no space left"):
+        held.stopped("again", how="test")
+
 # --- Ctrl-C at wlx taskd: the process stopping, never a person ending a lane ----------------------
 
 
