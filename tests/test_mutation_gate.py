@@ -941,7 +941,9 @@ def test_the_nightly_cuts_by_time_and_a_push_by_count(job, by_time):
 # would be silent: a skip on a dispatch, a pass saved before every shard ran.
 # ---------------------------------------------------------------------------
 
-_NEIGHBORS = {"preproc": "westerberg-lab-be/wl-preproc", "xtasks": "westerberg-lab-be/wl-xtasks"}
+#: wl-preproc by its new name (wl-xpreproc since 2026-12-06): GitHub redirects the old URL, but
+#: the workflow names the repository it means.
+_NEIGHBORS = {"preproc": "westerberg-lab-be/wl-xpreproc", "xtasks": "westerberg-lab-be/wl-xtasks"}
 _KEY = ".mutation-full-passed"
 
 
@@ -978,7 +980,9 @@ def _needs(job: dict) -> list[str]:
 
 def test_the_mutation_jobs_are_capped_at_8_nightly_and_4_a_push():
     """The PI's cap (2026-11-21): the check "is holding up other repos on
-    occasion". The nightly's 36 jobs run 8 at a time, a push's 12 run 4."""
+    occasion". Kept at 8 on 2026-12-06 (20 jobs in progress org-wide, 19 of them
+    ours; the aim is less usage, never a higher cap). The sweep's 36 jobs run 8 at
+    a time, a push's 12 run 4."""
     jobs = _jobs()
     assert jobs["mutation-full"]["strategy"]["max-parallel"] == 8
     assert jobs["mutation"]["strategy"]["max-parallel"] == 4
@@ -997,7 +1001,7 @@ def test_every_nightly_shard_checks_out_the_neighbors_nightly_plan_pinned():
         ), repository
         assert plan["outputs"][name] == f"${{{{ steps.pins.outputs.{name} }}}}"
     (key_line,) = [line for line in pins["run"].splitlines() if "key=" in line]
-    assert "mutation-full-passed-${{ github.sha }}-" in key_line
+    assert "mutation-full-passed-${{ steps.tree.outputs.tree }}-" in key_line
     assert "$preproc" in key_line and "$xtasks" in key_line
     assert plan["outputs"]["key"] == "${{ steps.pins.outputs.key }}"
 
@@ -1014,7 +1018,7 @@ def _run_pins(tmp_path, heads: dict[str, str]) -> tuple[subprocess.CompletedProc
     for each repository in `heads` with what it is given, and nothing for any
     other URL."""
     script = _step(_jobs()["nightly-plan"], id="pins")["run"]
-    script = script.replace("${{ github.sha }}", "a" * 40)
+    script = script.replace("${{ steps.tree.outputs.tree }}", "a" * 40)
     assert "${{" not in script, script
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -1063,19 +1067,23 @@ def test_the_pins_step_outputs_both_heads_and_the_key_and_refuses_anything_else(
 def test_a_quiet_night_is_looked_up_on_a_schedule_only_and_fails_closed():
     """Looked up on `schedule` alone, so a hand dispatch always sweeps; and an
     error in the lookup is not a failed plan (`continue-on-error`) but an empty
-    `cache-hit`, which is not `'true'`, so the sweep runs."""
+    `hit`, which is not `'true'`, so the sweep runs. The key is the tree of the
+    checked-out commit, not its SHA (2026-12-06), so a merge equal to a swept
+    branch tip counts."""
     jobs = _jobs()
     plan = jobs["nightly-plan"]
     assert "github.event_name == 'schedule'" in plan["if"]
     assert "github.event_name == 'workflow_dispatch'" in plan["if"]
+    assert plan["permissions"] == {"actions": "read", "contents": "read"}
+    tree = _step(plan, id="tree")
+    assert "git rev-parse 'HEAD^{tree}'" in tree["run"]
     passed = _step(plan, id="passed")
-    assert passed["uses"] == "actions/cache/restore@v6"
     assert passed["continue-on-error"] is True
     assert passed["if"] == "github.event_name == 'schedule'"
-    assert passed["with"]["lookup-only"] is True
-    assert passed["with"]["key"] == "${{ steps.pins.outputs.key }}"
-    assert passed["with"]["path"] == _KEY
-    assert plan["outputs"]["hit"] == "${{ steps.passed.outputs.cache-hit }}"
+    assert passed["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert "tools/sweep_passed.py" in passed["run"]
+    assert "steps.tree.outputs.tree" in passed["run"]
+    assert plan["outputs"]["hit"] == "${{ steps.passed.outputs.hit }}"
 
     full = jobs["mutation-full"]
     assert "needs.nightly-plan.outputs.hit != 'true'" in full["if"]
@@ -1083,29 +1091,33 @@ def test_a_quiet_night_is_looked_up_on_a_schedule_only_and_fails_closed():
     assert "github.event_name == 'workflow_dispatch'" in full["if"]
 
 
-def test_the_pass_is_saved_only_after_every_shard_of_a_scheduled_sweep():
-    """A key saved after a partial sweep would skip the next night on a tree
-    nobody fully checked. The save needs every shard (`mutation-full`'s result)
-    and runs on `schedule` alone, at the key the lookup reads."""
+def test_the_pass_is_named_only_after_every_shard_of_a_scheduled_or_dispatched_sweep():
+    """A name for a partial sweep would skip the next night on a tree nobody fully
+    checked. The job needs every shard (`mutation-full`'s result), runs for a
+    dispatch as well as a night (a branch's pre-merge sweep is what the nightly
+    after its merge finds), and is named by the key the lookup searches for."""
     jobs = _jobs()
     saved = jobs["mutation-full-passed"]
     assert saved["needs"] == ["nightly-plan", "mutation-full"]
     assert "github.event_name == 'schedule'" in saved["if"]
+    assert "github.event_name == 'workflow_dispatch'" in saved["if"]
     assert "needs.mutation-full.result == 'success'" in saved["if"]
-    save = _step(saved, uses="actions/cache/save@v6")
-    assert save["with"]["key"] == "${{ needs.nightly-plan.outputs.key }}"
-    restore = _step(jobs["nightly-plan"], id="passed")
-    assert save["with"]["path"] == restore["with"]["path"] == _KEY
-    before = saved["steps"][: saved["steps"].index(save)]
-    assert any(_KEY in step.get("run", "") for step in before), before
+    assert saved["name"] == "${{ needs.nightly-plan.outputs.key }}"
+    assert _KEY not in str(saved)  # nothing is cached: a branch's cache cannot reach main's
 
 
-def test_scheduled_runs_queue_behind_each_other():
-    """A nightly still running when the next one fires: the second waits rather
-    than cancelling the first, and so sees the first's pass if it saved one."""
+def test_pushes_cancel_their_predecessors_and_sweeps_are_never_cancelled():
+    """The PI's decision of 2026-12-06: a new push cancels the branch's older run,
+    but a scheduled or dispatched sweep waits instead (an event-name group keeps a
+    push out of a dispatch's group, and false keeps the next nightly from killing
+    the last)."""
     concurrency = _workflow()["concurrency"]
-    assert concurrency["cancel-in-progress"] is False
-    assert "github.event_name == 'schedule'" in concurrency["group"]
+    assert concurrency["group"] == (
+        "${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}"
+    )
+    assert concurrency["cancel-in-progress"] == (
+        "${{ github.event_name == 'push' || github.event_name == 'pull_request' }}"
+    )
 
 
 def test_the_test_job_still_runs_every_night():
@@ -1151,3 +1163,114 @@ def test_a_selected_module_with_no_functions_fails_every_shard(
         )
         assert gate.main() == 1, k
         assert "NO FUNCTIONS TO MUTATE: hollow" in capsys.readouterr().out
+
+
+# --- What a push is compared with (the PI, 2026-12-06: "Pushes sweep only their own change") -------
+
+
+def _push_step_base(tmp_path, *, before: str, base_ref: str = "") -> str:
+    """The `--base` the push gate step hands the gate, running its script as bash in a
+    scratch repository with a stand-in `python` that prints its arguments."""
+    script = _step(_jobs()["mutation"], name="Mutation gate (changed modules only, function shard ${{ matrix.shard }}/12)")["run"]
+    script = (
+        script.replace("${{ github.base_ref }}", base_ref)
+        .replace("${{ github.event.before }}", before)
+        .replace("${{ matrix.shard }}", "1")
+    )
+    assert "${{" not in script, script
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    fake = bin_dir / "python"
+    fake.write_text('#!/bin/sh\nwhile [ "$1" != --base ]; do shift; done\necho "$2"\n')
+    fake.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    done = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path / "repo", env=env,
+                          capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip()
+
+
+def _scratch_repo(tmp_path) -> dict[str, str]:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args):
+        done = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo,
+                              capture_output=True, text=True, check=True)
+        return done.stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    (repo / "a.txt").write_text("a")
+    git("add", "."); git("commit", "-qm", "root")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    git("checkout", "-q", "-b", "branch")
+    (repo / "b.txt").write_text("b")
+    git("add", "."); git("commit", "-qm", "first push")
+    first = git("rev-parse", "HEAD")
+    (repo / "c.txt").write_text("c")
+    git("add", "."); git("commit", "-qm", "second push")
+    git("checkout", "-q", "--detach", "HEAD~1")
+    (repo / "d.txt").write_text("d")
+    git("add", "."); git("commit", "-qm", "force-pushed over the second")
+    return {"first": first, "gone": "f" * 40, "git_root": str(repo)}
+
+
+def test_a_push_is_compared_with_the_branch_before_it_and_the_fallbacks_with_main(tmp_path):
+    ids = _scratch_repo(tmp_path)
+    assert _push_step_base(tmp_path, before=ids["first"]) == ids["first"]
+    for before in ("0" * 40, ids["gone"], ""):
+        assert _push_step_base(tmp_path, before=before) == "origin/main", before
+    assert _push_step_base(tmp_path, before=ids["first"], base_ref="develop") == "origin/develop"
+
+
+def test_the_gate_diffs_from_the_merge_base_so_a_force_push_selects_its_own_change(tmp_path):
+    """`before` still in the repository but no longer an ancestor of the new tip (a force
+    push): `before...HEAD` is the files changed since the two parted, here the replaced
+    commit's `d.txt` and not the other side's `c.txt`."""
+    ids = _scratch_repo(tmp_path)
+    repo = tmp_path / "repo"
+    c_commit = subprocess.run(["git", "rev-parse", "branch"], cwd=repo, capture_output=True,
+                              text=True, check=True).stdout.strip()
+    old_root = gate.ROOT
+    gate.ROOT = repo
+    try:
+        assert gate.changed_files(c_commit) == ["d.txt"]
+        assert gate.changed_files(ids["first"]) == ["d.txt"]
+    finally:
+        gate.ROOT = old_root
+
+
+# --- One Python on a branch's pushes (the PI, 2026-12-06: less CI usage) ------------------------------
+
+
+def _test_matrix_pythons(event: str, ref: str) -> list[str]:
+    """The `test` job's Python versions for one event and ref: the matrix's `fromJSON`
+    expression evaluated with the two contexts it reads. `&&` and `||` return an
+    operand, as Python's `and` and `or` do, so the translation keeps its meaning."""
+    import json
+
+    expr = _jobs()["test"]["strategy"]["matrix"]["python"]
+    assert isinstance(expr, str), expr
+    prefix, suffix = "${{ fromJSON(", ") }}"
+    assert expr.startswith(prefix) and expr.endswith(suffix), expr
+    inner = expr[len(prefix):-len(suffix)]
+    tree = ast.parse(
+        inner.replace("&&", " and ").replace("||", " or ")
+        .replace("github.event_name", repr(event)).replace("github.ref", repr(ref)),
+        mode="eval",
+    )
+    names = [n for n in ast.walk(tree) if isinstance(n, (ast.Name, ast.Call, ast.Attribute))]
+    assert not names, ast.dump(tree)  # only literals, comparisons and and/or are left
+    return json.loads(eval(compile(tree, "<matrix>", "eval"), {"__builtins__": {}}))
+
+
+def test_a_branch_push_tests_the_middle_python_and_everything_else_all_three():
+    """A push to a branch other than `main` runs the middle Python alone; `main`'s
+    pushes, the nightly, a dispatch and a pull request run all three ends of the
+    supported range (the matrix's comment says why 3.13 is kept)."""
+    every = ["3.11", "3.12", "3.13"]
+    assert _test_matrix_pythons("push", "refs/heads/ci-queue") == ["3.12"]
+    assert _test_matrix_pythons("push", "refs/heads/main") == every
+    for event, ref in (("schedule", "refs/heads/main"), ("workflow_dispatch", "refs/heads/ci-queue"),
+                       ("pull_request", "refs/pull/7/merge")):
+        assert _test_matrix_pythons(event, ref) == every, event

@@ -49,6 +49,22 @@ def _preproc() -> Path | None:
     return None
 
 
+#: The checkout's package folder, newest name first: wl-preproc became wl-xpreproc on 2026-12-06
+#: (its `6f39f2e`), leaving `wl_preproc/` an alias with no source files in it. The old name is
+#: read only while a checkout from before the rename is still about; it goes with the alias.
+_PACKAGES = ("wl_xpreproc", "wl_preproc")
+
+
+def _source(checkout: Path, *parts: str) -> Path:
+    """A source file of wl-preproc's, in the first package folder that holds it; the newest
+    name's path where none does, so the read fails on the name that ought to be there."""
+    for package in _PACKAGES:
+        path = checkout.joinpath(package, *parts)
+        if path.is_file():
+            return path
+    return checkout.joinpath(_PACKAGES[0], *parts)
+
+
 def test_the_limits_are_element_animals():
     """**8 and 64 are a fixed external contract, not settings** (the design §4): element-animal's
     `subject : varchar(8)` and `subject_nickname : varchar(64)`, at the fork commit wl-preproc
@@ -78,7 +94,7 @@ def test_the_limits_are_element_animals():
         assert _ELEMENT_ANIMAL_PIN in (preproc / "pyproject.toml").read_text(), (
             "wl-preproc pins another element-animal: read its Subject table again, and the "
             "design's citation with it")
-        landing = (preproc / "wl_preproc" / "ingest" / "landing.py").read_text()
+        landing = _source(preproc, "ingest", "landing.py").read_text()
         assert re.search(r"^SUBJECT_MAX_LEN = 8$", landing, re.MULTILINE)
         read += 1
     if not read:
