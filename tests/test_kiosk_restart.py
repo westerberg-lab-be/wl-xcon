@@ -28,6 +28,7 @@ a restart a new service on the same root, box and apparatus.
 from __future__ import annotations
 
 import dataclasses
+import gc
 import json
 
 import pytest
@@ -39,7 +40,7 @@ from test_kiosk_lanes import _planned, _rows, _runs, _warnings
 from test_kiosk_open import FIRST, SECOND, _box_rows, _kinds, _kiosk_open, _log, _service
 from test_service import BY, _end, _refused, _step, _strand
 from wl_xcon import actor as actors
-from wl_xcon import assignment, identity, kiosk, link, resume, stranded, welfare
+from wl_xcon import assignment, identity, kiosk, link, resume, stranded, taskd, welfare
 from wl_xcon.link import Idle
 
 #: Who a restart's own rows name: the rig itself (`wlx taskd` starting again), nobody pressing
@@ -1043,3 +1044,155 @@ def test_a_kiosk_end_whose_closed_row_cannot_be_written_is_refused_and_it_stays_
     _step(service, _end(returned=None))
 
     assert service.kiosk is None and _kinds(cage.sessions)[-1] == "closed"
+
+
+# --- Ctrl-C at wlx taskd: the process stopping, never a person ending a lane ----------------------
+
+
+def _interrupted(service) -> None:
+    """Ctrl-C at `wlx taskd`'s terminal, as its loop takes it (`service.run`): `shutdown`, and then
+    the process lets go of everything -- the service dropped and collected here, never kept alive."""
+    service.shutdown()
+    del service
+    gc.collect()
+
+
+def _ends(directory) -> list[dict]:
+    path = directory / "runs.jsonl"
+    return [row for row in map(json.loads, path.read_text().splitlines()) if row["event"] == "end"]
+
+
+def _counted_open(tmp_path):
+    cage = _cage.Cage(tmp_path / "cage", [_cage.Animal(animal) for animal in ANIMALS], [])
+    _counted_plan(tmp_path, cage)
+    service = _service(cage)
+    service.identity = cage.asserted
+    _step(service, _kiosk_open())
+    _scripted(service, {animal: "target" for animal in ANIMALS})
+    return cage, service
+
+
+def test_ctrl_c_between_trials_ends_each_lanes_run_as_the_process_stopping(tmp_path):
+    """The Task 12 re-review 2, I4 (a), its probe: Ctrl-C at `wlx taskd` between trials is the
+    process stopping, as on a rig (the coordinator's ruling, 2026-12-07). ab01 ran three of Long's
+    five; its run's end row says so (`INTERRUPTED`), written by the shutdown, never by the
+    collector. Started again, its lane goes on in Long for two, then Next: five in Long in all."""
+    cage, service = _counted_open(tmp_path)
+    (lane,) = _lanes(service, cage, "ab01")
+    for _ in range(3):
+        _earn(service, "ab01")
+    directory = lane.session.directory
+    del lane
+    _interrupted(service)
+
+    (end,) = _ends(directory)
+    assert (end["stopped_because"], end["stop_kind"]) == (taskd.INTERRUPTED, "operator")
+    again, _ = _restarted(cage)
+    (rebuilt,) = _lanes(again, cage, "ab01")
+    _play_out(again, "ab01", most=12)
+
+    assert [line["block"] for line in _lines(rebuilt)] == ["Long"] * 5 + ["Next"]
+    assert rebuilt.state == kiosk.STOPPED
+
+
+@pytest.mark.parametrize("kind", ["trials", "fluid"])
+def test_ctrl_c_between_trials_keeps_a_staff_stop(tmp_path, kind):
+    """I4 (a)'s probe for stops: a stop after four more trials, or after three doses' mL this
+    session, set after ab01's first trial; one more runs, and Ctrl-C. Started again, its lane holds
+    the stop and ends on it."""
+    cage, service = _opened(tmp_path)
+    (lane,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _scheduled(service, cage, kind, 4 if kind == "trials" else round(3 * ML, 6))
+    _earn(service, "ab01")
+    del lane
+    _interrupted(service)
+
+    again, _ = _restarted(cage)
+    (rebuilt,) = _lanes(again, cage, "ab01")
+    _play_out(again, "ab01", most=12)
+
+    assert (len(_lines(rebuilt)), rebuilt.state) == ((5 if kind == "trials" else 3), kiosk.STOPPED)
+    assert "scheduled stop" in _rows(cage, "lane_stopped", "ab01")[-1]["why"]
+    (carried,) = _carried_schedule(rebuilt)
+    assert carried["stop"] == kind
+
+
+def test_ctrl_c_during_a_trial_ends_the_trial_and_never_stops_the_lane(tmp_path):
+    """I4 (b), its probe: Ctrl-C during ab01's fourth trial ends that trial and its run as the
+    rig's does (`INTERRUPTED`), and writes no `lane_stopped`: started again, its lane runs, in Long
+    for two more of five, then Next, with its staff stop held."""
+    cage, service = _counted_open(tmp_path)
+    (lane,) = _lanes(service, cage, "ab01")
+    for _ in range(3):
+        _earn(service, "ab01")
+    _scheduled(service, cage, "trials", 20)
+
+    def pressed(frame):
+        raise KeyboardInterrupt
+
+    lane.watch.also = pressed
+    with pytest.raises(KeyboardInterrupt):
+        _earn(service, "ab01")
+    directory = lane.session.directory
+    del lane
+    _interrupted(service)
+
+    assert not _rows(cage, "lane_stopped", "ab01")
+    (end,) = _ends(directory)
+    assert end["stopped_because"] == taskd.INTERRUPTED
+    again, _ = _restarted(cage)
+    (rebuilt,) = _lanes(again, cage, "ab01")
+    assert rebuilt.state == kiosk.RUNNING
+    _play_out(again, "ab01", most=12)
+
+    assert [line["block"] for line in _lines(rebuilt)] == ["Long"] * 5 + ["Next"]
+    (carried,) = _carried_schedule(rebuilt)
+    assert carried["stop"] == "trials"
+
+
+def test_a_run_ends_with_why_it_stopped_or_writes_no_end(tmp_path):
+    """An empty `stopped_because` is refused (the coordinator's ruling on I4): a lane's run closed
+    with nobody saying why -- here by the collector, the kiosk dropped without its shutdown --
+    writes no end row, which reads back as a run stopped with its process."""
+    cage, service = _counted_open(tmp_path)
+    (lane,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    directory = lane.session.directory
+    del lane
+    service.kiosk = None
+    del service
+    gc.collect()
+
+    ends = [row for row in map(json.loads, (directory / "runs.jsonl").read_text().splitlines())
+            if row["event"] == "end"]
+    assert ends == []
+
+
+def test_a_kiosk_ended_ends_each_lanes_run_saying_so(tmp_path):
+    """Its End ends each lane's run still parked, saying who ended the session
+    (`Session.close_run`), so no run of a closed kiosk is left to the collector, which writes none."""
+    cage, service = _counted_open(tmp_path)
+    (lane,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+
+    service.kiosk.end(BY)
+
+    (end,) = _ends(lane.session.directory)
+    assert (end["stopped_because"], end["stop_kind"]) == (
+        f"the kiosk session was ended by {BY}", "operator")
+
+
+def test_a_kiosk_ended_leaves_a_stopped_lanes_run_as_it_ended(tmp_path):
+    """A lane a staff member stopped keeps why: its run ended then, and the End leaves it."""
+    cage, service = _counted_open(tmp_path)
+    (lane,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    frame = _step(service, _to("ab01", link.Stop(by=BY)))
+    assert not _refused(frame), _refused(frame)
+
+    service.kiosk.end(BY)
+
+    assert lane.session.stopped_because == f"stopped by {BY}"
+    (end,) = _ends(lane.session.directory)
+    assert end["stopped_because"] == f"stopped by {BY}"

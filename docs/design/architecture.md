@@ -428,7 +428,14 @@ not resumed** (`Kiosk.held`): a kiosk whose box holds another session, on a serv
 no touch panel, whose card or pump cannot be built, or whose log cannot give its group and settings
 takes no boundary, opens no lane and gives no reward; nothing else opens beside it, and its End closes
 it, as any kiosk's End does, with no return. **XC-638**: `Service.shutdown` leaves an open kiosk open
-with a `service_stopped` row (`Kiosk.stopped`), never `closed`, so the next start resumes it; a fault
+with a `service_stopped` row (`Kiosk.stopped`), never `closed`, so the next start resumes it. **Ctrl-C
+at `wlx taskd` is the process stopping, never a person ending a lane** (the Task 12 re-review 2, I4),
+as on a rig: `Kiosk.stopped` first ends each lane's parked run `INTERRUPTED` (`Session.close_run`),
+and Ctrl-C mid-trial ends that trial and its run so and writes no `lane_stopped`, so every lane goes
+on at the restart with its stage, its block's count and a staff member's scheduled stop. A kiosk's
+End ends its lanes' parked runs saying who ended it; a run's generator is never left to the
+collector, and a run closed with no reason for its stop is refused an end row (`Session.trials`),
+reading back as stopped with its process. A staff member's Stop of a lane still stops it. A fault
 out of a kiosk's boundary is said on the console and as a `fault` row naming the kiosk
 (the system actor `kiosk`), once while it repeats (`Service._kiosk_fault`, `Kiosk.fault`), the lane whose trial
 raised stopped by its turn; and an End whose `closed` row cannot be written is refused by

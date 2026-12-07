@@ -38,6 +38,7 @@ which absence it is looking at. `welfare.Deployment` has the table.
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import math
 import threading
 import time
@@ -1102,6 +1103,10 @@ def carry_dropped(last, task: Task, plan: str | None, task_name: str, *, starts:
             f"its stage and that stage's count of trials -- belongs to a task that is not this one "
             f"and is not carried. Its scheduled stop and its fluid limits still hold. If the change "
             f"was not meant, {stop} and put the task file back")
+
+
+class _NoReason(Exception):
+    """A run's end with no reason for its stop, refused its end row (`Session.trials`)."""
 
 
 def _stage_lines(lines, stage: str) -> list[dict]:
@@ -7181,6 +7186,19 @@ class Session:
     #: and for every session that is no lane.
     carried_on: _WentOn | None = field(init=False, default=None, repr=False)
 
+    def close_run(self, trials: Generator, why: str, kind: str) -> None:
+        """**A run parked at a boundary, ended from outside its loop, saying why** (the kiosk plan's
+        Task 12 re-review 2, I4): `why` and `kind` (`stop_kind`) set, then its generator, `trials`,
+        closed, so its `finally` writes the end row with them -- never left to the collector,
+        which would close it with no reason (and is refused an end row). A kiosk's lanes, at a
+        Ctrl-C (`INTERRUPTED`, as a rig's run stopped with its process says) and at the kiosk
+        session's end (`kiosk.Kiosk.stopped`, `Kiosk.end`). A run not parked -- ended, or never
+        started -- is left as it is."""
+        if inspect.getgeneratorstate(trials) != inspect.GEN_SUSPENDED:
+            return
+        self.stopped_because, self.stop_kind = why, kind
+        trials.close()
+
     def _going_on(self, task: Task, plan: str | None, start_block: str | None) -> _WentOn | None:
         """**Where this run goes on from the run a resumed session's process stopped in**, or
         `None` (the pop-out search build's Task 6; the plan's Review Focus 4: "the stage, the
@@ -9372,6 +9390,14 @@ class Session:
                     self._lab_time()
             finally:
                 try:
+                    if not self.stopped_because:
+                        # **Never an end row without why it stopped** (the kiosk plan's Task 12
+                        # re-review 2, I4): a run closed with nobody saying why -- its generator
+                        # let go and closed by the collector, as a process exiting does -- is
+                        # refused one, and its record reads as a run stopped with its process
+                        # (`_with_its_process`), which it was. A run closed on purpose says why
+                        # first (`close_run`). Said by nobody: the collector has no one to tell.
+                        raise _NoReason
                     # The open block, ended with the run (a stop, a limit, a fault), if nothing
                     # above recorded how it ended.
                     scheduler.close(RUN)
@@ -9464,6 +9490,8 @@ class Session:
                             for report in scheduler.report
                         ],
                     )
+                except _NoReason:
+                    pass
                 finally:
                     try:
                         record.close()

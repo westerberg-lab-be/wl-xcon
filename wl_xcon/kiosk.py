@@ -130,7 +130,7 @@ from wl_xcon.cli import _load_bounds, _load_task
 from wl_xcon.record import TRIAL_STARTS, XCON_DIRNAME, _local
 from wl_xcon.run import Interrupted, longest_trial_frames
 from wl_xcon.task import Outcome
-from wl_xcon.taskd import MANUAL_REWARD_ENTRY, RunSpec, Session, Turn, carry_dropped
+from wl_xcon.taskd import INTERRUPTED, MANUAL_REWARD_ENTRY, RunSpec, Session, Turn, carry_dropped
 
 #: **The lab day's zone** (the plan's Call 7): wl.works' own rule, the next local midnight in
 #: Brussels (its plan 16 spec §4.3, read at wl-works `5d974d84`, 2026-12-06). `welfare`'s since the
@@ -1317,7 +1317,8 @@ class Kiosk:
         counts for neither animal and is a `swap` row naming both. A run that ends at its pass --
         its own scheduled stop, its plan or its trials done -- stops the lane, saying why; one that
         raises -- a fault, a reward refused (`Uncalibrated`, `Unbound`, a dose past its ceiling)
-        -- stops it too, and the exception goes on."""
+        -- stops it too, and the exception goes on; but Ctrl-C at `wlx taskd`, the process
+        stopping, stops no lane (the Task 12 re-review 2, I4)."""
         if self.ended:
             raise RuntimeError(f"kiosk session {self.session_id} has ended; no lane takes a turn")
         if binding is not None and binding.animal != animal:
@@ -1338,6 +1339,13 @@ class Kiosk:
             lane.boundary = lane.trials.send(Turn.RUN)
         except StopIteration:
             self._stopped(lane, self.wall(), None, session.stopped_because)
+        except KeyboardInterrupt:
+            # **Ctrl-C at `wlx taskd` mid-trial is the process stopping** (the Task 12 re-review 2,
+            # I4; the coordinator's ruling, 2026-12-07): the trial and its run end as a rig's do
+            # (`INTERRUPTED`), and the lane is not stopped -- no `lane_stopped` row -- so the
+            # restart goes on from that run, as from one between trials.
+            faulted = True
+            raise
         except BaseException as fault:
             faulted = True
             self._stopped(lane, self.wall(), None, session.stopped_because
@@ -1527,8 +1535,24 @@ class Kiosk:
         """**The service stopped with this kiosk open** (XC-638): a `service_stopped` row saying
         why, and no `closed` row, since the next start resumes it with its number (`resume`;
         the design §5.6). Nothing else is done: its doses owed an answer are credited at the
-        restart, and its lanes' records are complete to the last row written."""
+        restart, and its lanes' records are complete to the last row written.
+
+        **Each lane's run is ended first, as the process stopping** (the Task 12 re-review 2, I4;
+        the coordinator's ruling, 2026-12-07: Ctrl-C at `wlx taskd` is the process stopping, never
+        a person ending a lane, as on a rig): its end row `INTERRUPTED` (`Session.close_run`),
+        written here rather than left to the collector, so the restart goes on from it -- its stage,
+        its block's count, a staff member's scheduled stop. A run that cannot write its end row
+        leaves it unwritten, which reads the same; the first such error is raised once the rest
+        are done and the row written."""
+        unwritten = None
+        for lane in self.lanes.values():
+            try:
+                lane.session.close_run(lane.trials, INTERRUPTED, "operator")
+            except OSError as error:
+                unwritten = unwritten or error
         self.log.row("service_stopped", self.wall(), why=why, how=how)
+        if unwritten is not None:
+            raise unwritten
 
     def fault(self, sentence: str) -> bool:
         """**A fault out of a boundary, contained** (XC-638): whether it is new -- not the one said
@@ -1724,6 +1748,10 @@ class Kiosk:
             raise RuntimeError(f"kiosk session {self.session_id} has already ended")
         # A trial's `charged` rows a failed write left kept, written before the close (`_Charges`).
         self._charges.flush(self)
+        # **Each lane's run still parked ends with the session, saying so** (`Session.close_run`;
+        # the Task 12 re-review 2, I4): never left to the collector, which writes it no end row.
+        for lane in self.lanes.values():
+            lane.session.close_run(lane.trials, f"the kiosk session was ended by {by}", "operator")
         # Every dose given is attributed before the close, identity asked a last time, and one it
         # never answered for credited to its earner, or unattributed (`_attribute`).
         self._attribute(final=True)
