@@ -30,7 +30,8 @@ and §5.9's items 4, 5 and 6, the PI's welfare review in the UI of 2026-12-06):
 Lanes are turned one pass at a time with `Kiosk.turn`, binding no one, as `Kiosk.step` turns the lane
 of the animal bound at each boundary (the plan's Task 10, `tests/test_kiosk_binding.py`); so most of
 these tests open their lanes with nobody at the screen. Each lane plays a scripted world
-(`run.Scripted`), on the simulated cage (`tests/_cage.py`).
+(`_cage.Played`: the fixture's held-dot trial answered as written), on the simulated cage
+(`tests/_cage.py`).
 """
 
 from __future__ import annotations
@@ -51,8 +52,8 @@ from test_service import _service as _rig_service
 from wl_xcon import assignment, kiosk, link
 from wl_xcon import service as kiosk_service
 from wl_xcon.identity import Drank
-from wl_xcon.run import Interrupted, Scripted
-from wl_xcon.task import Outcome, Touched
+from wl_xcon.run import Interrupted
+from wl_xcon.task import Outcome
 
 #: The animals' fixture task's own `target_window`, as each lane's run starts with it.
 WINDOW = 3.0
@@ -82,7 +83,7 @@ def _scripted(service, touches: dict | None = None) -> dict[str, _Hook]:
     def session(kiosk_, animal, *args, **kwargs):
         built = parts.session(kiosk_, animal, *args, **kwargs)
         touched = (touches or {}).get(animal, "distractor")
-        built.world = lambda trial, values, index: Scripted({Touched(touched): 2})
+        built.world = lambda trial, values, index: _cage.Played(touched, at=2)
         built.each_frame_also = hooks.setdefault(animal, _Hook())
         return built
 

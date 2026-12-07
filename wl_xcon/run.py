@@ -24,6 +24,7 @@ from wl_xcon.task import (
     Guard,
     Hide,
     Hold,
+    HoldTouch,
     Mark,
     On,
     Onscreen,
@@ -34,7 +35,9 @@ from wl_xcon.task import (
     Show,
     Stimulus,
     Tolerances,
+    Touching,
     Trial,
+    Untouched,
     Update,
     expand_windows,
     placements,
@@ -684,6 +687,20 @@ class _Loop:
         #: grace leaves it set. On that frame an eye already inside a window has entered it
         #: (EYE-30). The start state's is set too, as `was_inside` starting all `False` makes it.
         self.fresh = True
+        #: **A touch hold and its break, derived as gaze's are** (the PI, 2026-12-07; `HoldTouch`,
+        #: `Untouched`): each window one of them names, the loop's question for it built once
+        #: (`Touching`, asked of the world every frame as `in_window` is for gaze), whether a
+        #: finger was down inside it on the frame before and is now, and the frame its hold began.
+        touched = tuple(dict.fromkeys(
+            edge.guard.window
+            for state in trial.states
+            for edge in state.go
+            if isinstance(edge.guard, (HoldTouch, Untouched))))
+        self.touch_names = touched
+        self.touch_asks = tuple(Touching(name) for name in touched)
+        self.was_touching: dict[str, bool] = dict.fromkeys(touched, False)
+        self.touching_now: dict[str, bool] = dict.fromkeys(touched, False)
+        self.touch_since: "dict[str, int | None]" = dict.fromkeys(touched)
 
         #: When each `since` guard fired, per state entry. Reset on every transition,
         #: because a clock started in one state saying something about a later one is
@@ -792,12 +809,20 @@ class _Loop:
             if allowed is not None and self.interrupted_for > allowed:
                 self.ended_as = ends_as
                 return True
-            # Frozen: hold clocks do not advance and no edges are derived.
+            # Frozen: hold clocks do not advance and no edges are derived, a touch hold's too.
             index = 0
             while index < len(names):
                 since = holding[names[index]]
                 if since is not None:
                     holding[names[index]] = since + 1
+                index += 1
+            touch_since = self.touch_since
+            touch_names = self.touch_names
+            index = 0
+            while index < len(touch_names):
+                since = touch_since[touch_names[index]]
+                if since is not None:
+                    touch_since[touch_names[index]] = since + 1
                 index += 1
             return False
 
@@ -831,6 +856,25 @@ class _Loop:
                 holding[name] = None
             elif holding[name] is None:
                 holding[name] = frame
+
+        # **A finger down inside each window a touch hold or its break names**, once per frame,
+        # as gaze's membership above: a hold counts frames since the finger was first down inside
+        # in this state, and a lift or a slide out restarts it (`HoldTouch`, `Untouched`).
+        touch_names = self.touch_names
+        touch_asks = self.touch_asks
+        touching_now = self.touching_now
+        touch_since = self.touch_since
+        current_name = self.current.name
+        index = 0
+        while index < len(touch_names):
+            name = touch_names[index]
+            down = world.happened(touch_asks[index], current_name, frame)
+            index += 1
+            touching_now[name] = down
+            if not down:
+                touch_since[name] = None
+            elif touch_since[name] is None:
+                touch_since[name] = frame
 
         # Arm any `since` clocks this frame, before the guards that read them, so a
         # zero-length interval fires on the frame the photodiode reports rather than
@@ -886,6 +930,14 @@ class _Loop:
                 fired = since is not None and (
                     (frame - since + 1) * frame_period >= _resolve(guard.seconds, bound)
                 )
+            elif isinstance(guard, HoldTouch):
+                # As `Hold`: the frame the finger was first down inside, in this state, counts.
+                since = touch_since[guard.window]
+                fired = since is not None and (
+                    (frame - since + 1) * frame_period >= _resolve(guard.seconds, bound)
+                )
+            elif isinstance(guard, Untouched):
+                fired = self.was_touching[guard.window] and not touching_now[guard.window]
             else:
                 fired = world.happened(guard, current.name, frame)
             if not fired:
@@ -896,7 +948,12 @@ class _Loop:
         # This frame's insides are the next frame's previous ones, and the previous frame's
         # dict is the one the next frame writes.
         self.was_inside, self.inside_now = inside_now, was_inside
+        self._touched_now()
         return False
+
+    def _touched_now(self) -> None:
+        """This frame's touches are the next frame's previous ones: the two dicts swapped."""
+        self.was_touching, self.touching_now = self.touching_now, self.was_touching
 
     def _take(self, edge, frame: int, passing: bool = False) -> bool:
         """The edge `edge`, taken on `frame`: its scored responses, its actions, and the state it
@@ -952,6 +1009,14 @@ class _Loop:
         index = 0
         while index < len(names):
             holding[names[index]] = None
+            index += 1
+        # A touch hold too: held since this state began, a finger already down counting from the
+        # state's first frame, as gaze already inside does.
+        touch_since = self.touch_since
+        touch_names = self.touch_names
+        index = 0
+        while index < len(touch_names):
+            touch_since[touch_names[index]] = None
             index += 1
         started_at = self.started_at
         clocks = self.clocks

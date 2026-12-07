@@ -23,17 +23,23 @@ kiosk is built from:
   frames, and a test moves it by hand with `clock.advance`; `clock.wall()` is its wall;
 - `tasks`, `task`, `contains`: the fixture task (`tests/fixtures/touch_task.py`) its assignments
   name, and its windows on the panel (`touch.OnPanel`) where that task's starting values place
-  them.
+  them, the dot's (`fix`) among them.
 
 **Who is at the screen**, for the panel: the animal a staff assertion names while one holds, else
 the animal the camera names, at any confidence (an unsure spell is still that animal at the
 screen); nobody for nobody, an unknown face or several faces, which touch nothing. **How it
-touches**: from the moment it is at the screen, after a reaction time of `rt_s` times a draw
-between 0.5 and 1.5, its finger goes down for `PRESS_S` (lifted early if it leaves), on the
-target's center with probability `accuracy` and the distractor's otherwise, then again after the
-next reaction time, until it leaves. Every touch is drawn when the cage is built, from
-`random.Random(seed)` in time order, and each is in `presses` with who made it, so a test can
-count; the panel itself is a plain `touch.Simulated` playing them.
+touches** (the fixture's trial since the kiosk plan's Task 13b: a held touch on the center dot,
+then go, then the answer): from the moment it is at the screen, after a reaction time of `rt_s`
+times a draw between 0.5 and 1.5, its finger goes down on the dot's center (`start`) and stays
+through the fixture's starting `fix_hold` and `target_hold` and `HOLD_MARGIN_S` more (`lift`), past
+the go; after the next reaction time it goes down for `PRESS_S` on the target's center with
+probability `accuracy` and the distractor's otherwise (`down`, `up`); then again after the next
+reaction time, until it leaves. **A press is drawn only if it ends before the animal leaves**, so
+no finger is left down. It plays open-loop, as a script: a press whose dot touch lands while the
+kiosk is between trials decides nothing, as a real animal's mistimed touch would not. Every touch
+is drawn when the cage is built, from `random.Random(seed)` in time order, and each is in
+`presses` with who made it, so a test can count; the panel itself is a plain `touch.Simulated`
+playing them.
 
 **The script.** Steps are given in any order and played in order of their times (a stable sort);
 `unsure(at, seconds)` is the camera seeing the animal at the screen below the confirmation
@@ -42,7 +48,7 @@ step, a drink or an assertion names is one of the cage's, so a misspelled one is
 than played as a stranger.
 
 **Engineering defaults, all unmeasured** (CLAUDE.md: no timing claim): the reaction time, the
-press, the unsure confidence, the horizon touches are drawn to. `THRESHOLD` is the plan's
+press, the hold's margin, the unsure confidence, the horizon touches are drawn to. `THRESHOLD` is the plan's
 confirmation threshold default (its Call 8), what an unsure spell is under.
 """
 
@@ -62,6 +68,7 @@ from wl_xcon import assignment, dio, display, identity, preflight, touch, viewpo
 from wl_xcon.actor import Actor, Box
 from wl_xcon.animals import is_id
 from wl_xcon.cli import _load_task
+from wl_xcon.task import Touched, Touching
 
 #: Where the fixture task is, as a kiosk's `--tasks` folder, and its file name, as an assignment
 #: names it.
@@ -72,8 +79,11 @@ TASK = "touch_task.py"
 THRESHOLD = 0.90
 #: An unsure spell's confidence: below `THRESHOLD`.
 UNSURE_CONFIDENCE = 0.5
-#: How long a finger stays down, seconds (engineering default, unmeasured).
+#: How long a finger stays down on its answer, seconds (engineering default, unmeasured).
 PRESS_S = 0.1
+#: How long past the fixture's two holds a finger stays on the dot, seconds, so it lifts after the
+#: go (engineering default, unmeasured: a few of the loop's frames, with room).
+HOLD_MARGIN_S = 0.1
 #: How far past the script's last step touches are drawn, seconds, where `until` is not given.
 HORIZON_S = 3600.0
 #: Who approves the cage's assignments and makes its scripted staff assertions.
@@ -162,11 +172,14 @@ class Staff:
 
 @dataclass(frozen=True, slots=True)
 class Press:
-    """One touch the cage drew: who made it, whether it was on the target, the finger down and its
-    lift."""
+    """One trial's touches the cage drew: who made them, whether the answer was on the target, the
+    finger down on the dot (`start`) and its lift there (`lift`), then the answer down and its
+    lift (`down`, `up`)."""
 
     animal: str
     hit: bool
+    start: touch.Touch
+    lift: touch.Touch
     down: touch.Touch
     up: touch.Touch
 
@@ -397,6 +410,46 @@ class Staffed(identity.Asserted):
         return super().drank(dose)
 
 
+# --- a scripted trial ---------------------------------------------------------------------------
+
+
+class Played:
+    """**A trial of the fixture played whole by a script** (`run.Scripted`'s kind, for a test that
+    names the answer rather than drawing it): the finger comes down on the dot as the trial starts
+    (`Touched("fix")` in `await_touch`), stays through both holds (`Touching("fix")` in `hold_fix`
+    and `targets`), and after the go touches `answer`'s window on the go's `at`-th frame, or
+    nothing with `answer` `None`. Keyed on the fixture's own state names (`tests/fixtures/
+    touch_task.py`); nothing else is ever touched, and gaze is nowhere."""
+
+    def __init__(self, answer: str | None, at: int = 1) -> None:
+        self.answer = answer
+        self.at = at
+        self._go = 0
+
+    def in_window(self, window: str, frame: int, eye: str = "both") -> bool:
+        return False
+
+    def began(self, state: str, frame: int) -> None:
+        if state == "go":
+            self._go = frame
+
+    def happened(self, guard, state: str, frame: int) -> bool:
+        if isinstance(guard, Touched):
+            if guard.window == "fix":
+                return state == "await_touch"
+            return (state == "go" and guard.window == self.answer
+                    and frame >= self._go + self.at - 1)
+        if isinstance(guard, Touching):
+            return guard.window == "fix" and state in ("hold_fix", "targets")
+        return False
+
+    def signal(self, frame: int) -> str:
+        return "ok"
+
+    def display(self, visible, frame: int) -> None:
+        return None
+
+
 # --- the script, resolved ------------------------------------------------------------------------
 
 
@@ -488,22 +541,27 @@ def _pixel(x_deg: float, y_deg: float) -> tuple[int, int]:
     return round(column), round(row)
 
 
-def _presses(spans, animals: Mapping[str, Animal], target: tuple[int, int],
-             distractor: tuple[int, int], rng: random.Random) -> tuple[Press, ...]:
+def _presses(spans, animals: Mapping[str, Animal], dot: tuple[int, int], held_s: float,
+             target: tuple[int, int], distractor: tuple[int, int],
+             rng: random.Random) -> tuple[Press, ...]:
     presses = []
     for start, end, who in spans:
         animal = animals[who]
         at = start
         while True:
             at += animal.rt_s * rng.uniform(0.5, 1.5)
-            if at >= end:
+            lift = at + held_s
+            answer = lift + animal.rt_s * rng.uniform(0.5, 1.5)
+            up = answer + PRESS_S
+            if up >= end:
                 break
             hit = rng.random() < animal.accuracy
             x_px, y_px = target if hit else distractor
-            lift = min(at + PRESS_S, end)
-            presses.append(Press(who, hit, touch.Touch(x_px, y_px, True, at),
-                                 touch.Touch(x_px, y_px, False, lift)))
-            at = lift
+            presses.append(Press(who, hit, touch.Touch(*dot, True, at),
+                                 touch.Touch(*dot, False, lift),
+                                 touch.Touch(x_px, y_px, True, answer),
+                                 touch.Touch(x_px, y_px, False, up)))
+            at = up
     return tuple(presses)
 
 
@@ -553,18 +611,23 @@ class Cage:
         task = _load_task(self.tasks / self.task)
         starts = {param.name: param.start for param in task.params}
         radius = starts["target_window"]
-        self.windows = {"target": (starts["target_x"], starts["target_y"], radius),
+        self.windows = {"fix": (0.0, 0.0, starts["fix_window"]),
+                        "target": (starts["target_x"], starts["target_y"], radius),
                         "distractor": (starts["distractor_x"], starts["target_y"], radius)}
         self.contains = touch.OnPanel(VIEWPORT, self.windows)
+        self.fix_px = _pixel(0.0, 0.0)
         self.target_px = _pixel(starts["target_x"], starts["target_y"])
         self.distractor_px = _pixel(starts["distractor_x"], starts["target_y"])
+        #: How long each press keeps the finger on the dot: through both holds, past the go.
+        self.held_s = starts["fix_hold"] + starts["target_hold"] + HOLD_MARGIN_S
 
         last = max([step.at for step in self.steps] + [action.at for action in self.staff] + [0.0])
         horizon = last + HORIZON_S if until is None else until
         spans = _present(self.steps, self.staff, horizon)
-        self.presses = _presses(spans, self.animals, self.target_px, self.distractor_px,
-                                random.Random(seed))
-        self.touches = tuple(t for press in self.presses for t in (press.down, press.up))
+        self.presses = _presses(spans, self.animals, self.fix_px, self.held_s, self.target_px,
+                                self.distractor_px, random.Random(seed))
+        self.touches = tuple(t for press in self.presses
+                             for t in (press.start, press.lift, press.down, press.up))
         self.panel = Panel(self.touches, self.clock, panel_stopped)
 
         self.pump = welfare.Simulated()
@@ -587,5 +650,5 @@ class Cage:
                                clock=self.clock.wall)
 
 
-__all__ = ["Animal", "Cage", "arrive", "leave", "swap", "unsure", "unknown", "several",
+__all__ = ["Animal", "Cage", "Played", "arrive", "leave", "swap", "unsure", "unknown", "several",
            "enrolling", "asserts", "assertion_ends", "enrolling_ends", "off"]

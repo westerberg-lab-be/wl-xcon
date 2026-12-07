@@ -26,7 +26,8 @@ import pytest
 from _rig import DIRECT, RIG
 from wl_xcon import dio, pointer, run, touch, viewport
 from wl_xcon.codes import Allocation
-from wl_xcon.task import REMEMBERED, After, On, Outcome, Pressed, State, Touched, Trial, Window
+from wl_xcon.task import (REMEMBERED, After, On, Outcome, Pressed, State, Touched, Touching,
+                          Trial, Window)
 from wl_xcon.touch import Absent, Evdev, OnPanel, Simulated, Touch, TouchAbsent, World
 
 #: The panel's one viewport, direct view: a kiosk's screen is seen whole.
@@ -119,9 +120,10 @@ def test_a_decided_touch_strobes_once():
     """**One word per touch a guard decided on, none while the finger rests** (§5.4): a finger
     put down inside the window and left there answers the guard on every frame it is asked and
     strobes once; lifted and put down outside, nothing; slid inside without a lift, the guard
-    decides on it then, once. A new trial's first frame (`began(..., 1)`) decides afresh, so a
-    touch that decides a trial is on the record in that trial. The card is a recorded one, its
-    word looked up by name in the allocation (`touch.response_touch`)."""
+    decides on it then, once. **A finger still resting as the next trial begins decides nothing**
+    (the PI, 2026-12-07: it "must lift and touch again"); lifted and put down again, it decides
+    afresh, on that trial's record. The card is a recorded one, its word looked up by name in the
+    allocation (`touch.response_touch`)."""
     pad, outside = _px(*PAD[:2]), _px(0.0, 0.0)
     script = ([Touch(*pad, True, 6.0), Touch(*pad, False, 16.0), Touch(*outside, True, 21.0),
                Touch(*pad, True, 26.0)])
@@ -142,14 +144,15 @@ def test_a_decided_touch_strobes_once():
     assert world.decided is script[3], "the touch decided on, with its kernel stamp"
 
     world.began("s", 1)                # the next trial, the finger still resting inside
-    assert world.happened(Touched("pad"), "s", 1)
-    assert world.happened(Touched("pad"), "s", 2)
-    assert card.codes == [STAND_IN] * 3
+    world.display({}, 1)
+    assert not world.happened(Touched("pad"), "s", 1)
+    assert not world.happened(Touched("pad"), "s", 2)
+    assert card.codes == [STAND_IN] * 2
 
     # A lift while no `Touched` guard is asked (a state waiting on a timer) still ends the
     # contact: the world looks at the panel every frame it displays.
     card = dio.Simulated()
-    clock = _Clock(1.0)
+    clock = _Clock(0.5)
     world = _world([Touch(*pad, True, 1.0), Touch(*pad, False, 4.0), Touch(*pad, True, 7.0)],
                    clock, strobe=touch.response_touch(
                        card, Allocation(task_events={STAND_IN: "RESPONSE_TOUCH"})))
@@ -341,14 +344,16 @@ def _growth(before, after) -> list:
 
 def test_happened_allocates_nothing():
     """**On the trial loop's path**: 10,000 frames of a finger resting inside the window, each
-    asking `Touched` inside and outside it and a guard the inner world answers, through the
-    display, keep nothing `touch.py` allocates: the panel's latest touch is a reference, the
-    window's test floats and `math` only."""
+    asking `Touched` inside and outside it, the loop's `Touching` and a guard the inner world
+    answers, through the display, keep nothing `touch.py` allocates: the panel's latest touch is a
+    reference, the window's test floats and `math` only. The finger comes down after the state
+    began, so `Touched` holds throughout."""
     pad = _px(*PAD[:2])
-    clock = _Clock(2.0)
+    clock = _Clock(0.5)
     world = _world([Touch(*pad, True, 1.0)], clock)
     world.began("s", 1)
-    asks = (Touched("pad"), Touched("far"), Pressed("lever"))
+    clock.t = 2.0
+    asks = (Touched("pad"), Touched("far"), Touching("pad"), Pressed("lever"))
 
     def frames(n: int) -> None:
         for frame in range(1, n + 1):

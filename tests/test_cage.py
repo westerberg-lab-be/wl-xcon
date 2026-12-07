@@ -38,7 +38,7 @@ from wl_xcon import assignment, cli, identity, run, service
 from wl_xcon.check import check_task
 from wl_xcon.cli import _load_allocation, _load_bounds, _load_task
 from wl_xcon.photometry import SRGB
-from wl_xcon.task import Outcome, Touched
+from wl_xcon.task import Outcome, P, Touched
 from wl_xcon.touch import Simulated as SimulatedPanel, World
 from wl_xcon.welfare import OUT_OF_CAGE, Deployment, Welfare
 
@@ -86,7 +86,10 @@ def test_the_cage_writes_bounds_and_assignments_as_asked(tmp_path):
 
 def test_the_touch_task_passes_its_load_time_checks_cage_side():
     """The fixture the assignments name loads and nothing in its checks refuses a training session
-    cage-side; it chooses by touch, between the two windows the cage's panel aims at."""
+    cage-side; it chooses by touch, between the two windows the cage's panel aims at. **Its trial
+    is the PI's of 2026-12-07** (the kiosk plan's Task 13b): a new touch on the dot starts it, a
+    held touch through `fix_hold` and, the target and the distractor shown, `target_hold`, a lift
+    or a slide off before go a fixation break; the go dims the dot; then a touch answers."""
     path = _cage.FIXTURES / _cage.TASK
     task = _load_task(path)
     findings = check_task(task, _load_allocation(Path("tasks/allocation.py")), geometry=DIRECT,
@@ -94,12 +97,30 @@ def test_the_touch_task_passes_its_load_time_checks_cage_side():
     assert [f.code for f in findings if f.refuses("training")] == []
     assert task.choice.by == "touch"
     assert set(task.choice.objects) == {"target", "distractor"}
-    (choose,) = task.structures["touch"].states
-    edges = {(type(edge.guard).__name__, getattr(edge.guard, "window", None)):
-             (edge.to, [type(action).__name__ for action in edge.do]) for edge in choose.go}
-    assert edges == {("Touched", "target"): (Outcome.CORRECT, ["Reward"]),
-                     ("Touched", "distractor"): (Outcome.WRONG_TARGET, []),
-                     ("After", None): (Outcome.NO_RESPONSE, [])}
+    structure = task.structures["touch"]
+    edges = {state.name: {(type(edge.guard).__name__, getattr(edge.guard, "window", None)):
+                          (edge.to, [type(action).__name__ for action in edge.do])
+                          for edge in state.go} for state in structure.states}
+    assert structure.start == "await_touch"
+    assert edges == {
+        "await_touch": {("Touched", "fix"): ("hold_fix", []),
+                        ("After", None): (Outcome.NO_FIXATION, [])},
+        "hold_fix": {("HoldTouch", "fix"): ("targets", []),
+                     ("Untouched", "fix"): (Outcome.FIXATION_BREAK, []),
+                     ("After", None): (Outcome.NO_FIXATION, [])},
+        "targets": {("HoldTouch", "fix"): ("go", ["Update"]),
+                    ("Untouched", "fix"): (Outcome.FIXATION_BREAK, []),
+                    ("After", None): (Outcome.NO_FIXATION, [])},
+        "go": {("Touched", "target"): (Outcome.CORRECT, ["Reward"]),
+               ("Touched", "distractor"): (Outcome.WRONG_TARGET, []),
+               ("After", None): (Outcome.NO_RESPONSE, [])}}
+    assert [state.go[0].guard.seconds for state in structure.states[1:3]] == [
+        P("fix_hold"), P("target_hold")]
+    starts = {param.name: param.start for param in structure.params}
+    assert {name: starts[name] for name in ("fix_size", "fix_window", "fix_hold", "target_hold",
+                                            "go_luminance", "response_deadline")} == {
+        "fix_size": 3.0, "fix_window": 2.5, "fix_hold": 0.3, "target_hold": 0.3,
+        "go_luminance": 0.0, "response_deadline": 3.0}
 
 
 def test_a_cage_refuses_an_animal_it_does_not_hold(tmp_path):
@@ -145,7 +166,9 @@ def test_the_panel_touches_for_the_confirmed_animal_at_its_accuracy(tmp_path):
     cage's display a refresh at a time. ab01 (0.9) is there 0-200 s, cd02 (0.25) 300-500 s, an
     unsure spell in it; between, an unknown face, several faces and nobody touch nothing, nor does
     anyone after 500 s. Each animal's share of contacts on the target is its accuracy (to 4
-    standard errors at about 280 touches each), and every contact is a press the cage drew."""
+    standard errors at about 100 answers each: since the kiosk plan's Task 13b each press holds the
+    dot through the fixture's two holds before it answers), and every contact is a press the cage
+    drew."""
     cage = Cage(tmp_path, [Animal("ab01", accuracy=0.9), Animal("cd02", accuracy=0.25)],
                 [arrive(0.0, "ab01"), unknown(200.0), several(230.0), leave(260.0),
                  arrive(300.0, "cd02"), unsure(400.0, 5.0), leave(500.0)], seed=3)
@@ -158,9 +181,9 @@ def test_the_panel_touches_for_the_confirmed_animal_at_its_accuracy(tmp_path):
 
     count_a, share_a = share(0.0, 200.0)
     count_b, share_b = share(300.0, 500.0)
-    assert count_a > 200 and count_b > 200
-    assert abs(share_a - 0.9) < 0.07
-    assert abs(share_b - 0.25) < 0.10
+    assert count_a > 80 and count_b > 80
+    assert abs(share_a - 0.9) < 4 * (0.9 * 0.1 / count_a) ** 0.5
+    assert abs(share_b - 0.25) < 4 * (0.25 * 0.75 / count_b) ** 0.5
     assert share(200.0, 300.0)[0] == 0 and share(500.0, 520.0)[0] == 0
     assert share(400.0, 405.0)[0] > 0, "an unsure spell is still the animal at the screen"
     assert len(contacts) == len(cage.presses)
@@ -168,8 +191,12 @@ def test_the_panel_touches_for_the_confirmed_animal_at_its_accuracy(tmp_path):
         ["ab01"] * count_a + ["cd02"] * count_b)
     assert all(cage.contains("target" if press.hit else "distractor", press.down.x_px,
                              press.down.y_px) for press in cage.presses)
-    first = cage.presses[0].down.at
-    assert 0.5 * 0.6 <= first <= 1.5 * 0.6, "the first touch comes a reaction time after arrival"
+    first = cage.presses[0].start
+    assert 0.5 * 0.6 <= first.at <= 1.5 * 0.6, "the first touch comes a reaction time after arrival"
+    assert cage.contains("fix", first.x_px, first.y_px), "on the center dot"
+    assert all(press.lift.at - press.start.at == pytest.approx(cage.held_s)
+               and press.start.at < press.lift.at < press.down.at < press.up.at
+               for press in cage.presses), "each holds the dot, lifts, then answers"
 
 
 def test_the_display_paces_the_cage_clock(tmp_path):

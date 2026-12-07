@@ -688,6 +688,52 @@ class Released(Guard):
 
 @dataclass(frozen=True, slots=True)
 class Touched(Guard):
+    """**A new touch inside a window**: a finger came down inside it **after this state began**
+    (the PI, 2026-12-07: "touch starts the trial", and a finger already resting on the dot "must
+    lift and touch again"). A finger down from before -- resting on the screen as a trial starts,
+    or still on the fixation dot as the go state begins -- must lift and touch again before it
+    counts, so a held finger never decides trial after trial. The touch analogue of `Entered`.
+
+    **An edge the touch world follows** (`touch.World`, the demo's `pointer.Pointing`): it sees
+    the panel each frame, and a contact counts once the world has seen the panel up since the
+    state began (or the state began with no finger down). Never by comparing a touch's stamp with
+    the trial's clock, which are not one clock (a demo's panel stamps `time.monotonic`, a trial is
+    paced on `time.perf_counter`). A lift and a new touch inside one frame are one contact."""
+
+    window: str
+
+
+@dataclass(frozen=True, slots=True)
+class HoldTouch(Guard):
+    """**A finger kept down inside a window for a duration**: gaze's `Hold`, by touch (the PI,
+    2026-12-07: the animal "must continue to touch the fixation dot until they make their response
+    to the target"). The trial loop derives it as it derives `Hold`, from whether a finger is down
+    inside the window on each frame (`Touching`): continuously since the state began, its first
+    frame counting, and **restarted by a lift or a slide out of the window** -- which `Untouched`
+    sees, as `Exited` sees gaze leave. Imperative, as `Hold` is."""
+
+    window: str
+    seconds: "float | P"
+
+
+@dataclass(frozen=True, slots=True)
+class Untouched(Guard):
+    """**The finger left a window it was down inside**: lifted, or slid out of it, on this frame
+    -- the touch analogue of `Exited`, and how a task says a touch hold broke (the PI, 2026-12-07:
+    lifting before the dot dims is a break, as leaving fixation before go is on the eye rig). A
+    finger not inside as the state begins has left nothing. The loop derives it from `Touching`,
+    as it derives `Exited` from gaze's membership."""
+
+    window: str
+
+
+@dataclass(frozen=True, slots=True)
+class Touching(Guard):
+    """**The loop's question, never a task's**: is a finger down inside `window` now, whenever it
+    came down? What `HoldTouch` and `Untouched` are derived from (`run._Loop`), asked of the touch
+    world every frame as gaze's membership is (`World.in_window`), and never strobed. The checks
+    refuse it in a task (`touch-membership`)."""
+
     window: str
 
 

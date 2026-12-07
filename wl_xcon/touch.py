@@ -34,7 +34,8 @@ axis range is not its display's needs its range mapped (`EVIOCGABS`), which wait
 (that note's own scope; XC-631).
 
 **The world.** `World(panel, contains, inner, *, strobe)` is a `run.World` whose
-`happened(Touched(window), ...)` is "the panel is down inside `window`", where `contains(window,
+`happened(Touched(window), ...)` is "the panel is down inside `window`, in a contact begun since
+the state began", where `contains(window,
 x_px, y_px)` is the drawer's own map of the window at its place (`OnPanel`: the touch's own pixel
 taken through `D · tan` per axis to a direction, and the window's true visual angle at its own
 location, as `gaze.Tracked.in_window` judges gaze, never a mean pixels-per-degree); every other
@@ -44,7 +45,18 @@ touch a guard decides on strobes `RESPONSE_TOUCH`"): `strobe()` is called the fi
 it slides; a contact is over once the world sees the panel up (it looks every frame, in
 `display`), and each trial's first frame (`began(..., 1)`) starts afresh, so a touch that
 decides a trial is on that trial's record even if the finger rested since the last one. A lift
-and a new touch inside one frame are seen as one contact. **`strobe` has no default**: a world
+and a new touch inside one frame are seen as one contact. **A finger down as a state begins
+counts for nothing there until it lifts and touches again** (the PI, 2026-12-07, of a finger
+resting on the center as the dot appears: it "must lift and touch again"; the kiosk plan's Task
+13b): `began` notes whether the panel is down, `display` that it went up, and `Touched` asks for
+the lift -- an edge kept from the panel frame by frame, never `Touch.at` compared with the trial's
+clock, whose time is not the panel's. So a finger held on the center dot through the go and slid
+onto the target answers nothing; lifted and put down there, it answers. **`Touching(window)`** is
+the panel down inside the window, whenever that contact began, never strobed: the trial loop's own
+question, from which it derives a touch hold (`task.HoldTouch`) and its break (`task.Untouched`)
+as it derives `Hold` and `Exited` from gaze. **`width_mm`** is a stimulus's narrower span on the
+panel at its own place, for the warning of a dot no wider than a finger (`FINGER_MM`, a
+placeholder; `preflight.finger`). **`strobe` has no default**: a world
 that dropped the code would leave touches with no route to the recording clock (S2 §5.1, "Touch
 has no hardware line"), so a world is never built without one.
 
@@ -79,7 +91,7 @@ from pathlib import Path
 from typing import Protocol
 
 from wl_xcon.geometry import separation_deg
-from wl_xcon.task import Guard, Touched
+from wl_xcon.task import Guard, Touched, Touching
 
 #: Event types and codes, from `include/uapi/linux/input-event-codes.h` (the module docstring).
 EV_SYN = 0x00
@@ -338,6 +350,31 @@ class OnPanel:
         return separation_deg(x_deg, y_deg, placed[0], placed[1]) <= placed[2]
 
 
+#: **How wide a finger is on the panel, in mm: an engineering placeholder, not a measurement**
+#: (the kiosk plan's Task 13b; the PI, 2026-12-07: "the size of the fixation dot should be larger
+#: than the finger, so the animal can see it disappear"). A kiosk's console setting
+#: (`kiosk.Settings.finger_mm`) starts here. Chosen wide, so a dot it passes is likely wider than
+#: an adult macaque's fingertip; **the lab should measure its animals'** and set it.
+FINGER_MM = 15.0
+
+
+def width_mm(x_deg: float, y_deg: float, size_deg: float, distance_cm: float) -> float:
+    """**How wide a disc of `size_deg` degrees of true visual angle drawn at `(x_deg, y_deg)` is on
+    the panel, in mm, at its narrowest**: its reach either side of its center on each axis
+    (`geometry.circle_extent_deg`), each end taken forward through `D · tan` to the panel
+    (`viewport`'s map), the narrower of the two spans. Forward-calculated at the disc's own place,
+    never through a mean pixels-per-degree (the PI, 2026-10-19). Between trials only."""
+    from wl_xcon.geometry import circle_extent_deg
+
+    half_x, half_y = circle_extent_deg(x_deg, y_deg, size_deg / 2.0)
+
+    def span(center: float, half: float) -> float:
+        low, high = math.radians(center - half), math.radians(center + half)
+        return distance_cm * (math.tan(high) - math.tan(low)) * 10.0
+
+    return min(span(x_deg, half_x), span(y_deg, half_y))
+
+
 def response_touch(card, allocation) -> Callable[[], None]:
     """**A kiosk's strobe**: `card.emit` of the code `allocation` gives `RESPONSE_TOUCH`, looked up
     once, here, so a strobe on a trial's frame builds nothing. **Refuses while the allocation gives
@@ -361,7 +398,9 @@ def response_touch(card, allocation) -> Callable[[], None]:
 
 class World:
     """**Touch as a world** (the module docstring): `Touched(window)` from `panel` through
-    `contains`, one `strobe()` per contact a guard decided on; everything else `inner`'s."""
+    `contains`, for a contact begun since its state began; `Touching(window)`, the trial loop's
+    question for a touch hold; one `strobe()` per contact a guard decided on; everything else
+    `inner`'s."""
 
     def __init__(self, panel: Panel, contains: Callable[[str, int, int], bool], inner, *,
                  strobe: Callable[[], None]) -> None:
@@ -373,6 +412,11 @@ class World:
         # up on a frame (`display`, which the loop calls every frame before its guards) and by a
         # trial's first frame, cleared by the strobe.
         self._undecided = True
+        # **Whether a contact down now began since the state began** (the PI, 2026-12-07: a
+        # resting finger "must lift and touch again"): cleared by a state beginning with the
+        # panel down (`began`), set by the panel seen up on a frame (`display`). A world never
+        # told of a state takes any contact as new.
+        self._lifted = True
         #: **The touch the last strobe was for**, a reference to the panel's own, with its kernel
         #: stamp (`at`): what a record writes to place that touch on the recording's clock. `None`
         #: before any. Nothing writes it yet (XC-632).
@@ -383,13 +427,19 @@ class World:
 
     def happened(self, guard: Guard, state: str, frame: int) -> bool:
         """**On the trial loop's path**: a reference read from the panel, the window's test, and
-        at most one strobe. Builds nothing."""
-        if not isinstance(guard, Touched):
+        at most one strobe. Builds nothing. `Touched` only for a contact begun since the state
+        began (`_lifted`); `Touching` for any finger down inside, never strobed."""
+        touching = isinstance(guard, Touching)
+        if not touching and not isinstance(guard, Touched):
             return self.inner.happened(guard, state, frame)
         touch = self.panel.latest()
         if touch is None or not touch.down:
             return False
         if not self.contains(guard.window, touch.x_px, touch.y_px):
+            return False
+        if touching:
+            return True
+        if not self._lifted:
             return False
         if self._undecided:
             self._undecided = False
@@ -398,8 +448,12 @@ class World:
         return True
 
     def began(self, state: str, frame: int) -> None:
+        """A state began: a finger down now was down before it, so a `Touched` of it waits for a
+        lift and a new touch; with the panel up, the next touch is new."""
         if frame == 1:
             self._undecided = True
+        touch = self.panel.latest()
+        self._lifted = touch is None or not touch.down
         self.inner.began(state, frame)
 
     def signal(self, frame: int) -> str:
@@ -412,3 +466,4 @@ class World:
         touch = self.panel.latest()
         if touch is None or not touch.down:
             self._undecided = True
+            self._lifted = True

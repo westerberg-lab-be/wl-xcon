@@ -305,6 +305,7 @@ DEFAULTS = {
     "Guard": {},
     "Hide": {"stimulus": REQUIRED},
     "Hold": {"window": REQUIRED, "seconds": REQUIRED},
+    "HoldTouch": {"window": REQUIRED, "seconds": REQUIRED},
     "Listed": {"values": REQUIRED, "in_order": False, "repeat": None},
     # `radius` was required until the console settings build's Task 6 (2026-11-18), which gave it
     # `None` beside the new `scale`, exactly one declared (refused as built): no task written
@@ -428,6 +429,7 @@ DEFAULTS = {
     },
     "Tolerances": {"blink": 0.0, "tracker_lost": 0.05},
     "Touched": {"window": REQUIRED},
+    "Touching": {"window": REQUIRED},
     "Trial": {
         "start": REQUIRED,
         "states": REQUIRED,
@@ -448,6 +450,7 @@ DEFAULTS = {
         "mean": REQUIRED, "sd": REQUIRED, "low": None, "high": None, "repeat": None,
     },
     "Uniform": {"low": REQUIRED, "high": REQUIRED, "repeat": None},
+    "Untouched": {"window": REQUIRED},
     "Update": {
         "stimulus": REQUIRED,
         "at": {"class": "Unchanged", "fields": {}},

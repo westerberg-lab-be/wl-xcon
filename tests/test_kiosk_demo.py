@@ -44,8 +44,9 @@ TASK = "touch_task.py"
 ANIMALS = ("ab01", "cd02")
 DEMO = "demo-20270114-1200"
 BY = Box("jake")
-#: The fixture task's target, where its starting values place it.
+#: The fixture task's target and its center dot, where its starting values place them.
 TARGET = (8.0, 0.0)
+DOT = (0.0, 0.0)
 VP = viewport.viewports(RIG, DIRECT)[0]
 
 
@@ -151,6 +152,20 @@ def _open(service, page) -> None:
     assert service.kiosk is not None and service.kiosk.session_id == DEMO, service.refusals
 
 
+def _plays(page: _Page, aim, *, after: float = 0.05) -> None:
+    """**One trial of the fixture played as a hand plays it** (its held-dot trial, the kiosk plan's
+    Task 13b), its reports timed from the demo's clock now: the button down on the dot `after`
+    seconds on, held there with a report every 0.1 s, as a page sends them, through both holds
+    (0.3 s each) and the go, let go at 0.9 s, and down on `aim` from 1.0 s to 1.2 s."""
+    t = page.pace.t + after
+    for k in range(9):
+        page.point(*DOT, at=t + 0.1 * k, button=True)
+    page.point(*DOT, at=t + 0.9)
+    page.point(*aim, at=t + 1.0, button=True)
+    page.point(*aim, at=t + 1.1, button=True)
+    page.point(*aim, at=t + 1.2)
+
+
 def _log(root: Path) -> list[dict]:
     return [json.loads(line)
             for line in (root / DEMO / "kiosk" / "session.jsonl").read_text().splitlines()]
@@ -165,19 +180,17 @@ def _trials(root: Path, animal: str) -> list[dict]:
 
 def test_a_demo_kiosk_runs_two_animals_by_key(tmp_path):
     """Key 1 says `ab01` is at the screen, between trials: its lane opens from its demo assignment
-    and its trials run, the mouse button down on the target its finger, `correct`, its own folder
-    holding them. Key 2, between trials, says `cd02`: its own lane, its own trials. Each confirmed
-    animal is a `seen` row, the camera the keys."""
+    and its trial runs, the mouse button its finger, held on the dot through the go and then down
+    on the target, `correct`, its own folder holding it. Key 2, between trials, says `cd02`: its
+    own lane, its own trial. Each confirmed animal is a `seen` row, the camera the keys."""
     service, page, root = _kiosk(tmp_path)
     _open(service, page)
 
     page.point(0.0, 0.0, key=1)
-    service.step()
-    page.point(*TARGET, button=True)
+    _plays(page, TARGET)
     service.step()
     page.point(0.0, 0.0, key=2)
-    service.step()
-    page.point(*TARGET, button=True)
+    _plays(page, TARGET)
     service.step()
 
     first, second = _trials(root, "ab01"), _trials(root, "cd02")
@@ -190,6 +203,36 @@ def test_a_demo_kiosk_runs_two_animals_by_key(tmp_path):
     seen = [row["animal"] for row in rows if row["kind"] == "seen" and row["seen"] == "confirmed"]
     assert seen == list(ANIMALS)
     assert sorted(path.name for path in (root / DEMO).iterdir()) == ["ab01", "cd02", "kiosk"]
+
+
+@pytest.mark.parametrize("where", ["dot", "target"])
+def test_a_held_click_in_the_demo_runs_one_trial_not_many(tmp_path, where):
+    """**The button held down, never let go, for 20 s of the demo's clock** (the PI, 2026-12-07: a
+    finger resting must lift and touch again). Held on the dot, it starts one trial, which runs
+    through its holds and its go to `no_response` -- the finger never lifted to answer -- and every
+    trial after it waits on a new touch the held button never makes, `no_fixation`. Held on the
+    target, it starts none. Nothing is paid."""
+    service, page, root = _kiosk(tmp_path)
+    _open(service, page)
+    page.point(0.0, 0.0, key=1)
+    service.step()
+    begun = page.pace.t
+    aim = DOT if where == "dot" else TARGET
+    for k in range(200):
+        page.point(*aim, at=begun + 0.05 + 0.1 * k, button=True)
+
+    while page.pace.t < begun + 20.0:
+        service.step()
+
+    outcomes = [row["outcome"] for row in _trials(root, "ab01")]
+    # The first trial, run as key 1 was pressed, ended before the button went down.
+    first, held = outcomes[0], outcomes[1:]
+    assert first == "no_fixation" and len(held) >= 3, outcomes
+    if where == "dot":
+        assert held == ["no_response"] + ["no_fixation"] * (len(held) - 1), outcomes
+    else:
+        assert held == ["no_fixation"] * len(held), outcomes
+    assert not [row for row in _log(root) if row["kind"] == "charged"], "a held click was paid"
 
 
 def test_the_mouse_touches_as_the_panel_does():
@@ -369,8 +412,7 @@ def test_a_fault_mid_trial_leaves_the_keys_working(tmp_path, monkeypatch):
     assert any(row["kind"] == "fault" for row in _log(root))
 
     page.point(0.0, 0.0, key=2)
-    service.step()
-    page.point(*TARGET, button=True)
+    _plays(page, TARGET)
     service.step()
 
     assert "cd02" in service.kiosk.lanes
@@ -395,6 +437,35 @@ def test_a_demo_kiosks_inputs_item_names_its_keys_and_refuses_a_task_waiting_on_
     assert waiting.result == "fail" and "(bar)" in waiting.said, waiting
 
 
+@pytest.mark.parametrize("inputs", ["none", "one"])
+def test_a_demo_kiosks_lane_asks_its_inputs_item(tmp_path, monkeypatch, inputs):
+    """The Task 13 re-review's N1: **a demo kiosk's lane asks "demo inputs" at its own pre-flight**
+    (`Service._preflight`), not only `wlx demo --kiosk`'s check as it starts, so an assignment
+    changed while the demo runs is held to it too. The fixture passes, its start record saying the
+    keys are its animals; a task the item fails (one waiting on an input, here the item's answer
+    for one) opens no lane: `lane_refused`, and no trial."""
+    from wl_xcon import preflight
+
+    if inputs == "one":
+        monkeypatch.setattr(preflight, "demo_inputs", lambda task, animals=(): preflight
+                            .PreflightItem(preflight.DEMO_INPUTS, preflight.FAIL,
+                                           "the task waits on an input (bar)"))
+    service, page, root = _kiosk(tmp_path)
+    _open(service, page)
+    page.point(0.0, 0.0, key=1)
+    service.step()
+
+    if inputs == "one":
+        assert "ab01" not in service.kiosk.lanes and _trials(root, "ab01") == []
+        (refused,) = [row for row in _log(root) if row["kind"] == "lane_refused"]
+        assert refused["animal"] == "ab01" and "bar" in json.dumps(refused), refused
+        return
+    runs = root / DEMO / "ab01" / "xcon" / "runs.jsonl"
+    (start,) = [json.loads(line) for line in runs.read_text().splitlines()][:1]
+    (item,) = [row for row in start["preflight"] if row["name"] == preflight.DEMO_INPUTS]
+    assert item["result"] == "pass" and "1 ab01, 2 cd02" in item["said"], item
+
+
 # --- `wlx demo --kiosk`, as a person runs it --------------------------------------------------------
 
 _KIOSK_OPENED = re.compile(r"^wlx demo: demo kiosk (demo-\d{8}-\d{6}) opened for ab01, cd02, as ")
@@ -405,7 +476,9 @@ def test_wlx_demo_kiosk_opens_runs_a_lane_and_ends_at_ctrl_c(wlx, tmp_path, zmq_
     process with its two children. Its kiosk opens (`_Demo.open_kiosk`, on the service its
     `--demo-kiosk` arguments made), its checks print what its keys are, and its page's pointer,
     posted to its `wlx serve` as the box's page posts it, plays it: key 1 opens ab01's lane, and the
-    button down on the target scores a trial `correct`. Ctrl-C ends it (`_Demo.end`'s kiosk
+    button held on the dot through the go, let go and put down on the target scores a trial
+    `correct` (the fixture's held-dot trial since the kiosk plan's Task 13b; played in a loop of
+    2 s, each a press on the dot, a lift and the target, until one lands in a trial). Ctrl-C ends it (`_Demo.end`'s kiosk
     branch): the kiosk closed, both children stopped, its folder deleted and `--keep`'s copy
     holding the session log from `opened` to `closed`."""
     kept = tmp_path / "kept"
@@ -424,24 +497,27 @@ def test_wlx_demo_kiosk_opens_runs_a_lane_and_ends_at_ctrl_c(wlx, tmp_path, zmq_
     presses, seq, aim, button, answers = [0] * pointer.KEYS, 0, (0.0, 0.0), False, []
     trials: list[dict] = []
     deadline, due = time.monotonic() + PATIENCE_S, time.monotonic()
+    cycle = None
     while not any(row.get("outcome") == "correct" for row in trials):
         assert time.monotonic() < deadline, ("no trial scored correct", answers, demo.said())
         if time.monotonic() >= due:
             seq += 1
             if seq == 3:
                 presses[0] = 1  # key 1: ab01 is at the screen
+                cycle = time.monotonic() + 0.3
+            if cycle is not None:
+                # The dot held 1.0 s, through both holds and the go; let go; the target 0.3 s.
+                into = (time.monotonic() - cycle) % 2.0
+                aim, button = ((DOT, True) if into < 1.0 else (DOT, False) if into < 1.2
+                               else (TARGET, True) if into < 1.5 else (DOT, False))
             answers.append(_post_gaze(port, {
                 "page": "scripted", "seq": seq, "x": aim[0], "y": aim[1], "over": True,
                 "b": False, "button": button, "held": 0, "presses": presses}))
             due = time.monotonic() + 0.1
         try:
-            frame = screens.receive()
+            screens.receive()
         except TimeoutError:
-            frame = None
-        if isinstance(frame, link.Drawn):
-            found = [w for w in frame.windows if w.name == "target"]
-            if found:
-                aim, button = (found[0].x_deg, found[0].y_deg), True
+            pass
         made = list(folder.glob(f"**/{session}/ab01/xcon/trials.jsonl"))
         if made:
             trials = [json.loads(line) for line in made[0].read_text().splitlines()]

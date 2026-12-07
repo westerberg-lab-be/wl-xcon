@@ -58,8 +58,10 @@ release between two frames is seen once.
 they first name them; a task naming more is refused (`TooManyInputs`), naming those past it.
 `Pressed` and `Response` fire on a key's down edge, `Released` on its up edge, `FeatureAbove` holds
 while its key is held and `ChairStill` while its key is not, `Touched(window)` while the mouse
-button is down with the pointer in the window (the mouse is both the eye and the hand), and
-`Onscreen` on the first frame after the display changed, as a light sensor would see it.
+button is down with the pointer in the window (the mouse is both the eye and the hand) on a press
+begun since the state began (a button held from before must be let go and pressed again: the PI,
+2026-12-07, as `touch.World` keeps it), `Touching(window)`, a touch hold's question, on any press,
+and `Onscreen` on the first frame after the display changed, as a light sensor would see it.
 
 **Real time** (§3.5): `Pace` waits each frame until its moment on `time.perf_counter`, in
 `Pointing.display`, where a rig's display blocks on its flip; a frame already late runs at once and
@@ -133,6 +135,8 @@ from wl_xcon.task import (
     _value,
     position_of,
 )
+# `task.Touching`, the loop's guard, by another name: `Touching` below is this module's inner world.
+from wl_xcon.task import Touching as _TouchHeld
 
 #: **A pointer report** (the module docstring): the sequence number, x and y in degrees, the flags,
 #: the keys held, and each of the `KEYS` keys' running press count modulo 65536. 41 bytes,
@@ -919,6 +923,12 @@ class Pointing(Tracked):
         self._names: list = []
         self._stimuli: list = []
         self._onscreen = 0
+        #: Whether the button has been seen up since the state began (`Touched`'s edge, as
+        #: `touch.World` keeps it: the PI, 2026-12-07, a resting finger must lift and touch again),
+        #: followed only in a trial that waits on a touch (`_touches`).
+        self._lifted = True
+        self._touches = any(isinstance(edge.guard, Touched)
+                            for state in trial.states for edge in state.go)
 
     def display(self, visible, frame: int) -> None:
         """**The frame**: paced first (`Pace.start` on the trial's first frame, `wait` on every
@@ -932,6 +942,8 @@ class Pointing(Tracked):
         else:
             self.pace.wait(frame)
         Tracked.display(self, visible, frame)
+        if self._touches and not self.source.button:
+            self._lifted = True
         self._frame = frame
         changed = self._changed(visible)
         if changed:
@@ -957,9 +969,10 @@ class Pointing(Tracked):
     def happened(self, guard: Guard, state: str, frame: int) -> bool:
         """`Pressed` and `Response` on their key's down edge, `Released` on its up edge,
         `FeatureAbove` while its key is held, `ChairStill` while its key is not, `Touched(window)`
-        while the mouse button is down with the pointer in the window, `Onscreen` on the first frame
-        after the display changed; every other guard `Tracked.happened`'s. **On the trial loop's
-        path**, so nothing is built."""
+        while the mouse button is down with the pointer in the window on a press begun since the
+        state began, `Touching(window)` on any press, `Onscreen` on the first frame after the
+        display changed; every other guard `Tracked.happened`'s. **On the trial loop's path**, so
+        nothing is built."""
         source = self.source
         if isinstance(guard, Pressed):
             return source.went_down(self._devices[guard.device])
@@ -972,10 +985,19 @@ class Pointing(Tracked):
         if isinstance(guard, ChairStill):
             return not source.held(self._chair)
         if isinstance(guard, Touched):
+            return self._lifted and source.button and self._touching(guard.window, frame)
+        if isinstance(guard, _TouchHeld):
             return source.button and self._touching(guard.window, frame)
         if isinstance(guard, Onscreen):
             return frame == self._onscreen
         return Tracked.happened(self, guard, state, frame)
+
+    def began(self, state: str, frame: int) -> None:
+        """`Tracked.began`, and the button held now is a touch from before the state: `Touched`
+        waits for it to lift and come down again."""
+        if self._touches:
+            self._lifted = not self.source.button
+        Tracked.began(self, state, frame)
 
     def _touching(self, window: str, frame: int) -> bool:
         """Whether the pointer is in `window`, an array's alias at any of its objects, as
@@ -1197,7 +1219,9 @@ def _touch_world():
 def placed_windows(trial: Trial, values: dict) -> dict:
     """**Each window a trial declares, where its values place it**: name to its center `(x, y)` and
     radius, degrees, as `touch.OnPanel` takes them; read between trials. An array's object windows
-    are not among them (the demo kiosk's fixture names none)."""
+    are among them, each where the array's last `Show` puts it (`expand_windows`). **Not yet, until
+    XC-649**: `expand_windows`' aliases are dropped, so a touch on an alias scores as no response,
+    and a window an `Update` moves is judged where it began."""
     from wl_xcon.task import expand_windows
 
     declared, _ = expand_windows(trial, values)

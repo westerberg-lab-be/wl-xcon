@@ -35,7 +35,6 @@ from wl_xcon.cli import _load_allocation
 from wl_xcon.link import CommandRefused, EndSession, Idle, OpenSession, Telemetry
 from wl_xcon.run import Scripted
 from wl_xcon.service import Service
-from wl_xcon.task import Touched
 
 FIRST, SECOND = _sync.number(1), _sync.number(2)
 #: A test-only number for RESPONSE_TOUCH, which no allocation here gives (`codes.UNNUMBERED`): the
@@ -448,19 +447,27 @@ def test_a_step_idles_the_display_and_logs_each_change_of_who_is_confirmed(tmp_p
     and the session log gets a `seen` row each time the confirmed animal changes, never one per
     boundary; the first boundary's included. Each animal's first confirmation opens its lane (the
     kiosk plan's Task 8; `tests/test_kiosk_lanes.py`), and its return opens none again. Each lane's
-    trial, which a boundary runs since the kiosk plan's Task 10, ends on its first frame here, so the
-    boundaries come as often as the spells change."""
+    trial, which a boundary runs since the kiosk plan's Task 10, ends within its first few frames
+    here -- the dot touched at once, its two holds set to 0 s, the distractor touched at the go --
+    so the boundaries come as often as the spells change."""
+    from wl_xcon import assignment
+
     cage = _cage.Cage(tmp_path, [_cage.Animal(animal) for animal in ENROLLED],
                       [_cage.arrive(0.05, "ab01"), _cage.unsure(0.10, 0.05),
                        _cage.swap(0.20, "cd02"), _cage.leave(0.30), _cage.unknown(0.35),
                        _cage.several(0.38)])
+    for animal in ENROLLED:
+        assignment.propose(cage.subjects, animal, {"values": {"fix_hold": 0.0, "target_hold": 0.0}},
+                           _cage.STAFF, clock=cage.clock.wall)
+        assignment.approve(cage.subjects, animal, _cage.ACKNOWLEDGED, _cage.STAFF,
+                           clock=cage.clock.wall)
     service = _service(cage)
     _step(service, _kiosk_open())
     parts = service.kiosk.parts
 
     def session(*args, **kwargs):
         built = parts.session(*args, **kwargs)
-        built.world = lambda trial, values, index: Scripted({Touched("distractor"): 1})
+        built.world = lambda trial, values, index: _cage.Played("distractor")
         return built
 
     service.kiosk.lanes_from(dataclasses.replace(parts, session=session))

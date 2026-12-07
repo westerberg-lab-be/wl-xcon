@@ -1851,7 +1851,9 @@ class Service:
                                         frozenset(block.roster))
                 settings = _kiosk.Settings(threshold=block.threshold, grace_s=block.grace_s,
                                            frames=block.frames, frame_bytes=block.frame_bytes,
-                                           manual_doses=block.manual_doses)
+                                           manual_doses=block.manual_doses,
+                                           **({} if block.finger_mm is None
+                                              else {"finger_mm": block.finger_mm}))
             except ValueError as wrong:
                 refused = _sentence_or(wrong, "the kiosk's group or settings cannot be")
         if refused is None:
@@ -2746,9 +2748,13 @@ class Service:
         **In a demo** (demo mode §3.4, §3.7): the eye tracker's item names the mouse on its demo
         page as the session's gaze, still an unknown (`preflight.unmeasured`), and one more item
         fails a task waiting on more inputs than a demo has keys, naming them
-        (`preflight.demo_inputs`)."""
+        (`preflight.demo_inputs`). **A demo kiosk's lane asks that item too** (the Task 13
+        re-review's N1): its session carries no demo record, the kiosk's open being the demo's, so
+        it is known by playing the page's mouse (`pointer_source`), and its item names the number
+        keys as its animals and fails a task waiting on any input."""
         settings = Path(session.spec.subject_settings) if session.spec.subject_settings else None
         demo = session.spec.demo is not None
+        demo_lane = session.spec.lane is not None and self.pointer_source is not None
         owed: list = []
         try:
             item, loaded, findings = _preflight.task(
@@ -2784,6 +2790,16 @@ class Service:
             loaded, values, plan, self.allocation, session.spec.geometry,
             session.spec.calibration, session.spec.deployment,
             frame_period=session.spec.frame_period) if finding not in findings]
+        # **A kiosk lane's held dot no wider than a finger** (the kiosk plan's Task 13b; the PI,
+        # 2026-12-07): a warning of the run's, at its starting values, against the kiosk's own
+        # finger width, asked with its others; a fault here leaves it unsaid, as `in_reach`'s.
+        if self.kiosk is not None and session.spec.lane is not None and loaded is not None:
+            try:
+                reached = reached + _preflight.finger(
+                    loaded, _preflight.starting(loaded, values),
+                    session.spec.geometry.viewing_distance_cm, self.kiosk.settings.finger_mm)
+            except Exception:  # noqa: BLE001 -- see above
+                pass
 
         def warned():
             try:
@@ -2839,7 +2855,7 @@ class Service:
                 *(_contained((_preflight.DEMO_INPUTS,), lambda: _preflight.demo_inputs(
                     loaded, getattr(self.identity, "animals", ())
                     if self.pointer_source is not None else ()))
-                  if demo else ()),
+                  if demo or demo_lane else ()),
             ),
             plan=plan,
             plans=() if loaded is None else tuple(loaded.plans),

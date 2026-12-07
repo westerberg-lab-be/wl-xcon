@@ -87,6 +87,7 @@ from wl_xcon.task import (
     FullTask,
     Hide,
     Hold,
+    HoldTouch,
     Listed,
     Mark,
     NoChoice,
@@ -115,8 +116,10 @@ from wl_xcon.task import (
     Stimulus,
     Task,
     Touched,
+    Touching,
     Trial,
     TruncatedNormal,
+    Untouched,
     Unchanged,
     Uniform,
     Update,
@@ -158,6 +161,7 @@ def check(
         _unreachable_states(valued)
         + _unbounded_waits(valued)
         + _wait_kind_faults(valued)
+        + _touch_membership(valued)
         + _states_with_no_outcome_path(valued)
         + _shadowed_transitions(valued)
         + _unallocated_codes(valued, allocation)
@@ -452,7 +456,7 @@ def _waits(task: Task) -> tuple[set[str], float]:
     for structure in task.structures.values():
         for state in structure.states:
             for edge in state.go:
-                if not isinstance(edge.guard, (After, Hold)):
+                if not isinstance(edge.guard, (After, Hold, HoldTouch)):
                     continue
                 seconds = edge.guard.seconds
                 if isinstance(seconds, P):
@@ -3726,7 +3730,7 @@ def _hold_bounds(structure: Trial, sources: dict[str, tuple]):
     for state in structure.states:
         exits = list(enumerate(state.go))
         for at, hold in exits:
-            if not isinstance(hold.guard, Hold):
+            if not isinstance(hold.guard, (Hold, HoldTouch)):
                 continue
             if isinstance(hold.to, Outcome) and hold.to not in RIGHT:
                 continue
@@ -4097,7 +4101,7 @@ def _step(edge: object, sources: dict[str, tuple],
     if isinstance(guard, _DETECTED) or (
             isinstance(guard, After) and isinstance(guard.since, _DETECTED)):
         return None
-    if isinstance(guard, (After, Hold)):
+    if isinstance(guard, (After, Hold, HoldTouch)):
         spans = _spans(_form(guard.seconds, sources))
         if not spans:
             return None
@@ -4425,6 +4429,24 @@ def _unbounded_waits(trial: Trial) -> list[Finding]:
     ]
 
 
+def _touch_membership(trial: Trial) -> list[Finding]:
+    """**`Touching` is the trial loop's question, never a task's** (`task.Touching`): refused at
+    load, `touch-membership`, as a guard or what a timer runs from. A state waiting on it would
+    fire on a finger resting from before, the held-finger defect the PI's rule of 2026-12-07
+    closes (`Touched` counts a new touch; `HoldTouch` a held one)."""
+    findings: list[Finding] = []
+    for state in trial.states:
+        for edge in state.go:
+            for guard in (edge.guard, getattr(edge.guard, "since", None)):
+                if isinstance(guard, Touching):
+                    findings.append(Finding("touch-membership", (
+                        f"state {state.name!r} waits on Touching({guard.window!r}), the trial "
+                        f"loop's own question of whether a finger is down, whenever it came "
+                        f"down; a task writes Touched for a new touch, HoldTouch for a held one "
+                        f"and Untouched for a lift")))
+    return findings
+
+
 def _wait_kind_faults(trial: Trial) -> list[Finding]:
     """**A wait's seconds that no trial can time are refused at load**, `bad-wait` (XC-273's fix
     round 1, the review's I2): an `After`'s or a `Hold`'s seconds are a number or a setting. A
@@ -4438,10 +4460,11 @@ def _wait_kind_faults(trial: Trial) -> list[Finding]:
     for state in trial.states:
         for edge in state.go:
             guard = edge.guard
-            if not isinstance(guard, (After, Hold)) or isinstance(guard.seconds, P):
+            if not isinstance(guard, (After, Hold, HoldTouch)) or isinstance(guard.seconds, P):
                 continue
             seconds = guard.seconds
-            what = (f"state {state.name!r} holds {guard.window!r} for" if isinstance(guard, Hold)
+            what = (f"state {state.name!r} holds {guard.window!r} for"
+                    if isinstance(guard, (Hold, HoldTouch))
                     else f"state {state.name!r} times out after")
             if not _is_number(seconds):
                 findings.append(Finding("bad-wait", (
@@ -5389,7 +5412,7 @@ def _windows_left_behind(trial: Trial) -> list[Finding]:
         for edge in state.go:
             window = getattr(edge.guard, "window", None)
             if window is None or not isinstance(
-                edge.guard, (Entered, Exited, Hold, SaccadeTo, Touched)
+                edge.guard, (Entered, Exited, Hold, SaccadeTo, Touched, HoldTouch, Untouched)
             ):
                 continue
             for of in sorted(blanked):
@@ -5490,7 +5513,7 @@ def _cyclopean_windows(trial: Trial) -> list[Finding]:
         for edge in state.go:
             window = getattr(edge.guard, "window", None)
             if window is None or not isinstance(
-                edge.guard, (Entered, Exited, Hold, SaccadeTo, Touched)
+                edge.guard, (Entered, Exited, Hold, SaccadeTo, Touched, HoldTouch, Untouched)
             ):
                 continue
             for of, how in sorted(drawn):
@@ -5526,7 +5549,7 @@ def _display_faults(trial: Trial) -> list[Finding]:
         for edge in state.go:
             window = getattr(edge.guard, "window", None)
             if window is not None and isinstance(
-                edge.guard, (Entered, Exited, Hold, SaccadeTo, Touched)
+                edge.guard, (Entered, Exited, Hold, SaccadeTo, Touched, HoldTouch, Untouched)
             ):
                 on = scores.get(window)
                 if isinstance(on, str) and on not in visible:
@@ -7954,7 +7977,7 @@ def _holds_cut_short(trial: Trial) -> list[Finding]:
 
     findings: list[Finding] = []
     for state in trial.states:
-        holds = [edge for edge in state.go if isinstance(edge.guard, Hold)]
+        holds = [edge for edge in state.go if isinstance(edge.guard, (Hold, HoldTouch))]
         bounds = [edge for edge in state.go
                   if isinstance(edge.guard, After) and edge.guard.since is None]
         for hold in holds:

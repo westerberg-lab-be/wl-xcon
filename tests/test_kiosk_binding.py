@@ -103,10 +103,14 @@ def _unpaid(cage, service) -> None:
 
 
 def _deadline(cage, animal: str, seconds: float) -> None:
-    """`animal`'s assignment with its response deadline `seconds`, approved as the cage's are."""
+    """`animal`'s assignment with its wait for a touch on the dot (`fix_acquisition`) and its
+    response deadline both `seconds`, approved as the cage's are: a trial nobody touches ends
+    `no_fixation` that long after it starts (the fixture's held-dot trial, the kiosk plan's Task
+    13b)."""
     from wl_xcon import assignment
 
-    assignment.propose(cage.subjects, animal, {"values": {"response_deadline": seconds}},
+    assignment.propose(cage.subjects, animal,
+                       {"values": {"response_deadline": seconds, "fix_acquisition": seconds}},
                        _cage.STAFF, clock=cage.clock.wall)
     assignment.approve(cage.subjects, animal, _cage.ACKNOWLEDGED, _cage.STAFF,
                        clock=cage.clock.wall)
@@ -251,8 +255,8 @@ def test_a_different_animal_mid_trial_ends_it_animal_changed_unpaid_counted_for_
 @pytest.mark.parametrize("unsure", ["below the threshold", "unknown", "several"])
 def test_unsure_mid_trial_is_ignored(tmp_path, unsure):
     """A confidence below the threshold, an unknown face or several faces for longer than the grace,
-    in ab01's trial, change nothing: the trial runs on for ab01 to its own end -- its deadline, no
-    touch -- neither `animal_changed` nor `left`."""
+    in ab01's trial, change nothing: the trial runs on for ab01 to its own end -- no touch on the
+    dot by `fix_acquisition`, 5 s -- neither `animal_changed` nor `left`."""
     spell = {"below the threshold": [_cage.unsure(5.2, 2.5)],
              "unknown": [_cage.unknown(5.2), _cage.swap(7.7, "ab01")],
              "several": [_cage.several(5.2), _cage.swap(7.7, "ab01")]}[unsure]
@@ -264,8 +268,8 @@ def test_unsure_mid_trial_is_ignored(tmp_path, unsure):
     service.kiosk.step()
 
     (line,) = _lines(a)
-    assert line["outcome"] == "no_response", line["outcome"]
-    assert cage.clock() >= 8.0 and a.count == 1 and _rows(cage, "swap") == []
+    assert line["outcome"] == "no_fixation", line["outcome"]
+    assert cage.clock() >= 10.0 and a.count == 1 and _rows(cage, "swap") == []
 
 
 @pytest.mark.parametrize("grace", [2.0, 0.5])
@@ -290,17 +294,25 @@ def _press(at: float, until: float, xy) -> list[touch.Touch]:
     return [touch.Touch(*xy, True, at), touch.Touch(*xy, False, until)]
 
 
+#: When the dot is touched in a trial starting at 5.0 s, and when the finger lifts from it: past
+#: both of the fixture's holds (0.3 s each) and the go, since the kiosk plan's Task 13b.
+DOT = (5.1, 5.8)
+
+
 @pytest.mark.parametrize("case", ["a touch in the grace", "a finger resting", "no touch"])
 def test_a_touch_during_the_grace_counts_toward_the_trial(tmp_path, case):
-    """ab01 walks away at 5.4 s, its deadline 10 s. A touch on the distractor within the grace is
-    the trial's: it ends `wrong_target`, never `left`. A finger resting on the panel off any window
-    from 7.0 s to 7.6 s keeps the trial, the grace starting again from its lift, so a touch at 9.0 s
-    is still the trial's. With no touch, the trial ends `left` 2 s after the face went."""
+    """ab01 walks away at 5.4 s, its deadline 10 s. Its finger on the dot from 5.1 s through the go
+    keeps the trial, the grace starting from its lift at 5.8 s; a touch on the distractor within
+    the grace then is the trial's: it ends `wrong_target`, never `left`. A finger resting on the
+    panel off any window from 7.0 s to 7.6 s keeps the trial, the grace starting again from its
+    lift, so a touch at 9.0 s is still the trial's. With no touch at all, the trial ends `left` 2 s
+    after the face went."""
     corner = (10, 10)
     cage = _cage_of(tmp_path, [_cage.arrive(5.0, "ab01"), _cage.leave(5.4)])
     distractor = cage.distractor_px
-    touches = {"a touch in the grace": _press(6.5, 6.6, distractor),
-               "a finger resting": _press(7.0, 7.6, corner) + _press(9.0, 9.1, distractor),
+    dot = _press(*DOT, cage.fix_px)
+    touches = {"a touch in the grace": dot + _press(6.5, 6.6, distractor),
+               "a finger resting": dot + _press(7.0, 7.6, corner) + _press(9.0, 9.1, distractor),
                "no touch": []}[case]
     cage.panel = _cage.Panel(touches, cage.clock, ())
     _deadline(cage, "ab01", 10.0)
@@ -496,7 +508,7 @@ def test_a_reward_is_charged_only_to_the_bound_lane(tmp_path, monkeypatch):
 
     monkeypatch.setattr(kiosk.Kiosk, "charge", spied)
 
-    _until(service, cage, 6.0)
+    _until(service, cage, 8.0)
 
     assert asked and set(asked) == {(kiosk.Binding("ab01", "camera", None), "reward_correct", True)}
     made = service.kiosk
@@ -534,7 +546,7 @@ def test_a_staff_assertion_gates_a_trial_and_is_recorded_as_staff_asserted(tmp_p
     a = service.kiosk.lanes["ab01"]
     assert list(service.kiosk.lanes) == ["ab01"]
     lines = _lines(a)
-    assert {line["outcome"] for line in lines} == {"no_response"}
+    assert {line["outcome"] for line in lines} == {"no_fixation"}
     bound = [(line["identity_source"], line["asserted_by"]) for line in lines]
     camera = bound.count(("camera", None))
     assert camera >= 1 and len(lines) - camera >= 3
@@ -631,7 +643,7 @@ def test_a_lane_switch_happens_only_at_a_boundary(tmp_path):
 
     assert (len(_starts(a)), len(_starts(b)), a.boundary) == (1, 1, parked)
     (first,), (second,) = _lines(a), _lines(b)
-    assert (first["outcome"], second["outcome"]) == ("animal_changed", "no_response")
+    assert (first["outcome"], second["outcome"]) == ("animal_changed", "no_fixation")
     assert second["trial_number"] == first["trial_number"] + 1
 
 

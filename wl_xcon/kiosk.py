@@ -120,6 +120,7 @@ from wl_xcon import identity as _identity
 from wl_xcon import link as _link
 from wl_xcon import preflight as _preflight
 from wl_xcon import resume as _resume
+from wl_xcon import touch as _touch
 from wl_xcon import warnlist
 from wl_xcon import welfare as _welfare
 from wl_xcon.actor import Actor, System
@@ -288,8 +289,12 @@ class Settings:
     `heartbeat_s`, and its timeout, `heartbeat_timeout_s`, above 0 and the timeout not below the
     heartbeat (wl-touchtrain's proposal, §5.4a). And the doses a manual reward's press gives,
     `manual_doses`, a whole number from 1: **three to start, the PI's number** (2026-12-06), not an
-    engineering default. **Refuses what cannot be** (`ValueError`), the one rule the wire's kiosk
-    block is held to too (`link._command_from`)."""
+    engineering default. And **how wide a finger is on the panel**, `finger_mm`, above 0, which a
+    lane's pre-flight warns a held dot no wider than (`preflight.finger`; the PI, 2026-12-07, the
+    dot "larger than the finger"): `touch.FINGER_MM` to start, **a placeholder, not a
+    measurement**, which the lab should measure (the kiosk plan's Task 13b). **Refuses what cannot
+    be** (`ValueError`), the one rule the wire's kiosk block is held to too
+    (`link._command_from`)."""
 
     threshold: float = 0.90
     grace_s: float = 2.0
@@ -298,6 +303,7 @@ class Settings:
     heartbeat_s: float = 0.25
     heartbeat_timeout_s: float = 1.0
     manual_doses: int = 3
+    finger_mm: float = _touch.FINGER_MM
 
     def __post_init__(self) -> None:
         if not _number(self.threshold) or not 0.0 < self.threshold <= 1.0:
@@ -319,6 +325,9 @@ class Settings:
         if not _whole(self.manual_doses) or self.manual_doses < 1:
             raise ValueError(f"a kiosk's manual_doses is a whole number of doses from 1, and "
                              f"{self.manual_doses!r} is not one")
+        if not _number(self.finger_mm) or self.finger_mm <= 0.0:
+            raise ValueError(f"a kiosk's finger_mm is a width in mm above 0, and "
+                             f"{self.finger_mm!r} is not one")
 
 
 @dataclass(frozen=True, slots=True)

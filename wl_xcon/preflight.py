@@ -796,6 +796,63 @@ def _kiosk_inputs(task: Task, animals: "tuple[str, ...]") -> PreflightItem:
         "down on the screen is the finger", _link.NOTE_LIMIT))
 
 
+#: The warning `finger` gives: a dot a finger rests on is not drawn wider than the finger.
+DOT_UNDER_FINGER = "dot-under-finger"
+
+
+def finger(task: Task | None, values: dict, distance_cm: float, finger_mm: float) -> list:
+    """**A dot a finger rests on, not drawn wider than the finger** (the kiosk plan's Task 13b; the
+    PI, 2026-12-07: "the size of the fixation dot should be larger than the finger, so the animal
+    can see it disappear"): one warning, `DOT_UNDER_FINGER`, for each stimulus a window a touch hold
+    waits on (`task.HoldTouch`) shows, drawn as a `Disc` or a `Square`, whose width on the panel at
+    its own place (`touch.width_mm`, forward through `D · tan`; never a mean pixels-per-degree) at
+    `values` is not more than `finger_mm`. **A warning, never a refusal** (the PI's warnings over
+    refusals, 2026-10-11), accepted in every kind. Another look is not judged. A kiosk lane's
+    pre-flight only (`service.Service._preflight`), at the run's starting values."""
+    from wl_xcon.findings import SESSION_KINDS
+    from wl_xcon.task import (Disc, HoldTouch, P, Show, Square, Update, Window, _value,
+                              actions_of, position_of, size_at)
+    from wl_xcon.touch import width_mm
+
+    if task is None:
+        return []
+    found: list = []
+    for structure in task.structures.values():
+        windows = {window.name: window for window in structure.windows
+                   if isinstance(window, Window) and isinstance(window.on, str)}
+        held = {windows[edge.guard.window].on for state in structure.states for edge in state.go
+                if isinstance(edge.guard, HoldTouch) and edge.guard.window in windows}
+        places: dict = {}
+        looks: list = []
+        for _, action in actions_of(structure):
+            if isinstance(action, Show) and action.stimulus.name in held:
+                places.setdefault(action.stimulus.name, action.stimulus.at)
+                looks.append((action.stimulus.name, action.stimulus.looks))
+            elif (isinstance(action, Update) and action.stimulus in held
+                  and "looks" in action.changes()):
+                looks.append((action.stimulus, action.looks))
+        for name, look in looks:
+            if isinstance(look, P):
+                look = _value(look, values)
+            if not isinstance(look, (Disc, Square)) or name not in places:
+                continue
+            x_deg, y_deg = position_of(places[name], values)
+            size = size_at(_value(look.size, values), (x_deg, y_deg))
+            wide = width_mm(x_deg, y_deg, size, distance_cm)
+            if wide > finger_mm:
+                continue
+            warning = Finding(DOT_UNDER_FINGER, _link.cut(
+                f"the dot {name!r} is {wide:.1f} mm across on the panel at ({x_deg:g}°, "
+                f"{y_deg:g}°), {size:g}° wide, which is not wider than a finger "
+                f"({finger_mm:g} mm, the kiosk's finger_mm); a finger resting on it can hide "
+                f"it, so the animal may not see it dim at go. Draw it larger, or set finger_mm "
+                f"to the lab's measured finger width", _link.NOTE_LIMIT),
+                blocking=False, accepted_in=SESSION_KINDS)
+            if warning not in found:
+                found.append(warning)
+    return found
+
+
 def gate(preflight: Preflight, acknowledged: Collection[str]) -> str | None:
     """**Welfare-critical: S9a §10's one rule.** Why the run may not start, or `None`.
 

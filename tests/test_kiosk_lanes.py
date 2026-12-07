@@ -36,8 +36,6 @@ from wl_xcon import actor as actors
 from wl_xcon import assignment, codelog, dio, kiosk, link, preflight
 from wl_xcon.bounds import Ceiling
 from wl_xcon.cli import _load_bounds
-from wl_xcon.run import Scripted
-from wl_xcon.task import Touched
 from wl_xcon.taskd import RunSpec, Session, SessionSpec
 from wl_xcon.welfare import Deployment
 
@@ -213,7 +211,7 @@ def _earlier(cage, held: assignment.Assignment) -> Path:
     def world(trial, values, index):
         if index == 2:
             session.link.queue(link.Stop(by=_cage.STAFF))
-        return Scripted({Touched("target"): 5})
+        return _cage.Played("target", at=5)
 
     session.world = world
     session.run(RunSpec(task=str(path), trials=3, seed=3, values={}, plan="train"))
