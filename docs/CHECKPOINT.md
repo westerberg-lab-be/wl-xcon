@@ -144,13 +144,18 @@ is settled from his stated principles and told to him in one line; every merge w
   no:cacheprovider -n auto` (a `wl-preproc` checkout or link at the root, at `d8fe06b` or later, and a `wl-xtasks`
   one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **6717 passed on
   `main`**; none skipped.
-- **CI**: each push sweeps the changed modules with mutants (`tools/mutation_gate.py`), the nightly all, in 36 shards,
-  8 at once, skipping a night on which our `main`, wl-preproc and wl-xtasks are unchanged since the last full pass.
+- **CI**: a branch's pushes run the suite on Python 3.12 alone; `main`, the nightly, a dispatch and a pull request on 3.11,
+  3.12 and 3.13 (the PI, 2026-12-06). Each push sweeps the changed modules with mutants (`tools/mutation_gate.py`; only that push's own change, against the
+  branch tip before it, or the merge-base with `main` on a first or forced push; the branch's whole range is swept once by hand before its merge), the nightly all, in 36 shards,
+  8 at once (the PI, 2026-12-06: the org's 20-job limit was starved; a push cancels its branch's older run, a sweep is never cancelled), skipping a night when a full sweep (the nightly's or a branch's hand dispatch) has already passed the same
+  *tree* of `main` with the same wl-preproc and wl-xtasks heads (`nightly-plan`, found through the Actions API by
+  `tools/sweep_passed.py`; a merge equal to the swept branch tip counts, one after `main` moved on does not).
   A job of 15 functions or more builds one coverage map first, runs each mutant's mapped tests before the full suite
   (each quick catch confirmed unmutated) and one restored suite at its end; its tally, `SELECTION NOT INDEPENDENT`
   and `QUICK AND FULL DISAGREE` lists say how each verdict was reached (`tools/mutate.py --map`). A big branch runs
   the sweep by hand before its merge (`gh workflow run ci.yml --ref <branch>`). Read every shard's log to its closing
-  line; the run's summary can be wrong.
+  line; the run's summary can be wrong. Where the job-hours go: `tools/ci_usage.py` (baseline of
+  2026-11-29 to 2026-12-06: `docs/measurements/github-actions/2026-12-06-ci-usage/`).
 - **The neighbors** are read weekly, by their handover files (the PI, 2026-11-07): wl-preproc, wl-sync, wl-works,
   wl-xtasks. Last read: 2026-11-07, by the audit; wl-preproc answered XC-491 and XC-502 on 2026-11-14 and its
   handover was read at `d8fe06b`. Open asks of each: `docs/pending-*-amendments.md`.

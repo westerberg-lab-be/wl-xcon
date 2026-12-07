@@ -22,25 +22,40 @@ on:
     # `mutation-full`), and it never looks up a quiet night (`nightly-plan`): a hand
     # dispatch always sweeps.
 
-# **Scheduled runs queue behind each other** (the CI-time build, 2026-11-21). A
-# nightly under the cap of 8 takes about 11 h of wall time -- an estimate (the CI-time
-# design §7), which the first nightly under this build measures -- so one that runs
-# long could still be going when the next fires. Two at once would each sweep, and
-# neither would see the other's saved pass. So every `schedule` run shares one group,
-# and `cancel-in-progress: false` makes the newer one wait rather than cancel the
-# older. GitHub's docs (workflow syntax, `concurrency`, read 2026-11-21): "there can be
-# at most one running job or workflow in a concurrency group at any time", the queued
-# one is `pending`, and "by default, any existing `pending` job or workflow in the same
-# concurrency group will be canceled and the new queued job or workflow will take its
-# place" (`queue: single`, the default) -- so a third nightly fired while one runs and
-# one waits replaces the waiting one, which is the right one to drop: the newest night
-# sweeps the newest tree. The group is repository-wide (same page), and an expression
-# in it may use the `github` context. Every other event gets a group of its own run id,
-# so pushes, pull requests and dispatches are not held by it at all.
+# **Superseded pushes are cancelled, sweeps never are** (the PI, 2026-12-06: "cap the
+# sweep first"). The organization is on GitHub's free plan, which runs at most 20 jobs
+# at once across ALL its repositories; on 2026-12-06 20 were in progress, 19 of them
+# wl-xcon's, so every other repository's runs starved behind them. Two halves: the
+# sweep takes at most 8 slots (`max-parallel` on `mutation-full`, below), and a new
+# push or pull-request commit cancels the older run of the same ref.
+#
+# The group is workflow + ref + event name. The event name is what keeps the rest safe:
+# a push to a branch has its own group, so it can never cancel that branch's
+# `workflow_dispatch` sweep, and `schedule` and `workflow_dispatch` have groups of
+# their own. `cancel-in-progress` is true for `push` and `pull_request` only: at 8 at
+# a time a sweep takes about 11 h (an estimate, the CI-time design §7, not measured), and a nightly
+# that cancelled its predecessor would cancel it forever.
+#
+# **Queued runs and the sweep.** GitHub's docs (Control the concurrency of workflows
+# and jobs, docs.github.com, read 2026-12-06): "there can be at most one running job or
+# workflow in a concurrency group at any time", "at most one job or workflow run can be
+# `pending`", and "any existing `pending` job or workflow in the same concurrency group
+# will be canceled and the new queued job or workflow will take its place". So a
+# nightly that fires while the last still runs waits, and a third replaces the waiting
+# one: kept on purpose, the newest night sweeps the newest tree, as since 2026-11-21.
+# The same holds for hand dispatches of one ref: a second dispatch waits for the first,
+# a third replaces the second. A dispatch is not held by a nightly (different event,
+# different group), so a nightly and a dispatch can run 8 + 8 of the sweep's jobs.
 concurrency:
-  group: "${{ github.event_name == 'schedule' && 'nightly-mutation' || format('run-{0}', github.run_id) }}"
-  cancel-in-progress: false
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
 
+# **wl-preproc is wl-xpreproc since 2026-12-06** (its `6f39f2e`): the jobs check out
+# `westerberg-lab-be/wl-xpreproc` into the folder `wl-preproc` still, the name
+# `tests/conftest.py` and the tools search for, so one checkout serves both names.
+# Its source is under `wl_xpreproc/`; `wl_preproc` is an import alias with no files,
+# so a test that reads their source by path looks under the new name first.
+#
 # Every job below needs a `wl-preproc` checkout, and getting one has failed three
 # different ways. Recorded here because each looked fixed and was not:
 #
@@ -97,13 +112,24 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        # Both ends of the supported range. The ceiling is PsychoPy's: 2026.2.3
-        # declares <3.13, so 3.13 cannot run the display layer. 3.13 stays in the
-        # matrix deliberately, testing the core -- schema, checks, encoder, runner,
+        # Both ends of the supported range, and the middle. The ceiling is PsychoPy's:
+        # 2026.2.3 declares <3.13, so 3.13 cannot run the display layer. 3.13 stays in
+        # the matrix deliberately, testing the core -- schema, checks, encoder, runner,
         # record -- which has no display dependency and must not acquire one. If a
         # 3.13 job ever fails on an import, something has leaked through
         # DisplayAdapter and that is worth failing over.
-        python: ["3.11", "3.12", "3.13"]
+        #
+        # **One Python on a branch's pushes** (the PI, 2026-12-06: less CI usage). A
+        # push to any branch but `main` runs the middle one, 3.12, alone; `main`'s
+        # pushes, the nightly, a dispatch and a pull request run all three, so a leak
+        # through DisplayAdapter is still caught at the latest by the pull request or
+        # the merge to `main`, not on every push of a branch. `jobs.<job_id>.strategy`
+        # may read the `github` context (contexts, "Context availability", read
+        # 2026-12-06) and `fromJSON` turns a string into an array (expressions, read
+        # 2026-12-06). That `a && b || c` returns `b` or `c` is not stated on that page
+        # (UNVERIFIED as documentation; this file's concurrency group used it from
+        # 2026-11-21 to 2026-12-06). `tests/test_mutation_gate.py` evaluates it per event.
+        python: ${{ fromJSON(github.event_name == 'push' && github.ref != 'refs/heads/main' && '["3.12"]' || '["3.11", "3.12", "3.13"]') }}
     steps:
       # Every job's actions run on Node.js 24 (XC-403, 2026-10-27): each one's `action.yml` at
       # these majors says `using: node24`, read that day; v4 and v5 said node20, which GitHub
@@ -116,7 +142,7 @@ jobs:
       - name: Check out wl-preproc inside the workspace
         uses: actions/checkout@v7
         with:
-          repository: westerberg-lab-be/wl-preproc
+          repository: westerberg-lab-be/wl-xpreproc
           path: wl-preproc
       - name: Check out wl-xtasks's main inside the workspace
         uses: actions/checkout@v7
@@ -244,7 +270,7 @@ jobs:
       - name: Check out wl-preproc inside the workspace
         uses: actions/checkout@v7
         with:
-          repository: westerberg-lab-be/wl-preproc
+          repository: westerberg-lab-be/wl-xpreproc
           path: wl-preproc
       - name: Check out wl-xtasks's main inside the workspace
         uses: actions/checkout@v7
@@ -301,11 +327,25 @@ jobs:
           WLX_REQUIRE_PREPROC: "1"
           WLX_REQUIRE_XTASKS: "1"
           WLX_REQUIRE_DISPLAY: protocol
+        # **A push sweeps only its own change** (the PI, 2026-12-06: "Pushes sweep only their
+        # own change"). The base is the push's `github.event.before`, the branch's tip before
+        # this push, so a push of three commits selects the three commits' files, not the whole
+        # branch's range since `main`; and `--changed-only` diffs `base...HEAD`, from the
+        # merge-base of the two, so a force push whose `before` is still in the repository
+        # but no longer an ancestor diffs from where the histories parted. That was already
+        # how this step read before 2026-12-06; the comment and `tests/test_mutation_gate.py`
+        # now say so. The escalations are the gate's own, untouched here (a deleted test, a
+        # file under neither RETURNS nor EXEMPT, the undeclared-module refusal); a GLOBAL
+        # path and `tasks/` do not escalate on a push, as above. What a push does not
+        # re-check, the branch's one full sweep before its merge (a `workflow_dispatch`,
+        # which `nightly-plan` then remembers by tree) and the nightly catch. A pull
+        # request compares with its base branch, as before.
         # A new branch's first push carries an all-zero `before`, and a force-push can
         # carry one that is no longer in history. The gate cannot diff against either
         # and, rightly, will not guess: it sweeps everything, in one job, for hours.
-        # So hand it `origin/main` instead -- what the branch will be merged into --
-        # and let it diff for real (2026-09-27).
+        # So hand it `origin/main` instead -- what the branch will be merged into; the
+        # gate's `...` diff then starts at the merge-base with it -- and let it diff for
+        # real (2026-09-27).
         run: |
           if [ -n "${{ github.base_ref }}" ]; then
             base="origin/${{ github.base_ref }}"
@@ -335,43 +375,55 @@ jobs:
     # job fails or is skipped, all jobs that need it are skipped", workflow syntax,
     # `needs`, read 2026-11-21): the run reads red, never a green that swept nothing.
     #
-    # **The skip (Q3, the PI 2026-11-21: "All three unchanged").** A night is skipped
-    # only when our `main`, wl-xtasks' and wl-preproc's are all unchanged since the
-    # last fully passing nightly. The key names all three: `github.sha` (on `schedule`,
-    # "Last commit on default branch", events that trigger workflows, read 2026-11-21)
-    # and the two pins. `mutation-full-passed` saves it after a scheduled sweep whose
-    # every shard succeeded; `passed` looks it up, on `schedule` only, so a hand
+    # **The skip (Q3, the PI 2026-11-21: "All three unchanged"; by tree since 2026-12-06,
+    # "Nightly only if main changed").** A night is skipped only when a full sweep has
+    # already passed this exact tree of our `main` with the same wl-xtasks and wl-preproc
+    # heads. The key names all three: the TREE of the commit the run checked out
+    # (`git rev-parse HEAD^{tree}`; on `schedule` that is "Last commit on default branch",
+    # events that trigger workflows, read 2026-11-21), and the two pins. A tree, not a
+    # commit SHA: a merge commit whose files equal a branch tip that a hand dispatch
+    # already swept names the same tree, so the night after such a merge sweeps nothing
+    # twice. That holds only when the merge changed nothing the branch had not already
+    # swept: if `main` moved after the branch last took it in, the merge's tree differs
+    # from the tip's and the nightly sweeps it.
+    #
+    # **Where passes are found.** `mutation-full-passed` (below) is named by the key and
+    # runs after every shard of a scheduled OR dispatched sweep succeeded. `passed` asks
+    # the Actions API for it (`tools/sweep_passed.py`: runs of this workflow, schedule and
+    # dispatch, in the last 7 days, whose job of that name succeeded; `actions: read`, the
+    # job's token). A dispatch on a branch lives in that branch's cache scope, which the
+    # default branch cannot read, so a cache could not carry a branch's pass to the
+    # nightly; the API reads across refs. The lookup runs on `schedule` only, so a hand
     # dispatch always sweeps. Floating pip dependencies are not in the key (the design
     # §8 accepts it: a dispatch, and the next change to `main`, cover them).
     #
-    # **It fails closed.** `actions/cache/restore@v6` (its `restore/action.yml`, v6.1.0,
-    # read 2026-11-21; `using: node24`) with `lookup-only` "check[s] if a cache entry
-    # exists ... without downloading", and its `cache-hit` output is "a boolean value to
-    # indicate an exact match was found for the primary key". Its source
-    # (`src/restoreImpl.ts` at v6, read 2026-11-21) sets `cache-hit` only when an entry
-    # was found -- on a miss "`cache-hit` is intentionally not set" -- and on an error
-    # it marks the step failed without setting it. `continue-on-error: true` keeps that
-    # error from failing the plan ("Prevents a job from failing when a step fails",
-    # workflow syntax). So a miss, an error, an entry evicted ("not been accessed in
-    # over 7 days", dependency caching reference, read 2026-11-21), a skipped lookup
-    # (any dispatch) or any new SHA leaves `hit` empty or `false` -- "If an output
-    # evaluates to an empty string, the output is not set" (workflow syntax, job
-    # outputs) -- and `mutation-full` runs on anything but the string `'true'`. A
-    # scheduled run may read and write caches in the default branch's scope
-    # (`schedule` is among the triggers that "can create or overwrite caches in the
-    # default branch's scope", dependency caching reference, read 2026-11-21).
+    # **It fails closed.** Any error in the lookup (the API, a rate limit, a bad name)
+    # exits non-zero and writes no output (`continue-on-error: true` keeps that from
+    # failing the plan), leaving `hit` empty -- "If an output evaluates to an empty
+    # string, the output is not set" (workflow syntax, job outputs) -- and
+    # `mutation-full` runs on anything but the string `'true'`. That the API reports a
+    # job's evaluated `name:` (which carries the key) is UNVERIFIED until the first
+    # passing sweep after this change; until then a lookup finds nothing and every night
+    # sweeps, as before.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     outputs:
       preproc: ${{ steps.pins.outputs.preproc }}
       xtasks: ${{ steps.pins.outputs.xtasks }}
       key: ${{ steps.pins.outputs.key }}
-      hit: ${{ steps.passed.outputs.cache-hit }}
+      hit: ${{ steps.passed.outputs.hit }}
     steps:
+      - uses: actions/checkout@v7
+      - name: Name this run's tree
+        id: tree
+        run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
       - name: Pin wl-preproc's and wl-xtasks' heads for every shard
         id: pins
         run: |
-          preproc="$(git ls-remote https://github.com/westerberg-lab-be/wl-preproc.git refs/heads/main | cut -f1)"
+          preproc="$(git ls-remote https://github.com/westerberg-lab-be/wl-xpreproc.git refs/heads/main | cut -f1)"
           xtasks="$(git ls-remote https://github.com/westerberg-lab-be/wl-xtasks.git refs/heads/main | cut -f1)"
           for sha in "$preproc" "$xtasks"; do
             if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
@@ -384,17 +436,18 @@ jobs:
           {
             echo "preproc=$preproc"
             echo "xtasks=$xtasks"
-            echo "key=mutation-full-passed-${{ github.sha }}-$preproc-$xtasks"
+            echo "key=mutation-full-passed-${{ steps.tree.outputs.tree }}-$preproc-$xtasks"
           } >> "$GITHUB_OUTPUT"
-      - name: Look up a full pass of these three SHAs (schedule only)
+      - name: Look up a full pass of this tree and these two heads (schedule only)
         id: passed
         if: github.event_name == 'schedule'
-        uses: actions/cache/restore@v6
         continue-on-error: true
-        with:
-          path: .mutation-full-passed
-          key: ${{ steps.pins.outputs.key }}
-          lookup-only: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if hit="$(python3 tools/sweep_passed.py "${{ github.repository }}" "${{ steps.tree.outputs.tree }}" "${{ steps.pins.outputs.preproc }}" "${{ steps.pins.outputs.xtasks }}")" && [ "$hit" = true ]; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+          fi
 
   mutation-full:
     # The full sweep -- every module in RETURNS, nothing left out by a diff -- split
@@ -469,9 +522,9 @@ jobs:
     # `westerberg-lab-be`, so these jobs count against that organization's plan, and the
     # "holding up other repos" share is the one its repositories have together. Its
     # concurrent-job limit is UNVERIFIED (`gh api user`, the design §5's probe, reads a
-    # user, not the organization). A hand dispatch is in no concurrency group, so one
-    # during a nightly runs 8 + 8 of these jobs, and a push's `mutation` up to 4 more:
-    # 20, GitHub Free's whole limit (the design §5). Left so: putting a dispatch in the
+    # user, not the organization). A hand dispatch is in a group of its own (`concurrency`
+    # at the top), so one during a nightly runs 8 + 8 of these jobs, and a push's
+    # `mutation` up to 4 more: 20, GitHub Free's whole limit (the design §5). Left so: putting a dispatch in the
     # nightly's group trades a merge's wait for runner share, which is the PI's call.
     #
     # **Cut by time since 2026-12-02** (`--by-time`; XC-500). Equal counts were not equal
@@ -503,6 +556,9 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
+      # 8 at once (the PI, 2026-11-21; kept on 2026-12-06, when 20 jobs were in progress
+      # org-wide, 19 of them wl-xcon's, on GitHub Free's limit of 20: the aim is less usage,
+      # so the cap is not raised; 9587726c raised it to 12 in error); see `concurrency` above.
       max-parallel: 8
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12,
@@ -516,7 +572,7 @@ jobs:
       - name: Check out wl-preproc at the plan's pin inside the workspace
         uses: actions/checkout@v7
         with:
-          repository: westerberg-lab-be/wl-preproc
+          repository: westerberg-lab-be/wl-xpreproc
           ref: ${{ needs.nightly-plan.outputs.preproc }}
           path: wl-preproc
       - name: Check out wl-xtasks at the plan's pin inside the workspace
@@ -572,9 +628,10 @@ jobs:
         run: python tools/mutation_gate.py --all --shard ${{ matrix.shard }}/36 --by-time
 
   mutation-full-passed:
-    # Saves the key `nightly-plan` looks up, after a scheduled sweep whose every shard
-    # succeeded, and only then: a key saved after a partial sweep would skip the next
-    # night on a tree nobody fully checked. `needs` both jobs (the key is the plan's
+    # Names, by its own `name:`, the tree and the two heads a sweep fully passed, and runs
+    # only then (scheduled or dispatched, since 2026-12-06): `nightly-plan` finds it through
+    # the Actions API (`tools/sweep_passed.py`). A name for a partial sweep would skip the
+    # next night on a tree nobody fully checked. `needs` both jobs (the key is the plan's
     # output); with no status function in `if`, GitHub applies `success()` as well ("A
     # default status check of `success()` is applied unless you include one of these
     # functions", expressions, read 2026-11-21), so a failed, cancelled or skipped
@@ -582,21 +639,16 @@ jobs:
     # job's `result` is `success` only when every one of its jobs succeeded is not
     # stated on the docs pages read (UNVERIFIED as documentation; `needs.<job_id>.result`
     # is one of `success`, `failure`, `cancelled` or `skipped`, contexts, read
-    # 2026-11-21). A dispatch never saves, so the skip is first exercised by the
-    # scheduled night after a fully passing nightly with nothing changed.
+    # 2026-11-21).
     #
-    # The entry holds the run id, for whoever wonders which run passed. A save that
-    # fails is only a warning (`actions/cache/save@v6`'s `src/saveImpl.ts` logs it and
-    # returns; `save/action.yml`, v6.1.0, `using: node24`, read 2026-11-21), so it never
-    # turns a passing sweep red; the cost is that the next quiet night sweeps anyway.
+    # A dispatch's pass counts too, so a branch swept before its merge is not swept again
+    # the night after it, when the merge's tree equals the swept tip's (`nightly-plan`).
+    # The job saves nothing now (a cache could not cross refs), so it cannot fail a green
+    # sweep; the cost of its absence is that the next quiet night sweeps anyway.
     needs: [nightly-plan, mutation-full]
-    if: github.event_name == 'schedule' && needs.mutation-full.result == 'success'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.mutation-full.result == 'success'
+    name: ${{ needs.nightly-plan.outputs.key }}
     runs-on: ubuntu-latest
     steps:
       - name: Record which run passed
-        run: echo "${{ github.run_id }}" > .mutation-full-passed
-      - name: Save the pass under the three SHAs' key
-        uses: actions/cache/save@v6
-        with:
-          path: .mutation-full-passed
-          key: ${{ needs.nightly-plan.outputs.key }}
+        run: echo "run ${{ github.run_id }} swept ${{ needs.nightly-plan.outputs.key }}"
