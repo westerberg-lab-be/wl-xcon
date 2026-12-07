@@ -102,6 +102,7 @@ engineering default, unmeasured (the plan's Call 8). Standard library only.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import os
@@ -117,14 +118,16 @@ from wl_xcon import codelog
 from wl_xcon import identity as _identity
 from wl_xcon import link as _link
 from wl_xcon import preflight as _preflight
+from wl_xcon import resume as _resume
 from wl_xcon import warnlist
 from wl_xcon import welfare as _welfare
-from wl_xcon.actor import Actor
+from wl_xcon.actor import Actor, System
+from wl_xcon.actor import read as _actor_read
 from wl_xcon.actor import to_map as _actor_map
 from wl_xcon.animals import is_id
 from wl_xcon.assignment import KIOSK_DIRNAME
 from wl_xcon.cli import _load_bounds, _load_task
-from wl_xcon.record import _local
+from wl_xcon.record import TRIAL_STARTS, XCON_DIRNAME, _local
 from wl_xcon.run import Interrupted, longest_trial_frames
 from wl_xcon.task import Outcome
 from wl_xcon.taskd import MANUAL_REWARD_ENTRY, RunSpec, Session, Turn
@@ -141,7 +144,15 @@ KINDS = (
     "opened", "closed", "seen", "unknown_face", "swap", "lane_opened", "lane_refused",
     "lane_paused", "lane_resumed", "lane_stopped", "assignment_edit", "fault", "fault_cleared",
     "restarted", "lab_day", "assertion", "scale", "calibration", "manual_reward",
+    "charged", "attributed", "service_stopped",
 )
+#: **Who a restart's own rows name** (the plan's Task 12): the rig itself, `wlx taskd` starting
+#: again with nobody pressing anything -- its `restarted` row, the doses it credits, the staff
+#: assertion it ends, the lanes it resumes.
+RESTART = System("taskd")
+#: **Who a fault at a kiosk's boundary names** (XC-638; the plan's Call 11's system actors): the
+#: kiosk itself, the part of the rig that raised.
+KIOSK = System("kiosk")
 
 
 #: **A kiosk reward's unit** (the PI, 2026-12-06, item 12): a whole number of doses, each the
@@ -208,6 +219,51 @@ class Unbound(RuntimeError):
 #: **The lab day `wall` (POSIX seconds) falls on**: its date in `LAB_ZONE`, `YYYY-MM-DD`
 #: (`welfare.lab_day`, whose daily figures reset on it).
 lab_day = _welfare.lab_day
+
+
+def open_kiosks(root: Path) -> list[str]:
+    """**The kiosk sessions under `root` left open** (the plan's Task 12; the design §5.6 and §5.7:
+    "a kiosk session writes no departure row, so `stranded.find` does not find it. The
+    open-without-close rule is its signal"): each session folder holding a `kiosk/session.jsonl`
+    with no `closed` row, by folder name. **A log a crash tore is still found** -- a line that is
+    not a row is passed over -- and so is one whose `opened` row cannot be read, since its number
+    was taken: never resumed silently, and never left open unseen (`Kiosk.resume` holds it)."""
+    found = []
+    try:
+        folders = sorted(folder for folder in Path(root).iterdir() if folder.is_dir())
+    except FileNotFoundError:
+        return found
+    for folder in folders:
+        log = folder / KIOSK_DIRNAME / SESSION_LOG
+        if not log.is_file():
+            continue
+        rows, _ = _log_rows(log)
+        if not any(row.get("kind") == "closed" for row in rows):
+            found.append(folder.name)
+    return found
+
+
+def _log_rows(path: Path) -> tuple[list[dict], int]:
+    """A session log's rows, in order, and how many of its lines are not rows (a crash tears the
+    last); `([], 0)` for a log that cannot be read as a file, said by its caller."""
+    rows, torn = [], 0
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError):
+        return rows, 0
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            torn += 1
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+        else:
+            torn += 1
+    return rows, torn
 
 
 def _number(value: object) -> bool:
@@ -438,7 +494,9 @@ class Lane:
     and its run's generator, `trials`, parked at a boundary (`Session.trials`); its `state`,
     `RUNNING`, `PAUSED` or `STOPPED` (the plan's Task 9); the trials it has run (`count`), the
     kiosk's number of its last (`last_index`), when it was last confirmed (`last_seen`), and when the
-    break it is on began (`break_began`), each `None` until there is one; the index of the boundary
+    break it is on began (`break_began`), each `None` until there is one; how many restarts that break
+    holds (`restarts`), the gap row its next trial owes counting them (the plan's Task 12; Task 14
+    writes it); the index of the boundary
     its run is parked at, the trial its next pass would run (`boundary`); the assignment it runs
     under, as its `config.json` records it (`assigned`, `assignment.recorded`'s map); and its
     `watch`, its session's per-frame hook (`Watch`; the plan's Task 10). **`count` takes no trial
@@ -452,6 +510,7 @@ class Lane:
     last_index: int | None = None
     last_seen: float | None = None
     break_began: float | None = None
+    restarts: int = 0
     boundary: int = 0
     assigned: dict | None = None
     watch: Watch | None = None
@@ -530,7 +589,13 @@ class _Charged:
     def reward(self, ref: str) -> None:
         kiosk = self.kiosk
         bound = kiosk.bound
-        kiosk.charge(bound if bound is not None and bound.animal == self.animal else None, ref)
+        binding = bound if bound is not None and bound.animal == self.animal else None
+        ml = kiosk.charge(binding, ref)
+        # **The dose in the session log** (`Kiosk._charged`; the plan's Task 12), once charged and
+        # given, so a restart before its drinker is known credits it to its earner.
+        lane = kiosk.lanes[binding.animal]
+        kiosk._charged(kiosk._issued_doses, binding,
+                       lane.session.welfare.bounds.ceilings[ref].value, ml, kiosk.wall())
 
 
 class _Wall:
@@ -628,6 +693,20 @@ class Kiosk:
         self._issued_doses = 0
         self._owed: dict[int, tuple[tuple | None, tuple | None]] = {}
         self.ended = False
+        #: **Why this kiosk is held, not resumed, after a restart** (`resume`; the plan's Task 12), or
+        #: `None`: a held kiosk takes no boundary, opens no lane and gives no reward, and its End
+        #: closes it.
+        self.held: str | None = None
+        #: **The lanes a restart left to rebuild** (`resume`), by animal: each animal's lane as the
+        #: session log left it -- its state and the restarts its break holds -- rebuilt from its own
+        #: record as its animal next arrives (`open_lane`), and the instant of the last restart.
+        self._resumed: dict[str, tuple[str, int]] = {}
+        self._restarted_at: float | None = None
+        #: **The fluid each animal earned in this session before a restart**, from the `charged` rows,
+        #: a resumed lane's own fluid so far never below it (`_lane`).
+        self._earned_before: dict[str, float] = {}
+        #: The last fault a boundary raised, said once while it repeats (`fault`; XC-638).
+        self._fault_said: str | None = None
 
     def open(self, by: Actor, *, session_kind: str, accepted: tuple = ()) -> None:
         """**Make `<sid>/kiosk/` and write `opened`**: who opened it, the cage, the group, its
@@ -701,6 +780,8 @@ class Kiosk:
         lane = self.lanes.get(animal)
         if lane is not None:
             return lane
+        if self.held is not None:
+            return None
         try:
             lane, opened = self._lane(animal, at)
         except _NoLane as refused:
@@ -712,6 +793,7 @@ class Kiosk:
                                 f"{self.session_id}: {why}. Its arrivals are logged")
             return None
         self._refused.pop(animal, None)
+        self._resumed.pop(animal, None)
         self.lanes[animal] = lane
         # Its floor beside its daily figures (`welfare.DayFigures`), from its own bounds.
         self.ledger.floor(animal, lane.session.welfare.bounds.minima[_welfare.DAILY_FLUID].value)
@@ -780,6 +862,29 @@ class Kiosk:
         watch = Watch(None, self.identity, self.panel, self.settings, self._ended,
                       frame_period=session.spec.frame_period, also=session.each_frame_also)
         session.each_frame_also = watch
+        # **A lane a restart left** (the plan's Task 12; the design §5.6): its session is resumed from
+        # its own record -- its fluid, its numbers and its bounded values -- rather than opened, its
+        # fluid never below what the session log says it earned before the restart.
+        resumed = self._resumed.get(animal)
+        restoration = None
+        if resumed is not None:
+            try:
+                restoration = _resume.read(session.directory, None, lane=True)
+            except _resume.Unresumable as unread:
+                raise _NoLane(f"its record in kiosk session {self.session_id} cannot be read back "
+                              f"after the restart ({unread}), so its fluid and trial numbers so far "
+                              f"are unknown") from None
+            earned = self._earned_before.get(animal, 0.0)
+            if earned > restoration.commanded:
+                restoration = dataclasses.replace(restoration, commanded=earned)
+            if resumed[0] == STOPPED:
+                # Stopped for the session before the restart: it stays stopped, and no run starts.
+                self._resume_session(session)(restoration)
+                stopped = _no_run()
+                lane = Lane(animal=animal, session=session, trials=stopped, state=STOPPED,
+                            last_seen=at, assigned=_assignment.recorded(held), watch=watch)
+                self._restored(lane, restoration, resumed)
+                return lane, self._opened_row(animal, held, None, None, rewards, lane)
         torn = None
         try:
             went = _assignment.carried(self.root, animal, held, task)
@@ -804,7 +909,14 @@ class Kiosk:
         accepted += warnlist.of_unknowns(
             item for item in checked.items
             if item.name in named and item.name != _preflight.WARNINGS)
-        session.open(how="kiosk")
+        if restoration is None:
+            session.open(how="kiosk")
+        else:
+            self._resume_session(session)(restoration)
+            if _config_assignment(session.directory) != _assignment.recorded(held):
+                # Its assignment changed while the kiosk was down: it runs under it now, so its
+                # config.json says so (the controller's ruling for Tasks 9 and 14).
+                _rerecord(session.directory, _assignment.recorded(held))
         # A plain run plays the assignment's own length (XC-639): a console setting.
         run = RunSpec(task=str(task_path), trials=held.trials, seed=parts.seed(), values=values,
                       plan=held.plan, start_block=start_block)
@@ -817,12 +929,48 @@ class Kiosk:
             raise _NoLane(f"its run did not start: {refused}") from None
         lane = Lane(animal=animal, session=session, trials=trials, last_seen=at,
                     boundary=boundary, assigned=_assignment.recorded(held), watch=watch)
-        return lane, {
+        if resumed is not None:
+            lane.state = resumed[0]
+            self._restored(lane, restoration, resumed)
+        return lane, self._opened_row(animal, held, went, torn, rewards, lane)
+
+    def _opened_row(self, animal: str, held, went, torn, rewards: dict, lane: Lane) -> dict:
+        """A `lane_opened` row's fields: the assignment it runs, where it goes on from, a last record
+        that could not be read, its rewards in doses, and whether a restart's lane was resumed
+        (`resumed`), in its state."""
+        return {
             "animal": animal, "version": held.version, "task": held.task, "plan": held.plan,
             "approved_by": _actor_map(held.approved_by), "approved_at": held.approved_at,
             "acknowledged": list(held.acknowledged), "goes_on": None if went is None else went.stage,
-            "torn": torn, "rewards": rewards,
+            "torn": torn, "rewards": rewards, "resumed": animal in self._resumed,
+            "state": lane.state,
         }
+
+    def _resume_session(self, session: Session) -> Callable[[object], None]:
+        """A lane's `Session.resume`, by the restart (`RESTART`), its welfare's refusal of a value
+        from the record -- a reward past its maximum, a fluid that is no number -- the lane's
+        refusal, nothing given."""
+
+        def resumed(restoration) -> None:
+            try:
+                session.resume(restoration, by=RESTART, how="kiosk restart")
+            except (_welfare.Exceeded, TypeError, ValueError) as refused:
+                raise _NoLane(f"its record in kiosk session {self.session_id} cannot be resumed "
+                              f"after the restart ({refused})") from None
+
+        return resumed
+
+    def _restored(self, lane: Lane, restoration, resumed: tuple[str, int]) -> None:
+        """**A lane rebuilt after a restart, where its record left it**: its count of trials (none
+        ended `animal_changed`, which counts for neither animal), its last number, and the gap it
+        owes, counting the restarts in its break since its last trial (the plan's Task 12; the
+        plan's Task 14 writes the row)."""
+        lines = _rows(lane.session.directory / "trials.jsonl")
+        lane.count = sum(1 for line in lines if line.get("kind", "trial") == "trial"
+                         and line.get("outcome") != Outcome.ANIMAL_CHANGED.value)
+        lane.last_index = restoration.levels.trials or None
+        lane.restarts = resumed[1]
+        lane.break_began = self._restarted_at
 
     def next_index(self) -> int:
         """**The next trial's number**: one counter for the whole session, from 1 (§5.7)."""
@@ -841,6 +989,9 @@ class Kiosk:
         binds a trial, and a lane switches only here, between trials."""
         if self.ended:
             raise RuntimeError(f"kiosk session {self.session_id} has ended; it takes no boundary")
+        if self.held is not None:
+            # Held after a restart (`resume`): no boundary, so no lane and no trial.
+            return
         self.display.idle()
         reading = self.identity.latest()
         animal = _identity.confirmed(reading, self.settings.threshold)
@@ -863,12 +1014,14 @@ class Kiosk:
         binding = bind(reading, self)
         if binding is not None:
             self.turn(binding.animal, binding)
+        # A boundary that raised nothing: the next fault is a new one (`fault`; XC-638).
+        self._fault_said = None
 
     def ready(self) -> bool:
         """**Whether the next boundary binds a trial** (`bind`, read now), so its service takes the
         next pass at once rather than after a console's wait: trials run back to back, each paced
         by the display (XC-637)."""
-        if self.ended:
+        if self.ended or self.held is not None:
             return False
         return bind(self.identity.latest(), self) is not None
 
@@ -978,6 +1131,9 @@ class Kiosk:
         def refused(why: str) -> _link.CommandRefused:
             return _link.CommandRefused(name, by, why)
 
+        if self.held is not None:
+            raise refused(f"kiosk session {self.session_id} is held, not resumed: {self.held}; "
+                          f"nothing was done")
         if isinstance(inner, _link.ManualReward):
             raise refused(
                 f"a manual reward in a kiosk names no animal: it is given at the spout and charged "
@@ -1175,6 +1331,9 @@ class Kiosk:
         never trimmed -- or with no `MANUAL_REWARD` code in the allocation."""
         if self.ended:
             raise RuntimeError(f"kiosk session {self.session_id} has ended; it gives no reward")
+        if self.held is not None:
+            raise ManualRefused(f"kiosk session {self.session_id} is held, not resumed: "
+                                f"{self.held}; no reward was given")
         calibration = self.calibration
         if calibration is None:
             raise Uncalibrated(f"a manual reward is given at the spout and charged to the animal "
@@ -1197,6 +1356,7 @@ class Kiosk:
         self._owed[dose] = (None, self._asserted())
         self._words.emit(code)
         ml = self.ledger.give(dose, doses, calibration.ml_per_dose, at, self.pump, cap=cap)
+        self._charged(dose, None, doses, ml, at)
         self.log.row("manual_reward", at, by=_actor_map(by), dose=dose, doses=doses, ml=ml,
                      cap=cap, cap_of=cap_of, seen=seen, event_code=code)
         return ml
@@ -1224,7 +1384,7 @@ class Kiosk:
         for dose in ledger.pending():
             earner, drinker = self._owed.get(dose, (None, None))
             if drinker is None:
-                answer = self.identity.drank(dose)
+                answer = None if self.identity is None else self.identity.drank(dose)
                 if answer is not None and answer.source != "staff_asserted":
                     if answer.animal is not None:
                         drinker = (answer.animal, answer.source, answer.by)
@@ -1233,10 +1393,232 @@ class Kiosk:
             attribution = _welfare.attribute(dose, earner, drinker)
             ledger.attributed(attribution)
             self._owed.pop(dose, None)
+            self._attributed_row(attribution, None)
             if attribution.basis == UNATTRIBUTED:
                 self._warn(f"dose {dose}, a manual reward in kiosk session {self.session_id}, was "
                            f"seen drunk by no animal: it was given and is recorded unattributed, in "
                            f"no animal's figures, for staff to assign")
+
+    def _charged(self, dose: int, binding: Binding | None, doses: float, ml: float,
+                 at: float) -> None:
+        """**Dose `dose` in the session log, as charged** (the plan's Task 12, for the restart; Call
+        6): who earned it -- the trial's binding, or nobody for a manual reward -- its doses and mL,
+        its lab day, and the drinker a staff assertion bound at the charge, if one did (item 10).
+        Written once the dose is charged and given, so a restart before identity answers who drank
+        it credits it to its earner (`resume`). The rows of each animal's own record are the plan's
+        Task 15's."""
+        drinker = self._owed.get(dose, (None, None))[1]
+        self.log.row(
+            "charged", at, dose=dose, earned_by=None if binding is None else binding.animal,
+            source=None if binding is None else binding.source,
+            asserted_by=None if binding is None or binding.by is None else _actor_map(binding.by),
+            doses=doses, ml=ml, lab_day=lab_day(at),
+            drinker=None if drinker is None else {
+                "animal": drinker[0], "source": drinker[1],
+                "by": None if drinker[2] is None else _actor_map(drinker[2])})
+
+    def _attributed_row(self, attribution: _welfare.Attribution, by: Actor | None) -> None:
+        """**Who drank a dose, in the session log** (the plan's Task 12): its attribution, and `by`,
+        the restart when it was the restart that credited it (`resume`), else nobody."""
+        self.log.row(
+            "attributed", self.wall(), dose=attribution.dose, earned_by=attribution.earned_by,
+            received_by=attribution.received_by, basis=attribution.basis,
+            identity_source=attribution.identity_source,
+            asserted_by=None if attribution.asserted_by is None
+            else _actor_map(attribution.asserted_by),
+            by=None if by is None else _actor_map(by))
+
+    def stopped(self, why: str, how: str) -> None:
+        """**The service stopped with this kiosk open** (XC-638): a `service_stopped` row saying
+        why, and no `closed` row, since the next start resumes it with its number (`resume`;
+        the design §5.6). Nothing else is done: its doses owed an answer are credited at the
+        restart, and its lanes' records are complete to the last row written."""
+        self.log.row("service_stopped", self.wall(), why=why, how=how)
+
+    def fault(self, sentence: str) -> bool:
+        """**A fault out of a boundary, contained** (XC-638): whether it is new -- not the one said
+        at the last boundary that raised, with none clean between -- and so to be said on the
+        console; a new one is a `fault` row too, naming the kiosk (`KIOSK`), when the log can be
+        written. The kiosk stays open and takes its next boundary."""
+        if sentence == self._fault_said:
+            return False
+        self._fault_said = sentence
+        try:
+            self.log.row("fault", self.wall(), by=_actor_map(KIOSK), why=sentence)
+        except OSError:
+            pass
+        return True
+
+    @classmethod
+    def resume(cls, session_id: str, root: Path, subjects: Path, identity, panel, card, pump,
+               display, box, *, wall: Callable[[], float], parts: LaneParts,
+               held: str | None = None, resumed_code: int | None = None) -> "Kiosk":
+        """**A kiosk session found open at a restart, resumed with its number** (the plan's Task 12;
+        the design §5.6, "Restarts", and §5.9, item 3, the PI's welfare approval of 2026-12-06:
+        "crash resume, same number, staff alert"). Its service has already asked the box which
+        session it holds, as a rig's resume asks it, and gives `held`, why it is held rather than
+        resumed -- the box holding another, or no camera or panel here -- or `None`. Read from its
+        own folder:
+
+        - its group and settings, from its `opened` row; a log that cannot give them holds it;
+        - the pump's calibration, from the snapshot taken at its open (`DOSE_CALIBRATION`);
+        - **the trial counter above every number in any lane's `trial_starts.jsonl`**, so no number
+          is issued twice, a trial that died after its start included; and the dose counter above
+          every dose the log holds;
+        - **its doses** (`charged` and `attributed` rows) into its ledger, and each charged with no
+          attribution credited to its earner once -- the drinker a staff assertion bound at its
+          charge, if one did; a manual reward nobody earned, unattributed and warned -- each an
+          `attributed` row by the restart (Review Focus 3);
+        - **each lane as the log left it** -- running, paused or stopped -- rebuilt from its own
+          record as its animal next arrives (`open_lane`), owing a gap that counts the restarts in
+          its break.
+
+        Then a `restarted` row; **any staff assertion ended** (the plan's Call 9: never restored),
+        enrollment with it, an `assertion` row by the restart naming the animal; `SESSION_RESUMED`
+        strobed once on the shared card through the kiosk's word log (`resumed_code`, its
+        allocation's; a lane's resume strobes none); and a warning on the console. **A held kiosk**
+        takes no boundary, opens no lane and gives no reward, and its End closes it: its doses are
+        still credited, so its End leaves none uncounted."""
+        directory = Path(root) / session_id / KIOSK_DIRNAME
+        rows, torn = _log_rows(directory / SESSION_LOG)
+        opened = next((row for row in rows if row.get("kind") == "opened"), None)
+        group, settings, unread = None, Settings(), None
+        try:
+            if opened is None:
+                raise ValueError("it holds no opened row that can be read")
+            group = _identity.Group(opened["cage"], opened["group"], frozenset(opened["enrolled"]),
+                                    frozenset(opened["roster"]))
+            settings = Settings(**opened["settings"])
+        except (KeyError, TypeError, ValueError) as why:
+            unread = f"its session log cannot give the group and settings it opened with ({why})"
+        kiosk = cls(session_id, root, subjects, group, settings, identity, panel, card, pump,
+                    display, box, wall=wall)
+        kiosk.parts = parts
+        kiosk.session_kind = None if opened is None else opened.get("session_kind")
+        kiosk.held = "; ".join(why for why in (unread, held) if why is not None) or None
+        kiosk._restore(rows, torn, resumed_code)
+        return kiosk
+
+    def _restore(self, rows: list[dict], torn: int, resumed_code: int | None) -> None:
+        """`resume`'s reading and writing, in its order."""
+        at = self._restarted_at = self.wall()
+        self._recalibrate(rows)
+        # The trial counter, above every number any lane took (the design §5.7: unique across the
+        # session).
+        for starts in sorted(self.directory.parent.glob(f"*/{XCON_DIRNAME}/{TRIAL_STARTS}")):
+            for row in _rows(starts):
+                number = row.get("trial_number")
+                if isinstance(number, int) and not isinstance(number, bool):
+                    self._issued = max(self._issued, number)
+        charges: dict[int, dict] = {}
+        attributions: list[dict] = []
+        lanes: dict[str, list] = {}
+        asserted: str | None = None
+        for row in rows:
+            kind, animal = row.get("kind"), row.get("animal")
+            if kind == "charged":
+                charges[row["dose"]] = row
+            elif kind == "attributed":
+                attributions.append(row)
+            elif kind == "lane_opened":
+                lanes[animal] = [row.get("state", RUNNING), 0]
+            elif kind in ("lane_paused", "lane_resumed", "lane_stopped") and animal in lanes:
+                lanes[animal][0] = {"lane_paused": PAUSED, "lane_resumed": RUNNING,
+                                    "lane_stopped": STOPPED}[kind]
+            elif kind == "restarted":
+                for held in lanes.values():
+                    held[1] += 1
+            elif kind == "assertion":
+                if row.get("what") == "asserted":
+                    asserted = animal
+                elif row.get("what") in ("assertion_ended", "enrolling_ended"):
+                    asserted = None
+        ledger = self.ledger
+        for dose in sorted(charges):
+            row = charges[dose]
+            ledger.charged(dose, row["earned_by"], row["ml"], row["at"], doses=row["doses"])
+            if row["earned_by"] is not None:
+                earned = self._earned_before.get(row["earned_by"], 0.0)
+                self._earned_before[row["earned_by"]] = earned + row["ml"]
+            self._issued_doses = max(self._issued_doses, dose)
+        for row in attributions:
+            ledger.attributed(_welfare.Attribution(
+                row["dose"], row["earned_by"], row["received_by"], row["basis"],
+                row["identity_source"], _actor_read(row["asserted_by"])))
+        self._resumed = {animal: (state, restarts + 1) for animal, (state, restarts) in lanes.items()}
+        self.log.row("restarted", at, by=_actor_map(RESTART), held=self.held, torn=torn,
+                     issued=self._issued, doses=self._issued_doses,
+                     lanes={animal: state for animal, (state, _) in sorted(self._resumed.items())})
+        self._end_assertion(asserted, at)
+        for dose in ledger.pending():
+            row = charges[dose]
+            earner = None if row["earned_by"] is None else (
+                row["earned_by"], row["source"], _actor_read(row["asserted_by"]))
+            drinker = row.get("drinker")
+            if drinker is not None:
+                drinker = (drinker["animal"], drinker["source"], _actor_read(drinker["by"]))
+            attribution = _welfare.attribute(dose, earner, drinker)
+            ledger.attributed(attribution)
+            self._attributed_row(attribution, RESTART)
+            if attribution.basis == UNATTRIBUTED:
+                self._warn(f"dose {dose}, a manual reward in kiosk session {self.session_id}, was "
+                           f"given before the restart and seen drunk by no animal: it is recorded "
+                           f"unattributed, in no animal's figures, for staff to assign")
+        if self.held is not None:
+            self._warn(f"kiosk session {self.session_id} was open when wlx taskd stopped, and it "
+                       f"restarted held, not resumed: {self.held}. It takes no trial and gives no "
+                       f"reward; end it to close it")
+            return
+        said = []
+        if resumed_code is not None:
+            try:
+                self.words(self.display.mode().frame_period).emit(resumed_code)
+            except Exception as broken:  # noqa: BLE001 -- said, never the restart's end
+                said.append(f"SESSION_RESUMED was not strobed ({type(broken).__name__}: {broken})")
+        if torn:
+            said.append(f"{torn} line(s) of its session log could not be read and were passed over")
+        self._warn(f"kiosk session {self.session_id} restarted: wlx taskd stopped with it open, and "
+                   f"it resumes with the same number; each animal's lane is rebuilt from its own "
+                   f"record as the animal next arrives"
+                   + "".join(f"; {sentence}" for sentence in said))
+
+    def _recalibrate(self, rows: list[dict]) -> None:
+        """**The pump's calibration as the session took it at its open** (`calibrate`), read back from
+        its snapshot, never from the service's file now; with none, or one that cannot be read,
+        the kiosk converts nothing, saying why."""
+        snapshot = self.directory / DOSE_CALIBRATION
+        taken = next((row for row in rows if row.get("kind") == "calibration"), None)
+        if snapshot.is_file():
+            try:
+                self.calibration = read_dose_calibration(snapshot)
+                return
+            except (OSError, ValueError) as unread:
+                self.uncalibrated = (f"its dose calibration snapshot {snapshot} cannot be read "
+                                     f"({unread}), so no dose has a known volume and none is "
+                                     f"guessed")
+        elif taken is not None and isinstance(taken.get("why"), str):
+            self.uncalibrated = taken["why"]
+
+    def _end_assertion(self, asserted: str | None, at: float) -> None:
+        """**A staff assertion never survives a restart** (the plan's Call 9; Review Focus 4): on an
+        identity that holds one still, it is ended by the restart, enrollment with it, each an
+        `assertion` row; one the log says held when the process stopped and that is not there to
+        end is an `assertion` row too, ended by the restart, naming its animal."""
+        identity = self.identity
+        changes = getattr(identity, "log", None)
+        ended = False
+        if changes is not None:
+            # What the identity logged before the restart is the stopped process's.
+            self._assertions = len(changes)
+            enroll = getattr(identity, "enroll", None)
+            if enroll is not None:
+                enroll(False, RESTART)
+                ended = any(change.what == "assertion_ended"
+                            for change in changes[self._assertions:])
+                self._staff(identity.latest())
+        if asserted is not None and not ended:
+            self.log.row("assertion", at, what="assertion_ended", animal=asserted,
+                         by=_actor_map(RESTART), mono=None)
 
     def end(self, by: Actor) -> None:
         """**Write `closed`**, with who ended it, once. The service tells the box. **Every dose is
@@ -1287,6 +1669,33 @@ def _rerecord(directory: Path, assigned: dict) -> None:
         raise
 
 
+def _no_run() -> Generator:
+    """**A stopped lane's run**: none, ended before it starts (`Kiosk._lane`)."""
+    run = _never()
+    run.close()
+    return run
+
+
+def _never() -> Generator:
+    return
+    yield
+
+
+def _rows(path: Path) -> list[dict]:
+    """A record's rows, one a line, or none where it is not there; a line that is not a row is
+    passed over (a crash tears the last)."""
+    return _log_rows(path)[0] if path.exists() else []
+
+
+def _config_assignment(directory: Path) -> dict | None:
+    """The assignment a lane's `config.json` records, or `None` where it records none."""
+    try:
+        config = json.loads((directory / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return config.get(_assignment.CONFIG_KEY) if isinstance(config, dict) else None
+
+
 def _whole_doses(value: object) -> bool:
     return _number(value) and float(value).is_integer()
 
@@ -1317,8 +1726,8 @@ def _doses(bounds, bounds_path: Path) -> dict:
 
 
 __all__ = ["Binding", "CALIBRATION_FIELDS", "DOSES", "DOSE_CALIBRATION", "DoseCalibration", "FACES",
-           "Inbox", "KINDS", "LAB_ZONE", "Kiosk", "Lane", "LaneParts", "ManualRefused", "NO_WORLD",
-           "PAUSED",
+           "Inbox", "KINDS", "KIOSK", "LAB_ZONE", "Kiosk", "Lane", "LaneParts", "ManualRefused",
+           "NO_WORLD", "PAUSED", "RESTART",
            "REVOLUTIONS", "RUNNING", "SEEN_DRINKING", "SESSION_LOG", "STOPPED", "SessionLog",
            "Settings", "UNATTRIBUTED", "UNCALIBRATED", "Unbound", "Uncalibrated", "Watch", "bind",
-           "lab_day", "read_dose_calibration", "received"]
+           "lab_day", "open_kiosks", "read_dose_calibration", "received"]

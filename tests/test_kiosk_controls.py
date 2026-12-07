@@ -506,17 +506,18 @@ def test_a_lanes_trial_reward_is_refused_with_its_calibration_gone(tmp_path):
     the trial is bound to (the kiosk plan's Task 10, `Kiosk.charge`), at the calibrated volume of a
     dose (Task 11). With the kiosk's calibration gone under an open lane the charge raises
     `kiosk.Uncalibrated` before `Welfare.deliver`: nothing is given or charged, the lane's run ends
-    on it as a fault, and the lane stops, saying why. The kiosk goes on: with its record back, cd02's
-    lane opens and runs."""
+    on it as a fault, and the lane stops, saying why; the fault is said on the console and goes no
+    further than the boundary (XC-638). The kiosk goes on: with its record back, cd02's lane opens
+    and runs."""
     cage, service, _ = _cage_of(tmp_path, [_cage.arrive(5.0, "ab01")], touches={"ab01": "target"})
     calibration = service.kiosk.calibration
     _at(service, cage, 4.0)
     assert service.kiosk.open_lane("ab01", cage.clock.wall()) is not None
     service.kiosk.calibration = None
 
-    with pytest.raises(kiosk.Uncalibrated):
-        _at(service, cage, 5.0)
+    _at(service, cage, 5.0)
 
+    assert any("Uncalibrated" in control.said for control in service.controls)
     a = service.kiosk.lanes["ab01"]
     assert cage.pump.delivered == [] and a.session.welfare.commanded == 0.0
     assert a.state == "stopped"

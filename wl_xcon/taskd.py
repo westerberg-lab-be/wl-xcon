@@ -2075,16 +2075,28 @@ class Session:
         and why is said on the changes feed, as a
         `warning`, and in the `session resumed` row, which also names the calibration the
         session now runs on (the warnings-over-refusals review's I2) and, through the
-        stereoscope, its half-IPD (Task 7's review, I1)."""
+        stereoscope, its half-IPD (Task 7's review, I1).
+
+        **A kiosk lane is resumed too** (the kiosk plan's Task 12; the design §5.6, "Restarts"),
+        from its own record (`resume.read`'s `lane`), as its animal next arrives after the kiosk
+        restarted: its fluid, numbers and bounded values as above, and no departure, since its
+        animal never left its cage (`restoration.departure` is `None` for a lane, and only for
+        one)."""
         if not self.service:
             raise RuntimeError("only a wlx taskd session is resumed (XC-026 spec §9)")
         if self.opened_wall_at is not None:
             raise RuntimeError("a session is opened or resumed once")
+        lane = self.spec.lane
+        if (restoration.departure is None) != (lane is not None):
+            raise RuntimeError(
+                "a stranded session is resumed with the departure its record holds, and a kiosk "
+                "lane, whose animal never leaves its cage, with none")
         # **This process's number** (lab-time spec §3.2), one past the largest in the folder's
         # clock and word logs, read before anything of this process is written there. It never
         # refuses: a line it cannot read is skipped, and said on the feed below.
         process, skipped = hostclock.next_process(self.directory)
-        self.welfare.restore_departure(restoration.departure)
+        if lane is None:
+            self.welfare.restore_departure(restoration.departure)
         self.welfare.restore_fluid(restoration.commanded, restoration.last_reward_at)
         for name, value in restoration.bounded.items():
             self.spec.bounds.set(name, value, by=by)
@@ -2129,7 +2141,10 @@ class Session:
         for why in skipped:
             self._feed("warning", None, now, f"lab time: {why}")
         self._record = self._open_record()
-        code = self._code("SESSION_RESUMED")
+        # **A kiosk lane strobes no `SESSION_RESUMED` of its own** (the kiosk plan's Task 12): the
+        # kiosk strobes one on the shared card as it resumes (`kiosk.Kiosk.resume`), and a lane is
+        # rebuilt later, as its animal next arrives, when a word naming no animal would say nothing.
+        code = None if lane is not None else self._code("SESSION_RESUMED")
         if code is not None:
             self.card.emit(code)
         if restoration.ended:

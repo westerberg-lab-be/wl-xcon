@@ -94,7 +94,8 @@ class Restoration:
     subject_settings: str
     bounds_at_open: dict
     already_today: float | None
-    departure: float
+    #: The recorded departure, or `None` for a kiosk lane, whose animal never left its cage.
+    departure: float | None
     commanded: float
     last_reward_at: float | None
     levels: Levels
@@ -313,14 +314,21 @@ def _warnings(directory: Path, session_kind: str) -> tuple[tuple, tuple]:
     return tuple(accepted), tuple(damaged)
 
 
-def read(directory: Path, departure: float) -> Restoration:
+def read(directory: Path, departure: float | None, *, lane: bool = False) -> Restoration:
     """The session at `directory` (its `xcon` folder), left at `departure`, read back.
     **Fails closed**: whatever its record makes raise is `Unresumable`, naming it, so a
     record nobody can read is never resumed and never stops `wlx taskd`, whose start
-    reads every stranded folder through here (`stranded.find`)."""
+    reads every stranded folder through here (`stranded.find`).
+
+    **Or a kiosk lane's record** (`lane`; the kiosk plan's Task 12), `<session_id>/<animal>/xcon/`,
+    read back as its kiosk resumes it after a restart (`kiosk.Kiosk`): its `config.json` names the
+    kiosk's session and its own animal, and `departure` is `None`, since its animal never left its
+    cage."""
     directory = Path(directory)
+    if lane and departure is not None:
+        raise ValueError("a kiosk lane's animal never left its cage, so its record has no departure")
     try:
-        return _read(directory, departure)
+        return _read(directory, departure, lane)
     except Unresumable:
         raise
     except Exception as error:  # noqa: BLE001 -- fail closed: an unreadable record is not resumed
@@ -329,7 +337,7 @@ def read(directory: Path, departure: float) -> Restoration:
         ) from error
 
 
-def _read(directory: Path, departure: float) -> Restoration:
+def _read(directory: Path, departure: float | None, lane: bool = False) -> Restoration:
     try:
         config = json.loads((directory / "config.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
@@ -340,7 +348,16 @@ def _read(directory: Path, departure: float) -> Restoration:
     # Its value quoted cut (`link._quoted`; the engine B final review), as the session kind's
     # below: this sentence is `Stranded.why`, shown on every idle frame and the page's banner.
     # The folder's name too (XC-299's review), which a file system lets run to 255 characters.
-    if str(config["session_id"]) != directory.parent.name:
+    if lane:
+        # A lane's folder is its animal's, under the kiosk's session folder (the kiosk plan's Call 6).
+        if (str(config["session_id"]) != directory.parent.parent.name
+                or str(config["subject"]) != directory.parent.name):
+            raise Unresumable(
+                f"its config.json names session {_link._quoted(config['session_id'])} and animal "
+                f"{_link._quoted(config['subject'])}, and its folder is "
+                f"{_link._quoted(directory.parent.parent.name)}/"
+                f"{_link._quoted(directory.parent.name)}, so it is not the lane it records")
+    elif str(config["session_id"]) != directory.parent.name:
         raise Unresumable(
             f"its config.json names session {_link._quoted(config['session_id'])} and its folder "
             f"is {_link._quoted(directory.parent.name)}, so it is not the session it records; "

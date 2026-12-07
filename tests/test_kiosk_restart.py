@@ -1,0 +1,664 @@
+"""**A kiosk session after a restart** (the kiosk plan's Task 12; the design §5.6, "Restarts", and §5.9,
+item 3, the PI's welfare review in the UI on 2026-12-06: "crash resume, same number, staff alert"),
+and **XC-638**: a stopped service says so in the session log, and a kiosk's faults are contained.
+
+- **Found.** A kiosk session with an `opened` row and no `closed` row is found as `wlx taskd` starts
+  (`kiosk.open_kiosks`); `stranded.find`, which looks for a departure with no return, still does not
+  find it, and a rig's stranded session is found as it always was.
+- **Resumed, with its number.** The service resumes it at its first pass, before any command:
+  the box asked which session it holds, as a rig resume asks; a `restarted` row; the trial counter
+  above every number any lane's `trial_starts.jsonl` holds; each lane rebuilt from its own record
+  as its animal next arrives, where its record left it, owed a gap; and a warning on the feed.
+- **Doses.** Each dose is a `charged` row in the session log once it is charged, and an
+  `attributed` row once identity answers who drank it; a dose charged and never attributed before
+  the restart is credited to its earner once, `credited_to_earner` (Review Focus 3).
+- **A staff assertion never survives a restart** (the plan's Call 9; Review Focus 4).
+- **Held, not resumed**: a kiosk whose box holds another session, or on a service with no camera
+  or panel, or whose log cannot be read, takes no trial and nothing else opens; its End closes it.
+- **Its End** closes it without a return, as any kiosk's does.
+- **XC-638.** `shutdown` writes a `service_stopped` row and leaves the kiosk open, so the next start
+  resumes it; a fault out of a kiosk's boundary is said on the console and in the log, never the
+  service's end; and an End whose `closed` row cannot be written is refused, the kiosk still open.
+
+On the simulated cage (`tests/_cage.py`); a crash is the service dropped without its `shutdown`, and
+a restart a new service on the same root, box and apparatus.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+
+import pytest
+
+import _cage
+from test_kiosk_controls import _scripted, _to
+from test_kiosk_doses import ANIMALS, ML, _earn, _lanes, _opened
+from test_kiosk_lanes import _planned, _rows, _runs, _warnings
+from test_kiosk_open import FIRST, SECOND, _box_rows, _kinds, _kiosk_open, _log, _service
+from test_service import BY, _end, _refused, _step, _strand
+from wl_xcon import actor as actors
+from wl_xcon import assignment, identity, kiosk, link, resume, stranded, welfare
+from wl_xcon.link import Idle
+
+#: Who a restart's own rows name: the rig itself (`wlx taskd` starting again), nobody pressing
+#: anything (`kiosk.RESTART`); and who a fault at a kiosk's boundary names (`kiosk.KIOSK`).
+RESTART = actors.to_map(actors.System("taskd"))
+KIOSK = actors.to_map(actors.System("kiosk"))
+
+
+def _restarted(cage, *, asserted=None, touches=None, apparatus=True):
+    """`wlx taskd` started again on `cage`'s root, the last service dropped as a crash drops it: its
+    first pass, and every lane rebuilt from now on scripted to touch `touches` (the target by
+    default) as `_opened`'s are. `asserted` is its identity, the cage's staff source by default."""
+    service = _service(cage, apparatus=apparatus)
+    if apparatus:
+        service.identity = cage.asserted if asserted is None else asserted
+    frame = _step(service)
+    if service.kiosk is not None and service.kiosk.parts is not None:
+        _scripted(service, touches or {animal: "target" for animal in ANIMALS})
+    return service, frame
+
+
+def _starts(lane) -> list[dict]:
+    path = lane.session.directory / "trial_starts.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def _numbers(lane) -> list[int]:
+    return [row["trial_number"] for row in _starts(lane)]
+
+
+# --- found, and resumed with its number --------------------------------------------------------------
+
+
+def test_a_kiosk_open_without_close_is_found_at_restart_and_resumed_with_its_number(tmp_path):
+    """A kiosk left open by a crash is found -- by its session log, never by `stranded.find` -- and
+    resumed at the next start's first pass with the same number: the box asked which session it
+    holds (a read, never an open), the exchange in its `sync_box.jsonl`, a `restarted` row, and no
+    new folder. Once ended it is found no more."""
+    cage, service = _opened(tmp_path, {1: "ab01"})
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+
+    assert kiosk.open_kiosks(cage.sessions) == [FIRST]
+    assert stranded.find(cage.sessions) == []
+    asked = len(cage.box.asked)
+
+    again, frame = _restarted(cage)
+
+    assert again.kiosk is not None and again.kiosk.session_id == FIRST
+    assert isinstance(frame, Idle) and frame.kiosk == FIRST
+    assert again.kiosk.held is None
+    assert cage.box.asked[asked:] == [("current", None)]
+    assert _box_rows(cage.sessions)[-1]["asked"] == "current"
+    assert sorted(path.name for path in cage.sessions.iterdir()) == [FIRST]
+    (restarted,) = _rows(cage, "restarted")
+    assert restarted["by"] == RESTART and restarted["held"] is None, restarted
+
+    _step(again, _end(returned=None))
+
+    assert kiosk.open_kiosks(cage.sessions) == []
+    assert _kinds(cage.sessions)[-1] == "closed"
+
+
+def test_open_kiosks_finds_only_a_kiosk_left_open(tmp_path):
+    """Only a kiosk folder whose log has no `closed` row is found: a rig's session folder, stranded or
+    not, never; a closed kiosk never; and a log torn by a crash mid-write is still found, since its
+    number was taken, and so is one whose `opened` row cannot be read."""
+    root = tmp_path / "sessions"
+    _strand(root, "2027-01-13_01")
+    for name, rows in (("2027-01-13_02", ['{"kind": "opened"}', '{"kind": "closed"}']),
+                       ("2027-01-13_03", ['{"kind": "opened"}', '{"kind": "seen", "an']),
+                       ("2027-01-13_04", ['{"kind": "ope']),
+                       ("2027-01-13_05", ['{"kind": "opened"}', '{"kind": "closed"}',
+                                          '{"kind": "seen"}'])):
+        folder = root / name / "kiosk"
+        folder.mkdir(parents=True)
+        (folder / kiosk.SESSION_LOG).write_text("\n".join(rows) + "\n")
+
+    assert kiosk.open_kiosks(root) == ["2027-01-13_03", "2027-01-13_04"]
+    assert kiosk.open_kiosks(tmp_path / "none") == []
+    assert [found.session_id for found in stranded.find(root)] == ["2027-01-13_01"]
+
+
+def test_each_lane_resumes_where_its_record_left_it(tmp_path):
+    """ab01's lane ran three right trials -- Warm twice, which moves it on, then Hard -- and the
+    process died. Rebuilt as ab01 next arrives, its lane is where its record left it: its run goes on
+    in Hard, as the next run of its session (run 2), its count, its last number and the fluid
+    charged to it before the crash all as they were, so its own stops and figures go on from
+    there."""
+    cage = _cage.Cage(tmp_path / "cage", [_cage.Animal(animal) for animal in ANIMALS], [])
+    _planned(tmp_path, cage)
+    service = _service(cage)
+    service.identity = cage.asserted
+    _step(service, _kiosk_open())
+    _scripted(service, {animal: "target" for animal in ANIMALS})
+    (lane,) = _lanes(service, cage, "ab01")
+    for _ in range(6):
+        if len(_lines(lane)) == 3:
+            break
+        _earn(service, "ab01")
+    assert [line["block"] for line in _lines(lane)] == ["Warm", "Warm", "Hard"]
+
+    again, _ = _restarted(cage)
+    (rebuilt,) = _lanes(again, cage, "ab01")
+
+    starts = [row for row in _runs(rebuilt.session.directory) if row["event"] == "start"]
+    assert [(row["run_in_session"], row["start_block"]) for row in starts] == [(1, "Warm"),
+                                                                                (2, "Hard")]
+    assert (rebuilt.count, rebuilt.last_index, rebuilt.state) == (3, 3, kiosk.RUNNING)
+    assert rebuilt.session.welfare.commanded == pytest.approx(3 * ML)
+    (reopened,) = [row for row in _rows(cage, "lane_opened", "ab01") if row["resumed"]]
+    assert reopened["goes_on"] == "Hard"
+
+    for _ in range(3):
+        if len(_lines(rebuilt)) == 4:
+            break
+        _earn(again, "ab01")
+
+    assert [line["block"] for line in _lines(rebuilt)] == ["Warm", "Warm", "Hard", "Hard"]
+    assert rebuilt.count == 4 and rebuilt.session.welfare.commanded == pytest.approx(4 * ML)
+
+
+def _lines(lane) -> list[dict]:
+    path = lane.session.directory / "trials.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()
+            if json.loads(line).get("kind", "trial") == "trial"] if path.exists() else []
+
+
+def test_a_paused_lane_stays_paused_and_a_stopped_lane_stays_stopped_after_a_restart(tmp_path):
+    """Each animal is where it was: cd02's lane paused before the crash comes back paused, its run
+    parked; ab01's, stopped for the session, comes back stopped, with no run started again."""
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, *ANIMALS)
+    _earn(service, "ab01")
+    _step(service, _to("cd02", link.Pause(by=BY)), _to("ab01", link.Stop(by=BY)))
+    assert (service.kiosk.lanes["ab01"].state, service.kiosk.lanes["cd02"].state) == (
+        kiosk.STOPPED, kiosk.PAUSED)
+    runs = len(_runs(service.kiosk.lanes["ab01"].session.directory))
+
+    again, _ = _restarted(cage)
+    ab01, cd02 = _lanes(again, cage, *ANIMALS)
+
+    assert (ab01.state, cd02.state) == (kiosk.STOPPED, kiosk.PAUSED)
+    assert len(_runs(ab01.session.directory)) == runs
+    assert cd02.trials.gi_frame is not None, "cd02's run is parked at a boundary"
+    assert not again.kiosk.turn("ab01", kiosk.Binding("ab01", "camera", None))
+    assert not again.kiosk.turn("cd02", kiosk.Binding("cd02", "camera", None))
+
+
+def test_a_lane_whose_assignment_changed_while_the_kiosk_was_down_runs_the_new_one(tmp_path):
+    """ab01's assignment was edited and approved again while `wlx taskd` was down: its rebuilt lane
+    resumes its own record -- its numbers and fluid -- and runs the assignment as it now stands,
+    its `config.json` recording that version, so its next kiosk session carries on from it."""
+    cage, service = _opened(tmp_path)
+    (lane,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    was = assignment.load(cage.subjects, "ab01").version
+    assignment.propose(cage.subjects, "ab01", {"trials": 7}, _cage.STAFF, clock=cage.clock.wall)
+    now = assignment.approve(cage.subjects, "ab01", _cage.ACKNOWLEDGED, _cage.STAFF,
+                             clock=cage.clock.wall)
+    assert now.version != was
+
+    again, _ = _restarted(cage)
+    (rebuilt,) = _lanes(again, cage, "ab01")
+
+    config = json.loads((rebuilt.session.directory / "config.json").read_text())
+    assert config[assignment.CONFIG_KEY]["version"] == now.version
+    assert rebuilt.assigned["version"] == now.version and rebuilt.count == 1
+
+
+def test_session_resumed_is_strobed_once_by_the_kiosk_and_by_no_lane(tmp_path):
+    """The kiosk strobes `SESSION_RESUMED` once as it resumes, on the shared card, through its word
+    log; a lane rebuilt later strobes none of its own, since a word naming no animal, once per
+    arrival, would say nothing (the ledger's carry from Task 4)."""
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, *ANIMALS)
+    resumed = service.allocation.code_for("SESSION_RESUMED")
+    assert cage.card.codes.count(resumed) == 0
+
+    again, _ = _restarted(cage)
+    assert cage.card.codes.count(resumed) == 1
+    _lanes(again, cage, *ANIMALS)
+
+    assert cage.card.codes.count(resumed) == 1
+
+
+def test_a_lanes_session_is_resumed_with_no_departure(tmp_path):
+    """A lane's animal never left its cage: its session is resumed from a record read with no
+    departure, and one given a departure is refused before anything is written."""
+    cage, service = _opened(tmp_path)
+    (lane,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    again, _ = _restarted(cage)
+    read = resume.read(lane.session.directory, None, lane=True)
+    bounds = lane.session.welfare.bounds
+    built = again.kiosk.parts.session(again.kiosk, "ab01", bounds, cage.subjects / "ab01" / "bounds.py",
+                                      lane.assigned)
+    notes = (lane.session.directory / "welfare_notes.jsonl").read_text()
+
+    with pytest.raises(RuntimeError, match="with none"):
+        built.resume(dataclasses.replace(read, departure=cage.clock.wall()), by=BY, how="t")
+
+    assert (lane.session.directory / "welfare_notes.jsonl").read_text() == notes
+
+
+# --- numbers ------------------------------------------------------------------------------------------
+
+
+def test_no_trial_number_is_issued_twice_across_a_restart(tmp_path):
+    """Trials 1 and 2 were ab01's and 3 cd02's, and cd02's trial 7 died after it started -- its start
+    row and its number strobed, no line. After the restart ab01 arrives first, before cd02's lane is
+    rebuilt: its next trial is 8, above every number any lane took, and cd02's after it 9."""
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, *ANIMALS)
+    _earn(service, "ab01")
+    _earn(service, "ab01")
+    _earn(service, "cd02")
+    cd02 = service.kiosk.lanes["cd02"]
+    died = {**_starts(cd02)[-1], "trial_number": 7}
+    with (cd02.session.directory / "trial_starts.jsonl").open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(died) + "\n")
+
+    again, _ = _restarted(cage)
+    (ab01,) = _lanes(again, cage, "ab01")
+    _earn(again, "ab01")
+    (cd02,) = _lanes(again, cage, "cd02")
+    _earn(again, "cd02")
+
+    assert _numbers(ab01) == [1, 2, 8] and _numbers(cd02) == [3, 7, 9]
+
+
+def test_a_swap_before_the_restart_counts_for_neither_after_it(tmp_path):
+    """A trial of ab01's ended `animal_changed` before the crash -- cd02 asserted at the screen on its
+    first frame -- took a number and counts for neither animal: ab01's rebuilt lane counts only its
+    own trial, and its last number is the swapped trial's."""
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, *ANIMALS)
+    _earn(service, "ab01")
+    cage.asserted.enroll(True, BY)
+    cage.asserted.assert_("cd02", BY)
+    _earn(service, "ab01")
+    cage.asserted.enroll(False, BY)
+    assert [line["outcome"] for line in _lines(service.kiosk.lanes["ab01"])][-1] == "animal_changed"
+    assert service.kiosk.lanes["ab01"].count == 1
+
+    again, _ = _restarted(cage)
+    (ab01,) = _lanes(again, cage, "ab01")
+
+    assert (ab01.count, ab01.last_index) == (1, 2)
+
+
+def test_a_lanes_fluid_is_never_below_what_the_log_charged_it(tmp_path):
+    """A trial that died after its reward was charged has no line, so its record alone would give
+    ab01's fluid one dose short; the session log's `charged` row holds it, and the rebuilt lane's
+    fluid so far -- what its own stop by fluid reads -- is never below that."""
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    service.kiosk.log.row("charged", cage.clock.wall(), dose=2, earned_by="ab01", source="camera",
+                          asserted_by=None, doses=1, ml=ML, lab_day=welfare.lab_day(
+                              cage.clock.wall()), drinker=None)
+
+    again, _ = _restarted(cage)
+    (ab01,) = _lanes(again, cage, "ab01")
+
+    assert ab01.session.welfare.commanded == pytest.approx(2 * ML)
+
+
+# --- the restart's rows, its gap and its warning -------------------------------------------------------
+
+
+def test_a_restart_writes_restarted_and_owes_every_lane_a_gap(tmp_path):
+    """Each restart is one `restarted` row, naming the rig itself. Every lane rebuilt after it owes a
+    gap row (written before its next trial: the plan's Task 14) counting the restarts in its break,
+    two after two restarts; an animal whose lane first opens after the restart owes none."""
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+
+    _restarted(cage)
+    again, _ = _restarted(cage)
+    ab01, cd02 = _lanes(again, cage, *ANIMALS)
+
+    assert [row["by"] for row in _rows(cage, "restarted")] == [RESTART, RESTART]
+    assert ab01.restarts == 2 and ab01.break_began is not None
+    assert cd02.restarts == 0 and cd02.break_began is None
+
+
+def test_a_restart_warns_on_the_feed(tmp_path):
+    """Staff are told on the console that the kiosk restarted, by its number, and that it resumed
+    with that number."""
+    cage, service = _opened(tmp_path)
+
+    again, frame = _restarted(cage)
+
+    (said,) = [control.said for control in frame.controls
+               if control.kind == "warning" and "restarted" in control.said]
+    assert FIRST in said and "same number" in said, said
+
+
+def test_a_restart_the_box_cannot_confirm_resumes_with_a_warning(tmp_path):
+    """A box that holds no session, as after its own restart, cannot confirm the kiosk's number: the
+    kiosk resumes, and the warning says the box cannot confirm it (the PI, 2026-12-03: "Carry on,
+    with a warning")."""
+    cage, service = _opened(tmp_path)
+    cage.box.close(FIRST)
+
+    again, frame = _restarted(cage)
+
+    assert again.kiosk.session_id == FIRST and again.kiosk.held is None
+    said = " ".join(control.said for control in frame.controls if control.kind == "warning")
+    assert "cannot confirm session" in said and FIRST in said, said
+
+
+# --- doses ---------------------------------------------------------------------------------------------
+
+
+def test_each_dose_is_a_charged_row_then_an_attributed_row(tmp_path):
+    """A trial's dose is `charged` in the session log as it is charged -- earned by its animal, its
+    doses and mL -- and `attributed` once identity answers who drank it; a manual reward is charged
+    earned by nobody."""
+    cage, service = _opened(tmp_path, {1: "cd02", 2: "ab01"})
+    _lanes(service, cage, *ANIMALS)
+
+    _earn(service, "ab01")
+
+    (charged,) = _rows(cage, "charged")
+    assert (charged["dose"], charged["earned_by"], charged["doses"], charged["ml"]) == (
+        1, "ab01", 1, ML)
+    assert charged["source"] == "camera" and charged["asserted_by"] is None
+    assert _rows(cage, "attributed") == []
+
+    service.kiosk.step()
+    service.kiosk.manual_reward(BY)
+    service.kiosk.step()
+
+    one, two = _rows(cage, "attributed")
+    assert (one["dose"], one["earned_by"], one["received_by"], one["basis"]) == (
+        1, "ab01", "cd02", welfare.SEEN_DRINKING)
+    assert (two["dose"], two["earned_by"], two["received_by"]) == (2, None, "ab01")
+    assert [row["earned_by"] for row in _rows(cage, "charged")] == ["ab01", None]
+
+
+def test_a_restart_between_a_dose_and_its_drinker_credits_the_earner_once(tmp_path):
+    """Review Focus 3: ab01 earned dose 1 and the process died before identity said who drank it --
+    a `charged` row with no `attributed` row. At the restart the dose is credited to ab01 once,
+    `credited_to_earner`, an `attributed` row written; a second restart credits it again never, and
+    it is never dropped: ab01's day holds it earned and received once, and the next dose is 2."""
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    assert service.kiosk.ledger.pending() == (1,)
+
+    once, _ = _restarted(cage)
+    twice, _ = _restarted(cage)
+
+    (attributed,) = _rows(cage, "attributed")
+    assert (attributed["dose"], attributed["earned_by"], attributed["received_by"],
+            attributed["basis"]) == (1, "ab01", "ab01", welfare.CREDITED_TO_EARNER)
+    assert attributed["by"] == RESTART
+    for after in (once, twice):
+        assert after.kiosk.ledger.pending() == ()
+    day = twice.kiosk.ledger.day("ab01", welfare.lab_day(cage.clock.wall()))
+    assert (day.earned_ml, day.received_credited_ml, day.received_seen_ml) == (ML, ML, 0.0)
+
+    _lanes(twice, cage, "ab01")
+    _earn(twice, "ab01")
+
+    assert [row["dose"] for row in _rows(cage, "charged")] == [1, 2]
+
+
+def test_a_dose_a_staff_assertion_bound_at_its_charge_goes_to_that_drinker_across_a_restart(
+        tmp_path):
+    """Item 10: a staff assertion holding when a dose is charged binds its animal as the drinker
+    then. The process dies before the boundary that would attribute it: at the restart it goes to
+    that drinker, `seen_drinking` and `staff_asserted`, never credited to its earner instead."""
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, *ANIMALS)
+    cage.asserted.enroll(True, BY)
+    cage.asserted.assert_("ab01", BY)
+    _earn(service, "ab01", "staff_asserted", BY)
+    (charged,) = _rows(cage, "charged")
+    assert charged["drinker"] == {"animal": "ab01", "source": "staff_asserted",
+                                  "by": actors.to_map(BY)}
+
+    _restarted(cage)
+
+    (attributed,) = _rows(cage, "attributed")
+    assert (attributed["earned_by"], attributed["received_by"], attributed["basis"],
+            attributed["identity_source"], attributed["asserted_by"]) == (
+        "ab01", "ab01", welfare.SEEN_DRINKING, "staff_asserted", actors.to_map(BY))
+
+
+def test_a_manual_dose_left_unattributed_by_a_restart_is_listed_for_staff(tmp_path):
+    """A manual reward nobody earned, given before the crash and never answered for, is recorded
+    unattributed at the restart -- received by no one -- and listed and warned for staff to assign."""
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, "ab01")
+    service.kiosk.manual_reward(BY)
+
+    again, frame = _restarted(cage)
+
+    (attributed,) = _rows(cage, "attributed")
+    assert (attributed["earned_by"], attributed["received_by"], attributed["basis"]) == (
+        None, None, welfare.UNATTRIBUTED)
+    assert [a.dose for a in again.kiosk.ledger.unattributed()] == [1]
+    assert any("unattributed" in control.said for control in frame.controls)
+
+
+# --- staff assertions --------------------------------------------------------------------------------
+
+
+def test_a_restart_ends_a_staff_assertion(tmp_path):
+    """Review Focus 4: a staff assertion holding when the process died never comes back. On the same
+    identity source it is ended at the restart, enrollment with it; on a new one it is not there to
+    end. Either way the log says it ended, by the restart, naming the animal."""
+    for fresh in (False, True):
+        cage, service = _opened(tmp_path / str(fresh))
+        cage.asserted.enroll(True, BY)
+        cage.asserted.assert_("ab01", BY)
+        service.kiosk.step()
+        assert [row["what"] for row in _rows(cage, "assertion")] == ["enrolling", "asserted"]
+
+        asserted = identity.Asserted(cage.identity, clock=cage.clock) if fresh else cage.asserted
+        again, _ = _restarted(cage, asserted=asserted)
+
+        assert asserted.latest().source != "staff_asserted"
+        assert not asserted.enrolling
+        ended = [row for row in _rows(cage, "assertion") if row["what"] == "assertion_ended"]
+        assert [(row["animal"], row["by"]) for row in ended] == [("ab01", RESTART)], fresh
+
+
+# --- held, not resumed ---------------------------------------------------------------------------------
+
+
+def test_a_kiosk_whose_box_holds_another_session_is_held_and_its_end_closes_it(tmp_path):
+    """The box holds another session: resumed, this visit's recording would land in another visit's
+    folder, so the kiosk is held, not resumed -- no lane, no trial, no reward, nothing else opens --
+    saying why on the console; its End closes it, and the next open is a new kiosk."""
+    cage, service = _opened(tmp_path, script=[_cage.arrive(1.0, "ab01")])
+    cage.box.close(FIRST)
+    cage.box.open("another")
+
+    again, frame = _restarted(cage)
+
+    held = again.kiosk
+    assert held is not None and held.session_id == FIRST and "holds session" in held.held
+    assert any("holds session" in control.said for control in frame.controls)
+    (restarted,) = _rows(cage, "restarted")
+    assert "holds session" in restarted["held"]
+    cage.clock.advance(2.0)
+    _step(again)
+    assert held.lanes == {} and not held.ready()
+    assert held.open_lane("ab01", cage.clock.wall()) is None and held.lanes == {}
+    refused = _step(again, _kiosk_open())
+    assert f"a kiosk session is open ({FIRST})" in " ".join(_refused(refused))
+    with pytest.raises(kiosk.ManualRefused, match="held"):
+        held.manual_reward(BY)
+
+    _step(again, _end(returned=None))
+
+    assert again.kiosk is None and _kinds(cage.sessions)[-1] == "closed"
+    assert kiosk.open_kiosks(cage.sessions) == []
+
+
+def test_a_kiosk_found_by_a_service_with_no_camera_is_held(tmp_path):
+    """A service with no camera and no panel serves no kiosk, so the kiosk it finds is held, not
+    resumed, and its End closes it."""
+    cage, service = _opened(tmp_path)
+
+    again, frame = _restarted(cage, apparatus=False)
+
+    assert again.kiosk is not None and "no camera" in again.kiosk.held
+    seen = len(_rows(cage, "seen"))
+    _step(again)
+    _step(again)
+    assert _rows(cage, "fault") == [] and len(_rows(cage, "seen")) == seen
+    _step(again, _end(returned=None))
+    assert again.kiosk is None and _kinds(cage.sessions)[-1] == "closed"
+
+
+def test_a_kiosk_whose_log_cannot_be_read_is_held(tmp_path):
+    """A log whose `opened` row cannot be read gives no group or settings to resume with: held,
+    saying so, and its End closes it."""
+    cage, service = _opened(tmp_path)
+    log = cage.sessions / FIRST / "kiosk" / kiosk.SESSION_LOG
+    log.write_text('{"kind": "ope\n')
+
+    again, _ = _restarted(cage)
+
+    assert again.kiosk is not None and "opened" in again.kiosk.held
+    _step(again, _end(returned=None))
+    assert again.kiosk is None
+
+
+# --- its end, and a rig's stranded session ------------------------------------------------------------
+
+
+def test_an_end_of_an_open_kiosk_closes_it_without_a_return(tmp_path):
+    """The resumed kiosk's End writes `closed` and tells the box its number closed, a return time
+    sent with it not recorded, since none of its animals left its cage; the next open is the box's
+    next number."""
+    cage, service = _opened(tmp_path)
+    again, _ = _restarted(cage)
+
+    frame = _step(again, _end(returned="now"))
+
+    assert again.kiosk is None and _kinds(cage.sessions)[-1] == "closed"
+    assert cage.box.asked[-1] == ("close", FIRST)
+    assert any("records no return" in control.said for control in frame.controls)
+    _step(again, _kiosk_open())
+    assert again.kiosk.session_id == SECOND
+
+
+def test_a_rig_stranded_session_is_unchanged(tmp_path):
+    """A rig session stranded under the same root is found as it always was, beside the kiosk: still
+    stranded after the kiosk resumes, offered resume and its return, and the kiosk's folder is no
+    stranded session."""
+    cage, service = _opened(tmp_path)
+    _strand(cage.sessions, "2027-01-13_01")
+
+    again, frame = _restarted(cage)
+
+    assert [found.session_id for found in again.stranded] == ["2027-01-13_01"]
+    assert [found.session_id for found in frame.stranded] == ["2027-01-13_01"]
+    assert again.kiosk.session_id == FIRST
+    assert kiosk.open_kiosks(cage.sessions) == [FIRST]
+
+
+# --- XC-638 --------------------------------------------------------------------------------------------
+
+
+def test_shutdown_with_a_kiosk_open_says_so_and_leaves_it_to_resume(tmp_path):
+    """XC-638: `wlx taskd` stopped with a kiosk open writes a `service_stopped` row saying why -- not
+    `closed`, since the next start resumes the kiosk with its number -- tells the box nothing, and
+    the next start resumes it."""
+    cage, service = _opened(tmp_path)
+    asked = list(cage.box.asked)
+
+    service.shutdown("wlx taskd stopped with the session open")
+
+    assert service.kiosk is None
+    (stopped,) = _rows(cage, "service_stopped")
+    assert stopped["why"] == "wlx taskd stopped with the session open"
+    assert "closed" not in _kinds(cage.sessions) and cage.box.asked == asked
+    assert kiosk.open_kiosks(cage.sessions) == [FIRST]
+
+    again, _ = _restarted(cage)
+
+    assert again.kiosk.session_id == FIRST
+
+
+def test_a_fault_out_of_a_kiosk_boundary_is_contained_and_said_once(tmp_path):
+    """XC-638: a boundary that raises -- the display failing -- ends neither the service's loop nor
+    the kiosk: the fault is a warning on the console and a `fault` row, once while it repeats, and
+    again once it changes; the kiosk takes its next boundary when the fault is gone."""
+    cage, service = _opened(tmp_path)
+    display = service.kiosk.display
+    real = display.idle
+
+    def broken():
+        raise OSError("the display is gone")
+
+    display.idle = broken
+    _step(service)
+    _step(service)
+
+    assert service.kiosk is not None
+    said = [control.said for control in service.controls if "the display is gone" in control.said]
+    assert len(said) == 1 and FIRST in said[0], said
+    (fault,) = _rows(cage, "fault")
+    assert "the display is gone" in fault["why"] and fault["by"] == KIOSK
+
+    display.idle = real
+    _step(service)
+    display.idle = broken
+    _step(service)
+
+    assert len(_rows(cage, "fault")) == 2
+
+
+def test_a_lanes_fault_at_a_boundary_stops_that_lane_and_is_contained(tmp_path):
+    """XC-638: a trial whose reward is refused at a boundary -- the kiosk's calibration gone, so
+    `Uncalibrated` -- stops that lane, saying why, and is said on the console; the service and the
+    kiosk go on."""
+    cage, service = _opened(tmp_path, script=[_cage.arrive(1.0, "ab01")])
+    cage.clock.advance(1.5)
+    _step(service)
+    assert "ab01" in service.kiosk.lanes
+    service.kiosk.calibration = None
+
+    _step(service)
+
+    assert service.kiosk is not None
+    assert service.kiosk.lanes["ab01"].state == kiosk.STOPPED
+    assert any("Uncalibrated" in control.said for control in service.controls)
+
+
+def test_a_kiosk_end_whose_closed_row_cannot_be_written_is_refused_and_it_stays_open(tmp_path):
+    """XC-638: an End whose `closed` row cannot be written ends nothing: refused, saying why, the
+    kiosk still open and the box told nothing; once the log can be written, the End closes it."""
+    cage, service = _opened(tmp_path)
+    log = service.kiosk.log
+    real = log.row
+
+    def unwritable(kind, at, **fields):
+        if kind == "closed":
+            raise OSError("no space left on the device")
+        real(kind, at, **fields)
+
+    log.row = unwritable
+    asked = list(cage.box.asked)
+
+    frame = _step(service, _end(returned=None))
+
+    assert service.kiosk is not None and cage.box.asked == asked
+    said = " ".join(_refused(frame))
+    assert "no space left" in said and "still open" in said, said
+
+    log.row = real
+    _step(service, _end(returned=None))
+
+    assert service.kiosk is None and _kinds(cage.sessions)[-1] == "closed"

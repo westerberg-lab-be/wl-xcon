@@ -831,6 +831,11 @@ class Service:
         #: is published as an animal's, and is resumed or ended in its own folder (`_astray`).
         self.stranded_demos: list = []
         self.stranded_astray: list = []
+        #: **The kiosk sessions found open as the service starts** (`kiosk.open_kiosks`; the kiosk
+        #: plan's Task 12, the design §5.6: "a kiosk session open with no close row is found at
+        #: restart"), each resumed in turn by a pass that finds nothing open (`_restart_kiosk`),
+        #: before any command it drains: never closed by the start, and never opened beside.
+        self.open_kiosks: list[str] = _kiosk.open_kiosks(self.root)
         if self.demo_root is not None:
             self.stranded_demos, self.stranded_astray = _demo_folder_split(
                 _stranded.find(self.demo_root), self.demo_root)
@@ -988,9 +993,20 @@ class Service:
         **A kiosk serving trials does not wait** (XC-637; the kiosk plan's Task 10): while its next
         boundary binds a trial (`kiosk.Kiosk.ready`), the pass drains the link without waiting, and
         its trials run back to back, each paced by the display as a run's are; an idle kiosk waits
-        for a console as the service does."""
+        for a console as the service does.
+
+        **A kiosk found open as the service started is resumed first** (`_restart_kiosk`; the kiosk
+        plan's Task 12), by a pass that finds no session and no kiosk open, before the commands it
+        drains, so nothing opens beside it. **A kiosk's boundary that raises is contained**
+        (`_kiosk_fault`; XC-638): never the end of the service's loop."""
         self._refresh_host_clock()
-        serving = self.kiosk is not None and self.kiosk.ready()
+        if self.open_kiosks and self.kiosk is None and self.session is None:
+            self._restart_kiosk(self.open_kiosks.pop(0))
+        try:
+            serving = self.kiosk is not None and self.kiosk.ready()
+        except Exception as broken:  # noqa: BLE001 -- contained (XC-638), said by `_kiosk_fault`
+            serving = False
+            self._kiosk_fault(broken)
         mark = self.link.idle(0.0 if serving else HOUSEKEEPING_S)
         if mark:
             self._mark(mark)
@@ -999,8 +1015,12 @@ class Service:
         self.publish()
         if self.kiosk is not None:
             # A kiosk session's boundary (the kiosk plan's Task 7): no run of `_start`'s is ever
-            # accepted beside it (`_route`).
-            self.kiosk.step()
+            # accepted beside it (`_route`). **A fault out of it is contained** (XC-638): said, and
+            # the kiosk takes its next boundary; a lane whose trial raised is stopped by its turn.
+            try:
+                self.kiosk.step()
+            except Exception as broken:  # noqa: BLE001 -- contained (XC-638)
+                self._kiosk_fault(broken)
             return
         if self._starting is None:
             return
@@ -1054,7 +1074,19 @@ class Service:
         """The process is stopping -- Ctrl-C at `wlx taskd`'s terminal, or a fault out of
         its loop (`run`) -- so a session still open is recorded as ended without its
         return, saying `why`, and its clock closed. The next start finds it stranded
-        (`stranded.find`), which is what makes it safe to stop rather than wait."""
+        (`stranded.find`), which is what makes it safe to stop rather than wait.
+
+        **A kiosk open is left open, saying so** (XC-638; the kiosk plan's Task 12): a
+        `service_stopped` row with `why` (`kiosk.Kiosk.stopped`), never `closed`, so the next start
+        finds it (`kiosk.open_kiosks`) and resumes it with its number, as after a crash; the box is
+        told nothing, as for a session. A log that cannot be written is said on stderr."""
+        kiosk, self.kiosk = self.kiosk, None
+        if kiosk is not None:
+            try:
+                kiosk.stopped(why, how="wlx taskd")
+            except OSError as unwritten:
+                print(f"wlx taskd: kiosk session {kiosk.session_id}'s service_stopped row was not "
+                      f"written ({_said(unwritten)}); the next start resumes it", file=sys.stderr)
         session, self.session = self.session, None
         if session is None:
             return
@@ -2297,6 +2329,19 @@ class Service:
           The number is already the box's, so nothing is typed. With none open, wl-sync records
           into its unassigned folder (`sessions.unassigned_dir`, wl-sync `d10df6c`), not this
           session's, until the rig's next open."""
+        row, warning, another = self._box_holds(number)
+        if another is None:
+            return row, warning
+        self._refuse(command.KIND, command.by, (
+            f"{another}, so session {number} is not resumed, and nothing was written. Record its "
+            f"animal's return with End session instead"))
+        return None
+
+    def _box_holds(self, number: str) -> tuple[dict, str | None, str | None]:
+        """**Which session the sync box holds, asked for a resume of session `number`** (`_sync_read`,
+        `_restart_kiosk`): the exchange's `sync_box.jsonl` row; the warning a resume carries on
+        with, or `None` -- the box holding none, or not answering, or none named; and, when the
+        box holds another session, the sentence saying so, or `None`. A read only."""
         box = self.sync_box
         row: dict = {"at": self.wall_now(), "asked": "current", "address": box.address}
         try:
@@ -2306,25 +2351,88 @@ class Service:
             if isinstance(box, syncbox.Absent):
                 return row, (
                     f"no sync box can confirm session {number}: {_printable(refused.sentence)}. "
-                    f"The session resumes, and no box records this visit into its folder")
+                    f"The session resumes, and no box records this visit into its folder"), None
             return row, (
                 f"{_box_named(box)} cannot confirm session {number}, since it could not be asked "
                 f"which session it holds: {_printable(refused.sentence)}. The session resumes, and "
-                f"whether the box records this visit into its folder is unknown")
+                f"whether the box records this visit into its folder is unknown"), None
         row.update(answer={"session_id": current.session_id, "opened_at": current.opened_at})
         if current.session_id == number:
-            return row, None
+            return row, None, None
         if current.session_id is None:
             return row, (
                 f"{_box_named(box)} cannot confirm session {number}: it holds no open session, so "
                 f"for the rest of this visit it records into its unassigned folder, not session "
-                f"{number}'s. The session resumes")
-        self._refuse(command.KIND, command.by, (
+                f"{number}'s. The session resumes"), None
+        return row, None, (
             f"{_box_named(box)} holds session {_printable(current.session_id)}, not {number}: "
-            f"resumed, this visit's records from the box would land in another visit's folder, "
-            f"so session {number} is not resumed, and nothing was written. Record its animal's "
-            f"return with End session instead"))
-        return None
+            f"resumed, this visit's records from the box would land in another visit's folder")
+
+    def _restart_kiosk(self, number: str) -> None:
+        """**A kiosk session found open as the service started, resumed with its number** (the kiosk
+        plan's Task 12; the design §5.6 and §5.9, item 3, the PI's welfare approval of 2026-12-06:
+        "crash resume, same number, staff alert"), by the first pass that finds nothing open:
+        **the box is asked which session it holds** as a rig's resume asks it (`_box_holds`), and
+        then the kiosk is resumed from its folder (`kiosk.Kiosk.resume`) with this service's lane
+        parts, its apparatus, and the code its allocation gives `SESSION_RESUMED`; the exchange
+        one row of its `sync_box.jsonl`, and every warning on the console.
+
+        **Held, not resumed** -- no boundary, no lane, no reward, and nothing else opens until its
+        End closes it -- when the box holds another session, when this service has no camera or
+        no touch panel, when its card or pump cannot be built, or when its log cannot give what it
+        opened with. **A resume that raises** (its folder cannot be written) leaves it held
+        without a row, said on the console, so its End is still asked for."""
+        why = []
+        lacking = [name for name, given in (("camera", self.identity),
+                                            ("touch panel", self.panel)) if given is None]
+        if lacking:
+            why.append(f"this service has no {' and no '.join(lacking)}, so it serves no kiosk: a "
+                       f"kiosk session runs on the kiosk's own computer")
+        row, warning, another = self._box_holds(number)
+        if another is not None:
+            why.append(another)
+        card = pump = None
+        try:
+            card, pump = self._card(), self._pump()
+        except Exception as broken:  # noqa: BLE001 -- as `_built` refuses a build that raises
+            why.append(f"its card or pump could not be built ({_said(broken)})")
+        try:
+            code = self.allocation.code_for("SESSION_RESUMED")
+        except KeyError:
+            code = None
+        try:
+            kiosk = _kiosk.Kiosk.resume(
+                number, self.root, self.subjects, self.identity, self.panel, card, pump,
+                self.display, self.sync_box, wall=self.wall_now, parts=self._lane_parts(),
+                held="; ".join(why) or None, resumed_code=code)
+        except Exception as broken:  # noqa: BLE001 -- said, never the service's end
+            kiosk = _kiosk.Kiosk(number, self.root, self.subjects, None, _kiosk.Settings(),
+                                 self.identity, self.panel, card, pump, self.display,
+                                 self.sync_box, wall=self.wall_now)
+            kiosk.held = f"it could not be resumed from its folder ({_said(broken)})"
+            kiosk.lanes_from(self._lane_parts())
+            self._kiosk_warning(f"kiosk session {number} was open when wlx taskd stopped, and it "
+                                f"restarted held, not resumed: {kiosk.held}. End it to close it")
+        self.kiosk = kiosk
+        if warning is not None:
+            self._kiosk_warning(warning)
+        try:
+            self._sync_row(kiosk.directory, row)
+        except OSError as unwritten:
+            self._kiosk_warning(
+                f"the exchange with {_box_named(self.sync_box)} at kiosk session {number}'s "
+                f"restart was not written to its {SYNC_ROWS} ({_said(unwritten)})")
+
+    def _kiosk_fault(self, broken: BaseException) -> None:
+        """**A fault out of the open kiosk's boundary, contained** (XC-638): said on the console and
+        as a `fault` row, once while the same one repeats (`kiosk.Kiosk.fault`), and the kiosk left
+        open to take its next boundary; a lane whose trial raised has stopped already, saying why
+        (`kiosk.Kiosk.turn`). Never the end of the service's loop."""
+        kiosk = self.kiosk
+        sentence = (f"kiosk session {kiosk.session_id}'s boundary raised {_said(broken)}; the "
+                    f"kiosk is still open and takes its next boundary")
+        if kiosk.fault(sentence):
+            self._kiosk_warning(sentence)
 
     def _sync_resumed(self, session: Session, row: dict, warning: str | None) -> None:
         """**A resumed session given what `_sync_read` found**: its warning on the session's feed,
@@ -2680,7 +2788,20 @@ class Service:
              / found.session_id / XCON_DIRNAME)
             for found in self.stranded if not found.demo
         ]
-        self._end_routed(command)
+        kiosk = self.kiosk
+        try:
+            self._end_routed(command)
+        except OSError as unwritten:
+            if kiosk is None or self.kiosk is not kiosk:
+                raise
+            # **A kiosk whose `closed` row cannot be written is not ended** (XC-638): it stays open,
+            # the box told nothing, and the End can be sent again.
+            self._refuse("end", command.by, (
+                f"kiosk session {kiosk.session_id}'s closed row could not be written "
+                f"({_said(unwritten)}), so it is still open and nothing was ended; send End again "
+                f"once its folder can be written"))
+            return
+        del kiosk
         closed = []
         if held is not None and self.session is None and self.kiosk is None:
             closed.append(held)

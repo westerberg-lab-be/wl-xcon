@@ -279,12 +279,16 @@ def test_a_kiosk_open_clears_a_departures_question_left_unanswered(tmp_path):
 
 
 def test_a_kiosk_open_says_a_session_the_box_closed_for_it(tmp_path):
-    """As a rig open does: a box that closed a session to give this one its number (`wlx taskd`
-    stopped with a kiosk open, so its end never told the box) is a warning on the idle feed the
-    kiosk opens with, and the feed's earlier refusals are cleared."""
+    """As a rig open does: a box that closed a session to give this one its number (the last kiosk's
+    End could not reach the box, so the box still held it) is a warning on the idle feed the kiosk
+    opens with, and the feed's earlier refusals are cleared. (A kiosk left open by a stopped `wlx
+    taskd` is resumed by the next start instead, since the kiosk plan's Task 12.)"""
     cage = _cage_of(tmp_path)
     service = _service(cage)
     _step(service, _kiosk_open())
+    cage.box.faults.append("unreachable")
+    _step(service, _end(returned=None))
+    assert service.kiosk is None and cage.box.asked[-1] == ("close", FIRST)
     service = _service(cage)
     _step(service, _end(returned=None, session_id="2027-01-13_01"))
     assert _refused(service.link.published[-1]), "a refusal on the idle feed before the open"

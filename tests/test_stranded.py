@@ -116,6 +116,41 @@ def test_no_root_finds_nothing(tmp_path):
     assert stranded.find(tmp_path / "missing") == []
 
 
+def test_a_kiosk_left_open_is_not_stranded(tmp_path):
+    """The kiosk plan's Task 12: a kiosk session writes no departure -- none of its animals leaves
+    its cage -- so `find` does not find one left open, nor any of its lanes, each a record under its
+    animal's folder (`<sid>/<animal>/xcon/`); the open-without-close rule finds it instead
+    (`kiosk.open_kiosks`)."""
+    (tmp_path / "2027-01-13_01" / "kiosk").mkdir(parents=True)
+    (tmp_path / "2027-01-13_01" / "kiosk" / "session.jsonl").write_text('{"kind": "opened"}\n')
+    lane = tmp_path / "2027-01-13_01" / "ab01" / "xcon"
+    lane.mkdir(parents=True)
+    welfare_note(lane, kind="session opened", subject="ab01", was=WALL, now=WALL, reason="",
+                 by=Box("jake"), how="kiosk", recorded_at=WALL)
+
+    assert stranded.find(tmp_path) == []
+
+
+def test_a_kiosk_lanes_record_is_read_back_from_its_own_folder_with_no_departure(tmp_path):
+    """The kiosk plan's Task 12: a lane's record is `<sid>/<animal>/xcon/`, its `config.json` naming
+    the kiosk's session and its own animal, read back with no departure; one copied under another
+    animal's or session's folder is not that lane, and a departure is never given with a lane."""
+    lane = tmp_path / "2027-01-13_01" / "A" / "xcon"
+    lane.mkdir(parents=True)
+    _config(lane, session_id="2027-01-13_01", deployment="cage_side")
+
+    read = resume.read(lane, None, lane=True)
+
+    assert (read.session_id, read.subject, read.departure) == ("2027-01-13_01", "A", None)
+    with pytest.raises(ValueError, match="no departure"):
+        resume.read(lane, WALL, lane=True)
+    moved = tmp_path / "2027-01-13_02" / "B" / "xcon"
+    moved.mkdir(parents=True)
+    _config(moved, session_id="2027-01-13_01", deployment="cage_side")
+    with pytest.raises(resume.Unresumable, match="not the lane it records"):
+        resume.read(moved, None, lane=True)
+
+
 def test_a_start_rows_ten_thousand_character_run_is_quoted_cut_in_why(tmp_path):
     """XC-299: why a session cannot be resumed is `Stranded.why`, shown on every idle frame and
     the page's banner, and a damaged start row without its run numbers was said with its `run`
