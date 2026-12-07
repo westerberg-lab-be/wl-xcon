@@ -22,6 +22,7 @@ The pop-out search is read from wl-xtasks (`test_popout_search.XTASKS`), as its 
 from __future__ import annotations
 
 import ast
+import contextlib
 import gc
 import importlib
 import json
@@ -832,6 +833,48 @@ def test_closing_releases_the_socket_the_gate_and_the_context(tmp_path):
     assert not gate.is_alive() and not relay.is_alive()
     assert stream._ctx.closed and stream._out.closed
     stream.close()
+
+
+@pytest.mark.parametrize("raises", [False, True], ids=["leaving", "an exception"])
+def test_leaving_the_with_block_closes_the_stream(tmp_path, raises):
+    """`with ZmqTrialStream(...) as stream:` closes it however the block ends: the gate and the
+    relay end, the context and the PUSH are closed, and nothing is sent after."""
+    keys = _keys(tmp_path)
+    with contextlib.ExitStack() as stack:
+        if raises:
+            stack.enter_context(pytest.raises(RuntimeError, match="boom"))
+        with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig) as stream:
+            gate, relay = stream._gate, stream._relay
+            assert gate.is_alive() and relay.is_alive() and not stream._ctx.closed
+            if raises:
+                raise RuntimeError("boom")
+    gate.join(timeout=10)
+    relay.join(timeout=10)
+    assert not gate.is_alive() and not relay.is_alive()
+    assert stream._ctx.closed and stream._out.closed
+    stream.offer("{}", session="s", task="t", run=0, demo=False)
+    assert stream.sent == 0 and stream.failed == 1
+
+
+@pytest.mark.parametrize("raises", [False, True], ids=["leaving", "an exception"])
+def test_leaving_off_with_block_closes_it(raises):
+    """`Off.close` does nothing, so the with-block is pinned through the call: a subclass that
+    counts its closes sees one, however the block ends, and no exception is swallowed."""
+    class Counting(trialstream.Off):
+        closes = 0
+
+        def close(self) -> None:
+            self.closes += 1
+
+    off = Counting()
+    if raises:
+        with pytest.raises(RuntimeError, match="boom"):
+            with off:
+                raise RuntimeError("boom")
+    else:
+        with off:
+            pass
+    assert off.closes == 1
 
 
 def test_an_unclosed_stream_in_a_reference_cycle_is_released_by_the_collector(tmp_path):
