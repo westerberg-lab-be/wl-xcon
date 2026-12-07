@@ -1777,7 +1777,9 @@ def _push_repo(tmp_path, monkeypatch) -> dict:
     path = tmp_path / "map.json"
     suite_map.save(path)
 
-    def push(edits: dict[str, str]):
+    def push(edits: dict[str, str], moves: dict[str, str] | None = None):
+        for old, new in (moves or {}).items():
+            git("mv", old, new)
         for name, text in edits.items():
             (repo / name).write_text(text)
         git("add", "-A")
@@ -1804,7 +1806,8 @@ def _git_through(fake):
 def _narrowed(env, base="main"):
     changed = gate.changed_files(base)
     modules, _ = gate.select(changed, changed_only=True)
-    return gate.narrow(modules, changed, base, gate._load_mutate().read_map(env["map"]))
+    return gate.narrow(modules, changed, base, gate._load_mutate().read_map(env["map"]),
+                       gate.moved_files(base))
 
 
 def test_a_push_of_one_function_mutates_that_function_alone(tmp_path, monkeypatch):
@@ -1954,3 +1957,88 @@ def test_a_changed_test_file_also_mutates_every_function_the_map_does_not_list(
     plan, why = _narrowed(env, base=first)
 
     assert plan == {"mod": ["a", "fresh"]}, why
+
+
+def _with_other(env, monkeypatch):
+    """A second module, `other`, declared, on disk and known to the map (one test of
+    `test_mod.py` reached its one function), so nothing about it is new to the map."""
+    monkeypatch.setattr(gate, "RETURNS", {"mod": "None", "other": "None"})
+    record = gate._load_mutate().read_map(env["map"])
+    record._replace(
+        functions={**record.functions, "wl_xcon/other.py": {"o": (0,)}}
+    ).save(env["map"])
+    return "def o():\n    return 0\n"
+
+
+def test_a_moved_test_file_sweeps_both_its_modules_whole(tmp_path, monkeypatch):
+    """The review's Minor 4. `tests/test_mod.py` moved to `tests/test_other.py`: git's rename
+    detection listed only the new path, so `mod` lost its tests unselected, and `other`'s
+    tests were all unknown to the map, so `other` read `nothing`. Both are swept whole."""
+    env = _push_repo(tmp_path, monkeypatch)
+    other = _with_other(env, monkeypatch)
+    env["push"]({"wl_xcon/other.py": other})
+    first = env["push"]({}, moves={"tests/test_mod.py": "tests/test_other.py"})
+
+    assert gate.changed_files(first + "~1") == ["tests/test_mod.py", "tests/test_other.py"]
+    assert gate.moved_files(first + "~1") == {"tests/test_mod.py", "tests/test_other.py"}
+    plan, why = _narrowed(env, base=first + "~1")
+
+    assert plan == {"mod": None, "other": None}, why
+    assert all(line.endswith("moved") for line in why), why
+
+
+def test_a_moved_and_edited_source_file_sweeps_its_module_whole(tmp_path, monkeypatch):
+    """A module's source moved (and edited a little, as a move often is): never cut to the
+    functions a line diff would name across the move."""
+    env = _push_repo(tmp_path, monkeypatch)
+    _with_other(env, monkeypatch)
+    monkeypatch.setattr(gate, "RETURNS", {"other": "None"})
+    env["push"]({"wl_xcon/other.py": env["mod"].replace("return 3", "return 30")},
+                moves={"wl_xcon/mod.py": "wl_xcon/other.py"})
+
+    plan, why = _narrowed(env)
+
+    assert plan == {"other": None}, why
+    assert why == ["other: the whole module, 4 function(s) -- wl_xcon/other.py moved"]
+
+
+def test_when_git_cannot_say_what_moved_every_module_is_whole(tmp_path, monkeypatch):
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({"wl_xcon/mod.py": env["mod"].replace("return 3", "return 30")})
+    changed = gate.changed_files("main")
+
+    plan, why = gate.narrow(["mod"], changed, "main", None, None)
+
+    assert plan == {"mod": None}
+    assert "git cannot say which files moved" in why[0], why
+
+
+def test_main_sweeps_a_moved_files_modules_whole(tmp_path, monkeypatch, capsys):
+    """The path, not the piece: `main --changed-only` on a push that moved a test file lists
+    both its modules whole, saying they moved."""
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({"wl_xcon/other.py": _with_other(env, monkeypatch)})
+    first = env["push"]({}, moves={"tests/test_mod.py": "tests/test_other.py"})
+    monkeypatch.setattr(gate, "EXEMPT", {"__init__": "x"})
+    monkeypatch.setattr(gate.subprocess, "run", _git_through(_no_subprocess))
+    monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--changed-only", "--base", first + "~1",
+                                      "--reuse-map", str(env["map"]), "--dry-run"])
+
+    assert gate.main() == 0
+
+    out = capsys.readouterr().out
+    assert "mod: the whole module, 4 function(s) -- tests/test_mod.py moved" in out, out
+    assert "other: the whole module, 1 function(s) -- tests/test_other.py moved" in out, out
+
+
+def test_a_test_file_whose_old_side_does_not_parse_takes_the_whole_module(tmp_path, monkeypatch):
+    """`touched_tests` says `None` for a side that does not parse; the map check after it
+    must not parse that side again and raise."""
+    env = _push_repo(tmp_path, monkeypatch)
+    broken = env["push"]({"tests/test_mod.py": "def test_a(:\n"})
+    env["push"]({"tests/test_mod.py": "def test_a():\n    pass\n"})
+
+    plan, why = _narrowed(env, base=broken)
+
+    assert plan == {"mod": None}, why
+    assert "changed outside any test it could name" in why[0], why

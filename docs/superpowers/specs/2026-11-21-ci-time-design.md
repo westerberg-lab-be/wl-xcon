@@ -370,7 +370,9 @@ changed. Now `narrow` (`tools/mutation_gate.py`) cuts each such module down:
   test the file had before this push that the map does not know (added on the branch since the map's tree, by an
   earlier push, so what it reached is unknown); a test-file change inside any other top-level statement (a helper,
   a fixture, an import, test data in a string; only lines between statements, by `ast`'s spans, are passed over);
-  a file git cannot diff; or source that does not parse (`mutate.py --all` then refuses it, as it did).
+  a file git cannot diff; source that does not parse (`mutate.py --all` then refuses it, as it did); or a source or
+  test file that moved. `changed_files` reads the diff without git's rename detection, so a move lists both
+  paths and selects both modules, and `moved_files` names them, so neither is cut to functions (the review's Minor 4).
 - **Amended the same day** (the whole-build review's I1 and I2). The first version treated every test the map did
   not know as new. On a branch's second and later pushes, which diff from the previous tip against `main`'s map,
   that let a push weaken a test added earlier in the branch with nothing mutated. It also passed over blank and

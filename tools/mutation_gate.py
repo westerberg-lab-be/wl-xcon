@@ -460,16 +460,41 @@ def parse_shard(value: str) -> tuple[int, int]:
 
 
 def changed_files(base: str | None) -> list[str] | None:
-    """Paths changed since `base`, or `None` when that cannot be determined."""
+    """Paths changed since `base`, or `None` when that cannot be determined.
+
+    **Both paths of a moved file** (`--no-renames`, since 2026-12-07; the review's Minor 4).
+    With git's default rename detection a moved file lists only its new path, so a test
+    file moved from `test_a.py` to `test_b.py` left module `a` unselected. Read without it,
+    a move is the old path deleted and the new one added, and each selects its module;
+    `moved_files` then names both, and `narrow` sweeps each such module whole."""
     if not base or set(base) == {"0"}:
         return None
     result = subprocess.run(
-        ["git", "diff", "--name-only", f"{base}...HEAD"],
+        ["git", "diff", "--name-only", "--no-renames", f"{base}...HEAD"],
         cwd=ROOT, capture_output=True, text=True,
     )
     if result.returncode != 0:
         return None
     return [line for line in result.stdout.splitlines() if line]
+
+
+def moved_files(base: str) -> set[str] | None:
+    """Both paths of every file git's rename detection says moved between the merge-base of
+    `base` and `HEAD` (`--name-status -M`, `R<score>\tOLD\tNEW`); `None` when git cannot
+    say. A move hides what changed inside it from a line diff, so `narrow` never cuts a
+    moved file's module to functions: it sweeps it whole."""
+    result = subprocess.run(
+        ["git", "diff", "--name-status", "-M", f"{base}...HEAD"],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        return None
+    moved: set[str] = set()
+    for line in result.stdout.splitlines():
+        status, *paths = line.split("\t")
+        if status.startswith("R"):
+            moved.update(paths)
+    return moved
 
 
 def function_count(plan: list[tuple[str, list[str] | None]]) -> int:
@@ -504,7 +529,12 @@ OWN, ADOPT, NONE = "own", "adopt", "none"
 def given_map(own: str | None, reuse: str | None) -> tuple[str, Path | None, str]:
     """`(OWN | ADOPT | NONE, the map's path, the line saying so)` for the `--map` or
     `--reuse-map` the job was handed. `OWN` only for `--map` of a map whose tree hashes as
-    this one's (`tree_hash`): that map's run saw exactly this tree green. Any other readable
+    this one's (`tree_hash`). What that map's run proves is narrower than "this job's tree is
+    green": it saw the same files under `wl_xcon/` and `tests/` pass, on another runner, at
+    another time, with the neighbor heads its key names and whatever pip dependencies and
+    Rust toolchain that job installed, possibly days before (a kept key is reused). This
+    runner, today's floating dependencies and the toolchain are checked here only by the
+    job's restored suite, which voids every verdict when it is red. Any other readable
     map is `ADOPT`, and an unreadable or absent one `NONE`, which costs time, never a
     verdict (the module docstring)."""
     named = own if own is not None else reuse
@@ -808,7 +838,8 @@ def _sides(base: str, path: str) -> tuple[str | None, str, list[Hunk]] | None:
 
 
 def narrow(
-    modules: list[str], changed: list[str], base: str, suite_map
+    modules: list[str], changed: list[str], base: str, suite_map,
+    moved: set[str] | None = frozenset(),
 ) -> tuple[dict[str, list[str] | None], list[str]]:
     """What a push mutates of each module `select` chose: `{module: [function, ...]}` in
     `mutate.py --all`'s order, `None` for the whole module, a module with nothing to mutate
@@ -827,14 +858,19 @@ def narrow(
     not know (added on the branch since the map's tree, by an earlier push: what it reached
     is unknown; the review's I1); a test-file change it cannot pin to named tests; a file git
     cannot diff; or source that does not parse (`mutate.py --all` then refuses it, as it
-    would have)."""
+    would have); or a source or test file that moved (`moved`, `moved_files`'s, `None` when git
+    could not say, which takes every module whole: the review's Minor 4)."""
     plan: dict[str, list[str] | None] = {}
     why: list[str] = []
     for module in modules:
         names: set[str] = set()
         whole = ""
         source, tests = f"{PACKAGE}/{module}.py", f"tests/test_{module}.py"
-        if source in changed:
+        if moved is None:
+            whole = "git cannot say which files moved"
+        elif moved & {source, tests}:
+            whole = f"{', '.join(sorted(moved & {source, tests}))} moved"
+        if source in changed and not whole:
             sides = _sides(base, source)
             if sides is None:
                 whole = f"git cannot diff {source}"
@@ -854,7 +890,10 @@ def narrow(
                 # A test the file had before this change that the map does not know was added
                 # since the map's tree -- on this branch, by an earlier push -- so what it
                 # reached is unknown, and a change to it is the whole module (review I1).
-                before = {name for name, _, _ in _definitions(sides[0], (*_FUNCTIONS, ast.ClassDef), top=True)}
+                # Only once `touched` is known: it is `None` when a side does not parse, and
+                # then this parse would raise.
+                before = set() if touched is None else {
+                    name for name, _, _ in _definitions(sides[0], (*_FUNCTIONS, ast.ClassDef), top=True)}
                 unknown = sorted((touched or set()) & before - _named_in_map(suite_map, tests))
                 if touched is None:
                     whole = f"{tests} changed outside any test it could name"
@@ -974,7 +1013,7 @@ def main() -> int:
             suite_map = _load_mutate().read_map(Path(named)) if named is not None else None
         except SystemExit:
             suite_map = None
-        narrowed, lines = narrow(modules, changed, args.base, suite_map)
+        narrowed, lines = narrow(modules, changed, args.base, suite_map, moved_files(args.base))
         print("  each module's functions (only those the change touched, or its changed tests reached):")
         for line in lines:
             print(f"    {line}")
