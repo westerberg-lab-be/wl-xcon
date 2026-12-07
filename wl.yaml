@@ -109,13 +109,6 @@ requires:
       earlier draft of the architecture had it minting a sync barcode, which
       would have created a second definition free to drift from the hardware's.
       Unpinned because there is no code here yet to pin from.
-  - name: wl-exptasks
-    for: the task event vocabulary
-    why: >-
-      A recorded event code carries timing without meaning. wl-exptasks publishes
-      the allocation and nothing is allocated yet, so this edge is a v1 blocker
-      with a cross-repo dependency rather than a convenience. Unpinned for the
-      same reason as wl-sync.
 
 publishes:
   - name: session-summary

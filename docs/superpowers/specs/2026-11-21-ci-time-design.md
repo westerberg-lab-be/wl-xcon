@@ -184,6 +184,10 @@ it first". No pytest-cov: the switching it would do is the four lines of §4.1.
   organization, so the limit that matters is that organization's, shared by its repositories, and
   `gh api user` is the wrong probe. A hand dispatch is in no concurrency group, so one during a
   nightly runs 8 + 8 mutation jobs plus up to 4 for a push: 20, Free's whole limit.
+- **Skip (Q3), as built 2026-11-21; changed 2026-12-06:** the key is now the checked-out *tree* (not the commit
+  SHA) with the two heads, and passes are found through the Actions API (`tools/sweep_passed.py`) from a nightly's
+  or a hand dispatch's `mutation-full-passed` job, not a cache; `.github/workflows/ci.yml` says why. What follows
+  is the original design.
 - **Skip (Q3):** a new job, `nightly-plan` (schedule and dispatch), runs before `mutation-full`. It
   resolves wl-preproc's and wl-xtasks' head SHAs with `git ls-remote` (both repos are public) and
   outputs them. Every shard then checks out those exact SHAs. Today each shard checks out whatever head
