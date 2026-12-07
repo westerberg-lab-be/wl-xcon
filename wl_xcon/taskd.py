@@ -1664,9 +1664,21 @@ class Session:
     layout_also: "Callable[[Task, dict], list] | None" = None
     #: **A lane's: who its next trial is bound to** (the kiosk plan's Task 10; the PI's welfare
     #: approval of 2026-12-06, item 10): `{"identity_source": ..., "asserted_by": ...}`, set by the
-    #: kiosk before each pass (`kiosk.Kiosk.turn`) and written on that trial's line (`trials.jsonl`).
-    #: `None` for a session that is no lane, whose lines carry neither key.
+    #: kiosk before each pass (`kiosk.Kiosk.turn`) and written on that trial's line (`trials.jsonl`),
+    #: with `trial_in_animal`, the animal's own count the trial takes unless it ends
+    #: `animal_changed` (the kiosk plan's Task 14). `None` for a session that is no lane, whose lines
+    #: carry none of the keys.
     trial_identity: dict | None = None
+    #: **A lane's: the gap its next trial owes** (`record.Gap`; the kiosk plan's Task 14, the design
+    #: §5.7), set by the kiosk before a pass (`kiosk.Kiosk.turn`) and written into `trials.jsonl` as
+    #: that pass's trial starts, then cleared; `None` for none.
+    trial_gap: object = None
+    #: **A kiosk lane's run and block numbers on the card** (XC-635; the kiosk plan's Task 14):
+    #: `(level, own) -> number`, `level` `"run"` or `"block"` and `own` the lane's own number, set by
+    #: the kiosk as it builds the lane (`kiosk.Kiosk._lane`), which numbers every lane's from one
+    #: counter each and maps the two in its session log; `None` for a session that is no lane, whose
+    #: escapes carry its own numbers. Its record keeps its own either way.
+    wire_number: object = None
     welfare: Welfare = field(init=False)
     rig: Rig = field(init=False)
     allocation: Allocation = field(init=False)
@@ -8473,7 +8485,9 @@ class Session:
         # wl-preproc's `RUN_START` with the run's `run_in_session` and its task's code,
         # 0 until wl-xtasks allocates codes. A number it cannot frame raises here,
         # ahead of the stream and of the run's start row.
-        run_words = words_for_run(levels.runs, UNALLOCATED_TASK_CODE)
+        run_words = words_for_run(
+            levels.runs if self.wire_number is None else self.wire_number("run", levels.runs),
+            UNALLOCATED_TASK_CODE)
         self.stopped_because, self.stop_kind = "", None
         self.paused_at = None
         self.system_paused = False
@@ -9119,13 +9133,23 @@ class Session:
                 # value that cannot be framed raises here, ahead of the stream, never
                 # leaving a block or a trial opened without its number.
                 block_words = (
-                    words_for_block(position.block_in_session, UNALLOCATED_TASK_CODE)
+                    words_for_block(
+                        position.block_in_session if self.wire_number is None
+                        else self.wire_number("block", position.block_in_session),
+                        UNALLOCATED_TASK_CODE)
                     if opened
                     else ()
                 )
                 escape = words_for(TRIAL_NUMBER, position.trial_number)
                 # XC-026 §8a item 1: the start, once its words are framed and before
                 # any of them is strobed; and the fluid before it, for its line.
+                if self.trial_gap is not None:
+                    # **A lane's break, before the trial that ends it** (the kiosk plan's Task 14;
+                    # the design §5.7): its gap row, here, at the boundary, once the trial has its
+                    # number and before its start row and its first strobe; a pass that runs no
+                    # trial writes none, and the kiosk owes it again.
+                    record.gap(self.trial_gap)
+                    self.trial_gap = None
                 record.trial_start(position, run=self.run_index, task=run.task)
                 commanded_before = self.welfare.commanded
                 # **A block opens with its first trial** (session-levels spec §4; plan
@@ -9314,8 +9338,14 @@ class Session:
                         if self.welfare.commanded > commanded_before
                         else None
                     ),
-                    # A lane's: who the trial was bound to (the kiosk plan's Task 10).
-                    identity=self.trial_identity,
+                    # A lane's: who the trial was bound to (the kiosk plan's Task 10), and the
+                    # animal's own count of it, none for a trial ended `animal_changed`, which
+                    # counts for neither animal (the kiosk plan's Task 14; the design §5.3, §5.7).
+                    **({} if self.trial_identity is None else {
+                        "identity_source": self.trial_identity["identity_source"],
+                        "asserted_by": self.trial_identity["asserted_by"],
+                        "trial_in_animal": None if recorded == Outcome.ANIMAL_CHANGED.value
+                        else self.trial_identity["trial_in_animal"]}),
                 )
                 new = [entry for entry in stimuli if entry["unresolved"]
                        and (entry["name"], entry["unresolved"]) not in self._unresolved_said]

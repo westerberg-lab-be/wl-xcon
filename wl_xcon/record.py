@@ -17,6 +17,7 @@ it at session close, where a crash costs a conversion rather than a session.
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -170,6 +171,76 @@ TRIAL_STARTS = "trial_starts.jsonl"
 #: as a load-time finding's is. Uncapped: a row is a person's act, at most one per warning per
 #: session.
 ACCEPTED_WARNINGS = "warnings.jsonl"
+
+#: **A gap row's `kind`** in `trials.jsonl` (the kiosk design §5.7; its plan's Task 14): the one row
+#: of that file that is not a trial. A trial's line carries no `kind`, and a reader takes a row with
+#: none as a trial (`kiosk._counted`, `taskd._stage_lines`, `resume.read`); one whose `kind` is
+#: this is a kiosk lane's break, never a trial, and carries no `index`, `run` or `trial_number`.
+GAP = "gap"
+
+#: **What a line of a session that is no kiosk lane leaves out**: `trial`'s three lane keys
+#: (`trial_in_animal`, `identity_source`, `asserted_by`) default to it, and a line given none of them
+#: carries none, so a rig's line keeps its shape.
+_NO_LANE = object()
+
+
+@dataclass(frozen=True, slots=True)
+class Gap:
+    """**A kiosk lane's break between two of its trials** (the kiosk design §5.7, "Gap rows"; the PI,
+    2026-12-06: "split record per animal, but ensure there is information on what was done between
+    trials"), written into the animal's own `trials.jsonl` before the trial that ends it
+    (`SessionRecord.gap`):
+
+    - `began` and `ended`: when the break began -- its animal's last trial ended, or, after a restart,
+      the last instant the stopped process's session log holds -- and when it ended, the next trial
+      starting; each a wall instant, POSIX seconds;
+    - `others`: the other animals' trials in it, by animal, a trial ended `animal_changed` counted for
+      neither (the design §5.3);
+    - `idle_s`: how long nobody was confirmed at the kiosk in it, in seconds;
+    - `faults`: each fault the kiosk logged in it, `{"at", "why"}`;
+    - `pauses`: each pause of this animal's lane in it, `{"began", "ended", "by"}`, `by` an actor's
+      map;
+    - `restarts`: the restarts of `wlx taskd` in it;
+    - `lab_days`: each lab day it entered (`kiosk.lab_day`), a boundary crossed for each;
+    - `after_trial` and `before_trial`: the trial numbers it lies between, the session's one count
+      (§5.7), so every lane's rows in it are found by number; `after_trial` null where none is
+      known."""
+
+    began: float
+    ended: float
+    others: dict[str, int]
+    idle_s: float
+    faults: list
+    pauses: list
+    restarts: int
+    lab_days: list[str]
+    after_trial: int | None = None
+    before_trial: int | None = None
+
+
+def _torn(path: Path) -> bool:
+    """**Whether `path` ends inside a line**: its last byte is not a newline, as a process killed
+    mid-write leaves it (`docs/pitfalls.md` P38). A file not there, or empty, is not."""
+    try:
+        with path.open("rb") as raw:
+            if raw.seek(0, os.SEEK_END) == 0:
+                return False
+            raw.seek(-1, os.SEEK_END)
+            return raw.read(1) != b"\n"
+    except FileNotFoundError:
+        return False
+
+
+def _appending(path: Path) -> TextIO:
+    """**`path` opened to append rows, on a line of its own** (`docs/pitfalls.md` P38): a last line
+    a killed process left torn is ended first, so it stays one line a reader passes over and the
+    first row after it is not glued onto it and lost with it. At a boundary only: the lazily opened
+    trial files (`SessionRecord.trial`, `trial_start`, `gap`)."""
+    torn = _torn(path)
+    handle = path.open("a", encoding="utf-8")
+    if torn:
+        handle.write("\n")
+    return handle
 
 
 def welfare_note(
@@ -626,7 +697,9 @@ class SessionRecord:
         calibration=None,
         trial_kind: str | None = None,
         stepped: bool | None = None,
-        identity: dict | None = None,
+        trial_in_animal: "int | None" = _NO_LANE,  # type: ignore[assignment]
+        identity_source: "str | None" = _NO_LANE,  # type: ignore[assignment]
+        asserted_by: "dict | None" = _NO_LANE,  # type: ignore[assignment]
     ) -> list[dict]:
         """One trial's record, flushed before returning.
 
@@ -701,16 +774,25 @@ class SessionRecord:
         null in one declaring none, its `structure` the structure it played; `stepped`, whether its
         outcome counted on its block's staircase, a success or a failure on a trial whose value the
         staircase gave -- false where it moved nothing on it (a special trial, a value a person
-        held, an outcome that is neither, a frozen trial), null where no staircase runs. **And, for a kiosk lane's trial, who it was bound to** (`identity`,
-        the kiosk plan's Task 10; the PI's welfare approval of 2026-12-06, item 10): its
-        `identity_source`, `camera` or `staff_asserted`, and `asserted_by`, who asserted it, each null
-        for a pass the kiosk bound to no one; a session that is no lane gives none, and its lines
-        carry neither key. **Returns the line's `stimuli`**, so the session can say on the changes
+        held, an outcome that is neither, a frozen trial), null where no staircase runs. **And, for a kiosk lane's trial, who it was bound to** (the kiosk plan's Task
+        10; the PI's welfare approval of 2026-12-06, item 10): its `identity_source`, `camera` or
+        `staff_asserted`, and `asserted_by`, who asserted it, each null for a pass the kiosk bound to
+        no one; **and the animal's own count of it** (`trial_in_animal`, from 1; the design §5.7 and
+        its plan's Task 14), beside `trial_number`, the session's: null for a trial ended
+        `animal_changed`, which counts for neither animal (§5.3). A lane gives all three; a session
+        that is no lane gives none, and its lines carry none of the keys (`ValueError` for some and
+        not all, before the file is opened). **Returns the line's `stimuli`**, so the session can say on the changes
         feed that one could not be resolved (`taskd`, once a run).
         """
+        lane = {"trial_in_animal": trial_in_animal, "identity_source": identity_source,
+                "asserted_by": asserted_by}
+        given = [name for name, value in lane.items() if value is not _NO_LANE]
+        if given and len(given) != len(lane):
+            raise ValueError(f"a kiosk lane's line carries trial_in_animal, identity_source and "
+                             f"asserted_by together, and was given only {', '.join(given)}")
         stimuli = _stimuli(placed, params, object_windows, calibration)
         if self._trials is None:
-            self._trials = (self.directory / "trials.jsonl").open("a", encoding="utf-8")
+            self._trials = _appending(self.directory / "trials.jsonl")
         self._trials.write(
             json.dumps(
                 {
@@ -751,7 +833,7 @@ class SessionRecord:
                     # realized". The start row's `color_sets[name].realized` keeps its name.
                     "color_realized": color_realized,
                     "stimuli": stimuli,
-                    **({} if identity is None else identity),
+                    **(lane if given else {}),
                 },
                 sort_keys=True,
                 default=_written,
@@ -765,12 +847,33 @@ class SessionRecord:
         """One row of `TRIAL_STARTS`: the trial's position, its run (from 0) and its
         task, flushed before returning, since the trial it names may never end."""
         if self._starts is None:
-            self._starts = (self.directory / TRIAL_STARTS).open("a", encoding="utf-8")
+            self._starts = _appending(self.directory / TRIAL_STARTS)
         self._starts.write(
             json.dumps({"run": run, "task": task, **position.as_record()}, sort_keys=True)
             + "\n"
         )
         self._starts.flush()
+
+    def gap(self, gap: Gap) -> None:
+        """**A kiosk lane's break, a row of `trials.jsonl`** (the kiosk design §5.7; its plan's Task
+        14), written at the boundary before the trial that ends it -- after its number is taken, before
+        its start row and its first strobe, never in a frame (`taskd.Session.trials`) -- and flushed
+        before returning: `{"kind": "gap", ...}` (`GAP`), the animal as `subject`, and `Gap`'s fields,
+        each instant written as the number and as local clock time with its zone, and `seconds`, its
+        length. It is no trial: it carries no `index`, `run` or `trial_number`."""
+        if self._trials is None:
+            self._trials = _appending(self.directory / "trials.jsonl")
+        self._trials.write(json.dumps({
+            "kind": GAP, "subject": self.subject,
+            "began": gap.began, "began_local": _local(gap.began),
+            "ended": gap.ended, "ended_local": _local(gap.ended),
+            "seconds": gap.ended - gap.began,
+            "after_trial": gap.after_trial, "before_trial": gap.before_trial,
+            "others": dict(sorted(gap.others.items())), "idle_s": gap.idle_s,
+            "faults": list(gap.faults), "pauses": list(gap.pauses), "restarts": gap.restarts,
+            "lab_days": list(gap.lab_days),
+        }, sort_keys=True, default=_written) + "\n")
+        self._trials.flush()
 
     def configure(self, fixed: dict) -> None:
         """What is fixed for the whole session (P4d-2b spec §6.3): the animal, the

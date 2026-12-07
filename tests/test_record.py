@@ -19,8 +19,8 @@ import _angles
 from wl_xcon.actor import Box
 from wl_xcon.levels import Position
 from wl_xcon.record import (
-    ACCEPTED_WARNINGS, CONTROLS, RUNS, REFUSAL_LOG_LIMIT, TRIAL_STARTS, SessionRecord, _local,
-    welfare_note,
+    ACCEPTED_WARNINGS, CONTROLS, GAP, RUNS, REFUSAL_LOG_LIMIT, TRIAL_STARTS, Gap, SessionRecord,
+    _local, welfare_note,
 )
 
 
@@ -1056,6 +1056,92 @@ def test_closing_releases_the_file_and_the_context_manager_does_it_for_you(tmp_p
         assert not handle.closed
 
     assert handle.closed and r._trials is None
+
+
+def _lane_rows(record) -> list[dict]:
+    return [json.loads(line) for line in (record.directory / "trials.jsonl").read_text().splitlines()]
+
+
+def test_a_gap_row_is_one_row_of_the_trial_file_and_no_trial(tmp_path):
+    """The kiosk plan's Task 14 (the design §5.7): a lane's break is a row of its `trials.jsonl`,
+    in order between its trials, `kind` `gap` -- the one row there with a `kind` -- naming the
+    animal and every field of its `Gap`, each instant as the number and as local time, and its
+    length; it carries no `index`, `run`, `trial_number` or `outcome`, so nothing joins it to a
+    trial in the recording. On disk before `gap` returns, as a trial's line is."""
+    record = SessionRecord.open(tmp_path, session_id="2027-01-14_01", subject="ab01")
+    record.trial(index=0, outcome="correct", params={}, run=0, position=Position.lone(1),
+                 fluid_ml=0.0, last_reward_at=None, placed=())
+    gap = Gap(began=1_800_000_000.0, ended=1_800_000_090.5, others={"cd02": 5, "aa00": 1},
+              idle_s=12.25, faults=[{"at": 1_800_000_010.0, "why": "the camera stopped"}],
+              pauses=[{"began": 1_800_000_020.0, "ended": 1_800_000_030.0, "by": None}],
+              restarts=1, lab_days=["2027-01-15"], after_trial=1, before_trial=8)
+
+    record.gap(gap)
+
+    first, row = _lane_rows(record)
+    assert "kind" not in first
+    assert row == {
+        "kind": "gap", "subject": "ab01",
+        "began": 1_800_000_000.0, "began_local": _local(1_800_000_000.0),
+        "ended": 1_800_000_090.5, "ended_local": _local(1_800_000_090.5), "seconds": 90.5,
+        "after_trial": 1, "before_trial": 8, "others": {"aa00": 1, "cd02": 5}, "idle_s": 12.25,
+        "faults": [{"at": 1_800_000_010.0, "why": "the camera stopped"}],
+        "pauses": [{"began": 1_800_000_020.0, "ended": 1_800_000_030.0, "by": None}],
+        "restarts": 1, "lab_days": ["2027-01-15"],
+    }
+    assert GAP == "gap"
+
+
+def test_a_lanes_line_carries_its_three_keys_and_a_rig_line_none(tmp_path):
+    """A kiosk lane's line says who its trial was bound to and the animal's own count of it
+    (`trial_in_animal`, null for a trial ended `animal_changed`); a session that is no lane gives
+    none of the three and its line carries none; and some without the others is refused before
+    anything is written, so no line carries half of them."""
+    lane = SessionRecord.open(tmp_path / "lane", session_id="2027-01-14_01", subject="ab01")
+    lane.trial(index=0, outcome="animal_changed", params={}, run=0, position=Position.lone(4),
+               fluid_ml=0.0, last_reward_at=None, placed=(), trial_in_animal=None,
+               identity_source="staff_asserted", asserted_by={"kind": "box", "id": "staff"})
+    lane.trial(index=1, outcome="correct", params={}, run=0, position=Position.lone(6),
+               fluid_ml=0.0, last_reward_at=None, placed=(), trial_in_animal=1,
+               identity_source="camera", asserted_by=None)
+    rig = SessionRecord.open(tmp_path / "rig", session_id="2027-01-14_01", subject="A")
+    rig.trial(index=0, outcome="correct", params={}, run=0, position=Position.lone(1),
+              fluid_ml=0.0, last_reward_at=None, placed=())
+
+    changed, counted = _lane_rows(lane)
+    assert (changed["trial_in_animal"], changed["identity_source"], changed["asserted_by"]) == (
+        None, "staff_asserted", {"kind": "box", "id": "staff"})
+    assert (counted["trial_in_animal"], counted["identity_source"], counted["asserted_by"]) == (
+        1, "camera", None)
+    (line,) = _lane_rows(rig)
+    assert not {"trial_in_animal", "identity_source", "asserted_by"} & set(line)
+    with pytest.raises(ValueError, match="together"):
+        rig.trial(index=1, outcome="correct", params={}, run=0, position=Position.lone(2),
+                  fluid_ml=0.0, last_reward_at=None, placed=(), trial_in_animal=2)
+    assert len(_lane_rows(rig)) == 1
+
+
+def test_a_trial_file_a_killed_process_left_torn_is_appended_on_a_line_of_its_own(tmp_path):
+    """`docs/pitfalls.md` P38, for the trial files (the kiosk plan's Task 14): a process killed while
+    writing a line of `trials.jsonl` or `trial_starts.jsonl` leaves half a line, and the next
+    process's first row -- a trial's start, its line, a gap -- is written on a line of its own, so
+    the torn one stays one line a reader passes over and the new rows are whole."""
+    record = SessionRecord.open(tmp_path, session_id="2027-01-14_01", subject="ab01")
+    for name in ("trials.jsonl", TRIAL_STARTS):
+        (record.directory / name).write_text('{"index": 0}\n{"index": 1, "outc')
+
+    record.trial_start(Position.lone(3), run=1, task="t.py")
+    record.gap(Gap(began=1.0, ended=2.0, others={}, idle_s=1.0, faults=[], pauses=[], restarts=0,
+                   lab_days=[]))
+    record.trial(index=0, outcome="correct", params={}, run=1, position=Position.lone(3),
+                 fluid_ml=0.0, last_reward_at=None, placed=())
+
+    for name, kinds in (("trials.jsonl", ["gap", None]), (TRIAL_STARTS, [None])):
+        lines = (record.directory / name).read_text().splitlines()
+        assert lines[:2] == ['{"index": 0}', '{"index": 1, "outc'], name
+        rows = [json.loads(line) for line in lines[2:]]
+        assert [row.get("kind") for row in rows] == kinds, name
+        assert rows[-1]["trial_number"] == Position.lone(3).trial_number
 
 
 def test_the_refusal_log_limit_matches_the_in_memory_refusal_caps():

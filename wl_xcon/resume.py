@@ -139,6 +139,10 @@ class Restoration:
     #: **Whether it is a demo's** (demo mode §3.7, §8): its `config.json` carries `demo`.
     #: `Service._resume` refuses one, so a demo is never resumed, only ended (`is_demo`).
     demo: bool = False
+    #: **A kiosk lane's torn lines passed over** (`_lane_rows`; the kiosk plan's Task 14): of its
+    #: `trials.jsonl` and `trial_starts.jsonl`, each half a line a killed process left; 0 for a rig's
+    #: record, which fails closed on one.
+    torn: int = 0
 
 
 def _rows(directory: Path, name: str) -> list[dict]:
@@ -150,6 +154,43 @@ def _rows(directory: Path, name: str) -> list[dict]:
                 if line.strip()]
     except (OSError, ValueError) as error:
         raise Unresumable(f"its {name} cannot be read ({_cut(error)}); end it instead") from error
+
+
+def _trial(line: dict) -> bool:
+    """**Whether a row of `trials.jsonl` is a trial's line**: one with no `kind` is, as every line
+    is but a kiosk lane's gap row (`record.GAP`, the kiosk plan's Task 14), which is no trial."""
+    return line.get("kind", "trial") == "trial"
+
+
+def _lane_rows(directory: Path, name: str) -> tuple[list[dict], int]:
+    """**A kiosk lane's per-trial file, a torn line passed over** (`docs/pitfalls.md` P38; the kiosk
+    plan's Task 14): its rows, and how many of its lines are not one -- half a line a process killed
+    mid-write left, which the next process's append ends on a line of its own (`record._appending`).
+    A rig's record fails closed on one (`_rows`); a lane's goes on without it, the controller's
+    ruling, warnings over refusals: the line it loses is one trial's, whose number its start row or
+    the kiosk's counter still holds and whose fluid the kiosk's `charged` rows floor
+    (`kiosk.Kiosk._lane`). A file that cannot be read at all is still `Unresumable`."""
+    path = directory / name
+    if not path.exists():
+        return [], 0
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError) as error:
+        raise Unresumable(f"its {name} cannot be read ({_cut(error)}); end it instead") from error
+    rows, torn = [], 0
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+        except ValueError:
+            torn += 1
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+        else:
+            torn += 1
+    return rows, torn
 
 
 def _whole(value: object) -> bool:
@@ -209,7 +250,8 @@ def _last(session_id: str, runs: list, lines: list, changes: list, controls: lis
                    None)
         found = LastRun(
             session_id=session_id, run=run, start=start, end=end,
-            lines=tuple(line for line in lines if line.get("run") == run),
+            # A trial's own lines: a kiosk lane's gap rows (`record.GAP`) name no run.
+            lines=tuple(line for line in lines if line.get("run") == run and _trial(line)),
             changes=tuple(row for row in changes if row.get("run") == run),
             controls=tuple(row for row in controls if row.get("run") == run),
             before=found,
@@ -372,8 +414,14 @@ def _read(directory: Path, departure: float | None, lane: bool = False) -> Resto
             f"is {_link._quoted(directory.parent.name)}, so it is not the session it records; "
             f"end it instead"
         )
-    starts = _rows(directory, TRIAL_STARTS)
-    lines = _rows(directory, "trials.jsonl")
+    if lane:
+        starts, torn_starts = _lane_rows(directory, TRIAL_STARTS)
+        lines, torn_lines = _lane_rows(directory, "trials.jsonl")
+        torn = torn_starts + torn_lines
+    else:
+        starts, lines, torn = _rows(directory, TRIAL_STARTS), _rows(directory, "trials.jsonl"), 0
+    # A kiosk lane's gap rows are no trial's (`record.GAP`): no fluid, no number.
+    lines = [line for line in lines if _trial(line)]
     if (
         "already_delivered_today" not in config
         or any("fluid_ml" not in line for line in lines)
@@ -532,6 +580,7 @@ def _read(directory: Path, departure: float | None, lane: bool = False) -> Resto
                   and not isinstance(config["setup"]["half_ipd_cm"], bool) else None)),
         change=max((c["change"] for c in changes if "change" in c), default=0),
         last_run=_last(directory.parent.name, runs, lines, changes, controls, chained=True),
+        torn=torn,
         demo="demo" in config,
     )
 

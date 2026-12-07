@@ -112,8 +112,10 @@ def _both(tmp_path, touches=None, animals=None):
 
 
 def _lines(lane) -> list[dict]:
+    """The lane's trial lines: its `trials.jsonl` but its gap rows (the kiosk plan's Task 14)."""
     path = lane.session.directory / "trials.jsonl"
-    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+    return [row for row in rows if row.get("kind") != "gap"]
 
 
 def _starts(lane) -> list[dict]:

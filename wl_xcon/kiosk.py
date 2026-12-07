@@ -92,6 +92,16 @@ mL through the pump's calibration record (the plan's Task 11), and with none a m
 (`manual_reward`) and a lane's trial reward (`charge`) each raise `Uncalibrated` before anything is
 given or charged.
 
+**The record** (the plan's Task 14; the design §5.7): `<sid>/kiosk/` holds the session log, the word
+log every lane strobes through (`words.jsonl`, written at each boundary) and the clock log
+(`clock.jsonl`), the kiosk's and never a lane's; `<sid>/<animal>/xcon/` holds each animal's own. **A
+gap row** goes into a lane's `trials.jsonl` before its trial that follows a break -- other animals'
+trials, a spell with nobody confirmed, a fault, a pause of its own, a restart, a lab day entered --
+saying what the break held (`_gap`, `record.Gap`), written by the lane at its trial's start, never in a
+frame; back-to-back trials of one animal get none. Its lines carry `trial_in_animal`, the animal's own
+count. Runs and blocks take session-wide numbers on the card (`_wire_number`, XC-635), each record
+keeping its own. An animal enrolled as `kiosk`, the shared folder's name, gets no lane (XC-633).
+
 **The lab day** (the plan's Call 7) is the local date in `Europe/Brussels` (`LAB_ZONE`), wl.works'
 own rule: it turns at local midnight, not every 24 h. `lab_day(wall)` is the day a wall instant
 falls on.
@@ -103,19 +113,21 @@ engineering default, unmeasured (the plan's Call 8). Standard library only.
 from __future__ import annotations
 
 import dataclasses
+import functools
 import inspect
 import json
 import math
 import os
 import tempfile
+import time
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import asdict, dataclass
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 from wl_xcon import assignment as _assignment
-from wl_xcon import codelog
+from wl_xcon import codelog, hostclock
 from wl_xcon import identity as _identity
 from wl_xcon import link as _link
 from wl_xcon import preflight as _preflight
@@ -129,7 +141,7 @@ from wl_xcon.actor import to_map as _actor_map
 from wl_xcon.animals import is_id
 from wl_xcon.assignment import KIOSK_DIRNAME
 from wl_xcon.cli import _load_bounds, _load_task
-from wl_xcon.record import RUNS, TRIAL_STARTS, XCON_DIRNAME, _local
+from wl_xcon.record import RUNS, TRIAL_STARTS, XCON_DIRNAME, Gap, _local
 from wl_xcon.run import Interrupted, longest_trial_frames
 from wl_xcon.task import Outcome
 from wl_xcon.taskd import INTERRUPTED, MANUAL_REWARD_ENTRY, RunSpec, Session, Turn, carry_dropped
@@ -146,7 +158,7 @@ KINDS = (
     "opened", "closed", "seen", "unknown_face", "swap", "lane_opened", "lane_refused",
     "lane_paused", "lane_resumed", "lane_stopped", "assignment_edit", "fault", "fault_cleared",
     "restarted", "lab_day", "assertion", "scale", "calibration", "manual_reward",
-    "charged", "attributed", "service_stopped",
+    "charged", "attributed", "service_stopped", "numbered",
 )
 #: **Who a restart's own rows name** (the plan's Task 12): the rig itself, `wlx taskd` starting
 #: again with nobody pressing anything -- its `restarted` row, the doses it credits, the staff
@@ -517,8 +529,11 @@ class Lane:
     `RUNNING`, `PAUSED` or `STOPPED` (the plan's Task 9); the trials it has run (`count`), the
     kiosk's number of its last (`last_index`), when it was last confirmed (`last_seen`), and when the
     break it is on began (`break_began`), each `None` until there is one; how many restarts that break
-    holds (`restarts`), the gap row its next trial owes counting them (the plan's Task 12; Task 14
-    writes it); the index of the boundary
+    holds (`restarts`), the gap row its next trial owes counting them (the plan's Task 12); **what
+    the break is measured from** (the plan's Task 14, `Kiosk._gap`): the kiosk's idle seconds, its
+    trials by animal and its faults as the break began (`idle_base`, `ran_base`, `faults_base`), the
+    lane's own pauses in it (`pauses`), and, after a restart, the other animals' trials between its
+    last trial and the restart, from their records (`before_restart`); the index of the boundary
     its run is parked at, the trial its next pass would run (`boundary`); the assignment it runs
     under, as its `config.json` records it (`assigned`, `assignment.recorded`'s map); and its
     `watch`, its session's per-frame hook (`Watch`; the plan's Task 10). **`count` takes no trial
@@ -536,6 +551,11 @@ class Lane:
     boundary: int = 0
     assigned: dict | None = None
     watch: Watch | None = None
+    idle_base: float = 0.0
+    ran_base: dict = dataclasses.field(default_factory=dict)
+    faults_base: int = 0
+    pauses: list = dataclasses.field(default_factory=list)
+    before_restart: dict = dataclasses.field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
@@ -682,7 +702,7 @@ class _NoLane(Exception):
 class SessionLog:
     """**A kiosk session's log**, `<sid>/kiosk/session.jsonl` (§5.7): one JSON row a line, each its
     `kind` (one of `KINDS`), its wall instant `at` with `at_local` beside it, and its fields as
-    given, appended as it happens and never rewritten."""
+    given, appended as it happens, on a line of its own, and never rewritten."""
 
     def __init__(self, directory: Path) -> None:
         self.directory = Path(directory)
@@ -697,8 +717,10 @@ class SessionLog:
         self.directory.mkdir(parents=True, exist_ok=True)
         line = json.dumps({"kind": kind, "at": at, "at_local": _local(at), **fields},
                           sort_keys=True)
-        with self.path.open("a", encoding="utf-8") as handle:
-            handle.write(line + "\n")
+        # **On a line of its own** (`docs/pitfalls.md` P38; the kiosk plan's Task 14): a last row a
+        # killed process left torn is ended first, so a restart's `restarted` row is never glued
+        # onto it and lost with it.
+        codelog.append_lines(self.path, line + "\n")
 
 
 class Kiosk:
@@ -774,15 +796,42 @@ class Kiosk:
         #: closes it.
         self.held: str | None = None
         #: **The lanes a restart left to rebuild** (`resume`), by animal: each animal's lane as the
-        #: session log left it -- its state and the restarts its break holds -- rebuilt from its own
-        #: record as its animal next arrives (`open_lane`), and the instant of the last restart.
-        self._resumed: dict[str, tuple[str, int]] = {}
+        #: session log left it -- its state, the restarts since its last trial and the instant its
+        #: break began (`_restore`, XC-646) -- rebuilt from its own record as its animal next arrives
+        #: (`open_lane`), and the instant of the last restart.
+        self._resumed: dict[str, tuple[str, int, float]] = {}
         self._restarted_at: float | None = None
         #: **The fluid each animal earned in this session before a restart**, from the `charged` rows,
         #: a resumed lane's own fluid so far never below it (`_lane`).
         self._earned_before: dict[str, float] = {}
         #: The last fault a boundary raised, said once while it repeats (`fault`; XC-638).
         self._fault_said: str | None = None
+        #: **What a lane's gap row is measured with** (`_gap`; the plan's Task 14, the design §5.7),
+        #: each since this process began: the seconds nobody was confirmed at a boundary
+        #: (`_idle_s`), and since when nobody has been (`_idle_since`), `None` while someone is; the
+        #: trials each animal's lane ran here, counted as `Lane.count` counts them (`_ran`); each
+        #: fault the log holds, `{"at", "why"}` (`_faults`); and the trial counter as a restart left
+        #: it (`_restart_issued`), the last number a stopped process can have taken.
+        self._idle_s = 0.0
+        self._idle_since: float | None = None
+        self._ran: dict[str, int] = {}
+        self._faults: list[dict] = []
+        self._restart_issued = 0
+        #: **The last run and block numbers the card carried** (XC-635; `_wire_number`), one counter
+        #: each for every lane, as the trial numbers are.
+        self._wired = {"run": 0, "block": 0}
+        #: The `numbered` rows asked for inside a trial, kept and written at its end
+        #: (`_flush_numbered`), as its `charged` rows are, so the session log is written at no frame
+        #: of a trial (the PI, 2026-12-07).
+        self._numbered_owed: list[tuple] = []
+        #: **This process's number in the kiosk's `words.jsonl` and `clock.jsonl`** (lab-time spec
+        #: §3.2; the plan's Call 1 and Task 14), `None` before `open` or `resume` gives it; the
+        #: instant of its last clock row; and whether a failed write of either has been warned, so
+        #: each outage is said once (`_lab_time`).
+        self._process: int | None = None
+        self._last_clock_row_at: float | None = None
+        self._words_unwritten = False
+        self._clock_unwritten = False
 
     def open(self, by: Actor, *, session_kind: str, accepted: tuple = (),
              demo: bool = False) -> None:
@@ -798,7 +847,8 @@ class Kiosk:
         self.directory.mkdir(parents=True, exist_ok=False)
         self.session_kind = session_kind
         group = self.group
-        self.log.row("opened", self.wall(), by=_actor_map(by), cage=group.cage,
+        at = self.wall()
+        self.log.row("opened", at, by=_actor_map(by), cage=group.cage,
                      group=group.group, enrolled=sorted(group.enrolled),
                      roster=sorted(group.roster), settings=asdict(self.settings),
                      finger_mm_placeholder=self.settings.finger_mm is None,
@@ -806,6 +856,10 @@ class Kiosk:
                      session_kind=session_kind,
                      accepted=[list(pair) for pair in accepted],
                      **({"demo": True} if demo else {}))
+        # **This process is the kiosk's first in its lab-time logs** (`_lab_time`; the plan's Task
+        # 14): its `open` clock row, joined to the `opened` row by its instant.
+        self._process = 0
+        self._clock_row("open", opened=at)
 
     def lanes_from(self, parts: LaneParts) -> None:
         """**What this kiosk opens its lanes with**: its service's (`LaneParts`)."""
@@ -893,6 +947,13 @@ class Kiosk:
         parts = self.parts
         if not (isinstance(animal, str) and is_id(animal)):
             raise _NoLane(f"{animal!r} is not an animal ID")
+        if animal == KIOSK_DIRNAME:
+            # XC-633 (the ledger's Task 14 ruling): its record, `<sid>/kiosk/xcon/`, would sit
+            # inside the kiosk's shared folder, which `assignment.carried` and every reader of the
+            # session take for the kiosk's own.
+            raise _NoLane(f"{KIOSK_DIRNAME!r} is the name of the kiosk session's shared folder, so "
+                          f"no animal of that ID has a record in a kiosk session; enroll it under "
+                          f"another ID")
         group = self.group
         if animal not in group.enrolled:
             raise _NoLane(f"it is not enrolled in group {group.group}, cage {group.cage}")
@@ -963,6 +1024,9 @@ class Kiosk:
         watch = Watch(None, self.identity, self.panel, self.settings, self._ended,
                       frame_period=session.spec.frame_period, also=session.each_frame_also)
         session.each_frame_also = watch
+        # **Its runs and blocks numbered on the card from the kiosk's counters** (XC-635), before its
+        # run starts, which strobes the first.
+        session.wire_number = functools.partial(self._wire_number, animal)
         # **A lane a restart left** (the plan's Task 12; the design §5.6): its session is resumed from
         # its own record -- its fluid, its numbers and its bounded values -- rather than opened, its
         # fluid never below what the session log says it earned before the restart.
@@ -974,6 +1038,12 @@ class Kiosk:
                 raise _NoLane(f"its record in kiosk session {self.session_id} cannot be read back "
                               f"after the restart ({unread}), so its fluid and trial numbers so far "
                               f"are unknown") from None
+            if restoration.torn:
+                # **A line a killed process left half written** (`docs/pitfalls.md` P38): passed over,
+                # warned by name, the lane rebuilt -- warnings over refusals (`resume._lane_rows`).
+                parts.warn(f"{animal}'s record in kiosk session {self.session_id} holds "
+                           f"{restoration.torn} line(s) its stopped process left half written; each "
+                           f"was passed over and its lane goes on")
             earned = self._earned_before.get(animal, 0.0)
             if earned > restoration.commanded:
                 restoration = dataclasses.replace(restoration, commanded=earned)
@@ -1090,7 +1160,36 @@ class Kiosk:
         lane.count = _counted(lane.session.directory)
         lane.last_index = restoration.levels.trials or None
         lane.restarts = resumed[1]
-        lane.break_began = self._restarted_at
+        lane.break_began = resumed[2]
+        # **Its gap goes on from before the restart** (the plan's Task 14): what this process counts,
+        # from its start, and the other animals' trials between its last and the restart, which only
+        # their records hold.
+        lane.idle_base, lane.ran_base, lane.faults_base = 0.0, {}, 0
+        lane.before_restart = self._before_restart(lane.animal, lane.last_index)
+
+    def _before_restart(self, animal: str, last: int | None) -> dict[str, int]:
+        """**The other animals' trials between `animal`'s last trial, number `last`, and the restart**
+        (`_restart_issued`), by animal, from their own records, each counted as `Lane.count` counts
+        it: none ended `animal_changed`, and no gap row. None where `animal` ran no trial."""
+        if last is None:
+            return {}
+        others: dict[str, int] = {}
+        top = self._restart_issued
+        for path in sorted((self.root / self.session_id).glob(f"*/{XCON_DIRNAME}/trials.jsonl")):
+            other = path.parent.parent.name
+            if other == animal or other == KIOSK_DIRNAME:
+                continue
+            count = 0
+            for line in _rows(path):
+                number = line.get("trial_number")
+                if (line.get("kind", "trial") == "trial"
+                        and line.get("outcome") != Outcome.ANIMAL_CHANGED.value
+                        and isinstance(number, int) and not isinstance(number, bool)
+                        and last < number <= top):
+                    count += 1
+            if count:
+                others[other] = count
+        return others
 
     def _ended_by_end(self, animal: str) -> bool:
         """**Whether `animal`'s lane's last run was ended by this session's End** (`ENDED_BY_END`):
@@ -1101,6 +1200,108 @@ class Kiosk:
         because = ends[-1].get("stopped_because") if ends else None
         return isinstance(because, str) and because.startswith(ENDED_BY_END)
 
+    def _lab_time(self) -> None:
+        """**Lab time's step at a boundary** (lab-time spec §3.5; the plan's Call 1 and Task 14): the
+        words every lane sent since the last boundary through the kiosk's one word log, written to
+        `<sid>/kiosk/words.jsonl` as this process's, then a `pair` row in `<sid>/kiosk/clock.jsonl`
+        when `hostclock.PAIR_EVERY_S` has passed since this process's last clock row -- a lane writes
+        neither (`taskd.Session`, the plan's Call 1). Never in a trial's frames; nothing before
+        `open` or `resume` numbers the process, nor after its `close`."""
+        if self._process is None:
+            return
+        self._flush_words()
+        last = self._last_clock_row_at
+        if last is None or self.wall() - last >= hostclock.PAIR_EVERY_S:
+            self._clock_row("pair")
+
+    def _flush_words(self) -> None:
+        """The word log's new rows written (`codelog.Timed.flush`). **A failed write never stops the
+        kiosk**: the words are kept and written first at the next boundary that can, and the failure
+        is said once on the console until a write succeeds again (as `taskd.Session._flush_words`)."""
+        words = self._words
+        if self._process is None or words is None:
+            return
+        try:
+            words.flush(self.directory, self._process)
+        except OSError as failed:
+            if not self._words_unwritten:
+                self._words_unwritten = True
+                self._warn(f"kiosk session {self.session_id}'s word log ({codelog.WORDS}) could not be "
+                           f"written ({type(failed).__name__}: {failed}); its words are kept and "
+                           f"written at the next boundary that can, and the kiosk goes on")
+            return
+        self._words_unwritten = False
+
+    def _clock_row(self, kind: str, opened: float | None = None) -> None:
+        """This process's `open`, `pair` or `close` row of `<sid>/kiosk/clock.jsonl`
+        (`hostclock.write_row`). **A failed write never stops the kiosk**: the row is lost, its
+        absence the record, said once on the console until a write succeeds again, and the next pair
+        is due `PAIR_EVERY_S` after the try."""
+        if self._process is None:
+            return
+        try:
+            self._last_clock_row_at = hostclock.write_row(
+                self.directory, kind, self._process, wall_now=self.wall, host_time=time.time,
+                opened=opened)
+        except OSError as failed:
+            self._last_clock_row_at = self.wall()
+            if not self._clock_unwritten:
+                self._clock_unwritten = True
+                self._warn(f"kiosk session {self.session_id}'s clock log ({hostclock.CLOCK}) could "
+                           f"not be written ({type(failed).__name__}: {failed}); its {kind} row is "
+                           f"lost, and the kiosk goes on")
+            return
+        self._clock_unwritten = False
+
+    def _close_lab_time(self) -> None:
+        """**This process's lab time, closed** (`end`, `stopped`): its words written, then its `close`
+        clock row; nothing after."""
+        self._flush_words()
+        self._clock_row("close")
+        self._process = None
+
+    def _idle_now(self, now: float) -> float:
+        """**The seconds nobody has been confirmed at a boundary**, this process, to `now`."""
+        since = self._idle_since
+        return self._idle_s + (0.0 if since is None else max(0.0, now - since))
+
+    def _gap(self, lane: Lane, now: float) -> Gap | None:
+        """**The gap `lane`'s next trial owes** (the design §5.7, "Gap rows"; the plan's Task 14), its
+        break ending `now`; `None` while the lane has run no trial since it opened, and when nothing
+        broke its trials: no other animal's trial, no spell with nobody confirmed, no fault, no pause
+        of its own, no restart and no lab day turned since its last. Its others' trials are those
+        counted as `Lane.count` counts them, `animal_changed` for neither, with, after a restart, those
+        between its last trial and the restart that their records hold (`before_restart`). Idle
+        time, faults and pauses are this process's: a stopped one's are in the session log."""
+        began = lane.break_began
+        if began is None:
+            return None
+        others = dict(lane.before_restart)
+        base = lane.ran_base
+        for animal, count in self._ran.items():
+            if animal != lane.animal and count > base.get(animal, 0):
+                others[animal] = others.get(animal, 0) + count - base.get(animal, 0)
+        idle = self._idle_now(now) - lane.idle_base
+        faults = self._faults[lane.faults_base:]
+        days = _days_entered(began, now)
+        if not (others or idle > 0.0 or faults or lane.pauses or lane.restarts or days):
+            return None
+        return Gap(began=began, ended=now, others=others, idle_s=idle,
+                   faults=[dict(fault) for fault in faults],
+                   pauses=[dict(pause) for pause in lane.pauses], restarts=lane.restarts,
+                   lab_days=days, after_trial=lane.last_index, before_trial=self._issued + 1)
+
+    def _broke(self, lane: Lane, ended: float) -> None:
+        """**`lane`'s break begins**: its trial ended at `ended`, and what its next gap counts is
+        measured from here."""
+        lane.break_began = ended
+        lane.restarts = 0
+        lane.idle_base = self._idle_now(ended)
+        lane.ran_base = dict(self._ran)
+        lane.faults_base = len(self._faults)
+        lane.pauses = []
+        lane.before_restart = {}
+
     def upcoming_index(self) -> int:
         """**The number the next trial will take**, none taken (`next_index` takes it): what a demo
         kiosk's field between trials is drawn as (the kiosk plan's Task 13, its review's M7)."""
@@ -1110,6 +1311,31 @@ class Kiosk:
         """**The next trial's number**: one counter for the whole session, from 1 (§5.7)."""
         self._issued += 1
         return self._issued
+
+    def _wire_number(self, animal: str, level: str, own: int) -> int:
+        """**The number `animal`'s run or block takes on the card** (XC-635; the ledger's Task 4
+        ruling, built in Task 14), asked by its lane as the run starts or the block opens, a
+        boundary (`taskd.Session.wire_number`): one counter for each level across the kiosk's
+        lanes, as for trials, since a code carries no animal and two lanes' runs each numbered
+        from 1 would read in the recording as one nested in another. Its own number, `own`, stays
+        its record's; a `numbered` row in the session log maps the two, and a restart counts on
+        from the largest those rows hold (`_restore`)."""
+        self._wired[level] += 1
+        wire = self._wired[level]
+        # A block opens as its trial starts, inside the trial: its row is kept for the trial's end.
+        self._numbered_owed.append((self.wall(), animal, level, own, wire))
+        if self.bound is None:
+            self._flush_numbered()
+        return wire
+
+    def _flush_numbered(self) -> None:
+        """The `numbered` rows kept (`_wire_number`), each written once; a write that fails keeps
+        it and the rest for the next boundary, and raises."""
+        owed = self._numbered_owed
+        while owed:
+            at, animal, level, own, wire = owed[0]
+            self.log.row("numbered", at, animal=animal, level=level, own=own, wire=wire)
+            owed.pop(0)
 
     def step(self) -> None:
         """**One trial boundary, and at most one trial** (the module docstring; the plan's Task 10):
@@ -1126,8 +1352,12 @@ class Kiosk:
         if self.held is not None:
             # Held after a restart (`resume`): no boundary, so no lane and no trial.
             return
-        # A trial's `charged` rows that a failed write left kept (`_Charges.flush`), written first.
+        # A trial's `charged` and `numbered` rows that a failed write left kept (`_Charges.flush`,
+        # `_flush_numbered`), written first.
         self._charges.flush(self)
+        self._flush_numbered()
+        # The words sent since the last boundary, and a clock pair when one is due (`_lab_time`).
+        self._lab_time()
         self.display.idle()
         reading = self.identity.latest()
         animal = _identity.confirmed(reading, self.settings.threshold)
@@ -1137,6 +1367,14 @@ class Kiosk:
                 animal is None and last[1] != reading.seen):
             self._seen = seen
             at = self.wall()
+            # **Idle time** (the design §5.7: a gap counts "idle time with nobody confirmed"): from
+            # the boundary that first sees nobody confirmed to the one that next sees an animal.
+            if animal is None:
+                if self._idle_since is None:
+                    self._idle_since = at
+            elif self._idle_since is not None:
+                self._idle_s += max(0.0, at - self._idle_since)
+                self._idle_since = None
             self.log.row("seen", at, animal=animal, seen=reading.seen,
                          confidence=reading.confidence, source=reading.source,
                          by=None if reading.by is None else _actor_map(reading.by))
@@ -1289,12 +1527,16 @@ class Kiosk:
             if lane.state == PAUSED:
                 raise refused(f"{animal}'s lane is paused already; nothing was done")
             lane.state = PAUSED
+            # One of its break's pauses, for its next gap row (`_gap`), until it is resumed.
+            lane.pauses.append({"began": at, "ended": None, "by": _actor_map(by)})
             self.log.row("lane_paused", at, animal=animal, by=_actor_map(by))
         elif isinstance(inner, _link.Resume):
             if lane.state != PAUSED:
                 raise refused(f"{animal}'s lane is not paused, so there is nothing to resume; "
                               f"nothing was done")
             lane.state = RUNNING
+            if lane.pauses and lane.pauses[-1]["ended"] is None:
+                lane.pauses[-1]["ended"] = at
             self.log.row("lane_resumed", at, animal=animal, by=_actor_map(by))
         elif isinstance(inner, _link.Stop):
             # The lane's run ends here, at the boundary it is parked at, with who stopped it: its
@@ -1382,7 +1624,13 @@ class Kiosk:
         session.trial_identity = {
             "identity_source": None if binding is None else binding.source,
             "asserted_by": None if binding is None or binding.by is None
-            else _actor_map(binding.by)}
+            else _actor_map(binding.by),
+            # The animal's own count, which the trial takes unless it ends `animal_changed`
+            # (`taskd.Session.trials` writes null then; the design §5.7).
+            "trial_in_animal": lane.count + 1}
+        # **The gap its trial owes** (`_gap`; the design §5.7), written by its session as the trial
+        # starts, at the boundary, and by none if the pass runs no trial.
+        session.trial_gap = self._gap(lane, self.wall())
         issued = self._issued
         self.bound = binding
         watch.arm(binding)
@@ -1405,23 +1653,33 @@ class Kiosk:
             raise
         else:
             if self._issued != issued:
+                ended = self.wall()
                 lane.last_index = self._issued
                 if watch.to is not None:
-                    self.log.row("swap", self.wall(), animal=animal, to=watch.to,
-                                 index=self._issued)
-                else:
+                    self.log.row("swap", ended, animal=animal, to=watch.to, index=self._issued)
+                # **Counted unless it ended `animal_changed`**, which counts for neither animal
+                # (the design §5.3), as its line's `trial_in_animal` says: by its outcome.
+                if not (session._recent and session._recent[-1] == Outcome.ANIMAL_CHANGED.value):
                     lane.count += 1
+                    self._ran[animal] = self._ran.get(animal, 0) + 1
+                # Its break begins: the next gap is measured from this trial's end (`_broke`).
+                self._broke(lane, ended)
         finally:
             self.bound = None
+            session.trial_gap = None
             watch.arm(None)
             # **The trial's `charged` rows, at its end** (`_Charges`; the PI, 2026-12-07), never in
             # its frames. A write that fails keeps them for the next boundary; it is said unless the
             # trial's own fault is already on its way, which it would hide.
             try:
                 self._charges.flush(self)
+                self._flush_numbered()
             except OSError:
                 if not faulted:
                     raise
+            finally:
+                # Its words, and a clock pair when due, at its end (`_lab_time`): never raises.
+                self._lab_time()
         return True
 
     def charge(self, binding: Binding | None, ref: str) -> float:
@@ -1611,6 +1869,12 @@ class Kiosk:
             self._charges.flush(self)
         except OSError as error:
             unwritten = unwritten or error
+        try:
+            self._flush_numbered()
+        except OSError as error:
+            unwritten = unwritten or error
+        # This process's words, and its `close` clock row, before it goes (`_close_lab_time`).
+        self._close_lab_time()
         self.log.row("service_stopped", self.wall(), why=why, how=how)
         if unwritten is not None:
             raise unwritten
@@ -1623,8 +1887,11 @@ class Kiosk:
         if sentence == self._fault_said:
             return False
         self._fault_said = sentence
+        at = self.wall()
+        # One of the faults each lane's next gap row names (`_gap`; the design §5.7).
+        self._faults.append({"at": at, "why": sentence})
         try:
-            self.log.row("fault", self.wall(), by=_actor_map(KIOSK), why=sentence)
+            self.log.row("fault", at, by=_actor_map(KIOSK), why=sentence)
         except OSError:
             pass
         return True
@@ -1685,29 +1952,56 @@ class Kiosk:
         self._recalibrate(rows)
         # The trial counter, above every number any lane took (the design §5.7: unique across the
         # session).
+        # And each animal's last number, which its break is counted from (XC-646).
+        last_of: dict[str, int] = {}
         for starts in sorted(self.directory.parent.glob(f"*/{XCON_DIRNAME}/{TRIAL_STARTS}")):
             for row in _rows(starts):
                 number = row.get("trial_number")
                 if isinstance(number, int) and not isinstance(number, bool):
                     self._issued = max(self._issued, number)
+                    animal = starts.parent.parent.name
+                    last_of[animal] = max(last_of.get(animal, 0), number)
+        # The last number a stopped process can have taken: a gap counts the trials before it from
+        # the records (`_before_restart`), and those after it as this process runs them.
+        self._restart_issued = self._issued
         charges: dict[int, dict] = {}
         attributions: list[dict] = []
+        # Each lane by animal: its state, the restarts its break holds, and when that break began --
+        # the last instant the process stopped by the first of them wrote (`_gap`). **Counted from
+        # the animal's last trial, never from its lane's last opening** (XC-646): a lane rebuilt
+        # after a restart and running no trial before the next still owes both, so a `restarted`
+        # row counts for an animal when the numbers taken before it (its `issued`) reach the
+        # animal's last trial's.
         lanes: dict[str, list] = {}
         asserted: str | None = None
+        last_at: float | None = None
         for row in rows:
             kind, animal = row.get("kind"), row.get("animal")
+            if kind == "restarted":
+                issued = row.get("issued")
+                for held_by, held in lanes.items():
+                    if (isinstance(issued, int) and not isinstance(issued, bool)
+                            and issued < last_of.get(held_by, 0)):
+                        continue
+                    held[1] += 1
+                    if held[2] is None:
+                        held[2] = last_at
+            when = row.get("at")
+            if isinstance(when, (int, float)) and not isinstance(when, bool) and math.isfinite(when):
+                last_at = float(when)
             if kind == "charged":
                 charges[row["dose"]] = row
             elif kind == "attributed":
                 attributions.append(row)
+            elif kind == "numbered" and row.get("level") in self._wired:
+                wire = row.get("wire")
+                if isinstance(wire, int) and not isinstance(wire, bool):
+                    self._wired[row["level"]] = max(self._wired[row["level"]], wire)
             elif kind == "lane_opened":
-                lanes[animal] = [row.get("state", RUNNING), 0]
+                lanes.setdefault(animal, [RUNNING, 0, None])[0] = row.get("state", RUNNING)
             elif kind in ("lane_paused", "lane_resumed", "lane_stopped") and animal in lanes:
                 lanes[animal][0] = {"lane_paused": PAUSED, "lane_resumed": RUNNING,
                                     "lane_stopped": STOPPED}[kind]
-            elif kind == "restarted":
-                for held in lanes.values():
-                    held[1] += 1
             elif kind == "assertion":
                 if row.get("what") == "asserted":
                     asserted = animal
@@ -1732,10 +2026,21 @@ class Kiosk:
         for animal, held in lanes.items():
             if self._ended_by_end(animal):
                 held[0] = STOPPED
-        self._resumed = {animal: (state, restarts + 1) for animal, (state, restarts) in lanes.items()}
+        # **One number skipped at each level** (XC-635): a stopped process may have opened a block
+        # inside a trial whose end, which writes its `numbered` row, never came; the card may hold
+        # that number, and no number is strobed twice.
+        for level in self._wired:
+            self._wired[level] += 1
+        stopped_at = at if last_at is None else last_at
+        self._resumed = {animal: (state, restarts + 1, stopped_at if began is None else began)
+                         for animal, (state, restarts, began) in lanes.items()}
         self.log.row("restarted", at, by=_actor_map(RESTART), held=self.held, torn=torn,
                      issued=self._issued, doses=self._issued_doses,
-                     lanes={animal: state for animal, (state, _) in sorted(self._resumed.items())})
+                     lanes={animal: state for animal, (state, _, _) in sorted(self._resumed.items())})
+        # **This process's number in the kiosk's lab-time logs** (`_lab_time`; lab-time spec §3.2):
+        # one past the largest either holds, and its `open` clock row, joined to `restarted`.
+        self._process, skipped = hostclock.next_process(self.directory)
+        self._clock_row("open", opened=at)
         self._end_assertion(asserted, at)
         for dose in ledger.pending():
             row = charges[dose]
@@ -1764,6 +2069,7 @@ class Kiosk:
                 said.append(f"SESSION_RESUMED was not strobed ({type(broken).__name__}: {broken})")
         if torn:
             said.append(f"{torn} line(s) of its session log could not be read and were passed over")
+        said += skipped
         self._warn(f"kiosk session {self.session_id} restarted: wlx taskd stopped with it open, and "
                    f"it resumes with the same number; each animal's lane is rebuilt from its own "
                    f"record as the animal next arrives"
@@ -1832,8 +2138,10 @@ class Kiosk:
             raise RuntimeError(f"kiosk session {self.session_id} has already ended")
         # Pending from here until `closed` is written: no lane opens meanwhile (`_lane`).
         self.ending = by
-        # A trial's `charged` rows a failed write left kept, written before the close (`_Charges`).
+        # A trial's `charged` and `numbered` rows a failed write left kept, written before the close
+        # (`_Charges`, `_flush_numbered`).
         self._charges.flush(self)
+        self._flush_numbered()
         # **Each lane's run still parked ends with the session, saying so** (`Session.close_run`;
         # the Task 12 re-review 2, I4): never left to the collector, which writes it no end row.
         unwritten = None
@@ -1851,6 +2159,8 @@ class Kiosk:
         if enroll is not None:
             enroll(False, by)
             self._staff(self.identity.latest())
+        # The last words its lanes sent, and this process's `close` clock row (`_close_lab_time`).
+        self._close_lab_time()
         self.log.row("closed", self.wall(), by=_actor_map(by))
         self.ended = True
 
@@ -1884,6 +2194,17 @@ def _rerecord(directory: Path, assigned: dict) -> None:
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
+
+
+def _days_entered(began: float, ended: float) -> list[str]:
+    """**The lab days a break from `began` to `ended` entered** (`lab_day`), each a boundary crossed,
+    in order; none within one day."""
+    first, last = date.fromisoformat(lab_day(began)), date.fromisoformat(lab_day(ended))
+    days, day = [], first + timedelta(days=1)
+    while day <= last:
+        days.append(day.isoformat())
+        day += timedelta(days=1)
+    return days
 
 
 def _counted(directory: Path) -> int:

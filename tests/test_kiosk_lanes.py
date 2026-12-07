@@ -114,9 +114,9 @@ def test_a_lane_opens_the_first_time_its_animal_is_confirmed(tmp_path):
     lane = service.kiosk.lanes["ab01"]
     assert isinstance(lane, kiosk.Lane)
     # The boundary that opened it ran its first trial (the kiosk plan's Task 10): the session's
-    # first, by the kiosk's one counter.
-    assert (lane.animal, lane.state, lane.count, lane.last_index, lane.break_began) == (
-        "ab01", "running", 1, 1, None)
+    # first, by the kiosk's one counter; and its break began as that trial ended (Task 14).
+    assert (lane.animal, lane.state, lane.count, lane.last_index) == ("ab01", "running", 1, 1)
+    assert lane.break_began is not None
     session = lane.session
     assert (session.spec.lane, session.spec.subject, session.spec.session_id) == (
         "ab01", "ab01", FIRST)
