@@ -33,7 +33,7 @@ import pytest
 
 import _cage
 from _builds import built_on, builds_of
-from test_kiosk_open import _kiosk_open, _service
+from test_kiosk_open import _block, _kiosk_open, _service
 from test_run import _A_TRANSITION
 from test_service import _step
 from wl_xcon import assignment, preflight, run, touch
@@ -125,7 +125,9 @@ def test_a_finger_down_before_the_state_began_does_not_count():
     clock at 0 s) starts nothing: the trial waits on a new touch and ends `no_fixation` at
     `fix_acquisition`, never entering its hold. **At the target**: the finger held on the dot through
     the go and slid onto the target without a lift is a touch begun before the go, and decides
-    nothing: `no_response` at the deadline. Lifted and put down on the target, it is `correct`."""
+    nothing: `no_response` at the deadline -- a slide does not count, the animal must lift (the PI,
+    2026-12-07, asked in the UI: "No, must lift (Recommended)"). Lifted and put down on the target,
+    it is `correct`."""
     resting, _, strobes = _played([_down(-1.0, DOT)], before=0.0)
     assert (resting.outcome, resting.visited) == (Outcome.NO_FIXATION, ("await_touch",))
     assert resting.frames == round(STARTS["fix_acquisition"] / PERIOD)
@@ -379,7 +381,8 @@ def test_a_fixation_dot_larger_than_the_finger_does_not_warn():
     assert preflight.finger(TASK, STARTS, 57.0, 31.0), "a finger wider than the dot is warned"
 
 
-def _lane_warnings(tmp_path, fix_size: "float | None") -> list[str]:
+def _lane_warnings(tmp_path, fix_size: "float | None",
+                   finger_mm: "float | None" = None) -> list[str]:
     """ab01's lane opened on a simulated kiosk, its assignment's `fix_size` as given: the codes of
     the warnings its run accepted at its start (`warnings.jsonl`, its assignment acknowledging
     `preflight.WARNINGS`); the finger's warning there only if its start record's pre-flight
@@ -391,7 +394,8 @@ def _lane_warnings(tmp_path, fix_size: "float | None") -> list[str]:
         assignment.approve(cage.subjects, "ab01", _cage.ACKNOWLEDGED, _cage.STAFF,
                            clock=cage.clock.wall)
     service = _service(cage)
-    _step(service, _kiosk_open())
+    _step(service, _kiosk_open() if finger_mm is None else _kiosk_open(
+        kiosk=_block(finger_mm=finger_mm)))
     assert service.kiosk.open_lane("ab01", cage.clock.wall()) is not None
     directory = service.kiosk.lanes["ab01"].session.directory
     (start,) = [json.loads(line) for line in (directory / "runs.jsonl").read_text().splitlines()]
@@ -408,6 +412,34 @@ def test_a_kiosk_lane_with_a_dot_smaller_than_the_finger_lists_the_warning(tmp_p
     assignment's acknowledgement and recorded, and its trials run (a warning, not a refusal); at
     the fixture's own start, 3°, it is not there."""
     assert preflight.DOT_UNDER_FINGER in _lane_warnings(tmp_path / "small", 1.0)
+    assert preflight.DOT_UNDER_FINGER not in _lane_warnings(tmp_path / "start", None)
+
+
+def test_a_real_kiosk_opened_with_a_finger_width_takes_it_and_warns_by_it(tmp_path):
+    """**The path** (the PI, 2026-12-07, asked in the UI: "Approve (Recommended)"): a real kiosk's
+    open -- no demo -- carrying a finger width, through the wire (`link._encode_command`,
+    `link._decode_command`) and `Service._open`, opens a kiosk whose settings hold it, and its
+    lane's pre-flight warns by it: the fixture's 3° dot, 30 mm across, is not wider than a 31 mm
+    finger, and is wider than the 15 mm start value an open sending none is given."""
+    import msgpack
+
+    from wl_xcon import link
+
+    sent = _kiosk_open(kiosk=_block(finger_mm=31.0))
+    payload = link._encode_command(sent)
+    assert msgpack.unpackb(payload, raw=False)["kiosk"]["finger_mm"] == 31.0
+    received = link._decode_command(payload)
+    assert received.kiosk.finger_mm == 31.0 and received.session_id == ""
+
+    cage = _cage.Cage(tmp_path / "wide", [_cage.Animal("ab01"), _cage.Animal("cd02")], [])
+    service = _service(cage)
+    _step(service, received)
+    assert service.kiosk is not None and service.kiosk.settings.finger_mm == 31.0
+    assert preflight.DOT_UNDER_FINGER in _lane_warnings(tmp_path / "lane", None, 31.0)
+
+    bare = msgpack.unpackb(link._encode_command(_kiosk_open()), raw=False)
+    del bare["kiosk"]["finger_mm"]
+    assert link._decode_command(msgpack.packb(bare)).kiosk.finger_mm == touch.FINGER_MM
     assert preflight.DOT_UNDER_FINGER not in _lane_warnings(tmp_path / "start", None)
 
 

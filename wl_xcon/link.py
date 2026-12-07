@@ -59,6 +59,7 @@ from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.geometry import Housing
 from wl_xcon.scheduler import DRUM_SCOPES, TRAINING
 from wl_xcon.task import SHAPES, SHAPING
+from wl_xcon.touch import FINGER_MM
 from wl_xcon.viewport import Viewport
 from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 
@@ -3086,11 +3087,11 @@ class KioskOpen:
     the PI's number, and a console setting since XC-643 (the PI, 2026-12-07, asked in the UI:
     "Approve"). **On the wire only with `deployment` `cage_side`**, and `cage_side` only with it
     (`_command_from`; the PI's welfare approval of 2026-12-06, item 7). And **how wide a finger is
-    on the panel**, `finger_mm` (`kiosk.Settings.finger_mm`; the kiosk plan's Task 13b), or `None`
-    for the kiosk's start value, a placeholder: **taken by a demo kiosk's open only**, and refused
-    on any other (`_kiosk`), since a real kiosk's open (`service.Service._open`, welfare-listed)
-    does not pass it on yet -- waiting on the PI's approval of that one change -- and a setting
-    sent and silently dropped would read as set."""
+    on the panel**, `finger_mm` (`kiosk.Settings.finger_mm`; the kiosk plan's Task 13b), the
+    kiosk's start value (`touch.FINGER_MM`, a placeholder) where an open sends none; a real
+    kiosk's open passes it on (`service.Service._open`; the PI, 2026-12-07, asked in the UI:
+    "Approve (Recommended)"), as a demo kiosk's does. It feeds only the `dot-under-finger`
+    warning."""
 
     cage: str
     group: str
@@ -3101,7 +3102,7 @@ class KioskOpen:
     frames: int
     frame_bytes: int
     manual_doses: int
-    finger_mm: float | None = None
+    finger_mm: float = FINGER_MM
 
 
 @dataclass(frozen=True, slots=True)
@@ -4389,7 +4390,7 @@ def _command_from(data: dict) -> Command:
                 session_kind=data["session_kind"], departure="", delivered_today=None,
                 answer=None, amend_to=None, amend_reason="",
                 accepted=tuple((code, detail) for code, detail in accepted), demo=demo,
-                kiosk=_kiosk(block, by, demo),
+                kiosk=_kiosk(block, by),
             )
         return OpenSession(
             by=by,
@@ -4604,12 +4605,11 @@ def _lane(data: dict) -> ToLane:
 KIOSK_ANIMALS_LIMIT = 32
 
 
-def _kiosk(data: object, by: Actor, demo: bool = False) -> KioskOpen:
+def _kiosk(data: object, by: Actor) -> KioskOpen:
     """**A kiosk open's block, every field checked** (`KioskOpen`): the cage and the group as text;
     the enrolled animals, at least one, and the roster, each animal ID once and the roster's all
     enrolled; and the settings by `kiosk.Settings`' own rule. Refused otherwise, naming the field.
-    **`finger_mm` only on a `demo` open** (`KioskOpen`'s docstring): absent or `None` anywhere is
-    the kiosk's start value."""
+    `finger_mm` absent or `None` is the kiosk's start value (`KioskOpen`'s docstring)."""
     if not isinstance(data, dict):
         raise CommandRefused("open", by, f"a kiosk block is a map of its cage, group, animals and "
                                          f"settings, and {_quoted(data)} is not one, so it is "
@@ -4640,23 +4640,19 @@ def _kiosk(data: object, by: Actor, demo: bool = False) -> KioskOpen:
     from wl_xcon.kiosk import Settings
 
     finger = data.get("finger_mm")
-    if finger is not None and not demo:
-        raise CommandRefused("open", by, (
-            "a kiosk's finger_mm is taken by a demo kiosk's open only, until a real kiosk's open "
-            "passes it on (a change to Service._open, which is welfare-listed, asked of the PI); "
-            "send none for the start value, a placeholder, so it is refused"))
+    if finger is None:
+        finger = FINGER_MM
     try:
         Settings(threshold=data.get("threshold"), grace_s=data.get("grace_s"),
                  frames=data.get("frames"), frame_bytes=data.get("frame_bytes"),
-                 manual_doses=data.get("manual_doses"),
-                 **({} if finger is None else {"finger_mm": finger}))
+                 manual_doses=data.get("manual_doses"), finger_mm=finger)
     except ValueError as refused:
         raise CommandRefused("open", by, f"{refused}, so it is refused") from None
     return KioskOpen(cage=data["cage"], group=data["group"], enrolled=lists["enrolled"],
                      roster=lists["roster"], threshold=float(data["threshold"]),
                      grace_s=float(data["grace_s"]), frames=data["frames"],
                      frame_bytes=data["frame_bytes"], manual_doses=data["manual_doses"],
-                     finger_mm=None if finger is None else float(finger))
+                     finger_mm=float(finger))
 
 
 def _suggestion(data: dict, kind: str, by: Actor, *, optional: bool = False) -> int | None:

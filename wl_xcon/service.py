@@ -1852,8 +1852,7 @@ class Service:
                 settings = _kiosk.Settings(threshold=block.threshold, grace_s=block.grace_s,
                                            frames=block.frames, frame_bytes=block.frame_bytes,
                                            manual_doses=block.manual_doses,
-                                           **({} if block.finger_mm is None
-                                              else {"finger_mm": block.finger_mm}))
+                                           finger_mm=block.finger_mm)
             except ValueError as wrong:
                 refused = _sentence_or(wrong, "the kiosk's group or settings cannot be")
         if refused is None:
@@ -2103,7 +2102,8 @@ class Service:
                                             frozenset(block.roster))
                     settings = _kiosk.Settings(threshold=block.threshold, grace_s=block.grace_s,
                                                frames=block.frames, frame_bytes=block.frame_bytes,
-                                               manual_doses=block.manual_doses)
+                                               manual_doses=block.manual_doses,
+                                               finger_mm=block.finger_mm)
                 except ValueError as wrong:
                     refused = _sentence_or(wrong, "the kiosk's group or settings cannot be")
             unlisted = None

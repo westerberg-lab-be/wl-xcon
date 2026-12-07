@@ -130,13 +130,12 @@ from wl_xcon.task import (
     Released,
     Response,
     Touched,
+    Touching,
     Trial,
     Window,
     _value,
     position_of,
 )
-# `task.Touching`, the loop's guard, by another name: `Touching` below is this module's inner world.
-from wl_xcon.task import Touching as _TouchHeld
 
 #: **A pointer report** (the module docstring): the sequence number, x and y in degrees, the flags,
 #: the keys held, and each of the `KEYS` keys' running press count modulo 65536. 41 bytes,
@@ -314,7 +313,7 @@ class Source:
         self._in_trial = True
 
     def trial_over(self) -> None:
-        """**The trial has ended** (`Touching.ended`, at its boundary): from here `look` reads the
+        """**The trial has ended** (`KioskScreen.ended`, at its boundary): from here `look` reads the
         keys again, until the next trial's `new_trial`."""
         self._in_trial = False
 
@@ -986,7 +985,7 @@ class Pointing(Tracked):
             return not source.held(self._chair)
         if isinstance(guard, Touched):
             return self._lifted and source.button and self._touching(guard.window, frame)
-        if isinstance(guard, _TouchHeld):
+        if isinstance(guard, Touching):
             return source.button and self._touching(guard.window, frame)
         if isinstance(guard, Onscreen):
             return frame == self._onscreen
@@ -1099,7 +1098,7 @@ class Panel:
     `at` is `clock`'s, the host's monotonic clock by default: when the touch was first read as it
     is, as a kernel's stamp is when the event came. **A reference to a touch already built**
     (`touch.Panel`'s rule): a new one only when the pixel or the button changes. A kiosk reads it
-    each frame of a trial, after the frame's poll (`Touching.display`), and at its boundary."""
+    each frame of a trial, after the frame's poll (`KioskScreen.display`), and at its boundary."""
 
     def __init__(self, source: Source, view, *, clock: Callable[[], float] = time.monotonic) -> None:
         if view.eye != "both":
@@ -1184,10 +1183,11 @@ class Keyed:
         return True
 
 
-class Touching(Pointing):
-    """**A demo kiosk trial's inner world** (the kiosk plan's Task 13): `Pointing`, so each frame is
-    paced to the wall clock, the source polled -- the keys and the button the kiosk reads -- and the
-    screen published for the page; but **no eye**: a kiosk's animal is head-free and nothing tracks
+class KioskScreen(Pointing):
+    """**A demo kiosk trial's inner world** (the kiosk plan's Task 13; named `Touching` until Task
+    13b, renamed apart from `task.Touching`, the loop's touch-hold guard, whose name it hid here):
+    `Pointing`, so each frame is paced to the wall clock, the source polled -- the keys and the
+    button the kiosk reads -- and the screen published for the page; but **no eye**: a kiosk's animal is head-free and nothing tracks
     its gaze (the fixture task's own docstring), so its signal is always `"ok"`, never the tracker
     loss an unsteered pointer would be. `Touched` is the touch world's (`touch.World`, over `Panel`),
     never this one's. `ended` blanks the page's screen and tells the source the trial is over, so
@@ -1233,7 +1233,7 @@ class KioskWorlds:
     """**A demo kiosk lane's worlds**, one a trial, as `taskd.Session.world` takes them, `(trial,
     values, index) -> touch.World` (the kiosk plan's Task 13): the kiosk's touch world over the
     mouse (`Panel`), its windows each trial's at its values (`placed_windows`, `touch.OnPanel`),
-    strobing `strobe` once per decided touch; its inner world `Touching`, paced by `pace`, its
+    strobing `strobe` once per decided touch; its inner world `KioskScreen`, paced by `pace`, its
     screen drawn by `drawing` and published through `publish`. **No `waiting`**: a lane's trial
     starts only once the keys confirm an animal (`kiosk.Kiosk.step`), which is the demo's person
     choosing to play, and a lane never holds the kiosk's loop at a boundary."""
@@ -1250,7 +1250,7 @@ class KioskWorlds:
         from wl_xcon.touch import OnPanel
 
         self.source.new_trial()
-        inner = Touching(self.source, trial, self.pace.frame_period, values, pace=self.pace,
+        inner = KioskScreen(self.source, trial, self.pace.frame_period, values, pace=self.pace,
                          keys=inputs(trial), index=index, drawing=self.drawing,
                          publish=self.publish)
         return self._world(self.panel, OnPanel(self.view, placed_windows(trial, values)), inner,

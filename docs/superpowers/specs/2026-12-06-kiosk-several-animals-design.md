@@ -181,6 +181,7 @@ Each lane keeps the scheduled stops `_ends` already offers (by clock, trial coun
   2. "Yes, dot dims = go (Recommended)."
   3. A finger already resting on the center when the dot appears: "1 [must lift and touch again], and just so its obvious, the size of the fixation dot should be larger than the finger, so the animal can see it disappear."
   - So `Touched` counts only a contact begun since its state began, an edge the touch world keeps, and a touch hold (`HoldTouch`, broken by `Untouched`: a lift or a slide off) is derived by the loop as a gaze hold is. A lift before the go is a fixation break, not scored.
+  - A finger slid from the dot onto the target without a lift answers nothing: "No, must lift (Recommended)" (the PI, 2026-12-07, asked in the UI).
   - The finger's width is a kiosk setting, `finger_mm`, a labeled placeholder (15 mm) until the lab measures its animals; a dot not wider than it on the panel, at its own place, is a warning.
 
 ### 5.4a The kiosk's DIO: `wl-touchtrain`'s USB bridge

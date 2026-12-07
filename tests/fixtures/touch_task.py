@@ -28,7 +28,7 @@ aims (`_cage.Cage`, which reads these starts to know where the dot, the target a
 are, and how long to hold). **The dot is drawn larger than a finger** (the PI, 2026-12-07: "the
 size of the fixation dot should be larger than the finger, so the animal can see it disappear"):
 `fix_size` starts at 3°, 30 mm across on a panel 57 cm away, and a kiosk warns when the dot at its
-place is not wider than its `finger_mm` (`touch.finger_warnings`).
+place is not wider than its `finger_mm` (`preflight.finger`).
 """
 
 from wl_xcon.photometry import Gray

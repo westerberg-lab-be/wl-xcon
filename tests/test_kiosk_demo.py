@@ -395,7 +395,7 @@ def test_a_fault_mid_trial_leaves_the_keys_working(tmp_path, monkeypatch):
     screen, its lane opens and its trials run, `correct` under the button on the target."""
     service, page, root = _kiosk(tmp_path)
     _open(service, page)
-    shown = pointer.Touching.display
+    shown = pointer.KioskScreen.display
     frames = [0]
 
     def faulting(self, *args, **kwargs):
@@ -404,10 +404,10 @@ def test_a_fault_mid_trial_leaves_the_keys_working(tmp_path, monkeypatch):
             raise RuntimeError("a fault in the task, mid-trial")
         return shown(self, *args, **kwargs)
 
-    monkeypatch.setattr(pointer.Touching, "display", faulting)
+    monkeypatch.setattr(pointer.KioskScreen, "display", faulting)
     page.point(0.0, 0.0, key=1)
     service.step()
-    monkeypatch.setattr(pointer.Touching, "display", shown)
+    monkeypatch.setattr(pointer.KioskScreen, "display", shown)
     assert service.kiosk.lanes["ab01"].state == kiosk_module.STOPPED
     assert any(row["kind"] == "fault" for row in _log(root))
 
