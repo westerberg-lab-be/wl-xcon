@@ -579,6 +579,137 @@ def test_a_mid_run_change_of_the_dots_size_is_judged_against_the_finger(tmp_path
         assert set_rows == []
 
 
+def _placed_dot_task(where: tuple) -> Task:
+    """A task whose one touch hold is on a dot placed by one setting of whole positions, `dot_at`,
+    its choices the center and 40° out (the Task 13b re-review's R1), the window placed by it too."""
+    dot = Stimulus("dot", at=P("dot_at"), looks=Disc(size=P("dot_size"), color=Gray(40.0)))
+    trial = Trial(
+        start="s", view="direct",
+        params=[Param("dot_size", unit="deg", low=0.0, start=1.4),
+                Param("dot_at", unit="deg", choices=((0.0, 0.0), (40.0, 0.0)), start=where)],
+        windows=[Window("dot", at=P("dot_at"), radius=3.0, on="dot")],
+        states=[State("s", enter=[Show(dot)],
+                      go=[On(HoldTouch("dot", 0.3), Outcome.CORRECT),
+                          On(Untouched("dot"), Outcome.FIXATION_BREAK),
+                          On(After(1.0), Outcome.NO_FIXATION)])])
+    return Task(structures={"s": trial}, default="s")
+
+
+def test_a_dot_placed_by_one_point_setting_is_judged_at_that_point():
+    """**A whole position is a place, not a span** (the Task 13b re-review's R1): a dot placed by
+    one (x, y) setting is judged where that setting puts it, the 1.4° dot narrower than the finger
+    at the center and wider 40° out, at a size given as a span too, never split into two ends;
+    a `Polar` place as well."""
+    from wl_xcon.task import Polar
+
+    center, out = _placed_dot_task((0.0, 0.0)), _placed_dot_task((40.0, 0.0))
+    assert [f.code for f in preflight.finger(center, {"dot_size": 1.4, "dot_at": (0.0, 0.0)},
+                                             57.0, 15.0)] == [preflight.DOT_UNDER_FINGER]
+    assert preflight.finger(out, {"dot_size": 1.4, "dot_at": (40.0, 0.0)}, 57.0, 15.0) == []
+    assert preflight.finger(out, {"dot_size": (1.4, 2.0), "dot_at": (40.0, 0.0)}, 57.0, 15.0) == []
+    assert preflight.finger(center, {"dot_size": (1.4, 9.0), "dot_at": (0.0, 0.0)}, 57.0, 15.0)
+    assert preflight.finger(out, {"dot_size": 1.4, "dot_at": Polar(40.0, 0.0)}, 57.0, 15.0) == []
+
+
+def test_a_finger_check_that_cannot_finish_warns_in_its_place(monkeypatch):
+    """`finger_judged` is `finger` where it finishes, and where it raises one warning in its place,
+    never a refusal, accepted in every kind, saying it could not judge and why."""
+    values = {**STARTS, "fix_size": 1.0}
+    assert preflight.finger_judged(TASK, values, 57.0, None) == preflight.finger(
+        TASK, values, 57.0, None)
+
+    def broken(*args):
+        raise TypeError("a probe's fault")
+
+    monkeypatch.setattr(preflight, "finger", broken)
+    (said,) = preflight.finger_judged(TASK, values, 57.0, None)
+    assert said.code == preflight.FINGER_NOT_JUDGED and not said.blocking
+    assert said.is_warning and said.accepted_in == SESSION_KINDS
+    assert "could not be judged" in said.detail and "a probe's fault" in said.detail
+
+
+def _point_placed(tmp_path, monkeypatch) -> None:
+    """The cage's tasks the fixture with its dot, and the window its touch holds wait on, placed by
+    one setting of whole positions, `fix_at` (the Task 13b re-review's R1), at the center as the
+    fixture's is."""
+    folder = tmp_path / "tasks"
+    folder.mkdir()
+    text = (_cage.FIXTURES / _cage.TASK).read_text()
+    for old, new in (
+            ('FIX = Stimulus("fix", at=(0.0, 0.0),', 'FIX = Stimulus("fix", at=P("fix_at"),'),
+            ('Window("fix", at=(0.0, 0.0),', 'Window("fix", at=P("fix_at"),'),
+            ('Param("fix_size", unit="deg", low=0.0, start=3.0),',
+             'Param("fix_size", unit="deg", low=0.0, start=3.0),\n        Param("fix_at", '
+             'unit="deg", choices=((0.0, 0.0), (0.0, 1.0)), start=(0.0, 0.0)),'),
+            ('    meanings={\n',
+             '    meanings={\n        "fix_at": Meaning(NOT_DIFFICULTY, STIMULUS, note="where the '
+             'dot is"),\n')):
+        assert text.count(old) == 1, old
+        text = text.replace(old, new)
+    (folder / _cage.TASK).write_text(text)
+    monkeypatch.setattr(_cage, "FIXTURES", folder)
+
+
+def test_a_lane_whose_dot_one_point_setting_places_is_warned_at_its_start(tmp_path, monkeypatch):
+    """The re-review's R1 through a kiosk lane: the fixture's dot placed by `fix_at` is judged at
+    the run's start as the fixture's own is -- warned at 1°, not at its 3° start -- never dropped,
+    and nothing says the check could not judge."""
+    _point_placed(tmp_path, monkeypatch)
+    small = _lane_warnings(tmp_path / "small", 1.0)
+    assert preflight.DOT_UNDER_FINGER in small and preflight.FINGER_NOT_JUDGED not in small
+    start = _lane_warnings(tmp_path / "start", None)
+    assert preflight.DOT_UNDER_FINGER not in start and preflight.FINGER_NOT_JUDGED not in start
+
+
+def _changed(tmp_path, *sent) -> tuple:
+    """ab01's lane, both open on a simulated kiosk, turned once, then sent each `(name, value)` of
+    `sent` mid-run, turned after each: the lane, and its `warnings.jsonl` rows."""
+    from test_kiosk_controls import _both, _to
+    from wl_xcon import link as wire
+
+    cage, service, _ = _both(tmp_path)
+    a = service.kiosk.lanes["ab01"]
+    assert service.kiosk.turn("ab01")
+    for name, value in sent:
+        _step(service, _to("ab01", wire.SetParameter(name, value, _cage.STAFF)))
+        assert service.kiosk.turn("ab01")
+    return a, [json.loads(line) for line in
+               (a.session.directory / "warnings.jsonl").read_text().splitlines()]
+
+
+def test_a_lane_whose_dot_one_point_setting_places_takes_every_change_mid_run(
+        tmp_path, monkeypatch):
+    """The re-review's R1: on a lane whose dot `fix_at` places, a change mid-run of a setting the
+    dot does not hang on, `fix_hold`, goes through -- not refused by a finger check that could not
+    read the place -- and a change of the dot's size to 1° goes through with the finger's warning,
+    a change's (`how` `set`)."""
+    from test_kiosk_controls import _lane_refusals, _lines
+
+    _point_placed(tmp_path, monkeypatch)
+    a, rows = _changed(tmp_path / "cage", ("fix_hold", 0.4), ("fix_size", 1.0))
+    assert _lane_refusals(a) == []
+    assert (_lines(a)[-1]["params"]["fix_hold"], _lines(a)[-1]["params"]["fix_size"]) == (0.4, 1.0)
+    (row,) = [row for row in rows if row["code"] == preflight.DOT_UNDER_FINGER]
+    assert row["how"] == "set" and "1° wide" in row["detail"]
+    assert all(row["code"] != preflight.FINGER_NOT_JUDGED for row in rows)
+
+
+def test_a_finger_check_that_cannot_finish_refuses_no_change_and_says_so(tmp_path, monkeypatch):
+    """**A warning-only check never refuses a change over its own fault** (the re-review's R1): with
+    `preflight.finger` raising, a kiosk lane's run starts warned that the dot could not be judged,
+    and a change of the dot's size mid-run goes through."""
+    from test_kiosk_controls import _lane_refusals, _lines
+
+    def broken(*args):
+        raise TypeError("a probe's fault")
+
+    monkeypatch.setattr(preflight, "finger", broken)
+    assert preflight.FINGER_NOT_JUDGED in _lane_warnings(tmp_path / "start", 1.0)
+    a, rows = _changed(tmp_path / "cage", ("fix_size", 1.0))
+    assert _lane_refusals(a) == [] and _lines(a)[-1]["params"]["fix_size"] == 1.0
+    assert any(row["code"] == preflight.FINGER_NOT_JUDGED for row in rows)
+
+
 # --- the simulated cage ------------------------------------------------------------------------------
 
 

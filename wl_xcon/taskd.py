@@ -1656,9 +1656,11 @@ class Session:
     each_frame_also: Callable[[int], None] | None = None
     #: **Findings the layout checks add at a set of values** (`_layouts`), `(task, values) ->
     #: list` of `Finding`s, or `None` for none: a kiosk lane's, the dot a finger rests on judged
-    #: against the kiosk's finger width (`preflight.finger`; the Task 13b review's M2), so a change
-    #: to a setting mid-run -- the dot's size, its place -- that leaves the dot no wider than a
-    #: finger is warned as any layout warning is (`_laid_out`), never refused. Between trials only.
+    #: against the kiosk's finger width (`preflight.finger_judged`; the Task 13b review's M2), so a
+    #: change to a setting mid-run -- the dot's size, its place -- that leaves the dot no wider than
+    #: a finger is warned as any layout warning is (`_laid_out`), never refused. Between trials
+    #: only. **It must not raise**: what raises in `_layouts` refuses the change, so a hook that
+    #: can only warn turns its own fault into a warning (the Task 13b re-review's R1).
     layout_also: "Callable[[Task, dict], list] | None" = None
     #: **A lane's: who its next trial is bound to** (the kiosk plan's Task 10; the PI's welfare
     #: approval of 2026-12-06, item 10): `{"identity_source": ..., "asserted_by": ...}`, set by the

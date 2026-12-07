@@ -1942,9 +1942,11 @@ class Service:
         )
         # **The dot a finger rests on, judged again at each change of a value mid-run** (the Task
         # 13b review's M2): against the kiosk's finger width as it is when the change comes, a
-        # warning as any layout warning is, never a refusal (`Session._laid_out`).
+        # warning as any layout warning is, never a refusal (`Session._laid_out`); a check that
+        # cannot finish says so in a warning of its own and lets the change through
+        # (`finger_judged`; the Task 13b re-review's R1).
         distance_cm = geometry.viewing_distance_cm
-        session.layout_also = lambda task, values: _preflight.finger(
+        session.layout_also = lambda task, values: _preflight.finger_judged(
             task, values, distance_cm, kiosk.settings.finger_mm)
         if self.pointer_source is not None:
             # **A demo kiosk's lane plays the page's mouse** (the kiosk plan's Task 13): its touch
@@ -2798,14 +2800,12 @@ class Service:
             frame_period=session.spec.frame_period) if finding not in findings]
         # **A kiosk lane's held dot no wider than a finger** (the kiosk plan's Task 13b; the PI,
         # 2026-12-07): a warning of the run's, at its starting values, against the kiosk's own
-        # finger width, asked with its others; a fault here leaves it unsaid, as `in_reach`'s.
+        # finger width, asked with its others; a check that cannot finish says so in a warning of
+        # its own, never leaving the dot unsaid (`finger_judged`; the Task 13b re-review's R1).
         if self.kiosk is not None and session.spec.lane is not None and loaded is not None:
-            try:
-                reached = reached + _preflight.finger(
-                    loaded, _preflight.starting(loaded, values),
-                    session.spec.geometry.viewing_distance_cm, self.kiosk.settings.finger_mm)
-            except Exception:  # noqa: BLE001 -- see above
-                pass
+            reached = reached + _preflight.finger_judged(
+                loaded, _preflight.starting(loaded, values),
+                session.spec.geometry.viewing_distance_cm, self.kiosk.settings.finger_mm)
 
         def warned():
             try:
