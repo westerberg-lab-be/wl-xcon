@@ -206,6 +206,15 @@
       "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271"
     },
     {
+      "name": "taskd._stop_left",
+      "kind": "function",
+      "path": "wl_xcon/taskd.py",
+      "qualname": "_stop_left",
+      "doc": "`taskd._stop_left`",
+      "sha256": "cf9f56022f4ede1faf1b93978015c1b6f9c0c837ecc109390b453c30aab44e14",
+      "approved": "the PI, 2026-12-07, asked in the UI: 'Add it' (the kiosk plan's Task 12: the remaining amount of a staff-set stop carried across a restart joins the welfare list, beside _schedule and _ends)"
+    },
+    {
       "name": "taskd.Session._command: the held pass-through",
       "kind": "first_statement",
       "path": "wl_xcon/taskd.py",

@@ -90,7 +90,7 @@ seven in `wl_xcon/service.py` (`Service._open`, `Service._end` with `Service._un
 `Service._close_stranded`, `Service._start`, `_unasked`, `_folder_name`), three functions in
 `wl_xcon/cli.py` (`_load_bounds`, `_settle_departure`, `_settle_return`) plus one line inside a
 fourth — and, since
-P4d-2b b2a, five functions in `wl_xcon/taskd.py` plus two parts of a sixth
+P4d-2b b2a, six functions in `wl_xcon/taskd.py` plus two parts of a seventh
 (`Session._command`'s `held` pass-through and one `except` line), one function in
 `wl_xcon/link.py`, and two functions in `wl_xcon/kiosk.py` (`bind`, `Kiosk.charge`).** The
 modules are kept small deliberately: everything in them can hurt an animal if it is
@@ -410,7 +410,10 @@ them all comes back stopped (the Task 12 review, I1); a plan's run goes on from 
 stopped in (`Session._going_on`, never `assignment.carried`), its stage, its block's count and a
 staff member's scheduled stop with it ("Plans and blocks" below; the PI, 2026-12-07) -- **on the
 assignment it was running**, its record's `config.json`'s (`assignment.from_record`; the PI, the same
-day: an edit approved for its next session never takes effect early because of a crash) -- owing a gap that counts the restarts in its break (`Lane.restarts`; the plan's
+day: an edit approved for its next session never takes effect early because of a crash); **a task
+file changed while the kiosk was down starts its plan afresh** at its recorded start stage, nothing of
+the stopped run's plan carried, its scheduled stop and fluid limits still held, and the console warns,
+naming the task and why (the PI, 2026-12-07, asked in the UI: "start fresh") -- owing a gap that counts the restarts in its break (`Lane.restarts`; the plan's
 Task 14 writes the row). **A dose charged and never attributed before the restart is credited to its
 earner once** (`credited_to_earner`, an `attributed` row by the restart), to the drinker a staff
 assertion bound at its charge if one did, a manual reward nobody earned unattributed and warned
@@ -618,7 +621,13 @@ touches no reward, bounded setting, welfare clock or pump. A confirmation goes b
 `_schedule` fixes the target `_ends` compares against — a
 trial count from the trial about to run, an instant on the session's clock, or mL this
 session, refused when already reached — so a wrong target ends a session early or late
-while every check in `_ends` passes.
+while every check in `_ends` passes. **`taskd._stop_left`, since the kiosk plan's Task 12** (the
+PI, 2026-12-07, asked in the UI: "Add it"), is the same target carried across a restart: from a run
+that stopped with its process, the last `schedule` row no `cancel` or `scheduled_stop` came after,
+its clock instant and its mL as `_schedule` fixed them, and a count of trials what is left of it --
+the trials played since it was set taken off, none ended `animal_changed`, as `_ends` counts them --
+which the next run holds from its first boundary (`Session.trials`, not listed, which only holds
+what `_stop_left` gives). A wrong remainder ends a session early or late as a wrong `_schedule` does.
 
 The split between the two is what keeps each reviewable. `bounds.py` is **pure** — the
 ceilings, the daily *floor*, and the arithmetic of whether a number is past one or short of

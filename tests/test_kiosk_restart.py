@@ -352,6 +352,39 @@ def test_a_plans_block_count_carries_across_a_restart(tmp_path):
     assert rebuilt.state == kiosk.STOPPED
 
 
+def test_a_task_file_edited_while_down_starts_the_lane_afresh_and_says_why(tmp_path):
+    """The PI, 2026-12-07, asked in the UI: "start fresh". ab01's stage Long is five trials and three
+    ran; its task file is edited while `wlx taskd` is down, so its last run's plan cannot be gone on
+    from. Its rebuilt lane starts at its recorded start stage, its block counted afresh -- five in
+    Long, after the three -- its staff stop still held, and the console says so, naming the task
+    and why."""
+    cage = _cage.Cage(tmp_path / "cage", [_cage.Animal(animal) for animal in ANIMALS], [])
+    _counted_plan(tmp_path, cage)
+    service = _service(cage)
+    service.identity = cage.asserted
+    _step(service, _kiosk_open())
+    _scripted(service, {animal: "target" for animal in ANIMALS})
+    (lane,) = _lanes(service, cage, "ab01")
+    for _ in range(3):
+        _earn(service, "ab01")
+    _scheduled(service, cage, "trials", 7)
+    path = cage.tasks / COUNTED_PLAN
+    # Edited while the kiosk was down: Next is now two trials.
+    path.write_text(path.read_text().replace("Block('Next', [Condition('c', {}, target=1)]",
+                                             "Block('Next', [Condition('c', {}, target=2)]"))
+
+    again, _ = _restarted(cage)
+    (rebuilt,) = _lanes(again, cage, "ab01")
+    _play_out(again, "ab01", most=12)
+
+    (said,) = [line for line in _warnings(again, "ab01") if "afresh" in line]
+    assert COUNTED_PLAN in said and "changed while the kiosk was down" in said
+    assert "scheduled stop" in said and "fluid" in said
+    assert [line["block"] for line in _lines(rebuilt)] == ["Long"] * 3 + ["Long"] * 5 + ["Next"] * 2
+    (carried,) = _carried_schedule(rebuilt)
+    assert carried["stop"] == "trials"
+
+
 def _scheduled(service, cage, kind: str, value) -> None:
     """A staff member's scheduled stop for ab01's lane, sent from the console."""
     frame = _step(service, _to("ab01", link.ScheduleStop(kind=kind, value=value, by=BY)))
