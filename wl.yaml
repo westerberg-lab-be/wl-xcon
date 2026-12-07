@@ -161,7 +161,7 @@ learnings:
   - at: docs/pitfalls.md
     topics: [testing, mutation, checks, ci]
     what: >-
-      The controller's risk register (P1 to P39), each with its mitigation:
+      The controller's risk register (P1 to P42), each with its mitigation:
       unmeasured timing, skipped contract tests, a mutation harness whose exit
       code is not its verdict, a subset that is not the suite, a test's bound
       mutated with the code under test. wl-xeval and wl-xonline inherited

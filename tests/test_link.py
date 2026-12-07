@@ -2612,7 +2612,7 @@ def test_schema_8_reads_the_pause_the_schedule_and_the_feed_from_the_session():
 
     telemetry = Telemetry.of(session, Tally(), _scheduler(), index=40)
 
-    assert telemetry.schema == SCHEMA == 26
+    assert telemetry.schema == SCHEMA == 27
     assert telemetry.paused_at == 1_700_000_100.0
     assert telemetry.scheduled_stop == ScheduledStop(
         kind="trials", target=48.0, by=Box("jake"), said="after trial 48"
@@ -2675,7 +2675,7 @@ def test_a_frame_carries_the_setup_the_session_runs_in():
     assert decode(encode(stereo)).view == "stereoscope"
     assert decode(encode(stereo)).half_ipd_cm == 1.6
     assert decode(encode(_telemetry())).half_ipd_cm is None
-    assert SCHEMA == 26
+    assert SCHEMA == 27
 
 
 def test_a_schema_7_frame_is_refused_by_a_schema_22_reader():
@@ -2683,7 +2683,7 @@ def test_a_schema_7_frame_is_refused_by_a_schema_22_reader():
     field (`SchemaMismatch`), and says which it reads."""
     old = encode(replace(_telemetry(), schema=7))
 
-    with pytest.raises(SchemaMismatch, match="carried schema 7 and this console reads schema 26"):
+    with pytest.raises(SchemaMismatch, match="carried schema 7 and this console reads schema 27"):
         decode(old)
 
 
@@ -2857,7 +2857,7 @@ def test_schema_10_survives_the_wire_with_its_absences_intact():
         assert decode(encode(original)) == original
     assert type(decode(encode(populated)).preflight.items[0]) is PreflightItem
     assert type(decode(encode(populated)).question) is Question
-    assert SCHEMA == 26
+    assert SCHEMA == 27
 
 
 def test_a_session_before_its_first_run_has_no_block_task_or_counts():
@@ -2913,7 +2913,7 @@ def test_an_idle_frame_carries_the_last_closed_sessions_summary_across_the_wire(
     assert type(restored.closed) is Telemetry and restored.closed.phase == "closed"
     assert (restored.closed.fluid_today_ml, restored.closed.shortfall_ml) == (None, None)
     assert decode(encode(replace(idle, closed=None))).closed is None
-    assert SCHEMA == 26
+    assert SCHEMA == 27
 
 
 def test_idle_of_carries_what_it_is_given_as_the_closed_summary():
@@ -2935,7 +2935,7 @@ def test_an_idle_frame_of_another_schema_is_refused_by_name():
         )
     )
 
-    with pytest.raises(SchemaMismatch, match="carried schema 13 and this console reads schema 26"):
+    with pytest.raises(SchemaMismatch, match="carried schema 13 and this console reads schema 27"):
         decode(old)
 
 
@@ -3079,7 +3079,7 @@ def test_the_strips_levels_and_the_return_survive_the_wire():
     assert decode(encode(original)) == original
     # 12 added `performance` (the strip's session, task, run and block counts) and
     # `returned_at` (the recorded return).
-    assert SCHEMA == 26
+    assert SCHEMA == 27
 
 
 def test_a_frame_between_runs_carries_the_session_alone():
@@ -3157,7 +3157,7 @@ def test_the_instant_a_session_was_resumed_survives_the_wire_and_none_stays_none
     assert decode(encode(resumed)).resumed_at == 1_700_000_050.0
     assert decode(encode(_telemetry())).resumed_at is None
     # 13 added `Stranded.resumable` and `why`, and `Telemetry.resumed_at`.
-    assert SCHEMA == 26
+    assert SCHEMA == 27
 
 
 def test_the_frame_reads_the_resume_from_the_session():
@@ -3174,7 +3174,7 @@ def test_the_frame_reads_the_resume_from_the_session():
 def test_a_schema_13_frame_is_refused_by_name():
     """b2b (schema 14): a frame whose `by`s are strings is refused by its schema, by
     name, before any `by` is read."""
-    with pytest.raises(SchemaMismatch, match="carried schema 13 and this console reads schema 26"):
+    with pytest.raises(SchemaMismatch, match="carried schema 13 and this console reads schema 27"):
         decode(encode(replace(_telemetry(), schema=13)))
 
 
@@ -3211,7 +3211,7 @@ def test_schema_15_carries_the_kind_the_calibration_and_the_warnings_both_ways()
         warnings=(WarningRow("default calibration", "the standard's", SESSION_KINDS, None, None),),
     )
 
-    assert (sent.schema, decode(encode(sent))) == (26, sent)
+    assert (sent.schema, decode(encode(sent))) == (27, sent)
     assert type(decode(encode(sent)).warnings[0]) is WarningRow
     assert decode(encode(unloaded)).calibration is None
     assert decode(encode(idle)) == idle
@@ -3250,7 +3250,7 @@ def test_schema_16_carries_each_shortfall_drumming_the_training_aids_and_each_co
         only = replace(sent, rule="streak", **flags)
         assert decode(encode(only)) == only
     assert decode(encode(replace(sent, rule=None))).rule is None
-    with pytest.raises(SchemaMismatch, match="carried schema 15 and this console reads schema 26"):
+    with pytest.raises(SchemaMismatch, match="carried schema 15 and this console reads schema 27"):
         decode(encode(replace(sent, schema=15)))
 
 
@@ -3338,7 +3338,7 @@ def test_a_schema_14_frame_of_either_shape_is_refused_by_name():
 
     for old in (replace(_telemetry(), schema=14), idle):
         with pytest.raises(
-                SchemaMismatch, match="carried schema 14 and this console reads schema 26"):
+                SchemaMismatch, match="carried schema 14 and this console reads schema 27"):
             decode(encode(old))
 
 
@@ -3394,7 +3394,7 @@ def test_schema_17_carries_the_plan_the_next_block_the_time_left_and_the_plans_o
     assert decode(encode(replace(sent, plan=None, next_block=None, block_left_s=None,
                                  run_left_s=None, preflight=replace(preflight, plan=None,
                                                                     plans=())))).plan is None
-    with pytest.raises(SchemaMismatch, match="carried schema 16 and this console reads schema 26"):
+    with pytest.raises(SchemaMismatch, match="carried schema 16 and this console reads schema 27"):
         decode(encode(replace(sent, schema=16)))
 
 
@@ -3556,9 +3556,9 @@ def test_schema_18_carries_a_settings_position_and_refuses_17_by_name():
         ParamRow("fix_hold", "s", 0.1, 1.0, 0.3, False),
     ))
 
-    assert (sent.schema, decode(encode(sent))) == (26, sent)
+    assert (sent.schema, decode(encode(sent))) == (27, sent)
     assert decode(encode(sent)).params[1].position is None
-    with pytest.raises(SchemaMismatch, match="carried schema 17 and this console reads schema 26"):
+    with pytest.raises(SchemaMismatch, match="carried schema 17 and this console reads schema 27"):
         decode(encode(replace(sent, schema=17)))
 
 
@@ -3705,7 +3705,7 @@ def test_schema_21_carries_demo_on_every_frame_idle_or_running():
     read as a real session's; and a frame of schema 20 is refused by name, each shape."""
     from _frames import idle as idle_frame
 
-    assert SCHEMA == 26
+    assert SCHEMA == 27
     running = _telemetry()
     assert running.demo is False, "a real session's frame unless it says otherwise"
     for demo in (True, False):
@@ -3731,7 +3731,7 @@ def test_schema_21_carries_demo_on_every_frame_idle_or_running():
         decode(_repacked(idle_frame(closed=running), lambda data: data["closed"].pop("demo")))
 
     for frame in (running, idle_frame(), _drawn()):
-        with pytest.raises(SchemaMismatch, match="carried schema 20 and this console reads schema 26"):
+        with pytest.raises(SchemaMismatch, match="carried schema 20 and this console reads schema 27"):
             decode(encode(replace(frame, schema=20)))
 
 
@@ -3761,7 +3761,7 @@ def test_drawn_round_trips_whole_under_the_schema_check():
     assert decode(encode(blank)).mask_deg == 12.0
     assert decode(encode(blank)).vergence_half_deg == STEREOSCOPE.vergence_half_deg > 1.0
 
-    with pytest.raises(SchemaMismatch, match="carried schema 20 and this console reads schema 26"):
+    with pytest.raises(SchemaMismatch, match="carried schema 20 and this console reads schema 27"):
         decode(encode(replace(sent, schema=20)))
 
 
@@ -4152,8 +4152,8 @@ def test_a_card_carries_its_switch_and_the_shape_in_force_over_the_wire():
     assert restored.params == rows
     assert (restored.params[0].switch, restored.params[0].shape) == ("drawn", shape)
     assert (restored.params[1].switch, restored.params[1].shape) == (None, None)
-    assert SCHEMA == 26
-    with pytest.raises(SchemaMismatch, match="carried schema 21 and this console reads schema 26"):
+    assert SCHEMA == 27
+    with pytest.raises(SchemaMismatch, match="carried schema 21 and this console reads schema 27"):
         decode(encode(replace(sent, schema=21)))
 
 
@@ -4328,8 +4328,8 @@ def test_a_row_carries_what_a_box_needs_over_the_wire():
         with pytest.raises(FrameError, match=said):
             decode(_repacked(sent, change))
 
-    assert SCHEMA == 26
-    with pytest.raises(SchemaMismatch, match="carried schema 22 and this console reads schema 26"):
+    assert SCHEMA == 27
+    with pytest.raises(SchemaMismatch, match="carried schema 22 and this console reads schema 27"):
         decode(encode(replace(sent, schema=22)))
 
 
@@ -4578,6 +4578,203 @@ def test_the_pool_row_lists_its_pairs_as_data(tmp_path):
     assert restored.params[0].members == members
 
 
+# ---------------------------------------------------------------------------
+# The setting drawings build's Task 3 (its design's §5.5; its plan's Calls 1, 3 and 4): a `Judge`
+# on the command socket, never a command, and the rig's answers on every frame (`Telemetry.judged`)
+# ---------------------------------------------------------------------------
+
+_ASKER = "0123456789abcdef"
+
+
+def _a_judge(**over) -> dict:
+    """A judge's wire map, as a page's draft makes it: no `by`, no `cid`."""
+    return {"kind": "judge", "asker": _ASKER, "seq": 7,
+            "changes": [{"kind": "set", "name": "fix_hold", "value": 0.35}], **over}
+
+
+def test_a_judge_crosses_the_wire_with_no_by():
+    """A draft of a value and a range crosses the wire as made, as `judge`, its fields exactly the
+    asker, its count and its changes -- no `by` and no `cid`, on it or on any change -- each change
+    decoded as the draft's (`link.DRAFT`), never anyone's act."""
+    import msgpack
+
+    from wl_xcon.link import DRAFT, Judge, SetRange
+
+    judge = Judge(asker=_ASKER, seq=2 ** 53, changes=(
+        SetParameter(name="fix_hold", value=0.35, by=DRAFT),
+        SetRange(name="fix_acquisition", numbers={"low": 3.0, "high": 5.0}, by=DRAFT),
+    ))
+    packed = _encode_command(judge)
+    fields = msgpack.unpackb(packed, raw=False)
+
+    assert Judge.KIND == "judge"
+    assert set(fields) == {"kind", "asker", "seq", "changes"}
+    assert fields["kind"] == "judge"
+    assert all("by" not in change and "cid" not in change for change in fields["changes"])
+    assert _decode_command(packed) == judge
+    assert _command_from(_a_judge(seq=0)) == Judge(
+        asker=_ASKER, seq=0, changes=(SetParameter(name="fix_hold", value=0.35, by=DRAFT),))
+
+
+def test_a_judge_with_a_by_or_cid_is_refused():
+    """A judge is no one's act: one that says who sent it, or names a command id, is refused before
+    any session sees it, filed under `judge` and by nobody; and so is a change in it naming either."""
+    import re
+
+    for over, said in (({"by": JAKE}, "takes no by"), ({"cid": "box-1"}, "takes no cid"),
+                       ({"by": JAKE, "cid": "box-1"}, "takes no by or cid")):
+        with pytest.raises(CommandRefused, match=re.escape(said)) as refused:
+            _decode_command(_packed(**_a_judge(**over)))
+        assert (refused.value.name, refused.value.by) == ("judge", None)
+    with pytest.raises(CommandRefused, match="takes no cid of its own") as refused:
+        _decode_command(_packed(**_a_judge(changes=[
+            {"kind": "set", "name": "fix_hold", "value": 0.35, "cid": "x"}])))
+    assert (refused.value.name, refused.value.by) == ("judge", None)
+
+
+def test_a_judges_values_pass_setting_unchanged(monkeypatch):
+    """Every value and number a judge carries is decoded by `link._setting`, M8's rule,
+    welfare-listed and called unchanged: counted here, each once; and a NaN is refused in
+    `_setting`'s own sentence, as a real `set` of it is."""
+    import wl_xcon.link as link
+    from wl_xcon.link import DRAFT
+
+    calls = []
+    real = link._setting
+
+    def counted(value, name, by):
+        calls.append((name, value, by))
+        return real(value, name, by)
+
+    monkeypatch.setattr(link, "_setting", counted)
+    _decode_command(_packed(**_a_judge(changes=[
+        {"kind": "set", "name": "fix_hold", "value": 0.35},
+        {"kind": "range", "name": "fix_acquisition", "numbers": {"low": 3.0, "high": 5.0}}])))
+    assert sorted(calls, key=repr) == sorted([("fix_hold", 0.35, DRAFT),
+                                              ("fix_acquisition", 3.0, DRAFT),
+                                              ("fix_acquisition", 5.0, DRAFT)], key=repr)
+    monkeypatch.undo()
+
+    with pytest.raises(CommandRefused) as as_set:
+        _decode_command(_packed(kind="set", name="fix_hold", value=float("nan"), by=JAKE))
+    with pytest.raises(CommandRefused) as as_judged:
+        _decode_command(_packed(**_a_judge(changes=[
+            {"kind": "set", "name": "fix_hold", "value": float("nan")}])))
+    assert as_judged.value.why == as_set.value.why
+    assert as_judged.value.name == "fix_hold"
+
+
+def test_a_bad_asker_or_seq_is_refused():
+    """The asker is sixteen lowercase hex digits (`link.ASKER`) and the draft's count a whole
+    number from 0 to 2**53, the most a page's numbers count exactly; anything else is refused,
+    filed under `judge` and by nobody, and the ends are taken. A judge's changes are 1 to
+    `APPLY_LIMIT`, as an apply's are."""
+    from wl_xcon.link import APPLY_LIMIT
+
+    for asker in ("0123456789ABCDEF", "0123456789abcde", "0123456789abcdef0", "", None, 7,
+                  "0123456789abcdeg", " 0123456789abcde"):
+        with pytest.raises(CommandRefused, match="sixteen lowercase hex digits") as refused:
+            _decode_command(_packed(**_a_judge(asker=asker)))
+        assert (refused.value.name, refused.value.by) == ("judge", None)
+    for seq in (-1, 2 ** 53 + 1, True, 1.0, "1", None):
+        with pytest.raises(CommandRefused, match="a whole number from 0 to 9007199254740992") \
+                as refused:
+            _decode_command(_packed(**_a_judge(seq=seq)))
+        assert (refused.value.name, refused.value.by) == ("judge", None)
+    for seq in (0, 2 ** 53):
+        assert _decode_command(_packed(**_a_judge(seq=seq))).seq == seq
+    for changes in ([], [{"kind": "set", "name": "fix_hold", "value": 0.3}] * (APPLY_LIMIT + 1),
+                    None):
+        with pytest.raises(CommandRefused, match="changes are 1 to 64 in a list") as refused:
+            _decode_command(_packed(**_a_judge(changes=changes)))
+        assert (refused.value.name, refused.value.by) == ("judge", None)
+    with pytest.raises(CommandRefused, match="'hand_back' is none of them"):
+        _decode_command(_packed(**_a_judge(changes=[{"kind": "hand_back", "name": "fix_hold"}])))
+
+
+def test_judged_round_trips_in_telemetry():
+    """Each asker's latest answer rides the frame (`Telemetry.judged`), every state and a refusal
+    among them, and crosses the wire as made; none by default; and a malformed one -- a state not
+    in `JUDGED_STATES`, a field missing or added, a finding not a word -- is a malformed frame."""
+    from wl_xcon.link import JUDGED_STATES, Judged
+
+    answers = (
+        Judged(asker=_ASKER, seq=3, at_trial=12, state="judged",
+               new=("crowded-array: the array's objects crowd",), cleared=(), refused=None),
+        Judged(asker="fedcba9876543210", seq=0, at_trial=12, state="judged", new=(),
+               cleared=("objects-touch: two touch",), refused="'set_size' is 40: past its limit"),
+        Judged(asker="00000000000000ff", seq=1, at_trial=0, state="paused-only", new=(),
+               cleared=(), refused=None),
+        Judged(asker="00000000000000fe", seq=1, at_trial=0, state="no-run", new=(), cleared=(),
+               refused=None),
+        Judged(asker="00000000000000fd", seq=2, at_trial=7, state="estimate-only", new=(),
+               cleared=(), refused=None),
+    )
+    assert {answer.state for answer in answers} == set(JUDGED_STATES)
+    sent = replace(_telemetry(), judged=answers)
+
+    assert _telemetry().judged == ()
+    assert decode(encode(_telemetry())).judged == ()
+    assert decode(encode(sent)) == sent
+    import msgpack
+
+    data = msgpack.unpackb(encode(sent), raw=False)
+    good = data["judged"][0]
+    for bad in ({**good, "state": "unbuilt"}, {k: v for k, v in good.items() if k != "seq"},
+                {**good, "extra": 1}, {**good, "new": [3]}, {**good, "refused": 3},
+                {**good, "seq": True}, {**good, "asker": "nope"}):
+        with pytest.raises(FrameError):
+            decode(msgpack.packb({**data, "judged": [bad]}, use_bin_type=True))
+    with pytest.raises(FrameError):
+        decode(msgpack.packb({**data, "judged": {"a": 1}}, use_bin_type=True))
+
+
+# --- the setting drawings' description on every frame (the setting drawings plan's Task 6) -----
+
+
+def _description() -> dict:
+    """A small description of `drawings.describe`'s shape (its top-level keys, a nested list and
+    dict, a float, a `None`, a non-ASCII word): what the frame carries, never read here."""
+    return {"version": 1, "key": "0123456789abcdef:01234567",
+            "drawings": {"fix_hold": ["timeline", "distribution"]},
+            "labels": {"fix_hold": "Hold on the dot — °"},
+            "screen": {"viewports": [{"eye": "both", "distance_cm": 57.0,
+                                      "ahead_cm": [0.0, -1.5]}], "background": "#000000"},
+            "plan": None, "estimate": {"codes": ["crowded-array"], "relations": []}}
+
+
+def test_drawings_round_trip_in_telemetry():
+    """Task 5's verdict, *every frame* (its measurement, docs/measurements/dev-machine/
+    2026-11-24-drawings-size/): the run's description rides each frame as `Telemetry.drawings`
+    and crosses the wire as made, under schema 27 with `judged`; none by default; and a reader of
+    27 refuses a frame of 26."""
+    sent = replace(_telemetry(), drawings=_description())
+
+    assert _telemetry().drawings is None
+    assert decode(encode(_telemetry())).drawings is None
+    assert decode(encode(sent)).drawings == _description()
+    assert decode(encode(sent)) == sent
+    with pytest.raises(SchemaMismatch, match="carried schema 26 and this console reads schema 27"):
+        decode(encode(replace(sent, schema=26)))
+
+
+def test_a_drawings_field_that_is_no_dict_reads_none():
+    """A `drawings` that is no description -- not a mapping, or one without a whole-number
+    `version` -- reads as none, never a malformed frame: the drawings are a display's, and a frame's
+    welfare numbers must still be shown. A frame without the field at all is malformed, as any
+    schema-27 field's absence is."""
+    import msgpack
+
+    data = msgpack.unpackb(encode(replace(_telemetry(), drawings=_description())), raw=False)
+    for bad in ([1, 2], "drawings", 3, True, {"key": "k"}, {"version": "1"}, {"version": True},
+                {"version": 1.0}):
+        assert decode(msgpack.packb({**data, "drawings": bad}, use_bin_type=True)).drawings is None
+    assert decode(msgpack.packb(data, use_bin_type=True)).drawings == _description()
+    with pytest.raises(FrameError):
+        decode(msgpack.packb({k: v for k, v in data.items() if k != "drawings"},
+                             use_bin_type=True))
+
+
 def test_a_frame_says_what_the_display_showed_and_refuses_a_malformed_row():
     """Schema 25 (build E's Task 6; the display design's §5.2 item 4): `Telemetry.display`, what the
     display showed as `taskd.Session.display_state` reads it at a boundary, crosses the wire whole
@@ -4610,8 +4807,8 @@ def test_a_frame_says_what_the_display_showed_and_refuses_a_malformed_row():
     for change, said in bad:
         with pytest.raises(FrameError, match=said):
             decode(_repacked(sent, change))
-    assert SCHEMA == 26
-    with pytest.raises(SchemaMismatch, match="carried schema 24 and this console reads schema 26"):
+    assert SCHEMA == 27
+    with pytest.raises(SchemaMismatch, match="carried schema 24 and this console reads schema 27"):
         decode(encode(replace(sent, schema=24)))
 
 
@@ -4619,7 +4816,9 @@ def test_schema_26_carries_which_sync_box_and_refuses_25_by_name(monkeypatch):
     """Schema 26 (the sync box client, XC-460; its design §6): `Idle.sync_box`, which box the
     rig's sessions take their number from -- `"none"` by default, `"simulated"`, or `HOST:PORT` --
     crosses the wire as sent, by name; a missing or non-text one is a malformed frame, refused by
-    name; and a reader of 25 refuses 26 and 26 refuses 25, by name, for all three shapes."""
+    name; and a reader of 25 refuses 26 and 26 refuses 25, by name, for all three shapes -- read
+    since the setting drawings' merge (schema 27) as a reader of 25 refusing the current schema and
+    the current refusing 25."""
     import msgpack
 
     from wl_xcon import link as wire
@@ -4643,16 +4842,16 @@ def test_schema_26_carries_which_sync_box_and_refuses_25_by_name(monkeypatch):
         with pytest.raises(FrameError, match=said):
             decode(_repacked(idle, change))
 
-    assert SCHEMA == 26
+    assert SCHEMA == 27
     shapes = (_telemetry(), idle, _drawn())
     for sent in shapes:
         with pytest.raises(SchemaMismatch,
-                           match="carried schema 25 and this console reads schema 26"):
+                           match="carried schema 25 and this console reads schema 27"):
             decode(encode(replace(sent, schema=25)))
     monkeypatch.setattr(wire, "SCHEMA", 25)
     for sent in shapes:
         with pytest.raises(SchemaMismatch,
-                           match="carried schema 26 and this console reads schema 25"):
+                           match="carried schema 27 and this console reads schema 25"):
             decode(encode(sent))
 
 

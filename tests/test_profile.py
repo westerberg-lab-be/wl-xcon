@@ -131,7 +131,12 @@ def test_a_session_gives_a_drawn_card_its_profile_computed_once(tmp_path, monkey
     expected = variation.profile(NonAging.between(0.7123, 1.3123, repeat=FRESH)).as_dict()
     assert all(row[13] == expected for row in drawn)
     assert all(row[13] is None for row in cards if row[12] is None)
-    assert len(calls) == 1, f"{len(calls)} computations across {len(drawn)} drawn cards"
+    # The person's non-aging draw's profile, once; the fixture's ring turn, which its task draws
+    # uniform (`test_forms._plain`), is profiled on its own card, warm or not in this process as
+    # other tests ran here before (an earlier pop-out session, whose task draws its ring's turn
+    # over the whole circle, warms that one).
+    waits = [key for key in calls if key[0] == "non_aging"]
+    assert len(waits) == 1, f"{len(waits)} computations across {len(drawn)} drawn cards"
 
 
 def test_a_persons_draw_is_profiled_over_the_blocks_and_the_blocks_again_once_handed_back(tmp_path):
