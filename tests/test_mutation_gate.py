@@ -419,6 +419,51 @@ def test_a_weight_that_is_no_finite_number_at_least_zero_is_refused(tmp_path, ba
         gate.load_weights(path)
 
 
+def _weighed(tmp_path, measured: dict, estimated: dict | None) -> Path:
+    import json
+
+    path = tmp_path / "weights.json"
+    path.write_text(json.dumps({"weights": measured}))
+    if estimated is not None:
+        (tmp_path / "estimates.json").write_text(json.dumps({"estimates": estimated}))
+    return path
+
+
+def test_the_estimates_beside_the_weights_weigh_what_no_log_timed(tmp_path):
+    """A shard cancelled at six hours times nothing after where it stopped; its functions
+    are weighed by the estimates beside the weights, not by the median of every weight
+    (which put `drawings` at 0.0086 map-runs a function, where it measured 0.11-0.68)."""
+    assert gate.load_weights(_weighed(tmp_path, {"a.f": 1.0}, {"a.g": 0.5})) == {
+        "a.f": 1.0,
+        "a.g": 0.5,
+    }
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    assert gate.load_weights(_weighed(alone, {"a.f": 1.0}, None)) == {"a.f": 1.0}
+
+
+def test_a_function_both_measured_and_estimated_is_refused(tmp_path):
+    with pytest.raises(SystemExit, match="a.f measured in weights.json too"):
+        gate.load_weights(_weighed(tmp_path, {"a.f": 1.0}, {"a.f": 0.5, "a.g": 0.5}))
+
+
+@pytest.mark.parametrize("bad", [-1.0, float("nan"), "0.5"])
+def test_an_estimate_that_is_no_finite_number_at_least_zero_is_refused(tmp_path, bad):
+    with pytest.raises(SystemExit, match="a.g weighs"):
+        gate.load_weights(_weighed(tmp_path, {"a.f": 1.0}, {"a.g": bad}))
+
+
+def test_the_committed_estimates_name_only_functions_the_committed_sweep_never_timed():
+    """Each estimate stands for a function the package still has, and none shadows a
+    measurement (`load_weights` refuses that; this reads the committed pair)."""
+    import json
+
+    estimates = json.loads(gate.SWEEP_WEIGHTS.with_name("estimates.json").read_text())
+    measured = json.loads(gate.SWEEP_WEIGHTS.read_text())["weights"]
+    names = {f"{module}.{name}" for module, name in _targets()}
+    assert set(estimates["estimates"]) <= names - set(measured)
+
+
 def test_by_time_without_a_shard_is_refused(monkeypatch, capsys):
     monkeypatch.setattr(gate.subprocess, "run", _no_subprocess)
     monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--all", "--by-time"])
@@ -934,6 +979,36 @@ def test_the_nightly_cuts_by_time_and_a_push_by_count(job, by_time):
     assert ("--by-time" in shlex.split(command.replace(_SHARD, "1"))) is by_time
 
 
+#: A job's time, in the model every completed job of sweep 47513514864 fit to within 1.3%
+#: (the weights' README): `_JOB_FIXED_S` plus (`_JOB_PER_MAP`, its map and its restored
+#: suite, plus its mutants' map-runs) times its map's seconds. `_SLOWEST_MAP_S` is the
+#: slowest map of any sweep read, that sweep's shard 3; 2453 s was the slowest before it.
+_JOB_FIXED_S = 150
+_JOB_PER_MAP = 1.53
+_SLOWEST_MAP_S = 2813
+#: GitHub cancels a job at six hours; the cut is held two under it, for a slower runner
+#: and for weights a newer tree has outgrown (sweep 47513514864's shard 15 was cut at a
+#: predicted 3.7 h on such a runner, and needed about 10).
+_LONGEST_SHARD_S = 4 * 3600
+
+
+def test_the_nightlys_heaviest_shard_is_predicted_under_four_hours_on_the_slowest_runner():
+    """The committed cut -- the workflow's own shard count, the committed weights and
+    estimates -- puts no shard near GitHub's six hours on the slowest runner seen. A shard
+    count lowered, or weights retaken that leave 36 shards too few, fails here before a
+    nightly runs six hours to say so."""
+    (n,) = {n for _, n in _gate_shards("mutation-full")}
+    each = dict(zip(_targets(), gate.target_weights(_targets(), _weights())))
+    heaviest = max(
+        sum(each[target] for target in _functions_of(
+            gate.shard_plan(_MODULES, k, n, _functions(), _weights())
+        ))
+        for k in range(1, n + 1)
+    )
+    predicted = _JOB_FIXED_S + (_JOB_PER_MAP + heaviest) * _SLOWEST_MAP_S
+    assert predicted < _LONGEST_SHARD_S, (n, round(heaviest, 2), round(predicted / 3600, 2))
+
+
 # ---------------------------------------------------------------------------
 # The CI-time build's wiring (the PI, 2026-11-21: a cap on mutation jobs at once,
 # and a night on which nothing changed skipped; Q3, "All three unchanged"). Each
@@ -995,10 +1070,18 @@ def test_every_nightly_shard_checks_out_the_neighbors_nightly_plan_pinned():
     jobs = _jobs()
     plan = jobs["nightly-plan"]
     pins = _step(plan, id="pins")
-    for name, repository in _NEIGHBORS.items():
-        assert (
-            f"git ls-remote https://github.com/{repository}.git refs/heads/main" in pins["run"]
-        ), repository
+    # wl-xpreproc's main is read by `pins`; wl-xtasks by the `xtasks` step every job
+    # that checks it out runs (its branch named like ours, else its main;
+    # `tests/test_ci.py`), whose one SHA `pins` takes and every shard checks out.
+    assert (
+        "git ls-remote https://github.com/westerberg-lab-be/wl-xpreproc.git refs/heads/main"
+        in pins["run"]
+    )
+    assert "wl-xtasks.git" not in pins["run"]
+    assert pins["env"]["XTASKS"] == "${{ steps.xtasks.outputs.sha }}"
+    steps = plan["steps"]
+    assert steps.index(_step(plan, id="xtasks")) < steps.index(pins)
+    for name in _NEIGHBORS:
         assert plan["outputs"][name] == f"${{{{ steps.pins.outputs.{name} }}}}"
     (key_line,) = [line for line in pins["run"].splitlines() if "key=" in line]
     assert "mutation-full-passed-${{ steps.tree.outputs.tree }}-" in key_line
@@ -1014,10 +1097,13 @@ def test_every_nightly_shard_checks_out_the_neighbors_nightly_plan_pinned():
 
 def _run_pins(tmp_path, heads: dict[str, str]) -> tuple[subprocess.CompletedProcess, str]:
     """The `pins` step's script, run by bash as a runner would (`bash -e`), with
-    `${{ github.sha }}` filled in and a stand-in `git` that answers `ls-remote`
-    for each repository in `heads` with what it is given, and nothing for any
-    other URL."""
-    script = _step(_jobs()["nightly-plan"], id="pins")["run"]
+    `${{ steps.tree.outputs.tree }}` filled in, `heads["xtasks"]` (if any) as the
+    SHA the `xtasks` step resolved, in its `XTASKS` env, and a stand-in `git`
+    that answers `ls-remote` for wl-xpreproc's main with `heads["preproc"]` (if
+    any), and nothing for any other URL."""
+    step = _step(_jobs()["nightly-plan"], id="pins")
+    assert step["env"] == {"XTASKS": "${{ steps.xtasks.outputs.sha }}"}, step["env"]
+    script = step["run"]
     script = script.replace("${{ steps.tree.outputs.tree }}", "a" * 40)
     assert "${{" not in script, script
     bin_dir = tmp_path / "bin"
@@ -1026,6 +1112,7 @@ def _run_pins(tmp_path, heads: dict[str, str]) -> tuple[subprocess.CompletedProc
         f'  "https://github.com/{_NEIGHBORS[name]}.git refs/heads/main") '
         f"printf '%s\\trefs/heads/main\\n' {shlex.quote(sha)} ;;"
         for name, sha in heads.items()
+        if name == "preproc"
     )
     fake = bin_dir / "git"
     fake.write_text(
@@ -1036,7 +1123,7 @@ def _run_pins(tmp_path, heads: dict[str, str]) -> tuple[subprocess.CompletedProc
     output = tmp_path / "github_output"
     output.write_text("")
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-           "GITHUB_OUTPUT": str(output)}
+           "GITHUB_OUTPUT": str(output), "XTASKS": heads.get("xtasks", "")}
     done = subprocess.run(
         ["bash", "-e", "-c", script], env=env, capture_output=True, text=True, timeout=30
     )
@@ -1056,8 +1143,12 @@ def test_the_pins_step_outputs_both_heads_and_the_key_and_refuses_anything_else(
         f"key=mutation-full-passed-{'a' * 40}-{preproc}-{xtasks}",
     ]
 
-    for heads in ({"preproc": preproc}, {"preproc": preproc, "xtasks": "main"}):
-        bad = tmp_path / str(len(heads)) / heads.get("xtasks", "none")
+    for heads in (
+        {"preproc": preproc},
+        {"preproc": preproc, "xtasks": "main"},
+        {"xtasks": xtasks},
+    ):
+        bad = tmp_path / "-".join(f"{k}={v[:4]}" for k, v in heads.items())
         bad.mkdir(parents=True)
         done, written = _run_pins(bad, heads)
         assert done.returncode != 0, heads

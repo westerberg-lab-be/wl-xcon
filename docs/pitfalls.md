@@ -44,6 +44,9 @@ the moment it becomes someone's active job. Review this file at every milestone 
 | **P37** | **A test's bound inside the code under mutation is mutated with it** | High | `link.Simulated.idle` bounds a paused session nothing can end (`IDLE_LIMIT`), and the scripted links in `tests/test_display_fault.py` count their waits in `idle`: emptying `idle`, or `taskd.Session._hold`, its only caller there, left the paused loop spinning and appending a frame a pass, and three of build E's sweeps lost GitHub's runner with no verdict (2026-11-29 to 2026-12-01). A test's own bound is a convenience; the guarantee is the harness's: every suite run `tools/mutate.py` makes is killed, with everything it started, once its processes hold half the machine's memory, and a mutant's run that ran away is caught, saying so (`MEMORY_FRACTION`) |
 | **P38** | **An append after a torn line joins the next row to it** | Medium | A process killed mid-write leaves a JSONL file's last line without a newline, and the next plain append lands on that line, lost inside it; every append to `words.jsonl` and `clock.jsonl` goes through `codelog.append_lines`, which starts on a line of its own |
 | **P39** | **A socket's timeout bounds each read, never the whole reply** | Medium | `http.client`'s `timeout` is the socket's (`HTTPConnection.connect` hands it to `socket.create_connection`), which `socket.settimeout` sets "on socket operations", each one (both read in CPython's own source and docstrings, 2026-12-03), so a peer that answers a byte at a time keeps a request waiting however long it drips. The sync box client's first build bounded each read; its drip test (`tests/test_syncbox.py`, a stub sending one byte every 0.02 s against a 0.3 s `reply_s`) saw the answer read whole. A bound promised over an exchange is a deadline over the whole of it (`syncbox._Deadline`, the ruling of 2026-12-03). |
+| **P40** | **A message that is not a command, queued with the commands** | Medium | A REQ socket holds each request until the rig acknowledges it at its next boundary, so anything queued ahead of a command on it delays the command a trial; a page's draft to check (`/draft-check`) has its own socket and thread (`serve.Server._drafts`) |
+| **P41** | **Text flush with a drawing's side, read as cut** | Medium | A label a pixel or two from the edge of what it sits in reads as cut, though nothing is clipped; a layout test asks for a margin (the harness fails text within 1.5 px of a drawing's side, drawings keep 6 px inside), never mere containment |
+| **P42** | **A timing of repeats that measures a cache** | Medium | Once a result is kept, every repeat after the first of the same input reads the keep, so a p99 of fifty repeats is one cold run and forty-nine look-ups; a tool timing something that keeps results forgets the keep before each repeat, or times inputs the keep has never seen |
 
 ## Expanded notes
 
@@ -568,3 +571,34 @@ build's Task 4, found while writing `test_a_torn_line_never_refuses_a_resume`). 
 last byte is not one, so the torn line stays one line and the rows after it are whole. `record.py`'s appenders
 do not: `welfare_notes.jsonl` is read by `stranded.find`, which fails closed on a torn line by design, so a
 person repairs that file before its session is resumed.
+
+**P40 — A message that is not a command, queued with the commands.** The setting drawings' `Judge` (a page's
+unsent draft, checked by the rig and writing nothing) travels on the rig's command socket, and the plan's
+brief had `wlx serve` deliver it on the command thread, "like any command". That thread owns one ZeroMQ REQ
+socket, which holds each request until the rig acknowledges it, and the rig acknowledges only when it drains,
+at its next trial boundary; its drain reads what is waiting and stops (`link.ZmqLink.drain`). A draft asked
+during a trial therefore held every command queued behind it until that boundary, and the command sent the
+moment the draft was acknowledged arrived after the drain had ended: an Apply all pressed while the page's ask
+was out went a trial late, which the design's §5.5 forbids ("never delays a command"). Every link was tested
+alone and passed. Found by asking what the socket does with two requests, not by a failing test. Mitigation:
+drafts go on a draft thread with a REQ socket of its own to the same endpoint (`serve.Server._drafts`), so a
+draft and a command waiting at once are read by the same drain;
+`tests/test_serve.py::test_a_draft_waiting_for_the_rig_never_holds_a_command` fails on the shared thread
+(`assert ['Judge'] == ['Judge', 'Pause']`). Before putting a new message on an existing channel, ask what it
+waits for there, and what waits behind it.
+
+**P41 — Text flush with a drawing's side, read as cut.** The setting drawings' first check of the timeline passed:
+every label's box lay inside the drawing's. At 1024 px the PI-facing screenshot still showed "Hold on the odd disc"
+and "flat" touching the right edge, which reads as cut text whether or not a pixel is lost. Containment is the wrong
+test: a box inside by 0 to 1 px is contained and looks clipped. Mitigation: the drawings keep 6 px inside their
+sides and the browser harness fails any text within 1.5 px of a drawing's side (Task 8's fix, `3a23f668`), for
+every kind. A test of how text sits in a frame asks for a margin, and is found by looking at the picture, since
+the containment check was green.
+
+**P42 — A timing of repeats that measures a cache.** The setting drawings' fix wave made the rig's judge of a draft
+fast by keeping what the layout checks had asked (`check._CHECKED`, `check._SHOWN`). Timed as before, fifty repeats
+of each draft, its median looked well inside the budget: every repeat after the first read the keep. A person's next
+keystroke is a new draft that pins every structure anew, so the honest figure is a draft never asked before, about
+0.044 s (`docs/measurements/dev-machine/2026-11-25-draft-check/`), its tail over the budget. Mitigation: `tools/measure_draft_check.py` forgets the kept checks before each
+repeat and says so in its summary. Before trusting a repeat-timing of code that keeps results, ask which repeats a
+real user's input would make cold.

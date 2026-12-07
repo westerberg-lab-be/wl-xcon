@@ -45,10 +45,12 @@ from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import ClassVar
 
 from wl_xcon import codelog
 from wl_xcon import hostclock
 from wl_xcon import display as _display
+from wl_xcon import drawings as _drawings
 from wl_xcon import link as _link
 from wl_xcon import shm as _shm
 from wl_xcon import trialstream
@@ -104,8 +106,10 @@ from wl_xcon.screen import Resolver
 from wl_xcon.task import (
     COUNTED, OWED, SPENT, UNPAID, ByCriterion, Entered, Exited, ObjectWindows, Outcome, P, Param,
     NORMAL, Plan, SaccadeTo, Scaled, Show, Special, Staircase,
-    Task, Trial, actions_of, at_hardest, color_choices, limit_reason, position_of, set_light,
-    size_at, size_settings, sized_places, staircase_verdict, section_of, step_of, CEILINGS,
+    Task, Trial, actions_of, at_hardest, chosen_places, color_choices, limit_reason, place_targets,
+    position_of, set_light,
+    size_at, size_settings, sized_places, staircase_verdict, section_of, step_of, turn_settings,
+    CEILINGS,
     OTHER, OTHER_STEP, UNIT_STEPS,
 )
 from wl_xcon.task import (
@@ -364,9 +368,10 @@ def _varied_written(varied: dict) -> dict:
     """**What varied in one block, as its end row writes it** (`block_ends`' `varied`; engine build
     C3's spec §10; XC-344): each setting's ways in one order whatever order its trials met them,
     its conditions' first, then its draws in the order its trials first named them, then a
-    person's scaling of a size (`"scaled"`; the console settings design's §5), then a person's
-    held value (`Session._vary`)."""
-    order = ("condition", "draw", "scaled", "person")
+    target's place the rig drew (`PLACE`; the drawings' try-out revision), then a person's scaling
+    of a size (`"scaled"`; the console settings design's §5), then a person's held value
+    (`Session._vary`)."""
+    order = ("condition", "draw", PLACE, "scaled", "person")
     return {name: sorted(ways, key=lambda way: order.index(way["by"]))
             for name, ways in varied.items()}
 
@@ -631,6 +636,12 @@ class SessionSpec:
     #: Given by `wlx taskd`'s demo path alone (`Service._build`), which also gives the session
     #: its mouse (`Session.run_world`).
     demo: Demo | None = None
+    #: **The setup's viewports** (`viewport.viewports(rig, geometry)`: one, `both`, in direct view;
+    #: `left` and `right` through the stereoscope), for the setting drawings' description alone
+    #: (`Session.drawings`; the setting drawings plan's Task 6), never recorded: given by
+    #: `Service._build` and `wlx run`, each from the rig file it loaded. Empty when a caller built
+    #: the spec in code, as most tests do; the description then draws no panel.
+    viewports: tuple = ()
     #: **The animal's Nickname** (the rig readings design §4.2; `animals.read_nickname`), read from
     #: `nickname.txt` beside its bounds.py at the open (`Service._build`, an open's and a resume's)
     #: or beside `wlx run --bounds` in a folder named as its `--subject`; `None` for none. Shown
@@ -808,6 +819,14 @@ POOL = "pool"
 #: gives it (`Session._source`).
 FULL = "full"
 
+#: **The source a trial's line names for a target's place it drew** (`drawn`; `task.Array.place`;
+#: the drawings' try-out revision, its plan's Ruling 10): the index the rig drew among the trial's
+#: own objects for a place at `task.ANY_PLACE`, written into the array's `target` setting
+#: (`Session._place`), and `{"by": "place"}` among what varied in its block (`_vary`). A chosen
+#: position is no draw: inside the ring it is its own value, and past it the trial's place falls
+#: back to "any" while its line keeps the position chosen, unnamed here.
+PLACE = "place"
+
 #: **What a card says gives a setting while training is frozen** (`Session._source`; the console
 #: settings design's §8: "each frozen value shows on its card"): the open block's staircase's
 #: setting, at the level it stopped at, and the pool's setting, at the pairings it holds. A card's
@@ -855,6 +874,89 @@ IN_FORCE_KEPT = 256
 #: "A reward size ... keeps its own Apply only"), the sentence `Session._apply_many` refuses with.
 REWARD_SENT_ALONE = ("is a reward size, a welfare ceiling, which is sent alone with its own Apply "
                      "and never applied with other settings (XC-527)")
+
+
+#: **The longest a draft's check may take at a boundary for a running rig to answer it** (the setting
+#: drawings plan's Call 2): an engineering default, a twentieth of the pop-out's starting
+#: `inter_trial`, since boundary work lengthens the gap between trials, and no measurement.
+#: `tools/measure_draft_check.py` (the plan's Task 2) holds `Session._judge` to it and decides
+#: `Session.JUDGE_WHILE_RUNNING`.
+JUDGE_BUDGET_S = 0.05
+
+#: **The most askers a session keeps** (`Session._asked`, `Session._publish`; the setting drawings
+#: plan's Call 4): drafts waiting to be judged, one per asker, and answers on every frame, one per
+#: asker, each at most this many, the oldest dropped. A bound on work a peer inventing askers can
+#: cause, as `link.REFUSAL_HISTORY` is, and room for two people with two tabs each; an engineering
+#: default, not a measurement.
+JUDGE_ASKERS = 4
+
+
+class ComposeRefused(Exceeded):
+    """**An apply of several refused by one of its changes on its own** (`Session._composed`): the
+    sentence that change's box would hear, and `place`, its place in the changes as sent, which
+    `_apply_many` names as the culprit (`_refuse_together`)."""
+
+    place: int
+
+    def __init__(self, why: str, place: int) -> None:
+        super().__init__(why)
+        self.place = place
+
+
+@dataclass(frozen=True)
+class Composed:
+    """**What each change of an apply of several asks for, each judged on its own**
+    (`Session._composed`): the values it sets by name (`values`), the draws it changes by key
+    (`ranges`), the person's draws it gives by name (`forms`), and each range and draw offered as
+    `(place, kind, name, declared, key, drawn, new)` (`offers`), in the order sent."""
+
+    values: dict
+    ranges: dict
+    forms: dict
+    offers: tuple
+
+
+@dataclass(frozen=True)
+class LayoutChange:
+    """**What a change does to the layout, judged and not yet accepted** (`Session._layout_change`):
+    each `Finding` it newly gives (`new`), each in force it would clear (`cleared`), and those of
+    `new` that refuse the session's kind (`refusing`)."""
+
+    new: tuple
+    cleared: tuple
+    refusing: tuple
+
+
+def _beyond_refused(name: str, value: float, found: list, kind: str) -> str | None:
+    """**Why a value outside its declared range is refused, or `None`** (`Session._beyond_range`, and
+    the judge of a draft, `Session._judge`): a finding past a hard limit (`past-limit`) first, saying
+    the limit's reason, then a finding that refuses this session's `kind`, each in the sentence a box
+    hears. Pure."""
+    past = [f for f in found if f.code == PAST_LIMIT]
+    if past:
+        # **A hard limit** (the console settings design's §4; the PI, 2026-11-16, "Hard
+        # limits only where impossible"): refused with the limit's reason, nothing accepted.
+        return (f"{name!r} at {value:g} is refused, and the previous value stands: "
+                + "; ".join(f"{f.code}: {f.detail}" for f in past))
+    refusing = [f for f in found if f.refuses(kind)]
+    if refusing:
+        return (f"{name!r} at {value:g} is outside its declared range, and with the range widened "
+                f"to it the load-time checks refuse it: "
+                + "; ".join(f"{f.code}: {f.detail}" for f in refusing)
+                + "; the previous value stands")
+    return None
+
+
+def _layout_refused(refusing) -> str:
+    """**The sentence a change is refused with when the layout it leaves refuses it**
+    (`Session._laid_out`, and the judge of a draft, `Session._judge`). Pure."""
+    return "the layout it leaves refuses it: " + "; ".join(
+        f"{finding.code}: {finding.detail}" for finding in refusing)
+
+
+def _said_finding(finding) -> str:
+    """A finding or a warning's entry as the changes feed says it, `code: detail`."""
+    return f"{finding.code}: {finding.detail}"
 
 
 def _about(name: str, warnings: tuple, names: list) -> tuple:
@@ -1259,13 +1361,17 @@ def went_on(task: Task, last) -> _WentOn | None:
         # **Only a normal trial steps it** (the PI, 2026-11-16, "Only normal trials move it"): a
         # line whose `trial_kind` names a special kind stepped nothing; one written before special
         # trials (no `trial_kind`), or of a task declaring none (null), is normal.
-        if giving and row.get("trial_kind") in (None, NORMAL):
+        chosen = bool(chosen_places(task.params, params))
+        if giving and row.get("trial_kind") in (None, NORMAL) and not chosen:
             climb.step(outcome, shown)
         # With the values the line ran at, so its boundary is judged as the run judged it
         # (`_carried`; the re-review 2, M-1: a person's margin, say, not carried to the next run).
-        state["bars"].append(("trial", outcome, shown, not row.get("drummed"),
-                              bool(row.get("eased")), hardest,
-                              {**live, **resolved, **current, **params}))
+        # **A line at a chosen target position fed no bar and stepped no staircase**
+        # (`task.chosen_places`; TRN-15), so none is replayed, as the run did.
+        if not chosen:
+            state["bars"].append(("trial", outcome, shown, not row.get("drummed"),
+                                  bool(row.get("eased")), hardest,
+                                  {**live, **resolved, **current, **params}))
         # What a person held, but the pool, whose value the run carries (a widening is a `set`).
         state["held"] = tuple(name for name in row.get("live") or ()
                               if pool is None or name != pool.setting)
@@ -1429,6 +1535,23 @@ class Session:
     silently accepted every delivery would work an animal for nothing. Both failures
     are invisible in every artifact the session produces.
     """
+
+    #: **Whether a running rig judges a draft between trials** (`_judge`; the setting drawings
+    #: plan's Call 2, the PI, 2026-11-24, "Between trials too"): decided by
+    #: `tools/measure_draft_check.py` against `JUDGE_BUDGET_S` (the plan's Task 2). **`False`**,
+    #: by the verdict `over` in `docs/measurements/dev-machine/2026-11-24-draft-check.md`, and
+    #: again, the judge made about eight times faster (XC-595), in
+    #: `docs/measurements/dev-machine/2026-11-25-draft-check.md`.
+    JUDGE_WHILE_RUNNING: ClassVar[bool] = False
+    #: **Whether a paused rig judges a draft in its pass** (`_publish`; the PI, 2026-11-25, in the
+    #: UI: "Make it fast or turn it off"): the same budget binds the paused pass, since boundary
+    #: work lengthens a pause's response to Stop, Resume and a manual reward just as it lengthens
+    #: the gap between trials. Decided by the same rule from `tools/measure_draft_check.py`:
+    #: **`False`**, by the verdict `over` in `docs/measurements/dev-machine/2026-11-25-draft-check.md`
+    #: (every judge about 0.04 s, its 99th percentile past `JUDGE_BUDGET_S` in both setups).
+    #: **With both this and `JUDGE_WHILE_RUNNING` false the rig judges no draft at all**: every
+    #: ask is answered `estimate-only` and `_judge` is never called.
+    JUDGE_WHILE_PAUSED: ClassVar[bool] = False
 
     spec: SessionSpec
     card: object = field(default_factory=NoCard)
@@ -1594,6 +1717,26 @@ class Session:
     #: Each revert offered and not yet applied, by its act, to the change id it goes back to (its
     #: rows' `moment`; 0 for the run's start). Cleared with `_acts`.
     _act_moments: dict[int, int] = field(init=False, default_factory=dict, repr=False)
+    #: **The drafts waiting to be judged** (`_asked`; the setting drawings plan's Call 4): each
+    #: asker's newest `link.Judge`, by asker, oldest asked first, at most `JUDGE_ASKERS`.
+    _asks: dict[str, _link.Judge] = field(init=False, default_factory=dict, repr=False)
+    #: **The answers every frame carries** (`_publish`; `link.Telemetry.judged`): each asker's
+    #: latest `link.Judged`, by asker, oldest answered first, at most `JUDGE_ASKERS`.
+    _judgments: dict[str, _link.Judged] = field(init=False, default_factory=dict, repr=False)
+    #: **The run's description for the setting drawings** (`drawings.describe` of the run's task
+    #: with this session's viewports, allocation and geometry; the setting drawings plan's Task 6),
+    #: made at the first `_publish` after a run starts (`_describe_due`), between trials, never in
+    #: one, and on every frame from then (`link.Telemetry.drawings`). `None` before any run, and
+    #: for a task whose description raised, which the changes feed says once (`_describe`).
+    drawings: dict | None = field(init=False, default=None, repr=False)
+    #: Whether the next `_publish` makes the description: set as a run starts (`run`), cleared by
+    #: the publish that makes it.
+    _describe_due: bool = field(init=False, default=False, repr=False)
+    #: The last description made, `(task, viewports, description)`, kept by the task's identity
+    #: and the viewports, so the same task under the same viewports is never described twice.
+    _described: tuple | None = field(init=False, default=None, repr=False)
+    #: The task files whose description raised and was said on the changes feed: each once.
+    _undescribed: set = field(init=False, default_factory=set, repr=False)
     #: The last act `_revert` numbered, counted for the session: an act is only ever told apart
     #: from another offered with it.
     _act: int = field(init=False, default=0, repr=False)
@@ -1644,6 +1787,9 @@ class Session:
     #: The loop's own state, kept so a frame can still be built after it returns.
     _tally: Tally | None = field(init=False, default=None, repr=False)
     _scheduler: Scheduler | None = field(init=False, default=None, repr=False)
+    #: **The settings whose card offers the drawn side though not in seconds** (`_drawn_settings`),
+    #: with the task they were read from, read again only when the run's task is another.
+    _drawn_names: tuple | None = field(init=False, default=None, repr=False)
     _index: int = field(init=False, default=0, repr=False)
     #: The session's anchored wall clock, created with it: what `wall_now` reads when
     #: no `wall_clock` is injected. A `welfare.SessionClock`, and in the reviewed file
@@ -2420,42 +2566,15 @@ class Session:
         it accepted (`accept`), in `warnings.jsonl` though the value was refused: each says what
         was asked, and is not asked again this session. Run between trials, as the command is
         drained, never in a frame. Not welfare-critical: `set` calls it only for a task's own
-        setting, never a ceiling."""
-        values = {**self._ahead()[0], name: value}
-        try:
-            seen: list = []
-            found: list = []
-            for these, places in self._outside_sets(name, values):
-                for finding in beyond_range(self._task, these, self.allocation,
-                                            geometry=self.spec.geometry,
-                                            calibration=self.spec.calibration,
-                                            deployment=self.spec.deployment):
-                    if finding in seen:
-                        continue
-                    seen.append(finding)
-                    found.append(finding if not places else dataclasses.replace(
-                        finding, detail=f"{finding.detail} (on the trials of {'; '.join(places)})"))
-        except Exception as broken:  # noqa: BLE001 -- see the docstring
-            raise Exceeded(
-                f"{name!r} at {value:g} is outside its declared range, and the load-time checks "
-                f"could not be run again with the range widened ({type(broken).__name__}: "
-                f"{broken}), so it is refused and the previous value stands"
-            ) from broken
-        past = [f for f in found if f.code == PAST_LIMIT]
-        if past:
-            # **A hard limit** (the console settings design's §4; the PI, 2026-11-16, "Hard
-            # limits only where impossible"): refused with the limit's reason, nothing accepted.
-            raise Exceeded(
-                f"{name!r} at {value:g} is refused, and the previous value stands: "
-                + "; ".join(f"{f.code}: {f.detail}" for f in past))
-        refusing = [f for f in found if f.refuses(self.spec.session_kind)]
-        if refusing:
-            raise Exceeded(
-                f"{name!r} at {value:g} is outside its declared range, and with the range widened "
-                f"to it the load-time checks refuse it: "
-                + "; ".join(f"{f.code}: {f.detail}" for f in refusing)
-                + "; the previous value stands"
-            )
+        setting, never a ceiling.
+
+        **Its judging is `_beyond_findings`, pure, and its refusals `_beyond_refused`** (the setting
+        drawings plan's Task 1), which the judge of a draft asks too (`_judge`); what is left here
+        is the acceptance, a real change's alone."""
+        found = self._beyond_findings(name, value)
+        why = _beyond_refused(name, value, found, self.spec.session_kind)
+        if why is not None:
+            raise Exceeded(why)
         try:
             entries = of_findings(found)
             new = [entry for entry in entries if entry.key not in self._warnings]
@@ -2471,7 +2590,40 @@ class Session:
         for entry in new:
             self._feed("warning", by, at, f"{entry.code}: {entry.detail}")
 
-    def _outside_sets(self, name: str, values: dict) -> list[tuple[dict, list[str]]]:
+    def _beyond_findings(self, name: str, value: float, *, ahead: tuple | None = None) -> list:
+        """**What the load-time checks find, with the range widened to `name` at `value`**
+        (`_beyond_range`'s judging; the setting drawings plan's Task 1): `check.beyond_range` over
+        each set of values outside their ranges a trial can hold with it (`_outside_sets`), each
+        finding once, naming where it is met. **Pure**: it accepts, writes and feeds nothing, so the
+        judge of a draft asks it as a real change does (`_judge`). Over what every change offered
+        leaves (`_ahead`), or `ahead`, that tuple as `_ahead` gives it, where the judge has a draft's
+        values ahead of this one that are not staged. **Nothing but `Exceeded` leaves here**: a
+        check that raises refuses the value, saying so. Between trials, never in a frame."""
+        ahead = self._ahead() if ahead is None else ahead
+        values = {**ahead[0], name: value}
+        try:
+            seen: list = []
+            found: list = []
+            for these, places in self._outside_sets(name, values, ahead=ahead):
+                for finding in beyond_range(self._task, these, self.allocation,
+                                            geometry=self.spec.geometry,
+                                            calibration=self.spec.calibration,
+                                            deployment=self.spec.deployment):
+                    if finding in seen:
+                        continue
+                    seen.append(finding)
+                    found.append(finding if not places else dataclasses.replace(
+                        finding, detail=f"{finding.detail} (on the trials of {'; '.join(places)})"))
+        except Exception as broken:  # noqa: BLE001 -- see the docstring
+            raise Exceeded(
+                f"{name!r} at {value:g} is outside its declared range, and the load-time checks "
+                f"could not be run again with the range widened ({type(broken).__name__}: "
+                f"{broken}), so it is refused and the previous value stands"
+            ) from broken
+        return found
+
+    def _outside_sets(self, name: str, values: dict, *,
+                      ahead: tuple | None = None) -> list[tuple[dict, list[str]]]:
         """**Each distinct set of values outside their ranges a trial of the run can hold, with
         `name` at its value in `values`** (`_beyond_range`; engine build C3's spec §11 and call 27),
         with the places it is met. First `values`, the session's own, with none. Then, for each
@@ -2486,15 +2638,17 @@ class Session:
         distinct set** (the outline review's M-11): `check.beyond_range`'s result depends only on
         the values outside their ranges, so a set met in several places is listed once, naming
         each, and one the session's own values already hold names none. Before a run has a plan,
-        the session's own alone."""
+        the session's own alone. Over `_ahead`, or `ahead` as `_beyond_findings` is handed it."""
         declared = self._declared
-        _, ahead, ranges, formed = self._ahead()
+        _, ahead, ranges, formed = self._ahead() if ahead is None else ahead
         # **A person's draw beats the conditions and the draws, as a held value does**, and is
         # judged at its extremes (the console settings design's §3): its setting takes its first
         # extreme in every set, and each set again at its other.
         formed = {n: form for n, form in formed.items() if n != name}
         held = {name, *ahead, *formed}
-        ends = {n: variation.extremes(form, declared.get(n)) for n, form in formed.items()}
+        turned = variation.directions(self._task) if formed else frozenset()
+        ends = {n: variation.extremes(form, declared.get(n), direction=n in turned)
+                for n, form in formed.items()}
         values = {**values, **{n: at[0] for n, at in ends.items() if at}}
 
         def outside(these: dict) -> frozenset:
@@ -2758,15 +2912,54 @@ class Session:
         offered leaves (`_shaping_ahead`): at `"full"` the full task's block is laid out beside the
         plan's (`_full_judged`). **Nothing but `Exceeded` leaves here**: a check that raises, or a warning that
         cannot be written, refuses the change. Between trials, never in a frame. Not
-        welfare-critical: no reward size is a task setting, so none is laid out."""
+        welfare-critical: no reward size is a task setting, so none is laid out.
+
+        **Its composition and comparison are `_layout_change`, pure** (the setting drawings plan's
+        Task 1), which the judge of a draft asks too (`_judge`); what is left here is the refusal
+        and the acceptance, a real change's alone."""
         if self._task is None:
             return
+        change = self._layout_change(changed, handed=handed, ranges=ranges, forms=forms,
+                                     shaping=shaping)
+        if change.refusing:
+            raise Exceeded(_layout_refused(change.refusing))
+        new = list(change.new)
+        if not new:
+            return
         try:
-            if self._laid is None:
-                self._laid = self._layouts(
-                    dict(self.spec.values), set(self._edited),
-                    {key: draw for key, (draw, _) in self._ranges.items()}, dict(self._forms),
-                    shaping=self._shaped)
+            entries = of_findings(new)
+            fresh = [entry for entry in entries if entry.key not in self._warnings]
+            self.accept(entries, by=by, how="set", run=self.run_index)
+        except Exception as broken:  # noqa: BLE001 -- see the docstring
+            raise Exceeded(f"the layout's warning could not be recorded "
+                           f"({type(broken).__name__}: {broken})") from broken
+        self._carry(entries)
+        at = self.wall_now()
+        for entry in fresh:
+            self._feed("warning", by, at, f"{entry.code}: {entry.detail}")
+
+    def _layout_change(self, changed: dict | None = None, *, handed: frozenset = frozenset(),
+                       ranges: dict | None = None, forms: dict | None = None,
+                       shaping=None) -> LayoutChange:
+        """**What a change does to the layout, judged and written nowhere** (`_laid_out`'s
+        composition and comparison; the setting drawings plan's Task 1): the layout at what the run
+        will hold after it, composed as `_laid_out` says, compared with the layout at the values in
+        force (`_laid`, which this fills where it is unmade, as a real change does). `new`, each
+        finding met at no value in force about something new, as `_laid_out` judges it; `refusing`,
+        those of them refusing this session's kind; and **`cleared`, each finding in force whose
+        cause the change takes away**: no finding of the change's layout has its code and one of its
+        subjects (one about nothing: its code). A finding's words carry its numbers, so its words
+        alone would say a set size lowered from 12 to 4 on a ring where 4 still crowd the array
+        clears the 12's sentence; it clears nothing, since the array still crowds ("Would clear" is
+        read as "this warning goes away"; the controller's ruling of 2026-11-24). **Pure**: it
+        accepts, writes and feeds nothing, so the judge of a draft asks it as a real change does.
+        Nothing for a session with no task yet. **Nothing but `Exceeded` leaves here**: a check that
+        raises is `Exceeded` saying the layout could not be judged. Between trials, never in a
+        frame."""
+        if self._task is None:
+            return LayoutChange((), (), ())
+        try:
+            self._in_force_laid()
             values, held, drawn, formed = self._ahead()
             for name in handed:
                 held.discard(name)
@@ -2791,28 +2984,32 @@ class Session:
                    and (not finding.subjects
                         or any((finding.code, subject) not in known
                                for subject in finding.subjects))]
+            met = {(finding.code, subject) for finding in found for subject in finding.subjects}
+            unsubjected = {finding.code for finding in found if not finding.subjects}
+            cleared = [finding for finding in self._laid
+                       if (finding.code not in unsubjected if not finding.subjects
+                           else not any((finding.code, subject) in met
+                                        for subject in finding.subjects))]
         except Exceeded:
             raise
         except Exception as broken:  # noqa: BLE001 -- see the docstring
             raise Exceeded(f"the layout it leaves could not be judged ({type(broken).__name__}: "
                            f"{broken})") from broken
         refusing = [finding for finding in new if finding.refuses(self.spec.session_kind)]
-        if refusing:
-            raise Exceeded("the layout it leaves refuses it: " + "; ".join(
-                f"{finding.code}: {finding.detail}" for finding in refusing))
-        if not new:
-            return
-        try:
-            entries = of_findings(new)
-            fresh = [entry for entry in entries if entry.key not in self._warnings]
-            self.accept(entries, by=by, how="set", run=self.run_index)
-        except Exception as broken:  # noqa: BLE001 -- see the docstring
-            raise Exceeded(f"the layout's warning could not be recorded "
-                           f"({type(broken).__name__}: {broken})") from broken
-        self._carry(entries)
-        at = self.wall_now()
-        for entry in fresh:
-            self._feed("warning", by, at, f"{entry.code}: {entry.detail}")
+        return LayoutChange(tuple(new), tuple(cleared), tuple(refusing))
+
+    def _in_force_laid(self) -> list:
+        """**The layout at the values in force** (`_laid`), made where it is unmade: the session's
+        values, those a person holds, the ranges and draws changed and the training switch's
+        position (`_layouts`). `_layout_change` compares a change with it; the run's first
+        boundary makes it (`_publish`), so a draft's judge does not. What a check raises leaves
+        here, `_laid` unmade. Between trials, never in a frame."""
+        if self._laid is None:
+            self._laid = self._layouts(
+                dict(self.spec.values), set(self._edited),
+                {key: draw for key, (draw, _) in self._ranges.items()}, dict(self._forms),
+                shaping=self._shaped)
+        return self._laid
 
     def _carry(self, entries: list) -> None:
         """**The warnings a box command's change will carry** (`Staged.warnings`; telemetry schema
@@ -2836,7 +3033,8 @@ class Session:
         as `drawn` changed it (`None` restoring the one declared); the block's staircase's levels
         (`check._staircase_levels`); and a person's draw (`formed`), which beats them all. **With
         `shaping` `"full"`, the full task's block too** (`_full_judged`), its pool's value over
-        the values. **Once per
+        the values. **With `held`, a look a person holds on the pool's colors** is judged against
+        each ticked pairing (`check._held_one_color`, `pairing-one-color`). **Once per
         distinct set of values**; a finding met in several places is listed once, naming the
         first. Before a run has a plan, the session's own values alone, naming none. Timings are
         counted in this session's frames (`SessionSpec.frame_period`; XC-505's warning). **And two
@@ -2903,6 +3101,7 @@ class Session:
                                     geometry=self.spec.geometry,
                                     calibration=self.spec.calibration,
                                     deployment=self.spec.deployment, fixed=fixed,
+                                    held=frozenset(held),
                                     frame_period=self.spec.frame_period):
                 if any(_among(finding, [one]) for one, _ in found):
                     continue
@@ -3423,10 +3622,58 @@ class Session:
     def _drawable(self, declared: Param) -> bool:
         """**Whether a person may draw `declared` from its card** (the console settings design's
         §3; the PI, 2026-11-16: "every timing setting", whatever the task file declares): a live
-        setting in seconds, of numbers, never a ceiling's name -- the switch its card offers
-        (`parameters`), and what `_form` asks first."""
-        return (declared.live and declared.unit == "s" and not declared.choices
-                and declared.name not in self.spec.bounds.ceilings)
+        setting of numbers, never a ceiling's name, **in seconds, drawn by the task** -- its
+        own draws (`Task.draws`) or a block's of any of its plans (`Block.draws`; the drawings'
+        try-out revision, Ruling 4) -- **or a ring's turn** (`task.turn_settings`, an array's
+        `phase`), whatever the task gives it, so "Array layouts" holds a list of turns a person
+        sets whether the task draws it or fixes it -- the switch its card offers (`parameters`),
+        and what `_form` asks first."""
+        if not (declared.live and not declared.choices
+                and declared.name not in self.spec.bounds.ceilings):
+            return False
+        return declared.unit == "s" or declared.name in self._drawn_settings()
+
+    def _drawn_settings(self) -> frozenset:
+        """**The settings the run's task draws or turns a ring by** (`_drawable`): each its own
+        draws name (`Task.draws`), each a block of any of its plans draws (`Block.draws`, a
+        distribution; one a block gives to its conditions, `BY_CONDITIONS`, is not drawn by it),
+        and each an array's turn names (`task.turn_settings`). Read from the task as loaded, once
+        a task (`_drawn_names`), between trials, never in a frame."""
+        task = self._task
+        if task is None:
+            return frozenset()
+        if self._drawn_names is not None and self._drawn_names[0] is task:
+            return self._drawn_names[1]
+        found = {name for name, drawn in task.draws.items() if isinstance(drawn, Distribution)}
+        for plan in task.plans.values():
+            for block in plan.blocks:
+                if isinstance(block.draws, dict):
+                    found.update(name for name, drawn in block.draws.items()
+                                 if isinstance(drawn, Distribution))
+        names = frozenset(found | turn_settings(task))
+        self._drawn_names = (task, names)
+        return names
+
+    def _replaced_repeat(self, declared: Param) -> str:
+        """**What a person's draw of `declared` takes on a repeat** (the drawings' try-out revision,
+        Ruling 4; the PI's "Follow same/fresh"): **a timing setting's is fresh**, whatever its task
+        declares (the controller's call: "the wait is new"); any other's is the repeat of the draw
+        it replaces -- the open block's in force (`variation.in_force`), else the task's own.
+        Where none draws it, **a ring's turn is kept** (`same`): a repeat shows the trial's layout
+        again, as a fixed turn does, as the pop-out's own draw of it did before the PI's answer 1
+        of 2026-11-28 fixed its start (asked of the PI, the revision's questions); any other
+        fresh. Between trials, never in a frame."""
+        if declared.unit == "s" or self._task is None:
+            return FRESH
+        drawn = None
+        if self._scheduler is not None and self._scheduler.block is not None:
+            drawn = variation.in_force(self._task, self._scheduler.block).get(
+                declared.name, (None, None))[0]
+        if drawn is None:
+            drawn = self._task.draws.get(declared.name)
+        if isinstance(drawn, Distribution):
+            return drawn.repeat
+        return SAME if declared.name in turn_settings(self._task) else FRESH
 
     def _source(self, name: str, in_force: dict) -> str | None:
         """**Where `name`'s value comes from in the open block** (telemetry schema 19; engine build
@@ -5054,9 +5301,12 @@ class Session:
         at the next boundary among the values staged (`Pending`, `_apply_staged`): from then on
         each trial draws the setting from the person's draw (`_forms`, `_draw`), over the block's
         conditions, its draw and its staircase, as a held value is, until a value typed on the
-        card, a hand-back or a revert ends it. **It is drawn fresh on a repeat** (`FRESH`; the
-        controller's call on the PI's "Follow same/fresh": "the wait is new"), and **a non-aging
-        draw derives its decay from its two ends** (`NonAging.between`; TSK-15's revision).
+        card, a hand-back or a revert ends it. **A timing setting's is drawn fresh on a repeat**
+        (`FRESH`; the controller's call on the PI's "Follow same/fresh": "the wait is new"), **any
+        other's as the draw it replaces** (`_replaced_repeat`; the drawings' try-out revision,
+        Ruling 4), and **a non-aging draw derives its decay from its two ends**
+        (`NonAging.between`; TSK-15's revision). **A setting the task draws is drawn from its card
+        too** (`_drawable`), "Array layouts" a list of turns a person sets.
         `index`, the trial about to run, is every branch's.
 
         **Refused, with the sentence and nothing staged**, in this order:
@@ -5064,11 +5314,14 @@ class Session:
           setting declared not live-editable;
         - a shape that is none of `task.SHAPES` and not a size's scaling, which `_scale` judges
           (the console settings design's §5);
-        - a setting that is no timing setting (`_drawable`: in seconds, of numbers);
+        - a setting that is neither a timing setting nor one the task draws (`_drawable`: in
+          seconds or drawn, of numbers), and non-aging, a wait's shape, outside seconds;
         - numbers its shape does not take, and a shortest not below its longest
           (`variation.formed`);
         - a draw that cannot be drawn (`check.undrawable`), or that gives one value only, which is
-          the card's fixed side, and for a whole setting one an end of which is no whole number
+          the card's fixed side (a list of a setting not in seconds excepted: one turn, or the
+          same turn twice, is the box's own words), and for a whole setting one an end of which
+          is no whole number
           (`_whole_ends`; the console interface plan's Task 4) -- each judged alone (`_form_new`,
           which an apply of several asks too);
         - a draw that would leave trials no animal can get right, judged at what it can give
@@ -5092,7 +5345,10 @@ class Session:
             if why is not None:
                 raise Exceeded(why)
             if not isinstance(form, Scaled):
-                for end in variation.extremes(form, declared):
+                # A direction is judged on the circle (`variation.extremes`), as the console says
+                # it, from 0 to 360, against the arc its task declares.
+                for end in variation.extremes(
+                        form, declared, direction=name in variation.directions(self._task)):
                     if _outside(declared, end):
                         self._beyond_range(name, end, command.by)
             # And the layout it leaves, judged at both its ends (`_laid_out`; the console settings
@@ -5131,19 +5387,28 @@ class Session:
                            f"{', '.join(SHAPES)}")
         if not self._drawable(declared):
             unit = declared.unit or "no unit"
-            raise Exceeded(f"it is in {unit}, and only a timing setting, in s, is drawn from "
-                           f"its card")
+            raise Exceeded(f"it is in {unit}; a card offers a draw only for a timing setting, a "
+                           f"setting the task draws, or a ring's turn")
+        timing = declared.unit == "s"
+        if command.shape == "non_aging" and not timing:
+            raise Exceeded(f"non-aging is a wait's shape; draw {name} as uniform, normal, a "
+                           f"list or a weighted list")
         try:
             form = variation.formed(command.shape, dict(command.numbers),
                                     tuple(command.values), tuple(command.weights),
-                                    repeat=FRESH)
+                                    repeat=self._replaced_repeat(declared))
         except ValueError as wrong:
             raise Exceeded(str(wrong)) from wrong
-        said = variation.words(form, declared.unit)
+        direction = name in variation.directions(self._task)
+        said = variation.words(form, declared.unit, direction=direction)
         cannot = undrawable(form, declared)
         if cannot is not None:
             raise Exceeded(f"{said} cannot be drawn: {cannot}")
-        if len(variation.extremes(form, declared)) < 2:
+        # A list a setting the task draws is given is the box's own words, one turn or the same
+        # turn twice among them (the drawings' try-out revision, Review Focus 3); a timing
+        # setting's draw of one value is its card's fixed side, as ever.
+        if (timing or command.shape != "list") and len(
+                variation.extremes(form, declared, direction=direction)) < 2:
             raise Exceeded(f"{said} gives one value only; make the card fixed at that value "
                            f"instead")
         self._whole_ends(declared, form)
@@ -5155,13 +5420,17 @@ class Session:
         value a person holds, else the run's, or none where a draw or the conditions give it."""
         values, held, _, formed = self._ahead()
         before = formed.get(name)
+        # A direction's draw is written from 0 to 360, as a declared one's is (engine build C3's
+        # call 11).
+        direction = name in variation.directions(self._task)
         if before is not None:
-            was = variation.recorded(before, declared)
+            was = variation.recorded(before, declared, direction=direction)
         elif name in held:
             was = values.get(name)
         else:
             was = None if self._given_by(name, self._scheduler.block) else values.get(name)
-        return Pending("form", name, was=was, now=variation.recorded(form, declared), by=by,
+        return Pending("form", name, was=was,
+                       now=variation.recorded(form, declared, direction=direction), by=by,
                        after=len(self._staged), form=form)
 
     def _scale(self, command, declared: Param) -> Scaled:
@@ -5869,46 +6138,19 @@ class Session:
         unchanged. Between trials, never in a frame. Not welfare-critical: the branch handing to it
         is `_command`'s."""
         changes, by = tuple(command.changes), command.by
-        names = [change.name for change in changes]
+        # Each change's name read here, ahead of the `try`, as it always was (`_composed` reads them
+        # again inside it).
+        [change.name for change in changes]
         staged, pending = len(self._staged), len(self._pending)
         culprit = None
         try:
-            values, ranges, forms, offers = {}, {}, {}, []
-            for place, change in enumerate(changes):
-                culprit, name = place, change.name
-                if not isinstance(change, (_link.SetParameter, _link.SetRange, _link.SetForm,
-                                           _link.SetColor, _link.SetChoice)):
-                    raise Exceeded(f"a {change.KIND!r} is sent on its own, never in an apply of "
-                                   f"several")
-                if name in names[:place]:
-                    raise Exceeded(f"{name!r} is sent twice in one apply, so which of the two "
-                                   f"stands cannot be said")
-                if name in self.spec.bounds.ceilings:
-                    raise Exceeded(f"{name!r} {REWARD_SENT_ALONE}")
-                if isinstance(change, _link.SetParameter):
-                    self._value_faults(name, change.value)
-                    values[name] = change.value
-                elif isinstance(change, _link.SetColor):
-                    values[name] = self._color_choice(change)
-                    self._value_faults(name, values[name])
-                elif isinstance(change, _link.SetChoice):
-                    values[name] = self._chosen(change)
-                    self._value_faults(name, values[name])
-                elif isinstance(change, _link.SetRange):
-                    try:
-                        declared, key, drawn, new = self._range_new(change)
-                    except Exceeded as refused:
-                        raise Exceeded(f"the range of {name!r} is not changed: {refused}") from refused
-                    ranges[key] = new
-                    offers.append((place, "range", name, declared, key, drawn, new))
-                else:
-                    how = "scaled" if change.shape == "scaled" else "drawn"
-                    try:
-                        declared, form = self._form_new(change)
-                    except Exceeded as refused:
-                        raise Exceeded(f"{name!r} is not {how} as asked: {refused}") from refused
-                    forms[name] = form
-                    offers.append((place, "form", name, declared, None, None, form))
+            try:
+                composed = self._composed(changes)
+            except ComposeRefused as refused:
+                culprit = refused.place
+                raise
+            values, ranges, forms, offers = (composed.values, composed.ranges, composed.forms,
+                                             composed.offers)
             for place, change in enumerate(changes):
                 if change.name in values:
                     culprit = place
@@ -5948,6 +6190,216 @@ class Session:
             self._refuse_together(changes, None, (
                 f"it could not be checked ({type(broken).__name__}: {broken}), so it is refused "
                 f"and the session runs on"), by, index)
+
+    def _composed(self, changes: tuple) -> Composed:
+        """**Each change of an apply of several judged on its own, in the order sent**
+        (`_apply_many`'s first pass; the setting drawings plan's Task 1, which the judge of a draft
+        asks too, `_judge`): a change of a kind sent only on its own; a setting sent twice; **a
+        reward size**, a welfare ceiling's name, never applied with others (`REWARD_SENT_ALONE`;
+        XC-527); then what each refuses alone -- a value's (`_value_faults`), a color's pick
+        (`_color_choice`), a choice's pick by its words (`_chosen`), a range's (`_range_new`) and
+        a draw's (`_form_new`). Returns what they ask for (`Composed`). **The first refusal is
+        `ComposeRefused`**, its sentence the box's and its `place` the change's; any other
+        exception leaves as raised. It stages, writes and feeds nothing, and passes no reward size
+        anywhere. Between trials, never in a frame."""
+        names = [change.name for change in changes]
+        values, ranges, forms, offers = {}, {}, {}, []
+        for place, change in enumerate(changes):
+            try:
+                name = change.name
+                if not isinstance(change, (_link.SetParameter, _link.SetRange, _link.SetForm,
+                                           _link.SetColor, _link.SetChoice)):
+                    raise Exceeded(f"a {change.KIND!r} is sent on its own, never in an apply of "
+                                   f"several")
+                if name in names[:place]:
+                    raise Exceeded(f"{name!r} is sent twice in one apply, so which of the two "
+                                   f"stands cannot be said")
+                if name in self.spec.bounds.ceilings:
+                    raise Exceeded(f"{name!r} {REWARD_SENT_ALONE}")
+                if isinstance(change, _link.SetParameter):
+                    self._value_faults(name, change.value)
+                    values[name] = change.value
+                elif isinstance(change, _link.SetColor):
+                    values[name] = self._color_choice(change)
+                    self._value_faults(name, values[name])
+                elif isinstance(change, _link.SetChoice):
+                    values[name] = self._chosen(change)
+                    self._value_faults(name, values[name])
+                elif isinstance(change, _link.SetRange):
+                    try:
+                        declared, key, drawn, new = self._range_new(change)
+                    except Exceeded as refused:
+                        raise Exceeded(f"the range of {name!r} is not changed: {refused}") from refused
+                    ranges[key] = new
+                    offers.append((place, "range", name, declared, key, drawn, new))
+                else:
+                    how = "scaled" if change.shape == "scaled" else "drawn"
+                    try:
+                        declared, form = self._form_new(change)
+                    except Exceeded as refused:
+                        raise Exceeded(f"{name!r} is not {how} as asked: {refused}") from refused
+                    forms[name] = form
+                    offers.append((place, "form", name, declared, None, None, form))
+            except Exceeded as refused:
+                raise ComposeRefused(str(refused), place) from refused
+        return Composed(values, ranges, forms, tuple(offers))
+
+    def _judge(self, ask) -> _link.Judged:
+        """**An unsent draft checked as a real change would be, writing nothing** (`link.Judge`; the
+        setting drawings design's §5.5; its plan's Calls 4 and 5). At the boundary before trial
+        `_index`, `at_trial`:
+        - **no run in progress**, or one whose loop has ended (`stopped_because`): `no-run`;
+        - **trials running, not paused, and `JUDGE_WHILE_RUNNING` false**: `paused-only`, or
+          `estimate-only` where `JUDGE_WHILE_PAUSED` is false too; **paused, and
+          `JUDGE_WHILE_PAUSED` false**: `estimate-only`;
+        - **otherwise judged**, in `_apply_many`'s order and words (`_judged`), the first refusal
+          ending it, `refused` its sentence as the change's box would hear it: `new`, the warnings
+          applying it would newly give, and `cleared`, those in force its layout would clear, each
+          `code: detail`.
+
+        **Never through `Session.set`, never through `bounds`**: a reward size among the changes is
+        refused at once, with `REWARD_SENT_ALONE`'s words, before anything else is asked of the
+        draft, so no ceiling is ever judged. **It never raises**: a check that raises gives
+        `refused` "the draft could not be judged (...)". It stages, records, feeds and accepts
+        nothing (filling the `_laid` memo is allowed: a real change computes it). Between trials,
+        never in a frame. Not welfare-critical: it calls no listed item but `_finite`, called
+        unchanged."""
+        at = self._index
+
+        def answer(state: str, new=(), cleared=(), refused: str | None = None) -> _link.Judged:
+            return _link.Judged(asker=ask.asker, seq=ask.seq, at_trial=at, state=state,
+                                new=tuple(new), cleared=tuple(cleared), refused=refused)
+
+        if self.phase != "running" or self.stopped_because:
+            return answer("no-run")
+        if self.paused_at is None and not self.JUDGE_WHILE_RUNNING:
+            return answer("paused-only" if self.JUDGE_WHILE_PAUSED else "estimate-only")
+        if self.paused_at is not None and not self.JUDGE_WHILE_PAUSED:
+            return answer("estimate-only")
+        try:
+            new, cleared, refused = self._judged(tuple(ask.changes))
+        except Exception as broken:  # noqa: BLE001 -- see the docstring
+            return answer("judged", refused=(f"the draft could not be judged "
+                                             f"({type(broken).__name__}: {broken})"))
+        return answer("judged", new, cleared, refused)
+
+    def _judged(self, changes: tuple) -> tuple[list, list, str | None]:
+        """**`_judge`'s checks, in `_apply_many`'s order and words**: `(new, cleared, refused)`.
+        A reward size first (`REWARD_SENT_ALONE`); then each change on its own (`_composed`); then
+        each value as `set` would judge it over what the draft offers ahead of it (`_set_faults`,
+        then a value outside its declared range by `_beyond_findings` and `_beyond_refused`); then
+        each range's and draw's ends outside their range, over all the draft's values; then the run
+        with all of it (`_possible`), and the layout it leaves (`_layout_change`). `new` holds each
+        range finding not yet accepted this session (`_warnings`) and the layout's new findings,
+        each once; `cleared` the layout's. Writes nothing."""
+        ceiling = next((change.name for change in changes
+                        if change.name in self.spec.bounds.ceilings), None)
+        if ceiling is not None:
+            return [], [], f"{ceiling!r} {REWARD_SENT_ALONE}"
+        try:
+            composed = self._composed(changes)
+        except ComposeRefused as refused:
+            return [], [], str(refused)
+        values, ranges, forms = composed.values, composed.ranges, composed.forms
+        kind = self.spec.session_kind
+        new: list[str] = []
+
+        def note(found: list) -> None:
+            for entry in of_findings(found):
+                said = _said_finding(entry)
+                if entry.key not in self._warnings and said not in new:
+                    new.append(said)
+
+        changed: dict = {}
+        for change in changes:
+            name = change.name
+            if name not in values:
+                continue
+            value = values[name]
+            try:
+                declared = self._set_faults(name, value)
+                low, high = declared.low, declared.high
+                if not declared.choices and (
+                        (low is not None and value < low) or (high is not None and value > high)):
+                    found = self._beyond_findings(name, value, ahead=self._ahead_with(changed))
+                    why = _beyond_refused(name, value, found, kind)
+                    if why is not None:
+                        return [], [], why
+                    note(found)
+            except Exceeded as refused:
+                return [], [], str(refused)
+            changed[name] = value
+        full = self._ahead_with(values)
+        for _, how, name, declared, _, _, drawn in composed.offers:
+            if how == "form" and isinstance(drawn, Scaled):
+                continue
+            said = (f"the range of {name!r} is not changed" if how == "range"
+                    else f"{name!r} is not drawn as asked")
+            # A person's draw of a direction is judged on the circle, as `_form` judges it.
+            direction = how == "form" and name in variation.directions(self._task)
+            for end in variation.extremes(drawn, declared, direction=direction):
+                if _outside(declared, end):
+                    try:
+                        found = self._beyond_findings(name, end, ahead=full)
+                    except Exceeded as refused:
+                        return [], [], f"{said}: {refused}"
+                    why = _beyond_refused(name, end, found, kind)
+                    if why is not None:
+                        return [], [], f"{said}: {why}"
+                    note(found)
+        why = self._possible(values, ranges=ranges, forms=forms)
+        if why is not None:
+            return [], [], why
+        try:
+            layout = self._layout_change(values, ranges=ranges, forms=forms)
+        except Exceeded as refused:
+            return [], [], str(refused)
+        if layout.refusing:
+            return [], [], _layout_refused(layout.refusing)
+        for finding in layout.new:
+            said = _said_finding(finding)
+            if said not in new:
+                new.append(said)
+        return new, [_said_finding(finding) for finding in layout.cleared], None
+
+    def _ahead_with(self, values: dict) -> tuple[dict, set, dict, dict]:
+        """**`_ahead` with `values` set by a person as well**, as `set` staging each would leave it
+        (`_judged`): each value over the run's, held, and its draw ended. Writes nothing."""
+        ahead, held, ranges, forms = self._ahead()
+        for name, value in values.items():
+            ahead[name] = value
+            held.add(name)
+            forms.pop(name, None)
+        return ahead, held, ranges, forms
+
+    def _set_faults(self, name: str, value: object) -> Param:
+        """**What `Session.set` refuses of an ordinary setting's value, asked without calling it**
+        (`_judged`): a name the task does not declare, or declares not live-editable; a choice it
+        does not offer; for a setting of numbers, a value that is no number, or no finite one
+        (`bounds._finite`, called unchanged). Each `Exceeded` with `set`'s own sentence, which
+        `tests/test_taskd_judge.py` holds to `set`'s; returns the setting's declaration. **Never for
+        a reward size**: `_judged` refuses one before this is reached. `set` is welfare-listed and
+        unchanged; this copies its sentences, never its ceiling branch. Writes nothing."""
+        declared = self._params().get(name)
+        if declared is None:
+            raise Exceeded(
+                f"{name!r} is not a parameter this task declares, so it is refused "
+                f"rather than created; a typo accepted here runs the old value while "
+                f"the console shows the new one"
+            )
+        if not declared.live:
+            raise Exceeded(f"{name!r} is declared not live-editable by this task")
+        if declared.choices:
+            if value not in declared.choices:
+                raise Exceeded(f"{name!r} may only be one of {declared.choices}")
+            return declared
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise Exceeded(
+                f"{name!r} takes a number ({declared.unit}); {value!r} is not "
+                f"one, so it is refused and the previous value stands"
+            )
+        _finite(f"{name!r}", value)
+        return declared
 
     def _refuse_together(self, changes: tuple, culprit: int | None, why: str, by: Actor,
                          index: int) -> None:
@@ -6171,6 +6623,13 @@ class Session:
             # the post-loop refusal below since P4d-2b b3a-2 (spec §6.0), which it
             # followed until then.
             self._manual_reward(command.by, index, held)
+            return
+        if isinstance(command, _link.Judge):
+            # **Not a command** (the setting drawings design's §5.5; its plan's Call 3): a draft,
+            # kept to be judged at this boundary's frame (`_publish`), in any phase, refused for
+            # none and recorded, staged or fed nowhere. Beside the listed pass-through above, which
+            # is unchanged and still first.
+            self._asked(command)
             return
         if isinstance(command, _link.Mark) and self.service and self.phase != "running":
             # A mark's note, between runs or awaiting the return: joined to its stamp
@@ -6930,6 +7389,10 @@ class Session:
     #: pop-out revision's Task 3), kept while a repeat of it waits and pruned with `_paired`; empty
     #: as each run starts.
     _specials: dict[int, "Special | None"] = field(init=False, default_factory=dict, repr=False)
+    #: **Each trial's places**, by its number: each target setting's index its arrays were drawn
+    #: at (`_place`; the drawings' try-out revision), kept while a repeat of it waits and pruned
+    #: with `_paired`; empty as each run starts.
+    _placed: dict[int, dict[str, int]] = field(init=False, default_factory=dict, repr=False)
     #: **A resumed session's last run, as its record left it** (`resume.LastRun`; the pop-out
     #: search build's Task 6), which its first run may go on from (`_going_on`), `None` once that
     #: run has started and for a session never resumed.
@@ -7178,6 +7641,38 @@ class Session:
             kept = pooled[min(int(share * len(pooled)), len(pooled) - 1)]
         self._paired[draw.number] = kept
         return kept
+
+    def _place(self, trial: Trial, values: dict, draw: Draw) -> tuple[dict, dict]:
+        """**One trial's target places** (`task.Array.place`; the drawings' try-out revision, its
+        spec's Goal 2 and the PI's answers of 2026-11-28), between trials, never in a frame, at
+        `values`, the trial's own -- after the staircase, a condition, the full task and a person
+        have given its set size: for each array the trial's structure shows whose place needs one
+        (`task.place_targets`, the first shown deciding where two read one setting), **an index
+        among its own `n` objects, each as likely**, the place its run's seed, the trial's number in
+        the run and the setting give (`variation.unit`), apart from the scheduler's generators, as
+        a pairing's is; **on a repeat, the index the trial it repeats was drawn at** (a drum's try
+        or a trial again at once, as its pairing and its layout are kept; the plan's Review Focus
+        2), where it is below this trial's `n`, else drawn afresh. Kept while a repeat of it waits
+        (`_placed`). Returns `(drawn, fell)`, each setting's name to its index: `drawn` for a place
+        at "any", written into the setting and named `PLACE` on the line; `fell` for a chosen
+        position past the ring, which falls back to "any" for this trial (never wrapped, never
+        refused), its index given to the trial's screen, windows and record of where the target
+        was, its line keeping the position chosen. A chosen position inside the ring is neither."""
+        if self._run is None:
+            return {}, {}
+        kept = {} if draw.repeat_of is None else self._placed.get(draw.repeat_of, {})
+        seed = self._run.seed
+
+        def drawn(name: str, n: int) -> int:
+            index = kept.get(name)
+            if index is None or not 0 <= index < n:
+                index = min(int(variation.unit(seed, draw.number, name, 0) * n), n - 1)
+            return index
+
+        found = place_targets(trial, values, drawn)
+        self._placed[draw.number] = {name: index for name, (index, _) in found.items()}
+        return ({name: index for name, (index, fell) in found.items() if not fell},
+                {name: index for name, (index, fell) in found.items() if fell})
 
     def _special(self, task: Task, draw: Draw) -> "Special | None":
         """**One trial's special kind, or `None` for a normal trial** (`task.Special`; the pop-out
@@ -7503,8 +7998,10 @@ class Session:
         **A person's draw comes first, after a person's value** (`_forms`; the console settings
         build, its design §3): each setting it gives is drawn from it, keyed `("person", name)`,
         its source the id of the `form` row that put it in force (`_form_ids`), over the block's
-        draw and the condition's own range, which it is not drawn from, and **fresh on a repeat**,
-        as its `FRESH` says. The order: a person's value, a person's draw, then the staircase, the
+        draw and the condition's own range, which it is not drawn from, and **on a repeat as the
+        draw it replaced is** (`_replaced_repeat`; the drawings' try-out revision, Ruling 4):
+        fresh for a timing setting, whatever its task declares, and a list of turns kept, as the
+        task's `SAME` draw of the layout is. The order: a person's value, a person's draw, then the staircase, the
         pool (the run loop's), a condition's own range, the block's or the task's draw, the
         conditions, the run."""
         kept = {} if draw.repeat_of is None else self._kept.get(draw.repeat_of, {})
@@ -7517,6 +8014,14 @@ class Session:
         mine: dict = {}
         for name, form in self._forms.items():
             if name in self._edited:
+                continue
+            if getattr(form, "repeat", FRESH) == SAME and name in kept:
+                # A person's draw that keeps the repeat of the draw it replaced (`_replaced_repeat`;
+                # the drawings' try-out revision, Ruling 4): a repeat keeps what the trial it shows
+                # again drew, as under a declared `SAME`, its list's place not advanced.
+                value, source, original = kept[name]
+                taken[name], sources[name] = value, source
+                mine[name] = (value, source, original)
                 continue
             key = ("person", name)
             ordinal = 0
@@ -7554,7 +8059,8 @@ class Session:
         self._kept[draw.number] = mine
         return taken, sources
 
-    def _vary(self, condition: Condition, number: int, turned: frozenset) -> None:
+    def _vary(self, condition: Condition, number: int, turned: frozenset,
+              placed: frozenset = frozenset()) -> None:
         """**What one trial adds to what varied in its block** (engine build C3's spec §10;
         XC-344: how much a setting varies is recorded beside its values), as the trial is drawn,
         between trials, for its block's end row (`_varied`, `block_ends`' `varied`). Read from
@@ -7573,7 +8079,9 @@ class Session:
           outlives its block, named its draw already, so a range changed since never stands for
           it;
         - **each setting a person holds on it** (its line's `live`, `_edited`), `{"by":
-          "person"}`.
+          "person"}`;
+        - **each target's place it drew** (`placed`, `_place`'s at "any"; the drawings' try-out
+          revision), `{"by": "place"}`.
 
         A block that ran no trial has no entry, and its end writes `{}`."""
         scheduler = self._scheduler
@@ -7599,7 +8107,7 @@ class Session:
             elif name in self._forms and source == self._form_ids.get(name):
                 # A person's draw (the console settings build), named by its `form` row's id.
                 way = {"by": "draw", "from": source, "distribution": variation.recorded(
-                    self._forms[name], self._declared.get(name))}
+                    self._forms[name], self._declared.get(name), direction=name in turned)}
             else:
                 declaration, key = draws[name]
                 way = {"by": "draw", "from": source, "distribution": variation.recorded(
@@ -7612,6 +8120,10 @@ class Session:
             ways = varied.setdefault(name, [])
             if {"by": "person"} not in ways:
                 ways.append({"by": "person"})
+        for name in sorted(placed):
+            ways = varied.setdefault(name, [])
+            if {"by": PLACE} not in ways:
+                ways.append({"by": PLACE})
 
     def _agent(self, run: RunSpec):
         """The default world: the simulated animal, told about each trial (`simulate.agent`). **A
@@ -7843,6 +8355,17 @@ class Session:
         self.system_paused = False
         self.phase = "between_runs"
 
+    def _asked(self, ask: _link.Judge) -> None:
+        """**A draft to judge, kept for the next frame** (`_command`'s `Judge` branch; the setting
+        drawings plan's Call 4): the asker's newest only, a draft it sent before and not yet judged
+        replaced, and the asker moved last, so a page that keeps asking waits behind those that
+        asked since and never keeps another waiting. At most `JUDGE_ASKERS` wait, the oldest asked
+        dropped unanswered. Nothing is judged here: `_publish` judges, one a frame."""
+        self._asks.pop(ask.asker, None)
+        self._asks[ask.asker] = ask
+        while len(self._asks) > JUDGE_ASKERS:
+            del self._asks[next(iter(self._asks))]
+
     def _publish(self) -> None:
         """One frame from the state the loop last left -- the body of `run()`'s
         `publish`, kept callable after the loop so `await_return` publishes the same
@@ -7851,11 +8374,75 @@ class Session:
         **Lab time's boundary step first** (`_lab_time`; the lab-time plan's Call 2): every
         boundary comes through here -- each trial's, each pass of the paused loop (through
         `run()`'s `publish`, so the welfare-listed `_hold` is unchanged), each between-runs pass
-        and each of `await_return`'s heartbeats -- and no frame of a trial does."""
+        and each of `await_return`'s heartbeats -- and no frame of a trial does.
+
+        **Then one draft judged** (the setting drawings plan's Call 4): the oldest-asked asker's
+        waiting draft (`_asked`), if any, answered by `_judge`, which never raises, into
+        `_judgments`, that asker moved last and the oldest answer dropped past `JUDGE_ASKERS`; then
+        the frame carries every asker's latest answer (`Telemetry.judged`). Every frame path calls
+        this -- the run loop's `publish` at each boundary, the paused loop's inside `_hold`
+        (unchanged), a service's between runs and `await_return`'s -- so a draft is judged at the
+        next boundary or pass after its drain's commands, never inside a trial, one a frame."""
         self._lab_time()
+        if self._asks:
+            asker = next(iter(self._asks))
+            ask = self._asks.pop(asker)
+            # A rig that may judge no draft, paused or running, answers without judging.
+            answer = (self._judge(ask) if self.JUDGE_WHILE_PAUSED or self.JUDGE_WHILE_RUNNING
+                      else _link.Judged(asker=ask.asker, seq=ask.seq, at_trial=self._index,
+                                        state="estimate-only", new=(), cleared=(), refused=None))
+            self._judgments.pop(asker, None)
+            self._judgments[asker] = answer
+            while len(self._judgments) > JUDGE_ASKERS:
+                del self._judgments[next(iter(self._judgments))]
+        if self._describe_due:
+            # **The run's description, once, at its first frame** (the setting drawings plan's
+            # Task 6): at the run's first boundary, before trial 0, never in a trial.
+            self._describe_due = False
+            self.drawings = self._describe()
+            # **And the layout at the values in force** (`_in_force_laid`; XC-595, the fix wave's
+            # I1): made here, at the run's first boundary, so the first draft judged in a pause or
+            # between trials does not make it. A real change makes it where this could not: a
+            # check that raises here leaves it unmade, and the run goes on.
+            if self._task is not None:
+                try:
+                    self._in_force_laid()
+                except Exception:  # noqa: BLE001 -- a display's aid; no fault of it stops a run
+                    self._laid = None
         self.link.publish(
-            _link.Telemetry.of(self, self._tally, self._scheduler, self._index)
+            _link.Telemetry.of(self, self._tally, self._scheduler, self._index,
+                               judged=tuple(self._judgments.values()), drawings=self.drawings)
         )
+
+    def _describe(self) -> dict | None:
+        """**The run's description for the setting drawings** (`drawings.describe`; the setting
+        drawings plan's Task 6): of the run's task, with this session's viewports
+        (`SessionSpec.viewports`), allocation and geometry; the last one again where the task is the
+        same object and the viewports the same (`_described`). **One that raises gives `None`**, the
+        run going on with no drawing, and one `warning` on the changes feed naming the error, once
+        for the task's file (`_undescribed`) -- the drawings are a display's, and no fault of
+        theirs stops a run."""
+        task, viewports = self._task, tuple(self.spec.viewports)
+        held = self._described
+        if held is not None and held[0] is task and held[1] == viewports:
+            return held[2]
+        try:
+            made = _drawings.describe(task, viewports, allocation=self.allocation,
+                                      geometry=self.spec.geometry)
+        except Exception as error:  # noqa: BLE001 -- a display's fault never stops a run
+            made = None
+            named = "" if self._run is None else self._run.task
+            if named not in self._undescribed:
+                self._undescribed.add(named)
+                try:
+                    why = f"{type(error).__name__}: {error}"
+                except Exception:  # noqa: BLE001 -- an error whose words cannot be read
+                    why = type(error).__name__
+                self._feed("warning", None, self.wall_now(),
+                           f"drawings-not-made: the drawings beside this task's settings could "
+                           f"not be made ({_printable(why)}), so none is shown; the run goes on")
+        self._described = (task, viewports, made)
+        return made
 
     def _lab_time(self) -> None:
         """Lab time's step at a boundary (lab-time spec §3.5): the words sent since the last
@@ -8134,6 +8721,9 @@ class Session:
         # at this run's first boundary, as a live write always has.
         self._take(task)
         self._run = run
+        # **The run's description for the setting drawings is made at its first frame** (the
+        # setting drawings plan's Task 6; `_publish`, `_describe`), between trials, never in one.
+        self._describe_due = True
         # The starting values under the run's (`starts`, `given`, above). `wlx run`'s one run
         # fills its spec's own dict, as its values always were (`RunSpec.of`).
         if implied:
@@ -8186,8 +8776,8 @@ class Session:
         self._shaped, self._rejoin, self._stage_spent = "on", None, 0.0
         # Nor offered to widen its pool, which it has not looked at yet, nor paired a trial.
         self._widening, self._pool_was, self._paired = None, None, {}
-        # Nor drawn a trial's special kind.
-        self._specials = {}
+        # Nor drawn a trial's special kind, nor a target's place.
+        self._specials, self._placed = {}, {}
         # Each color set's luminances realized and written in this run (`_realize`).
         self._lights, self._realized_at = color_set_lights(task), set()
         self._reaching = frozenset()
@@ -8647,10 +9237,6 @@ class Session:
                     for name, look in zip((task.pool.odd, task.pool.distractor), paired):
                         if name not in self._edited and name not in self._forms:
                             taken[name], sources[name] = look, POOL
-                # **What varied in its block** (engine build C3's spec §10; XC-344): what its
-                # conditions set apart, as the block's first trial is drawn, and this trial's
-                # draws and a person's holds, for the block's end row (`_vary`).
-                self._vary(condition, drawn.number, turned)
                 # **A live edit to a value a condition sets wins** (engine spec §14.7; §17.1's
                 # order: the task's start, the run's value, the condition's or a drawn value, a
                 # live edit), and the trial still counts toward its condition; its row names each
@@ -8665,11 +9251,29 @@ class Session:
                        if name not in self._edited},
                     **taken,
                 }
+                # **Its target's places** (`task.Array.place`; the drawings' try-out revision),
+                # here between trials, on the trial's own values: a place at "any" drawn among the
+                # trial's own objects into its setting, its line naming it `PLACE`; a chosen
+                # position past the ring falling back to "any", given to what the trial shows and
+                # records of where its target was (`shown_values`) while its line keeps the
+                # position chosen.
+                placed, fell = self._place(trial, values, drawn)
+                for name, at in placed.items():
+                    values[name], sources[name] = at, PLACE
+                # **What varied in its block** (engine build C3's spec §10; XC-344): what its
+                # conditions set apart, as the block's first trial is drawn, and this trial's
+                # draws, its places and a person's holds, for the block's end row (`_vary`).
+                self._vary(condition, drawn.number, turned, frozenset(placed))
                 # **Whether a live change eased it** (engine build C3's spec §7; the PI, Q8,
                 # "Merge; fix eased trials in C3", and "No, after any change"): judged here, before
                 # it runs (`_eased`). An eased trial is left out of moving up and still counts
                 # toward moving back and toward its condition (`Scheduler.record`).
                 eased = self._eased(condition, values, sources, drawn.number)
+                # **At a chosen target position** (`task.chosen_places`; the PI, 2026-11-28, on
+                # the drawings' try-out revision's review: "Don't count them", and 2026-11-29,
+                # "Don't step it"; TRN-15): it runs and is recorded, counts toward neither moving
+                # up nor moving back (`Scheduler.record`'s `aside`) and steps no staircase.
+                aside = bool(chosen_places(task.params, values))
                 # **At its stage's hardest step** (the PI, 2026-11-07, "Hardest step reached, 80%
                 # there"): the block's staircase at its last level as the trial is drawn -- **or,
                 # while a person holds its setting, the value held nearest that level** (the PI,
@@ -8701,11 +9305,13 @@ class Session:
                 # its screen resolved once a change (`screen.Resolver`, made here, between trials, for
                 # this trial, the session's field, calibration and frame period), each frame written
                 # and the display's tick waited for. A display that fails ends the trial `FAULT`.
+                # A chosen position past its ring is shown at the index it fell to (`_place`).
+                shown_values = {**values, **fell} if fell else values
                 world = _display.Paced(
-                    make_world(trial, values, index), self.display,
+                    make_world(trial, shown_values, index), self.display,
                     Resolver(trial, self.spec.geometry, self.spec.calibration,
                              self.spec.frame_period),
-                    values=values)
+                    values=shown_values)
                 # **The trial opens in the stream at the boundary, never in a frame**
                 # (XC-155; S1 §4's between-trial surface): `TRIAL_START`, then its number
                 # (`position.trial_number`, taken as it starts (`Levels.start_trial`)) in
@@ -8753,7 +9359,7 @@ class Session:
                     trial,
                     world,
                     self.spec.frame_period,
-                    values=values,
+                    values=shown_values,
                     effects=self.rig,
                     each_frame=each_frame,
                 )
@@ -8802,15 +9408,16 @@ class Session:
                 shown = _appeared(trial, result)
                 written = len(scheduler.shortfalls)
                 counted = scheduler.record(condition.name, result.outcome, shown=shown,
-                                           eased=bool(eased), hardest=hardest)
+                                           eased=bool(eased), hardest=hardest, aside=aside)
                 # **Whether it counted on its block's staircase**, its line's `stepped` (XC-543):
                 # `None` where no staircase runs.
                 stepped = None if climb is None else False
-                if stepping and not scheduler.frozen:
+                if stepping and not scheduler.frozen and not aside:
                     # **Stepped by how the trial ended** (`task.staircase_verdict`; TSK-33),
                     # between trials, for the next: one whose value a person held moves nothing,
                     # nor a special trial, and none while training is frozen (the console settings
-                    # design's §8).
+                    # design's §8), **nor one at a chosen target position** (the PI, 2026-11-29:
+                    # "Don't step it"; TRN-15).
                     stepped = climb.step(result.outcome, shown)
                 # **What the rig suggests** under a confirmed progression (the pop-out search
                 # build): made, or withdrawn as its bar stops holding (`Scheduler.holds`),
@@ -8825,6 +9432,8 @@ class Session:
                     del self._paired[number]
                 for number in [number for number in self._specials if number not in waiting]:
                     del self._specials[number]
+                for number in [number for number in self._placed if number not in waiting]:
+                    del self._placed[number]
                 if result.outcome is None:
                     # **A warning on the changes feed** (the engine C2a plan, its science review's
                     # D4): five minutes with no outcome is a loop that failed or an animal that
@@ -8892,6 +9501,8 @@ class Session:
                     # Where each stimulus it showed was (XC-399), turned into positions as the
                     # line is written, between trials.
                     placed=result.placed,
+                    # Where a chosen position past the ring put the target (`_place`).
+                    places=fell,
                     # Each array's object windows, for each object's window in degrees (the
                     # console settings design's §5).
                     object_windows=tuple(window for window in trial.windows
@@ -8935,7 +9546,7 @@ class Session:
                     self._unresolved_said |= {(e["name"], e["unresolved"]) for e in new}
                     self._feed("warning", None, self.wall_now(), _unresolved(index, new))
                 if self.observe is not None:
-                    self.observe(condition, values, result)
+                    self.observe(condition, shown_values, result)
                 index += 1
             # **A run that ends by design closes its open block first** (spec §4):
             # `BLOCK_END`, then wl-preproc's `RUN_END` marker (4; XC-205), then the

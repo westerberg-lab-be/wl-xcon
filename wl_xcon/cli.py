@@ -40,6 +40,7 @@ from wl_xcon.photometry import SRGB, Calibration, read_calibration
 from wl_xcon.actor import Actor, Box
 from wl_xcon.task import Block, Condition, Task, Trial
 from wl_xcon.variation import expanded
+from wl_xcon.viewport import viewports as _viewports
 from wl_xcon.welfare import Deployment
 
 
@@ -1793,7 +1794,8 @@ def main(argv: list[str] | None = None) -> int:
         "note), `clear`, `drum`, `training`, `shaping`, `next_block`, `back_block`, `decline`, "
         "`hand_back`, `range`, `form`, `color`, `choice` (one of a setting's choices, by its "
         "words), `apply_many` (several settings together), "
-        "`withdraw` (a waiting change taken back) and `revert` (the run's counts, blocks, "
+        "`withdraw` (a waiting change taken back), `judge` (whether a draft would warn or be "
+        "refused, changing nothing) and `revert` (the run's counts, blocks, "
         "settings and draws), and the "
         "six only `wlx taskd` acts on, which a `wlx run` session refuses: `open` (open "
         "a session, recording the departure time and the fluid the animal has already "
@@ -2046,7 +2048,7 @@ def main(argv: list[str] | None = None) -> int:
         "settings), `stop` and `pause` (of the run), `resume`, `reward` (a manual "
         "reward, also while the animal's return is awaited), `schedule`, `cancel`, "
         "`mark`, `clear`, `drum`, `training`, `shaping`, `next_block`, `back_block`, `decline`, "
-        "`hand_back`, `range`, `form`, `color`, `choice`, `apply_many`, `withdraw` and `revert`; "
+        "`hand_back`, `range`, `form`, `color`, `choice`, `apply_many`, `withdraw`, `judge` and `revert`; "
         "see `wlx run "
         "--link-allow-remote` for the rest of what it exposes",
     )
@@ -2580,6 +2582,8 @@ def main(argv: list[str] | None = None) -> int:
                         session_kind=args.session_kind,
                         calibration=calibration,
                         rig_config=str(args.rig),
+                        # The setup's viewports, for the setting drawings' description alone.
+                        viewports=_viewports(rig, geometry),
                         # None read in direct view, whatever was given (XC-352's H4).
                         subject_settings=(
                             "" if args.subject_settings is None or args.view == "direct"

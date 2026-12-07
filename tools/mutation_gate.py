@@ -132,6 +132,7 @@ RETURNS: dict[str, str] = {
     "colordef": "None",
     "declarations": "None",
     "variation": "None",
+    "drawings": "None",
     # Build E: the display's shared-memory region (ADR-0013). Its tests need Linux and the built
     # display/ binaries, so the mutation jobs build them and set WLX_REQUIRE_DISPLAY=protocol.
     "shm": "None",
@@ -186,8 +187,12 @@ MAP_FROM = 15
 #: its seconds in a full sweep's log over the seconds that shard's map took, so a function
 #: weighs the same whichever of GitHub's runners measured it. `tools/sweep_weights.py`
 #: writes it from full sweeps' logs; refreshing it means a new dated file and this line.
+#: An `estimates.json` beside it weighs what no log timed (`load_weights`). Since
+#: 2026-12-06: sweep 47513514864, whose shard 15 hit six hours on `drawings`, a module
+#: the 2026-12-02 weights had never timed and so weighed at the median of every weight,
+#: 0.0086 map-runs, where its functions measured 0.11-0.68.
 SWEEP_WEIGHTS = (
-    ROOT / "docs" / "measurements" / "github-actions" / "2026-12-02-sweep-weights" / "weights.json"
+    ROOT / "docs" / "measurements" / "github-actions" / "2026-12-06-sweep-weights" / "weights.json"
 )
 
 
@@ -363,8 +368,22 @@ def shard_plan(
 
 def load_weights(path: Path = SWEEP_WEIGHTS) -> dict[str, float]:
     """`{"module.function": map-runs}` from `path` (`SWEEP_WEIGHTS`), refusing a weight that
-    is negative or not a finite number: either would bend every boundary after it."""
+    is negative or not a finite number: either would bend every boundary after it.
+
+    With the `estimates.json` beside `path`, if there is one: the weights a person set for
+    functions no log timed (a job cancelled before them), each with the rule it came from
+    in that folder's README. A name both measured and estimated is refused rather than one
+    silently chosen: the estimate is stale, and which one the cut used would not show."""
     weights = json.loads(path.read_text(encoding="utf-8"))["weights"]
+    beside = path.with_name("estimates.json")
+    if beside.exists():
+        estimates = json.loads(beside.read_text(encoding="utf-8"))["estimates"]
+        both = sorted(set(weights) & set(estimates))
+        if both:
+            raise SystemExit(
+                f"{beside}: {', '.join(both)} measured in {path.name} too; drop the estimate"
+            )
+        weights = {**weights, **estimates}
     for name, weight in weights.items():
         if not isinstance(weight, (int, float)) or not math.isfinite(weight) or weight < 0:
             raise SystemExit(f"{path}: {name} weighs {weight!r}, not a finite number >= 0")
@@ -644,7 +663,7 @@ def main() -> int:
             print(
                 f"  cut by time: {mine:.2f} of {sum(each.values()):.2f} map-runs of mutants "
                 f"({SWEEP_WEIGHTS.relative_to(ROOT)}); {unweighed} function(s) not in it "
-                f"weighed at their module's median"
+                f"or its estimates weighed at their module's median"
             )
         for module, names in chosen:
             print(f"    {module} ({len(names)}): {', '.join(names)}")
