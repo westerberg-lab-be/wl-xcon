@@ -9,7 +9,8 @@ and **XC-638**: a stopped service says so in the session log, and a kiosk's faul
   the box asked which session it holds, as a rig resume asks; a `restarted` row; the trial counter
   above every number any lane's `trial_starts.jsonl` holds; each lane rebuilt from its own record
   as its animal next arrives, where its record left it, owed a gap; and a warning on the feed.
-- **Doses.** Each dose is a `charged` row in the session log once it is charged, and an
+- **Doses.** Each dose is a `charged` row in the session log once it is charged -- a trial's at the
+  trial's end, never in its frames (the PI, 2026-12-07) -- and an
   `attributed` row once identity answers who drank it; a dose charged and never attributed before
   the restart is credited to its earner once, `credited_to_earner` (Review Focus 3).
 - **A staff assertion never survives a restart** (the plan's Call 9; Review Focus 4).
@@ -165,6 +166,82 @@ def _lines(lane) -> list[dict]:
     path = lane.session.directory / "trials.jsonl"
     return [json.loads(line) for line in path.read_text().splitlines()
             if json.loads(line).get("kind", "trial") == "trial"] if path.exists() else []
+
+
+def _length(cage, animal: str, trials: int) -> None:
+    """`animal`'s assignment approved again as a plain run of `trials` trials."""
+    assignment.propose(cage.subjects, animal, {"trials": trials}, _cage.STAFF, clock=cage.clock.wall)
+    assignment.approve(cage.subjects, animal, _cage.ACKNOWLEDGED, _cage.STAFF, clock=cage.clock.wall)
+
+
+def _play_out(service, animal: str, most: int = 8) -> None:
+    """`animal`'s lane turned, bound, until it stops (at most `most` passes)."""
+    lane = service.kiosk.lanes[animal]
+    for _ in range(most):
+        if lane.state != kiosk.RUNNING:
+            return
+        service.kiosk.turn(animal, kiosk.Binding(animal, "camera", None))
+
+
+def test_a_lanes_trial_count_goes_on_across_a_restart(tmp_path):
+    """The Task 12 review, I1 (its probe): ab01's assignment is three trials and two ran before the
+    crash. Its rebuilt lane runs exactly one more and stops -- three in the session, as its stop by
+    count says -- never the assignment's three again."""
+    cage, service = _opened(tmp_path)
+    _length(cage, "ab01", 3)
+    (lane,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _earn(service, "ab01")
+    assert (lane.count, lane.state) == (2, kiosk.RUNNING)
+
+    again, _ = _restarted(cage)
+    (rebuilt,) = _lanes(again, cage, "ab01")
+    assert (rebuilt.count, rebuilt.state) == (2, kiosk.RUNNING)
+    _play_out(again, "ab01")
+
+    assert (rebuilt.count, rebuilt.state) == (3, kiosk.STOPPED)
+    assert len(_lines(rebuilt)) == 3
+
+
+def test_a_lane_that_ran_its_count_before_a_restart_comes_back_stopped(tmp_path):
+    """ab01's two trials of two all ran, and the crash came before the pass that would have ended its
+    run: its rebuilt lane is stopped, no run started again, and it runs no trial."""
+    cage, service = _opened(tmp_path)
+    _length(cage, "ab01", 2)
+    (lane,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _earn(service, "ab01")
+    assert (lane.count, lane.state) == (2, kiosk.RUNNING)
+    runs = len(_runs(lane.session.directory))
+
+    again, _ = _restarted(cage)
+    (rebuilt,) = _lanes(again, cage, "ab01")
+
+    assert (rebuilt.count, rebuilt.state) == (2, kiosk.STOPPED)
+    assert len(_runs(rebuilt.session.directory)) == runs
+    assert not again.kiosk.turn("ab01", kiosk.Binding("ab01", "camera", None))
+    (reopened,) = [row for row in _rows(cage, "lane_opened", "ab01") if row["resumed"]]
+    assert reopened["state"] == kiosk.STOPPED
+
+
+def test_a_swap_before_a_restart_is_not_one_of_the_lanes_trials(tmp_path):
+    """Item 5's count across a restart: a trial of ab01's ended `animal_changed` before the crash is
+    none of its three, so after the restart it still has two to run."""
+    cage, service = _opened(tmp_path)
+    _length(cage, "ab01", 3)
+    _lanes(service, cage, *ANIMALS)
+    _earn(service, "ab01")
+    cage.asserted.enroll(True, BY)
+    cage.asserted.assert_("cd02", BY)
+    _earn(service, "ab01")
+    cage.asserted.enroll(False, BY)
+    assert service.kiosk.lanes["ab01"].count == 1
+
+    again, _ = _restarted(cage)
+    (rebuilt,) = _lanes(again, cage, "ab01")
+    _play_out(again, "ab01")
+
+    assert (rebuilt.count, rebuilt.state) == (3, kiosk.STOPPED)
 
 
 def test_a_paused_lane_stays_paused_and_a_stopped_lane_stays_stopped_after_a_restart(tmp_path):
@@ -354,6 +431,103 @@ def test_a_restart_the_box_cannot_confirm_resumes_with_a_warning(tmp_path):
 
 
 # --- doses ---------------------------------------------------------------------------------------------
+
+
+def test_a_charged_row_is_written_at_the_trials_end_never_in_its_frames(tmp_path):
+    """The Task 12 review, I2, and the PI's answer of 2026-12-07 (asked in the UI): the session log
+    is written at no frame of a trial. A dose's `charged` row is kept in storage made before the
+    trial and written at the trial's end, at its boundary, once the trial's line is written; a
+    crash inside a trial loses at most that trial's rewards' rows."""
+    cage, service = _opened(tmp_path)
+    (lane,) = _lanes(service, cage, "ab01")
+    log = service.kiosk.log
+    written = log.row
+    during: list[str] = []
+    at_charge: list[int] = []
+
+    def row(kind, at, **fields):
+        if service.kiosk.bound is not None:
+            during.append(kind)
+        if kind == "charged":
+            at_charge.append(len(_lines(lane)))
+        return written(kind, at, **fields)
+
+    log.row = row
+    _earn(service, "ab01")
+    _earn(service, "ab01")
+
+    assert during == []
+    assert [row["dose"] for row in _rows(cage, "charged")] == [1, 2]
+    assert at_charge == [1, 2]
+
+
+def test_a_charged_row_not_written_at_a_boundary_is_written_at_the_next(tmp_path):
+    """A `charged` row whose write failed at its trial's end is kept, not dropped: the next boundary
+    writes it, once."""
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, "ab01")
+    log = service.kiosk.log
+    written = log.row
+    failing = [True]
+
+    def row(kind, at, **fields):
+        if kind == "charged" and failing[0]:
+            failing[0] = False
+            raise OSError("disk full")
+        return written(kind, at, **fields)
+
+    log.row = row
+    with pytest.raises(OSError):
+        _earn(service, "ab01")
+    assert _rows(cage, "charged") == []
+
+    service.kiosk.step()
+
+    assert [row["dose"] for row in _rows(cage, "charged")] == [1]
+
+
+def test_a_charged_row_kept_by_a_failed_write_is_written_before_the_close(tmp_path):
+    """A `charged` row kept by a failed write at its trial's end is written by the End, before its
+    `closed` row, so a closed kiosk's log holds every dose it gave."""
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, "ab01")
+    log = service.kiosk.log
+    written = log.row
+    failing = [True]
+
+    def row(kind, at, **fields):
+        if kind == "charged" and failing[0]:
+            failing[0] = False
+            raise OSError("disk full")
+        return written(kind, at, **fields)
+
+    log.row = row
+    with pytest.raises(OSError):
+        _earn(service, "ab01")
+
+    _step(service, _end(returned=None))
+
+    assert service.kiosk is None
+    kinds = [row["kind"] for row in _log(cage.sessions)]
+    assert kinds.index("charged") < kinds.index("closed")
+
+
+def test_more_charges_in_a_trial_than_its_slots_are_all_written():
+    """The trial's charges are kept in slots made before it (`kiosk._Charges`); more than it holds
+    are kept too, never dropped, and written in order."""
+    rows = []
+
+    class Kiosk:
+        def _charged(self, *row):
+            rows.append(row)
+
+    charges = kiosk._Charges(2)
+    for dose in range(1, 6):
+        charges.keep(dose, None, 1, 0.05, float(dose), None)
+    charges.flush(Kiosk())
+    charges.flush(Kiosk())
+
+    assert [row[0] for row in rows] == [1, 2, 3, 4, 5]
 
 
 def test_each_dose_is_a_charged_row_then_an_attributed_row(tmp_path):

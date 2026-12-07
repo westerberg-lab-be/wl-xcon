@@ -390,9 +390,9 @@ who was seen in its `manual_reward` row. `kiosk.Kiosk.charge` and `kiosk.bind` a
 **A kiosk session after a restart** (the kiosk plan's Task 12; the PI approved the kiosk design's
 welfare item 3 on 2026-12-06, asked in the UI: "crash resume, same number, staff alert"; the design
 §5.6 and §5.9). **Built with no welfare-listed code changed**: `stranded.py`, `Service._unended`,
-`Service._close_stranded`, `Service._open` and `Service._end` are as they were, and the PI is asked
-whether the open-without-close signal, `kiosk.open_kiosks` (not listed), should move into
-`stranded.py`, as item 3 placed it. A kiosk session writes no departure, so `stranded.find` never
+`Service._close_stranded`, `Service._open` and `Service._end` are as they were, and the
+open-without-close signal is `kiosk.open_kiosks`, not listed, where it stays (the PI, 2026-12-07,
+asked in the UI), though item 3 placed it in `stranded.py`. A kiosk session writes no departure, so `stranded.find` never
 finds one; `kiosk.open_kiosks` finds each kiosk folder whose `session.jsonl` holds no `closed` row (a
 torn line passed over), and `Service` resumes the first by its first pass that finds nothing open,
 before any command (`Service._restart_kiosk`): the box is asked which session it holds, as a rig's
@@ -404,14 +404,20 @@ counter above every number in any lane's `trial_starts.jsonl`, its doses from it
 log (no lane strobes one) and warns on the console. Each lane is rebuilt from its own record as its
 animal next arrives (`Kiosk.open_lane`; `resume.read(lane=True)`, `Session.resume` with no
 departure), in the state the log left it (running, paused, stopped), its fluid never below what its
-`charged` rows hold, owing a gap that counts the restarts in its break (`Lane.restarts`; the plan's
+`charged` rows hold, **its stop by count going on** -- a plain run plays what is left of its
+assignment's trials after those its record counts (none ended `animal_changed`), and a lane that ran
+them all comes back stopped (the Task 12 review, I1); a plan's run goes on at its stage, its block
+counted afresh as from one session to the next (XC-647) -- owing a gap that counts the restarts in its break (`Lane.restarts`; the plan's
 Task 14 writes the row). **A dose charged and never attributed before the restart is credited to its
 earner once** (`credited_to_earner`, an `attributed` row by the restart), to the drinker a staff
 assertion bound at its charge if one did, a manual reward nobody earned unattributed and warned
-(Review Focus 3). Each dose is a `charged` row of `session.jsonl` written by `_Charged.reward` and
-`Kiosk.manual_reward` once `Kiosk.charge` or `Ledger.give` has returned -- so after the pump, and a
-crash between the pump and the row loses the row, which errs toward a larger shortfall -- and an
-`attributed` row once identity answers; each animal's own dose rows are the plan's Task 15's. **Held,
+(Review Focus 3). Each dose is a `charged` row of `session.jsonl`, written after the pump (the PI,
+2026-12-07, asked in the UI, in place of the plan's Call 6, "before the pump"): a manual reward's by
+`Kiosk.manual_reward` once `Ledger.give` has returned, and **a trial's at the trial's end**, never in
+its frames (the PI, the same day: the hot-path rule), kept from `_Charged.reward` in slots made before
+the trial (`kiosk._Charges`) and written by `Kiosk.turn` at its boundary, a failed write kept for the
+next. **A crash may so under-count one trial's rewards** in the log (usually one), which errs toward a
+larger shortfall, never a reward past a limit; and an `attributed` row once identity answers; each animal's own dose rows are the plan's Task 15's. **Held,
 not resumed** (`Kiosk.held`): a kiosk whose box holds another session, on a service with no camera or
 no touch panel, whose card or pump cannot be built, or whose log cannot give its group and settings
 takes no boundary, opens no lane and gives no reward; nothing else opens beside it, and its End closes

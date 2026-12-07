@@ -591,11 +591,59 @@ class _Charged:
         bound = kiosk.bound
         binding = bound if bound is not None and bound.animal == self.animal else None
         ml = kiosk.charge(binding, ref)
-        # **The dose in the session log** (`Kiosk._charged`; the plan's Task 12), once charged and
-        # given, so a restart before its drinker is known credits it to its earner.
-        lane = kiosk.lanes[binding.animal]
-        kiosk._charged(kiosk._issued_doses, binding,
-                       lane.session.welfare.bounds.ceilings[ref].value, ml, kiosk.wall())
+        # **The dose, kept for the session log** (`Kiosk._charged`; the plan's Task 12), once
+        # charged and given, so a restart before its drinker is known credits it to its earner: in a
+        # slot made before the trial (`_Charges`), this being a frame, and written at the trial's
+        # end (`Kiosk.turn`; the PI, 2026-12-07, asked in the UI).
+        dose = kiosk._issued_doses
+        kiosk._charges.keep(dose, binding,
+                            kiosk.lanes[binding.animal].session.welfare.bounds.ceilings[ref].value,
+                            ml, kiosk.wall(), kiosk._owed.get(dose, _NO_OWED)[1])
+
+
+#: A dose `Kiosk._owed` no longer holds: no earner, no drinker bound.
+_NO_OWED = (None, None)
+
+#: **The `charged` rows one trial keeps before its end** (`_Charges`), made with the kiosk; a trial
+#: paying more than this keeps the rest too, its slot made in the frame. An engineering default,
+#: unmeasured: a trial pays once, or a few times at most.
+CHARGE_SLOTS = 8
+
+
+class _Charges:
+    """**A trial's `charged` rows, kept until its end** (the Task 12 review, I2; the PI, 2026-12-07,
+    asked in the UI: write them at the end of each trial, at its boundary). The session log is a
+    file, and a trial's frames write none (the hot-path rule), so each dose given in a frame fills a
+    slot made before the trial (`keep`), and the trial's boundary writes them in order (`flush`). A
+    crash inside a trial loses that trial's rows, so the session log may under-count one trial's
+    rewards; a write that fails keeps the rows not yet written for the next boundary."""
+
+    __slots__ = ("slots", "count", "written")
+
+    def __init__(self, size: int = CHARGE_SLOTS) -> None:
+        self.slots: list[list] = [[0, None, 0, 0.0, 0.0, None] for _ in range(size)]
+        self.count = 0
+        self.written = 0
+
+    def keep(self, dose: int, binding: "Binding | None", doses: float, ml: float, at: float,
+             drinker: tuple | None) -> None:
+        """Dose `dose`, kept in the next slot: its earner's binding, doses, mL, instant and the
+        drinker a staff assertion bound at its charge."""
+        if self.count == len(self.slots):
+            self.slots.append([0, None, 0, 0.0, 0.0, None])
+        slot = self.slots[self.count]
+        slot[0], slot[1], slot[2], slot[3], slot[4], slot[5] = dose, binding, doses, ml, at, drinker
+        self.count += 1
+
+    def flush(self, kiosk: "Kiosk") -> None:
+        """Every row kept, written in order (`Kiosk._charged`), at a boundary; a write that raises
+        leaves those after it kept, and the next `flush` goes on from there."""
+        while self.written < self.count:
+            slot = self.slots[self.written]
+            kiosk._charged(slot[0], slot[1], slot[2], slot[3], slot[4], slot[5])
+            slot[1] = slot[5] = None
+            self.written += 1
+        self.count = self.written = 0
 
 
 class _Wall:
@@ -692,6 +740,8 @@ class Kiosk:
         #: the Task 1 carry), else `None`, for identity to answer (`_attribute`).
         self._issued_doses = 0
         self._owed: dict[int, tuple[tuple | None, tuple | None]] = {}
+        #: **The trial's `charged` rows, until its end** (`_Charges`), made here, before any trial.
+        self._charges = _Charges()
         self.ended = False
         #: **Why this kiosk is held, not resumed, after a restart** (`resume`; the plan's Task 12), or
         #: `None`: a held kiosk takes no boundary, opens no lane and gives no reward, and its End
@@ -877,8 +927,14 @@ class Kiosk:
             earned = self._earned_before.get(animal, 0.0)
             if earned > restoration.commanded:
                 restoration = dataclasses.replace(restoration, commanded=earned)
-            if resumed[0] == STOPPED:
-                # Stopped for the session before the restart: it stays stopped, and no run starts.
+            # **Its stop by count goes on** (the Task 12 review, I1): a plain run plays what is left
+            # of the assignment's length, the trials its record holds already counted (`_counted`:
+            # none ended `animal_changed`, item 5), and a lane that ran them all comes back stopped.
+            # A plan's run goes on at its stage, as from one session to the next (XC-647).
+            left = None if held.plan is not None else held.trials - _counted(session.directory)
+            if resumed[0] == STOPPED or (left is not None and left <= 0):
+                # Stopped for the session before the restart, or its trials all run: it stays
+                # stopped, and no run starts.
                 self._resume_session(session)(restoration)
                 stopped = _no_run()
                 lane = Lane(animal=animal, session=session, trials=stopped, state=STOPPED,
@@ -917,8 +973,10 @@ class Kiosk:
                 # Its assignment changed while the kiosk was down: it runs under it now, so its
                 # config.json says so (the controller's ruling for Tasks 9 and 14).
                 _rerecord(session.directory, _assignment.recorded(held))
-        # A plain run plays the assignment's own length (XC-639): a console setting.
-        run = RunSpec(task=str(task_path), trials=held.trials, seed=parts.seed(), values=values,
+        # A plain run plays the assignment's own length (XC-639): a console setting; after a
+        # restart, what is left of it (`left`, above).
+        length = held.trials if resumed is None or left is None else left
+        run = RunSpec(task=str(task_path), trials=length, seed=parts.seed(), values=values,
                       plan=held.plan, start_block=start_block)
         trials = session.trials(
             run, preflight_rows=_preflight.rows(checked, held.approved_by, held.acknowledged),
@@ -965,9 +1023,7 @@ class Kiosk:
         ended `animal_changed`, which counts for neither animal), its last number, and the gap it
         owes, counting the restarts in its break since its last trial (the plan's Task 12; the
         plan's Task 14 writes the row)."""
-        lines = _rows(lane.session.directory / "trials.jsonl")
-        lane.count = sum(1 for line in lines if line.get("kind", "trial") == "trial"
-                         and line.get("outcome") != Outcome.ANIMAL_CHANGED.value)
+        lane.count = _counted(lane.session.directory)
         lane.last_index = restoration.levels.trials or None
         lane.restarts = resumed[1]
         lane.break_began = self._restarted_at
@@ -992,6 +1048,8 @@ class Kiosk:
         if self.held is not None:
             # Held after a restart (`resume`): no boundary, so no lane and no trial.
             return
+        # A trial's `charged` rows that a failed write left kept (`_Charges.flush`), written first.
+        self._charges.flush(self)
         self.display.idle()
         reading = self.identity.latest()
         animal = _identity.confirmed(reading, self.settings.threshold)
@@ -1249,11 +1307,13 @@ class Kiosk:
         issued = self._issued
         self.bound = binding
         watch.arm(binding)
+        faulted = False
         try:
             lane.boundary = lane.trials.send(Turn.RUN)
         except StopIteration:
             self._stopped(lane, self.wall(), None, session.stopped_because)
         except BaseException as fault:
+            faulted = True
             self._stopped(lane, self.wall(), None, session.stopped_because
                           or f"{type(fault).__name__}: {fault}")
             raise
@@ -1268,6 +1328,14 @@ class Kiosk:
         finally:
             self.bound = None
             watch.arm(None)
+            # **The trial's `charged` rows, at its end** (`_Charges`; the PI, 2026-12-07), never in
+            # its frames. A write that fails keeps them for the next boundary; it is said unless the
+            # trial's own fault is already on its way, which it would hide.
+            try:
+                self._charges.flush(self)
+            except OSError:
+                if not faulted:
+                    raise
         return True
 
     def charge(self, binding: Binding | None, ref: str) -> float:
@@ -1356,7 +1424,7 @@ class Kiosk:
         self._owed[dose] = (None, self._asserted())
         self._words.emit(code)
         ml = self.ledger.give(dose, doses, calibration.ml_per_dose, at, self.pump, cap=cap)
-        self._charged(dose, None, doses, ml, at)
+        self._charged(dose, None, doses, ml, at, self._owed.get(dose, _NO_OWED)[1])
         self.log.row("manual_reward", at, by=_actor_map(by), dose=dose, doses=doses, ml=ml,
                      cap=cap, cap_of=cap_of, seen=seen, event_code=code)
         return ml
@@ -1400,14 +1468,15 @@ class Kiosk:
                            f"no animal's figures, for staff to assign")
 
     def _charged(self, dose: int, binding: Binding | None, doses: float, ml: float,
-                 at: float) -> None:
-        """**Dose `dose` in the session log, as charged** (the plan's Task 12, for the restart; Call
-        6): who earned it -- the trial's binding, or nobody for a manual reward -- its doses and mL,
-        its lab day, and the drinker a staff assertion bound at the charge, if one did (item 10).
-        Written once the dose is charged and given, so a restart before identity answers who drank
-        it credits it to its earner (`resume`). The rows of each animal's own record are the plan's
-        Task 15's."""
-        drinker = self._owed.get(dose, (None, None))[1]
+                 at: float, drinker: tuple | None) -> None:
+        """**Dose `dose` in the session log, as charged** (the plan's Task 12, for the restart): who
+        earned it -- the trial's binding, or nobody for a manual reward -- its doses and mL, its lab
+        day, and the drinker a staff assertion bound at the charge, if one did (item 10). Written
+        after the dose is charged and given (the PI, 2026-12-07, asked in the UI, in place of Call
+        6's "before the pump"): a manual reward's at once, a trial's at the trial's end
+        (`_Charges`), so a crash loses at most one trial's rows, never a reward given past its
+        limit; a restart before identity answers who drank one credits it to its earner (`resume`).
+        The rows of each animal's own record are the plan's Task 15's."""
         self.log.row(
             "charged", at, dose=dose, earned_by=None if binding is None else binding.animal,
             source=None if binding is None else binding.source,
@@ -1627,6 +1696,8 @@ class Kiosk:
         `assertion` row, so none outlives the session."""
         if self.ended:
             raise RuntimeError(f"kiosk session {self.session_id} has already ended")
+        # A trial's `charged` rows a failed write left kept, written before the close (`_Charges`).
+        self._charges.flush(self)
         # Every dose given is attributed before the close, identity asked a last time, and one it
         # never answered for credited to its earner, or unattributed (`_attribute`).
         self._attribute(final=True)
@@ -1667,6 +1738,14 @@ def _rerecord(directory: Path, assigned: dict) -> None:
     except BaseException:
         Path(temporary).unlink(missing_ok=True)
         raise
+
+
+def _counted(directory: Path) -> int:
+    """**The trials a lane's record counts** (`Lane.count`): its trial lines, but those ended
+    `animal_changed`, which count for neither animal (item 5)."""
+    return sum(1 for line in _rows(directory / "trials.jsonl")
+               if line.get("kind", "trial") == "trial"
+               and line.get("outcome") != Outcome.ANIMAL_CHANGED.value)
 
 
 def _no_run() -> Generator:
