@@ -33,8 +33,9 @@ a list that is wrong.
 
 **A push mutates the functions it changed, since 2026-12-07** (the PI's CI savings): under
 `--changed-only` each selected module is cut to the functions whose lines the push's diff
-touched, read with `ast` on both sides of the diff, and those its changed tests reached by the
-map (`narrow`); where that cannot be said, the whole module, as before. The branch's full
+touched, read with `ast` on both sides of the diff, and, for a changed test file, those its
+touched tests reached by the map and those the map does not list (`narrow`); where that cannot
+be said, the whole module, as before. The branch's full
 sweep before its merge, and the nightly, check the rest.
 
 **What this can miss, stated rather than implied.** Mutation coverage is a property of
@@ -718,32 +719,28 @@ def touched_functions(old: str | None, new: str, hunks: list[Hunk]) -> list[str]
     return [name for name in _load_mutate()._function_names(new) if name in names]
 
 
-def _quiet(source: str | None, line: int) -> bool:
-    """True for a line of `source` that is blank or only a comment: it changes nothing."""
-    if source is None:
-        return True
-    text = source.splitlines()[line - 1] if 0 < line <= len(source.splitlines()) else ""
-    return not text.strip() or text.strip().startswith("#")
-
-
 def touched_tests(old: str | None, new: str, hunks: list[Hunk]) -> set[str] | None:
     """The tests of a test file a change touched: the names of its top-level test functions
     and classes (pytest's default `test*` and `Test*`) whose lines it added, changed or
     removed, on either side. **`None` when the change can reach tests it does not name**: a
-    line of code outside every top-level definition (an import, a constant), or a top-level
-    definition that is no test (a helper, a fixture), changed; then the caller takes the whole
-    module, as before 2026-12-07. Blank and comment-only lines outside a definition change
-    nothing and are passed over, so the blank lines around a new test do not widen it."""
+    line inside any other top-level statement (an import, a constant, a string of test data)
+    or a top-level definition that is no test (a helper, a fixture) changed; then the caller
+    takes the whole module, as before 2026-12-07. **Asked of the parser**: each top-level
+    statement's lines are `ast`'s, from its first decorator to its `end_lineno`, and only a
+    line outside every one (a blank line or a comment between statements) is passed over, so
+    the blank lines around a new test do not widen it, and a line inside a string never
+    reads as blank or as a comment (the review's I2)."""
     found: set[str] = set()
     for source, side in ((new, "new"), (old, "old")):
         try:
             spans = _definitions(source, (*_FUNCTIONS, ast.ClassDef), top=True)
+            statements = _statements(source)
         except SyntaxError:
             return None
         for line in _lines(hunks, side):
             inside = [name for name, first, last in spans if first <= line <= last]
             if not inside:
-                if not _quiet(source, line):
+                if any(first <= line <= last for first, last in statements):
                     return None
                 continue
             for name in inside:
@@ -751,6 +748,28 @@ def touched_tests(old: str | None, new: str, hunks: list[Hunk]) -> set[str] | No
                     return None
                 found.add(name)
     return found
+
+
+def _statements(source: str | None) -> list[tuple[int, int]]:
+    """`(first line, last line)` of each top-level statement of `source`, a decorated one from
+    its first decorator; `[]` for no source. A source that does not parse raises."""
+    if source is None:
+        return []
+    return [
+        (min([node.lineno, *(d.lineno for d in getattr(node, "decorator_list", ()))]), node.end_lineno)
+        for node in ast.parse(source).body
+    ]
+
+
+def _named_in_map(suite_map, test_file: str) -> set[str]:
+    """Every name a map's node id in `test_file` carries after its file, parameters dropped:
+    the tests (and test classes) the map knows there, by the names `reached` matches."""
+    return {
+        part.split("[", 1)[0]
+        for test_id in suite_map.tests
+        if test_id.split("::", 1)[0] == test_file
+        for part in test_id.split("::")[1:]
+    }
 
 
 def reached(suite_map, module: str, test_file: str, tests: set[str]) -> set[str]:
@@ -800,11 +819,15 @@ def narrow(
     `touched_functions` names. **And those its changed tests reached**: of a changed
     `tests/test_<module>.py`, the functions of that module the map says the touched tests
     reached (`touched_tests`, `reached`), so a test weakened or deleted on a push still has
-    the functions it guarded mutated, as the module rule did before. A test the map does not
-    know (a new one) reaches nothing here: a new test can only catch more. **The whole module,
-    as before**, wherever this cannot say: no map, a test-file change it cannot pin to named
-    tests, a file git cannot diff, or source that does not parse (`mutate.py --all` then
-    refuses it, as it would have)."""
+    the functions it guarded mutated, as the module rule did before; with them, every function
+    of the module the map does not list (added since the map's tree, so a weakened test may
+    have been its only cover). A test this change adds, absent from the file before it, reaches
+    nothing here: a new test can only catch more. **The whole module, as before**, wherever
+    this cannot say: no map; a touched test the file had before this change but the map does
+    not know (added on the branch since the map's tree, by an earlier push: what it reached
+    is unknown; the review's I1); a test-file change it cannot pin to named tests; a file git
+    cannot diff; or source that does not parse (`mutate.py --all` then refuses it, as it
+    would have)."""
     plan: dict[str, list[str] | None] = {}
     why: list[str] = []
     for module in modules:
@@ -828,10 +851,24 @@ def narrow(
                 whole = f"{tests} changed and there is no map to say what its tests reach"
             else:
                 touched = touched_tests(*sides)
+                # A test the file had before this change that the map does not know was added
+                # since the map's tree -- on this branch, by an earlier push -- so what it
+                # reached is unknown, and a change to it is the whole module (review I1).
+                before = {name for name, _, _ in _definitions(sides[0], (*_FUNCTIONS, ast.ClassDef), top=True)}
+                unknown = sorted((touched or set()) & before - _named_in_map(suite_map, tests))
                 if touched is None:
                     whole = f"{tests} changed outside any test it could name"
+                elif unknown:
+                    whole = (
+                        f"{tests}: {', '.join(unknown)} changed, and the map, from before it, "
+                        f"cannot say what it reached"
+                    )
                 else:
                     names |= reached(suite_map, module, tests, touched)
+                    # And every function the map does not list: added since its tree, so a
+                    # weakened test may have been its only cover (review I1).
+                    mapped = suite_map.functions.get(f"{PACKAGE}/{module}.py", {})
+                    names |= {name for name in module_functions(module) if name not in mapped}
         listed = module_functions(module)
         if whole:
             plan[module] = None

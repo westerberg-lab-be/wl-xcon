@@ -361,12 +361,20 @@ changed. Now `narrow` (`tools/mutation_gate.py`) cuts each such module down:
   change outside every function (an import, a constant, a class attribute) names none. A deleted function is not
   there to mutate.
 - **A changed `tests/test_<module>.py`**: the functions of that module the reused map says the touched tests
-  reached. "Touched" means top-level `test*` functions and `Test*` classes whose lines changed on either side,
-  so a deleted or weakened test still has its functions mutated, as the whole-module rule did. A test the map does
-  not know (a new one) adds nothing, since a new test can only catch more.
-- **The whole module, as before**, wherever this cannot say: no readable map for a test-file change, a test-file
-  change outside any test it can name (a helper, a fixture, an import; blank and comment lines are passed over),
-  a file git cannot diff, or source that does not parse (`mutate.py --all` then refuses it, as it did).
+  reached, and every function of the module the map does not list. "Touched" means top-level `test*` functions and
+  `Test*` classes whose lines changed on either side, so a deleted or weakened test still has its functions
+  mutated, as the whole-module rule did. The functions the map does not list were added since its tree, so a
+  weakened test may have been their only cover. A test this push adds, absent from the file before it, adds
+  nothing, since a new test can only catch more.
+- **The whole module, as before**, wherever this cannot say: no readable map for a test-file change; a touched
+  test the file had before this push that the map does not know (added on the branch since the map's tree, by an
+  earlier push, so what it reached is unknown); a test-file change inside any other top-level statement (a helper,
+  a fixture, an import, test data in a string; only lines between statements, by `ast`'s spans, are passed over);
+  a file git cannot diff; or source that does not parse (`mutate.py --all` then refuses it, as it did).
+- **Amended the same day** (the whole-build review's I1 and I2). The first version treated every test the map did
+  not know as new. On a branch's second and later pushes, which diff from the previous tip against `main`'s map,
+  that let a push weaken a test added earlier in the branch with nothing mutated. It also passed over blank and
+  `#` lines by their text, so a change inside a module-level string of test data read as no change.
 - **Nothing**, with a line saying so, for a module whose change touched no function and whose changed tests reached
   none.
 

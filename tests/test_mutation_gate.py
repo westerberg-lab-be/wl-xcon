@@ -1683,6 +1683,13 @@ _TESTS_BEFORE = (
     "class TestC:\n"                   # 24
     "    def test_c(self):\n"          # 25
     "        assert mod.c()\n"         # 26
+    "\n"                               # 27
+    "\n"                               # 28
+    'EXPECTED = """\n'                 # 29: test data, not code: the review's I2
+    "line one\n"                       # 30
+    "\n"                               # 31
+    "# not a comment\n"                # 32
+    '"""\n'                            # 33
 )
 
 
@@ -1698,14 +1705,22 @@ _TESTS_BEFORE = (
         (lambda s: s.replace("    return 1\n", "    return 10\n"), None),
         (lambda s: s.replace("    return 2\n", "    return 20\n"), None),
         (lambda s: s.replace("from wl_xcon import mod\n", "from wl_xcon import mod, other\n"), None),
+        (lambda s: s.replace("line one\n\n", "line one\n"), None),
+        (lambda s: s.replace("# not a comment", "# changed"), None),
+        (lambda s: s.replace("\n\nEXPECTED", "\n\n\nEXPECTED"), set()),
     ],
     ids=["a-test-body", "a-parametrize", "a-test-class", "a-deleted-test", "a-new-test",
-         "a-comment-between", "a-helper", "a-fixture", "an-import"],
+         "a-comment-between", "a-helper", "a-fixture", "an-import",
+         "a-blank-line-inside-a-string", "a-comment-like-line-inside-a-string",
+         "a-blank-line-between-statements"],
 )
 def test_a_test_file_change_names_its_tests_or_says_it_cannot(tmp_path, edit, expected):
     """`touched_tests`: the top-level tests whose lines changed on either side, a deleted
     one by its old name; `None` (the whole module, as before) when code outside every test
-    changed, a helper, a fixture or an import, which can reach tests it does not name."""
+    changed, a helper, a fixture, an import or test data, which can reach tests it does not
+    name. A line inside a string is the string's, never a blank line or a comment: the
+    parser says where each statement runs (the review's I2); only a line between statements
+    is passed over."""
     after = edit(_TESTS_BEFORE)
     assert after != _TESTS_BEFORE
     assert gate.touched_tests(_TESTS_BEFORE, after, _hunks(_TESTS_BEFORE, after, tmp_path)) == expected
@@ -1767,6 +1782,7 @@ def _push_repo(tmp_path, monkeypatch) -> dict:
             (repo / name).write_text(text)
         git("add", "-A")
         git("commit", "-qm", "push")
+        return git("rev-parse", "HEAD")
 
     return {"push": push, "map": path, "repo": repo,
             "mod": (repo / gate.PACKAGE / "mod.py").read_text()}
@@ -1895,3 +1911,46 @@ def test_without_changed_only_a_changed_module_is_still_swept_whole(tmp_path, mo
     out = capsys.readouterr().out
     assert "function(s) --" not in out, out
     assert "map: would build" not in out and "no map: 4 function(s)" in out, out
+
+
+def test_a_later_push_changing_a_test_the_map_does_not_know_mutates_the_whole_module(
+    tmp_path, monkeypatch
+):
+    """The review's I1. A branch's first push adds `test_new`; its second, diffed from the
+    first's tip as a push is, weakens it. `main`'s map has never seen `test_new`, so what it
+    reached is unknown: the whole module, never `nothing`."""
+    env = _push_repo(tmp_path, monkeypatch)
+    added = _TESTS_BEFORE + "\n\ndef test_new():\n    assert mod.c() == 3\n"
+    first = env["push"]({"tests/test_mod.py": added})
+    env["push"]({"tests/test_mod.py": added.replace("assert mod.c() == 3", "assert mod.c()")})
+
+    plan, why = _narrowed(env, base=first)
+
+    assert plan == {"mod": None}, why
+    assert "test_new changed, and the map, from before it, cannot say what it reached" in why[0], why
+
+
+def test_a_test_new_in_this_push_alone_still_adds_nothing(tmp_path, monkeypatch):
+    """The other side of I1: a test absent from the file before this push is new, and a new
+    test can only catch more, so it widens nothing."""
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({"tests/test_mod.py": _TESTS_BEFORE + "\n\ndef test_new():\n    assert mod.c()\n"})
+
+    plan, why = _narrowed(env)
+
+    assert plan == {}, why
+
+
+def test_a_changed_test_file_also_mutates_every_function_the_map_does_not_list(
+    tmp_path, monkeypatch
+):
+    """The review's I1, its second case. A first push adds `fresh` to the module; a second
+    weakens `test_a`. The map is `main`'s, where `fresh` does not exist, so its reach says
+    nothing of `fresh`: it is mutated beside `a`, which `test_a` reached."""
+    env = _push_repo(tmp_path, monkeypatch)
+    first = env["push"]({"wl_xcon/mod.py": env["mod"] + "\n\ndef fresh():\n    return 9\n"})
+    env["push"]({"tests/test_mod.py": _TESTS_BEFORE.replace("assert mod.a() == 1", "assert mod.a()")})
+
+    plan, why = _narrowed(env, base=first)
+
+    assert plan == {"mod": ["a", "fresh"]}, why
