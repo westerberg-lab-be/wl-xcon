@@ -16,7 +16,8 @@ and **XC-638**: a stopped service says so in the session log, and a kiosk's faul
 - **A staff assertion never survives a restart** (the plan's Call 9; Review Focus 4).
 - **Held, not resumed**: a kiosk whose box holds another session, or on a service with no camera
   or panel, or whose log cannot be read, takes no trial and nothing else opens; its End closes it.
-- **Its End** closes it without a return, as any kiosk's does.
+- **Its End** closes it without a return, as any kiosk's does. An End refused after its lanes' runs
+  ended leaves them stopped across a restart, never reopened at their plan's first stage.
 - **XC-638.** `shutdown` writes a `service_stopped` row and leaves the kiosk open, so the next start
   resumes it; a fault out of a kiosk's boundary is said on the console and in the log, never the
   service's end; and an End whose `closed` row cannot be written is refused, the kiosk still open.
@@ -1383,3 +1384,46 @@ def test_a_kiosk_ended_leaves_a_stopped_lanes_run_as_it_ended(tmp_path):
     assert lane.session.stopped_because == f"stopped by {BY}"
     (end,) = _ends(lane.session.directory)
     assert end["stopped_because"] == f"stopped by {BY}"
+
+
+def test_a_lane_whose_kiosk_end_was_refused_stays_stopped_across_a_restart(tmp_path):
+    """The reviewer's finding on the pending-End mark (`Kiosk.ending`, memory only): an End refused
+    after every lane's end row is written -- its `closed` row cannot be -- has ended ab01's run,
+    three of Long's five played, its end row saying the kiosk session was ended. `wlx taskd` then
+    stops and starts again, the mark gone with the process. ab01 is seen at the screen again: its
+    lane is rebuilt stopped, as the End left it, never reopened at its plan's start stage -- no run
+    starts, no trial runs, and its record's stage stays where the End left it."""
+    cage = _cage.Cage(tmp_path / "cage", [_cage.Animal(animal) for animal in ANIMALS],
+                      [_cage.arrive(1_000.0, "ab01")])
+    _counted_plan(tmp_path, cage)
+    service = _service(cage)
+    service.identity = cage.asserted
+    _step(service, _kiosk_open())
+    _scripted(service, {animal: "target" for animal in ANIMALS})
+    (lane,) = _lanes(service, cage, "ab01")
+    for _ in range(3):
+        _earn(service, "ab01")
+    directory = lane.session.directory
+    del lane
+    _unwritable(service, "closed")
+    refused = _refused(_step(service, _end(returned=None)))
+    assert refused and service.kiosk is not None, refused
+    (end,) = _ends(directory)
+    assert end["stopped_because"] == f"the kiosk session was ended by {BY}"
+    runs = (directory / "runs.jsonl").read_text()
+    lines = (directory / "trials.jsonl").read_text()
+    _interrupted(service)
+
+    again, _ = _restarted(cage)
+    cage.clock.advance(max(0.0, 1_001.0 - cage.clock()))
+    for _ in range(3):
+        _step(again)
+
+    rebuilt = again.kiosk.lanes["ab01"]
+    assert rebuilt.state == kiosk.STOPPED
+    assert (directory / "runs.jsonl").read_text() == runs
+    assert (directory / "trials.jsonl").read_text() == lines
+    assert [line["block"] for line in _lines(rebuilt)] == ["Long"] * 3
+    (opened,) = [row for row in _rows(cage, "lane_opened") if row["animal"] == "ab01"
+                 and row["resumed"]]
+    assert opened["state"] == kiosk.STOPPED

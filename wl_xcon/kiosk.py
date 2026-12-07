@@ -128,7 +128,7 @@ from wl_xcon.actor import to_map as _actor_map
 from wl_xcon.animals import is_id
 from wl_xcon.assignment import KIOSK_DIRNAME
 from wl_xcon.cli import _load_bounds, _load_task
-from wl_xcon.record import TRIAL_STARTS, XCON_DIRNAME, _local
+from wl_xcon.record import RUNS, TRIAL_STARTS, XCON_DIRNAME, _local
 from wl_xcon.run import Interrupted, longest_trial_frames
 from wl_xcon.task import Outcome
 from wl_xcon.taskd import INTERRUPTED, MANUAL_REWARD_ENTRY, RunSpec, Session, Turn, carry_dropped
@@ -164,6 +164,10 @@ MILLILITERS = "mL"
 #: **A lane's states** (`Lane.state`; the plan's Task 9): trials run, none run until it is resumed,
 #: or none run again this session.
 RUNNING, PAUSED, STOPPED = "running", "paused", "stopped"
+#: **How a lane's run ended by its kiosk session's End begins its end row's `stopped_because`**
+#: (`Kiosk.end`), the End's actor following. A restart reads it back (`_restore`, `_ended_by_end`):
+#: an End refused after it, its `closed` row unwritten, has still ended that lane for the session.
+ENDED_BY_END = "the kiosk session was ended by "
 #: **Who received a dose** (`received`; the PI's item 6 as he changed it, 2026-12-06): the animal
 #: seen drinking it, or nobody it can be charged to (`welfare`'s bases).
 SEEN_DRINKING, UNATTRIBUTED = _welfare.SEEN_DRINKING, _welfare.UNATTRIBUTED
@@ -1065,6 +1069,15 @@ class Kiosk:
         lane.restarts = resumed[1]
         lane.break_began = self._restarted_at
 
+    def _ended_by_end(self, animal: str) -> bool:
+        """**Whether `animal`'s lane's last run was ended by this session's End** (`ENDED_BY_END`):
+        its record's last end row says so. An End sent again after the restart closes the session
+        as any End does."""
+        ends = [row for row in _rows(self.root / self.session_id / animal / XCON_DIRNAME / RUNS)
+                if row.get("event") == "end"]
+        because = ends[-1].get("stopped_because") if ends else None
+        return isinstance(because, str) and because.startswith(ENDED_BY_END)
+
     def next_index(self) -> int:
         """**The next trial's number**: one counter for the whole session, from 1 (§5.7)."""
         self._issued += 1
@@ -1684,6 +1697,13 @@ class Kiosk:
             ledger.attributed(_welfare.Attribution(
                 row["dose"], row["earned_by"], row["received_by"], row["basis"],
                 row["identity_source"], _actor_read(row["asserted_by"])))
+        # **A lane whose run an End ended stays stopped** (the reviewer, 2026-12-07): the End was
+        # refused after its lanes' end rows were written, and its pending mark (`ending`) died with
+        # the process; its animal, seen again, gets no run at its plan's first stage, as a lane
+        # stopped by staff.
+        for animal, held in lanes.items():
+            if self._ended_by_end(animal):
+                held[0] = STOPPED
         self._resumed = {animal: (state, restarts + 1) for animal, (state, restarts) in lanes.items()}
         self.log.row("restarted", at, by=_actor_map(RESTART), held=self.held, torn=torn,
                      issued=self._issued, doses=self._issued_doses,
@@ -1777,7 +1797,9 @@ class Kiosk:
         `closed` row, and sent again the End goes on from there. Every lane's run is ended before
         one lane's failed end row is raised (the Task 12 re-review 3, N1), as `stopped` does, so a
         refused End leaves no lane half-way: each run has ended, the failed one's without its end
-        row, which reads back as stopped with its process (`parked` says which still run)."""
+        row, which reads back as stopped with its process (`parked` says which still run). **A
+        restart before the End is sent again keeps each lane it ended stopped** (`_ended_by_end`),
+        never reopened at its plan's first stage when its animal is seen."""
         if self.ended:
             raise RuntimeError(f"kiosk session {self.session_id} has already ended")
         # Pending from here until `closed` is written: no lane opens meanwhile (`_lane`).
@@ -1789,8 +1811,7 @@ class Kiosk:
         unwritten = None
         for lane in self.lanes.values():
             try:
-                lane.session.close_run(lane.trials, f"the kiosk session was ended by {by}",
-                                       "operator")
+                lane.session.close_run(lane.trials, f"{ENDED_BY_END}{by}", "operator")
             except OSError as error:
                 unwritten = unwritten or error
         if unwritten is not None:
@@ -1901,8 +1922,9 @@ def _doses(bounds, bounds_path: Path) -> dict:
     return rewards
 
 
-__all__ = ["Binding", "CALIBRATION_FIELDS", "DOSES", "DOSE_CALIBRATION", "DoseCalibration", "FACES",
-           "Inbox", "KINDS", "KIOSK", "LAB_ZONE", "Kiosk", "Lane", "LaneParts", "ManualRefused",
+__all__ = ["Binding", "CALIBRATION_FIELDS", "DOSES", "DOSE_CALIBRATION", "DoseCalibration",
+           "ENDED_BY_END", "FACES", "Inbox", "KINDS", "KIOSK", "LAB_ZONE", "Kiosk", "Lane",
+           "LaneParts", "ManualRefused",
            "NO_WORLD", "PAUSED", "RESTART",
            "REVOLUTIONS", "RUNNING", "SEEN_DRINKING", "SESSION_LOG", "STOPPED", "SessionLog",
            "Settings", "UNATTRIBUTED", "UNCALIBRATED", "Unbound", "Uncalibrated", "Watch", "bind",
