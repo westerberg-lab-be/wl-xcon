@@ -924,9 +924,11 @@ class Pointing(Tracked):
         self._onscreen = 0
         #: Whether the button has been seen up since the state began (`Touched`'s edge, as
         #: `touch.World` keeps it: the PI, 2026-12-07, a resting finger must lift and touch again),
-        #: followed only in a trial that waits on a touch (`_touches`).
+        #: followed only in a trial that waits on a touch (`_touches`), as a guard or as the start
+        #: of a wait (`After(since=Touched(...))`).
         self._lifted = True
         self._touches = any(isinstance(edge.guard, Touched)
+                            or isinstance(getattr(edge.guard, "since", None), Touched)
                             for state in trial.states for edge in state.go)
 
     def display(self, visible, frame: int) -> None:
@@ -941,8 +943,15 @@ class Pointing(Tracked):
         else:
             self.pace.wait(frame)
         Tracked.display(self, visible, frame)
-        if self._touches and not self.source.button:
-            self._lifted = True
+        if self._touches:
+            if frame == 1:
+                # The start state's `began` ran before this, the trial's first poll, on the report
+                # in hand -- the last trial's, since nothing between trials takes a newer one in --
+                # so the button is judged again here: held now, it was down before the dot
+                # appeared, and must lift and press again (the Task 13b review, I1).
+                self._lifted = not self.source.button
+            elif not self.source.button:
+                self._lifted = True
         self._frame = frame
         changed = self._changed(visible)
         if changed:

@@ -36,7 +36,7 @@ from _builds import built_on, builds_of
 from test_kiosk_open import _block, _kiosk_open, _service
 from test_run import _A_TRANSITION
 from test_service import _step
-from wl_xcon import assignment, preflight, run, touch
+from wl_xcon import assignment, pointer, preflight, run, touch
 from wl_xcon.cli import _load_task
 from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.photometry import Gray
@@ -159,7 +159,8 @@ def test_a_resting_finger_must_lift_and_touch_again_to_start():
 def test_the_demo_mouse_holds_the_edge_as_the_panel_does():
     """**`wlx demo TASK` of a touch task** (`pointer.Pointing`, the button its finger): the button
     already down on the pad as the state begins touches nothing, through 10 frames held there;
-    let go and pressed again, it touches. A button pressed after the state began touches at once."""
+    let go and pressed again, it touches. A button pressed after the state began touches at once.
+    Nothing reads the reports before the trial (no `source.look()`), as in `wlx demo TASK`."""
     from test_pointer import T0, _drive, _rig, _world, frame_at
 
     trial = Trial(start="s", windows=[Window("pad", at=(5.0, 0.0), radius=2.0, on="d")],
@@ -172,7 +173,6 @@ def test_the_demo_mouse_holds_the_edge_as_the_panel_does():
     for case, buttons in script.items():
         clock, page, source, pace = _rig()
         page.pointer(T0 - 0.5, 5.0, 0.0, button=buttons[0])
-        source.look()
         for frame, button in enumerate(buttons, 1):
             page.pointer(frame_at(T0, frame), 5.0, 0.0, button=button)
         world = _world(trial, source, pace)
@@ -180,6 +180,65 @@ def test_the_demo_mouse_holds_the_edge_as_the_panel_does():
                           _drive(world, len(buttons), guards=(Touched("pad"),))]
     assert answered["resting"] == [False] * 12 + [True] * 3
     assert answered["pressed"] == [False] * 2 + [True] * 3
+
+
+@pytest.mark.parametrize("gap", ["held", "lifted and pressed again", "never pressed"])
+def test_a_button_pressed_between_demo_trials_must_lift_and_press_again(gap):
+    """**The Task 13b review's I1, through the path `wlx demo TASK` runs** (`pointer.worlds`, one
+    trial after another, nothing reading the reports between them): a trial of the fixture ends
+    with the button up, its last report the one in hand; in the gap before the next, the button is
+    pressed on the center and held as the dot appears. That press began before the dot: the next
+    trial waits for a new one and ends `no_fixation` (the PI, 2026-12-07: a finger resting "must
+    lift and touch again"). Let go after the dot appears and pressed again, it starts the trial.
+    Never pressed, `no_fixation` as well."""
+    from test_pointer import FRAME, _rig, frame_at
+
+    values = {**STARTS, "fix_acquisition": 1.0}
+    clock, page, source, pace = _rig(noise_deg=0.0)
+    made = pointer.worlds(source, pace=pace)
+    t0 = clock.t
+    for frame in range(1, round(1.1 / FRAME)):
+        page.pointer(frame_at(t0, frame), 0.0, 0.0, button=False)
+    first = run_trial(TRIAL, made(TRIAL, values, 0), FRAME, values=values, effects=Recorded())
+    assert first.outcome is Outcome.NO_FIXATION and not source.button
+
+    gap_at = clock.t + 0.2
+    clock.t = gap_at + 0.3
+    t1 = clock.t
+    pressed = {"held": lambda t: True, "never pressed": lambda t: False,
+               "lifted and pressed again": lambda t: not 0.3 <= t < 0.4}[gap]
+    page.pointer(gap_at, 0.0, 0.0, button=gap != "never pressed")
+    for frame in range(1, round(1.1 / FRAME)):
+        page.pointer(frame_at(t1, frame), 0.0, 0.0, button=pressed(frame * FRAME))
+    second = run_trial(TRIAL, made(TRIAL, values, 1), FRAME, values=values, effects=Recorded())
+
+    if gap == "lifted and pressed again":
+        assert second.visited[:2] == ("await_touch", "hold_fix"), second
+    else:
+        assert (second.outcome, second.visited) == (Outcome.NO_FIXATION, ("await_touch",)), second
+
+
+def test_a_wait_begun_by_a_touch_holds_the_demo_mouse_to_the_edge():
+    """The Task 13b review's M3: a task whose only `Touched` starts a wait
+    (`After(seconds, since=Touched(window))`) holds the demo mouse to the edge too: a button resting
+    on the pad from before the trial never starts the wait, which ends `no_response` at the
+    state's own bound; pressed after the state began, the wait runs and ends `correct`."""
+    from test_pointer import FRAME, T0, _rig, _world, frame_at
+
+    trial = Trial(start="s", windows=[Window("pad", at=(5.0, 0.0), radius=2.0, on="d")],
+                  states=[State("s", enter=[Show(Stimulus("d", at=(5.0, 0.0)))],
+                                go=[On(After(0.1, since=Touched("pad")), Outcome.CORRECT),
+                                    On(After(0.5), Outcome.NO_RESPONSE)])])
+    ended = {}
+    for case in ("resting", "pressed"):
+        clock, page, source, pace = _rig(noise_deg=0.0)
+        page.pointer(T0 - 0.5, 5.0, 0.0, button=case == "resting")
+        for frame in range(1, round(0.7 / FRAME)):
+            page.pointer(frame_at(T0, frame), 5.0, 0.0,
+                         button=case == "resting" or frame * FRAME >= 0.1)
+        ended[case] = run_trial(trial, _world(trial, source, pace), FRAME,
+                                effects=Recorded()).outcome
+    assert ended == {"resting": Outcome.NO_RESPONSE, "pressed": Outcome.CORRECT}
 
 
 def test_the_demo_mouse_plays_the_fixture_through_its_holds():
@@ -365,6 +424,9 @@ def test_a_fixation_dot_smaller_than_the_finger_warns():
     assert warned.code == preflight.DOT_UNDER_FINGER and not warned.blocking
     assert warned.is_warning and warned.accepted_in == SESSION_KINDS
     assert "'fix'" in warned.detail and "9.9 mm" in warned.detail and "15 mm" in warned.detail
+    assert "a placeholder, not measured" in warned.detail, "the start value is labeled (M1)"
+    (measured,) = preflight.finger(TASK, {**STARTS, "fix_size": 1.0}, distance, 16.0)
+    assert "placeholder" not in measured.detail
     assert touch.width_mm(0.0, 0.0, 1.0, distance) == pytest.approx(
         2 * distance * math.tan(math.radians(0.5)) * 10.0)
 
@@ -435,6 +497,9 @@ def test_a_real_kiosk_opened_with_a_finger_width_takes_it_and_warns_by_it(tmp_pa
     service = _service(cage)
     _step(service, received)
     assert service.kiosk is not None and service.kiosk.settings.finger_mm == 31.0
+    opened = json.loads((cage.sessions / service.kiosk.session_id / "kiosk" / "session.jsonl")
+                        .read_text().splitlines()[0])
+    assert opened["settings"]["finger_mm"] == 31.0 and opened["finger_mm_placeholder"] is False
     assert preflight.DOT_UNDER_FINGER in _lane_warnings(tmp_path / "lane", None, 31.0)
 
     bare = msgpack.unpackb(link._encode_command(_kiosk_open()), raw=False)

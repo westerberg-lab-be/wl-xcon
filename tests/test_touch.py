@@ -169,8 +169,9 @@ def test_the_pointer_and_the_panel_agree_on_a_shared_table_of_points():
     """**The demo pointer and `touch.World` give the same answer** (§5.4, "`Simulated` and the demo
     pointer answer the same guard") for 20 points around a window's edge, 0.05° of true visual
     angle inside it and outside it in turn, each a pixel of the panel (about 0.02° here): the
-    pointer is put at that pixel's center in degrees, its button down, and the panel touched at
-    the pixel. Half are inside, so agreeing is not both answering no. The window is 20° out, where
+    pointer is put at that pixel's center in degrees, its button pressed once the trial began,
+    and the panel touched at the pixel. Half are inside, so agreeing is not both answering no. The
+    window is 20° out, where
     a per-axis distance would make it 6% shorter than it is tall (`gaze.Tracked.in_window`), far
     more than the margin."""
     cx, cy, radius = 20.0, 4.0, 2.0
@@ -191,8 +192,10 @@ def test_the_pointer_and_the_panel_agree_on_a_shared_table_of_points():
         source = pointer.Source(page.receive, seed=1, noise_deg=0.0)
         pace = pointer.Pace(FRAME, clock=wall, sleep=wall.sleep)
         x_deg, y_deg = _deg(x_px, y_px)
+        # Up on the trial's first frame and pressed on its second: a press begun after the state
+        # began, as a touch must be (`Touched`'s edge; the Task 13b review, I1).
         for frame in range(1, 4):
-            page.pointer(frame_at(T0, frame), x_deg, y_deg, button=True)
+            page.pointer(frame_at(T0, frame), x_deg, y_deg, button=frame > 1)
         demo = pointer.worlds(source, pace=pace)(trial, {}, 0)
         demo.began("s", 1)
         for frame in range(1, 4):

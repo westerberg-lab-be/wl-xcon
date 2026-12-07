@@ -812,7 +812,7 @@ def finger(task: Task | None, values: dict, distance_cm: float, finger_mm: float
     from wl_xcon.findings import SESSION_KINDS
     from wl_xcon.task import (Disc, HoldTouch, P, Show, Square, Update, Window, _value,
                               actions_of, position_of, size_at)
-    from wl_xcon.touch import width_mm
+    from wl_xcon.touch import FINGER_MM, width_mm
 
     if task is None:
         return []
@@ -844,7 +844,9 @@ def finger(task: Task | None, values: dict, distance_cm: float, finger_mm: float
             warning = Finding(DOT_UNDER_FINGER, _link.cut(
                 f"the dot {name!r} is {wide:.1f} mm across on the panel at ({x_deg:g}°, "
                 f"{y_deg:g}°), {size:g}° wide, which is not wider than a finger "
-                f"({finger_mm:g} mm, the kiosk's finger_mm); a finger resting on it can hide "
+                f"({finger_mm:g} mm, the kiosk's finger_mm"
+                f"{', its start value: a placeholder, not measured' if finger_mm == FINGER_MM else ''}"
+                f"); a finger resting on it can hide "
                 f"it, so the animal may not see it dim at go. Draw it larger, or set finger_mm "
                 f"to the lab's measured finger width", _link.NOTE_LIMIT),
                 blocking=False, accepted_in=SESSION_KINDS)

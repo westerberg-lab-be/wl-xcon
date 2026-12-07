@@ -569,11 +569,19 @@ swaps; assignments with approval, pre-flight and history), lab colors from `~/Gi
 floor_ml, trials, percent_correct, task, stage, state, last_seen)`; `AtKiosk(animal, confidence, source, asserted_by,
 image_at)`; the camera image at a low rate from `Identity.frame()` outside the trial loop. The kiosk's open sets
 each setting its block carries (`link.KioskOpen`: threshold, grace, frames, frame bytes, and since XC-643 the manual
-press's doses, `manual_doses`, a whole number from 1, three to start), each a box in the console's settings-box pattern.
+press's doses, `manual_doses`, a whole number from 1, three to start; and since Task 13b the finger's width on the
+panel, `finger_mm`, in mm above 0), each a box in the console's settings-box pattern. **`finger_mm`'s box** has help
+text saying its 15 mm start (`touch.FINGER_MM`) is a placeholder no one measured, that the lab should measure its
+animals' fingertip contact width on the panel and set it, and that it feeds only the `dot-under-finger` warning (the
+PI, 2026-12-07; decisions.md TSK-81). **Each lane's run warnings are in the page's warnings list** (the Task 13b
+review, I2): every warning a lane's run accepted at its start (its `warnings.jsonl`, `preflight.WARNINGS`' row),
+named by animal, `dot-under-finger` among them, in plain words as the one-animal console's warnings list says its own.
 
 **Tests:** `test_the_page_shows_who_is_at_the_kiosk_with_confidence_and_image`; `test_one_row_per_animal_with_its_water_trials_task_and_state`;
 `test_unknown_faces_and_swaps_are_counted_and_listed_with_frames`; `test_an_assignment_is_edited_approved_and_its_history_shown`;
 `test_pause_and_stop_act_on_one_animal`; `test_the_roster_is_set_at_the_start_empty_by_default`;
+`test_each_lanes_run_warnings_are_in_the_warnings_list_dot_under_finger_among_them`;
+`test_the_finger_width_box_says_its_start_is_an_unmeasured_placeholder`;
 `test_no_text_overlaps_or_is_cut_at_1024_1280_1440`.
 
 **Commit:** `Add the kiosk's console page`.

@@ -779,7 +779,11 @@ class Kiosk:
     def open(self, by: Actor, *, session_kind: str, accepted: tuple = (),
              demo: bool = False) -> None:
         """**Make `<sid>/kiosk/` and write `opened`**: who opened it, the cage, the group, its
-        enrolled animals and roster, its settings, what it is for, and the warnings accepted; and
+        enrolled animals and roster, its settings, what it is for, and the warnings accepted;
+        **`finger_mm_placeholder`**, whether its finger width is the start value
+        (`touch.FINGER_MM`), a placeholder no one measured (the Task 13b review, M1), so a reader of
+        `settings` does not take its 15 mm for a measured finger -- a width set to the same number
+        reads as the placeholder too, the open carrying no word of a measurement; and
         **`demo` true, for a demo kiosk alone** (`wlx demo --kiosk`; the kiosk plan's Task 13), as a
         demo session's `config.json` carries `demo` and no other session's does. The folder must be
         new (`FileExistsError` otherwise), so a kiosk never writes into another session's."""
@@ -789,6 +793,7 @@ class Kiosk:
         self.log.row("opened", self.wall(), by=_actor_map(by), cage=group.cage,
                      group=group.group, enrolled=sorted(group.enrolled),
                      roster=sorted(group.roster), settings=asdict(self.settings),
+                     finger_mm_placeholder=self.settings.finger_mm == _touch.FINGER_MM,
                      session_kind=session_kind,
                      accepted=[list(pair) for pair in accepted],
                      **({"demo": True} if demo else {}))
