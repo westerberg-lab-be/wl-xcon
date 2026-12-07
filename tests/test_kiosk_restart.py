@@ -265,25 +265,162 @@ def test_a_paused_lane_stays_paused_and_a_stopped_lane_stays_stopped_after_a_res
     assert not again.kiosk.turn("cd02", kiosk.Binding("cd02", "camera", None))
 
 
-def test_a_lane_whose_assignment_changed_while_the_kiosk_was_down_runs_the_new_one(tmp_path):
-    """ab01's assignment was edited and approved again while `wlx taskd` was down: its rebuilt lane
-    resumes its own record -- its numbers and fluid -- and runs the assignment as it now stands,
-    its `config.json` recording that version, so its next kiosk session carries on from it."""
+def test_a_rebuilt_lane_keeps_the_assignment_it_was_running(tmp_path):
+    """The PI, 2026-12-07, asked in the UI: "a rebuilt lane keeps the assignment it was running".
+    ab01's lane runs three trials of its assignment and ran two; an edit made for its next session
+    -- six trials -- is approved before the crash. Its rebuilt lane runs the version it was running,
+    its `config.json` unchanged: one trial more, never four; the edit is its next session's."""
+    cage, service = _opened(tmp_path)
+    _length(cage, "ab01", 3)
+    (lane,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _earn(service, "ab01")
+    running = lane.assigned
+    _length(cage, "ab01", 6)
+    assert assignment.load(cage.subjects, "ab01").version != running["version"]
+
+    again, _ = _restarted(cage)
+    (rebuilt,) = _lanes(again, cage, "ab01")
+    _play_out(again, "ab01")
+
+    assert rebuilt.assigned == running
+    config = json.loads((rebuilt.session.directory / "config.json").read_text())
+    assert config[assignment.CONFIG_KEY] == running
+    assert (rebuilt.count, rebuilt.state, len(_lines(rebuilt))) == (3, kiosk.STOPPED, 3)
+
+
+def test_a_lane_whose_assignment_awaits_approval_is_rebuilt_on_the_one_it_was_running(tmp_path):
+    """An edit proposed for ab01's next session leaves its assignment unapproved; a crash then does
+    not keep its lane closed for the rest of the session: it is rebuilt on the version it was
+    running, which was approved."""
     cage, service = _opened(tmp_path)
     (lane,) = _lanes(service, cage, "ab01")
     _earn(service, "ab01")
-    was = assignment.load(cage.subjects, "ab01").version
-    assignment.propose(cage.subjects, "ab01", {"trials": 7}, _cage.STAFF, clock=cage.clock.wall)
-    now = assignment.approve(cage.subjects, "ab01", _cage.ACKNOWLEDGED, _cage.STAFF,
-                             clock=cage.clock.wall)
-    assert now.version != was
+    running = lane.assigned
+    assignment.propose(cage.subjects, "ab01", {"trials": 9}, _cage.STAFF, clock=cage.clock.wall)
+    assert not assignment.load(cage.subjects, "ab01").approved
 
     again, _ = _restarted(cage)
     (rebuilt,) = _lanes(again, cage, "ab01")
 
-    config = json.loads((rebuilt.session.directory / "config.json").read_text())
-    assert config[assignment.CONFIG_KEY]["version"] == now.version
-    assert rebuilt.assigned["version"] == now.version and rebuilt.count == 1
+    assert rebuilt.assigned == running and rebuilt.state == kiosk.RUNNING
+
+
+#: A plan of two stages in order: Long, of five trials, then Next, of one.
+COUNTED_PLAN = "counted_plan.py"
+COUNTED_SOURCE = (
+    "\n\nimport dataclasses as _dataclasses\n"
+    "from wl_xcon.scheduler import EVERY_TRIAL\n"
+    "from wl_xcon.task import Block, Condition, Plan\n"
+    "TASK = _dataclasses.replace(TASK, plans={'p': Plan([\n"
+    "    Block('Long', [Condition('c', {}, target=1)], counting=EVERY_TRIAL, trials=5),\n"
+    "    Block('Next', [Condition('c', {}, target=1)], counting=EVERY_TRIAL),\n"
+    "])})\n"
+)
+
+
+def _counted_plan(tmp_path, cage) -> None:
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    (tasks / COUNTED_PLAN).write_text((_cage.FIXTURES / _cage.TASK).read_text() + COUNTED_SOURCE)
+    cage.tasks = tasks
+    assignment.propose(cage.subjects, "ab01", {"task": COUNTED_PLAN, "plan": "p"}, _cage.STAFF,
+                       clock=cage.clock.wall)
+    assignment.approve(cage.subjects, "ab01", _cage.ACKNOWLEDGED, _cage.STAFF, clock=cage.clock.wall)
+
+
+def test_a_plans_block_count_carries_across_a_restart(tmp_path):
+    """The PI, 2026-12-07, asked in the UI: "40 trials done before the crash leaves 60 after"
+    (closes XC-647). ab01's stage Long is five trials; three ran before the crash. Its rebuilt lane goes on
+    in Long for two more, then Next -- five in Long in all, never three and five."""
+    cage = _cage.Cage(tmp_path / "cage", [_cage.Animal(animal) for animal in ANIMALS], [])
+    _counted_plan(tmp_path, cage)
+    service = _service(cage)
+    service.identity = cage.asserted
+    _step(service, _kiosk_open())
+    _scripted(service, {animal: "target" for animal in ANIMALS})
+    (lane,) = _lanes(service, cage, "ab01")
+    for _ in range(3):
+        _earn(service, "ab01")
+    assert [line["block"] for line in _lines(lane)] == ["Long"] * 3
+
+    again, _ = _restarted(cage)
+    (rebuilt,) = _lanes(again, cage, "ab01")
+    _play_out(again, "ab01", most=12)
+
+    assert [line["block"] for line in _lines(rebuilt)] == ["Long"] * 5 + ["Next"]
+    assert rebuilt.state == kiosk.STOPPED
+
+
+def _scheduled(service, cage, kind: str, value) -> None:
+    """A staff member's scheduled stop for ab01's lane, sent from the console."""
+    frame = _step(service, _to("ab01", link.ScheduleStop(kind=kind, value=value, by=BY)))
+    assert not _refused(frame), _refused(frame)
+
+
+def _carried_schedule(lane) -> list[dict]:
+    path = lane.session.directory / "controls.jsonl"
+    return [row for row in map(json.loads, path.read_text().splitlines())
+            if row["kind"] == "schedule" and row.get("carried")]
+
+
+def test_a_staff_stop_after_trials_survives_a_restart_and_counts_on(tmp_path):
+    """The PI, 2026-12-07, asked in the UI: staff-set scheduled stops survive a restart. A stop
+    after four more trials is set after ab01's first; one more runs, and the process dies. Its
+    rebuilt lane holds the stop again and runs the three left, then stops for it."""
+    cage, service = _opened(tmp_path)
+    (lane,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _scheduled(service, cage, "trials", 4)
+    _earn(service, "ab01")
+
+    again, _ = _restarted(cage)
+    (rebuilt,) = _lanes(again, cage, "ab01")
+    _play_out(again, "ab01", most=12)
+
+    assert (len(_lines(rebuilt)), rebuilt.state) == (5, kiosk.STOPPED)
+    (stopped,) = _rows(cage, "lane_stopped", "ab01")
+    assert "scheduled stop" in stopped["why"]
+    (carried,) = _carried_schedule(rebuilt)
+    assert (carried["stop"], carried["target"], carried["by"]) == ("trials", 3.0, actors.to_map(BY))
+
+
+def test_a_staff_stop_after_ml_survives_a_restart(tmp_path):
+    """A stop after three doses' mL this session, set after ab01's first trial; one more, and the
+    crash. Rebuilt, its fluid is what its record says, and the stop ends its run after one more."""
+    cage, service = _opened(tmp_path)
+    (lane,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _scheduled(service, cage, "fluid", round(3 * ML, 6))
+    _earn(service, "ab01")
+
+    again, _ = _restarted(cage)
+    (rebuilt,) = _lanes(again, cage, "ab01")
+    _play_out(again, "ab01", most=12)
+
+    assert (len(_lines(rebuilt)), rebuilt.state) == (3, kiosk.STOPPED)
+    assert "scheduled stop" in _rows(cage, "lane_stopped", "ab01")[-1]["why"]
+
+
+def test_a_staff_stop_at_a_clock_time_passed_while_down_ends_the_lanes_run_at_once(tmp_path):
+    """A stop at a clock time an hour ahead, set after ab01's first trial; the process dies and
+    starts again two hours later. Rebuilt, its lane holds the stop again, already due: its run ends
+    at its first boundary, no trial run."""
+    import time as _time
+
+    cage, service = _opened(tmp_path)
+    (lane,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _scheduled(service, cage, "clock", _time.strftime("%H:%M", _time.localtime(
+        cage.clock.wall() + 3600)))
+
+    cage.clock.advance(7200.0)
+    again, _ = _restarted(cage)
+    (rebuilt,) = _lanes(again, cage, "ab01")
+    _play_out(again, "ab01")
+
+    assert (len(_lines(rebuilt)), rebuilt.state) == (1, kiosk.STOPPED)
+    assert "scheduled stop" in _rows(cage, "lane_stopped", "ab01")[-1]["why"]
 
 
 def test_session_resumed_is_strobed_once_by_the_kiosk_and_by_no_lane(tmp_path):

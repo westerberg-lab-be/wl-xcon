@@ -877,15 +877,28 @@ class Kiosk:
             raise _NoLane(f"{bounds_path} holds {bounds.subject!r}'s bounded config, and this "
                           f"folder is {animal!r}'s; ceilings belong to an animal")
         rewards = _doses(bounds, bounds_path)
-        try:
-            held = _assignment.load(self.subjects, animal)
-        except _assignment.Torn as torn:
-            raise _NoLane(f"its assignment cannot be read ({torn})") from None
-        if held is None:
-            raise _NoLane(f"it has no assignment ({_assignment.path(self.subjects, animal)})")
-        if not held.approved:
-            raise _NoLane(f"its assignment, version {held.version}, is not approved: a lane "
-                          f"starts only from an approved assignment")
+        resumed = self._resumed.get(animal)
+        if resumed is not None:
+            # **A lane a restart left keeps the assignment it was running** (the PI, 2026-12-07,
+            # asked in the UI): the one its record's `config.json` holds, never the file's as it now
+            # stands, so an edit approved for its next session never takes effect early because of
+            # a crash.
+            record = self.root / self.session_id / animal / XCON_DIRNAME
+            try:
+                held = _assignment.from_record(_config_assignment(record), animal)
+            except ValueError as why:
+                raise _NoLane(f"its record in kiosk session {self.session_id} holds no assignment "
+                              f"it was running ({why}), so its lane is not rebuilt") from None
+        else:
+            try:
+                held = _assignment.load(self.subjects, animal)
+            except _assignment.Torn as torn:
+                raise _NoLane(f"its assignment cannot be read ({torn})") from None
+            if held is None:
+                raise _NoLane(f"it has no assignment ({_assignment.path(self.subjects, animal)})")
+            if not held.approved:
+                raise _NoLane(f"its assignment, version {held.version}, is not approved: a lane "
+                              f"starts only from an approved assignment")
         task_path = parts.tasks / held.task
         if not task_path.is_file():
             raise _NoLane(f"its assignment's task {held.task!r} is not a task file under "
@@ -915,7 +928,6 @@ class Kiosk:
         # **A lane a restart left** (the plan's Task 12; the design §5.6): its session is resumed from
         # its own record -- its fluid, its numbers and its bounded values -- rather than opened, its
         # fluid never below what the session log says it earned before the restart.
-        resumed = self._resumed.get(animal)
         restoration = None
         if resumed is not None:
             try:
@@ -927,31 +939,41 @@ class Kiosk:
             earned = self._earned_before.get(animal, 0.0)
             if earned > restoration.commanded:
                 restoration = dataclasses.replace(restoration, commanded=earned)
+            # Resumed now, before its pre-flight, so what its run goes on from -- its last run,
+            # which stopped with its process (`Session._going_on`) -- is the session's to say.
+            self._resume_session(session)(restoration)
             # **Its stop by count goes on** (the Task 12 review, I1): a plain run plays what is left
             # of the assignment's length, the trials its record holds already counted (`_counted`:
             # none ended `animal_changed`, item 5), and a lane that ran them all comes back stopped.
-            # A plan's run goes on at its stage, as from one session to the next (XC-647).
+            # A plan's block goes on with its count (`Session.trials`; the PI, 2026-12-07).
             left = None if held.plan is not None else held.trials - _counted(session.directory)
             if resumed[0] == STOPPED or (left is not None and left <= 0):
                 # Stopped for the session before the restart, or its trials all run: it stays
                 # stopped, and no run starts.
-                self._resume_session(session)(restoration)
                 stopped = _no_run()
                 lane = Lane(animal=animal, session=session, trials=stopped, state=STOPPED,
                             last_seen=at, assigned=_assignment.recorded(held), watch=watch)
                 self._restored(lane, restoration, resumed)
                 return lane, self._opened_row(animal, held, None, None, rewards, lane)
         torn = None
-        try:
-            went = _assignment.carried(self.root, animal, held, task)
-        except _assignment.Torn as unread:
-            # The controller's ruling (Task 3's call 3): never a refusal; warned by name.
-            torn, went = str(unread), None
-            parts.warn(f"{animal}'s last kiosk record cannot be read ({unread}); its lane "
-                       f"starts from its assignment as it stands, version {held.version}")
-        if went is not None and went.position is None:
-            went = None
-        session.carried_on = went
+        if restoration is not None:
+            # **Rebuilt after a restart, it goes on from its own last run** (`Session._going_on`:
+            # the run its process stopped in, of the same task and plan) -- its stage and, in
+            # `Session.trials`, its block's count and a staff member's scheduled stop -- never from
+            # an earlier session's.
+            went = None if held.plan is None else session._going_on(task, held.plan, None)
+            session.carried_on = None
+        else:
+            try:
+                went = _assignment.carried(self.root, animal, held, task)
+            except _assignment.Torn as unread:
+                # The controller's ruling (Task 3's call 3): never a refusal; warned by name.
+                torn, went = str(unread), None
+                parts.warn(f"{animal}'s last kiosk record cannot be read ({unread}); its lane "
+                           f"starts from its assignment as it stands, version {held.version}")
+            if went is not None and went.position is None:
+                went = None
+            session.carried_on = went
         start_block = None if went is not None else held.start_block
         values = dict(held.values)
         checked, owed = parts.preflight(session, task_path, values, held.plan, start_block)
@@ -967,12 +989,6 @@ class Kiosk:
             if item.name in named and item.name != _preflight.WARNINGS)
         if restoration is None:
             session.open(how="kiosk")
-        else:
-            self._resume_session(session)(restoration)
-            if _config_assignment(session.directory) != _assignment.recorded(held):
-                # Its assignment changed while the kiosk was down: it runs under it now, so its
-                # config.json says so (the controller's ruling for Tasks 9 and 14).
-                _rerecord(session.directory, _assignment.recorded(held))
         # A plain run plays the assignment's own length (XC-639): a console setting; after a
         # restart, what is left of it (`left`, above).
         length = held.trials if resumed is None or left is None else left

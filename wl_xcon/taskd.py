@@ -1074,6 +1074,57 @@ class _Suggested:
 INTERRUPTED = "interrupted at the terminal"
 
 
+def _with_its_process(last) -> bool:
+    """**Whether a run stopped with its process** (`resume.LastRun`): its record holds no end for
+    it (killed), or Ctrl-C at the terminal ended it (`INTERRUPTED`) -- what a restart leaves, which
+    the next run of a resumed session goes on from (`Session._going_on`, `Session.trials`)."""
+    return last is not None and (last.end is None
+                                 or last.end.get("stopped_because") == INTERRUPTED)
+
+
+def _stage_lines(lines, stage: str) -> list[dict]:
+    """**The trials a run played in the stage it stopped in, since it last entered it**: its last
+    lines, back to the first of another block (the PI, 2026-12-07, asked in the UI: "a plan's block
+    count carries across a restart"; `Scheduler.carry`)."""
+    played = [line for line in lines if line.get("kind", "trial") == "trial"]
+    kept: list[dict] = []
+    for line in reversed(played):
+        if line.get("block") != stage:
+            break
+        kept.append(line)
+    return kept[::-1]
+
+
+def _stop_left(last) -> tuple | None:
+    """**The scheduled stop a staff member set in a run that stopped with its process, as its next
+    run holds it** (the PI, 2026-12-07, asked in the UI: "staff-set scheduled stops survive a
+    restart", on rigs and the kiosk alike), or `None` where none stood: the last `schedule` row of
+    its `controls.jsonl` that no `cancel` and no `scheduled_stop` (one fallen due) came after. Its
+    target as `Session._schedule` fixed it -- a clock time and a session's mL are the session's own,
+    carried as they are -- but a count of trials, which counts in its run: what is left of it, the
+    trials played since it was set taken off, none ended `animal_changed` (as `_ends` counts them),
+    for the next run to count from its first trial."""
+    from wl_xcon.actor import read as _read_actor
+
+    standing = None
+    for row in last.controls:
+        if row.get("kind") == "schedule":
+            standing = row
+        elif row.get("kind") in ("cancel", "scheduled_stop"):
+            standing = None
+    if standing is None:
+        return None
+    kind, target, said = standing["stop"], float(standing["target"]), str(standing["said"])
+    if kind == "trials":
+        since = int(standing["trial_index"])
+        played = sum(1 for line in last.lines
+                     if line.get("kind", "trial") == "trial" and int(line["index"]) >= since
+                     and line.get("outcome") != Outcome.ANIMAL_CHANGED.value)
+        target = float(max(0, round(target) - since - played))
+        said = f"after trial {round(target)} (carried across a restart: {said})"
+    return (kind, target, _read_actor(standing["by"]), said)
+
+
 @dataclass
 class _WentOn:
     """**Where a run left its plan** (`went_on`; the pop-out search build's Task 6): the stage it
@@ -8388,6 +8439,9 @@ class Session:
         # Only a resumed session's first run may go on from the run its process stopped in.
         went_from, self._last_run = self._last_run, None
         self.carried_on = None
+        # A restart's run goes on from the run its process stopped in: its block's count, and a
+        # staff member's scheduled stop (the PI, 2026-12-07; `_with_its_process`).
+        restarted = went_from if _with_its_process(went_from) else None
         # Nothing has varied in a block of this run yet, and no line is counted (engine build C3).
         self._varied = {}
         self._tallies = {}
@@ -8425,6 +8479,11 @@ class Session:
             for offered in (self._suggested, self._widening):
                 if offered is not None:
                     self._suggestions[offered.change] = offered
+            if restarted is not None:
+                # **Its block's count goes on** (the PI, 2026-12-07, asked in the UI: "40 trials
+                # done before the crash leaves 60 after"): the trials the stopped run played in the
+                # stage since it entered it, counted toward the stage again (`Scheduler.carry`).
+                scheduler.carry(_stage_lines(restarted.lines, going.stage))
         self._run_from = self._block_from = self._elapsed
         make_world = (self.world if self.world is not None
                       else self.run_world(run) if self.run_world is not None
@@ -8523,6 +8582,26 @@ class Session:
         self._scheduler = scheduler
         self._index = 0
         self.phase = "running"
+        carried_stop = None
+        if restarted is not None:
+            try:
+                carried_stop = _stop_left(restarted)
+            except (KeyError, TypeError, ValueError) as unread:
+                # A row it cannot read back holds nothing and refuses nothing (the rule for a
+                # record read back), and the feed says so: a person sets the stop again.
+                self._feed("schedule", None, self.wall_now(),
+                           f"a scheduled stop set before the restart could not be read back "
+                           f"({type(unread).__name__}: {unread}), so none is held; set it again")
+        if carried_stop is not None:
+            # **A staff member's scheduled stop survives the restart** (the PI, 2026-12-07, asked
+            # in the UI; `_stop_left`), held again as `_schedule` holds one -- its `schedule` row
+            # written again in this run, so a second restart finds it -- and asked by `_ends` from
+            # this run's first boundary: one that fell due while the process was down ends it there.
+            self.scheduled_stop = carried_stop
+            stop, target, set_by, said = carried_stop
+            self._control("schedule", set_by,
+                          f"scheduled stop {said}, set before the restart, held again", 0,
+                          stop=stop, target=target, said=said, replaced=None, carried=True)
         if going is not None:
             # Said on the changes feed, as the run starts, with what it comes back with.
             standing = [offered for offered in (self._suggested, self._widening)

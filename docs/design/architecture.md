@@ -406,8 +406,11 @@ animal next arrives (`Kiosk.open_lane`; `resume.read(lane=True)`, `Session.resum
 departure), in the state the log left it (running, paused, stopped), its fluid never below what its
 `charged` rows hold, **its stop by count going on** -- a plain run plays what is left of its
 assignment's trials after those its record counts (none ended `animal_changed`), and a lane that ran
-them all comes back stopped (the Task 12 review, I1); a plan's run goes on at its stage, its block
-counted afresh as from one session to the next (XC-647) -- owing a gap that counts the restarts in its break (`Lane.restarts`; the plan's
+them all comes back stopped (the Task 12 review, I1); a plan's run goes on from the run its process
+stopped in (`Session._going_on`, never `assignment.carried`), its stage, its block's count and a
+staff member's scheduled stop with it ("Plans and blocks" below; the PI, 2026-12-07) -- **on the
+assignment it was running**, its record's `config.json`'s (`assignment.from_record`; the PI, the same
+day: an edit approved for its next session never takes effect early because of a crash) -- owing a gap that counts the restarts in its break (`Lane.restarts`; the plan's
 Task 14 writes the row). **A dose charged and never attributed before the restart is credited to its
 earner once** (`credited_to_earner`, an `attributed` row by the restart), to the drinker a staff
 assertion bound at its charge if one did, a manual reward nobody earned unattributed and warned
@@ -1049,7 +1052,17 @@ and a suggestion of a move or a widening still standing under its own id -- read
 record by the engine's own rules (`resume.LastRun`, `taskd.went_on`, `Scheduler.judged`), said in
 its pre-flight (`Preflight.continues`) and on its changes feed; a person's value held is not
 carried, nor a repeat waiting, and a record it cannot read back starts the run at its first
-block. A block is one
+block. **And since the kiosk plan's Task 12 (the PI's answers of 2026-12-07, asked in the UI), on
+rigs and the kiosk alike: its stage's count goes on** -- "40 trials done before the crash leaves 60
+after": the trials that run played in the stage since it entered it count toward the stage's number
+of trials and its conditions' targets again (`taskd._stage_lines`, `Scheduler.carry`; a designed
+block's plan starts again, only its number of trials carried) -- **and a staff member's scheduled
+stop survives the restart** (`taskd._stop_left`): the last `schedule` row of that run no `cancel` or
+`scheduled_stop` came after, held again from the next run's first boundary, its `schedule` row
+written again there (`carried`), a clock time and a session's mL as they were set -- one that fell
+due while the process was down ends the run there -- and a count of trials what is left of it, none
+ended `animal_changed`; a row it cannot read back holds nothing, said on the feed. A run a person
+or its plan ended carries neither, and a stop ends with its run, as it always has. A block is one
 stretch of trials under one type inside one run, opened by `BLOCK_START` before its first trial
 and closed by `BLOCK_END` after its last. **Time limits are read between trials, in the run loop,
 never in `Session._ends`**: on the time trials ran, pauses not counting; a drummed trial waiting

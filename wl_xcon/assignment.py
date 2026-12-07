@@ -167,6 +167,17 @@ def recorded(assignment: Assignment) -> dict:
     }
 
 
+def from_record(data: object, animal: str) -> Assignment:
+    """**The assignment a kiosk record's `config.json` holds** (`recorded`; under `CONFIG_KEY`), as
+    `animal`'s: what a lane rebuilt after a restart runs, never the file's as it now stands (the
+    PI, 2026-12-07, asked in the UI: "a rebuilt lane keeps the assignment it was running"). Raises
+    `ValueError` for one that is not an assignment."""
+    try:
+        return _assignment(data, animal)
+    except (KeyError, TypeError, actors.NotAnActor) as why:
+        raise ValueError(f"it is not an assignment ({why})") from why
+
+
 def load(subjects: Path, animal: str) -> Assignment | None:
     """The animal's assignment as it stands, or `None` where it has none. `Torn` for a file that
     cannot be read."""

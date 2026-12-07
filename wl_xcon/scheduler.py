@@ -1936,6 +1936,36 @@ class Scheduler:
         self._opened = set()
         return condition
 
+    def carry(self, lines) -> None:
+        """**The open stage's count, carried from a run its process stopped in** (the PI,
+        2026-12-07, asked in the UI: "a plan's block count carries across a restart"; "40 trials
+        done before the crash leaves 60 after"): each of `lines`, that run's trial lines in this
+        stage since it entered it (`taskd._stage_lines`), counted toward the stage again before
+        this run draws its first trial -- toward its number of trials (`block_trials`) as a trial
+        unless a drum brought it back, and toward its condition's target as its line's `counting`
+        says it paid (`COUNTED`, `SPENT`) -- in a training progression an eased or a frozen trial
+        toward neither, as `record` counts it. **Only what ends the stage is carried**: its bars
+        are `went_on`'s, judged again by `taskd._carried`; this run's own trials, presentations and
+        right answers start at none, and a repeat owed or a drum waiting is not brought back, its
+        condition drawn again while it owes. A designed block's plan starts again at its first
+        place: only its number of trials is carried."""
+        progression = isinstance(self.order, ByCriterion)
+        for line in lines:
+            counts = self._counts.get(line.get("condition"))
+            if counts is None:
+                continue
+            first_try = not line.get("drummed")
+            kept = progression and (bool(line.get("eased"))
+                                    or line.get("shaping") in ("frozen", "full"))
+            paid = line.get("counting")
+            counts.trials += first_try
+            counts.eased += kept and first_try
+            if self._designed:
+                continue
+            counts.completed += paid == COUNTED
+            counts.spent += paid == SPENT
+            counts.eased_paid += kept and paid in (COUNTED, SPENT)
+
     def record(self, condition: str, outcome: Outcome | None, shown: bool = True,
                eased: bool = False, hardest: bool = True) -> str:
         """Count one trial of `condition` by its table (engine spec §16.1-16.2), and return what it

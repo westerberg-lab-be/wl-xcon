@@ -261,15 +261,15 @@ class _Wall:
         return self.at
 
 
-def _folders(tmp_path, stages: list[str]) -> tuple:
+def _folders(tmp_path, stages: list[str], order: str = CONFIRMED) -> tuple:
     """`--subjects`, `--tasks` and `--root` for a service: the reference animal with its bounds and
-    settings, and `search.py` of `stages`."""
+    settings, and `search.py` of `stages`, its plan `train` in `order`."""
     subjects, tasks, root = tmp_path / "subjects", tmp_path / "tasks", tmp_path / "sessions"
     (subjects / "REFERENCE").mkdir(parents=True)
     shutil.copy("tasks/eight_hour_bounds.py", subjects / "REFERENCE" / "bounds.py")
     shutil.copy("tasks/reference_subject.py", subjects / "REFERENCE" / "settings.py")
     tasks.mkdir()
-    (tasks / "search.py").write_text(_source(stages, plans=(
+    (tasks / "search.py").write_text(_source(stages, order, plans=(
         ", 'other': Plan([" + ", ".join(stages) + f"], order={CONFIRMED})")))
     root.mkdir()
     return subjects, tasks, root
@@ -334,11 +334,11 @@ def _xcon(folders, session_id: str = "2027-01-14_01") -> Path:
     return folders[2] / session_id / "xcon"
 
 
-def _stranded_in(tmp_path, stages, script, commands, *, killed: bool):
+def _stranded_in(tmp_path, stages, script, commands, *, killed: bool, order: str = CONFIRMED):
     """A session opened and run until its process stopped at the trial after `script`, by Ctrl-C;
     `killed`, as a kill leaves it, with no end row for its run. Then a second service over the same
     root, which finds it stranded, and resumes it."""
-    folders = _folders(tmp_path, stages)
+    folders = _folders(tmp_path, stages, order)
     first = _service(folders)
     _step(first, _open())
     _plays(first, script, commands, dies_at=len(script))
