@@ -261,6 +261,15 @@ jobs:
     # the shard's count. A map from an older tree only picks which tests run first; a
     # survivor of them runs the full suite (`tools/mutate.py`'s docstring). No map found
     # (the first night has not run, or it was evicted) is the job as before.
+    #
+    # **A push mutates the functions it changed, since 2026-12-07** (the PI's CI savings).
+    # Of each module `--changed-only` selects, the gate mutates the functions whose lines
+    # this push's diff touched (read with `ast`, both sides of the diff), and those its
+    # changed test file's touched tests reached by the map; the whole module where it
+    # cannot pin a change to functions (`narrow` in `tools/mutation_gate.py`). The shards
+    # cut that list. The escalation rules are untouched: a GLOBAL or `tasks/` path still
+    # adds nothing on a push, an undiffable base still sweeps every module whole, and
+    # the branch's one full sweep before its merge, and the nightly, check the rest.
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     strategy:

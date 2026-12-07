@@ -1,6 +1,7 @@
 # Reading the second CI savings (2026-12-07)
 
-No numbers yet: this says how to measure the PI's second savings once they are merged. The baseline it is read
+No numbers yet: this says how to measure the PI's second savings (one coverage map a run, reused by pushes;
+a push mutates only the functions it changed) once they are merged. The baseline it is read
 against is `../2026-12-06-ci-usage/` (2026-11-29 to 2026-12-06: 2,190 job-hours; `mutation-full` on
 `workflow_dispatch` 917.3 h in 368 jobs and on `schedule` 613.9 h in 252, `mutation` on `push` 585.4 h in 428).
 The savings' estimates are the CI-time design's §11.3. Every figure there is an estimate until this is run.
@@ -33,3 +34,7 @@ Totals move with how much work the lab did, so compare per unit as well as in to
   `no map to use` line is a push that found none.
 - Each module's closing tally (`selected: N in Ss`, `full, after selected: ...`) gives the fall-through rate.
   Under a reused map it shows how stale the selections were: more `full, after selected` is time, not verdicts.
+- A push's log lists, under `each module's functions`, each selected module as `N of M function(s)`, `the
+  whole module`, or `nothing`, and why. Summing N over a week's pushes, against M, gives how much the
+  function-level cut took off. The baseline week had no such line: every selected module was swept whole.
+  `the whole module` lines are where the cut could not say, and their reasons show which rule to look at.

@@ -288,7 +288,7 @@ runs `mutate.py` or `mutation_gate.py` on this repository locally.
 - `coverage` goes into `dev`.
 - No change to the shard count until it is measured.
 
-## 11. Amended 2026-12-07: one map a run, reused by pushes (the PI's second CI savings)
+## 11. Amended 2026-12-07: one map a run, reused by pushes, and a push's own functions (the PI's second CI savings)
 
 The PI chose on 2026-12-07, from tools/ci_usage.py's baseline for 2026-11-29 to 2026-12-06 (2,190 job-hours:
 hand-dispatched sweeps 42%, nightly 28%, per-push mutation 27%, tests 2%;
@@ -348,7 +348,41 @@ the mutant to the full run sooner (§4.3, I2).
   (about 22 min a full run on a runner). Not estimated as a total: its mix of shard sizes is not measured.
 - How to read the real effect: `docs/measurements/github-actions/2026-12-07-ci-savings-2/README.md`.
 
+### 11.4 A push mutates the functions it changed
+
+Until now, under `--changed-only` a push mutated every function of each module whose source or own test file it
+changed. Now `narrow` (`tools/mutation_gate.py`) cuts each such module down:
+
+- **A changed `wl_xcon/<module>.py`**: the functions whose lines the push's diff touched. The diff is
+  `git diff -U0 base...HEAD`, from the merge-base, as `changed_files` reads it. The definitions come from `ast`,
+  never a pattern. A definition's lines run from its first decorator to its `end_lineno`, nested functions and
+  methods included. Both sides are read: lines added or changed against the file now, and lines removed or changed
+  against the file at the merge-base, so a change that only deletes lines inside a function still names it. A
+  change outside every function (an import, a constant, a class attribute) names none. A deleted function is not
+  there to mutate.
+- **A changed `tests/test_<module>.py`**: the functions of that module the reused map says the touched tests
+  reached. "Touched" means top-level `test*` functions and `Test*` classes whose lines changed on either side,
+  so a deleted or weakened test still has its functions mutated, as the whole-module rule did. A test the map does
+  not know (a new one) adds nothing, since a new test can only catch more.
+- **The whole module, as before**, wherever this cannot say: no readable map for a test-file change, a test-file
+  change outside any test it can name (a helper, a fixture, an import; blank and comment lines are passed over),
+  a file git cannot diff, or source that does not parse (`mutate.py --all` then refuses it, as it did).
+- **Nothing**, with a line saying so, for a module whose change touched no function and whose changed tests reached
+  none.
+
+**The escalation rules are unchanged, and here is what they do now.** Under `--changed-only` (every push and pull
+request) a GLOBAL path or a `tasks/` path still never escalates. It adds nothing, removes nothing, and prints that
+it did not escalate. The functions the push touched are still swept beside it. An undiffable base (`cannot diff
+against ...; not guessing`) still sweeps every module whole, though the workflow hands the gate `origin/main`
+instead of such a base. The undeclared-module refusal still runs before anything is selected. Without
+`--changed-only` (a hand `--base` run), selection and escalation are by whole module exactly as before. The
+nightly and a hand dispatch (`--all`) sweep everything. **What a push no longer checks**, the branch's one full
+sweep before its merge and the nightly do: a function whose behavior a push changed only through a constant, an
+import or a class attribute outside it, and, as before, a module whose covering tests live in a file not named for
+it.
+
 **Calls made without asking.** The map is kept in the Actions cache, not as an artifact, so one mechanism serves
 the run's shards and later pushes. A shard takes its run's map as its baseline. A push always runs its own. A failed
 map build fails the run (its shards are skipped), as a failed map build failed every shard before. The by-time
-weights can no longer be refreshed from shard logs that build no map (XC-628).
+weights can no longer be refreshed from shard logs that build no map (XC-628). A test file's change is pinned to
+the tests it touched through the reused map, and a change it cannot pin takes the whole module, as before.

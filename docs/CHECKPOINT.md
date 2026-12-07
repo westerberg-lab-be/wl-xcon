@@ -145,7 +145,8 @@ is settled from his stated principles and told to him in one line; every merge w
   one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **6717 passed on
   `main`**; none skipped.
 - **CI**: a branch's pushes run the suite on Python 3.12 alone; `main`, the nightly, a dispatch and a pull request on 3.11,
-  3.12 and 3.13 (the PI, 2026-12-06). Each push sweeps the changed modules with mutants (`tools/mutation_gate.py`; only that push's own change, against the
+  3.12 and 3.13 (the PI, 2026-12-06). Each push sweeps with mutants only the functions its diff touched and those its changed tests reached by the map,
+  a whole module only where it cannot say (`tools/mutation_gate.py`'s `narrow`, the PI 2026-12-07; only that push's own change, against the
   branch tip before it, or the merge-base with `main` on a first or forced push; the branch's whole range is swept once by hand before its merge), the nightly all, in 36 shards,
   8 at once (the PI, 2026-12-06: the org's 20-job limit was starved; a push cancels its branch's older run, a sweep is never cancelled), skipping a night when a full sweep (the nightly's or a branch's hand dispatch) has already passed the same
   *tree* of `main` with the same wl-preproc and wl-xtasks heads (`nightly-plan`, found through the Actions API by

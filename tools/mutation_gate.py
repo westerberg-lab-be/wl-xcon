@@ -31,6 +31,12 @@ was never added to the workflow's hand-maintained module list, so it would have 
 ungated indefinitely without anyone noticing. A list you have to remember to update is
 a list that is wrong.
 
+**A push mutates the functions it changed, since 2026-12-07** (the PI's CI savings): under
+`--changed-only` each selected module is cut to the functions whose lines the push's diff
+touched, read with `ast` on both sides of the diff, and those its changed tests reached by the
+map (`narrow`); where that cannot be said, the whole module, as before. The branch's full
+sweep before its merge, and the nightly, check the rest.
+
 **What this can miss, stated rather than implied.** Mutation coverage is a property of
 a module *and* the tests that cover it. Selecting on changed files catches the two
 common cases -- the module changed, or its own test file changed -- and misses one:
@@ -78,11 +84,13 @@ A stale map changes only which tests run first: what a selection can and cannot 
 from __future__ import annotations
 
 import argparse
+import ast
 import bisect
 import functools
 import importlib.util
 import json
 import math
+import re
 import shutil
 import statistics
 import subprocess
@@ -633,6 +641,211 @@ def _sweep(
     return 0
 
 
+# ---------------------------------------------------------------------------
+# A push mutates the functions it changed (the PI's CI savings of 2026-12-07)
+# ---------------------------------------------------------------------------
+
+#: A unified diff's hunk header, `@@ -OLD[,COUNT] +NEW[,COUNT] @@`: git's own format, which
+#: is read here, never the code it describes (that is `ast`'s, below).
+HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+Hunk = tuple[int, int, int, int]
+
+
+def parse_hunks(diff: str) -> list[Hunk]:
+    """`(old start, old count, new start, new count)` for each hunk of a `-U0` diff; a count
+    git leaves out is 1. A count of 0 is a side the hunk has no lines on."""
+    hunks = []
+    for line in diff.splitlines():
+        found = HUNK.match(line)
+        if found:
+            a, b, c, d = found.groups()
+            hunks.append((int(a), 1 if b is None else int(b), int(c), 1 if d is None else int(d)))
+    return hunks
+
+
+def _lines(hunks: list[Hunk], side: str) -> set[int]:
+    """The line numbers the hunks removed or changed (`side` "old") or added or changed
+    ("new"), each in its own file's numbering."""
+    if side == "old":
+        return {n for a, b, _, _ in hunks for n in range(a, a + b)}
+    return {n for _, _, c, d in hunks for n in range(c, c + d)}
+
+
+def _definitions(source: str | None, kinds: tuple[type, ...], *, top: bool) -> list[tuple[str, int, int]]:
+    """`(name, first line, last line)` of every definition of `kinds` in `source`, read with
+    `ast`, from its first decorator (a decorator or a default changes what a call does) to its
+    `end_lineno`; only the module's own statements when `top`. `[]` for no source;
+    a source that does not parse raises `SyntaxError` to the caller."""
+    if source is None:
+        return []
+    tree = ast.parse(source)
+    nodes = tree.body if top else ast.walk(tree)
+    return [
+        (node.name, min([node.lineno, *(d.lineno for d in node.decorator_list)]), node.end_lineno)
+        for node in nodes
+        if isinstance(node, kinds)
+    ]
+
+
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def touched_functions(old: str | None, new: str, hunks: list[Hunk]) -> list[str]:
+    """The functions of `new` a change touched, in `mutate.py --all`'s order: every name with
+    a definition whose lines the change added or changed in `new`, or whose lines it removed
+    or changed in `old` (the file before; `None` for a new file), that `new` still defines.
+
+    **Read with the parser** (CLAUDE.md: "a tool that reasons about code asks the parser"):
+    `ast` gives each definition's lines, a nested one and a method included, and the hunks
+    only say which lines moved. Both sides, so a change that only deletes lines inside a
+    function still names it, which the new file's numbering alone cannot place. A line
+    outside every function -- an import, a constant, a class attribute -- names none: the
+    branch's full sweep before its merge is what covers it (the PI, 2026-12-07). `new` that
+    does not parse raises `SyntaxError`; `old` that does not parse adds nothing."""
+    names = {
+        name
+        for name, first, last in _definitions(new, _FUNCTIONS, top=False)
+        if _lines(hunks, "new") & set(range(first, last + 1))
+    }
+    try:
+        before = _definitions(old, _FUNCTIONS, top=False)
+    except SyntaxError:
+        before = []
+    names |= {
+        name for name, first, last in before if _lines(hunks, "old") & set(range(first, last + 1))
+    }
+    return [name for name in _load_mutate()._function_names(new) if name in names]
+
+
+def _quiet(source: str | None, line: int) -> bool:
+    """True for a line of `source` that is blank or only a comment: it changes nothing."""
+    if source is None:
+        return True
+    text = source.splitlines()[line - 1] if 0 < line <= len(source.splitlines()) else ""
+    return not text.strip() or text.strip().startswith("#")
+
+
+def touched_tests(old: str | None, new: str, hunks: list[Hunk]) -> set[str] | None:
+    """The tests of a test file a change touched: the names of its top-level test functions
+    and classes (pytest's default `test*` and `Test*`) whose lines it added, changed or
+    removed, on either side. **`None` when the change can reach tests it does not name**: a
+    line of code outside every top-level definition (an import, a constant), or a top-level
+    definition that is no test (a helper, a fixture), changed; then the caller takes the whole
+    module, as before 2026-12-07. Blank and comment-only lines outside a definition change
+    nothing and are passed over, so the blank lines around a new test do not widen it."""
+    found: set[str] = set()
+    for source, side in ((new, "new"), (old, "old")):
+        try:
+            spans = _definitions(source, (*_FUNCTIONS, ast.ClassDef), top=True)
+        except SyntaxError:
+            return None
+        for line in _lines(hunks, side):
+            inside = [name for name, first, last in spans if first <= line <= last]
+            if not inside:
+                if not _quiet(source, line):
+                    return None
+                continue
+            for name in inside:
+                if not name.startswith(("test", "Test")):
+                    return None
+                found.add(name)
+    return found
+
+
+def reached(suite_map, module: str, test_file: str, tests: set[str]) -> set[str]:
+    """The functions of `module` that the map says one of `tests` (top-level names in
+    `test_file`) reached: a node id is one of them when it is in that file and one of its
+    `::` parts, parameters dropped, is a name in `tests`."""
+    picked = {
+        n
+        for n, test_id in enumerate(suite_map.tests)
+        if test_id.split("::", 1)[0] == test_file
+        and {part.split("[", 1)[0] for part in test_id.split("::")[1:]} & tests
+    }
+    return {
+        name
+        for name, indices in suite_map.functions.get(f"{PACKAGE}/{module}.py", {}).items()
+        if picked.intersection(indices)
+    }
+
+
+def _git(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+
+
+def _sides(base: str, path: str) -> tuple[str | None, str, list[Hunk]] | None:
+    """`(path before, path now, the hunks between)`: before at the merge-base of `base` and
+    `HEAD` (what `changed_files`' `base...HEAD` diffs from; `None` when it had no such file),
+    now as on disk. `None` when git cannot say, or the file is gone now."""
+    fork = _git("merge-base", base, "HEAD")
+    diff = _git("diff", "-U0", "--no-color", "--no-renames", f"{base}...HEAD", "--", path)
+    now = ROOT / path
+    if fork.returncode != 0 or diff.returncode != 0 or not now.is_file():
+        return None
+    shown = _git("show", f"{fork.stdout.strip()}:{path}")
+    old = shown.stdout if shown.returncode == 0 else None
+    return old, now.read_text(encoding="utf-8"), parse_hunks(diff.stdout)
+
+
+def narrow(
+    modules: list[str], changed: list[str], base: str, suite_map
+) -> tuple[dict[str, list[str] | None], list[str]]:
+    """What a push mutates of each module `select` chose: `{module: [function, ...]}` in
+    `mutate.py --all`'s order, `None` for the whole module, a module with nothing to mutate
+    left out; and a line for each saying why.
+
+    **The functions it changed** (the PI, 2026-12-07: a push mutates "only the functions it
+    changed", "not whole changed modules"): of a changed `wl_xcon/<module>.py`, those
+    `touched_functions` names. **And those its changed tests reached**: of a changed
+    `tests/test_<module>.py`, the functions of that module the map says the touched tests
+    reached (`touched_tests`, `reached`), so a test weakened or deleted on a push still has
+    the functions it guarded mutated, as the module rule did before. A test the map does not
+    know (a new one) reaches nothing here: a new test can only catch more. **The whole module,
+    as before**, wherever this cannot say: no map, a test-file change it cannot pin to named
+    tests, a file git cannot diff, or source that does not parse (`mutate.py --all` then
+    refuses it, as it would have)."""
+    plan: dict[str, list[str] | None] = {}
+    why: list[str] = []
+    for module in modules:
+        names: set[str] = set()
+        whole = ""
+        source, tests = f"{PACKAGE}/{module}.py", f"tests/test_{module}.py"
+        if source in changed:
+            sides = _sides(base, source)
+            if sides is None:
+                whole = f"git cannot diff {source}"
+            else:
+                try:
+                    names |= set(touched_functions(*sides))
+                except SyntaxError:
+                    whole = f"{source} does not parse"
+        if tests in changed and not whole:
+            sides = _sides(base, tests)
+            if sides is None:
+                whole = f"git cannot diff {tests}, or it was deleted"
+            elif suite_map is None:
+                whole = f"{tests} changed and there is no map to say what its tests reach"
+            else:
+                touched = touched_tests(*sides)
+                if touched is None:
+                    whole = f"{tests} changed outside any test it could name"
+                else:
+                    names |= reached(suite_map, module, tests, touched)
+        listed = module_functions(module)
+        if whole:
+            plan[module] = None
+            why.append(f"{module}: the whole module, {len(listed)} function(s) -- {whole}")
+            continue
+        chosen = [name for name in listed if name in names]
+        if not chosen:
+            why.append(f"{module}: nothing -- no function's lines changed and no changed test reached one")
+            continue
+        plan[module] = chosen
+        why.append(f"{module}: {len(chosen)} of {len(listed)} function(s) -- {', '.join(chosen)}")
+    return plan, why
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -643,7 +856,8 @@ def main() -> int:
         "--changed-only",
         action="store_true",
         help=(
-            "only modules whose own source or test file changed; never escalates on "
+            "only modules whose own source or test file changed, cut to the functions "
+            "the change touched or its changed tests reached (narrow); never escalates on "
             "GLOBAL (pushes and pull requests -- the nightly --all sweep covers the "
             "rest)"
         ),
@@ -700,6 +914,7 @@ def main() -> int:
         )
         return 1
 
+    changed: list[str] | None = None
     if args.all:
         modules, why = sorted(RETURNS), "--all"
     else:
@@ -712,14 +927,33 @@ def main() -> int:
     print(f"mutation gate: {len(modules)} module(s) -- {why}")
     print(f"  selected: {', '.join(modules) if modules else '(none)'}")
 
+    # **A push mutates the functions it changed** (the PI, 2026-12-07): under --changed-only,
+    # each selected module is cut to what `narrow` names, the map it reads being the one
+    # this job was given. Only with a diff: an undiffable base still sweeps every module.
+    narrowed: dict[str, list[str] | None] = {module: None for module in modules}
+    if args.changed_only and changed is not None and modules:
+        named = args.map if args.map is not None else args.reuse_map
+        try:
+            suite_map = _load_mutate().read_map(Path(named)) if named is not None else None
+        except SystemExit:
+            suite_map = None
+        narrowed, lines = narrow(modules, changed, args.base, suite_map)
+        print("  each module's functions (only those the change touched, or its changed tests reached):")
+        for line in lines:
+            print(f"    {line}")
+        modules = [module for module in modules if module in narrowed]
+
     # --shard is literal: it cuts the functions of whatever `modules` already is,
     # never re-expanding it. `ci.yml` pairs it with `--all` (the nightly) and with
     # `--changed-only` (a push); a small selection cut twelve ways is mostly empty
     # shards, and an empty shard passes at once.
-    plan: list[tuple[str, list[str] | None]] = [(module, None) for module in modules]
+    plan: list[tuple[str, list[str] | None]] = [(module, narrowed[module]) for module in modules]
     if args.shard and modules:
         k, n = args.shard
-        functions = {module: module_functions(module) for module in modules}
+        functions = {
+            module: module_functions(module) if narrowed[module] is None else narrowed[module]
+            for module in modules
+        }
         hollow = [module for module in modules if not functions[module]]
         if hollow:
             # Unsharded, `mutate.py --all` refuses a module it finds nothing in. A

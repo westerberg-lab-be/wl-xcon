@@ -1565,3 +1565,333 @@ def test_a_branch_push_tests_the_middle_python_and_everything_else_all_three():
     for event, ref in (("schedule", "refs/heads/main"), ("workflow_dispatch", "refs/heads/ci-queue"),
                        ("pull_request", "refs/pull/7/merge")):
         assert _test_matrix_pythons(event, ref) == every, event
+
+
+# --- A push mutates the functions it changed (the PI, 2026-12-07) -----------------------------------
+
+_BEFORE = (
+    "LIMIT = 3\n"                      # 1
+    "\n"                               # 2
+    "\n"                               # 3
+    "def kept():\n"                    # 4
+    "    return 1\n"                   # 5
+    "\n"                               # 6
+    "\n"                               # 7
+    "@decorate(2)\n"                   # 8
+    "def decorated():\n"               # 9
+    "    return 2\n"                   # 10
+    "\n"                               # 11
+    "\n"                               # 12
+    "def outer():\n"                   # 13
+    "    def inner():\n"               # 14
+    "        return 3\n"               # 15
+    "    return inner\n"               # 16
+    "\n"                               # 17
+    "\n"                               # 18
+    "class Thing:\n"                   # 19
+    "    size = 4\n"                   # 20
+    "\n"                               # 21
+    "    def method(self):\n"          # 22
+    "        x = 5\n"                  # 23
+    "        return x\n"               # 24
+    "\n"                               # 25
+    "\n"                               # 26
+    "def doomed():\n"                  # 27
+    "    return 6\n"                   # 28
+)
+
+
+def _hunks(old: str | None, new: str, tmp_path) -> list:
+    """The `-U0` hunks git itself gives between `old` and `new`."""
+    a, b = tmp_path / "a.py", tmp_path / "b.py"
+    a.write_text(old or "")
+    b.write_text(new)
+    done = subprocess.run(["git", "diff", "--no-index", "-U0", "--no-color", str(a), str(b)],
+                          capture_output=True, text=True)
+    assert done.returncode in (0, 1), done.stderr
+    return gate.parse_hunks(done.stdout)
+
+
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    [
+        (lambda s: s.replace("    return 1\n", "    return 10\n"), ["kept"]),
+        (lambda s: s.replace("@decorate(2)", "@decorate(20)"), ["decorated"]),
+        (lambda s: s.replace("def kept():", "def kept(n=1):"), ["kept"]),
+        (lambda s: s.replace("        return 3\n", "        return 30\n"), ["outer", "inner"]),
+        (lambda s: s.replace("        x = 5\n", ""), ["method"]),
+        (lambda s: s.replace("    size = 4\n", "    size = 40\n"), []),
+        (lambda s: s.replace("LIMIT = 3", "LIMIT = 30"), []),
+        (lambda s: s.replace("def doomed():\n    return 6\n", ""), []),
+        (lambda s: s + "\n\ndef fresh():\n    return 7\n", ["fresh"]),
+        (lambda s: s.replace("    return 1\n", "    # one\n    return 1\n"), ["kept"]),
+    ],
+    ids=["body", "decorator", "signature", "nested", "deleted-line-in-a-method",
+         "class-attribute", "module-constant", "deleted-function", "new-function", "comment-inside"],
+)
+def test_a_push_names_each_function_whose_lines_it_touched_by_the_parser(
+    tmp_path, edit, expected
+):
+    """`touched_functions`, with git's own hunks: a definition's lines run from its first
+    decorator to its end, on both sides of the diff, so a line only deleted still names its
+    function; a line outside every function names none; a deleted function is not there to
+    mutate; and the order is `mutate.py --all`'s."""
+    after = edit(_BEFORE)
+    assert after != _BEFORE
+    assert gate.touched_functions(_BEFORE, after, _hunks(_BEFORE, after, tmp_path)) == expected
+
+
+def test_a_new_file_names_all_its_functions_and_an_unparseable_one_raises(tmp_path):
+    assert gate.touched_functions(None, _BEFORE, _hunks(None, _BEFORE, tmp_path)) == [
+        "kept", "decorated", "outer", "inner", "method", "doomed"
+    ]
+    broken = _BEFORE.replace("def kept():", "def kept(:")
+    with pytest.raises(SyntaxError):
+        gate.touched_functions(_BEFORE, broken, _hunks(_BEFORE, broken, tmp_path))
+
+
+def test_a_name_defined_twice_and_touched_once_is_named_once(tmp_path):
+    before = "class A:\n    def run(self):\n        return 1\n\n\nclass B:\n    def run(self):\n        return 2\n"
+    after = before.replace("return 2", "return 20")
+    assert gate.touched_functions(before, after, _hunks(before, after, tmp_path)) == ["run"]
+
+
+_TESTS_BEFORE = (
+    "import pytest\n"                  # 1
+    "\n"                               # 2
+    "from wl_xcon import mod\n"        # 3
+    "\n"                               # 4
+    "\n"                               # 5
+    "def _helper():\n"                 # 6
+    "    return 1\n"                   # 7
+    "\n"                               # 8
+    "\n"                               # 9
+    "@pytest.fixture\n"                # 10
+    "def frame():\n"                   # 11
+    "    return 2\n"                   # 12
+    "\n"                               # 13
+    "\n"                               # 14
+    "def test_a():\n"                  # 15
+    "    assert mod.a() == 1\n"        # 16
+    "\n"                               # 17
+    "\n"                               # 18
+    "@pytest.mark.parametrize('n', [1])\n"  # 19
+    "def test_b(n):\n"                 # 20
+    "    assert mod.b() == n\n"        # 21
+    "\n"                               # 22
+    "\n"                               # 23
+    "class TestC:\n"                   # 24
+    "    def test_c(self):\n"          # 25
+    "        assert mod.c()\n"         # 26
+)
+
+
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    [
+        (lambda s: s.replace("    assert mod.a() == 1\n", "    assert mod.a()\n"), {"test_a"}),
+        (lambda s: s.replace("[1])", "[1, 2])"), {"test_b"}),
+        (lambda s: s.replace("        assert mod.c()\n", "        pass\n"), {"TestC"}),
+        (lambda s: s.replace("def test_a():\n    assert mod.a() == 1\n\n\n", ""), {"test_a"}),
+        (lambda s: s + "\n\ndef test_new():\n    assert mod.d()\n", {"test_new"}),
+        (lambda s: s.replace("\n\ndef test_a", "\n\n# about a\ndef test_a"), set()),
+        (lambda s: s.replace("    return 1\n", "    return 10\n"), None),
+        (lambda s: s.replace("    return 2\n", "    return 20\n"), None),
+        (lambda s: s.replace("from wl_xcon import mod\n", "from wl_xcon import mod, other\n"), None),
+    ],
+    ids=["a-test-body", "a-parametrize", "a-test-class", "a-deleted-test", "a-new-test",
+         "a-comment-between", "a-helper", "a-fixture", "an-import"],
+)
+def test_a_test_file_change_names_its_tests_or_says_it_cannot(tmp_path, edit, expected):
+    """`touched_tests`: the top-level tests whose lines changed on either side, a deleted
+    one by its old name; `None` (the whole module, as before) when code outside every test
+    changed, a helper, a fixture or an import, which can reach tests it does not name."""
+    after = edit(_TESTS_BEFORE)
+    assert after != _TESTS_BEFORE
+    assert gate.touched_tests(_TESTS_BEFORE, after, _hunks(_TESTS_BEFORE, after, tmp_path)) == expected
+
+
+def test_the_map_names_what_the_changed_tests_reached_in_their_own_module_only():
+    suite_map = gate._load_mutate().SuiteMap(
+        tree="", summary="", seconds=1.0, started=5,
+        tests=("tests/test_mod.py::test_a", "tests/test_mod.py::test_b[1]",
+               "tests/test_mod.py::TestC::test_c", "tests/test_other.py::test_a",
+               "tests/test_mod.py::test_ab"),
+        functions={"wl_xcon/mod.py": {"a": (0,), "b": (1,), "c": (2,), "d": (3,), "ab": (4,),
+                                      "none": ()},
+                   "wl_xcon/other.py": {"o": (0,)}},
+        unmatched=0, took=(0.2,) * 5,
+    )
+    assert gate.reached(suite_map, "mod", "tests/test_mod.py", {"test_a"}) == {"a"}
+    assert gate.reached(suite_map, "mod", "tests/test_mod.py", {"test_b", "TestC"}) == {"b", "c"}
+    assert gate.reached(suite_map, "mod", "tests/test_mod.py", {"test_new"}) == set()
+
+
+def _push_repo(tmp_path, monkeypatch) -> dict:
+    """A scratch repository shaped as this one, `ROOT` moved there: `wl_xcon/mod.py` with
+    four functions, its test file with three tests, committed as `main`; the caller edits and
+    commits a push on `branch`. A map of `main`'s tree says test_a reaches a, test_b b and
+    test_c c and ab."""
+    repo = tmp_path / "repo"
+    (repo / gate.PACKAGE).mkdir(parents=True)
+    (repo / "tests").mkdir()
+    (repo / gate.PACKAGE / "mod.py").write_text(
+        "LIMIT = 1\n\n\ndef a():\n    return 1\n\n\ndef b():\n    return 2\n\n\n"
+        "def c():\n    return 3\n\n\ndef ab():\n    return a() + b()\n"
+    )
+    (repo / "tests" / "test_mod.py").write_text(_TESTS_BEFORE)
+
+    def git(*args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                              cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    git("add", ".")
+    git("commit", "-qm", "main")
+    git("checkout", "-q", "-b", "branch")
+    monkeypatch.setattr(gate, "ROOT", repo)
+    monkeypatch.setattr(gate, "RETURNS", {"mod": "None"})
+    monkeypatch.setattr(gate, "EXEMPT", {"__init__": "x"})
+    suite_map = gate._load_mutate().SuiteMap(
+        tree="0" * 64, summary="3 passed", seconds=1.0, started=3,
+        tests=("tests/test_mod.py::test_a", "tests/test_mod.py::test_b[1]",
+               "tests/test_mod.py::TestC::test_c"),
+        functions={"wl_xcon/mod.py": {"a": (0,), "b": (1,), "c": (2,), "ab": (2,)}},
+        unmatched=0, took=(0.1, 0.1, 0.1),
+    )
+    path = tmp_path / "map.json"
+    suite_map.save(path)
+
+    def push(edits: dict[str, str]):
+        for name, text in edits.items():
+            (repo / name).write_text(text)
+        git("add", "-A")
+        git("commit", "-qm", "push")
+
+    return {"push": push, "map": path, "repo": repo,
+            "mod": (repo / gate.PACKAGE / "mod.py").read_text()}
+
+
+def _git_through(fake):
+    """`fake` for every command but git's, which runs for real: the gate diffs the scratch
+    repository with the same `subprocess.run` that launches its sweeps."""
+    real = subprocess.run
+
+    def run(command, *args, **kwargs):
+        if command[0] == "git":
+            return real(command, *args, **kwargs)
+        return fake(command, *args, **kwargs)
+
+    return run
+
+
+def _narrowed(env, base="main"):
+    changed = gate.changed_files(base)
+    modules, _ = gate.select(changed, changed_only=True)
+    return gate.narrow(modules, changed, base, gate._load_mutate().read_map(env["map"]))
+
+
+def test_a_push_of_one_function_mutates_that_function_alone(tmp_path, monkeypatch):
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({"wl_xcon/mod.py": env["mod"].replace("return 3", "return 30")})
+
+    plan, why = _narrowed(env)
+
+    assert plan == {"mod": ["c"]}
+    assert why == ["mod: 1 of 4 function(s) -- c"]
+
+
+def test_a_push_of_a_test_mutates_what_the_map_says_that_test_reached(tmp_path, monkeypatch):
+    """A weakened test still has the functions it guarded mutated: `TestC` reached `c` and
+    `ab`. A source change beside it adds its own function."""
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({
+        "tests/test_mod.py": _TESTS_BEFORE.replace("        assert mod.c()\n", "        pass\n"),
+        "wl_xcon/mod.py": env["mod"].replace("return 1\n", "return 10\n"),
+    })
+
+    plan, _ = _narrowed(env)
+
+    assert plan == {"mod": ["a", "c", "ab"]}
+
+
+@pytest.mark.parametrize(
+    ("edits", "because"),
+    [
+        ({"tests/test_mod.py": _TESTS_BEFORE.replace("    return 1\n", "    return 10\n")},
+         "tests/test_mod.py changed outside any test it could name"),
+        ({"wl_xcon/mod.py": "def a(:\n"}, "wl_xcon/mod.py does not parse"),
+    ],
+    ids=["a-helper", "unparseable-source"],
+)
+def test_what_a_push_cannot_pin_to_functions_mutates_the_whole_module(
+    tmp_path, monkeypatch, edits, because
+):
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"](edits)
+
+    plan, why = _narrowed(env)
+
+    assert plan == {"mod": None}
+    assert because in why[0], why
+
+
+def test_a_test_change_without_a_map_mutates_the_whole_module(tmp_path, monkeypatch):
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({"tests/test_mod.py": _TESTS_BEFORE.replace("[1])", "[1, 2])")})
+    changed = gate.changed_files("main")
+
+    plan, why = gate.narrow(["mod"], changed, "main", None)
+
+    assert plan == {"mod": None}
+    assert "there is no map" in why[0], why
+
+
+def test_a_push_touching_no_function_mutates_nothing_and_says_so(tmp_path, monkeypatch):
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({"wl_xcon/mod.py": env["mod"].replace("LIMIT = 1", "LIMIT = 2")})
+
+    plan, why = _narrowed(env)
+
+    assert plan == {}
+    assert why == ["mod: nothing -- no function's lines changed and no changed test reached one"]
+
+
+def test_a_push_sweeps_its_functions_through_main_sharded_and_a_global_change_still_adds_nothing(
+    tmp_path, monkeypatch, capsys
+):
+    """The path, not the piece: `main --changed-only --base main --shard K/2 --reuse-map`
+    cuts only the push's two functions, one a shard, `--only` naming each, beside a GLOBAL
+    path that, as before, does not escalate and says so."""
+    env = _push_repo(tmp_path, monkeypatch)
+    (env["repo"] / "pyproject.toml").write_text("# changed\n")
+    env["push"]({"wl_xcon/mod.py": env["mod"].replace("return 2\n", "return 20\n")
+                 .replace("return a() + b()", "return b() + a()")})
+    seen = []
+    for k in (1, 2):
+        commands: list[list[str]] = []
+        monkeypatch.setattr(gate.subprocess, "run", _git_through(_recorder_at(commands, env["repo"])))
+        monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--changed-only", "--base", "main",
+                                          "--shard", f"{k}/2", "--reuse-map", str(env["map"])])
+        assert gate.main() == 0, k
+        seen += [c for c in commands if "--all" in c]
+        out = capsys.readouterr().out
+        assert "pyproject.toml changed; --changed-only does not escalate on it" in out, out
+        assert "mod: 2 of 4 function(s) -- b, ab" in out, out
+        assert f"shard {k}/2: 1 of 2 function(s)" in out, out
+    assert [c[c.index("--only") + 1] for c in seen] == ["b", "ab"], seen
+
+
+def test_without_changed_only_a_changed_module_is_still_swept_whole(tmp_path, monkeypatch, capsys):
+    """Function-level selection is a push's (`--changed-only`); a diff without it selects
+    and escalates by module exactly as before."""
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({"wl_xcon/mod.py": env["mod"].replace("return 3", "return 30")})
+    monkeypatch.setattr(gate.subprocess, "run", _git_through(_no_subprocess))
+    monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--base", "main", "--dry-run"])
+
+    assert gate.main() == 0
+
+    out = capsys.readouterr().out
+    assert "function(s) --" not in out, out
+    assert "map: would build" not in out and "no map: 4 function(s)" in out, out
