@@ -634,6 +634,17 @@ def _recorder(commands: list[list[str]], fails=lambda command: False):
     return record
 
 
+def _recorder_at(commands: list[list[str]], root: Path, fails=lambda command: False):
+    """`_recorder` for a gate whose `ROOT` a test moved to `root`."""
+
+    def record(command, cwd):
+        assert cwd == root
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 1 if fails(command) else 0)
+
+    return record
+
+
 def test_a_shard_of_at_least_map_from_functions_builds_one_map_and_passes_it_to_every_module(
     monkeypatch, capsys
 ):
@@ -777,6 +788,205 @@ def test_a_failing_part_fails_the_shard_and_names_its_module(monkeypatch, capsys
     assert gate.main() == 1
 
     assert f"MUTATION GATE FAILED: {failing}" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# A map given, not built (the PI's CI savings of 2026-12-07, "Reuse a nightly coverage
+# map"): `--map` names the run's own map, whose run is the job's baseline; `--reuse-map`
+# another tree's, under this job's own baseline; neither, or a file that cannot be read,
+# is the job as before.
+# ---------------------------------------------------------------------------
+
+
+def _mutate_module():
+    return gate._load_mutate()
+
+
+def _saved_map(path: Path, tree: str) -> Path:
+    _mutate_module().SuiteMap(
+        tree=tree, summary="1 passed in 1s", seconds=1.0, started=1, tests=("t.py::t",),
+        functions={}, unmatched=0, took=(1.0,),
+    ).save(path)
+    return path
+
+
+def test_given_map_says_own_only_for_map_of_this_tree_and_adopt_for_any_other(tmp_path):
+    here = _mutate_module().tree_hash(gate.ROOT)
+    this_tree = _saved_map(tmp_path / "this.json", here)
+    other_tree = _saved_map(tmp_path / "other.json", "0" * 64)
+    corrupt = tmp_path / "corrupt.json"
+    corrupt.write_text("{not json")
+
+    assert gate.given_map(None, None)[:2] == (gate.NONE, None)
+    assert gate.given_map(str(this_tree), None)[:2] == (gate.OWN, this_tree)
+    assert gate.given_map(str(other_tree), None)[:2] == (gate.ADOPT, other_tree)
+    # A reused map is never the job's baseline, even of this very tree: its run may have
+    # seen other neighbors (a push's checkouts are their `main` of the moment).
+    assert gate.given_map(None, str(this_tree))[:2] == (gate.ADOPT, this_tree)
+    assert gate.given_map(None, str(other_tree))[:2] == (gate.ADOPT, other_tree)
+    for absent in (tmp_path / "absent.json", corrupt):
+        for own, reuse in ((str(absent), None), (None, str(absent))):
+            mode, path, said = gate.given_map(own, reuse)
+            assert (mode, path) == (gate.NONE, None), (own, reuse)
+            assert "cannot read the map" in said and "runs as without one" in said, said
+
+
+def _small_shard(tmp_path, monkeypatch) -> None:
+    """Three functions over two modules: well under MAP_FROM, so without a map each module
+    would run bare, its own baseline and restored suite."""
+    _toy_package(tmp_path, monkeypatch, {"first": 2, "second": 1})
+
+
+def test_a_job_given_its_own_runs_map_builds_none_at_any_count(tmp_path, monkeypatch, capsys):
+    """`--map` of this tree: no `--build-map`, every module takes the map, one restored
+    suite; under MAP_FROM too, since the map's cost was paid once, in `mutation-map`."""
+    _small_shard(tmp_path, monkeypatch)
+    given = _saved_map(tmp_path / "given.json", _mutate_module().tree_hash(tmp_path))
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate.subprocess, "run", _recorder_at(commands, tmp_path))
+    monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--all", "--map", str(given)])
+
+    assert gate.main() == 0
+
+    assert commands == [
+        _module_command("first", None, str(given)),
+        _module_command("second", None, str(given)),
+        [*_MUTATE, "--restored"],
+    ]
+    out = capsys.readouterr().out
+    assert "built from this tree" in out and "no map is built here" in out, out
+    assert "MAP_FROM" not in out, out
+
+
+@pytest.mark.parametrize("flag", ["--reuse-map", "--map"])
+def test_a_job_given_another_trees_map_runs_its_own_baseline_then_borrows_it(
+    tmp_path, monkeypatch, capsys, flag
+):
+    """`--reuse-map`, or a `--map` of another tree: `mutate.py --adopt-map` first, into a
+    fresh directory outside the repository, then every module with the adopted map, then
+    one restored suite; the directory is gone once the gate returns."""
+    _small_shard(tmp_path, monkeypatch)
+    given = _saved_map(tmp_path / "given.json", "0" * 64)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate.subprocess, "run", _recorder_at(commands, tmp_path))
+    monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--all", flag, str(given)])
+
+    assert gate.main() == 0
+
+    assert commands[0][:5] == [*_MUTATE, "--adopt-map", str(given)] and len(commands[0]) == 6
+    adopted = commands[0][5]
+    assert commands == [
+        [*_MUTATE, "--adopt-map", str(given), adopted],
+        _module_command("first", None, adopted),
+        _module_command("second", None, adopted),
+        [*_MUTATE, "--restored"],
+    ]
+    where = Path(adopted)
+    assert where.is_absolute() and not where.resolve().is_relative_to(tmp_path.resolve())
+    assert not where.parent.exists(), "the adopted map's directory was left"
+    out = capsys.readouterr().out
+    assert "this job runs its own baseline first" in out, out
+
+
+def test_a_red_baseline_under_a_borrowed_map_fails_the_job_before_any_module(
+    tmp_path, monkeypatch, capsys
+):
+    _small_shard(tmp_path, monkeypatch)
+    given = _saved_map(tmp_path / "given.json", "0" * 64)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(
+        gate.subprocess, "run",
+        _recorder_at(commands, tmp_path, fails=lambda command: "--adopt-map" in command),
+    )
+    monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--all", "--reuse-map", str(given)])
+
+    assert gate.main() == 1
+
+    assert len(commands) == 1, commands
+    out = capsys.readouterr().out
+    assert "BASELINE FAILED" in out and "\nMUTATION GATE FAILED: baseline\n" in out, out
+    assert "mutation gate passed" not in out
+
+
+@pytest.mark.parametrize("flag", ["--reuse-map", "--map"])
+def test_no_map_to_read_is_the_job_as_before(tmp_path, monkeypatch, capsys, flag):
+    """A cache miss leaves no file: the commands are exactly those without the flag."""
+    _small_shard(tmp_path, monkeypatch)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate.subprocess, "run", _recorder_at(commands, tmp_path))
+    monkeypatch.setattr(
+        sys, "argv", ["mutation_gate.py", "--all", flag, str(tmp_path / "absent.json")]
+    )
+
+    assert gate.main() == 0
+
+    assert commands == [_module_command("first", None), _module_command("second", None)]
+    out = capsys.readouterr().out
+    assert "no map to use (cannot read the map" in out, out
+    assert f"no map: 3 function(s), under MAP_FROM = {_MAP_FROM}" in out, out
+
+
+def test_map_and_reuse_map_together_are_refused(monkeypatch, capsys):
+    monkeypatch.setattr(gate.subprocess, "run", _no_subprocess)
+    monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--all", "--map", "a", "--reuse-map", "b"])
+    with pytest.raises(SystemExit):
+        gate.main()
+    assert "not allowed with argument" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("given_tree", ["this", "other"])
+def test_a_given_map_runs_through_mutate_every_function_once_under_its_selections(
+    tmp_path, monkeypatch, given_tree
+):
+    """Test the path, not the piece: the gate's commands handed to `tools/mutate.py`'s own
+    `main()` -- `--adopt-map`'s write and `--map`'s `load_map` and tree hash included --
+    with only the suite runs and the neutering stubbed. Every function of the toy package
+    is mutated once, each handed exactly the given map's selection for it, and the job
+    runs one restored suite, plus one baseline when the map was another tree's."""
+    _toy_package(tmp_path, monkeypatch, {"first": 2, "second": 1})
+    spec = importlib.util.spec_from_file_location(
+        "wlx_mutate_for_given_map", Path(gate.__file__).resolve().parent / "mutate.py"
+    )
+    mutate_tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mutate_tool)
+    monkeypatch.setattr(mutate_tool, "ROOT", tmp_path)
+    monkeypatch.setattr(gate, "_load_mutate", lambda: mutate_tool)
+    monkeypatch.setattr(mutate_tool, "_restore_any_interrupted_run", lambda: None)
+    suites: list[dict] = []
+    monkeypatch.setattr(
+        mutate_tool, "_run_suite",
+        lambda **kw: suites.append(kw) or mutate_tool.SuiteRun(True, "2 passed in 1s", [], started=2),
+    )
+    tests = ("tests/test_first.py::test_a", "tests/test_second.py::test_b")
+    tree = mutate_tool.tree_hash(tmp_path) if given_tree == "this" else "0" * 64
+    given = tmp_path.parent / f"{tmp_path.name}-given.json"
+    mutate_tool.SuiteMap(
+        tree=tree, summary="2 passed in 9s", seconds=9.0, started=2, tests=tests,
+        functions={"wl_xcon/first.py": {"first_0": (0,), "first_1": (0, 1)},
+                   "wl_xcon/second.py": {"second_0": ()}},
+        unmatched=0, took=(4.0, 4.0),
+    ).save(given)
+    handed: list[tuple[str, object]] = []
+    monkeypatch.setattr(
+        mutate_tool, "mutate",
+        lambda path, name, returns, **kw: handed.append((name, kw.get("selection"))) or (True, "x"),
+    )
+
+    def through_mutate(command, cwd):
+        assert command[:3] == _MUTATE
+        monkeypatch.setattr(sys, "argv", ["mutate.py", *command[3:]])
+        return subprocess.CompletedProcess(command, mutate_tool.main())
+
+    monkeypatch.setattr(gate.subprocess, "run", through_mutate)
+    monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--all", "--map", str(given)])
+
+    assert gate.main() == 0
+
+    assert handed == [
+        ("first_0", (tests[0],)), ("first_1", tests), ("second_0", ()),
+    ], handed
+    baselines = 1 if given_tree == "other" else 0
+    assert len(suites) == baselines + 1, suites  # the baseline, if any, and one restored
 
 
 @pytest.mark.parametrize(
@@ -1127,6 +1337,87 @@ def test_the_test_job_still_runs_every_night():
     assert "if" not in jobs["test"]
     assert "needs" not in jobs["test"]
     assert "needs" not in jobs["mutation"]
+
+
+_MAP_PATH = ".mutation-map/map.json"
+_MAP_KEY = (
+    "mutation-map-${{ needs.nightly-plan.outputs.tree }}-${{ needs.nightly-plan.outputs.preproc }}"
+    "-${{ needs.nightly-plan.outputs.xtasks }}"
+)
+
+
+def _gate_argv(job: dict) -> list[str]:
+    (step,) = [step for step in job["steps"] if "tools/mutation_gate.py" in step.get("run", "")]
+    (line,) = [line for line in step["run"].splitlines() if "tools/mutation_gate.py" in line]
+    return shlex.split(line.replace(_SHARD, "1"))
+
+
+def test_the_map_is_built_once_a_sweep_kept_by_tree_and_read_by_every_shard():
+    """The PI's "Reuse a nightly coverage map" (2026-12-07), as wired: `mutation-map` runs
+    on a nightly and a dispatch, a skipped night included (it needs only the plan), looks
+    its key up first and builds and saves only on a miss, under the plan's tree and pins;
+    every shard needs it, restores that exact key to the one path, and hands the gate
+    `--map`. A shard whose restore errs carries on (`continue-on-error`) to the fallback."""
+    jobs = _jobs()
+    plan = jobs["nightly-plan"]
+    assert plan["outputs"]["tree"] == "${{ steps.tree.outputs.tree }}"
+
+    built = jobs["mutation-map"]
+    assert _needs(built) == ["nightly-plan"]
+    assert built["if"] == (
+        "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
+    )
+    first, *rest = built["steps"]
+    assert first["id"] == "have" and first["uses"] == "actions/cache/restore@v6"
+    assert first["continue-on-error"] is True
+    assert first["with"] == {"path": _MAP_PATH, "key": _MAP_KEY, "lookup-only": True}
+    for step in rest:
+        assert step.get("if") == "steps.have.outputs.cache-hit != 'true'", step
+    build = _step(built, name="Build the map (mutate.py --build-map)")
+    assert build["run"] == f"python -u tools/mutate.py --build-map {_MAP_PATH}"
+    assert build["env"] == {"WLX_REQUIRE_PREPROC": "1", "WLX_REQUIRE_XTASKS": "1",
+                            "WLX_REQUIRE_DISPLAY": "protocol"}
+    save = rest[-1]
+    assert save["uses"] == "actions/cache/save@v6"
+    assert save["with"] == {"path": _MAP_PATH, "key": _MAP_KEY}
+    assert rest.index(build) == len(rest) - 2
+    for name, repository in _NEIGHBORS.items():
+        checkout = _step(built, repository=repository)
+        assert checkout["with"]["ref"] == f"${{{{ needs.nightly-plan.outputs.{name} }}}}"
+
+    full = jobs["mutation-full"]
+    assert _needs(full) == ["nightly-plan", "mutation-map"]
+    restore = _step(full, name="Restore this run's coverage map (mutation-map)")
+    assert restore["uses"] == "actions/cache/restore@v6"
+    assert restore["continue-on-error"] is True
+    assert restore["with"] == {"path": _MAP_PATH, "key": _MAP_KEY}
+    steps = full["steps"]
+    assert steps.index(restore) == len(steps) - 2
+    argv = _gate_argv(full)
+    assert argv[argv.index("--map") + 1] == _MAP_PATH and "--reuse-map" not in argv
+
+
+def test_a_push_reads_the_newest_map_by_prefix_and_runs_its_own_baseline_under_it():
+    """A push restores by the prefix alone (its key names nothing ever saved), so the
+    newest map in its branch, else `main`'s, is read; and it hands the gate `--reuse-map`,
+    never `--map`: a push's neighbors are their `main` of the moment, so another job's run
+    is never its baseline. The path is the one the map job saves, which the cache's
+    version stamps."""
+    push = _jobs()["mutation"]
+    restore = _step(push, name="Restore the newest coverage map")
+    assert restore["uses"] == "actions/cache/restore@v6"
+    assert restore["continue-on-error"] is True
+    assert restore["with"]["path"] == _MAP_PATH
+    assert restore["with"]["restore-keys"] == "mutation-map-"
+    saved = [step["with"]["key"] for job in _jobs().values() for step in job["steps"]
+             if step.get("uses", "").startswith("actions/cache/save")]
+    assert saved == [_MAP_KEY], saved
+    assert restore["with"]["key"] not in saved and _MAP_KEY.startswith("mutation-map-")
+    steps = push["steps"]
+    assert steps.index(restore) == len(steps) - 2
+    argv = _gate_argv(push)
+    assert argv[argv.index("--reuse-map") + 1] == _MAP_PATH and "--map" not in argv
+    assert "--changed-only" in argv
 
 
 def test_main_with_a_shard_past_the_function_count_says_so_and_passes(monkeypatch, capsys):

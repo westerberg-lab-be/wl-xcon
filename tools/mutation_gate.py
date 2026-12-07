@@ -54,6 +54,25 @@ that no longer hashes as the map's run saw it, so a module left changed by the o
 before it stops the next before any mutant. A failed map build fails the job and sweeps
 nothing. A smaller job runs exactly as it did before the map, each module with its own
 baseline and restored suite (`run`).
+
+**A map built once, not once a job** (the PI's CI savings of 2026-12-07, "Reuse a nightly
+coverage map"). The workflow builds the map in one job, `mutation-map`, on the commit and
+neighbor heads a nightly or a hand dispatch sweeps, and keeps it in the Actions cache; the
+job's shards and every later push read it there. So a job is given a map, and builds none:
+
+- **`--map PATH`**: the map of this run's own commit (`mutation-map`'s). Read and, when its
+  tree hashes as this one, its run is the job's baseline, as the job's own map's was: the
+  modules take `--map`, then one restored suite. No map is built.
+- **`--reuse-map PATH`**: a map of some other tree (a push reads `main`'s, or its branch's
+  last sweep's). The job runs its own plain baseline first (`mutate.py --adopt-map`), which
+  writes the map's selections under this tree's hash, then the modules with `--map`, then
+  one restored suite. A `--map` whose tree is not this one is treated so too.
+- **Neither, or a file that cannot be read** (no map in the cache yet, an evicted one, a
+  failed restore): exactly the job before this, building its own map from `MAP_FROM`
+  functions and running each module bare below it (`_way`).
+
+A stale map changes only which tests run first: what a selection can and cannot decide is
+`tools/mutate.py`'s (its docstring, "A stale selection costs time, never a verdict").
 """
 
 from __future__ import annotations
@@ -177,6 +196,10 @@ GLOBAL = (
 #: map is one suite under coverage, about 25 min, against about 100 s it saves a
 #: mutant, so it pays from roughly 15 functions. The first nightly under the CI-time
 #: build measures both sides, and this is tuned from what it reads.
+#:
+#: **Only when no map was given, since 2026-12-07** (`--map`, `--reuse-map`): a job given
+#: one builds none, whatever its count, since the map's cost was paid once, in
+#: `mutation-map`. This is the fallback's threshold, for a job whose cache had no map.
 MAP_FROM = 15
 
 #: **What `--by-time` cuts by** (XC-500): each function's mutant measured in *map-runs*,
@@ -464,7 +487,45 @@ def _way(count: int, *, dry: bool = False, map_from: int = MAP_FROM) -> str:
     )
 
 
-def run(plan: list[tuple[str, list[str] | None]], *, map_from: int = MAP_FROM) -> int:
+#: How a job is given its map (`given_map`): its run's own (the baseline under it), another
+#: tree's (borrowed, this job's own baseline first), or none (the job as before 2026-12-07).
+OWN, ADOPT, NONE = "own", "adopt", "none"
+
+
+def given_map(own: str | None, reuse: str | None) -> tuple[str, Path | None, str]:
+    """`(OWN | ADOPT | NONE, the map's path, the line saying so)` for the `--map` or
+    `--reuse-map` the job was handed. `OWN` only for `--map` of a map whose tree hashes as
+    this one's (`tree_hash`): that map's run saw exactly this tree green. Any other readable
+    map is `ADOPT`, and an unreadable or absent one `NONE`, which costs time, never a
+    verdict (the module docstring)."""
+    named = own if own is not None else reuse
+    if named is None:
+        return NONE, None, "no map given"
+    path = Path(named)
+    mutate = _load_mutate()
+    try:
+        found = mutate.read_map(path)
+    except SystemExit as refused:
+        return NONE, None, f"no map to use ({refused}); the job runs as without one"
+    tree = mutate.tree_hash(ROOT)
+    if own is not None and found.tree == tree:
+        return OWN, path, (
+            f"map: {path}, built from this tree ({tree[:12]}) by this run's map job; its run "
+            f"is this job's baseline, so no map is built here"
+        )
+    why = "--map of another tree" if own is not None else "--reuse-map"
+    return ADOPT, path, (
+        f"map: {path}, built from tree {found.tree[:12]}, this tree is {tree[:12]} ({why}); "
+        f"this job runs its own baseline first and borrows only its selections"
+    )
+
+
+def run(
+    plan: list[tuple[str, list[str] | None]],
+    *,
+    map_from: int = MAP_FROM,
+    given: tuple[str, Path | None, str] = (NONE, None, "no map given"),
+) -> int:
     """One `mutate.py --all` per module, in order: the whole module when its entry
     is `None`, and `--only` its part of the module when a shard cut it.
 
@@ -478,7 +539,34 @@ def run(plan: list[tuple[str, list[str] | None]], *, map_from: int = MAP_FROM) -
     `map_from` is 1 for a shard cut by time (`--by-time`): such a cut can make a shard of a
     few heavy functions, each weighed running its mapped selection, and unmapped each would
     run the whole suite instead.
+
+    `given` is `given_map`'s answer. `OWN`: no map is built, the modules take it, and one
+    restored suite closes the job. `ADOPT`: `mutate.py --adopt-map` runs this tree's baseline
+    and writes the borrowed map into a fresh temporary directory; a red baseline fails the
+    job before any module runs. `NONE`: the job as above, by `map_from`.
     """
+    mode, path, said = given
+    if mode == OWN:
+        print(f"\n{said}", flush=True)
+        return _sweep(plan, str(path), build=False)
+    if mode == ADOPT:
+        print(f"\n{said}", flush=True)
+        scratch = tempfile.mkdtemp(prefix="wlx-mutation-map-")
+        try:
+            adopted = str(Path(scratch) / "map.json")
+            command = [sys.executable, "-u", "tools/mutate.py", "--adopt-map", str(path), adopted]
+            print(f"\n=== baseline ({' '.join(command[3:])}) ===", flush=True)
+            code = subprocess.run(command, cwd=ROOT).returncode
+            if code != 0:
+                print(
+                    f"\nBASELINE FAILED: mutate.py --adopt-map exited {code}; this tree's "
+                    f"suite is not green, so no module was swept"
+                )
+                print("\nMUTATION GATE FAILED: baseline")
+                return 1
+            return _sweep(plan, adopted, build=False)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
     count = function_count(plan)
     print(f"\n{_way(count, map_from=map_from)}", flush=True)
     if count < map_from:
@@ -490,12 +578,15 @@ def run(plan: list[tuple[str, list[str] | None]], *, map_from: int = MAP_FROM) -
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-def _sweep(plan: list[tuple[str, list[str] | None]], mapped: str | None) -> int:
-    """`run`'s commands, with the map at `mapped`, or none when it is `None`."""
+def _sweep(
+    plan: list[tuple[str, list[str] | None]], mapped: str | None, *, build: bool = True
+) -> int:
+    """`run`'s commands, with the map at `mapped`, or none when it is `None`; the map is
+    built there first unless `build` is false (a map given, `run`)."""
     # -u: each verdict line leaves when it is reached, so CI timestamps it truthfully
     # and a cancelled job loses no verdict it already reached (XC-331).
     mutate = [sys.executable, "-u", "tools/mutate.py"]
-    if mapped is not None:
+    if mapped is not None and build:
         command = [*mutate, "--build-map", mapped]
         print(f"\n=== map ({' '.join(command[3:])}) ===", flush=True)
         code = subprocess.run(command, cwd=ROOT).returncode
@@ -530,9 +621,10 @@ def _sweep(plan: list[tuple[str, list[str] | None]], mapped: str | None) -> int:
             # baseline, so a test red only without coverage (a race the tracer's slowdown
             # hides) went red unseen in every mutant that selected it, and read caught.
             print(
-                "\nRESTORED SUITE RED: this job's verdicts are void. No plain suite ran "
-                "before its mutants (the map's run, under coverage, was the baseline), so "
-                "a catch above may be a test red without any mutant."
+                "\nRESTORED SUITE RED: this job's verdicts are void. The suite is red "
+                "unmutated after the mutants, and the only run before them was a baseline "
+                "(the map's, under coverage, or this tree's own), so a catch above may be a "
+                "test red without any mutant."
             )
     if failures:
         print(f"\nMUTATION GATE FAILED: {', '.join(failures)}")
@@ -572,6 +664,23 @@ def main() -> int:
         help=(
             "with --shard: chunks of near-equal measured time, not count (SWEEP_WEIGHTS; "
             "the nightly), each building its map"
+        ),
+    )
+    maps = parser.add_mutually_exclusive_group()
+    maps.add_argument(
+        "--map",
+        metavar="PATH",
+        help=(
+            "this run's own map (the workflow's mutation-map job): when its tree is this one "
+            "its run is the job's baseline and no map is built; an unreadable one is ignored"
+        ),
+    )
+    maps.add_argument(
+        "--reuse-map",
+        metavar="PATH",
+        help=(
+            "a map of any tree (main's, for a push): this job runs its own baseline and "
+            "borrows the map's selections; an unreadable one is ignored"
         ),
     )
     parser.add_argument("--dry-run", action="store_true")
@@ -657,11 +766,17 @@ def main() -> int:
         print("  nothing this change could have affected; the nightly sweep covers the rest")
         return 0
     map_from = 1 if args.by_time else MAP_FROM
+    given = given_map(args.map, args.reuse_map)
     if args.dry_run:
         # `run`'s own line, so a dry run says whether the job would build a map.
-        print(f"  {_way(function_count(plan), dry=True, map_from=map_from)}")
+        if given[0] == NONE:
+            print(f"  {_way(function_count(plan), dry=True, map_from=map_from)}")
+        else:
+            print(f"  {given[2]}")
         return 0
-    return run(plan, map_from=map_from)
+    if given[0] == NONE and (args.map is not None or args.reuse_map is not None):
+        print(f"\n{given[2]}", flush=True)
+    return run(plan, map_from=map_from, given=given)
 
 
 if __name__ == "__main__":

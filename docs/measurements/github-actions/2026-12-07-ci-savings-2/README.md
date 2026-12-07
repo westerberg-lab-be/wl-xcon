@@ -1,0 +1,35 @@
+# Reading the second CI savings (2026-12-07)
+
+No numbers yet: this says how to measure the PI's second savings once they are merged. The baseline it is read
+against is `../2026-12-06-ci-usage/` (2026-11-29 to 2026-12-06: 2,190 job-hours; `mutation-full` on
+`workflow_dispatch` 917.3 h in 368 jobs and on `schedule` 613.9 h in 252, `mutation` on `push` 585.4 h in 428).
+The savings' estimates are the CI-time design's §11.3. Every figure there is an estimate until this is run.
+
+## The run
+
+Eight UTC days that start the day after the merge, so no run in the window predates it:
+
+    python3 tools/ci_usage.py westerberg-lab-be/wl-xcon SINCE UNTIL --markdown
+
+Commit the table as a dated folder beside this one, saying how it was made (as `../2026-12-06-ci-usage/` does).
+
+## What to compare
+
+Totals move with how much work the lab did, so compare per unit as well as in total:
+
+- **Per sweep.** A sweep is 36 shard jobs. Hours of `mutation-full` divided by (its jobs / 36), for `schedule` and
+  for `workflow_dispatch`, against the baseline's 613.9 / (252 / 36) ≈ 88 h and 917.3 / (368 / 36) ≈ 90 h. Add each
+  event's new `mutation-map` row to its sweeps. That is the whole cost of the map. Its jobs count the sweeps that
+  found no map already kept. A quiet night's `mutation-map` is a lookup and costs seconds.
+- **Per push job.** `push` / `mutation` hours divided by its jobs, against 585.4 / 428 ≈ 1.37 h. Empty shards
+  count too, in both windows.
+- **The share** of each event, as in the baseline's second table.
+
+## What to check in the logs (a shard's log to its closing line)
+
+- A sweep's shard should print `map: .mutation-map/map.json, built from this tree (...) by this run's map job` and
+  no `map: building for`. A `building for` line is a shard that found no map and fell back. Count those.
+- A push's job should print `this job runs its own baseline first` and then `map: adopted from tree ...`. A
+  `no map to use` line is a push that found none.
+- Each module's closing tally (`selected: N in Ss`, `full, after selected: ...`) gives the fall-through rate.
+  Under a reused map it shows how stale the selections were: more `full, after selected` is time, not verdicts.

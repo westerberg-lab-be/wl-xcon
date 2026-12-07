@@ -251,6 +251,16 @@ jobs:
     # once; a big merge push whose twelve shards are all full could take three waves.
     # A push's shard is often under `MAP_FROM` functions (`tools/mutation_gate.py`), and
     # then each module it touches runs its own baseline and restored suite as before.
+    #
+    # **A push borrows the newest map, since 2026-12-07** (the PI's CI savings: "Reuse a
+    # nightly coverage map"). The `Restore the newest coverage map` step below reads the
+    # newest `mutation-map-*` entry from the Actions cache -- this branch's own (its last
+    # hand-dispatched sweep's) if it has one, else `main`'s, which the nightly's
+    # `mutation-map` job keeps -- and the gate's `--reuse-map` runs this push's own plain
+    # baseline, then every mutant's mapped tests first, then one restored suite, whatever
+    # the shard's count. A map from an older tree only picks which tests run first; a
+    # survivor of them runs the full suite (`tools/mutate.py`'s docstring). No map found
+    # (the first night has not run, or it was evicted) is the job as before.
     if: github.event_name == 'push' || github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     strategy:
@@ -317,10 +327,30 @@ jobs:
           rustup default stable
           cd display
           cargo build --release --locked
+      - name: Restore the newest coverage map
+        # GitHub's docs (Dependency caching reference, docs.github.com, read 2026-12-07):
+        # "Workflow runs can restore caches created in either the current branch or the
+        # default branch (usually `main`)"; a pull request's run "can also restore caches
+        # created in the base branch"; a run "cannot restore caches created for child
+        # branches or sibling branches". The lookup: the exact `key` in the current branch,
+        # then prefix matches of `key`, then `restore-keys`, and "if there are still no
+        # hits in the current branch, the `cache` action retries the same steps on the
+        # default branch"; of several prefix matches "the action returns the most recently
+        # created cache". `key` names nothing ever saved, so the prefix decides. The cache
+        # version stamps the `path`, so every step that saves or reads a map names the same
+        # one. A miss or an error leaves no file, and the gate then runs as without a map
+        # (`continue-on-error`: a cache outage is never a red push).
+        uses: actions/cache/restore@v6
+        continue-on-error: true
+        with:
+          path: .mutation-map/map.json
+          key: mutation-map-newest
+          restore-keys: mutation-map-
       - name: Mutation gate (changed modules only, function shard ${{ matrix.shard }}/12)
         # WLX_REQUIRE_PREPROC applies to every sweep now, not just the two that named
-        # it: each job runs the whole suite as its baseline (the map's run under
-        # coverage, from `MAP_FROM` functions; each module's own baseline below it),
+        # it: each job runs the whole suite as its baseline (its own plain run under a
+        # reused map; with none, the map's run under coverage from `MAP_FROM` functions
+        # and each module's own baseline below it),
         # and a baseline with the contract tests skipped is a baseline that proves
         # less than it appears to.
         env:
@@ -355,7 +385,7 @@ jobs:
               base="origin/main"
             fi
           fi
-          python tools/mutation_gate.py --changed-only --base "$base" --shard ${{ matrix.shard }}/12
+          python tools/mutation_gate.py --changed-only --base "$base" --shard ${{ matrix.shard }}/12 --reuse-map .mutation-map/map.json
 
   nightly-plan:
     # What the full sweep (`mutation-full`) will check, decided once, before any shard
@@ -415,6 +445,7 @@ jobs:
       xtasks: ${{ steps.pins.outputs.xtasks }}
       key: ${{ steps.pins.outputs.key }}
       hit: ${{ steps.passed.outputs.hit }}
+      tree: ${{ steps.tree.outputs.tree }}
     steps:
       - uses: actions/checkout@v7
       - name: Name this run's tree
@@ -448,6 +479,122 @@ jobs:
           if hit="$(python3 tools/sweep_passed.py "${{ github.repository }}" "${{ steps.tree.outputs.tree }}" "${{ steps.pins.outputs.preproc }}" "${{ steps.pins.outputs.xtasks }}")" && [ "$hit" = true ]; then
             echo "hit=true" >> "$GITHUB_OUTPUT"
           fi
+
+  mutation-map:
+    # **The coverage map, built once a run** (the PI's CI savings of 2026-12-07: "Reuse a
+    # nightly coverage map"). Each of the sweep's 36 shards used to build its own: the
+    # whole suite under coverage, 1336-2428 s a shard in sweep 45458320469 (CHECKPOINT),
+    # the same tree 36 times. This job builds it once, on the commit and the neighbor
+    # heads `nightly-plan` pinned, and keeps it in the Actions cache under
+    # `mutation-map-<tree>-<preproc>-<xtasks>`: every shard reads it exactly by that key,
+    # and its run is their baseline, as their own map's run was (the gate's `--map`);
+    # every push reads the newest one by prefix and runs its own baseline under it (the
+    # `mutation` job above, `--reuse-map`).
+    #
+    # **Where it is kept.** A nightly writes `main`'s scope, which every branch and pull
+    # request can read; a hand dispatch writes its branch's, which that branch's later
+    # pushes read first. `schedule` and `workflow_dispatch` are among the triggers that
+    # "can create or overwrite caches in the default branch's scope" when run on it, and
+    # "You cannot change the contents of an existing cache" (Dependency caching reference,
+    # docs.github.com, read 2026-12-07), so a key once saved is that tree's map; a second
+    # save of it fails, which `actions/cache/save` only warns of. Entries "not been
+    # accessed in over 7 days" are removed, and the repository's limit is 10 GB by
+    # default (same page). An exact-key lookup first (`lookup-only`, cited at
+    # `nightly-plan`'s history) skips the build when this key is already kept: a quiet
+    # night, or a dispatch of `main`'s own tree.
+    #
+    # **It runs on a skipped night too** (`hit`): the sweep may have been a branch's
+    # dispatch, whose map is in that branch's scope, and the pushes after the merge need
+    # one in `main`'s. A failed build fails this job and skips the sweep, as a failed map
+    # build failed every shard before (a suite red under coverage is red). A failed save
+    # is only a warning; the shards then find no map and each builds its own, as before.
+    needs: nightly-plan
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Look for this tree's map
+        id: have
+        uses: actions/cache/restore@v6
+        continue-on-error: true
+        with:
+          path: .mutation-map/map.json
+          key: mutation-map-${{ needs.nightly-plan.outputs.tree }}-${{ needs.nightly-plan.outputs.preproc }}-${{ needs.nightly-plan.outputs.xtasks }}
+          lookup-only: true
+      - uses: actions/checkout@v7
+        if: steps.have.outputs.cache-hit != 'true'
+      - uses: actions/setup-python@v7
+        if: steps.have.outputs.cache-hit != 'true'
+        with:
+          python-version: "3.13"
+      - name: Check out wl-preproc at the plan's pin inside the workspace
+        if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: westerberg-lab-be/wl-xpreproc
+          ref: ${{ needs.nightly-plan.outputs.preproc }}
+          path: wl-preproc
+      - name: Check out wl-xtasks at the plan's pin inside the workspace
+        if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: westerberg-lab-be/wl-xtasks
+          ref: ${{ needs.nightly-plan.outputs.xtasks }}
+          path: wl-xtasks
+      - name: Install wl-sync at wl-preproc's own pin
+        if: steps.have.outputs.cache-hit != 'true'
+        # wl-preproc's contract readers import wl_sync at module level (since
+        # 2026-08), and we deliberately do not install wl-preproc's own
+        # dependencies. So install that one at the commit wl-preproc's pyproject
+        # declares, read here at run time so the pin follows theirs. No pin found
+        # fails the step: an unpinned wl-sync would be a moving contract.
+        run: |
+          req="$(python - <<'PY'
+          import re, sys, tomllib
+          with open("wl-preproc/pyproject.toml", "rb") as f:
+              project = tomllib.load(f)["project"]
+          deps = list(project.get("dependencies", []))
+          for extra in project.get("optional-dependencies", {}).values():
+              deps += extra
+          for dep in deps:
+              if re.fullmatch(r"wl-sync\s*@\s*git\+\S+@[0-9a-f]{40}", dep.strip()):
+                  print(dep.strip())
+                  break
+          else:
+              sys.exit("wl-preproc/pyproject.toml declares no wl-sync pinned to a commit; refusing to install an unpinned wl-sync")
+          PY
+          )"
+          pip install "$req"
+      - if: steps.have.outputs.cache-hit != 'true'
+        run: pip install -e ".[dev,contract,console,signin]"
+      - name: Build the display workspace
+        if: steps.have.outputs.cache-hit != 'true'
+        # Build E: `shm` is gated (tools/mutation_gate.py's RETURNS), and its tests need the built
+        # `display/` binaries, so every sweep builds them and requires those tests
+        # (`WLX_REQUIRE_DISPLAY: protocol` below), as the `test` job does: a shm mutant must meet
+        # the tests that catch it, not their skip.
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+          cd display
+          cargo build --release --locked
+      - name: Build the map (mutate.py --build-map)
+        if: steps.have.outputs.cache-hit != 'true'
+        env:
+          WLX_REQUIRE_PREPROC: "1"
+          WLX_REQUIRE_XTASKS: "1"
+          WLX_REQUIRE_DISPLAY: protocol
+        run: python -u tools/mutate.py --build-map .mutation-map/map.json
+      - name: Keep it under this tree's key
+        if: steps.have.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: .mutation-map/map.json
+          key: mutation-map-${{ needs.nightly-plan.outputs.tree }}-${{ needs.nightly-plan.outputs.preproc }}-${{ needs.nightly-plan.outputs.xtasks }}
 
   mutation-full:
     # The full sweep -- every module in RETURNS, nothing left out by a diff -- split
@@ -551,7 +698,17 @@ jobs:
     # three SHAs already passed is skipped; on `workflow_dispatch` there is no lookup,
     # so `hit` is empty and the sweep runs. Its two neighbor checkouts take the plan's
     # pinned SHAs, so all 36 shards sweep one tree.
-    needs: nightly-plan
+    #
+    # **The run's one map, since 2026-12-07** (`mutation-map`, above). Each shard restores
+    # it by its exact key and hands it to the gate (`--map`): its tree is this shard's, so
+    # its run is the shard's baseline, as the shard's own map's run was, and no shard builds
+    # one. A shard that finds none (a failed save, an eviction) builds its own, as before;
+    # one whose map is of another tree runs its own baseline first (`--reuse-map`'s way).
+    # So a shard spends about one map-run less than the "1.53" above says: its restored
+    # suite, about 0.53, is the unmutated run left (an estimate from that formula, not yet
+    # measured; the first sweep under this measures it, `docs/measurements/github-actions/
+    # 2026-12-07-ci-savings-2/`).
+    needs: [nightly-plan, mutation-map]
     if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && needs.nightly-plan.outputs.hit != 'true'
     runs-on: ubuntu-latest
     strategy:
@@ -620,12 +777,20 @@ jobs:
           rustup default stable
           cd display
           cargo build --release --locked
+      - name: Restore this run's coverage map (mutation-map)
+        # By its exact key, in this run's branch or `main` (the push job's restore step cites
+        # the lookup); a miss leaves no file and the shard builds its own map.
+        uses: actions/cache/restore@v6
+        continue-on-error: true
+        with:
+          path: .mutation-map/map.json
+          key: mutation-map-${{ needs.nightly-plan.outputs.tree }}-${{ needs.nightly-plan.outputs.preproc }}-${{ needs.nightly-plan.outputs.xtasks }}
       - name: Mutation gate (by time, function shard ${{ matrix.shard }}/36)
         env:
           WLX_REQUIRE_PREPROC: "1"
           WLX_REQUIRE_XTASKS: "1"
           WLX_REQUIRE_DISPLAY: protocol
-        run: python tools/mutation_gate.py --all --shard ${{ matrix.shard }}/36 --by-time
+        run: python tools/mutation_gate.py --all --shard ${{ matrix.shard }}/36 --by-time --map .mutation-map/map.json
 
   mutation-full-passed:
     # Names, by its own `name:`, the tree and the two heads a sweep fully passed, and runs

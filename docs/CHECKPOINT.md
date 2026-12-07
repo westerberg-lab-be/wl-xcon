@@ -150,12 +150,16 @@ is settled from his stated principles and told to him in one line; every merge w
   8 at once (the PI, 2026-12-06: the org's 20-job limit was starved; a push cancels its branch's older run, a sweep is never cancelled), skipping a night when a full sweep (the nightly's or a branch's hand dispatch) has already passed the same
   *tree* of `main` with the same wl-preproc and wl-xtasks heads (`nightly-plan`, found through the Actions API by
   `tools/sweep_passed.py`; a merge equal to the swept branch tip counts, one after `main` moved on does not).
-  A job of 15 functions or more builds one coverage map first, runs each mutant's mapped tests before the full suite
-  (each quick catch confirmed unmutated) and one restored suite at its end; its tally, `SELECTION NOT INDEPENDENT`
+  **One coverage map a run** (the PI, 2026-12-07): a sweep's `mutation-map` job builds it once and keeps it in the
+  Actions cache; its shards take it as their baseline (`--map`), and a push borrows the newest one, `main`'s or its
+  branch's, under its own plain baseline (`--reuse-map`, `mutate.py --adopt-map`; a stale map costs time, never a
+  verdict, CI-time design §11). With no map to read, a job of 15 functions or more builds its own as before. Each
+  mutant runs its mapped tests before the full suite (each quick catch confirmed unmutated) and the job one restored suite at its end; its tally, `SELECTION NOT INDEPENDENT`
   and `QUICK AND FULL DISAGREE` lists say how each verdict was reached (`tools/mutate.py --map`). A big branch runs
   the sweep by hand before its merge (`gh workflow run ci.yml --ref <branch>`). Read every shard's log to its closing
   line; the run's summary can be wrong. Where the job-hours go: `tools/ci_usage.py` (baseline of
-  2026-11-29 to 2026-12-06: `docs/measurements/github-actions/2026-12-06-ci-usage/`).
+  2026-11-29 to 2026-12-06: `docs/measurements/github-actions/2026-12-06-ci-usage/`; how to read the 2026-12-07 savings
+  against it: `docs/measurements/github-actions/2026-12-07-ci-savings-2/`).
 - **The neighbors** are read weekly, by their handover files (the PI, 2026-11-07): wl-preproc, wl-sync, wl-works,
   wl-xtasks. Last read: 2026-11-07, by the audit; wl-preproc answered XC-491 and XC-502 on 2026-11-14 and its
   handover was read at `d8fe06b`. Open asks of each: `docs/pending-*-amendments.md`.

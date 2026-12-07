@@ -287,3 +287,68 @@ runs `mutate.py` or `mutation_gate.py` on this repository locally.
 - The cap applies to dispatch.
 - `coverage` goes into `dev`.
 - No change to the shard count until it is measured.
+
+## 11. Amended 2026-12-07: one map a run, reused by pushes (the PI's second CI savings)
+
+The PI chose on 2026-12-07, from tools/ci_usage.py's baseline for 2026-11-29 to 2026-12-06 (2,190 job-hours:
+hand-dispatched sweeps 42%, nightly 28%, per-push mutation 27%, tests 2%;
+`docs/measurements/github-actions/2026-12-06-ci-usage/`): **reuse a nightly coverage map**, and **a push mutates
+only the functions it changed**. Not chosen: pytest-xdist in mutation jobs.
+
+### 11.1 The map, built once a run (`mutation-map`) and read from the Actions cache
+
+Until now each of a sweep's 36 shards built its own map of the same tree (1336-2428 s a shard in sweep
+45458320469). A new job, `mutation-map`, builds it once, on the commit and neighbor heads `nightly-plan` pinned,
+and saves it under `mutation-map-<tree>-<preproc>-<xtasks>`. It runs on `schedule` and `workflow_dispatch`, a
+skipped night included, and looks its key up first, so it builds only when that key is missing.
+
+- **The sweep's shards** restore that exact key and pass it to the gate as `--map`. When it hashes as the shard's
+  tree, its run is the shard's baseline, as the shard's own map's run was (§4.2, Q2), and the shard builds none.
+  Its runner differs from the shard's, and the job's restored suite is what still checks this runner's suite green.
+- **A push** restores the newest `mutation-map-*` by prefix and passes it as `--reuse-map`. The job runs its own
+  plain baseline (`mutate.py --adopt-map`), which writes the map's selections under this tree's hash, then the
+  modules with `--map`, then one restored suite, at any count. A push's map is never its baseline, even of the same
+  tree: its neighbors are whatever their `main` is at the time.
+- **Where it is kept** (Dependency caching reference, docs.github.com, read 2026-12-07): a run can restore caches
+  from its own branch or the default branch, and a pull request's also from its base branch, never a sibling's.
+  The lookup is the exact key, then prefixes, then `restore-keys`, in the current branch first, then the default
+  branch, and of several prefix matches "the most recently created cache". A nightly saves into `main`'s scope,
+  which every branch reads. A hand dispatch saves into its branch's, which that branch's later pushes read before
+  `main`'s. Unused entries go after 7 days. A cache's contents cannot change, so a key is one tree's map.
+- **No map** (a first night not yet run, an eviction, a failed restore or save, an unreadable file): the job is
+  exactly what it was before (`MAP_FROM`: a job of 15 or more functions builds its own map, a smaller one runs each
+  module bare). **`MAP_FROM` is now only that fallback's threshold.** With a map given, no job builds one, since its
+  cost was paid once.
+
+### 11.2 Why a stale map can cost time but never a verdict
+
+A quick catch is a test that failed under the mutant and passed in the confirmation, on this tree (§4.3). It does
+not matter which map named that test. Every way an older tree's selection can be wrong on this tree runs this
+tree's full suite, through the code path a run without a map takes: a test that is gone or renamed (nothing
+collected, so no failure is named), one that no longer reaches the function (the selected run passes), and one
+that fails on its own (the confirmation fails). A function the map does not know has no selection and goes straight
+to the full suite. `tests/test_mutate.py`'s
+`test_a_stale_maps_wrong_selection_never_makes_a_catch_and_the_full_suite_decides` runs each of these four end to
+end, with nothing else reaching the function (`SURVIVED`) and with an unselected test reaching it (caught, `full`
+tag). §1's leaky-test exception is unchanged and no wider: it depends on the selected order, not on which tree
+chose the selection.
+
+The adopted map's limits: a mutant's full run is limited to twice this tree's own plain baseline, as without a map.
+A selected run's limit is its tests' times in the source map's run, under coverage. A limit too short only sends
+the mutant to the full run sooner (§4.3, I2).
+
+### 11.3 What it should save: an ESTIMATE, not measured
+
+- **A sweep** (nightly or dispatch): 35 fewer map builds, about 13-24 job-hours a sweep at that sweep's 1336-2428 s.
+  Against about 89 job-hours a sweep in the baseline week (1,531 job-hours of `mutation-full` across 620 shard jobs,
+  so about 17 sweeps of 36), that is roughly 15-27%. The `mutation-map` job adds one map and its setup.
+- **A push**: a job of 15 or more functions trades its map (about one map-run) for a plain baseline (about 0.53, the
+  restored suite's share in `tools/mutation_gate.py`'s by-time formula). A smaller job loses one baseline and one
+  restored suite for each module beyond its first, and each mutant runs its selected tests before any full suite
+  (about 22 min a full run on a runner). Not estimated as a total: its mix of shard sizes is not measured.
+- How to read the real effect: `docs/measurements/github-actions/2026-12-07-ci-savings-2/README.md`.
+
+**Calls made without asking.** The map is kept in the Actions cache, not as an artifact, so one mechanism serves
+the run's shards and later pushes. A shard takes its run's map as its baseline. A push always runs its own. A failed
+map build fails the run (its shards are skipped), as a failed map build failed every shard before. The by-time
+weights can no longer be refreshed from shard logs that build no map (XC-628).
