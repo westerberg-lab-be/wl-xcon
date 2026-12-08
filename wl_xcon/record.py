@@ -178,10 +178,27 @@ ACCEPTED_WARNINGS = "warnings.jsonl"
 #: this is a kiosk lane's break, never a trial, and carries no `index`, `run` or `trial_number`.
 GAP = "gap"
 
-#: **What a line of a session that is no kiosk lane leaves out**: `trial`'s three lane keys
-#: (`trial_in_animal`, `identity_source`, `asserted_by`) default to it, and a line given none of them
-#: carries none, so a rig's line keeps its shape.
+#: **What a line of a session that is no kiosk lane leaves out**: `trial`'s four lane keys
+#: (`trial_in_animal`, `identity_source`, `asserted_by`, `lab_day`) default to it, and a line given
+#: none of them carries none, so a rig's line keeps its shape.
 _NO_LANE = object()
+
+#: **A kiosk animal's doses**, `<sid>/<animal>/xcon/doses.jsonl` (the kiosk design §5.5 and §5.7; its
+#: plan's Call 6 and Task 15; the PI's welfare item 8): one row a line, each a dose this animal earned
+#: or drank, of one of `DOSE_KINDS` (`SessionRecord.dose`). **`charged`**: a dose it earned, written in
+#: its earner's file alone, at the end of the trial that earned it (the PI, 2026-12-07, asked in the
+#: UI: a kiosk's charged rows are written at the end of each trial, never in its frames).
+#: **`attributed`**: who drank it, written in the earner's file and, when another animal drank it,
+#: in the drinker's too -- so the earner's record shows the dose earned and drunk by the other, and
+#: the drinker's shows it received. **Each total is read from its own side**: earned from `charged`
+#: rows, received from `attributed` rows whose `received_by` is the file's own animal, so a dose two
+#: files hold is counted once in every sum. A manual reward nobody was seen drinking (`unattributed`)
+#: is in no animal's file, only in the kiosk's session log. Every row carries the lab day its dose
+#: was charged on (`lab_day`), its volume (`ml`) and its count of doses (`doses`), so each animal's
+#: figures per lab day are read from its own file alone.
+DOSE_ROWS = "doses.jsonl"
+#: The kinds of row `DOSE_ROWS` takes, in the order a dose gets them.
+DOSE_KINDS = ("charged", "attributed")
 
 
 @dataclass(frozen=True, slots=True)
@@ -708,6 +725,7 @@ class SessionRecord:
         trial_in_animal: "int | None" = _NO_LANE,  # type: ignore[assignment]
         identity_source: "str | None" = _NO_LANE,  # type: ignore[assignment]
         asserted_by: "dict | None" = _NO_LANE,  # type: ignore[assignment]
+        lab_day: "str | None" = _NO_LANE,  # type: ignore[assignment]
     ) -> list[dict]:
         """One trial's record, flushed before returning.
 
@@ -787,9 +805,11 @@ class SessionRecord:
         `staff_asserted`, and `asserted_by`, who asserted it, each null for a pass the kiosk bound to
         no one; **and the animal's own count of it** (`trial_in_animal`, from 1; the design §5.7 and
         its plan's Task 14), beside `trial_number`, the session's: null for a trial ended
-        `animal_changed`, which counts for neither animal (§5.3). A lane gives all three; a session
-        that is no lane gives none, and its lines carry none of the keys (`ValueError` for some and
-        not all, before the file is opened). **And where a placed
+        `animal_changed`, which counts for neither animal (§5.3); **and the lab day it started on**
+        (`lab_day`, `kiosk.lab_day` at the boundary it started from; the kiosk plan's Call 7 and Task
+        15), so each animal's trials are filed per day, a trial running past midnight to the day it
+        began. A lane gives all four; a session that is no lane gives none, and its lines carry none
+        of the keys (`ValueError` for some and not all, before the file is opened). **And where a placed
         array's target was, where its line keeps another position** (`places`;
         `task.Array.place`, the drawings' try-out revision): each position setting's index a
         chosen position past the ring fell back to, read over `params` for `stimuli` alone, its
@@ -798,11 +818,12 @@ class SessionRecord:
         feed that one could not be resolved (`taskd`, once a run).
         """
         lane = {"trial_in_animal": trial_in_animal, "identity_source": identity_source,
-                "asserted_by": asserted_by}
+                "asserted_by": asserted_by, "lab_day": lab_day}
         given = [name for name, value in lane.items() if value is not _NO_LANE]
         if given and len(given) != len(lane):
-            raise ValueError(f"a kiosk lane's line carries trial_in_animal, identity_source and "
-                             f"asserted_by together, and was given only {', '.join(given)}")
+            raise ValueError(f"a kiosk lane's line carries trial_in_animal, identity_source, "
+                             f"asserted_by and lab_day together, and was given only "
+                             f"{', '.join(given)}")
         stimuli = _stimuli(placed, {**params, **places} if places else params, object_windows,
                            calibration)
         if self._trials is None:
@@ -888,6 +909,22 @@ class SessionRecord:
             "lab_days": list(gap.lab_days),
         }, sort_keys=True, default=_written) + "\n")
         self._trials.flush()
+
+    def dose(self, kind: str, row: dict) -> None:
+        """**One row of a kiosk animal's doses** (`DOSE_ROWS`; the kiosk plan's Task 15): `kind`, one
+        of `DOSE_KINDS`, the animal as `subject`, and `row`'s fields as given, **on a line of its
+        own** (`_appending`: a last line a killed process left torn is ended first), flushed and
+        closed before returning. Written by the kiosk at a boundary, never in a trial's frames.
+        Refused (`ValueError`), nothing written: a kind not one of `DOSE_KINDS`, and a row naming
+        its own `kind` or `subject`, which are the file's."""
+        if kind not in DOSE_KINDS:
+            raise ValueError(f"a dose row is one of {', '.join(DOSE_KINDS)}, not {kind!r}")
+        if {"kind", "subject"} & set(row):
+            raise ValueError("a dose row's kind and subject are the record's own")
+        line = json.dumps({"kind": kind, "subject": self.subject, **row}, sort_keys=True,
+                          default=_written)
+        with _appending(self.directory / DOSE_ROWS) as handle:
+            handle.write(line + "\n")
 
     def configure(self, fixed: dict) -> None:
         """What is fixed for the whole session (P4d-2b spec §6.3): the animal, the

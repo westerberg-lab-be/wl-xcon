@@ -1098,32 +1098,39 @@ def test_a_gap_row_is_one_row_of_the_trial_file_and_no_trial(tmp_path):
     assert GAP == "gap"
 
 
-def test_a_lanes_line_carries_its_three_keys_and_a_rig_line_none(tmp_path):
-    """A kiosk lane's line says who its trial was bound to and the animal's own count of it
-    (`trial_in_animal`, null for a trial ended `animal_changed`); a session that is no lane gives
-    none of the three and its line carries none; and some without the others is refused before
-    anything is written, so no line carries half of them."""
+def test_a_lanes_line_carries_its_four_keys_and_a_rig_line_none(tmp_path):
+    """A kiosk lane's line says who its trial was bound to, the animal's own count of it
+    (`trial_in_animal`, null for a trial ended `animal_changed`) and the lab day it started on
+    (`lab_day`, the kiosk plan's Task 15); a session that is no lane gives none of the four and its
+    line carries none; and some without the others is refused before anything is written, so no
+    line carries part of them."""
     lane = SessionRecord.open(tmp_path / "lane", session_id="2027-01-14_01", subject="ab01")
     lane.trial(index=0, outcome="animal_changed", params={}, run=0, position=Position.lone(4),
                fluid_ml=0.0, last_reward_at=None, placed=(), trial_in_animal=None,
-               identity_source="staff_asserted", asserted_by={"kind": "box", "id": "staff"})
+               identity_source="staff_asserted", asserted_by={"kind": "box", "id": "staff"},
+               lab_day="2027-01-14")
     lane.trial(index=1, outcome="correct", params={}, run=0, position=Position.lone(6),
                fluid_ml=0.0, last_reward_at=None, placed=(), trial_in_animal=1,
-               identity_source="camera", asserted_by=None)
+               identity_source="camera", asserted_by=None, lab_day="2027-01-15")
     rig = SessionRecord.open(tmp_path / "rig", session_id="2027-01-14_01", subject="A")
     rig.trial(index=0, outcome="correct", params={}, run=0, position=Position.lone(1),
               fluid_ml=0.0, last_reward_at=None, placed=())
 
     changed, counted = _lane_rows(lane)
-    assert (changed["trial_in_animal"], changed["identity_source"], changed["asserted_by"]) == (
-        None, "staff_asserted", {"kind": "box", "id": "staff"})
-    assert (counted["trial_in_animal"], counted["identity_source"], counted["asserted_by"]) == (
-        1, "camera", None)
+    assert (changed["trial_in_animal"], changed["identity_source"], changed["asserted_by"],
+            changed["lab_day"]) == (None, "staff_asserted", {"kind": "box", "id": "staff"},
+                                    "2027-01-14")
+    assert (counted["trial_in_animal"], counted["identity_source"], counted["asserted_by"],
+            counted["lab_day"]) == (1, "camera", None, "2027-01-15")
     (line,) = _lane_rows(rig)
-    assert not {"trial_in_animal", "identity_source", "asserted_by"} & set(line)
+    assert not {"trial_in_animal", "identity_source", "asserted_by", "lab_day"} & set(line)
     with pytest.raises(ValueError, match="together"):
         rig.trial(index=1, outcome="correct", params={}, run=0, position=Position.lone(2),
                   fluid_ml=0.0, last_reward_at=None, placed=(), trial_in_animal=2)
+    with pytest.raises(ValueError, match="together"):
+        rig.trial(index=1, outcome="correct", params={}, run=0, position=Position.lone(2),
+                  fluid_ml=0.0, last_reward_at=None, placed=(), trial_in_animal=2,
+                  identity_source="camera", asserted_by=None)
     assert len(_lane_rows(rig)) == 1
 
 

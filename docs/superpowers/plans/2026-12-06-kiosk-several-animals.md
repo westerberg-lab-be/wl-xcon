@@ -608,7 +608,7 @@ listing, how a restart is held to be polled, the residual that an unreachable ki
 `docs/pending-wl-works-amendments.md` (`basis` on water; the `subjects` listing per lab day; the PI's
 `credited_to_earner` decision, told; one ELN session per (kiosk session, animal, lab day); later the assignments and
 the roster), `docs/pending-wl-preproc-amendments.md` (the kiosk folder: `kiosk/`, per-animal `xcon/`, no acquisition
-systems, S13 §5 candidate 3; `gap` rows; `doses.jsonl`; `trial_in_animal`; `animal_changed`, `left`; the new `System`
+systems, S13 §5 candidate 3; `gap` rows; `doses.jsonl`; `trial_in_animal` and `lab_day` on each lane line; `session.jsonl`'s `lab_day` rows; `animal_changed`, `left`; the new `System`
 names), `docs/pending-wl-sync-amendments.md` (told: a kiosk session uses the session routes unchanged; the reduced
 module serves the same routes), a new `docs/pending-wl-touchtrain-amendments.md` (what wl-xcon consumes: the
 identity stream with per-dose drinking, the panel, the frame-time line, the dose and witness lines, the note's

@@ -102,9 +102,17 @@ frame; back-to-back trials of one animal get none. Its lines carry `trial_in_ani
 count. Runs and blocks take session-wide numbers on the card (`_wire_number`, XC-635), each record
 keeping its own. An animal enrolled as `kiosk`, the shared folder's name, gets no lane (XC-633).
 
-**The lab day** (the plan's Call 7) is the local date in `Europe/Brussels` (`LAB_ZONE`), wl.works'
-own rule: it turns at local midnight, not every 24 h. `lab_day(wall)` is the day a wall instant
-falls on.
+**Each animal's water, per lab day** (the plan's Task 15; the design §5.5): a dose is a `charged`
+row of its earner's `doses.jsonl`, written at the end of the trial that earned it, and an
+`attributed` row once identity answers who drank it, in the earner's and, when another animal drank
+it, in the drinker's too -- a drinker with no lane in a folder of its own (`_dose_row`,
+`_flush_doses`, `record.SessionRecord.dose`): each total is read from its own side, so no dose counts
+twice. **The lab day** (the plan's Call 7) is the local date in `Europe/Brussels` (`LAB_ZONE`),
+wl.works' own rule: it turns at local midnight, not every 24 h. `lab_day(wall)` is the day a wall
+instant falls on; the first boundary past midnight writes a `lab_day` row; a trial is filed to the
+day it started on, a dose to the day it was charged on; each animal's figures start again each day
+(`day_figures`); and the shared reservoir's water is reconciled for the session as a whole, per lab
+day (`reconciliation`).
 
 **No timing claim** (CLAUDE.md): every number of `Settings` is a console setting whose default is an
 engineering default, unmeasured (the plan's Call 8). Standard library only.
@@ -122,7 +130,7 @@ import tempfile
 import time
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import asdict, dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -140,8 +148,9 @@ from wl_xcon.actor import read as _actor_read
 from wl_xcon.actor import to_map as _actor_map
 from wl_xcon.animals import is_id
 from wl_xcon.assignment import KIOSK_DIRNAME
+from wl_xcon.bounds import Reconciliation, reconcile_report
 from wl_xcon.cli import _load_bounds, _load_task
-from wl_xcon.record import RUNS, TRIAL_STARTS, XCON_DIRNAME, Gap, _local
+from wl_xcon.record import DOSE_ROWS, RUNS, TRIAL_STARTS, XCON_DIRNAME, Gap, SessionRecord, _local
 from wl_xcon.run import Interrupted, longest_trial_frames
 from wl_xcon.task import Outcome
 from wl_xcon.taskd import INTERRUPTED, MANUAL_REWARD_ENTRY, RunSpec, Session, Turn, carry_dropped
@@ -625,11 +634,14 @@ class _Charged:
         # **The dose, kept for the session log** (`Kiosk._charged`; the plan's Task 12), once
         # charged and given, so a restart before its drinker is known credits it to its earner: in a
         # slot made before the trial (`_Charges`), this being a frame, and written at the trial's
-        # end (`Kiosk.turn`; the PI, 2026-12-07, asked in the UI).
+        # end (`Kiosk.turn`; the PI, 2026-12-07, asked in the UI). **Its instant is the charge's**,
+        # the wall its lane's `Welfare` read before the pump ran and kept once it returned
+        # (`last_delivery_wall_at`), so its row's lab day is the ledger's whatever the pump took
+        # (the plan's Task 15; Call 7: a dose belongs to the day it was charged).
         dose = kiosk._issued_doses
-        kiosk._charges.keep(dose, binding,
-                            kiosk.lanes[binding.animal].session.welfare.bounds.ceilings[ref].value,
-                            ml, kiosk.wall(), kiosk._owed.get(dose, _NO_OWED)[1])
+        held = kiosk.lanes[binding.animal].session.welfare
+        kiosk._charges.keep(dose, binding, held.bounds.ceilings[ref].value, ml,
+                            held.last_delivery_wall_at, kiosk._owed.get(dose, _NO_OWED)[1])
 
 
 #: A dose `Kiosk._owed` no longer holds: no earner, no drinker bound.
@@ -777,6 +789,26 @@ class Kiosk:
         #: the Task 1 carry), else `None`, for identity to answer (`_attribute`).
         self._issued_doses = 0
         self._owed: dict[int, tuple[tuple | None, tuple | None]] = {}
+        #: **Each dose's mL, count of doses and lab day, from its `charged` row until its `attributed`
+        #: row is written** (`_charged`, `_attributed_row`; the plan's Task 15), so the attribution
+        #: carries them into every record that holds it.
+        self._dose_info: dict[int, tuple[float, float, str]] = {}
+        #: **The rows of each animal's `doses.jsonl` not yet written** (`_dose_row`, `_flush_doses`;
+        #: the plan's Task 15), `(animal, kind, row)` in order, written at a boundary, never in a
+        #: trial's frames; a write that fails keeps them for the next. Each animal's record by animal,
+        #: once made, and the animals whose dose rows have no folder of their own, each warned once.
+        self._doses_owed: list[tuple[str, str, dict]] = []
+        self._dose_records: dict[str, SessionRecord] = {}
+        self._dose_unfiled: set[str] = set()
+        #: **The pump's commanded mL per lab day** (`reconciliation`; the plan's Task 15), from the
+        #: `charged` rows written, every lane's and every manual reward's; and the delivered line's
+        #: figure for a day, when one is given (`reconcile`; read from nowhere yet, XC-384).
+        self._commanded: dict[str, float] = {}
+        self._delivered: dict[str, float] = {}
+        #: **The lab day the session log last said** (`open`'s `opened`, or a `lab_day` row), and the
+        #: wall instant its next local midnight falls at (`_lab_day_boundary`), `None` before `open`.
+        self._day: str | None = None
+        self._day_ends: float | None = None
         #: **The trial's `charged` rows, until its end** (`_Charges`), made here, before any trial.
         self._charges = _Charges()
         self.ended = False
@@ -857,6 +889,8 @@ class Kiosk:
         # 14): its `open` clock row, joined to the `opened` row by its instant.
         self._process = 0
         self._clock_row("open", opened=at)
+        # The lab day it opened on, which its first `lab_day` row turns from (`_lab_day_boundary`).
+        self._said_day(lab_day(at))
 
     def lanes_from(self, parts: LaneParts) -> None:
         """**What this kiosk opens its lanes with**: its service's (`LaneParts`)."""
@@ -1408,11 +1442,14 @@ class Kiosk:
             # Held after a restart (`resume`): no boundary, so no lane and no trial.
             return
         # A trial's `charged` and `numbered` rows that a failed write left kept (`_Charges.flush`,
-        # `_flush_numbered`), written first.
+        # `_flush_numbered`), and each animal's dose rows (`_flush_doses`), written first.
         self._charges.flush(self)
         self._flush_numbered()
+        self._flush_doses()
         # The words sent since the last boundary, and a clock pair when one is due (`_lab_time`).
         self._lab_time()
+        # The first boundary past local midnight says the lab day turned (`_lab_day_boundary`).
+        self._lab_day_boundary()
         self.display.idle()
         reading = self.identity.latest()
         animal = _identity.confirmed(reading, self.settings.threshold)
@@ -1440,6 +1477,7 @@ class Kiosk:
                 self.open_lane(animal, at)
         self._staff(reading)
         self._attribute()
+        self._flush_doses()
         binding = bind(reading, self)
         if binding is not None:
             self.turn(binding.animal, binding)
@@ -1676,16 +1714,23 @@ class Kiosk:
         if lane is None or lane.state != RUNNING:
             return False
         session, watch = lane.session, lane.watch
+        # A boundary: the lab day turned past local midnight is said before the trial
+        # (`_lab_day_boundary`), and the trial is filed to the day it starts on.
+        self._lab_day_boundary()
+        now = self.wall()
         session.trial_identity = {
             "identity_source": None if binding is None else binding.source,
             "asserted_by": None if binding is None or binding.by is None
             else _actor_map(binding.by),
             # The animal's own count, which the trial takes unless it ends `animal_changed`
             # (`taskd.Session.trials` writes null then; the design §5.7).
-            "trial_in_animal": lane.count + 1}
+            "trial_in_animal": lane.count + 1,
+            # **The lab day it starts on** (the plan's Call 7: a trial belongs to the day it
+            # started; Task 15), whatever day its dose is charged on.
+            "lab_day": lab_day(now)}
         # **The gap its trial owes** (`_gap`; the design §5.7), written by its session as the trial
         # starts, at the boundary, and by none if the pass runs no trial.
-        session.trial_gap = self._gap(lane, self.wall())
+        session.trial_gap = self._gap(lane, now)
         issued = self._issued
         self.bound = binding
         self._in_trial = True
@@ -1732,6 +1777,7 @@ class Kiosk:
             try:
                 self._charges.flush(self)
                 self._flush_numbered()
+                self._flush_doses()
             except OSError:
                 if not faulted:
                     raise
@@ -1878,26 +1924,177 @@ class Kiosk:
         6's "before the pump"): a manual reward's at once, a trial's at the trial's end
         (`_Charges`), so a crash loses at most one trial's rows, never a reward given past its
         limit; a restart before identity answers who drank one credits it to its earner (`resume`).
-        The rows of each animal's own record are the plan's Task 15's."""
-        self.log.row(
-            "charged", at, dose=dose, earned_by=None if binding is None else binding.animal,
-            source=None if binding is None else binding.source,
-            asserted_by=None if binding is None or binding.by is None else _actor_map(binding.by),
-            doses=doses, ml=ml, lab_day=lab_day(at),
-            drinker=None if drinker is None else {
+
+        **And in its earner's own record** (`doses.jsonl`, `record.DOSE_ROWS`; the plan's Task 15),
+        the same row, kept for the boundary's `_flush_doses`; a manual reward, which nobody earned,
+        is in no animal's. Its mL count toward its lab day's commanded total (`reconciliation`)."""
+        day = lab_day(at)
+        fields = {
+            "dose": dose, "earned_by": None if binding is None else binding.animal,
+            "source": None if binding is None else binding.source,
+            "asserted_by": None if binding is None or binding.by is None
+            else _actor_map(binding.by),
+            "doses": doses, "ml": ml, "lab_day": day,
+            "drinker": None if drinker is None else {
                 "animal": drinker[0], "source": drinker[1],
-                "by": None if drinker[2] is None else _actor_map(drinker[2])})
+                "by": None if drinker[2] is None else _actor_map(drinker[2])}}
+        self.log.row("charged", at, **fields)
+        self._dose_info[dose] = (ml, doses, day)
+        self._commanded[day] = self._commanded.get(day, 0.0) + ml
+        if binding is not None:
+            self._dose_row(binding.animal, "charged", {"at": at, "at_local": _local(at), **fields})
 
     def _attributed_row(self, attribution: _welfare.Attribution, by: Actor | None) -> None:
         """**Who drank a dose, in the session log** (the plan's Task 12): its attribution, and `by`,
-        the restart when it was the restart that credited it (`resume`), else nobody."""
-        self.log.row(
-            "attributed", self.wall(), dose=attribution.dose, earned_by=attribution.earned_by,
-            received_by=attribution.received_by, basis=attribution.basis,
-            identity_source=attribution.identity_source,
-            asserted_by=None if attribution.asserted_by is None
+        the restart when it was the restart that credited it (`resume`), else nobody; with its mL,
+        its count of doses and the lab day it was charged on (`lab_day`), the day it counts toward
+        whenever it is attributed (the plan's Call 7).
+
+        **And in each animal's own record that holds it** (`doses.jsonl`; the design §5.5, "It goes
+        in both records when they differ"; the plan's Task 15): its earner's, which shows it earned
+        and drunk by the other, and its drinker's, which shows it received; one row where they are
+        the same animal, none for a manual reward nobody was seen drinking. Kept for the boundary's
+        `_flush_doses`."""
+        dose = attribution.dose
+        ml, doses, day = self._dose_info.get(dose, (None, None, None))
+        at = self.wall()
+        fields = {
+            "dose": dose, "earned_by": attribution.earned_by,
+            "received_by": attribution.received_by, "basis": attribution.basis,
+            "identity_source": attribution.identity_source,
+            "asserted_by": None if attribution.asserted_by is None
             else _actor_map(attribution.asserted_by),
-            by=None if by is None else _actor_map(by))
+            "by": None if by is None else _actor_map(by),
+            "ml": ml, "doses": doses, "lab_day": day}
+        self.log.row("attributed", at, **fields)
+        self._dose_info.pop(dose, None)
+        row = {"at": at, "at_local": _local(at), **fields}
+        for animal in dict.fromkeys((attribution.earned_by, attribution.received_by)):
+            if animal is not None:
+                self._dose_row(animal, "attributed", row)
+
+    def _dose_row(self, animal: str, kind: str, row: dict) -> None:
+        """**A row of `animal`'s `doses.jsonl`, kept for the next boundary** (`_flush_doses`): never
+        written in a trial's frames (the PI, 2026-12-07). **An animal whose record cannot be a folder
+        of its own** -- `kiosk`, the shared folder's name (XC-633; the Task 14 review's M6, as
+        `_lane` refuses it a lane), or a name that is no animal ID -- gets none: its row stays in
+        the session log alone, and staff are warned once, by name (warnings over refusals: the dose
+        is given and counted either way)."""
+        if animal == KIOSK_DIRNAME or not (isinstance(animal, str) and is_id(animal)):
+            if animal not in self._dose_unfiled:
+                self._dose_unfiled.add(animal)
+                why = (f"{KIOSK_DIRNAME!r} is the name of the kiosk session's shared folder"
+                       if animal == KIOSK_DIRNAME else "it is not an animal ID")
+                self._warn(f"{animal!r}'s doses in kiosk session {self.session_id} are filed in no "
+                           f"record of its own, since {why}; they are counted, and are in the "
+                           f"session log ({KIOSK_DIRNAME}/{SESSION_LOG}) alone")
+            return
+        self._doses_owed.append((animal, kind, row))
+
+    def _flush_doses(self) -> None:
+        """**Each animal's dose rows kept** (`_dose_row`), written in order, each once, into
+        `<sid>/<animal>/xcon/doses.jsonl` (`record.SessionRecord.dose`), the folder made for an
+        animal with no lane (the design §5.5: "A drinker with no lane ... still gets its received
+        rows, in its own folder under the session"). At a boundary only; a write that fails keeps
+        it and the rest for the next boundary, and raises."""
+        owed = self._doses_owed
+        while owed:
+            animal, kind, row = owed[0]
+            record = self._dose_records.get(animal)
+            if record is None:
+                directory = self.root / self.session_id / animal / XCON_DIRNAME
+                directory.mkdir(parents=True, exist_ok=True)
+                record = self._dose_records[animal] = SessionRecord(directory=directory,
+                                                                    subject=animal)
+            record.dose(kind, row)
+            owed.pop(0)
+
+    def _mend_doses(self, rows: list[dict], charges: dict[int, dict]) -> None:
+        """**Each animal's `doses.jsonl` made whole from the session log, at a restart** (the plan's
+        Task 15): a row the stopped process kept and never wrote -- a write that failed, then the
+        stop -- or left half written, kept again for `_flush_doses` in the session log's order, so
+        each animal's record holds every dose of its own that the session log holds. A row there
+        already is never written twice. An `attributed` row written before the plan's Task 15 takes
+        its mL, doses and lab day from its dose's `charged` row."""
+        expected: list[tuple[str, str, dict]] = []
+        for row in rows:
+            kind = row.get("kind")
+            if kind == "charged" and row.get("earned_by") is not None:
+                expected.append((row["earned_by"], "charged", row))
+            elif kind == "attributed":
+                charge = charges.get(row.get("dose"), {})
+                filled = {"ml": charge.get("ml"), "doses": charge.get("doses"),
+                          "lab_day": charge.get("lab_day"), **row}
+                for animal in dict.fromkeys((row.get("earned_by"), row.get("received_by"))):
+                    if animal is not None:
+                        expected.append((animal, "attributed", filled))
+        held: dict[str, set] = {}
+        for animal, kind, row in expected:
+            if animal not in held:
+                path = self.root / self.session_id / animal / XCON_DIRNAME / DOSE_ROWS
+                held[animal] = {(line.get("kind"), line.get("dose")) for line in _rows(path)}
+            if (kind, row.get("dose")) not in held[animal]:
+                held[animal].add((kind, row.get("dose")))
+                self._dose_row(animal, kind, {name: value for name, value in row.items()
+                                              if name != "kind"})
+
+    def _said_day(self, day: str) -> None:
+        """The lab day the session log has said, and the wall instant of its next local midnight."""
+        self._day, self._day_ends = day, _midnight_after(day)
+
+    def _lab_day_boundary(self) -> None:
+        """**The lab day turned, said at the first boundary past local midnight** (the design §5.7:
+        the session log holds "lab-day boundaries"; the plan's Call 7 and Task 15): a `lab_day` row
+        naming the day it is now (`day`), the day before it the log said (`was`) and each day
+        entered (`entered`: more than one where no boundary fell on a day, a restart's down time
+        among them), once, not once per boundary. Each animal's figures reset there
+        (`day_figures`): a dose counts toward the day it was charged on and a trial toward the day it
+        started on. A float compare at every other boundary; nothing before `open` or `resume`."""
+        ends = self._day_ends
+        if ends is None or self.wall() < ends:
+            return
+        at = self.wall()
+        day = lab_day(at)
+        was = self._day
+        if day != was:
+            self.log.row("lab_day", at, day=day, was=was, entered=_days_after(was, day))
+        self._said_day(day)
+
+    def day_figures(self, animal: str, lab_day: str) -> _welfare.DayFigures:
+        """**`animal`'s water on `lab_day`** (`YYYY-MM-DD`; the design §5.5, "Each animal's daily
+        figures"; the plan's Task 15): received while seen drinking, received as credited to it as
+        the earner, earned, and its floor beside them (`None` for an animal with no lane), from the
+        session's ledger (`welfare.Ledger.day`): earned from the charges alone, received from the
+        attributions alone, so a dose drunk by another animal counts once in each sum, toward the
+        day it was charged on. Every figure starts at nothing on each lab day. Tracked, not
+        enforced: no limit reads these (the PI chose track only). Refused (`ValueError`): a day
+        that is not an ISO date."""
+        date.fromisoformat(lab_day)
+        return self.ledger.day(animal, lab_day)
+
+    def reconcile(self, lab_day: str, delivered: float) -> None:
+        """**The sync box's delivered-line figure for `lab_day`**, in mL, for `reconciliation`, as
+        `welfare.Welfare.reconcile` takes a session's (read from nowhere yet: XC-384). Refused
+        (`ValueError`): a day that is not an ISO date, and a figure that is not a volume."""
+        date.fromisoformat(lab_day)
+        if (isinstance(delivered, bool) or not isinstance(delivered, (int, float))
+                or not math.isfinite(delivered) or delivered < 0):
+            raise ValueError(f"the delivered line's figure for {lab_day} is a volume in mL, 0 or "
+                             f"more, not {delivered!r}")
+        self._delivered[lab_day] = float(delivered)
+
+    def reconciliation(self, lab_day: str) -> Reconciliation:
+        """**The pump's water reconciled for the kiosk as a whole on `lab_day`** (the design §5.5,
+        "The reservoir": the reservoir is shared, so reconciliation runs for the session as a whole,
+        per lab day; the plan's Task 15), by `Welfare.report`'s rule (`bounds.reconcile_report`):
+        every dose charged on that day -- each lane's and each manual reward's, from the `charged`
+        rows written, a trial's at its end -- against the delivered line's figure for the day
+        (`reconcile`), nothing where none was given, a divergence reported, never absorbed.
+        Per-animal figures come only from the attribution (`day_figures`). **The reservoir's own
+        reading** -- its drop compared with commanded -- waits on XC-389's design."""
+        date.fromisoformat(lab_day)
+        return reconcile_report(self._commanded.get(lab_day, 0.0),
+                                self._delivered.get(lab_day, 0.0))
 
     def stopped(self, why: str, how: str) -> None:
         """**The service stopped with this kiosk open** (XC-638): a `service_stopped` row saying
@@ -1929,6 +2126,10 @@ class Kiosk:
             unwritten = unwritten or error
         try:
             self._flush_numbered()
+        except OSError as error:
+            unwritten = unwritten or error
+        try:
+            self._flush_doses()
         except OSError as error:
             unwritten = unwritten or error
         # This process's words, and its `close` clock row, before it goes (`_close_lab_time`).
@@ -2033,8 +2234,13 @@ class Kiosk:
         lanes: dict[str, list] = {}
         asserted: str | None = None
         last_at: float | None = None
+        said_day: str | None = None
         for row in rows:
             kind, animal = row.get("kind"), row.get("animal")
+            if kind == "lab_day" and isinstance(row.get("day"), str):
+                said_day = row["day"]
+            elif kind == "opened" and said_day is None and isinstance(row.get("at"), (int, float)):
+                said_day = lab_day(row["at"])
             if kind == "restarted":
                 issued = row.get("issued")
                 for held_by, held in lanes.items():
@@ -2073,10 +2279,20 @@ class Kiosk:
                 earned = self._earned_before.get(row["earned_by"], 0.0)
                 self._earned_before[row["earned_by"]] = earned + row["ml"]
             self._issued_doses = max(self._issued_doses, dose)
+            # Its lab day's commanded total (`reconciliation`), and what its attribution carries.
+            day = row.get("lab_day") or lab_day(row["at"])
+            self._commanded[day] = self._commanded.get(day, 0.0) + row["ml"]
+            self._dose_info[dose] = (row["ml"], row["doses"], day)
         for row in attributions:
             ledger.attributed(_welfare.Attribution(
                 row["dose"], row["earned_by"], row["received_by"], row["basis"],
                 row["identity_source"], _actor_read(row["asserted_by"])))
+            self._dose_info.pop(row["dose"], None)
+        # **Each animal's `doses.jsonl` made whole** (`_mend_doses`) before the restart adds to it,
+        # and the lab day the log last said, which the next `lab_day` row turns from.
+        self._mend_doses(rows, charges)
+        if said_day is not None:
+            self._said_day(said_day)
         # **A lane whose run an End ended stays stopped** (the reviewer, 2026-12-07): the End was
         # refused after its lanes' end rows were written, and its pending mark (`ending`) died with
         # the process; its animal, seen again, gets no run at its plan's first stage, as a lane
@@ -2115,6 +2331,8 @@ class Kiosk:
                 self._warn(f"dose {dose}, a manual reward in kiosk session {self.session_id}, was "
                            f"given before the restart and seen drunk by no animal: it is recorded "
                            f"unattributed, in no animal's figures, for staff to assign")
+        # Each animal's dose rows, the mended and the restart's own, written now (`_flush_doses`).
+        self._flush_doses()
         if self.held is not None:
             self._warn(f"kiosk session {self.session_id} was open when wlx taskd stopped, and it "
                        f"restarted held, not resumed: {self.held}. It takes no trial and gives no "
@@ -2214,6 +2432,8 @@ class Kiosk:
         # Every dose given is attributed before the close, identity asked a last time, and one it
         # never answered for credited to its earner, or unattributed (`_attribute`).
         self._attribute(final=True)
+        # Each animal's dose rows, every one written before the close (`_flush_doses`).
+        self._flush_doses()
         enroll = getattr(self.identity, "enroll", None)
         if enroll is not None:
             enroll(False, by)
@@ -2258,12 +2478,26 @@ def _rerecord(directory: Path, assigned: dict) -> None:
 def _days_entered(began: float, ended: float) -> list[str]:
     """**The lab days a break from `began` to `ended` entered** (`lab_day`), each a boundary crossed,
     in order; none within one day."""
-    first, last = date.fromisoformat(lab_day(began)), date.fromisoformat(lab_day(ended))
+    return _days_after(lab_day(began), lab_day(ended))
+
+
+def _days_after(was: str, now: str) -> list[str]:
+    """**The lab days after `was`, up to `now`**, each `YYYY-MM-DD`, in order; none where `now` is
+    not after `was`."""
+    first, last = date.fromisoformat(was), date.fromisoformat(now)
     days, day = [], first + timedelta(days=1)
     while day <= last:
         days.append(day.isoformat())
         day += timedelta(days=1)
     return days
+
+
+def _midnight_after(day: str) -> float:
+    """**The wall instant `day`'s lab day ends**: the next local midnight in `LAB_ZONE` (the plan's
+    Call 7: the next local midnight, not 24 h on), so a day of a clock change is 23 h or 25 h
+    long. POSIX seconds."""
+    after = date.fromisoformat(day) + timedelta(days=1)
+    return datetime(after.year, after.month, after.day, tzinfo=LAB_ZONE).timestamp()
 
 
 def _counted(directory: Path) -> int:

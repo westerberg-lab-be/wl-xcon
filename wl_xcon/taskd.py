@@ -1789,8 +1789,8 @@ class Session:
     #: approval of 2026-12-06, item 10): `{"identity_source": ..., "asserted_by": ...}`, set by the
     #: kiosk before each pass (`kiosk.Kiosk.turn`) and written on that trial's line (`trials.jsonl`),
     #: with `trial_in_animal`, the animal's own count the trial takes unless it ends
-    #: `animal_changed` (the kiosk plan's Task 14). `None` for a session that is no lane, whose lines
-    #: carry none of the keys.
+    #: `animal_changed` (the kiosk plan's Task 14), and `lab_day`, the lab day it starts on (Task
+    #: 15). `None` for a session that is no lane, whose lines carry none of the keys.
     trial_identity: dict | None = None
     #: **A lane's: the gap its next trial owes** (`record.Gap`; the kiosk plan's Task 14, the design
     #: §5.7), set by the kiosk before a pass (`kiosk.Kiosk.turn`) and written into `trials.jsonl` as
@@ -9956,7 +9956,9 @@ class Session:
                         "identity_source": self.trial_identity["identity_source"],
                         "asserted_by": self.trial_identity["asserted_by"],
                         "trial_in_animal": None if recorded == Outcome.ANIMAL_CHANGED.value
-                        else self.trial_identity["trial_in_animal"]}),
+                        else self.trial_identity["trial_in_animal"],
+                        # The lab day it started on (the kiosk plan's Task 15).
+                        "lab_day": self.trial_identity["lab_day"]}),
                 )
                 new = [entry for entry in stimuli if entry["unresolved"]
                        and (entry["name"], entry["unresolved"]) not in self._unresolved_said]

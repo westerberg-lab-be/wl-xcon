@@ -266,7 +266,7 @@ All reset at the lab day's boundary (local lab time). No limit acts on them: the
   - `config.json`, with that animal as `subject` and its assignment as it stood;
   - `trials.jsonl`;
   - `welfare_notes.jsonl`;
-  - the animal's dose rows.
+  - the animal's dose rows, `doses.jsonl`: a `charged` row in its earner's record, an `attributed` row in the earner's and in the drinker's (built in the plan's Task 15).
 
 **Trial numbers.** Trial numbers are unique across the whole kiosk session, from one counter. That keeps the event-code recording joinable to each animal's trials, since codes carry no subject. Each trial row also carries the animal's own count (`trial_in_animal`).
 
