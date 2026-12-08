@@ -1,7 +1,7 @@
 # Reading the second CI savings (2026-12-07)
 
 No numbers yet: this says how to measure the PI's second savings (one coverage map a run, reused by pushes;
-a push mutates only the functions it changed) once they are merged. The baseline it is read
+a push mutates only the functions it changed; since 2026-12-08, no mutation on a branch's pushes) once they are merged. The baseline it is read
 against is `../2026-12-06-ci-usage/` (2026-11-29 to 2026-12-06: 2,190 job-hours; `mutation-full` on
 `workflow_dispatch` 917.3 h in 368 jobs and on `schedule` 613.9 h in 252, `mutation` on `push` 585.4 h in 428).
 The savings' estimates are the CI-time design's §11.3. Every figure there is an estimate until this is run.
@@ -23,7 +23,10 @@ Totals move with how much work the lab did, so compare per unit as well as in to
   event's new `mutation-map` row to its sweeps. That is the whole cost of the map. Its jobs count the sweeps that
   found no map already kept. A quiet night's `mutation-map` is a lookup and costs seconds.
 - **Per push job.** `push` / `mutation` hours divided by its jobs, against 585.4 / 428 ≈ 1.37 h. Empty shards
-  count too, in both windows.
+  count too, in both windows. Since 2026-12-08 (the PI: "No mutation on branch pushes") only pushes to `main` run
+  this job, so its total falls by the branch pushes' share as well; the per-job figure compares the narrowing,
+  the total compares both. `ci_usage.py` groups by event, not branch, so read which pushes were `main`'s from
+  the runs' `head_branch` if the split matters. `pull_request` / `mutation` rows still mutate on a branch.
 - **The share** of each event, as in the baseline's second table.
 
 ## What to check in the logs (a shard's log to its closing line)

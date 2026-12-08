@@ -14,6 +14,7 @@ import functools
 import importlib.util
 import os
 import random
+import re
 import shlex
 import subprocess
 import sys
@@ -1428,6 +1429,58 @@ def test_the_test_job_still_runs_every_night():
     assert "if" not in jobs["test"]
     assert "needs" not in jobs["test"]
     assert "needs" not in jobs["mutation"]
+
+
+
+def _when(condition: str, event: str, ref: str) -> bool:
+    """A job's `if:` evaluated for one run, by GitHub's rules for the little it uses here:
+    `github.event_name` and `github.ref` against string literals with `==` and `!=`, joined
+    by `&&`, `||` and parentheses. Anything else in it is refused, so a condition this
+    cannot read fails the test that asks rather than evaluating to a guess."""
+    tokens = re.findall(r"\s*(github\.event_name|github\.ref|'[^']*'|==|!=|&&|\|\||\(|\))", condition)
+    assert "".join(tokens).replace(" ", "") == condition.replace(" ", ""), condition
+    names = {"github.event_name": repr(event), "github.ref": repr(ref)}
+    words = {"&&": " and ", "||": " or "}
+    python = "".join(names.get(t.strip(), words.get(t.strip(), t)) for t in tokens)
+    return bool(eval(python, {"__builtins__": {}}, {}))
+
+
+_RUNS = [
+    # (event, ref, the push gate runs?): the PI, 2026-12-08, "No mutation on branch pushes".
+    ("push", "refs/heads/ci-savings-2", False),
+    ("push", "refs/heads/main", True),
+    ("push", "refs/heads/mainline", False),
+    ("pull_request", "refs/pull/7/merge", True),
+    ("schedule", "refs/heads/main", False),
+    ("workflow_dispatch", "refs/heads/ci-savings-2", False),
+    ("workflow_dispatch", "refs/heads/main", False),
+]
+
+
+@pytest.mark.parametrize("event, ref, runs", _RUNS)
+def test_a_branchs_push_runs_no_mutation_and_main_and_pull_requests_do(event, ref, runs):
+    """The PI, 2026-12-08: a push to any branch but `main` runs the tests alone; a push to
+    `main`, a pull request, the nightly and a hand dispatch keep their mutation (the last
+    two in `mutation-full`)."""
+    assert _when(_jobs()["mutation"]["if"], event, ref) is runs
+
+
+@pytest.mark.parametrize("event, ref", [
+    ("schedule", "refs/heads/main"),
+    ("workflow_dispatch", "refs/heads/ci-savings-2"),
+])
+def test_the_nightly_and_a_hand_dispatch_still_sweep(event, ref):
+    """The pre-merge sweep is a branch's hand dispatch: with the push gate gone from its
+    pushes, it and the nightly are what mutate a branch, so neither may lose its sweep."""
+    jobs = _jobs()
+    assert _when(jobs["mutation-full"]["if"].replace(
+        " && needs.nightly-plan.outputs.hit != 'true'", ""), event, ref)
+    assert "if" not in jobs["test"]
+
+
+def test_the_if_reader_refuses_what_it_cannot_read():
+    with pytest.raises(AssertionError):
+        _when("contains(github.ref, 'main')", "push", "refs/heads/main")
 
 
 _MAP_PATH = ".mutation-map/map.json"

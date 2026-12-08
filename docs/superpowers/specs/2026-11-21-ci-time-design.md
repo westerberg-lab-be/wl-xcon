@@ -391,6 +391,18 @@ sweep before its merge and the nightly do: a function whose behavior a push chan
 import or a class attribute outside it, and, as before, a module whose covering tests live in a file not named for
 it.
 
+### 11.5 Amended 2026-12-08: no mutation on a branch's pushes
+
+The PI answered three questions on 2026-12-08, asked in the UI: **"Land CI savings 2 next"** (this branch merges
+ahead of the others), **"No mutation on branch pushes"**, and **"Fewer pushes from me"** (the agents push less
+often). Since then the per-push gate (`mutation`) runs only on a push to `main` and on a pull request; a push to any
+other branch runs the `test` job alone. A branch's mutants are swept by its one hand-dispatched full sweep before
+its merge (`workflow_dispatch`), then by the push to `main` its merge makes and by the nightly. A branch with a pull
+request open still mutates on each push, as a `pull_request` run. `tests/test_mutation_gate.py` evaluates the job's
+`if:` for each kind of run. §11.4's narrowing still applies to the runs that keep the gate. What it saves is not estimated: per-push mutation was 27% of the baseline week's job-hours, but
+how much of it was branch pushes rather than `main` and pull requests is not separated in that table
+(`docs/measurements/github-actions/2026-12-07-ci-savings-2/README.md` says how to read it).
+
 **Calls made without asking.** The map is kept in the Actions cache, not as an artifact, so one mechanism serves
 the run's shards and later pushes. A shard takes its run's map as its baseline. A push always runs its own. A failed
 map build fails the run (its shards are skipped), as a failed map build failed every shard before. The by-time

@@ -314,7 +314,16 @@ jobs:
     # cut that list. The escalation rules are untouched: a GLOBAL or `tasks/` path still
     # adds nothing on a push, an undiffable base still sweeps every module whole, and
     # the branch's one full sweep before its merge, and the nightly, check the rest.
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
+    #
+    # **No mutation on a branch's pushes, since 2026-12-08** (the PI, asked that day: "No
+    # mutation on branch pushes"; with it, "Land CI savings 2 next" and "Fewer pushes from
+    # me"). A push to any branch but `main` runs the `test` job alone. That branch's
+    # mutants are swept in its one hand-dispatched full sweep before its merge
+    # (`workflow_dispatch`, `mutation-full`) and, once merged, by the push to `main` below
+    # and the nightly. This job still runs on a push to `main` (a merge, which diffs
+    # against the `main` before it) and on a pull request (against its base). A branch with
+    # a pull request open still mutates on each of its pushes, as a `pull_request` run.
+    if: github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -451,7 +460,10 @@ jobs:
         # path and `tasks/` do not escalate on a push, as above. What a push does not
         # re-check, the branch's one full sweep before its merge (a `workflow_dispatch`,
         # which `nightly-plan` then remembers by tree) and the nightly catch. A pull
-        # request compares with its base branch, as before.
+        # request compares with its base branch, as before. Since 2026-12-08 the only pushes
+        # that reach this step are to `main` (the job's `if:`), whose `before` is the `main`
+        # a merge replaced, so a merge push sweeps what it merged; the rest of this still
+        # reads true of them.
         # A new branch's first push carries an all-zero `before`, and a force-push can
         # carry one that is no longer in history. The gate cannot diff against either
         # and, rightly, will not guess: it sweeps everything, in one job, for hours.
