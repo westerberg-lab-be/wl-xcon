@@ -31,6 +31,13 @@ was never added to the workflow's hand-maintained module list, so it would have 
 ungated indefinitely without anyone noticing. A list you have to remember to update is
 a list that is wrong.
 
+**A push mutates the functions it changed, since 2026-12-07** (the PI's CI savings): under
+`--changed-only` each selected module is cut to the functions whose lines the push's diff
+touched, read with `ast` on both sides of the diff, and, for a changed test file, those its
+touched tests reached by the map and those the map does not list (`narrow`); where that cannot
+be said, the whole module, as before. The branch's full
+sweep before its merge, and the nightly, check the rest.
+
 **What this can miss, stated rather than implied.** Mutation coverage is a property of
 a module *and* the tests that cover it. Selecting on changed files catches the two
 common cases -- the module changed, or its own test file changed -- and misses one:
@@ -54,16 +61,37 @@ that no longer hashes as the map's run saw it, so a module left changed by the o
 before it stops the next before any mutant. A failed map build fails the job and sweeps
 nothing. A smaller job runs exactly as it did before the map, each module with its own
 baseline and restored suite (`run`).
+
+**A map built once, not once a job** (the PI's CI savings of 2026-12-07, "Reuse a nightly
+coverage map"). The workflow builds the map in one job, `mutation-map`, on the commit and
+neighbor heads a nightly or a hand dispatch sweeps, and keeps it in the Actions cache; the
+job's shards and every later push read it there. So a job is given a map, and builds none:
+
+- **`--map PATH`**: the map of this run's own commit (`mutation-map`'s). Read and, when its
+  tree hashes as this one, its run is the job's baseline, as the job's own map's was: the
+  modules take `--map`, then one restored suite. No map is built.
+- **`--reuse-map PATH`**: a map of some other tree (a push reads `main`'s, or its branch's
+  last sweep's). The job runs its own plain baseline first (`mutate.py --adopt-map`), which
+  writes the map's selections under this tree's hash, then the modules with `--map`, then
+  one restored suite. A `--map` whose tree is not this one is treated so too.
+- **Neither, or a file that cannot be read** (no map in the cache yet, an evicted one, a
+  failed restore): exactly the job before this, building its own map from `MAP_FROM`
+  functions and running each module bare below it (`_way`).
+
+A stale map changes only which tests run first: what a selection can and cannot decide is
+`tools/mutate.py`'s (its docstring, "A stale selection costs time, never a verdict").
 """
 
 from __future__ import annotations
 
 import argparse
+import ast
 import bisect
 import functools
 import importlib.util
 import json
 import math
+import re
 import shutil
 import statistics
 import subprocess
@@ -181,6 +209,10 @@ GLOBAL = (
 #: map is one suite under coverage, about 25 min, against about 100 s it saves a
 #: mutant, so it pays from roughly 15 functions. The first nightly under the CI-time
 #: build measures both sides, and this is tuned from what it reads.
+#:
+#: **Only when no map was given, since 2026-12-07** (`--map`, `--reuse-map`): a job given
+#: one builds none, whatever its count, since the map's cost was paid once, in
+#: `mutation-map`. This is the fallback's threshold, for a job whose cache had no map.
 MAP_FROM = 15
 
 #: **What `--by-time` cuts by** (XC-500): each function's mutant measured in *map-runs*,
@@ -450,16 +482,41 @@ def parse_shard(value: str) -> tuple[int, int]:
 
 
 def changed_files(base: str | None) -> list[str] | None:
-    """Paths changed since `base`, or `None` when that cannot be determined."""
+    """Paths changed since `base`, or `None` when that cannot be determined.
+
+    **Both paths of a moved file** (`--no-renames`, since 2026-12-07; the review's Minor 4).
+    With git's default rename detection a moved file lists only its new path, so a test
+    file moved from `test_a.py` to `test_b.py` left module `a` unselected. Read without it,
+    a move is the old path deleted and the new one added, and each selects its module;
+    `moved_files` then names both, and `narrow` sweeps each such module whole."""
     if not base or set(base) == {"0"}:
         return None
     result = subprocess.run(
-        ["git", "diff", "--name-only", f"{base}...HEAD"],
+        ["git", "diff", "--name-only", "--no-renames", f"{base}...HEAD"],
         cwd=ROOT, capture_output=True, text=True,
     )
     if result.returncode != 0:
         return None
     return [line for line in result.stdout.splitlines() if line]
+
+
+def moved_files(base: str) -> set[str] | None:
+    """Both paths of every file git's rename detection says moved between the merge-base of
+    `base` and `HEAD` (`--name-status -M`, `R<score>\tOLD\tNEW`); `None` when git cannot
+    say. A move hides what changed inside it from a line diff, so `narrow` never cuts a
+    moved file's module to functions: it sweeps it whole."""
+    result = subprocess.run(
+        ["git", "diff", "--name-status", "-M", f"{base}...HEAD"],
+        cwd=ROOT, capture_output=True, text=True,
+    )
+    if result.returncode != 0:
+        return None
+    moved: set[str] = set()
+    for line in result.stdout.splitlines():
+        status, *paths = line.split("\t")
+        if status.startswith("R"):
+            moved.update(paths)
+    return moved
 
 
 def function_count(plan: list[tuple[str, list[str] | None]]) -> int:
@@ -486,7 +543,50 @@ def _way(count: int, *, dry: bool = False, map_from: int = MAP_FROM) -> str:
     )
 
 
-def run(plan: list[tuple[str, list[str] | None]], *, map_from: int = MAP_FROM) -> int:
+#: How a job is given its map (`given_map`): its run's own (the baseline under it), another
+#: tree's (borrowed, this job's own baseline first), or none (the job as before 2026-12-07).
+OWN, ADOPT, NONE = "own", "adopt", "none"
+
+
+def given_map(own: str | None, reuse: str | None) -> tuple[str, Path | None, str]:
+    """`(OWN | ADOPT | NONE, the map's path, the line saying so)` for the `--map` or
+    `--reuse-map` the job was handed. `OWN` only for `--map` of a map whose tree hashes as
+    this one's (`tree_hash`). What that map's run proves is narrower than "this job's tree is
+    green": it saw the same files under `wl_xcon/` and `tests/` pass, on another runner, at
+    another time, with the neighbor heads its key names and whatever pip dependencies and
+    Rust toolchain that job installed, possibly days before (a kept key is reused). This
+    runner, today's floating dependencies and the toolchain are checked here only by the
+    job's restored suite, which voids every verdict when it is red. Any other readable
+    map is `ADOPT`, and an unreadable or absent one `NONE`, which costs time, never a
+    verdict (the module docstring)."""
+    named = own if own is not None else reuse
+    if named is None:
+        return NONE, None, "no map given"
+    path = Path(named)
+    mutate = _load_mutate()
+    try:
+        found = mutate.read_map(path)
+    except SystemExit as refused:
+        return NONE, None, f"no map to use ({refused}); the job runs as without one"
+    tree = mutate.tree_hash(ROOT)
+    if own is not None and found.tree == tree:
+        return OWN, path, (
+            f"map: {path}, built from this tree ({tree[:12]}) by this run's map job; its run "
+            f"is this job's baseline, so no map is built here"
+        )
+    why = "--map of another tree" if own is not None else "--reuse-map"
+    return ADOPT, path, (
+        f"map: {path}, built from tree {found.tree[:12]}, this tree is {tree[:12]} ({why}); "
+        f"this job runs its own baseline first and borrows only its selections"
+    )
+
+
+def run(
+    plan: list[tuple[str, list[str] | None]],
+    *,
+    map_from: int = MAP_FROM,
+    given: tuple[str, Path | None, str] = (NONE, None, "no map given"),
+) -> int:
     """One `mutate.py --all` per module, in order: the whole module when its entry
     is `None`, and `--only` its part of the module when a shard cut it.
 
@@ -500,7 +600,34 @@ def run(plan: list[tuple[str, list[str] | None]], *, map_from: int = MAP_FROM) -
     `map_from` is 1 for a shard cut by time (`--by-time`): such a cut can make a shard of a
     few heavy functions, each weighed running its mapped selection, and unmapped each would
     run the whole suite instead.
+
+    `given` is `given_map`'s answer. `OWN`: no map is built, the modules take it, and one
+    restored suite closes the job. `ADOPT`: `mutate.py --adopt-map` runs this tree's baseline
+    and writes the borrowed map into a fresh temporary directory; a red baseline fails the
+    job before any module runs. `NONE`: the job as above, by `map_from`.
     """
+    mode, path, said = given
+    if mode == OWN:
+        print(f"\n{said}", flush=True)
+        return _sweep(plan, str(path), build=False)
+    if mode == ADOPT:
+        print(f"\n{said}", flush=True)
+        scratch = tempfile.mkdtemp(prefix="wlx-mutation-map-")
+        try:
+            adopted = str(Path(scratch) / "map.json")
+            command = [sys.executable, "-u", "tools/mutate.py", "--adopt-map", str(path), adopted]
+            print(f"\n=== baseline ({' '.join(command[3:])}) ===", flush=True)
+            code = subprocess.run(command, cwd=ROOT).returncode
+            if code != 0:
+                print(
+                    f"\nBASELINE FAILED: mutate.py --adopt-map exited {code}; this tree's "
+                    f"suite is not green, so no module was swept"
+                )
+                print("\nMUTATION GATE FAILED: baseline")
+                return 1
+            return _sweep(plan, adopted, build=False)
+        finally:
+            shutil.rmtree(scratch, ignore_errors=True)
     count = function_count(plan)
     print(f"\n{_way(count, map_from=map_from)}", flush=True)
     if count < map_from:
@@ -512,12 +639,15 @@ def run(plan: list[tuple[str, list[str] | None]], *, map_from: int = MAP_FROM) -
         shutil.rmtree(scratch, ignore_errors=True)
 
 
-def _sweep(plan: list[tuple[str, list[str] | None]], mapped: str | None) -> int:
-    """`run`'s commands, with the map at `mapped`, or none when it is `None`."""
+def _sweep(
+    plan: list[tuple[str, list[str] | None]], mapped: str | None, *, build: bool = True
+) -> int:
+    """`run`'s commands, with the map at `mapped`, or none when it is `None`; the map is
+    built there first unless `build` is false (a map given, `run`)."""
     # -u: each verdict line leaves when it is reached, so CI timestamps it truthfully
     # and a cancelled job loses no verdict it already reached (XC-331).
     mutate = [sys.executable, "-u", "tools/mutate.py"]
-    if mapped is not None:
+    if mapped is not None and build:
         command = [*mutate, "--build-map", mapped]
         print(f"\n=== map ({' '.join(command[3:])}) ===", flush=True)
         code = subprocess.run(command, cwd=ROOT).returncode
@@ -552,15 +682,266 @@ def _sweep(plan: list[tuple[str, list[str] | None]], mapped: str | None) -> int:
             # baseline, so a test red only without coverage (a race the tracer's slowdown
             # hides) went red unseen in every mutant that selected it, and read caught.
             print(
-                "\nRESTORED SUITE RED: this job's verdicts are void. No plain suite ran "
-                "before its mutants (the map's run, under coverage, was the baseline), so "
-                "a catch above may be a test red without any mutant."
+                "\nRESTORED SUITE RED: this job's verdicts are void. The suite is red "
+                "unmutated after the mutants, and the only run before them was a baseline "
+                "(the map's, under coverage, or this tree's own), so a catch above may be a "
+                "test red without any mutant."
             )
     if failures:
         print(f"\nMUTATION GATE FAILED: {', '.join(failures)}")
         return 1
     print(f"\nmutation gate passed: {len(plan)} module(s)")
     return 0
+
+
+# ---------------------------------------------------------------------------
+# A push mutates the functions it changed (the PI's CI savings of 2026-12-07)
+# ---------------------------------------------------------------------------
+
+#: A unified diff's hunk header, `@@ -OLD[,COUNT] +NEW[,COUNT] @@`: git's own format, which
+#: is read here, never the code it describes (that is `ast`'s, below).
+HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+Hunk = tuple[int, int, int, int]
+
+
+def parse_hunks(diff: str) -> list[Hunk]:
+    """`(old start, old count, new start, new count)` for each hunk of a `-U0` diff; a count
+    git leaves out is 1. A count of 0 is a side the hunk has no lines on."""
+    hunks = []
+    for line in diff.splitlines():
+        found = HUNK.match(line)
+        if found:
+            a, b, c, d = found.groups()
+            hunks.append((int(a), 1 if b is None else int(b), int(c), 1 if d is None else int(d)))
+    return hunks
+
+
+def _lines(hunks: list[Hunk], side: str) -> set[int]:
+    """The line numbers the hunks removed or changed (`side` "old") or added or changed
+    ("new"), each in its own file's numbering."""
+    if side == "old":
+        return {n for a, b, _, _ in hunks for n in range(a, a + b)}
+    return {n for _, _, c, d in hunks for n in range(c, c + d)}
+
+
+def _definitions(source: str | None, kinds: tuple[type, ...], *, top: bool) -> list[tuple[str, int, int]]:
+    """`(name, first line, last line)` of every definition of `kinds` in `source`, read with
+    `ast`, from its first decorator (a decorator or a default changes what a call does) to its
+    `end_lineno`; only the module's own statements when `top`. `[]` for no source;
+    a source that does not parse raises `SyntaxError` to the caller."""
+    if source is None:
+        return []
+    tree = ast.parse(source)
+    nodes = tree.body if top else ast.walk(tree)
+    return [
+        (node.name, min([node.lineno, *(d.lineno for d in node.decorator_list)]), node.end_lineno)
+        for node in nodes
+        if isinstance(node, kinds)
+    ]
+
+
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+
+
+def touched_functions(old: str | None, new: str, hunks: list[Hunk]) -> list[str]:
+    """The functions of `new` a change touched, in `mutate.py --all`'s order: every name with
+    a definition whose lines the change added or changed in `new`, or whose lines it removed
+    or changed in `old` (the file before; `None` for a new file), that `new` still defines.
+
+    **Read with the parser** (CLAUDE.md: "a tool that reasons about code asks the parser"):
+    `ast` gives each definition's lines, a nested one and a method included, and the hunks
+    only say which lines moved. Both sides, so a change that only deletes lines inside a
+    function still names it, which the new file's numbering alone cannot place. A line
+    outside every function -- an import, a constant, a class attribute -- names none: the
+    branch's full sweep before its merge is what covers it (the PI, 2026-12-07). `new` that
+    does not parse raises `SyntaxError`; `old` that does not parse adds nothing."""
+    names = {
+        name
+        for name, first, last in _definitions(new, _FUNCTIONS, top=False)
+        if _lines(hunks, "new") & set(range(first, last + 1))
+    }
+    try:
+        before = _definitions(old, _FUNCTIONS, top=False)
+    except SyntaxError:
+        before = []
+    names |= {
+        name for name, first, last in before if _lines(hunks, "old") & set(range(first, last + 1))
+    }
+    return [name for name in _load_mutate()._function_names(new) if name in names]
+
+
+def touched_tests(old: str | None, new: str, hunks: list[Hunk]) -> set[str] | None:
+    """The tests of a test file a change touched: the names of its top-level test functions
+    and classes (pytest's default `test*` and `Test*`) whose lines it added, changed or
+    removed, on either side. **`None` when the change can reach tests it does not name**: a
+    line inside any other top-level statement (an import, a constant, a string of test data)
+    or a top-level definition that is no test (a helper, a fixture) changed; then the caller
+    takes the whole module, as before 2026-12-07. **Asked of the parser**: each top-level
+    statement's lines are `ast`'s, from its first decorator to its `end_lineno`, and only a
+    line outside every one (a blank line or a comment between statements) is passed over, so
+    the blank lines around a new test do not widen it, and a line inside a string never
+    reads as blank or as a comment (the review's I2)."""
+    found: set[str] = set()
+    for source, side in ((new, "new"), (old, "old")):
+        try:
+            spans = _definitions(source, (*_FUNCTIONS, ast.ClassDef), top=True)
+            statements = _statements(source)
+        except SyntaxError:
+            return None
+        for line in _lines(hunks, side):
+            inside = [name for name, first, last in spans if first <= line <= last]
+            if not inside:
+                if any(first <= line <= last for first, last in statements):
+                    return None
+                continue
+            for name in inside:
+                if not name.startswith(("test", "Test")):
+                    return None
+                found.add(name)
+    return found
+
+
+def _statements(source: str | None) -> list[tuple[int, int]]:
+    """`(first line, last line)` of each top-level statement of `source`, a decorated one from
+    its first decorator; `[]` for no source. A source that does not parse raises."""
+    if source is None:
+        return []
+    return [
+        (min([node.lineno, *(d.lineno for d in getattr(node, "decorator_list", ()))]), node.end_lineno)
+        for node in ast.parse(source).body
+    ]
+
+
+def _named_in_map(suite_map, test_file: str) -> set[str]:
+    """Every name a map's node id in `test_file` carries after its file, parameters dropped:
+    the tests (and test classes) the map knows there, by the names `reached` matches."""
+    return {
+        part.split("[", 1)[0]
+        for test_id in suite_map.tests
+        if test_id.split("::", 1)[0] == test_file
+        for part in test_id.split("::")[1:]
+    }
+
+
+def reached(suite_map, module: str, test_file: str, tests: set[str]) -> set[str]:
+    """The functions of `module` that the map says one of `tests` (top-level names in
+    `test_file`) reached: a node id is one of them when it is in that file and one of its
+    `::` parts, parameters dropped, is a name in `tests`."""
+    picked = {
+        n
+        for n, test_id in enumerate(suite_map.tests)
+        if test_id.split("::", 1)[0] == test_file
+        and {part.split("[", 1)[0] for part in test_id.split("::")[1:]} & tests
+    }
+    return {
+        name
+        for name, indices in suite_map.functions.get(f"{PACKAGE}/{module}.py", {}).items()
+        if picked.intersection(indices)
+    }
+
+
+def _git(*args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True)
+
+
+def _sides(base: str, path: str) -> tuple[str | None, str, list[Hunk]] | None:
+    """`(path before, path now, the hunks between)`: before at the merge-base of `base` and
+    `HEAD` (what `changed_files`' `base...HEAD` diffs from; `None` when it had no such file),
+    now as on disk. `None` when git cannot say, or the file is gone now."""
+    fork = _git("merge-base", base, "HEAD")
+    diff = _git("diff", "-U0", "--no-color", "--no-renames", f"{base}...HEAD", "--", path)
+    now = ROOT / path
+    if fork.returncode != 0 or diff.returncode != 0 or not now.is_file():
+        return None
+    shown = _git("show", f"{fork.stdout.strip()}:{path}")
+    old = shown.stdout if shown.returncode == 0 else None
+    return old, now.read_text(encoding="utf-8"), parse_hunks(diff.stdout)
+
+
+def narrow(
+    modules: list[str], changed: list[str], base: str, suite_map,
+    moved: set[str] | None = frozenset(),
+) -> tuple[dict[str, list[str] | None], list[str]]:
+    """What a push mutates of each module `select` chose: `{module: [function, ...]}` in
+    `mutate.py --all`'s order, `None` for the whole module, a module with nothing to mutate
+    left out; and a line for each saying why.
+
+    **The functions it changed** (the PI, 2026-12-07: a push mutates "only the functions it
+    changed", "not whole changed modules"): of a changed `wl_xcon/<module>.py`, those
+    `touched_functions` names. **And those its changed tests reached**: of a changed
+    `tests/test_<module>.py`, the functions of that module the map says the touched tests
+    reached (`touched_tests`, `reached`), so a test weakened or deleted on a push still has
+    the functions it guarded mutated, as the module rule did before; with them, every function
+    of the module the map does not list (added since the map's tree, so a weakened test may
+    have been its only cover). A test this change adds, absent from the file before it, reaches
+    nothing here: a new test can only catch more. **The whole module, as before**, wherever
+    this cannot say: no map; a touched test the file had before this change but the map does
+    not know (added on the branch since the map's tree, by an earlier push: what it reached
+    is unknown; the review's I1); a test-file change it cannot pin to named tests; a file git
+    cannot diff; or source that does not parse (`mutate.py --all` then refuses it, as it
+    would have); or a source or test file that moved (`moved`, `moved_files`'s, `None` when git
+    could not say, which takes every module whole: the review's Minor 4)."""
+    plan: dict[str, list[str] | None] = {}
+    why: list[str] = []
+    for module in modules:
+        names: set[str] = set()
+        whole = ""
+        source, tests = f"{PACKAGE}/{module}.py", f"tests/test_{module}.py"
+        if moved is None:
+            whole = "git cannot say which files moved"
+        elif moved & {source, tests}:
+            whole = f"{', '.join(sorted(moved & {source, tests}))} moved"
+        if source in changed and not whole:
+            sides = _sides(base, source)
+            if sides is None:
+                whole = f"git cannot diff {source}"
+            else:
+                try:
+                    names |= set(touched_functions(*sides))
+                except SyntaxError:
+                    whole = f"{source} does not parse"
+        if tests in changed and not whole:
+            sides = _sides(base, tests)
+            if sides is None:
+                whole = f"git cannot diff {tests}, or it was deleted"
+            elif suite_map is None:
+                whole = f"{tests} changed and there is no map to say what its tests reach"
+            else:
+                touched = touched_tests(*sides)
+                # A test the file had before this change that the map does not know was added
+                # since the map's tree -- on this branch, by an earlier push -- so what it
+                # reached is unknown, and a change to it is the whole module (review I1).
+                # Only once `touched` is known: it is `None` when a side does not parse, and
+                # then this parse would raise.
+                before = set() if touched is None else {
+                    name for name, _, _ in _definitions(sides[0], (*_FUNCTIONS, ast.ClassDef), top=True)}
+                unknown = sorted((touched or set()) & before - _named_in_map(suite_map, tests))
+                if touched is None:
+                    whole = f"{tests} changed outside any test it could name"
+                elif unknown:
+                    whole = (
+                        f"{tests}: {', '.join(unknown)} changed, and the map, from before it, "
+                        f"cannot say what it reached"
+                    )
+                else:
+                    names |= reached(suite_map, module, tests, touched)
+                    # And every function the map does not list: added since its tree, so a
+                    # weakened test may have been its only cover (review I1).
+                    mapped = suite_map.functions.get(f"{PACKAGE}/{module}.py", {})
+                    names |= {name for name in module_functions(module) if name not in mapped}
+        listed = module_functions(module)
+        if whole:
+            plan[module] = None
+            why.append(f"{module}: the whole module, {len(listed)} function(s) -- {whole}")
+            continue
+        chosen = [name for name in listed if name in names]
+        if not chosen:
+            why.append(f"{module}: nothing -- no function's lines changed and no changed test reached one")
+            continue
+        plan[module] = chosen
+        why.append(f"{module}: {len(chosen)} of {len(listed)} function(s) -- {', '.join(chosen)}")
+    return plan, why
 
 
 def main() -> int:
@@ -573,7 +954,8 @@ def main() -> int:
         "--changed-only",
         action="store_true",
         help=(
-            "only modules whose own source or test file changed; never escalates on "
+            "only modules whose own source or test file changed, cut to the functions "
+            "the change touched or its changed tests reached (narrow); never escalates on "
             "GLOBAL (pushes and pull requests -- the nightly --all sweep covers the "
             "rest)"
         ),
@@ -596,6 +978,23 @@ def main() -> int:
             "the nightly), each building its map"
         ),
     )
+    maps = parser.add_mutually_exclusive_group()
+    maps.add_argument(
+        "--map",
+        metavar="PATH",
+        help=(
+            "this run's own map (the workflow's mutation-map job): when its tree is this one "
+            "its run is the job's baseline and no map is built; an unreadable one is ignored"
+        ),
+    )
+    maps.add_argument(
+        "--reuse-map",
+        metavar="PATH",
+        help=(
+            "a map of any tree (main's, for a push): this job runs its own baseline and "
+            "borrows the map's selections; an unreadable one is ignored"
+        ),
+    )
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     if args.by_time and not args.shard:
@@ -613,6 +1012,7 @@ def main() -> int:
         )
         return 1
 
+    changed: list[str] | None = None
     if args.all:
         modules, why = sorted(RETURNS), "--all"
     else:
@@ -625,14 +1025,33 @@ def main() -> int:
     print(f"mutation gate: {len(modules)} module(s) -- {why}")
     print(f"  selected: {', '.join(modules) if modules else '(none)'}")
 
+    # **A push mutates the functions it changed** (the PI, 2026-12-07): under --changed-only,
+    # each selected module is cut to what `narrow` names, the map it reads being the one
+    # this job was given. Only with a diff: an undiffable base still sweeps every module.
+    narrowed: dict[str, list[str] | None] = {module: None for module in modules}
+    if args.changed_only and changed is not None and modules:
+        named = args.map if args.map is not None else args.reuse_map
+        try:
+            suite_map = _load_mutate().read_map(Path(named)) if named is not None else None
+        except SystemExit:
+            suite_map = None
+        narrowed, lines = narrow(modules, changed, args.base, suite_map, moved_files(args.base))
+        print("  each module's functions (only those the change touched, or its changed tests reached):")
+        for line in lines:
+            print(f"    {line}")
+        modules = [module for module in modules if module in narrowed]
+
     # --shard is literal: it cuts the functions of whatever `modules` already is,
     # never re-expanding it. `ci.yml` pairs it with `--all` (the nightly) and with
     # `--changed-only` (a push); a small selection cut twelve ways is mostly empty
     # shards, and an empty shard passes at once.
-    plan: list[tuple[str, list[str] | None]] = [(module, None) for module in modules]
+    plan: list[tuple[str, list[str] | None]] = [(module, narrowed[module]) for module in modules]
     if args.shard and modules:
         k, n = args.shard
-        functions = {module: module_functions(module) for module in modules}
+        functions = {
+            module: module_functions(module) if narrowed[module] is None else narrowed[module]
+            for module in modules
+        }
         hollow = [module for module in modules if not functions[module]]
         if hollow:
             # Unsharded, `mutate.py --all` refuses a module it finds nothing in. A
@@ -679,11 +1098,17 @@ def main() -> int:
         print("  nothing this change could have affected; the nightly sweep covers the rest")
         return 0
     map_from = 1 if args.by_time else MAP_FROM
+    given = given_map(args.map, args.reuse_map)
     if args.dry_run:
         # `run`'s own line, so a dry run says whether the job would build a map.
-        print(f"  {_way(function_count(plan), dry=True, map_from=map_from)}")
+        if given[0] == NONE:
+            print(f"  {_way(function_count(plan), dry=True, map_from=map_from)}")
+        else:
+            print(f"  {given[2]}")
         return 0
-    return run(plan, map_from=map_from)
+    if given[0] == NONE and (args.map is not None or args.reuse_map is not None):
+        print(f"\n{given[2]}", flush=True)
+    return run(plan, map_from=map_from, given=given)
 
 
 if __name__ == "__main__":

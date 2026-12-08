@@ -67,6 +67,24 @@ built. The caller runs the one restored suite:
 
 How much this saves is an estimate; the closing tally prints each kind's count and
 seconds, and the first nightly under the CI-time build is the measurement.
+
+**A map from another tree** (`--adopt-map SOURCE OUT`; the PI's CI savings of 2026-12-07,
+"Reuse a nightly coverage map"). A push or a branch's sweep borrows the selections of a map
+built from some other tree (`main`'s, from the nightly's `mutation-map` job). It cannot be a
+baseline for this tree, so this runs one plain suite on this tree as the baseline -- green,
+or refused, as any baseline -- and writes OUT: SOURCE's tests and selections under this
+tree's hash and this run's summary, seconds and test count, with `adopted` naming the tree
+the selections came from. `--map OUT` then runs as it does for a map of this tree, its hash
+guarding the tree between modules as before:
+
+    python3 tools/mutate.py --adopt-map main-map.json .mutation-map.json
+
+**A stale selection costs time, never a verdict** (`mutate`'s steps): a quick catch is a
+named test that failed under the mutant and passed in the confirmation on this tree, so it
+does not matter which map named it; a test the map names that is gone, renamed, no longer
+reaches the function, or fails on its own, is a selected run that names no failure, a
+selected pass, or a confirmation that fails, and each of those runs the full suite on this
+tree, through the code a run without a map takes.
 """
 
 from __future__ import annotations
@@ -1306,6 +1324,9 @@ class SuiteMap(NamedTuple):
     functions: dict[str, dict[str, tuple[int, ...]]]
     unmatched: int
     took: tuple[float, ...] = ()
+    #: The tree whose run chose `functions` and `tests`, when it is not `tree` (`adopt_map`):
+    #: `""` for a map built from its own tree, whose run is then the baseline under it.
+    adopted: str = ""
 
     def tests_for(self, module: str, function: str) -> tuple[str, ...]:
         """The node ids that reached `function` in `module`, in `tests` order; `()`
@@ -1463,9 +1484,9 @@ def build_map(out: Path, cwd: Path = ROOT) -> SuiteMap:
     return made
 
 
-def load_map(path: Path, cwd: Path = ROOT) -> SuiteMap:
-    """The map at `path`, refused when it is missing, does not parse, or was built from
-    a tree other than `cwd`'s (`tree_hash`)."""
+def read_map(path: Path) -> SuiteMap:
+    """The map at `path`, from whatever tree it was built from; refused when it is missing
+    or does not parse. Only `load_map`'s answer may stand as a baseline for a tree."""
     try:
         record = json.loads(Path(path).read_text(encoding="utf-8"))
         made = SuiteMap(
@@ -1480,17 +1501,59 @@ def load_map(path: Path, cwd: Path = ROOT) -> SuiteMap:
             },
             unmatched=int(record["unmatched"]),
             took=tuple(float(seconds) for seconds in record["took"]),
+            adopted=str(record.get("adopted", "")),
         )
         if len(made.took) != len(made.tests):
             raise ValueError(f"{len(made.took)} test times for {len(made.tests)} tests")
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise SystemExit(f"cannot read the map {path}: {exc}") from None
+    return made
+
+
+def load_map(path: Path, cwd: Path = ROOT) -> SuiteMap:
+    """The map at `path`, refused when it is missing, does not parse, or was built from
+    a tree other than `cwd`'s (`tree_hash`)."""
+    made = read_map(path)
     now = tree_hash(cwd)
     if made.tree != now:
         raise SystemExit(
             f"the map {path} was built from another tree (map {made.tree}, tree {now}); "
             f"rebuild it with --build-map"
         )
+    return made
+
+
+def adopt_map(source: Path, out: Path, cwd: Path = ROOT) -> SuiteMap:
+    """Run this tree's baseline, plainly, and write to `out` the map at `source` (from any
+    tree) as a map of this one: its tests, selections and test times kept, its tree, summary,
+    seconds and count this run's, and `adopted` the tree its selections came from.
+
+    The run is held to a baseline's rules, as `build_map`'s is: red (named) or blind, it is
+    refused and nothing is written. `seconds` is this run's, so a mutant's limit is twice
+    this tree's own plain run on this machine (`_mutant_limit`), as without a map; `took`
+    stays the source's, so a selection's limit is its tests' times there, which can only
+    make a selected run fall through sooner (`SuiteMap.selected_limit`). **What it does not
+    do is make the selections right**: they are the source tree's, and a wrong one costs a
+    full run, never a verdict (the module docstring, and `mutate`)."""
+    old = read_map(source)
+    tree = tree_hash(cwd)
+    run = _run_suite(cwd=cwd, timeout=BASELINE_TIMEOUT_SECONDS)
+    if not run.passed:
+        raise _red_baseline(run)
+    if not run.started:
+        raise _blind_baseline(run)
+    made = old._replace(
+        tree=tree,
+        summary=run.summary,
+        seconds=run.seconds,
+        started=run.started,
+        adopted=old.adopted or old.tree,
+    )
+    made.save(out)
+    print(
+        f"map: adopted from tree {made.adopted[:12]} ({len(old.tests)} tests mapped there); "
+        f"this tree's baseline {run.summary} in {run.seconds:.0f}s; {_held(run)}"
+    )
     return made
 
 
@@ -1524,6 +1587,16 @@ def main() -> int:
         metavar="PATH",
         type=Path,
         help="run the suite once under coverage and write which tests reach each function",
+    )
+    parser.add_argument(
+        "--adopt-map",
+        nargs=2,
+        metavar=("SOURCE", "OUT"),
+        type=Path,
+        help=(
+            "run this tree's baseline, then write SOURCE (a map of any tree) to OUT as a map "
+            "of this one, for --map: its selections borrowed, its baseline this run"
+        ),
     )
     parser.add_argument(
         "--map",
@@ -1562,10 +1635,25 @@ def main() -> int:
             or args.only is not None
             or args.map is not None
             or args.build_map is not None
+            or args.adopt_map is not None
         ):
             raise SystemExit("--restored runs the unmutated suite alone; give it nothing else")
         _restore_any_interrupted_run()
         return restored(ROOT)
+
+    if args.adopt_map is not None:
+        if (
+            args.path is not None
+            or args.all
+            or args.only is not None
+            or args.map is not None
+            or args.build_map is not None
+        ):
+            raise SystemExit("--adopt-map runs a baseline and writes a map; give it nothing else")
+        _restore_any_interrupted_run()
+        source, out = args.adopt_map
+        adopt_map(ROOT / source, ROOT / out, ROOT)
+        return 0
 
     if args.build_map is not None:
         if args.path is not None or args.all or args.only is not None or args.map is not None:
@@ -1600,7 +1688,13 @@ def main() -> int:
         module = _relative(path)
         suite_map = load_map(ROOT / args.map, ROOT)
         summary, seconds, started = suite_map.summary, suite_map.seconds, suite_map.started
-        source = f"{summary} (the map's run, under coverage, {seconds:.0f}s)"
+        if suite_map.adopted:
+            source = (
+                f"{summary} (this tree's own run, {seconds:.0f}s; selections from the map of "
+                f"tree {suite_map.adopted[:12]})"
+            )
+        else:
+            source = f"{summary} (the map's run, under coverage, {seconds:.0f}s)"
     else:
         baseline = _run_suite(timeout=BASELINE_TIMEOUT_SECONDS)
         if not baseline.passed:

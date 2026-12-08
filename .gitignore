@@ -17,3 +17,4 @@ tools/spike_vulkan/*/target/
 
 # Build E (display/): cargo build output
 display/target/
+.mutation-map/
