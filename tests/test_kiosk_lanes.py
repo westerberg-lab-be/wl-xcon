@@ -240,11 +240,12 @@ def test_a_lane_starts_where_its_last_kiosk_session_left_it(tmp_path):
     assert _warnings(service, "ab01") == []
 
 
-def test_a_torn_last_kiosk_record_is_warned_by_name_and_the_lane_starts_from_its_assignment(
-        tmp_path):
-    """The controller's ruling (Task 3's call 3): a last kiosk record cut short by a crash is no
-    refusal. Staff are warned by name, saying which record, and the lane starts from the
-    assignment as it stands -- Warm -- its `lane_opened` row saying why."""
+def test_a_torn_last_kiosk_record_is_warned_by_name_and_the_lane_goes_on_past_its_line(tmp_path):
+    """The controller's ruling (Task 3's call 3), as revised after the Task 14 re-review 2
+    (2026-12-08): a last kiosk record cut short by a crash is no refusal, and no reason to start
+    afresh either. Its torn last line is read past, as a lane's resume reads it; staff are warned
+    by name, saying which record, and the lane goes on where the record left it -- Hard -- its
+    `lane_opened` row naming the line."""
     cage = _cage.Cage(tmp_path / "cage", [_cage.Animal("ab01", accuracy=0.0)],
                       [_cage.arrive(5.0, "ab01")])
     held = _planned(tmp_path, cage)
@@ -258,11 +259,11 @@ def test_a_torn_last_kiosk_record_is_warned_by_name_and_the_lane_starts_from_its
 
     lane = service.kiosk.lanes["ab01"]
     (start,) = _runs(lane.session.directory)
-    assert (start["plan"], start["start_block"]) == ("train", "Warm")
+    assert (start["plan"], start["start_block"]) == ("train", "Hard")
     (opened,) = _rows(cage, "lane_opened")
-    assert opened["goes_on"] is None and str(record) in opened["torn"]
+    assert opened["goes_on"] == "Hard" and str(record) in opened["torn"]
     (warning,) = _warnings(service, "ab01")
-    assert str(record) in warning and "starts from its assignment" in warning, warning
+    assert str(record) in warning and "half written" in warning, warning
     assert _rows(cage, "lane_refused") == []
 
 

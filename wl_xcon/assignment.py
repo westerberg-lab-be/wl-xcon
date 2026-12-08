@@ -276,9 +276,12 @@ def carried(root: Path, animal: str, assignment: Assignment, task: "Task", *,
     same version, task, plan, stage and settings); `None` where it holds another, since the
     assignment changed, or where there is none. A rig's record (`<session_id>/xcon/`) is never a
     kiosk session's. **A last record that cannot be read is `Torn`**, naming its folder: never
-    passed over for an older one, and never read as nothing to carry; the lane's open decides.
-    `seen`, when given, is told the record read (`record`) and how many of its trial lines were read
-    past (`passed`, `resume.Rows`), for the lane's open to say (the Task 14 re-review's R2)."""
+    passed over for an older one, and never read as nothing to carry; the lane's open decides. A
+    line of its `trials.jsonl` that is not a row, its last included, is read past
+    (`resume.lane_rows`; the Task 8 ruling as revised, 2026-12-08), and is no `Torn`.
+    `seen`, when given, is told the record read (`record`), how many of its trial lines were read
+    past (`passed`, `resume.Rows`) and whether its last was one (`torn_last`), for the lane's open to
+    say (the Task 14 re-review's R2)."""
     from wl_xcon.taskd import went_on
 
     if assignment.animal != animal:
@@ -297,14 +300,13 @@ def carried(root: Path, animal: str, assignment: Assignment, task: "Task", *,
             if not isinstance(config, dict) or config.get("subject") != animal:
                 raise ValueError(f"its config.json is not {animal}'s")
             # **Its trial lines read as the lane's resume reads them** (`resume.lane_rows`; the
-            # Task 14 review's I1): a torn line a resumed lane passed over is read past here too,
-            # and only a torn *last* line -- a record cut short, which no resume finished -- is
-            # `Torn` (the controller's Task 8 ruling).
+            # Task 14 review's I1), a torn line read past, its *last* too -- half a row a process
+            # stopped in, which no resume ended because the animal never came back before the
+            # session closed (the controller's Task 8 ruling as revised, 2026-12-08: its stage
+            # follows its record, not whether it came back), said to the lane's open (`seen`).
             lines = resume.lane_rows(directory, "trials.jsonl")
             if seen is not None:
-                seen.update(record=directory, passed=lines.passed)
-            if lines.torn_last:
-                raise ValueError("its trials.jsonl ends in half a line")
+                seen.update(record=directory, passed=lines.passed, torn_last=lines.torn_last)
             last = resume._last(folder.name, _rows(directory, RUNS), lines.rows,
                                 _rows(directory, "parameter_changes.jsonl"),
                                 _rows(directory, CONTROLS))

@@ -712,3 +712,52 @@ def test_a_damaged_line_the_next_sessions_carry_reads_past_is_said_and_recorded(
     assert str(a.session.directory) in said, said
     (opened,) = [row for row in _log(cage.sessions, later) if row["kind"] == "lane_opened"]
     assert opened["passed"] == {"trials.jsonl": 1}
+
+
+def test_an_animal_that_never_returns_after_a_restart_keeps_its_stage_with_a_warning(tmp_path):
+    """The Task 8 ruling as revised (the Task 14 re-review 2, 2026-12-08): ab01 reaches Hard and the
+    kiosk is killed with ab01's trial line torn, its last; restarted, the kiosk takes a boundary with
+    nobody there, and ab01 never comes back before the session ends, so no resume of its lane ends the torn line. The
+    next kiosk session's carry reads past it, as a lane's resume does: ab01 goes on in Hard, never
+    from its first stage, and staff are warned by name of the line read past, its `lane_opened` row
+    saying so. Its stage follows its record, not whether it came back."""
+    from test_kiosk_doses import _scripted
+    from test_kiosk_lanes import _planned, _runs
+    from test_kiosk_open import _kiosk_open, _service
+
+    cage = _cage.Cage(tmp_path / "cage", [_cage.Animal(animal) for animal in ANIMALS], [])
+    _planned(tmp_path, cage)
+    service = _service(cage)
+    service.identity = cage.asserted
+    _step(service, _kiosk_open())
+    _scripted(service, {animal: "target" for animal in ANIMALS})
+    (a,) = _lanes(service, cage, "ab01")
+    for _ in range(6):  # a pass that moves the plan on runs no trial
+        if len(_trials(a)) == 3:
+            break
+        _earn(service, "ab01")
+    record = a.session.directory
+    with (record / "trials.jsonl").open("a") as handle:
+        handle.write(TORN)
+    del service
+
+    again, _ = _restarted(cage)
+    again.kiosk.step()
+    _step(again, _end(returned=None))
+    assert (record / "trials.jsonl").read_text().endswith(TORN)
+
+    _step(again, _kiosk_open())
+    _scripted(again, {animal: "target" for animal in ANIMALS})
+    (b,) = _lanes(again, cage, "ab01")
+
+    later = b.session.directory.parent.parent.name
+    assert later != FIRST
+    (start,) = _runs(b.session.directory)
+    assert (start["plan"], start["start_block"]) == ("train", "Hard")
+    (said,) = [line for line in _warnings(again, "ab01") if "half written" in line]
+    assert str(record) in said and "goes on" in said, said
+    assert not [line for line in _warnings(again, "ab01") if "no crash" in line]
+    (opened,) = [row for row in _log(cage.sessions, later)
+                 if row["kind"] == "lane_opened" and row["animal"] == "ab01"]
+    assert opened["goes_on"] == "Hard" and str(record) in opened["torn"]
+    assert opened["passed"] == {"trials.jsonl": 1}

@@ -422,17 +422,39 @@ def _another_subject(record: Path) -> None:
                                         encoding="utf-8")
 
 
-@pytest.mark.parametrize("tear", [_cut_line, _another_subject], ids=["cut", "another"])
-def test_a_torn_kiosk_record_is_refused_with_its_path(subjects, tmp_path, ran, tear):
-    """The animal's last kiosk record that cannot be read -- a line cut short by a crash, or a
-    `config.json` naming another animal in its folder -- is refused naming its folder, never
-    passed over for an older one or read as nothing to carry."""
+def test_a_torn_kiosk_record_is_refused_with_its_path(subjects, tmp_path, ran):
+    """The animal's last kiosk record that cannot be read -- a `config.json` naming another animal
+    in its folder -- is refused naming its folder, never passed over for an older one or read as
+    nothing to carry."""
     task, record = ran
     held = _approved(subjects)
     root = tmp_path / "sessions"
     _kiosk(root, "2027-01-13_01", ANIMAL, record, held)
     _kiosk(root, "2027-01-14_01", ANIMAL, record, held)
     torn = root / "2027-01-14_01" / ANIMAL / "xcon"
-    tear(torn)
+    _another_subject(torn)
     with pytest.raises(Torn, match=str(torn)):
         assignment.carried(root, ANIMAL, held, task)
+
+
+def test_a_last_kiosk_record_cut_short_is_carried_past_its_torn_line_and_says_so(subjects, tmp_path,
+                                                                               ran):
+    """The controller's Task 8 ruling as revised (2026-12-08): the animal's last kiosk record whose
+    last line a crash cut short is read past that line, as a lane's resume reads it
+    (`resume.lane_rows`), and carried: from that record, never an older one, and the same as the
+    record whole; `seen` says the record and that its last line was read past, for the lane's open
+    to warn by name."""
+    task, record = ran
+    held = _approved(subjects)
+    root = tmp_path / "sessions"
+    _kiosk(root, "2027-01-13_01", ANIMAL, record, held)
+    _kiosk(root, "2027-01-14_01", ANIMAL, record, held)
+    whole = assignment.carried(root, ANIMAL, held, task)
+    torn = root / "2027-01-14_01" / ANIMAL / "xcon"
+    _cut_line(torn)
+    seen: dict = {}
+
+    went = assignment.carried(root, ANIMAL, held, task, seen=seen)
+
+    assert went is not None and went.stage == whole.stage
+    assert seen == {"record": torn, "passed": 1, "torn_last": True}

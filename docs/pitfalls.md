@@ -570,6 +570,6 @@ build's Task 4, found while writing `test_a_torn_line_never_refuses_a_resume`). 
 last byte is not one, so the torn line stays one line and the rows after it are whole; so, since the kiosk plan's
 Task 14, does a kiosk's `session.jsonl` (`kiosk.SessionLog.row`), and so do `record.py`'s `trials.jsonl` and
 `trial_starts.jsonl` (`record._appending`), a lane's resume passing a torn line over with a warning
-(`resume.lane_rows`, the one reader of a lane's trial files for its resume, the next session's carry and the kiosk's counts), the resume ending the torn line on disk at once, since a lane that runs no further trial would otherwise leave it the last line, which the next session reads as a record cut short (the kiosk plan's Task 14 re-review, R1), where a rig's still fails closed. `record.py`'s other appenders do not:
+(`resume.lane_rows`, the one reader of a lane's trial files for its resume, the next session's carry and the kiosk's counts), the resume ending the torn line on disk at once, since a lane that runs no further trial would otherwise leave it the last line, for every reader to see as the line a resume already passed over (the kiosk plan's Task 14 re-review, R1; the next session's carry reads past a torn last line too, with a warning naming it), where a rig's still fails closed. `record.py`'s other appenders do not:
 `welfare_notes.jsonl` is read by `stranded.find`, which fails closed on a torn line by design, so a person
 repairs that file before its session is resumed.

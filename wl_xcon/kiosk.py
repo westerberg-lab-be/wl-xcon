@@ -1107,6 +1107,17 @@ class Kiosk:
                     restarts = sum(1 for row in _rows(record.parent.parent / KIOSK_DIRNAME
                                                       / SESSION_LOG)
                                    if row.get("kind") == "restarted")
+                    if seen.get("torn_last"):
+                        # **A torn last line, read past with a warning naming it** (the
+                        # controller's Task 8 ruling as revised, 2026-12-08): no resume ended it,
+                        # since the animal never came back before that session closed, and its
+                        # stage follows its record, not whether it came back.
+                        torn = (f"{record / 'trials.jsonl'}: its last line, half written by a "
+                                f"process that stopped, was read past")
+                        parts.warn(f"{animal}'s last kiosk record, {record}, ends in a line half "
+                                   f"written by a process that stopped; the line was read past "
+                                   f"and {animal}'s lane goes on from where the record left it")
+                        restarts = max(restarts, 1)
                     self._said_passed(animal, f"its last kiosk record, {record}", passed,
                                       {"trials.jsonl": restarts})
             except _assignment.Torn as unread:
