@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from wl_xcon import actor as actors
@@ -140,9 +140,15 @@ class Restoration:
     #: `Service._resume` refuses one, so a demo is never resumed, only ended (`is_demo`).
     demo: bool = False
     #: **A kiosk lane's files its stopped process left torn** (`lane_rows`; the kiosk plan's Task
-    #: 14): of its `trials.jsonl` and `trial_starts.jsonl`, each whose last line is half a row,
-    #: passed over; 0 for a rig's record, which fails closed on one.
+    #: 14): of its `trials.jsonl` and `trial_starts.jsonl`, each whose file ends in half a row,
+    #: passed over -- how many (`torn`) and which (`torn_files`), for the lane's resume to end on
+    #: disk (the Task 14 re-review's R1); none for a rig's record, which fails closed on one.
     torn: int = 0
+    torn_files: tuple = ()
+    #: **Each of those files' lines that are not rows, every one passed over** (`Rows.passed`; the
+    #: Task 14 re-review's R2), by file name, earlier restarts' torn lines and any line damaged
+    #: some other way alike; empty for a rig's.
+    passed: dict = field(default_factory=dict)
 
 
 def _rows(directory: Path, name: str) -> list[dict]:
@@ -167,10 +173,11 @@ class Rows:
     """**A JSONL file's rows, read by the one rule for a file a killed process may have torn**
     (`docs/pitfalls.md` P38; the kiosk plan's Task 14 and its review's I1): `rows`, each line that
     is a row, in order; `passed`, how many lines are not one and were passed over; and
-    `torn_last`, whether the last line is one of them -- half a row the process writing it was
-    stopped in. A torn line with rows after it is one a later process already passed over and
-    ended on a line of its own (`record._appending`, `codelog.append_lines`): read past by every
-    reader alike."""
+    `torn_last`, whether the file ends inside such a line, with no newline after it -- half a row
+    the process writing it was stopped in. A torn line a later process ended on a line of its own
+    (`record._appending`, `codelog.append_lines`, or the lane's resume at once, `kiosk.Kiosk._lane`;
+    the Task 14 re-review's R1) is one it already passed over: read past by every reader alike,
+    and counted in `passed` (its R2)."""
 
     rows: list
     passed: int
@@ -193,7 +200,7 @@ def passing_over(text: str) -> Rows:
             passed += 1
         else:
             rows.append(row)
-    return Rows(rows, passed, torn_last)
+    return Rows(rows, passed, torn_last and not text.endswith("\n"))
 
 
 def lane_rows(directory: Path, name: str) -> Rows:
@@ -439,10 +446,13 @@ def _read(directory: Path, departure: float | None, lane: bool = False) -> Resto
         # Each file whose last line its stopped process left half written, newly passed over; a
         # torn line an earlier restart already passed over is read past and not said again (the
         # Task 14 review's M8).
-        read = lane_rows(directory, TRIAL_STARTS), lane_rows(directory, "trials.jsonl")
-        (starts, lines), torn = (r.rows for r in read), sum(r.torn_last for r in read)
+        read = {name: lane_rows(directory, name) for name in (TRIAL_STARTS, "trials.jsonl")}
+        starts, lines = read[TRIAL_STARTS].rows, read["trials.jsonl"].rows
+        torn_files = tuple(name for name, r in read.items() if r.torn_last)
+        passed = {name: r.passed for name, r in read.items()}
     else:
-        starts, lines, torn = _rows(directory, TRIAL_STARTS), _rows(directory, "trials.jsonl"), 0
+        starts, lines = _rows(directory, TRIAL_STARTS), _rows(directory, "trials.jsonl")
+        torn_files, passed = (), {}
     # A kiosk lane's gap rows are no trial's (`record.GAP`): no fluid, no number.
     lines = [line for line in lines if _trial(line)]
     if (
@@ -603,7 +613,7 @@ def _read(directory: Path, departure: float | None, lane: bool = False) -> Resto
                   and not isinstance(config["setup"]["half_ipd_cm"], bool) else None)),
         change=max((c["change"] for c in changes if "change" in c), default=0),
         last_run=_last(directory.parent.name, runs, lines, changes, controls, chained=True),
-        torn=torn,
+        torn=len(torn_files), torn_files=torn_files, passed=passed,
         demo="demo" in config,
     )
 

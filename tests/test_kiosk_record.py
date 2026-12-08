@@ -503,7 +503,7 @@ def test_a_torn_line_a_resumed_lane_passed_over_never_costs_the_next_session_its
     Hard, with no warning: its record was resumed and finished, so the carry reads it as the lane's
     resume did, one reader for both, never as a record cut short."""
     from test_kiosk_doses import _scripted
-    from test_kiosk_lanes import _planned, _rows as _log_kinds, _runs
+    from test_kiosk_lanes import _planned, _runs
     from test_kiosk_open import _kiosk_open, _service
 
     cage = _cage.Cage(tmp_path / "cage", [_cage.Animal(animal) for animal in ANIMALS], [])
@@ -537,7 +537,10 @@ def test_a_torn_line_a_resumed_lane_passed_over_never_costs_the_next_session_its
     assert b.session.directory.parent.parent.name != FIRST
     (start,) = _runs(b.session.directory)
     assert (start["plan"], start["start_block"]) == ("train", "Hard")
-    opened = [row for row in _log_kinds(cage, "lane_opened") if row["animal"] == "ab01"][-1]
+    later = b.session.directory.parent.parent.name
+    assert later != FIRST
+    (opened,) = [row for row in _log(cage.sessions, later)
+                 if row["kind"] == "lane_opened" and row["animal"] == "ab01"]
     assert (opened["goes_on"], opened["torn"]) == ("Hard", None)
     assert not [line for line in _warnings(again, "ab01") if "cannot be read" in line]
 
@@ -590,3 +593,122 @@ def test_a_block_opened_in_a_pass_bound_to_nobody_is_mapped_at_its_end(tmp_path)
     assert [(r["animal"], r["level"], r["own"]) for r in _log(cage.sessions)
             if r["kind"] == "numbered"] == [("ab01", "run", 1), ("ab01", "block", 1)]
     assert len(_trials(a)) == 1
+
+
+@pytest.mark.parametrize("how", ["ended", "paused", "stopped", "run_over"])
+def test_a_lane_rebuilt_past_a_torn_line_that_runs_no_trial_keeps_its_stage(tmp_path, how):
+    """The Task 14 re-review's R1: ab01 reaches Hard and the kiosk is killed with its trial line
+    torn; the restarted kiosk rebuilds ab01's lane, which runs no trial before the session ends --
+    the session ended at once (`ended`), the lane paused at the kill (`paused`) or stopped by staff
+    (`stopped`), or its trial-count stop reached by the trial that tore, its run over at its first
+    pass (`run_over`). The resume that passed the torn line over ends it on disk at once, so the
+    next kiosk session's lane goes on in Hard with no warning, as when a trial follows."""
+    from test_kiosk_doses import _scripted
+    from test_kiosk_lanes import _planned, _runs
+    from test_kiosk_open import _kiosk_open, _service
+
+    cage = _cage.Cage(tmp_path / "cage", [_cage.Animal(animal) for animal in ANIMALS], [])
+    _planned(tmp_path, cage)
+    service = _service(cage)
+    service.identity = cage.asserted
+    _step(service, _kiosk_open())
+    _scripted(service, {animal: "target" for animal in ANIMALS})
+    (a,) = _lanes(service, cage, "ab01")
+    if how == "run_over":
+        _step(service, _to("ab01", link.ScheduleStop(kind="trials", value=3, by=BY)))
+    for _ in range(6):  # a pass that moves the plan on runs no trial
+        if len(_trials(a)) == 3:
+            break
+        _earn(service, "ab01")
+    assert [line["block"] for line in _trials(a)] == ["Warm", "Warm", "Hard"]
+    if how == "paused":
+        _step(service, _to("ab01", link.Pause(by=BY)))
+    elif how == "stopped":
+        _step(service, _to("ab01", link.Stop(by=BY)))
+    with (a.session.directory / "trials.jsonl").open("a") as handle:
+        handle.write(TORN)
+    del service
+
+    again, _ = _restarted(cage)
+    (a,) = _lanes(again, cage, "ab01")
+    # Its torn line is the crash's own, said as that, and as no damage of another kind.
+    assert [line for line in _warnings(again, "ab01") if "half written" in line]
+    assert not [line for line in _warnings(again, "ab01") if "no crash" in line]
+    if how == "run_over":
+        again.kiosk.turn("ab01", kiosk.Binding("ab01", "camera", None))
+        assert a.state == kiosk.STOPPED
+    _step(again, _end(returned=None))
+    assert len(_trials(a)) == 3
+    text = (a.session.directory / "trials.jsonl").read_text()
+    assert TORN in text.splitlines() and text.endswith("\n"), text[-40:]
+
+    _step(again, _kiosk_open())
+    _scripted(again, {animal: "target" for animal in ANIMALS})
+    (b,) = _lanes(again, cage, "ab01")
+
+    (start,) = _runs(b.session.directory)
+    assert (start["plan"], start["start_block"]) == ("train", "Hard")
+    later = b.session.directory.parent.parent.name
+    assert later != FIRST
+    (opened,) = [row for row in _log(cage.sessions, later)
+                 if row["kind"] == "lane_opened" and row["animal"] == "ab01"]
+    assert (opened["goes_on"], opened["torn"], opened["passed"]) == ("Hard", None,
+                                                                    {"trials.jsonl": 1})
+    assert not [line for line in _warnings(again, "ab01")
+                if "cannot be read" in line or "no crash" in line]
+
+
+def _damaged(lane) -> None:
+    """The lane's first trial line overwritten by something no crash does -- a hand edit, a disk
+    error -- in the middle of its file."""
+    path = lane.session.directory / "trials.jsonl"
+    lines = path.read_text().splitlines()
+    path.write_text("\n".join(["not a record", *lines[1:]]) + "\n")
+
+
+def test_a_damaged_line_a_restart_reads_past_is_said_and_recorded(tmp_path):
+    """The Task 14 re-review's R2: ab01's first trial line is damaged mid-file, not torn by a crash,
+    and the kiosk is killed between trials. The restart rebuilds its lane, reading the line past,
+    and says so: one warning in plain words that a line no crash left was read past and its trial
+    is not counted, and its `lane_opened` row records it (`passed`). Never silence."""
+    cage, service = _opened(tmp_path)
+    (a,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _earn(service, "ab01")
+    _damaged(a)
+    del service
+
+    again, _ = _restarted(cage)
+    _lanes(again, cage, "ab01")
+
+    (said,) = [line for line in _warnings(again, "ab01") if "no crash" in line]
+    assert "1 line(s)" in said and "not counted" in said, said
+    assert not [line for line in _warnings(again, "ab01") if "half written" in line]
+    opened = [row for row in _log(cage.sessions) if row["kind"] == "lane_opened"][-1]
+    assert opened["passed"] == {"trials.jsonl": 1}
+
+
+def test_a_damaged_line_the_next_sessions_carry_reads_past_is_said_and_recorded(tmp_path):
+    """The Task 14 re-review's R2, at the carry: ab01's first trial line is damaged mid-file and the
+    kiosk session ends cleanly, with no restart; the next session's lane carries on from the record
+    and says it read a line past that no crash left, its `lane_opened` row recording it."""
+    from test_kiosk_doses import _scripted
+    from test_kiosk_open import _kiosk_open
+
+    cage, service = _opened(tmp_path)
+    (a,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _earn(service, "ab01")
+    _damaged(a)
+    _step(service, _end(returned=None))
+
+    _step(service, _kiosk_open())
+    _scripted(service, {animal: "target" for animal in ANIMALS})
+    (b,) = _lanes(service, cage, "ab01")
+
+    later = b.session.directory.parent.parent.name
+    assert later != FIRST
+    (said,) = [line for line in _warnings(service, "ab01") if "no crash" in line]
+    assert str(a.session.directory) in said, said
+    (opened,) = [row for row in _log(cage.sessions, later) if row["kind"] == "lane_opened"]
+    assert opened["passed"] == {"trials.jsonl": 1}

@@ -810,6 +810,10 @@ class Kiosk:
         self._ran: dict[str, int] = {}
         self._faults: list[dict] = []
         self._restart_issued = 0
+        #: **The restarts this session has had** (`_restore`), this one included: each can leave at
+        #: most one torn line in each of a lane's files, so lines passed over past that many were
+        #: damaged some other way (`_said_passed`; the Task 14 re-review's R2).
+        self._restarts_here = 0
         #: **The last run and block numbers the card carried** (XC-635; `_wire_number`), one counter
         #: each for every lane, as the trial numbers are.
         self._wired = {"run": 0, "block": 0}
@@ -970,6 +974,8 @@ class Kiosk:
                           f"folder is {animal!r}'s; ceilings belong to an animal")
         rewards = _doses(bounds, bounds_path)
         resumed = self._resumed.get(animal)
+        # The lines of its record read past, by file (`_said_passed`), none until one is.
+        passed: dict = {}
         if resumed is not None:
             # **A lane a restart left keeps the assignment it was running** (the PI, 2026-12-07,
             # asked in the UI): the one its record's `config.json` holds, never the file's as it now
@@ -1037,6 +1043,22 @@ class Kiosk:
                 parts.warn(f"{animal}'s record in kiosk session {self.session_id} holds "
                            f"{restoration.torn} line(s) its stopped process left half written; each "
                            f"was passed over and its lane goes on")
+                # **And ended on disk at once** (the Task 14 re-review's R1): a lane that runs no
+                # further trial -- paused, stopped, its run over, the session ended -- leaves no torn
+                # last line, which the next session's carry would take for a record cut short.
+                for name in restoration.torn_files:
+                    try:
+                        codelog.append_lines(session.directory / name, "")
+                    except OSError as why:
+                        parts.warn(f"{animal}'s {name} in kiosk session {self.session_id} could not "
+                                   f"have its half-written line ended ({why}); the next session may "
+                                   f"start {animal} from its assignment rather than where it left off")
+            passed = dict(restoration.passed)
+            # Each earlier restart of this session can have left one torn line in each file, ended
+            # since; this one, the torn last line it just ended.
+            self._said_passed(animal, f"its record in kiosk session {self.session_id}", passed,
+                              {name: self._restarts_here - 1 + (name in restoration.torn_files)
+                               for name in passed})
             earned = self._earned_before.get(animal, 0.0)
             if earned > restoration.commanded:
                 restoration = dataclasses.replace(restoration, commanded=earned)
@@ -1075,8 +1097,18 @@ class Kiosk:
                 if dropped is not None:
                     parts.warn(dropped)
         else:
+            seen: dict = {}
             try:
-                went = _assignment.carried(self.root, animal, held, task)
+                went = _assignment.carried(self.root, animal, held, task, seen=seen)
+                # A line of the record it read past is said whatever it carries: never silence.
+                if seen.get("passed"):
+                    record = seen["record"]
+                    passed = {"trials.jsonl": seen["passed"]}
+                    restarts = sum(1 for row in _rows(record.parent.parent / KIOSK_DIRNAME
+                                                      / SESSION_LOG)
+                                   if row.get("kind") == "restarted")
+                    self._said_passed(animal, f"its last kiosk record, {record}", passed,
+                                      {"trials.jsonl": restarts})
             except _assignment.Torn as unread:
                 # The controller's ruling (Task 3's call 3): never a refusal; warned by name.
                 torn, went = str(unread), None
@@ -1117,13 +1149,30 @@ class Kiosk:
         if resumed is not None:
             lane.state = resumed[0]
             self._restored(lane, restoration, resumed)
-        return lane, self._opened_row(animal, held, went, torn, rewards, lane)
+        return lane, self._opened_row(animal, held, went, torn, rewards, lane, passed)
 
-    def _opened_row(self, animal: str, held, went, torn, rewards: dict, lane: Lane) -> dict:
+    def _said_passed(self, animal: str, record: str, passed: dict, explained: dict) -> None:
+        """**Lines of a lane's record read past, said in plain words where no crash explains them**
+        (the Task 14 re-review's R2; warnings over refusals: a warning, never silence): each restart
+        can leave one torn line in each file, so a file holding more lines that are not rows than
+        `explained` gives it -- the crashes it has been through -- holds one damaged some other way,
+        edited by hand or a disk error, and its trial there is in no count. Every one is on the
+        `lane_opened` row (`passed`) either way."""
+        extra = sum(max(0, count - explained.get(name, 0)) for name, count in passed.items())
+        if extra:
+            self.parts.warn(
+                f"{animal}'s lane read past {extra} line(s) of {record} that are not records of a "
+                f"trial and that no crash of the kiosk left; something else damaged them, and the "
+                f"trials they held are not counted. Its lane goes on")
+
+    def _opened_row(self, animal: str, held, went, torn, rewards: dict, lane: Lane,
+                    passed: dict | None = None) -> dict:
         """A `lane_opened` row's fields: the assignment it runs, where it goes on from, a last record
-        that could not be read, its rewards in doses, and whether a restart's lane was resumed
-        (`resumed`), in its state."""
+        that could not be read, its rewards in doses, whether a restart's lane was resumed
+        (`resumed`), in its state, and the lines of its record read past, by file (`passed`; the
+        Task 14 re-review's R2), none where none were."""
         return {
+            "passed": {name: count for name, count in (passed or {}).items() if count},
             "animal": animal, "version": held.version, "task": held.task, "plan": held.plan,
             "approved_by": _actor_map(held.approved_by), "approved_at": held.approved_at,
             "acknowledged": list(held.acknowledged), "goes_on": None if went is None else went.stage,
@@ -2029,6 +2078,7 @@ class Kiosk:
         # that number, and no number is strobed twice.
         for level in self._wired:
             self._wired[level] += 1
+        self._restarts_here = 1 + sum(1 for row in rows if row.get("kind") == "restarted")
         stopped_at = at if last_at is None else last_at
         self._resumed = {animal: (state, restarts + 1, stopped_at if began is None else began)
                          for animal, (state, restarts, began) in lanes.items()}

@@ -267,7 +267,8 @@ def approve(subjects: Path, animal: str, acknowledged: Collection[str], by: Acto
     return _write(file, animal, read, was, now, by, clock, at=now["approved_at"])
 
 
-def carried(root: Path, animal: str, assignment: Assignment, task: "Task") -> "_WentOn | None":
+def carried(root: Path, animal: str, assignment: Assignment, task: "Task", *,
+            seen: dict | None = None) -> "_WentOn | None":
     """**Where the animal's lane goes on** (the design §5.1, "Carrying over"): its last kiosk
     record -- `<session_id>/<animal>/xcon/` beside a `<session_id>/kiosk/`, the session folders
     under `root` newest name first, the first in which the animal ran a run -- read with
@@ -275,7 +276,9 @@ def carried(root: Path, animal: str, assignment: Assignment, task: "Task") -> "_
     same version, task, plan, stage and settings); `None` where it holds another, since the
     assignment changed, or where there is none. A rig's record (`<session_id>/xcon/`) is never a
     kiosk session's. **A last record that cannot be read is `Torn`**, naming its folder: never
-    passed over for an older one, and never read as nothing to carry; the lane's open decides."""
+    passed over for an older one, and never read as nothing to carry; the lane's open decides.
+    `seen`, when given, is told the record read (`record`) and how many of its trial lines were read
+    past (`passed`, `resume.Rows`), for the lane's open to say (the Task 14 re-review's R2)."""
     from wl_xcon.taskd import went_on
 
     if assignment.animal != animal:
@@ -298,6 +301,8 @@ def carried(root: Path, animal: str, assignment: Assignment, task: "Task") -> "_
             # and only a torn *last* line -- a record cut short, which no resume finished -- is
             # `Torn` (the controller's Task 8 ruling).
             lines = resume.lane_rows(directory, "trials.jsonl")
+            if seen is not None:
+                seen.update(record=directory, passed=lines.passed)
             if lines.torn_last:
                 raise ValueError("its trials.jsonl ends in half a line")
             last = resume._last(folder.name, _rows(directory, RUNS), lines.rows,
