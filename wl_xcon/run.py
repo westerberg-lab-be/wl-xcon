@@ -722,13 +722,9 @@ class _Loop:
         # bare trial's do, its start, `SETTLE_S`.
         fixed = _eyecodes.fixation(trial) if fixation_codes else None
         self.fix_settle = float(bound.get(FIXATION_SETTLE, SETTLE_S))
-        self.fix_window: "str | None" = None if fixed is None else fixed.window
-        self.fix_holds: "dict[str, Hold | None]" = {
-            state.name: next((edge.guard for edge in state.go
-                              if isinstance(edge.guard, Hold)
-                              and edge.guard.window == self.fix_window), None)
-            for state in trial.states
-        } if fixed is not None else dict.fromkeys(self.by_name)
+        # Each state's hold on any window scoring the fixation point (`eyecodes.fixation_holds`):
+        # the acquisition window's, or a tighter one's around the same point.
+        self.fix_holds: "dict[str, Hold | None]" = _eyecodes.fixation_holds(trial, fixed)
         self.fix_hold: "Hold | None" = self.fix_holds[self.current.name]
         self.fix_words = () if fixed is None else _eyecodes.target_words(trial, fixed, bound)
         self.fix_acquired = False
@@ -877,7 +873,7 @@ class _Loop:
         # before this frame's edges, so a completion on a later frame finds it acquired.
         fix_hold = self.fix_hold
         if fix_hold is not None:
-            since = holding[self.fix_window]
+            since = holding[fix_hold.window]
             if since is None:
                 self.fix_acquired = False
             elif not self.fix_acquired:

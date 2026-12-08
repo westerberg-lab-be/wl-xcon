@@ -20,10 +20,20 @@ module and strobes the three on the frames below whenever `taskd` asks it to (`f
   `Show` of the fixation point and every `Update` that moves it (`at`), and strobed by the loop
   with that action, as a `Mark` is: so on the frame the point is put up or moved, before any
   hold on it can begin.
-- **`FIXATION_ACQUIRED`**: on the frame a hold on the fixation window has run the settle, the
+- **The fixation holds** (`fixation_holds`): in each state, its first `Hold` on any hand-written
+  `Window` that scores the fixation point -- the window acquisition used, or a second, tighter one
+  around the same point (a large acquisition window and a tight hold window, the eye-codes review's
+  Minor 2) -- never a hold on another stimulus's window, which their calibration would pair with
+  the point's place.
+- **`FIXATION_ACQUIRED`**: on the frame a fixation hold has run the settle, the
   console setting `task.FIXATION_SETTLE` (start `SETTLE_S`), counted as the loop counts a
   `Hold`, if that frame is before the hold completes. **`FIXATION_END`**: on
   the frame that hold completes, its edge taken, for a hold that was acquired; never on a break.
+
+**The windows are taken to be gaze's** (the eye-codes review's Minor 4). `Window` is documented as
+gaze, a joystick or a touch, and no world today scores a window by anything but gaze where this
+runs (a touch is its own guard, `Touched`); a future joystick world reusing `Entered` and `Hold`
+would be framed here as fixation and paired with the eye, and needs `fixation` to say no for it.
 """
 
 from __future__ import annotations
@@ -32,7 +42,7 @@ from collections import deque
 from typing import NamedTuple
 
 from wl_xcon.encode import FIXATION_POINT, words_for_target
-from wl_xcon.task import Entered, Hold, Show, Trial, Update, Window, position_of
+from wl_xcon.task import Entered, Hold, P, Show, Trial, Update, Window, position_of
 
 #: **How long a hold on the fixation point runs before the eye counts as settled on it, at the
 #: start** (the design's §2): the start of the console setting `task.FIXATION_SETTLE`, on every task
@@ -78,6 +88,34 @@ def fixation(trial: Trial) -> "Fixation | None":
             if isinstance(edge.to, str) and edge.to not in seen:
                 seen.add(edge.to)
                 queue.append(edge.to)
+    return None
+
+
+def fixation_holds(trial: Trial, fixed: "Fixation | None") -> "dict[str, Hold | None]":
+    """**Each state's fixation hold** (module docstring), by state name: its first `Hold` edge on
+    a hand-written `Window` whose `on` is the fixation point, else `None`; every state `None` for a
+    trial with no fixation. Between trials."""
+    if fixed is None:
+        return {state.name: None for state in trial.states}
+    on_point = {window.name for window in trial.windows
+                if isinstance(window, Window) and window.on == fixed.stimulus}
+    return {state.name: next((edge.guard for edge in state.go if isinstance(edge.guard, Hold)
+                              and edge.guard.window in on_point), None)
+            for state in trial.states}
+
+
+def seconds_at(value: object, values: dict, starts: dict) -> "tuple[float, float] | None":
+    """A hold's or the settle's seconds at `values`, else at its setting's start (`starts`), as
+    `(least, most)`: a number, or a draw's or a staircase's pair as `check.laid_out` reads one;
+    `None` for anything else. Between trials, for the check (`check.settle_swallows_hold`)."""
+    if isinstance(value, P):
+        value = values.get(value.name, starts.get(value.name))
+    if isinstance(value, tuple) and len(value) == 2:
+        if all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value):
+            return float(min(value)), float(max(value))
+        return None
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value), float(value)
     return None
 
 

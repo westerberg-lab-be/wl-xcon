@@ -35,10 +35,15 @@ its start, breadth first, each state's edges in their declared order, the window
 the fixation point. Every reference task and the pop-out search start `await_fix` →
 `Entered("fix")`, so it is `fix` on the point `fix`; `tasks/calibration.py`'s is `cal` on
 `cal_target`. A trial with no gaze criterion, or whose first is on an array's objects
-(`ObjectWindows`) or a remembered place (`on=REMEMBERED`), strobes none of the three. **Holds on any
-other window are not fixations**: their calibration pairs a window with the role-0 target only, so
-framing a target hold (`fixation_detection`'s `verify`) as 256/257 would pair the target's gaze with
-the fixation point's place.
+(`ObjectWindows`) or a remembered place (`on=REMEMBERED`), strobes none of the three. **The fixation
+holds** (`eyecodes.fixation_holds`) are each state's first `Hold` on **any** hand-written `Window`
+whose `on` is the fixation point: the window acquisition used, or a second, tighter one around the
+same point -- a large acquisition window and a tight hold window, a common pattern no task here uses
+yet (the eye-codes review's Minor 2). **Holds on a window scoring another stimulus are not
+fixations**: their calibration pairs a window with the role-0 target only, so framing a target hold
+(`fixation_detection`'s `verify`) as 256/257 would pair the target's gaze with the fixation point's
+place. The windows are taken to be gaze's: a future joystick world reusing `Entered` and `Hold`
+would be framed too, and needs `fixation` to say no for it (the review's Minor 4; `eyecodes`).
 
 **2.2 `FIXATION_ACQUIRED`: when the eye has settled.** "Settled", in the engine's terms: **a hold on
 the fixation window, in a state that holds it (`Hold(fix, ...)` among its edges), has run
@@ -71,7 +76,12 @@ in `params`, a change is in `parameter_changes.jsonl`, and the loop reads it onc
 trial's values, into a float a frame compares (`_Loop.fix_settle`); a bare trial with no value for it
 runs at its start. **Its 50 ms start is an engineering default and unmeasured** (decisions.md EYE-31),
 and its help text says so. No source in the library gives how long the DPI signal rings; the bench's
-eye loop (V3, XC-072) is where the start is to be measured (XC-633). Using the online saccade detector's stop instead was considered and not taken: it
+eye loop (V3, XC-072) is where the start is to be measured (XC-633). **A settle not shorter than a
+fixation hold is a warning** (`check.settle_swallows_hold`, `settle-swallows-hold`; the eye-codes
+review's Minor 1), in plain words, on the session's warnings list at a run's start and as a live
+change makes it so, never a refusal (the PI's warnings over refusals): such a hold is never marked,
+so the run gives the eye's calibration nothing. A drawn settle is judged at its most, a drawn hold
+at its least. Using the online saccade detector's stop instead was considered and not taken: it
 would add a method to every `World` (the gaze world, the pointer, the scripted and quiet worlds, the
 display's pacing wrapper), and the detector's stop is itself judged on the ringing signal.
 
@@ -97,7 +107,11 @@ offset-binary, refused rather than clamped outside ±327.67° (`encode.words_for
 `Mark` on the same list is strobed: the frame the point is put up or moved, so always before any hold
 on it begins (a `Hold` on a window whose stimulus is not on the display is refused at load). Its five
 words go out unbroken, on the loop's one thread. An `Update` of its look alone (the pop-out's go cue)
-strobes none.
+strobes none. **Its instant is the action's frame, not the point's onset** (the eye-codes review's
+Minor 6): as every `Mark`, it goes out on the frame the edge is taken, about one frame before the
+flip that shows the point. Calibration reads only the order, so nothing depends on it; an analysis
+that took a `TARGET_POSITION`'s time as the point's onset would be a frame early, and should take the
+onset from the display's own record instead.
 
 **2.5 How it reaches every task.** The engine, not the task files: `run_trial(...,
 fixation_codes=True)`, which `taskd.Session.run` passes for every trial of every run (wlx run, wlx

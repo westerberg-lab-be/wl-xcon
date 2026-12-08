@@ -22,10 +22,10 @@ import json
 from wl_xcon import check, codes, encode
 from wl_xcon.actor import Box
 from wl_xcon.cli import _load_task
-from wl_xcon.eyecodes import SETTLE_S, fixation
+from wl_xcon.eyecodes import SETTLE_S, fixation, fixation_holds
 from wl_xcon.dio import Simulated as Card
 from wl_xcon.geometry import polar_deg
-from wl_xcon.link import Simulated
+from wl_xcon.link import SetParameter, Simulated, Stop
 from wl_xcon.run import Scripted, run_trial
 from wl_xcon.task import (
     FIXATION_SETTLE,
@@ -271,6 +271,111 @@ def test_the_settle_is_set_live_and_recorded_as_set(tmp_path):
     assert rows and all(row["params"][FIXATION_SETTLE] == 0.3 for row in rows)
     changes = (session.directory / "parameter_changes.jsonl").read_text()
     assert FIXATION_SETTLE in changes
+
+
+def test_a_hold_on_a_tighter_window_around_the_point_is_framed():
+    """The eye-codes review's Minor 2: acquired on a large window, held on a tight one, both scoring
+    the point. Gaze is inside both from frame 3, so the hold counts from 4 as before."""
+    trial = Trial(
+        start="await_fix",
+        windows=[Window("fixbig", at=(0.0, 0.0), radius=4.0, on="fix"),
+                 Window("fix", at=(0.0, 0.0), radius=2.0, on="fix")],
+        states=[
+            State("await_fix", enter=[Show(FIX)],
+                  go=[On(Entered("fixbig"), "hold_fix"), On(After(1.0), Outcome.NO_FIXATION)]),
+            State("hold_fix", go=[On(Hold("fix", 0.1), Outcome.CORRECT),
+                                  On(After(1.0), Outcome.NO_FIXATION)]),
+        ],
+    )
+    class Both(Scripted):
+        """Gaze inside both windows from frame 3 (a script names one window a frame)."""
+
+        def in_window(self, window: str, frame: int, eye: str = "both") -> bool:
+            return frame >= 3
+
+    stamped = Stamped()
+    result = run_trial(trial, Both({}), PERIOD, effects=stamped, each_frame=stamped.tick,
+                       fixation_codes=True)
+
+    assert fixation(trial).window == "fixbig"
+    assert fixation_holds(trial, fixation(trial)) == {"await_fix": None,
+                                                      "hold_fix": trial.states[1].go[0].guard}
+    assert result.outcome is Outcome.CORRECT
+    assert _eye(stamped.log) == [(0, CENTER), (8, ACQUIRED), (13, END)]
+
+
+# --- a settle that swallows the hold: a warning ------------------------------------------------
+
+
+def _swallowed(values: dict) -> list:
+    task = _load_task(Path("tasks/fixation_detection.py"))
+    return [f for f in check.laid_out(task, values) if f.code == check.SETTLE_SWALLOWS_HOLD]
+
+
+@pytest.mark.parametrize("values, said", [
+    ({FIXATION_SETTLE: 0.3}, "0.3 s ('fix_hold')"),
+    ({FIXATION_SETTLE: 0.5}, "0.3 s ('fix_hold')"),
+    ({FIXATION_SETTLE: 0.25, "fix_hold": 0.2}, "0.2 s ('fix_hold')"),
+    ({FIXATION_SETTLE: (0.01, 0.3)}, "0.3 s ('fix_hold')"),
+])
+def test_a_settle_not_shorter_than_the_fixation_hold_is_a_warning_in_plain_words(values, said):
+    (finding,) = _swallowed(values)
+    assert not finding.blocking and finding.accepted_in, "a warning in every kind, never a refusal"
+    assert said in finding.detail
+    assert "no fixation is marked for the eye's calibration" in finding.detail
+    assert "set the settle shorter than the hold" in finding.detail
+    assert finding.subjects == (f"setting {FIXATION_SETTLE!r}",)
+    assert check.SETTLE_SWALLOWS_HOLD in check.LAYOUT
+
+
+@pytest.mark.parametrize("values", [{}, {FIXATION_SETTLE: 0.29}, {"fix_hold": 0.06}])
+def test_a_settle_below_the_fixation_hold_warns_of_nothing(values):
+    assert _swallowed(values) == []
+
+
+class _Trainer(Simulated):
+    """A trainer at the console who makes `changes` in turn, one every two drains, then stops."""
+
+    def __init__(self, changes: list) -> None:
+        super().__init__()
+        self.changes, self.drains = changes, 0
+
+    def drain(self) -> list:
+        self.drains += 1
+        sent, due = divmod(self.drains - 1, 2)
+        if due == 0 and sent < len(self.changes):
+            self.queue(SetParameter(*self.changes[sent], Box("jake")))
+        if self.drains == 2 * (len(self.changes) + 1):
+            self.queue(Stop(by=Box("jake")))
+        return super().drain()
+
+
+def test_a_live_settle_that_swallows_the_hold_is_warned_once_and_not_once_it_is_shorter(tmp_path):
+    """On the session's warnings list as the change makes it so (`warnings.jsonl`, `how` `set`) and
+    on the console's feed, once; set back below the hold, the layout at the values the run ends on
+    holds no such warning. Each value applies: a warning, never a refusal."""
+    built = _sessions.session(tmp_path)
+    trainer = _Trainer([(FIXATION_SETTLE, 0.3), (FIXATION_SETTLE, 0.05)])
+    session = Session(dataclasses.replace(built.spec, trials=40), card=Card(), pump=Pump(),
+                      link=trainer)
+    session.wall_clock = lambda: _sessions.WALL + session.now()
+    session.left_cage(at=_sessions.WALL)
+
+    session.run()
+
+    assert session.refusals == []
+    rows = [json.loads(line) for line in
+            (session.directory / "warnings.jsonl").read_text().splitlines()]
+    rows = [row for row in rows if row["code"] == check.SETTLE_SWALLOWS_HOLD]
+    assert len(rows) == 1 and rows[0]["how"] == "set", rows
+    fed = [said for kind, _, _, said in session.controls
+           if kind == "warning" and said.startswith(check.SETTLE_SWALLOWS_HOLD)]
+    assert fed == [f"{check.SETTLE_SWALLOWS_HOLD}: {rows[0]['detail']}"]
+    params = [json.loads(line)["params"][FIXATION_SETTLE] for line in
+              (session.directory / "trials.jsonl").read_text().splitlines()]
+    assert {0.3, 0.05} <= set(params) and params[-1] == 0.05
+    assert [f for f in session._layouts(dict(session.spec.values), set(session._edited), {}, {})
+            if f.code == check.SETTLE_SWALLOWS_HOLD] == []
 
 
 def test_which_window_is_the_fixation():
