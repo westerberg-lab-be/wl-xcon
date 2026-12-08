@@ -1,0 +1,104 @@
+"""The eye-calibration codes: which window a trial fixates, and where its fixation point is.
+
+wl-xpreproc fits each session's gaze map from three things in the strobed stream (its
+`schema/eye.py`, `EyeCalibration.make`, read at its main `f2cec1a`): a `TARGET_POSITION` of role
+`FIXATION_POINT` saying where the point is, then `FIXATION_ACQUIRED` and `FIXATION_END` bounding
+a completed hold on it. It averages raw gaze between the two and pairs the mean with the last
+role-0 position strobed **before** `FIXATION_ACQUIRED`. Design:
+`docs/superpowers/specs/2026-12-08-eye-calibration-codes-design.md`.
+
+**The framework strobes them, never a task** (the design's §3). A task author writes no code for
+them and cannot forget them: `run._Loop` reads the trial's structure between trials through this
+module and strobes the three on the frames below whenever `taskd` asks it to (`fixation_codes`).
+
+- **The fixation window** (`fixation`): following the trial's states from its start, breadth
+  first, each state's edges in their order, the window of the first `Entered` or `Hold`, if it is
+  a hand-written `Window` that scores a stimulus (`on` names one). That stimulus is the fixation
+  point. A trial with none -- no gaze criterion, or a first one on an array's objects or on a
+  remembered place -- strobes none of the three.
+- **`TARGET_POSITION`** (`target_words`): its words are built here, between trials, for every
+  `Show` of the fixation point and every `Update` that moves it (`at`), and strobed by the loop
+  with that action, as a `Mark` is: so on the frame the point is put up or moved, before any
+  hold on it can begin.
+- **`FIXATION_ACQUIRED`**: on the frame a hold on the fixation window has run `SETTLE_S`, counted
+  as the loop counts a `Hold`, if that frame is before the hold completes. **`FIXATION_END`**: on
+  the frame that hold completes, its edge taken, for a hold that was acquired; never on a break.
+"""
+
+from __future__ import annotations
+
+from collections import deque
+from typing import NamedTuple
+
+from wl_xcon.encode import FIXATION_POINT, words_for_target
+from wl_xcon.task import Entered, Hold, Show, Trial, Update, Window, position_of
+
+#: **How long a hold on the fixation point runs before the eye counts as settled on it**
+#: (the design's §2): `FIXATION_ACQUIRED` is strobed on the frame the hold has run this long, as a
+#: `Hold` counts (the frame gaze is first inside counts), so wl-xpreproc's mean of raw gaze over
+#: the window leaves out the landing. **An engineering default, unmeasured** (docs/references/
+#: decisions.md, EYE-31): the dual-Purkinje signal rings as the lens settles at a saccade's end
+#: [@ressmeyer2026openirisdpi, §4.1; @deubel1995fourth], for a time no source in the library
+#: gives; the bench's eye loop (V3, XC-072) is where it is to be measured. A hold of this or less
+#: gives no window.
+SETTLE_S = 0.05
+
+
+class Fixation(NamedTuple):
+    """A trial's fixation window and the stimulus it scores, by name."""
+
+    window: str
+    stimulus: str
+
+
+def fixation(trial: Trial) -> "Fixation | None":
+    """The trial's fixation window and point (module docstring), or `None` when it has none.
+
+    Between trials: it walks the trial's states, so it builds as it goes."""
+    windows = {window.name: window for window in trial.windows if isinstance(window, Window)}
+    states = {state.name: state for state in trial.states}
+    seen = {trial.start}
+    queue = deque([trial.start])
+    while queue:
+        state = states.get(queue.popleft())
+        if state is None:
+            continue
+        for edge in state.go:
+            guard = edge.guard
+            if isinstance(guard, (Entered, Hold)):
+                window = windows.get(guard.window)
+                if window is None or not isinstance(window.on, str):
+                    return None
+                return Fixation(window.name, window.on)
+        for edge in state.go:
+            if isinstance(edge.to, str) and edge.to not in seen:
+                seen.add(edge.to)
+                queue.append(edge.to)
+    return None
+
+
+def target_words(trial: Trial, fixed: Fixation, values: dict) -> "tuple[tuple[object, tuple[int, ...]], ...]":
+    """**Each action that puts the fixation point up or moves it, with the `TARGET_POSITION`
+    words that say where** (role `FIXATION_POINT`), resolved at `values`: every `Show` of it and
+    every `Update` of it that sets `at`, on a state's entry or an edge. The loop strobes an
+    action's words as it takes the action (`run._emit`), finding it by identity, so a frame
+    builds nothing.
+
+    **Where the point is drawn**, its own position (`task.position_of`: a `Polar` converted
+    exactly, `geometry.polar_deg`, a pair as per-axis degrees), cyclopean, never its window's
+    center; and never a mean pixels per degree. Between trials, so a position that cannot be
+    framed raises before the trial's first frame (`encode.words_for_target`)."""
+    found: list[tuple[object, tuple[int, ...]]] = []
+    for state in trial.states:
+        actions = [*state.enter, *(action for edge in state.go for action in edge.do)]
+        for action in actions:
+            if isinstance(action, Show) and action.stimulus.name == fixed.stimulus:
+                at = action.stimulus.at
+            elif (isinstance(action, Update) and action.stimulus == fixed.stimulus
+                  and "at" in action.changes()):
+                at = action.at
+            else:
+                continue
+            x, y = position_of(at, values)
+            found.append((action, tuple(words_for_target(FIXATION_POINT, x, y))))
+    return tuple(found)

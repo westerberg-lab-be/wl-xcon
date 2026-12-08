@@ -1281,6 +1281,19 @@ change and says it on the feed, the change going through), never at load. XC-343
   before its first trial is the escape and the marker with no block between. The escape
   and the marker go out whether or not the allocation has 4135 and 4136; wl-preproc
   stores those two and reads nothing from them.
+  **And each fixation, for the eye's calibration** (the eye-calibration codes design,
+  `docs/superpowers/specs/2026-12-08-eye-calibration-codes-design.md`; the PI, 2026-12-08):
+  the trial loop strobes wl-preproc's `TARGET_POSITION` escape (`0x8004`, role 0 and the
+  fixation point's x and y in hundredths of a degree, five words, unbroken) with each action
+  that puts the fixation point up or moves it, `FIXATION_ACQUIRED` (256) once a hold on its
+  window has run `eyecodes.SETTLE_S`, and `FIXATION_END` (257) as that hold completes, before
+  the completing edge's own actions; never `FIXATION_END` on a break. **The framework's, for
+  every task**: `eyecodes` finds the fixation window from the trial's structure (the first
+  `Entered` or `Hold` reached from its start, on a `Window` that scores a stimulus) and
+  `taskd` passes `run_trial(..., fixation_codes=True)` for every trial, so no task writes
+  them. They go through `welfare.Rig.mark`, unchanged, as a task's marks do; a census
+  (`simulate.run`) strobes none. 256 and 257 were allocated before ADR-0007 and are emitted,
+  not allocated; no allocation names them.
   **A resumed session goes on in the same recording** (XC-026, 2026-10-01): the crashed
   run, its open block and its trial cut short stay unclosed, as for any interrupted run;
   the resume strobes the provisional `SESSION_RESUMED` (4137) once, when the allocation

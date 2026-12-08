@@ -38,7 +38,9 @@ from wl_xcon.cli import _load_task
 from wl_xcon.codes import BLOCK_END
 from wl_xcon.declarations import canonical, content_hash
 from wl_xcon.dio import Simulated as Card
-from wl_xcon.encode import BLOCK_START, UNALLOCATED_TASK_CODE, words_for_block
+from wl_xcon.encode import (
+    BLOCK_START, FIXATION_POINT, UNALLOCATED_TASK_CODE, words_for_block, words_for_target,
+)
 from wl_xcon.findings import NOT_RECORDING, SESSION_KINDS, Finding
 from wl_xcon.link import (
     CONTROL_HISTORY,
@@ -5508,7 +5510,8 @@ def test_a_mark_in_a_trial_that_faults_is_still_recorded(tmp_path, monkeypatch):
     the stamps it holds are written as the session closes."""
     from wl_xcon import taskd
 
-    def faults(trial, world, frame_period, values=None, effects=None, each_frame=None):
+    def faults(trial, world, frame_period, values=None, effects=None, each_frame=None,
+               fixation_codes=False):
         each_frame(1)
         raise RuntimeError("the display went away")
 
@@ -5537,11 +5540,12 @@ def test_a_mark_in_a_later_trial_that_faults_is_recorded_with_that_trial_index(
     link = Simulated()
     calls = []
 
-    def faults_second(trial, world, frame_period, values=None, effects=None, each_frame=None):
+    def faults_second(trial, world, frame_period, values=None, effects=None, each_frame=None,
+               fixation_codes=False):
         calls.append(1)
         if len(calls) == 1:
             return real(trial, world, frame_period, values=values, effects=effects,
-                        each_frame=each_frame)
+                        each_frame=each_frame, fixation_codes=fixation_codes)
         link.marks.append(8)  # mark 8 arrives in frame 1 of the second trial
         each_frame(1)
         raise RuntimeError("the display went away")
@@ -5568,7 +5572,8 @@ def test_a_stamp_that_cannot_be_written_as_the_session_closes_still_closes_the_r
     notice row. The write's error still propagates; the record is closed first."""
     from wl_xcon import record, taskd
 
-    def faults(trial, world, frame_period, values=None, effects=None, each_frame=None):
+    def faults(trial, world, frame_period, values=None, effects=None, each_frame=None,
+               fixation_codes=False):
         each_frame(1)
         raise RuntimeError("the display went away")
 
@@ -6902,7 +6907,11 @@ def test_nothing_is_strobed_inside_a_trial_numbers_escape(tmp_path):
         assert codes[at : at + 5] == [
             TRIAL_START_CODE, TRIAL_NUMBER_ESCAPE, 0x0000, number, TRIAL_NUMBER_ESCAPE ^ number,
         ]
-        assert codes[at + 5 : at + 7] == [FIX_ON, MARK_CODE], "the first frame's, after"
+        # The fixation point's place (the eye-calibration codes, 2026-12-08), whole, as the start
+        # state shows it, before the trial's first frame; then its `FIX_ON` and the first frame's mark.
+        assert codes[at + 5 : at + 10] == list(
+            words_for_target(FIXATION_POINT, 0.0, 0.0)), "the point's place, whole"
+        assert codes[at + 10 : at + 12] == [FIX_ON, MARK_CODE], "the first frame's, after"
     assert 4130 in codes, "the staged change was strobed at a boundary"
     between = codes[codes.index(TRIAL_END_CODE, opened[1]) : opened[2]]
     assert [code for code in between if code in (PAUSE_CODE, REWARD_CODE, RESUME_CODE)] == [

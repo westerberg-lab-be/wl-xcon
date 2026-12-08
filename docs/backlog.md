@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-633.**
+**Next free ID: XC-634.**
 
 ## Brainstorms queued for the PI
 
@@ -357,6 +357,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 ## Needs the rig
 
+- **XC-633** Set `eyecodes.SETTLE_S`, the 50 ms a fixation hold runs before `FIXATION_ACQUIRED`, from the DPI's measured ringing after a saccade's end; an unmeasured engineering default until then. — 2026-12-08, [the eye-calibration codes design §2.2](superpowers/specs/2026-12-08-eye-calibration-codes-design.md#2-the-calls) — waits on: the tracker on a rig (V3, XC-072)
 - **XC-611** Measure the word log's instant (`codelog.Timed`, read just after the card's emit returns) against the strobe edge on the sync box, before any accuracy is stated for it. — 2026-12-03, [lab-time spec §3.1](superpowers/specs/2026-11-29-lab-time-design.md#31-xc-391-every-word-with-its-instant-xconwordsjsonl) — waits on: XC-063
 - **XC-609** See the kernel's `adjtimex` state follow chronyd to not synchronized (`TIME_ERROR` or `STA_UNSYNC`, or `maxerror` past `hostclock.KERNEL_SYNC_BOUND_S`) when a host loses its time sources, since a pair reads the kernel once chrony's held reading is two minutes old (lab-time spec §3.3). The healthy-host part is done (XC-612, 2026-12-03): on wh-dws0 the kernel agreed with chrony on 61 of 61 rows with `maxerror` recorded, which grew 500 µs a second and read at most 0.493 s, a derived peak of about 0.53 s against the 1.0 s bound ([the second run](measurements/wh-dws0/2026-12-03-lab-time-2.md)); the host never lost its sources, so the step into not synchronized is still unobserved. — 2026-12-03, [the wh-dws0 measurement](measurements/wh-dws0/2026-12-03-lab-time-2.md#the-kernels-maxerror-under-chrony) — waits on: a chronyd host whose sources can be cut (the rig at bring-up)
 - **XC-626** Measure an open against the real sync box on the bench: how long `wlx taskd`'s open waits on `POST /session/open`, and a close and a resume's `GET /session` beside it, so the four `--sync-*` bounds, each said "(default, unmeasured)" today, are set from a measurement (the sync box client's design §5: "the first bench day with the box measures what an open takes"). While `wlx taskd` waits on the box it publishes no frame and acknowledges no command, and the defaults' worst case (38 s) is past `wlx serve`'s `link.REPLY_TIMEOUT_S` (15 s), so a command sent meanwhile is said not delivered and may still be applied; the measurement decides whether the bounds come under it or the New session dialog says an open is waiting on the box (the whole-build review's M3; the idle frame is already published before a close tells the box). — 2026-12-03, [sync box client design §5](superpowers/specs/2026-12-03-sync-box-client-design.md#5-settings) — waits on: the sync box on the bench

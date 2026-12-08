@@ -97,6 +97,13 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
 - **Built, unmerged, local, each already up to date with `293a66e1`** (merged 2026-11-24, each behind a full suite;
   ledgers in each worktree's `.superpowers/sdd/`). Each merges this main in, is pushed for CI, and merges on the PI's
   yes by name:
+  - **`eye-codes`** (2026-12-08, the PI's "Yes, build it next"; off `ab623dd3`; design
+    `docs/superpowers/specs/2026-12-08-eye-calibration-codes-design.md`): the trial loop strobes, for every
+    task, wl-preproc's `TARGET_POSITION` (role 0, the fixation point's place), `FIXATION_ACQUIRED` (256) once a
+    fixation hold has run `eyecodes.SETTLE_S` (50 ms, unmeasured: XC-633) and `FIXATION_END` (257) as it
+    completes, so wl-xpreproc can calibrate a session's eye from the stream. No welfare item changes; no
+    wl-xtasks branch. Open with the PI: a calibration epoch or block (what the animal sees), and whether
+    sessions write an online map.
   - **`drawings`** (the setting drawings; spec `docs/superpowers/specs/2026-11-20-setting-drawings-design.md` and
     plan on the branch): 15 tasks built, whole-build review APPROVE WITH FIXES, its fix wave running (the PI
     2026-11-25: the rig's draft check is made fast or turned off, never delaying a Stop or reward while paused).

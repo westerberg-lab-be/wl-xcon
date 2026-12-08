@@ -16,6 +16,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Callable, Mapping, NamedTuple, NoReturn, Protocol
 
+from wl_xcon import eyecodes as _eyecodes
+from wl_xcon.codes import FIXATION_ACQUIRED, FIXATION_END
+from wl_xcon.eyecodes import SETTLE_S
 from wl_xcon.task import (
     Action,
     After,
@@ -467,7 +470,8 @@ def _drawn(placed: "list[Placed]", shown: "list[Shown]", last: int) -> "tuple[Pl
     return tuple(kept)
 
 
-def _emit(actions: "list[Action]", effects: "Effects") -> None:
+def _emit(actions: "list[Action]", effects: "Effects",
+          placed_words: "tuple[tuple[object, tuple[int, ...]], ...]" = ()) -> None:
     """Execute the actions that leave the machine, **on this frame, not the next**.
 
     The one-frame rule `_apply` follows is a fact about a display: what the loop
@@ -483,6 +487,12 @@ def _emit(actions: "list[Action]", effects: "Effects") -> None:
     event stream.
 
     On the frame an edge is taken, so the actions are walked by index (XC-414).
+
+    **`placed_words` are the fixation point's `TARGET_POSITION` words** (`eyecodes.target_words`,
+    built between trials): an action among them that puts the point up or moves it strobes its
+    words here, with it, unbroken, as a `Mark` strobes its code -- found by identity, so nothing is
+    built. Empty unless the trial strobes the eye-calibration codes (`run_trial`'s
+    `fixation_codes`).
     """
     index = 0
     while index < len(actions):
@@ -492,6 +502,16 @@ def _emit(actions: "list[Action]", effects: "Effects") -> None:
             effects.mark(action.code)
         elif isinstance(action, Reward):
             effects.reward(action.ref.name)
+        placed = 0
+        while placed < len(placed_words):
+            if placed_words[placed][0] is action:
+                words = placed_words[placed][1]
+                word = 0
+                while word < len(words):
+                    effects.mark(words[word])
+                    word += 1
+                break
+            placed += 1
 
 
 #: **The longest trial** (engine spec §6.8), in seconds: a trial that reaches it without an
@@ -516,6 +536,7 @@ def run_trial(
     values: dict[str, float] | None = None,
     effects: "Effects | None" = None,
     each_frame: "Callable[[int], None] | None" = None,
+    fixation_codes: bool = False,
 ) -> Result:
     """Run one trial to its outcome.
 
@@ -536,10 +557,16 @@ def run_trial(
     frame it names. `taskd.Session` passes its mark check, which strobes an
     operator's mark in the frame it arrives. **Hot path**: whatever is passed must
     not block, log or allocate when there is nothing to do; this loop does not check.
+
+    **`fixation_codes` strobes the eye-calibration codes** through `effects` (`eyecodes`; the
+    eye-calibration codes design, 2026-12-08): the fixation point's `TARGET_POSITION` as it is put
+    up or moved, `FIXATION_ACQUIRED` once a hold on its window has settled, and `FIXATION_END` as
+    that hold completes. **`taskd` always asks for them**, so every task a session runs strobes them
+    with no line of its own; a census, which strobes nothing, does not.
     """
     if max_frames is None:
         max_frames = longest_trial_frames(frame_period)
-    loop = _Loop(trial, world, frame_period, values, effects, each_frame)
+    loop = _Loop(trial, world, frame_period, values, effects, each_frame, fixation_codes)
     # Frames counted, not iterated: this runs every frame of the trial, so its own code builds
     # nothing either (XC-414), and anything a frame builds is `_Loop.frame`'s, where it is measured.
     frame = 1
@@ -574,6 +601,7 @@ class _Loop:
         values: "dict[str, float] | None",
         effects: "Effects | None",
         each_frame: "Callable[[int], None] | None",
+        fixation_codes: bool = False,
     ) -> None:
         self.world = world
         self.frame_period = frame_period
@@ -683,6 +711,21 @@ class _Loop:
         self.open_at: dict[str, int] = {}
         self.changed: list[Changed] = []
         self.placed: list[Placed] = []
+        # **The eye-calibration codes' plan** (`eyecodes`), built here, between trials: the
+        # fixation window, the hold guard on it in each state (`None` where a state holds none),
+        # the `TARGET_POSITION` words of each action that puts the point up or moves it, and
+        # whether the hold now running has been acquired (`FIXATION_ACQUIRED` strobed for it).
+        fixed = _eyecodes.fixation(trial) if fixation_codes else None
+        self.fix_window: "str | None" = None if fixed is None else fixed.window
+        self.fix_holds: "dict[str, Hold | None]" = {
+            state.name: next((edge.guard for edge in state.go
+                              if isinstance(edge.guard, Hold)
+                              and edge.guard.window == self.fix_window), None)
+            for state in trial.states
+        } if fixed is not None else dict.fromkeys(self.by_name)
+        self.fix_hold: "Hold | None" = self.fix_holds[self.current.name]
+        self.fix_words = () if fixed is None else _eyecodes.target_words(trial, fixed, bound)
+        self.fix_acquired = False
         # The display. The start state's entry actions run before the loop, so what
         # they put up is visible on frame 1 -- the same one-frame rule every other
         # entry action follows, counted from a notional frame 0. And frame 1 is the
@@ -690,7 +733,7 @@ class _Loop:
         world.began(self.current.name, 1)
         _apply(self.current.enter, self.visible, self.shown, self.open_at, self.changed,
                self.placed, 1)
-        _emit(self.current.enter, self.effects)
+        _emit(self.current.enter, self.effects, self.fix_words)
 
         # Two independent graces, in frames. `None` is enforcement switched off.
         def _grace(value) -> "int | None":
@@ -821,6 +864,22 @@ class _Loop:
                     if isinstance(since, Onscreen):
                         self.confirmed.append(Confirmed(since.patch, frame))
 
+        # **`FIXATION_ACQUIRED`, once the hold on the fixation window has settled** (`eyecodes`):
+        # on the frame it has run `SETTLE_S`, counted as a `Hold` counts, if that frame is before
+        # the hold completes, so the window wl-xpreproc averages always spans a frame or more. A
+        # hold that lapses is acquired again once it has settled again; strobed before this
+        # frame's edges, so a completion on a later frame finds it acquired.
+        fix_hold = self.fix_hold
+        if fix_hold is not None:
+            since = holding[self.fix_window]
+            if since is None:
+                self.fix_acquired = False
+            elif not self.fix_acquired:
+                held = (frame - since + 1) * frame_period
+                if SETTLE_S <= held < _resolve(fix_hold.seconds, bound):
+                    self.effects.mark(FIXATION_ACQUIRED)
+                    self.fix_acquired = True
+
         was_inside = self.was_inside
         # **An eye already inside a window as its state begins has entered it** (the PI, during
         # demo mode's try-out, 2026-11-16: "If I am already at the center, i shouldn't have to
@@ -863,6 +922,10 @@ class _Loop:
                 fired = world.happened(guard, current.name, frame)
             if not fired:
                 continue
+            if guard is fix_hold and self.fix_acquired:
+                # **`FIXATION_END`: the acquired hold on the fixation point completed**, strobed
+                # before the edge's own actions. Never on a break: no other edge strobes it.
+                self.effects.mark(FIXATION_END)
             if self._take(edge, frame):
                 return True
             break
@@ -892,11 +955,15 @@ class _Loop:
         if isinstance(edge.to, Outcome):
             _apply(do, self.visible, self.shown, self.open_at, self.changed, self.placed,
                    frame + 1)
-            _emit(do, self.effects)
+            _emit(do, self.effects, self.fix_words)
             self.ended_as = edge.to
             return True
         self.current = current = self.by_name[edge.to]
         self.entered_at = frame
+        # Entering a state clears every hold (below), so no hold is acquired; and the fixation
+        # hold, if this state has one, is the one a frame watches (`eyecodes`).
+        self.fix_hold = self.fix_holds[current.name]
+        self.fix_acquired = False
         # Its first judged frame is still to come: an eye already inside a window then has
         # entered it (read in `frame`; EYE-30).
         self.fresh = True
@@ -908,10 +975,10 @@ class _Loop:
         # state) left nothing that reads it, and the narrower reading that would have is not taken.
         self.world.began(current.name, frame + 1)
         _apply(do, self.visible, self.shown, self.open_at, self.changed, self.placed, frame + 1)
-        _emit(do, self.effects)
+        _emit(do, self.effects, self.fix_words)
         _apply(current.enter, self.visible, self.shown, self.open_at, self.changed, self.placed,
                frame + 1)
-        _emit(current.enter, self.effects)
+        _emit(current.enter, self.effects, self.fix_words)
         # **Entering a state clears every hold.** A hold declared in a state
         # means held continuously *since that state began*. Carrying the window's
         # own entry frame across a transition let a later state's hold be

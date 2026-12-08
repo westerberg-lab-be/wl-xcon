@@ -9348,6 +9348,10 @@ class Session:
                 # The display's reports since the last trial, let go, so this trial's are its own.
                 self._display_read(counting=False)
                 self._display_restarted(index)
+                # **The eye-calibration codes, for every task** (the eye-calibration codes design,
+                # 2026-12-08): the loop strobes the fixation point's place and the bounds of each
+                # completed hold on it through `self.rig`, as it strobes a task's marks, so
+                # wl-xpreproc can fit this session's gaze map from the stream (`eyecodes`).
                 result = run_trial(
                     trial,
                     world,
@@ -9355,6 +9359,7 @@ class Session:
                     values=shown_values,
                     effects=self.rig,
                     each_frame=each_frame,
+                    fixation_codes=True,
                 )
                 # **The trial has ended, at its boundary** (demo mode §3.9): a world that shows its
                 # screen to a page blanks it now, as the animal's screen is until the next trial's
