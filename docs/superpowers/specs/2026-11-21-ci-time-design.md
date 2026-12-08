@@ -403,6 +403,19 @@ request open still mutates on each push, as a `pull_request` run. `tests/test_mu
 how much of it was branch pushes rather than `main` and pull requests is not separated in that table
 (`docs/measurements/github-actions/2026-12-07-ci-savings-2/README.md` says how to read it).
 
+### 11.6 Amended 2026-12-08: the Team plan, the sweep 36 at once and a push 12
+
+The organization moved from GitHub Free to GitHub Team (`gh api orgs/westerberg-lab-be` reads plan `team`,
+2026-12-08). GitHub's limits page gives a standard GitHub-hosted runner 20 total concurrent jobs on Free and 60 on
+Team ("Job concurrency limits for GitHub-hosted runners", docs.github.com/en/actions/reference/limits, read
+2026-12-08). The PI chose **"Sweep 36, push 12"** the same day, asked in the UI: `mutation-full` runs at
+`max-parallel: 36` and `mutation` at `max-parallel: 12`, each its whole matrix. §5's cap of 8 and 4, kept on
+2026-12-06 at Free's 20, is the history this replaces. Job-hours do not change with it, only wall time: a sweep
+should take about its slowest shard (predicted at 3.69 h by the by-time cut) plus the map job, an estimate, not
+measured. A sweep alone takes 36 of the 60 slots; a nightly, a dispatch and a push together ask for 84. The limits
+page does not say what happens past the limit for concurrency, and its general rule is cancellation "unless
+otherwise stated"; at Free's 20 on 2026-12-06 the jobs past it waited. UNVERIFIED on Team.
+
 **Calls made without asking.** The map is kept in the Actions cache, not as an artifact, so one mechanism serves
 the run's shards and later pushes. A shard takes its run's map as its baseline. A push always runs its own. A failed
 map build fails the run (its shards are skipped), as a failed map build failed every shard before. The by-time

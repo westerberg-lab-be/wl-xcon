@@ -28,6 +28,11 @@ Totals move with how much work the lab did, so compare per unit as well as in to
   the total compares both. `ci_usage.py` groups by event, not branch, so read which pushes were `main`'s from
   the runs' `head_branch` if the split matters. `pull_request` / `mutation` rows still mutate on a branch.
 - **The share** of each event, as in the baseline's second table.
+- **Wall time, not hours.** Since 2026-12-08 the sweep runs all 36 shards at once and a push's gate its 12 (the
+  PI, "Sweep 36, push 12", on the Team plan's 60 concurrent jobs). That changes no job-hours; read it instead as a
+  sweep's span, from its `mutation-map` job's start to its last shard's end, in the run's jobs
+  (`gh run view <id> --json jobs`), against the CI-time design §11.6's estimate (the slowest shard, predicted at
+  3.69 h, plus the map). A shard whose start lags the others' is one that waited for a runner.
 
 ## What to check in the logs (a shard's log to its closing line)
 

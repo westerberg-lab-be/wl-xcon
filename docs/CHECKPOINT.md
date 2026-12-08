@@ -148,7 +148,7 @@ is settled from his stated principles and told to him in one line; every merge w
   3.12 and 3.13 (the PI, 2026-12-06). A branch's pushes run no mutation (the PI, 2026-12-08: "No mutation on branch pushes"); its mutants are swept by its hand dispatch before its merge and then the nightly. Each push to `main` and each pull request sweeps with mutants only the functions its diff touched and, for a changed test file, those its touched
   tests reached by the map and those the map does not list, a whole module where it cannot say or a file moved (`tools/mutation_gate.py`'s `narrow`, the PI 2026-12-07; only that push's own change, against the
   branch tip before it, or the merge-base with `main` on a first or forced push; the branch's whole range is swept once by hand before its merge), the nightly all, in 36 shards,
-  8 at once (the PI, 2026-12-06: the org's 20-job limit was starved; a push cancels its branch's older run, a sweep is never cancelled), skipping a night when a full sweep (the nightly's or a branch's hand dispatch) has already passed the same
+  all 36 at once and a push's gate its 12 (the PI, 2026-12-08: "Sweep 36, push 12", when the organization moved to GitHub Team's 60 concurrent jobs from Free's 20; until then 8 and 4; a push cancels its branch's older run, a sweep is never cancelled), skipping a night when a full sweep (the nightly's or a branch's hand dispatch) has already passed the same
   *tree* of `main` with the same wl-preproc and wl-xtasks heads (`nightly-plan`, found through the Actions API by
   `tools/sweep_passed.py`; a merge equal to the swept branch tip counts, one after `main` moved on does not).
   **One coverage map a run** (the PI, 2026-12-07): a sweep's `mutation-map` job builds it once and keeps it in the

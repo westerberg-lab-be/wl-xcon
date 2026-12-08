@@ -1264,14 +1264,16 @@ def _needs(job: dict) -> list[str]:
     return [needs] if isinstance(needs, str) else list(needs)
 
 
-def test_the_mutation_jobs_are_capped_at_8_nightly_and_4_a_push():
-    """The PI's cap (2026-11-21): the check "is holding up other repos on
-    occasion". Kept at 8 on 2026-12-06 (20 jobs in progress org-wide, 19 of them
-    ours; the aim is less usage, never a higher cap). The sweep's 36 jobs run 8 at
-    a time, a push's 12 run 4."""
+def test_the_sweep_runs_all_36_at_once_and_a_push_all_12():
+    """The PI, 2026-12-08, asked in the UI when the organization moved to GitHub Team (60
+    concurrent jobs against Free's 20): "Sweep 36, push 12". Until then the sweep ran 8 at a
+    time and a push 4 (the PI's cap of 2026-11-21, kept on 2026-12-06 at Free's 20). Each
+    cap is the job's whole matrix, so every shard starts at once, and no higher: a cap
+    above the matrix would read as a choice no one made."""
     jobs = _jobs()
-    assert jobs["mutation-full"]["strategy"]["max-parallel"] == 8
-    assert jobs["mutation"]["strategy"]["max-parallel"] == 4
+    full, push = jobs["mutation-full"]["strategy"], jobs["mutation"]["strategy"]
+    assert full["max-parallel"] == 36 == len(full["matrix"]["shard"])
+    assert push["max-parallel"] == 12 == len(push["matrix"]["shard"])
 
 
 def test_every_nightly_shard_checks_out_the_neighbors_nightly_plan_pinned():
