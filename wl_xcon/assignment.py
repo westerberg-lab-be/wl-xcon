@@ -293,11 +293,17 @@ def carried(root: Path, animal: str, assignment: Assignment, task: "Task") -> "_
             config = json.loads((directory / "config.json").read_text(encoding="utf-8"))
             if not isinstance(config, dict) or config.get("subject") != animal:
                 raise ValueError(f"its config.json is not {animal}'s")
-            last = resume._last(folder.name, _rows(directory, RUNS),
-                                _rows(directory, "trials.jsonl"),
+            # **Its trial lines read as the lane's resume reads them** (`resume.lane_rows`; the
+            # Task 14 review's I1): a torn line a resumed lane passed over is read past here too,
+            # and only a torn *last* line -- a record cut short, which no resume finished -- is
+            # `Torn` (the controller's Task 8 ruling).
+            lines = resume.lane_rows(directory, "trials.jsonl")
+            if lines.torn_last:
+                raise ValueError("its trials.jsonl ends in half a line")
+            last = resume._last(folder.name, _rows(directory, RUNS), lines.rows,
                                 _rows(directory, "parameter_changes.jsonl"),
                                 _rows(directory, CONTROLS))
-        except (OSError, ValueError, KeyError, TypeError) as why:
+        except (OSError, ValueError, KeyError, TypeError, resume.Unresumable) as why:
             raise Torn(f"{directory} cannot be read for where {animal} left off ({why})") from why
         if last is None:
             continue

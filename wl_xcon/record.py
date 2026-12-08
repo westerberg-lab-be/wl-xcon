@@ -204,7 +204,11 @@ class Gap:
     - `lab_days`: each lab day it entered (`kiosk.lab_day`), a boundary crossed for each;
     - `after_trial` and `before_trial`: the trial numbers it lies between, the session's one count
       (§5.7), so every lane's rows in it are found by number; `after_trial` null where none is
-      known."""
+      known;
+    - `began_from`: what `began` is (the Task 14 review's M1): `"trial"`, its animal's last trial's
+      end, measured; or `"restart"`, the last instant the stopped process's session log holds,
+      which may fall after that trial's end (other animals worked on) or before it (the log is
+      written only at its events), since no trial line carries its time (XC-651)."""
 
     began: float
     ended: float
@@ -216,6 +220,7 @@ class Gap:
     lab_days: list[str]
     after_trial: int | None = None
     before_trial: int | None = None
+    began_from: str = "trial"
 
 
 def _torn(path: Path) -> bool:
@@ -865,7 +870,7 @@ class SessionRecord:
             self._trials = _appending(self.directory / "trials.jsonl")
         self._trials.write(json.dumps({
             "kind": GAP, "subject": self.subject,
-            "began": gap.began, "began_local": _local(gap.began),
+            "began": gap.began, "began_local": _local(gap.began), "began_from": gap.began_from,
             "ended": gap.ended, "ended_local": _local(gap.ended),
             "seconds": gap.ended - gap.began,
             "after_trial": gap.after_trial, "before_trial": gap.before_trial,

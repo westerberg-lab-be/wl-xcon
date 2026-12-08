@@ -262,26 +262,15 @@ def open_kiosks(root: Path) -> list[str]:
 
 
 def _log_rows(path: Path) -> tuple[list[dict], int]:
-    """A session log's rows, in order, and how many of its lines are not rows (a crash tears the
-    last); `([], 0)` for a log that cannot be read as a file, said by its caller."""
-    rows, torn = [], 0
+    """A session log's or a lane file's rows, in order, and how many of its lines are not rows (a
+    crash tears the last), by the one rule every reader of a lane's files keeps
+    (`resume.passing_over`); `([], 0)` for a file that cannot be read, said by its caller."""
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, ValueError):
-        return rows, 0
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        try:
-            row = json.loads(line)
-        except ValueError:
-            torn += 1
-            continue
-        if isinstance(row, dict):
-            rows.append(row)
-        else:
-            torn += 1
-    return rows, torn
+        return [], 0
+    read = _resume.passing_over(text)
+    return read.rows, read.passed
 
 
 def _number(value: object) -> bool:
@@ -760,6 +749,10 @@ class Kiosk:
         #: **The binding of the trial in flight** (`turn`), or `None` between trials: the one lane a
         #: reward may be charged to (`charge`).
         self.bound: Binding | None = None
+        #: **Whether a lane's pass is in flight** (`turn`), set and cleared beside `bound`, which a
+        #: pass given no binding leaves `None`: the session log is written in no trial's frames, so a
+        #: row asked for meanwhile is kept for its end (`_wire_number`; the Task 14 review's M4).
+        self._in_trial = False
         #: While a staff assertion holds: what the camera saw at the last boundary, logged as `seen`
         #: rows overriding nothing; and the animals the camera confirmed against each assertion,
         #: each warned once (the plan's Review Focus 4).
@@ -1040,7 +1033,7 @@ class Kiosk:
                               f"are unknown") from None
             if restoration.torn:
                 # **A line a killed process left half written** (`docs/pitfalls.md` P38): passed over,
-                # warned by name, the lane rebuilt -- warnings over refusals (`resume._lane_rows`).
+                # warned by name, the lane rebuilt -- warnings over refusals (`resume.lane_rows`).
                 parts.warn(f"{animal}'s record in kiosk session {self.session_id} holds "
                            f"{restoration.torn} line(s) its stopped process left half written; each "
                            f"was passed over and its lane goes on")
@@ -1289,7 +1282,9 @@ class Kiosk:
         return Gap(began=began, ended=now, others=others, idle_s=idle,
                    faults=[dict(fault) for fault in faults],
                    pauses=[dict(pause) for pause in lane.pauses], restarts=lane.restarts,
-                   lab_days=days, after_trial=lane.last_index, before_trial=self._issued + 1)
+                   lab_days=days, after_trial=lane.last_index, before_trial=self._issued + 1,
+                   # After a restart its start is the stopped process's last row (`_restore`).
+                   began_from="restart" if lane.restarts else "trial")
 
     def _broke(self, lane: Lane, ended: float) -> None:
         """**`lane`'s break begins**: its trial ended at `ended`, and what its next gap counts is
@@ -1324,7 +1319,7 @@ class Kiosk:
         wire = self._wired[level]
         # A block opens as its trial starts, inside the trial: its row is kept for the trial's end.
         self._numbered_owed.append((self.wall(), animal, level, own, wire))
-        if self.bound is None:
+        if not self._in_trial:
             self._flush_numbered()
         return wire
 
@@ -1633,6 +1628,7 @@ class Kiosk:
         session.trial_gap = self._gap(lane, self.wall())
         issued = self._issued
         self.bound = binding
+        self._in_trial = True
         watch.arm(binding)
         faulted = False
         try:
@@ -1659,13 +1655,15 @@ class Kiosk:
                     self.log.row("swap", ended, animal=animal, to=watch.to, index=self._issued)
                 # **Counted unless it ended `animal_changed`**, which counts for neither animal
                 # (the design §5.3), as its line's `trial_in_animal` says: by its outcome.
-                if not (session._recent and session._recent[-1] == Outcome.ANIMAL_CHANGED.value):
+                outcomes = session.recent_outcomes
+                if not (outcomes and outcomes[-1] == Outcome.ANIMAL_CHANGED.value):
                     lane.count += 1
                     self._ran[animal] = self._ran.get(animal, 0) + 1
                 # Its break begins: the next gap is measured from this trial's end (`_broke`).
                 self._broke(lane, ended)
         finally:
             self.bound = None
+            self._in_trial = False
             session.trial_gap = None
             watch.arm(None)
             # **The trial's `charged` rows, at its end** (`_Charges`; the PI, 2026-12-07), never in

@@ -139,9 +139,9 @@ class Restoration:
     #: **Whether it is a demo's** (demo mode §3.7, §8): its `config.json` carries `demo`.
     #: `Service._resume` refuses one, so a demo is never resumed, only ended (`is_demo`).
     demo: bool = False
-    #: **A kiosk lane's torn lines passed over** (`_lane_rows`; the kiosk plan's Task 14): of its
-    #: `trials.jsonl` and `trial_starts.jsonl`, each half a line a killed process left; 0 for a rig's
-    #: record, which fails closed on one.
+    #: **A kiosk lane's files its stopped process left torn** (`lane_rows`; the kiosk plan's Task
+    #: 14): of its `trials.jsonl` and `trial_starts.jsonl`, each whose last line is half a row,
+    #: passed over; 0 for a rig's record, which fails closed on one.
     torn: int = 0
 
 
@@ -162,35 +162,56 @@ def _trial(line: dict) -> bool:
     return line.get("kind", "trial") == "trial"
 
 
-def _lane_rows(directory: Path, name: str) -> tuple[list[dict], int]:
-    """**A kiosk lane's per-trial file, a torn line passed over** (`docs/pitfalls.md` P38; the kiosk
-    plan's Task 14): its rows, and how many of its lines are not one -- half a line a process killed
-    mid-write left, which the next process's append ends on a line of its own (`record._appending`).
-    A rig's record fails closed on one (`_rows`); a lane's goes on without it, the controller's
-    ruling, warnings over refusals: the line it loses is one trial's, whose number its start row or
-    the kiosk's counter still holds and whose fluid the kiosk's `charged` rows floor
-    (`kiosk.Kiosk._lane`). A file that cannot be read at all is still `Unresumable`."""
-    path = directory / name
-    if not path.exists():
-        return [], 0
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, ValueError) as error:
-        raise Unresumable(f"its {name} cannot be read ({_cut(error)}); end it instead") from error
-    rows, torn = [], 0
+@dataclass(frozen=True, slots=True)
+class Rows:
+    """**A JSONL file's rows, read by the one rule for a file a killed process may have torn**
+    (`docs/pitfalls.md` P38; the kiosk plan's Task 14 and its review's I1): `rows`, each line that
+    is a row, in order; `passed`, how many lines are not one and were passed over; and
+    `torn_last`, whether the last line is one of them -- half a row the process writing it was
+    stopped in. A torn line with rows after it is one a later process already passed over and
+    ended on a line of its own (`record._appending`, `codelog.append_lines`): read past by every
+    reader alike."""
+
+    rows: list
+    passed: int
+    torn_last: bool
+
+
+def passing_over(text: str) -> Rows:
+    """`text`'s rows by `Rows`' rule: a line that is not a JSON object is passed over, counted."""
+    rows: list[dict] = []
+    passed, torn_last = 0, False
     for line in text.splitlines():
         if not line.strip():
             continue
         try:
             row = json.loads(line)
         except ValueError:
-            torn += 1
-            continue
-        if isinstance(row, dict):
-            rows.append(row)
+            row = None
+        torn_last = not isinstance(row, dict)
+        if torn_last:
+            passed += 1
         else:
-            torn += 1
-    return rows, torn
+            rows.append(row)
+    return Rows(rows, passed, torn_last)
+
+
+def lane_rows(directory: Path, name: str) -> Rows:
+    """**A kiosk lane's per-trial file, read by one rule wherever it is read** (`Rows`): by the
+    lane's resume (`_read`), by the next session's carry (`assignment.carried`) and by the kiosk's
+    counts. A rig's record fails closed on a torn line (`_rows`); a lane's goes on without it, the
+    controller's ruling, warnings over refusals: the line it loses is one trial's, whose number its
+    start row or the kiosk's counter still holds and whose fluid the kiosk's `charged` rows floor
+    (`kiosk.Kiosk._lane`). None where the file is not there; a file that cannot be read at all is
+    `Unresumable`."""
+    path = directory / name
+    if not path.exists():
+        return Rows([], 0, False)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError) as error:
+        raise Unresumable(f"its {name} cannot be read ({_cut(error)}); end it instead") from error
+    return passing_over(text)
 
 
 def _whole(value: object) -> bool:
@@ -415,9 +436,11 @@ def _read(directory: Path, departure: float | None, lane: bool = False) -> Resto
             f"end it instead"
         )
     if lane:
-        starts, torn_starts = _lane_rows(directory, TRIAL_STARTS)
-        lines, torn_lines = _lane_rows(directory, "trials.jsonl")
-        torn = torn_starts + torn_lines
+        # Each file whose last line its stopped process left half written, newly passed over; a
+        # torn line an earlier restart already passed over is read past and not said again (the
+        # Task 14 review's M8).
+        read = lane_rows(directory, TRIAL_STARTS), lane_rows(directory, "trials.jsonl")
+        (starts, lines), torn = (r.rows for r in read), sum(r.torn_last for r in read)
     else:
         starts, lines, torn = _rows(directory, TRIAL_STARTS), _rows(directory, "trials.jsonl"), 0
     # A kiosk lane's gap rows are no trial's (`record.GAP`): no fluid, no number.

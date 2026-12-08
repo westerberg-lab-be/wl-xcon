@@ -138,7 +138,7 @@ def test_a_gap_row_reads_b_5_trials_in_as_record(tmp_path):
 
     assert [row.get("kind", "trial") for row in _all(a)] == ["trial"] * 3 + ["gap", "trial"]
     gap = _all(a)[3]
-    assert gap["others"] == {"cd02": 5}
+    assert gap["others"] == {"cd02": 5} and gap["began_from"] == "trial"
     lines = _trials(a)
     assert (gap["after_trial"], gap["before_trial"]) == (3, 9)
     assert (lines[2]["trial_number"], lines[3]["trial_number"]) == (3, 9)
@@ -226,7 +226,7 @@ def test_a_gap_names_faults_pauses_restarts_and_lab_days(tmp_path):
     (fault,) = gap["faults"]
     assert fault["why"] == "the camera stopped answering" and fault["at"] <= gap["ended"]
     assert gap["lab_days"] == [kiosk.lab_day(cage.clock.wall())] and gap["lab_days"] != [day]
-    assert gap["began"] == stopped_at
+    assert gap["began"] == stopped_at and gap["began_from"] == "restart"
     assert gap["after_trial"] == before["trial_number"] == 1
     assert gap["before_trial"] == _trials(a)[-1]["trial_number"] == 5
 
@@ -493,3 +493,100 @@ def test_runs_and_blocks_take_session_wide_numbers_on_the_card_and_each_record_k
                if row.get("event") == "start"]
         assert own == [1, 2], lane.animal
         assert [line["block_in_session"] for line in _trials(lane)] == [1, 2], lane.animal
+
+
+def test_a_torn_line_a_resumed_lane_passed_over_never_costs_the_next_session_its_stage(tmp_path):
+    """The Task 14 review, I1: ab01's plan moves it from Warm to Hard after two right touches; it
+    reaches Hard, and the kiosk is killed mid-write of a trial's line. The restarted kiosk passes the
+    torn line over and ab01 works on in Hard, its next append ending the torn line on a line of its
+    own, mid-file for good; the session is ended cleanly. The next kiosk session's lane goes on in
+    Hard, with no warning: its record was resumed and finished, so the carry reads it as the lane's
+    resume did, one reader for both, never as a record cut short."""
+    from test_kiosk_doses import _scripted
+    from test_kiosk_lanes import _planned, _rows as _log_kinds, _runs
+    from test_kiosk_open import _kiosk_open, _service
+
+    cage = _cage.Cage(tmp_path / "cage", [_cage.Animal(animal) for animal in ANIMALS], [])
+    _planned(tmp_path, cage)
+    service = _service(cage)
+    service.identity = cage.asserted
+    _step(service, _kiosk_open())
+    _scripted(service, {animal: "target" for animal in ANIMALS})
+    (a,) = _lanes(service, cage, "ab01")
+    for _ in range(6):  # a pass that moves the plan on runs no trial
+        if len(_trials(a)) == 3:
+            break
+        _earn(service, "ab01")
+    assert [line["block"] for line in _trials(a)] == ["Warm", "Warm", "Hard"]
+    with (a.session.directory / "trials.jsonl").open("a") as handle:
+        handle.write(TORN)
+    del service
+
+    again, _ = _restarted(cage)
+    (a,) = _lanes(again, cage, "ab01")
+    _earn(again, "ab01")
+    _step(again, _end(returned=None))
+    lines = (a.session.directory / "trials.jsonl").read_text().splitlines()
+    assert TORN in lines[:-1]
+    assert [line["block"] for line in _trials(a)][-1] == "Hard"
+
+    _step(again, _kiosk_open())
+    _scripted(again, {animal: "target" for animal in ANIMALS})
+    (b,) = _lanes(again, cage, "ab01")
+
+    assert b.session.directory.parent.parent.name != FIRST
+    (start,) = _runs(b.session.directory)
+    assert (start["plan"], start["start_block"]) == ("train", "Hard")
+    opened = [row for row in _log_kinds(cage, "lane_opened") if row["animal"] == "ab01"][-1]
+    assert (opened["goes_on"], opened["torn"]) == ("Hard", None)
+    assert not [line for line in _warnings(again, "ab01") if "cannot be read" in line]
+
+
+def test_a_torn_line_is_warned_at_the_restart_that_finds_it_and_never_again(tmp_path):
+    """The Task 14 review's M8: ab01's trial line is torn by a kill, and the restart warns of it;
+    ab01 works on, so the torn line is mid-file for good, and the kiosk is killed again between
+    trials. The second restart rebuilds ab01's lane with no warning of a half-written line: the
+    one in its record is the first stopped process's, already said."""
+    cage, service = _opened(tmp_path)
+    (a,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    with (a.session.directory / "trials.jsonl").open("a") as handle:
+        handle.write(TORN)
+    del service
+
+    once, _ = _restarted(cage)
+    _lanes(once, cage, "ab01")
+    assert [line for line in _warnings(once, "ab01") if "half written" in line]
+    _earn(once, "ab01")
+    del once
+
+    twice, _ = _restarted(cage)
+    (a,) = _lanes(twice, cage, "ab01")
+    assert not [line for line in _warnings(twice, "ab01") if "half written" in line]
+    assert [line["trial_in_animal"] for line in _trials(a)] == [1, 2]
+
+
+def test_a_block_opened_in_a_pass_bound_to_nobody_is_mapped_at_its_end(tmp_path):
+    """The Task 14 review's M4: a pass given no binding (`turn(animal, None)`, which binds nothing
+    and pays nothing) still runs a trial, and the block its trial opens is numbered on the card
+    then; its `numbered` row is kept for the trial's end like any other, never written while the
+    trial is in flight, since the session log is written in no trial's frames (the PI,
+    2026-12-07)."""
+    cage, service = _opened(tmp_path, touches={"ab01": "distractor"})
+    (a,) = _lanes(service, cage, "ab01")
+    log = service.kiosk.log
+    written = log.row
+    during: list[str] = []
+
+    def row(kind, at, **fields):
+        if service.kiosk._in_trial:
+            during.append(kind)
+        return written(kind, at, **fields)
+
+    log.row = row
+    assert service.kiosk.turn("ab01", None)
+
+    assert during == []
+    assert [(r["animal"], r["level"], r["own"]) for r in _log(cage.sessions)
+            if r["kind"] == "numbered"] == [("ab01", "run", 1), ("ab01", "block", 1)]
+    assert len(_trials(a)) == 1

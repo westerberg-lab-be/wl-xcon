@@ -1082,7 +1082,7 @@ def test_a_gap_row_is_one_row_of_the_trial_file_and_no_trial(tmp_path):
     assert "kind" not in first
     assert row == {
         "kind": "gap", "subject": "ab01",
-        "began": 1_800_000_000.0, "began_local": _local(1_800_000_000.0),
+        "began": 1_800_000_000.0, "began_local": _local(1_800_000_000.0), "began_from": "trial",
         "ended": 1_800_000_090.5, "ended_local": _local(1_800_000_090.5), "seconds": 90.5,
         "after_trial": 1, "before_trial": 8, "others": {"aa00": 1, "cd02": 5}, "idle_s": 12.25,
         "faults": [{"at": 1_800_000_010.0, "why": "the camera stopped"}],
