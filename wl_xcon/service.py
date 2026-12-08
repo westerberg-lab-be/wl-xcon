@@ -131,6 +131,7 @@ from wl_xcon.dio import Simulated as SimulatedCard
 from wl_xcon.geometry import NOMINAL_HALF_IPD_CM, Rig, stand_in_housings
 from wl_xcon.photometry import SRGB, Calibration
 from wl_xcon.record import XCON_DIRNAME
+from wl_xcon.viewport import viewports as _viewports
 from wl_xcon.taskd import (
     Demo, RunSpec, Session, SessionSpec, bounds_record, ended_said, start_rows,
 )
@@ -198,11 +199,11 @@ DEMO_KIOSK_BY = Box("wlx demo")
 #: warnings an open accepts -- as the simulated cage's do.
 DEMO_KIOSK_ACKNOWLEDGED = (_preflight.PUMP_CALIBRATION, _preflight.EYE_TRACKER,
                            _preflight.WARNINGS)
-#: **What a demo kiosk's touches strobe while no allocation numbers `RESPONSE_TOUCH`** (XC-629):
+#: **What a demo kiosk's touches strobe while no allocation numbers `RESPONSE_TOUCH`** (XC-654):
 #: nothing, said once on its feed as it opens (`_open_demo_kiosk`). A demo records to no
 #: recorder, and its folder goes when the demo ends.
 DEMO_UNSTROBED = ("a demo kiosk's touches strobe nothing: RESPONSE_TOUCH has no number in this "
-                  "allocation (asked of wl-xtasks, XC-629), and a demo records to no recorder")
+                  "allocation (asked of wl-xtasks, XC-654), and a demo records to no recorder")
 
 
 def refuse_kiosk(command: str, waits_for: str) -> NoReturn:
@@ -1292,9 +1293,11 @@ class Service:
             except (_kiosk.Uncalibrated, _kiosk.ManualRefused) as refused:
                 self._refuse("reward", command.by,
                              f"a kiosk session is open ({self.kiosk.session_id}), and {refused}")
-        elif self.kiosk is not None and not isinstance(command, _link.DefineColor):
+        elif self.kiosk is not None and not isinstance(command, (_link.DefineColor, _link.Judge)):
             # **A kiosk takes a command of one animal's run only naming the animal** (the kiosk
             # plan's Call 5), inside a lane command (above): sent bare, it is refused, nothing done.
+            # A draft to judge is no command, and with no session of one animal open it is dropped
+            # below, never refused (the merge of the setting drawings).
             # A resume too: no session is resumed beside a kiosk, as none opens beside it
             # (`_open`). **A start or a check, saying where a lane's run comes from** (the design
             # §5.1 and §5.9, item 2): `_start` is never reached in a kiosk.
@@ -1332,6 +1335,12 @@ class Service:
         elif isinstance(command, _link.ToLane):
             # With no kiosk open (above), a lane command has no lane (the kiosk plan's Task 9).
             self._refuse(command.KIND, command.by, NO_KIOSK)
+        elif isinstance(command, _link.Judge):
+            # **Not a command** (the setting drawings plan's Call 3): a draft to judge goes to the
+            # open session, which answers it on its next frame, and with none open it is dropped,
+            # with no refusal row, since nothing was asked of a run and no one sent it.
+            if self.session is not None:
+                self.session.receive(command)
         elif self.session is not None:
             self.session.receive(command)
         elif isinstance(command, _link.ManualReward):
@@ -1802,6 +1811,9 @@ class Service:
                 subject_settings="" if settings_path is None else str(settings_path),
                 setup_warnings=tuple(setup),
                 demo=record,
+                # The setup's viewports, for the setting drawings' description alone (the setting
+                # drawings plan's Task 6): the stand-ins' rig draws the same panel.
+                viewports=_viewports(rig, geometry),
                 nickname=nickname.text,
             ),
             card=card(),

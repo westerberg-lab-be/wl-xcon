@@ -453,7 +453,7 @@ def test_late_frames_reach_telemetry_at_the_boundary(tmp_path):
     session.run()
 
     frames = [frame for frame in link.published if frame.display is not None]
-    assert SCHEMA == 27 and all(frame.schema == 27 for frame in link.published)
+    assert SCHEMA == 28 and all(frame.schema == 28 for frame in link.published)
     after_first = [frame for frame in frames if frame.trial_index == 1]
     assert after_first, [frame.trial_index for frame in frames]
     row = after_first[0].display

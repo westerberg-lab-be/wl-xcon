@@ -318,7 +318,7 @@ class Source:
         self._in_trial = False
 
     def look(self) -> None:
-        """**The keys read between trials** (the demo kiosk's identity, `Keyed`; XC-628's carry,
+        """**The keys read between trials** (the demo kiosk's identity, `Keyed`; XC-653's carry,
         "Keys polled only in trials"): what waits read, the newest taken where the pointer is, and
         the key edges since the last look or the last trial's last frame, so a key pressed while no
         trial runs is seen at the kiosk's next boundary. **Nothing while a trial is under way**
@@ -1164,7 +1164,7 @@ class Keyed:
     kiosk plan's Task 1), **read between trials too** (`Source.look`): a kiosk reads who is there
     once at each boundary, where no trial's frame polls the source, so each reading first looks
     (nothing, while a trial is under way, whose frames have polled it). Key `k` confirms the `k`th
-    animal; `0`, `u` and `s` reach only `press` (XC-628)."""
+    animal; `0`, `u` and `s` reach only `press` (XC-653)."""
 
     def __init__(self, source: Source, animals: "tuple[str, ...]", *,
                  clock: Callable[[], float] = time.monotonic) -> None:

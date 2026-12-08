@@ -256,6 +256,25 @@ def test_an_unaddressed_value_command_is_refused_in_a_kiosk(tmp_path):
     assert _rows(cage, "lane_paused") == [] and _rows(cage, "lane_stopped") == []
 
 
+def test_a_draft_to_judge_in_a_kiosk_is_dropped_never_refused(tmp_path):
+    """A page's draft to judge (`link.Judge`, the setting drawings' Call 3) is **not a command**:
+    with no session open it is dropped with no refusal row, since nothing was asked of a run and
+    no one sent it. A kiosk opens no session of one animal, so with one open a draft is dropped
+    alike -- never refused as a command that names no animal -- and no lane hears it."""
+    cage, service, _ = _both(tmp_path)
+    draft = link.Judge(asker="0123456789abcdef", seq=1, changes=(
+        link.SetParameter("reward_correct", 2.0, link.DRAFT),))
+
+    frame = _step(service, draft)
+
+    assert _refused(frame) == [], _refused(frame)
+    assert service.session is None
+    for lane in service.kiosk.lanes.values():
+        assert lane.state == "running"
+        assert lane.session.spec.bounds.value("reward_correct") == 1.0
+        assert _lane_refusals(lane) == []
+
+
 def test_a_lane_command_with_no_kiosk_open_is_refused(tmp_path):
     """With no kiosk open there is no lane: a lane command is refused on the idle feed, saying so,
     and a session that is not a kiosk's refuses one as a command it does not act on, never faulting

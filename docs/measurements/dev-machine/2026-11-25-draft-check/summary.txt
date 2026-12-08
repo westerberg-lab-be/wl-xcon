@@ -1,0 +1,47 @@
+the rig's judge of an unsent draft, Session._judge, timed at a boundary
+not a rig measurement; the judge's own time on this machine, on simulators
+
+budget (taskd.JUDGE_BUDGET_S, an engineering default): 0.05 s
+rule (the PI, 2026-11-25): JUDGE_WHILE_PAUSED and JUDGE_WHILE_RUNNING are true if every p99 below is within the budget, else false
+repeats per draft and setup: 50, each a draft never asked before (the kept checks forgotten)
+
+setup | draft | median (s) | p99 (s) | max (s) | verdict
+direct | set_size_36_ring_radius_30 | 0.044091 | 0.052984 | 0.052984 | over
+direct | every_share_30 | 0.046325 | 0.050236 | 0.050236 | over
+direct | all_12_pairings_distractor_fraction_1 | 0.044012 | 0.046817 | 0.046817 | within
+direct | fix_hold_drawn_non_aging | 0.043050 | 0.054057 | 0.054057 | over
+direct | all_four_at_once | 0.021646 | 0.025734 | 0.025734 | within
+stereoscope | set_size_36_ring_radius_30 | 0.044719 | 0.072187 | 0.072187 | over
+stereoscope | every_share_30 | 0.046986 | 0.110789 | 0.110789 | over
+stereoscope | all_12_pairings_distractor_fraction_1 | 0.044641 | 0.066371 | 0.066371 | over
+stereoscope | fix_hold_drawn_non_aging | 0.043594 | 0.060351 | 0.060351 | over
+stereoscope | all_four_at_once | 0.021814 | 0.061961 | 0.061961 | over
+
+verdict: over
+
+the layout in force, made at the run's first boundary (before trial 0; no judge pays it), the kept checks forgotten
+setup | median (s) | p99 (s) | max (s)
+direct | 0.042346 | 0.043599 | 0.043599
+stereoscope | 0.043105 | 0.051558 | 0.051558
+
+a paused pass's command latency: a manual reward queued as a pass's drain returns, timed to the next drain's start (50 passes each, interleaved; the pause's housekeeping wait, taskd.PAUSE_HOUSEKEEPING_S = 0.5 s on a rig, not waited by the simulator's link, comes on top)
+setup | case | median (s) | p99 (s) | max (s)
+direct | with_ask | 0.048387 | 0.055659 | 0.055659
+direct | without | 0.004109 | 0.004933 | 0.004933
+direct | added by an ask (p99 less p99) | 0.050726
+stereoscope | with_ask | 0.048849 | 0.053975 | 0.053975
+stereoscope | without | 0.004174 | 0.018172 | 0.018172
+stereoscope | added by an ask (p99 less p99) | 0.035803
+
+machine: macOS-27.2.1-arm64-arm-64bit-Mach-O, arm64, 14 CPUs, Python 3.13.9
+load average before: 3.86, 4.47, 12.67
+load average after: 3.82, 4.40, 12.36
+started: 2026-11-25T19:48:21+01:00
+finished: 2026-11-25T19:48:51+01:00
+commit: 9e2f3d927d2588c36215579f0d96e4ffc05a482a
+xtasks commit: 3de82c2a2e9036fd9fa6a6909390917b02042a62
+git status --porcelain:
+M tests/test_measure_draft_check.py
+ M tools/measure_draft_check.py
+script sha256: d4a09cde12e94a680c53ea4dfd8a2d7110d1028cd0bb8960637a18a386f126e2
+command: python3 tools/measure_draft_check.py --out docs/measurements/dev-machine/2026-11-25-draft-check

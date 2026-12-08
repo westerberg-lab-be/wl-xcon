@@ -29,7 +29,7 @@ the development Mac (`docs/measurements/dev-machine/2026-12-03-lab-time-2.md`), 
 The first runs (`docs/measurements/wh-dws0/2026-12-03-lab-time.md` and
 `docs/measurements/dev-machine/2026-12-03-lab-time.md`) took the inner emit outside the lock.
 **Both were measured before the monotonic read was added** (the kiosk plan's Task 2, 2026-12-06):
-what that second read adds is unmeasured until the script runs again (XC-630).
+what that second read adds is unmeasured until the script runs again (XC-655).
 
 **Each word's monotonic send instant** (`mono`; the kiosk design §5.4a, agreed with
 `wl-touchtrain` 2026-12-06, its interface note §6 at `f80f1b9`): the host's `CLOCK_MONOTONIC`

@@ -56,10 +56,10 @@ FRAMEWORK_EVENTS = (
 #: writes no number here, nor in `tasks/allocation.py`. Until an allocation gives it,
 #: `touch.response_touch` refuses, naming this ask; a kiosk's open refuses too
 #: (`service.KIOSK_CODES`, checked by `Service._open` since the kiosk plan's Task 7).
-#: A name leaves this table in the commit that loads its number (XC-629).
+#: A name leaves this table in the commit that loads its number (XC-654).
 UNNUMBERED = {
     "RESPONSE_TOUCH": "docs/pending-wl-xtasks-amendments.md, its section 'OPEN — a code for "
-                      "RESPONSE_TOUCH' (2026-12-06; backlog XC-629)",
+                      "RESPONSE_TOUCH' (2026-12-06; backlog XC-654)",
 }
 
 

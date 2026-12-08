@@ -61,6 +61,7 @@ from wl_xcon.task import (
     EVERY_TASKS,
     BY_CONDITIONS,
     CHOSEN_BY,
+    CHOSEN_PLACE,
     CLEAR_CUT,
     COUNTED,
     FOUND_BY,
@@ -96,6 +97,7 @@ from wl_xcon.task import (
     Outcome,
     NOT_DIFFICULTY,
     P,
+    PLACES,
     Param,
     Polar,
     Pool,
@@ -128,10 +130,12 @@ from wl_xcon.task import (
     WithReplacement,
     actions_of,
     array_actions,
+    is_place,
     is_point,
     limit_reason,
     rule_at,
     section_of,
+    set_light,
     shared_color_choices,
     size_at,
     sized_places,
@@ -286,6 +290,7 @@ def check_task(
         + _pool_faults(task)
         + _full_task_faults(task)
         + _special_faults(task)
+        + _past_ring(task, {})
         + _impossible_faults(task)
         + _found_by_faults(task)
         + _condition_spellings(task)
@@ -930,7 +935,128 @@ def at_values(task: Task, values) -> Task:
 LAYOUT = ("stimulus-off-screen", "overlapping-windows", "crowded-array",
           "answer-window-reaches-objects", "window-inside-object", "objects-touch",
           "scaled-small", "color-set-desaturated", "color-set-unreachable", "specials-over-100",
+          "target-place-past-ring",  # `PLACE_PAST_RING`, below
+          "pairing-one-color",  # `PAIRING_ONE_COLOR`, below
           "answer-inside-saccade-warmup")
+
+#: **A held color making a ticked pairing one color** (`task.Pool`; the PI, 2026-11-28, on the
+#: drawings' try-out revision's review: "Warn"): a look a person holds on the pool's target or
+#: distractor color plays on every trial instead of the pairing's own (`taskd.Session.run`'s
+#: pairing step), so a ticked pairing whose other color is the held one plays "red among red", the
+#: target then differing from the distractors in brightness only. One of `LAYOUT`, a warning in
+#: every kind and never a refusal, naming each such pairing (`_held_one_color`); judged at the
+#: values set with what a person holds (`laid_out`'s `held`), so it is said as a hold or a pool's
+#: change makes a pairing so, once while it stays so, its subjects the pairings
+#: (`taskd.Session._laid_out`). The drawings say it in its words (`web.DRAWING_WORDS`' pairings
+#: `one_color`).
+PAIRING_ONE_COLOR = "pairing-one-color"
+
+#: **A chosen target position past its ring** (`task.Array.place`; the PI's answer of 2026-11-28 in
+#: the UI: "a chosen position past the ring falls back to 'any', with a warning"), one of `LAYOUT`,
+#: a warning in every kind and never a refusal: each trial whose ring the position is past places
+#: the target as "any" does (`taskd.Session._place`). Judged at the values set (`laid_out`), so it
+#: is said as a change puts the position past the ring -- a position chosen, a set size lowered, a
+#: staircase or a block reaching a smaller ring -- once while it stays so, its subject the
+#: position's setting (`taskd.Session._laid_out`); and at load at the task's starts.
+PLACE_PAST_RING = "target-place-past-ring"
+
+
+def _hue_of(look: object):
+    """**What a look's color is, its brightness aside**: a color-set light's set and hue
+    (`task.set_light`), or the look's `color` as written; `None` for a look with neither."""
+    light = set_light(look)
+    if light is not None:
+        return ("set", getattr(light.colorset, "name", None), light.color)
+    color = getattr(look, "color", None)
+    return None if color is None else ("color", color)
+
+
+def _held_one_color(task: Task, values: dict, held: "frozenset[str]") -> "Finding | None":
+    """`PAIRING_ONE_COLOR` where a look a person holds (`held`, at its value in `values`) on the
+    pool's target or distractor color leaves a ticked pairing -- the pool's value in `values`, or
+    its start -- with one color, its target's and its distractors' the same hue (`_hue_of`), each
+    such pairing named; else `None`, as for a task with no pool, nothing held on it, or a pool's
+    value naming no pool (`Pool.unpooled`, refused elsewhere). Between trials, never in a frame."""
+    pool = getattr(task, "pool", None)
+    if not isinstance(pool, Pool) or not held:
+        return None
+    holding = {at: name for at, name in enumerate((pool.odd, pool.distractor)) if name in held}
+    if not holding:
+        return None
+    declared = {param.name: param for param in task.params}
+    value = values.get(pool.setting, getattr(declared.get(pool.setting), "start", None))
+    if pool.unpooled(value) is not None:
+        return None
+    named, hue = [], None
+    for at, pairing in enumerate(pool.choices):
+        if not int(value) >> at & 1:
+            continue
+        plays = [values.get(holding[role]) if role in holding else pairing[role]
+                 for role in (0, 1)]
+        hues = [_hue_of(look) for look in plays]
+        if hues[0] is not None and hues[0] == hues[1]:
+            named.append(pool.named(at))
+            hue = hues[0][-1]
+    if not named:
+        return None
+    said = (", ".join(named[:-1]) + " and " + named[-1]) if len(named) > 1 else named[0]
+    holds = " and ".join(f"{holding[role]!r}" for role in sorted(holding))
+    return Finding(PAIRING_ONE_COLOR, (
+        f"with {holds} held at {hue}, the ticked pairing{'s' if len(named) > 1 else ''} {said} "
+        f"play{'' if len(named) > 1 else 's'} {hue} among {hue}: one color, so the target "
+        f"differs from the distractors in brightness only; tick other pairings or hand the "
+        f"color back to play them as ticked"),
+        blocking=False, accepted_in=SESSION_KINDS,
+        subjects=tuple(f"pairing {name!r}" for name in named))
+
+
+def _past_ring(task: Task, values: dict) -> list[Finding]:
+    """`PLACE_PAST_RING` for each placed array whose place is `CHOSEN_PLACE` at `values`, over the
+    task's starts, and whose position can be past its ring there -- its most at or past the
+    fewest objects the ring can hold, or its least below 0 -- each position setting once, the
+    first array shown naming it. A value is a number or a draw's or a staircase's `(least, most)`,
+    as `laid_out` reads one; one that is neither names nothing. Between trials, never in a
+    frame."""
+    declared = {param.name: param for param in task.params}
+
+    def read(field):
+        if isinstance(field, P):
+            return values.get(field.name, getattr(declared.get(field.name), "start", None))
+        return field
+
+    def span(value):
+        if isinstance(value, tuple) and len(value) == 2 and all(_finite(v) for v in value):
+            return min(value), max(value)
+        return (value, value) if _finite(value) else None
+
+    findings: list[Finding] = []
+    named: set[str] = set()
+    for structure in task.structures.values():
+        for _, name, _, array in array_actions(structure):
+            target = array.target
+            if array.place is None or not isinstance(target, P) or target.name in named:
+                continue
+            place = read(array.place)
+            position, size = span(read(target)), span(read(array.n))
+            if not isinstance(place, str) or place != CHOSEN_PLACE or None in (position, size):
+                continue
+            fewest = int(size[0])
+            past = (position[1] if position[1] >= fewest else position[0] if position[0] < 0
+                    else None)
+            if past is None or fewest < 1:
+                continue
+            named.add(target.name)
+            ring = (f"a ring of {'as few as ' if size[0] != size[1] else ''}{fewest} "
+                    f"disc{'s' if fewest != 1 else ''}, positions 0 to {fewest - 1}")
+            findings.append(Finding(PLACE_PAST_RING, (
+                f"array {name!r}: its target position {past:g} ({target.name!r}) is past {ring}; "
+                f"each trial whose ring it is past places its target as at 'any', among its own "
+                f"discs with equal chance, its line keeping {target.name!r} at the position "
+                f"chosen; choose a position on the ring, or 'any'"),
+                blocking=False, accepted_in=SESSION_KINDS,
+                subjects=(f"setting {target.name!r}",)))
+    return findings
+
 
 #: **A size scaled by eccentricity that the center leaves small** (the console settings design's
 #: §5: "eccentricity 0 gives size 0, so the load check warns for a scaled stimulus at or near the
@@ -1011,9 +1137,50 @@ def _scaled_sizes(task: Task, values: dict, fixed: dict) -> tuple[dict, list[Fin
     return read, findings
 
 
+#: **One structure's checks at the values set, by what they were asked of** (`_checked`,
+#: `laid_out`): the structure as the task declares it, held, and its settings as `at_values` and
+#: `_at_start` pinned them, with the allocation, geometry and calibration held and the unstarted
+#: names; at most `_CHECKED_KEPT`, the oldest forgotten first. `check` is pure and every one of
+#: these is frozen, so a structure whose settings a change leaves as they were is judged as it was
+#: (XC-595: a draft's judge, `taskd.Session._judge`, asked the same structures again for every
+#: block, condition and draft). What it holds is handed out as a new list.
+_CHECKED: dict = {}
+#: An engineering default, not a measurement: room for every structure of a task at several
+#: blocks' and drafts' values.
+_CHECKED_KEPT = 256
+
+
+def _checked(declared: Trial, structure: Trial, allocation: Allocation,
+             geometry: Geometry | None, calibration: Calibration | None,
+             unstarted: frozenset[str]) -> list[Finding]:
+    """**`check` of `structure`, `declared` with its settings pinned** (`at_values`, `_at_start`:
+    the same structure, only its settings' `low`, `high` and `start` set), once for each way they
+    are pinned (`_CHECKED`). A structure that is not `declared` with its settings replaced in
+    order (every other field the same object) is checked afresh and kept nowhere."""
+    held = declared.params
+    if (type(structure) is not type(declared) or len(held) != len(structure.params)
+            or any(getattr(structure, field.name) is not getattr(declared, field.name)
+                   for field in dataclasses.fields(declared) if field.name != "params")
+            or any(param.name != own.name for param, own in zip(structure.params, held))):
+        return check(structure, allocation, None, geometry, calibration, unstarted)
+    pins = tuple(None if param is own else repr((param.low, param.high, param.start))
+                 for param, own in zip(structure.params, held))
+    key = (id(declared), pins, id(allocation), id(geometry), id(calibration), unstarted)
+    kept = _CHECKED.get(key)
+    if kept is not None and all(one is other for one, other in zip(
+            kept[0], (declared, allocation, geometry, calibration))):
+        return list(kept[1])
+    found = check(structure, allocation, None, geometry, calibration, unstarted)
+    if len(_CHECKED) >= _CHECKED_KEPT:
+        _CHECKED.pop(next(iter(_CHECKED)))
+    _CHECKED[key] = ((declared, allocation, geometry, calibration), tuple(found))
+    return found
+
+
 def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
              geometry: Geometry | None = None, calibration: Calibration | None = None,
              deployment: Deployment | None = None, fixed: dict | None = None,
+             held: "frozenset[str]" = frozenset(),
              frame_period: float | None = None) -> list[Finding]:
     """**The layout checks at the values set** (`LAYOUT`; the console settings design's §4): each
     structure's, on `task` with each setting `values` names pinned there (`at_values`: a number,
@@ -1035,18 +1202,21 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
     the special trials' percentages past 100** at the values (`_over_100`; `specials-over-100`), a
     warning, **and an answer the values let come inside the saccade detector's warm-up**, counted
     in frames of `frame_period` (`answer-inside-saccade-warmup`, `answers_inside_warmup`; XC-505).
-    Run between trials, never in a frame."""
+    **And a ticked pairing a held color makes one color** (`_held_one_color`;
+    `pairing-one-color`), `held` naming the settings a person holds, a warning. Run between
+    trials, never in a frame."""
     values, scaled = _scaled_sizes(task, dict(values), fixed or {})
     pinned, unstarted = _at_start(at_values(task, values))
     own, _ = _at_start(task)
     several = len(pinned.structures) > 1
     each: list[tuple[str, Finding]] = []
     for name, structure in pinned.structures.items():
-        found = check(structure, allocation, None, geometry, calibration, unstarted)
+        found = _checked(task.structures[name], structure, allocation, geometry, calibration,
+                         unstarted)
         found = [finding for finding in found if finding.code in LAYOUT or finding.blocking]
         if any(finding.blocking and finding.code not in LAYOUT for finding in found):
-            given = check(own.structures[name], allocation, None, geometry, calibration,
-                          unstarted)
+            given = _checked(task.structures[name], own.structures[name], allocation, geometry,
+                             calibration, unstarted)
             found = [finding for finding in found if finding.code in LAYOUT
                      or not _among(finding, given)]
         each += [(name, finding) for finding in found]
@@ -1063,6 +1233,13 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
     over = _over_100(task, values)
     if over is not None:
         findings.append(over)
+    # **A chosen target position past its ring** (`_past_ring`; the PI, 2026-11-28), a warning.
+    findings += _past_ring(task, values)
+    # **A ticked pairing a held color makes one color** (`_held_one_color`; the PI, 2026-11-28),
+    # a warning.
+    one = _held_one_color(task, values, held)
+    if one is not None:
+        findings.append(one)
     findings += [finding for finding in between_screen(task, values, calibration)
                  if not _among(finding, findings)]
     # An answer the settings let come inside the saccade detector's warm-up (XC-505), at the
@@ -6044,6 +6221,37 @@ def _desaturated_range(colorset, panel: Calibration, values: list[float], names:
         blocking=False, accepted_in=SESSION_KINDS, subjects=(f"color set {colorset.name!r}",))]
 
 
+#: **Whether a panel shows a color set at a luminance at all**, by the two objects' identities and
+#: the luminance, holding both objects (`_shows`, `reachable_top`): at most `_SHOWN_KEPT`, the oldest
+#: forgotten first. `photometry.realize` is pure, and a set and a calibration are frozen, so a probe
+#: asked again answers as it did; the layout checks ask the same probes for every structure, block and
+#: draft (XC-595: a draft's judge spent most of its time in them). Holds a yes or a no, never what
+#: `realize` returns, so no probe fills `photometry.realized`'s store.
+_SHOWN: dict = {}
+#: An engineering default, not a measurement: room for every set, panel and probed luminance of a
+#: session several times over.
+_SHOWN_KEPT = 4096
+
+
+def _shows(colorset, panel: Calibration, luminance: float) -> bool:
+    """**Whether `panel` shows `colorset` at `luminance` at all** (`photometry.realize` does not
+    raise there), once per set, panel and luminance (`_SHOWN`)."""
+    key = (id(colorset), id(panel), float(luminance))
+    kept = _SHOWN.get(key)
+    if kept is not None and kept[0] is colorset and kept[1] is panel:
+        return kept[2]
+    try:
+        realize(colorset, panel, luminance)
+    except ValueError:
+        shown = False
+    else:
+        shown = True
+    if len(_SHOWN) >= _SHOWN_KEPT:
+        _SHOWN.pop(next(iter(_SHOWN)))
+    _SHOWN[key] = (colorset, panel, shown)
+    return shown
+
+
 def reachable_top(colorset, panel: Calibration, low: float, high: float) -> float | None:
     """**The highest luminance from `low` to `high` at which `panel` can show color set
     `colorset` at all**, even its apex alone (`photometry.realize` raises above it): `high` where
@@ -6055,11 +6263,7 @@ def reachable_top(colorset, panel: Calibration, low: float, high: float) -> floa
     probe fills `photometry.realized`'s store."""
 
     def shows(luminance: float) -> bool:
-        try:
-            realize(colorset, panel, luminance)
-        except ValueError:
-            return False
-        return True
+        return _shows(colorset, panel, luminance)
 
     if shows(high):
         return high
@@ -7237,6 +7441,24 @@ def _block_faults(trial: Trial) -> list[Finding]:
             for attr in ("n", "target"):
                 kind(f"Array.{attr}", getattr(part, attr), _whole_number, "a whole number", _said)
             kind("Array.radius", part.radius, _finite, "a finite number of degrees", _said)
+            # **Its target's place** (`task.Array.place`; the drawings' try-out revision): a
+            # place, "any" or "chosen", as written or among a place setting's choices; and its
+            # target then a setting, which the place a trial draws is written to.
+            if part.place is not None:
+                place = part.place
+                if isinstance(place, P) and not (place.name in params
+                                                 and is_place(params[place.name])):
+                    offered = tuple(params[place.name].choices) if place.name in params else ()
+                    bad(f"Array.place is parameter {place.name!r}, which is no place setting "
+                        f"(its choices {offered!r}); a place setting's choices are exactly "
+                        f"{' and '.join(map(repr, PLACES))} (`task.is_place`)")
+                else:
+                    kind("Array.place", place, lambda v: isinstance(v, str) and v in PLACES,
+                         f"a place, {' or '.join(map(repr, PLACES))}")
+                if not isinstance(part.target, P):
+                    bad(f"Array.target is {_said(part.target)} on an array whose place is set "
+                        f"(Array.place): it names its target's position by a setting, which the "
+                        f"place each trial draws is written to")
         if isinstance(part, Michelson):
             first([(v, f"{said}, outside [0, 1]") for v, said in values(part, "value")],
                   lambda v: not 0.0 <= v <= 1.0)
@@ -7488,6 +7710,11 @@ def _array_faults(trial: Trial) -> list[Finding]:
     for state, name, updated, looks in array_actions(trial):
         if not (_counted(looks.n) and _counted(looks.target)):
             continue  # refused by its kind (`_block_faults`; XC-273)
+        if looks.place is not None:
+            # **A placed target is always one of the objects** (`task.Array.place`; the PI,
+            # 2026-11-28): "any" is drawn among them, and a chosen position past the ring falls
+            # back to "any", warned at the values (`_past_ring`), never refused.
+            continue
         lowest_n = _whole(_span(looks.n, params, 0.0)[0])
         lowest_t, highest_t = (_whole(v) for v in _span(looks.target, params))
         if lowest_t < 0 or highest_t >= lowest_n:

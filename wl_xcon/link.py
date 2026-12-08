@@ -53,7 +53,7 @@ from typing import ClassVar, Protocol
 
 from wl_xcon import actor as actors
 from wl_xcon import screen as screens
-from wl_xcon.actor import Actor
+from wl_xcon.actor import Actor, Box
 from wl_xcon.animals import is_id
 from wl_xcon.findings import SESSION_KINDS
 from wl_xcon.geometry import Housing
@@ -326,12 +326,24 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: Nothing else changed meaning. The plan's call 5: the next number free at merge (`drawings` takes
 #: 26 at its own merge, so whichever merges second renumbers). A reader of 25 refuses 26 and 26
 #: refuses 25, by name, for all three shapes.
-#: 27 (the kiosk plan's Task 7, 2026-12-06; the kiosk design §5.2): `Idle.kiosk`, **the number of
-#: the kiosk session open in this service**, or `None`: while one is open no session of one animal
-#: is, so the service publishes idle frames, and this says the rig is not free. Nothing else changed
-#: meaning. The plan: the next number free at merge (whichever branch merges second renumbers). A
-#: reader of 26 refuses 27 and 27 refuses 26, by name, for all three shapes.
-SCHEMA = 27
+#: 27 (the setting drawings build, 2026-11-24; its design's §5.5, its plan's Call 1), which took 24
+#: on its branch, became 26 after the rig readings build's 24 and build E's 25, and became 27 at its
+#: merge after the sync box client's 26 (XC-460):
+#: **the rig's answers to unsent drafts** (`Telemetry.judged`, each a `Judged`: whose draft and
+#: which, the trial it was judged before, its state, the warnings it would give and clear, and the
+#: sentence it would be refused with), each asker's latest on every frame, at most
+#: `taskd.JUDGE_ASKERS`. And a `judge` on the command socket (`Judge`), **not a command**: no `by`,
+#: no `cid`, never recorded, staged or fed. **And the run's description for the setting drawings**
+#: (`Telemetry.drawings`; the plan's Task 6): names and structure, never values, made once as a run
+#: starts (`taskd.Session.drawings`), on every frame -- Task 5's measured verdict, *every frame*
+#: (docs/measurements/dev-machine/2026-11-24-drawings-size/) -- so a page that joins late has it.
+#: A reader of 26 refuses 27 and 27 refuses 26, by name, for all three shapes.
+#: 28 (the kiosk plan's Task 7, 2026-12-06; the kiosk design §5.2), which took 27 on its branch and
+#: became 28 at its merge after the setting drawings' 27: `Idle.kiosk`, **the number of the kiosk
+#: session open in this service**, or `None`: while one is open no session of one animal is, so the
+#: service publishes idle frames, and this says the rig is not free. Nothing else changed meaning. A
+#: reader of 27 refuses 28 and 28 refuses 27, by name, for all three shapes.
+SCHEMA = 28
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
 #: categorical setting's choices as segments, and a frame is re-encoded at every trial boundary, so
@@ -639,7 +651,9 @@ class ParamRow:
     more: int = 0
     #: **Whether the card offers the drawn side** (schema 22; the console settings design's §3, the
     #: PI, 2026-11-16: "every timing setting gets the switch on its card"): `"drawn"` on a live
-    #: setting in seconds while a run goes, whose card is *fixed* or *drawn* (`SetForm`);
+    #: setting in seconds while a run goes, or one of numbers the task or a block of its plans
+    #: draws (the drawings' try-out revision, Ruling 4; `taskd.Session._drawable`), whose card is
+    #: *fixed* or *drawn* (`SetForm`);
     #: **`"scaled"` on a live size setting** (`task.size_settings`; the design's §5), whose card is
     #: *fixed* or *scaled* by a factor; `None` on every other card, a ceiling's, and between runs.
     switch: str | None = None
@@ -1229,7 +1243,7 @@ class Idle:
     #: client's design §6): `"none"`, `"simulated"` or `"HOST:PORT"`, the service's
     #: `sync_box.address`. `"none"` by default, as a service named no box.
     sync_box: str = "none"
-    #: **The kiosk session open in this service** (schema 27; the kiosk plan's Task 7): its number,
+    #: **The kiosk session open in this service** (schema 28; the kiosk plan's Task 7): its number,
     #: or `None` while none is. A kiosk is not a session of one animal, so while it is open the
     #: service publishes idle frames, and this says no other session opens (`Service._open`).
     kiosk: str | None = None
@@ -1649,9 +1663,23 @@ class Telemetry:
     #: **What the display showed** (schema 25; build E's Task 6; `taskd.Session.display_state`): a
     #: `DisplayRow`, or `None` before any run.
     display: "DisplayRow | None" = None
+    #: **The rig's answers to unsent drafts** (schema 27; the setting drawings design's §5.5, its
+    #: plan's Call 4; `taskd.Session._publish`): each asker's latest `Judged`, oldest answered
+    #: first, at most `taskd.JUDGE_ASKERS`, on every frame until that asker's next replaces it, so
+    #: latest-wins telemetry never loses one. `()` by default: no draft asked.
+    judged: tuple = ()
+    #: **The run's description for the setting drawings** (schema 27; the setting drawings design's
+    #: §5.1, its plan's Task 6; `drawings.describe`, made by `taskd.Session.drawings` once as a run
+    #: starts): the run's task's settings' drawings by name and structure, never values, which come
+    #: from `params` and `staged`. On every frame, Task 5's measured verdict (*every frame*;
+    #: docs/measurements/dev-machine/2026-11-24-drawings-size/), the page's fragment diff sending it
+    #: once per change. A mapping with a whole-number `version`, else `None`: before a run, and for
+    #: a task whose description could not be made (the changes feed says why).
+    drawings: dict | None = None
 
     @classmethod
-    def of(cls, session, tally, scheduler, index: int) -> "Telemetry":
+    def of(cls, session, tally, scheduler, index: int, judged: tuple = (),
+           drawings: dict | None = None) -> "Telemetry":
         """Assemble one trial boundary's telemetry, read and never recomputed.
 
         `session`, `tally` and `scheduler` are deliberately untyped. Later in this
@@ -1905,6 +1933,12 @@ class Telemetry:
             withdrawals=tuple(session.withdrawals),
             # Build E's Task 6 (schema 25): what the display showed, read at this boundary.
             display=session.display_state,
+            # The setting drawings build's Task 3 (schema 27): the answers `Session._publish`
+            # handed in, never read from the session here, since answering one is its to do.
+            judged=tuple(judged),
+            # The setting drawings build's Task 6 (schema 27): the run's description, handed in by
+            # `Session._publish`, as its answers are.
+            drawings=drawings,
         )
 
 
@@ -2155,7 +2189,7 @@ def encode(telemetry: Telemetry | Idle | Drawn) -> bytes:
                 "nicknames": [[folder, nickname] for folder, nickname in telemetry.nicknames],
                 # Which sync box the rig names (schema 26).
                 "sync_box": telemetry.sync_box,
-                # The kiosk session open, by its number (schema 27).
+                # The kiosk session open, by its number (schema 28).
                 "kiosk": telemetry.kiosk,
             },
             use_bin_type=True,
@@ -2390,6 +2424,13 @@ def _telemetry_out(telemetry: Telemetry) -> dict:
         # What the display showed (schema 25; build E's Task 6).
         "display": (None if telemetry.display is None
                     else {name: getattr(telemetry.display, name) for name in _DISPLAY_FIELDS}),
+        # The rig's answers to drafts (schema 27; the setting drawings build's Task 3).
+        "judged": [{"asker": answer.asker, "seq": answer.seq, "at_trial": answer.at_trial,
+                    "state": answer.state, "new": list(answer.new),
+                    "cleared": list(answer.cleared), "refused": answer.refused}
+                   for answer in telemetry.judged],
+        # The run's description for the setting drawings (schema 27; the build's Task 6).
+        "drawings": telemetry.drawings,
     }
 
 
@@ -2803,6 +2844,54 @@ def _groups_in(data: object) -> tuple:
     return tuple(groups)
 
 
+#: The fields of an answer to a draft on the wire (`Judged`; schema 27), every one, nothing more.
+_JUDGED_FIELDS = frozenset({"asker", "seq", "at_trial", "state", "new", "cleared", "refused"})
+
+
+def _judged_in(data: object) -> tuple:
+    """**The rig's answers to drafts off the wire** (`Telemetry.judged`; schema 27): a list of
+    answers, each a mapping of exactly `_JUDGED_FIELDS` -- its asker (`ASKER`), its draft's count
+    and the trial it was judged before, whole numbers that are not `bool`s, its state one of
+    `JUDGED_STATES`, its findings lists of words, its refusal a word or `None` -- else a malformed
+    frame (`TypeError`, which `decode` makes a `FrameError`): the page shows their words."""
+    if not isinstance(data, list):
+        raise TypeError(f"a frame's answers to drafts are a list, not {_quoted(data)}")
+    answers = []
+    for answer in data:
+        if not isinstance(answer, dict) or set(answer) != _JUDGED_FIELDS:
+            raise TypeError(f"an answer to a draft is its {', '.join(sorted(_JUDGED_FIELDS))}, "
+                            f"not {_quoted(answer)}")
+        asker, state, refused = answer["asker"], answer["state"], answer["refused"]
+        if not isinstance(asker, str) or ASKER.fullmatch(asker) is None:
+            raise TypeError(f"an answer's asker is sixteen lowercase hex digits, not "
+                            f"{_quoted(asker)}")
+        for key in ("seq", "at_trial"):
+            if isinstance(answer[key], bool) or not isinstance(answer[key], int):
+                raise TypeError(f"an answer's {key} is a whole number, not {_quoted(answer[key])}")
+        if state not in JUDGED_STATES:
+            raise TypeError(f"an answer's state is one of {', '.join(JUDGED_STATES)}, not "
+                            f"{_quoted(state)}")
+        if refused is not None and not isinstance(refused, str):
+            raise TypeError(f"an answer's refusal is a sentence or nothing, not {_quoted(refused)}")
+        answers.append(Judged(asker=asker, seq=answer["seq"], at_trial=answer["at_trial"],
+                              state=state, new=_words_of(answer["new"]),
+                              cleared=_words_of(answer["cleared"]), refused=refused))
+    return tuple(answers)
+
+
+def _drawings_in(data: object) -> dict | None:
+    """**The run's description off the wire** (`Telemetry.drawings`; schema 27): a mapping with a
+    whole-number `version` (not a `bool`), as made; anything else reads as none, never a malformed
+    frame -- the drawings are a display's, read by the page alone, and a frame's welfare numbers
+    are shown whatever its description holds."""
+    if not isinstance(data, dict):
+        return None
+    version = data.get("version")
+    if isinstance(version, bool) or not isinstance(version, int):
+        return None
+    return data
+
+
 def _pooled_in(data: dict | None) -> Pooled | None:
     """The trainer's panel's pool off the wire (schema 20), each field read by name."""
     if data is None:
@@ -2932,6 +3021,8 @@ def _telemetry_from(data: dict) -> Telemetry:
         left_cage_at=_instant_or_none(data["left_cage_at"]),
         nickname=None if data["nickname"] is None else _word_of(data["nickname"]),
         display=_display_in(data["display"]),
+        judged=_judged_in(data["judged"]),
+        drawings=_drawings_in(data["drawings"]),
     )
 
 
@@ -3352,7 +3443,8 @@ class SetRange:
 class SetForm:
     """**A person asks that a timing setting be drawn each trial, from a shape they give** (the
     console settings design's §3; the PI, 2026-11-16: every timing setting "fixed or drawn",
-    staged until the next trial like any change): setting `name` drawn from `shape`, one of
+    staged until the next trial like any change), or a setting the task draws (the drawings'
+    try-out revision, Ruling 4: "Array layouts", a list of ring turns): setting `name` drawn from `shape`, one of
     `task.SHAPES` -- or `"scaled"`, a size's scaling by eccentricity (the design's §5) -- from the next
     trial, recorded as a change, over what the block gives it until a typed value, a hand-back or
     a revert ends it. **Its own command, never a `SetParameter` or a `SetRange`**: `numbers` are
@@ -3448,6 +3540,59 @@ class ApplyMany:
     changes: tuple
     cid: str
     by: Actor
+
+
+#: **Who a draft's changes are by** (the setting drawings design's §5.5): a draft is no one's act, and
+#: a `Judge` is never staged, recorded, fed or written to `warnings.jsonl`, so this actor is never
+#: recorded either; it stands where a change's `by` must, for the session's checks to read.
+DRAFT: Box = Box("draft, not sent")
+
+#: **A page's asker id** (the setting drawings plan's Call 4): sixteen lowercase hex digits, which a
+#: `Judge` carries and its `Judged` answers by, so two pages drafting at once each get their own words.
+ASKER = re.compile(r"[0-9a-f]{16}")
+
+
+@dataclass(frozen=True, slots=True)
+class Judge:
+    """**An unsent draft, to be checked as a real change would be, writing nothing** (the setting
+    drawings design's §5.5; its plan's Calls 3 to 5). **Not a command**: it carries no `by`, and the
+    session answers it (`taskd.Session._judge`) through the pure halves of the checks a real
+    `ApplyMany` meets, never through `Session.set`, so nothing it carries is staged, recorded, put on
+    the changes feed or accepted into `warnings.jsonl`. `asker` is the page's id (`ASKER`), `seq` the
+    page's count of its drafts, which the answer echoes so a stale one is dropped; `changes` are as
+    `ApplyMany.changes`, 1 to `APPLY_LIMIT`, each by `DRAFT`. The wire for it is the plan's Task 3."""
+
+    KIND: ClassVar[str] = "judge"
+
+    asker: str
+    seq: int
+    changes: tuple
+
+
+#: **The states of a `Judged`** (the setting drawings plan's Task 1): `judged`, the draft checked,
+#: `refused` saying whether the rig would refuse it; `no-run`, no run in progress to judge it against;
+#: `paused-only`, a run in progress that judges drafts only while paused
+#: (`taskd.Session.JUDGE_WHILE_RUNNING`); `estimate-only`, a rig that judges no draft at all, paused
+#: or running (`taskd.Session.JUDGE_WHILE_PAUSED` and `JUDGE_WHILE_RUNNING` both false; the PI,
+#: 2026-11-25, "Make it fast or turn it off"), the page's estimate all it shows.
+JUDGED_STATES = ("judged", "no-run", "paused-only", "estimate-only")
+
+
+@dataclass(frozen=True, slots=True)
+class Judged:
+    """**The rig's answer to a `Judge`** (the setting drawings design's §5.5, "Answer"): for asker
+    `asker`'s draft `seq`, at the boundary before trial `at_trial`, in state `state`
+    (`JUDGED_STATES`): the warnings applying it would newly give (`new`), those in force it would
+    clear (`cleared`), and the sentence the rig would refuse it with, or `None` (`refused`); each
+    finding as the changes feed says it, `"code: detail"`."""
+
+    asker: str
+    seq: int
+    at_trial: int
+    state: str
+    new: tuple[str, ...]
+    cleared: tuple[str, ...]
+    refused: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -3621,6 +3766,10 @@ Command = (
     | DefineColor
     | Revert
     | Decline
+    # **Not a command** (the setting drawings design's §5.5): a draft to judge, with no `by`,
+    # never recorded, staged or fed, which travels on the command socket as one does (its plan's
+    # Call 3) and is drained with them.
+    | Judge
 )
 
 #: **The kiosk's commands** (the kiosk plan's Task 7 interfaces) **not yet among what the link
@@ -3843,6 +3992,11 @@ def _encode_command(command: Command) -> bytes:
         # The kiosk plan's Task 9: the animal, and the command as its own kind's fields.
         payload = {"kind": ToLane.KIND, "animal": command.animal,
                    "command": msgpack.unpackb(_encode_command(command.command), raw=False)}
+    elif isinstance(command, Judge):
+        # **Not a command** (the setting drawings plan's Call 3): no `by` and no `cid`, on it or on
+        # any change; the changes each by its own kind's fields, as an apply's are.
+        payload = {"kind": "judge", "asker": command.asker, "seq": command.seq,
+                   "changes": [_change_fields(change) for change in command.changes]}
     else:
         raise TypeError(f"no wire encoding for {command!r}")
     return msgpack.packb(payload, use_bin_type=True)
@@ -4081,34 +4235,44 @@ def _named_cid(data: dict, kind: str, by: Actor) -> str:
     return cid
 
 
-def _changes(data: dict, by: Actor) -> tuple:
-    """**An `ApplyMany`'s changes**: 1 to `APPLY_LIMIT` of them, each an object of one of
-    `APPLY_KINDS` holding no `by` and no `cid` of its own (the act's are the command's), each
-    decoded by its own kind's rule in `_command_from` -- a value by `_setting`, a range's and a
-    draw's numbers by `_numbers` and `_listed`, each through `_setting`, M8's rule, called
-    unchanged -- with the command's `by`. Anything else is refused, naming it."""
+#: **What `_changes` calls what holds them, and why a change in it has no `by` or `cid`**, by the
+#: kind on the wire: an apply's, and since the setting drawings build's Task 3 a draft's to judge.
+_CHANGES_OF = {
+    "apply_many": ("an 'apply_many' command", "the act's are the command's"),
+    "judge": ("a 'judge' draft", "a draft is no one's act"),
+}
+
+
+def _changes(data: dict, by: Actor | None, *, kind: str = "apply_many") -> tuple:
+    """**An `ApplyMany`'s changes**, or a `Judge`'s (`kind`): 1 to `APPLY_LIMIT` of them, each an
+    object of one of `APPLY_KINDS` holding no `by` and no `cid` of its own (the act's are the
+    command's; a draft is no one's), each decoded by its own kind's rule in `_command_from` -- a
+    value by `_setting`, a range's and a draw's numbers by `_numbers` and `_listed`, each through
+    `_setting`, M8's rule, called unchanged -- with `data`'s `by`. Anything else is refused, naming
+    it, filed under `kind` and by `by`."""
+    holder, why = _CHANGES_OF[kind]
     changes = data.get("changes")
     if not isinstance(changes, (list, tuple)) or not 1 <= len(changes) <= APPLY_LIMIT:
         raise CommandRefused(
-            "apply_many", by,
-            f"an 'apply_many' command's changes are 1 to {APPLY_LIMIT} in a list, and "
+            kind, by,
+            f"{holder}'s changes are 1 to {APPLY_LIMIT} in a list, and "
             f"{_quoted(changes)} is not that, so it is refused",
         )
     decoded = []
     for change in changes:
         if not isinstance(change, dict) or change.get("kind") not in APPLY_KINDS:
-            kind = change.get("kind") if isinstance(change, dict) else change
+            named = change.get("kind") if isinstance(change, dict) else change
             raise CommandRefused(
-                "apply_many", by,
-                f"an 'apply_many' command's changes are each a {', '.join(APPLY_KINDS[:-1])} or "
-                f"{APPLY_KINDS[-1]}, and {_quoted(kind)} is none of them, so it is refused",
+                kind, by,
+                f"{holder}'s changes are each a {', '.join(APPLY_KINDS[:-1])} or "
+                f"{APPLY_KINDS[-1]}, and {_quoted(named)} is none of them, so it is refused",
             )
         own = sorted(key for key in ("by", "cid") if key in change)
         if own:
             raise CommandRefused(
-                "apply_many", by,
-                f"a change in an 'apply_many' command takes no {' or '.join(own)} of its own: the "
-                f"act's are the command's, so it is refused",
+                kind, by,
+                f"a change in {holder} takes no {' or '.join(own)} of its own: {why}, so it is "
+                f"refused",
             )
         decoded.append(_command_from({**change, "by": data.get("by")}))
     return tuple(decoded)
@@ -4578,6 +4742,8 @@ def _command_from(data: dict) -> Command:
         return Withdraw(cid=_named_cid(data, kind, by), by=by)
     if kind == ToLane.KIND:
         return _lane(data)
+    if kind == Judge.KIND:
+        return _judge_from(data)
     raise ValueError(f"unknown command kind on the wire: {_quoted(kind)}")
 
 
@@ -4651,6 +4817,44 @@ def _kiosk(data: object, by: Actor) -> KioskOpen:
                      grace_s=float(data["grace_s"]), frames=data["frames"],
                      frame_bytes=data["frame_bytes"], manual_doses=data["manual_doses"],
                      finger_mm=None if finger is None else float(finger))
+
+
+#: **The highest count a draft may carry** (`Judge.seq`): 2**53, the largest whole number a page's
+#: script counts exactly, and within the wire's signed integers.
+SEQ_LIMIT = 2 ** 53
+
+
+def _judge_from(data: dict) -> Judge:
+    """**A `Judge` off the wire** (the setting drawings plan's Call 3), every field checked before
+    it exists. **Not a command**, so no one's: a `by` or a `cid` on it is refused, and each refusal
+    here is filed under `judge` and by nobody. Its asker is `ASKER`'s sixteen lowercase hex digits,
+    its `seq` a whole number from 0 to `SEQ_LIMIT`; its changes are decoded by `_changes`, an
+    apply's rule, so each change takes no `by` or `cid` of its own and every value and number passes
+    `_setting`, M8's rule, welfare-listed and called unchanged -- each by `DRAFT`, which is never
+    recorded, since a `Judge` is never staged."""
+    own = sorted(key for key in ("by", "cid") if key in data)
+    if own:
+        raise CommandRefused(
+            "judge", None,
+            f"a 'judge' asks what a draft would do and takes no {' or '.join(own)}: a draft is no "
+            f"one's act and is never recorded, so it is refused",
+        )
+    asker = data.get("asker")
+    if not isinstance(asker, str) or ASKER.fullmatch(asker) is None:
+        raise CommandRefused(
+            "judge", None,
+            f"a 'judge' names its asker by sixteen lowercase hex digits, and {_quoted(asker)} is "
+            f"not that, so it is refused",
+        )
+    seq = data.get("seq")
+    if isinstance(seq, bool) or not isinstance(seq, int) or not 0 <= seq <= SEQ_LIMIT:
+        raise CommandRefused(
+            "judge", None,
+            f"a 'judge' counts its draft by a whole number from 0 to {SEQ_LIMIT}, and "
+            f"{_quoted(seq)} is not one, so it is refused",
+        )
+    return Judge(asker=asker, seq=seq,
+                 changes=_changes({**data, "by": actors.to_map(DRAFT)}, None, kind="judge"))
 
 
 def _suggestion(data: dict, kind: str, by: Actor, *, optional: bool = False) -> int | None:
@@ -4929,6 +5133,7 @@ _COMMAND_EXPOSURE = {
     "choice": ("both", "pick one of a setting's declared choices by its words"),
     "apply_many": ("both", "apply several setting changes together, to the same trial"),
     "withdraw": ("both", "withdraw a setting change still waiting for the next trial"),
+    "judge": ("both", "ask whether a draft of setting changes would warn or be refused, changing nothing"),
     "revert": ("both", "take the run's settings and ranges back to an earlier change"),
     "open": ("taskd", "open a session, recording the animal's departure time and the fluid it has already had today, and accepting warnings"),
     "check": ("taskd", "take a run's pre-flight"),

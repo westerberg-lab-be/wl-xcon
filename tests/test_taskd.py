@@ -8696,3 +8696,79 @@ def test_a_whole_setting_refuses_a_fraction_with_a_sentence(tmp_path):
     direct.open()
     direct.set("set_size", 4.5, by=jake)
     assert [row[2] for row in direct.staged] == [4.5]
+
+
+# --- the setting drawings' description (the setting drawings plan's Task 6) ----------------------
+
+
+def test_a_running_session_publishes_its_drawings(tmp_path, monkeypatch):
+    """The description of the run's task, with the session's viewports, allocation and geometry
+    (`drawings.describe`), is made once, at the first frame after the run starts -- between trials,
+    never inside one -- and rides that frame and every one after it (Task 5's verdict, *every
+    frame*), across the wire as made."""
+    from _rig import RIG
+    from wl_xcon import drawings, taskd
+    from wl_xcon.link import decode, encode
+    from wl_xcon.viewport import viewports
+
+    shown = viewports(RIG, DIRECT)
+    original, calls, inside = drawings.describe, [], []
+
+    def counted(*args, **kwargs):
+        assert not inside, "the description was made inside a trial"
+        calls.append(args)
+        return original(*args, **kwargs)
+
+    def trial(*args, **kwargs):
+        inside.append(True)
+        try:
+            return run_trial(*args, **kwargs)
+        finally:
+            inside.pop()
+
+    run_trial = taskd.run_trial
+    monkeypatch.setattr(drawings, "describe", counted)
+    monkeypatch.setattr(taskd, "run_trial", trial)
+    link = Simulated()
+    session = _session(_spec(tmp_path, trials=3, viewports=shown), link)
+
+    session.run()
+
+    expected = original(_load_task(Path("tasks/fixation_detection.py")), shown,
+                        allocation=session.allocation, geometry=DIRECT)
+    assert len(calls) == 1
+    assert calls[0][1] == shown
+    frames = [frame for frame in link.published if isinstance(frame, Telemetry)]
+    assert len(frames) >= 4
+    assert all(frame.drawings is not None and frame.drawings["key"] == expected["key"]
+               for frame in frames)
+    assert session.drawings == expected
+    assert decode(encode(frames[0])).drawings == expected
+
+
+def test_a_describe_that_raises_leaves_drawings_none_and_says_so_once(tmp_path, monkeypatch):
+    """A description that cannot be made leaves every frame without one (`None`, the page then
+    drawing nothing) and the run going on, and says why once on the changes feed, a `warning`
+    naming the error -- once for the task, not once a run nor once a frame."""
+    from wl_xcon import drawings
+
+    def broken(*args, **kwargs):
+        raise ValueError("no place for the fixation dot")
+
+    monkeypatch.setattr(drawings, "describe", broken)
+    link = Simulated()
+    session = _service_session(tmp_path, link)
+
+    session.run(_run_spec(trials=2))
+    session.run(_run_spec(trials=2, seed=3))
+
+    assert session.run_index == 1
+    assert session.drawings is None
+    frames = [frame for frame in link.published if isinstance(frame, Telemetry)]
+    assert frames and all(frame.drawings is None for frame in frames)
+    said = [said for kind, by, _, said in session.controls
+            if kind == "warning" and "no place for the fixation dot" in said]
+    assert len(said) == 1
+    assert "ValueError" in said[0] and "drawing" in said[0]
+    assert [row.said for row in frames[-1].controls if row.kind == "warning"
+            and "no place for the fixation dot" in row.said] == said

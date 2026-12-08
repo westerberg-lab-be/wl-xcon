@@ -573,7 +573,7 @@ press's doses, `manual_doses`, a whole number from 1, three to start; and since 
 panel, `finger_mm`, in mm above 0), each a box in the console's settings-box pattern. **`finger_mm`'s box** has help
 text saying its 15 mm start (`touch.FINGER_MM`) is a placeholder no one measured, that the lab should measure its
 animals' fingertip contact width on the panel and set it, and that it feeds only the `dot-under-finger` warning (the
-PI, 2026-12-07; decisions.md TSK-81). **Each lane's run warnings are in the page's warnings list** (the Task 13b
+PI, 2026-12-07; decisions.md TSK-84). **Each lane's run warnings are in the page's warnings list** (the Task 13b
 review, I2): every warning a lane's run accepted at its start (its `warnings.jsonl`, `preflight.WARNINGS`' row),
 named by animal, `dot-under-finger` among them, in plain words as the one-animal console's warnings list says its own.
 

@@ -47,6 +47,8 @@ from wl_xcon.task import (
     SaccadeTo,
     Task,
     Trial,
+    array_actions,
+    place_targets,
     placements,
 )
 
@@ -413,6 +415,23 @@ def run_session(
     return census
 
 
+def _placed(trial: Trial, values: dict, index: int) -> tuple[dict, dict]:
+    """**A census trial's target places** (`task.Array.place`; the drawings' try-out revision), as
+    a run resolves them (`taskd.Session._place`) with the seed 0 and the trial's index:
+    `variation.unit(0, index, name, 0)`, an index among the trial's own objects. Returns `values`
+    with each place at "any" written into its setting, and each chosen position past the ring's
+    fallen-back index apart, for what the trial shows and records of where its target was, its
+    line keeping the position chosen. Between trials, never in a frame."""
+    from wl_xcon import variation
+
+    def drawn(name: str, n: int) -> int:
+        return min(int(variation.unit(0, index, name, 0) * n), n - 1)
+
+    found = place_targets(trial, values, drawn)
+    return ({**values, **{name: at for name, (at, fell) in found.items() if not fell}},
+            {name: at for name, (at, fell) in found.items() if fell})
+
+
 def simulate(
     trial: "Trial | Task",
     subject: Subject,
@@ -440,17 +459,24 @@ def simulate(
     trial = _structure(trial)
     tally = Tally()
     prepare(subject, trial, frame_period, values or {})
+    placing = any(array.place is not None for *_, array in array_actions(trial))
     for index in range(trials):
         subject.new_trial()
+        these, fell = (_placed(trial, values or {}, index) if placing
+                       else (values or {}, {}))
+        if placing:
+            # Its windows follow the target's place (`task.Array.place`), drawn each trial.
+            prepare(subject, trial, frame_period, {**these, **fell})
         result: Result = run_trial(
-            trial, subject, frame_period, values=values or {}, effects=effects
+            trial, subject, frame_period, values={**these, **fell}, effects=effects
         )
         tally.add(result)
         if record is not None:
             record.trial(
                 index=index,
                 outcome=result.outcome.value if result.outcome else "hang",
-                params=dict(values or {}),
+                params=dict(these),
+                places=fell,
                 run=0,  # one simulated run; a session of several is `taskd`'s
                 # One run of one block (`levels.Position.lone`): the numbers a rig's
                 # session of this one run would strobe and write; a census strobes none.

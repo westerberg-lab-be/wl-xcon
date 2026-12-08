@@ -22,7 +22,7 @@ kiosk cannot tell a simulated cage from a real one (S6 §6, the rule `dio` keeps
 - `Keys`, the demo's form: number key `k` confirms the `k`th animal, `0` is nobody, `u` an
   unknown face, `s` several. **Only the number keys 1 to 9 reach it from the page today**:
   `pointer.Source` carries those alone (`pointer.KEYS`; the page's report, `pointer.MESSAGE`), so
-  `0`, `u` and `s` reach `Keys.press` from nothing yet. Carrying them is XC-628, for the
+  `0`, `u` and `s` reach `Keys.press` from nothing yet. Carrying them is XC-653, for the
   demo-mode kiosk (the kiosk plan's Task 13, which changes `pointer.py`); until then a test
   presses them.
 - `Absent`, used when no identity source is named: **every call refuses** (`IdentityAbsent`).

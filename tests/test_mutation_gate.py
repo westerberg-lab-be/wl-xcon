@@ -14,6 +14,7 @@ import functools
 import importlib.util
 import os
 import random
+import re
 import shlex
 import subprocess
 import sys
@@ -419,6 +420,51 @@ def test_a_weight_that_is_no_finite_number_at_least_zero_is_refused(tmp_path, ba
         gate.load_weights(path)
 
 
+def _weighed(tmp_path, measured: dict, estimated: dict | None) -> Path:
+    import json
+
+    path = tmp_path / "weights.json"
+    path.write_text(json.dumps({"weights": measured}))
+    if estimated is not None:
+        (tmp_path / "estimates.json").write_text(json.dumps({"estimates": estimated}))
+    return path
+
+
+def test_the_estimates_beside_the_weights_weigh_what_no_log_timed(tmp_path):
+    """A shard cancelled at six hours times nothing after where it stopped; its functions
+    are weighed by the estimates beside the weights, not by the median of every weight
+    (which put `drawings` at 0.0086 map-runs a function, where it measured 0.11-0.68)."""
+    assert gate.load_weights(_weighed(tmp_path, {"a.f": 1.0}, {"a.g": 0.5})) == {
+        "a.f": 1.0,
+        "a.g": 0.5,
+    }
+    alone = tmp_path / "alone"
+    alone.mkdir()
+    assert gate.load_weights(_weighed(alone, {"a.f": 1.0}, None)) == {"a.f": 1.0}
+
+
+def test_a_function_both_measured_and_estimated_is_refused(tmp_path):
+    with pytest.raises(SystemExit, match="a.f measured in weights.json too"):
+        gate.load_weights(_weighed(tmp_path, {"a.f": 1.0}, {"a.f": 0.5, "a.g": 0.5}))
+
+
+@pytest.mark.parametrize("bad", [-1.0, float("nan"), "0.5"])
+def test_an_estimate_that_is_no_finite_number_at_least_zero_is_refused(tmp_path, bad):
+    with pytest.raises(SystemExit, match="a.g weighs"):
+        gate.load_weights(_weighed(tmp_path, {"a.f": 1.0}, {"a.g": bad}))
+
+
+def test_the_committed_estimates_name_only_functions_the_committed_sweep_never_timed():
+    """Each estimate stands for a function the package still has, and none shadows a
+    measurement (`load_weights` refuses that; this reads the committed pair)."""
+    import json
+
+    estimates = json.loads(gate.SWEEP_WEIGHTS.with_name("estimates.json").read_text())
+    measured = json.loads(gate.SWEEP_WEIGHTS.read_text())["weights"]
+    names = {f"{module}.{name}" for module, name in _targets()}
+    assert set(estimates["estimates"]) <= names - set(measured)
+
+
 def test_by_time_without_a_shard_is_refused(monkeypatch, capsys):
     monkeypatch.setattr(gate.subprocess, "run", _no_subprocess)
     monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--all", "--by-time"])
@@ -634,6 +680,17 @@ def _recorder(commands: list[list[str]], fails=lambda command: False):
     return record
 
 
+def _recorder_at(commands: list[list[str]], root: Path, fails=lambda command: False):
+    """`_recorder` for a gate whose `ROOT` a test moved to `root`."""
+
+    def record(command, cwd):
+        assert cwd == root
+        commands.append(command)
+        return subprocess.CompletedProcess(command, 1 if fails(command) else 0)
+
+    return record
+
+
 def test_a_shard_of_at_least_map_from_functions_builds_one_map_and_passes_it_to_every_module(
     monkeypatch, capsys
 ):
@@ -777,6 +834,205 @@ def test_a_failing_part_fails_the_shard_and_names_its_module(monkeypatch, capsys
     assert gate.main() == 1
 
     assert f"MUTATION GATE FAILED: {failing}" in capsys.readouterr().out
+
+
+# ---------------------------------------------------------------------------
+# A map given, not built (the PI's CI savings of 2026-12-07, "Reuse a nightly coverage
+# map"): `--map` names the run's own map, whose run is the job's baseline; `--reuse-map`
+# another tree's, under this job's own baseline; neither, or a file that cannot be read,
+# is the job as before.
+# ---------------------------------------------------------------------------
+
+
+def _mutate_module():
+    return gate._load_mutate()
+
+
+def _saved_map(path: Path, tree: str) -> Path:
+    _mutate_module().SuiteMap(
+        tree=tree, summary="1 passed in 1s", seconds=1.0, started=1, tests=("t.py::t",),
+        functions={}, unmatched=0, took=(1.0,),
+    ).save(path)
+    return path
+
+
+def test_given_map_says_own_only_for_map_of_this_tree_and_adopt_for_any_other(tmp_path):
+    here = _mutate_module().tree_hash(gate.ROOT)
+    this_tree = _saved_map(tmp_path / "this.json", here)
+    other_tree = _saved_map(tmp_path / "other.json", "0" * 64)
+    corrupt = tmp_path / "corrupt.json"
+    corrupt.write_text("{not json")
+
+    assert gate.given_map(None, None)[:2] == (gate.NONE, None)
+    assert gate.given_map(str(this_tree), None)[:2] == (gate.OWN, this_tree)
+    assert gate.given_map(str(other_tree), None)[:2] == (gate.ADOPT, other_tree)
+    # A reused map is never the job's baseline, even of this very tree: its run may have
+    # seen other neighbors (a push's checkouts are their `main` of the moment).
+    assert gate.given_map(None, str(this_tree))[:2] == (gate.ADOPT, this_tree)
+    assert gate.given_map(None, str(other_tree))[:2] == (gate.ADOPT, other_tree)
+    for absent in (tmp_path / "absent.json", corrupt):
+        for own, reuse in ((str(absent), None), (None, str(absent))):
+            mode, path, said = gate.given_map(own, reuse)
+            assert (mode, path) == (gate.NONE, None), (own, reuse)
+            assert "cannot read the map" in said and "runs as without one" in said, said
+
+
+def _small_shard(tmp_path, monkeypatch) -> None:
+    """Three functions over two modules: well under MAP_FROM, so without a map each module
+    would run bare, its own baseline and restored suite."""
+    _toy_package(tmp_path, monkeypatch, {"first": 2, "second": 1})
+
+
+def test_a_job_given_its_own_runs_map_builds_none_at_any_count(tmp_path, monkeypatch, capsys):
+    """`--map` of this tree: no `--build-map`, every module takes the map, one restored
+    suite; under MAP_FROM too, since the map's cost was paid once, in `mutation-map`."""
+    _small_shard(tmp_path, monkeypatch)
+    given = _saved_map(tmp_path / "given.json", _mutate_module().tree_hash(tmp_path))
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate.subprocess, "run", _recorder_at(commands, tmp_path))
+    monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--all", "--map", str(given)])
+
+    assert gate.main() == 0
+
+    assert commands == [
+        _module_command("first", None, str(given)),
+        _module_command("second", None, str(given)),
+        [*_MUTATE, "--restored"],
+    ]
+    out = capsys.readouterr().out
+    assert "built from this tree" in out and "no map is built here" in out, out
+    assert "MAP_FROM" not in out, out
+
+
+@pytest.mark.parametrize("flag", ["--reuse-map", "--map"])
+def test_a_job_given_another_trees_map_runs_its_own_baseline_then_borrows_it(
+    tmp_path, monkeypatch, capsys, flag
+):
+    """`--reuse-map`, or a `--map` of another tree: `mutate.py --adopt-map` first, into a
+    fresh directory outside the repository, then every module with the adopted map, then
+    one restored suite; the directory is gone once the gate returns."""
+    _small_shard(tmp_path, monkeypatch)
+    given = _saved_map(tmp_path / "given.json", "0" * 64)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate.subprocess, "run", _recorder_at(commands, tmp_path))
+    monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--all", flag, str(given)])
+
+    assert gate.main() == 0
+
+    assert commands[0][:5] == [*_MUTATE, "--adopt-map", str(given)] and len(commands[0]) == 6
+    adopted = commands[0][5]
+    assert commands == [
+        [*_MUTATE, "--adopt-map", str(given), adopted],
+        _module_command("first", None, adopted),
+        _module_command("second", None, adopted),
+        [*_MUTATE, "--restored"],
+    ]
+    where = Path(adopted)
+    assert where.is_absolute() and not where.resolve().is_relative_to(tmp_path.resolve())
+    assert not where.parent.exists(), "the adopted map's directory was left"
+    out = capsys.readouterr().out
+    assert "this job runs its own baseline first" in out, out
+
+
+def test_a_red_baseline_under_a_borrowed_map_fails_the_job_before_any_module(
+    tmp_path, monkeypatch, capsys
+):
+    _small_shard(tmp_path, monkeypatch)
+    given = _saved_map(tmp_path / "given.json", "0" * 64)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(
+        gate.subprocess, "run",
+        _recorder_at(commands, tmp_path, fails=lambda command: "--adopt-map" in command),
+    )
+    monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--all", "--reuse-map", str(given)])
+
+    assert gate.main() == 1
+
+    assert len(commands) == 1, commands
+    out = capsys.readouterr().out
+    assert "BASELINE FAILED" in out and "\nMUTATION GATE FAILED: baseline\n" in out, out
+    assert "mutation gate passed" not in out
+
+
+@pytest.mark.parametrize("flag", ["--reuse-map", "--map"])
+def test_no_map_to_read_is_the_job_as_before(tmp_path, monkeypatch, capsys, flag):
+    """A cache miss leaves no file: the commands are exactly those without the flag."""
+    _small_shard(tmp_path, monkeypatch)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate.subprocess, "run", _recorder_at(commands, tmp_path))
+    monkeypatch.setattr(
+        sys, "argv", ["mutation_gate.py", "--all", flag, str(tmp_path / "absent.json")]
+    )
+
+    assert gate.main() == 0
+
+    assert commands == [_module_command("first", None), _module_command("second", None)]
+    out = capsys.readouterr().out
+    assert "no map to use (cannot read the map" in out, out
+    assert f"no map: 3 function(s), under MAP_FROM = {_MAP_FROM}" in out, out
+
+
+def test_map_and_reuse_map_together_are_refused(monkeypatch, capsys):
+    monkeypatch.setattr(gate.subprocess, "run", _no_subprocess)
+    monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--all", "--map", "a", "--reuse-map", "b"])
+    with pytest.raises(SystemExit):
+        gate.main()
+    assert "not allowed with argument" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("given_tree", ["this", "other"])
+def test_a_given_map_runs_through_mutate_every_function_once_under_its_selections(
+    tmp_path, monkeypatch, given_tree
+):
+    """Test the path, not the piece: the gate's commands handed to `tools/mutate.py`'s own
+    `main()` -- `--adopt-map`'s write and `--map`'s `load_map` and tree hash included --
+    with only the suite runs and the neutering stubbed. Every function of the toy package
+    is mutated once, each handed exactly the given map's selection for it, and the job
+    runs one restored suite, plus one baseline when the map was another tree's."""
+    _toy_package(tmp_path, monkeypatch, {"first": 2, "second": 1})
+    spec = importlib.util.spec_from_file_location(
+        "wlx_mutate_for_given_map", Path(gate.__file__).resolve().parent / "mutate.py"
+    )
+    mutate_tool = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mutate_tool)
+    monkeypatch.setattr(mutate_tool, "ROOT", tmp_path)
+    monkeypatch.setattr(gate, "_load_mutate", lambda: mutate_tool)
+    monkeypatch.setattr(mutate_tool, "_restore_any_interrupted_run", lambda: None)
+    suites: list[dict] = []
+    monkeypatch.setattr(
+        mutate_tool, "_run_suite",
+        lambda **kw: suites.append(kw) or mutate_tool.SuiteRun(True, "2 passed in 1s", [], started=2),
+    )
+    tests = ("tests/test_first.py::test_a", "tests/test_second.py::test_b")
+    tree = mutate_tool.tree_hash(tmp_path) if given_tree == "this" else "0" * 64
+    given = tmp_path.parent / f"{tmp_path.name}-given.json"
+    mutate_tool.SuiteMap(
+        tree=tree, summary="2 passed in 9s", seconds=9.0, started=2, tests=tests,
+        functions={"wl_xcon/first.py": {"first_0": (0,), "first_1": (0, 1)},
+                   "wl_xcon/second.py": {"second_0": ()}},
+        unmatched=0, took=(4.0, 4.0),
+    ).save(given)
+    handed: list[tuple[str, object]] = []
+    monkeypatch.setattr(
+        mutate_tool, "mutate",
+        lambda path, name, returns, **kw: handed.append((name, kw.get("selection"))) or (True, "x"),
+    )
+
+    def through_mutate(command, cwd):
+        assert command[:3] == _MUTATE
+        monkeypatch.setattr(sys, "argv", ["mutate.py", *command[3:]])
+        return subprocess.CompletedProcess(command, mutate_tool.main())
+
+    monkeypatch.setattr(gate.subprocess, "run", through_mutate)
+    monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--all", "--map", str(given)])
+
+    assert gate.main() == 0
+
+    assert handed == [
+        ("first_0", (tests[0],)), ("first_1", tests), ("second_0", ()),
+    ], handed
+    baselines = 1 if given_tree == "other" else 0
+    assert len(suites) == baselines + 1, suites  # the baseline, if any, and one restored
 
 
 @pytest.mark.parametrize(
@@ -934,6 +1190,36 @@ def test_the_nightly_cuts_by_time_and_a_push_by_count(job, by_time):
     assert ("--by-time" in shlex.split(command.replace(_SHARD, "1"))) is by_time
 
 
+#: A job's time, in the model every completed job of sweep 47513514864 fit to within 1.3%
+#: (the weights' README): `_JOB_FIXED_S` plus (`_JOB_PER_MAP`, its map and its restored
+#: suite, plus its mutants' map-runs) times its map's seconds. `_SLOWEST_MAP_S` is the
+#: slowest map of any sweep read, that sweep's shard 3; 2453 s was the slowest before it.
+_JOB_FIXED_S = 150
+_JOB_PER_MAP = 1.53
+_SLOWEST_MAP_S = 2813
+#: GitHub cancels a job at six hours; the cut is held two under it, for a slower runner
+#: and for weights a newer tree has outgrown (sweep 47513514864's shard 15 was cut at a
+#: predicted 3.7 h on such a runner, and needed about 10).
+_LONGEST_SHARD_S = 4 * 3600
+
+
+def test_the_nightlys_heaviest_shard_is_predicted_under_four_hours_on_the_slowest_runner():
+    """The committed cut -- the workflow's own shard count, the committed weights and
+    estimates -- puts no shard near GitHub's six hours on the slowest runner seen. A shard
+    count lowered, or weights retaken that leave 36 shards too few, fails here before a
+    nightly runs six hours to say so."""
+    (n,) = {n for _, n in _gate_shards("mutation-full")}
+    each = dict(zip(_targets(), gate.target_weights(_targets(), _weights())))
+    heaviest = max(
+        sum(each[target] for target in _functions_of(
+            gate.shard_plan(_MODULES, k, n, _functions(), _weights())
+        ))
+        for k in range(1, n + 1)
+    )
+    predicted = _JOB_FIXED_S + (_JOB_PER_MAP + heaviest) * _SLOWEST_MAP_S
+    assert predicted < _LONGEST_SHARD_S, (n, round(heaviest, 2), round(predicted / 3600, 2))
+
+
 # ---------------------------------------------------------------------------
 # The CI-time build's wiring (the PI, 2026-11-21: a cap on mutation jobs at once,
 # and a night on which nothing changed skipped; Q3, "All three unchanged"). Each
@@ -941,7 +1227,9 @@ def test_the_nightly_cuts_by_time_and_a_push_by_count(job, by_time):
 # would be silent: a skip on a dispatch, a pass saved before every shard ran.
 # ---------------------------------------------------------------------------
 
-_NEIGHBORS = {"preproc": "westerberg-lab-be/wl-preproc", "xtasks": "westerberg-lab-be/wl-xtasks"}
+#: wl-preproc by its new name (wl-xpreproc since 2026-12-06): GitHub redirects the old URL, but
+#: the workflow names the repository it means.
+_NEIGHBORS = {"preproc": "westerberg-lab-be/wl-xpreproc", "xtasks": "westerberg-lab-be/wl-xtasks"}
 _KEY = ".mutation-full-passed"
 
 
@@ -976,12 +1264,16 @@ def _needs(job: dict) -> list[str]:
     return [needs] if isinstance(needs, str) else list(needs)
 
 
-def test_the_mutation_jobs_are_capped_at_8_nightly_and_4_a_push():
-    """The PI's cap (2026-11-21): the check "is holding up other repos on
-    occasion". The nightly's 36 jobs run 8 at a time, a push's 12 run 4."""
+def test_the_sweep_runs_all_36_at_once_and_a_push_all_12():
+    """The PI, 2026-12-08, asked in the UI when the organization moved to GitHub Team (60
+    concurrent jobs against Free's 20): "Sweep 36, push 12". Until then the sweep ran 8 at a
+    time and a push 4 (the PI's cap of 2026-11-21, kept on 2026-12-06 at Free's 20). Each
+    cap is the job's whole matrix, so every shard starts at once, and no higher: a cap
+    above the matrix would read as a choice no one made."""
     jobs = _jobs()
-    assert jobs["mutation-full"]["strategy"]["max-parallel"] == 8
-    assert jobs["mutation"]["strategy"]["max-parallel"] == 4
+    full, push = jobs["mutation-full"]["strategy"], jobs["mutation"]["strategy"]
+    assert full["max-parallel"] == 36 == len(full["matrix"]["shard"])
+    assert push["max-parallel"] == 12 == len(push["matrix"]["shard"])
 
 
 def test_every_nightly_shard_checks_out_the_neighbors_nightly_plan_pinned():
@@ -991,13 +1283,21 @@ def test_every_nightly_shard_checks_out_the_neighbors_nightly_plan_pinned():
     jobs = _jobs()
     plan = jobs["nightly-plan"]
     pins = _step(plan, id="pins")
-    for name, repository in _NEIGHBORS.items():
-        assert (
-            f"git ls-remote https://github.com/{repository}.git refs/heads/main" in pins["run"]
-        ), repository
+    # wl-xpreproc's main is read by `pins`; wl-xtasks by the `xtasks` step every job
+    # that checks it out runs (its branch named like ours, else its main;
+    # `tests/test_ci.py`), whose one SHA `pins` takes and every shard checks out.
+    assert (
+        "git ls-remote https://github.com/westerberg-lab-be/wl-xpreproc.git refs/heads/main"
+        in pins["run"]
+    )
+    assert "wl-xtasks.git" not in pins["run"]
+    assert pins["env"]["XTASKS"] == "${{ steps.xtasks.outputs.sha }}"
+    steps = plan["steps"]
+    assert steps.index(_step(plan, id="xtasks")) < steps.index(pins)
+    for name in _NEIGHBORS:
         assert plan["outputs"][name] == f"${{{{ steps.pins.outputs.{name} }}}}"
     (key_line,) = [line for line in pins["run"].splitlines() if "key=" in line]
-    assert "mutation-full-passed-${{ github.sha }}-" in key_line
+    assert "mutation-full-passed-${{ steps.tree.outputs.tree }}-" in key_line
     assert "$preproc" in key_line and "$xtasks" in key_line
     assert plan["outputs"]["key"] == "${{ steps.pins.outputs.key }}"
 
@@ -1010,11 +1310,14 @@ def test_every_nightly_shard_checks_out_the_neighbors_nightly_plan_pinned():
 
 def _run_pins(tmp_path, heads: dict[str, str]) -> tuple[subprocess.CompletedProcess, str]:
     """The `pins` step's script, run by bash as a runner would (`bash -e`), with
-    `${{ github.sha }}` filled in and a stand-in `git` that answers `ls-remote`
-    for each repository in `heads` with what it is given, and nothing for any
-    other URL."""
-    script = _step(_jobs()["nightly-plan"], id="pins")["run"]
-    script = script.replace("${{ github.sha }}", "a" * 40)
+    `${{ steps.tree.outputs.tree }}` filled in, `heads["xtasks"]` (if any) as the
+    SHA the `xtasks` step resolved, in its `XTASKS` env, and a stand-in `git`
+    that answers `ls-remote` for wl-xpreproc's main with `heads["preproc"]` (if
+    any), and nothing for any other URL."""
+    step = _step(_jobs()["nightly-plan"], id="pins")
+    assert step["env"] == {"XTASKS": "${{ steps.xtasks.outputs.sha }}"}, step["env"]
+    script = step["run"]
+    script = script.replace("${{ steps.tree.outputs.tree }}", "a" * 40)
     assert "${{" not in script, script
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -1022,6 +1325,7 @@ def _run_pins(tmp_path, heads: dict[str, str]) -> tuple[subprocess.CompletedProc
         f'  "https://github.com/{_NEIGHBORS[name]}.git refs/heads/main") '
         f"printf '%s\\trefs/heads/main\\n' {shlex.quote(sha)} ;;"
         for name, sha in heads.items()
+        if name == "preproc"
     )
     fake = bin_dir / "git"
     fake.write_text(
@@ -1032,7 +1336,7 @@ def _run_pins(tmp_path, heads: dict[str, str]) -> tuple[subprocess.CompletedProc
     output = tmp_path / "github_output"
     output.write_text("")
     env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}",
-           "GITHUB_OUTPUT": str(output)}
+           "GITHUB_OUTPUT": str(output), "XTASKS": heads.get("xtasks", "")}
     done = subprocess.run(
         ["bash", "-e", "-c", script], env=env, capture_output=True, text=True, timeout=30
     )
@@ -1052,8 +1356,12 @@ def test_the_pins_step_outputs_both_heads_and_the_key_and_refuses_anything_else(
         f"key=mutation-full-passed-{'a' * 40}-{preproc}-{xtasks}",
     ]
 
-    for heads in ({"preproc": preproc}, {"preproc": preproc, "xtasks": "main"}):
-        bad = tmp_path / str(len(heads)) / heads.get("xtasks", "none")
+    for heads in (
+        {"preproc": preproc},
+        {"preproc": preproc, "xtasks": "main"},
+        {"xtasks": xtasks},
+    ):
+        bad = tmp_path / "-".join(f"{k}={v[:4]}" for k, v in heads.items())
         bad.mkdir(parents=True)
         done, written = _run_pins(bad, heads)
         assert done.returncode != 0, heads
@@ -1063,19 +1371,23 @@ def test_the_pins_step_outputs_both_heads_and_the_key_and_refuses_anything_else(
 def test_a_quiet_night_is_looked_up_on_a_schedule_only_and_fails_closed():
     """Looked up on `schedule` alone, so a hand dispatch always sweeps; and an
     error in the lookup is not a failed plan (`continue-on-error`) but an empty
-    `cache-hit`, which is not `'true'`, so the sweep runs."""
+    `hit`, which is not `'true'`, so the sweep runs. The key is the tree of the
+    checked-out commit, not its SHA (2026-12-06), so a merge equal to a swept
+    branch tip counts."""
     jobs = _jobs()
     plan = jobs["nightly-plan"]
     assert "github.event_name == 'schedule'" in plan["if"]
     assert "github.event_name == 'workflow_dispatch'" in plan["if"]
+    assert plan["permissions"] == {"actions": "read", "contents": "read"}
+    tree = _step(plan, id="tree")
+    assert "git rev-parse 'HEAD^{tree}'" in tree["run"]
     passed = _step(plan, id="passed")
-    assert passed["uses"] == "actions/cache/restore@v6"
     assert passed["continue-on-error"] is True
     assert passed["if"] == "github.event_name == 'schedule'"
-    assert passed["with"]["lookup-only"] is True
-    assert passed["with"]["key"] == "${{ steps.pins.outputs.key }}"
-    assert passed["with"]["path"] == _KEY
-    assert plan["outputs"]["hit"] == "${{ steps.passed.outputs.cache-hit }}"
+    assert passed["env"]["GH_TOKEN"] == "${{ github.token }}"
+    assert "tools/sweep_passed.py" in passed["run"]
+    assert "steps.tree.outputs.tree" in passed["run"]
+    assert plan["outputs"]["hit"] == "${{ steps.passed.outputs.hit }}"
 
     full = jobs["mutation-full"]
     assert "needs.nightly-plan.outputs.hit != 'true'" in full["if"]
@@ -1083,29 +1395,33 @@ def test_a_quiet_night_is_looked_up_on_a_schedule_only_and_fails_closed():
     assert "github.event_name == 'workflow_dispatch'" in full["if"]
 
 
-def test_the_pass_is_saved_only_after_every_shard_of_a_scheduled_sweep():
-    """A key saved after a partial sweep would skip the next night on a tree
-    nobody fully checked. The save needs every shard (`mutation-full`'s result)
-    and runs on `schedule` alone, at the key the lookup reads."""
+def test_the_pass_is_named_only_after_every_shard_of_a_scheduled_or_dispatched_sweep():
+    """A name for a partial sweep would skip the next night on a tree nobody fully
+    checked. The job needs every shard (`mutation-full`'s result), runs for a
+    dispatch as well as a night (a branch's pre-merge sweep is what the nightly
+    after its merge finds), and is named by the key the lookup searches for."""
     jobs = _jobs()
     saved = jobs["mutation-full-passed"]
     assert saved["needs"] == ["nightly-plan", "mutation-full"]
     assert "github.event_name == 'schedule'" in saved["if"]
+    assert "github.event_name == 'workflow_dispatch'" in saved["if"]
     assert "needs.mutation-full.result == 'success'" in saved["if"]
-    save = _step(saved, uses="actions/cache/save@v6")
-    assert save["with"]["key"] == "${{ needs.nightly-plan.outputs.key }}"
-    restore = _step(jobs["nightly-plan"], id="passed")
-    assert save["with"]["path"] == restore["with"]["path"] == _KEY
-    before = saved["steps"][: saved["steps"].index(save)]
-    assert any(_KEY in step.get("run", "") for step in before), before
+    assert saved["name"] == "${{ needs.nightly-plan.outputs.key }}"
+    assert _KEY not in str(saved)  # nothing is cached: a branch's cache cannot reach main's
 
 
-def test_scheduled_runs_queue_behind_each_other():
-    """A nightly still running when the next one fires: the second waits rather
-    than cancelling the first, and so sees the first's pass if it saved one."""
+def test_pushes_cancel_their_predecessors_and_sweeps_are_never_cancelled():
+    """The PI's decision of 2026-12-06: a new push cancels the branch's older run,
+    but a scheduled or dispatched sweep waits instead (an event-name group keeps a
+    push out of a dispatch's group, and false keeps the next nightly from killing
+    the last)."""
     concurrency = _workflow()["concurrency"]
-    assert concurrency["cancel-in-progress"] is False
-    assert "github.event_name == 'schedule'" in concurrency["group"]
+    assert concurrency["group"] == (
+        "${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}"
+    )
+    assert concurrency["cancel-in-progress"] == (
+        "${{ github.event_name == 'push' || github.event_name == 'pull_request' }}"
+    )
 
 
 def test_the_test_job_still_runs_every_night():
@@ -1115,6 +1431,139 @@ def test_the_test_job_still_runs_every_night():
     assert "if" not in jobs["test"]
     assert "needs" not in jobs["test"]
     assert "needs" not in jobs["mutation"]
+
+
+
+def _when(condition: str, event: str, ref: str) -> bool:
+    """A job's `if:` evaluated for one run, by GitHub's rules for the little it uses here:
+    `github.event_name` and `github.ref` against string literals with `==` and `!=`, joined
+    by `&&`, `||` and parentheses. Anything else in it is refused, so a condition this
+    cannot read fails the test that asks rather than evaluating to a guess."""
+    tokens = re.findall(r"\s*(github\.event_name|github\.ref|'[^']*'|==|!=|&&|\|\||\(|\))", condition)
+    assert "".join(tokens).replace(" ", "") == condition.replace(" ", ""), condition
+    names = {"github.event_name": repr(event), "github.ref": repr(ref)}
+    words = {"&&": " and ", "||": " or "}
+    python = "".join(names.get(t.strip(), words.get(t.strip(), t)) for t in tokens)
+    return bool(eval(python, {"__builtins__": {}}, {}))
+
+
+_RUNS = [
+    # (event, ref, the push gate runs?): the PI, 2026-12-08, "No mutation on branch pushes".
+    ("push", "refs/heads/ci-savings-2", False),
+    ("push", "refs/heads/main", True),
+    ("push", "refs/heads/mainline", False),
+    ("pull_request", "refs/pull/7/merge", True),
+    ("schedule", "refs/heads/main", False),
+    ("workflow_dispatch", "refs/heads/ci-savings-2", False),
+    ("workflow_dispatch", "refs/heads/main", False),
+]
+
+
+@pytest.mark.parametrize("event, ref, runs", _RUNS)
+def test_a_branchs_push_runs_no_mutation_and_main_and_pull_requests_do(event, ref, runs):
+    """The PI, 2026-12-08: a push to any branch but `main` runs the tests alone; a push to
+    `main`, a pull request, the nightly and a hand dispatch keep their mutation (the last
+    two in `mutation-full`)."""
+    assert _when(_jobs()["mutation"]["if"], event, ref) is runs
+
+
+@pytest.mark.parametrize("event, ref", [
+    ("schedule", "refs/heads/main"),
+    ("workflow_dispatch", "refs/heads/ci-savings-2"),
+])
+def test_the_nightly_and_a_hand_dispatch_still_sweep(event, ref):
+    """The pre-merge sweep is a branch's hand dispatch: with the push gate gone from its
+    pushes, it and the nightly are what mutate a branch, so neither may lose its sweep."""
+    jobs = _jobs()
+    assert _when(jobs["mutation-full"]["if"].replace(
+        " && needs.nightly-plan.outputs.hit != 'true'", ""), event, ref)
+    assert "if" not in jobs["test"]
+
+
+def test_the_if_reader_refuses_what_it_cannot_read():
+    with pytest.raises(AssertionError):
+        _when("contains(github.ref, 'main')", "push", "refs/heads/main")
+
+
+_MAP_PATH = ".mutation-map/map.json"
+_MAP_KEY = (
+    "mutation-map-${{ needs.nightly-plan.outputs.tree }}-${{ needs.nightly-plan.outputs.preproc }}"
+    "-${{ needs.nightly-plan.outputs.xtasks }}"
+)
+
+
+def _gate_argv(job: dict) -> list[str]:
+    (step,) = [step for step in job["steps"] if "tools/mutation_gate.py" in step.get("run", "")]
+    (line,) = [line for line in step["run"].splitlines() if "tools/mutation_gate.py" in line]
+    return shlex.split(line.replace(_SHARD, "1"))
+
+
+def test_the_map_is_built_once_a_sweep_kept_by_tree_and_read_by_every_shard():
+    """The PI's "Reuse a nightly coverage map" (2026-12-07), as wired: `mutation-map` runs
+    on a nightly and a dispatch, a skipped night included (it needs only the plan), looks
+    its key up first and builds and saves only on a miss, under the plan's tree and pins;
+    every shard needs it, restores that exact key to the one path, and hands the gate
+    `--map`. A shard whose restore errs carries on (`continue-on-error`) to the fallback."""
+    jobs = _jobs()
+    plan = jobs["nightly-plan"]
+    assert plan["outputs"]["tree"] == "${{ steps.tree.outputs.tree }}"
+
+    built = jobs["mutation-map"]
+    assert _needs(built) == ["nightly-plan"]
+    assert built["if"] == (
+        "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'"
+    )
+    first, *rest = built["steps"]
+    assert first["id"] == "have" and first["uses"] == "actions/cache/restore@v6"
+    assert first["continue-on-error"] is True
+    assert first["with"] == {"path": _MAP_PATH, "key": _MAP_KEY, "lookup-only": True}
+    for step in rest:
+        assert step.get("if") == "steps.have.outputs.cache-hit != 'true'", step
+    build = _step(built, name="Build the map (mutate.py --build-map)")
+    assert build["run"] == f"python -u tools/mutate.py --build-map {_MAP_PATH}"
+    assert build["env"] == {"WLX_REQUIRE_PREPROC": "1", "WLX_REQUIRE_XTASKS": "1",
+                            "WLX_REQUIRE_DISPLAY": "protocol"}
+    save = rest[-1]
+    assert save["uses"] == "actions/cache/save@v6"
+    assert save["with"] == {"path": _MAP_PATH, "key": _MAP_KEY}
+    assert rest.index(build) == len(rest) - 2
+    for name, repository in _NEIGHBORS.items():
+        checkout = _step(built, repository=repository)
+        assert checkout["with"]["ref"] == f"${{{{ needs.nightly-plan.outputs.{name} }}}}"
+
+    full = jobs["mutation-full"]
+    assert _needs(full) == ["nightly-plan", "mutation-map"]
+    restore = _step(full, name="Restore this run's coverage map (mutation-map)")
+    assert restore["uses"] == "actions/cache/restore@v6"
+    assert restore["continue-on-error"] is True
+    assert restore["with"] == {"path": _MAP_PATH, "key": _MAP_KEY}
+    steps = full["steps"]
+    assert steps.index(restore) == len(steps) - 2
+    argv = _gate_argv(full)
+    assert argv[argv.index("--map") + 1] == _MAP_PATH and "--reuse-map" not in argv
+
+
+def test_a_push_reads_the_newest_map_by_prefix_and_runs_its_own_baseline_under_it():
+    """A push restores by the prefix alone (its key names nothing ever saved), so the
+    newest map in its branch, else `main`'s, is read; and it hands the gate `--reuse-map`,
+    never `--map`: a push's neighbors are their `main` of the moment, so another job's run
+    is never its baseline. The path is the one the map job saves, which the cache's
+    version stamps."""
+    push = _jobs()["mutation"]
+    restore = _step(push, name="Restore the newest coverage map")
+    assert restore["uses"] == "actions/cache/restore@v6"
+    assert restore["continue-on-error"] is True
+    assert restore["with"]["path"] == _MAP_PATH
+    assert restore["with"]["restore-keys"] == "mutation-map-"
+    saved = [step["with"]["key"] for job in _jobs().values() for step in job["steps"]
+             if step.get("uses", "").startswith("actions/cache/save")]
+    assert saved == [_MAP_KEY], saved
+    assert restore["with"]["key"] not in saved and _MAP_KEY.startswith("mutation-map-")
+    steps = push["steps"]
+    assert steps.index(restore) == len(steps) - 2
+    argv = _gate_argv(push)
+    assert argv[argv.index("--reuse-map") + 1] == _MAP_PATH and "--map" not in argv
+    assert "--changed-only" in argv
 
 
 def test_main_with_a_shard_past_the_function_count_says_so_and_passes(monkeypatch, capsys):
@@ -1151,3 +1600,591 @@ def test_a_selected_module_with_no_functions_fails_every_shard(
         )
         assert gate.main() == 1, k
         assert "NO FUNCTIONS TO MUTATE: hollow" in capsys.readouterr().out
+
+
+# --- What a push is compared with (the PI, 2026-12-06: "Pushes sweep only their own change") -------
+
+
+def _push_step_base(tmp_path, *, before: str, base_ref: str = "") -> str:
+    """The `--base` the push gate step hands the gate, running its script as bash in a
+    scratch repository with a stand-in `python` that prints its arguments."""
+    script = _step(_jobs()["mutation"], name="Mutation gate (changed modules only, function shard ${{ matrix.shard }}/12)")["run"]
+    script = (
+        script.replace("${{ github.base_ref }}", base_ref)
+        .replace("${{ github.event.before }}", before)
+        .replace("${{ matrix.shard }}", "1")
+    )
+    assert "${{" not in script, script
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    fake = bin_dir / "python"
+    fake.write_text('#!/bin/sh\nwhile [ "$1" != --base ]; do shift; done\necho "$2"\n')
+    fake.chmod(0o755)
+    env = {**os.environ, "PATH": f"{bin_dir}{os.pathsep}{os.environ['PATH']}"}
+    done = subprocess.run(["bash", "-e", "-c", script], cwd=tmp_path / "repo", env=env,
+                          capture_output=True, text=True, timeout=30)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip()
+
+
+def _scratch_repo(tmp_path) -> dict[str, str]:
+    repo = tmp_path / "repo"
+    repo.mkdir()
+
+    def git(*args):
+        done = subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args], cwd=repo,
+                              capture_output=True, text=True, check=True)
+        return done.stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    (repo / "a.txt").write_text("a")
+    git("add", "."); git("commit", "-qm", "root")
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    git("checkout", "-q", "-b", "branch")
+    (repo / "b.txt").write_text("b")
+    git("add", "."); git("commit", "-qm", "first push")
+    first = git("rev-parse", "HEAD")
+    (repo / "c.txt").write_text("c")
+    git("add", "."); git("commit", "-qm", "second push")
+    git("checkout", "-q", "--detach", "HEAD~1")
+    (repo / "d.txt").write_text("d")
+    git("add", "."); git("commit", "-qm", "force-pushed over the second")
+    return {"first": first, "gone": "f" * 40, "git_root": str(repo)}
+
+
+def test_a_push_is_compared_with_the_branch_before_it_and_the_fallbacks_with_main(tmp_path):
+    ids = _scratch_repo(tmp_path)
+    assert _push_step_base(tmp_path, before=ids["first"]) == ids["first"]
+    for before in ("0" * 40, ids["gone"], ""):
+        assert _push_step_base(tmp_path, before=before) == "origin/main", before
+    assert _push_step_base(tmp_path, before=ids["first"], base_ref="develop") == "origin/develop"
+
+
+def test_the_gate_diffs_from_the_merge_base_so_a_force_push_selects_its_own_change(tmp_path):
+    """`before` still in the repository but no longer an ancestor of the new tip (a force
+    push): `before...HEAD` is the files changed since the two parted, here the replaced
+    commit's `d.txt` and not the other side's `c.txt`."""
+    ids = _scratch_repo(tmp_path)
+    repo = tmp_path / "repo"
+    c_commit = subprocess.run(["git", "rev-parse", "branch"], cwd=repo, capture_output=True,
+                              text=True, check=True).stdout.strip()
+    old_root = gate.ROOT
+    gate.ROOT = repo
+    try:
+        assert gate.changed_files(c_commit) == ["d.txt"]
+        assert gate.changed_files(ids["first"]) == ["d.txt"]
+    finally:
+        gate.ROOT = old_root
+
+
+# --- One Python on a branch's pushes (the PI, 2026-12-06: less CI usage) ------------------------------
+
+
+def _test_matrix_pythons(event: str, ref: str) -> list[str]:
+    """The `test` job's Python versions for one event and ref: the matrix's `fromJSON`
+    expression evaluated with the two contexts it reads. `&&` and `||` return an
+    operand, as Python's `and` and `or` do, so the translation keeps its meaning."""
+    import json
+
+    expr = _jobs()["test"]["strategy"]["matrix"]["python"]
+    assert isinstance(expr, str), expr
+    prefix, suffix = "${{ fromJSON(", ") }}"
+    assert expr.startswith(prefix) and expr.endswith(suffix), expr
+    inner = expr[len(prefix):-len(suffix)]
+    tree = ast.parse(
+        inner.replace("&&", " and ").replace("||", " or ")
+        .replace("github.event_name", repr(event)).replace("github.ref", repr(ref)),
+        mode="eval",
+    )
+    names = [n for n in ast.walk(tree) if isinstance(n, (ast.Name, ast.Call, ast.Attribute))]
+    assert not names, ast.dump(tree)  # only literals, comparisons and and/or are left
+    return json.loads(eval(compile(tree, "<matrix>", "eval"), {"__builtins__": {}}))
+
+
+def test_a_branch_push_tests_the_middle_python_and_everything_else_all_three():
+    """A push to a branch other than `main` runs the middle Python alone; `main`'s
+    pushes, the nightly, a dispatch and a pull request run all three ends of the
+    supported range (the matrix's comment says why 3.13 is kept)."""
+    every = ["3.11", "3.12", "3.13"]
+    assert _test_matrix_pythons("push", "refs/heads/ci-queue") == ["3.12"]
+    assert _test_matrix_pythons("push", "refs/heads/main") == every
+    for event, ref in (("schedule", "refs/heads/main"), ("workflow_dispatch", "refs/heads/ci-queue"),
+                       ("pull_request", "refs/pull/7/merge")):
+        assert _test_matrix_pythons(event, ref) == every, event
+
+
+# --- A push mutates the functions it changed (the PI, 2026-12-07) -----------------------------------
+
+_BEFORE = (
+    "LIMIT = 3\n"                      # 1
+    "\n"                               # 2
+    "\n"                               # 3
+    "def kept():\n"                    # 4
+    "    return 1\n"                   # 5
+    "\n"                               # 6
+    "\n"                               # 7
+    "@decorate(2)\n"                   # 8
+    "def decorated():\n"               # 9
+    "    return 2\n"                   # 10
+    "\n"                               # 11
+    "\n"                               # 12
+    "def outer():\n"                   # 13
+    "    def inner():\n"               # 14
+    "        return 3\n"               # 15
+    "    return inner\n"               # 16
+    "\n"                               # 17
+    "\n"                               # 18
+    "class Thing:\n"                   # 19
+    "    size = 4\n"                   # 20
+    "\n"                               # 21
+    "    def method(self):\n"          # 22
+    "        x = 5\n"                  # 23
+    "        return x\n"               # 24
+    "\n"                               # 25
+    "\n"                               # 26
+    "def doomed():\n"                  # 27
+    "    return 6\n"                   # 28
+)
+
+
+def _hunks(old: str | None, new: str, tmp_path) -> list:
+    """The `-U0` hunks git itself gives between `old` and `new`."""
+    a, b = tmp_path / "a.py", tmp_path / "b.py"
+    a.write_text(old or "")
+    b.write_text(new)
+    done = subprocess.run(["git", "diff", "--no-index", "-U0", "--no-color", str(a), str(b)],
+                          capture_output=True, text=True)
+    assert done.returncode in (0, 1), done.stderr
+    return gate.parse_hunks(done.stdout)
+
+
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    [
+        (lambda s: s.replace("    return 1\n", "    return 10\n"), ["kept"]),
+        (lambda s: s.replace("@decorate(2)", "@decorate(20)"), ["decorated"]),
+        (lambda s: s.replace("def kept():", "def kept(n=1):"), ["kept"]),
+        (lambda s: s.replace("        return 3\n", "        return 30\n"), ["outer", "inner"]),
+        (lambda s: s.replace("        x = 5\n", ""), ["method"]),
+        (lambda s: s.replace("    size = 4\n", "    size = 40\n"), []),
+        (lambda s: s.replace("LIMIT = 3", "LIMIT = 30"), []),
+        (lambda s: s.replace("def doomed():\n    return 6\n", ""), []),
+        (lambda s: s + "\n\ndef fresh():\n    return 7\n", ["fresh"]),
+        (lambda s: s.replace("    return 1\n", "    # one\n    return 1\n"), ["kept"]),
+    ],
+    ids=["body", "decorator", "signature", "nested", "deleted-line-in-a-method",
+         "class-attribute", "module-constant", "deleted-function", "new-function", "comment-inside"],
+)
+def test_a_push_names_each_function_whose_lines_it_touched_by_the_parser(
+    tmp_path, edit, expected
+):
+    """`touched_functions`, with git's own hunks: a definition's lines run from its first
+    decorator to its end, on both sides of the diff, so a line only deleted still names its
+    function; a line outside every function names none; a deleted function is not there to
+    mutate; and the order is `mutate.py --all`'s."""
+    after = edit(_BEFORE)
+    assert after != _BEFORE
+    assert gate.touched_functions(_BEFORE, after, _hunks(_BEFORE, after, tmp_path)) == expected
+
+
+def test_a_new_file_names_all_its_functions_and_an_unparseable_one_raises(tmp_path):
+    assert gate.touched_functions(None, _BEFORE, _hunks(None, _BEFORE, tmp_path)) == [
+        "kept", "decorated", "outer", "inner", "method", "doomed"
+    ]
+    broken = _BEFORE.replace("def kept():", "def kept(:")
+    with pytest.raises(SyntaxError):
+        gate.touched_functions(_BEFORE, broken, _hunks(_BEFORE, broken, tmp_path))
+
+
+def test_a_name_defined_twice_and_touched_once_is_named_once(tmp_path):
+    before = "class A:\n    def run(self):\n        return 1\n\n\nclass B:\n    def run(self):\n        return 2\n"
+    after = before.replace("return 2", "return 20")
+    assert gate.touched_functions(before, after, _hunks(before, after, tmp_path)) == ["run"]
+
+
+_TESTS_BEFORE = (
+    "import pytest\n"                  # 1
+    "\n"                               # 2
+    "from wl_xcon import mod\n"        # 3
+    "\n"                               # 4
+    "\n"                               # 5
+    "def _helper():\n"                 # 6
+    "    return 1\n"                   # 7
+    "\n"                               # 8
+    "\n"                               # 9
+    "@pytest.fixture\n"                # 10
+    "def frame():\n"                   # 11
+    "    return 2\n"                   # 12
+    "\n"                               # 13
+    "\n"                               # 14
+    "def test_a():\n"                  # 15
+    "    assert mod.a() == 1\n"        # 16
+    "\n"                               # 17
+    "\n"                               # 18
+    "@pytest.mark.parametrize('n', [1])\n"  # 19
+    "def test_b(n):\n"                 # 20
+    "    assert mod.b() == n\n"        # 21
+    "\n"                               # 22
+    "\n"                               # 23
+    "class TestC:\n"                   # 24
+    "    def test_c(self):\n"          # 25
+    "        assert mod.c()\n"         # 26
+    "\n"                               # 27
+    "\n"                               # 28
+    'EXPECTED = """\n'                 # 29: test data, not code: the review's I2
+    "line one\n"                       # 30
+    "\n"                               # 31
+    "# not a comment\n"                # 32
+    '"""\n'                            # 33
+)
+
+
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    [
+        (lambda s: s.replace("    assert mod.a() == 1\n", "    assert mod.a()\n"), {"test_a"}),
+        (lambda s: s.replace("[1])", "[1, 2])"), {"test_b"}),
+        (lambda s: s.replace("        assert mod.c()\n", "        pass\n"), {"TestC"}),
+        (lambda s: s.replace("def test_a():\n    assert mod.a() == 1\n\n\n", ""), {"test_a"}),
+        (lambda s: s + "\n\ndef test_new():\n    assert mod.d()\n", {"test_new"}),
+        (lambda s: s.replace("\n\ndef test_a", "\n\n# about a\ndef test_a"), set()),
+        (lambda s: s.replace("    return 1\n", "    return 10\n"), None),
+        (lambda s: s.replace("    return 2\n", "    return 20\n"), None),
+        (lambda s: s.replace("from wl_xcon import mod\n", "from wl_xcon import mod, other\n"), None),
+        (lambda s: s.replace("line one\n\n", "line one\n"), None),
+        (lambda s: s.replace("# not a comment", "# changed"), None),
+        (lambda s: s.replace("\n\nEXPECTED", "\n\n\nEXPECTED"), set()),
+    ],
+    ids=["a-test-body", "a-parametrize", "a-test-class", "a-deleted-test", "a-new-test",
+         "a-comment-between", "a-helper", "a-fixture", "an-import",
+         "a-blank-line-inside-a-string", "a-comment-like-line-inside-a-string",
+         "a-blank-line-between-statements"],
+)
+def test_a_test_file_change_names_its_tests_or_says_it_cannot(tmp_path, edit, expected):
+    """`touched_tests`: the top-level tests whose lines changed on either side, a deleted
+    one by its old name; `None` (the whole module, as before) when code outside every test
+    changed, a helper, a fixture, an import or test data, which can reach tests it does not
+    name. A line inside a string is the string's, never a blank line or a comment: the
+    parser says where each statement runs (the review's I2); only a line between statements
+    is passed over."""
+    after = edit(_TESTS_BEFORE)
+    assert after != _TESTS_BEFORE
+    assert gate.touched_tests(_TESTS_BEFORE, after, _hunks(_TESTS_BEFORE, after, tmp_path)) == expected
+
+
+def test_the_map_names_what_the_changed_tests_reached_in_their_own_module_only():
+    suite_map = gate._load_mutate().SuiteMap(
+        tree="", summary="", seconds=1.0, started=5,
+        tests=("tests/test_mod.py::test_a", "tests/test_mod.py::test_b[1]",
+               "tests/test_mod.py::TestC::test_c", "tests/test_other.py::test_a",
+               "tests/test_mod.py::test_ab"),
+        functions={"wl_xcon/mod.py": {"a": (0,), "b": (1,), "c": (2,), "d": (3,), "ab": (4,),
+                                      "none": ()},
+                   "wl_xcon/other.py": {"o": (0,)}},
+        unmatched=0, took=(0.2,) * 5,
+    )
+    assert gate.reached(suite_map, "mod", "tests/test_mod.py", {"test_a"}) == {"a"}
+    assert gate.reached(suite_map, "mod", "tests/test_mod.py", {"test_b", "TestC"}) == {"b", "c"}
+    assert gate.reached(suite_map, "mod", "tests/test_mod.py", {"test_new"}) == set()
+
+
+def _push_repo(tmp_path, monkeypatch) -> dict:
+    """A scratch repository shaped as this one, `ROOT` moved there: `wl_xcon/mod.py` with
+    four functions, its test file with three tests, committed as `main`; the caller edits and
+    commits a push on `branch`. A map of `main`'s tree says test_a reaches a, test_b b and
+    test_c c and ab."""
+    repo = tmp_path / "repo"
+    (repo / gate.PACKAGE).mkdir(parents=True)
+    (repo / "tests").mkdir()
+    (repo / gate.PACKAGE / "mod.py").write_text(
+        "LIMIT = 1\n\n\ndef a():\n    return 1\n\n\ndef b():\n    return 2\n\n\n"
+        "def c():\n    return 3\n\n\ndef ab():\n    return a() + b()\n"
+    )
+    (repo / "tests" / "test_mod.py").write_text(_TESTS_BEFORE)
+
+    def git(*args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *args],
+                              cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+
+    git("init", "-q", "-b", "main")
+    git("add", ".")
+    git("commit", "-qm", "main")
+    git("checkout", "-q", "-b", "branch")
+    monkeypatch.setattr(gate, "ROOT", repo)
+    monkeypatch.setattr(gate, "RETURNS", {"mod": "None"})
+    monkeypatch.setattr(gate, "EXEMPT", {"__init__": "x"})
+    suite_map = gate._load_mutate().SuiteMap(
+        tree="0" * 64, summary="3 passed", seconds=1.0, started=3,
+        tests=("tests/test_mod.py::test_a", "tests/test_mod.py::test_b[1]",
+               "tests/test_mod.py::TestC::test_c"),
+        functions={"wl_xcon/mod.py": {"a": (0,), "b": (1,), "c": (2,), "ab": (2,)}},
+        unmatched=0, took=(0.1, 0.1, 0.1),
+    )
+    path = tmp_path / "map.json"
+    suite_map.save(path)
+
+    def push(edits: dict[str, str], moves: dict[str, str] | None = None):
+        for old, new in (moves or {}).items():
+            git("mv", old, new)
+        for name, text in edits.items():
+            (repo / name).write_text(text)
+        git("add", "-A")
+        git("commit", "-qm", "push")
+        return git("rev-parse", "HEAD")
+
+    return {"push": push, "map": path, "repo": repo,
+            "mod": (repo / gate.PACKAGE / "mod.py").read_text()}
+
+
+def _git_through(fake):
+    """`fake` for every command but git's, which runs for real: the gate diffs the scratch
+    repository with the same `subprocess.run` that launches its sweeps."""
+    real = subprocess.run
+
+    def run(command, *args, **kwargs):
+        if command[0] == "git":
+            return real(command, *args, **kwargs)
+        return fake(command, *args, **kwargs)
+
+    return run
+
+
+def _narrowed(env, base="main"):
+    changed = gate.changed_files(base)
+    modules, _ = gate.select(changed, changed_only=True)
+    return gate.narrow(modules, changed, base, gate._load_mutate().read_map(env["map"]),
+                       gate.moved_files(base))
+
+
+def test_a_push_of_one_function_mutates_that_function_alone(tmp_path, monkeypatch):
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({"wl_xcon/mod.py": env["mod"].replace("return 3", "return 30")})
+
+    plan, why = _narrowed(env)
+
+    assert plan == {"mod": ["c"]}
+    assert why == ["mod: 1 of 4 function(s) -- c"]
+
+
+def test_a_push_of_a_test_mutates_what_the_map_says_that_test_reached(tmp_path, monkeypatch):
+    """A weakened test still has the functions it guarded mutated: `TestC` reached `c` and
+    `ab`. A source change beside it adds its own function."""
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({
+        "tests/test_mod.py": _TESTS_BEFORE.replace("        assert mod.c()\n", "        pass\n"),
+        "wl_xcon/mod.py": env["mod"].replace("return 1\n", "return 10\n"),
+    })
+
+    plan, _ = _narrowed(env)
+
+    assert plan == {"mod": ["a", "c", "ab"]}
+
+
+@pytest.mark.parametrize(
+    ("edits", "because"),
+    [
+        ({"tests/test_mod.py": _TESTS_BEFORE.replace("    return 1\n", "    return 10\n")},
+         "tests/test_mod.py changed outside any test it could name"),
+        ({"wl_xcon/mod.py": "def a(:\n"}, "wl_xcon/mod.py does not parse"),
+    ],
+    ids=["a-helper", "unparseable-source"],
+)
+def test_what_a_push_cannot_pin_to_functions_mutates_the_whole_module(
+    tmp_path, monkeypatch, edits, because
+):
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"](edits)
+
+    plan, why = _narrowed(env)
+
+    assert plan == {"mod": None}
+    assert because in why[0], why
+
+
+def test_a_test_change_without_a_map_mutates_the_whole_module(tmp_path, monkeypatch):
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({"tests/test_mod.py": _TESTS_BEFORE.replace("[1])", "[1, 2])")})
+    changed = gate.changed_files("main")
+
+    plan, why = gate.narrow(["mod"], changed, "main", None)
+
+    assert plan == {"mod": None}
+    assert "there is no map" in why[0], why
+
+
+def test_a_push_touching_no_function_mutates_nothing_and_says_so(tmp_path, monkeypatch):
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({"wl_xcon/mod.py": env["mod"].replace("LIMIT = 1", "LIMIT = 2")})
+
+    plan, why = _narrowed(env)
+
+    assert plan == {}
+    assert why == ["mod: nothing -- no function's lines changed and no changed test reached one"]
+
+
+def test_a_push_sweeps_its_functions_through_main_sharded_and_a_global_change_still_adds_nothing(
+    tmp_path, monkeypatch, capsys
+):
+    """The path, not the piece: `main --changed-only --base main --shard K/2 --reuse-map`
+    cuts only the push's two functions, one a shard, `--only` naming each, beside a GLOBAL
+    path that, as before, does not escalate and says so."""
+    env = _push_repo(tmp_path, monkeypatch)
+    (env["repo"] / "pyproject.toml").write_text("# changed\n")
+    env["push"]({"wl_xcon/mod.py": env["mod"].replace("return 2\n", "return 20\n")
+                 .replace("return a() + b()", "return b() + a()")})
+    seen = []
+    for k in (1, 2):
+        commands: list[list[str]] = []
+        monkeypatch.setattr(gate.subprocess, "run", _git_through(_recorder_at(commands, env["repo"])))
+        monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--changed-only", "--base", "main",
+                                          "--shard", f"{k}/2", "--reuse-map", str(env["map"])])
+        assert gate.main() == 0, k
+        seen += [c for c in commands if "--all" in c]
+        out = capsys.readouterr().out
+        assert "pyproject.toml changed; --changed-only does not escalate on it" in out, out
+        assert "mod: 2 of 4 function(s) -- b, ab" in out, out
+        assert f"shard {k}/2: 1 of 2 function(s)" in out, out
+    assert [c[c.index("--only") + 1] for c in seen] == ["b", "ab"], seen
+
+
+def test_without_changed_only_a_changed_module_is_still_swept_whole(tmp_path, monkeypatch, capsys):
+    """Function-level selection is a push's (`--changed-only`); a diff without it selects
+    and escalates by module exactly as before."""
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({"wl_xcon/mod.py": env["mod"].replace("return 3", "return 30")})
+    monkeypatch.setattr(gate.subprocess, "run", _git_through(_no_subprocess))
+    monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--base", "main", "--dry-run"])
+
+    assert gate.main() == 0
+
+    out = capsys.readouterr().out
+    assert "function(s) --" not in out, out
+    assert "map: would build" not in out and "no map: 4 function(s)" in out, out
+
+
+def test_a_later_push_changing_a_test_the_map_does_not_know_mutates_the_whole_module(
+    tmp_path, monkeypatch
+):
+    """The review's I1. A branch's first push adds `test_new`; its second, diffed from the
+    first's tip as a push is, weakens it. `main`'s map has never seen `test_new`, so what it
+    reached is unknown: the whole module, never `nothing`."""
+    env = _push_repo(tmp_path, monkeypatch)
+    added = _TESTS_BEFORE + "\n\ndef test_new():\n    assert mod.c() == 3\n"
+    first = env["push"]({"tests/test_mod.py": added})
+    env["push"]({"tests/test_mod.py": added.replace("assert mod.c() == 3", "assert mod.c()")})
+
+    plan, why = _narrowed(env, base=first)
+
+    assert plan == {"mod": None}, why
+    assert "test_new changed, and the map, from before it, cannot say what it reached" in why[0], why
+
+
+def test_a_test_new_in_this_push_alone_still_adds_nothing(tmp_path, monkeypatch):
+    """The other side of I1: a test absent from the file before this push is new, and a new
+    test can only catch more, so it widens nothing."""
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({"tests/test_mod.py": _TESTS_BEFORE + "\n\ndef test_new():\n    assert mod.c()\n"})
+
+    plan, why = _narrowed(env)
+
+    assert plan == {}, why
+
+
+def test_a_changed_test_file_also_mutates_every_function_the_map_does_not_list(
+    tmp_path, monkeypatch
+):
+    """The review's I1, its second case. A first push adds `fresh` to the module; a second
+    weakens `test_a`. The map is `main`'s, where `fresh` does not exist, so its reach says
+    nothing of `fresh`: it is mutated beside `a`, which `test_a` reached."""
+    env = _push_repo(tmp_path, monkeypatch)
+    first = env["push"]({"wl_xcon/mod.py": env["mod"] + "\n\ndef fresh():\n    return 9\n"})
+    env["push"]({"tests/test_mod.py": _TESTS_BEFORE.replace("assert mod.a() == 1", "assert mod.a()")})
+
+    plan, why = _narrowed(env, base=first)
+
+    assert plan == {"mod": ["a", "fresh"]}, why
+
+
+def _with_other(env, monkeypatch):
+    """A second module, `other`, declared, on disk and known to the map (one test of
+    `test_mod.py` reached its one function), so nothing about it is new to the map."""
+    monkeypatch.setattr(gate, "RETURNS", {"mod": "None", "other": "None"})
+    record = gate._load_mutate().read_map(env["map"])
+    record._replace(
+        functions={**record.functions, "wl_xcon/other.py": {"o": (0,)}}
+    ).save(env["map"])
+    return "def o():\n    return 0\n"
+
+
+def test_a_moved_test_file_sweeps_both_its_modules_whole(tmp_path, monkeypatch):
+    """The review's Minor 4. `tests/test_mod.py` moved to `tests/test_other.py`: git's rename
+    detection listed only the new path, so `mod` lost its tests unselected, and `other`'s
+    tests were all unknown to the map, so `other` read `nothing`. Both are swept whole."""
+    env = _push_repo(tmp_path, monkeypatch)
+    other = _with_other(env, monkeypatch)
+    env["push"]({"wl_xcon/other.py": other})
+    first = env["push"]({}, moves={"tests/test_mod.py": "tests/test_other.py"})
+
+    assert gate.changed_files(first + "~1") == ["tests/test_mod.py", "tests/test_other.py"]
+    assert gate.moved_files(first + "~1") == {"tests/test_mod.py", "tests/test_other.py"}
+    plan, why = _narrowed(env, base=first + "~1")
+
+    assert plan == {"mod": None, "other": None}, why
+    assert all(line.endswith("moved") for line in why), why
+
+
+def test_a_moved_and_edited_source_file_sweeps_its_module_whole(tmp_path, monkeypatch):
+    """A module's source moved (and edited a little, as a move often is): never cut to the
+    functions a line diff would name across the move."""
+    env = _push_repo(tmp_path, monkeypatch)
+    _with_other(env, monkeypatch)
+    monkeypatch.setattr(gate, "RETURNS", {"other": "None"})
+    env["push"]({"wl_xcon/other.py": env["mod"].replace("return 3", "return 30")},
+                moves={"wl_xcon/mod.py": "wl_xcon/other.py"})
+
+    plan, why = _narrowed(env)
+
+    assert plan == {"other": None}, why
+    assert why == ["other: the whole module, 4 function(s) -- wl_xcon/other.py moved"]
+
+
+def test_when_git_cannot_say_what_moved_every_module_is_whole(tmp_path, monkeypatch):
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({"wl_xcon/mod.py": env["mod"].replace("return 3", "return 30")})
+    changed = gate.changed_files("main")
+
+    plan, why = gate.narrow(["mod"], changed, "main", None, None)
+
+    assert plan == {"mod": None}
+    assert "git cannot say which files moved" in why[0], why
+
+
+def test_main_sweeps_a_moved_files_modules_whole(tmp_path, monkeypatch, capsys):
+    """The path, not the piece: `main --changed-only` on a push that moved a test file lists
+    both its modules whole, saying they moved."""
+    env = _push_repo(tmp_path, monkeypatch)
+    env["push"]({"wl_xcon/other.py": _with_other(env, monkeypatch)})
+    first = env["push"]({}, moves={"tests/test_mod.py": "tests/test_other.py"})
+    monkeypatch.setattr(gate, "EXEMPT", {"__init__": "x"})
+    monkeypatch.setattr(gate.subprocess, "run", _git_through(_no_subprocess))
+    monkeypatch.setattr(sys, "argv", ["mutation_gate.py", "--changed-only", "--base", first + "~1",
+                                      "--reuse-map", str(env["map"]), "--dry-run"])
+
+    assert gate.main() == 0
+
+    out = capsys.readouterr().out
+    assert "mod: the whole module, 4 function(s) -- tests/test_mod.py moved" in out, out
+    assert "other: the whole module, 1 function(s) -- tests/test_other.py moved" in out, out
+
+
+def test_a_test_file_whose_old_side_does_not_parse_takes_the_whole_module(tmp_path, monkeypatch):
+    """`touched_tests` says `None` for a side that does not parse; the map check after it
+    must not parse that side again and raise."""
+    env = _push_repo(tmp_path, monkeypatch)
+    broken = env["push"]({"tests/test_mod.py": "def test_a(:\n"})
+    env["push"]({"tests/test_mod.py": "def test_a():\n    pass\n"})
+
+    plan, why = _narrowed(env, base=broken)
+
+    assert plan == {"mod": None}, why
+    assert "changed outside any test it could name" in why[0], why

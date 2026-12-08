@@ -612,7 +612,9 @@ def _stimuli(placed: tuple, values: dict, windows: tuple = (), calibration=None)
                 reasons.append(why(unset(looks.target)))
             else:
                 try:
-                    entry[place] = int(value(looks.target))
+                    # Read as every reader of the target reads it (`Array.target_index`): a placed
+                    # array's (`Array.place`) is the index its trial resolved.
+                    entry[place] = looks.target_index(values)
                 except _UNREADABLE as fault:
                     reasons.append(f"its target could not be read ({fault})")
         entry["unresolved"] = "; ".join(dict.fromkeys(reasons)) or None
@@ -702,6 +704,7 @@ class SessionRecord:
         calibration=None,
         trial_kind: str | None = None,
         stepped: bool | None = None,
+        places: dict | None = None,
         trial_in_animal: "int | None" = _NO_LANE,  # type: ignore[assignment]
         identity_source: "str | None" = _NO_LANE,  # type: ignore[assignment]
         asserted_by: "dict | None" = _NO_LANE,  # type: ignore[assignment]
@@ -786,7 +789,12 @@ class SessionRecord:
         its plan's Task 14), beside `trial_number`, the session's: null for a trial ended
         `animal_changed`, which counts for neither animal (§5.3). A lane gives all three; a session
         that is no lane gives none, and its lines carry none of the keys (`ValueError` for some and
-        not all, before the file is opened). **Returns the line's `stimuli`**, so the session can say on the changes
+        not all, before the file is opened). **And where a placed
+        array's target was, where its line keeps another position** (`places`;
+        `task.Array.place`, the drawings' try-out revision): each position setting's index a
+        chosen position past the ring fell back to, read over `params` for `stimuli` alone, its
+        search entry's `target` that index while `params` keeps the position chosen (the PI,
+        2026-11-28). **Returns the line's `stimuli`**, so the session can say on the changes
         feed that one could not be resolved (`taskd`, once a run).
         """
         lane = {"trial_in_animal": trial_in_animal, "identity_source": identity_source,
@@ -795,7 +803,8 @@ class SessionRecord:
         if given and len(given) != len(lane):
             raise ValueError(f"a kiosk lane's line carries trial_in_animal, identity_source and "
                              f"asserted_by together, and was given only {', '.join(given)}")
-        stimuli = _stimuli(placed, params, object_windows, calibration)
+        stimuli = _stimuli(placed, {**params, **places} if places else params, object_windows,
+                           calibration)
         if self._trials is None:
             self._trials = _appending(self.directory / "trials.jsonl")
         self._trials.write(

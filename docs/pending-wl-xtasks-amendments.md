@@ -178,7 +178,7 @@ allocated in the same commit is wl-xtasks' to say.
 
 No renumbering. No range outside 256-4095 unless wl-xtasks places it elsewhere and says why. No codes for the
 kiosk's other new outcomes (`animal_changed`, `left`): the kiosk plan makes them `Outcome`s marked by wl-preproc's
-`TRIAL_ABORT` (its Call 4), not new `TaskEvent`s. Backlog XC-629.
+`TRIAL_ABORT` (its Call 4), not new `TaskEvent`s. Backlog XC-654.
 
 ---
 

@@ -532,7 +532,7 @@ def _pool(task: Task) -> list[str]:
             f"holding more; under a confirmed progression the rig suggests widening it by the "
             f"stage's bar to move up, judged over every pairing pooled, and a change to it starts "
             f"the bars afresh, the staircase staying where it is. {starts}", "",
-            "| Number | Pairing | The odd one's look | The distractors' look |",
+            "| Number | Pairing | The target's look | The distractors' look |",
             "|---|---|---|---|", *rows, ""]
 
 

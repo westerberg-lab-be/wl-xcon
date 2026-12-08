@@ -31,7 +31,7 @@
 slot's own axes are passed over. **The axes are taken as the panel's pixels**: a panel whose
 axis range is not its display's needs its range mapped (`EVIOCGABS`), which waits on
 `wl-touchtrain`'s note for the touch input device, the one item its bridge note leaves out
-(that note's own scope; XC-631).
+(that note's own scope; XC-656).
 
 **The world.** `World(panel, contains, inner, *, strobe)` is a `run.World` whose
 `happened(Touched(window), ...)` is "the panel is down inside `window`, in a contact begun since
@@ -419,7 +419,7 @@ class World:
         self._lifted = True
         #: **The touch the last strobe was for**, a reference to the panel's own, with its kernel
         #: stamp (`at`): what a record writes to place that touch on the recording's clock. `None`
-        #: before any. Nothing writes it yet (XC-632).
+        #: before any. Nothing writes it yet (XC-657).
         self.decided: Touch | None = None
 
     def in_window(self, window: str, frame: int, eye: str = "both") -> bool:

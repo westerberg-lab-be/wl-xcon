@@ -1563,6 +1563,70 @@ its error, one frame sooner than before.
   words, a look's shape among them (`fix_look`, `fix_act_look`). It is recorded as an ordinary value set (a `set` change of
   the setting, as any other), with no new record shape.
 
+
+---
+
+# OPEN — the drawings' try-out revision: a target's place, its source token, and a position past the ring (new, 2026-11-28)
+
+Opened 2026-11-28 on the PI's approved design (`docs/superpowers/specs/2026-11-27-drawings-tryout-revision-design.md`,
+its Goal 2) and his answers of 2026-11-28 in the UI, **as the engine's half is built** (the drawings' try-out revision's
+Task 1; its plan's Ruling 10). Read against your source at the git-ignored `wl-preproc` link (a snapshot of your `d8fe06b`) and at your `main`
+(`bd4788f`), both on 2026-11-28:
+`events/rigfields.py`'s `_source` takes any string as a `drawn` source, `nwb/conditions.py`'s `_apart` and its summary
+keep `drawn` keys generic (a drawn setting's values summarized from `params`), `events/rigtrials.py` reads
+`stimuli[].target` as a whole number, and `events/rigruns.py` keeps a block's `varied` as text. So nothing below breaks
+your reader; it is told so a reader names it, and asked where a name is yours to choose. Yours to accept, rename or
+refuse; until your answer we write these names. To be sent to wl-preproc's session by message, by the controller.
+
+## What changes on our side
+
+**1. An array may place its target** (`task.Array.place`): "Target position" is either "any", each trial's target placed
+among that trial's own objects with equal chance, or one chosen position. Two settings say it: a place setting (the
+pop-out's will be `target_place`, `"any"` or `"chosen"`) and the array's target setting (`target_position`, a whole
+number, positions numbered from 0 at the first object, counterclockwise, as `stimuli[].objects` numbers them). Both are
+values in `params`, as every setting is.
+
+**2. A new `drawn` source token, `"place"`**: at "any", the index the rig drew is written into the position setting, its
+`params` value that index and its `drawn` source `"place"`. A drum's try or a trial again at once keeps the index of the
+trial it shows again (where the ring still holds it), so a repeat's line repeats it.
+
+**3. A new way in a block's `varied`, `{"by": "place"}`**, on the position setting, ordered after `"draw"` and before
+`"scaled"` and `"person"`.
+
+**4. A chosen position past the ring falls back to "any"** for that trial (the PI's answer of 2026-11-28: never wrapped,
+never refused): the trial's place is drawn as at "any", **its line keeps the position chosen in `params`, not in
+`drawn`**, and the array's `stimuli[]` entry's `target` (or `odd_place`, on an array with no target) is the index drawn.
+So **where an array's target was is `stimuli[].target` alone**; `params` says what was chosen. On every other trial the
+two agree.
+
+**5. Told, not asked:** an `Array` written as a setting's value in REC-27's every-field form gains one field, `place`,
+`null` by default; and the layout warns `target-place-past-ring` (a value of `warnings.jsonl`'s `code`, not a shape).
+
+**6. The pop-out declares them** (wl-xtasks' `tasks/popout_search.py`, the revision plan's Task 3, 2026-11-28; TSK-81),
+told, not asked:
+- `target_place` ("any" to start) and `target_position` (0 to 35, 0 to start), read by its three rings of `set_size`
+  discs. Its two lone kinds (`distractor_alone`, `odd_one_alone`) leave their one disc unplaced, `target` 0, so their
+  lines carry `target_position` as set and no `drawn` entry for it; their `stimuli[].target` (or `odd_place`) is 0.
+- **`array_rotation` is still drawn by the task over the whole circle each trial**, as before (the PI's answer of
+  2026-11-28 on the revision's review, "Whole circle to start", taking back the fixed turn 0° this item first told
+  you of). A line's `drawn["array_rotation"]` and a block's `varied` are as today, but where a person sets a list or a
+  range on its card: then its source is that change's id, as any person's draw is (TSK-83).
+- **The target's look names its fraction by reference** (`target_fraction`, "Target brightness", 1.0 to start), as the
+  distractors' has named `distractor_fraction`: `{"class": "P", "fields": {"name": "target_fraction"}}` in the look's
+  `fraction` where `1.0` was written, the value in `params`. No module of your `main` at the link reads a look's
+  `fraction` (read 2026-11-28), and a look's macaque luminance is `fraction × luminance` as REC-27's rule already says,
+  so nothing breaks.
+
+## The ask
+
+1. Accept `"place"` as a `drawn` source and a `varied` way, or rename it before the pop-out ships with it.
+2. Confirm that a reader takes an array's target from `stimuli[].target` (item 4), never from a setting in `params`.
+
+## What is deliberately not asked for
+
+- The new settings' names (`target_place`, `target_position`, and the pop-out's `target_fraction`, Task 3's): values in
+  `params`.
+- Any timing claim: nothing here is measured.
 ---
 
 # ANSWERED 2026-11-28 — each look's light in cd/m², `light_xyz_cd_m2` (wl-preproc's ask, XC-562)
@@ -1830,7 +1894,7 @@ build C7, in a file of its own, so the word log's reader never changes (our XC-3
     strobe of a session, maps that clock onto the recorder's. Each touch is then placed from its own kernel stamp, and
     `RESPONSE_TOUCH`'s strobe checks the fit.
   - **No record writes a decided touch's own kernel stamp yet.** The world keeps the touch each strobe was for
-    (`touch.World.decided`), but no kiosk record row carries it (our XC-632). Until one does, a kiosk's touch is timed by
+    (`touch.World.decided`), but no kiosk record row carries it (our XC-657). Until one does, a kiosk's touch is timed by
     its `RESPONSE_TOUCH` strobe alone. The row's shape will be told before it is written.
   - `mono` is not `clock.jsonl`'s `host`, which is `time.time()`. A process's `mono` values have no meaning across a
     reboot.
