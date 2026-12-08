@@ -20,8 +20,9 @@ module and strobes the three on the frames below whenever `taskd` asks it to (`f
   `Show` of the fixation point and every `Update` that moves it (`at`), and strobed by the loop
   with that action, as a `Mark` is: so on the frame the point is put up or moved, before any
   hold on it can begin.
-- **`FIXATION_ACQUIRED`**: on the frame a hold on the fixation window has run `SETTLE_S`, counted
-  as the loop counts a `Hold`, if that frame is before the hold completes. **`FIXATION_END`**: on
+- **`FIXATION_ACQUIRED`**: on the frame a hold on the fixation window has run the settle, the
+  console setting `task.FIXATION_SETTLE` (start `SETTLE_S`), counted as the loop counts a
+  `Hold`, if that frame is before the hold completes. **`FIXATION_END`**: on
   the frame that hold completes, its edge taken, for a hold that was acquired; never on a break.
 """
 
@@ -33,8 +34,11 @@ from typing import NamedTuple
 from wl_xcon.encode import FIXATION_POINT, words_for_target
 from wl_xcon.task import Entered, Hold, Show, Trial, Update, Window, position_of
 
-#: **How long a hold on the fixation point runs before the eye counts as settled on it**
-#: (the design's §2): `FIXATION_ACQUIRED` is strobed on the frame the hold has run this long, as a
+#: **How long a hold on the fixation point runs before the eye counts as settled on it, at the
+#: start** (the design's §2): the start of the console setting `task.FIXATION_SETTLE`, on every task
+#: that fixates (the PI's rule of 2026-11-07, every number a console setting), which a person may
+#: change as any timing. `FIXATION_ACQUIRED` is strobed on the frame the hold has run the setting's
+#: value, as a
 #: `Hold` counts (the frame gaze is first inside counts), so wl-xpreproc's mean of raw gaze over
 #: the window leaves out the landing. **An engineering default, unmeasured** (docs/references/
 #: decisions.md, EYE-31): the dual-Purkinje signal rings as the lens settles at a saccade's end

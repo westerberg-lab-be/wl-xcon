@@ -107,10 +107,11 @@ def _branches(description: dict, state: str, structure: str = "search") -> list:
 def test_every_popout_setting_has_a_drawing_but_the_ceilings(popout, direct):
     names = [param.name for param in popout.params]
     # 55 since the drawings' try-out revision: "Target position"'s two and "Target brightness";
-    # 57 since main's every task's own two, the screen between trials and its gray (DISP-35).
-    assert len(names) == 57
-    # Every task's own two read by the screen between trials, which no structure places, draw
-    # nothing ("a setting placed nowhere is absent"; XC-606).
+    # 57 since main's every task's own two, the screen between trials and its gray (DISP-35); 58
+    # since the settle before FIXATION_ACQUIRED, every fixating task's own (EYE-31).
+    assert len(names) == 58
+    # Every task's own, read by the screen between trials and by the eye-calibration codes, which
+    # no structure places, draw nothing ("a setting placed nowhere is absent"; XC-606).
     assert set(direct["drawings"]) == {*names, *GROUPS} - set(EVERY_TASKS)
     for name in CEILINGS:
         assert name not in direct["drawings"]

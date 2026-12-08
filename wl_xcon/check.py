@@ -59,6 +59,7 @@ from wl_xcon.task import (
     BETWEEN_TRIALS,
     BETWEEN_TRIALS_GRAY,
     EVERY_TASKS,
+    FIXATION_SETTLE,
     BY_CONDITIONS,
     CHOSEN_BY,
     CHOSEN_PLACE,
@@ -1246,8 +1247,17 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
 
 
 #: **A task declaring one of every task's own settings** (`task.EVERY_TASKS`, the screen between
-#: trials; DISP-35): refused at load, as its code says.
+#: trials, DISP-35; the settle before `FIXATION_ACQUIRED`, EYE-31): refused at load, as its code
+#: says.
 RESERVED_SETTING = "reserved-setting"
+
+#: What each of every task's own settings is, and how a task chooses its start, for the finding.
+_EVERY_TASKS_WHAT = {
+    FIXATION_SETTLE: ("the settle before FIXATION_ACQUIRED, a console setting on every task that "
+                      "fixates", "it starts at the framework's default"),
+}
+_BETWEEN_WHAT = ("the screen between trials, a console setting on every task",
+                 "a task chooses what the screen shows between trials by Trial.between")
 
 
 def _every_tasks_faults(task: Task) -> list[Finding]:
@@ -1263,11 +1273,10 @@ def _every_tasks_faults(task: Task) -> list[Finding]:
         where = [structure for structure, trial in task.structures.items()
                  if any(param.name == name for param in trial.params)]
         if where:
+            what, chosen = _EVERY_TASKS_WHAT.get(name, _BETWEEN_WHAT)
             findings.append(Finding(RESERVED_SETTING, (
-                f"setting {name!r} is every task's own (the screen between trials, a console "
-                f"setting on every task), and structure {where[0]!r} declares it; a task chooses "
-                f"what the screen shows between trials by Trial.between, and declares no setting "
-                f"of that name")))
+                f"setting {name!r} is every task's own ({what}), and structure {where[0]!r} "
+                f"declares it; {chosen}, and a task declares no setting of that name")))
         for group in task.groups:
             if name in group.settings:
                 findings.append(Finding(RESERVED_SETTING, (

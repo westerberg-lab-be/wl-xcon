@@ -20,6 +20,7 @@ from wl_xcon import eyecodes as _eyecodes
 from wl_xcon.codes import FIXATION_ACQUIRED, FIXATION_END
 from wl_xcon.eyecodes import SETTLE_S
 from wl_xcon.task import (
+    FIXATION_SETTLE,
     Action,
     After,
     Entered,
@@ -715,7 +716,12 @@ class _Loop:
         # fixation window, the hold guard on it in each state (`None` where a state holds none),
         # the `TARGET_POSITION` words of each action that puts the point up or moves it, and
         # whether the hold now running has been acquired (`FIXATION_ACQUIRED` strobed for it).
+        # **The settle is a console setting** (`task.FIXATION_SETTLE`, on every task that fixates;
+        # the PI's rule of 2026-11-07), read once here at the trial's values, so a frame compares
+        # two floats and a change takes effect at the next trial; where the values hold none, as a
+        # bare trial's do, its start, `SETTLE_S`.
         fixed = _eyecodes.fixation(trial) if fixation_codes else None
+        self.fix_settle = float(bound.get(FIXATION_SETTLE, SETTLE_S))
         self.fix_window: "str | None" = None if fixed is None else fixed.window
         self.fix_holds: "dict[str, Hold | None]" = {
             state.name: next((edge.guard for edge in state.go
@@ -865,10 +871,10 @@ class _Loop:
                         self.confirmed.append(Confirmed(since.patch, frame))
 
         # **`FIXATION_ACQUIRED`, once the hold on the fixation window has settled** (`eyecodes`):
-        # on the frame it has run `SETTLE_S`, counted as a `Hold` counts, if that frame is before
-        # the hold completes, so the window wl-xpreproc averages always spans a frame or more. A
-        # hold that lapses is acquired again once it has settled again; strobed before this
-        # frame's edges, so a completion on a later frame finds it acquired.
+        # on the frame it has run the settle (`fix_settle`), counted as a `Hold` counts, if that
+        # frame is before the hold completes, so the window wl-xpreproc averages always spans a
+        # frame or more. A hold that lapses is acquired again once it has settled again; strobed
+        # before this frame's edges, so a completion on a later frame finds it acquired.
         fix_hold = self.fix_hold
         if fix_hold is not None:
             since = holding[self.fix_window]
@@ -876,7 +882,7 @@ class _Loop:
                 self.fix_acquired = False
             elif not self.fix_acquired:
                 held = (frame - since + 1) * frame_period
-                if SETTLE_S <= held < _resolve(fix_hold.seconds, bound):
+                if self.fix_settle <= held < _resolve(fix_hold.seconds, bound):
                     self.effects.mark(FIXATION_ACQUIRED)
                     self.fix_acquired = True
 

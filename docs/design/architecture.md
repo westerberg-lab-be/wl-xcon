@@ -1286,7 +1286,8 @@ change and says it on the feed, the change going through), never at load. XC-343
   the trial loop strobes wl-preproc's `TARGET_POSITION` escape (`0x8004`, role 0 and the
   fixation point's x and y in hundredths of a degree, five words, unbroken) with each action
   that puts the fixation point up or moves it, `FIXATION_ACQUIRED` (256) once a hold on its
-  window has run `eyecodes.SETTLE_S`, and `FIXATION_END` (257) as that hold completes, before
+  window has run the settle (`fixation_settle`, a console setting on every task that fixates,
+  starting at an unmeasured 50 ms), and `FIXATION_END` (257) as that hold completes, before
   the completing edge's own actions; never `FIXATION_END` on a break. **The framework's, for
   every task**: `eyecodes` finds the fixation window from the trial's structure (the first
   `Entered` or `Hold` reached from its start, on a `Window` that scores a stimulus) and

@@ -124,10 +124,14 @@ FIXATION_STARTS = {
     "fix_luminance": 40.0, "target_luminance": 40.0,
     # Every task's own (the screen between trials, DISP-35): the background, its gray black.
     "between_trials": "background", "between_trials_gray": 0.0,
+    # And, on a task that fixates, the settle before FIXATION_ACQUIRED (EYE-31), from its start.
+    "fixation_settle": 0.05,
 }
 #: Every task's own settings' starts on a task that declares nothing of them (DISP-35), which a run
-#: layers under what it was given as it does any task's starts.
-EVERY_STARTS = {"between_trials": "background", "between_trials_gray": 0.0}
+#: layers under what it was given as it does any task's starts; the settle before
+#: FIXATION_ACQUIRED among them, since `fixation_detection` fixates (EYE-31).
+EVERY_STARTS = {"between_trials": "background", "between_trials_gray": 0.0,
+                "fixation_settle": 0.05}
 
 
 def _bounds(daily_fluid: float = 250.0, **over: float) -> Bounds:

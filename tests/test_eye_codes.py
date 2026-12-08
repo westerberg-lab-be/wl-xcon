@@ -17,13 +17,18 @@ from pathlib import Path
 
 import pytest
 
-from wl_xcon import codes, encode
+import json
+
+from wl_xcon import check, codes, encode
+from wl_xcon.actor import Box
+from wl_xcon.cli import _load_task
 from wl_xcon.eyecodes import SETTLE_S, fixation
 from wl_xcon.dio import Simulated as Card
 from wl_xcon.geometry import polar_deg
 from wl_xcon.link import Simulated
 from wl_xcon.run import Scripted, run_trial
 from wl_xcon.task import (
+    FIXATION_SETTLE,
     REMEMBERED,
     After,
     Disc,
@@ -33,10 +38,12 @@ from wl_xcon.task import (
     Mark,
     On,
     Outcome,
+    Param,
     Polar,
     Show,
     State,
     Stimulus,
+    Task,
     Trial,
     Update,
     Window,
@@ -99,10 +106,12 @@ def _trial(hold_seconds: float = 0.1, *, exits: bool = True, extra=()) -> Trial:
     )
 
 
-def _ran(trial: Trial, inside, *, codes_on: bool = True) -> tuple[Outcome | None, list]:
+def _ran(trial: Trial, inside, *, codes_on: bool = True, values: dict | None = None
+         ) -> tuple[Outcome | None, list]:
     stamped = Stamped()
     result = run_trial(trial, Scripted({}, inside={f: "fix" for f in inside}), PERIOD,
-                       effects=stamped, each_frame=stamped.tick, fixation_codes=codes_on)
+                       values=values, effects=stamped, each_frame=stamped.tick,
+                       fixation_codes=codes_on)
     return result.outcome, stamped.log
 
 
@@ -197,6 +206,71 @@ def test_a_hold_on_another_window_is_no_fixation():
 
     assert result.outcome is Outcome.CORRECT
     assert _eye(stamped.log) == [(0, CENTER)]
+
+
+# --- the settle, a console setting --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("settle, acquired", [(0.08, 11), (0.0, 4), (0.03, 6)])
+def test_the_settle_is_read_at_the_trials_values(settle, acquired):
+    """The PI's rule of 2026-11-07: the settle is a setting, `task.FIXATION_SETTLE`, read at the
+    trial's values. The hold counts from frame 4, so it has run `settle` on the frame named."""
+    outcome, log = _ran(_trial(), range(3, 40), values={FIXATION_SETTLE: settle})
+
+    assert outcome is Outcome.CORRECT
+    assert _eye(log) == [(0, CENTER), (acquired, ACQUIRED), (13, END)]
+
+
+def test_a_settle_as_long_as_the_hold_gives_no_window():
+    outcome, log = _ran(_trial(), range(3, 40), values={FIXATION_SETTLE: 0.1})
+
+    assert outcome is Outcome.CORRECT
+    assert _eye(log) == [(0, CENTER)]
+
+
+def test_the_settle_is_a_console_setting_on_every_task_that_fixates():
+    """Every task with a fixation window carries it, after its own settings, starting at
+    `SETTLE_S` and labeled an engineering default; a task without one does not; and no task may
+    declare it (`check`'s `reserved-setting`)."""
+    task = _load_task(Path("tasks/fixation_detection.py"))
+    settle = {param.name: param for param in task.params}[FIXATION_SETTLE]
+    assert (settle.unit, settle.low, settle.high, settle.start, settle.live) == (
+        "s", 0.0, None, SETTLE_S, True)
+    assert "engineering default" in settle.help and settle.label
+    assert FIXATION_SETTLE not in {param.name for param in task.trial.params}
+
+    looks = Trial(start="wait", states=[State("wait", go=[On(After(0.1), Outcome.CORRECT)])])
+    assert FIXATION_SETTLE not in {param.name for param in Task({"t": looks}, "t").params}
+
+    declared = Task({"t": dataclasses.replace(
+        _trial(), params=[Param(FIXATION_SETTLE, unit="s", low=0.0, start=0.1)])}, "t")
+    found = [f for f in check._every_tasks_faults(declared) if f.code == "reserved-setting"]
+    assert len(found) == 1 and "FIXATION_ACQUIRED" in found[0].detail and found[0].blocking
+    assert {param.name: param for param in declared.params}[FIXATION_SETTLE].start == 0.1, (
+        "its own declaration stands, and is refused")
+
+
+def test_the_settle_is_set_live_and_recorded_as_set(tmp_path):
+    """A console's change of it, as of any timing: recorded as a change, carried by every trial
+    row, and run -- at 0.3 s, `fixation_detection`'s whole `fix_hold`, no hold is ever acquired."""
+    session = _sessions.session(tmp_path)
+    session.spec.task, session.spec.values, session.spec.trials = (
+        "tasks/fixation_detection.py", {}, 12)
+    session.wall_clock = lambda: _sessions.WALL + session.now()
+    session.left_cage(at=_sessions.WALL)
+    session.set(FIXATION_SETTLE, 0.3, by=Box("console"))
+    session.run()
+
+    words = list(session.card.codes)
+    assert words.count(4097) >= 5, "holds completed"
+    assert words.count(ACQUIRED) == words.count(END) == 0
+    start = json.loads((session.directory / "runs.jsonl").read_text().splitlines()[0])
+    assert start["resolved"][FIXATION_SETTLE] == SETTLE_S, "the run starts at the start"
+    rows = [json.loads(line) for line in
+            (session.directory / "trials.jsonl").read_text().splitlines()]
+    assert rows and all(row["params"][FIXATION_SETTLE] == 0.3 for row in rows)
+    changes = (session.directory / "parameter_changes.jsonl").read_text()
+    assert FIXATION_SETTLE in changes
 
 
 def test_which_window_is_the_fixation():

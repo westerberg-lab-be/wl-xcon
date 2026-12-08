@@ -42,14 +42,15 @@ the fixation point's place.
 
 **2.2 `FIXATION_ACQUIRED`: when the eye has settled.** "Settled", in the engine's terms: **a hold on
 the fixation window, in a state that holds it (`Hold(fix, ...)` among its edges), has run
-`eyecodes.SETTLE_S` (0.05 s), counted exactly as the loop counts a `Hold`** -- the frame gaze is first
-inside in that state counts, `(frame - since + 1) * frame_period >= SETTLE_S` -- **and that frame is
+the settle, the console setting `fixation_settle` (start `eyecodes.SETTLE_S`, 0.05 s), counted exactly
+as the loop counts a `Hold`** -- the frame gaze is first inside in that state counts,
+`(frame - since + 1) * frame_period >= settle` -- **and that frame is
 before the hold completes** (`held < hold seconds`). It is strobed on that frame, before the frame's
 edges are judged. So:
 
 - the window leaves out the landing: in every task here the hold is in the state an `Entered` on the
   fixation window leads to, so it counts from that state's first frame (entering a state clears every
-  hold), and a further 50 ms is dropped for the signal to settle; the dual-Purkinje signal rings at a
+  hold), and a further settle (50 ms at its start) is dropped for the signal to settle; the dual-Purkinje signal rings at a
   saccade's end [@ressmeyer2026openirisdpi, §4.1; @deubel1995fourth], and the mean is what
   wl-xpreproc takes;
 - the window always spans at least one frame, so no window has no rows;
@@ -58,11 +59,19 @@ edges are judged. So:
   right;
 - a hold during a blink or tracker-loss grace is frozen, as the loop freezes it, and is not
   re-acquired;
-- **a hold of `SETTLE_S` or less gives no window** (no 256, so no 257).
+- **a hold no longer than the settle gives no window** (no 256, so no 257).
 
-**`SETTLE_S` is an engineering default and unmeasured** (decisions.md EYE-31). No source in the
-library gives how long the DPI signal rings; the bench's eye loop (V3, XC-072) is where it is to be
-measured (XC-633). Using the online saccade detector's stop instead was considered and not taken: it
+**The settle is a console setting** (`task.FIXATION_SETTLE`, "Settle before fixation code"), by the
+PI's rule of 2026-11-07 that every number is a console setting. No task declares it: like the screen
+between trials (DISP-35) it is one of every task's own settings (`task.EVERY_TASKS`), added by the
+framework to `Task.params` of every task whose structures have a fixation window
+(`fixation_settle_setting`), and a task declaring it is refused at load (`reserved-setting`). So a
+person changes it live as any timing (seconds, 0 or more, steps of 10 ms), each trial row records it
+in `params`, a change is in `parameter_changes.jsonl`, and the loop reads it once a trial, at the
+trial's values, into a float a frame compares (`_Loop.fix_settle`); a bare trial with no value for it
+runs at its start. **Its 50 ms start is an engineering default and unmeasured** (decisions.md EYE-31),
+and its help text says so. No source in the library gives how long the DPI signal rings; the bench's
+eye loop (V3, XC-072) is where the start is to be measured (XC-633). Using the online saccade detector's stop instead was considered and not taken: it
 would add a method to every `World` (the gaze world, the pointer, the scripted and quiet worlds, the
 display's pacing wrapper), and the detector's stop is itself judged on the ringing signal.
 
@@ -117,12 +126,12 @@ calibration block: no task code is allocated). Its provisional `CALIBRATION_STAR
 ## 3. Hot path
 
 Per frame, only where the current state holds the fixation window: one dict read of the hold's
-start, a multiply and two compares, and a bool store; the hold's seconds resolved as the `Hold`
+start, a multiply and two compares (the settle a float read once a trial), and a bool store; the hold's seconds resolved as the `Hold`
 guard already resolves them (`_resolve`, no allocation). Strobing a code is `effects.mark(int)`: in a
 session `Timed.emit`, already measured (lab-time Task 7) and unchanged. The `TARGET_POSITION` words
 are built between trials and found by identity in `_emit`'s walk, so an edge builds nothing for them.
 No logging. The word log's capacity (`longest_trial_frames + 256` a flush interval) holds a trial's
-seven words plus at most one 256 a `SETTLE_S` of frames.
+seven words plus at most one 256 a settle of frames.
 
 ## 4. Welfare
 
@@ -136,13 +145,17 @@ was; reward delivery, its amounts, the out-of-cage clock and stimulation are unt
   stream decoded by wl-preproc's own `decode_stream` and walked by a transcription of
   `EyeCalibration.make`'s stream pass: one window per completed fixation hold, none per break, each
   paired with a role-0 target at (0, 0) strobed before its 256, the window inside its trial and
-  lasting at least `SETTLE_S`;
+  lasting at least the settle;
 - the same through `tasks/calibration.py` with targets off center: each window pairs with its own
   trial's target, in degrees;
-- the loop's frames: 256 on the frame the hold has run `SETTLE_S`; 257 on its completion and before
-  the edge's marks; no 257 on a break; re-acquired after a lapse; none for a hold of `SETTLE_S` or
-  less; none for a trial with no fixation window; a `Polar` point's words are `polar_deg`'s; a moving
+- the loop's frames: 256 on the frame the hold has run the settle, its start or the trial's value
+  of it; 257 on its completion and before the edge's marks; no 257 on a break; re-acquired after a
+  lapse; none for a hold no longer than the settle; none for a trial with no fixation window; a `Polar` point's words are `polar_deg`'s; a moving
   `Update` strobes again and a look-only one does not;
+- the settle a console setting: on every task that fixates and no other, starting at `SETTLE_S`,
+  its help saying it is an engineering default, refused where a task declares it; and in a session,
+  set live from the console, recorded in every trial row and in the changes file, and run (at
+  `fixation_detection`'s whole `fix_hold`, no hold acquired);
 - the framing against their `encode_payload`, and the mirrors (256, 257, `0x8004`, role 0, the DVA
   scale and offset) against their values.
 

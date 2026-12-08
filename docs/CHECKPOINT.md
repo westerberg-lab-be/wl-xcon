@@ -100,7 +100,8 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
   - **`eye-codes`** (2026-12-08, the PI's "Yes, build it next"; off `ab623dd3`; design
     `docs/superpowers/specs/2026-12-08-eye-calibration-codes-design.md`): the trial loop strobes, for every
     task, wl-preproc's `TARGET_POSITION` (role 0, the fixation point's place), `FIXATION_ACQUIRED` (256) once a
-    fixation hold has run `eyecodes.SETTLE_S` (50 ms, unmeasured: XC-633) and `FIXATION_END` (257) as it
+    fixation hold has run the settle, a console setting on every task that fixates (`fixation_settle`, from 50 ms,
+    unmeasured: XC-633), and `FIXATION_END` (257) as it
     completes, so wl-xpreproc can calibrate a session's eye from the stream. No welfare item changes; no
     wl-xtasks branch. Open with the PI: a calibration epoch or block (what the animal sees), and whether
     sessions write an online map.

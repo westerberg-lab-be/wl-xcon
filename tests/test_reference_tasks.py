@@ -392,6 +392,8 @@ def test_the_fixation_task_starts_from_the_values_the_console_mockup_shows():
         "target_appearance": None, "fix_luminance": 40.0, "target_luminance": 40.0,
         # Every task's own (the screen between trials, DISP-35): the background, its gray black.
         "between_trials": "background", "between_trials_gray": 0.0,
+    # And, on a task that fixates, the settle before FIXATION_ACQUIRED (EYE-31), from its start.
+        "fixation_settle": 0.05,
     }
     for param in params:
         if param.start is not None:
