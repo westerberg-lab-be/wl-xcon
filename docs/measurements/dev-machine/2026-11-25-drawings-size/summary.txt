@@ -1,0 +1,31 @@
+the drawings description's size, and what it adds to the pop-out's telemetry frame
+not a rig measurement; this machine's CPU on one simulator frame
+
+Call 2's rule: every-frame if, in both setups, both limits hold; else key-and-fetch
+limit 1 (an engineering default): description at most 64 KiB = 65536 bytes
+limit 2 (an engineering default): adds at most 1 ms to the 99th percentile of encode + decode of the frame
+repeats per setup and variant: 200
+
+setup | description (bytes) | frame without (bytes) | frame with (bytes) | p99 without (s) | p99 with (s) | added (s) | size | time
+direct | 14968 | 31945 | 46912 | 0.000520 | 0.000642 | 0.000122 | within | within
+stereoscope | 15563 | 31958 | 47520 | 0.000605 | 0.000700 | 0.000095 | within | within
+
+verdict: every-frame
+
+drawings.describe, at a run's first boundary (before trial 0): describe | setup | median (s) | p99 (s) | max (s)
+describe | direct | 0.001567 | 0.001935 | 0.002287
+describe | stereoscope | 0.001608 | 0.002072 | 0.002334
+
+machine: macOS-27.2.1-arm64-arm-64bit-Mach-O, arm64, 14 CPUs, Python 3.13.9
+load average before: 3.82, 4.40, 12.36
+load average after: 3.76, 4.38, 12.31
+started: 2026-11-25T19:48:51+01:00
+finished: 2026-11-25T19:48:53+01:00
+commit: 9e2f3d927d2588c36215579f0d96e4ffc05a482a
+xtasks commit: 3de82c2a2e9036fd9fa6a6909390917b02042a62
+git status --porcelain:
+M tests/test_measure_draft_check.py
+ M tools/measure_draft_check.py
+?? docs/measurements/dev-machine/2026-11-25-draft-check/
+script sha256: 92e3ebe550fd6417fcd827b3db864cce697964cbd7b65e4552eeca1c474fdc10
+command: python3 tools/measure_drawings_size.py --out docs/measurements/dev-machine/2026-11-25-drawings-size

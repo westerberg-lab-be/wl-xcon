@@ -220,6 +220,7 @@ DEFAULTS = {
         "among": {"class": "Disc", "fields": {}},
         "phase": 0.0,
         "found_by": "look",
+        "place": None,
     },
     "Background": {},
     "Balanced": {"blocks": None},

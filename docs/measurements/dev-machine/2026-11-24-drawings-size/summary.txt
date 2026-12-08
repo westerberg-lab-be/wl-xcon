@@ -1,0 +1,26 @@
+the drawings description's size, and what it adds to the pop-out's telemetry frame
+not a rig measurement; this machine's CPU on one simulator frame
+
+Call 2's rule: every-frame if, in both setups, both limits hold; else key-and-fetch
+limit 1 (an engineering default): description at most 64 KiB = 65536 bytes
+limit 2 (an engineering default): adds at most 1 ms to the 99th percentile of encode + decode of the frame
+repeats per setup and variant: 200
+
+setup | description (bytes) | frame without (bytes) | frame with (bytes) | p99 without (s) | p99 with (s) | added (s) | size | time
+direct | 14941 | 31935 | 46885 | 0.000682 | 0.000845 | 0.000163 | within | within
+stereoscope | 15536 | 31948 | 47493 | 0.000522 | 0.000661 | 0.000140 | within | within
+
+verdict: every-frame
+
+machine: macOS-27.2.1-arm64-arm-64bit-Mach-O, arm64, 14 CPUs, Python 3.13.9
+load average before: 3.36, 12.76, 20.20
+load average after: 3.36, 12.76, 20.20
+started: 2026-11-24T22:50:45+01:00
+finished: 2026-11-24T22:50:46+01:00
+commit: beaa3eeb6e66d90b59d366ee966b75f9baf380cd
+xtasks commit: 3de82c2a2e9036fd9fa6a6909390917b02042a62
+git status --porcelain:
+?? tests/test_measure_drawings_size.py
+?? tools/measure_drawings_size.py
+script sha256: 91dcff3277d12eb203d8f4f5781abaca843a3a9c10c7f9bb404b810f07f3580a
+command: python3 tools/measure_drawings_size.py --out docs/measurements/dev-machine/2026-11-24-drawings-size

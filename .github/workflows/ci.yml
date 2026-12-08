@@ -95,6 +95,20 @@ concurrency:
 # `GITHUB_TOKEN` checks it out with no `token:` (failure 3 above was a private
 # repository's `Not Found`).
 #
+# **Which wl-xtasks, since 2026-12-03: the branch named like ours, else its main.** A
+# wl-xcon branch can need a wl-xtasks change that is not on wl-xtasks' main yet (the
+# setting drawings needed `drawings-revision`'s), so each job that checks it out first
+# resolves a SHA in a step `id: xtasks`, the same script in every job: the branch under
+# test is `github.head_ref || github.ref_name` (a pull request's source branch, else the
+# pushed or dispatched branch; on `schedule`, the default branch), passed in through
+# `env:` and never pasted into the script, since a branch name is text anyone opening a
+# pull request chooses. `git ls-remote --exit-code` asks wl-xtasks for
+# `refs/heads/<that name>`: found, its SHA is used; "no matching refs" (exit 2, per
+# git-ls-remote(1), read 2026-12-03) falls back to `refs/heads/main`; any other failure
+# fails the step, so a network error never quietly tests main in a branch's place. The
+# step prints which it used. A run on our `main` therefore reads wl-xtasks' `main`, as
+# before. The nightly's plan resolves once and every shard checks out that one SHA.
+#
 # Every job installs `console` (pyzmq, msgpack) as well as `dev,contract` -- on
 # every Python `test` runs, and on the single Python (3.13) the mutation jobs pin.
 # Added 2026-09-19 with the console link, and the reason is the same one that makes
@@ -144,11 +158,40 @@ jobs:
         with:
           repository: westerberg-lab-be/wl-xpreproc
           path: wl-preproc
-      - name: Check out wl-xtasks's main inside the workspace
+      - name: Resolve wl-xtasks's ref (the branch named like ours, else main)
+        id: xtasks
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          url=https://github.com/westerberg-lab-be/wl-xtasks.git
+          branch_sha() {
+            local out rc=0
+            out="$(git ls-remote --exit-code "$url" "refs/heads/$1")" || rc=$?
+            if [ "$rc" = 2 ]; then return 0; fi
+            if [ "$rc" != 0 ]; then
+              echo "::error::git ls-remote failed (exit $rc) asking wl-xtasks for refs/heads/$1" >&2
+              return 1
+            fi
+            printf '%s\n' "$out" | awk -v ref="refs/heads/$1" '$2 == ref { print $1 }'
+          }
+          sha="$(branch_sha "$BRANCH")"
+          if [ -n "$sha" ]; then
+            used="branch '$BRANCH', named like this wl-xcon branch"
+          else
+            sha="$(branch_sha main)"
+            used="main, as it has no branch named '$BRANCH'"
+          fi
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::git ls-remote gave '$sha' for wl-xtasks, not a 40-hex SHA; refusing to test against a guess"
+            exit 1
+          fi
+          echo "wl-xtasks: $sha, its $used"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Check out wl-xtasks at the resolved ref inside the workspace
         uses: actions/checkout@v7
         with:
           repository: westerberg-lab-be/wl-xtasks
-          ref: main
+          ref: ${{ steps.xtasks.outputs.sha }}
           path: wl-xtasks
       - name: Install wl-sync at wl-preproc's own pin
         # wl-preproc's contract readers import wl_sync at module level (since
@@ -292,11 +335,40 @@ jobs:
         with:
           repository: westerberg-lab-be/wl-xpreproc
           path: wl-preproc
-      - name: Check out wl-xtasks's main inside the workspace
+      - name: Resolve wl-xtasks's ref (the branch named like ours, else main)
+        id: xtasks
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          url=https://github.com/westerberg-lab-be/wl-xtasks.git
+          branch_sha() {
+            local out rc=0
+            out="$(git ls-remote --exit-code "$url" "refs/heads/$1")" || rc=$?
+            if [ "$rc" = 2 ]; then return 0; fi
+            if [ "$rc" != 0 ]; then
+              echo "::error::git ls-remote failed (exit $rc) asking wl-xtasks for refs/heads/$1" >&2
+              return 1
+            fi
+            printf '%s\n' "$out" | awk -v ref="refs/heads/$1" '$2 == ref { print $1 }'
+          }
+          sha="$(branch_sha "$BRANCH")"
+          if [ -n "$sha" ]; then
+            used="branch '$BRANCH', named like this wl-xcon branch"
+          else
+            sha="$(branch_sha main)"
+            used="main, as it has no branch named '$BRANCH'"
+          fi
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::git ls-remote gave '$sha' for wl-xtasks, not a 40-hex SHA; refusing to test against a guess"
+            exit 1
+          fi
+          echo "wl-xtasks: $sha, its $used"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+      - name: Check out wl-xtasks at the resolved ref inside the workspace
         uses: actions/checkout@v7
         with:
           repository: westerberg-lab-be/wl-xtasks
-          ref: main
+          ref: ${{ steps.xtasks.outputs.sha }}
           path: wl-xtasks
       - name: Install wl-sync at wl-preproc's own pin
         # wl-preproc's contract readers import wl_sync at module level (since
@@ -404,11 +476,14 @@ jobs:
     # **The pins.** Each shard used to check out wl-preproc's and wl-xtasks' `main` as it
     # stood when that shard started. Under the cap of 8 the last of the 36 starts hours
     # after the first, so one run could sweep against several neighbor trees, and a
-    # pass would name none of them. `pins` reads both heads once, with `git ls-remote`
-    # (both repositories are public, so it needs no token: see the checkout notes at
-    # the top; Git is on `ubuntu-latest`, Ubuntu 24.04, per actions/runner-images'
-    # readme, read 2026-11-21), and refuses anything that is not 40 hex characters --
-    # an empty answer, two lines, an error page -- so no shard checks out a guess. Every
+    # pass would name none of them. So both are read once, with `git ls-remote` (both
+    # repositories are public, so it needs no token: see the checkout notes at the top;
+    # Git is on `ubuntu-latest`, Ubuntu 24.04, per actions/runner-images' readme, read
+    # 2026-11-21): wl-xtasks by the `xtasks` step every job that checks it out runs (its
+    # branch named like ours, else its main; on `schedule`, our `main`, so its main;
+    # 2026-12-03), wl-preproc's `main` by `pins`, which takes the first's SHA and refuses
+    # either if it is not 40 hex characters -- an empty answer, two lines, an error page --
+    # so no shard checks out a guess. Every
     # shard then checks out those exact SHAs (`actions/checkout@v7`'s `ref` is "the
     # branch, tag or SHA to checkout", its `action.yml`, read 2026-11-21). A failed
     # `pins` fails this job, and `mutation-full`, which needs it, is then skipped ("If a
@@ -457,23 +532,54 @@ jobs:
       hit: ${{ steps.passed.outputs.hit }}
       tree: ${{ steps.tree.outputs.tree }}
     steps:
+      - name: Resolve wl-xtasks's ref (the branch named like ours, else main)
+        id: xtasks
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+        run: |
+          url=https://github.com/westerberg-lab-be/wl-xtasks.git
+          branch_sha() {
+            local out rc=0
+            out="$(git ls-remote --exit-code "$url" "refs/heads/$1")" || rc=$?
+            if [ "$rc" = 2 ]; then return 0; fi
+            if [ "$rc" != 0 ]; then
+              echo "::error::git ls-remote failed (exit $rc) asking wl-xtasks for refs/heads/$1" >&2
+              return 1
+            fi
+            printf '%s\n' "$out" | awk -v ref="refs/heads/$1" '$2 == ref { print $1 }'
+          }
+          sha="$(branch_sha "$BRANCH")"
+          if [ -n "$sha" ]; then
+            used="branch '$BRANCH', named like this wl-xcon branch"
+          else
+            sha="$(branch_sha main)"
+            used="main, as it has no branch named '$BRANCH'"
+          fi
+          if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::git ls-remote gave '$sha' for wl-xtasks, not a 40-hex SHA; refusing to test against a guess"
+            exit 1
+          fi
+          echo "wl-xtasks: $sha, its $used"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
       - name: Name this run's tree
         id: tree
         run: echo "tree=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_OUTPUT"
-      - name: Pin wl-preproc's and wl-xtasks' heads for every shard
+      - name: Pin wl-xpreproc's main and the resolved wl-xtasks for every shard
         id: pins
+        env:
+          XTASKS: ${{ steps.xtasks.outputs.sha }}
         run: |
           preproc="$(git ls-remote https://github.com/westerberg-lab-be/wl-xpreproc.git refs/heads/main | cut -f1)"
-          xtasks="$(git ls-remote https://github.com/westerberg-lab-be/wl-xtasks.git refs/heads/main | cut -f1)"
+          xtasks="$XTASKS"
           for sha in "$preproc" "$xtasks"; do
             if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "::error::git ls-remote gave '$sha' for a neighbor's main, not a 40-hex SHA; refusing to sweep against a guess"
+              echo "::error::'$sha' is not a 40-hex SHA for a neighbor; refusing to sweep against a guess"
               exit 1
             fi
           done
           echo "wl-preproc main: $preproc"
-          echo "wl-xtasks main: $xtasks"
+          echo "wl-xtasks, every shard: $xtasks"
           {
             echo "preproc=$preproc"
             echo "xtasks=$xtasks"
@@ -696,13 +802,20 @@ jobs:
     # (1.53 + its mutants' map-runs) times its map's seconds, the 1.53 being its map and
     # its restored suite: within about 2% for every job of both sweeps that ran to its end
     # (their job times are kept beside the weights). Each function now
-    # weighs what its mutant took in those two sweeps' logs (`SWEEP_WEIGHTS` in
+    # weighs what its mutant took in a full sweep's logs (`SWEEP_WEIGHTS` in
     # `tools/mutation_gate.py`, written by `tools/sweep_weights.py`), and the same
-    # contiguous order is cut at equal weight: 2.53-3.05 map-runs a shard, 6 to 130
-    # functions, the heaviest predicted at 3.2 h on the slowest runner seen. Every
-    # by-time shard builds its map, whatever its count. The cut prints its own
-    # map-runs, so each nightly measures the prediction; a shard that strays far from it
-    # is the sign to weigh again from a newer sweep.
+    # contiguous order is cut at equal weight. Every by-time shard built its map, whatever
+    # its count, until the run's one map (below). The cut prints its own map-runs, so each nightly measures the
+    # prediction; a shard that strays far from it is the sign to weigh again.
+    #
+    # **Weighed again 2026-12-06**, from sweep 47513514864 (`drawings`), whose shard 15
+    # hit six hours as the sweep before it had: the first weights had never timed
+    # `drawings` and weighed its 51 functions at the median of every weight, 0.0086
+    # map-runs each, where those reached took 0.11-0.68. The 59 functions that shard never
+    # timed are estimated (`estimates.json` beside the weights; its README gives the rule).
+    # The cut: 2.49-3.14 map-runs a shard, 7 to 171 functions, the heaviest predicted at
+    # 3.69 h on the slowest runner seen (a 2813 s map). `tests/test_mutation_gate.py`
+    # holds that prediction under 4 h, which 36 shards meet and 24 would not (4.61 h).
     #
     # **Run unless the plan found a pass** (`nightly-plan`): on `schedule` a night whose
     # three SHAs already passed is skipped; on `workflow_dispatch` there is no lookup,

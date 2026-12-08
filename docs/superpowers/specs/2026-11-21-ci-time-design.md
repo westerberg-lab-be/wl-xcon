@@ -394,5 +394,5 @@ it.
 **Calls made without asking.** The map is kept in the Actions cache, not as an artifact, so one mechanism serves
 the run's shards and later pushes. A shard takes its run's map as its baseline. A push always runs its own. A failed
 map build fails the run (its shards are skipped), as a failed map build failed every shard before. The by-time
-weights can no longer be refreshed from shard logs that build no map (XC-628). A test file's change is pinned to
+weights can no longer be refreshed from shard logs that build no map (XC-629). A test file's change is pinned to
 the tests it touched through the reused map, and a change it cannot pin takes the whole module, as before.

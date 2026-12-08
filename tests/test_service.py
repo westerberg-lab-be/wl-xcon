@@ -1807,6 +1807,33 @@ def _narrow(service) -> str:
     return "narrow.py"
 
 
+@pytest.mark.parametrize(("view", "eyes"), [("direct", ["both"]),
+                                           ("stereoscope", ["left", "right"])])
+def test_a_service_runs_frames_draw_this_rigs_panel(tmp_path, view, eyes):
+    """**The setting drawings' description, the path whole** (the setting drawings plan's Task 6):
+    `Service._build` gives the session this rig's viewports (`viewport.viewports` of the rig file
+    and the setup's geometry), so a run's frames carry a description whose screen is this rig's
+    panel, each eye's through the stereoscope -- not the empty screen of a spec built in code."""
+    from wl_xcon.viewport import viewports
+
+    service = _service(tmp_path)
+    task = TASK if view == "direct" else _narrow(service)
+    _step(service, _open(view=view))
+    _step(service, CheckRun(by=BY, task=task, values=dict(VALUES)))
+    _step(service, _start(task=task))
+
+    session = service.session
+    assert session.spec.viewports == viewports(RIG, session.spec.geometry)
+    described = [frame.drawings for frame in service.link.published
+                 if isinstance(frame, Telemetry) and frame.run_index == 0
+                 and frame.drawings is not None]
+    assert described, "no frame of the run carried its description"
+    shown = described[-1]["screen"]["viewports"]
+    assert [vp["eye"] for vp in shown] == eyes
+    assert [vp["distance_cm"] for vp in shown] == [
+        vp.distance_cm for vp in session.spec.viewports]
+
+
 @pytest.mark.parametrize(("settings", "code"), [
     (None, "nominal half-IPD"),
     ("SubjectSettings(subject='B', half_ipd_cm=1.7)", "another animal's settings"),
