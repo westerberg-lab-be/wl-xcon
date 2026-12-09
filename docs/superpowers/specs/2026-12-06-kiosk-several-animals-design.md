@@ -282,6 +282,16 @@ The PI's case reads in A's record as a gap with "B: 5 trials".
 
 **After a crash.** Every lane's files are complete to the last written row, because they are written live. A kiosk session writes no departure row, so `stranded.find` does not find it. The open-without-close rule (§5.6) is its signal.
 
+**When an animal's `doses.jsonl` cannot be written** (the PI, 2026-12-09, asked in the UI: "Warn loudly, keep going (Recommended)"):
+- Trials and water go on for every animal. The file is a copy of rows the session log holds, so stopping protects no record and would cut the animals' water.
+- Staff get a console warning naming the animal and the file, and the session log a `fault` row; once a write succeeds again, a `fault_cleared` row.
+- The rows are kept and written at the next boundary that can, in order; other animals' rows are written past them.
+- A restart rebuilds the file from the session log, and never comes back held over it. An End is never refused over it; it says which animal's file it leaves behind.
+- A failed write of `session.jsonl` itself still stops trials, as before: it is the record a restart rebuilds from.
+- A lane's own `trials.jsonl` is not a copy, and is outside this rule: a trial line that cannot be written still ends that lane's run, other animals going on.
+
+**A dose charged is a dose recorded** (the Task 15 review, I1): the ledger charges a dose before the pump runs, so a pump that raises leaves it charged, and its `charged` row is written all the same, at the trial's end or, for a manual press, at once or at the next boundary that can.
+
 ### 5.8 The console and wl.works
 
 **The console page in kiosk mode**

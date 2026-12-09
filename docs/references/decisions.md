@@ -987,6 +987,11 @@ entry has its three lines, that every link names a file that exists, and that ev
 - **Where:** [S8 §4](../superpowers/specs/2026-08-31-S8-session-management-design.md#4-the-bounded-config) (the table, "Session", and its dated note).
 - **Basis:** PI decision. The only numeric break rule found is American: restraint longer than 12 h must include a daily opportunity of at least one continuous hour unrestrained, "unless continuous restraint is justified for scientific reasons and approved by the IACUC" [@nrc2003guidelines] (ch. 3, p. 49, citing AWR 3.81(d)), which cannot arise under an eight-hour out-of-cage limit. The EU Directive, the Belgian decree and the NC3Rs chair-training page give no break rule; nothing found requires breaks.
 
+### WEL-26 — An animal's own water file at the kiosk that cannot be written stops nothing: trials and water go on for every animal, staff are warned by name, and the file is rebuilt from the session log
+- **Decided:** 2026-12-09, the PI, asked in the UI on the kiosk plan's Task 15 review (I2): "If the kiosk can still write its main session log but not one monkey's own water file, should it keep giving trials (and water) and alert staff, or stop all trials until fixed?" — "Warn loudly, keep going (Recommended)".
+- **Where:** [the kiosk design §5.7](../superpowers/specs/2026-12-06-kiosk-several-animals-design.md#57-the-record); [`wl_xcon/kiosk.py`](../../wl_xcon/kiosk.py) (`Kiosk._flush_doses`, `Kiosk._mend_doses`, `Kiosk.end`); [`tests/test_kiosk_water.py`](../../tests/test_kiosk_water.py).
+- **Basis:** PI decision; no published source. The file is a copy of rows the session log holds, so stopping would protect no record and would cut earned water during unattended stretches; the PI's rule of 2026-10-11 is warnings over refusals. A failed write of the session log itself still stops trials, an engineering default kept from the plan's Task 12, since it is what a restart rebuilds the ledger from.
+
 ## Task design and psychophysics
 
 ### TSK-01 — The experimental program: mostly saccadic choice, sometimes joystick or touch, sometimes passive fixation; gaze-contingent changes; free viewing and discrete trials; working-memory delays; microstimulation; auditory stimuli and feedback; v1 is the training ladder plus a first 2D monocular recording task

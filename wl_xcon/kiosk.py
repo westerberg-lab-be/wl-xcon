@@ -630,7 +630,24 @@ class _Charged:
         kiosk = self.kiosk
         bound = kiosk.bound
         binding = bound if bound is not None and bound.animal == self.animal else None
-        ml = kiosk.charge(binding, ref)
+        before = kiosk._issued_doses
+        # The wall as the charge is asked (`Kiosk.charge` reads the same wall next), the instant a
+        # dose the pump failed on is kept with, since its `Welfare` keeps none then.
+        asked = kiosk.wall()
+        try:
+            ml = kiosk.charge(binding, ref)
+        except BaseException:
+            # **A dose the ledger charged is kept whatever the pump did** (the Task 15 review, I1):
+            # `Welfare.deliver_doses` charges before the pump runs, so a pump that raises leaves the
+            # dose charged, and its `charged` row is written at the trial's end as any other's --
+            # never a dose the ledger counts and the record holds no volume for.
+            dose = kiosk._issued_doses
+            if dose != before and dose in kiosk.ledger.pending():
+                value = kiosk.lanes[binding.animal].session.welfare.bounds.ceilings[ref].value
+                kiosk._charges.keep(dose, binding, value,
+                                    _welfare.dose_ml(value, kiosk.calibration.ml_per_dose), asked,
+                                    kiosk._owed.get(dose, _NO_OWED)[1])
+            raise
         # **The dose, kept for the session log** (`Kiosk._charged`; the plan's Task 12), once
         # charged and given, so a restart before its drinker is known credits it to its earner: in a
         # slot made before the trial (`_Charges`), this being a frame, and written at the trial's
@@ -703,7 +720,9 @@ class _NoLane(Exception):
 class SessionLog:
     """**A kiosk session's log**, `<sid>/kiosk/session.jsonl` (§5.7): one JSON row a line, each its
     `kind` (one of `KINDS`), its wall instant `at` with `at_local` beside it, and its fields as
-    given, appended as it happens, on a line of its own, and never rewritten."""
+    given, appended as it happens, on a line of its own, and never rewritten. A row a boundary writes
+    for something earlier keeps that thing's instant: a `charged` row's `at` is its charge's, written
+    at its trial's end or a later boundary (`_Charges`), and a kept row's the instant it was kept."""
 
     def __init__(self, directory: Path) -> None:
         self.directory = Path(directory)
@@ -800,6 +819,9 @@ class Kiosk:
         self._doses_owed: list[tuple[str, str, dict]] = []
         self._dose_records: dict[str, SessionRecord] = {}
         self._dose_unfiled: set[str] = set()
+        #: Animals whose own water record could not be written, warned once until it can be
+        #: (`_flush_doses`; the PI, 2026-12-09).
+        self._dose_failing: set[str] = set()
         #: **The pump's commanded mL per lab day** (`reconciliation`; the plan's Task 15), from the
         #: `charged` rows written, every lane's and every manual reward's; and the delivered line's
         #: figure for a day, when one is given (`reconcile`; read from nowhere yet, XC-384).
@@ -853,6 +875,7 @@ class Kiosk:
         #: (`_flush_numbered`), as its `charged` rows are, so the session log is written at no frame
         #: of a trial (the PI, 2026-12-07).
         self._numbered_owed: list[tuple] = []
+        self._rows_owed: list[tuple[str, float, dict]] = []
         #: **This process's number in the kiosk's `words.jsonl` and `clock.jsonl`** (lab-time spec
         #: §3.2; the plan's Call 1 and Task 14), `None` before `open` or `resume` gives it; the
         #: instant of its last clock row; and whether a failed write of either has been warned, so
@@ -1418,13 +1441,19 @@ class Kiosk:
         return wire
 
     def _flush_numbered(self) -> None:
-        """The `numbered` rows kept (`_wire_number`), each written once; a write that fails keeps
-        it and the rest for the next boundary, and raises."""
+        """The `numbered` rows kept (`_wire_number`), then any other row a failed write kept (a
+        manual reward's, `manual_reward`), each written once; a write that fails keeps it and the
+        rest for the next boundary, and raises."""
         owed = self._numbered_owed
         while owed:
             at, animal, level, own, wire = owed[0]
             self.log.row("numbered", at, animal=animal, level=level, own=own, wire=wire)
             owed.pop(0)
+        rows = self._rows_owed
+        while rows:
+            kind, at, fields = rows[0]
+            self.log.row(kind, at, **fields)
+            rows.pop(0)
 
     def step(self) -> None:
         """**One trial boundary, and at most one trial** (the module docstring; the plan's Task 10):
@@ -1442,7 +1471,8 @@ class Kiosk:
             # Held after a restart (`resume`): no boundary, so no lane and no trial.
             return
         # A trial's `charged` and `numbered` rows that a failed write left kept (`_Charges.flush`,
-        # `_flush_numbered`), and each animal's dose rows (`_flush_doses`), written first.
+        # `_flush_numbered`), and each animal's dose rows (`_flush_doses`), written first: the
+        # session log's raising, an animal's own record's warned and passed (the PI, 2026-12-09).
         self._charges.flush(self)
         self._flush_numbered()
         self._flush_doses()
@@ -1871,10 +1901,36 @@ class Kiosk:
         at = self.wall()
         self._owed[dose] = (None, self._asserted())
         self._words.emit(code)
-        ml = self.ledger.give(dose, doses, calibration.ml_per_dose, at, self.pump, cap=cap)
-        self._charged(dose, None, doses, ml, at, self._owed.get(dose, _NO_OWED)[1])
-        self.log.row("manual_reward", at, by=_actor_map(by), dose=dose, doses=doses, ml=ml,
-                     cap=cap, cap_of=cap_of, seen=seen, event_code=code)
+        drinker = self._owed.get(dose, _NO_OWED)[1]
+        try:
+            ml = self.ledger.give(dose, doses, calibration.ml_per_dose, at, self.pump, cap=cap)
+        except BaseException:
+            # **A dose the ledger charged is kept whatever the pump did** (the Task 15 review, I1):
+            # `Ledger.give` charges before the pump runs, so a pump that raises leaves the dose
+            # charged, and its `charged` row is written now, or kept for the next boundary.
+            if dose in self.ledger.pending():
+                self._charges.keep(dose, None, doses, _welfare.dose_ml(doses, calibration.ml_per_dose),
+                                   at, drinker)
+                try:
+                    self._charges.flush(self)
+                except OSError:
+                    pass
+            raise
+        # **Its `charged` and `manual_reward` rows, kept for the next boundary if this write fails**
+        # (`_Charges`, `_flush_numbered`; the Task 15 review, I1), as a trial's are: the dose is
+        # given and counted, so the press is not refused, and staff are told the log is behind,
+        # whose next boundary that cannot write it stops trials as any failed log write does.
+        self._charges.keep(dose, None, doses, ml, at, drinker)
+        self._rows_owed.append(("manual_reward", at, {
+            "by": _actor_map(by), "dose": dose, "doses": doses, "ml": ml, "cap": cap,
+            "cap_of": cap_of, "seen": seen, "event_code": code}))
+        try:
+            self._charges.flush(self)
+            self._flush_numbered()
+        except OSError as failed:
+            self._warn(f"a manual reward in kiosk session {self.session_id} was given (dose {dose}, "
+                       f"{ml:g} mL), but its session log could not be written ({failed}): its "
+                       f"rows are kept and written at the next boundary that can")
         return ml
 
     def _asserted(self) -> tuple | None:
@@ -1995,19 +2051,66 @@ class Kiosk:
         """**Each animal's dose rows kept** (`_dose_row`), written in order, each once, into
         `<sid>/<animal>/xcon/doses.jsonl` (`record.SessionRecord.dose`), the folder made for an
         animal with no lane (the design §5.5: "A drinker with no lane ... still gets its received
-        rows, in its own folder under the session"). At a boundary only; a write that fails keeps
-        it and the rest for the next boundary, and raises."""
+        rows, in its own folder under the session"). At a boundary only.
+
+        **A file that cannot be written stops nothing** (the PI, 2026-12-09, asked in the UI: "Warn
+        loudly, keep going"; the Task 15 review, I2): the file is a copy of rows the session log
+        holds, rebuilt from it at a restart (`_mend_doses`), so trials and water go on for every
+        animal. Its rows, and every later one of that animal's, are kept for the next boundary;
+        other animals' rows are written past them; and staff are warned on the console, naming the
+        animal and the file, with a `fault` row, once until a write of that animal's succeeds again
+        (a `fault_cleared` row). A failed write of the session log itself still stops trials."""
         owed = self._doses_owed
-        while owed:
-            animal, kind, row = owed[0]
-            record = self._dose_records.get(animal)
-            if record is None:
-                directory = self.root / self.session_id / animal / XCON_DIRNAME
-                directory.mkdir(parents=True, exist_ok=True)
-                record = self._dose_records[animal] = SessionRecord(directory=directory,
-                                                                    subject=animal)
-            record.dose(kind, row)
-            owed.pop(0)
+        if not owed:
+            return
+        kept: list[tuple[str, str, dict]] = []
+        failed: dict[str, OSError] = {}
+        written: set[str] = set()
+        for entry in owed:
+            animal, kind, row = entry
+            if animal in failed:
+                kept.append(entry)
+                continue
+            try:
+                record = self._dose_records.get(animal)
+                if record is None:
+                    directory = self.root / self.session_id / animal / XCON_DIRNAME
+                    directory.mkdir(parents=True, exist_ok=True)
+                    record = self._dose_records[animal] = SessionRecord(directory=directory,
+                                                                        subject=animal)
+                record.dose(kind, row)
+            except OSError as error:
+                failed[animal] = error
+                kept.append(entry)
+            else:
+                written.add(animal)
+        self._doses_owed = kept
+        for animal, error in failed.items():
+            if animal not in self._dose_failing:
+                self._dose_failing.add(animal)
+                path = self.root / self.session_id / animal / XCON_DIRNAME / DOSE_ROWS
+                sentence = (f"{animal}'s own water record, {path}, could not be written ({error}): "
+                            f"trials and water go on for every animal, its rows are kept and "
+                            f"written when the file can be, and a restart rebuilds it from the "
+                            f"session log; until then {animal}'s own record is behind -- check the "
+                            f"disk and the folder's permissions")
+                self._warn(sentence)
+                self._dose_fault_row("fault", sentence)
+        for animal in written - failed.keys():
+            if animal in self._dose_failing:
+                self._dose_failing.discard(animal)
+                path = self.root / self.session_id / animal / XCON_DIRNAME / DOSE_ROWS
+                sentence = f"{animal}'s own water record, {path}, is written again, and caught up"
+                self._warn(sentence)
+                self._dose_fault_row("fault_cleared", sentence)
+
+    def _dose_fault_row(self, kind: str, sentence: str) -> None:
+        """A `fault` or `fault_cleared` row for an animal's own water record (`_flush_doses`), when
+        the session log can be written; one it cannot is said by the boundary's next log write."""
+        try:
+            self.log.row(kind, self.wall(), by=_actor_map(KIOSK), why=sentence)
+        except OSError:
+            pass
 
     def _mend_doses(self, rows: list[dict], charges: dict[int, dict]) -> None:
         """**Each animal's `doses.jsonl` made whole from the session log, at a restart** (the plan's
@@ -2028,12 +2131,25 @@ class Kiosk:
                 for animal in dict.fromkeys((row.get("earned_by"), row.get("received_by"))):
                     if animal is not None:
                         expected.append((animal, "attributed", filled))
-        held: dict[str, set] = {}
+        held: dict[str, set | None] = {}
         for animal, kind, row in expected:
             if animal not in held:
-                path = self.root / self.session_id / animal / XCON_DIRNAME / DOSE_ROWS
-                held[animal] = {(line.get("kind"), line.get("dose")) for line in _rows(path)}
-            if (kind, row.get("dose")) not in held[animal]:
+                # A name that is no animal's folder is read from nowhere (`_dose_row` refuses it;
+                # the Task 15 review, M5).
+                held[animal] = set()
+                if animal != KIOSK_DIRNAME and isinstance(animal, str) and is_id(animal):
+                    path = self.root / self.session_id / animal / XCON_DIRNAME / DOSE_ROWS
+                    try:
+                        held[animal] = {(line.get("kind"), line.get("dose"))
+                                        for line in _rows(path)}
+                    except OSError as error:
+                        # **A file that cannot be read is not mended, and holds nothing** (the PI,
+                        # 2026-12-09): its rows stay in the session log, and staff are told.
+                        held[animal] = None
+                        self._warn(f"{animal}'s own water record, {path}, could not be read at "
+                                   f"the restart ({error}), so it is not made whole from the "
+                                   f"session log, which holds its rows; trials and water go on")
+            if held[animal] is not None and (kind, row.get("dose")) not in held[animal]:
                 held[animal].add((kind, row.get("dose")))
                 self._dose_row(animal, kind, {name: value for name, value in row.items()
                                               if name != "kind"})
@@ -2128,10 +2244,9 @@ class Kiosk:
             self._flush_numbered()
         except OSError as error:
             unwritten = unwritten or error
-        try:
-            self._flush_doses()
-        except OSError as error:
-            unwritten = unwritten or error
+        # Each animal's own dose rows: one that cannot be written is warned, never raised, and
+        # made whole from the session log at the restart (`_flush_doses`, `_mend_doses`).
+        self._flush_doses()
         # This process's words, and its `close` clock row, before it goes (`_close_lab_time`).
         self._close_lab_time()
         self.log.row("service_stopped", self.wall(), why=why, how=how)
@@ -2404,11 +2519,12 @@ class Kiosk:
         with it** (the plan's Call 9): enrollment is turned off, which ends the assertion, each an
         `assertion` row, so none outlives the session.
 
-        **A write that fails refuses the End** (`OSError`, raised; `Service._ended` says so) with no
-        `closed` row, and sent again the End goes on from there. Every lane's run is ended before
-        one lane's failed end row is raised (the Task 12 re-review 3, N1), as `stopped` does, so a
-        refused End leaves no lane half-way: each run has ended, the failed one's without its end
-        row, which reads back as stopped with its process (`parked` says which still run). **A
+        **A write of the session log that fails refuses the End** (`OSError`, raised;
+        `Service._ended` says so) with no `closed` row -- one of an animal's own water record never
+        does (the PI, 2026-12-09: warned, the session log holding its rows) -- and sent again the
+        End goes on from there. Every lane's run is ended before one lane's failed end row is raised
+        (the Task 12 re-review 3, N1), as `stopped` does, so a refused End leaves no lane half-way:
+        each run has ended, the failed one's without its end row, which reads back as stopped with its process (`parked` says which still run). **A
         restart before the End is sent again keeps each lane it ended stopped** (`_ended_by_end`),
         never reopened at its plan's first stage when its animal is seen."""
         if self.ended:
@@ -2432,8 +2548,15 @@ class Kiosk:
         # Every dose given is attributed before the close, identity asked a last time, and one it
         # never answered for credited to its earner, or unattributed (`_attribute`).
         self._attribute(final=True)
-        # Each animal's dose rows, every one written before the close (`_flush_doses`).
+        # Each animal's dose rows, written before the close (`_flush_doses`). **One that cannot be
+        # is no reason to refuse the End** (the PI, 2026-12-09): the session log holds it, and staff
+        # are told which animal's own record the close leaves behind.
         self._flush_doses()
+        if self._doses_owed:
+            behind = sorted(dict.fromkeys(animal for animal, _, _ in self._doses_owed))
+            self._warn(f"kiosk session {self.session_id} ends with the own water record of "
+                       f"{', '.join(behind)} behind ({len(self._doses_owed)} rows not written): its "
+                       f"session log, {self.log.path}, holds every one of them")
         enroll = getattr(self.identity, "enroll", None)
         if enroll is not None:
             enroll(False, by)

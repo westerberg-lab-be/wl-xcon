@@ -18,6 +18,13 @@ design §5.5, "Where the dose is recorded", "Each animal's daily figures" and "T
 - An animal whose record cannot be a folder of its own -- `kiosk` (XC-633; the Task 14 review's M6) --
   gets no `doses.jsonl`, with a warning; and a restart writes each animal's dose rows the stopped
   process kept and never wrote.
+- **A dose the ledger charged keeps its `charged` row whatever the pump does** (the Task 15 review,
+  I1): a pump that raises, or a manual press whose log write fails, leaves no dose of null volume,
+  no hole in the day's commanded total, and no restart held.
+- **An animal's `doses.jsonl` that cannot be written stops nothing** (the PI, 2026-12-09, asked in
+  the UI: "Warn loudly, keep going"; the Task 15 review, I2): every animal's trials and water go on,
+  staff are warned once, naming the animal and the file, the End is never refused over it, and a
+  restart makes the file whole from the session log.
 
 Every test runs a scripted kiosk day through the real `Kiosk`, its `welfare.Ledger` and its lanes on
 the simulated cage (`tests/_cage.py`), each lane's animal touching the target on each trial's second
@@ -37,8 +44,8 @@ from test_kiosk_doses import ML, _boundary, _earn, _lanes
 from test_kiosk_lanes import _warnings
 from test_kiosk_open import _block, _kiosk_open, _service
 from test_kiosk_restart import _restarted
-from test_service import BY, _step
-from wl_xcon import bounds, kiosk, record, welfare
+from test_service import BY, _end, _step
+from wl_xcon import bounds, kiosk, link, record, welfare
 
 ANIMALS = ("ab01", "cd02")
 
@@ -439,7 +446,8 @@ def test_a_dose_drunk_by_an_animal_enrolled_as_kiosk_is_filed_in_no_folder_of_it
 def test_a_restart_writes_the_dose_rows_the_stopped_process_never_wrote(tmp_path, monkeypatch):
     """ab01 earns dose 1, written to its record. Then the disk refuses each animal's `doses.jsonl`
     while the session log is still written: dose 1's attribution -- drunk by cd02 -- and dose 2's
-    charge reach the session log alone, and the process stops with their rows kept and unwritten.
+    charge reach the session log alone, trials going on (the PI, 2026-12-09), and the process stops
+    with their rows kept and unwritten.
     The restart writes them from the session log -- ab01's `attributed` for dose 1 and `charged` for
     dose 2, cd02's `attributed` for dose 1 -- before crediting dose 2 to ab01; nothing already
     written is written twice, and a second restart writes nothing again."""
@@ -451,10 +459,8 @@ def test_a_restart_writes_the_dose_rows_the_stopped_process_never_wrote(tmp_path
         raise OSError(28, "No space left on device")
 
     monkeypatch.setattr(record.SessionRecord, "dose", full)
-    with pytest.raises(OSError):
-        _boundary(service)
-    with pytest.raises(OSError):
-        _earn(service, "ab01")
+    _boundary(service)
+    _earn(service, "ab01")
     monkeypatch.undo()
     assert [row["dose"] for row in _log(service, "attributed")] == [1]
     assert [row["dose"] for row in _log(service, "charged")] == [1, 2]
@@ -490,3 +496,244 @@ def test_a_restart_past_midnight_says_each_lab_day_entered_while_down(tmp_path):
     assert [(row["day"], row["was"], row["entered"]) for row in _log(again, "lab_day")] == [
         ("2027-01-15", "2027-01-14", ["2027-01-15"]),
         ("2027-01-17", "2027-01-15", ["2027-01-16", "2027-01-17"])]
+
+
+# --- a dose charged whatever the pump does (the Task 15 review, I1) ---------------------------------
+
+
+class Jammed(RuntimeError):
+    """The pump's fault: it raised once the dose was charged."""
+
+
+def _jam(cage) -> None:
+    """The cage's pump raises at its next delivery, and only that one."""
+    deliver = cage.pump.deliver
+    jammed = [True]
+
+    def pump(ml: float) -> None:
+        if jammed[0]:
+            jammed[0] = False
+            raise Jammed("the pump stalled")
+        deliver(ml)
+
+    cage.pump.deliver = pump
+
+
+def _whole(service, day: str, animals) -> None:
+    """Every dose the ledger charged on `day` has its volume in the record: the session log's
+    `charged` rows sum to the day's commanded total, each animal's `doses.jsonl` sums to its
+    figures, and no row holds a dose of no volume."""
+    kiosk_ = service.kiosk
+    charged = _log(service, "charged")
+    assert all(row["ml"] is not None for row in charged + _log(service, "attributed"))
+    assert kiosk_.reconciliation(day).commanded == pytest.approx(kiosk_.ledger.charged_ml())
+    assert sum(row["ml"] for row in charged) == pytest.approx(kiosk_.ledger.charged_ml())
+    for animal in animals:
+        rows, figures = _doses(service, animal), kiosk_.day_figures(animal, day)
+        assert all(row["ml"] is not None for row in rows), rows
+        assert _earned(rows) == pytest.approx(figures.earned_ml)
+        assert _received(animal, rows) == pytest.approx(
+            figures.received_seen_ml + figures.received_credited_ml)
+
+
+def test_a_trial_dose_the_pump_failed_on_keeps_its_charged_row(tmp_path):
+    """ab01's trial earns dose 1 and the pump raises after the ledger charged it. The dose stays
+    charged, so its `charged` row is written at the trial's end with its volume and lab day; at the
+    next boundary ab01 is seen drinking it and its `attributed` row carries the volume too. The
+    day's commanded total, the session log and ab01's file agree with the ledger, and a restart
+    resumes the kiosk rather than holding it."""
+    cage, service = _kiosk(tmp_path, {1: "ab01"})
+    _lanes(service, cage, "ab01")
+    _jam(cage)
+
+    with pytest.raises(Jammed):
+        _earn(service, "ab01")
+    _boundary(service)
+
+    day = "2027-01-14"
+    assert service.kiosk.ledger.pending() == ()
+    (charged,) = _log(service, "charged")
+    assert (charged["dose"], charged["earned_by"], charged["ml"], charged["doses"],
+            charged["lab_day"]) == (1, "ab01", ML, 1, day)
+    assert [(row["kind"], row["dose"], row["ml"]) for row in _doses(service, "ab01")] == [
+        ("charged", 1, ML), ("attributed", 1, ML)]
+    _whole(service, day, ["ab01"])
+
+    again, _ = _restarted(cage)
+
+    assert again.kiosk is not None and again.kiosk.held is None
+    assert again.kiosk.reconciliation(day).commanded == pytest.approx(ML)
+    assert again.kiosk.day_figures("ab01", day).earned_ml == pytest.approx(ML)
+
+
+@pytest.mark.parametrize("fault", ["pump", "log"])
+def test_a_manual_press_keeps_its_charged_row_whatever_fails(tmp_path, fault):
+    """A manual press gives dose 1, three doses' volume, seen drunk by cd02. Either its pump raises
+    once the ledger has charged it, or the pump runs and the session log refuses the press's rows.
+    The dose's `charged` row is written all the same -- at once, or kept for the next boundary --
+    with its volume, and a log that refused it never refuses the press, which was given: staff are
+    warned, and its `manual_reward` row is written at the next boundary too. cd02's figures, its
+    file, the session log and the day's commanded total agree, and a restart resumes the kiosk."""
+    cage, service = _kiosk(tmp_path, {1: "cd02"})
+    _lanes(service, cage, *ANIMALS)
+    log = service.kiosk.log
+    written = log.row
+
+    if fault == "pump":
+        _jam(cage)
+        with pytest.raises(Jammed):
+            service.kiosk.manual_reward(BY)
+        assert cage.pump.delivered == []
+    else:
+        def refused(kind, at, **fields):
+            raise OSError(28, "No space left on device")
+
+        log.row = refused
+        assert service.kiosk.manual_reward(BY) == pytest.approx(3 * ML)
+        log.row = written
+        assert cage.pump.delivered == [pytest.approx(3 * ML)]
+        assert _log(service, "charged") == _log(service, "manual_reward") == []
+        (said,) = _warnings(service, "its rows are kept")
+        assert "dose 1" in said and "No space left on device" in said
+    _boundary(service)
+
+    day = "2027-01-14"
+    (charged,) = _log(service, "charged")
+    assert (charged["dose"], charged["earned_by"], charged["ml"], charged["doses"]) == (
+        1, None, pytest.approx(3 * ML), 3)
+    if fault == "log":
+        (press,) = _log(service, "manual_reward")
+        assert (press["dose"], press["by"]) == (1, {"kind": "box", "name": "jake"})
+    assert [(row["kind"], row["dose"], row["ml"]) for row in _doses(service, "cd02")] == [
+        ("attributed", 1, pytest.approx(3 * ML))]
+    assert service.kiosk.day_figures("cd02", day).received_seen_ml == pytest.approx(3 * ML)
+    _whole(service, day, ANIMALS)
+
+    again, _ = _restarted(cage)
+
+    assert again.kiosk is not None and again.kiosk.held is None
+    assert again.kiosk.reconciliation(day).commanded == pytest.approx(3 * ML)
+
+
+# --- an animal's own record that cannot be written (the PI, 2026-12-09) -----------------------------
+
+
+def _refuse(monkeypatch, animal: str, times: int | None = None) -> None:
+    """The disk refuses `animal`'s `doses.jsonl`, and only its -- every other record is written --
+    each time, or its next `times` writes."""
+    dose = record.SessionRecord.dose
+    left = [times]
+
+    def refused(self, kind, row):
+        if self.subject == animal and left[0] != 0:
+            if left[0] is not None:
+                left[0] -= 1
+            raise PermissionError(13, "Permission denied")
+        return dose(self, kind, row)
+
+    monkeypatch.setattr(record.SessionRecord, "dose", refused)
+
+
+def _path(service, animal: str) -> str:
+    return str(service.kiosk.root / service.kiosk.session_id / animal / record.XCON_DIRNAME
+               / record.DOSE_ROWS)
+
+
+def test_an_animals_record_that_cannot_be_written_stops_no_animals_trials_or_the_end(
+        tmp_path, monkeypatch):
+    """The disk refuses cd02's `doses.jsonl`. Both animals go on earning: each trial runs and each
+    dose is pumped, ab01's file gets every row of its own -- dose 1, drunk by cd02, among them --
+    and staff are warned once, naming cd02 and its file, with a `fault` row. A restart while the
+    disk still refuses it resumes the kiosk rather than holding it, both animals earn again, and the
+    End closes the session, saying which animal's record it leaves behind; the session log holds
+    every row."""
+    cage, service = _kiosk(tmp_path, {1: "cd02", 2: "cd02", 3: "ab01", 4: "cd02", 5: "ab01"})
+    _lanes(service, cage, *ANIMALS)
+    _refuse(monkeypatch, "cd02")
+
+    for animal in ("ab01", "cd02", "ab01"):
+        _earn(service, animal)
+        _boundary(service)
+
+    assert len(cage.pump.delivered) == 3
+    assert [len(_trials(service, animal)) for animal in ANIMALS] == [2, 1]
+    assert [(row["kind"], row["dose"]) for row in _doses(service, "ab01")] == [
+        ("charged", 1), ("attributed", 1), ("charged", 3), ("attributed", 3)]
+    assert _doses(service, "cd02") == []
+    (said,) = _warnings(service, "cd02's own water record")
+    assert _path(service, "cd02") in said and "trials and water go on" in said
+    (fault,) = [row for row in _log(service, "fault") if "cd02" in row["why"]]
+    assert _path(service, "cd02") in fault["why"]
+
+    again, _ = _restarted(cage)
+
+    assert again.kiosk is not None and again.kiosk.held is None
+    assert _warnings(again, "cd02's own water record")
+    _lanes(again, cage, *ANIMALS)
+    for animal in ANIMALS:
+        _earn(again, animal)
+        _boundary(again)
+    assert len(cage.pump.delivered) == 5
+
+    log = again.kiosk.directory / kiosk.SESSION_LOG
+    frame = _step(again, _end(returned=None))
+
+    assert again.kiosk is None, frame
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    (closed,) = [row for row in rows if row["kind"] == "closed"]
+    assert closed["by"]["name"] == "jake"
+    (behind,) = _warnings(again, "ends with the own water record")
+    assert "cd02" in behind and "ab01" not in behind
+    assert [row["dose"] for row in rows if row["kind"] == "charged"] == [1, 2, 3, 4, 5]
+
+
+def test_an_animals_record_written_again_catches_up_and_says_so(tmp_path, monkeypatch):
+    """The disk refuses cd02's `doses.jsonl` for two of its doses, then once more, then takes it
+    again. A row refused keeps every later one of cd02's behind it, so the boundary's next write
+    takes them all in their order; staff are told the record is caught up, with a `fault_cleared` row; the
+    warning was said once while it failed, not at every boundary."""
+    cage, service = _kiosk(tmp_path, {1: "cd02", 2: "cd02"})
+    _lanes(service, cage, *ANIMALS)
+    _refuse(monkeypatch, "cd02")
+    _earn(service, "cd02")
+    _boundary(service)
+    _earn(service, "cd02")
+    _boundary(service)
+    assert len(_warnings(service, "could not be written")) == 1
+
+    monkeypatch.undo()
+    _refuse(monkeypatch, "cd02", times=1)
+    _boundary(service)
+
+    assert [(row["kind"], row["dose"]) for row in _doses(service, "cd02")] == [
+        ("charged", 1), ("attributed", 1), ("charged", 2), ("attributed", 2)]
+    (cleared,) = _log(service, "fault_cleared")
+    assert "cd02" in cleared["why"] and _path(service, "cd02") in cleared["why"]
+    assert _warnings(service, "is written again, and caught up")
+    assert len(_warnings(service, "could not be written")) == 1
+    _boundary(service)
+    assert len(_log(service, "fault_cleared")) == 1
+
+
+def test_a_restart_that_cannot_read_an_animals_record_resumes_and_says_so(tmp_path, monkeypatch):
+    """cd02's `doses.jsonl` cannot be read when `wlx taskd` starts again. The restart resumes the
+    kiosk rather than holding it, and warns, naming cd02 and the file, that the record is not made
+    whole; ab01's is mended as ever."""
+    cage, service = _kiosk(tmp_path, {1: "cd02"})
+    _lanes(service, cage, *ANIMALS)
+    _earn(service, "ab01")
+    _boundary(service)
+    unreadable = _path(service, "cd02")
+    rows = kiosk._log_rows
+
+    def read(path):
+        if str(path) == unreadable:
+            raise PermissionError(13, "Permission denied")
+        return rows(path)
+
+    monkeypatch.setattr(kiosk, "_log_rows", read)
+    again, _ = _restarted(cage)
+
+    assert again.kiosk is not None and again.kiosk.held is None
+    (said,) = _warnings(again, "could not be read at the restart")
+    assert unreadable in said and "cd02" in said
