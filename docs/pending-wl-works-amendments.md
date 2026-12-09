@@ -115,6 +115,8 @@ the cost of a field list, and it needs no new endpoint, no callback and no push.
 
 > **Unchanged by XC-564 (2026-12-01):** a demo's `stranded` entry keeps `REFERENCE`, which is no animal of wl.works' and has no ID; a demo under a rig's `--root` now says `demo` too. "The stranded line", at the end.
 
+> **Changed by XC-639 (2026-12-09), not yet told:** the test monkey's folder is `testmonk`, its own animal ID, so a demo's `stranded` entry reads `<session> · testmonk · demo · return not recorded`, named by its ID as every animal is; `REFERENCE` above is the test monkey before it. A display reading, no contract, so nothing is asked.
+
 **The finished session summary is *not* asked for over this protocol.**
 
 It goes where session data already goes: a file in the session directory, ingested by

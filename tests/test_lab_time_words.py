@@ -353,9 +353,9 @@ class _Wall:
 def _service(tmp_path) -> Service:
     """An in-process `wlx taskd` on `link.Simulated`, as `tests/test_service.py`'s `_service`."""
     subjects, tasks, root = tmp_path / "subjects", tmp_path / "tasks", tmp_path / "sessions"
-    (subjects / "REFERENCE").mkdir(parents=True)
-    shutil.copy("tasks/eight_hour_bounds.py", subjects / "REFERENCE" / "bounds.py")
-    shutil.copy("tasks/reference_subject.py", subjects / "REFERENCE" / "settings.py")
+    (subjects / "testmonk").mkdir(parents=True)
+    shutil.copy("tasks/eight_hour_bounds.py", subjects / "testmonk" / "bounds.py")
+    shutil.copy("tasks/reference_subject.py", subjects / "testmonk" / "settings.py")
     tasks.mkdir()
     shutil.copy("tasks/fixation_detection.py", tasks / "fixation_detection.py")
     root.mkdir()
@@ -371,7 +371,7 @@ def _open() -> OpenSession:
     """A rig open: it names no number, which comes from the service's sync box (XC-460;
     `tests/_sync.py`, its first, `2027-01-14_01`)."""
     return OpenSession(
-        by=BY, session_id="", animal="REFERENCE", deployment="rig_fixed",
+        by=BY, session_id="", animal="testmonk", deployment="rig_fixed",
         view="direct", session_kind="training", departure=typed(60), delivered_today=0.0,
         answer=None, amend_to=None, amend_reason="", accepted=OPEN_ACCEPTED,
     )

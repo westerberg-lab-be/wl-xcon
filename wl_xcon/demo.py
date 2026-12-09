@@ -4,7 +4,7 @@
 checks it, against the demo's own field; then, on this computer only and never beside a rig
 service, **a private copy of the rig service and its page, started as a rig runs them** -- `wlx
 taskd --demo` and `wlx serve` as child processes, each binding its own ports and saying them, so no
-port is chosen and then lost -- a session opened for the test monkey, `REFERENCE`, as the page
+port is chosen and then lost -- a session opened for the test monkey, `testmonk`, as the page
 opens one, a run started, and the browser opened on the demo screen. **Ctrl-C ends it**: the run
 stopped, the session ended with its return now, both children stopped, and the folder it made
 deleted, `--keep DIR` copying the session's folder there first. A child that dies ends the other
@@ -180,7 +180,7 @@ def _checked(task_path: Path, allocation_path: Path, rig_path: Path, checkout: P
              view: str, deployment: Deployment, kind: str) -> None:
     """**The load checks `wlx check` runs** (§5 item 2), against the demo's own field -- in
     direct view the stand-in housings where the rig's are unmeasured (§3.6), through the stereoscope
-    `REFERENCE`'s half-IPD -- and the rig's calibration or the default, judged for the session's
+    `testmonk`'s half-IPD -- and the rig's calibration or the default, judged for the session's
     kind; and whether its inputs have keys (`preflight.demo_inputs`, `pointer.inputs`). Each
     warning and finding printed as `wlx check --kind` prints it; a refusal ends it before anything
     starts."""
@@ -469,7 +469,7 @@ class _Demo:
     # --- The session ------------------------------------------------------------------------
 
     def open(self, *, view: str, deployment: Deployment, kind: str) -> None:
-        """**The session opened for `REFERENCE`** as the page opens one (§5 item 4): its id
+        """**The session opened for `testmonk`** as the page opens one (§5 item 4): its id
         `demo-YYYYMMDD-HHMMSS` and its departure now, to the minute, both this computer's clock;
         each warning the idle frame lists for the kind -- a chaired session's only when it is one
         -- accepted, and printed."""
@@ -484,14 +484,14 @@ class _Demo:
             print(f"wlx demo: warning accepted: {_cli._printable(row.code)}: "
                   f"{_cli._printable(row.detail)}")
         self.answered(_link.OpenSession(
-            by=self.by, session_id=self.session_id, animal=_service.REFERENCE,
+            by=self.by, session_id=self.session_id, animal=_service.TEST_MONKEY,
             deployment=deployment.value, view=view, session_kind=kind,
             departure=now.strftime("%Y-%m-%dT%H:%M"), delivered_today=None, answer=None,
             amend_to=None, amend_reason="", accepted=tuple((r.code, r.detail) for r in accepted),
             demo=True,
         ), "open", lambda f: isinstance(f, _link.Telemetry) and f.session_id == self.session_id,
             "frame of the session opened")
-        print(f"wlx demo: session {self.session_id} opened for {_service.REFERENCE}, out of the "
+        print(f"wlx demo: session {self.session_id} opened for {_service.TEST_MONKEY}, out of the "
               f"cage at {now.strftime('%H:%M')}, as {self.by}", flush=True)
 
     def run(self, *, task: str, values: dict, plan: str | None, start_block: str | None,

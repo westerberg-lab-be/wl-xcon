@@ -106,7 +106,7 @@ def test_an_open_takes_the_box_number_and_its_folder(tmp_path):
 def test_a_refused_open_sends_nothing_to_the_box(tmp_path, case):
     """Review Focus 1, item 1: every refusal `_open` has comes before the box is asked, so a refused
     open never reaches it, and the box never closes a session the rig holds."""
-    folders = _folders(tmp_path, animals=("B", "REFERENCE"))
+    folders = _folders(tmp_path, animals=("B", "testmonk"))
     if case == "an animal stranded":
         _strand(folders[2])
     service = _made(folders)

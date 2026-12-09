@@ -189,13 +189,13 @@ FRAGMENT_IDS = (
 #: page reports at most once an animation frame while the pointer moves, and at least this often
 #: while it is still, one report in flight at a time.
 
-#: **The test monkey's folder**, a demo's one animal: `service.REFERENCE`, which this module does
-#: not import (`tests/test_web.py` holds the two equal).
-REFERENCE = "REFERENCE"
+#: **The test monkey's folder and animal ID**, a demo's one animal: `service.TEST_MONKEY`, which
+#: this module does not import (`tests/test_web.py` holds the two equal).
+TEST_MONKEY = "testmonk"
 
 #: **Why the live rig's demo box is grayed** (the PI, 2026-11-14: a demo is offered on a rig only
-#: where its idle frame says `gaze`): no `REFERENCE` to open one for, or nowhere for one to run.
-NO_REFERENCE = "no REFERENCE folder under --subjects"
+#: where its idle frame says `gaze`): no `testmonk` to open one for, or nowhere for one to run.
+NO_TEST_MONKEY = "no testmonk folder under --subjects"
 NO_GAZE = "this rig names no gaze endpoint or no --demo-root"
 #: And while a demo in the rig's demo folder is stranded: the service opens no other demo (XC-504).
 DEMO_STRANDED = "a demo's return is not recorded: end it from its Stranded banner first"
@@ -374,7 +374,7 @@ _FLAG = re.compile(r"--[A-Za-z][A-Za-z0-9-]*")
 def _flagged(text: str) -> str:
     """`text` escaped, each command-line flag in it kept on one line (`<span class="flag">`, never
     wrapped): a line breaks after a hyphen, and the New session dialog's notes read
-    "no REFERENCE folder under --" over "subjects" (the rig readings review's fixes, the PI's
+    "no testmonk folder under --" over "subjects" (the rig readings review's fixes, the PI's
     "i hate unpolished elements"). The one way the dialog's notes reach it."""
     return _FLAG.sub(lambda flag: f'<span class="flag">{flag.group(0)}</span>', _e(text))
 
@@ -386,13 +386,13 @@ def _animal(folder: str, frame: Telemetry | Idle) -> str:
     (`Telemetry.nickname`), for the session's animal, the one `folder` a session's frame is asked
     about; an idle frame's for each animal it offers (`Idle.nicknames`), and a folder it gives none
     for is named by its ID. An idle frame's folder whose ID another offered folder gives is named
-    with its folder too, `ab1 (folder Ab1)` (the rig readings review, I2), and the test monkey
-    `REFERENCE` by its folder's spelling, as the dialog's demo line names it (the review, M1)."""
+    with its folder too, `ab1 (folder Ab1)` (the rig readings review, I2). The test monkey,
+    `testmonk`, is named by its ID as any animal is, its folder's own spelling (XC-639)."""
     if isinstance(frame, Idle):
         nickname, offered = dict(frame.nicknames).get(folder), frame.animals
     else:
         nickname, offered = frame.nickname, ()
-    return _e(_names.shown(folder, nickname, offered, as_folder=folder == REFERENCE))
+    return _e(_names.shown(folder, nickname, offered))
 
 
 def _num(value: object) -> str:
@@ -937,14 +937,14 @@ def _animal_choices(frame: Idle | None, view: View) -> str:
     subject had silently become the first animal once the last session closed); the page's script
     keeps the one chosen across a frame's re-render, as it keeps a select's (decision 11).
 
-    A demo service offers `REFERENCE` alone, checked and disabled, since a demo there is for it
-    alone (demo mode §4.1); with no `REFERENCE` folder, and with no idle frame, a line says why
+    A demo service offers `testmonk` alone, checked and disabled, since a demo there is for it
+    alone (demo mode §4.1); with no `testmonk` folder, and with no idle frame, a line says why
     there is none to choose."""
     if frame is None:
         return f'<span class="nm">{_flagged("no animal offered")}</span>'
     if frame.demo:
-        names = tuple(name for name in frame.animals if name == REFERENCE)
-        none, attrs = NO_REFERENCE, " checked disabled"
+        names = tuple(name for name in frame.animals if name == TEST_MONKEY)
+        none, attrs = NO_TEST_MONKEY, " checked disabled"
     else:
         names, none, attrs = frame.animals, "no animal offered", _gate(view)
     if not names:
@@ -4517,31 +4517,31 @@ def _demo_under(frame: Telemetry | Idle | None) -> str:
 
 def _dn_demo(frame: Idle, view: View) -> str:
     """**The New session dialog's demo choice** (demo mode §4.1, the plan's door on a live rig):
-    on a demo service, a line saying every session here is a demo, for `REFERENCE` alone; on a rig
-    service, a **demo** box, offered where its idle frame says `gaze` and offers `REFERENCE`, which
-    the script ticks to lock the subject to `REFERENCE` and fill the departure and the id, and the
-    open then sends `demo: true`. Grayed, saying why, where it cannot open one: no `REFERENCE`
-    (`NO_REFERENCE`), no gaze endpoint or no demo folder (`NO_GAZE`), or a demo stranded in the
+    on a demo service, a line saying every session here is a demo, for `testmonk` alone; on a rig
+    service, a **demo** box, offered where its idle frame says `gaze` and offers `testmonk`, which
+    the script ticks to lock the subject to `testmonk` and fill the departure and the id, and the
+    open then sends `demo: true`. Grayed, saying why, where it cannot open one: no `testmonk`
+    (`NO_TEST_MONKEY`), no gaze endpoint or no demo folder (`NO_GAZE`), or a demo stranded in the
     demo folder (`DEMO_STRANDED`), which the service would refuse."""
     if frame.demo:
         return (
             '<p class="sub" data-demo-service="1">a demo service: every session here is a demo, '
-            f"for {REFERENCE} alone; the mouse is its eye, the simulated card and pump its "
+            f"for {TEST_MONKEY} alone; the mouse is its eye, the simulated card and pump its "
             "apparatus</p>"
         )
     why = []
     if not frame.gaze:
         why.append(NO_GAZE)
-    if REFERENCE not in frame.animals:
-        why.append(NO_REFERENCE)
+    if TEST_MONKEY not in frame.animals:
+        why.append(NO_TEST_MONKEY)
     if any(found.demo_folder for found in frame.stranded):
         why.append(DEMO_STRANDED)
     said = "; ".join(why)
     attrs = _gate(view, f' disabled title="{_e(said)}"' if said else "")
     note = f'<span class="sub" id="dn-demo-why">{_flagged(said)}</span>' if said else ""
     return (
-        f'<label class="chk"><input type="checkbox" id="dn-demo-box" data-reference="{REFERENCE}"{attrs}> demo · for '
-        f"{REFERENCE}, the test monkey: the mouse is its eye, the simulated card and pump its "
+        f'<label class="chk"><input type="checkbox" id="dn-demo-box" data-test-monkey="{TEST_MONKEY}"{attrs}> demo · for '
+        f"{TEST_MONKEY}, the test monkey: the mouse is its eye, the simulated card and pump its "
         f"apparatus, its record in this rig's demo folder</label>{note}"
     )
 
@@ -4576,7 +4576,7 @@ def _idle(frame: Idle, view: View) -> dict[str, str]:
     session opens (schema 11; spec §6.2: "The session then closes and the page shows its
     summary"; the b3a-2 final review, I2), rendered by `_end` as any closed frame is. **And a
     demo's** (demo mode §4.1-§4.2): a demo service's DEMO, the line under its demo screen, its
-    dialog's `REFERENCE` alone, and on a rig service the dialog's demo box (`_dn_demo`)."""
+    dialog's `testmonk` alone, and on a rig service the dialog's demo box (`_dn_demo`)."""
     panes = fragments(None, view)
     if frame.closed is not None:
         panes["end-actions"] = _closed_actions(frame.closed)
@@ -4596,7 +4596,7 @@ def _idle(frame: Idle, view: View) -> dict[str, str]:
     panes["demo-under"] = _demo_under(frame)
     panes["dn-demo"] = _dn_demo(frame, view)
     panes["dn-number"] = _dn_number(frame)
-    # A demo service offers `REFERENCE` alone, chosen (demo mode §4.1); a rig its animals.
+    # A demo service offers `testmonk` alone, chosen (demo mode §4.1); a rig its animals.
     panes["dn-subject"] = _animal_choices(frame, view)
     panes["warnings"] = _warnings_pane(frame)
     panes["dn-warnings"] = _dn_warnings(frame, view)
@@ -5897,7 +5897,7 @@ _PAGE_SCRIPT = """
     var usable = signedIn() && confirmed;
     Array.prototype.forEach.call(document.querySelectorAll("[data-signin]"), function (node) {
       // A reward button held until its answer stays held, signed in or not, and the subject a
-      // demo locks to REFERENCE stays locked (demo mode's Task 9).
+      // demo locks to testmonk stays locked (demo mode's Task 9).
       // And *open session* with no sync box named stays disabled for any session but a demo
       // (`showNumber`; XC-460).
       if (node.hasAttribute("data-held") || node.hasAttribute("data-demo-locked") ||
@@ -8470,7 +8470,7 @@ _PAGE_SCRIPT = """
     el("dn-left").value = "";
     el("dn-id").value = "";
     el("dn-given").value = "";
-    // Each animal as it was served: none chosen on a rig, a demo service's REFERENCE chosen.
+    // Each animal as it was served: none chosen on a rig, a demo service's testmonk chosen.
     Array.prototype.forEach.call(animalRadios(), function (radio) { radio.checked = radio.defaultChecked; });
     el("dn-deployment").value = "";
     el("dn-kind").value = "";
@@ -8858,8 +8858,8 @@ _PAGE_SCRIPT = """
   });
   el("demo-screen").addEventListener("click", function () { if (!demo.full) { openFull(); } });
   // The New session dialog's demo choice (§4.1): on a demo service the departure and the id filled
-  // for it, REFERENCE its one animal; on a rig the demo box, which fills the same and locks the
-  // subject to REFERENCE. Each fill is the clock's now, editable; one left as filled is refilled
+  // for it, testmonk its one animal; on a rig the demo box, which fills the same and locks the
+  // subject to testmonk. Each fill is the clock's now, editable; one left as filled is refilled
   // when the dialog opens again, one edited kept.
   var demoFilled = { left: "", id: "" };
   var demoBoxed = false;
@@ -8891,7 +8891,7 @@ _PAGE_SCRIPT = """
   function lockSubject(locked) {
     var box = el("dn-demo-box");
     if (locked && box) {
-      chooseAnimal(box.getAttribute("data-reference"), false);
+      chooseAnimal(box.getAttribute("data-test-monkey"), false);
       Array.prototype.forEach.call(animalRadios(), function (radio) {
         radio.disabled = true;
         radio.setAttribute("data-demo-locked", "1");
