@@ -606,10 +606,11 @@ def test_a_value_inside_its_range_is_checked_as_declared_and_adds_nothing():
 def test_a_range_is_widened_to_a_value_outside_it_and_nowhere_else():
     task = widened(_windows_task(3.0), {"fix_window": 0.2, "other": 9.0, "fix_hold": "words"})
 
-    # The task's one setting, then every task's own two (the screen between trials, DISP-35).
+    # The task's one setting, then every task's own: the screen between trials (DISP-35) and, as
+    # it fixates, the settle before FIXATION_ACQUIRED (EYE-31).
     param, *every = task.params
     assert (param.low, param.high) == (0.2, 3.0)
-    assert [p.name for p in every] == ["between_trials", "between_trials_gray"]
+    assert [p.name for p in every] == ["between_trials", "between_trials_gray", "fixation_settle"]
 
 
 def test_a_value_outside_its_range_that_breaks_nothing_is_a_warning_the_task_was_not_designed_for_it():

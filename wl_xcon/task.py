@@ -3457,8 +3457,16 @@ BETWEEN_GRAY = "gray"
 #: fold (the summary and editor design's goal 1). Each has a box of its own, not one group's: a
 #: group's summary line says every value it holds, which cut its name short at 1024 and 1280 wide.
 BETWEEN_SECTION = "Stimuli"
+#: **The settle before `FIXATION_ACQUIRED`, a console setting on every task that fixates** (the
+#: eye-calibration codes design, 2026-12-08, §2.2; the PI's rule of 2026-11-07 that every number is
+#: a console setting): how long a hold on the fixation window runs before the framework strobes
+#: `FIXATION_ACQUIRED`, in seconds (`run._Loop`, `eyecodes`). It starts at `eyecodes.SETTLE_S`,
+#: **an engineering default, not a measurement** (decisions.md EYE-31; XC-633). A task declares
+#: no setting of this name (`check`'s `reserved-setting`), and one whose structures have no
+#: fixation window (`eyecodes.fixation`) does not carry it (`fixation_settle_setting`).
+FIXATION_SETTLE = "fixation_settle"
 #: Every task's own settings, by name: what a task may not declare (`check`'s `reserved-setting`).
-EVERY_TASKS = (BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY)
+EVERY_TASKS = (BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY, FIXATION_SETTLE)
 
 
 def between_settings(structures: "dict[str, Trial]", default: str | None = None
@@ -3493,6 +3501,23 @@ def between_settings(structures: "dict[str, Trial]", default: str | None = None
               help="The gray's luminance when the screen shows a gray between trials; zero is "
                    "black."),
     )
+
+
+def fixation_settle_setting(structures: "dict[str, Trial]") -> "Param | None":
+    """**The settle before `FIXATION_ACQUIRED`** (`FIXATION_SETTLE`), for a task of `structures`
+    where any of them has a fixation window (`eyecodes.fixation`), else `None`: a setting that would
+    change nothing is not offered. It starts at `eyecodes.SETTLE_S`, an engineering default, which
+    its help says without the number (a help holds no number, which a setting's value may leave
+    behind). Its section is the one a setting in seconds falls into, `TIMING`, beside the other
+    timings."""
+    from wl_xcon.eyecodes import SETTLE_S, fixation
+
+    if not any(fixation(trial) is not None for trial in structures.values()):
+        return None
+    return Param(FIXATION_SETTLE, unit="s", low=0.0, start=SETTLE_S, step=0.01,
+                 label="Settle before fixation code",
+                 help="Time in the fixation window before FIXATION_ACQUIRED is sent; its start is "
+                      "an engineering default, not measured.")
 
 
 @dataclass(frozen=True, slots=True)
@@ -3621,8 +3646,9 @@ class Task:
         """The union of its structures' declared parameters (engine spec §3.5), the default
         structure's first, each name once: what `Session.set` validates against and a run's
         values are held to. A name two structures declare differently is refused at load
-        (`check_task`); here the first declaration stands. **Then every task's own two**, the
-        screen between trials (`between_settings`; DISP-35, the PI, 2026-11-21), so a console
+        (`check_task`); here the first declaration stands. **Then every task's own**, the
+        screen between trials (`between_settings`; DISP-35, the PI, 2026-11-21) and, on a task that
+        fixates, the settle before `FIXATION_ACQUIRED` (`fixation_settle_setting`), so a console
         shows them, a run starts them and a change of them is recorded as any setting's; they are
         no part of the task's content hash (`declarations.content`), which a property is not. A
         task declaring one of their names is refused at load (`check`'s `reserved-setting`), and
@@ -3633,4 +3659,7 @@ class Task:
                 union.setdefault(param.name, param)
         for param in between_settings(self.structures, self.default):
             union.setdefault(param.name, param)
+        settle = fixation_settle_setting(self.structures)
+        if settle is not None:
+            union.setdefault(settle.name, settle)
         return list(union.values())

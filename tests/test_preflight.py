@@ -594,8 +594,9 @@ def test_a_run_given_nothing_starts_from_the_tasks_own_values():
     """What the page sends (P4d-2b spec §6.2): no values, and the task's own pass."""
     item = preflight.values(_as_task(_trial()), {})
 
-    # The task's ten and every task's own two (the screen between trials, DISP-35).
-    assert (item.result, item.said) == ("pass", "12 starting value(s), each declared and in range")
+    # The task's ten and every task's own three (the screen between trials, DISP-35, and the settle
+    # before FIXATION_ACQUIRED, EYE-31, as it fixates).
+    assert (item.result, item.said) == ("pass", "13 starting value(s), each declared and in range")
 
 
 def _starting(**starts):
@@ -650,7 +651,7 @@ def test_a_tasks_own_start_outside_its_range_is_held_as_a_sent_value_is():
     assert item.result == "pass" and "1 outside its declared range ('fix_hold')" in item.said
     assert preflight.values(
         _as_task(_unchecked(_trial(), "fix_hold", 99.0)), {"fix_hold": 0.3}
-    ).said == "12 starting value(s), each declared and in range", (
+    ).said == "13 starting value(s), each declared and in range", (
         "what was sent is what the run starts with"
     )
 

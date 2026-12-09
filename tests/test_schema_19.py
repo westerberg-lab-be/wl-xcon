@@ -204,6 +204,8 @@ def test_each_card_says_where_its_value_comes_from_and_which_conditions_set_or_d
         # Every task's own (the screen between trials, DISP-35), from their starts.
         "between_trials": ("task", (), None, None),
         "between_trials_gray": ("task", (), None, None),
+        # And the settle before FIXATION_ACQUIRED, every fixating task's own (EYE-31).
+        "fixation_settle": ("task", (), None, None),
         "reward_correct": (None, (), None, None),
     }
     assert {name: where for name, where in after.items() if where != before[name]} == {

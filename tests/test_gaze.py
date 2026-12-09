@@ -2736,7 +2736,9 @@ class _Arrived:
         return sample
 
 
-def test_a_frame_of_a_running_trial_builds_only_each_eye_s_gaze_and_their_mean(monkeypatch):
+@pytest.mark.parametrize("fixation_codes", [False, True])
+def test_a_frame_of_a_running_trial_builds_only_each_eye_s_gaze_and_their_mean(
+        monkeypatch, fixation_codes):
     """**Every frame `run_trial` runs of the reference search task**, through `gaze.Tracked`, the
     rig's gaze world, with the animal fixating, the array shown, a saccade to the target confirmed by
     the detector, landing there and held: a frame that takes no edge builds only the tuples a
@@ -2745,7 +2747,10 @@ def test_a_frame_of_a_running_trial_builds_only_each_eye_s_gaze_and_their_mean(m
     frame is measured as `run_trial` calls it, `_Loop.frame` wrapped on the class, which must be
     called once for each frame the trial ran, and `run_trial`'s own code, which runs every frame
     of it, builds nothing. Not seen by this, a call: the confirming frame's `Saccade`, the
-    detector's result."""
+    detector's result. **With the eye-calibration codes too** (`fixation_codes`, as `taskd` runs
+    every trial; the eye-calibration codes design, 2026-12-08): the frame that strobes
+    `FIXATION_ACQUIRED` takes no edge, and builds only what the simulator's port logs it with
+    (`Recorded.mark`'s tuple; a rig's port is the card's)."""
     from tasks.visual_search import search
     from wl_xcon import run
 
@@ -2771,14 +2776,18 @@ def test_a_frame_of_a_running_trial_builds_only_each_eye_s_gaze_and_their_mean(m
         return ended[0]
 
     monkeypatch.setattr(run._Loop, "frame", measured_frame)
-    result = run_trial(search, world, _SEARCH_FRAME, values=_SEARCH, effects=effects)
+    result = run_trial(search, world, _SEARCH_FRAME, values=_SEARCH, effects=effects,
+                       fixation_codes=fixation_codes)
 
     assert result.outcome is Outcome.CORRECT
     assert result.visited == ("await_fix", "hold_fix", "array_on", "verify")
     assert measured == list(range(1, result.frames + 1))
     assert world.detector.ready and not world.detector.in_flight
     assert builds_of(run_trial) == []
-    assert sorted(steady - _ONCE_A_FRAME) == []
+    marked = [code for kind, code in effects.log if kind == "mark"]
+    assert (256 in marked and 257 in marked) is fixation_codes
+    logged = {("Recorded.mark", "tuple")} if fixation_codes else set()
+    assert sorted(steady - _ONCE_A_FRAME - logged) == []
     assert sorted(took - _ONCE_A_FRAME - _A_TRANSITION) == []
 
 
