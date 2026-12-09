@@ -541,13 +541,19 @@ def test_a_trial_dose_the_pump_failed_on_keeps_its_charged_row(tmp_path):
     charged, so its `charged` row is written at the trial's end with its volume and lab day; at the
     next boundary ab01 is seen drinking it and its `attributed` row carries the volume too. The
     day's commanded total, the session log and ab01's file agree with the ledger, and a restart
-    resumes the kiosk rather than holding it."""
+    resumes the kiosk rather than holding it. **The pump's raise pauses the kiosk, never stops
+    ab01's lane** (the plan's Task 16): a `fault` row by the pump at the trial's end, and, the pump
+    reading clear, a `fault_cleared` row with it; ab01's lane runs on."""
     cage, service = _kiosk(tmp_path, {1: "ab01"})
-    _lanes(service, cage, "ab01")
+    (lane,) = _lanes(service, cage, "ab01")
     _jam(cage)
 
-    with pytest.raises(Jammed):
-        _earn(service, "ab01")
+    _earn(service, "ab01")
+    (fault,) = [row for row in _log(service, "fault") if row.get("source") == "pump"]
+    assert fault["by"] == {"kind": "system", "name": "pump"} and "Jammed" in fault["why"]
+    assert [row["source"] for row in _log(service, "fault_cleared")] == ["pump"]
+    assert lane.state == kiosk.RUNNING and service.kiosk.lane_fault is None
+    assert service.kiosk.paused_for is None
     _boundary(service)
 
     day = "2027-01-14"

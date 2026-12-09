@@ -576,3 +576,95 @@ def test_a_plain_lanes_run_length_is_its_assignments_setting(tmp_path):
     assert len(_starts(a)) == 2 and a.state == "stopped"
     (stopped,) = _rows(cage, "lane_stopped")
     assert stopped["why"] == "every block is finished"
+
+
+# --- XC-634: a lane's change rows among its lines ---------------------------------------------------
+
+
+#: `touch_task` with a plan of one stage, `Narrow`, whose staircase steps `target_window` from 4.0
+#: down to 2.5, three right in a row one step harder.
+STAIRS = "touch_stairs.py"
+STAIRS_SOURCE = (
+    "\n\nimport dataclasses as _dataclasses\n"
+    "from wl_xcon.scheduler import EVERY_TRIAL\n"
+    "from wl_xcon.task import Block, ByCriterion, Condition, Plan, Staircase\n"
+    "TASK = _dataclasses.replace(TASK, plans={'stairs': Plan([\n"
+    "    Block('Narrow', [Condition('c', {}, target=1)], counting=EVERY_TRIAL,\n"
+    "          staircase=Staircase('target_window', (4.0, 3.5, 3.0, 2.5))),\n"
+    "], order=ByCriterion())})\n"
+)
+
+
+def _stairs(tmp_path) -> tuple:
+    """A kiosk whose ab01 runs plan `stairs` and whose cd02 runs its plain task, each touching the
+    target on every trial, both lanes open with nobody at the screen; its cage, service and ab01's
+    approved assignment."""
+    from test_kiosk_open import _kiosk_open
+
+    cage = _cage.Cage(tmp_path / "cage", [_cage.Animal(animal, accuracy=0.0)
+                                          for animal in ("ab01", "cd02")], [])
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    (tasks / STAIRS).write_text((_cage.FIXTURES / _cage.TASK).read_text() + STAIRS_SOURCE)
+    (tasks / _cage.TASK).write_text((_cage.FIXTURES / _cage.TASK).read_text())
+    cage.tasks = tasks
+    assignment.propose(cage.subjects, "ab01", {"task": STAIRS, "plan": "stairs",
+                                               "start_block": "Narrow"},
+                       _cage.STAFF, clock=cage.clock.wall)
+    held = assignment.approve(cage.subjects, "ab01", _cage.ACKNOWLEDGED, _cage.STAFF,
+                              clock=cage.clock.wall)
+    service = _service(cage)
+    _step(service, _kiosk_open())
+    _scripted(service, {"ab01": "target", "cd02": "target"})
+    for animal in ("ab01", "cd02"):
+        assert service.kiosk.open_lane(animal, cage.clock.wall()) is not None
+    return cage, service, held
+
+
+def _turn(service, *animals: str) -> None:
+    for animal in animals:
+        assert service.kiosk.turn(animal, kiosk.Binding(animal, "camera", None))
+
+
+def test_a_lanes_hand_back_is_carried_where_it_was_made_among_its_trials(tmp_path):
+    """XC-634: ab01's and cd02's trials interleave, so ab01's lines are kiosk trials 1, 4, 6 and 8.
+    Its staircase starts at the run's 3.0; staff hold ab01's `target_window` at 3.5 before its
+    trial 4 and hand it back after it, which resumes the staircase at 3.5, its count started again;
+    its trials 6 and 8 are right, two toward the next step. Its record, read for where it
+    left off -- by the lane's next kiosk session (`assignment.carried`, `taskd.went_on`) -- puts
+    the hand-back before trial 6, as it was made, never after trial 8 by `trial_number - index`:
+    the staircase carried stands at 3.5 with two right toward its next step, as the lane left it;
+    and in the next kiosk session ab01's first right trial steps it to 3.0."""
+    from test_kiosk_open import _kiosk_open
+    from test_service import _end
+    from wl_xcon.taskd import _load_task
+
+    cage, service, held = _stairs(tmp_path)
+    a = service.kiosk.lanes["ab01"]
+
+    _turn(service, "ab01", "cd02")
+    _step(service, _to("ab01", link.SetParameter("target_window", 3.5, BY)))
+    _turn(service, "cd02", "ab01", "cd02")
+    _step(service, _to("ab01", link.HandBack("target_window", BY)))
+    _turn(service, "ab01", "cd02", "ab01")
+
+    lines = _lines(a)
+    assert [line["trial_number"] for line in lines] == [1, 4, 6, 8]
+    assert [line["params"]["target_window"] for line in lines] == [3.0, 3.5, 3.5, 3.5]
+    climb = a.session._climb
+    assert (climb.value, climb.right) == (3.5, 2)
+
+    _step(service, _end())
+    task = _load_task(cage.tasks / STAIRS)
+    carried = assignment.carried(cage.sessions, "ab01", held, task)
+
+    assert carried is not None and carried.climb is not None
+    assert (carried.climb.value, carried.climb.right) == (3.5, 2)
+
+    _step(service, _kiosk_open())
+    _scripted(service, {"ab01": "target", "cd02": "target"})
+    assert service.kiosk.open_lane("ab01", cage.clock.wall()) is not None
+    _turn(service, "ab01", "ab01")
+
+    assert [line["params"]["target_window"]
+            for line in _lines(service.kiosk.lanes["ab01"])] == [3.5, 3.0]

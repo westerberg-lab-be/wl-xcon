@@ -10,12 +10,16 @@ kiosk is built from:
   `unsure`, `unknown`, `several`), answering `drinks` (dose to who was seen drinking it, `None`
   for nobody: shared drinking), and **stopping and starting as `camera_off` says** (a camera that
   stopped is `alive()` false and holds the reading it stopped on, as a stopped stream would; the
-  kiosk plan's Task 16);
+  kiosk plan's Task 16), and **refusing every call as `identity_off` says** (`identity.IdentityAbsent`,
+  as `identity.Absent` refuses: identity gone, not a camera stopped);
 - `asserted`, an `identity.Asserted` over that camera playing `staff` (`enrolling`, `asserts`,
   `assertion_ends`, `enrolling_ends`) on the cage's clock: staff assertions (D17);
 - `panel`, a `touch.Simulated` **touching for whichever animal is at the screen, at its
   accuracy** (below), stopping as `panel_off` says;
-- `pump` (`welfare.Simulated`) and its `dose_calibration` record (`CALIBRATION`), `card`
+- `pump` (`Pump`, a `welfare.Simulated` that **faults as `pump_off` says**: its `fault()` reads why,
+  and a dose asked of it then raises `PumpFault`), and `reservoir` (`Reservoir`, **reading empty as
+  `reservoir_empty` says**, its `empty()`; the kiosk plan's Task 16), the pump's
+  `dose_calibration` record (`CALIBRATION`), `card`
   (`dio.Simulated`), `box` (`syncbox.Simulated`, minting above `sessions` on the cage's wall
   clock), `group` (the cage's `identity.Group`, every animal enrolled);
 - `clock`, the host's monotonic clock in the cage, **moved by `display`**: every refresh of the
@@ -86,6 +90,10 @@ PRESS_S = 0.1
 HOLD_MARGIN_S = 0.1
 #: How far past the script's last step touches are drawn, seconds, where `until` is not given.
 HORIZON_S = 3600.0
+#: What the cage's identity says while it refuses every call (`identity_off`), and what its pump's
+#: `fault()` reads while it is faulted (`pump_off`).
+IDENTITY_GONE = "the cage's identity stream is gone, so who is at the screen is not known"
+PUMP_STALLED = "the cage's pump reports a stall"
 #: Who approves the cage's assignments and makes its scripted staff assertions.
 STAFF = Box("staff")
 #: The pre-flight items each approved assignment acknowledges: what a simulated session leaves
@@ -326,12 +334,15 @@ def _spells(given: Iterable, what: str) -> tuple[tuple[float, float], ...]:
 class Camera(identity.Simulated):
     """**The cage's camera**: `identity.Simulated`, stopping in each of `stopped`'s spells, where
     `alive()` is false and `latest()` is the reading it stopped on, and coming back after, caught
-    up to the script."""
+    up to the script; and in each of `gone`'s, **refusing every call** as `identity.Absent` does
+    (`IdentityAbsent`, `IDENTITY_GONE`)."""
 
-    def __init__(self, script: Sequence[identity.Step], clock, drinks, stopped) -> None:
+    def __init__(self, script: Sequence[identity.Step], clock, drinks, stopped,
+                 gone=()) -> None:
         super().__init__(script, clock, drinks)
         self._now = clock
         self._stopped = stopped
+        self._gone = gone
         held = []
         for start, _ in stopped:
             before = [step for step in script if step.at <= start]
@@ -339,14 +350,28 @@ class Camera(identity.Simulated):
                         identity.Reading("nobody", None, None, start, "camera", None))
         self._held = tuple(held)
 
+    def _refuse(self) -> None:
+        if _in_spell(self._gone, self._now()) >= 0:
+            raise identity.IdentityAbsent(IDENTITY_GONE)
+
     def latest(self) -> identity.Reading:
+        self._refuse()
         spell = _in_spell(self._stopped, self._now())
         if spell >= 0:
             return self._held[spell]
         return super().latest()
 
     def alive(self) -> bool:
+        self._refuse()
         return _in_spell(self._stopped, self._now()) < 0
+
+    def drank(self, dose: int) -> identity.Drank | None:
+        self._refuse()
+        return super().drank(dose)
+
+    def frame(self) -> bytes | None:
+        self._refuse()
+        return super().frame()
 
 
 class Panel(touch.Simulated):
@@ -365,6 +390,42 @@ class Panel(touch.Simulated):
 
     def alive(self) -> bool:
         return _in_spell(self._stopped, self._now()) < 0
+
+
+class PumpFault(RuntimeError):
+    """What the cage's pump raises when a dose is asked of it while it is faulted."""
+
+
+class Pump(welfare.Simulated):
+    """**The cage's pump**: `welfare.Simulated`, faulted in each of `stopped`'s spells, where its
+    `fault()` reads why (`PUMP_STALLED`) and a dose asked of it raises `PumpFault`, delivering
+    nothing; `None` and delivering otherwise. The kiosk reads `fault()` (the kiosk plan's Task 16),
+    as it will the bridge's witness line."""
+
+    def __init__(self, clock, stopped=()) -> None:
+        super().__init__()
+        self._now = clock
+        self._stopped = stopped
+
+    def fault(self) -> str | None:
+        return PUMP_STALLED if _in_spell(self._stopped, self._now()) >= 0 else None
+
+    def deliver(self, ml: float) -> None:
+        if _in_spell(self._stopped, self._now()) >= 0:
+            raise PumpFault(PUMP_STALLED)
+        super().deliver(ml)
+
+
+class Reservoir:
+    """**The cage's reservoir's reading**: `empty()` in each of `stopped`'s spells (the kiosk plan's
+    Task 16)."""
+
+    def __init__(self, clock, stopped=()) -> None:
+        self._now = clock
+        self._stopped = stopped
+
+    def empty(self) -> bool:
+        return _in_spell(self._stopped, self._now()) >= 0
 
 
 class Staffed(identity.Asserted):
@@ -571,7 +632,10 @@ class Cage:
     def __init__(self, root: Path, animals: Sequence[Animal], script: Sequence,
                  drinks: Mapping[int, str | None] = MappingProxyType({}), seed: int = 0, *,
                  staff: Sequence[Staff] = (), camera_off: Sequence[tuple[float, float]] = (),
-                 panel_off: Sequence[tuple[float, float]] = (), until: float | None = None,
+                 panel_off: Sequence[tuple[float, float]] = (),
+                 identity_off: Sequence[tuple[float, float]] = (),
+                 pump_off: Sequence[tuple[float, float]] = (),
+                 reservoir_empty: Sequence[tuple[float, float]] = (), until: float | None = None,
                  wall_start: float = WALL) -> None:
         animals = tuple(animals)
         names = [animal.id for animal in animals]
@@ -588,6 +652,9 @@ class Cage:
         self.staff = _checked_staff(staff, caged)
         camera_stopped = _spells(camera_off, "camera")
         panel_stopped = _spells(panel_off, "panel")
+        identity_gone = _spells(identity_off, "identity")
+        pump_stopped = _spells(pump_off, "pump")
+        reservoir_stopped = _spells(reservoir_empty, "reservoir")
 
         self.root = Path(root)
         self.subjects = self.root / "subjects"
@@ -605,7 +672,7 @@ class Cage:
         for animal in animals:
             self._write(animal)
 
-        self.identity = Camera(self.steps, self.clock, drinks, camera_stopped)
+        self.identity = Camera(self.steps, self.clock, drinks, camera_stopped, identity_gone)
         self.asserted = Staffed(self.identity, self.staff, self.clock)
 
         task = _load_task(self.tasks / self.task)
@@ -630,7 +697,8 @@ class Cage:
                              for t in (press.start, press.lift, press.down, press.up))
         self.panel = Panel(self.touches, self.clock, panel_stopped)
 
-        self.pump = welfare.Simulated()
+        self.pump = Pump(self.clock, pump_stopped)
+        self.reservoir = Reservoir(self.clock, reservoir_stopped)
         #: The cage's dose calibration record (`CALIBRATION`), which a kiosk service is given.
         self.dose_calibration = self.root / "dose_calibration.json"
         self.dose_calibration.write_text(json.dumps(CALIBRATION), encoding="utf-8")
@@ -650,5 +718,5 @@ class Cage:
                                clock=self.clock.wall)
 
 
-__all__ = ["Animal", "Cage", "Played", "arrive", "leave", "swap", "unsure", "unknown", "several",
+__all__ = ["Animal", "Cage", "Played", "Pump", "PumpFault", "Reservoir", "arrive", "leave", "swap", "unsure", "unknown", "several",
            "enrolling", "asserts", "assertion_ends", "enrolling_ends", "off"]

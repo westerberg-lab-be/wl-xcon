@@ -74,7 +74,17 @@ lane's `config.json`, so the animal's next kiosk session carries on from it (the
 for Tasks 9 and 14); a change to its task, plan, stage or run length is its next session's
 (`assignment_edit` says which). **`turn(animal, binding)`** is one pass of a running lane's run, the
 one way a lane's trial runs: `step` turns the lane of the animal bound at each boundary. A lane whose
-run ends -- its stop, its plan, a fault -- is stopped.
+run ends -- its stop, its plan, a fault of its own -- is stopped.
+
+**A fault pauses the whole kiosk, and it resumes by itself** (the plan's Task 16; the design §5.6):
+identity refusing to answer, the camera stopping, the touch panel stopping, a pump fault, or the
+reservoir reading empty (`FAULT_SOURCES`, read by `_Faults`). Each is read at every boundary
+(`_sense`) and in every frame of a trial by its `Watch`, which ends the trial `fault`, unpaid. While
+one is open `paused_for` says why: no lane takes a turn, so no animal gets water from the kiosk, and
+the screen keeps its between-trials look. Each pause is a `fault` row by its source's own system actor
+(`PAUSED_BY`) and each end a `fault_cleared` row, both warned on the console. A pump that raises giving
+a trial's charged dose pauses the kiosk too, never stopping that one lane: the pump is every lane's. A
+lane a person paused stays paused when the kiosk resumes.
 
 **A manual reward names no animal** (the PI's item 6 as he changed it, 2026-12-06): it is given at the
 spout and charged to the animal the camera sees drinking it, or recorded unattributed, `received_by`
@@ -192,6 +202,28 @@ RESTART = System("taskd")
 #: **Who a fault at a kiosk's boundary names** (XC-638; the plan's Call 11's system actors): the
 #: kiosk itself, the part of the rig that raised.
 KIOSK = System("kiosk")
+#: **What pauses the whole kiosk** (the design §5.6; the plan's Task 16 and Call 11), each read at
+#: every boundary and in every frame of a trial, in this order (`_Faults`): identity refusing to
+#: answer at all (`identity.Absent`, a stream gone), the camera stopped (`alive()` false), the touch
+#: panel stopped, a pump fault, and the reservoir reading empty. Each is named in its `fault` and
+#: `fault_cleared` rows by its own system actor (`PAUSED_BY`). The bridge joins them with the plan's
+#: Task 21. **An animal's own record that cannot be written is no pause** (the PI, 2026-12-09: "Warn
+#: loudly, keep going", "Keep going, rebuild later"): its rows name the animal and the file instead.
+IDENTITY, CAMERA, TOUCH, PUMP, RESERVOIR = "identity", "camera", "touch", "pump", "reservoir"
+FAULT_SOURCES = (IDENTITY, CAMERA, TOUCH, PUMP, RESERVOIR)
+#: Each pause's actor (the plan's Call 11), built once.
+PAUSED_BY = {source: System(source) for source in FAULT_SOURCES}
+#: **How much of a fault's cause its sentence quotes**, in characters: the sentence's own words
+#: come first, the cause is cut to this (`link.cut`), and so the whole sentence fits the console's
+#: `link.NOTE_LIMIT` whatever a source raised.
+CAUSE_LIMIT = 160
+#: What stopped, as a pause's sentence starts (`_paused_sentence`), and what it waits for.
+_STOPPED = {IDENTITY: "identity stopped answering", CAMERA: "the camera stopped",
+            TOUCH: "the touch panel stopped", PUMP: "the pump faulted",
+            RESERVOIR: "the reservoir reads empty"}
+_UNTIL = {IDENTITY: "identity answers again", CAMERA: "the camera answers again",
+          TOUCH: "the touch panel answers again", PUMP: "the pump reads clear",
+          RESERVOIR: "the reservoir reads above empty"}
 
 
 #: **A kiosk reward's unit** (the PI, 2026-12-06, item 12): a whole number of doses, each the
@@ -481,16 +513,23 @@ class Watch:
     - **unsure** -- a confidence below the threshold, an unknown face, several faces: ignored, the
       trial runs on for the bound animal; someone is in view, so the grace starts again.
 
+    **And first, given the kiosk's `faults`** (`_Faults`; the plan's Task 16, the design §5.6: "a
+    running trial ends without reward and is recorded as `fault`"): any source of `FAULT_SOURCES`
+    faulted -- identity refusing, the camera or the touch panel stopped, a pump fault, the reservoir
+    empty -- ends the trial `FAULT`, unpaid, on that frame, before it is drawn or a guard judged,
+    and is marked `seen` for the boundary after, which writes its `fault` row and pauses the kiosk.
+
     With no binding (`arm(None)`) it does nothing. `also`, a per-frame hook the lane's session was
-    built with, is called after it. **Hot path**: reads two references and compares; builds
+    built with, is called after it. **Hot path**: reads a few references and compares; builds
     nothing, and ends a trial with an exception built once, at the kiosk's open."""
 
     __slots__ = ("binding", "identity", "panel", "threshold", "grace", "changed", "left", "also",
-                 "gone", "to")
+                 "gone", "to", "faults", "faulted")
 
     def __init__(self, binding: Binding | None, identity: _identity.Identity, panel,
                  settings: Settings, ended: Mapping[Outcome, Interrupted], *,
-                 frame_period: float, also: Callable[[int], None] | None = None) -> None:
+                 frame_period: float, also: Callable[[int], None] | None = None,
+                 faults: "_Faults | None" = None) -> None:
         self.binding = binding
         self.identity = identity
         self.panel = panel
@@ -500,6 +539,12 @@ class Watch:
         self.changed = ended[Outcome.ANIMAL_CHANGED]
         self.left = ended[Outcome.LEFT]
         self.also = also
+        #: The kiosk's faults, read each frame, and the end a fault gives a trial; `None` for none.
+        self.faults = faults
+        self.faulted = ended.get(Outcome.FAULT)
+        if faults is not None and self.faulted is None:
+            raise ValueError("a watch that reads the kiosk's faults ends a trial `fault`, and was "
+                             "given no prebuilt end for it")
         #: The frame of this trial nobody has been in view since (no finger down), or 0.
         self.gone = 0
         #: The animal whose confirmation ended the trial `animal_changed`, or `None`.
@@ -514,7 +559,22 @@ class Watch:
     def __call__(self, frame: int) -> None:
         binding = self.binding
         if binding is not None:
-            reading = self.identity.latest()
+            faults = self.faults
+            if faults is None:
+                reading = self.identity.latest()
+            else:
+                found = faults.first()
+                if found >= 0:
+                    faults.seen[found] = True
+                    raise self.faulted
+                try:
+                    reading = self.identity.latest()
+                except Exception as refused:  # noqa: BLE001 -- identity's fault, ended below
+                    faults.causes[0] = refused.with_traceback(None)
+                    faults.seen[0] = True
+                    reading = None
+                if reading is None:
+                    raise self.faulted
             seen = reading.seen
             if seen == "nobody":
                 touch = self.panel.latest()
@@ -654,7 +714,7 @@ class _Charged:
         asked = kiosk.wall()
         try:
             ml = kiosk.charge(binding, ref)
-        except BaseException:
+        except BaseException as fault:
             # **A dose the ledger charged is kept whatever the pump did** (the Task 15 review, I1):
             # `Welfare.deliver_doses` charges before the pump runs, so a pump that raises leaves the
             # dose charged, and its `charged` row is written at the trial's end as any other's --
@@ -665,6 +725,16 @@ class _Charged:
                 kiosk._charges.keep(dose, binding, value,
                                     _welfare.dose_ml(value, kiosk.calibration.ml_per_dose), asked,
                                     kiosk._owed.get(dose, _NO_OWED)[1])
+                if isinstance(fault, Exception):
+                    # **A pump that fails giving a charged dose is a pump fault, and pauses the whole
+                    # kiosk** (the plan's Task 16; the design §5.6), never the end of this lane's
+                    # run: the pump is every lane's, so stopping the one lane whose trial met it
+                    # would stop each animal's water in turn, for the session. Charged, so it got
+                    # past every refusal of `charge` -- the pump is what raised. Kept for the
+                    # boundary (`_Faults.pump_raised`), which writes its `fault` row; the trial
+                    # ends `fault` at its next frame (`Watch`) unless it ended on this one.
+                    kiosk._faulting.pump_raised = fault
+                    return
             raise
         # **The dose, kept for the session log** (`Kiosk._charged`; the plan's Task 12), once
         # charged and given, so a restart before its drinker is known credits it to its earner: in a
@@ -765,6 +835,113 @@ class _LaneFiles:
         self.kiosk._carried(self.animal, name, line)
 
 
+class _Faults:
+    """**What pauses the kiosk, read from its own apparatus** (the design §5.6; the plan's Task 16):
+    `check(index)`, whether source `FAULT_SOURCES[index]` is faulted now, what it said or raised
+    kept in `causes`; `first()`, the first faulted, or -1. Read by the boundary (`Kiosk._sense`),
+    which writes the rows and pauses; and in every frame of a trial by its watch
+    (`Watch`), which ends the trial `fault` on the first it finds and marks it `seen`, so the
+    boundary after says it even if it has cleared by then.
+
+    - **identity**: its `alive()` raising -- `identity.Absent`, a stream gone -- or its reading
+      raising in a frame;
+    - **the camera**: `identity.alive()` false (a stopped camera holds its last reading);
+    - **the touch panel**: its `alive()` false or raising;
+    - **the pump**: its `fault()` -- a reading, or `None` when clear -- for a pump that has one (the
+      bridge's, from its witness line: the plan's Task 21); and **a pump that raised giving a dose**
+      (`pump_raised`, kept by `_Charged.reward`), faulted until the boundary, where the pump's own
+      reading says whether it still is: a pump with no reading cannot say, and reads clear;
+    - **the reservoir**: `Kiosk.reservoir.empty()` true or raising, for a kiosk given a reading of it
+      (`service.Service`'s `reservoir`); none is read until one is.
+
+    **Hot path**: a clear read calls each source's method and builds nothing; a faulted one keeps a
+    reference to what the source said or raised, for the boundary -- an exception with its traceback
+    let go, so one a source raises again and again (built once) never grows a chain of frames."""
+
+    __slots__ = ("kiosk", "reads_pump", "causes", "seen", "pump_raised")
+
+    def __init__(self, kiosk: "Kiosk") -> None:
+        self.kiosk = kiosk
+        #: Whether the kiosk's pump says when it is faulted (`fault()`), asked once.
+        self.reads_pump = callable(getattr(kiosk.pump, "fault", None))
+        #: What each source said or raised as it was last found faulted, or `None`.
+        self.causes: list = [None] * len(FAULT_SOURCES)
+        #: Each source found faulted in a trial's frames since the last boundary.
+        self.seen: list[bool] = [False] * len(FAULT_SOURCES)
+        #: What the pump raised giving a dose since the last boundary, or `None`.
+        self.pump_raised: BaseException | None = None
+
+    def check(self, index: int) -> bool:
+        """Whether source `FAULT_SOURCES[index]` is faulted now, what it said kept in `causes`."""
+        kiosk = self.kiosk
+        causes = self.causes
+        if index == 0:
+            identity = kiosk.identity
+            try:
+                identity.alive()
+            except Exception as refused:  # noqa: BLE001 -- identity's fault, said at the boundary
+                causes[0] = refused.with_traceback(None)
+                return True
+            return False
+        if index == 1:
+            try:
+                alive = kiosk.identity.alive()
+            except Exception:  # noqa: BLE001 -- identity's, read as such (index 0)
+                return False
+            if alive:
+                return False
+            causes[1] = None
+            return True
+        if index == 2:
+            try:
+                alive = kiosk.panel.alive()
+            except Exception as refused:  # noqa: BLE001 -- the panel's fault
+                causes[2] = refused.with_traceback(None)
+                return True
+            if alive:
+                return False
+            causes[2] = None
+            return True
+        if index == 3:
+            raised = self.pump_raised
+            if raised is not None:
+                causes[3] = raised
+                return True
+            if not self.reads_pump:
+                return False
+            try:
+                reading = kiosk.pump.fault()
+            except Exception as refused:  # noqa: BLE001 -- the pump's fault
+                causes[3] = refused.with_traceback(None)
+                return True
+            if reading is None:
+                return False
+            causes[3] = reading
+            return True
+        reservoir = kiosk.reservoir
+        if reservoir is None:
+            return False
+        try:
+            empty = reservoir.empty()
+        except Exception as refused:  # noqa: BLE001 -- the reservoir's reading's fault
+            causes[4] = refused.with_traceback(None)
+            return True
+        if not empty:
+            return False
+        causes[4] = None
+        return True
+
+    def first(self) -> int:
+        """The index of the first source faulted now, or -1."""
+        index = 0
+        count = len(self.causes)
+        while index < count:
+            if self.check(index):
+                return index
+            index += 1
+        return -1
+
+
 class _Wall:
     """The kiosk's one wall as a lane's anchored clock (`taskd.Session.anchored`)."""
 
@@ -835,7 +1012,18 @@ class Kiosk:
         #: **The two ends of a trial a watch raises** (the plan's Call 3), built once, here, so
         #: ending a trial makes nothing: one each, shared by every lane's watch.
         self._ended = {outcome: Interrupted(outcome)
-                       for outcome in (Outcome.ANIMAL_CHANGED, Outcome.LEFT)}
+                       for outcome in (Outcome.ANIMAL_CHANGED, Outcome.LEFT, Outcome.FAULT)}
+        #: **A reading of the reservoir** (the design §5.6: "the reservoir reading empty" pauses the
+        #: kiosk), an object whose `empty()` says so, given by the service after the kiosk is built
+        #: (`service.Service`'s `reservoir`), or `None`: none is read until one is (XC-389).
+        self.reservoir = None
+        #: **What pauses the kiosk, read** (`_Faults`; the plan's Task 16), and **each pause open**,
+        #: by source, its sentence, in the order they began: no new trial starts while any is.
+        self._faulting = _Faults(self)
+        self._paused: dict[str, str] = {}
+        #: **Why the kiosk is paused** (the plan's Task 16): the sentence of the first pause still
+        #: open -- what stopped and why, and what it waits for -- or `None` while trials may run.
+        self.paused_for: str | None = None
         #: **The binding of the trial in flight** (`turn`), or `None` between trials: the one lane a
         #: reward may be charged to (`charge`).
         self.bound: Binding | None = None
@@ -1146,7 +1334,8 @@ class Kiosk:
         # plan's Task 15b), before it opens or resumes, which write its first rows.
         session.keeper = self._keeper(animal)
         watch = Watch(None, self.identity, self.panel, self.settings, self._ended,
-                      frame_period=session.spec.frame_period, also=session.each_frame_also)
+                      frame_period=session.spec.frame_period, also=session.each_frame_also,
+                      faults=self._faulting)
         session.each_frame_also = watch
         # **Its runs and blocks numbered on the card from the kiosk's counters** (XC-635), before its
         # run starts, which strobes the first.
@@ -1539,7 +1728,14 @@ class Kiosk:
         staff assertion holds, the camera is read too, its changes `seen` rows overriding nothing
         (`_under_assertion`). Then **the trial is bound** (`bind`): exactly one animal confirmed,
         that may work, with a running lane; and that lane's next trial runs (`turn`). Nothing else
-        binds a trial, and a lane switches only here, between trials."""
+        binds a trial, and a lane switches only here, between trials.
+
+        **A fault pauses the kiosk** (the plan's Task 16; the design §5.6): each boundary reads
+        what pauses it (`_sense`) after the display's refresh, so while any source is faulted the
+        screen keeps its between-trials look, no trial is bound and no lane's turn is taken, the
+        animals' arrivals and the staff's assertions still logged; **the kiosk resumes by itself**
+        at the first boundary that finds every source clear. Identity that refuses to answer is not
+        asked who is at the screen, nor who drank a dose, until it answers again."""
         if self.ended:
             raise RuntimeError(f"kiosk session {self.session_id} has ended; it takes no boundary")
         if self.held is not None:
@@ -1562,7 +1758,26 @@ class Kiosk:
         # The first boundary past local midnight says the lab day turned (`_lab_day_boundary`).
         self._lab_day_boundary()
         self.display.idle()
-        reading = self.identity.latest()
+        # Who is at the screen, read before what pauses the kiosk: identity that refuses to say is
+        # its fault, said by `_sense` with the rest.
+        faults = self._faulting
+        try:
+            reading = self.identity.latest()
+        except Exception as refused:  # noqa: BLE001 -- identity's fault, said by `_sense`
+            faults.causes[0] = refused.with_traceback(None)
+            faults.seen[0] = True
+            reading = None
+        # **What pauses the kiosk, read** (`_sense`): a fault's rows and its warning, or its clearing.
+        self._sense()
+        paused = self._paused
+        if reading is None or IDENTITY in paused:
+            # Nobody can be said to be at the screen, or not: the staff's assertions are still
+            # logged, and nothing else is asked of identity until it answers again.
+            self._staff(None)
+            self._attribute(ask=False)
+            self._flush_doses()
+            self._fault_said = None
+            return
         animal = _identity.confirmed(reading, self.settings.threshold)
         seen = (animal, reading.seen, reading.source)
         last = self._seen
@@ -1587,8 +1802,10 @@ class Kiosk:
                 # An arrival with no lane asks for one (the module docstring).
                 self.open_lane(animal, at)
         self._staff(reading)
-        self._attribute()
+        # A dead camera's answer is its last reading's: who drank a dose waits until it answers.
+        self._attribute(ask=CAMERA not in paused)
         self._flush_doses()
+        # **No new trial while the kiosk is paused** (the plan's Task 16): `turn` takes none.
         binding = bind(reading, self)
         if binding is not None:
             self.turn(binding.animal, binding)
@@ -1598,16 +1815,70 @@ class Kiosk:
     def ready(self) -> bool:
         """**Whether the next boundary binds a trial** (`bind`, read now), so its service takes the
         next pass at once rather than after a console's wait: trials run back to back, each paced
-        by the display (XC-637)."""
-        if self.ended or self.held is not None:
+        by the display (XC-637). **Never while the kiosk is paused** (the plan's Task 16), nor
+        while identity refuses to say who is there: the service then waits between passes as for an
+        idle kiosk, and each boundary reads the faults again, so it resumes by itself without
+        spinning."""
+        if self.ended or self.held is not None or self.paused_for is not None:
             return False
-        return bind(self.identity.latest(), self) is not None
+        try:
+            reading = self.identity.latest()
+        except Exception:  # noqa: BLE001 -- identity's fault, said at the next boundary
+            return False
+        return bind(reading, self) is not None
 
-    def _staff(self, reading: _identity.Reading) -> None:
+    def _sense(self) -> None:
+        """**What pauses the kiosk, read at a boundary** (the plan's Task 16; the design §5.6): each
+        source of `FAULT_SOURCES` read now (`_Faults.check`), or found faulted in the trial's frames
+        since the last boundary (`_Faults.seen`), or the pump having raised giving a dose
+        (`_Faults.pump_raised`). **A fault that begins** is a `fault` row named by its source's own
+        system actor (`PAUSED_BY`), its sentence -- what stopped and why, and what it waits for --
+        warned on the console and kept as one of the faults each lane's next gap names; **one that
+        clears** is a `fault_cleared` row and a warning saying the kiosk goes on. `paused_for` is
+        the first pause still open. A fault found only in a trial and clear by its boundary is both
+        rows, at once: the trial it ended is accounted for. Both rows carry `source` and `pauses`,
+        and never `animal` or `file`, which an animal's own record's fault rows carry (the plan's
+        Tasks 15 and 15b), so no reader takes one for the other. Written with the boundary's other
+        kept rows (`_flush_numbered`): a session log that refuses them keeps them and raises, as
+        its failures do."""
+        faults = self._faulting
+        raised, faults.pump_raised = faults.pump_raised, None
+        paused = self._paused
+        index = 0
+        for source in FAULT_SOURCES:
+            now = faults.check(index)
+            seen = faults.seen[index]
+            cause = faults.causes[index]
+            if source == PUMP and raised is not None:
+                seen, cause = True, raised
+            faults.seen[index] = False
+            faults.causes[index] = None
+            index += 1
+            if (now or seen) and source not in paused:
+                sentence = _paused_sentence(source, cause, self.session_id)
+                at = self.wall()
+                paused[source] = sentence
+                self._faults.append({"at": at, "why": sentence})
+                self._rows_owed.append(("fault", at, {
+                    "by": _actor_map(PAUSED_BY[source]), "why": sentence, "source": source,
+                    "pauses": True}))
+                self._warn(sentence)
+            if not now and source in paused:
+                del paused[source]
+                sentence = _resumed_sentence(source, self.session_id, paused)
+                self._rows_owed.append(("fault_cleared", self.wall(), {
+                    "by": _actor_map(PAUSED_BY[source]), "why": sentence, "source": source,
+                    "pauses": True}))
+                self._warn(sentence)
+        self.paused_for = next(iter(paused.values()), None)
+        self._flush_numbered()
+
+    def _staff(self, reading: _identity.Reading | None) -> None:
         """**The staff's assertions, in the session log** (D17; the plan's Task 10): each change
         `identity.Asserted.log` holds since the last boundary an `assertion` row; and while an
         assertion holds, the camera read too (`_under_assertion`). An identity with no staff
-        source has neither."""
+        source has neither. **With no `reading`** -- identity refusing to answer, a pause (the
+        plan's Task 16) -- the changes alone."""
         changes = getattr(self.identity, "log", None)
         if changes is not None and len(changes) > self._assertions:
             at = self.wall()
@@ -1615,6 +1886,8 @@ class Kiosk:
                 self.log.row("assertion", at, what=change.what, animal=change.animal,
                              by=_actor_map(change.by), mono=change.at)
             self._assertions = len(changes)
+        if reading is None:
+            return
         camera = getattr(self.identity, "camera", None)
         if reading.source == "staff_asserted" and camera is not None:
             self._under_assertion(reading, camera())
@@ -1661,7 +1934,10 @@ class Kiosk:
         bounds (`Settings.frames` frames and `Settings.frame_bytes` bytes); past them, rows without
         frames, saying so, and one warning for the session."""
         settings = self.settings
-        frame = self.identity.frame()
+        try:
+            frame = self.identity.frame()
+        except Exception:  # noqa: BLE001 -- identity's fault, said by `_sense`; the row says no frame
+            frame = None
         kept = why = None
         if frame is None:
             why = "the camera gave no frame"
@@ -1818,13 +2094,18 @@ class Kiosk:
         -- stops it too, and the exception goes on; but Ctrl-C at `wlx taskd`, the process
         stopping, stops no lane (the Task 12 re-review 2, I4), and neither does a row its own
         record's file refuses, which its keeper carries on the session log (`_LaneFiles`; the plan's
-        Task 15b)."""
+        Task 15b), nor a pump that raises giving a charged dose, which pauses the whole kiosk.
+
+        **While the kiosk is paused no lane takes a turn** (the plan's Task 16), and **a fault in a
+        trial's frames ends it `fault`, unpaid** (`Watch`); the trial's end reads what pauses the
+        kiosk (`_sense`), so its `fault` row is written at that boundary and the lane goes on,
+        running, once the fault clears."""
         if self.ended:
             raise RuntimeError(f"kiosk session {self.session_id} has ended; no lane takes a turn")
         if binding is not None and binding.animal != animal:
             raise ValueError(f"a trial bound to {binding.animal} cannot be {animal}'s")
         lane = self.lanes.get(animal)
-        if lane is None or lane.state != RUNNING:
+        if lane is None or lane.state != RUNNING or self.paused_for is not None:
             return False
         # A lane fault from an earlier pass that nothing took (the Task 15 re-review 2, M1).
         self.lane_fault = None
@@ -1896,6 +2177,8 @@ class Kiosk:
                 self._charges.flush(self)
                 self._flush_numbered()
                 self._flush_doses()
+                # What pauses the kiosk, read at the trial's end: a fault its frames met, said now.
+                self._sense()
             except OSError:
                 if not faulted:
                     raise
@@ -1973,7 +2256,12 @@ class Kiosk:
             raise Uncalibrated(f"a manual reward is given at the spout and charged to the animal "
                                f"seen drinking it, and {self.uncalibrated}; no reward was given")
         doses = self.settings.manual_doses
-        seen = _identity.confirmed(self.identity.latest(), self.settings.threshold)
+        # Identity that refuses to answer (a pause, the plan's Task 16) sees nobody: the press is
+        # staff's to give, capped as for nobody seen, and who drank it is asked once it answers.
+        try:
+            seen = _identity.confirmed(self.identity.latest(), self.settings.threshold)
+        except Exception:  # noqa: BLE001 -- identity's fault, said by `_sense`
+            seen = None
         try:
             cap, cap_of = _welfare.manual_cap(
                 MANUAL_REWARD_ENTRY, doses, seen,
@@ -2029,13 +2317,18 @@ class Kiosk:
     def _asserted(self) -> tuple | None:
         """**The drinker a staff assertion names now** (item 10; the Task 1 carry: bound when the
         dose is given, never at a later ask), as `(animal, "staff_asserted", by)`; or `None`, when
-        none holds, for identity to answer at a later boundary."""
-        reading = self.identity.latest()
+        none holds, for identity to answer at a later boundary. **Identity that refuses to answer**
+        holds no assertion (`identity.Asserted` answers one without asking its camera): `None`, its
+        fault the boundary's to say (the plan's Task 16)."""
+        try:
+            reading = self.identity.latest()
+        except Exception:  # noqa: BLE001 -- identity's fault, said by `_sense`
+            return None
         if reading.source != "staff_asserted":
             return None
         return (reading.animal, reading.source, reading.by)
 
-    def _attribute(self, final: bool = False) -> None:
+    def _attribute(self, final: bool = False, ask: bool = True) -> None:
         """**Who drank each dose still owed an attribution** (the design §5.5; the PI's items 6, 8 and
         10), asked at each boundary: the drinker bound when it was given (a staff assertion), else
         identity's answer (`identity.drank`) -- the animal seen at the spout, or nobody. An answer
@@ -2044,12 +2337,21 @@ class Kiosk:
         (`welfare.attribute`, `Ledger.attributed`): seen drinking, credited to its earner, or, for a
         manual reward nobody was seen drinking, unattributed, warned on the console for staff to
         assign. **`final`** (the kiosk's end): every dose still unanswered is attributed as if
-        nobody was seen -- credited to its earner, or unattributed -- so none is left uncounted."""
+        nobody was seen -- credited to its earner, or unattributed -- so none is left uncounted.
+        **Not `ask`** (the plan's Task 16: identity refusing, the camera stopped): identity is not
+        asked, and a dose its staff assertion did not bind waits; **identity that raises as it is
+        asked** answers nothing, its fault the boundary's to say (`_sense`), so a final attribution
+        -- the End -- is never refused by it."""
         ledger = self.ledger
         for dose in ledger.pending():
             earner, drinker = self._owed.get(dose, (None, None))
             if drinker is None:
-                answer = None if self.identity is None else self.identity.drank(dose)
+                answer = None
+                if ask and self.identity is not None:
+                    try:
+                        answer = self.identity.drank(dose)
+                    except Exception:  # noqa: BLE001 -- identity's fault, said by `_sense`
+                        answer = None
                 if answer is not None and answer.source != "staff_asserted":
                     if answer.animal is not None:
                         drinker = (answer.animal, answer.source, answer.by)
@@ -2663,6 +2965,14 @@ class Kiosk:
                     asserted = animal
                 elif row.get("what") in ("assertion_ended", "enrolling_ended"):
                     asserted = None
+            elif kind in ("fault", "fault_cleared") and row.get("pauses") is True \
+                    and row.get("source") in FAULT_SOURCES:
+                # **A pause the stopped process left open** (the plan's Task 16) stays open: the
+                # first boundary reads its source again and clears it, or keeps it, one row each.
+                if kind == "fault" and isinstance(row.get("why"), str):
+                    self._paused.setdefault(row["source"], row["why"])
+                else:
+                    self._paused.pop(row["source"], None)
         ledger = self.ledger
         for dose in sorted(charges):
             row = charges[dose]
@@ -2698,6 +3008,7 @@ class Kiosk:
         for level in self._wired:
             self._wired[level] += 1
         self._restarts_here = 1 + sum(1 for row in rows if row.get("kind") == "restarted")
+        self.paused_for = next(iter(self._paused.values()), None)
         stopped_at = at if last_at is None else last_at
         self._resumed = {animal: (state, restarts + 1, stopped_at if began is None else began)
                          for animal, (state, restarts, began) in lanes.items()}
@@ -2777,7 +3088,11 @@ class Kiosk:
                 enroll(False, RESTART)
                 ended = any(change.what == "assertion_ended"
                             for change in changes[self._assertions:])
-                self._staff(identity.latest())
+                try:
+                    reading = identity.latest()
+                except Exception:  # noqa: BLE001 -- a pause's fault, read at the first boundary
+                    reading = None
+                self._staff(reading)
         if asserted is not None and not ended:
             self.log.row("assertion", at, what="assertion_ended", animal=asserted,
                          by=_actor_map(RESTART), mono=None)
@@ -2855,7 +3170,13 @@ class Kiosk:
         enroll = getattr(self.identity, "enroll", None)
         if enroll is not None:
             enroll(False, by)
-            self._staff(self.identity.latest())
+            # Identity that refuses to answer (the plan's Task 16) never refuses the End: the
+            # assertion's end is logged all the same.
+            try:
+                reading = self.identity.latest()
+            except Exception:  # noqa: BLE001 -- a pause's fault, said at the boundaries
+                reading = None
+            self._staff(reading)
         # The last words its lanes sent, and this process's `close` clock row (`_close_lab_time`).
         self._close_lab_time()
         self.log.row("closed", self.wall(), by=_actor_map(by), **({"behind": behind} if behind
@@ -2931,6 +3252,29 @@ def _lane_faulted(animal: str, session_id: str, fault: BaseException) -> str:
             f"for the rest of kiosk session {session_id}; the other animals go on. To give {animal} "
             f"trials again, fix the cause, then End this session and open a new one. Its trial "
             f"raised {_cause(fault)}")
+
+
+def _paused_sentence(source: str, cause: object, session_id: str) -> str:
+    """**A pause, in a sentence for staff** (the plan's Task 16; the polish rule): **what stopped and
+    why first** -- the source, and what it said or raised, cut to `CAUSE_LIMIT` -- then what the
+    pause does and what it waits for, so the whole is within `link.NOTE_LIMIT` and never cut."""
+    if cause is None:
+        why = ""
+    else:
+        said = _cause(cause) if isinstance(cause, BaseException) else str(cause)
+        why = f" ({_link.cut(said, CAUSE_LIMIT)})"
+    return (f"{_STOPPED[source]}{why}: kiosk session {session_id} is paused -- no new trial "
+            f"starts, so no animal gets water from the kiosk, and a trial in flight ends unpaid, "
+            f"recorded as fault -- until {_UNTIL[source]}, when it resumes by itself")
+
+
+def _resumed_sentence(source: str, session_id: str, still: Mapping[str, str]) -> str:
+    """**A pause cleared, in a sentence for staff** (the plan's Task 16): what came back first, then
+    whether the kiosk resumes or stays paused for another, named."""
+    if not still:
+        return f"{_UNTIL[source]}: kiosk session {session_id} resumes by itself"
+    return (f"{_UNTIL[source]}: kiosk session {session_id} stays paused, since "
+            f"{_STOPPED[next(iter(still))]}")
 
 
 def _lane_file_sentence(animal: str, name: str, session_id: str, path: Path,

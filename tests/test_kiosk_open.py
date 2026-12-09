@@ -93,7 +93,7 @@ def _service(cage, *, touch: bool = True, apparatus: bool = True, rig_animal: bo
             allocation=_allocation(touch), allocation_path=ALLOCATION, root=cage.sessions,
             link=link.Simulated(), card=lambda: cage.card, pump=lambda: cage.pump,
             wall_clock=cage.clock.wall, display=cage.display, sync_box=cage.box,
-            identity=cage.identity, panel=cage.panel)
+            identity=cage.identity, panel=cage.panel, reservoir=cage.reservoir)
         service.dose_calibration = cage.dose_calibration if calibrated else None
         return service
     return Service(

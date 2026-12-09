@@ -822,6 +822,7 @@ class Service:
         panel=None,
         dose_calibration: Path | None = None,
         pointer_source: "pointer.Source | None" = None,
+        reservoir=None,
     ) -> None:
         missing = [
             name for name in FRAMEWORK_CODES if name not in allocation.task_events.values()
@@ -922,6 +923,11 @@ class Service:
         #: kiosk plan's Task 11): a file the service is started with, or `None`, and then no kiosk
         #: reward is given. Where it comes from in the end is wl-juicer's calibration (XC-642).
         self.dose_calibration = dose_calibration
+        #: **A reading of the kiosk's reservoir** (the kiosk plan's Task 16; the design §5.6: "the
+        #: reservoir reading empty" pauses the kiosk): an object whose `empty()` says so, given to
+        #: each kiosk this service opens or resumes (`kiosk.Kiosk.reservoir`), or `None`, and then
+        #: none is read. Nothing gives one yet: no reservoir is read on any rig (XC-389).
+        self.reservoir = reservoir
         self.kiosk: _kiosk.Kiosk | None = None
         #: **The `request_id` of the last open the box gave no number for** (the plan's call 2, as
         #: the ruling of 2026-12-03 on the whole-build review's I2 amends it): a lost answer, a 500,
@@ -1251,6 +1257,8 @@ class Service:
                 # **What the kiosk opens its lanes with** (the kiosk plan's Task 8): this service's
                 # build of a lane's session, its pre-flight and its feed (`_lane_parts`).
                 self.kiosk.lanes_from(self._lane_parts())
+                # Its reservoir's reading, which pauses it when empty (the kiosk plan's Task 16).
+                self.kiosk.reservoir = self.reservoir
                 # As for a session (below), the idle feed starts afresh with a kiosk, keeping only
                 # what its open said itself (`_open`): a box's missed close, a row not written.
                 self.refusals.clear()
@@ -2679,6 +2687,8 @@ class Service:
             kiosk.lanes_from(self._lane_parts())
             self._kiosk_warning(f"kiosk session {number} was open when wlx taskd stopped, and it "
                                 f"restarted held, not resumed: {kiosk.held}. End it to close it")
+        # Its reservoir's reading, which pauses it when empty (the kiosk plan's Task 16).
+        kiosk.reservoir = self.reservoir
         self.kiosk = kiosk
         if warning is not None:
             self._kiosk_warning(warning)

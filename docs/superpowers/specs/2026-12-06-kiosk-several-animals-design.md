@@ -240,10 +240,25 @@ All reset at the lab day's boundary (local lab time). No limit acts on them: the
 ### 5.6 Faults, restarts and alerts
 
 **Faults.**
-- **What pauses the kiosk:** the camera stopping, `Identity` going absent, a pump fault, the reservoir reading empty, or the touch panel stopping.
+- **What pauses the kiosk:** the camera stopping, `Identity` going absent, a pump fault, the reservoir reading empty, or the touch panel stopping. The bridge joins them with the plan's Task 21.
 - **While paused:** no new trial starts, and the screen shows its between-trials look. A running trial ends without reward and is recorded as `fault`.
 - **Coming back:** the kiosk resumes by itself when the fault clears.
 - Each pause and resume is a session-log row with its reason.
+
+How it is built (the plan's Task 16, `kiosk._Faults`):
+- **Where each fault is read.** Every source is read at every boundary, and in every frame of a trial by the trial's watch. The watch ends the trial on the first frame a fault shows, before the frame is drawn or a guard is judged, so the reward it would have earned is never asked.
+- **What counts as a fault.**
+  - Identity is faulted when its `alive()` or its reading raises (`identity.Absent`).
+  - The camera and the touch panel are faulted when their `alive()` is false.
+  - The pump is faulted when it raises giving a charged dose, or when a pump that has a `fault()` reading says so. The bridge's witness line is to be that reading.
+  - The reservoir is faulted when the service's reading of it says empty. No rig reads one yet (XC-389), so until one is given this fault is never read.
+- **Rows.** Each pause is a `fault` row, and its end a `fault_cleared` row. Each is named by the source's own system actor (`System("camera")` and so on), and carries `source` and `pauses: true`. They never carry `animal` or `file`, which an animal's own record's fault rows carry. Each is also a console warning. The sentence starts with what stopped and why, and fits the console's limit whole.
+- **A pump that raises giving a trial's charged dose pauses the kiosk.** It no longer stops that animal's lane, since the pump is every lane's. The dose stays charged (§5.5), and the trial keeps the outcome its reward was for.
+- **Staff can still act during a pause.**
+  - A manual reward is still given.
+  - While identity is gone, who drank a dose is not asked until it answers again.
+  - A lane a person paused stays paused after the kiosk resumes.
+- **A restart keeps an open pause.** The pause stays open across the restart, and the first boundary clears it or keeps it, writing no second `fault` row.
 
 **Restarts.** A kiosk session open with no close row is found at restart. It resumes:
 - with the same session number, through the existing resume path, which asks the sync box;
@@ -290,7 +305,7 @@ The PI's case reads in A's record as a gap with "B: 5 trials".
 - A failed write of `session.jsonl` itself still stops trials, as before: it is the record a restart rebuilds from.
 
 **When a lane's own record cannot be written** (the PI, 2026-12-09, asked in the UI: "Keep going, rebuild later"; the plan's Task 15b). This covers every file of `<animal>/xcon/` but `doses.jsonl`: `trials.jsonl` with its gap rows, `trial_starts.jsonl`, `runs.jsonl`, `welfare_notes.jsonl`, `config.json`, `controls.jsonl`, `parameter_changes.jsonl`, `warnings.jsonl` and `refusals.jsonl` (`record.LANE_FILES`).
-- The animal goes on working and drinking, and so do the others. The row the file refused, and every later row of that file, is carried on `session.jsonl` as a `lane_row` row (the animal, the file, the row as the file holds it), written at the boundary, never in a trial's frames. A trial's start row and its gap row are written to the log at once, before the trial's first strobe, since its number goes out with that strobe: a process killed in the trial must not let the restart give the number out again.
+- The animal goes on working and drinking, and so do the others. The row the file refused, and every later row of that file, is carried on `session.jsonl` as a `lane_row` row (the animal, the file, the row as the file holds it), written at the boundary, never in a trial's frames. A trial's start row and its gap row are written to the log at once, before the trial's first strobe, since its number goes out with that strobe: a process killed in the trial must not let the restart give the number out again. If the log also refuses that write at the trial's start, a kill in the trial can still give the number out twice. Trials stop at that trial's end anyway, as they do whenever `session.jsonl` refuses a write.
 - Staff are warned once, loudly, on the console: the animal and that it goes on first, then the file and what becomes of its rows, then the cause and the path, so a cut warning loses only the path. The session log gets a `fault` row naming the animal and the file.
 - At the first boundary the file takes rows again, it is given every row it owes, in order, each once, a half-written row cut first; then a `fault_cleared` row. The log holds each `lane_row` row before the `fault_cleared` row that covers it.
 - **The reader's rule** (`record.whole_lines`): a file's rows are the lines of the file that are rows, then the session log's `lane_row` rows for that animal and file after the last `fault_cleared` for it, less those the file already ends with (`record.unwritten`). This counts each row once whether or not the file was mended since, by its own session or by a later one, since a mend writes exactly those rows, in order, at the file's end. It is exact where a file's rows are distinct, as in `trials.jsonl`, `trial_starts.jsonl` and `runs.jsonl`, each of whose rows names a trial or an instant; in the others, two byte-identical rows in a row cannot be told from one row held twice.

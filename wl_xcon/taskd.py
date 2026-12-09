@@ -1348,10 +1348,20 @@ def went_on(task: Task, last) -> _WentOn | None:
     resolved = dict(last.start.get("resolved") or {})
     pool = task.pool
     lines = list(last.lines)
-    offset = lines[0]["trial_number"] - lines[0]["index"] if lines else None
     events = [((line["index"], 1, 0.0, n), "line", line) for n, line in enumerate(lines)]
-    if offset is not None:
-        events += [((row["trial_number"] - offset, 0, float(row.get("at") or 0.0), n), "change",
+    if lines:
+        # **A change goes before the first line whose trial is the one it was made ahead of, or
+        # later** (XC-634): its `trial_number` is the number of the next trial to start as it was
+        # made, the session's last plus one. A session that numbers its own trials makes that the
+        # next line's, as `trial_number - index` would; a kiosk lane's trials take their numbers from
+        # the kiosk's one counter, so its next is any later number, other lanes' trials between,
+        # and a change after its last line goes after it.
+        after = lines[-1]["index"] + 1
+
+        def placed(number: int) -> int:
+            return next((line["index"] for line in lines if line["trial_number"] >= number), after)
+
+        events += [((placed(row["trial_number"]), 0, float(row.get("at") or 0.0), n), "change",
                     row)
                    for n, row in enumerate(last.changes)
                    if isinstance(row.get("trial_number"), int)]
