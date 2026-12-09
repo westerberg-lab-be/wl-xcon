@@ -21,6 +21,9 @@ and **XC-638**: a stopped service says so in the session log, and a kiosk's faul
 - **XC-638.** `shutdown` writes a `service_stopped` row and leaves the kiosk open, so the next start
   resumes it; a fault out of a kiosk's boundary is said on the console and in the log, never the
   service's end; and an End whose `closed` row cannot be written is refused, the kiosk still open.
+  A lane stopped by its trial's fault is said naming the animal, its trials and kiosk water stopped
+  (the Task 15 re-review, R1); and a manual press whose pump jams is contained and refused, never
+  the service's end (XC-661).
 
 On the simulated cage (`tests/_cage.py`); a crash is the service dropped without its `shutdown`, and
 a restart a new service on the same root, box and apparatus.
@@ -41,7 +44,7 @@ from test_kiosk_lanes import _planned, _rows, _runs, _warnings
 from test_kiosk_open import FIRST, SECOND, _box_rows, _kinds, _kiosk_open, _log, _service
 from test_service import BY, _end, _refused, _step, _strand
 from wl_xcon import actor as actors
-from wl_xcon import assignment, identity, kiosk, link, resume, stranded, taskd, welfare
+from wl_xcon import assignment, identity, kiosk, link, record, resume, stranded, taskd, welfare
 from wl_xcon.link import Idle
 
 #: Who a restart's own rows name: the rig itself (`wlx taskd` starting again), nobody pressing
@@ -1029,6 +1032,72 @@ def test_a_lanes_fault_at_a_boundary_stops_that_lane_and_is_contained(tmp_path):
     assert service.kiosk is not None
     assert service.kiosk.lanes["ab01"].state == kiosk.STOPPED
     assert any("Uncalibrated" in control.said for control in service.controls)
+
+
+def test_a_lane_stopped_by_its_trials_fault_names_the_animal_and_its_water_on_the_console(
+        tmp_path, monkeypatch):
+    """The Task 15 re-review, R1: ab01's trial line cannot be written, then cd02's, the same fault
+    each time. Each lane stops, and staff are told by name, each animal its own warning and its own
+    `fault` row -- never one taken for a repeat of the other's: the file, that the animal gets no more
+    trials and so no water from the kiosk this session, and what restores it, never that the kiosk
+    "is still open". The service and the kiosk go on."""
+    cage, service = _opened(tmp_path, script=[_cage.arrive(1.0, "ab01"), _cage.swap(30.0, "cd02")])
+
+    def refused(self, *args, **kwargs):
+        raise PermissionError(13, "Permission denied", str(self.directory / "trials.jsonl"))
+
+    monkeypatch.setattr(record.SessionRecord, "trial", refused)
+    for _ in range(40):
+        cage.clock.advance(1.0)
+        _step(service)
+        if all(service.kiosk.lanes.get(animal) is not None
+               and service.kiosk.lanes[animal].state == kiosk.STOPPED for animal in ANIMALS):
+            break
+
+    assert service.kiosk is not None
+    for animal in ANIMALS:
+        assert service.kiosk.lanes[animal].state == kiosk.STOPPED
+        (said,) = [control.said for control in service.controls
+                   if control.said.startswith(f"{animal}'s lane stopped")]
+        path = service.kiosk.lanes[animal].session.directory / "trials.jsonl"
+        assert str(path) in said and "Permission denied" in said, said
+        assert f"{animal} gets no more trials, and so no water from the kiosk" in said
+        assert "End this session and open a new one" in said and "still open" not in said
+        (fault,) = [row for row in _rows(cage, "fault") if row["why"] == said]
+    assert not [control.said for control in service.controls
+                if "Permission denied" in control.said and "still open" in control.said]
+
+
+def test_a_manual_press_whose_pump_jams_is_contained_and_refused(tmp_path):
+    """XC-661 (the Task 15 re-review, R2): a manual press whose pump raises once the dose is charged
+    ends neither `wlx taskd`'s pass nor the kiosk: the fault is said on the console and as a `fault`
+    row, the press is refused saying why, its dose keeps its `charged` row and its `manual_reward`
+    row, and the next boundaries still run ab01's trials, each pumped."""
+    from test_kiosk_water import _jam
+
+    cage, service = _opened(tmp_path, {1: "cd02"}, script=[_cage.arrive(1.0, "ab01")])
+    _lanes(service, cage, *ANIMALS)
+    _jam(cage)
+
+    frame = _step(service, link.ManualReward(by=BY))
+
+    assert service.kiosk is not None and cage.pump.delivered == []
+    (why,) = [why for why in _refused(frame) if "manual reward raised" in why]
+    assert "Jammed: the pump stalled" in why and "Check the pump" in why
+    assert any("manual reward raised Jammed" in control.said for control in service.controls)
+    (fault,) = [row for row in _rows(cage, "fault") if "Jammed" in row["why"]]
+    assert "manual reward" in fault["why"]
+    (charged,) = _rows(cage, "charged")
+    assert (charged["dose"], charged["earned_by"], charged["doses"]) == (1, None, 3)
+    (press,) = _rows(cage, "manual_reward")
+    assert press["dose"] == 1 and press["by"] == actors.to_map(BY)
+
+    cage.clock.advance(1.5)
+    for _ in range(3):
+        _step(service)
+
+    assert service.kiosk.lanes["ab01"].count >= 1
+    assert len(cage.pump.delivered) == service.kiosk.lanes["ab01"].count
 
 
 def test_a_kiosk_end_whose_closed_row_cannot_be_written_is_refused_and_it_stays_open(tmp_path):

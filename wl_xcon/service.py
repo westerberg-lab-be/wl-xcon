@@ -1293,6 +1293,16 @@ class Service:
             except (_kiosk.Uncalibrated, _kiosk.ManualRefused) as refused:
                 self._refuse("reward", command.by,
                              f"a kiosk session is open ({self.kiosk.session_id}), and {refused}")
+            except Exception as broken:  # noqa: BLE001 -- contained (XC-661), said by `_kiosk_fault`
+                # **A press whose pump raises is a fault, contained** (XC-661; the Task 15
+                # re-review, R2): said, refused, and the kiosk left to take its next boundary, as a
+                # trial's pump fault is (XC-638) -- never the end of `wlx taskd`. A dose the ledger
+                # charged keeps its `charged` row (`Kiosk.manual_reward`).
+                self._kiosk_fault(broken, "manual reward")
+                self._refuse("reward", command.by, (
+                    f"a kiosk session is open ({self.kiosk.session_id}), and its manual reward "
+                    f"raised {_said(broken)}: it may not have been given, and a dose charged before "
+                    f"the fault is recorded as charged. Check the pump before pressing again"))
         elif self.kiosk is not None and not isinstance(command, (_link.DefineColor, _link.Judge)):
             # **A kiosk takes a command of one animal's run only naming the animal** (the kiosk
             # plan's Call 5), inside a lane command (above): sent bare, it is refused, nothing done.
@@ -2679,14 +2689,22 @@ class Service:
                 f"the exchange with {_box_named(self.sync_box)} at kiosk session {number}'s "
                 f"restart was not written to its {SYNC_ROWS} ({_said(unwritten)})")
 
-    def _kiosk_fault(self, broken: BaseException) -> None:
-        """**A fault out of the open kiosk's boundary, contained** (XC-638): said on the console and
-        as a `fault` row, once while the same one repeats (`kiosk.Kiosk.fault`), and the kiosk left
-        open to take its next boundary; a lane whose trial raised has stopped already, saying why
-        (`kiosk.Kiosk.turn`). Never the end of the service's loop."""
+    def _kiosk_fault(self, broken: BaseException, what: str = "boundary") -> None:
+        """**A fault out of the open kiosk's boundary, contained** (XC-638), or out of `what` it was
+        doing -- a manual reward (XC-661): said on the console and as a `fault` row, once while the
+        same one repeats (`kiosk.Kiosk.fault`), and the kiosk left open to take its next boundary.
+        **A lane whose trial raised has stopped already, and the warning is its own** (the Task 15
+        re-review, R1; `kiosk.Kiosk.lane_fault`): the animal named, its trials and kiosk water
+        stopped for the session, and what restores them -- never "still open", and never taken
+        for a repeat of another animal's. Never the end of the service's loop."""
         kiosk = self.kiosk
-        sentence = (f"kiosk session {kiosk.session_id}'s boundary raised {_said(broken)}; the "
-                    f"kiosk is still open and takes its next boundary")
+        lane = kiosk.lane_fault
+        if lane is not None and lane[0] is broken:
+            kiosk.lane_fault = None
+            sentence = lane[1]
+        else:
+            sentence = (f"kiosk session {kiosk.session_id}'s {what} raised {_said(broken)}; the "
+                        f"kiosk is still open and takes its next boundary")
         if kiosk.fault(sentence):
             self._kiosk_warning(sentence)
 

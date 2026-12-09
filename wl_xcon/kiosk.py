@@ -632,7 +632,9 @@ class _Charged:
         binding = bound if bound is not None and bound.animal == self.animal else None
         before = kiosk._issued_doses
         # The wall as the charge is asked (`Kiosk.charge` reads the same wall next), the instant a
-        # dose the pump failed on is kept with, since its `Welfare` keeps none then.
+        # dose the pump failed on is kept with, since its `Welfare` keeps none then. Read a moment
+        # before the ledger's own, so within that moment of midnight its row's lab day could be the
+        # day before the ledger's (the Task 15 re-review, N2): negligible, and a restart realigns.
         asked = kiosk.wall()
         try:
             ml = kiosk.charge(binding, ref)
@@ -822,6 +824,10 @@ class Kiosk:
         #: Animals whose own water record could not be written, warned once until it can be
         #: (`_flush_doses`; the PI, 2026-12-09).
         self._dose_failing: set[str] = set()
+        #: **The last lane fault, and the sentence that tells staff** (`turn`; the Task 15
+        #: re-review, R1): `(fault, sentence)`, taken by `Service._kiosk_fault` when it contains
+        #: that fault, or `None`.
+        self.lane_fault: tuple[BaseException, str] | None = None
         #: **The pump's commanded mL per lab day** (`reconciliation`; the plan's Task 15), from the
         #: `charged` rows written, every lane's and every manual reward's; and the delivered line's
         #: figure for a day, when one is given (`reconcile`; read from nowhere yet, XC-384).
@@ -1781,6 +1787,9 @@ class Kiosk:
             faulted = True
             self._stopped(lane, self.wall(), None, session.stopped_because
                           or f"{type(fault).__name__}: {fault}")
+            # **What staff are told, naming the animal** (the Task 15 re-review, R1): said by the
+            # service that contains the fault (`Service._kiosk_fault`), in place of its "still open".
+            self.lane_fault = (fault, _lane_faulted(animal, self.session_id, fault))
             raise
         else:
             if self._issued != issued:
@@ -1909,10 +1918,15 @@ class Kiosk:
             # `Ledger.give` charges before the pump runs, so a pump that raises leaves the dose
             # charged, and its `charged` row is written now, or kept for the next boundary.
             if dose in self.ledger.pending():
-                self._charges.keep(dose, None, doses, _welfare.dose_ml(doses, calibration.ml_per_dose),
-                                   at, drinker)
+                ml = _welfare.dose_ml(doses, calibration.ml_per_dose)
+                self._charges.keep(dose, None, doses, ml, at, drinker)
+                # Who pressed it, its cap and who was seen, kept too (the Task 15 re-review, N1).
+                self._rows_owed.append(("manual_reward", at, {
+                    "by": _actor_map(by), "dose": dose, "doses": doses, "ml": ml, "cap": cap,
+                    "cap_of": cap_of, "seen": seen, "event_code": code}))
                 try:
                     self._charges.flush(self)
+                    self._flush_numbered()
                 except OSError:
                     pass
             raise
@@ -2095,20 +2109,23 @@ class Kiosk:
                             f"session log; until then {animal}'s own record is behind -- check the "
                             f"disk and the folder's permissions")
                 self._warn(sentence)
-                self._dose_fault_row("fault", sentence)
+                self._dose_fault_row("fault", sentence, animal, path)
         for animal in written - failed.keys():
             if animal in self._dose_failing:
                 self._dose_failing.discard(animal)
                 path = self.root / self.session_id / animal / XCON_DIRNAME / DOSE_ROWS
                 sentence = f"{animal}'s own water record, {path}, is written again, and caught up"
                 self._warn(sentence)
-                self._dose_fault_row("fault_cleared", sentence)
+                self._dose_fault_row("fault_cleared", sentence, animal, path)
 
-    def _dose_fault_row(self, kind: str, sentence: str) -> None:
+    def _dose_fault_row(self, kind: str, sentence: str, animal: str, path: Path) -> None:
         """A `fault` or `fault_cleared` row for an animal's own water record (`_flush_doses`), when
-        the session log can be written; one it cannot is said by the boundary's next log write."""
+        the session log can be written; one it cannot is said by the boundary's next log write.
+        **It names the animal and the file** (`animal`, `file`; the Task 15 re-review, N4), which a
+        boundary's fault row never does, so no reader takes an unpaired one for a kiosk pause."""
         try:
-            self.log.row(kind, self.wall(), by=_actor_map(KIOSK), why=sentence)
+            self.log.row(kind, self.wall(), by=_actor_map(KIOSK), why=sentence, animal=animal,
+                         file=str(path))
         except OSError:
             pass
 
@@ -2641,6 +2658,21 @@ def _no_run() -> Generator:
 def _never() -> Generator:
     return
     yield
+
+
+def _lane_faulted(animal: str, session_id: str, fault: BaseException) -> str:
+    """**A lane stopped by its trial's fault, in a sentence for staff** (the Task 15 re-review, R1):
+    the animal, the cause -- the file, for a file that could not be written or read -- that the
+    animal gets no more trials and so no water from the kiosk this session, and what restores it."""
+    try:
+        # An `OSError` names its file in its own words (`filename`), when it was given one.
+        cause = f"{type(fault).__name__}: {fault}"
+    except Exception:  # noqa: BLE001 -- saying a fault must not become a second one
+        cause = type(fault).__name__
+    return (f"{animal}'s lane stopped: its trial raised {cause}. {animal} gets no more trials, and "
+            f"so no water from the kiosk, for the rest of kiosk session {session_id}; the other "
+            f"animals go on. To give {animal} trials again, fix the cause, then End this session "
+            f"and open a new one")
 
 
 def _rows(path: Path) -> list[dict]:

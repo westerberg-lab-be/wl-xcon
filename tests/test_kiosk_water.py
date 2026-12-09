@@ -663,7 +663,7 @@ def test_an_animals_record_that_cannot_be_written_stops_no_animals_trials_or_the
     (said,) = _warnings(service, "cd02's own water record")
     assert _path(service, "cd02") in said and "trials and water go on" in said
     (fault,) = [row for row in _log(service, "fault") if "cd02" in row["why"]]
-    assert _path(service, "cd02") in fault["why"]
+    assert (fault["animal"], fault["file"]) == ("cd02", _path(service, "cd02"))
 
     again, _ = _restarted(cage)
 
@@ -709,6 +709,7 @@ def test_an_animals_record_written_again_catches_up_and_says_so(tmp_path, monkey
         ("charged", 1), ("attributed", 1), ("charged", 2), ("attributed", 2)]
     (cleared,) = _log(service, "fault_cleared")
     assert "cd02" in cleared["why"] and _path(service, "cd02") in cleared["why"]
+    assert (cleared["animal"], cleared["file"]) == ("cd02", _path(service, "cd02"))
     assert _warnings(service, "is written again, and caught up")
     assert len(_warnings(service, "could not be written")) == 1
     _boundary(service)

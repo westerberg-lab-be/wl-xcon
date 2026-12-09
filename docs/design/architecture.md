@@ -585,7 +585,11 @@ end row quietly (`Session.trials`), reading back as stopped with its process; on
 itself with no reason is a defect, refused loudly: no end row, and an error. A staff member's Stop of a lane still stops it. A fault
 out of a kiosk's boundary is said on the console and as a `fault` row naming the kiosk
 (the system actor `kiosk`), once while it repeats (`Service._kiosk_fault`, `Kiosk.fault`), the lane whose trial
-raised stopped by its turn; and an End a write fails is refused by `Service._ended`, the kiosk still
+raised stopped by its turn, and said naming its animal: the cause, its file for a file that failed,
+that the animal gets no more trials and so no kiosk water this session, and that an End and a new
+session restore it (`Kiosk.lane_fault`; the Task 15 re-review, R1), never as "still open" and never
+taken for a repeat of another animal's; a manual press whose pump raises is contained the same way
+and refused saying why, never the end of `wlx taskd` (XC-661), its dose keeping its rows; and an End a write fails is refused by `Service._ended`, the kiosk still
 open and the box told nothing. A lane's end row or the `closed` row failing comes after every lane's
 run has ended (`Kiosk.end` ends them all before it raises), so the refusal names the lanes whose runs
 have ended, whose animals get no more trials in it, and any that run on (`Kiosk.parked`), never

@@ -195,7 +195,10 @@ _NO_LANE = object()
 #: files hold is counted once in every sum. A manual reward nobody was seen drinking (`unattributed`)
 #: is in no animal's file, only in the kiosk's session log. Every row carries the lab day its dose
 #: was charged on (`lab_day`), its volume (`ml`) and its count of doses (`doses`), so each animal's
-#: figures per lab day are read from its own file alone.
+#: figures per lab day are read from its own file alone. **A reader de-duplicates on `(kind,
+#: dose)`** (the Task 15 re-review, N3): a row whose write raised is written again at the next
+#: boundary (`kiosk.Kiosk._flush_doses`), and one that reached the disk before its write raised
+#: is then there twice, as a restart's mend (`Kiosk._mend_doses`) never writes one twice.
 DOSE_ROWS = "doses.jsonl"
 #: The kinds of row `DOSE_ROWS` takes, in the order a dose gets them.
 DOSE_KINDS = ("charged", "attributed")
