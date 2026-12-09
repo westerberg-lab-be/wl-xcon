@@ -59,6 +59,7 @@ from wl_xcon.task import (
     BETWEEN_TRIALS,
     BETWEEN_TRIALS_GRAY,
     EVERY_TASKS,
+    FIXATION_SETTLE,
     BY_CONDITIONS,
     CHOSEN_BY,
     CHOSEN_PLACE,
@@ -933,7 +934,16 @@ LAYOUT = ("stimulus-off-screen", "overlapping-windows", "crowded-array",
           "scaled-small", "color-set-desaturated", "color-set-unreachable", "specials-over-100",
           "target-place-past-ring",  # `PLACE_PAST_RING`, below
           "pairing-one-color",  # `PAIRING_ONE_COLOR`, below
-          "answer-inside-saccade-warmup")
+          "answer-inside-saccade-warmup",
+          "settle-swallows-hold")  # `SETTLE_SWALLOWS_HOLD`, below
+
+#: **A settle as long as the fixation hold** (the eye-codes review's Minor 1; EYE-31): the console
+#: setting `task.FIXATION_SETTLE` at or above a fixation hold's seconds at the values set, so that
+#: hold is never marked `FIXATION_ACQUIRED` and the run gives wl-xpreproc no window to calibrate the
+#: eye from, with nothing else saying so. One of `LAYOUT`, a warning in every kind and never a
+#: refusal (the PI's warnings over refusals, 2026-10-11): judged at a run's start and at each live
+#: change (`laid_out`, `settle_swallows_hold`), its subject the settle's setting.
+SETTLE_SWALLOWS_HOLD = "settle-swallows-hold"
 
 #: **A held color making a ticked pairing one color** (`task.Pool`; the PI, 2026-11-28, on the
 #: drawings' try-out revision's review: "Warn"): a look a person holds on the pool's target or
@@ -1241,13 +1251,24 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
     # An answer the settings let come inside the saccade detector's warm-up (XC-505), at the
     # values set, at `frame_period` (`FRAME_PERIOD` where none is named).
     findings += answers_inside_warmup(task, values, frame_period)
+    # A settle as long as a fixation hold, which leaves the eye's calibration nothing (EYE-31).
+    findings += settle_swallows_hold(task, values)
     del deployment  # read by no structure's check: a head's is the task's (`_head_faults`)
     return findings
 
 
 #: **A task declaring one of every task's own settings** (`task.EVERY_TASKS`, the screen between
-#: trials; DISP-35): refused at load, as its code says.
+#: trials, DISP-35; the settle before `FIXATION_ACQUIRED`, EYE-31): refused at load, as its code
+#: says.
 RESERVED_SETTING = "reserved-setting"
+
+#: What each of every task's own settings is, and how a task chooses its start, for the finding.
+_EVERY_TASKS_WHAT = {
+    FIXATION_SETTLE: ("the settle before FIXATION_ACQUIRED, a console setting on every task that "
+                      "fixates", "it starts at the framework's default"),
+}
+_BETWEEN_WHAT = ("the screen between trials, a console setting on every task",
+                 "a task chooses what the screen shows between trials by Trial.between")
 
 
 def _every_tasks_faults(task: Task) -> list[Finding]:
@@ -1263,11 +1284,10 @@ def _every_tasks_faults(task: Task) -> list[Finding]:
         where = [structure for structure, trial in task.structures.items()
                  if any(param.name == name for param in trial.params)]
         if where:
+            what, chosen = _EVERY_TASKS_WHAT.get(name, _BETWEEN_WHAT)
             findings.append(Finding(RESERVED_SETTING, (
-                f"setting {name!r} is every task's own (the screen between trials, a console "
-                f"setting on every task), and structure {where[0]!r} declares it; a task chooses "
-                f"what the screen shows between trials by Trial.between, and declares no setting "
-                f"of that name")))
+                f"setting {name!r} is every task's own ({what}), and structure {where[0]!r} "
+                f"declares it; {chosen}, and a task declares no setting of that name")))
         for group in task.groups:
             if name in group.settings:
                 findings.append(Finding(RESERVED_SETTING, (
@@ -1278,6 +1298,43 @@ def _every_tasks_faults(task: Task) -> list[Finding]:
                 f"the task gives {name!r} a meaning, and {name!r} is every task's own setting, "
                 f"whose meaning is every task's (declarations.EVERY_TASKS_MEANINGS)")))
     return findings
+
+
+def settle_swallows_hold(task: Task, values: dict) -> list[Finding]:
+    """**`SETTLE_SWALLOWS_HOLD` where the settle before `FIXATION_ACQUIRED` is not shorter than a
+    fixation hold** (`eyecodes.fixation_holds`) at `values`, each over its setting's start: the
+    settle's most against each hold's least (a draw's or a staircase's `(least, most)`, as
+    `laid_out` reads one), so a value that can swallow a hold on some trial is said. One finding,
+    naming each such hold once, in plain words. Nothing for a task with no fixation. Between
+    trials, never in a frame."""
+    from wl_xcon import eyecodes
+
+    declared = {param.name: param for param in task.params}
+    if FIXATION_SETTLE not in declared:
+        return []
+    starts = {name: param.start for name, param in declared.items()}
+    settle = eyecodes.seconds_at(values.get(FIXATION_SETTLE, starts[FIXATION_SETTLE]), {}, {})
+    if settle is None:
+        return []
+    swallowed: list[str] = []
+    for structure in task.structures.values():
+        for hold in eyecodes.fixation_holds(structure, eyecodes.fixation(structure)).values():
+            if hold is None:
+                continue
+            seconds = eyecodes.seconds_at(hold.seconds, values, starts)
+            if seconds is None or settle[1] < seconds[0]:
+                continue
+            said = (f"{seconds[0]:g} s ({hold.seconds.name!r})" if isinstance(hold.seconds, P)
+                    else f"{seconds[0]:g} s")
+            if said not in swallowed:
+                swallowed.append(said)
+    if not swallowed:
+        return []
+    return [Finding(SETTLE_SWALLOWS_HOLD, (
+        f"the settle before the fixation code ({FIXATION_SETTLE!r}, {settle[1]:g} s) is not shorter "
+        f"than the fixation hold ({', '.join(swallowed)}), so no fixation is marked for the eye's "
+        f"calibration and this run gives it nothing to fit; set the settle shorter than the hold"),
+        blocking=False, accepted_in=SESSION_KINDS, subjects=(f"setting {FIXATION_SETTLE!r}",))]
 
 
 def between_screen(task: Task, values: dict, calibration: Calibration | None) -> list[Finding]:

@@ -122,6 +122,7 @@ RETURNS: dict[str, str] = {
     "gaze": "[]",
     "saccade": "None",
     "run": "None",
+    "eyecodes": "None",
     "simulate": "None",
     "simeye": "None",
     "pointer": "None",

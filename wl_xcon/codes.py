@@ -115,6 +115,18 @@ BLOCK_END = 3
 #: looks up in the allocation by the name `RUN_END`: this is wl-preproc's marker, the
 #: end of the run it measures, opened by `encode.RUN_ESCAPE`.
 RUN_END_MARKER = 4
+
+#: **wl-preproc's `TaskEvent.FIXATION_ACQUIRED` and `FIXATION_END`** (256 and 257), which bound
+#: a completed hold on the fixation point: the window their eye calibration averages raw gaze
+#: over, paired with the last `TARGET_POSITION` of role `FIXATION_POINT` before it
+#: (`wl_xpreproc/schema/eye.py`, `EyeCalibration.make`, read at their main `f2cec1a`). **Emitted,
+#: not allocated**: they predate ADR-0007's split and were carried over as already allocated,
+#: never renumbered; `TaskEvent` 256-4095 is wl-xtasks' to allocate, and these two are not a new
+#: allocation. The framework strobes them itself, never a task (`run._Loop`, `eyecodes`; the
+#: eye-calibration codes design, 2026-12-08), so no allocation names them and a task's `Mark` of
+#: either is an unallocated code, refused at load.
+FIXATION_ACQUIRED = 256
+FIXATION_END = 257
 _TRIAL_CORRECT = 34
 _TRIAL_ERROR = 35
 _TRIAL_ABORT = 36
