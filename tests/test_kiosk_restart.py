@@ -1036,17 +1036,18 @@ def test_a_lanes_fault_at_a_boundary_stops_that_lane_and_is_contained(tmp_path):
 
 def test_a_lane_stopped_by_its_trials_fault_names_the_animal_and_its_water_on_the_console(
         tmp_path, monkeypatch):
-    """The Task 15 re-review, R1: ab01's trial line cannot be written, then cd02's, the same fault
-    each time. Each lane stops, and staff are told by name, each animal its own warning and its own
-    `fault` row -- never one taken for a repeat of the other's: the file, that the animal gets no more
-    trials and so no water from the kiosk this session, and what restores it, never that the kiosk
-    "is still open". The service and the kiosk go on."""
+    """The Task 15 re-review, R1: ab01's trial faults, then cd02's, the same fault each time -- a fault
+    of the trial loop, not a refused write, which stops no lane (Task 15b,
+    `test_kiosk_lane_record`). Each lane stops, and staff are told by name, each animal its own
+    warning and its own `fault` row -- never one taken for a repeat of the other's: the animal first,
+    that it gets no more trials and so no water from the kiosk this session, and what restores it,
+    then the cause; never that the kiosk "is still open". The service and the kiosk go on."""
     cage, service = _opened(tmp_path, script=[_cage.arrive(1.0, "ab01"), _cage.swap(30.0, "cd02")])
 
-    def refused(self, *args, **kwargs):
-        raise PermissionError(13, "Permission denied", str(self.directory / "trials.jsonl"))
+    def faulted(self, *args, **kwargs):
+        raise RuntimeError(f"the trial loop failed in {self.directory}")
 
-    monkeypatch.setattr(record.SessionRecord, "trial", refused)
+    monkeypatch.setattr(record.SessionRecord, "trial", faulted)
     for _ in range(40):
         cage.clock.advance(1.0)
         _step(service)
@@ -1059,13 +1060,14 @@ def test_a_lane_stopped_by_its_trials_fault_names_the_animal_and_its_water_on_th
         assert service.kiosk.lanes[animal].state == kiosk.STOPPED
         (said,) = [control.said for control in service.controls
                    if control.said.startswith(f"{animal}'s lane stopped")]
-        path = service.kiosk.lanes[animal].session.directory / "trials.jsonl"
-        assert str(path) in said and "Permission denied" in said, said
-        assert f"{animal} gets no more trials, and so no water from the kiosk" in said
+        assert said.startswith(f"{animal}'s lane stopped: {animal} gets no more trials, and so no "
+                               "water from the kiosk"), said
         assert "End this session and open a new one" in said and "still open" not in said
+        assert said.index("End this session") < said.index("RuntimeError")
+        assert str(service.kiosk.lanes[animal].session.directory) in said
         (fault,) = [row for row in _rows(cage, "fault") if row["why"] == said]
     assert not [control.said for control in service.controls
-                if "Permission denied" in control.said and "still open" in control.said]
+                if "trial loop failed" in control.said and "still open" in control.said]
 
 
 def test_a_manual_press_whose_pump_jams_is_contained_and_refused(tmp_path):

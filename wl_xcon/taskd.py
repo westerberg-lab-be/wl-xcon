@@ -82,7 +82,15 @@ from wl_xcon.levels import Levels
 from wl_xcon.photometry import (
     SRGB, Calibration, ColorSetLight, colorset_xyz, cone_record, macaque_row, realized, srgb_hex,
 )
-from wl_xcon.record import XCON_DIRNAME, SessionRecord, _local, welfare_note
+from wl_xcon.record import (
+    WELFARE_NOTES,
+    XCON_DIRNAME,
+    SessionRecord,
+    _local,
+    append_note,
+    welfare_note,
+    welfare_note_line,
+)
 from wl_xcon.record import unwritable as record_unwritable
 from wl_xcon.scheduler import (
     BACK,
@@ -1802,6 +1810,14 @@ class Session:
     #: counter each and maps the two in its session log; `None` for a session that is no lane, whose
     #: escapes carry its own numbers. Its record keeps its own either way.
     wire_number: object = None
+    #: **A kiosk lane's: the keeper of its record's files** (`record.SessionRecord.keeper`,
+    #: `kiosk._LaneFiles`; the kiosk plan's Task 15b, the PI, 2026-12-09: "Keep going, rebuild
+    #: later"), set by the kiosk as it builds the lane, before the lane opens or resumes: every row
+    #: of its record and of its welfare notes is handed to it, which writes it or, the file refusing
+    #: it, carries it on the kiosk's session log, so a refused write never reaches the trial loop and
+    #: the lane goes on. `None` for a session that is no lane: a refused write raises, and a rig's
+    #: trial loop aborts its run on it, as it always has.
+    keeper: object = None
     welfare: Welfare = field(init=False)
     rig: Rig = field(init=False)
     allocation: Allocation = field(init=False)
@@ -2168,8 +2184,15 @@ class Session:
         `<session_id>/xcon/`, or a lane's own under its animal's folder."""
         if self.spec.lane is None:
             return SessionRecord.open(self.spec.root, self.spec.session_id, self.spec.subject)
-        self.directory.mkdir(parents=True, exist_ok=True)
-        return SessionRecord(directory=self.directory, subject=self.spec.subject)
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            # **A lane's folder that cannot be made is its keeper's to carry** (the kiosk plan's Task
+            # 15b): each row is then refused by its file and carried on the session log.
+            if self.keeper is None:
+                raise
+        return SessionRecord(directory=self.directory, subject=self.spec.subject,
+                             keeper=self.keeper)
 
     def now(self) -> float:
         if self.clock is not None:
@@ -2261,6 +2284,16 @@ class Session:
         disguise -- the missing row downstream is the signal, exactly as it is when
         nothing runs at all.
         """
+        if self.keeper is not None:
+            # **A kiosk lane's note goes through its keeper** (the kiosk plan's Task 15b), as its
+            # record's rows do: written, or carried on the kiosk's session log.
+            directory = self.directory
+            self.keeper.row(
+                WELFARE_NOTES,
+                welfare_note_line(kind=kind, subject=self.spec.subject, was=at, now=at,
+                                  reason=reason, by=by, how=how, recorded_at=self.wall_now()),
+                lambda _name, line: append_note(directory, line))
+            return
         welfare_note(
             self.directory,
             kind=kind,

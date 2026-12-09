@@ -65,7 +65,8 @@ from wl_xcon import resume
 from wl_xcon.actor import Actor, Box, Member
 from wl_xcon.animals import is_id
 from wl_xcon.link import TRIALS_LIMIT
-from wl_xcon.record import CONTROLS, RUNS, XCON_DIRNAME
+from wl_xcon import record as _record
+from wl_xcon.record import CONFIG, CONTROLS, RUNS, XCON_DIRNAME
 
 if TYPE_CHECKING:
     from wl_xcon.task import Task
@@ -281,7 +282,14 @@ def carried(root: Path, animal: str, assignment: Assignment, task: "Task", *,
     (`resume.lane_rows`; the Task 8 ruling as revised, 2026-12-08), and is no `Torn`.
     `seen`, when given, is told the record read (`record`), how many of its trial lines were read
     past (`passed`, `resume.Rows`) and whether its last was one (`torn_last`), for the lane's open to
-    say (the Task 14 re-review's R2)."""
+    say (the Task 14 re-review's R2).
+
+    **A record its disk refused rows of is read whole** (the kiosk plan's Task 15b; the PI,
+    2026-12-09: "Keep going, rebuild later"): the rows that session's log carried for it and its
+    files never took (`record.behind`) are written to them first, in order, each once
+    (`record.mend`) -- how a closed session's lane record is made whole -- and those its files still
+    refuse are read after the files' own rows, so the stage carried is the record's as it was
+    written, never what the disk happened to take."""
     from wl_xcon.taskd import went_on
 
     if assignment.animal != animal:
@@ -293,10 +301,14 @@ def carried(root: Path, animal: str, assignment: Assignment, task: "Task", *,
         return None
     for folder in folders:
         directory = folder / animal / XCON_DIRNAME
-        if not (folder / KIOSK_DIRNAME).is_dir() or not (directory / "config.json").is_file():
+        if not (folder / KIOSK_DIRNAME).is_dir() or not directory.is_dir():
+            continue
+        owed = _mended(folder, animal)
+        if not (directory / CONFIG).is_file() and CONFIG not in owed:
             continue
         try:
-            config = json.loads((directory / "config.json").read_text(encoding="utf-8"))
+            config = json.loads(owed[CONFIG][-1] if CONFIG in owed
+                                else (directory / CONFIG).read_text(encoding="utf-8"))
             if not isinstance(config, dict) or config.get("subject") != animal:
                 raise ValueError(f"its config.json is not {animal}'s")
             # **Its trial lines read as the lane's resume reads them** (`resume.lane_rows`; the
@@ -304,12 +316,12 @@ def carried(root: Path, animal: str, assignment: Assignment, task: "Task", *,
             # stopped in, which no resume ended because the animal never came back before the
             # session closed (the controller's Task 8 ruling as revised, 2026-12-08: its stage
             # follows its record, not whether it came back), said to the lane's open (`seen`).
-            lines = resume.lane_rows(directory, "trials.jsonl")
+            lines = resume.lane_rows(directory, "trials.jsonl", owed)
             if seen is not None:
                 seen.update(record=directory, passed=lines.passed, torn_last=lines.torn_last)
-            last = resume._last(folder.name, _rows(directory, RUNS), lines.rows,
-                                _rows(directory, "parameter_changes.jsonl"),
-                                _rows(directory, CONTROLS))
+            last = resume._last(folder.name, _rows(directory, RUNS, owed), lines.rows,
+                                _rows(directory, "parameter_changes.jsonl", owed),
+                                _rows(directory, CONTROLS, owed))
         except (OSError, ValueError, KeyError, TypeError, resume.Unresumable) as why:
             raise Torn(f"{directory} cannot be read for where {animal} left off ({why})") from why
         if last is None:
@@ -326,16 +338,36 @@ def carried(root: Path, animal: str, assignment: Assignment, task: "Task", *,
     return None
 
 
-def _rows(directory: Path, name: str) -> list[dict]:
-    """A record's rows, one per line; none where the file is not there."""
+def _rows(directory: Path, name: str, owed: Mapping[str, list[str]] | None = None) -> list[dict]:
+    """A record's rows, one per line, then those `owed` gives it, which its file does not hold
+    (`_mended`); none where the file is not there."""
     file = directory / name
-    if not file.exists():
-        return []
-    rows = [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines()
-            if line.strip()]
+    rows = [json.loads(line) for line in (owed or {}).get(name, ())]
+    if file.exists():
+        rows = [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines()
+                if line.strip()] + rows
     if not all(isinstance(row, dict) for row in rows):
         raise ValueError(f"its {name} holds a line that is not a row")
     return rows
+
+
+def _mended(folder: Path, animal: str) -> dict[str, list[str]]:
+    """**`animal`'s lane record in kiosk session `folder`, made whole from that session's log** (the
+    kiosk plan's Task 15b): the rows the log carried for it (`record.behind`) written to its files,
+    in order, each once (`record.mend`); and, by file, those its files still refuse, for the reader
+    to read after their own rows. Nothing where the log holds none, or cannot be read."""
+    log = folder / KIOSK_DIRNAME / "session.jsonl"
+    rows: list = []
+    try:
+        for line in log.read_text(encoding="utf-8").splitlines():
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                continue
+    except OSError:
+        return {}
+    owed = _record.behind(rows, animal)
+    return _record.mend(folder / animal / XCON_DIRNAME, owed) if owed else {}
 
 
 def _person(by: object) -> None:

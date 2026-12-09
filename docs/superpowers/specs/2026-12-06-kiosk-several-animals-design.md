@@ -288,7 +288,15 @@ The PI's case reads in A's record as a gap with "B: 5 trials".
 - The rows are kept and written at the next boundary that can, in order; other animals' rows are written past them.
 - A restart rebuilds the file from the session log, and never comes back held over it. An End is never refused over it; it says which animal's file it leaves behind.
 - A failed write of `session.jsonl` itself still stops trials, as before: it is the record a restart rebuilds from.
-- A lane's own `trials.jsonl` is not a copy, and is outside this rule: a trial line that cannot be written still ends that lane's run, other animals going on.
+
+**When a lane's own record cannot be written** (the PI, 2026-12-09, asked in the UI: "Keep going, rebuild later"; the plan's Task 15b). This covers every file of `<animal>/xcon/` but `doses.jsonl`: `trials.jsonl` with its gap rows, `trial_starts.jsonl`, `runs.jsonl`, `welfare_notes.jsonl`, `config.json`, `controls.jsonl`, `parameter_changes.jsonl`, `warnings.jsonl` and `refusals.jsonl` (`record.LANE_FILES`).
+- The animal goes on working and drinking, and so do the others. The row the file refused, and every later row of that file, is carried on `session.jsonl` as a `lane_row` row (the animal, the file, the row as the file holds it), written at the boundary, never in a trial's frames.
+- Staff are warned once, loudly, on the console: the animal and that it goes on first, then the file and what becomes of its rows, then the cause and the path, so a cut warning loses only the path. The session log gets a `fault` row naming the animal and the file.
+- At the first boundary the file takes rows again, it is given every row it owes, in order, each once, a half-written row cut first; then a `fault_cleared` row. The log holds each `lane_row` row before the `fault_cleared` row that covers it, which is how a reader knows what a file holds.
+- A restart writes each file back from the session log, in order, before the lane is rebuilt, so the trial counter, gap rows and stage carry come out as if no write had failed. A file that still refuses them keeps them owed: the lane is rebuilt from the file and the carried rows together, and the animal goes on.
+- An End is never refused over it. It writes what it can, says whose files are behind, by how many rows and where the rows are, and the `closed` row lists them (`behind`). **The closed session is made whole when that animal's next kiosk lane opens**: the stage carry (`assignment.carried`) first writes that record's files from that session's log, then reads them; a file that still refuses is read with the carried rows, and the session log keeps them all.
+- A rig is unchanged: its session has no keeper, so a refused write still ends its run.
+- A failed write of `session.jsonl` itself still stops trials: it is what every lane's record is rebuilt from.
 
 **A dose charged is a dose recorded** (the Task 15 review, I1): the ledger charges a dose before the pump runs, so a pump that raises leaves it charged, and its `charged` row is written all the same, at the trial's end or, for a manual press, at once or at the next boundary that can.
 

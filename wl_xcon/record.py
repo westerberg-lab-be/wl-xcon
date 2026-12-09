@@ -203,6 +203,32 @@ DOSE_ROWS = "doses.jsonl"
 #: The kinds of row `DOSE_ROWS` takes, in the order a dose gets them.
 DOSE_KINDS = ("charged", "attributed")
 
+#: A session's trial lines (and a kiosk lane's gap rows), the file `SessionRecord.trial` writes.
+TRIALS = "trials.jsonl"
+#: What is fixed for the session, written whole (`SessionRecord.configure`).
+CONFIG = "config.json"
+#: The change log (`SessionRecord.change`).
+CHANGES = "parameter_changes.jsonl"
+#: The refused welfare-bounded writes (`SessionRecord.refusal`).
+REFUSALS = "refusals.jsonl"
+
+#: **A kiosk lane's own record, every file of it** (the kiosk plan's Task 15b; the PI, 2026-12-09,
+#: asked in the UI: "Keep going, rebuild later"): what a lane's `SessionRecord` and its welfare notes
+#: write, and what its restart (`resume.read`), its stage carry (`assignment.carried`) and the
+#: kiosk's counts read back. **A row one of them refuses is carried on the kiosk's session log**
+#: (`SessionRecord.keeper`; `kiosk._LaneFiles`), the animal going on, and written to its file once
+#: the file takes it again, or rebuilt from the log (`behind`, `mend`). `doses.jsonl` is not here: it
+#: is a copy of the session log's rows already (the PI, 2026-12-09, WEL-26).
+LANE_FILES = (TRIALS, TRIAL_STARTS, RUNS, WELFARE_NOTES, CONTROLS, CHANGES, ACCEPTED_WARNINGS,
+              REFUSALS, CONFIG)
+#: **The lane files written whole, not appended to**: a later one replaces an earlier, so only the
+#: last of its rows carried is ever owed.
+WHOLE = (CONFIG,)
+#: **The kiosk session log's row carrying one row of a lane's record** (`kiosk.KINDS`): `animal`,
+#: `file`, one of `LANE_FILES`, and `row`, the row as its file holds it -- a JSON object, the whole
+#: `config.json` for that file.
+LANE_ROW = "lane_row"
+
 
 @dataclass(frozen=True, slots=True)
 class Gap:
@@ -256,16 +282,175 @@ def _torn(path: Path) -> bool:
         return False
 
 
+def _opened(path: Path, mode: str) -> TextIO:
+    """**Every file the record writes, opened to write** (`"a"` or `"w"`), in one place: where the
+    disk refuses a row, as a full disk or a folder's permissions refuse one."""
+    return path.open(mode, encoding="utf-8")
+
+
 def _appending(path: Path) -> TextIO:
     """**`path` opened to append rows, on a line of its own** (`docs/pitfalls.md` P38): a last line
     a killed process left torn is ended first, so it stays one line a reader passes over and the
     first row after it is not glued onto it and lost with it. At a boundary only: the lazily opened
     trial files (`SessionRecord.trial`, `trial_start`, `gap`)."""
     torn = _torn(path)
-    handle = path.open("a", encoding="utf-8")
+    handle = _opened(path, "a")
     if torn:
         handle.write("\n")
     return handle
+
+
+def line_of(name: str, row: dict) -> str:
+    """**A row of file `name` as `SessionRecord` writes it** (the kiosk plan's Task 15b): its JSON,
+    keys sorted, on one line -- or `config.json`'s whole text, indented as `configure` writes it.
+    Every row the record writes is written so (`sort_keys`, and `_written` turning what `json`
+    cannot write into what it can), so a row read back from the kiosk's session log is written
+    again byte for byte, which is how a rebuild knows a row its file holds already (`unwritten`)."""
+    if name in WHOLE:
+        return json.dumps(row, indent=2, sort_keys=True)
+    return json.dumps(row, sort_keys=True)
+
+
+def behind(log_rows: list, animal: str) -> dict[str, list[str]]:
+    """**The rows of `animal`'s lane record its files may not hold** (the kiosk plan's Task 15b), from
+    a kiosk session log's rows, by file, in the log's order: each `LANE_ROW` of the animal's after
+    the last `fault_cleared` row naming that animal and that file -- the rows before it were in the
+    file when it was written. Each as `line_of` writes it; a whole file's, its last alone. A row of
+    no file of `LANE_FILES`, or whose `row` is no object, is passed over."""
+    owed: dict[str, list[str]] = {}
+    for row in log_rows:
+        if not isinstance(row, dict) or row.get("animal") != animal:
+            continue
+        kind = row.get("kind")
+        if kind == "fault_cleared" and isinstance(row.get("file"), str):
+            owed.pop(Path(row["file"]).name, None)
+        elif kind == LANE_ROW and row.get("file") in LANE_FILES and isinstance(row.get("row"),
+                                                                                 dict):
+            name = row["file"]
+            line = line_of(name, row["row"])
+            if name in WHOLE:
+                owed[name] = [line]
+            else:
+                owed.setdefault(name, []).append(line)
+    return owed
+
+
+#: **How far back from a file's end `unwritten` reads**, past the rows it looks for: room for a line
+#: half written before them. An engineering default, unmeasured.
+_TAIL_SLACK = 1 << 16
+
+
+def unwritten(path: Path, lines: list[str]) -> tuple[list[str], int]:
+    """**Which of `lines`, rows owed to the file at `path` in their order, it does not hold yet**, and
+    how many bytes to cut from its end first (the kiosk plan's Task 15b). A file is written up to a
+    point and then refused, so it ends with the first of the rows owed to it, `lines[:k]`, written
+    whole, and perhaps half of the next, `lines[k]`: the rest, `lines[k:]`, is owed, and that half
+    line is cut, so the row is written once and whole. A half line that is no beginning of the next
+    row -- a process killed mid-write before the fault -- is left, and ended on a line of its own as
+    the record ends one (`_appending`). Read from the file's end alone. A file not there holds
+    none. Raises the read's `OSError`."""
+    encoded = [(line + "\n").encode("utf-8") for line in lines]
+    want = sum(map(len, encoded)) + _TAIL_SLACK
+    try:
+        with path.open("rb") as raw:
+            size = raw.seek(0, os.SEEK_END)
+            start = max(0, size - want)
+            raw.seek(start)
+            tail = raw.read()
+    except FileNotFoundError:
+        return list(lines), 0
+    end = tail.rfind(b"\n") + 1
+    if end == 0 and start > 0:
+        # No line ends in the window: the file's last line is longer than the rows owed and their
+        # slack, so no row owed is in it.
+        return list(lines), 0
+    complete, torn = tail[:end], tail[end:]
+    for k in range(len(encoded), 0, -1):
+        block = b"".join(encoded[:k])
+        if not complete.endswith(block):
+            continue
+        before = len(complete) - len(block)
+        if (before == 0 and start == 0) or (before > 0 and complete[before - 1:before] == b"\n"):
+            cut = len(torn) if torn and k < len(encoded) and encoded[k].startswith(torn) else 0
+            return list(lines[k:]), cut
+    cut = len(torn) if torn and encoded and encoded[0].startswith(torn) else 0
+    return list(lines), cut
+
+
+def _replace(path: Path, text: str) -> None:
+    """`path` written whole with `text`, through a temporary file beside it renamed over it, so a crash
+    leaves the old one."""
+    temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with _opened(temporary, "w") as out:
+            out.write(text)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def write_whole(directory: Path, name: str, text: str) -> None:
+    """A whole file of a record, `config.json`, replaced by `text` (`_replace`)."""
+    _replace(Path(directory) / name, text)
+
+
+def catch_up(directory: Path, name: str, lines: list[str]) -> int:
+    """**File `name` of the record in `directory` given the rows owed to it, in order, each once** (the
+    kiosk plan's Task 15b): those it holds already are never written again (`unwritten`), a half
+    line of the next is cut first, and the rest appended on lines of their own; a whole file is
+    replaced by the last, unless it holds it. The folder is made. Returns how many rows it wrote;
+    raises the disk's `OSError`, the file then holding what it took."""
+    directory = Path(directory)
+    path = directory / name
+    directory.mkdir(parents=True, exist_ok=True)
+    if name in WHOLE:
+        text = lines[-1]
+        try:
+            if path.read_text(encoding="utf-8") == text:
+                return 0
+        except FileNotFoundError:
+            pass
+        _replace(path, text)
+        return 1
+    left, cut = unwritten(path, lines)
+    if not left:
+        return 0
+    if cut:
+        os.truncate(path, path.stat().st_size - cut)
+    with _appending(path) as handle:
+        handle.write("".join(line + "\n" for line in left))
+    return len(left)
+
+
+def mend(directory: Path, owed: dict[str, list[str]]) -> dict[str, list[str]]:
+    """**A lane's record made whole from the rows owed to each of its files** (`behind`; the kiosk
+    plan's Task 15b), each file by `catch_up`; what each file that still refuses its rows does not
+    hold, by file, which is nothing when every file took its rows. A file that cannot even be read
+    is owed every row."""
+    left: dict[str, list[str]] = {}
+    for name, lines in owed.items():
+        if not lines:
+            continue
+        try:
+            catch_up(directory, name, lines)
+        except OSError:
+            try:
+                rows = lines[-1:] if name in WHOLE else unwritten(Path(directory) / name, lines)[0]
+            except OSError:
+                rows = list(lines)
+            if rows:
+                left[name] = rows
+    return left
+
+
+def append_note(directory: Path, line: str) -> None:
+    """One row of `WELFARE_NOTES`, `line`, appended, the folder made first: `welfare_note`'s write."""
+    directory.mkdir(parents=True, exist_ok=True)
+    with _opened(directory / WELFARE_NOTES, "a") as handle:
+        handle.write(line + "\n")
 
 
 def welfare_note(
@@ -304,27 +489,31 @@ def welfare_note(
     refuses a blank pair**, so the rule has one home and the console path that P4d-2
     adds cannot reach the record around it.
     """
-    directory.mkdir(parents=True, exist_ok=True)
-    with (directory / WELFARE_NOTES).open("a", encoding="utf-8") as handle:
-        handle.write(
-            json.dumps(
-                {
-                    "kind": kind,
-                    "subject": subject,
-                    "was": was,
-                    "was_local": _local(was),
-                    "now": now,
-                    "now_local": _local(now),
-                    "reason": reason,
-                    "by": actors.to_map_or_none(by),
-                    "how": how,
-                    "recorded_at": recorded_at,
-                    "recorded_at_local": _local(recorded_at),
-                },
-                sort_keys=True,
-            )
-            + "\n"
-        )
+    append_note(directory, welfare_note_line(
+        kind=kind, subject=subject, was=was, now=now, reason=reason, by=by, how=how,
+        recorded_at=recorded_at))
+
+
+def welfare_note_line(*, kind: str, subject: str, was: float, now: float, reason: str,
+                      by: Actor | None, how: str, recorded_at: float) -> str:
+    """**`welfare_note`'s row, as the line it writes** (no newline): what a kiosk lane's note is
+    handed to its keeper as (`taskd.Session._note`; the kiosk plan's Task 15b)."""
+    return json.dumps(
+        {
+            "kind": kind,
+            "subject": subject,
+            "was": was,
+            "was_local": _local(was),
+            "now": now,
+            "now_local": _local(now),
+            "reason": reason,
+            "by": actors.to_map_or_none(by),
+            "how": how,
+            "recorded_at": recorded_at,
+            "recorded_at_local": _local(recorded_at),
+        },
+        sort_keys=True,
+    )
 
 
 def _written(value: object) -> object:
@@ -682,6 +871,13 @@ class SessionRecord:
     #: notice. `close` turns a non-zero drop count into one notice row -- see `refusal`.
     _refusals_written: int = 0
     _refusals_dropped: int = 0
+    #: **Where a row goes when its file refuses it** (the kiosk plan's Task 15b; the PI, 2026-12-09,
+    #: asked in the UI: "Keep going, rebuild later"). `None` for every session but a kiosk lane:
+    #: the disk's `OSError` goes on, as it always has, and a rig's trial loop aborts its run on it.
+    #: A kiosk lane's is its kiosk's keeper of its files (`kiosk._LaneFiles`), handed every row
+    #: (`_row`): it writes it (`write`), or, the file refusing it or a row before it, carries it on
+    #: the kiosk's session log, so the animal goes on and the row reaches its file later.
+    keeper: object = None
 
     @classmethod
     def open(cls, root: Path, session_id: str, subject: str) -> SessionRecord:
@@ -829,68 +1025,58 @@ class SessionRecord:
                              f"{', '.join(given)}")
         stimuli = _stimuli(placed, {**params, **places} if places else params, object_windows,
                            calibration)
-        if self._trials is None:
-            self._trials = _appending(self.directory / "trials.jsonl")
-        self._trials.write(
-            json.dumps(
-                {
-                    "index": index,
-                    "run": run,
-                    **position.as_record(),
-                    "subject": self.subject,
-                    "outcome": outcome,
-                    "params": params,
-                    "block": block,
-                    "condition": condition,
-                    "fluid_ml": fluid_ml,
-                    "last_reward_at": last_reward_at,
-                    "counting": counting,
-                    "shown": shown,
-                    "repeat_of": repeat_of,
-                    "at_once": at_once,
-                    "previous": previous,
-                    "drummed": drummed,
-                    "drumming": drumming,
-                    "aids": list(aids),
-                    "structure": structure,
-                    "trial_kind": trial_kind,
-                    "stepped": stepped,
-                    "overridden": list(overridden),
-                    "drawn": {} if drawn is None else dict(drawn),
-                    "live": list(live),
-                    # Engine build C3's lines: the keys are always here so a line's shape does
-                    # not move, `planned` null outside a designed block.
-                    "eased": list(eased),
-                    "planned": planned,
-                    "shaping": shaping,
-                    # The pop-out search build's fix round: each color set this trial drew at a
-                    # luminance its run had not yet written, realized on the run's panel, by set
-                    # name (`taskd.Session._realize`); null on every other line. Named
-                    # `color_realized` at wl-preproc's ask (2026-11-14, XC-491): "a bare
-                    # `realized` beside a trial's other fields reads as if the trial itself were
-                    # realized". The start row's `color_sets[name].realized` keeps its name.
-                    "color_realized": color_realized,
-                    "stimuli": stimuli,
-                    **(lane if given else {}),
-                },
-                sort_keys=True,
-                default=_written,
-            )
-            + "\n"
+        line = json.dumps(
+            {
+                "index": index,
+                "run": run,
+                **position.as_record(),
+                "subject": self.subject,
+                "outcome": outcome,
+                "params": params,
+                "block": block,
+                "condition": condition,
+                "fluid_ml": fluid_ml,
+                "last_reward_at": last_reward_at,
+                "counting": counting,
+                "shown": shown,
+                "repeat_of": repeat_of,
+                "at_once": at_once,
+                "previous": previous,
+                "drummed": drummed,
+                "drumming": drumming,
+                "aids": list(aids),
+                "structure": structure,
+                "trial_kind": trial_kind,
+                "stepped": stepped,
+                "overridden": list(overridden),
+                "drawn": {} if drawn is None else dict(drawn),
+                "live": list(live),
+                # Engine build C3's lines: the keys are always here so a line's shape does
+                # not move, `planned` null outside a designed block.
+                "eased": list(eased),
+                "planned": planned,
+                "shaping": shaping,
+                # The pop-out search build's fix round: each color set this trial drew at a
+                # luminance its run had not yet written, realized on the run's panel, by set
+                # name (`taskd.Session._realize`); null on every other line. Named
+                # `color_realized` at wl-preproc's ask (2026-11-14, XC-491): "a bare
+                # `realized` beside a trial's other fields reads as if the trial itself were
+                # realized". The start row's `color_sets[name].realized` keeps its name.
+                "color_realized": color_realized,
+                "stimuli": stimuli,
+                **(lane if given else {}),
+            },
+            sort_keys=True,
+            default=_written,
         )
-        self._trials.flush()
+        self._row(TRIALS, line)
         return stimuli
 
     def trial_start(self, position: Position, *, run: int, task: str) -> None:
         """One row of `TRIAL_STARTS`: the trial's position, its run (from 0) and its
         task, flushed before returning, since the trial it names may never end."""
-        if self._starts is None:
-            self._starts = _appending(self.directory / TRIAL_STARTS)
-        self._starts.write(
-            json.dumps({"run": run, "task": task, **position.as_record()}, sort_keys=True)
-            + "\n"
-        )
-        self._starts.flush()
+        self._row(TRIAL_STARTS,
+                  json.dumps({"run": run, "task": task, **position.as_record()}, sort_keys=True))
 
     def gap(self, gap: Gap) -> None:
         """**A kiosk lane's break, a row of `trials.jsonl`** (the kiosk design §5.7; its plan's Task
@@ -899,9 +1085,7 @@ class SessionRecord:
         before returning: `{"kind": "gap", ...}` (`GAP`), the animal as `subject`, and `Gap`'s fields,
         each instant written as the number and as local clock time with its zone, and `seconds`, its
         length. It is no trial: it carries no `index`, `run` or `trial_number`."""
-        if self._trials is None:
-            self._trials = _appending(self.directory / "trials.jsonl")
-        self._trials.write(json.dumps({
+        self._row(TRIALS, json.dumps({
             "kind": GAP, "subject": self.subject,
             "began": gap.began, "began_local": _local(gap.began), "began_from": gap.began_from,
             "ended": gap.ended, "ended_local": _local(gap.ended),
@@ -910,8 +1094,7 @@ class SessionRecord:
             "others": dict(sorted(gap.others.items())), "idle_s": gap.idle_s,
             "faults": list(gap.faults), "pauses": list(gap.pauses), "restarts": gap.restarts,
             "lab_days": list(gap.lab_days),
-        }, sort_keys=True, default=_written) + "\n")
-        self._trials.flush()
+        }, sort_keys=True, default=_written))
 
     def dose(self, kind: str, row: dict) -> None:
         """**One row of a kiosk animal's doses** (`DOSE_ROWS`; the kiosk plan's Task 15): `kind`, one
@@ -934,9 +1117,7 @@ class SessionRecord:
         deployment, the bounded config, the rig, the subject settings and the setup,
         written as `taskd.Session.open` gives them. What varies by run -- the task, its
         values, its layers -- is in `runs.jsonl`."""
-        (self.directory / "config.json").write_text(
-            json.dumps(fixed, indent=2, sort_keys=True, default=_written), encoding="utf-8"
-        )
+        self._row(CONFIG, json.dumps(fixed, indent=2, sort_keys=True, default=_written))
 
     def run_row(self, event: str, run: int, at: float, **fields: object) -> None:
         """One row of `RUNS`: `event` `"start"` or `"end"`, the run's index, the instant
@@ -946,15 +1127,11 @@ class SessionRecord:
         §6)."""
         if "by" in fields:
             fields["by"] = actors.to_map_or_none(fields["by"])
-        with (self.directory / RUNS).open("a", encoding="utf-8") as handle:
-            handle.write(
-                json.dumps(
-                    {"event": event, "run": run, "at": at, "at_local": _local(at), **fields},
-                    sort_keys=True,
-                    default=_written,
-                )
-                + "\n"
-            )
+        self._row(RUNS, json.dumps(
+            {"event": event, "run": run, "at": at, "at_local": _local(at), **fields},
+            sort_keys=True,
+            default=_written,
+        ))
 
     def warning(self, *, code: str, detail: str, accepted_in: tuple, session_kind: str,
                 by: Actor | None, at: float, how: str, run: int | None) -> None:
@@ -962,14 +1139,11 @@ class SessionRecord:
         last row a process died writing -- half a line, which a resume leaves out (XC-352's C11)
         -- is ended first, so this row is never glued to it and lost with it (the
         warnings-over-refusals review's I1)."""
-        path = self.directory / ACCEPTED_WARNINGS
-        torn = path.exists() and path.read_bytes()[-1:] not in (b"", b"\n")
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(("\n" if torn else "") + json.dumps({
-                "code": code, "detail": detail, "accepted_in": list(accepted_in),
-                "session_kind": session_kind, "by": actors.to_map_or_none(by), "at": at,
-                "at_local": _local(at), "how": how, "run": run,
-            }, sort_keys=True) + "\n")
+        self._row(ACCEPTED_WARNINGS, json.dumps({
+            "code": code, "detail": detail, "accepted_in": list(accepted_in),
+            "session_kind": session_kind, "by": actors.to_map_or_none(by), "at": at,
+            "at_local": _local(at), "how": how, "run": run,
+        }, sort_keys=True))
 
     def change(
         self,
@@ -1039,8 +1213,7 @@ class SessionRecord:
         }
         if sequence is not None:
             row["sequence"] = sequence
-        with (self.directory / "parameter_changes.jsonl").open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(row, sort_keys=True, default=_written) + "\n")
+        self._row(CHANGES, json.dumps(row, sort_keys=True, default=_written))
 
     def control(
         self,
@@ -1063,23 +1236,19 @@ class SessionRecord:
         row to its code by it (XC-321 ask 1, the PI's approval 2026-10-18). `detail` is the
         row's own fields -- a mark's frame and its three instants, a schedule's target --
         written as given and never interpreted here."""
-        with (self.directory / CONTROLS).open("a", encoding="utf-8") as handle:
-            handle.write(
-                json.dumps(
-                    {
-                        "kind": kind,
-                        "by": actors.to_map_or_none(by),
-                        "at": at,
-                        "at_local": _local(at),
-                        "trial_index": trial_index,
-                        "event_code": event_code,
-                        **detail,
-                    },
-                    sort_keys=True,
-                    default=_written,
-                )
-                + "\n"
-            )
+        self._row(CONTROLS, json.dumps(
+            {
+                "kind": kind,
+                "by": actors.to_map_or_none(by),
+                "at": at,
+                "at_local": _local(at),
+                "trial_index": trial_index,
+                "event_code": event_code,
+                **detail,
+            },
+            sort_keys=True,
+            default=_written,
+        ))
 
     def refusal(
         self,
@@ -1130,21 +1299,17 @@ class SessionRecord:
             self._refusals_dropped += 1
             return
         self._refusals_written += 1
-        with (self.directory / "refusals.jsonl").open("a", encoding="utf-8") as handle:
-            handle.write(
-                json.dumps(
-                    {
-                        "name": name,
-                        "asked": asked,
-                        "by": actors.to_map_or_none(by),
-                        "why": why,
-                        "trial_index": trial_index,
-                        "session_seconds": session_seconds,
-                    },
-                    sort_keys=True,
-                )
-                + "\n"
-            )
+        self._row(REFUSALS, json.dumps(
+            {
+                "name": name,
+                "asked": asked,
+                "by": actors.to_map_or_none(by),
+                "why": why,
+                "trial_index": trial_index,
+                "session_seconds": session_seconds,
+            },
+            sort_keys=True,
+        ))
 
     def close(self) -> None:
         """The end of a run: the notice for refusals dropped since the last one, then
@@ -1160,25 +1325,21 @@ class SessionRecord:
         A crash hard enough to skip this leaves the kept rows and no notice -- the
         tail-loss this module's docstring accepts everywhere else."""
         if self._refusals_dropped:
-            with (self.directory / "refusals.jsonl").open("a", encoding="utf-8") as handle:
-                handle.write(
-                    json.dumps(
-                        {
-                            "truncated": True,
-                            "kept": self._refusals_written,
-                            "dropped": self._refusals_dropped,
-                            "limit": REFUSAL_LOG_LIMIT,
-                            "why": (
-                                "this session refused more welfare-bounded writes "
-                                "than the record keeps; the earliest are kept "
-                                "because a flood is a fault and a genuine mistake "
-                                "comes first"
-                            ),
-                        },
-                        sort_keys=True,
-                    )
-                    + "\n"
-                )
+            self._row(REFUSALS, json.dumps(
+                {
+                    "truncated": True,
+                    "kept": self._refusals_written,
+                    "dropped": self._refusals_dropped,
+                    "limit": REFUSAL_LOG_LIMIT,
+                    "why": (
+                        "this session refused more welfare-bounded writes "
+                        "than the record keeps; the earliest are kept "
+                        "because a flood is a fault and a genuine mistake "
+                        "comes first"
+                    ),
+                },
+                sort_keys=True,
+            ))
             self._refusals_dropped = 0
         if self._trials is not None:
             self._trials.close()
@@ -1186,6 +1347,61 @@ class SessionRecord:
         if self._starts is not None:
             self._starts.close()
             self._starts = None
+
+    def _row(self, name: str, line: str) -> None:
+        """**Row `line` (JSON, no newline) of file `name`, the record's one way to a file** (the kiosk
+        plan's Task 15b): written (`write`), or, for a kiosk lane, handed to its keeper, which writes
+        it or carries it on the kiosk's session log (`keeper`)."""
+        keeper = self.keeper
+        if keeper is None:
+            self.write(name, line)
+        else:
+            keeper.row(name, line, self.write)
+
+    def write(self, name: str, line: str) -> None:
+        """**The write itself**, as each row was always written, flushed before returning; raises the
+        disk's `OSError`. `trials.jsonl` and `trial_starts.jsonl` are kept open from a run's first
+        trial to its close (`close`), each opened on a line of its own (`_appending`); a handle a
+        write failed on is let go, so the next write opens the file afresh. `warnings.jsonl` ends a
+        torn last line first (`warning`); `config.json` is written whole; every other file is opened,
+        appended to and closed."""
+        if name == TRIALS or name == TRIAL_STARTS:
+            handle = self._trials if name == TRIALS else self._starts
+            try:
+                if handle is None:
+                    handle = _appending(self.directory / name)
+                    if name == TRIALS:
+                        self._trials = handle
+                    else:
+                        self._starts = handle
+                handle.write(line + "\n")
+                handle.flush()
+            except OSError:
+                if handle is not None:
+                    if name == TRIALS:
+                        self._trials = None
+                    else:
+                        self._starts = None
+                    try:
+                        handle.close()
+                    except OSError:
+                        pass
+                raise
+            return
+        path = self.directory / name
+        if name == CONFIG:
+            with _opened(path, "w") as handle:
+                handle.write(line)
+            return
+        if name == ACCEPTED_WARNINGS:
+            # A last row a process died writing -- half a line, which a resume leaves out (XC-352's
+            # C11) -- is ended first, so this row is never glued to it and lost with it.
+            torn = path.exists() and path.read_bytes()[-1:] not in (b"", b"\n")
+            with _opened(path, "a") as handle:
+                handle.write(("\n" if torn else "") + line + "\n")
+            return
+        with _opened(path, "a") as handle:
+            handle.write(line + "\n")
 
     def __enter__(self) -> SessionRecord:
         return self

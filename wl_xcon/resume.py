@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -151,13 +152,17 @@ class Restoration:
     passed: dict = field(default_factory=dict)
 
 
-def _rows(directory: Path, name: str) -> list[dict]:
+def _rows(directory: Path, name: str, extra: "Mapping[str, Sequence[str]] | None" = None
+          ) -> list[dict]:
+    """File `name`'s rows, one a line, then those `extra` gives it -- a kiosk lane's rows its file
+    does not hold yet (`read`'s `extra`); none where the file is not there."""
     path = directory / name
+    owed = [json.loads(line) for line in (extra or {}).get(name, ())]
     if not path.exists():
-        return []
+        return owed
     try:
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()
-                if line.strip()]
+                if line.strip()] + owed
     except (OSError, ValueError) as error:
         raise Unresumable(f"its {name} cannot be read ({_cut(error)}); end it instead") from error
 
@@ -203,22 +208,27 @@ def passing_over(text: str) -> Rows:
     return Rows(rows, passed, torn_last and not text.endswith("\n"))
 
 
-def lane_rows(directory: Path, name: str) -> Rows:
+def lane_rows(directory: Path, name: str, extra: "Mapping[str, Sequence[str]] | None" = None
+              ) -> Rows:
     """**A kiosk lane's per-trial file, read by one rule wherever it is read** (`Rows`): by the
     lane's resume (`_read`), by the next session's carry (`assignment.carried`) and by the kiosk's
     counts. A rig's record fails closed on a torn line (`_rows`); a lane's goes on without it, the
     controller's ruling, warnings over refusals: the line it loses is one trial's, whose number its
     start row or the kiosk's counter still holds and whose fluid the kiosk's `charged` rows floor
     (`kiosk.Kiosk._lane`). None where the file is not there; a file that cannot be read at all is
-    `Unresumable`."""
+    `Unresumable`. **Then the rows `extra` gives it** (the kiosk plan's Task 15b): rows of a lane
+    its file does not hold yet, carried on the kiosk's session log, each after every row the file
+    holds, as it will be written."""
     path = directory / name
+    owed = [json.loads(line) for line in (extra or {}).get(name, ())]
     if not path.exists():
-        return Rows([], 0, False)
+        return Rows(owed, 0, False)
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, ValueError) as error:
         raise Unresumable(f"its {name} cannot be read ({_cut(error)}); end it instead") from error
-    return passing_over(text)
+    read = passing_over(text)
+    return Rows(read.rows + owed, read.passed, read.torn_last) if owed else read
 
 
 def _whole(value: object) -> bool:
@@ -226,7 +236,7 @@ def _whole(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
 
 
-def _changes(directory: Path) -> list[dict]:
+def _changes(directory: Path, extra: "Mapping[str, Sequence[str]] | None" = None) -> list[dict]:
     """**The change log's rows, each as `SessionRecord.change` writes it, or `Unresumable`**
     (engine build C3's spec §8: resume "fails closed on a row without `sequence`; it learns every
     kind in the commit writing the first such row"). A resume continues the session's `sequence`
@@ -237,7 +247,7 @@ def _changes(directory: Path) -> list[dict]:
     a row of a kind that strobes `PARAM_CHANGED` (`record.STROBED`), or with no kind, without a
     whole-number `sequence`, which joins it to its code; and a `change` that is not a whole
     number from 1, on a row with a kind or any row holding one."""
-    rows = _rows(directory, "parameter_changes.jsonl")
+    rows = _rows(directory, "parameter_changes.jsonl", extra)
     for number, row in enumerate(rows, start=1):
 
         def damaged(what: str) -> Unresumable:
@@ -363,7 +373,8 @@ def _accepted(row: dict, number: int, session_kind: str) -> tuple:
     return (code, detail, tuple(kinds), accepted_by, float(at))
 
 
-def _warnings(directory: Path, session_kind: str) -> tuple[tuple, tuple]:
+def _warnings(directory: Path, session_kind: str,
+              extra: "Mapping[str, Sequence[str]] | None" = None) -> tuple[tuple, tuple]:
     """What the session accepted (`ACCEPTED_WARNINGS`), each row as `Session.warnings` gives it,
     and why each damaged row was left out: **a damaged row never makes the record unresumable**
     (the PI, 2026-10-11, XC-352's C11; it did until then) -- its warning is not carried, so it is
@@ -371,13 +382,16 @@ def _warnings(directory: Path, session_kind: str) -> tuple[tuple, tuple]:
     numbered among the file's non-blank lines; half a line, from a process that died writing
     it, is one that is not JSON. A file that cannot be read at all is still `Unresumable`."""
     path = directory / ACCEPTED_WARNINGS
-    if not path.exists():
+    owed = list((extra or {}).get(ACCEPTED_WARNINGS, ()))
+    if not path.exists() and not owed:
         return (), ()
     try:
-        lines = [line for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+        lines = [line for line in path.read_text(encoding="utf-8").splitlines()
+                 if line.strip()] if path.exists() else []
     except (OSError, ValueError) as error:
         raise Unresumable(
             f"its {ACCEPTED_WARNINGS} cannot be read ({_cut(error)}); end it instead") from error
+    lines += owed
     accepted, damaged = [], []
     for number, line in enumerate(lines, start=1):
         try:
@@ -393,7 +407,8 @@ def _warnings(directory: Path, session_kind: str) -> tuple[tuple, tuple]:
     return tuple(accepted), tuple(damaged)
 
 
-def read(directory: Path, departure: float | None, *, lane: bool = False) -> Restoration:
+def read(directory: Path, departure: float | None, *, lane: bool = False,
+         extra: "Mapping[str, Sequence[str]] | None" = None) -> Restoration:
     """The session at `directory` (its `xcon` folder), left at `departure`, read back.
     **Fails closed**: whatever its record makes raise is `Unresumable`, naming it, so a
     record nobody can read is never resumed and never stops `wlx taskd`, whose start
@@ -402,12 +417,17 @@ def read(directory: Path, departure: float | None, *, lane: bool = False) -> Res
     **Or a kiosk lane's record** (`lane`; the kiosk plan's Task 12), `<session_id>/<animal>/xcon/`,
     read back as its kiosk resumes it after a restart (`kiosk.Kiosk`): its `config.json` names the
     kiosk's session and its own animal, and `departure` is `None`, since its animal never left its
-    cage."""
+    cage. **With `extra`, a lane's rows its files do not hold yet** (the kiosk plan's Task 15b): by
+    file, each row as its file would hold it (`record.line_of`), carried on the kiosk's session log
+    while the file refused it, read after the file's own rows; `config.json`'s, the whole file in
+    its place."""
     directory = Path(directory)
     if lane and departure is not None:
         raise ValueError("a kiosk lane's animal never left its cage, so its record has no departure")
+    if extra and not lane:
+        raise ValueError("only a kiosk lane's record has rows carried on a kiosk's session log")
     try:
-        return _read(directory, departure, lane)
+        return _read(directory, departure, lane, extra)
     except Unresumable:
         raise
     except Exception as error:  # noqa: BLE001 -- fail closed: an unreadable record is not resumed
@@ -416,9 +436,13 @@ def read(directory: Path, departure: float | None, *, lane: bool = False) -> Res
         ) from error
 
 
-def _read(directory: Path, departure: float | None, lane: bool = False) -> Restoration:
+def _read(directory: Path, departure: float | None, lane: bool = False,
+          extra: "Mapping[str, Sequence[str]] | None" = None) -> Restoration:
+    extra = extra or {}
     try:
-        config = json.loads((directory / "config.json").read_text(encoding="utf-8"))
+        owed_config = extra.get("config.json")
+        config = json.loads(owed_config[-1] if owed_config else
+                            (directory / "config.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as error:
         raise Unresumable(
             f"its config.json cannot be read ({_cut(error)}); end it instead"
@@ -446,7 +470,7 @@ def _read(directory: Path, departure: float | None, lane: bool = False) -> Resto
         # Each file whose last line its stopped process left half written, newly passed over; a
         # torn line an earlier restart already passed over is read past and not said again (the
         # Task 14 review's M8).
-        read = {name: lane_rows(directory, name) for name in (TRIAL_STARTS, "trials.jsonl")}
+        read = {name: lane_rows(directory, name, extra) for name in (TRIAL_STARTS, "trials.jsonl")}
         starts, lines = read[TRIAL_STARTS].rows, read["trials.jsonl"].rows
         torn_files = tuple(name for name, r in read.items() if r.torn_last)
         passed = {name: r.passed for name, r in read.items()}
@@ -480,11 +504,11 @@ def _read(directory: Path, departure: float | None, lane: bool = False) -> Resto
             f"its config.json says the session is for {_link._quoted(session_kind)}, which is not "
             f"training, piloting or recording; end it instead"
         )
-    runs = _rows(directory, RUNS)
+    runs = _rows(directory, RUNS, extra)
     run_rows = [row for row in runs if row["event"] == "start"]
-    controls = _rows(directory, CONTROLS)
+    controls = _rows(directory, CONTROLS, extra)
     ends = [row for row in controls if row["kind"] == "end"]
-    changes = _changes(directory)
+    changes = _changes(directory, extra)
     # Only the kinds that strobed `PARAM_CHANGED` carry `sequence` (engine build C3's spec §8): a
     # clear and a switch strobe nothing.
     strobed = [row for row in changes if row.get("kind", "set") in STROBED]
@@ -576,7 +600,7 @@ def _read(directory: Path, departure: float | None, lane: bool = False) -> Resto
             f"session ended by {actors.shown(actors.read(ends[0]['by']))}, before any run"
         )
         stop_kind = "operator"
-    accepted, damaged = _warnings(directory, session_kind)
+    accepted, damaged = _warnings(directory, session_kind, extra)
     return Restoration(
         session_id=str(config["session_id"]),
         subject=str(config["subject"]),
