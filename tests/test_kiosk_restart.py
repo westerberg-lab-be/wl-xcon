@@ -1131,8 +1131,10 @@ def test_a_kiosk_end_whose_closed_row_cannot_be_written_is_refused_and_it_stays_
 
 
 def _unwritable_end(lane) -> None:
-    """`lane`'s end row cannot be written, as a full disk refuses it: its run's record raises on
-    the end row, every other row written."""
+    """`lane`'s end row cannot be made: its run's record raises on the end row, every other row
+    written. **Not a disk's refusal** (the Task 15b review's M3): a file the disk refuses is now its
+    keeper's to carry, and the End goes on (`test_kiosk_lane_record`); this is a fault in building
+    the row itself, which still refuses the End; it raises the `OSError` it raised when written."""
     record = lane.session._record
     real = record.run_row
 

@@ -303,7 +303,7 @@ def carried(root: Path, animal: str, assignment: Assignment, task: "Task", *,
         directory = folder / animal / XCON_DIRNAME
         if not (folder / KIOSK_DIRNAME).is_dir() or not directory.is_dir():
             continue
-        owed = _mended(folder, animal)
+        owed = _mended(folder, animal, seen)
         if not (directory / CONFIG).is_file() and CONFIG not in owed:
             continue
         try:
@@ -351,7 +351,7 @@ def _rows(directory: Path, name: str, owed: Mapping[str, list[str]] | None = Non
     return rows
 
 
-def _mended(folder: Path, animal: str) -> dict[str, list[str]]:
+def _mended(folder: Path, animal: str, seen: dict | None = None) -> dict[str, list[str]]:
     """**`animal`'s lane record in kiosk session `folder`, made whole from that session's log** (the
     kiosk plan's Task 15b): the rows the log carried for it (`record.behind`) written to its files,
     in order, each once (`record.mend`); and, by file, those its files still refuse, for the reader
@@ -359,15 +359,28 @@ def _mended(folder: Path, animal: str) -> dict[str, list[str]]:
     log = folder / KIOSK_DIRNAME / "session.jsonl"
     rows: list = []
     try:
-        for line in log.read_text(encoding="utf-8").splitlines():
-            try:
-                rows.append(json.loads(line))
-            except ValueError:
-                continue
+        with log.open("rb") as lines:
+            for line in lines:
+                # Only the rows that can name a file's rows or its clearing are parsed (the Task
+                # 15b review's M4): a day's log is read at each lane's open.
+                if b'"lane_row"' not in line and b'"fault_cleared"' not in line:
+                    continue
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    continue
     except OSError:
         return {}
     owed = _record.behind(rows, animal)
-    return _record.mend(folder / animal / XCON_DIRNAME, owed) if owed else {}
+    if not owed:
+        return {}
+    written: dict[str, int] = {}
+    left = _record.mend(folder / animal / XCON_DIRNAME, owed, written)
+    if written and seen is not None:
+        # The lane's open records it in its own session's log (`Kiosk._said_mended`; the Task 15b
+        # review, I2): which session, which files, how many rows.
+        seen.setdefault("mended", []).append({"session": folder.name, "files": written})
+    return left
 
 
 def _person(by: object) -> None:

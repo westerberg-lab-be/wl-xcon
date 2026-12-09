@@ -409,7 +409,9 @@ def catch_up(directory: Path, name: str, lines: list[str]) -> int:
     if name in WHOLE:
         text = lines[-1]
         try:
-            if path.read_text(encoding="utf-8") == text:
+            # As bytes: a file that is not UTF-8 is replaced, never a decode error (the Task 15b
+            # review's M4).
+            if path.read_bytes() == text.encode("utf-8"):
                 return 0
         except FileNotFoundError:
             pass
@@ -425,17 +427,21 @@ def catch_up(directory: Path, name: str, lines: list[str]) -> int:
     return len(left)
 
 
-def mend(directory: Path, owed: dict[str, list[str]]) -> dict[str, list[str]]:
+def mend(directory: Path, owed: dict[str, list[str]],
+         written: dict[str, int] | None = None) -> dict[str, list[str]]:
     """**A lane's record made whole from the rows owed to each of its files** (`behind`; the kiosk
     plan's Task 15b), each file by `catch_up`; what each file that still refuses its rows does not
     hold, by file, which is nothing when every file took its rows. A file that cannot even be read
-    is owed every row."""
+    is owed every row. `written`, when given, is told how many rows each file took, by file, a
+    file that took none left out."""
     left: dict[str, list[str]] = {}
     for name, lines in owed.items():
         if not lines:
             continue
         try:
-            catch_up(directory, name, lines)
+            count = catch_up(directory, name, lines)
+            if written is not None and count:
+                written[name] = count
         except OSError:
             try:
                 rows = lines[-1:] if name in WHOLE else unwritten(Path(directory) / name, lines)[0]
@@ -444,6 +450,41 @@ def mend(directory: Path, owed: dict[str, list[str]]) -> dict[str, list[str]]:
             if rows:
                 left[name] = rows
     return left
+
+
+def whole_lines(directory: Path, name: str, log_rows, animal: str) -> list[str]:
+    """**The reader's rule for a kiosk lane's file** (the design §5.7; the Task 15b review, I2): the
+    lines of file `name` in `directory` -- the animal's `<sid>/<animal>/xcon/` -- that are rows, then
+    the rows its session's log carried for it (`log_rows`, that log's rows in order; `behind`) that
+    the file does not already end with (`unwritten`). Each row once whether or not the file was ever
+    mended -- by its own session's catch-up or restart, or by the animal's next kiosk lane
+    (a `mended` row in that later session's log) -- since a mend writes exactly those rows, in
+    order, at the file's end. **Exact for a file whose rows are distinct**, as `trials.jsonl`'s,
+    `trial_starts.jsonl`'s and `runs.jsonl`'s are (each names a trial or an instant); in the others
+    two byte-identical rows in a row (one boundary's two like refusals) cannot be told from one
+    held twice (`docs/pitfalls.md` P45). A whole file (`config.json`) is its last carried text
+    when one is owed. A file that cannot be read is all its carried rows."""
+    path = Path(directory) / name
+    owed = behind(log_rows, animal).get(name, [])
+    if name in WHOLE:
+        if owed:
+            return owed[-1:]
+        try:
+            return [path.read_text(encoding="utf-8")]
+        except FileNotFoundError:
+            return []
+    try:
+        text = path.read_bytes().decode("utf-8", errors="replace")
+    except FileNotFoundError:
+        text = ""
+    held = []
+    for line in text.splitlines():
+        try:
+            json.loads(line)
+        except ValueError:
+            continue
+        held.append(line)
+    return held + (unwritten(path, owed)[0] if owed else [])
 
 
 def append_note(directory: Path, line: str) -> None:

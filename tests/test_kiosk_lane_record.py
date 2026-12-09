@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import re
 import shutil
 from pathlib import Path
@@ -45,6 +46,7 @@ from test_kiosk_open import FIRST, _kiosk_open, _log, _service
 from test_kiosk_restart import _counted_plan, _lines, _play_out, _restarted, _starts
 from test_service import BY, _end, _refused, _step
 from wl_xcon import kiosk, link, record
+from wl_xcon.codes import TRIAL_START
 
 #: Every lane's run seed in these tests, so a twin draws what its day drew.
 SEED = 11
@@ -57,7 +59,7 @@ def _seeded(service) -> None:
 
 def _disk(monkeypatch, root: Path, animal: str, names) -> dict:
     """The disk under `root` refuses `animal`'s lane files named `names` -- each write's open, a whole
-    file's temporary too -- while the returned switch's `on` holds, in every session or, once its
+    file's temporary too, and a cut of a half row (`os.truncate`) -- while the returned switch's `on` holds, in every session or, once its
     `session` is set, in that one alone; reads it allows."""
     opened = record._opened
     switch = {"on": True, "session": None}
@@ -71,7 +73,14 @@ def _disk(monkeypatch, root: Path, animal: str, names) -> dict:
             raise PermissionError(13, "Permission denied", str(path))
         return opened(path, mode)
 
+    truncate = os.truncate
+
+    def truncating(path, length):
+        opening(path, "r+").close()  # refused as its open is, by a folder's permissions
+        return truncate(path, length)
+
     monkeypatch.setattr(record, "_opened", opening)
+    monkeypatch.setattr(os, "truncate", truncating)
     return switch
 
 
@@ -252,6 +261,39 @@ def test_a_half_written_row_is_cut_and_written_whole_once(tmp_path):
     assert path.read_text().splitlines() == ['{"x": 0}', '{"half', *rows]
 
 
+def test_a_whole_file_that_is_not_text_is_replaced_never_a_decode_error(tmp_path):
+    """The Task 15b review's M4: a `config.json` the disk left as bytes that are not UTF-8 is replaced
+    by its carried text, never a decode error that would end the lane's open."""
+    (tmp_path / record.CONFIG).write_bytes(b"\xff\xfe{")
+    assert record.catch_up(tmp_path, record.CONFIG, ['{"a": 1}']) == 1
+    assert (tmp_path / record.CONFIG).read_text() == '{"a": 1}'
+
+
+def test_a_restart_leaves_a_half_row_in_a_refused_file_for_its_catch_up_to_cut(tmp_path,
+                                                                                monkeypatch):
+    """The Task 15b review's M2: ab01's refused `trials.jsonl` was left holding half of the first row
+    the session log carries for it, and the disk still refuses it at the restart. The restart never
+    tries to end that half line, so it never warns that it could not, nor that ab01 may start from
+    its assignment; once the disk takes the file, the half is cut and every row written whole."""
+    cage, service = _opened(tmp_path)
+    switch = _disk(monkeypatch, tmp_path, "ab01", (record.TRIALS,))
+    (a,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _earn(service, "ab01")
+    first = json.dumps(_carried(cage, record.TRIALS)[0]["row"], sort_keys=True)
+    (a.session.directory / record.TRIALS).write_text(first[:40])
+
+    again, _ = _restarted(cage)
+    (rebuilt,) = _lanes(again, cage, "ab01")
+
+    assert not [line for line in _warnings(again, "ab01") if "half-written line ended" in line]
+    assert rebuilt.count == 2
+    switch["on"] = False
+    _boundary(again)
+    lines = (rebuilt.session.directory / record.TRIALS).read_text().splitlines()
+    assert lines == [json.dumps(row["row"], sort_keys=True) for row in _carried(cage, record.TRIALS)]
+
+
 def test_a_carried_row_is_rebuilt_byte_for_byte():
     """A row read back from the session log is written again as its file held it (`record.line_of`):
     keys sorted, a number as written, a whole file indented."""
@@ -352,6 +394,54 @@ def test_a_restart_while_the_disk_still_refuses_rebuilds_from_the_log_and_goes_o
     assert numbers == sorted(set(numbers)) and len(numbers) == 6
 
 
+def _killed_mid_trial(root: Path, monkeypatch, refused=()):
+    """ab01 runs two trials, then a third, on a cage under `root`, its files `refused` by the disk;
+    the process is killed in that third trial, just after its number went out on the card -- the
+    disk as it stood at its `TRIAL_START` strobe is all that is left -- and `wlx taskd` starts
+    again. The restarted service, and the number its next trial will take."""
+    cage, service = _opened(root)
+    if refused:
+        _disk(monkeypatch, root, "ab01", refused)
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _earn(service, "ab01")
+    snapshot = root / "killed"
+    emit = cage.card.emit
+
+    def strobed(code: int) -> None:
+        emit(code)
+        if code == TRIAL_START and not snapshot.exists():
+            shutil.copytree(cage.sessions, snapshot)
+
+    cage.card.emit = strobed
+    _earn(service, "ab01")
+    assert snapshot.exists()
+    shutil.rmtree(cage.sessions)
+    shutil.copytree(snapshot, cage.sessions)
+    monkeypatch.setattr(record, "_opened", _OPENED)
+    again, _ = _restarted(cage)
+    return again, again.kiosk.upcoming_index()
+
+
+_OPENED = record._opened
+
+
+@pytest.mark.parametrize("refused", [(record.TRIAL_STARTS,), (record.TRIAL_STARTS, record.TRIALS)],
+                         ids=["starts", "starts-and-trials"])
+def test_a_trial_number_is_never_given_twice_across_a_kill_mid_trial(tmp_path, monkeypatch, refused):
+    """The Task 15b review, I1: ab01's `trial_starts.jsonl` is refused, and the process is killed in
+    its third trial, after that trial's number went out on the card. The restart counts on from the
+    number the record holds, so the number must be in the session log already, carried as the trial
+    started: its next trial takes the number a disk that refused nothing gives it, never the killed
+    trial's again."""
+    _, plain = _killed_mid_trial(tmp_path / "plain", monkeypatch)
+    again, refused_next = _killed_mid_trial(tmp_path / "refused", monkeypatch, refused)
+
+    assert plain == 4
+    assert refused_next == plain
+    assert again.kiosk.held is None
+
+
 # --- the End -----------------------------------------------------------------------------------------
 
 
@@ -377,10 +467,12 @@ def test_an_end_while_a_lane_record_is_behind_closes_and_says_what_is_left_and_w
         tmp_path, monkeypatch):
     """ab01's `runs.jsonl` and `trials.jsonl` are refused while it reaches Hard, and staff End the
     session with them still refused. The End closes it -- never refused over a lane's record -- and
-    says exactly whose files are behind, by how many rows, and where they are; the `closed` row lists
-    them. The disk takes them again, and ab01's next kiosk lane reads its carry from that record made
-    whole from the closed session's log: it goes on in Hard, and the closed session's files now hold
-    every row, its run's end row too."""
+    says, ab01 first, which of its files are behind, by how many rows, and where the rows are; the
+    `closed` row lists them. The disk takes them again, and ab01's next kiosk lane reads its carry
+    from that record made whole from the closed session's log: it goes on in Hard, the closed
+    session's files now hold every row, its run's end row too, and the new session's log says so in
+    a `mended` row -- the closed session, the animal, the rows written to each file (the Task 15b
+    review, I2)."""
     cage, service, switch = _planned_day(tmp_path, monkeypatch, (record.RUNS, record.TRIALS))
 
     _step(service, _end(returned=None))
@@ -391,10 +483,11 @@ def test_an_end_while_a_lane_record_is_behind_closes_and_says_what_is_left_and_w
     assert closed["behind"] == {"ab01": {record.RUNS: carried[record.RUNS],
                                          record.TRIALS: carried[record.TRIALS]}}
     assert carried[record.RUNS] == 2  # its run's start and its end, which the End wrote
-    (said,) = [line for line in _warnings(service, "ab01") if "ends with lane records behind" in line]
-    assert (f"ab01's {record.RUNS} (2 row(s)), {record.TRIALS} ({carried[record.TRIALS]} row(s))"
-            in said)
-    assert str(cage.sessions / FIRST / "kiosk" / kiosk.SESSION_LOG) in said
+    (said,) = [line for line in _warnings(service, "ab01") if "behind at the End" in line]
+    assert said == (f"ab01's own record is behind at the End: {record.RUNS} (2 rows), "
+                    f"{record.TRIALS} ({carried[record.TRIALS]} rows). The rows are in "
+                    f"{FIRST}/kiosk/{kiosk.SESSION_LOG}, and are written to ab01's files when its "
+                    f"next kiosk lane opens")
     assert not (_folder(cage) / record.RUNS).exists()
 
     switch["on"] = False
@@ -409,6 +502,105 @@ def test_an_end_while_a_lane_record_is_behind_closes_and_says_what_is_left_and_w
     assert runs == [row["row"] for row in _carried(cage, record.RUNS)]
     assert [json.loads(line) for line in (_folder(cage) / record.TRIALS).read_text()
             .splitlines()] == [row["row"] for row in _carried(cage, record.TRIALS)]
+    later = b.session.directory.parent.parent.name
+    (mended,) = [row for row in _log(cage.sessions, later) if row["kind"] == "mended"]
+    assert (mended["animal"], mended["session"], mended["files"]) == (
+        "ab01", FIRST, {record.RUNS: 2, record.TRIALS: carried[record.TRIALS]})
+    assert mended["at"] == pytest.approx(cage.clock.wall(), abs=60)
+    assert [line for line in _warnings(service, "ab01") if "was made whole" in line]
+    assert not [row for row in _log(cage.sessions) if row["kind"] == "mended"]
+
+
+def test_the_readers_rule_counts_each_trial_once_before_and_after_a_mend(tmp_path, monkeypatch):
+    """The Task 15b review, I2: a reader of the closed session -- its files and its own log, as the
+    design §5.7 says to read them (`record.whole_lines`) -- counts each of ab01's trials once, with
+    no trial number twice, both while the files are behind and after ab01's next kiosk lane mended
+    them; the closed session's log is never touched by the mend."""
+    cage, service, switch = _planned_day(tmp_path, monkeypatch, (record.TRIALS, record.TRIAL_STARTS))
+    _step(service, _end(returned=None))
+    log_path = cage.sessions / FIRST / "kiosk" / kiosk.SESSION_LOG
+    closed_log = log_path.read_bytes()
+
+    def read() -> dict[str, list[int]]:
+        rows = _log(cage.sessions)
+        got = {}
+        for name in (record.TRIALS, record.TRIAL_STARTS):
+            lines = [json.loads(line)
+                     for line in record.whole_lines(_folder(cage), name, rows, "ab01")]
+            got[name] = [line["trial_number"] for line in lines
+                         if line.get("kind", "trial") == "trial"]
+        return got
+
+    expected = {name: [row["row"]["trial_number"] for row in _carried(cage, name)
+                       if row["row"].get("kind", "trial") == "trial"]
+                for name in (record.TRIALS, record.TRIAL_STARTS)}
+    assert all(expected.values())
+    assert read() == expected
+
+    switch["on"] = False
+    _step(service, _kiosk_open())
+    _scripted(service, {animal: "target" for animal in ANIMALS})
+    _lanes(service, cage, "ab01")
+
+    assert (_folder(cage) / record.TRIALS).exists()
+    assert read() == expected
+    for numbers in read().values():
+        assert len(numbers) == len(set(numbers))
+    assert log_path.read_bytes() == closed_log
+
+
+@pytest.mark.parametrize("animals", [("ab01",), ("ab01", "cd02")], ids=["one", "two"])
+def test_each_animal_behind_at_the_end_has_its_own_warning_never_cut(tmp_path, monkeypatch,
+                                                                       animals):
+    """The Task 15b review, I3: every one of an animal's lane files refused -- a folder's
+    permissions refuse them all at once -- and the session Ended so. Each animal behind gets its own
+    warning, beginning with it, naming all nine files and where the rows are, and none is cut at
+    the console's limit (`link.NOTE_LIMIT`)."""
+    cage, service = _opened(tmp_path)
+    for animal in animals:
+        _disk(monkeypatch, tmp_path, animal, record.LANE_FILES)
+    _lanes(service, cage, *ANIMALS)
+    for _ in range(3):
+        for animal in ANIMALS:
+            _earn(service, animal)
+    for animal in animals:
+        for command in (link.SetParameter("target_window", 4.0, BY),
+                        link.SetParameter("reward_correct", 99.0, BY),
+                        link.ScheduleStop(kind="trials", value=50, by=BY)):
+            _step(service, _to(animal, command))
+        _earn(service, animal)  # the setting applies at its next trial
+
+    _step(service, _end(returned=None))
+
+    assert service.kiosk is None
+    (closed,) = _log_kind(cage, "closed")
+    assert set(closed["behind"]) == set(animals)
+    for animal in animals:
+        assert set(closed["behind"][animal]) == set(record.LANE_FILES)
+        (said,) = [control.said for control in service.controls
+                   if "behind at the End" in control.said and control.said.startswith(animal)]
+        assert said.startswith(f"{animal}'s own record is behind at the End: ")
+        assert all(name in said for name in record.LANE_FILES)
+        assert said.endswith("next kiosk lane opens")
+        assert link.cut(said, link.NOTE_LIMIT) == said and len(said) <= link.NOTE_LIMIT
+
+
+def test_the_rows_an_end_says_are_behind_are_those_the_file_lacks(tmp_path):
+    """The Task 15b review's M5: a catch-up refused partway left some owed rows in the file; the End
+    counts only those it lacks, never every row still kept."""
+    rows = ['{"a": 1}', '{"b": 2}', '{"c": 3}']
+    (tmp_path / record.TRIALS).write_text(rows[0] + "\n")
+    assert kiosk._still_owed(tmp_path, record.TRIALS, rows) == 2
+    assert kiosk._still_owed(tmp_path, record.RUNS, rows) == 3
+    assert kiosk._still_owed(tmp_path, record.CONFIG, rows) == 1
+
+
+def test_the_end_warning_fits_with_every_file_and_large_counts():
+    """The longest the End's warning can be today: all nine files behind, each with a five-digit
+    count, a session's number as a box gives it -- within the console's limit, so never cut."""
+    said = kiosk._behind_at_end("abcdefgh", "2027-01-14_01",
+                                {name: 99999 for name in record.LANE_FILES})
+    assert len(said) <= link.NOTE_LIMIT and link.cut(said, link.NOTE_LIMIT) == said
 
 
 def test_a_closed_record_the_disk_still_refuses_still_carries_its_stage(tmp_path, monkeypatch):

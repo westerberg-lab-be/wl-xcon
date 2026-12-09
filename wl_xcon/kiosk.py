@@ -183,7 +183,7 @@ KINDS = (
     "opened", "closed", "seen", "unknown_face", "swap", "lane_opened", "lane_refused",
     "lane_paused", "lane_resumed", "lane_stopped", "assignment_edit", "fault", "fault_cleared",
     "restarted", "lab_day", "assertion", "scale", "calibration", "manual_reward",
-    "charged", "attributed", "service_stopped", "numbered", "lane_row",
+    "charged", "attributed", "service_stopped", "numbered", "lane_row", "mended",
 )
 #: **Who a restart's own rows name** (the plan's Task 12): the rig itself, `wlx taskd` starting
 #: again with nobody pressing anything -- its `restarted` row, the doses it credits, the staff
@@ -1175,6 +1175,10 @@ class Kiosk:
                 # further trial -- paused, stopped, its run over, the session ended -- leaves no torn
                 # last line, which the next session's carry would take for a record cut short.
                 for name in restoration.torn_files:
+                    if name in self._owing(animal):
+                        # Its keeper owes it rows, and writing them cuts the half line first
+                        # (`record.catch_up`; the Task 15b review's M2): never end it here.
+                        continue
                     try:
                         codelog.append_lines(session.directory / name, "")
                     except OSError as why:
@@ -1248,7 +1252,9 @@ class Kiosk:
                         restarts = max(restarts, 1)
                     self._said_passed(animal, f"its last kiosk record, {record}", passed,
                                       {"trials.jsonl": restarts})
+                self._said_mended(animal, seen.get("mended", ()))
             except _assignment.Torn as unread:
+                self._said_mended(animal, seen.get("mended", ()))
                 # The controller's ruling (Task 3's call 3): never a refusal; warned by name.
                 torn, went = str(unread), None
                 parts.warn(f"{animal}'s last kiosk record cannot be read ({unread}); its lane "
@@ -2308,6 +2314,24 @@ class Kiosk:
         keeper.row(CONFIG, _record.line_of(CONFIG, config),
                    lambda name, text: _record.write_whole(directory, name, text))
 
+    def _said_mended(self, animal: str, mended) -> None:
+        """**A closed session's record of `animal`'s made whole as its lane opens, recorded** (the
+        Task 15b review, I2; `assignment.carried`): a `mended` row in this session's log for each --
+        the closed session, the animal, and the rows written to each file -- and a note on the
+        console, so the lab record says which process changed a closed record, when, and what it
+        wrote. The closed session's own log is never written: it is closed. A reader takes the
+        rows after it from the file alone (the design §5.7)."""
+        for done in mended:
+            folder = done["session"]
+            files = done["files"]
+            listed = ", ".join(f"{name} ({count} row{'' if count == 1 else 's'})"
+                               for name, count in files.items())
+            sentence = (f"{animal}'s record in closed kiosk session {folder} was made whole from "
+                        f"that session's log as {animal}'s lane opened: {listed}")
+            self.log.row("mended", self.wall(), by=_actor_map(KIOSK), animal=animal,
+                         session=folder, files=dict(files), why=sentence)
+            self._warn(sentence)
+
     def _lane_file_refused(self, animal: str, name: str, refused: OSError) -> None:
         """**File `name` of `animal`'s lane record refused a row** (`_LaneFiles.row`; the PI,
         2026-12-09, asked in the UI: "Keep going, rebuild later"): staff are told once, loudly, on
@@ -2326,9 +2350,22 @@ class Kiosk:
         (`_LaneFiles.row`; the plan's Task 15b): a `lane_row` row -- the animal, the file and the row
         as the file holds it -- kept for the boundary's session-log write (`_flush_numbered`), which
         writes the session log's rows in their order. A failed write of the session log keeps it, and
-        stops trials as such a failure always has."""
-        self._rows_owed.append((LANE_ROW, self.wall(),
-                                {"animal": animal, "file": name, "row": json.loads(line)}))
+        stops trials as such a failure always has.
+
+        **A trial's start row and its gap row are written at once** (the Task 15b review, I1): they
+        are written as the trial starts, at the boundary before its first strobe, and the trial's
+        number goes out on the card with that strobe, so a process killed in the trial must leave
+        the number in the session log, or the restart, which counts on from the numbers the record
+        holds (`_restore`), would give it out again. Every row kept before them goes first, in
+        order. A session log that refuses them keeps them for the trial's end, which raises as
+        ever."""
+        row = json.loads(line)
+        self._rows_owed.append((LANE_ROW, self.wall(), {"animal": animal, "file": name, "row": row}))
+        if name == TRIAL_STARTS or (name == TRIALS and row.get("kind") == _record.GAP):
+            try:
+                self._flush_numbered()
+            except OSError:
+                pass
 
     def _catch_up(self) -> None:
         """**Each lane file that owes rows given them, at a boundary** (the plan's Task 15b): in order,
@@ -2806,16 +2843,15 @@ class Kiosk:
         # staff are told exactly whose file is behind, by how many rows, and where they are, and
         # the `closed` row lists them (`behind`). They are made whole when that animal's next kiosk
         # lane reads the record for its carry (`assignment.carried`), or from the log (XC-660).
-        behind = {animal: {name: len(lines) for name, lines in sorted(keeper.owed.items())}
+        # Each count is of the rows its file does not hold (`record.unwritten`; the Task 15b
+        # review's M5): a catch-up refused partway has written some.
+        behind = {animal: {name: _still_owed(keeper.directory, name, lines)
+                           for name, lines in sorted(keeper.owed.items())}
                   for animal, keeper in sorted(self._keepers.items()) if keeper.owed}
-        if behind:
-            self._warn(
-                f"kiosk session {self.session_id} ends with lane records behind -- "
-                + "; ".join(f"{animal}'s " + ", ".join(f"{name} ({count} row(s))"
-                                                     for name, count in files.items())
-                            for animal, files in behind.items())
-                + f": every row is a lane_row row of its session log, {self.log.path}, and each "
-                f"animal's record is rebuilt from it when its next kiosk lane opens")
+        # **One warning for each animal, the animal first** (the Task 15b review, I3): every file
+        # behind and its rows, then where they are, never cut (`link.NOTE_LIMIT`) with all nine.
+        for animal, files in behind.items():
+            self._warn(_behind_at_end(animal, self.session_id, files))
         enroll = getattr(self.identity, "enroll", None)
         if enroll is not None:
             enroll(False, by)
@@ -2908,6 +2944,30 @@ def _lane_file_sentence(animal: str, name: str, session_id: str, path: Path,
             f"could not be written, so its rows are carried on the kiosk's session log and written "
             f"to the file once it can be, or rebuilt from the log at a restart. Check the disk and "
             f"the folder's permissions ({_cause(refused)}; {path})")
+
+
+def _behind_at_end(animal: str, session_id: str, files: Mapping[str, int]) -> str:
+    """**An animal's own record left behind at a kiosk session's End, in a sentence for staff** (the
+    plan's Task 15b; its review's I3): the animal first, then each file and the rows it lacks, then
+    where the rows are and when they are written -- one sentence for each animal, within
+    `link.NOTE_LIMIT` with all nine of its files behind and a session's own number, so nothing is
+    cut; the session log's path is said from the sessions folder, the `closed` row naming each."""
+    listed = ", ".join(f"{name} ({count} row{'' if count == 1 else 's'})"
+                       for name, count in files.items())
+    return (f"{animal}'s own record is behind at the End: {listed}. The rows are in "
+            f"{session_id}/{KIOSK_DIRNAME}/{SESSION_LOG}, and are written to {animal}'s files when "
+            f"its next kiosk lane opens")
+
+
+def _still_owed(directory: Path, name: str, lines: list[str]) -> int:
+    """How many of `lines`, owed to file `name` in `directory`, it does not hold (`record.unwritten`);
+    all of them where it cannot be read, and one for a whole file."""
+    if name in WHOLE:
+        return 1
+    try:
+        return len(_record.unwritten(directory / name, lines)[0])
+    except OSError:
+        return len(lines)
 
 
 def _rows(path: Path) -> list[dict]:
