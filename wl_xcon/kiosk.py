@@ -138,6 +138,7 @@ from __future__ import annotations
 
 import dataclasses
 import functools
+from collections import Counter, deque
 import inspect
 import json
 import math
@@ -166,6 +167,7 @@ from wl_xcon.bounds import Reconciliation, reconcile_report
 from wl_xcon.cli import _load_bounds, _load_task
 from wl_xcon import record as _record
 from wl_xcon.record import (
+    ACCEPTED_WARNINGS,
     CONFIG,
     DOSE_ROWS,
     LANE_ROW,
@@ -342,20 +344,69 @@ def _whole(value: object) -> bool:
 @dataclass(frozen=True, slots=True)
 class SettingForm:
     """**How the console shows a kiosk setting** (CLAUDE.md: every number is a console setting): its
-    label, its unit, the least it may be and the step it moves by. The page that shows them is the
-    plan's Task 18."""
+    label, its unit, the least it may be and the step it moves by; and, for the kiosk page's open
+    form (the plan's Task 18), the most it may be, whether it is a whole number, the scale its box
+    shows it at (a box in MiB holds bytes), whether it may be left blank, what it is (`help`), and
+    **the value above which the console warns, never refuses** (`warn_above`, `warn`; the PI's
+    warnings over refusals, 2026-10-11)."""
 
     label: str
     unit: str
     minimum: float
     step: float
+    maximum: float | None = None
+    whole: bool = False
+    scale: float = 1.0
+    optional: bool = False
+    help: str = ""
+    warn_above: float | None = None
+    warn: str = ""
 
 
-#: **Each kiosk setting's form, as the console shows it** (`SettingForm`). `pump_retry_s`: ten
-#: minutes to start is the PI's (2026-12-10); its minimum, a minute, and its step, a minute, are
-#: engineering defaults, unmeasured: a shorter wait would let a dead pump cost a dose a minute.
+#: **The pump retry wait above which the console warns** (the PI, 2026-12-10, asked in the UI: "Warn
+#: above 15 min"): never a refusal; the animals could go that long without kiosk water after a pump
+#: fault.
+PUMP_RETRY_WARN_S = 900.0
+
+#: **Each kiosk setting's form, as the console shows it** (`SettingForm`), in the open form's order.
+#: `pump_retry_s`: ten minutes to start is the PI's (2026-12-10); its minimum, a minute, and its
+#: step, a minute, are engineering defaults, unmeasured: a shorter wait would let a dead pump cost a
+#: dose a minute. The other steps and labels are the page's (the plan's Task 18), engineering
+#: defaults; each minimum is `Settings`' own rule.
 SETTING_FORMS = {
-    "pump_retry_s": SettingForm(label="Pump retry wait", unit="s", minimum=60.0, step=60.0),
+    "threshold": SettingForm(
+        label="Confirms at", unit="confidence", minimum=0.01, step=0.01, maximum=1.0,
+        help="face ID's confidence at or above which an animal counts as at the kiosk; an "
+             "engineering default, not measured"),
+    "grace_s": SettingForm(
+        label="Walk-away grace", unit="s", minimum=0.0, step=0.5,
+        help="how long an animal may be out of view before its trial ends as left; an "
+             "engineering default, not measured"),
+    "manual_doses": SettingForm(
+        label="Manual reward", unit="doses", minimum=1.0, step=1.0, whole=True,
+        help="the doses one press of give reward gives, still capped by the animal's own reward "
+             "limit; three to start, the PI's number"),
+    "finger_mm": SettingForm(
+        label="Finger width", unit="mm", minimum=0.5, step=0.5, optional=True,
+        help="Its 15 mm start (touch.FINGER_MM) is a placeholder that no one measured: the lab "
+             "should measure its animals' fingertip contact width on the panel and set it here. "
+             "It feeds only the dot-under-finger warning (TSK-84), which a held dot no wider than "
+             "this gives."),
+    "pump_retry_s": SettingForm(
+        label="Pump retry wait", unit="s", minimum=60.0, step=60.0,
+        help="how long a pump that failed a dose, and cannot say when it is clear, keeps the kiosk "
+             "paused before the next dose tries it again; ten minutes to start, the PI's number",
+        warn_above=PUMP_RETRY_WARN_S,
+        warn="above 15 min: after a pump fault the animals could go that long without kiosk "
+             "water"),
+    "frames": SettingForm(
+        label="Unknown-face frames kept", unit="frames", minimum=0.0, step=10.0, whole=True,
+        help="the most camera frames of unknown faces the session keeps; past it, unknown faces "
+             "are logged without a frame"),
+    "frame_bytes": SettingForm(
+        label="Their size at most", unit="MiB", minimum=0.0, step=1.0, whole=True,
+        scale=float(2**20),
+        help="the most those frames may take on disk in the session"),
 }
 
 
@@ -996,6 +1047,181 @@ class _NoLane(Exception):
     """Why an animal gets no lane, in a sentence."""
 
 
+#: **How often the kiosk page's camera image is taken**, in seconds of the wall (the kiosk plan's
+#: Task 18: "a low rate, outside the trial loop"): at most one `Identity.frame()` a period, at a
+#: housekeeping pass, never in a trial's frames. Housekeeping, not a measurement.
+IMAGE_EVERY_S = 2.0
+#: **How often the kiosk page is rebuilt with nothing new in the session log**, in seconds of the
+#: wall: a row written rebuilds it at the next pass (`Kiosk.frame`). Housekeeping, not a measurement.
+PAGE_EVERY_S = 1.0
+#: **How often the assignments and accepted warnings the page shows are read again** with no row
+#: that changes them, in seconds of the wall. Housekeeping, not a measurement.
+FILES_EVERY_S = 5.0
+#: **The rows of the session log that change what the assignments and warnings say**.
+_FILE_ROWS = ("lane_opened", "assignment_edit", "opened", "restarted")
+#: **The rows the page's recent list shows** (`_event_words`).
+_RECENT_ROWS = frozenset({
+    "opened", "calibration", "seen", "unknown_face", "swap", "lane_opened", "lane_refused",
+    "lane_paused", "lane_resumed", "lane_stopped", "assignment_edit", "fault", "fault_cleared",
+    "restarted", "lab_day", "assertion", "manual_reward", "mended",
+})
+
+
+class _LogMemory:
+    """**What the kiosk page reads of its session log** (the plan's Task 18), fed each row as it is
+    written (`SessionLog.row`) and, at a restart, each row the log held (`Kiosk.resume`): bounded
+    lists of the newest rows the page lists (`link.KIOSK_LIST_LIMIT` each), and counts by kind. A
+    housekeeping pass's work, never a trial's: a row is written at a boundary."""
+
+    __slots__ = ("written", "counts", "opened", "recent", "faces", "unattributed", "shared",
+                 "last_seen", "seen_since", "said", "several", "asserted", "frames", "frame_bytes",
+                 "files_at", "behind")
+
+    def __init__(self) -> None:
+        limit = _link.KIOSK_LIST_LIMIT
+        #: Every row taken, and each kind's.
+        self.written = 0
+        self.counts: Counter = Counter()
+        #: The session's `opened` row, once taken.
+        self.opened: dict | None = None
+        self.recent: deque = deque(maxlen=limit)
+        self.faces: deque = deque(maxlen=limit)
+        self.unattributed: deque = deque(maxlen=limit)
+        self.shared: deque = deque(maxlen=limit)
+        #: Each animal's last `seen` row confirming it, its instant; and when what is seen now began.
+        self.last_seen: dict[str, float] = {}
+        self.seen_since: float | None = None
+        #: Each lane's last pause, resume or stop, by animal: `(kind, by in words, at, why)`.
+        self.said: dict[str, tuple] = {}
+        self.several = 0
+        self.asserted = 0
+        self.frames = 0
+        self.frame_bytes = 0
+        #: How many rows of `_FILE_ROWS` kinds were taken, so the page reads its files again.
+        self.files_at = 0
+        #: Each animal's own record that a `fault` row says is behind, by `(animal, file name)`: the
+        #: sentence; a `fault_cleared` row naming the same file takes it away.
+        self.behind: dict[tuple[str, str], str] = {}
+
+    def take(self, row: dict) -> None:
+        kind = row.get("kind")
+        self.written += 1
+        self.counts[kind] += 1
+        at = row.get("at")
+        if kind in _FILE_ROWS:
+            self.files_at += 1
+        if kind == "opened" and self.opened is None:
+            self.opened = row
+        if kind in _RECENT_ROWS:
+            self.recent.append(row)
+        if kind == "seen":
+            self.seen_since = at
+            if row.get("animal") is not None:
+                self.last_seen[row["animal"]] = at
+            if row.get("seen") == "several":
+                self.several += 1
+        elif kind == "unknown_face":
+            self.faces.append(row)
+            if row.get("frame"):
+                self.frames += 1
+                self.frame_bytes += row.get("bytes") or 0
+        elif kind == "swap":
+            self.faces.append(row)
+        elif kind == "assertion" and row.get("what") == "asserted":
+            self.asserted += 1
+        elif kind in ("lane_paused", "lane_resumed", "lane_stopped") and row.get("animal"):
+            self.said[row["animal"]] = (kind, _words_of(row.get("by")), at, row.get("why"))
+        elif kind == "attributed":
+            earned, received = row.get("earned_by"), row.get("received_by")
+            if row.get("basis") == _welfare.UNATTRIBUTED:
+                self.unattributed.append(row)
+            elif earned is not None and received is not None and earned != received:
+                self.shared.append(row)
+        elif kind in ("fault", "fault_cleared") and row.get("animal") and row.get("file"):
+            key = (row["animal"], Path(str(row["file"])).name)
+            if kind == "fault":
+                self.behind[key] = str(row.get("why") or "")
+            else:
+                self.behind.pop(key, None)
+
+
+class _Tally:
+    """**One animal's trials by lab day, read from its own trial lines on disk** (the plan's Task
+    18; the Task 15 review's M4): each pass reads only the bytes written since the last, from where
+    it stopped, a partial last line left for the next pass. A line counts as `Kiosk._counted` counts
+    one -- a trial, not a gap, not ended `animal_changed` -- toward its own `lab_day`; correct is the
+    strip's rollup, `correct` and `correct_reject`."""
+
+    __slots__ = ("path", "offset", "rest", "days")
+
+    def __init__(self, path: Path) -> None:
+        self.path, self.offset, self.rest = path, 0, b""
+        #: `{lab_day: [trials, correct]}`.
+        self.days: dict[str, list[int]] = {}
+
+    def read(self) -> None:
+        try:
+            with self.path.open("rb") as handle:
+                handle.seek(self.offset)
+                data = handle.read()
+        except OSError:
+            return
+        if not data:
+            return
+        self.offset += len(data)
+        lines = (self.rest + data).split(b"\n")
+        self.rest = lines.pop()
+        for line in lines:
+            self.count(line)
+
+    def count(self, line: bytes | str) -> None:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            return
+        if not isinstance(row, dict) or row.get("kind", "trial") != "trial":
+            return
+        outcome = row.get("outcome")
+        if outcome == Outcome.ANIMAL_CHANGED.value or not isinstance(row.get("lab_day"), str):
+            return
+        day = self.days.setdefault(row["lab_day"], [0, 0])
+        day[0] += 1
+        if outcome in (Outcome.CORRECT.value, Outcome.CORRECT_REJECT.value):
+            day[1] += 1
+
+
+class _Page:
+    """**What the kiosk page was last built from** (`Kiosk.frame`): the frame, the log's count and
+    wall instant it was built at, the files' read, the camera image and when it was taken, each
+    animal's trial tally, and the boundary's reading of who is at the kiosk."""
+
+    __slots__ = ("frame", "written", "built_at", "files_at", "files_read_at", "assignments",
+                 "warnings", "image", "image_at", "tallies", "reading", "stale")
+
+    def __init__(self) -> None:
+        self.frame = None
+        self.written = -1
+        self.built_at: float | None = None
+        self.files_at = -1
+        self.files_read_at: float | None = None
+        self.assignments: tuple = ()
+        self.warnings: tuple = ()
+        self.image: bytes | None = None
+        self.image_at: float | None = None
+        self.tallies: dict[str, _Tally] = {}
+        self.reading = None
+        #: Set by a command that changed a file the page reads (`Kiosk.page_changed`).
+        self.stale = False
+
+
+def _words_of(by: object) -> str | None:
+    """Who a row names, in words (`actor.read`), or `None` for nobody."""
+    if by is None:
+        return None
+    read = _actor_read(by)
+    return None if read is None else str(read)
+
+
 class SessionLog:
     """**A kiosk session's log**, `<sid>/kiosk/session.jsonl` (§5.7): one JSON row a line, each its
     `kind` (one of `KINDS`), its wall instant `at` with `at_local` beside it, and its fields as
@@ -1006,6 +1232,10 @@ class SessionLog:
     def __init__(self, directory: Path) -> None:
         self.directory = Path(directory)
         self.path = self.directory / SESSION_LOG
+        #: **What the kiosk page reads of the log** (`_LogMemory`; the plan's Task 18): each row as
+        #: written, and at a restart each row the log held (`Kiosk.resume`), so the page is read from
+        #: the rows the record holds and never from a count kept beside them.
+        self.memory = _LogMemory()
 
     def row(self, kind: str, at: float, **fields: Any) -> None:
         if kind not in KINDS:
@@ -1020,6 +1250,7 @@ class SessionLog:
         # killed process left torn is ended first, so a restart's `restarted` row is never glued
         # onto it and lost with it.
         codelog.append_lines(self.path, line + "\n")
+        self.memory.take({"kind": kind, "at": at, **fields})
 
 
 class Kiosk:
@@ -1191,6 +1422,8 @@ class Kiosk:
         self._last_clock_row_at: float | None = None
         self._words_unwritten = False
         self._clock_unwritten = False
+        #: **What the kiosk page was last built from** (`frame`; the plan's Task 18).
+        self._page = _Page()
 
     def open(self, by: Actor, *, session_kind: str, accepted: tuple = (),
              demo: bool = False) -> None:
@@ -1820,6 +2053,8 @@ class Kiosk:
             faults.causes[0] = refused.with_traceback(None)
             faults.seen[0] = True
             reading = None
+        # The reading the page shows, with its confidence (`frame`), as this boundary read it.
+        self._page.reading = reading
         # **What pauses the kiosk, read** (`_sense`): a fault's rows and its warning, or its clearing.
         self._sense()
         paused = self._paused
@@ -2985,6 +3220,10 @@ class Kiosk:
         kiosk.parts = parts
         kiosk.session_kind = None if opened is None else opened.get("session_kind")
         kiosk.held = "; ".join(why for why in (unread, held) if why is not None) or None
+        # The page's memory of the log, from every row it holds (`_LogMemory`), before the restart
+        # writes its own.
+        for row in rows:
+            kiosk.log.memory.take(row)
         kiosk._restore(rows, torn, resumed_code)
         return kiosk
 
@@ -3300,6 +3539,397 @@ class Kiosk:
                                                                    else {}))
         self.ended = True
 
+    # --- the kiosk page (the plan's Task 18; the design §5.8) ---------------------------------------
+
+    def page_changed(self) -> None:
+        """**A file the page reads changed** -- an assignment approved or proposed by the service
+        (`service.Service._route`) -- so the next `frame` reads them again."""
+        self._page.stale = True
+
+    def frame(self) -> _link.KioskFrame:
+        """**What the kiosk page shows** (`link.KioskFrame`), built at a housekeeping pass
+        (`service.Service.publish`), never in a trial's frames. **Rebuilt** when the session log took
+        a row since the last build, or a command changed a file it reads, or `PAGE_EVERY_S` has
+        passed; else the last one is given again. The camera image is taken at most once each
+        `IMAGE_EVERY_S`; the assignments and each lane's accepted warnings are read again when a row
+        that changes them was written, or each `FILES_EVERY_S`; each animal's trials are read from
+        its trial lines' new bytes alone (`_Tally`)."""
+        page, memory, now = self._page, self.log.memory, self.wall()
+        if (page.frame is not None and memory.written == page.written and not page.stale
+                and page.built_at is not None and 0 <= now - page.built_at < PAGE_EVERY_S):
+            return page.frame
+        if page.image_at is None or not 0 <= now - page.image_at < IMAGE_EVERY_S:
+            page.image_at = now
+            try:
+                image = self.identity.frame()
+            except Exception:  # noqa: BLE001 -- identity's fault, said by `_sense`; no image
+                image = None
+            page.image = (image if isinstance(image, bytes)
+                          and len(image) <= _link.KIOSK_IMAGE_LIMIT else None)
+        if (page.stale or memory.files_at != page.files_at or page.files_read_at is None
+                or not 0 <= now - page.files_read_at < FILES_EVERY_S):
+            page.files_at, page.files_read_at, page.stale = memory.files_at, now, False
+            page.assignments = tuple(self._assignment_row(animal) for animal in self._animals())
+            page.warnings = self._lane_warnings()
+        page.frame = self._build(now)
+        page.written, page.built_at = memory.written, now
+        return page.frame
+
+    def _animals(self) -> list[str]:
+        """The animals the page names: the group's enrolled, each with a lane and each the camera
+        confirmed, by ID, at most `link.KIOSK_ANIMALS_LIMIT`."""
+        group = self.group
+        found = set(self.lanes) | set(self._refused) | set(self.log.memory.last_seen)
+        if group is not None:
+            found |= set(group.enrolled)
+        return sorted(animal for animal in found if is_id(animal))[:_link.KIOSK_ANIMALS_LIMIT]
+
+    def _build(self, now: float) -> _link.KioskFrame:
+        memory, settings, page = self.log.memory, self.settings, self._page
+        today = lab_day(now)
+        here = None if self._seen is None else self._seen[0]
+        lanes, trials_today = [], 0
+        for animal in self._animals():
+            row = self._lane_row(animal, today, here)
+            trials_today += row.trials
+            lanes.append(row)
+        opened = memory.opened or {}
+        group = self.group
+        paused_source = next(iter(self._paused), None)
+        entry = None if paused_source is None else self._fault_entries.get(paused_source)
+        return _link.KioskFrame(
+            session_id=self.session_id,
+            cage="" if group is None else group.cage,
+            group="" if group is None else group.group,
+            enrolled=() if group is None else tuple(sorted(group.enrolled)),
+            roster=() if group is None else tuple(sorted(group.roster)),
+            opened_at=opened.get("at"), opened_by=_words_of(opened.get("by")),
+            lab_day=today, threshold=settings.threshold, grace_s=settings.grace_s,
+            manual_doses=settings.manual_doses,
+            ml_per_dose=None if self.calibration is None else self.calibration.ml_per_dose,
+            pump_retry_s=settings.pump_retry_s, finger_mm=settings.finger_mm,
+            finger_width_mm=settings.finger_width_mm, frames=settings.frames,
+            frame_bytes=settings.frame_bytes,
+            paused_for=self.paused_for, paused_source=paused_source,
+            paused_since=None if entry is None else entry.get("at"),
+            resume_at=self._pump_retry_at if paused_source == PUMP else None,
+            held=self.held,
+            devices=self._devices(),
+            lanes=tuple(lanes),
+            at_kiosk=self._at_kiosk(page.image, page.image_at),
+            faces=_link.Faces(
+                unknown=memory.counts["unknown_face"], swaps=memory.counts["swap"],
+                several=memory.several, asserted=memory.asserted, frames_kept=memory.frames,
+                frame_bytes_kept=memory.frame_bytes,
+                rows=tuple(_face_row(row) for row in reversed(memory.faces))),
+            recent=tuple(event for event in (_event_words(row) for row in reversed(memory.recent))
+                         if event is not None),
+            unattributed=tuple(_dose_event(row) for row in reversed(memory.unattributed)),
+            shared=tuple(_dose_event(row) for row in reversed(memory.shared)),
+            behind=self._behind(),
+            warnings=page.warnings,
+            assignments=page.assignments,
+            trials_today=trials_today,
+            water_today_ml=self._commanded.get(today, 0.0),
+        )
+
+    def _lane_row(self, animal: str, today: str, here: str | None) -> _link.LaneRow:
+        """`animal`'s row: its water from the ledger, its trials today from its own trial lines, its
+        run's task and stage from its lane's last frame, its state and who set it."""
+        figures = self.day_figures(animal, today)
+        tally = self._page.tallies.get(animal)
+        if tally is None:
+            tally = self._page.tallies[animal] = _Tally(
+                self.root / self.session_id / animal / XCON_DIRNAME / TRIALS)
+        tally.read()
+        trials, correct = tally.days.get(today, (0, 0))
+        # Rows its keeper still owes the file are its record too (`_record_rows`), counted here.
+        owed = _Tally(tally.path)
+        for line in self._owing(animal).get(TRIALS, ()):
+            owed.count(line)
+        more = owed.days.get(today, (0, 0))
+        trials, correct = trials + more[0], correct + more[1]
+        lane = self.lanes.get(animal)
+        task = stage = nickname = None
+        said = ""
+        if lane is None:
+            state = "no_lane"
+            said = self._refused.get(animal) or (
+                "not at the kiosk yet this session" if animal not in self.log.memory.last_seen
+                else "no lane")
+        else:
+            state = lane.state
+            latest = getattr(lane.session.link, "latest", None)
+            assigned = lane.assigned or {}
+            task = getattr(latest, "task", None) or assigned.get("task")
+            task = None if task is None else Path(str(task)).name
+            stage = getattr(latest, "block", None) or assigned.get("start_block")
+            nickname = getattr(latest, "nickname", None)
+            last = self.log.memory.said.get(animal)
+            if state != RUNNING and last is not None:
+                kind, by, at, why = last
+                said = why if kind == "lane_stopped" and why else (
+                    f"by {by}" if by else "by the kiosk")
+        behind = tuple(sorted({name for (who, name) in self.log.memory.behind if who == animal}
+                              | set(self._owing(animal))
+                              | ({DOSE_ROWS} if animal in self._dose_failing else set())))
+        return _link.LaneRow(
+            animal=animal, nickname=nickname,
+            received_seen_ml=figures.received_seen_ml,
+            received_credited_ml=figures.received_credited_ml, earned_ml=figures.earned_ml,
+            floor_ml=figures.floor_ml, trials=trials,
+            percent_correct=None if trials == 0 else 100.0 * correct / trials,
+            task=task, stage=stage, state=state,
+            last_seen=self.log.memory.last_seen.get(animal), said=said,
+            here=animal == here, behind=behind)
+
+    def _at_kiosk(self, image: bytes | None, image_at: float | None) -> _link.AtKiosk:
+        """Who the last boundary confirmed, with the reading's confidence and source, and the image."""
+        seen = self._seen
+        reading = self._page.reading
+        enrolling = getattr(self.identity, "enrolling", None)
+        if not isinstance(enrolling, bool):
+            enrolling = None
+        if seen is None:
+            return _link.AtKiosk(None, None, None, None, image_at if image else None,
+                                 seen="absent" if IDENTITY in self._paused else "nobody",
+                                 since=None, image=image, enrolling=enrolling)
+        animal, what, source = seen
+        confidence = by = None
+        if reading is not None and reading.animal == animal:
+            confidence = reading.confidence
+            by = None if reading.by is None else str(reading.by)
+        return _link.AtKiosk(animal, confidence, source, by, image_at if image else None,
+                             seen="absent" if IDENTITY in self._paused else what,
+                             since=self.log.memory.seen_since, image=image, enrolling=enrolling)
+
+    def _devices(self) -> tuple:
+        """The kiosk's devices, each as `_sense` last read it: faulted while its pause is open."""
+        paused = self._paused
+        rows = []
+        for source, name, fine in ((CAMERA, "camera", "taking frames"),
+                                   (IDENTITY, "identity", "answering"),
+                                   (TOUCH, "touch panel", "alive"),
+                                   (PUMP, "pump", "ready"),
+                                   (RESERVOIR, "reservoir", "not empty")):
+            if source in paused:
+                why = ""
+                if source == PUMP and self._pump_retry_at is not None:
+                    why = "retried after the wait"
+                rows.append(_link.DeviceRow(name, "fail", "fault", why))
+            elif source == RESERVOIR and self.reservoir is None:
+                rows.append(_link.DeviceRow(name, "untested", "not read yet"))
+            else:
+                rows.append(_link.DeviceRow(name, "pass", fine))
+        return tuple(rows)
+
+    def _behind(self) -> tuple:
+        """Each animal's own files behind: what its keeper owes (`_LaneFiles.owed`), its water record
+        (`_dose_failing`), with the sentence staff were warned with."""
+        said = self.log.memory.behind
+        rows = []
+        for animal, keeper in sorted(self._keepers.items()):
+            for name, lines in sorted(keeper.owed.items()):
+                rows.append(_link.BehindRow(animal, name, len(lines), _link.cut(
+                    said.get((animal, name)) or f"{animal}'s {name} is behind", _link.NOTE_LIMIT)))
+        for animal in sorted(self._dose_failing):
+            owed = sum(1 for entry in self._doses_owed if entry[0] == animal)
+            rows.append(_link.BehindRow(animal, DOSE_ROWS, owed, _link.cut(
+                said.get((animal, DOSE_ROWS)) or f"{animal}'s {DOSE_ROWS} is behind",
+                _link.NOTE_LIMIT)))
+        return tuple(rows[:_link.KIOSK_LIST_LIMIT])
+
+    def _lane_warnings(self) -> tuple:
+        """**Each lane's accepted run warnings** (its `warnings.jsonl`, `preflight.WARNINGS`' row),
+        named by animal, every one of them, at most `link.KIOSK_LIST_LIMIT` in all."""
+        rows = []
+        for animal in sorted(self.lanes):
+            seen = set()
+            for row in self._record_rows(animal, ACCEPTED_WARNINGS):
+                code, detail = row.get("code"), row.get("detail")
+                if not isinstance(code, str) or not isinstance(detail, str):
+                    continue
+                if (code, detail) in seen:
+                    continue
+                seen.add((code, detail))
+                rows.append(_link.KioskWarning(animal, _link.cut(code, _link.TEXT_LIMIT),
+                                               _link.cut(detail, _link.NOTE_LIMIT)))
+        return tuple(rows[:_link.KIOSK_LIST_LIMIT])
+
+    def _assignment_row(self, animal: str) -> _link.AssignmentRow:
+        """`animal`'s standing assignment as its file holds it, with its history, newest first."""
+        try:
+            held = _assignment.load(self.subjects, animal)
+            changes = _assignment.history(self.subjects, animal)
+        except (_assignment.Torn, _assignment.Refused, OSError) as why:
+            return _link.AssignmentRow(animal, None, False, None, None, None, None, None, (), None,
+                                       (), (), said=_link.cut(f"its file cannot be read: {why}",
+                                                              _link.NOTE_LIMIT))
+        if held is None:
+            return _link.AssignmentRow(animal, None, False, None, None, None, None, None, (), None,
+                                       (), (), said="no assignment yet")
+        history = tuple(
+            _link.HistoryRow(change.version, change.at, str(change.by),
+                             _link.cut(_change_words(change.what), _link.NOTE_LIMIT))
+            for change in reversed(changes[-_link.KIOSK_LIST_LIMIT:]))
+        values = tuple((str(name), _link.cut(_value_words(value), _link.TEXT_LIMIT))
+                       for name, value in sorted(held.values.items()))[:_link.KIOSK_LIST_LIMIT]
+        return _link.AssignmentRow(
+            animal, held.version, held.approved,
+            None if held.approved_by is None else str(held.approved_by), held.approved_at,
+            held.task, held.plan, held.start_block, values, held.trials,
+            tuple(held.acknowledged)[:_link.KIOSK_LIST_LIMIT], history)
+
+
+def _value_words(value: object) -> str:
+    """A setting's value as the page shows it: a number as written, a word, anything else as JSON."""
+    if isinstance(value, str):
+        return value
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return json.dumps(value, sort_keys=True)
+    return f"{value:g}" if isinstance(value, float) else str(value)
+
+
+def _change_words(what: object) -> str:
+    """**An assignment change in words** (`assignment.Change.what`): an approval as who approved it
+    acknowledging which items; a proposal as each field it moved, `name was → now`, a setting each by
+    its own name, a first version's fields as they were set."""
+    if not isinstance(what, Mapping) or not what:
+        return "changed"
+    stamp = {"acknowledged", "approved_by", "approved_at"}
+    if set(what) <= stamp:
+        moved = what.get("acknowledged")
+        items = moved.get("now") if isinstance(moved, Mapping) else None
+        return "approved" + (f", acknowledging {', '.join(map(str, items))}"
+                             if isinstance(items, list) and items else "")
+    parts = []
+    for name, moved in what.items():
+        if name in stamp or not isinstance(moved, Mapping):
+            continue
+        was, now = moved.get("was"), moved.get("now")
+        if name == "values" and isinstance(now, Mapping):
+            was = was if isinstance(was, Mapping) else {}
+            for key in sorted(set(was) | set(now)):
+                if was.get(key) != now.get(key):
+                    parts.append(_moved(str(key), was.get(key), now.get(key)))
+        else:
+            parts.append(_moved(str(name), was, now))
+    return "; ".join(parts) or "changed"
+
+
+def _moved(name: str, was: object, now: object) -> str:
+    """One field of a change: `name now` where it was nothing, else `name was → now`."""
+    if was is None:
+        return f"{name} {'—' if now is None else _value_words(now)}"
+    return f"{name} {_value_words(was)} → {'—' if now is None else _value_words(now)}"
+
+
+def _face_row(row: dict) -> _link.FaceRow:
+    """A row of the faces list from an `unknown_face` or `swap` row of the session log."""
+    if row.get("kind") == "swap":
+        return _link.FaceRow("swap", float(row.get("at") or 0.0), row.get("animal"), row.get("to"),
+                             row.get("index"), None, "")
+    return _link.FaceRow("unknown_face", float(row.get("at") or 0.0), None, None, None,
+                         row.get("frame"), _link.cut(str(row.get("why") or ""), _link.NOTE_LIMIT))
+
+
+def _dose_event(row: dict) -> _link.KioskEvent:
+    """An `attributed` row as a line of the unattributed or the drunk-by-another list."""
+    ml, doses = row.get("ml"), row.get("doses")
+    amount = ("" if doses is None else f"{_value_words(doses)} doses") + (
+        "" if ml is None else f" · {ml:.2f} mL")
+    earned, received = row.get("earned_by"), row.get("received_by")
+    if received is None:
+        said = f"dose {row.get('dose')} · {amount.strip(' ·')} · nobody was seen drinking it"
+        if earned is None:
+            said = (f"manual reward, dose {row.get('dose')} · {amount.strip(' ·')} · recorded "
+                    f"unattributed")
+    else:
+        said = (f"{earned} earned dose {row.get('dose')} ({amount.strip(' ·')}); {received} was "
+                f"seen drinking it")
+    return _link.KioskEvent(float(row.get("at") or 0.0), "dose", "warn",
+                            _link.cut(said, _link.NOTE_LIMIT))
+
+
+def _event_words(row: dict) -> _link.KioskEvent | None:
+    """**A session log row in plain words** for the page's recent list: its kind in a word, a tone
+    and a sentence; `None` for a row the list does not show."""
+    kind, at = row.get("kind"), float(row.get("at") or 0.0)
+    animal, by = row.get("animal"), _words_of(row.get("by"))
+    said, word, tone = None, kind, ""
+    if kind == "seen":
+        seen = row.get("seen")
+        if animal is not None:
+            confidence = row.get("confidence")
+            word, tone = "confirmed", "ok"
+            said = f"{animal}" + ("" if confidence is None else f" · {confidence:.2f}") + (
+                f" · {row.get('source') or 'camera'}")
+        elif seen == "unknown":
+            word, tone, said = "unknown", "warn", "an unknown face · no trial"
+        elif seen == "several":
+            word, tone, said = "two faces", "warn", "more than one face in view · no trial"
+        elif seen == "confirmed":
+            word, said = "below", "a face seen below the threshold · no trial"
+        else:
+            word, said = "nobody", "nobody in view"
+    elif kind == "unknown_face":
+        word, tone = "unknown", "warn"
+        said = ("frame kept · " + row["frame"]) if row.get("frame") else (
+            f"no frame kept: {row.get('why') or 'none'}")
+    elif kind == "swap":
+        word, tone = "swap", "warn"
+        said = (f"{row.get('to')} confirmed during {animal}'s trial {row.get('index')} · aborted as "
+                f"animal changed")
+    elif kind == "lane_opened":
+        word, tone, said = "lane", "ok", f"{animal}'s lane opened"
+    elif kind == "lane_refused":
+        word, tone, said = "no lane", "warn", f"{animal}: {row.get('why')}"
+    elif kind == "lane_paused":
+        word, tone, said = "paused", "warn", f"{animal}'s lane paused" + (f" by {by}" if by else "")
+    elif kind == "lane_resumed":
+        word, tone, said = "resumed", "ok", f"{animal}'s lane resumed" + (f" by {by}" if by else "")
+    elif kind == "lane_stopped":
+        word, tone = "stopped", "warn"
+        said = f"{animal}'s lane stopped for the session" + (
+            f": {row.get('why')}" if row.get("why") else "")
+    elif kind == "assignment_edit":
+        word = "assignment"
+        said = (f"{animal}'s assignment v{row.get('version')} proposed by {by}, from its "
+                f"{'next trial' if row.get('applies') == 'next_trial' else 'next session'}")
+    elif kind in ("fault", "fault_cleared"):
+        word, tone = ("fault", "crit") if kind == "fault" else ("cleared", "ok")
+        said = str(row.get("why") or "")
+    elif kind == "assertion":
+        word, tone = "staff", "warn"
+        what = row.get("what")
+        said = {"enrolling": f"enrollment turned on by {by}",
+                "enrolling_ended": f"enrollment turned off by {by}",
+                "asserted": f"{by} asserted {animal} is at the kiosk",
+                "assertion_ended": f"{by} ended the assertion of {animal}",
+                "camera_disagrees": f"the camera confirms {row.get('camera')} while {animal} is "
+                                    f"asserted"}.get(what, f"{what}")
+    elif kind == "manual_reward":
+        word = "reward"
+        said = (f"manual reward · {_value_words(row.get('doses'))} doses"
+                + ("" if row.get("ml") is None else f" · {row['ml']:.2f} mL")
+                + (f" · pressed by {by}" if by else ""))
+    elif kind == "opened":
+        word, said = "opened", f"kiosk session opened by {by}"
+    elif kind == "calibration":
+        word = "calibration"
+        said = ("no dose calibration: no reward is given" if row.get("ml_per_dose") is None
+                else f"pump calibration read · {row['ml_per_dose'] * 1000:.0f} µL a dose")
+        tone = "crit" if row.get("ml_per_dose") is None else ""
+    elif kind == "restarted":
+        word, tone, said = "restarted", "warn", "wlx taskd restarted and resumed this kiosk session"
+    elif kind == "lab_day":
+        word, said = "lab day", f"the lab day turned to {row.get('day')}"
+    elif kind == "mended":
+        word, tone, said = "mended", "warn", str(row.get("why") or "")
+    if said is None:
+        return None
+    return _link.KioskEvent(at, _link.cut(str(word), _link.TEXT_LIMIT), tone,
+                            _link.cut(said, _link.NOTE_LIMIT))
 
 def received(drank: _identity.Drank) -> tuple[str | None, str]:
     """**Who received a dose, as identity answered for it** (the PI's item 6 as he changed it,

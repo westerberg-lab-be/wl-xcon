@@ -343,7 +343,12 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: session open in this service**, or `None`: while one is open no session of one animal is, so the
 #: service publishes idle frames, and this says the rig is not free. Nothing else changed meaning. A
 #: reader of 27 refuses 28 and 28 refuses 27, by name, for all three shapes.
-SCHEMA = 28
+#: 29 (the kiosk plan's Task 18, 2026-12-10; the kiosk design §5.8): `Idle.kiosk_frame`, **what the
+#: kiosk page shows** while a kiosk is open (`KioskFrame`: its lanes, who is at the kiosk, its faces
+#: and swaps, its pause, its files behind, its assignments), and `Idle.kiosk_host`, whether this
+#: service can open a kiosk at all. Nothing else changed meaning. A reader of 28 refuses 29 and 29
+#: refuses 28, by name, for all three shapes.
+SCHEMA = 29
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
 #: categorical setting's choices as segments, and a frame is re-encoded at every trial boundary, so
@@ -1187,6 +1192,363 @@ class Stranded:
     demo: bool = False
 
 
+# --- the kiosk's page (the kiosk plan's Task 18; the kiosk design §5.8) ---------------------------
+
+#: **A kiosk lane's states on the page** (`LaneRow.state`): the kiosk's lane states, and `no_lane`
+#: for an enrolled animal with none, refused one or not yet confirmed.
+LANE_STATES = ("running", "paused", "stopped", "no_lane")
+#: **The device rows' states** (`DeviceRow.state`), as the pre-flight's dots are drawn.
+DEVICE_STATES = ("pass", "fail", "untested")
+#: **The tones of a kiosk event** (`KioskEvent.tone`): none, or the console's ok, warn and crit.
+EVENT_TONES = ("", "ok", "warn", "crit")
+#: **The most of each list a kiosk frame carries** (`KioskFrame`): a bound on one frame's size, not a
+#: rule about a session; the session log keeps every row. Housekeeping, not a measurement.
+KIOSK_LIST_LIMIT = 40
+#: **The largest camera image a kiosk frame carries**, in bytes (`AtKiosk.image`): one larger is
+#: left off and the page says so. Housekeeping, not a measurement: the simulated camera's frame is
+#: 269 bytes (`identity.SYNTHETIC_FRAME`), and the hardware camera's size is not known
+#: (`identity.HARDWARE_WAITS_FOR`).
+KIOSK_IMAGE_LIMIT = 256 * 1024
+
+
+@dataclass(frozen=True, slots=True)
+class LaneRow:
+    """**One animal's row on the kiosk page** (the kiosk design §5.8, "one row per animal"; its plan's
+    Task 18): its ID and Nickname; today's water -- received while seen drinking, received as credited
+    to it as the earner, earned, and its floor (`kiosk.Kiosk.day_figures`, `None` for a floor never
+    read) -- its trials today and their percent correct, counted from its own trial lines' `lab_day`
+    on disk (`None` before any trial today), its task and stage, its state (`LANE_STATES`), and when it
+    was last confirmed (a wall instant, `None` before). **And** `said`, who paused or stopped its lane
+    and when, or why it has none; `here`, whether it is confirmed at the kiosk now; and `behind`, the
+    files of its own record that are behind (WEL-26, the plan's Task 15b; XC-662)."""
+
+    animal: str
+    nickname: str | None
+    received_seen_ml: float
+    received_credited_ml: float
+    earned_ml: float
+    floor_ml: float | None
+    trials: int
+    percent_correct: float | None
+    task: str | None
+    stage: str | None
+    state: str
+    last_seen: float | None
+    said: str = ""
+    here: bool = False
+    behind: tuple = ()
+
+
+@dataclass(frozen=True, slots=True)
+class AtKiosk:
+    """**Who is at the kiosk now** (the kiosk design §5.8): the confirmed animal, or `None`; its
+    confidence (`None` for a staff assertion, which has none); its source, `camera` or
+    `staff_asserted`; who asserted it, in words; and when the camera image was taken, a wall instant,
+    or `None` for none. **And** what the reading saw (`identity.SEEN`, or `absent` while identity
+    refuses), since when, the image itself (`image`, the camera's bytes as `Identity.frame()` gave
+    them, taken outside the trial loop at a low rate, `None` for none or one past
+    `KIOSK_IMAGE_LIMIT`), and whether staff may assert who is there (`enrolling`; `None` for an
+    identity that takes no staff assertion)."""
+
+    animal: str | None
+    confidence: float | None
+    source: str | None
+    asserted_by: str | None
+    image_at: float | None
+    seen: str = "nobody"
+    since: float | None = None
+    image: bytes | None = None
+    enrolling: bool | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class FaceRow:
+    """**One unknown face or swap** (the kiosk design §5.8): `unknown_face` or `swap`, when, the
+    animal whose trial a swap ended and the animal confirmed during it, that trial's number, and the
+    frame kept for it under `<sid>/kiosk/` (`None` with `said` saying why none was)."""
+
+    kind: str
+    at: float
+    animal: str | None
+    to: str | None
+    trial: int | None
+    frame: str | None
+    said: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class Faces:
+    """**The session's unknown faces and swaps** (the kiosk design §5.8, "counts and a list, each with
+    its frame"): how many unknown faces, swaps, spells of several faces and staff assertions the
+    session log holds, the frames kept and their bytes, and the newest rows first (`FaceRow`, at most
+    `KIOSK_LIST_LIMIT`)."""
+
+    unknown: int
+    swaps: int
+    several: int
+    asserted: int
+    frames_kept: int
+    frame_bytes_kept: int
+    rows: tuple = ()
+
+
+@dataclass(frozen=True, slots=True)
+class KioskEvent:
+    """**One line of a kiosk list** -- recent at the kiosk, an unattributed dose, a dose drunk by
+    another animal: when, its kind in a word, its tone (`EVENT_TONES`) and its words."""
+
+    at: float
+    kind: str
+    tone: str
+    said: str
+
+
+@dataclass(frozen=True, slots=True)
+class DeviceRow:
+    """**One of the kiosk's devices** (camera, identity, touch panel, pump, reservoir): its state
+    (`DEVICE_STATES`), what it reads in a word or two, and why it faulted."""
+
+    name: str
+    state: str
+    value: str
+    why: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class BehindRow:
+    """**A file of an animal's own record that is behind** (WEL-26 and the plan's Task 15b; XC-662):
+    the animal, the file, how many rows it owes (`None` where not counted), and the sentence staff
+    were warned with, which ends with the cause and the path."""
+
+    animal: str
+    file: str
+    rows: int | None
+    said: str
+
+
+@dataclass(frozen=True, slots=True)
+class HistoryRow:
+    """**One row of an assignment's history** (`assignment.Change`): the version it left, when (ISO
+    8601), who, in words, and what changed, in words."""
+
+    version: int
+    at: str
+    by: str
+    what: str
+
+
+@dataclass(frozen=True, slots=True)
+class AssignmentRow:
+    """**One animal's standing assignment** (the kiosk design §5.1, §5.8): its version, whether a
+    person approved it as it stands, who and when, its task, plan, stage and settings (`values`, each
+    `(name, value)`, the value in words as the file holds it), a plain run's trials,
+    the pre-flight items acknowledged, and its history, newest first; `said`, why there is none to
+    show (no assignment yet, or a file that cannot be read)."""
+
+    animal: str
+    version: int | None
+    approved: bool
+    approved_by: str | None
+    approved_at: str | None
+    task: str | None
+    plan: str | None
+    start_block: str | None
+    values: tuple
+    trials: int | None
+    acknowledged: tuple
+    history: tuple = ()
+    said: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class KioskWarning:
+    """**A warning a lane's run accepted at its start** (its `warnings.jsonl`; the Task 13b review,
+    I2), named by its animal: the warning's code and its sentence."""
+
+    animal: str
+    code: str
+    detail: str
+
+
+@dataclass(frozen=True, slots=True)
+class KioskFrame:
+    """**What the kiosk page shows** (the kiosk design §5.8; its plan's Task 18), carried on the idle
+    frame while a kiosk session is open (`Idle.kiosk_frame`), built at a housekeeping pass, never in a
+    trial (`kiosk.Kiosk.frame`). **Every figure is read from what the record is written from** (S9a
+    §9): the session log's rows as written, the ledger's day figures, each lane's own trial lines on
+    disk, its run's last frame; nothing is computed beside them.
+
+    The session, its cage and group, the group's enrolled animals and the roster (empty: any enrolled
+    face), when and by whom it opened, the lab day; the settings set at the open (`threshold`,
+    `grace_s`, `manual_doses`, `pump_retry_s`, `finger_mm` as sent or `None`, `finger_width_mm` the
+    width judged by, `frames` and `frame_bytes` the bounds) and a dose's mL from the calibration record
+    (`ml_per_dose`, `None` with none); **the pause** -- `paused_for`, the sentence of the first fault
+    still open, its source, since when, and `resume_at`, the instant a pump retry wait ends (`None`
+    where nothing says when) -- and `held`, why a restarted kiosk is held; the devices; the lanes, one
+    row an animal; who is at the kiosk; unknown faces and swaps; recent rows of the session log;
+    doses nobody was seen drinking (`unattributed`) and doses drunk by another animal than earned them
+    (`shared`); the files behind; each lane's accepted run warnings; each animal's standing
+    assignment; and today's trials and water at this kiosk."""
+
+    session_id: str
+    cage: str
+    group: str
+    enrolled: tuple
+    roster: tuple
+    opened_at: float | None
+    opened_by: str | None
+    lab_day: str
+    threshold: float
+    grace_s: float
+    manual_doses: int
+    ml_per_dose: float | None
+    pump_retry_s: float
+    finger_mm: float | None
+    finger_width_mm: float
+    frames: int
+    frame_bytes: int
+    paused_for: str | None
+    paused_source: str | None
+    paused_since: float | None
+    resume_at: float | None
+    held: str | None
+    devices: tuple
+    lanes: tuple
+    at_kiosk: AtKiosk
+    faces: Faces
+    recent: tuple
+    unattributed: tuple
+    shared: tuple
+    behind: tuple
+    warnings: tuple
+    assignments: tuple
+    trials_today: int
+    water_today_ml: float
+
+
+#: **Each kiosk page class's fields by kind** (`_kiosk_out`, `_kiosk_in`): a word, a number, a
+#: count, a flag, words, bytes, `?` for one that may be `None`, `*Class` for a tuple of them, or a
+#: class for one.
+_KIOSK_KINDS: dict = {}
+
+
+def _kiosk_kinds() -> dict:
+    """The kinds above, built once on first use (each class must exist first)."""
+    if not _KIOSK_KINDS:
+        _KIOSK_KINDS.update({
+            LaneRow: {"animal": "str", "nickname": "str?", "received_seen_ml": "num",
+                      "received_credited_ml": "num", "earned_ml": "num", "floor_ml": "num?",
+                      "trials": "int", "percent_correct": "num?", "task": "str?", "stage": "str?",
+                      "state": "str", "last_seen": "num?", "said": "str", "here": "bool",
+                      "behind": "words"},
+            AtKiosk: {"animal": "str?", "confidence": "num?", "source": "str?",
+                      "asserted_by": "str?", "image_at": "num?", "seen": "str", "since": "num?",
+                      "image": "bytes?", "enrolling": "bool?"},
+            FaceRow: {"kind": "str", "at": "num", "animal": "str?", "to": "str?", "trial": "int?",
+                      "frame": "str?", "said": "str"},
+            Faces: {"unknown": "int", "swaps": "int", "several": "int", "asserted": "int",
+                    "frames_kept": "int", "frame_bytes_kept": "int", "rows": (FaceRow,)},
+            KioskEvent: {"at": "num", "kind": "str", "tone": "str", "said": "str"},
+            DeviceRow: {"name": "str", "state": "str", "value": "str", "why": "str"},
+            BehindRow: {"animal": "str", "file": "str", "rows": "int?", "said": "str"},
+            HistoryRow: {"version": "int", "at": "str", "by": "str", "what": "str"},
+            AssignmentRow: {"animal": "str", "version": "int?", "approved": "bool",
+                            "approved_by": "str?", "approved_at": "str?", "task": "str?",
+                            "plan": "str?", "start_block": "str?", "values": "pairs",
+                            "trials": "int?", "acknowledged": "words",
+                            "history": (HistoryRow,), "said": "str"},
+            KioskWarning: {"animal": "str", "code": "str", "detail": "str"},
+            KioskFrame: {"session_id": "str", "cage": "str", "group": "str", "enrolled": "words",
+                         "roster": "words", "opened_at": "num?", "opened_by": "str?",
+                         "lab_day": "str", "threshold": "num", "grace_s": "num",
+                         "manual_doses": "int", "ml_per_dose": "num?", "pump_retry_s": "num",
+                         "finger_mm": "num?", "finger_width_mm": "num", "frames": "int",
+                         "frame_bytes": "int", "paused_for": "str?", "paused_source": "str?",
+                         "paused_since": "num?", "resume_at": "num?", "held": "str?",
+                         "devices": (DeviceRow,), "lanes": (LaneRow,), "at_kiosk": AtKiosk,
+                         "faces": Faces, "recent": (KioskEvent,), "unattributed": (KioskEvent,),
+                         "shared": (KioskEvent,), "behind": (BehindRow,),
+                         "warnings": (KioskWarning,), "assignments": (AssignmentRow,),
+                         "trials_today": "int", "water_today_ml": "num"},
+        })
+    return _KIOSK_KINDS
+
+
+def _kiosk_out(value: object) -> object:
+    """A kiosk page class as plain fields, each nested one too (`encode`)."""
+    kinds = _kiosk_kinds().get(type(value))
+    if kinds is None:
+        return value
+    out = {}
+    for name, kind in kinds.items():
+        field_value = getattr(value, name)
+        if isinstance(kind, tuple):
+            out[name] = [_kiosk_out(item) for item in field_value]
+        elif kind in ("words",):
+            out[name] = list(field_value)
+        elif kind == "pairs":
+            out[name] = [[key, item] for key, item in field_value]
+        else:
+            out[name] = _kiosk_out(field_value)
+    return out
+
+
+def _kiosk_value(kind: str, value: object) -> object:
+    """One field read back by its kind, or a malformed frame (`TypeError`)."""
+    if kind.endswith("?"):
+        if value is None:
+            return None
+        kind = kind[:-1]
+    if kind == "str":
+        return _word_of(value)
+    if kind == "num":
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise TypeError(f"a kiosk figure is a finite number, not {value!r}")
+        return float(value)
+    if kind == "int":
+        return _whole(value)
+    if kind == "bool":
+        return _flag(value)
+    if kind == "bytes":
+        if not isinstance(value, bytes) or len(value) > KIOSK_IMAGE_LIMIT:
+            raise TypeError("a kiosk image is bytes, at most KIOSK_IMAGE_LIMIT of them")
+        return value
+    if kind == "words":
+        if not isinstance(value, list):
+            raise TypeError(f"a kiosk list of words is a list, not {value!r}")
+        return tuple(_word_of(item) for item in value)
+    if kind == "pairs":
+        if not isinstance(value, list):
+            raise TypeError(f"a kiosk list of settings is a list, not {value!r}")
+        pairs = []
+        for item in value:
+            if not isinstance(item, list) or len(item) != 2:
+                raise TypeError(f"a kiosk setting is a name and its value, not {item!r}")
+            pairs.append((_word_of(item[0]), _word_of(item[1])))
+        return tuple(pairs)
+    raise TypeError(f"no kiosk field kind {kind!r}")
+
+
+def _kiosk_in(cls: type, data: object) -> object:
+    """A kiosk page class rebuilt from its fields, every one checked (`decode`)."""
+    if not isinstance(data, dict):
+        raise TypeError(f"a {cls.__name__} is a map of its fields, not {data!r}")
+    kinds = _kiosk_kinds()[cls]
+    given = {}
+    for name, kind in kinds.items():
+        value = data[name]
+        if isinstance(kind, tuple):
+            if not isinstance(value, list) or len(value) > max(KIOSK_LIST_LIMIT, KIOSK_ANIMALS_LIMIT):
+                raise TypeError(f"a kiosk frame's {name} is a list of at most "
+                                f"{max(KIOSK_LIST_LIMIT, KIOSK_ANIMALS_LIMIT)}")
+            given[name] = tuple(_kiosk_in(kind[0], item) for item in value)
+        elif isinstance(kind, type):
+            given[name] = _kiosk_in(kind, value)
+        else:
+            given[name] = _kiosk_value(kind, value)
+    return cls(**given)
+
+
 @dataclass(frozen=True, slots=True)
 class Idle:
     """What `wlx taskd` publishes while no session is open (P4d-2b spec §6.1): **not a
@@ -1247,6 +1609,14 @@ class Idle:
     #: or `None` while none is. A kiosk is not a session of one animal, so while it is open the
     #: service publishes idle frames, and this says no other session opens (`Service._open`).
     kiosk: str | None = None
+    #: **What the kiosk page shows while a kiosk is open** (schema 29; the kiosk plan's Task 18):
+    #: `KioskFrame`, built at the pass that publishes this frame, never in a trial; `None` while no
+    #: kiosk is open, and for a demo kiosk's frames too, whose page is the console's demo screen.
+    kiosk_frame: "KioskFrame | None" = None
+    #: **Whether this service can open a kiosk** (schema 29): it was given a camera and a touch
+    #: panel (`service.Service.identity`, `panel`), so its console is the kiosk page, with the
+    #: kiosk's open form while none is open. `False` for a rig's service.
+    kiosk_host: bool = False
 
     @classmethod
     def of(
@@ -1268,6 +1638,8 @@ class Idle:
         nicknames=(),
         sync_box: str = "none",
         kiosk: str | None = None,
+        kiosk_frame: "KioskFrame | None" = None,
+        kiosk_host: bool = False,
     ) -> "Idle":
         """One idle frame: the service's refusals and the link's, capped at
         `REFUSAL_HISTORY` and counted, as `Telemetry.of` caps a session's; and the last
@@ -1294,6 +1666,8 @@ class Idle:
             nicknames=tuple((folder, nickname) for folder, nickname in nicknames),
             sync_box=sync_box,
             kiosk=kiosk,
+            kiosk_frame=kiosk_frame,
+            kiosk_host=kiosk_host,
         )
 
 
@@ -2191,6 +2565,10 @@ def encode(telemetry: Telemetry | Idle | Drawn) -> bytes:
                 "sync_box": telemetry.sync_box,
                 # The kiosk session open, by its number (schema 28).
                 "kiosk": telemetry.kiosk,
+                # What the kiosk page shows, and whether this service can open a kiosk (schema 29).
+                "kiosk_frame": None if telemetry.kiosk_frame is None
+                else _kiosk_out(telemetry.kiosk_frame),
+                "kiosk_host": telemetry.kiosk_host,
             },
             use_bin_type=True,
         )
@@ -2650,6 +3028,9 @@ def _idle_from(data: dict) -> Idle:
         nicknames=_nicknames_in(data["nicknames"]),
         sync_box=_word_of(data["sync_box"]),
         kiosk=None if data["kiosk"] is None else _word_of(data["kiosk"]),
+        kiosk_frame=None if data["kiosk_frame"] is None
+        else _kiosk_in(KioskFrame, data["kiosk_frame"]),
+        kiosk_host=_flag(data["kiosk_host"]),
     )
 
 
@@ -3776,19 +4157,23 @@ Command = (
     | DefineColor
     | Revert
     | Decline
+    # The kiosk's own (XC-636; the kiosk plan's Task 18, the page that sends them).
+    | Enroll
+    | AssertAnimal
+    | EndAssertion
+    | EditAssignment
+    | ApproveAssignment
     # **Not a command** (the setting drawings design's §5.5): a draft to judge, with no `by`,
     # never recorded, staged or fed, which travels on the command socket as one does (its plan's
     # Call 3) and is drained with them.
     | Judge
 )
 
-#: **The kiosk's commands** (the kiosk plan's Task 7 interfaces) **not yet among what the link
-#: accepts** (`Command`, which `_COMMAND_EXPOSURE` and a remote bind's refusal list): none has a wire
-#: form yet. Each joins `Command`, with its encoding, decoding and its line in `_COMMAND_EXPOSURE`,
-#: in the kiosk plan's task that routes it (XC-636): `Enroll`, `AssertAnimal` and `EndAssertion` its
-#: Task 10; `EditAssignment`, which its Task 9 routes inside a `ToLane` from a `Service`'s own link
-#: (`kiosk.Kiosk.route`), and `ApproveAssignment`, with the kiosk's page (its Task 18). `ToLane`
-#: joined `Command` with its Task 9.
+#: **The kiosk's commands** (the kiosk plan's Task 7 interfaces), **on the wire since its Task 18**
+#: (XC-636), the page that sends them: `Enroll`, `AssertAnimal` and `EndAssertion`, a staff member's
+#: word on who is at the kiosk (D17), and `EditAssignment` and `ApproveAssignment`, an animal's
+#: standing assignment proposed and approved (the design §5.1). Each is `wlx taskd`'s alone
+#: (`service._SERVICE_COMMANDS`), routed by `service.Service._route`.
 KioskCommand = Enroll | AssertAnimal | EndAssertion | EditAssignment | ApproveAssignment
 
 #: **What a lane command may carry** (`ToLane`; the kiosk plan's Task 9): the kinds of one session's
@@ -4003,6 +4388,19 @@ def _encode_command(command: Command) -> bytes:
         # The kiosk plan's Task 9: the animal, and the command as its own kind's fields.
         payload = {"kind": ToLane.KIND, "animal": command.animal,
                    "command": msgpack.unpackb(_encode_command(command.command), raw=False)}
+    elif isinstance(command, Enroll):
+        payload = {"kind": Enroll.KIND, "by": actors.to_map(command.by), "on": command.on}
+    elif isinstance(command, AssertAnimal):
+        payload = {"kind": AssertAnimal.KIND, "by": actors.to_map(command.by),
+                   "animal": command.animal}
+    elif isinstance(command, EndAssertion):
+        payload = {"kind": EndAssertion.KIND, "by": actors.to_map(command.by)}
+    elif isinstance(command, EditAssignment):
+        payload = {"kind": EditAssignment.KIND, "by": actors.to_map(command.by),
+                   "animal": command.animal, "fields": dict(command.fields)}
+    elif isinstance(command, ApproveAssignment):
+        payload = {"kind": ApproveAssignment.KIND, "by": actors.to_map(command.by),
+                   "animal": command.animal, "acknowledged": list(command.acknowledged)}
     elif isinstance(command, Judge):
         # **Not a command** (the setting drawings plan's Call 3): no `by` and no `cid`, on it or on
         # any change; the changes each by its own kind's fields, as an apply's are.
@@ -4753,6 +5151,8 @@ def _command_from(data: dict) -> Command:
         return Withdraw(cid=_named_cid(data, kind, by), by=by)
     if kind == ToLane.KIND:
         return _lane(data)
+    if kind in _KIOSK_KINDS_ON_WIRE:
+        return _kiosk_command(kind, data)
     if kind == Judge.KIND:
         return _judge_from(data)
     raise ValueError(f"unknown command kind on the wire: {_quoted(kind)}")
@@ -4775,6 +5175,80 @@ def _lane(data: dict) -> ToLane:
             f"a lane command carries a command for one animal's run, and {what} is not one -- "
             f"never another lane command, nor one for the service -- so it is refused"))
     return ToLane(animal=animal, command=_command_from(inner))
+
+
+#: **The kiosk's own commands' wire kinds** (XC-636; the kiosk plan's Task 18).
+_KIOSK_KINDS_ON_WIRE = frozenset({"enroll", "assert_animal", "end_assertion", "edit_assignment",
+                                  "approve_assignment"})
+#: **The fields an assignment edit may carry** (`EditAssignment.fields`): `assignment.FIELDS`, which
+#: this module cannot import (`assignment` imports it), held equal to it by a test.
+ASSIGNMENT_FIELDS = ("task", "plan", "start_block", "values", "trials")
+
+
+def _animal_of(data: dict, kind: str, by: Actor) -> str:
+    animal = data.get("animal")
+    if not isinstance(animal, str) or not is_id(animal):
+        raise CommandRefused(kind, by, (
+            f"a '{kind}' command names its animal by its ID (1 to 8 lowercase letters or digits), "
+            f"and {_quoted(animal)} is not one, so it is refused"))
+    return animal
+
+
+def _assignment_value(value: object) -> bool:
+    """Whether `value` is what an assignment's field may hold on the wire: nothing, a word, a
+    finite number (not a bool), or -- for its settings -- a map of names to those."""
+    if value is None or (isinstance(value, str) and len(value) <= TEXT_LIMIT):
+        return True
+    return _scalar(value) is not None
+
+
+def _kiosk_command(kind: str, data: dict):
+    """**One of the kiosk's own commands, every field checked** (XC-636): who sent it, by
+    `_actor`; an animal by its ID; an enrollment's `on`, a flag; an edit's `fields`, a map of
+    `ASSIGNMENT_FIELDS`, each a word, a number or nothing, and `values` a map of at most
+    `VALUES_LIMIT` settings, each a name and a word or a number (what each may be is the
+    assignment's to judge, `assignment.propose`); an approval's acknowledged items, at most
+    `ACKNOWLEDGED_LIMIT` names. Refused otherwise (`CommandRefused`)."""
+    by = _actor(data.get("by"), kind)
+    if kind == Enroll.KIND:
+        on = data.get("on")
+        if not isinstance(on, bool):
+            raise CommandRefused(kind, by, f"an 'enroll' command's on is true or false, and "
+                                           f"{_quoted(on)} is not, so it is refused")
+        return Enroll(on=on, by=by)
+    if kind == EndAssertion.KIND:
+        return EndAssertion(by=by)
+    animal = _animal_of(data, kind, by)
+    if kind == AssertAnimal.KIND:
+        return AssertAnimal(animal=animal, by=by)
+    if kind == ApproveAssignment.KIND:
+        items = data.get("acknowledged")
+        if (not isinstance(items, list) or len(items) > ACKNOWLEDGED_LIMIT
+                or not all(isinstance(item, str) and item and len(item) <= TEXT_LIMIT
+                           for item in items)):
+            raise CommandRefused(kind, by, (
+                f"an approval's acknowledged items are at most {ACKNOWLEDGED_LIMIT} pre-flight "
+                f"item names, and {_quoted(items)} is not that, so it is refused"))
+        return ApproveAssignment(animal=animal, acknowledged=tuple(items), by=by)
+    fields = data.get("fields")
+    if (not isinstance(fields, dict) or not fields
+            or not all(name in ASSIGNMENT_FIELDS for name in fields)):
+        raise CommandRefused(kind, by, (
+            f"an assignment edit is a map of some of {', '.join(ASSIGNMENT_FIELDS)}, and "
+            f"{_quoted(fields)} is not, so it is refused"))
+    for name, value in fields.items():
+        if name == "values":
+            good = (isinstance(value, dict) and len(value) <= VALUES_LIMIT
+                    and all(isinstance(key, str) and key and len(key) <= TEXT_LIMIT
+                            and _assignment_value(item) and item is not None
+                            for key, item in value.items()))
+        else:
+            good = _assignment_value(value)
+        if not good:
+            raise CommandRefused(kind, by, (
+                f"an assignment edit's {name} is not one its field can hold ({_quoted(value)}), "
+                f"so it is refused"))
+    return EditAssignment(animal=animal, fields=dict(fields), by=by)
 
 
 #: **The most animals a kiosk block names**, enrolled or on its roster: a bound on one packet's
@@ -5156,6 +5630,11 @@ _COMMAND_EXPOSURE = {
     "end": ("taskd", "end a session, recording the animal's return time"),
     "resume_session": ("taskd", "resume a stranded session"),
     "lane": ("taskd", "send one animal's lane of a kiosk session a command for its run"),
+    "enroll": ("taskd", "turn a kiosk's enrollment on or off, while which staff may say who is at it"),
+    "assert_animal": ("taskd", "say, as staff, which animal is at a kiosk, crediting its trials and doses"),
+    "end_assertion": ("taskd", "end a staff assertion of who is at a kiosk"),
+    "edit_assignment": ("taskd", "propose a new version of an animal's standing kiosk assignment, a reward among its settings"),
+    "approve_assignment": ("taskd", "approve an animal's standing kiosk assignment, acknowledging its pre-flight items"),
     "define_color": ("taskd", "write a new color as a color set's proposed file, in the stimuli folder beside its tasks folder"),
 }
 

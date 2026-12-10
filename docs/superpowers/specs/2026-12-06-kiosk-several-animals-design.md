@@ -329,6 +329,18 @@ The PI's case reads in A's record as a gap with "B: 5 trials".
 
 Mock-ups go to the PI before the build, per the polish rule.
 
+**As built (the plan's Task 18, 2026-12-10; the look the PI approved that day).** `wlx serve` shows the kiosk's page at `/` while `wlx taskd` publishes a kiosk (`Idle.kiosk_frame`, wire schema 29), and its open form on a service with a camera and a panel and none open (`Idle.kiosk_host`); a page whose stream says the kind changed loads again (`web.page_kind`). The service builds the frame at housekeeping, outside every trial (`Kiosk.frame`): it is rebuilt when the session log is written, once a second otherwise; the camera image is taken from `Identity.frame()` every 2 s, at most 256 KiB, a PGM shown as a PNG; the animals' own files are read again every 5 s, offsets kept, so a day's trials and percent correct are counted from each lane's trial lines by `lab_day`. Beyond the four sections above it has:
+- **Rows, one per animal**, its water the received figure against its floor (seen, and credited to the earner, in two fills), each row with *pause*, *resume* and *stop* for that animal's lane alone (`ToLane`), a stop confirmed first.
+- **A Warnings tab**: each lane's accepted run warnings from its `warnings.jsonl`, named by animal, `dot-under-finger` among them, and the service's warnings and refusals.
+- **The kiosk's own state**: devices, the pause's source, how long it has held and since when, and each animal file that is behind (`fault` rows naming an animal and a file, until its `fault_cleared`), as a band and on that animal's row.
+- **Staff identity**: enrollment on and off, a staff assertion and its end, only where the kiosk's identity takes staff word (`identity.Asserted`).
+- **Assignments**: an edit proposes a version; approving it ticks each pre-flight item it acknowledges.
+- **Dark by default, with a switch** (`wlx.theme` in the browser), the lab's dark surfaces exactly; while paused the whole bar is solid #B3261E with "trials resume in m:ss" its largest text; while a fault pauses the kiosk, a red border around the whole page.
+
+**The open form.** Each `KioskOpen` setting is a box in the console's settings-box pattern (`kiosk.SETTING_FORMS`): threshold, grace, manual doses (whole, from 1, three to start), finger width (blank by default: its 15 mm start, `touch.FINGER_MM`, is a placeholder no one measured, and the box says so), the pump retry wait (warned above 15 minutes, never refused: the PI, 2026-12-10, WEL-29), and the unknown-face frames and their size. The roster is empty by default: any enrolled face may work.
+
+**Not on the page yet.** A lane's setting is changed only by an assignment edit, judged whole by the lane at its boundary (`Kiosk._edit`); there is no per-lane live setting box, so no lane-level *Judge* (XC-665). The signed-in page shows the kiosk but sends no command (XC-666).
+
 **What wl.works reads**
 - `/health` and the listing carry the kiosk session and a `subjects` list, one entry per animal per lab day, as wl.works itself leaned.
 - wl.works files one ELN session per (kiosk session, animal, lab day).

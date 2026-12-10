@@ -8945,6 +8945,9 @@ _PAGE_SCRIPT = """
   }
   function onFrame(event) {
     var payload = JSON.parse(event.data);
+    // **A frame for another page** (the kiosk plan's Task 18): a kiosk opened in the service, or a
+    // service that can open one, is shown on the kiosk's page, so this one loads again.
+    if (payload.page && payload.page !== "console") { location.reload(); return; }
     framesSeen += 1;
     Object.keys(payload.frags).forEach(function (id) { swap(id, payload.frags[id]); });
     // The rig's answers to drafts (`judged`, `wlx serve`'s `_send_frame`), each read after this
@@ -10439,6 +10442,1214 @@ def page(
   </div>
 </div>
 <script nonce="{_e(nonce)}">{_SCRIPT}</script>
+</body>
+</html>
+"""
+
+
+# --- the kiosk's page (the kiosk plan's Task 18; the kiosk design §5.8) -------------------------
+#
+# One home-cage session with several face-identified animals, each in its own lane: who is at the
+# kiosk, one row per animal with its water, trials, task and state, unknown faces and swaps, the
+# standing assignments, and each lane's run warnings. Served at `/` while `wlx taskd` publishes a
+# kiosk (`page_kind`), its own stream of fragments as the console's is (`kiosk_fragments`), and the
+# open form, the kiosk's settings each a box, on a service that can open one and has none open.
+# The look is the PI's (2026-12-10; the plan's Task 17 mock-ups): rows, not cards; dark by default
+# with a switch; the lab's navy surfaces exactly; the whole bar solid red while paused, the
+# countdown the largest text; a red border around the page while a fault pauses the kiosk.
+
+#: **Where a page's light or dark choice is kept** (`localStorage`), one key for every page that
+#: has the switch, so the console takes the same one when it does (XC-664).
+THEME_KEY = "wlx.theme"
+
+#: **The lab's dark surfaces** (BRAND.md §2; wl-style 02-color), exactly, as `html[data-theme=dark]`
+#: tokens over the console's light ones: frame and panels are the navy itself (#030711), raised
+#: #0B111D for buttons, inputs and the active tab, selected #0F1725, hairline #131F32, signal teal
+#: #12A5A1. No opacity and no tints: every soft fill of the light scheme becomes raised, and a state
+#: reads by its colored text, dot or edge. Text grays and the warning ochre are the lab's navy
+#: editor theme's (wl-style 15-editor: inactive #9AA4B2, warning #C9A85C); ok and crit are the
+#: console's own dark values. **Written for any page to take** (XC-664: the whole console's dark
+#: mode reuses it with `THEME_SWITCH`, `THEME_HEAD` and `THEME_SCRIPT`).
+LAB_DARK_CSS = """
+html[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #030711; --surface: #030711; --surface-2: #0B111D; --ink: #FAF8F3; --muted: #9AA4B2;
+  --rule: #131F32; --edge: #131F32;
+  --accent: #12A5A1; --accent-fg: #030711; --accent-soft: #0F1725;
+  --ok: #5CBA80; --ok-soft: #0B111D; --warn: #C9A85C; --warn-soft: #0B111D;
+  --crit: #F07166; --crit-soft: #0B111D;
+  --screen: #0B111D; --screen-ink: #9AA4B2; --rf: #67B2EA; --mock: #9B86D6;
+  --wl-muted: #9AA4B2; --distract: #C9187B;
+  --hair: #131F32; --draw-fill: #0B111D; --draw-soft: #030711;
+  --shadow: none;
+}
+html[data-theme="light"] { color-scheme: light; }
+html[data-theme="dark"] .glass { box-shadow: none; border-color: #131F32; }
+html[data-theme="dark"] .bar { background: #131F32; }
+html[data-theme="dark"] .btn, html[data-theme="dark"] .field, html[data-theme="dark"] .spin .stp, html[data-theme="dark"] select { background: #0B111D; border-color: #131F32; }
+html[data-theme="dark"] .btn.primary { background: #12A5A1; border-color: #12A5A1; color: #030711; }
+html[data-theme="dark"] .btn.danger { border-color: #F07166; }
+html[data-theme="dark"] .banner.crit { box-shadow: inset 0 0 0 1px #F07166; }
+html[data-theme="dark"] .banner.warn { box-shadow: inset 0 0 0 1px #C9A85C; }
+html[data-theme="dark"] .banner.info { box-shadow: inset 0 0 0 1px #12A5A1; }
+/* The switch, drawn as the console's Explanations switch is: a track before the word, the accent
+   and its knob to the right when on. */
+.modesw { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
+.modesw::before { content: ""; flex: none; width: 20px; height: 11px; box-sizing: border-box; border-radius: 6px; border: 1px solid var(--muted); background: radial-gradient(circle at 5px 50%, var(--muted) 2.5px, transparent 3px); }
+.modesw[aria-checked="true"]::before { border-color: var(--accent); background: radial-gradient(circle at 14px 50%, var(--accent-fg) 2.5px, transparent 3px), var(--accent); }
+/* Light: the console's .pill.ok and .pill.warn fall just under 4.5:1 on their soft fills; the
+   words go in ink, the dot keeps the state's color. */
+html[data-theme="light"] .pill.ok, html[data-theme="light"] .pill.warn { color: var(--ink); }
+html[data-theme="light"] .pill.ok::before { background: var(--ok); }
+html[data-theme="light"] .pill.warn::before { background: var(--warn); }
+"""
+
+#: **The switch** itself: a button with `role="switch"`, dark when checked, dark to start.
+THEME_SWITCH = ('<button class="btn small modesw" id="mode" type="button" role="switch" '
+                'aria-checked="true" title="dark or light; dark to start">Dark mode</button>')
+
+#: **Before paint, the theme kept** (`THEME_KEY`): dark unless light was chosen. The page is served
+#: dark (`data-theme="dark"`), so a page whose storage cannot be read stays dark.
+THEME_HEAD = (
+    "(function () { var kept = null; try { kept = localStorage.getItem(" + json.dumps(THEME_KEY)
+    + "); } catch (err) {} document.documentElement.setAttribute(\"data-theme\", "
+    "kept === \"light\" ? \"light\" : \"dark\"); })();"
+)
+
+#: The console's CSS without its own dark block, which follows the OS (the kiosk page follows its
+#: switch instead, `LAB_DARK_CSS`).
+_CSS_LIGHT = re.sub(r"@media \(prefers-color-scheme: dark\) \{\n  :root \{.*?\n  \}\n\}\n", "",
+                    _CSS, flags=re.S)
+if "prefers-color-scheme" in _CSS_LIGHT:  # pragma: no cover -- the console's CSS changed shape
+    raise RuntimeError("the console's dark block was not taken out of the kiosk page's CSS")
+
+#: **The red of a paused kiosk** (the PI, 2026-12-10: "Louder"): the console's light crit red,
+#: paper on it 6.2:1, the same in both themes.
+PAUSED_RED = "#B3261E"
+
+_KIOSK_CSS = """
+body.kiosk { padding-top: 0; }
+.frag { display: contents; }
+.kiosk .tabradio { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); }
+.kiosk .tab .ct { font-family: var(--mono); font-weight: 600; letter-spacing: 0; text-transform: none; font-size: 11.5px; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--surface-2); color: var(--muted); white-space: nowrap; }
+.kiosk .tab .ct.warn { background: var(--warn-soft); color: var(--warn); }
+html[data-theme="light"] .kiosk .tab .ct.warn { color: var(--ink); }
+#kt-now:checked ~ .tabs [for="kt-now"], #kt-animals:checked ~ .tabs [for="kt-animals"], #kt-faces:checked ~ .tabs [for="kt-faces"], #kt-assign:checked ~ .tabs [for="kt-assign"], #kt-warn:checked ~ .tabs [for="kt-warn"] { background: var(--surface); border-color: var(--edge); color: var(--ink); }
+html[data-theme="dark"] #kt-now:checked ~ .tabs [for="kt-now"], html[data-theme="dark"] #kt-animals:checked ~ .tabs [for="kt-animals"], html[data-theme="dark"] #kt-faces:checked ~ .tabs [for="kt-faces"], html[data-theme="dark"] #kt-assign:checked ~ .tabs [for="kt-assign"], html[data-theme="dark"] #kt-warn:checked ~ .tabs [for="kt-warn"] { background: #0B111D; border-color: #131F32; }
+#kt-now:checked ~ .panels #kp-now, #kt-animals:checked ~ .panels #kp-animals, #kt-faces:checked ~ .panels #kp-faces, #kt-assign:checked ~ .panels #kp-assign, #kt-warn:checked ~ .panels #kp-warn { display: flex; }
+.kiosk .panels { display: contents; }
+.kiosk .btn:disabled, .kiosk .field:disabled, .kiosk .stp:disabled { opacity: 1; color: var(--muted); border-style: dashed; }
+.head .who { font-size: 12.5px; color: var(--muted); white-space: nowrap; display: inline-flex; gap: 6px; align-items: center; }
+.head .who b { color: var(--ink); }
+.head .who .field { width: 9em; }
+.head .id { display: flex; flex-wrap: wrap; gap: 4px 18px; align-items: baseline; min-width: 0; }
+.head .id > span { display: inline-flex; gap: 6px; align-items: baseline; min-width: 0; }
+.head .id .k { font-family: var(--cond); font-weight: 700; font-size: 11px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+.head .id .v { font-family: var(--mono); font-size: 13px; overflow-wrap: anywhere; }
+.banner .path { font-family: var(--mono); font-size: 12px; overflow-wrap: anywhere; }
+.banner > span:not(.tag) { flex: 1 1 24em; }
+.kiosk .said { font-size: 12.5px; color: var(--muted); min-height: 18px; overflow-wrap: anywhere; }
+#k-said:empty { display: none; }
+.kiosk .said.ok { color: var(--ok); } .kiosk .said.crit { color: var(--crit); }
+.cols.c2 { grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr); }
+.cols.c2b { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); }
+@media (max-width: 1100px) { .cols.c2, .cols.c2b { grid-template-columns: minmax(0, 1fr); } }
+.cam { position: relative; border-radius: 5px; overflow: hidden; aspect-ratio: 4 / 3; background: #0B111D; display: grid; place-items: center; }
+.cam img { display: block; width: 100%; height: 100%; object-fit: contain; image-rendering: pixelated; }
+.cam .none { color: #9AA4B2; font-size: 12.5px; padding: 8px; text-align: center; }
+.cam.small { aspect-ratio: 16 / 10; }
+.idn { font-weight: 600; }
+.nick { color: var(--muted); font-size: 12.5px; }
+.whobig { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.whobig .idn { font-size: 22px; line-height: 1.1; }
+.whobig .nick { font-size: 14px; }
+.whoat { display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 13px; flex-wrap: wrap; }
+.whoat .spacer { flex: 1; }
+.conf { display: grid; gap: 3px; }
+.conf .bar { overflow: visible; }
+.conf .mark { position: absolute; top: -3px; bottom: -3px; width: 2px; background: var(--ink); }
+.flow { margin: 0; }
+.acts { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+.acts.end { justify-content: flex-end; }
+.ev .t { color: var(--muted); }
+.ev.ok .kind { color: var(--ok); } .ev.warn .kind { color: var(--warn); } .ev.crit .kind { color: var(--crit); }
+.kiosk .feed { max-height: 420px; }
+.dev .r, .mini .r { display: grid; grid-template-columns: 10px minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 12.5px; padding: 4px 0; border-top: 1px solid var(--rule); }
+.dev .r:first-child, .mini .r:first-child { border-top: 0; }
+.dev .r .l { color: var(--muted); min-width: 0; white-space: nowrap; }
+.dev .r .why { grid-column: 2 / -1; font-size: 11.5px; color: var(--crit); margin-top: -2px; }
+.dev .r .v { font-family: var(--mono); font-size: 11.5px; text-align: right; }
+.dev .r .v.crit { color: var(--crit); font-weight: 600; }
+.mini .r { grid-template-columns: minmax(0, 1fr) auto; }
+.mini .pill { font-size: 11px; padding: 2px 8px; }
+.lanes { display: grid; }
+.lane { display: grid; grid-template-columns: minmax(104px, 0.8fr) minmax(150px, 1fr) minmax(130px, 1.05fr) minmax(70px, 0.45fr) minmax(200px, 1.7fr); gap: 4px 14px; padding: 9px 8px; border-top: 1px solid var(--rule); align-items: start; font-size: 13px; }
+.lane > div { min-width: 0; display: grid; gap: 3px; justify-items: start; align-content: start; }
+.lane.hd { border-top: 0; padding: 0 8px 4px; font-family: var(--cond); font-weight: 700; font-size: 11px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); }
+.lane.here { background: var(--accent-soft); border-radius: 6px; box-shadow: inset 3px 0 0 var(--accent); border-top-color: transparent; }
+html[data-theme="dark"] .lane.here { background: #0F1725; }
+.lane.here + .lane { border-top-color: transparent; }
+.lane .idn { font-size: 15px; }
+.lane .seen { font-size: 12px; color: var(--muted); }
+.lane .seen.now { color: var(--accent); font-weight: 600; }
+html[data-theme="light"] .lane .seen.now { color: #0A6E6B; }
+.lane .by { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.lane .by:empty { display: none; }
+.lane .acts { gap: 4px; margin-top: 2px; }
+.lane .task .mono { font-size: 12.5px; overflow-wrap: anywhere; }
+.lane .behind { font-size: 12px; color: var(--warn); font-weight: 600; overflow-wrap: anywhere; }
+.stg { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.lane .trials .n { font-size: 17px; font-weight: 600; line-height: 1.15; }
+.water { display: grid; gap: 4px; width: 100%; min-width: 0; }
+.water .wtop { font-size: 12.5px; }
+.water .wtop b { font-size: 15px; font-weight: 600; }
+.water .u { color: var(--muted); font-family: var(--sans); font-size: 12px; }
+.bar.two .fill { background: var(--accent); }
+.bar.two .fill.earner { background: #67B2EA; }
+.wsub { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 12px; color: var(--muted); }
+.wsub .mono { color: var(--ink); }
+i.sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+i.sw.seen { background: var(--accent); } i.sw.earner { background: #67B2EA; }
+.foot { margin: 4px 0 0; }
+.unat { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 10px; align-items: baseline; font-size: 13px; padding: 3px 0; }
+.unat .t { color: var(--muted); font-size: 12.5px; }
+.strip.counts5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.strip.counts5 > div { align-content: start; }
+.strip .x { font-size: 11.5px; color: var(--muted); }
+.evcard { display: grid; grid-template-columns: minmax(120px, 160px) minmax(0, 1fr); gap: 14px; padding: 10px 0; border-top: 1px solid var(--rule); align-items: start; }
+.evcard:first-of-type { border-top: 0; padding-top: 2px; }
+.evcard .cam { aspect-ratio: 1 / 1; }
+.evbody { display: grid; gap: 6px; min-width: 0; }
+.evbody p { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.evtop { display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
+.kind { font-family: var(--cond); font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; font-size: 12px; }
+.kind.warn { color: var(--warn); }
+.asgn { display: grid; grid-template-columns: minmax(170px, 210px) minmax(0, 1fr); gap: 10px; align-items: start; }
+.alist { gap: 4px; }
+.alist .item { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 8px; align-items: baseline; padding: 6px 8px; border-radius: 5px; color: var(--ink); text-decoration: none; }
+.alist .item .ast { grid-column: 1 / -1; }
+.alist .sub { margin: 6px 0 0; }
+.ast { font-size: 12px; }
+.ast.ok { color: var(--ok); } .ast.warn { color: var(--warn); font-weight: 600; }
+html[data-theme="light"] .ast.ok { color: #0A6E6B; }
+.panel .top .ast { white-space: normal; }
+.approve { box-shadow: inset 3px 0 0 var(--warn), var(--shadow); }
+html[data-theme="dark"] .approve { box-shadow: inset 3px 0 0 var(--warn); }
+.panel h3 { margin-top: 4px; }
+.hist { display: grid; }
+.hrow { display: grid; grid-template-columns: 2.6em minmax(96px, 0.9fr) minmax(0, 2fr); gap: 2px 12px; padding: 5px 0; border-top: 1px solid var(--rule); font-size: 12.5px; align-items: baseline; }
+.hrow > span { min-width: 0; overflow-wrap: anywhere; }
+.hrow > span:nth-child(2) { display: grid; }
+.hrow .by { color: var(--muted); font-size: 12px; }
+.hrow.hd { border-top: 0; font-family: var(--cond); font-weight: 700; font-size: 11px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); padding-top: 2px; }
+.acks { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.kwarn { display: grid; grid-template-columns: 5.5em minmax(8em, 12em) minmax(0, 1fr); gap: 4px 12px; padding: 5px 0; border-top: 1px solid var(--rule); font-size: 13px; align-items: baseline; }
+.kwarn:first-child { border-top: 0; }
+.kwarn > span { min-width: 0; overflow-wrap: anywhere; }
+.kwarn .code { font-family: var(--mono); font-size: 12.5px; color: var(--warn); font-weight: 600; }
+.kwarn.dot .code { color: var(--crit); }
+.edit { display: grid; gap: 6px; }
+.edit .rowf { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 13px; }
+.edit .rowf .field { width: 11em; }
+.edit .rowf .field.wide { width: 20em; max-width: 100%; }
+.kboxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; align-items: start; }
+.kbox > .head { grid-template-columns: minmax(0, 1fr); }
+.kbox .lbl { grid-column: 1; }
+.kbox .what { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+.kbox .status .say.warn { color: var(--warn); font-weight: 600; }
+.kbox .status .say.crit { color: var(--crit); font-weight: 600; }
+.kbox .field.blank::placeholder { color: var(--muted); }
+.openform { display: grid; gap: 10px; }
+.openform .grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; align-items: center; font-size: 13px; }
+.openform .grid .field { width: 100%; max-width: 32em; }
+.openform .grid select { max-width: 32em; }
+.openform .end { display: flex; gap: 8px; justify-content: flex-end; align-items: center; flex-wrap: wrap; }
+.kiosk .pf.kopen .row { grid-template-columns: minmax(0, 12em) minmax(0, 1fr) minmax(0, 13em); align-items: baseline; }
+.kiosk .pf.kopen .row > span { min-width: 0; overflow-wrap: anywhere; }
+.kiosk .pf.kopen .row > span:first-child { font-family: var(--mono); font-size: 12.5px; }
+@media (max-width: 1100px) { .kiosk .pf.kopen .row { grid-template-columns: minmax(0, 10em) minmax(0, 1fr); } .kiosk .pf.kopen .row > .sub { grid-column: 2; } }
+.confirm { position: fixed; left: 50%; transform: translateX(-50%); bottom: 14px; z-index: 30; display: flex; gap: 10px; align-items: center; padding: 8px 12px; max-width: calc(100vw - 40px); flex-wrap: wrap; font-size: 13.5px; }
+.confirm .say { min-width: 0; overflow-wrap: anywhere; }
+html[data-theme="dark"] .confirm { background: #0B111D; }
+
+/* The whole kiosk paused (the PI, 2026-12-10: "Louder"): the bar turns solid red in both themes,
+   and the countdown in it is the largest text on the page. Inside it everything is paper. */
+.topbar.paused {
+  background: #B3261E; border-color: #B3261E; box-shadow: none; color: #FAF8F3;
+  --ink: #FAF8F3; --muted: #FAF8F3; --wl-muted: #FAF8F3; --surface: #B3261E; --surface-2: #B3261E;
+  --rule: #FAF8F3; --edge: #B3261E; --accent: #FAF8F3; --accent-fg: #B3261E;
+  --crit: #FAF8F3; --warn: #FAF8F3; --ok: #FAF8F3; --mock: #FAF8F3; --distract: #FAF8F3;
+}
+html[data-theme="dark"] .topbar.paused { border-color: #B3261E; }
+.topbar.paused .pill.crit, html[data-theme="dark"] .topbar.paused .pill.crit { background: #FAF8F3; color: #B3261E; }
+.topbar.paused .pill.crit::before { background: #B3261E; }
+.topbar.paused .btn, html[data-theme="dark"] .topbar.paused .btn { background: #B3261E; border-color: #FAF8F3; color: #FAF8F3; }
+.topbar.paused .xbtn { border-color: #FAF8F3; color: #FAF8F3; }
+.topbar.paused .logo svg [fill="#C9187B"] { fill: #FAF8F3; }
+.topbar .resume { display: inline-flex; align-items: baseline; gap: 8px; flex-wrap: wrap; min-width: 0; }
+.topbar .resume .k { font-family: var(--cond); font-weight: 700; font-size: 12px; letter-spacing: 0.07em; text-transform: uppercase; white-space: nowrap; }
+.topbar .resume b { font-family: var(--mono); font-size: 24px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.topbar .resume b.w { font-family: var(--sans); font-size: 18px; white-space: normal; overflow-wrap: anywhere; }
+
+/* **A fault pauses the kiosk** (the PI, 2026-12-10): a red border around the whole page, drawn
+   in the page's own margin, so it covers nothing. */
+body.kiosk.faulted { padding: 5px 17px 33px; }
+body.kiosk.faulted::after { content: ""; position: fixed; inset: 0; border: 5px solid #B3261E; pointer-events: none; z-index: 50; }
+body.kiosk.faulted .topbar { top: 5px; }
+body.kiosk.faulted .confirm { bottom: 19px; }
+"""
+
+
+def page_kind(frame) -> str:
+    """**Which page `frame` is shown on**: `kiosk` while a kiosk session is open in the service
+    (`Idle.kiosk_frame`), `kiosk-open` on a service that can open one (`Idle.kiosk_host`) and has
+    none open, else `console`. A page told by its stream that the kind changed loads again."""
+    if isinstance(frame, Idle) and frame.kiosk_frame is not None:
+        return "kiosk"
+    if isinstance(frame, Idle) and frame.kiosk_host and frame.kiosk is None:
+        return "kiosk-open"
+    return "console"
+
+
+#: **The kiosk page's fragments**, each the id of the element a stream's event fills.
+KIOSK_FRAGMENT_IDS = ("k-top", "k-head", "k-banners", "k-tabs", "k-now", "k-animals", "k-faces",
+                      "k-assign", "k-warn", "k-aside", "k-state")
+#: **The open form's**: its warnings to accept and what the service said.
+KIOSK_OPEN_FRAGMENT_IDS = ("k-openwarn", "k-feed", "k-state")
+
+
+def _png(gray: bytes, width: int, height: int) -> bytes:
+    """An 8-bit grayscale PNG of `gray`, row after row: the camera's frame made a picture a page
+    may show from `data:` (the page's policy fetches no image)."""
+    import struct
+    import zlib
+
+    def chunk(kind: bytes, body: bytes) -> bytes:
+        return (struct.pack(">I", len(body)) + kind + body
+                + struct.pack(">I", zlib.crc32(kind + body) & 0xFFFFFFFF))
+
+    rows = b"".join(b"\x00" + gray[row * width:(row + 1) * width] for row in range(height))
+    return (b"\x89PNG\r\n\x1a\n"
+            + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+
+
+def image_source(image: bytes | None) -> str | None:
+    """**The camera's frame as an image a page may show** (`AtKiosk.image`): a binary PGM, 8-bit,
+    made a PNG; a PNG or a JPEG as it is; anything else, or a PGM whose header and bytes disagree,
+    `None`, and the page says no image."""
+    import base64
+
+    if not image:
+        return None
+    if image.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "data:image/png;base64," + base64.b64encode(image).decode("ascii")
+    if image.startswith(b"\xff\xd8"):
+        return "data:image/jpeg;base64," + base64.b64encode(image).decode("ascii")
+    if not image.startswith(b"P5"):
+        return None
+    fields, at = [], 2
+    while len(fields) < 3 and at < len(image):
+        while at < len(image) and image[at:at + 1].isspace():
+            at += 1
+        if image[at:at + 1] == b"#":
+            while at < len(image) and image[at:at + 1] not in (b"\n", b"\r"):
+                at += 1
+            continue
+        start = at
+        while at < len(image) and not image[at:at + 1].isspace():
+            at += 1
+        fields.append(image[start:at])
+    try:
+        width, height, most = (int(field) for field in fields)
+    except ValueError:
+        return None
+    gray = image[at + 1:]
+    if not 0 < most <= 255 or width <= 0 or height <= 0 or len(gray) < width * height:
+        return None
+    if most != 255:
+        gray = bytes(min(255, value * 255 // most) for value in gray[:width * height])
+    return "data:image/png;base64," + base64.b64encode(
+        _png(gray[:width * height], width, height)).decode("ascii")
+
+
+def _ml(value: float | None) -> str:
+    return "—" if value is None else f"{value:.1f}"
+
+
+def _span(seconds: float) -> str:
+    """A span for staff: `m:ss` under an hour, `h:mm:ss` past it."""
+    seconds = max(0, int(seconds))
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
+
+
+def _wait_words(seconds: float) -> str:
+    """A wait in plain words: whole minutes as `N min`, else seconds."""
+    return f"{seconds / 60:g} min" if seconds >= 60 and seconds % 60 == 0 else f"{seconds:g} s"
+
+
+_STATE_PILL = {"running": "ok", "paused": "warn", "stopped": "neutral", "no_lane": "neutral"}
+_STATE_WORDS = {"running": "running", "paused": "paused", "stopped": "stopped",
+                "no_lane": "no lane"}
+#: The devices' words for a source of a pause (`KioskFrame.paused_source`).
+_SOURCE_WORDS = {"camera": "camera", "identity": "identity", "touch": "touch panel",
+                 "pump": "pump", "reservoir": "reservoir"}
+_UNTIL_WORDS = {"camera": "when the camera answers", "identity": "when identity answers",
+                "touch": "when the touch panel answers", "pump": "when the pump answers",
+                "reservoir": "when the reservoir is filled"}
+
+
+def _pill(state: str) -> str:
+    return (f'<span class="pill {_STATE_PILL.get(state, "neutral")}">'
+            f'{_e(_STATE_WORDS.get(state, state))}</span>')
+
+
+def _image_box(image: bytes | None, label: str, *, small: bool = False) -> str:
+    source = image_source(image)
+    cls = "cam small" if small else "cam"
+    if source is None:
+        return (f'<div class="{cls}" role="img" aria-label="no camera image">'
+                f'<span class="none">no image from the camera yet</span></div>')
+    return (f'<div class="{cls}"><img src="{source}" alt="{_e(label)}" '
+            f'data-camera=""></div>')
+
+
+def _kiosk_top(frame: Idle, k, view: View) -> str:
+    """The bar: its state, the pause's countdown, the kiosk's numbers and its controls."""
+    paused = k.paused_for is not None or k.held is not None
+    off = "" if view.can_write else " disabled"
+    running = sum(1 for lane in k.lanes if lane.state == "running")
+    held = sum(1 for lane in k.lanes if lane.state == "paused")
+    if k.held is not None:
+        state = '<span class="pill crit">held</span>'
+        resume = ('<span class="resume" role="timer"><span class="k">trials resume</span>'
+                  '<b class="w">after the kiosk is ended and opened again</b></span>')
+    elif k.paused_for is not None:
+        source = _SOURCE_WORDS.get(k.paused_source or "", k.paused_source or "a fault")
+        state = f'<span class="pill crit">paused · {_e(source)}</span>'
+        if k.resume_at is not None:
+            left = max(0.0, k.resume_at - frame.wall_at)
+            resume = (f'<span class="resume" role="timer"><span class="k">trials resume in</span>'
+                      f'<b id="k-left" data-left="{left:.0f}">{_span(left)}</b></span>')
+        else:
+            resume = (f'<span class="resume" role="timer"><span class="k">trials resume</span>'
+                      f'<b class="w">{_e(_UNTIL_WORDS.get(k.paused_source or "", "when it clears"))}'
+                      f'</b></span>')
+    else:
+        state = '<span class="pill ok">serving</span>'
+        resume = ""
+    opened = "" if k.opened_at is None else (
+        f'<span class="bn"><span class="k">in session</span>'
+        f'<b>{_span(frame.wall_at - k.opened_at)}</b></span>')
+    doses = k.manual_doses
+    reward_title = ("charged to the animal the camera sees at the spout, or recorded "
+                    "unattributed")
+    return f"""<header class="topbar glass{' paused' if paused else ''}" aria-label="the kiosk">
+    <div class="barline">
+      <span class="logo">{_LOGO}<span class="app">xcon</span></span>
+      {state}
+      {resume}
+      <span class="nums">
+        <span class="bn"><span class="k">kiosk</span><b>{_e(k.session_id)}</b></span>
+        <span class="bn"><span class="k">lanes</span><b>{running}</b> <span class="u">running ·</span> <b>{held}</b> <span class="u">paused</span></span>
+        <span class="bn"><span class="k">trials today</span><b>{k.trials_today}</b></span>
+        <span class="bn"><span class="k">water today</span><b>{k.water_today_ml:.1f}</b> <span class="u">mL</span></span>
+        {opened}
+      </span>
+      <div class="ctlrow"><button class="btn" type="button" data-k="reward" title="{_e(reward_title)}"{off}>give reward · {doses} dose{'s' if doses != 1 else ''}</button><button class="btn danger" type="button" data-k="end"{off}>end session</button></div>
+      <span class="barend">{THEME_SWITCH}
+      <button class="xbtn" id="close" type="button" aria-label="close this page's stream" title="close this page's stream · the kiosk keeps running on the box"><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></span>
+    </div>
+  </header>"""
+
+
+def _kiosk_head(frame: Idle, k, view: View) -> str:
+    who = ", ".join(k.roster) if k.roster else f"any face in {k.group}"
+    opened = "—" if k.opened_at is None else (
+        _wall_minute(k.opened_at) + ("" if not k.opened_by else f" · {k.opened_by}"))
+    return f"""<div class="id">
+        <span><span class="k">session</span><span class="v">{_e(k.session_id)}</span></span>
+        <span><span class="k">cage</span><span class="v">{_e(k.cage or '—')}</span></span>
+        <span><span class="k">group</span><span class="v">{_e(k.group or '—')}</span></span>
+        <span><span class="k">who may work</span><span class="v" data-roster="{_e(' '.join(k.roster))}">{_e(who)}</span></span>
+        <span><span class="k">lab day</span><span class="v">{_e(k.lab_day)}</span></span>
+        <span><span class="k">opened</span><span class="v">{_e(opened)}</span></span>
+      </div>"""
+
+
+def _kiosk_banners(frame: Idle, k) -> str:
+    out = []
+    if k.held is not None:
+        out.append(f'<div class="banner crit" role="status"><span class="tag">held</span>'
+                   f'<span>{_e(k.held)}</span></div>')
+    if k.paused_for is not None:
+        since = "" if k.paused_since is None else (
+            f"{'' if k.paused_for.rstrip().endswith(('.', '!', '?')) else '.'} Paused for "
+            f"{_span(frame.wall_at - k.paused_since)}, since {_clock_time(k.paused_since)}; "
+            f"manual rewards still go.")
+        tag = _SOURCE_WORDS.get(k.paused_source or "", "fault")
+        out.append(f'<div class="banner crit" role="status" data-paused="{_e(k.paused_source or "")}">'
+                   f'<span class="tag">paused · {_e(tag)}</span>'
+                   f'<span>{_e(k.paused_for)}{_e(since)}</span></div>')
+    for row in k.behind:
+        rows = "" if row.rows is None else f" · {row.rows} row{'s' if row.rows != 1 else ''} kept"
+        out.append(f'<div class="banner warn" role="status" data-behind="{_e(row.animal)}">'
+                   f'<span class="tag">file behind · {_e(row.animal)}</span>'
+                   f'<span><span class="mono">{_e(row.file)}</span>{_e(rows)} · {_e(row.said)}'
+                   f'</span></div>')
+    return '<div class="banners">' + "".join(out) + "</div>" if out else ""
+
+
+def _kiosk_tabs(k) -> str:
+    to_approve = sum(1 for row in k.assignments if row.version is not None and not row.approved)
+    faces = k.faces.unknown + k.faces.swaps
+    count = (lambda n, cls="": f'<span class="ct{(" " + cls) if cls else ""}">{n}</span>'
+             if n else "")
+    return (
+        '<label class="tab" for="kt-now">At the kiosk</label>'
+        f'<label class="tab" for="kt-animals">Animals{count(len(k.lanes))}</label>'
+        f'<label class="tab" for="kt-faces">Faces and swaps{count(faces)}</label>'
+        f'<label class="tab" for="kt-assign">Assignments{count(to_approve, "warn")}</label>'
+        f'<label class="tab" for="kt-warn">Warnings{count(len(k.warnings), "warn")}</label>'
+    )
+
+
+def _who_here(k) -> tuple[str, str]:
+    """The animal at the kiosk in words, and its nickname."""
+    at = k.at_kiosk
+    nick = next((lane.nickname for lane in k.lanes if lane.animal == at.animal), None)
+    return at.animal or "", nick or ""
+
+
+def _seen_words(at) -> str:
+    return {"nobody": "nobody in view", "unknown": "an unknown face", "several":
+            "more than one face", "absent": "identity is not answering",
+            "confirmed": "a face below the threshold"}.get(at.seen, at.seen)
+
+
+def _kiosk_now(frame: Idle, k, view: View) -> str:
+    at = k.at_kiosk
+    animal, nick = _who_here(k)
+    label = (f"{animal} confirmed" if animal else _seen_words(at)) + " · camera image"
+    shot = "" if at.image_at is None else f'last frame <span class="mono">{_clock_time(at.image_at)}</span>'
+    if animal:
+        conf = "—" if at.confidence is None else f"{at.confidence:.2f}"
+        lane = next((lane for lane in k.lanes if lane.animal == animal), None)
+        state = _pill(lane.state if lane is not None else "no_lane")
+        source = "staff asserted" if at.source == "staff_asserted" else (at.source or "camera")
+        by = f" by {at.asserted_by}" if at.asserted_by else ""
+        bar = "" if at.confidence is None else (
+            f'<div class="conf"><div class="bar"><span class="fill" style="width: '
+            f'{max(0.0, min(100.0, 100 * at.confidence)):.0f}%"></span><span class="mark" '
+            f'style="left: {100 * k.threshold:.0f}%"></span></div><span class="sub">confidence '
+            f'against the {k.threshold:.2f} threshold</span></div>')
+        who = f"""<div class="whobig"><span class="mono idn" id="k-here">{_e(animal)}</span><span class="nick">{_e(nick)}</span></div>
+              <dl class="dl">
+                <dt>confidence</dt><dd id="k-conf">{_e(conf)} <span class="nm">· confirms at {k.threshold:.2f}</span></dd>
+                <dt>source</dt><dd>{_e(source + by)}</dd>
+                <dt>confirmed since</dt><dd>{_e(_clock_time(at.since))}</dd>
+              </dl>{bar}"""
+    else:
+        state = '<span class="pill neutral">nobody</span>'
+        who = (f'<div class="whobig"><span class="nm" id="k-here">{_e(_seen_words(at))}</span>'
+               f'</div><p class="sub flow">No trial starts until an animal is confirmed at '
+               f'{k.threshold:.2f} or above.</p>')
+    off = "" if view.can_write else " disabled"
+    if at.enrolling is None:
+        staff = ('<p class="sub flow">This kiosk\'s identity takes no staff word on who is at '
+                 'it.</p>')
+    else:
+        options = "".join(f'<option value="{_e(a)}">{_e(a)}</option>' for a in k.enrolled)
+        holding = at.source == "staff_asserted"
+        staff = (
+            '<p class="sub flow">During enrollment a staff member can say who is at the kiosk. It '
+            'gates trials and credits doses, recorded as staff-asserted with your name, until you '
+            'end it or enrollment ends.</p><div class="acts">'
+            f'<button class="btn small" type="button" data-k="enroll" data-on="{0 if at.enrolling else 1}"{off}>'
+            f'{"turn enrollment off" if at.enrolling else "turn enrollment on"}</button>'
+            + (f'<select id="k-assert-who" aria-label="the animal to assert"{off}>{options}</select>'
+               f'<button class="btn small" type="button" data-k="assert"{off}>assert who this is</button>'
+               if at.enrolling else '<span class="nm">enrollment is off</span>')
+            + (f'<button class="btn small" type="button" data-k="end-assertion"{off}>end the '
+               f'assertion</button>' if holding else "")
+            + "</div>")
+    feed = "".join(
+        f'<div class="ev{(" " + ev.tone) if ev.tone else ""}"><span class="mono t">'
+        f'{_clock_time(ev.at)}</span><span><span class="kind">{_e(ev.kind)}</span> {_e(ev.said)}'
+        f'</span></div>' for ev in k.recent) or '<span class="nm">nothing yet</span>'
+    retry_warn = (f' <span class="wrn">· {_e("above 15 min")}</span>'
+                  if k.pump_retry_s > 900 else "")
+    finger = (f'{k.finger_width_mm:g} mm <span class="nm">· placeholder, not measured</span>'
+              if k.finger_mm is None else f"{k.finger_mm:g} mm")
+    dose = "no calibration: no reward is given" if k.ml_per_dose is None else (
+        f"{k.ml_per_dose * 1000:.0f} µL")
+    manual = f"{k.manual_doses} doses" + ("" if k.ml_per_dose is None else
+                                         f" · {k.manual_doses * k.ml_per_dose:.2f} mL")
+    return f"""<div class="cols c2">
+          <section class="panel glass"><div class="top"><h2>Camera</h2><span class="sub">low-rate image · {shot or 'none yet'}</span></div>
+            {_image_box(at.image, label)}
+          </section>
+          <div class="stack">
+            <section class="panel glass"><div class="top"><h2>Who is at the kiosk</h2>{state}</div>
+              {who}
+            </section>
+            <section class="panel glass"><div class="top"><h2>Staff identity</h2></div>
+              {staff}
+            </section>
+          </div>
+        </div>
+        <div class="cols c2b">
+          <section class="panel glass"><div class="top"><h2>Recent at the kiosk</h2><span class="sub">newest first · from the session log</span></div><div class="feed" id="k-recent">{feed}</div></section>
+          <section class="panel glass"><div class="top"><h2>Kiosk settings</h2><span class="sub">set at open</span></div>
+            <dl class="dl" id="k-settings">
+              <dt>confirms at</dt><dd>{k.threshold:.2f} confidence</dd>
+              <dt>walk-away grace</dt><dd>{k.grace_s:g} s</dd>
+              <dt>manual reward</dt><dd>{_e(manual)}</dd>
+              <dt>dose</dt><dd>{_e(dose)}</dd>
+              <dt>pump retry wait</dt><dd>{_e(_wait_words(k.pump_retry_s))}{retry_warn}</dd>
+              <dt>finger width</dt><dd>{finger}</dd>
+              <dt>frames kept</dt><dd>{k.faces.frames_kept} of {k.frames} · {k.faces.frame_bytes_kept / 2**20:.1f} of {k.frame_bytes / 2**20:g} MiB</dd>
+            </dl>
+          </section>
+        </div>"""
+
+
+def _water(row) -> str:
+    received = row.received_seen_ml + row.received_credited_ml
+    if row.floor_ml:
+        seen_w = min(100.0, 100.0 * row.received_seen_ml / row.floor_ml)
+        earner_w = min(100.0 - seen_w, 100.0 * row.received_credited_ml / row.floor_ml)
+        floor = f'/ {row.floor_ml:g} mL floor'
+    else:
+        seen_w = earner_w = 0.0
+        floor = "mL · no floor read"
+    return f"""<div class="water">
+              <div class="wtop"><span class="mono"><b>{received:.1f}</b> <span class="u">{_e(floor)}</span></span></div>
+              <div class="bar two"><span class="fill" style="width: {seen_w:.1f}%"></span><span class="fill earner" style="left: {seen_w:.1f}%; width: {earner_w:.1f}%"></span></div>
+              <div class="wsub"><span><i class="sw seen"></i>seen <span class="mono">{row.received_seen_ml:.1f}</span></span><span><i class="sw earner"></i>to earner <span class="mono">{row.received_credited_ml:.1f}</span></span><span>earned <span class="mono">{row.earned_ml:.1f}</span></span></div>
+            </div>"""
+
+
+def _lane_acts(row, view: View) -> str:
+    off = "" if view.can_write else " disabled"
+    animal = _e(row.animal)
+    if row.state == "running":
+        return (f'<button class="btn small" type="button" data-lane="{animal}" data-act="pause"{off}>pause</button>'
+                f'<button class="btn small" type="button" data-lane="{animal}" data-act="stop"{off}>stop</button>')
+    if row.state == "paused":
+        return (f'<button class="btn small primary" type="button" data-lane="{animal}" data-act="resume"{off}>resume</button>'
+                f'<button class="btn small" type="button" data-lane="{animal}" data-act="stop"{off}>stop</button>')
+    if row.state == "no_lane":
+        return '<label class="btn small" for="kt-assign">assignment</label>'
+    return ""
+
+
+def _kiosk_animals(frame: Idle, k, view: View) -> str:
+    rows = []
+    for row in k.lanes:
+        if row.here:
+            seen = '<span class="seen now">at the kiosk now</span>'
+        elif row.last_seen is not None:
+            seen = f'<span class="seen">last seen {_e(_wall_minute(row.last_seen))}</span>'
+        else:
+            seen = '<span class="seen">not seen yet</span>'
+        pct = (f"{row.percent_correct:.0f}% correct" if row.percent_correct is not None
+               else "no trials")
+        behind = "".join(f'<span class="behind">file behind · {_e(name)}</span>'
+                         for name in row.behind)
+        rows.append(f"""
+          <div class="lane{' here' if row.here else ''}" role="row" data-animal="{_e(row.animal)}" data-state="{_e(row.state)}">
+            <div class="who" role="cell"><span class="mono idn">{_e(row.animal)}</span><span class="nick">{_e(row.nickname or '')}</span>{seen}{behind}</div>
+            <div class="state" role="cell">{_pill(row.state)}<span class="by">{_e(row.said)}</span><span class="acts">{_lane_acts(row, view)}</span></div>
+            <div class="task" role="cell"><span class="mono">{_e(row.task or '—')}</span><span class="stg">{_e(row.stage or '')}</span></div>
+            <div class="trials" role="cell"><span class="mono n">{row.trials}</span><span class="stg">{_e(pct)}</span></div>
+            <div role="cell">{_water(row)}</div>
+          </div>""")
+    lanes = "".join(rows) or '<span class="nm">no animals enrolled</span>'
+    unat = "".join(f'<div class="unat"><span class="mono t">{_clock_time(ev.at)}</span>'
+                   f'<span>{_e(ev.said)}</span></div>' for ev in k.unattributed) or (
+        '<span class="nm">none</span>')
+    shared = "".join(f'<div class="unat"><span class="mono t">{_clock_time(ev.at)}</span>'
+                     f'<span>{_e(ev.said)}</span></div>' for ev in k.shared) or (
+        '<span class="nm">none</span>')
+    return f"""<section class="panel glass"><div class="top"><h2>Animals</h2><span class="sub">today, lab day {_e(k.lab_day)} · resets at Brussels midnight</span></div>
+          <div class="lanes" role="table" aria-label="animals" id="k-lanes">
+            <div class="lane hd" role="row"><span role="columnheader">animal</span><span role="columnheader">state</span><span role="columnheader">task · stage</span><span role="columnheader">trials today</span><span role="columnheader">water received today</span></div>
+            {lanes}
+          </div>
+          <p class="sub foot">Water given at this kiosk only: water given elsewhere today is not read here, so no shortfall is figured. <i class="sw seen"></i>seen: the camera saw this animal drink it. <i class="sw earner"></i>to earner: nobody was seen drinking, so it is credited to the animal that earned it.</p>
+        </section>
+        <section class="panel glass"><div class="top"><h2>Unattributed doses</h2><span class="sub">nobody was seen at the spout</span></div>{unat}</section>
+        <section class="panel glass"><div class="top"><h2>Drunk by another animal</h2><span class="sub">in both records, counted once</span></div>{shared}</section>"""
+
+
+def _kiosk_faces(frame: Idle, k) -> str:
+    f = k.faces
+    strip = "".join(
+        f'<div><span class="lab">{_e(label)}</span><span class="val" data-count="{key}">{value}</span>'
+        f'<span class="x">{_e(note)}</span></div>'
+        for key, label, value, note in (
+            ("unknown", "unknown faces", f.unknown, "no trial · frame kept"),
+            ("swaps", "swaps", f.swaps, "trial aborted"),
+            ("several", "two faces", f.several, "no trial"),
+            ("asserted", "staff asserted", f.asserted, "enrollment"),
+            ("frames", "frames kept", f.frames_kept, f"of {k.frames}")))
+    cards = []
+    for row in f.rows:
+        if row.kind == "swap":
+            text = (f"{row.to} was confirmed during {row.animal}'s trial. The trial was aborted as "
+                    f"animal changed: no reward, counted for neither animal.")
+            dl = (f"<dt>trial</dt><dd>{_e(row.trial if row.trial is not None else '—')}</dd>"
+                  f"<dt>confirmed</dt><dd>{_e(row.to or '—')}</dd>")
+            kind, thumb = "swap", ('<div class="cam" role="img" aria-label="no frame kept for a '
+                                   'swap"><span class="none">no frame</span></div>')
+        else:
+            text = ("Face ID did not know this face. It was at the kiosk between trials, so no "
+                    "trial started.")
+            dl = (f"<dt>frame</dt><dd>{_e(row.frame or ('none: ' + row.said))}</dd>")
+            kind = "unknown face"
+            thumb = ('<div class="cam" role="img" aria-label="frame kept on disk"><span class="none">'
+                     + (_e(row.frame) if row.frame else "no frame kept") + "</span></div>")
+        cards.append(f"""<div class="evcard" data-face="{_e(row.kind)}">
+            {thumb}
+            <div class="evbody">
+              <div class="evtop"><span class="kind warn">{_e(kind)}</span><span class="mono">{_clock_time(row.at)}</span></div>
+              <p>{_e(text)}</p>
+              <dl class="dl">{dl}</dl>
+            </div>
+          </div>""")
+    body = "".join(cards) or '<span class="nm">no unknown face and no swap this session</span>'
+    return f"""<div class="strip glass counts5" role="region" aria-label="this session's counts" id="k-counts">{strip}</div>
+        <section class="panel glass"><div class="top"><h2>Unknown faces and swaps</h2><span class="sub">newest first · frames kept {f.frames_kept} of {k.frames} · {f.frame_bytes_kept / 2**20:.1f} of {k.frame_bytes / 2**20:g} MiB · under {_e(k.session_id)}/kiosk/</span></div>
+          <div id="k-facelist">{body}</div>
+        </section>"""
+
+
+def _kiosk_assign(frame: Idle, k, view: View) -> str:
+    off = "" if view.can_write else " disabled"
+    items, panels = [], []
+    for row in k.assignments:
+        if row.version is None:
+            status, tone = (row.said or "no assignment"), "warn"
+        elif row.approved:
+            status, tone = f"v{row.version} · approved", "ok"
+        else:
+            status, tone = f"v{row.version} · to approve", "warn"
+        items.append(f'<div class="item" data-asgn="{_e(row.animal)}"><span class="mono idn">'
+                     f'{_e(row.animal)}</span><span></span><span class="ast {tone}">'
+                     f'{_e(status)}</span></div>')
+        if row.version is None:
+            detail = f'<p class="sub flow">{_e(row.said or "no assignment yet")}</p>'
+        else:
+            values = "".join(f"<dt>{_e(name)}</dt><dd>{_e(value)}</dd>" for name, value in row.values)
+            plan = row.plan or "plain run"
+            stage = "" if row.start_block is None else f" · starts at {row.start_block}"
+            approved = ("" if not row.approved else
+                        f"approved by {row.approved_by}, {row.approved_at}")
+            ack = ", ".join(row.acknowledged) or "none"
+            detail = f"""<dl class="dl">
+                <dt>task</dt><dd>{_e(row.task or '—')} · {_e(plan)}{_e(stage)}</dd>
+                {values}
+                <dt>trials</dt><dd>{_e(row.trials if row.trials is not None else '—')}</dd>
+                <dt>pre-flight</dt><dd>{_e(ack)} acknowledged</dd>
+              </dl>"""
+            if not row.approved:
+                ticks = "".join(
+                    f'<label class="chk"><input type="checkbox" data-ack="{_e(row.animal)}" '
+                    f'data-item="{_e(item)}"{off}> {_e(words)}</label>'
+                    for item, words in _acknowledgeable())
+                detail += (f'<h3>Acknowledge, once for every session this version runs</h3>'
+                           f'<div class="acks">{ticks}</div><div class="acts end"><button '
+                           f'class="btn primary" type="button" data-k="approve" '
+                           f'data-animal="{_e(row.animal)}"{off}>approve v{row.version}</button></div>')
+            else:
+                detail += f'<p class="sub flow">{_e(approved)}</p>'
+        hist = "".join(
+            f'<div class="hrow"><span class="mono">v{h.version}</span><span><span class="mono">'
+            f'{_e(h.at[:16].replace("T", " "))}</span><span class="by">{_e(h.by)}</span></span>'
+            f'<span>{_e(h.what)}</span></div>' for h in row.history)
+        history = (f'<h3>History</h3><div class="hist" data-history="{_e(row.animal)}">'
+                   f'<div class="hrow hd"><span>ver.</span><span>changed</span><span>what changed'
+                   f'</span></div>{hist}</div>') if hist else ""
+        edit = (f'<div class="edit" data-edit="{_e(row.animal)}"><h3>Edit</h3><div class="rowf">'
+                f'<input class="field mono" data-f="name" placeholder="setting" aria-label="the '
+                f'setting to change for {_e(row.animal)}" autocomplete="off"{off}>'
+                f'<input class="field mono" data-f="value" placeholder="its new value" aria-label='
+                f'"its new value" autocomplete="off"{off}>'
+                f'<button class="btn small" type="button" data-k="edit" data-animal="{_e(row.animal)}"{off}>'
+                f'propose</button></div><p class="sub flow">An edit is a new version, waiting for '
+                f'approval; one that changes settings alone takes effect at the lane\'s next trial.'
+                f'</p></div>')
+        tone_cls = " approve" if row.version is not None and not row.approved else ""
+        panels.append(f"""<section class="panel glass{tone_cls}" data-assignment="{_e(row.animal)}"><div class="top"><h2>{_e(row.animal)} · standing assignment</h2><span class="ast {tone}">{_e(status)}</span></div>
+              {detail}{edit}{history}
+            </section>""")
+    alist = "".join(items) or '<span class="nm">no animals enrolled</span>'
+    return f"""<div class="asgn">
+          <section class="panel glass alist"><div class="top"><h2>Animals</h2></div>{alist}
+            <p class="sub">An animal with no approved assignment gets no trials. Only a person changes one; each change waits for approval.</p>
+          </section>
+          <div class="stack">{''.join(panels)}</div>
+        </div>"""
+
+
+def _acknowledgeable() -> tuple:
+    """**The pre-flight items an approval may acknowledge**, each with what ticking it says: the
+    run's warnings (`preflight.WARNINGS`), and the two items that are unknown until measured, the
+    pump's calibration and the eye tracker's health. A person ticks each; none is ticked for
+    them."""
+    from wl_xcon.preflight import EYE_TRACKER, PUMP_CALIBRATION, WARNINGS
+
+    return ((WARNINGS, "accept the run's warnings"),
+            (PUMP_CALIBRATION, "pump calibration not measured"),
+            (EYE_TRACKER, "eye tracker health not reported"))
+
+
+def _kiosk_warn(frame: Idle, k) -> str:
+    """**The warnings list** (the plan's Task 18): each lane's accepted run warnings, named by
+    animal -- `dot-under-finger` among them -- and the kiosk's own warnings and refusals."""
+    rows = "".join(
+        f'<div class="kwarn{" dot" if row.code == "dot-under-finger" else ""}" data-warning="{_e(row.code)}" '
+        f'data-animal="{_e(row.animal)}"><span class="mono idn">{_e(row.animal)}</span>'
+        f'<span class="code">{_e(row.code)}</span><span>{_e(row.detail)}</span></div>'
+        for row in k.warnings) or '<span class="nm">no lane has accepted a warning</span>'
+    return (f'<section class="panel glass"><div class="top"><h2>Each lane\'s run warnings</h2>'
+            f'<span class="sub">accepted at each run\'s start, by animal</span></div>'
+            f'<div id="k-warnlist">{rows}</div></section>'
+            f'<section class="panel glass"><div class="top"><h2>The kiosk\'s warnings and refusals'
+            f'</h2><span class="sub">newest first</span></div>{_kiosk_said(frame)}</section>')
+
+
+def _kiosk_said(frame: Idle) -> str:
+    """The service's warnings and refusals on the idle frame, newest first."""
+    lines = [(c.at, "warning", "warn", c.said) for c in frame.controls if c.kind == "warning"]
+    lines += [(None, "refused", "crit", f"{r.name}: {r.why}") for r in frame.refusals]
+    lines.sort(key=lambda line: -(line[0] or 0.0))
+    return "".join(
+        f'<div class="ev {tone}"><span class="mono t">{_clock_time(at) if at else "—"}</span>'
+        f'<span><span class="kind">{_e(kind)}</span> {_e(said)}</span></div>'
+        for at, kind, tone, said in lines) or '<span class="nm">nothing said</span>'
+
+
+def _kiosk_aside(frame: Idle, k) -> str:
+    at = k.at_kiosk
+    animal, nick = _who_here(k)
+    conf = "" if at.confidence is None else f"{at.confidence:.2f}"
+    whoat = (f'<span class="mono idn">{_e(animal)}</span><span class="nick">{_e(nick)}</span>'
+             f'<span class="spacer"></span><span class="mono">{_e(conf)}</span>' if animal else
+             f'<span class="nm">{_e(_seen_words(at))}</span>')
+    devices = "".join(
+        f'<div class="r"><span class="st {_e(d.state)}"></span><span class="l">{_e(d.name)}</span>'
+        f'<span class="v{" crit" if d.state == "fail" else ""}">{_e(d.value)}</span>'
+        + (f'<span class="why">{_e(d.why)}</span>' if d.why else "") + "</div>"
+        for d in k.devices)
+    lanes = "".join(f'<div class="r"><span class="mono idn">{_e(row.animal)}</span>'
+                    f'{_pill(row.state)}</div>' for row in k.lanes)
+    return f"""<section class="panel glass"><div class="top"><h2>At the kiosk</h2></div>
+      {_image_box(at.image, (animal or _seen_words(at)) + ' · camera image', small=True)}
+      <div class="whoat">{whoat}</div></section>
+      <section class="panel glass dev"><div class="top"><h2>Devices</h2></div><div>{devices}</div></section>
+      <section class="panel glass mini"><div class="top"><h2>Lanes</h2></div><div>{lanes or '<span class="nm">none yet</span>'}</div></section>"""
+
+
+def _kiosk_state(frame: Idle) -> str:
+    """What the script reads off a frame: the page's kind, and whether a fault pauses the kiosk."""
+    k = frame.kiosk_frame
+    faulted = k is not None and (k.paused_for is not None)
+    return (f'<span data-page="{_e(page_kind(frame))}" data-faulted="{int(faulted)}" '
+            f'data-session="{_e("" if k is None else k.session_id)}"></span>')
+
+
+def kiosk_fragments(frame, view: View) -> dict[str, str]:
+    """**The kiosk page's fragments** for `frame` (`page_kind`): the open kiosk's, or the open
+    form's. Pure, as `fragments` is."""
+    if page_kind(frame) == "kiosk-open":
+        return {"k-openwarn": _open_warnings(frame, view), "k-feed": _kiosk_said(frame),
+                "k-state": _kiosk_state(frame)}
+    k = frame.kiosk_frame
+    return {
+        "k-top": _kiosk_top(frame, k, view), "k-head": _kiosk_head(frame, k, view),
+        "k-banners": _kiosk_banners(frame, k), "k-tabs": _kiosk_tabs(k),
+        "k-now": _kiosk_now(frame, k, view), "k-animals": _kiosk_animals(frame, k, view),
+        "k-faces": _kiosk_faces(frame, k), "k-assign": _kiosk_assign(frame, k, view),
+        "k-warn": _kiosk_warn(frame, k), "k-aside": _kiosk_aside(frame, k),
+        "k-state": _kiosk_state(frame),
+    }
+
+
+def _open_warnings(frame: Idle, view: View) -> str:
+    """The warnings a kiosk's open asks to accept, each by its code and sentence (`_warning_row`):
+    the idle frame's, but the chaired session's head-free warning (`warnlist.of_deployment`), which
+    a kiosk, a cage-side session, is never asked."""
+    rows = [row for row in frame.warnings if row.code != HEAD_FREE]
+    if not rows:
+        return '<span class="nm">no warnings to accept</span>'
+    return '<div class="pf kopen">' + "".join(_warning_row(row) for row in rows) + "</div>"
+
+
+def _setting_box(name: str, form, start, view: View) -> str:
+    """**One kiosk setting's box at the open** (`kiosk.SETTING_FORMS`), in the console's
+    settings-box pattern: its label and code name, the field between − and + with its unit, a
+    status line that says a warning (never a refusal: the PI's warnings over refusals), and what
+    it is."""
+    off = "" if view.can_write else " disabled"
+    shown = "" if start is None else (
+        f"{start / form.scale:g}" if form.scale != 1 else f"{start:g}")
+    edges = f' data-min="{form.minimum / form.scale:g}"' + (
+        "" if form.maximum is None else f' data-max="{form.maximum / form.scale:g}"')
+    warn = "" if form.warn_above is None else (
+        f' data-warn-above="{form.warn_above / form.scale:g}" data-warn="{_e(form.warn)}"')
+    placeholder = ' placeholder="blank"' if form.optional else ""
+    return f"""<div class="box kbox" data-setting="{_e(name)}">
+          <div class="head"><span class="names"><span class="lbl">{_e(form.label)}</span><span class="code">{_e(name)}</span></span></div>
+          <div class="editor"><span class="fu"><span class="spin"><button type="button" class="stp" data-dir="-1" tabindex="-1" aria-label="decrease {_e(name)}"{off}>−</button><input class="field mono{' blank' if form.optional else ''}" data-open="{_e(name)}" data-step="{form.step / form.scale:g}"{edges}{warn} data-scale="{form.scale:g}"{' data-whole="1"' if form.whole else ''}{' data-optional="1"' if form.optional else ''} inputmode="{'numeric' if form.whole else 'decimal'}" value="{_e(shown)}" aria-label="{_e(form.label)}" autocomplete="off"{placeholder}{off}><button type="button" class="stp" data-dir="1" tabindex="-1" aria-label="increase {_e(name)}"{off}>+</button></span><span class="unit">{_e(form.unit)}</span></span></div>
+          <div class="status"><span class="say" data-say="{_e(name)}"></span></div>
+          <span class="what" data-help="{_e(name)}">{_e(form.help)}</span>
+        </div>"""
+
+
+def _open_form(frame: Idle, view: View, warnings: str) -> str:
+    """**The kiosk's open form** (the plan's Task 18): its cage, group and enrolled animals; **the
+    roster, empty by default**, which lets any enrolled face work; what the session is for; each
+    setting a box; and the warnings an open asks to accept."""
+    from wl_xcon.kiosk import SETTING_FORMS, Settings
+
+    off = "" if view.can_write else " disabled"
+    start = Settings()
+    boxes = "".join(_setting_box(name, form, getattr(start, name), view)
+                    for name, form in SETTING_FORMS.items())
+    animals = ", ".join(frame.animals)
+    return f"""<section class="panel glass openform" id="k-open" aria-label="open a kiosk session">
+      <div class="top"><h2>Open a kiosk session</h2><span class="sub">one session for the group; each animal its own lane</span></div>
+      <div class="grid">
+        <label class="sub" for="ko-cage">cage</label><input class="field mono" id="ko-cage" autocomplete="off" placeholder="the cage, as the lab names it"{off}>
+        <label class="sub" for="ko-group">group</label><input class="field mono" id="ko-group" autocomplete="off" placeholder="the group whose faces are enrolled"{off}>
+        <label class="sub" for="ko-enrolled">enrolled</label><input class="field mono" id="ko-enrolled" autocomplete="off" placeholder="animal IDs, separated by spaces or commas" value="{_e(' '.join(frame.animals))}"{off}>
+        <label class="sub" for="ko-roster">roster</label><input class="field mono" id="ko-roster" autocomplete="off" placeholder="empty: any enrolled face may work" value=""{off}>
+        <label class="sub" for="ko-kind">for</label><select id="ko-kind"{off}><option value="training">training</option><option value="piloting">piloting</option><option value="recording">recording</option></select>
+      </div>
+      <p class="sub flow">Animals with a folder here: {_e(animals or 'none')}. Leave the roster empty to let any enrolled face work; name animals there to let only them.</p>
+      <h3>Settings, each set for this session</h3>
+      <div class="kboxes">{boxes}</div>
+      <h3>Warnings an open asks to accept</h3>
+      <div id="k-openwarn" class="frag">{warnings}</div>
+      <label class="chk"><input type="checkbox" id="ko-accept"{off}> accept these warnings for this session</label>
+      <div class="end"><span class="said" id="ko-msg" role="status"></span><button class="btn primary" id="ko-open" type="button"{off}>open kiosk session</button></div>
+    </section>"""
+
+
+_KIOSK_SCRIPT = r"""
+(function () {
+  "use strict";
+  var body = document.body;
+  var PAGE = body.getAttribute("data-page");
+  var canWrite = body.getAttribute("data-can-write") === "1";
+  var NAME_KEY = "wlx-console-name";
+  function el(id) { return document.getElementById(id); }
+  function swap(id, html) { var node = el(id); if (node) { node.innerHTML = html; } }
+  function storedName() { try { return localStorage.getItem(NAME_KEY) || ""; } catch (e) { return ""; } }
+  var name = storedName();
+  function showName() { var who = el("k-who"); if (who) { who.textContent = name || "not given yet"; } }
+  function tell(text, tone) {
+    var said = el("k-said") || el("ko-msg");
+    if (!said) { return; }
+    said.textContent = text;
+    said.className = "said" + (tone ? " " + tone : "");
+  }
+  function send(command, then) {
+    if (!canWrite) { tell("not sent: commands are sent from the box's own page", "crit"); return; }
+    if (!name) { tell("not sent: give your name first -- every command records who sent it", "crit"); askName(); return; }
+    command.by = name;
+    tell("sending…", "");
+    fetch("/commands", { method: "POST", headers: { "Content-Type": "application/json" },
+                         body: JSON.stringify(command), cache: "no-store" })
+      .then(function (r) { return r.json(); })
+      .then(function (answer) {
+        tell(answer.said, answer.status === "sent" ? "ok" : "crit");
+        if (then) { then(answer); }
+      }, function () { tell("not delivered: this page could not reach wlx serve", "crit"); });
+  }
+  function askName() {
+    var form = el("k-name-form");
+    if (!form) { return; }
+    form.hidden = false;
+    el("k-name-in").value = name;
+    el("k-name-in").focus();
+  }
+  function saveName() {
+    var given = el("k-name-in").value.trim();
+    if (!given) { return; }
+    name = given;
+    try { localStorage.setItem(NAME_KEY, name); } catch (e) {}
+    el("k-name-form").hidden = true;
+    showName();
+  }
+  // A static confirm: frames never replace it while a person decides.
+  var confirming = null;
+  function confirm(text, button, act) {
+    confirming = act;
+    el("k-confirm-say").textContent = text;
+    el("k-confirm-yes").textContent = button;
+    el("k-confirm").hidden = false;
+    el("k-confirm-yes").focus();
+  }
+  function settle() { confirming = null; el("k-confirm").hidden = true; }
+  document.addEventListener("click", function (event) {
+    var target = event.target.closest("button");
+    if (!target || target.disabled) { return; }
+    if (target.id === "mode") { flipTheme(target); return; }
+    if (target.id === "k-name-btn") { askName(); return; }
+    if (target.id === "k-name-save") { saveName(); return; }
+    if (target.id === "k-confirm-yes") { var act = confirming; settle(); if (act) { act(); } return; }
+    if (target.id === "k-confirm-no") { settle(); return; }
+    if (target.id === "close") { closed = true; if (source) { source.close(); } el("gone").hidden = false; return; }
+    if (target.id === "reconnect") { el("gone").hidden = true; closed = false; open(); return; }
+    if (target.id === "ko-open") { openKiosk(); return; }
+    if (target.classList.contains("stp")) { step(target); return; }
+    var lane = target.getAttribute("data-lane");
+    if (lane) {
+      var kind = target.getAttribute("data-act");
+      var command = { kind: "lane", animal: lane, command: { kind: kind } };
+      if (kind === "stop") {
+        confirm("Stop " + lane + "'s lane for the rest of this kiosk session? Its run ends at its boundary; the other animals go on.",
+                "stop " + lane, function () { send(command); });
+      } else { send(command); }
+      return;
+    }
+    var k = target.getAttribute("data-k");
+    if (k === "reward") { send({ kind: "reward" }); return; }
+    if (k === "end") {
+      var state = document.querySelector("#k-state [data-session]");
+      var sid = state ? state.getAttribute("data-session") : "";
+      confirm("End kiosk session " + sid + "? Every lane ends and no trial starts again.", "end session",
+              function () { send({ kind: "end", session_id: sid, returned: null, confirm: false }); });
+      return;
+    }
+    if (k === "enroll") { send({ kind: "enroll", on: target.getAttribute("data-on") === "1" }); return; }
+    if (k === "assert") { send({ kind: "assert_animal", animal: el("k-assert-who").value }); return; }
+    if (k === "end-assertion") { send({ kind: "end_assertion" }); return; }
+    if (k === "approve") {
+      var animal = target.getAttribute("data-animal");
+      var items = [];
+      Array.prototype.forEach.call(document.querySelectorAll('[data-ack="' + animal + '"]:checked'), function (tick) {
+        items.push(tick.getAttribute("data-item"));
+      });
+      send({ kind: "approve_assignment", animal: animal, acknowledged: items });
+      return;
+    }
+    if (k === "edit") {
+      var who = target.getAttribute("data-animal");
+      var box = document.querySelector('[data-edit="' + who + '"]');
+      var setting = box.querySelector('[data-f="name"]').value.trim();
+      var raw = box.querySelector('[data-f="value"]').value.trim();
+      if (!setting || !raw) { tell("not sent: name the setting and its new value", "crit"); return; }
+      var value = raw !== "" && !isNaN(Number(raw)) ? Number(raw) : raw;
+      var values = {}; values[setting] = value;
+      send({ kind: "edit_assignment", animal: who, fields: { values: values } });
+      return;
+    }
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.target && event.target.id === "k-name-in" && event.key === "Enter") { saveName(); }
+    if (event.key === "Escape" && confirming) { settle(); }
+  });
+  // --- the open form's boxes --------------------------------------------------------------
+  function decimals(stepSize) { return (String(stepSize).split(".")[1] || "").length; }
+  function step(button) {
+    var input = button.parentNode.querySelector("input");
+    var size = Number(input.getAttribute("data-step")) || 1;
+    var lo = input.hasAttribute("data-min") ? Number(input.getAttribute("data-min")) : -Infinity;
+    var hi = input.hasAttribute("data-max") ? Number(input.getAttribute("data-max")) : Infinity;
+    var now = input.value.trim() === "" ? (input.hasAttribute("data-optional") ? 15 : lo) : Number(input.value);
+    if (isNaN(now)) { now = lo; }
+    var next = Math.min(hi, Math.max(lo, now + Number(button.getAttribute("data-dir")) * size));
+    input.value = next.toFixed(decimals(size));
+    judgeBox(input);
+  }
+  function judgeBox(input) {
+    var nameOf = input.getAttribute("data-open");
+    var say = document.querySelector('[data-say="' + nameOf + '"]');
+    var raw = input.value.trim();
+    var text = "", tone = "";
+    if (raw === "") {
+      text = input.hasAttribute("data-optional") ? "blank: the 15 mm placeholder, not measured" : "give a value";
+      tone = input.hasAttribute("data-optional") ? "warn" : "crit";
+    } else if (isNaN(Number(raw))) { text = "a number"; tone = "crit"; }
+    else {
+      var v = Number(raw);
+      if (input.hasAttribute("data-min") && v < Number(input.getAttribute("data-min"))) { text = "at least " + input.getAttribute("data-min"); tone = "crit"; }
+      else if (input.hasAttribute("data-max") && v > Number(input.getAttribute("data-max"))) { text = "at most " + input.getAttribute("data-max"); tone = "crit"; }
+      else if (input.hasAttribute("data-whole") && Math.floor(v) !== v) { text = "a whole number"; tone = "crit"; }
+      else if (input.hasAttribute("data-warn-above") && v > Number(input.getAttribute("data-warn-above"))) { text = input.getAttribute("data-warn"); tone = "warn"; }
+    }
+    if (say) { say.textContent = text; say.className = "say" + (tone ? " " + tone : ""); }
+    return tone !== "crit";
+  }
+  document.addEventListener("input", function (event) {
+    if (event.target && event.target.hasAttribute && event.target.hasAttribute("data-open")) { judgeBox(event.target); }
+  });
+  function ids(raw) { return raw.split(/[\s,]+/).filter(function (one) { return one; }); }
+  function openKiosk() {
+    var block = { cage: el("ko-cage").value.trim(), group: el("ko-group").value.trim(),
+                  enrolled: ids(el("ko-enrolled").value), roster: ids(el("ko-roster").value) };
+    var good = true;
+    Array.prototype.forEach.call(document.querySelectorAll("[data-open]"), function (input) {
+      if (!judgeBox(input)) { good = false; return; }
+      var raw = input.value.trim();
+      var key = input.getAttribute("data-open");
+      if (raw === "") { block[key] = null; return; }
+      var v = Number(raw) * Number(input.getAttribute("data-scale") || 1);
+      block[key] = input.hasAttribute("data-whole") ? Math.round(v) : v;
+    });
+    if (!good) { tell("not sent: a setting needs a value it can hold, as its box says", "crit"); return; }
+    var accepted = [];
+    var box = el("ko-accept");
+    if (box && box.checked) {
+      Array.prototype.forEach.call(document.querySelectorAll("#k-openwarn [data-warn]"), function (row) {
+        if (row.getAttribute("data-kinds").split(" ").indexOf(el("ko-kind").value) >= 0) {
+          accepted.push([row.getAttribute("data-warn"), row.getAttribute("data-detail")]);
+        }
+      });
+    }
+    send({ kind: "open", session_id: "", deployment: "cage_side", view: "direct",
+           session_kind: el("ko-kind").value, accepted: accepted, kiosk: block });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll("[data-open]"), judgeBox);
+  // --- the stream -------------------------------------------------------------------------
+  var source = null, closed = false, left = null, leftAt = 0;
+  function readState() {
+    var state = document.querySelector("#k-state [data-page]");
+    if (!state) { return; }
+    if (state.getAttribute("data-page") !== PAGE) { location.reload(); return; }
+    body.classList.toggle("faulted", state.getAttribute("data-faulted") === "1");
+    var count = el("k-left");
+    left = count ? Number(count.getAttribute("data-left")) : null;
+    leftAt = performance.now();
+    var sw = el("mode");
+    if (sw) { sw.setAttribute("aria-checked", document.documentElement.getAttribute("data-theme") === "dark" ? "true" : "false"); }
+  }
+  function tick() {
+    var count = el("k-left");
+    if (!count || left === null) { return; }
+    var rest = Math.max(0, Math.round(left - (performance.now() - leftAt) / 1000));
+    var h = Math.floor(rest / 3600), m = Math.floor((rest % 3600) / 60), s = rest % 60;
+    count.textContent = (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(s).padStart(2, "0");
+  }
+  setInterval(tick, 1000);
+  function onFrame(event) {
+    var payload = JSON.parse(event.data);
+    if (payload.page && payload.page !== PAGE) { location.reload(); return; }
+    Object.keys(payload.frags).forEach(function (id) { swap(id, payload.frags[id]); });
+    el("k-stream").hidden = true;
+    readState();
+  }
+  function open() {
+    source = new EventSource("/events");
+    source.addEventListener("frame", onFrame);
+    source.onerror = function () {
+      if (closed) { return; }
+      var lost = el("k-stream");
+      lost.hidden = false;
+      if (source.readyState === EventSource.CLOSED) { setTimeout(function () { if (!closed) { open(); } }, 3000); }
+    };
+  }
+  function flipTheme(sw) {
+    var root = document.documentElement;
+    var next = root.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    root.setAttribute("data-theme", next);
+    try { localStorage.setItem(THEME_KEY, next); } catch (e) {}
+    sw.setAttribute("aria-checked", next === "dark" ? "true" : "false");
+  }
+  showName();
+  readState();
+  open();
+})();
+"""
+
+
+def kiosk_page(parts: dict[str, str], frame, view: View, *, nonce: str,
+               stale_after_s: float) -> str:
+    """**The kiosk page** (`page_kind`): the whole document, every fragment rendered into it, as
+    `page` renders the console's. UTF-8 declared first (Safari). Served dark, the theme kept
+    applied before paint (`THEME_HEAD`). `view.can_write` greys every control off the box's own
+    page; a signed-in page sends no command from here yet (XC-666)."""
+    kind = page_kind(frame)
+    can_write = view.can_write
+    who = (f'<span class="who">name <b id="k-who">not given yet</b> <button class="btn small" '
+           f'id="k-name-btn" type="button">change</button><span id="k-name-form" hidden>'
+           f'<input class="field" id="k-name-in" autocomplete="off" aria-label="your name" '
+           f'maxlength="200"><button class="btn small" id="k-name-save" type="button">save</button>'
+           f'</span></span>') if can_write else (
+        '<span class="who">watching · controls work on the box\'s own page</span>')
+    if kind == "kiosk":
+        p = {key: parts[key] for key in KIOSK_FRAGMENT_IDS}
+        faulted = frame.kiosk_frame.paused_for is not None
+        main = f"""  <div id="k-top" class="frag">{p['k-top']}</div>
+  <section class="session" aria-label="the kiosk session">
+    <div class="head glass"><div id="k-head" class="frag">{p['k-head']}</div><span class="spacer"></span>{who}</div>
+  </section>
+  <div class="said" id="k-said" role="status"></div>
+  <div id="k-banners" class="frag">{p['k-banners']}</div>
+  <div class="shell">
+    <div class="main">
+      <input class="tabradio" type="radio" name="ktab" id="kt-now" checked>
+      <input class="tabradio" type="radio" name="ktab" id="kt-animals">
+      <input class="tabradio" type="radio" name="ktab" id="kt-faces">
+      <input class="tabradio" type="radio" name="ktab" id="kt-assign">
+      <input class="tabradio" type="radio" name="ktab" id="kt-warn">
+      <nav class="tabs" id="k-tabs" aria-label="kiosk sections">{p['k-tabs']}</nav>
+      <div class="panels">
+        <div class="tabpanel" id="kp-now"><div id="k-now" class="frag">{p['k-now']}</div></div>
+        <div class="tabpanel" id="kp-animals"><div id="k-animals" class="frag">{p['k-animals']}</div></div>
+        <div class="tabpanel" id="kp-faces"><div id="k-faces" class="frag">{p['k-faces']}</div></div>
+        <div class="tabpanel" id="kp-assign"><div id="k-assign" class="frag">{p['k-assign']}</div></div>
+        <div class="tabpanel" id="kp-warn"><div id="k-warn" class="frag">{p['k-warn']}</div></div>
+      </div>
+    </div>
+    <aside class="aside" aria-label="always shown" id="k-aside">{p['k-aside']}</aside>
+  </div>"""
+    else:
+        p = {key: parts[key] for key in KIOSK_OPEN_FRAGMENT_IDS}
+        faulted = False
+        main = f"""  <header class="topbar glass" aria-label="the kiosk">
+    <div class="barline">
+      <span class="logo">{_LOGO}<span class="app">xcon</span></span>
+      <span class="pill neutral">no kiosk open</span>
+      <span class="barend">{THEME_SWITCH}</span>
+    </div>
+  </header>
+  <section class="session" aria-label="who sends">
+    <div class="head glass"><span class="sub">This box can open a kiosk session. Nothing is open.</span><span class="spacer"></span>{who}</div>
+  </section>
+  {_open_form(frame, view, p['k-openwarn'])}
+  <section class="panel glass"><div class="top"><h2>What the service said</h2><span class="sub">newest first</span></div><div id="k-feed" class="frag">{p['k-feed']}</div></section>"""
+    script = _KIOSK_SCRIPT.replace("THEME_KEY", json.dumps(THEME_KEY))
+    return f"""<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<script nonce="{_e(nonce)}">{THEME_HEAD}</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xcon kiosk</title>
+<style>{_FONT_FACES}{_CSS_LIGHT}{LAB_DARK_CSS}{_KIOSK_CSS}</style>
+</head>
+<body class="kiosk{' faulted' if faulted else ''}" data-page="{_e(kind)}" data-can-write="{int(can_write)}" data-stale-after="{stale_after_s:g}">
+<div class="wrap">
+{main}
+  <div class="banner crit" id="k-stream" role="status" hidden><span class="tag">stream lost</span><span>this page is not hearing from wlx serve; it tries again every 3 s</span></div>
+</div>
+<div id="k-state" hidden>{p['k-state']}</div>
+<div class="confirm glass" id="k-confirm" role="alertdialog" aria-label="confirm" hidden><span class="say" id="k-confirm-say"></span><button class="btn danger" id="k-confirm-yes" type="button">confirm</button><button class="btn" id="k-confirm-no" type="button">cancel</button></div>
+<div class="scrim" id="gone" role="dialog" aria-modal="true" aria-labelledby="gone-h" hidden>
+  <div class="dialog glass">
+    <h2 id="gone-h">Disconnected</h2>
+    <p>disconnected · the kiosk keeps running on the box</p>
+    <div class="actions"><button class="btn primary" id="reconnect" type="button">reconnect</button></div>
+  </div>
+</div>
+<script nonce="{_e(nonce)}">{script}</script>
 </body>
 </html>
 """

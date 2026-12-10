@@ -101,6 +101,7 @@ from pathlib import Path
 from typing import NoReturn, TypeVar
 
 from wl_xcon import animals as _names
+from wl_xcon import assignment as _assignment
 from wl_xcon import cli as _cli
 from wl_xcon import display as _display
 from wl_xcon import hostclock as _hostclock
@@ -695,6 +696,10 @@ _UNRESUMED = "the session could not be resumed"
 _SERVICE_COMMANDS = (
     _link.OpenSession, _link.CheckRun, _link.StartRun, _link.EndSession, _link.ResumeSession,
     _link.ToLane,
+    # The kiosk's own (XC-636; the kiosk plan's Task 18): a staff word on who is at it, and an
+    # animal's standing assignment proposed and approved.
+    _link.Enroll, _link.AssertAnimal, _link.EndAssertion, _link.EditAssignment,
+    _link.ApproveAssignment,
 )
 #: **Why a lane command is refused with no kiosk open** (the kiosk plan's Task 9): it names one
 #: animal's lane of a kiosk session, and a one-animal session has none.
@@ -908,6 +913,8 @@ class Service:
         #: (`_open`). **The kiosk session open**, a `kiosk.Kiosk`, or `None`: one number for the
         #: whole kiosk, and while it is open no other session opens.
         self.identity, self.panel = identity, panel
+        #: The sentence the kiosk page last could not be built with, said once (`_kiosk_frame`).
+        self._page_broken: str | None = None
         #: **A demo kiosk's mouse** (`wlx taskd --demo DIR --demo-kiosk ...`; the kiosk plan's Task
         #: 13): the page's pointer reports, which its keys (`identity`, a `pointer.Keyed`), its touch
         #: panel (`panel`, a `pointer.Panel`) and each lane's worlds (`_demo_lane_worlds`) read; or
@@ -1203,8 +1210,34 @@ class Service:
                 sync_box=self.sync_box.address,
                 # Schema 27 (the kiosk plan's Task 7): the kiosk session open, by its number.
                 kiosk=None if self.kiosk is None else self.kiosk.session_id,
+                # Schema 29 (the kiosk plan's Task 18): what the kiosk page shows, built here, at a
+                # housekeeping pass, never in a trial; and whether this service can open a kiosk.
+                kiosk_frame=self._kiosk_frame(),
+                kiosk_host=self.identity is not None and self.panel is not None
+                and not self.demo_service,
             )
         )
+
+    def _kiosk_frame(self) -> "_link.KioskFrame | None":
+        """**The open kiosk's page** (`kiosk.Kiosk.frame`; the kiosk plan's Task 18), or `None` with
+        no kiosk open or a demo's, whose page is the console's demo screen. **A page that cannot be
+        built is said once and the last one kept** (`_page_broken`): never the end of a pass, and
+        never a pause, since the kiosk's work goes on without its page."""
+        kiosk = self.kiosk
+        if kiosk is None or self.demo_service:
+            return None
+        try:
+            built = kiosk.frame()
+        except Exception as broken:  # noqa: BLE001 -- the page's, contained; said once
+            sentence = (f"kiosk session {kiosk.session_id}'s console page could not be built "
+                        f"({_said(broken)}); trials and water go on, and the page shows what it "
+                        f"last could")
+            if self._page_broken != sentence:
+                self._page_broken = sentence
+                self._kiosk_warning(sentence)
+            return kiosk._page.frame
+        self._page_broken = None
+        return built
 
     def shutdown(self, why: str = "wlx taskd stopped with the session open") -> None:
         """The process is stopping -- Ctrl-C at `wlx taskd`'s terminal, or a fault out of
@@ -1311,6 +1344,10 @@ class Service:
                     f"a kiosk session is open ({self.kiosk.session_id}), and its manual reward "
                     f"raised {_said(broken)}: it may not have been given, and a dose charged before "
                     f"the fault is recorded as charged. Check the pump before pressing again"))
+        elif isinstance(command, (_link.EditAssignment, _link.ApproveAssignment)):
+            self._assignment_command(command)
+        elif isinstance(command, (_link.Enroll, _link.AssertAnimal, _link.EndAssertion)):
+            self._staff_command(command)
         elif self.kiosk is not None and not isinstance(command, (_link.DefineColor, _link.Judge)):
             # **A kiosk takes a command of one animal's run only naming the animal** (the kiosk
             # plan's Call 5), inside a lane command (above): sent bare, it is refused, nothing done.
@@ -1930,6 +1967,76 @@ class Service:
         return _kiosk.LaneParts(tasks=self.tasks, session=self._lane_session,
                                 preflight=self._preflight, warn=self._kiosk_warning,
                                 seed=self._seed, manual_code=manual_code)
+
+    def _assignment_command(self, command) -> None:
+        """**An animal's standing assignment proposed or approved from the kiosk page** (XC-636; the
+        kiosk plan's Task 18; the design §5.1): an edit of an animal with a lane open is the lane's,
+        judged by it and applied from its next trial when it changes its settings alone
+        (`kiosk.Kiosk.route`, `_edit`); any other edit is proposed (`assignment.propose`), for its
+        next session. An approval is `assignment.approve`'s, acknowledging the items named. **Taken
+        with or without a kiosk open**, since an animal with no approved assignment gets no lane;
+        refused with the assignment's own sentence, nothing written, while a session of one animal
+        is open, which the kiosk's assignments are not."""
+        by, animal = command.by, command.animal
+        if self.session is not None:
+            self._refuse(command.KIND, by, (
+                f"a session of one animal is open ({self.session.spec.session_id}), and a kiosk's "
+                f"assignments are changed only beside a kiosk or with nothing open; nothing was "
+                f"written"))
+            return
+        kiosk = self.kiosk
+        if (isinstance(command, _link.EditAssignment) and kiosk is not None
+                and animal in kiosk.lanes and kiosk.held is None):
+            try:
+                kiosk.route(_link.ToLane(animal=animal, command=command))
+            except _link.CommandRefused as refused:
+                self._refuse(command.KIND, by, refused.why)
+            kiosk.page_changed()
+            return
+        try:
+            if isinstance(command, _link.EditAssignment):
+                _assignment.propose(self.subjects, animal, command.fields, by, clock=self.wall_now)
+            else:
+                _assignment.approve(self.subjects, animal, command.acknowledged, by,
+                                    clock=self.wall_now)
+        except (_assignment.Refused, _assignment.Torn, OSError) as why:
+            self._refuse(command.KIND, by, f"{animal}'s assignment is not changed: {_said(why)}; "
+                                           f"nothing was written")
+        if kiosk is not None:
+            kiosk.page_changed()
+
+    def _staff_command(self, command) -> None:
+        """**A staff member's word on who is at the kiosk** (D17; XC-636; the kiosk plan's Task 18):
+        enrollment turned on or off, an animal asserted, an assertion ended, each by the kiosk's
+        identity (`identity.Asserted`), which the kiosk logs at its next boundary (`Kiosk._staff`).
+        Refused, nothing done: with no kiosk open, a kiosk held after a restart, and an identity
+        that takes no staff word."""
+        kiosk, by = self.kiosk, command.by
+        identity = None if kiosk is None else kiosk.identity
+        if kiosk is None:
+            self._refuse(command.KIND, by, f"{NO_KIOSK}; nothing was done")
+            return
+        if kiosk.held is not None:
+            self._refuse(command.KIND, by, f"kiosk session {kiosk.session_id} is held, not "
+                                           f"resumed: {kiosk.held}; nothing was done")
+            return
+        if not isinstance(identity, _identity.Asserted):
+            self._refuse(command.KIND, by, (
+                f"kiosk session {kiosk.session_id}'s identity takes no staff word on who is at the "
+                f"kiosk (it is no `identity.Asserted`); nothing was done"))
+            return
+        try:
+            if isinstance(command, _link.Enroll):
+                identity.enroll(command.on, by)
+            elif isinstance(command, _link.AssertAnimal):
+                if kiosk.group is None or not kiosk.group.may_work(command.animal):
+                    raise _identity.Refused(
+                        f"{command.animal} is not an animal this kiosk's group lets work")
+                identity.assert_(command.animal, by)
+            else:
+                identity.end(by)
+        except _identity.Refused as why:
+            self._refuse(command.KIND, by, f"{why}; nothing was done")
 
     def _kiosk_warning(self, sentence: str) -> None:
         """A kiosk's warning on the idle feed, as its open's are."""

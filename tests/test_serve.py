@@ -828,7 +828,8 @@ def test_a_quiet_stream_is_refreshed_each_keepalive_not_sent_a_comment():
     ]
     assert len(payloads) >= 10
     assert tuple(payloads[0]["frags"]) == FRAGMENT_IDS
-    assert all(p == {"frags": {}, "live": True, "age": 0.0, "judged": []} for p in payloads[1:])
+    assert all(p == {"frags": {}, "page": "console", "live": True, "age": 0.0, "judged": []}
+               for p in payloads[1:])
 
 
 def _since_last_reward(payload: dict) -> str:
@@ -6812,7 +6813,7 @@ def test_drawings_reach_the_stream_as_their_own_event_apart_from_frames():
     with _served(hub) as port, _stream(port) as response:
         events = _named_events(response)
         name, payload = next(events)
-        assert (name, sorted(payload)) == ("frame", ["age", "frags", "judged", "live"])
+        assert (name, sorted(payload)) == ("frame", ["age", "frags", "judged", "live", "page"])
         hub.offer(frame(demo=True))
         name, payload = next(events)
         assert name == "frame" and "svg" not in payload
@@ -7306,3 +7307,53 @@ def test_a_frame_event_carries_each_answer_once_per_stream():
     assert on_connect[0]["lines"] == [{
         "kind": "new", "gist": "If applied: ⚠ the discs crowd",
         "whole": "If applied: ⚠ crowded-array: the discs crowd"}]
+
+
+# --- the kiosk's page (the kiosk plan's Task 18) ---------------------------------------------------
+
+
+def test_a_lane_command_from_the_page_carries_its_person_inside():
+    """A press on one animal's row is a `lane` command: the animal, and its own command by its own
+    kind's fields, the person carried inside it as the wire's `ToLane` holds it."""
+    from wl_xcon import link as _link
+    from wl_xcon.actor import Box as _Box
+
+    sent = parse_command({"kind": "lane", "by": "jake", "animal": "ab01",
+                          "command": {"kind": "pause"}})
+    assert sent == _link.ToLane(animal="ab01", command=_link.Pause(by=_Box("jake")))
+    assert sent.by == _Box("jake")
+
+
+@pytest.mark.parametrize(
+    ("command", "said"),
+    [
+        ({"kind": "open"}, "one animal's run"),
+        ({"kind": "lane", "animal": "cd02", "command": {"kind": "pause"}}, "one animal's run"),
+        ("pause", "one animal's run"),
+        ({"kind": "pause", "trials": 3}, "takes no trials"),
+    ],
+)
+def test_a_lane_command_carries_one_animals_run_command_by_its_own_fields(command, said):
+    with pytest.raises(BadCommand, match=said):
+        parse_command({"kind": "lane", "by": "jake", "animal": "ab01", "command": command})
+
+
+def test_the_kiosks_own_commands_from_the_page_parse_to_the_wires():
+    """XC-636: enrollment, a staff assertion and its end, an assignment's edit and approval, each
+    by the wire's names, with the person the page names."""
+    from wl_xcon import link as _link
+    from wl_xcon.actor import Box as _Box
+
+    by = _Box("jake")
+    assert parse_command({"kind": "enroll", "by": "jake", "on": True}) == _link.Enroll(on=True, by=by)
+    assert parse_command({"kind": "assert_animal", "by": "jake", "animal": "ab01"}) == \
+        _link.AssertAnimal(animal="ab01", by=by)
+    assert parse_command({"kind": "end_assertion", "by": "jake"}) == _link.EndAssertion(by=by)
+    assert parse_command({"kind": "edit_assignment", "by": "jake", "animal": "ab01",
+                          "fields": {"values": {"fix_hold": 0.4}}}) == \
+        _link.EditAssignment(animal="ab01", fields={"values": {"fix_hold": 0.4}}, by=by)
+    assert parse_command({"kind": "approve_assignment", "by": "jake", "animal": "ab01",
+                          "acknowledged": ["warnings"]}) == \
+        _link.ApproveAssignment(animal="ab01", acknowledged=("warnings",), by=by)
+    with pytest.raises(BadCommand):
+        parse_command({"kind": "enroll", "by": "jake", "on": True, "animal": "ab01"})

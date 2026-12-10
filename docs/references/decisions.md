@@ -1002,6 +1002,11 @@ entry has its three lines, that every link names a file that exists, and that ev
 - **Where:** [the kiosk design §5.6](../superpowers/specs/2026-12-06-kiosk-several-animals-design.md#56-faults-restarts-and-alerts); [`wl_xcon/kiosk.py`](../../wl_xcon/kiosk.py) (`Settings.pump_retry_s`, `SETTING_FORMS`, `_Faults.check`, `Kiosk._sense`); [`tests/test_kiosk_faults.py`](../../tests/test_kiosk_faults.py).
 - **Basis:** PI decision; no published source. A pump with no reading of its own cannot say it is clear, so taking it as clear would give a session of correct trials nobody was paid for (the Task 16 review, C1); retrying after a wait costs one charged, recorded and undelivered dose per wait (its `charged` row marked `pump_raised`), where waiting for staff would stop every animal's water until someone came. The wait's minimum and step, a minute each, are engineering defaults, unmeasured.
 
+### WEL-29 — A kiosk pump retry wait above 15 minutes is warned at the open, never refused
+- **Decided:** 2026-12-10, the PI, asked in the UI on the kiosk plan's Task 16 review, where the pump retry wait's console box should warn: "Warn above 15 min". The open form's box for `pump_retry_s` says, above 900 s, that after a pump fault the animals could go that long without kiosk water; the kiosk opens with the wait as set, and its settings on the page say "above 15 min" beside it.
+- **Where:** [the kiosk design §5.8](../superpowers/specs/2026-12-06-kiosk-several-animals-design.md#58-the-console-and-wlworks); [`wl_xcon/kiosk.py`](../../wl_xcon/kiosk.py) (`PUMP_RETRY_WARN_S`, `SETTING_FORMS`); [`wl_xcon/web.py`](../../wl_xcon/web.py) (`_setting_box`, `_kiosk_now`); [`tests/test_kiosk_page.py`](../../tests/test_kiosk_page.py) (`test_a_pump_retry_wait_above_15_minutes_warns_and_still_opens`).
+- **Basis:** PI decision; no published source. The PI's rule of 2026-10-11 is warnings over refusals: the experimenter keeps free control of the wait, and the warning says what a long one costs the animals.
+
 ## Task design and psychophysics
 
 ### TSK-01 — The experimental program: mostly saccadic choice, sometimes joystick or touch, sometimes passive fixation; gaze-contingent changes; free viewing and discrete trials; working-memory delays; microstimulation; auditory stimuli and feedback; v1 is the training ladder plus a first 2D monocular recording task

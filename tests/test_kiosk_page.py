@@ -1,0 +1,734 @@
+"""**The kiosk's console page** (the kiosk plan's Task 18; the kiosk design §5.8), in a real browser
+over a real `wlx taskd` service on the simulated cage (`_cage`): each frame the service publishes
+crosses the wire's encoding into `wlx serve`'s hub, and each press on the page is parsed by `wlx
+serve` and queued into the service, which takes it at its next pass. Nothing here builds a frame by
+hand: what the page shows is what the kiosk's record says.
+
+The look is the PI's (2026-12-10): rows, one per animal; dark by default with a switch; the whole bar
+red while paused, its countdown the largest text; a red border around the page while a fault pauses
+the kiosk. `test_no_text_overlaps_or_is_cut_at_1024_1280_1440` holds every state of it, in both
+themes, to the polished-visuals rule (the PI, 2026-11-20). With `WLX_KIOSK_SHOTS` naming a folder it
+also saves the page at 1280, dark and light, paused and not, there.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+import pytest
+
+import _cage
+from _browser import browser
+from _ports import endpoints as free_endpoints
+from test_kiosk_open import FIRST, _block, _kiosk_open, _log, _service
+from test_service import _step
+from wl_xcon import assignment, identity, link, welfare
+from wl_xcon.serve import Hub, make_handler
+from wl_xcon.welfare import lab_day
+
+WAIT_S = 10.0
+TOKEN = "t0ken-for-tests"
+NAME = "Box Op"
+ENDPOINT = "tcp://127.0.0.1:5571"
+WIDTHS = (1024, 1280, 1440)
+THEMES = ("dark", "light")
+
+
+class _DeadPump(welfare.Simulated):
+    """A pump with no `fault()` reading that raises at every dose, as `test_kiosk_faults`' does: the
+    kiosk pauses for its retry wait, with a countdown."""
+
+    def deliver(self, ml: float) -> None:
+        raise _cage.PumpFault("the pump did not answer")
+
+
+class _Page:
+    """**A kiosk service, `wlx serve`'s hub and its page in a browser**: `at(s)` moves the cage's
+    clock and runs one pass, then offers the frame it published to the hub, through the wire's
+    encoding; a press on the page is parsed by `wlx serve` and handed to `dispatch`, which queues it
+    and runs one pass, as `wlx taskd` takes a command at its next."""
+
+    def __init__(self, launched, cage, service, *, theme: str = "dark", width: int = 1280) -> None:
+        self.cage, self.service = cage, service
+        self.lock = threading.Lock()
+        self.hub = Hub(steady=time.monotonic, endpoint=ENDPOINT)
+        self.offer()
+        port = int(free_endpoints(1)[0].rsplit(":", 1)[1])
+        self.server = ThreadingHTTPServer(("127.0.0.1", port), make_handler(
+            self.hub, token=TOKEN, stale_after_s=30.0, dispatch=self.dispatch))
+        self._thread = threading.Thread(target=self.server.serve_forever,
+                                        kwargs={"poll_interval": 0.05}, daemon=True)
+        self._thread.start()
+        self.url = f"http://127.0.0.1:{port}/"
+        self.context = launched.new_context(viewport={"width": width, "height": 800})
+        self.context.add_init_script(
+            f"window.localStorage.setItem('wlx-console-name', {json.dumps(NAME)});"
+            f"window.localStorage.setItem('wlx.theme', {json.dumps(theme)});")
+        self.page = self.context.new_page()
+        self.page.set_default_timeout(WAIT_S * 1000)
+        self.page.goto(self.url)
+
+    def offer(self) -> None:
+        sent = self.service.link.published[-1]
+        self.hub.offer(link.decode(link.encode(sent)))
+
+    def dispatch(self, request):
+        with self.lock:
+            _step(self.service, request)
+            self.offer()
+        return 200, {"status": "sent", "said": "sent: test"}
+
+    def at(self, seconds: float) -> None:
+        with self.lock:
+            self.cage.clock.advance(max(0.0, seconds - self.cage.clock()))
+            _step(self.service)
+            self.offer()
+
+    def until(self, expression: str, seconds: float = WAIT_S) -> None:
+        """Wait until `expression` is true in the page, asked every 50 ms. Not
+        `wait_for_function`: its polling evaluates a string with `eval`, which the page's
+        Content-Security-Policy refuses (as `test_page_browser._until` says)."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            try:
+                if self.page.evaluate(expression):
+                    return
+            except Exception:  # noqa: BLE001 -- the page is loading again (a kind changed)
+                pass
+            self.page.wait_for_timeout(50)
+        raise AssertionError(f"never true in {seconds:g} s: {expression}")
+
+    def close(self) -> None:
+        for step in (self.context.close, self.server.shutdown, self.server.server_close,
+                     self.hub.close):
+            try:
+                step()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+@pytest.fixture
+def launched():
+    with browser() as made:
+        yield made
+
+
+def _opened(tmp_path, script, animals=None, *, pump=None, drinks=None, **block):
+    cage = _cage.Cage(tmp_path, animals or [_cage.Animal("ab01", accuracy=1.0, rt_s=0.3),
+                                            _cage.Animal("cd02", accuracy=1.0, rt_s=0.3)], script,
+                      drinks or {})
+    if pump is not None:
+        cage.pump = pump
+    service = _service(cage)
+    _step(service, _kiosk_open(kiosk=_block(**block)))
+    assert service.kiosk is not None
+    return cage, service
+
+
+def _rows(cage, kind: str) -> list[dict]:
+    return [row for row in _log(cage.sessions) if row["kind"] == kind]
+
+
+def _tab(page, tab: str) -> None:
+    page.click(f'label[for="kt-{tab}"]')
+
+
+def _lines(cage, animal: str) -> list[dict]:
+    path = cage.sessions / FIRST / animal / "xcon" / "trials.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+
+# --- who is at the kiosk ---------------------------------------------------------------------------
+
+
+def test_the_page_shows_who_is_at_the_kiosk_with_confidence_and_image(tmp_path, launched):
+    """ab01 confirmed at the kiosk: the page names it, with the confidence its `seen` row in the
+    session log holds and the source, and shows the camera's frame (`Identity.frame()`, taken at a
+    housekeeping pass) as an image, the 16-by-16 frame the simulated camera gives, in the tab and in
+    the aside. Nobody before: the page says so and shows no ab01."""
+    cage, service = _opened(tmp_path, [_cage.arrive(5.0, "ab01")])
+    cage.identity.frame = lambda: identity.SYNTHETIC_FRAME
+    rig = _Page(launched, cage, service)
+    try:
+        rig.until("document.querySelector('#k-here') !== null")
+        assert rig.page.text_content("#k-here").strip() == "nobody in view"
+
+        rig.at(5.0)
+        rig.at(6.0)
+        rig.until("document.querySelector('#k-here').textContent === 'ab01'")
+
+        (seen,) = [row for row in _rows(cage, "seen") if row["animal"] == "ab01"]
+        assert rig.page.text_content("#k-conf").startswith(f"{seen['confidence']:.2f}")
+        assert "camera" in rig.page.text_content("#kp-now")
+        size = rig.page.evaluate("""() => Array.from(document.querySelectorAll('img[data-camera]'))
+            .map((img) => [img.src.slice(0, 22), img.naturalWidth, img.naturalHeight])""")
+        assert size == [["data:image/png;base64,", 16, 16]] * 2
+        assert "ab01" in rig.page.text_content("#k-aside")
+    finally:
+        rig.close()
+
+
+# --- one row per animal ---------------------------------------------------------------------------
+
+
+def test_one_row_per_animal_with_its_water_trials_task_and_state(tmp_path, launched):
+    """Two animals take turns at the kiosk, each right every trial, seven doses each; the camera
+    sees ab01 drink its first six and cd02 its seventh, and cd02 drink its own first, then nobody
+    drinking the rest of cd02's, each credited to cd02 as the earner.
+    The Animals tab has one row each, in the group's order, and each row's trials today are its own
+    trial lines on disk filed to today's lab day (none ended `animal_changed`); its water received
+    today, seen and credited to it as the earner, the session log's `attributed` rows naming it the
+    receiver; its task its assignment's and its state its lane's. The dose cd02 drank of ab01's is
+    listed as drunk by another animal."""
+    drinks = {**{dose: "ab01" for dose in range(1, 7)}, 7: "cd02", 8: "cd02",
+              **{dose: None for dose in range(9, 15)}}
+    cage, service = _opened(tmp_path, [_cage.arrive(5.0, "ab01"), _cage.leave(40.0),
+                                       _cage.arrive(45.0, "cd02"), _cage.leave(80.0)],
+                            drinks=drinks)
+    rig = _Page(launched, cage, service)
+    try:
+        for second in range(5, 90, 5):
+            rig.at(float(second))
+        today = lab_day(cage.clock.wall())
+        _tab(rig.page, "animals")
+        rig.until("document.querySelectorAll('#k-lanes .lane[data-animal]').length === 2")
+        rows = rig.page.evaluate("""() => Array.from(document.querySelectorAll('#k-lanes .lane[data-animal]'))
+            .map((row) => ({animal: row.getAttribute('data-animal'), state: row.getAttribute('data-state'),
+                            pill: row.querySelector('.pill').textContent,
+                            task: row.querySelector('.task .mono').textContent,
+                            trials: row.querySelector('.trials .n').textContent,
+                            water: row.querySelector('.wtop b').textContent,
+                            parts: Array.from(row.querySelectorAll('.wsub .mono')).map((n) => n.textContent),
+                            bars: Array.from(row.querySelectorAll('.bar.two .fill')).map((n) => parseFloat(n.style.width))}))""")
+        assert [row["animal"] for row in rows] == ["ab01", "cd02"]
+        attributed = _rows(cage, "attributed")
+        assert len(attributed) == len(drinks)
+        assert [row["earned_by"] for row in _rows(cage, "charged")] == ["ab01"] * 7 + ["cd02"] * 7
+        assert {row["basis"] for row in attributed} == {"seen_drinking", "credited_to_earner"}
+        for row in rows:
+            animal = row["animal"]
+            trials = [line for line in _lines(cage, animal)
+                      if line.get("kind", "trial") == "trial" and line["lab_day"] == today
+                      and line["outcome"] != "animal_changed"]
+            assert trials, f"{animal} ran no trial"
+            assert row["trials"] == str(len(trials))
+            mine = [item for item in attributed
+                    if item["received_by"] == animal and item["lab_day"] == today]
+            seen = sum(item["ml"] for item in mine if item["basis"] == "seen_drinking")
+            credited = sum(item["ml"] for item in mine if item["basis"] == "credited_to_earner")
+            assert seen > 0
+            assert row["water"] == f"{seen + credited:.1f}"
+            assert row["parts"][:2] == [f"{seen:.1f}", f"{credited:.1f}"]
+            floor = service.kiosk.frame().lanes[[r["animal"] for r in rows].index(animal)].floor_ml
+            assert floor and row["bars"] == [round(100 * seen / floor, 1),
+                                             round(100 * credited / floor, 1)]
+            assert (row["state"], row["pill"], row["task"]) == ("running", "running",
+                                                                 "touch_task.py")
+        shown = rig.page.text_content("#kp-animals")
+        (other,) = [row for row in attributed if row["received_by"] != row["earned_by"]]
+        assert (f"{other['earned_by']} earned dose {other['dose']}" in shown
+                and f"{other['received_by']} was seen drinking it" in shown)
+    finally:
+        rig.close()
+
+
+# --- faces and swaps ------------------------------------------------------------------------------
+
+
+def test_unknown_faces_and_swaps_are_counted_and_listed_with_frames(tmp_path, launched):
+    """cd02 confirmed during ab01's trial, then an unknown face between trials: the Faces tab counts
+    one swap and one unknown face, as the session log's rows do, and lists both, newest first, the
+    unknown face with the frame the kiosk kept for it (its row's `frame`, a file under the session's
+    `kiosk/` folder) and the swap naming both animals and the trial it ended."""
+    cage, service = _opened(tmp_path, [_cage.arrive(5.0, "ab01"), _cage.swap(5.5, "cd02"),
+                                       _cage.unknown(20.0), _cage.leave(26.0)])
+    rig = _Page(launched, cage, service)
+    try:
+        for second in (5.0, 6.0, 10.0, 15.0, 20.0, 21.0, 26.0, 27.0):
+            rig.at(second)
+        (swap,) = _rows(cage, "swap")
+        (unknown,) = _rows(cage, "unknown_face")
+        assert unknown["frame"] and (cage.sessions / FIRST / "kiosk" / unknown["frame"]).exists()
+        _tab(rig.page, "faces")
+        rig.until("document.querySelectorAll('#k-facelist [data-face]').length === 2")
+        counts = rig.page.evaluate("""() => Object.fromEntries(Array.from(
+            document.querySelectorAll('#k-counts [data-count]')).map((n) => [n.getAttribute('data-count'), n.textContent]))""")
+        assert (counts["unknown"], counts["swaps"]) == ("1", "1")
+        cards = rig.page.evaluate("""() => Array.from(document.querySelectorAll('#k-facelist [data-face]'))
+            .map((card) => [card.getAttribute('data-face'), card.textContent])""")
+        assert [kind for kind, _ in cards] == ["unknown_face", "swap"]
+        assert unknown["frame"] in cards[0][1]
+        assert "cd02 was confirmed during ab01's trial" in cards[1][1]
+        assert str(swap["index"]) in cards[1][1]
+    finally:
+        rig.close()
+
+
+# --- assignments ----------------------------------------------------------------------------------
+
+
+def test_an_assignment_is_edited_approved_and_its_history_shown(tmp_path, launched):
+    """cd02 has no lane. On the Assignments tab staff propose a setting for it: its file holds a new
+    version, unapproved, and the page says *to approve*; ticking the run's warnings and approving it
+    there approves that version by the person named on the page, acknowledging what was ticked; the
+    history shows each change newest first, as the file holds them, with who made it."""
+    cage, service = _opened(tmp_path, [])
+    was = assignment.load(cage.subjects, "cd02")
+    rig = _Page(launched, cage, service)
+    try:
+        _tab(rig.page, "assign")
+        panel = '[data-assignment="cd02"]'
+        rig.until(f"document.querySelector('{panel}') !== null")
+        rig.page.fill(f'[data-edit="cd02"] [data-f="name"]', "fix_hold")
+        rig.page.fill(f'[data-edit="cd02"] [data-f="value"]', "0.4")
+        rig.page.click(f'[data-edit="cd02"] [data-k="edit"]')
+        rig.until(f"document.querySelector('{panel} .top .ast').textContent === 'v{was.version + 1} · to approve'")
+        proposed = assignment.load(cage.subjects, "cd02")
+        assert (proposed.version, proposed.approved, proposed.values) == (
+            was.version + 1, False, {**was.values, "fix_hold": 0.4})
+
+        rig.page.check(f'{panel} [data-item="warnings"]')
+        rig.page.click(f'{panel} [data-k="approve"]')
+        rig.until(f"document.querySelector('{panel} .top .ast').textContent === 'v{was.version + 1} · approved'")
+        approved = assignment.load(cage.subjects, "cd02")
+        assert approved.approved and approved.acknowledged == ("warnings",)
+        assert str(approved.approved_by).startswith(NAME)
+
+        history = assignment.history(cage.subjects, "cd02")
+        shown = rig.page.evaluate(f"""() => Array.from(document.querySelectorAll('{panel} .hist .hrow:not(.hd)'))
+            .map((row) => row.textContent)""")
+        assert len(shown) == len(history)
+        assert "approved, acknowledging warnings" in shown[0] and NAME in shown[0]
+        assert "fix_hold" in shown[1] and "0.4" in shown[1] and NAME in shown[1]
+    finally:
+        rig.close()
+
+
+# --- one animal's lane ----------------------------------------------------------------------------
+
+
+def test_pause_and_stop_act_on_one_animal(tmp_path, launched):
+    """Both animals have lanes. *pause* on ab01's row pauses ab01's lane alone, with a `lane_paused`
+    row naming ab01 and the person; *stop* on cd02's asks first, and once confirmed stops cd02's lane
+    alone. ab01 stays paused, and each row says who."""
+    cage, service = _opened(tmp_path, [_cage.arrive(5.0, "ab01"), _cage.swap(15.0, "cd02"),
+                                       _cage.leave(20.0)])
+    rig = _Page(launched, cage, service)
+    try:
+        for second in (5.0, 10.0, 15.0, 20.0, 22.0):
+            rig.at(second)
+        assert set(service.kiosk.lanes) == {"ab01", "cd02"}
+        _tab(rig.page, "animals")
+        rig.page.click('[data-lane="ab01"][data-act="pause"]')
+        rig.until("document.querySelector('.lane[data-animal=\"ab01\"]').getAttribute('data-state') === 'paused'")
+        lanes = service.kiosk.lanes
+        assert (lanes["ab01"].state, lanes["cd02"].state) == ("paused", "running")
+        (paused,) = _rows(cage, "lane_paused")
+        assert paused["animal"] == "ab01" and paused["by"]["name"] == NAME
+        assert NAME in rig.page.text_content('.lane[data-animal="ab01"] .by')
+
+        rig.page.click('[data-lane="cd02"][data-act="stop"]')
+        assert rig.page.is_visible("#k-confirm")
+        assert lanes["cd02"].state == "running", "a stop waits for its confirmation"
+        rig.page.click("#k-confirm-yes")
+        rig.until("document.querySelector('.lane[data-animal=\"cd02\"]').getAttribute('data-state') === 'stopped'")
+        assert (lanes["ab01"].state, lanes["cd02"].state) == ("paused", "stopped")
+        (stopped,) = _rows(cage, "lane_stopped")
+        assert stopped["animal"] == "cd02" and stopped["by"]["name"] == NAME
+    finally:
+        rig.close()
+
+
+# --- the open -------------------------------------------------------------------------------------
+
+
+def _open_page(tmp_path, launched, **kwargs):
+    cage = _cage.Cage(tmp_path, [_cage.Animal("ab01"), _cage.Animal("cd02")], [])
+    service = _service(cage)
+    _step(service)
+    rig = _Page(launched, cage, service, **kwargs)
+    rig.until("document.querySelector('#k-open') !== null")
+    return cage, service, rig
+
+
+def _fill_open(page) -> None:
+    page.fill("#ko-cage", _cage.CAGE)
+    page.fill("#ko-group", _cage.GROUP)
+    page.fill("#ko-enrolled", "ab01 cd02")
+    page.check("#ko-accept")
+
+
+def test_the_roster_is_set_at_the_start_empty_by_default(tmp_path, launched):
+    """A service with a camera and a panel and no kiosk open shows the kiosk's open form, its roster
+    empty. Opened as it stands, the kiosk lets any enrolled face work: its `opened` row's roster is
+    empty, and the page that loads in its place says who may work is any face in the group. Each
+    setting's box starts at the kiosk's own start, the manual reward three doses."""
+    cage, service, rig = _open_page(tmp_path, launched)
+    try:
+        page = rig.page
+        assert page.input_value("#ko-roster") == ""
+        assert page.input_value('[data-open="manual_doses"]') == "3"
+        assert page.input_value('[data-open="pump_retry_s"]') == "600"
+        assert page.input_value('[data-open="threshold"]') == "0.9"
+        _fill_open(page)
+        page.click("#ko-open")
+        rig.until("document.body.getAttribute('data-page') === 'kiosk'")
+        (opened,) = _rows(cage, "opened")
+        assert opened["roster"] == [] and opened["enrolled"] == ["ab01", "cd02"]
+        assert opened["settings"]["manual_doses"] == 3 and opened["settings"]["finger_mm"] is None
+        assert service.kiosk.group.roster == frozenset()
+        assert page.text_content("[data-roster]") == f"any face in {_cage.GROUP}"
+    finally:
+        rig.close()
+
+
+def test_a_roster_named_at_the_start_lets_only_its_animals_work(tmp_path, launched):
+    """The roster box names ab01: the kiosk opens with ab01 alone on its roster, and the page says
+    so."""
+    cage, service, rig = _open_page(tmp_path, launched)
+    try:
+        _fill_open(rig.page)
+        rig.page.fill("#ko-roster", "ab01")
+        rig.page.click("#ko-open")
+        rig.until("document.body.getAttribute('data-page') === 'kiosk'")
+        (opened,) = _rows(cage, "opened")
+        assert opened["roster"] == ["ab01"]
+        assert rig.page.text_content("[data-roster]") == "ab01"
+    finally:
+        rig.close()
+
+
+def test_the_finger_width_box_says_its_start_is_an_unmeasured_placeholder(tmp_path, launched):
+    """The finger width's box starts blank and says its 15 mm start (`touch.FINGER_MM`) is a
+    placeholder no one measured, that the lab should measure its animals' fingertip contact width on
+    the panel and set it, and that it feeds only the dot-under-finger warning (TSK-84)."""
+    cage, service, rig = _open_page(tmp_path, launched)
+    try:
+        box = '[data-setting="finger_mm"]'
+        said = " ".join(rig.page.text_content(f"{box} [data-help]").split())
+        for words in ("15 mm", "touch.FINGER_MM", "placeholder", "no one measured",
+                      "should measure its animals' fingertip contact width on the panel",
+                      "feeds only the dot-under-finger warning (TSK-84)"):
+            assert words in said, words
+        assert rig.page.input_value(f"{box} input") == ""
+        assert "placeholder, not measured" in rig.page.text_content(f"{box} [data-say]")
+    finally:
+        rig.close()
+
+
+def test_a_pump_retry_wait_above_15_minutes_warns_and_still_opens(tmp_path, launched):
+    """The PI, 2026-12-10, "Warn above 15 min": a pump retry wait of 16 minutes is warned on its box,
+    saying the animals could go that long without kiosk water after a pump fault, never refused: the
+    kiosk opens with it. 15 minutes exactly is not warned."""
+    cage, service, rig = _open_page(tmp_path, launched)
+    try:
+        box = '[data-setting="pump_retry_s"]'
+        rig.page.fill(f"{box} input", "900")
+        assert rig.page.text_content(f"{box} [data-say]") == ""
+        rig.page.fill(f"{box} input", "960")
+        said = rig.page.text_content(f"{box} [data-say]")
+        assert "above 15 min" in said and "without kiosk water" in said
+        assert "warn" in rig.page.get_attribute(f"{box} [data-say]", "class")
+        _fill_open(rig.page)
+        rig.page.click("#ko-open")
+        rig.until("document.body.getAttribute('data-page') === 'kiosk'")
+        assert service.kiosk.settings.pump_retry_s == 960.0
+    finally:
+        rig.close()
+
+
+# --- the warnings list ----------------------------------------------------------------------------
+
+
+def test_each_lanes_run_warnings_are_in_the_warnings_list_dot_under_finger_among_them(tmp_path,
+                                                                                       launched):
+    """A finger as wide as 500 mm, so every held dot is under it: each lane's run accepts its warnings
+    at its start, `dot-under-finger` among them. The Warnings tab lists every warning each lane's
+    `warnings.jsonl` holds, named by its animal, in plain words."""
+    cage, service = _opened(tmp_path, [_cage.arrive(5.0, "ab01"), _cage.leave(10.0),
+                                       _cage.arrive(15.0, "cd02")], finger_mm=500.0)
+    rig = _Page(launched, cage, service)
+    try:
+        for second in (5.0, 10.0, 15.0, 16.0):
+            rig.at(second)
+        expected = set()
+        for animal in ("ab01", "cd02"):
+            path = cage.sessions / FIRST / animal / "xcon" / "warnings.jsonl"
+            rows = [json.loads(line) for line in path.read_text().splitlines()]
+            assert "dot-under-finger" in [row["code"] for row in rows]
+            expected |= {(animal, row["code"], " ".join(row["detail"].split())) for row in rows}
+        _tab(rig.page, "warn")
+        shown = rig.page.evaluate("""() => Array.from(document.querySelectorAll('#k-warnlist [data-warning]'))
+            .map((row) => [row.getAttribute('data-animal'), row.getAttribute('data-warning'),
+                           row.lastElementChild.textContent])""")
+        assert {(a, c, " ".join(d.split())) for a, c, d in shown} == expected
+        dots = [row for row in shown if row[1] == "dot-under-finger"]
+        assert {row[0] for row in dots} == {"ab01", "cd02"}
+        assert all("mm across on the panel" in row[2] for row in dots)
+    finally:
+        rig.close()
+
+
+# --- a file behind --------------------------------------------------------------------------------
+
+
+def test_a_file_behind_shows_in_its_band_and_on_its_row_until_it_is_written(tmp_path, launched,
+                                                                            monkeypatch):
+    """XC-662: the disk refuses ab01's `trials.jsonl` from the start. While it does, the page shows a
+    *file behind* band naming ab01 and the file, and ab01's row says so, however many rows it
+    refuses, one band; cd02's row says nothing. Once the disk takes it (its `fault_cleared`), both
+    are gone."""
+    from test_kiosk_lane_record import _disk
+    from wl_xcon import record
+
+    cage, service = _opened(tmp_path, [_cage.arrive(1.0, "ab01"), _cage.swap(30.0, "cd02")])
+    switch = _disk(monkeypatch, tmp_path, "ab01", (record.TRIALS,))
+    rig = _Page(launched, cage, service)
+    try:
+        for second in range(2, 40, 2):
+            rig.at(float(second))
+        assert service.kiosk.lanes["ab01"].count >= 3
+        rig.until("document.querySelectorAll('[data-behind]').length === 1")
+        band = rig.page.text_content('[data-behind="ab01"]')
+        assert "file behind · ab01" in band and record.TRIALS in band
+        _tab(rig.page, "animals")
+        assert rig.page.text_content('.lane[data-animal="ab01"] .behind') == (
+            f"file behind · {record.TRIALS}")
+        assert rig.page.query_selector('.lane[data-animal="cd02"] .behind') is None
+
+        switch["on"] = False
+        for second in range(40, 50, 2):
+            rig.at(float(second))
+        assert [row for row in _rows(cage, "fault_cleared") if row.get("animal") == "ab01"]
+        rig.until("document.querySelectorAll('[data-behind]').length === 0")
+        assert rig.page.query_selector('.lane[data-animal="ab01"] .behind') is None
+    finally:
+        rig.close()
+
+
+# --- polish ---------------------------------------------------------------------------------------
+
+#: The check, in the page (the mock-ups' `check.py`): every visible text run is measured by its own
+#: line boxes; a run cut by its box or an ancestor that clips, off the window, over another run or
+#: over a control, a dot or a bar is a problem; so is a page that scrolls sideways, and text below
+#: 4.5:1 (3:1 large) against the first opaque ground behind it.
+CHECK = r"""
+() => {
+  const problems = [];
+  const vis = el => {
+    for (let n = el; n && n.nodeType === 1; n = n.parentElement) {
+      const s = getComputedStyle(n);
+      if (s.display === 'none' || s.visibility === 'hidden' || n.hidden) return false;
+    }
+    return true;
+  };
+  const name = el => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
+    (typeof el.className === 'string' && el.className.trim() ? '.' + el.className.trim().split(/\s+/).join('.') : '');
+  const texts = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+    if (!t.textContent.trim()) continue;
+    const el = t.parentElement;
+    if (!el || el.closest('script,style,svg') || !vis(el)) continue;
+    const r = document.createRange(); r.selectNodeContents(t);
+    const rects = [...r.getClientRects()].filter(q => q.width > 0.5 && q.height > 0.5);
+    texts.push({node: t, el, rects, label: t.textContent.trim().slice(0, 40)});
+  }
+  for (const el of document.querySelectorAll('input:not([type=checkbox]):not([type=radio]),select')) {
+    if (!vis(el)) continue;
+    texts.push({node: null, el, rects: [el.getBoundingClientRect()], label: name(el)});
+  }
+  const hit = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
+                        Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
+  const seen = new Set();
+  for (const t of texts) {
+    let el = t.el;
+    while (el && getComputedStyle(el).display === 'inline') el = el.parentElement;
+    if (!el || seen.has(el)) continue; seen.add(el);
+    if (el.scrollWidth > el.clientWidth + 1) problems.push(`cut across: ${name(el)} "${t.label}"`);
+    const s = getComputedStyle(el);
+    if (s.overflowY !== 'visible' && el.scrollHeight > el.clientHeight + 1 && !['auto', 'scroll'].includes(s.overflowY))
+      problems.push(`cut down: ${name(el)} "${t.label}"`);
+  }
+  for (const t of texts) {
+    for (const q of t.rects) {
+      if (q.left < -0.5 || q.right > window.innerWidth + 0.5) problems.push(`off the window: "${t.label}"`);
+      for (let a = t.el.parentElement; a && a !== document.body; a = a.parentElement) {
+        const s = getComputedStyle(a);
+        if (s.overflowX === 'visible' && s.overflowY === 'visible') continue;
+        if (['auto', 'scroll'].includes(s.overflowY) && s.overflowX !== 'hidden') continue;
+        const b = a.getBoundingClientRect();
+        if (q.left < b.left - 1 || q.right > b.right + 1 || q.top < b.top - 1 || q.bottom > b.bottom + 1)
+          problems.push(`clipped by ${name(a)}: "${t.label}"`);
+      }
+    }
+  }
+  for (let i = 0; i < texts.length; i++) for (let j = i + 1; j < texts.length; j++) {
+    const A = texts[i], B = texts[j];
+    if (A.el.contains(B.el) && !A.node) continue;
+    for (const a of A.rects) for (const b of B.rects) if (hit(a, b)) problems.push(`text over text: "${A.label}" / "${B.label}"`);
+  }
+  const boxes = [...document.querySelectorAll('button,.btn,.pill,.bar,.cam,img,.st,i.sw,input,select,.ct,.xbtn')].filter(vis);
+  for (const t of texts) for (const box of boxes) {
+    if (box.contains(t.el) || t.el.contains(box) || (t.node && box.contains(t.node))) continue;
+    const b = box.getBoundingClientRect();
+    for (const q of t.rects) if (hit(q, b)) problems.push(`text over ${name(box)}: "${t.label}"`);
+  }
+  const rgb = c => { const m = c.match(/rgba?\(([^)]+)\)/); if (!m) return null; const v = m[1].split(/[ ,\/]+/).filter(Boolean).map(Number); return {r: v[0], g: v[1], b: v[2], a: v.length > 3 ? v[3] : 1}; };
+  const lum = c => { const f = x => { x /= 255; return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); };
+  const ratio = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  const ground = el => { for (let n = el; n; n = n.parentElement) { const c = rgb(getComputedStyle(n).backgroundColor); if (c && c.a >= 0.99) return c; if (c && c.a > 0.01) return {translucent: true}; } return rgb(getComputedStyle(document.documentElement).backgroundColor) || {r: 255, g: 255, b: 255, a: 1}; };
+  for (const t of texts) {
+    if (!t.node) continue;
+    const s = getComputedStyle(t.el), fg = rgb(s.color), bg = ground(t.el);
+    if (!fg || t.el.closest('button:disabled,.btn:disabled')) continue;
+    if (bg.translucent || fg.a < 0.99) { problems.push(`translucent color or ground: "${t.label}"`); continue; }
+    const px = parseFloat(s.fontSize), bold = parseInt(s.fontWeight) >= 700;
+    const need = (px >= 24 || (bold && px >= 18.66)) ? 3 : 4.5, got = ratio(fg, bg);
+    if (got < need) problems.push(`contrast ${got.toFixed(2)} < ${need}: "${t.label}" (${s.color} on rgb(${bg.r}, ${bg.g}, ${bg.b}))`);
+  }
+  if (document.documentElement.scrollWidth > window.innerWidth + 1)
+    problems.push(`page wider than the window: ${document.documentElement.scrollWidth} > ${window.innerWidth}`);
+  return [...new Set(problems)];
+}
+"""
+TABS = ("now", "animals", "faces", "assign", "warn")
+
+
+def _problems(page, where: str) -> list[str]:
+    page.evaluate("document.fonts.ready")
+    found = [f"{where}: {problem}" for problem in page.evaluate(CHECK)]
+    if not page.evaluate("document.head.firstElementChild.outerHTML.toLowerCase()"
+                         ".startsWith('<meta charset=\"utf-8\"')"):
+        found.append(f"{where}: <meta charset=\"utf-8\"> is not the head's first element")
+    return found
+
+
+#: **What the red border would cover**: any visible text or control within 5 px of the window's
+#: sides, and any in the bar that stays put (the sticky top bar, the confirm bar) within 5 px of its
+#: top or bottom, at the top of the page and scrolled down 300 px, where the sticky bar holds. The
+#: page's own content scrolls past the top and bottom edges, as past any window's.
+UNDER_BORDER = r"""
+() => {
+  const found = [], edge = 5;
+  const look = () => {
+    for (const el of document.querySelectorAll('body *')) {
+      if (el.closest('#k-state,script,style') || el.offsetParent === null) continue;
+      const own = Array.from(el.childNodes).some((c) => c.nodeType === 3 && c.textContent.trim());
+      if (!own && !el.matches('button,input,select,.pill')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1 || r.bottom < 0 || r.top > window.innerHeight) continue;
+      const held = el.closest('.topbar,.confirm');
+      if (r.left < edge || r.right > window.innerWidth - edge
+          || (held && (r.top < edge || r.bottom > window.innerHeight - edge)))
+        found.push(`under the red border at scroll ${window.scrollY}: ${el.tagName} "${el.textContent.trim().slice(0, 30)}"`);
+    }
+  };
+  window.scrollTo(0, 0); look();
+  window.scrollTo(0, 300); look();
+  window.scrollTo(0, 0);
+  return [...new Set(found)];
+}
+"""
+
+
+def _under_border(page, where: str) -> list[str]:
+    return [f"{where}: {problem}" for problem in page.evaluate(UNDER_BORDER)]
+
+
+def _busy(tmp_path, *, paused: bool):
+    """A kiosk with both animals' lanes, an unknown face, a swap, a proposal waiting and run
+    warnings; paused for its pump's retry wait when `paused`."""
+    cage, service = _opened(tmp_path, [_cage.arrive(5.0, "ab01"), _cage.swap(5.5, "cd02"),
+                                       _cage.unknown(20.0), _cage.arrive(26.0, "ab01")],
+                            finger_mm=500.0, pump=_DeadPump() if paused else None)
+    return cage, service
+
+
+def test_no_text_overlaps_or_is_cut_at_1024_1280_1440(tmp_path, launched):
+    """**Polished visuals** (the PI, 2026-11-20): the open form, and a busy kiosk on each of its tabs,
+    running and paused for its pump with the red bar, its countdown and the red border, in both
+    themes at 1024, 1280 and 1440 px wide: no text over text or over a control, none cut, clipped or
+    off the window, no sideways scroll, every run of text at 4.5:1 or more against its ground, UTF-8
+    declared first. And the page takes the theme kept, dark to start."""
+    shots = os.environ.get("WLX_KIOSK_SHOTS")
+    found: list[str] = []
+    states = []
+    cage, service = _busy(tmp_path / "running", paused=False)
+    states.append(("running", cage, service))
+    cage, service = _busy(tmp_path / "paused", paused=True)
+    states.append(("paused", cage, service))
+    for _, cage, service in states:
+        _step(service, link.EditAssignment(animal="cd02", fields={"values": {"fix_hold": 0.4}},
+                                           by=_cage.STAFF))
+        for second in (5.0, 6.0, 10.0, 20.0, 21.0, 26.0, 27.0, 30.0):
+            cage.clock.advance(max(0.0, second - cage.clock()))
+            _step(service)
+    assert states[1][2].kiosk.paused_for is not None, "the dead pump paused the kiosk"
+    assert states[0][2].kiosk.paused_for is None
+    open_dir = tmp_path / "open"
+    open_dir.mkdir()
+    open_cage = _cage.Cage(open_dir, [_cage.Animal("ab01"), _cage.Animal("cd02")], [])
+    open_service = _service(open_cage)
+    _step(open_service)
+    for theme in THEMES:
+        for width in WIDTHS:
+            rig = _Page(launched, open_cage, open_service, theme=theme, width=width)
+            try:
+                rig.until("document.querySelector('#k-open') !== null")
+                assert rig.page.evaluate("document.documentElement.getAttribute('data-theme')") == theme
+                rig.page.fill('[data-setting="pump_retry_s"] input', "960")
+                found += _problems(rig.page, f"open {theme} {width}")
+                if shots and width == 1280:
+                    Path(shots).mkdir(parents=True, exist_ok=True)
+                    rig.page.screenshot(path=str(Path(shots) / f"kiosk-open-{theme}-1280.png"),
+                                        full_page=True)
+            finally:
+                rig.close()
+            for state, cage, service in states:
+                rig = _Page(launched, cage, service, theme=theme, width=width)
+                try:
+                    rig.until("document.querySelector('#k-lanes') !== null")
+                    faulted = rig.page.evaluate("document.body.classList.contains('faulted')")
+                    assert faulted == (state == "paused")
+                    # The red border around the whole page while a fault pauses the kiosk, and
+                    # none otherwise.
+                    border = rig.page.evaluate("""() => { const s = getComputedStyle(document.body, '::after');
+                        return [s.content, s.display, s.position, s.borderTopWidth, s.borderTopColor,
+                                s.borderLeftWidth, s.inset]; }""")
+                    if state == "paused":
+                        assert border[1:] == ["block", "fixed", "5px", "rgb(179, 38, 30)", "5px",
+                                              "0px"], border
+                    else:
+                        assert border[0] in ("none", "normal"), border
+                    if state == "paused":
+                        # The bar solid #B3261E, its countdown 24 px and no text larger.
+                        bar = rig.page.evaluate("""() => {
+                            const bar = document.querySelector('.topbar');
+                            const big = document.querySelector('.resume b');
+                            const larger = Array.from(document.querySelectorAll('body *'))
+                              .filter((n) => n.offsetParent !== null && !n.closest('svg') && n.childNodes.length
+                                && Array.from(n.childNodes).some((c) => c.nodeType === 3 && c.textContent.trim())
+                                && parseFloat(getComputedStyle(n).fontSize) > 24)
+                              .map((n) => n.tagName + ' ' + n.textContent.trim().slice(0, 30));
+                            return [bar.className, getComputedStyle(bar).backgroundColor,
+                                    big ? getComputedStyle(big).fontSize : null, big ? big.textContent : null, larger]; }""")
+                        assert "paused" in bar[0].split() and bar[1] == "rgb(179, 38, 30)", bar
+                        assert bar[2] == "24px" and bar[4] == [], bar
+                    for tab in TABS:
+                        _tab(rig.page, tab)
+                        found += _problems(rig.page, f"{state} {theme} {width} {tab}")
+                        if state == "paused":
+                            found += _under_border(rig.page, f"{state} {theme} {width} {tab}")
+                        if shots and width == 1280 and tab == "animals":
+                            Path(shots).mkdir(parents=True, exist_ok=True)
+                            rig.page.screenshot(path=str(Path(shots) / f"kiosk-{state}-{theme}-1280.png"),
+                                                full_page=True)
+                finally:
+                    rig.close()
+    assert not found, "\n".join(found)

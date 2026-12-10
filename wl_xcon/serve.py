@@ -788,6 +788,9 @@ _SHAPES = {
     "open": frozenset({
         "session_id", "animal", "deployment", "view", "session_kind", "departure",
         "delivered_today", "answer", "amend_to", "amend_reason", "accepted", "demo",
+        # The kiosk plan's Task 18: a kiosk's open, its block decoded by the wire's own rule
+        # (`link._kiosk`).
+        "kiosk",
     }),
     # The block of the plan a run starts at: the pop-out search build's Task 6.
     "check": frozenset({"task", "values", "plan", "start_block"}),
@@ -830,6 +833,14 @@ _SHAPES = {
     # `cid`.
     "apply_many": frozenset({"changes"}),
     "withdraw": frozenset(),
+    # The kiosk page (the kiosk plan's Task 18): a command for one animal's lane, its own command by
+    # its own kind's fields (its `_SHAPES`), and the kiosk's own (XC-636), by the wire's names.
+    "lane": frozenset({"animal", "command"}),
+    "enroll": frozenset({"on"}),
+    "assert_animal": frozenset({"animal"}),
+    "end_assertion": frozenset(),
+    "edit_assignment": frozenset({"animal", "fields"}),
+    "approve_assignment": frozenset({"animal", "acknowledged"}),
 }
 #: **The kinds one change of an `apply_many` may be**, each by the fields its own command takes
 #: (`_SHAPES`), its `kind` among them, and never a `by` or a `cid`: the act's are the command's.
@@ -851,7 +862,10 @@ _SERVICE_KINDS = frozenset({"open", "check", "start", "end", "resume_session"})
 #: (`link._word`).
 _WIRE_KINDS = _SERVICE_KINDS | {"clear", "drum", "training", "hand_back", "range", "revert",
                                 "next_block", "back_block", "decline", "form", "color", "choice",
-                                "define_color", "shaping", "apply_many", "withdraw"}
+                                "define_color", "shaping", "apply_many", "withdraw",
+                                # The kiosk page's (the kiosk plan's Task 18; XC-636).
+                                "enroll", "assert_animal", "end_assertion", "edit_assignment",
+                                "approve_assignment"}
 
 
 def _finite(value: int | float) -> bool:
@@ -1080,6 +1094,22 @@ def parse_command(data: object, actor: Member | None = None):
             if taken is not None and set(change) - taken:
                 raise BadCommand(f"a {change['kind']} change in an apply_many takes no "
                                  f"{', '.join(sorted(set(change) - taken))}")
+    if kind == "lane":
+        # **One animal's lane, its command by its own kind's fields** (the kiosk plan's Task 18):
+        # the person is the lane command's, carried inside, as the wire's `ToLane` holds it.
+        inner = data.get("command")
+        named = inner.get("kind") if isinstance(inner, dict) else None
+        if not isinstance(named, str) or named not in _link.LANE_KINDS or named not in _SHAPES:
+            raise BadCommand("a lane command carries a command for one animal's run, by its kind")
+        stray = set(inner) - {"kind"} - _SHAPES[named] - ({"cid"} if named in _link.CID_KINDS
+                                                          else set())
+        if stray:
+            raise BadCommand(f"a {named} command takes no {', '.join(sorted(stray))}")
+        try:
+            return _link._command_from({"kind": "lane", "animal": data.get("animal"),
+                                        "command": {**inner, "by": actors.to_map(by)}})
+        except _link.CommandRefused as refused:
+            raise BadCommand(refused.why) from refused
     if kind in _WIRE_KINDS:
         try:
             return _link._command_from({**data, "by": actors.to_map(by)})
@@ -2295,6 +2325,14 @@ def make_handler(
                 streams_max=self._max_streams,
             )
             nonce = secrets.token_urlsafe(16)
+            if _web.page_kind(latest) != "console":
+                # **The kiosk's page** (the kiosk plan's Task 18): while a kiosk is open in the
+                # service, or on a service that can open one with none open.
+                body = _web.kiosk_page(_web.kiosk_fragments(latest, view), latest, view,
+                                       nonce=nonce, stale_after_s=self._stale_after_s)
+                self._write(200, body.encode("utf-8"), "text/html; charset=utf-8",
+                            (("Content-Security-Policy", _csp(nonce)),))
+                return
             body = _web.page(
                 _web.fragments(latest, view),
                 stale_after_s=self._stale_after_s,
@@ -2424,7 +2462,11 @@ def make_handler(
                 https_page=self._https_page,
                 streams_max=self._max_streams,
             )
-            parts = _web.fragments(latest, view)
+            # **Which page the frame is for** (`web.page_kind`; the kiosk plan's Task 18): a page of
+            # another kind loads again when told, so a kiosk's opening or ending moves every page.
+            kind = _web.page_kind(latest)
+            parts = (_web.fragments(latest, view) if kind == "console"
+                     else _web.kiosk_fragments(latest, view))
             changed = {key: html for key, html in parts.items() if sent.get(key) != html}
             sent.update(changed)
             answered = {} if answered is None else answered
@@ -2438,6 +2480,7 @@ def make_handler(
                 event(
                     {
                         "frags": changed,
+                        "page": kind,
                         "live": _health.expects_frames(latest),
                         "age": view.frame_age_s,
                         "judged": [_web.judged_words(answer) for answer in judged],
@@ -2739,6 +2782,12 @@ class Server:
                 _link.StartRun,
                 _link.EndSession,
                 _link.ResumeSession,
+                # The kiosk's own (XC-636; the kiosk plan's Task 18), `wlx taskd`'s alone.
+                _link.Enroll,
+                _link.AssertAnimal,
+                _link.EndAssertion,
+                _link.EditAssignment,
+                _link.ApproveAssignment,
             ),
         ):
             return self._commands.submit(_delivered(request, SERVICE_SENT))
