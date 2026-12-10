@@ -1752,11 +1752,14 @@ def test_the_popout_declares_the_companion_designs_sections(task):
     (Task 10)."""
     from wl_xcon.task import BETWEEN_SECTION, EVERY_TASKS, OTHER, TRAINING_SECTION, section_of
 
-    # The task's own; every task's own two (the screen between trials, DISP-35) sit in Stimuli.
+    # The task's own; every task's own two of the screen between trials (DISP-35) sit in Stimuli,
+    # and the settle before FIXATION_ACQUIRED (EYE-31) in Timing, by its unit, beside the times.
     assert {param.name: section_of(param) for param in task.params
             if param.name not in EVERY_TASKS} == SECTIONS
-    assert {section_of(param) for param in task.params if param.name in EVERY_TASKS} == {
-        BETWEEN_SECTION}
+    assert {param.name: section_of(param) for param in task.params
+            if param.name in EVERY_TASKS} == {
+        "between_trials": BETWEEN_SECTION, "between_trials_gray": BETWEEN_SECTION,
+        "fixation_settle": "Timing"}
     assert OTHER not in {section_of(param) for param in task.params}
     times = {name for name, section in SECTIONS.items() if section == "Timing"}
     assert list(dict.fromkeys(SECTIONS.values()))[:4] == [
