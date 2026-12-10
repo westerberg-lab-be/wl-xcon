@@ -20,7 +20,7 @@ import _cage
 from test_kiosk_binding import _jump, _kiosk, _lanes, _starts
 from test_kiosk_controls import _lines
 from test_kiosk_lanes import _rows
-from test_kiosk_open import FIRST
+from test_kiosk_open import FIRST, _block, _kiosk_open, _service
 from test_kiosk_restart import _restarted
 from test_service import BY, _step
 from wl_xcon import identity, kiosk, link, shm, welfare
@@ -474,7 +474,7 @@ def test_a_pump_that_fails_every_dose_costs_one_recorded_dose_per_wait(tmp_path)
     assert [row["source"] for row in faults] == ["pump"] * 3
     assert all("pump retry wait of 10 minutes is over" in row["why"] for row in faults)
     assert all("reads clear" not in row["why"] for row in faults + cleared)
-    assert all(row["retry_at"] == pytest.approx(row["at"] + wait) for row in faults)
+    assert all(row["retry_at"] == pytest.approx(row["at"] + wait, abs=1e-6) for row in faults)
     # Staff are warned each time the pump fails, never once for all three.
     assert _warned(service, "the pump faulted") == [row["why"] for row in faults]
     assert all(len(row["why"]) <= link.NOTE_LIMIT for row in faults)
@@ -617,3 +617,86 @@ def test_a_press_while_the_reservoir_reads_empty_is_given_and_warned(tmp_path):
     (said,) = _warned(service, "while the reservoir reads empty")
     assert said.startswith(f"a manual reward in kiosk session {FIRST} was given (dose 1")
     assert "may have got less" in said
+
+
+def test_a_restored_retry_instant_is_never_more_than_one_wait_away(tmp_path):
+    """The re-review's R2: a pump fault row whose `retry_at` lies further off than one wait -- as a
+    clock set back between the stopped process and the next would leave it -- is held to one wait
+    from the restart, so the pause cannot outlast the console's wait."""
+    cage, service, lane = _dead_pump(tmp_path)
+    _until_paused(service, cage, 20.0)
+    path = cage.sessions / FIRST / "kiosk" / "session.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    for row in rows:
+        if row.get("kind") == "fault" and row.get("source") == "pump":
+            row["retry_at"] = row["at"] + 10 * service.kiosk.settings.pump_retry_s
+    path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    again, _ = _restarted(cage, touches={"ab01": "target", "cd02": "target"})
+    assert again.kiosk._pump_retry_at == pytest.approx(
+        again.kiosk._restarted_at + again.kiosk.settings.pump_retry_s, abs=1e-6)
+
+
+# --- the wait set at the kiosk's open (the PI's approval of Service._open, 2026-12-10) ---------------
+
+
+def test_a_console_set_retry_wait_reaches_a_kiosk_opened_through_the_service(tmp_path):
+    """**The path**: a real kiosk's open -- no demo -- carrying a two-minute pump retry wait, through
+    the wire (`link._encode_command`, `link._decode_command`) and `Service._open`, opens a kiosk
+    whose settings hold it and whose `opened` row records it; and a pump with no reading that fails
+    ab01's first dose keeps the kiosk paused for two minutes, not ten: no trial a second before
+    they are over, the next dose asked of the pump just after."""
+    import msgpack
+
+    sent = _kiosk_open(kiosk=_block(pump_retry_s=120.0))
+    payload = link._encode_command(sent)
+    assert msgpack.unpackb(payload, raw=False)["kiosk"]["pump_retry_s"] == 120.0
+    received = link._decode_command(payload)
+    assert received.kiosk.pump_retry_s == 120.0
+
+    cage = _cage_with(tmp_path, None)
+    cage.pump = _NoReading()
+    service = _service(cage)
+    _step(service, received)
+    assert service.kiosk is not None and service.kiosk.settings.pump_retry_s == 120.0
+    opened = json.loads((cage.sessions / service.kiosk.session_id / "kiosk" / "session.jsonl")
+                        .read_text().splitlines()[0])
+    assert opened["settings"]["pump_retry_s"] == 120.0
+
+    _lanes(service, cage, "ab01")
+    _jump(cage, 5.0)
+    _until_paused(service, cage, 20.0)
+    (fault,) = _rows(cage, "fault")
+    assert fault["retry_at"] == pytest.approx(fault["at"] + 120.0, abs=1e-6)
+    assert "pump retry wait of 2 minutes is over" in fault["why"]
+    # The pass that resumes also runs the next trial, whose dose tests the dead pump again.
+    faulted = cage.clock() - (cage.clock.wall() - fault["at"])
+    _jump(cage, faulted + 119.0)
+    _step(service)
+    assert service.kiosk.paused_for is not None
+    assert _rows(cage, "fault_cleared") == [] and cage.pump.asked == 1
+    _jump(cage, faulted + 120.01)
+    _passes_until(service, cage, faulted + 125.0)
+    assert len(_rows(cage, "fault_cleared")) == 1 and cage.pump.asked == 2
+
+
+def test_an_open_that_sends_no_retry_wait_gets_ten_minutes(tmp_path):
+    """An open whose kiosk block has no `pump_retry_s`, or `None`, gets the PI's ten minutes, and a
+    wait below the console's minute is refused at the wire, naming the setting."""
+    import msgpack
+
+    bare = msgpack.unpackb(link._encode_command(_kiosk_open()), raw=False)
+    del bare["kiosk"]["pump_retry_s"]
+    received = link._decode_command(msgpack.packb(bare))
+    assert received.kiosk.pump_retry_s == link.PUMP_RETRY_S == kiosk.Settings().pump_retry_s
+    bare["kiosk"]["pump_retry_s"] = None
+    assert link._decode_command(msgpack.packb(bare)).kiosk.pump_retry_s == 600.0
+
+    cage = _cage_with(tmp_path, None)
+    service = _service(cage)
+    _step(service, received)
+    assert service.kiosk is not None and service.kiosk.settings.pump_retry_s == 600.0
+
+    bare["kiosk"]["pump_retry_s"] = 30.0
+    with pytest.raises(link.CommandRefused, match="pump_retry_s"):
+        link._decode_command(msgpack.packb(bare))

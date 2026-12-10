@@ -388,7 +388,7 @@ class Settings:
     heartbeat_timeout_s: float = 1.0
     manual_doses: int = 3
     finger_mm: float | None = None
-    pump_retry_s: float = 600.0
+    pump_retry_s: float = _link.PUMP_RETRY_S
 
     def __post_init__(self) -> None:
         if not _number(self.threshold) or not 0.0 < self.threshold <= 1.0:
@@ -3111,6 +3111,10 @@ class Kiosk:
             self._wired[level] += 1
         self._restarts_here = 1 + sum(1 for row in rows if row.get("kind") == "restarted")
         self.paused_for = next(iter(self._paused.values()), None)
+        if self._pump_retry_at is not None:
+            # **Never longer than one wait from now** (the Task 16 re-review, R2): the instant was
+            # the stopped process's, and a clock set back between the two would stretch the pause.
+            self._pump_retry_at = min(self._pump_retry_at, at + self.settings.pump_retry_s)
         stopped_at = at if last_at is None else last_at
         self._resumed = {animal: (state, restarts + 1, stopped_at if began is None else began)
                          for animal, (state, restarts, began) in lanes.items()}

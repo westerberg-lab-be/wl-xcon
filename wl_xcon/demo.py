@@ -536,7 +536,7 @@ class _Demo:
                 cage=KIOSK_CAGE, group=KIOSK_GROUP, enrolled=tuple(animals), roster=(),
                 threshold=settings.threshold, grace_s=settings.grace_s, frames=settings.frames,
                 frame_bytes=settings.frame_bytes, manual_doses=settings.manual_doses,
-                finger_mm=settings.finger_mm),
+                finger_mm=settings.finger_mm, pump_retry_s=settings.pump_retry_s),
         ), "open", lambda f: isinstance(f, _link.Idle) and f.kiosk == self.session_id,
             "frame of the kiosk opened")
         print(f"wlx demo: demo kiosk {self.session_id} opened for {', '.join(animals)}, as "

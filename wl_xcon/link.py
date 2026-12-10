@@ -3165,6 +3165,11 @@ class ManualReward:
     by: Actor
 
 
+#: **The pump retry wait an open that sends none takes** (`KioskOpen.pump_retry_s`), in seconds:
+#: `kiosk.Settings.pump_retry_s`'s default, the PI's ten minutes (2026-12-10).
+PUMP_RETRY_S = 600.0
+
+
 @dataclass(frozen=True, slots=True)
 class KioskOpen:
     """**A kiosk session's open** (the kiosk design §5.2, §5.8; its plan's Task 7), the block an
@@ -3182,7 +3187,11 @@ class KioskOpen:
     records that none was sent (the Task 13b review's concern 3); a real
     kiosk's open passes it on (`service.Service._open`; the PI, 2026-12-07, asked in the UI:
     "Approve (Recommended)"), as a demo kiosk's does. It feeds only the `dot-under-finger`
-    warning."""
+    warning. And **how long a pump that failed a dose and cannot say it is clear keeps the kiosk
+    paused before the next dose tries it**, `pump_retry_s` (`kiosk.Settings.pump_retry_s`, its form
+    `kiosk.SETTING_FORMS`; the PI, 2026-12-10, "Retry after a set time", and his approval of
+    `service.Service._open` passing it the same day, "Approve"): ten minutes where an open sends
+    none (`PUMP_RETRY_S`)."""
 
     cage: str
     group: str
@@ -3194,6 +3203,7 @@ class KioskOpen:
     frame_bytes: int
     manual_doses: int
     finger_mm: float | None = None
+    pump_retry_s: float = PUMP_RETRY_S
 
 
 @dataclass(frozen=True, slots=True)
@@ -3928,6 +3938,7 @@ def _encode_command(command: Command) -> bytes:
                 "frames": command.kiosk.frames, "frame_bytes": command.kiosk.frame_bytes,
                 "manual_doses": command.kiosk.manual_doses,
                 "finger_mm": command.kiosk.finger_mm,
+                "pump_retry_s": command.kiosk.pump_retry_s,
             },
         }
     elif isinstance(command, (CheckRun, StartRun)):
@@ -4775,7 +4786,8 @@ def _kiosk(data: object, by: Actor) -> KioskOpen:
     """**A kiosk open's block, every field checked** (`KioskOpen`): the cage and the group as text;
     the enrolled animals, at least one, and the roster, each animal ID once and the roster's all
     enrolled; and the settings by `kiosk.Settings`' own rule. Refused otherwise, naming the field.
-    `finger_mm` absent or `None` is none sent, the kiosk's placeholder (`KioskOpen`'s docstring)."""
+    `finger_mm` absent or `None` is none sent, the kiosk's placeholder (`KioskOpen`'s docstring);
+    `pump_retry_s` absent or `None`, the default wait (`PUMP_RETRY_S`)."""
     if not isinstance(data, dict):
         raise CommandRefused("open", by, f"a kiosk block is a map of its cage, group, animals and "
                                          f"settings, and {_quoted(data)} is not one, so it is "
@@ -4806,17 +4818,20 @@ def _kiosk(data: object, by: Actor) -> KioskOpen:
     from wl_xcon.kiosk import Settings
 
     finger = data.get("finger_mm")
+    retry = data.get("pump_retry_s")
+    retry = PUMP_RETRY_S if retry is None else retry
     try:
         Settings(threshold=data.get("threshold"), grace_s=data.get("grace_s"),
                  frames=data.get("frames"), frame_bytes=data.get("frame_bytes"),
-                 manual_doses=data.get("manual_doses"), finger_mm=finger)
+                 manual_doses=data.get("manual_doses"), finger_mm=finger, pump_retry_s=retry)
     except ValueError as refused:
         raise CommandRefused("open", by, f"{refused}, so it is refused") from None
     return KioskOpen(cage=data["cage"], group=data["group"], enrolled=lists["enrolled"],
                      roster=lists["roster"], threshold=float(data["threshold"]),
                      grace_s=float(data["grace_s"]), frames=data["frames"],
                      frame_bytes=data["frame_bytes"], manual_doses=data["manual_doses"],
-                     finger_mm=None if finger is None else float(finger))
+                     finger_mm=None if finger is None else float(finger),
+                     pump_retry_s=float(retry))
 
 
 #: **The highest count a draft may carry** (`Judge.seq`): 2**53, the largest whole number a page's

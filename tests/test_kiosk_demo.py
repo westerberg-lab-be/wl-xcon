@@ -135,9 +135,9 @@ def _kiosk(tmp_path, box=None):
     return service, page, root
 
 
-def _open(service, page) -> None:
+def _open(service, page, **block) -> None:
     """The demo kiosk opened as `wlx demo --kiosk` opens it: every warning its idle frame lists for
-    a training session accepted."""
+    a training session accepted; its kiosk block's settings as `block` overrides them."""
     service.publish()
     idle = page.published[-1]
     accepted = tuple((row.code, row.detail) for row in idle.warnings
@@ -146,8 +146,9 @@ def _open(service, page) -> None:
         by=BY, session_id=DEMO, animal="", deployment="cage_side", view="direct",
         session_kind="training", departure="", delivered_today=None, answer=None, amend_to=None,
         amend_reason="", accepted=accepted, demo=True,
-        kiosk=KioskOpen(cage="demo", group="demo", enrolled=ANIMALS, roster=(), threshold=0.9,
-                        grace_s=2.0, frames=200, frame_bytes=64 * 2**20, manual_doses=3)))
+        kiosk=KioskOpen(**{**dict(cage="demo", group="demo", enrolled=ANIMALS, roster=(),
+                                  threshold=0.9, grace_s=2.0, frames=200,
+                                  frame_bytes=64 * 2**20, manual_doses=3), **block})))
     service.step()
     assert service.kiosk is not None and service.kiosk.session_id == DEMO, service.refusals
 
@@ -203,6 +204,17 @@ def test_a_demo_kiosk_runs_two_animals_by_key(tmp_path):
     seen = [row["animal"] for row in rows if row["kind"] == "seen" and row["seen"] == "confirmed"]
     assert seen == list(ANIMALS)
     assert sorted(path.name for path in (root / DEMO).iterdir()) == ["ab01", "cd02", "kiosk"]
+
+
+def test_a_demo_kiosk_takes_the_pump_retry_wait_its_open_sends(tmp_path):
+    """A demo kiosk's open carrying a two-minute pump retry wait (`Service._open_demo_kiosk`)
+    opens a kiosk whose settings hold it; one sending none gets the PI's ten minutes."""
+    service, page, _ = _kiosk(tmp_path / "set")
+    _open(service, page, pump_retry_s=120.0)
+    assert service.kiosk.settings.pump_retry_s == 120.0
+    service, page, _ = _kiosk(tmp_path / "unset")
+    _open(service, page)
+    assert service.kiosk.settings.pump_retry_s == 600.0
 
 
 @pytest.mark.parametrize("where", ["dot", "target"])
