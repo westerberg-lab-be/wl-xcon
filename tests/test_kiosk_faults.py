@@ -11,6 +11,7 @@ the fault runs from 8 s to 9 s."""
 
 from __future__ import annotations
 
+import json
 import tracemalloc
 
 import pytest
@@ -22,7 +23,7 @@ from test_kiosk_lanes import _rows
 from test_kiosk_open import FIRST
 from test_kiosk_restart import _restarted
 from test_service import BY, _step
-from wl_xcon import identity, kiosk, link, shm
+from wl_xcon import identity, kiosk, link, shm, welfare
 from wl_xcon.run import Interrupted
 from wl_xcon.task import Outcome
 
@@ -55,6 +56,11 @@ def _passes_until(service, cage, seconds: float) -> list[str | None]:
         _step(service)
         paused.append(service.kiosk.paused_for)
     return paused
+
+
+def _rows_of(lane) -> list[dict]:
+    path = lane.session.directory / "trials.jsonl"
+    return [json.loads(line) for line in path.read_text().splitlines()]
 
 
 def _warned(service, said: str) -> list[str]:
@@ -156,6 +162,10 @@ def test_the_kiosk_resumes_by_itself_when_the_fault_clears(tmp_path, source):
     assert len(_starts(lane)) > started and len(cage.pump.delivered) > paid
     after = [line for line in _lines(lane)[1:]]
     assert after and {line["outcome"] for line in after} == {"correct"}
+    # The gap before ab01's next trial says when the pause began and when it ended (M5).
+    gaps = [row for row in _rows_of(lane) if row.get("kind") == "gap" and row["faults"]]
+    (fault,) = gaps[0]["faults"]
+    assert fault["why"] == _rows(cage, "fault")[0]["why"] and fault["until"] == cleared["at"]
 
 
 def test_a_fault_shows_the_between_trials_look(tmp_path):
@@ -269,6 +279,12 @@ def test_a_pause_left_open_by_a_restart_is_cleared_once_not_written_again(tmp_pa
 
     assert again.kiosk.held is None
     assert again.kiosk.paused_for == service.kiosk.paused_for
+    # The restart says first what it is paused for, never that it resumes (the review's I2).
+    (said,) = [control.said for control in again.controls
+               if control.kind == "warning" and "restarted" in control.said]
+    assert said.startswith(f"kiosk session {FIRST} restarted still paused, since the reservoir "
+                           f"reads empty: no trial starts, so no animal gets water"), said
+    assert "resumes" not in said and len(said) <= link.NOTE_LIMIT
     _passes_until(again, cage, AT + FOR - 0.1)
     assert len(_rows(cage, "fault")) == 1 and _rows(cage, "fault_cleared") == []
     _passes_until(again, cage, AT + FOR + 1.0)
@@ -390,3 +406,214 @@ def test_a_manual_reward_while_identity_is_gone_is_given_and_attributed_once_it_
     assert service.kiosk.ledger.pending() == ()
     (attributed,) = _rows(cage, "attributed")
     assert (attributed["dose"], attributed["received_by"]) == (1, "cd02")
+
+
+# --- a pump that cannot say it is clear (the PI, 2026-12-10: "Retry after a set time") ---------------
+
+
+class _NoReading(welfare.Simulated):
+    """A pump with no `fault()` reading, as every pump the kiosk has today: it raises at every dose
+    while `dead`, giving nothing, and gives as `welfare.Simulated` does once it is not."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.dead = True
+        self.asked = 0
+
+    def deliver(self, ml: float) -> None:
+        self.asked += 1
+        if self.dead:
+            raise _cage.PumpFault("the pump did not answer")
+        super().deliver(ml)
+
+
+def _dead_pump(tmp_path):
+    cage = _cage_with(tmp_path, None)
+    cage.pump = _NoReading()
+    service = _kiosk(cage)
+    (lane,) = _lanes(service, cage, "ab01")
+    assert not service.kiosk._faulting.reads_pump
+    _jump(cage, 5.0)
+    return cage, service, lane
+
+
+def _until_paused(service, cage, limit: float) -> None:
+    """Passes, at least one, until the kiosk is paused."""
+    _step(service)
+    while service.kiosk.paused_for is None:
+        assert cage.clock() < limit, "the kiosk never paused"
+        _step(service)
+
+
+def test_a_pump_that_fails_every_dose_costs_one_recorded_dose_per_wait(tmp_path):
+    """A pump with no reading raises at every dose. ab01's first right trial's dose is charged and
+    recorded as the pump's (`pump_raised`), the kiosk pauses, and it stays paused -- no trial, no
+    dose -- for the whole console wait (`pump_retry_s`, ten minutes); then it resumes, the next
+    trial's dose tests the pump, fails, and the kiosk pauses again. Three waits: exactly three doses
+    asked of the pump, three charged and none given, a `fault` and a `fault_cleared` row and a
+    warning each, every one saying the kiosk waits for the retry, never that the pump reads clear."""
+    cage, service, lane = _dead_pump(tmp_path)
+    wait = service.kiosk.settings.pump_retry_s
+    assert wait == 600.0
+
+    for retry in range(3):
+        _until_paused(service, cage, 5.0 + (retry + 1) * (wait + 10))
+        assert cage.pump.asked == retry + 1
+        started = len(_starts(lane))
+        _jump(cage, cage.clock() + wait - 1.0)
+        for _ in range(20):
+            _step(service)
+        assert service.kiosk.paused_for is not None and len(_starts(lane)) == started
+        assert cage.pump.asked == retry + 1
+        _jump(cage, cage.clock() + 1.0)
+
+    charged = _rows(cage, "charged")
+    assert len(charged) == 3 and all(row["pump_raised"] is True for row in charged)
+    assert cage.pump.delivered == []
+    faults, cleared = _rows(cage, "fault"), _rows(cage, "fault_cleared")
+    assert [row["source"] for row in faults] == ["pump"] * 3
+    assert all("pump retry wait of 10 minutes is over" in row["why"] for row in faults)
+    assert all("reads clear" not in row["why"] for row in faults + cleared)
+    assert all(row["retry_at"] == pytest.approx(row["at"] + wait) for row in faults)
+    # Staff are warned each time the pump fails, never once for all three.
+    assert _warned(service, "the pump faulted") == [row["why"] for row in faults]
+    assert all(len(row["why"]) <= link.NOTE_LIMIT for row in faults)
+    assert len(cleared) == 2 and all(row["why"].startswith(
+        "the pump retry wait of 10 minutes is over, and the next dose tests the pump: kiosk "
+        "session") for row in cleared)
+
+
+def test_a_pump_that_recovers_is_given_doses_again_after_the_wait(tmp_path):
+    """The pump with no reading fails ab01's first dose and is mended during the wait. When the wait
+    is over the kiosk resumes by itself, the next dose tests the pump and is given, and trials run
+    on, each paid, with no second pause."""
+    cage, service, lane = _dead_pump(tmp_path)
+    _until_paused(service, cage, 20.0)
+    cage.pump.dead = False
+    _jump(cage, cage.clock() + service.kiosk.settings.pump_retry_s + 0.01)
+
+    _passes_until(service, cage, cage.clock() + 3.0)
+
+    assert service.kiosk.paused_for is None
+    assert len(cage.pump.delivered) >= 2
+    assert len(_rows(cage, "fault")) == 1 and len(_rows(cage, "fault_cleared")) == 1
+    (undelivered,) = [row for row in _rows(cage, "charged") if row.get("pump_raised")]
+    assert undelivered["dose"] == 1
+
+
+def test_the_pump_retry_wait_is_a_console_setting_with_a_floor():
+    """`pump_retry_s` is a console setting: a label, a unit, a minimum and a step, ten minutes to
+    start (the PI's), refused below its minimum."""
+    form = kiosk.SETTING_FORMS["pump_retry_s"]
+    assert (form.label, form.unit, form.minimum, form.step) == ("Pump retry wait", "s", 60.0, 60.0)
+    assert kiosk.Settings().pump_retry_s == 600.0
+    assert kiosk.Settings(pump_retry_s=120.0).pump_retry_s == 120.0
+    for bad in (59.0, 0, -1.0, None, True, float("nan")):
+        with pytest.raises(ValueError, match="pump_retry_s"):
+            kiosk.Settings(pump_retry_s=bad)
+
+
+def test_a_pump_retry_wait_goes_on_across_a_restart(tmp_path):
+    """The pump with no reading fails a dose and wlx taskd stops two minutes into the wait. Started
+    again, the kiosk is still paused for the pump, says so first, and resumes when the wait that
+    began before the stop is over, not a whole wait after the restart."""
+    cage, service, lane = _dead_pump(tmp_path)
+    _until_paused(service, cage, 20.0)
+    (fault,) = _rows(cage, "fault")
+    _jump(cage, cage.clock() + 120.0)
+    pump = cage.pump
+
+    again, _ = _restarted(cage, touches={"ab01": "target", "cd02": "target"})
+    assert again.kiosk.paused_for is not None and again.kiosk._pump_retry_at == fault["retry_at"]
+    (said,) = [control.said for control in again.controls
+               if control.kind == "warning" and "restarted" in control.said]
+    assert said.startswith(f"kiosk session {FIRST} restarted still paused, since the pump faulted")
+    pump.dead = False
+    _jump(cage, cage.clock() + 600.0 - 120.0 + 0.01)
+    _step(again)
+    assert again.kiosk.paused_for is None
+
+
+# --- identity whose reading raises while it says it is alive (the review's I1) --------------------
+
+
+def test_identity_whose_reading_raises_while_alive_is_one_pause_until_a_reading_succeeds(tmp_path):
+    """From 8 s to 9 s identity's reading raises while its `alive()` still answers. That is one
+    pause, said once: `paused_for` set throughout, no trial, no second row or warning at the
+    boundaries after; at 9 s a reading succeeds, one `fault_cleared` row, and trials run on."""
+    cage = _cage_with(tmp_path, None)
+    camera = cage.identity
+    read = camera.latest
+
+    def latest():
+        if AT <= cage.clock() < AT + FOR:
+            raise identity.IdentityAbsent("the stream's frame could not be decoded")
+        return read()
+
+    camera.latest = latest
+    service = _kiosk(cage)
+    (lane,) = _lanes(service, cage, "ab01")
+    _jump(cage, 5.0)
+    _passes_until(service, cage, AT)
+    paused = _passes_until(service, cage, AT + FOR - 0.05)
+    started = len(_starts(lane))
+
+    why = service.kiosk.paused_for
+    assert why is not None and why.startswith("identity stopped answering (IdentityAbsent: "), why
+    assert set(paused[1:]) == {why} and len(paused) > 10
+    (fault,) = _rows(cage, "fault")
+    assert fault["source"] == "identity" and _rows(cage, "fault_cleared") == []
+    assert _warned(service, "identity stopped answering") == [why]
+
+    _passes_until(service, cage, AT + FOR + 2.0)
+
+    assert service.kiosk.paused_for is None and len(_starts(lane)) > started
+    assert [row["source"] for row in _rows(cage, "fault_cleared")] == ["identity"]
+
+
+# --- a manual press during a pause (the review's M1) ------------------------------------------------
+
+
+def _pressing(tmp_path, **spells):
+    """cd02 at the spout from 1 s; ab01's per-trial reward limit 2 doses, cd02's 5; a press gives 4
+    doses; the cage faulted as `spells` say; both lanes open."""
+    from test_kiosk_lanes import _bounds
+    from test_kiosk_open import _block, _kiosk_open, _service
+
+    cage = _cage.Cage(tmp_path, [_cage.Animal("ab01"), _cage.Animal("cd02")],
+                      [_cage.arrive(1.0, "cd02")], **spells)
+    service = _service(cage)
+    _step(service, _kiosk_open(kiosk=_block(manual_doses=4)))
+    _bounds(cage, "ab01", '"reward_correct": Ceiling(value=1, maximum=2, unit="doses")')
+    _bounds(cage, "cd02", '"reward_correct": Ceiling(value=1, maximum=5, unit="doses")')
+    _lanes(service, cage, "ab01", "cd02")
+    _jump(cage, 2.5)
+    _step(service)
+    return cage, service
+
+
+def test_a_press_while_the_camera_is_stopped_is_capped_as_for_nobody_seen(tmp_path):
+    """The camera stops at 2 s holding the reading it stopped on, cd02 at the spout. A press of 4
+    doses is not capped by cd02's limit (5), from a reading that may be stale, but as for nobody
+    seen, by the smallest among the lanes, ab01's 2: refused, nothing given."""
+    cage, service = _pressing(tmp_path, camera_off=[_cage.off(2.0, 5.0)])
+    assert service.kiosk.paused_for.startswith("the camera stopped")
+
+    with pytest.raises(kiosk.ManualRefused, match="past ab01's per-trial reward limit of 2"):
+        service.kiosk.manual_reward(BY)
+
+    assert cage.pump.delivered == [] and _rows(cage, "manual_reward") == []
+
+
+def test_a_press_while_the_reservoir_reads_empty_is_given_and_warned(tmp_path):
+    """The reservoir reads empty from 2 s. A press is staff's to give, and is given, capped by cd02
+    at the spout; staff are warned the animal may have got less than was charged."""
+    cage, service = _pressing(tmp_path, reservoir_empty=[_cage.off(2.0, 5.0)])
+    assert service.kiosk.paused_for.startswith("the reservoir reads empty")
+
+    assert service.kiosk.manual_reward(BY) == pytest.approx(4 * _cage.ML_PER_DOSE)
+    _step(service)
+
+    (said,) = _warned(service, "while the reservoir reads empty")
+    assert said.startswith(f"a manual reward in kiosk session {FIRST} was given (dose 1")
+    assert "may have got less" in said

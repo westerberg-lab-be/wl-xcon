@@ -1365,6 +1365,12 @@ def went_on(task: Task, last) -> _WentOn | None:
                     row)
                    for n, row in enumerate(last.changes)
                    if isinstance(row.get("trial_number"), int)]
+    # **A move is keyed by the run's index it came ahead of, unmapped** (the Task 16 review, M3):
+    # where a line is missing from the run's middle, or the run ended before the trial a move and a
+    # change were both made ahead of, the move sorts by that index while the change goes before the
+    # next line or after the last, so the two may be taken in another order than they were made. A
+    # rig run whose refused write ends it leaves no line missing, and a lane's moves come between
+    # its own trials; mapping moves as changes are is the fix if a record ever shows one.
     events += [((row["trial_index"], 0, float(row.get("at") or 0.0), len(last.changes) + n), "move",
                 row)
                for n, row in enumerate(last.controls)

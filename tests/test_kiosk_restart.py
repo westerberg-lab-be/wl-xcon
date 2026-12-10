@@ -1087,8 +1087,13 @@ def test_a_manual_press_whose_pump_jams_is_contained_and_refused(tmp_path):
     (why,) = [why for why in _refused(frame) if "manual reward raised" in why]
     assert "Jammed: the pump stalled" in why and "Check the pump" in why
     assert any("manual reward raised Jammed" in control.said for control in service.controls)
-    (fault,) = [row for row in _rows(cage, "fault") if "Jammed" in row["why"]]
+    (fault,) = [row for row in _rows(cage, "fault")
+                if "Jammed" in row["why"] and "source" not in row]
     assert "manual reward" in fault["why"]
+    # And it is a pump fault, as a trial's is (the Task 16 review; the PI, 2026-12-10): this pump
+    # has a reading, which says it is clear, so the pause opens and clears at the next boundary.
+    assert [row["source"] for row in _rows(cage, "fault") if "source" in row] == ["pump"]
+    assert [row.get("pump_raised") for row in _rows(cage, "charged")] == [True]
     (charged,) = _rows(cage, "charged")
     assert (charged["dose"], charged["earned_by"], charged["doses"]) == (1, None, 3)
     (press,) = _rows(cage, "manual_reward")

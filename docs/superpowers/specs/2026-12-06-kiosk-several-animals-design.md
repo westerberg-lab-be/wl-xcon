@@ -248,17 +248,20 @@ All reset at the lab day's boundary (local lab time). No limit acts on them: the
 How it is built (the plan's Task 16, `kiosk._Faults`):
 - **Where each fault is read.** Every source is read at every boundary, and in every frame of a trial by the trial's watch. The watch ends the trial on the first frame a fault shows, before the frame is drawn or a guard is judged, so the reward it would have earned is never asked.
 - **What counts as a fault.**
-  - Identity is faulted when its `alive()` or its reading raises (`identity.Absent`).
+  - Identity is faulted when its `alive()` or its reading raises (`identity.Absent`). The pause holds until a reading succeeds.
   - The camera and the touch panel are faulted when their `alive()` is false.
   - The pump is faulted when it raises giving a charged dose, or when a pump that has a `fault()` reading says so. The bridge's witness line is to be that reading.
+  - **A pump that cannot say it is clear is retried after a set wait** (the PI, 2026-12-10, asked in the UI: "Retry after a set time"; decisions WEL-28). A pause opened by a pump that raised, where the pump has no `fault()` reading, holds for the console's wait, `pump_retry_s`: ten minutes to start, at least a minute. Then trials resume and the next dose tests the pump. If it fails again, the kiosk pauses again and staff are warned again. A dead pump so costs one charged, recorded and undelivered dose per wait. A pump that has a `fault()` reading resumes when that reading says it is clear. The wait goes on across a restart.
   - The reservoir is faulted when the service's reading of it says empty. No rig reads one yet (XC-389), so until one is given this fault is never read.
 - **Rows.** Each pause is a `fault` row, and its end a `fault_cleared` row. Each is named by the source's own system actor (`System("camera")` and so on), and carries `source` and `pauses: true`. They never carry `animal` or `file`, which an animal's own record's fault rows carry. Each is also a console warning. The sentence starts with what stopped and why, and fits the console's limit whole.
-- **A pump that raises giving a trial's charged dose pauses the kiosk.** It no longer stops that animal's lane, since the pump is every lane's. The dose stays charged (§5.5), and the trial keeps the outcome its reward was for.
-- **Staff can still act during a pause.**
-  - A manual reward is still given.
+- **A pump that raises giving a charged dose pauses the kiosk**, a trial's or a manual press's. It no longer stops that animal's lane, since the pump is every lane's. The dose stays charged (§5.5), its `charged` row marked `pump_raised: true` so a reconciliation can tell it from water given, and the trial keeps the outcome its reward was for.
+- **Staff can still act during a pause.** These are the builder's calls, not rulings.
+  - A manual reward is still given. While identity is gone or the camera is stopped, it is capped as for nobody seen. While the reservoir reads empty, staff are warned the animal may have got less.
   - While identity is gone, who drank a dose is not asked until it answers again.
   - A lane a person paused stays paused after the kiosk resumes.
-- **A restart keeps an open pause.** The pause stays open across the restart, and the first boundary clears it or keeps it, writing no second `fault` row.
+- **A restart keeps an open pause.** The pause stays open across the restart, and the first boundary clears it or keeps it, writing no second `fault` row. The restart's console warning says first what the kiosk is paused for.
+- **An End during a pause** leaves its `fault` row with no `fault_cleared`: the `closed` row ends it.
+- **Each lane's gap rows** list each pause with when it began (`at`) and, once it cleared, when it ended (`until`).
 
 **Restarts.** A kiosk session open with no close row is found at restart. It resumes:
 - with the same session number, through the existing resume path, which asks the sync box;

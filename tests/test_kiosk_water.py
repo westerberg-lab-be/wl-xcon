@@ -561,6 +561,9 @@ def test_a_trial_dose_the_pump_failed_on_keeps_its_charged_row(tmp_path):
     (charged,) = _log(service, "charged")
     assert (charged["dose"], charged["earned_by"], charged["ml"], charged["doses"],
             charged["lab_day"]) == (1, "ab01", ML, 1, day)
+    # Charged and counted, but marked as the pump's: never water a reconciliation takes as given.
+    assert charged["pump_raised"] is True
+    assert [row.get("pump_raised") for row in _doses(service, "ab01")] == [True, None]
     assert [(row["kind"], row["dose"], row["ml"]) for row in _doses(service, "ab01")] == [
         ("charged", 1, ML), ("attributed", 1, ML)]
     _whole(service, day, ["ab01"])
