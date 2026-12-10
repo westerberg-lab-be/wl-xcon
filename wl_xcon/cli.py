@@ -15,7 +15,7 @@ import sys
 import threading
 import time
 import unicodedata
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from datetime import date
 from pathlib import Path
 
@@ -24,6 +24,7 @@ from wl_xcon import animals as _names
 from wl_xcon import hostclock as _hostclock
 from wl_xcon import link as _link
 from wl_xcon import marks as _marks
+from wl_xcon import trialstream as _trialstream
 from wl_xcon import warnlist
 from wl_xcon.marks import TIME_FORMATS as _TIME_FORMATS
 from wl_xcon.marks import clock_or_now as _clock_or_now
@@ -76,6 +77,209 @@ def _require_file(path: Path | None, name: str) -> None:
             pass
     except OSError as why:
         raise SystemExit(f"refused: {name} {shown} cannot be read: {why.strerror}") from why
+
+
+# --- The trial stream (wl-xonline's plan, Task 3) ------------------------------------------------
+
+#: `--trial-stream-hwm`'s default: lines ZeroMQ holds for one reader that falls behind before it
+#: drops newer ones. A choice, unmeasured.
+TRIAL_STREAM_HWM = 1000
+
+#: What `--trial-stream` exposes and to whom (the plan's Call 7, as the PI's "Require a key" and
+#: the separate-keys ruling of 2026-12-06 replace its "no authentication"), said in both commands'
+#: help.
+TRIAL_STREAM_HELP = (
+    "publish each trial's record line, exactly as trials.jsonl holds it, on a PUB socket of its "
+    "own bound at ENDPOINT, tcp:// only: the rig's own address on the lab network, as "
+    "tcp://RIG_LAB_ADDRESS:5590, which binds that interface alone; the rig's firewall should let "
+    "only the live-analysis PC (wl-xonline) reach the port. Off by default. Read-only: it carries every trial's line, with the animal, the "
+    "outcome and the fluid given, and takes nothing back. Only the readers listed in the rig's "
+    "key file (--trial-stream-key, required with it) can read it: any other host that reaches "
+    "the port, a reader removed from the list among them, gets nothing. It opens no command "
+    "socket, and a remote stream never makes --link remote: --link stays loopback unless "
+    "--link-allow-remote"
+)
+TRIAL_STREAM_KEY_HELP = (
+    "the rig's key file for --trial-stream, made by `wlx trial-stream-key rig PATH`: the stream's "
+    "keypair and the readers it lets in, each added by `wlx trial-stream-key reader`. Read once, "
+    "before anything binds, and never printed; a reader is revoked by deleting its line from the "
+    "file and starting this command again. Refused inside a git checkout"
+)
+TRIAL_STREAM_HWM_HELP = (
+    "lines held for one --trial-stream reader that falls behind before newer ones are dropped, "
+    "never waited for (ZeroMQ's send high-water mark), and on each side of the stream's own "
+    "in-process hand-off to its relay, 1 or more; "
+    f"{TRIAL_STREAM_HWM} (default, a choice, unmeasured)"
+)
+
+
+def _trial_stream_flags(parser) -> None:
+    """`--trial-stream`, `--trial-stream-key` and `--trial-stream-hwm`, alike on `wlx run` and
+    `wlx taskd`. Each defaults to `None`, so `_trial_stream_key` can refuse a key or a high-water
+    mark given with no stream."""
+    parser.add_argument("--trial-stream", default=None, metavar="ENDPOINT",
+                        help=TRIAL_STREAM_HELP)
+    parser.add_argument("--trial-stream-key", type=Path, default=None, metavar="PATH",
+                        help=TRIAL_STREAM_KEY_HELP)
+    parser.add_argument("--trial-stream-hwm", type=int, default=None, metavar="N",
+                        help=TRIAL_STREAM_HWM_HELP)
+
+
+def _trial_stream_key(args, link_endpoints) -> "_trialstream.RigKey | None":
+    """**The trial stream's flags, refused where they make no sense, and the rig's key read**,
+    before anything binds: `None` without `--trial-stream`. Refused (each a sentence, a file named
+    by its path and never its contents): `--trial-stream-key` or `--trial-stream-hwm` with no
+    stream; an endpoint that is not `tcp://`; one that is also one of `--link`'s (`link_endpoints`;
+    a port 0 is never the same port twice, so it is no clash); a high-water mark below 1; no key
+    file; and a key file `trialstream.read_rig_key` refuses."""
+    endpoint = getattr(args, "trial_stream", None)
+    key_file = getattr(args, "trial_stream_key", None)
+    hwm = getattr(args, "trial_stream_hwm", None)
+    if endpoint is None:
+        given = [flag for flag, value in (("--trial-stream-key", key_file),
+                                          ("--trial-stream-hwm", hwm)) if value is not None]
+        if given:
+            raise SystemExit(
+                f"refused: {' and '.join(given)} {'is' if len(given) == 1 else 'are'} "
+                f"--trial-stream's, and no --trial-stream is given, so nothing would use "
+                f"{'it' if len(given) == 1 else 'them'}"
+            )
+        return None
+    shown = _printable(repr(endpoint))
+    if not endpoint.startswith("tcp://") or len(endpoint) <= len("tcp://"):
+        raise SystemExit(
+            f"refused: --trial-stream takes a tcp:// endpoint, the rig's own lab address, as "
+            f"tcp://RIG_LAB_ADDRESS:5590, not {shown}: its readers are checked by CURVE, which "
+            f"ZeroMQ applies on TCP alone"
+        )
+    if not endpoint.endswith(":0") and endpoint in [part.strip() for part in link_endpoints]:
+        raise SystemExit(
+            f"refused: --trial-stream {shown} is also one of --link's endpoints; the trial stream "
+            f"binds a socket of its own, on a port of its own, and never shares the link's"
+        )
+    if hwm is not None and hwm < 1:
+        raise SystemExit(
+            f"refused: --trial-stream-hwm {hwm} is not a number of lines, 1 or more: 0 is "
+            f"ZeroMQ's no limit, every line queued for a reader that has died until TCP gives up "
+            f"on it, for hours"
+        )
+    if key_file is None:
+        raise SystemExit(
+            "refused: --trial-stream needs --trial-stream-key PATH, the rig's key file, which "
+            "lists the readers it lets in; make it with `wlx trial-stream-key rig PATH` and add "
+            "each reader with `wlx trial-stream-key reader`"
+        )
+    try:
+        return _trialstream.read_rig_key(key_file)
+    except _trialstream.KeyRefused as refused:
+        raise SystemExit(f"refused: {_printable(str(refused))}") from refused
+
+
+def _open_trial_stream(args, key):
+    """The stream `_trial_stream_key` cleared: `trialstream.ZmqTrialStream` at `--trial-stream`
+    with `key`, or `trialstream.Off()` when `key` is `None`. A bind that fails, a port in use or
+    an address this host does not have, is a sentence."""
+    if key is None:
+        return _trialstream.Off()
+    hwm = TRIAL_STREAM_HWM if args.trial_stream_hwm is None else args.trial_stream_hwm
+    try:
+        return _trialstream.ZmqTrialStream(args.trial_stream, hwm=hwm, key=key,
+                                           say=_say_trial_stream)
+    except Exception as broken:  # noqa: BLE001 -- said, never a traceback
+        raise SystemExit(
+            f"refused: the trial stream could not open on {_printable(repr(args.trial_stream))}: "
+            f"{_printable(str(broken))}"
+        ) from broken
+
+
+def _say_trial_stream(line: str) -> None:
+    """A line of the stream's own (a reader's first admission, its gate stopping; the review of
+    2026-12-06, M6), on the command's output, where its started line is: called on the stream's
+    gate thread, never on the trial thread."""
+    print(f"  {_printable(line)}", flush=True)
+
+
+def _trial_stream_closing_words(stream) -> str:
+    """What the stream did, said as it closes (M6; the re-review of 2026-12-06, R2): the lines
+    sent, dropped and failed, so a stream that died early is seen; each reader admitted and how
+    often, by name; and how many were refused."""
+    lines = (f"{stream.sent} line{'' if stream.sent == 1 else 's'} sent, {stream.dropped} "
+             f"dropped, {stream.failed} failed")
+    admitted = sorted(dict(stream.admissions).items())
+    refused = f"and {stream.refused} were refused"
+    if not admitted:
+        return f"closed; {lines}; no reader was admitted, {refused}"
+    each = [f"{_printable(name)} {count} time{'' if count == 1 else 's'}"
+            for name, count in admitted]
+    listed = each[0] if len(each) == 1 else ", ".join(each[:-1]) + " and " + each[-1]
+    return f"closed; {lines}; admitted {listed}, {refused}"
+
+
+def _trial_stream_words(stream, key_file) -> str:
+    """The started line's words for an open stream: where it publishes, and who may read it."""
+    names = ", ".join(_printable(name) for name in stream.readers)
+    return (f"publishing each trial's line on {stream.endpoint}, readable only by the readers "
+            f"{_printable(str(key_file))} lists: {names}")
+
+
+def _make_trial_stream_key(args) -> int:
+    """`wlx trial-stream-key rig PATH`; `... reader PATH --rig RIG --name NAME`, on the rig;
+    `... reader PATH --public-only --rig-public Z85`, on the reader (the review of 2026-12-06,
+    M5); `... add --rig RIG --name NAME --public Z85`, on the rig: a key file made, never over
+    one, readable by its owner only, or a reader listed; what was done said, a public key among
+    it (in single quotes, which Z85 never holds, so it pastes into a shell whole, and as
+    `--opt='KEY'`, since a Z85 key may begin with a dash and argparse would read it as an option),
+    and never a secret."""
+    rig_words = _printable(str(args.rig)) if getattr(args, "rig", None) is not None else ""
+    try:
+        if args.which == "rig":
+            made = _trialstream.make_rig_key(args.path)
+            print(f"wlx trial-stream-key: the rig's key written to {_printable(str(args.path))}, "
+                  f"listing no reader yet; it stays on the rig. Add each reader with `wlx "
+                  f"trial-stream-key reader PATH --rig {_printable(str(args.path))} --name NAME`, "
+                  f"or, made on the reader with --public-only, with `wlx trial-stream-key add`. "
+                  f"The rig's public key: '{made.public.decode('ascii')}'. On a reader, make its "
+                  f"key there: wlx trial-stream-key reader PATH --public-only "
+                  f"--rig-public='{made.public.decode('ascii')}'")
+            return 0
+        if args.which == "add":
+            _trialstream.list_reader(args.rig, name=args.name, public=args.public)
+            print(f"wlx trial-stream-key: reader {_printable(args.name)} listed in {rig_words} by "
+                  f"its public key; it reads once wlx run or wlx taskd starts again with "
+                  f"--trial-stream-key {rig_words}")
+            return 0
+        if args.public_only:
+            beside = [flag for flag, value in (("--rig", args.rig), ("--name", args.name))
+                      if value is not None]
+            if beside:
+                raise SystemExit(
+                    f"refused: {' and '.join(beside)} cannot be given beside --public-only, which "
+                    f"makes the key on the reader and lists nothing; list it on the rig with `wlx "
+                    f"trial-stream-key add`")
+            if args.rig_public is None:
+                raise SystemExit("refused: --public-only needs --rig-public Z85, the rig's public "
+                                 "key, as `wlx trial-stream-key rig` printed it")
+            made = _trialstream.make_reader_key_alone(args.path, rig_public=args.rig_public)
+            public = made.public.decode("ascii")
+            print(f"wlx trial-stream-key: this reader's key written to "
+                  f"{_printable(str(args.path))}; it stays here. Its public key: '{public}'. On "
+                  f"the rig, list it: wlx trial-stream-key add --rig RIG_KEY_FILE --name NAME "
+                  f"--public='{public}'")
+            return 0
+        if args.rig is None or args.name is None or args.rig_public is not None:
+            raise SystemExit(
+                "refused: a reader's key made on the rig needs --rig and --name (and takes no "
+                "--rig-public); one made on the reader itself needs --public-only and "
+                "--rig-public")
+        _trialstream.make_reader_key(args.path, rig=args.rig, name=args.name)
+    except _trialstream.KeyRefused as refused:
+        raise SystemExit(f"refused: {_printable(str(refused))}") from refused
+    print(f"wlx trial-stream-key: reader {_printable(args.name)}'s key written to "
+          f"{_printable(str(args.path))}, and {_printable(args.name)} listed in "
+          f"{_printable(str(args.rig))}. Copy the reader's file to that reader alone, then delete "
+          f"it here; it reads once wlx run or wlx taskd starts again with --trial-stream-key "
+          f"{_printable(str(args.rig))}")
+    return 0
 
 
 def _from_source(path: Path):
@@ -1603,6 +1807,7 @@ def main(argv: list[str] | None = None) -> int:
         "designs the real thing and it is P4d-3's; this flag does not make a remote "
         "bind safe, only deliberate",
     )
+    _trial_stream_flags(runner)
 
     console_parser = sub.add_parser(
         "console", help="attach to a running session's link and watch it"
@@ -1847,6 +2052,71 @@ def main(argv: list[str] | None = None) -> int:
         "see `wlx run "
         "--link-allow-remote` for the rest of what it exposes",
     )
+    _trial_stream_flags(service_parser)
+
+    keys_help = (
+        "make a key file for --trial-stream: the rig's, or one reader's, which the rig's then "
+        "lists. Only the readers the rig's key lists can read the stream"
+    )
+    keys_parser = sub.add_parser("trial-stream-key", help=keys_help, description=keys_help)
+    keys_made = keys_parser.add_subparsers(dest="which", required=True)
+    rig_key_help = ("the rig's key: the stream's keypair and an empty list of readers, for "
+                    "--trial-stream-key. It stays on the rig")
+    rig_key_parser = keys_made.add_parser("rig", help=rig_key_help, description=rig_key_help)
+    rig_key_parser.add_argument(
+        "path", type=Path, metavar="PATH",
+        help="where to write it, readable by its owner only; never over a file that exists, and "
+        "never inside a git checkout",
+    )
+    reader_key_help = (
+        "one reader's key (the live-analysis PC's): its own keypair and the rig's public key. "
+        "With --rig and --name, made on the rig and the reader listed in the rig's key under "
+        "NAME: copy it to that reader alone. With --public-only and --rig-public, made on the "
+        "reader itself, its secret never leaving it, and its public key printed for `wlx "
+        "trial-stream-key add` on the rig; revoke it by deleting its line from the rig's key and "
+        "starting wlx run or wlx taskd again"
+    )
+    reader_key_parser = keys_made.add_parser("reader", help=reader_key_help,
+                                             description=reader_key_help)
+    reader_key_parser.add_argument(
+        "path", type=Path, metavar="PATH",
+        help="where to write the reader's key, readable by its owner only; never over a file "
+        "that exists, and never inside a git checkout",
+    )
+    reader_key_parser.add_argument(
+        "--rig", type=Path, default=None, metavar="PATH",
+        help="the rig's key file, which the reader is added to (on the rig)",
+    )
+    reader_key_parser.add_argument(
+        "--name", default=None, metavar="NAME",
+        help="the reader's name in the rig's list: letters, digits, '_', '.' and '-', starting "
+        "with a letter or digit, at most 64, as live-pc",
+    )
+    reader_key_parser.add_argument(
+        "--public-only", action="store_true",
+        help="make the key here, on the reader, and list nothing: print only its public key, for "
+        "the rig's `wlx trial-stream-key add`. Needs --rig-public",
+    )
+    reader_key_parser.add_argument(
+        "--rig-public", default=None, metavar="Z85",
+        help="the rig's public key, as `wlx trial-stream-key rig` printed it, for --public-only; "
+        "give it as --rig-public=KEY, since a key may begin with a dash",
+    )
+    add_key_help = (
+        "list a reader by its public key alone, as `wlx trial-stream-key reader --public-only` "
+        "printed it on the reader: its secret never comes to the rig"
+    )
+    add_key_parser = keys_made.add_parser("add", help=add_key_help, description=add_key_help)
+    add_key_parser.add_argument("--rig", type=Path, required=True, metavar="PATH",
+                                help="the rig's key file, which the reader is added to")
+    add_key_parser.add_argument(
+        "--name", required=True, metavar="NAME",
+        help="the reader's name in the rig's list: letters, digits, '_', '.' and '-', starting "
+        "with a letter or digit, at most 64, as live-pc",
+    )
+    add_key_parser.add_argument("--public", required=True, metavar="Z85",
+                                help="the reader's public key, 40 characters of Z85; give it as "
+                                "--public=KEY, since a key may begin with a dash")
 
     demo_parser = sub.add_parser(
         "demo",
@@ -1921,6 +2191,9 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
+    if args.command == "trial-stream-key":
+        return _make_trial_stream_key(args)
+
     if args.command == "demo":
         # Imported here, as `serve` and `taskd` are: no other subcommand starts children.
         from wl_xcon import demo as _demo
@@ -1968,6 +2241,11 @@ def main(argv: list[str] | None = None) -> int:
                 f"one, so --subject {_printable(repr(args.subject))} is refused as `wlx taskd` "
                 f"would refuse it; nothing recorded"
             )
+        # **The trial stream's flags, and the rig's key read, before anything is loaded, written
+        # or bound** (wl-xonline's plan, Task 3): a key that will not read is a sentence naming the
+        # file now, never a session that starts and then cannot publish.
+        stream_key = _trial_stream_key(
+            args, [] if args.link is None else args.link.split(","))
 
         # `--deployment` arrives as a hyphenated word because that is how a flag
         # reads; the enum's own value is the underscored one that goes on the wire.
@@ -2248,10 +2526,22 @@ def main(argv: list[str] | None = None) -> int:
         # production yet" was waiting for. `with` is what makes that no longer
         # true, on every exit from this block -- normal return or an exception
         # from `session.run()` alike.
-        with link_cm as opened_link:
+        # **The trial stream, after the link** (wl-xonline's plan, Task 3): so a link refused
+        # (a remote bind) refuses before the stream binds anything, and the stream, a PUB of its
+        # own, is closed on every way out of the block, as the link is.
+        with ExitStack() as held:
+            opened_link = held.enter_context(link_cm)
+            stream = held.enter_context(_open_trial_stream(args, stream_key))
+            if stream_key is not None:
+                # Registered after the stream, so said before it closes (M6).
+                held.callback(lambda: print(
+                    f"  trial stream: {_trial_stream_closing_words(stream)}", flush=True))
             session_kwargs: dict[str, object] = {}
             if opened_link is not None:
                 session_kwargs["link"] = opened_link
+            if stream_key is not None:
+                session_kwargs["trial_stream"] = stream
+                print(f"  trial stream: {_trial_stream_words(stream, args.trial_stream_key)}")
             # **Every welfare refusal on this path is a message, not a traceback.**
             # `--out-of-cage-ago` was wrapped and `--delivered-today` was not, so
             # the same bad value on two flags of the same subcommand gave a

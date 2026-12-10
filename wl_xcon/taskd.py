@@ -53,6 +53,7 @@ from wl_xcon import display as _display
 from wl_xcon import drawings as _drawings
 from wl_xcon import link as _link
 from wl_xcon import shm as _shm
+from wl_xcon import trialstream
 from wl_xcon import variation
 from wl_xcon.actor import Actor, System, to_map_or_none
 from wl_xcon.bounds import Bounds, Exceeded, _finite
@@ -1594,6 +1595,12 @@ class Session:
     #: a hard rule. `Absent()` is a real configuration, not a stub: the cage-side kiosk
     #: runs unattended.
     link: object = field(default_factory=_link.Absent)
+    #: **Where each trial's record line is published for the live-analysis PC**
+    #: (`trialstream`; wl-xonline's plan, Task 2): offered once a trial, right after
+    #: `record.trial` writes and flushes it, never in a frame, and an offer never blocks or
+    #: raises. `Off()`, the default, publishes nothing. Beside the link, never inside it: the
+    #: link, its sockets and `link.SCHEMA` are untouched.
+    trial_stream: object = field(default_factory=trialstream.Off)
     #: Whether this is a `wlx taskd` session, which holds several runs (P4d-2b spec
     #: §6.1; the b3a-1 plan, decision 1): it waits `between_runs` before its first and
     #: after each, keeps its head fixed until `end_runs`, and drops a staged change a
@@ -9531,6 +9538,9 @@ class Session:
                         else None
                     ),
                 )
+                self.trial_stream.offer(record.last_line, session=self.spec.session_id,
+                                        task=run.task, run=self.run_index,
+                                        demo=self.spec.demo is not None)
                 new = [entry for entry in stimuli if entry["unresolved"]
                        and (entry["name"], entry["unresolved"]) not in self._unresolved_said]
                 if new:
