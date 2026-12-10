@@ -742,7 +742,7 @@ def test_a_whole_calibration_block_produces_an_installed_map():
 
 def _calibration_bounds() -> Bounds:
     return Bounds(
-        subject="REFERENCE",
+        subject="testmonk",
         ceilings={
             "reward_correct": Ceiling(value=0.05, maximum=0.20, unit="mL"),
             # The session's one duration ceiling (PI, 2026-09-19). A calibration
@@ -800,7 +800,7 @@ def _calibration_session(tmp_path, repeats: int = 2):
         allocation="tasks/allocation.py",
         root=tmp_path,
         session_id="2027-01-14_01",
-        subject="REFERENCE",
+        subject="testmonk",
         trials=0,
         frame_period=frame_period,
         seed=11,
@@ -908,7 +908,7 @@ def test_the_fit_uses_the_hold_and_not_the_whole_trial(tmp_path):
         allocation="tasks/allocation.py",
         root=tmp_path,
         session_id="2027-01-14_01",
-        subject="REFERENCE",
+        subject="testmonk",
         trials=0,
         frame_period=frame_period,
         seed=11,
@@ -2841,7 +2841,7 @@ def test_a_window_no_trial_asks_about_raises_only_when_asked(tmp_path):
 
     spec = SessionSpec(
         task=str(path), allocation="tasks/allocation.py", root=tmp_path,
-        session_id="2027-01-14_01", subject="REFERENCE", trials=2, frame_period=0.008, seed=11,
+        session_id="2027-01-14_01", subject="testmonk", trials=2, frame_period=0.008, seed=11,
         values={"where": 5.0}, bounds=_calibration_bounds(), already_delivered_today=0.0,
         deployment=Deployment.RIG_FIXED, geometry=DIRECT, session_kind="training",
         calibration=SRGB,
@@ -2877,7 +2877,7 @@ def test_a_window_whose_setting_has_no_value_refuses_the_run_before_it_is_judged
 
     spec = SessionSpec(
         task=str(path), allocation="tasks/allocation.py", root=tmp_path,
-        session_id="2027-01-14_01", subject="REFERENCE", trials=2, frame_period=0.008, seed=11,
+        session_id="2027-01-14_01", subject="testmonk", trials=2, frame_period=0.008, seed=11,
         values={}, bounds=_calibration_bounds(), already_delivered_today=0.0,
         deployment=Deployment.RIG_FIXED, geometry=DIRECT, session_kind="training",
         calibration=SRGB,

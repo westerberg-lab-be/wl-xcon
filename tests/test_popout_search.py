@@ -1523,9 +1523,9 @@ def test_the_page_starts_the_popout_on_a_too_dim_panel_its_point_at_the_top(tmp_
     from wl_xcon.service import Service
 
     subjects, root = tmp_path / "subjects", tmp_path / "sessions"
-    (subjects / "REFERENCE").mkdir(parents=True)
-    shutil.copy("tasks/eight_hour_bounds.py", subjects / "REFERENCE" / "bounds.py")
-    shutil.copy("tasks/reference_subject.py", subjects / "REFERENCE" / "settings.py")
+    (subjects / "testmonk").mkdir(parents=True)
+    shutil.copy("tasks/eight_hour_bounds.py", subjects / "testmonk" / "bounds.py")
+    shutil.copy("tasks/reference_subject.py", subjects / "testmonk" / "settings.py")
     root.mkdir()
     link = _StopsTheRun(4)
     service = Service(rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=TASK_FILE.parent,
@@ -1546,7 +1546,7 @@ def test_the_page_starts_the_popout_on_a_too_dim_panel_its_point_at_the_top(tmp_
         return link.published[-1]
 
     step(OpenSession(
-        by=JAKE, session_id="", animal="REFERENCE", deployment="rig_fixed",
+        by=JAKE, session_id="", animal="testmonk", deployment="rig_fixed",
         view="direct", session_kind="training", departure=typed(60), delivered_today=0.0,
         answer=None, amend_to=None, amend_reason="",
         accepted=tuple(entry.key for entry in service.open_warnings(Deployment.RIG_FIXED))))
@@ -1614,7 +1614,7 @@ def test_wlx_run_starts_the_popout_on_a_too_dim_panel_its_point_at_the_top(tmp_p
     main(["run", str(TASK_FILE), "--rig", str(rig), "--view", "direct", "--kind", "training",
           "--accept-warnings", "--allocation", ALLOCATION, "--bounds",
           "tasks/reference_bounds.py", "--root", str(root), "--session-id", "2027-01-14_01",
-          "--subject", "REFERENCE", "--out-of-cage-at", time.strftime("%H:%M"),
+          "--subject", "testmonk", "--out-of-cage-at", time.strftime("%H:%M"),
           "--delivered-today", "0", "--trials", "2"])
     printed = capsys.readouterr().out
     for setting in ("fix_luminance", "fix_act_luminance"):
@@ -3045,9 +3045,9 @@ def test_a_crowd_floor_of_2_joins_the_runs_preflight_warnings_and_is_accepted_at
     from wl_xcon.service import Service
 
     subjects, root = tmp_path / "subjects", tmp_path / "sessions"
-    (subjects / "REFERENCE").mkdir(parents=True)
-    shutil.copy("tasks/eight_hour_bounds.py", subjects / "REFERENCE" / "bounds.py")
-    shutil.copy("tasks/reference_subject.py", subjects / "REFERENCE" / "settings.py")
+    (subjects / "testmonk").mkdir(parents=True)
+    shutil.copy("tasks/eight_hour_bounds.py", subjects / "testmonk" / "bounds.py")
+    shutil.copy("tasks/reference_subject.py", subjects / "testmonk" / "settings.py")
     root.mkdir()
     link = _StopsTheRun(4)
     service = Service(rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=TASK_FILE.parent,
@@ -3067,7 +3067,7 @@ def test_a_crowd_floor_of_2_joins_the_runs_preflight_warnings_and_is_accepted_at
         return link.published[-1]
 
     step(OpenSession(
-        by=JAKE, session_id="", animal="REFERENCE", deployment="rig_fixed",
+        by=JAKE, session_id="", animal="testmonk", deployment="rig_fixed",
         view="direct", session_kind="training", departure=typed(60), delivered_today=0.0,
         answer=None, amend_to=None, amend_reason="",
         accepted=tuple(entry.key for entry in service.open_warnings(Deployment.RIG_FIXED))))

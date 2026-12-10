@@ -3129,7 +3129,7 @@ def test_a_stranded_sessions_resumability_and_why_survive_the_wire():
             Stranded("2027-01-13_02", "B", 1_699_991_000.0, resumable=False, why="its record was written before"),
             Stranded("2027-01-13_03", "", None, resumable=False, why="its welfare record cannot be read"),
             # Schema 21 (XC-504): a stranded demo in a rig's demo folder says so.
-            Stranded("demo-1", "REFERENCE", 1_699_992_000.0, why="a demo", demo_folder=True),
+            Stranded("demo-1", "testmonk", 1_699_992_000.0, why="a demo", demo_folder=True),
         ),
         question=None, refusals=(), refusals_dropped=0, animals=("B",), offered_tasks=(),
     )
@@ -3717,7 +3717,7 @@ def test_schema_21_carries_demo_on_every_frame_idle_or_running():
         assert (back.demo, back.gaze, back.closed.demo) == (demo, not demo, demo)
 
     said = dict(wall_at=1.0, stranded=(), question=None, refusals=(), refusals_dropped=0,
-                link=Absent(), animals=("REFERENCE",), offered_tasks=())
+                link=Absent(), animals=("testmonk",), offered_tasks=())
     assert (Idle.of(**said).demo, Idle.of(**said).gaze) == (False, False)
     assert (Idle.of(**said, demo=True).demo, Idle.of(**said, demo=True).gaze) == (True, False)
     assert (Idle.of(**said, gaze=True).demo, Idle.of(**said, gaze=True).gaze) == (False, True)
@@ -4884,7 +4884,7 @@ def _idle_24(**overrides) -> Idle:
     base = Idle(
         schema=SCHEMA, phase="idle", wall_at=1_799_913_800.0,
         stranded=(
-            Stranded("demo-20270114-0900", "REFERENCE", 1_799_913_700.0, why="a demo", demo=True),
+            Stranded("demo-20270114-0900", "testmonk", 1_799_913_700.0, why="a demo", demo=True),
             Stranded("2027-01-13_01", "Ziggy", 1_799_913_720.5),
         ),
         question=None, refusals=(), refusals_dropped=0, animals=("Ziggy", "nala"),

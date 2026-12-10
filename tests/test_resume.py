@@ -52,7 +52,7 @@ def _change(sequence, name, was, now, run):
 
 def _config(**over):
     config = {
-        "session_id": "2027-01-14_01", "subject": "REFERENCE", "service": True,
+        "session_id": "2027-01-14_01", "subject": "testmonk", "service": True,
         "deployment": "rig_chaired",
         "session_kind": "training",
         "bounds": {"ceilings": {"reward_correct": {"value": 0.05, "maximum": 10.0, "unit": "mL"}},

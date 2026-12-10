@@ -408,7 +408,7 @@ def _bad_settings(tmp_path) -> Path:
     bad = tmp_path / "zero.py"
     bad.write_text(
         "from wl_xcon.geometry import SubjectSettings\n"
-        "SETTINGS = SubjectSettings(subject='REFERENCE', half_ipd_cm=0.0)\n",
+        "SETTINGS = SubjectSettings(subject='testmonk', half_ipd_cm=0.0)\n",
         encoding="utf-8",
     )
     return bad
@@ -459,7 +459,7 @@ def test_wlx_check_warns_of_a_half_ipd_outside_the_drawn_optics(tmp_path, capsys
     wide = tmp_path / "wide.py"
     wide.write_text(
         "from wl_xcon.geometry import SubjectSettings\n"
-        "SETTINGS = SubjectSettings(subject='REFERENCE', half_ipd_cm=2.0)\n",
+        "SETTINGS = SubjectSettings(subject='testmonk', half_ipd_cm=2.0)\n",
         encoding="utf-8",
     )
 
@@ -627,7 +627,7 @@ def test_subject_settings_load_whoever_they_name(tmp_path):
     (`warnlist.of_setup`), so the loader reads them, naming whose they are."""
     from wl_xcon.cli import _load_subject_settings
 
-    assert _load_subject_settings(Path("tasks/reference_subject.py")).subject == "REFERENCE"
+    assert _load_subject_settings(Path("tasks/reference_subject.py")).subject == "testmonk"
 
 
 def test_review_renders_the_artifact(capsys):
@@ -672,7 +672,7 @@ def test_wlx_run_runs_a_session_and_reports_its_outcomes(tmp_path, capsys):
             "--bounds", "tasks/reference_bounds.py",
             "--root", str(tmp_path),
             "--session-id", "2027-01-14_01",
-            "--subject", "REFERENCE",
+            "--subject", "testmonk",
             "--out-of-cage-at", _hhmm(),
             "--delivered-today", "0",
             "--trials", "20",
@@ -721,7 +721,7 @@ def test_wlx_run_refuses_a_session_folder_that_already_exists(tmp_path):
                 "--bounds", "tasks/reference_bounds.py",
                 "--root", str(tmp_path),
                 "--session-id", "2027-01-14_01",
-                "--subject", "REFERENCE",
+                "--subject", "testmonk",
                 "--out-of-cage-at", _hhmm(),
                 "--delivered-today", "0",
                 "--trials", "1",
@@ -762,7 +762,7 @@ def test_wlx_run_refuses_a_session_that_does_not_say_how_long_the_animal_was_out
                 "--bounds", "tasks/reference_bounds.py",
                 "--root", str(tmp_path),
                 "--session-id", "2027-01-14_01",
-                "--subject", "REFERENCE",
+                "--subject", "testmonk",
                 "--trials", "3",
             ]
         )
@@ -790,7 +790,7 @@ def test_wlx_run_refuses_a_days_prior_total_that_is_not_a_number(tmp_path):
                 "--bounds", "tasks/reference_bounds.py",
                 "--root", str(tmp_path),
                 "--session-id", "2027-01-14_01",
-                "--subject", "REFERENCE",
+                "--subject", "testmonk",
                 "--out-of-cage-at", _hhmm(),
                 "--delivered-today", "nan",
                 "--trials", "3",
@@ -810,7 +810,7 @@ def test_wlx_run_refuses_a_negative_days_prior_total(tmp_path):
                 "--bounds", "tasks/reference_bounds.py",
                 "--root", str(tmp_path),
                 "--session-id", "2027-01-14_01",
-                "--subject", "REFERENCE",
+                "--subject", "testmonk",
                 "--out-of-cage-at", _hhmm(),
                 "--delivered-today", "-1000",
                 "--trials", "3",
@@ -829,7 +829,7 @@ def test_wlx_run_without_a_bounded_config_refuses(tmp_path, capsys):
                 *_SETUP,
                 "--root", str(tmp_path),
                 "--session-id", "2027-01-14_01",
-                "--subject", "REFERENCE",
+                "--subject", "testmonk",
                 "--out-of-cage-at", _hhmm(),
             ]
         )
@@ -853,7 +853,7 @@ def test_wlx_run_without_link_still_runs(tmp_path):
             "--bounds", BOUNDS,
             "--root", str(tmp_path),
             "--session-id", "2027-01-14_03",
-            "--subject", "REFERENCE",
+            "--subject", "testmonk",
             "--out-of-cage-at", _hhmm(),
             "--delivered-today", "0",
             "--trials", "5",
@@ -880,7 +880,7 @@ def test_wlx_run_refuses_a_malformed_link_value(tmp_path):
                 "--bounds", BOUNDS,
                 "--root", str(tmp_path),
                 "--session-id", "2027-01-14_05",
-                "--subject", "REFERENCE",
+                "--subject", "testmonk",
                 "--out-of-cage-at", _hhmm(),
                 "--delivered-today", "0",
                 "--trials", "5",
@@ -915,7 +915,7 @@ def test_wlx_run_binds_the_mark_endpoint_when_link_names_three(tmp_path, monkeyp
                 "--bounds", BOUNDS,
                 "--root", str(tmp_path),
                 "--session-id", session_id,
-                "--subject", "REFERENCE",
+                "--subject", "testmonk",
                 "--out-of-cage-at", _hhmm(),
                 "--delivered-today", "0",
                 "--trials", "3",
@@ -948,7 +948,7 @@ def test_wlx_run_refuses_a_link_bound_where_the_lab_network_can_reach_it(tmp_pat
         "--bounds", BOUNDS,
         "--root", str(tmp_path),
         "--session-id", "2027-01-14_06",
-        "--subject", "REFERENCE",
+        "--subject", "testmonk",
         "--out-of-cage-at", _hhmm(),
         "--delivered-today", "0",
         "--trials", "5",
@@ -1093,7 +1093,7 @@ def test_wlx_run_with_link_lets_a_real_console_attach(tmp_path, zmq_cleanup):
                 "--bounds", far_bounds,
                 "--root", str(tmp_path),
                 "--session-id", "2027-01-14_04",
-                "--subject", "REFERENCE",
+                "--subject", "testmonk",
                 "--out-of-cage-at", _hhmm(),
                 "--delivered-today", "0",
                 "--trials", "5000",
@@ -1186,7 +1186,7 @@ def test_wlx_run_with_link_closes_it_when_the_session_ends(tmp_path, monkeypatch
             "--bounds", BOUNDS,
             "--root", str(tmp_path),
             "--session-id", "2027-01-14_06",
-            "--subject", "REFERENCE",
+            "--subject", "testmonk",
             "--out-of-cage-at", _hhmm(),
             "--delivered-today", "0",
             "--trials", "5",
@@ -1242,7 +1242,7 @@ def _telemetry(**overrides) -> Telemetry:
     base = Telemetry(
         schema=SCHEMA,
         session_id="2027-01-14_01",
-        subject="REFERENCE",
+        subject="testmonk",
         trial_index=3,
         block="session",
         stopped_because="",
@@ -1676,7 +1676,7 @@ def test_the_in_session_clock_has_no_warning_line_of_its_own():
 _SCHEMA_6_PAYLOAD = {
     "schema": 6,
     "session_id": "2027-01-14_08",
-    "subject": "REFERENCE",
+    "subject": "testmonk",
     "trial_index": 5,
     "block": "block-1",
     "stopped_because": None,
@@ -1821,7 +1821,7 @@ def test_wlx_console_skips_a_drawn_but_counts_it_alive(zmq_cleanup, capsys):
     assert not runner.is_alive(), "wlx console never exited on the session's stop"
     assert result.get("exit_code") == 0, captured.err
     assert captured.out.startswith("DEMO  session 2027-01-14_01")
-    assert captured.out.count("animal REFERENCE  ") == 1, captured.out
+    assert captured.out.count("animal testmonk  ") == 1, captured.out
 
 
 # ---------------------------------------------------------------------------
@@ -2002,7 +2002,7 @@ def test_wlx_run_refuses_a_set_with_no_parameter_name(tmp_path):
                 "--bounds", BOUNDS,
                 "--root", str(tmp_path),
                 "--session-id", "2027-01-14_07",
-                "--subject", "REFERENCE",
+                "--subject", "testmonk",
                 "--out-of-cage-at", _hhmm(),
                 "--delivered-today", "0",
                 "--trials", "5",
@@ -2107,7 +2107,7 @@ def test_wlx_run_takes_the_departure_as_a_clock_time(tmp_path, capsys):
             "--bounds", "tasks/reference_bounds.py",
             "--root", str(tmp_path),
             "--session-id", "2027-01-14_01",
-            "--subject", "REFERENCE",
+            "--subject", "testmonk",
             "--out-of-cage-at", _hhmm(),
             "--delivered-today", "0",
             "--trials", "5",
@@ -2142,7 +2142,7 @@ def test_wlx_run_prints_how_long_the_animal_has_been_out(tmp_path, capsys):
             "--bounds", "tasks/reference_bounds.py",
             "--root", str(tmp_path),
             "--session-id", "2027-01-14_01",
-            "--subject", "REFERENCE",
+            "--subject", "testmonk",
             "--out-of-cage-at", _hhmm(),
             "--delivered-today", "0",
             "--trials", "2",
@@ -2204,7 +2204,7 @@ def test_wlx_run_refuses_a_departure_in_the_future(tmp_path):
                 "--bounds", "tasks/reference_bounds.py",
                 "--root", str(tmp_path),
                 "--session-id", "2027-01-14_01",
-                "--subject", "REFERENCE",
+                "--subject", "testmonk",
                 "--out-of-cage-at", tomorrow.isoformat(timespec="minutes"),
                 "--delivered-today", "0",
                 "--trials", "2",
@@ -2228,7 +2228,7 @@ def test_wlx_run_refuses_a_departure_longer_ago_than_the_ceiling(tmp_path):
                 "--bounds", "tasks/reference_bounds.py",
                 "--root", str(tmp_path),
                 "--session-id", "2027-01-14_01",
-                "--subject", "REFERENCE",
+                "--subject", "testmonk",
                 "--out-of-cage-at", an_hour_ago.isoformat(timespec="minutes"),
                 "--delivered-today", "0",
                 "--trials", "2",
@@ -2266,7 +2266,7 @@ def test_wlx_run_refuses_a_departure_that_is_not_a_time(tmp_path, capsys):
                 "--bounds", "tasks/reference_bounds.py",
                 "--root", str(tmp_path),
                 "--session-id", "2027-01-14_01",
-                "--subject", "REFERENCE",
+                "--subject", "testmonk",
                 "--out-of-cage-at", "nan",
                 "--trials", "2",
             ]
@@ -2289,7 +2289,7 @@ def test_wlx_run_can_run_a_chaired_session_with_no_head_fixation(tmp_path, capsy
             "--bounds", "tasks/reference_bounds.py",
             "--root", str(tmp_path),
             "--session-id", "2027-01-14_01",
-            "--subject", "REFERENCE",
+            "--subject", "testmonk",
             "--out-of-cage-at", _hhmm(),
             "--deployment", "rig-chaired",
             "--delivered-today", "0",
@@ -2531,7 +2531,7 @@ empty there. This is a test fixture and never leaves the suite.
 from wl_xcon.bounds import Bounds, Ceiling, Floor
 
 BOUNDS = Bounds(
-    subject="REFERENCE",
+    subject="testmonk",
     ceilings={
         "reward_correct": Ceiling(value=0.05, maximum=10.0, unit="mL"),
         "out_of_cage": Ceiling(value=28_800.0, maximum=28_800.0, unit="s"),
@@ -2568,7 +2568,7 @@ def _run_args(tmp_path, *extra: str) -> list:
         "--bounds", _far_bounds(tmp_path),
         "--root", str(tmp_path),
         "--session-id", "2027-01-14_01",
-        "--subject", "REFERENCE",
+        "--subject", "testmonk",
         "--delivered-today", "0",
         "--trials", "2",
         *_TASK_SETS,
@@ -2752,7 +2752,7 @@ def _animal_bounds(folder: Path, subject: str) -> str:
     """`_FAR_BOUNDS` for `subject`, written as `folder`'s bounds.py: an animal folder's layout."""
     folder.mkdir(parents=True, exist_ok=True)
     path = folder / "bounds.py"
-    path.write_text(_FAR_BOUNDS.replace('subject="REFERENCE"', f'subject="{subject}"'),
+    path.write_text(_FAR_BOUNDS.replace('subject="testmonk"', f'subject="{subject}"'),
                     encoding="utf-8")
     return str(path)
 
@@ -3387,7 +3387,7 @@ def test_the_shipped_reference_config_cannot_reach_the_confirmation_band(tmp_pat
                 "--bounds", "tasks/reference_bounds.py",
                 "--root", str(tmp_path),
                 "--session-id", "2027-01-14_01",
-                "--subject", "REFERENCE",
+                "--subject", "testmonk",
                 "--out-of-cage-at", _hours_ago(5),
                 "--delivered-today", "0",
                 "--trials", "2",
@@ -3399,7 +3399,7 @@ def test_the_eight_hour_reference_config_can(tmp_path):
     """The other half, and the reason `tasks/eight_hour_bounds.py` exists: the same
     command against a config carrying the real institutional ceiling reaches the
     confirmation instead of the ceiling refusal. Both guards of
-    `tasks/reference_bounds.py` still apply to it -- subject `REFERENCE`, and every
+    `tasks/reference_bounds.py` still apply to it -- subject `testmonk`, and every
     fluid number still an implausible placeholder."""
     with pytest.raises(SystemExit) as refused:
         main(
@@ -3411,7 +3411,7 @@ def test_the_eight_hour_reference_config_can(tmp_path):
                 "--bounds", "tasks/eight_hour_bounds.py",
                 "--root", str(tmp_path),
                 "--session-id", "2027-01-14_01",
-                "--subject", "REFERENCE",
+                "--subject", "testmonk",
                 "--out-of-cage-at", _hours_ago(5),
                 "--delivered-today", "0",
                 "--trials", "2",
@@ -3436,7 +3436,7 @@ def test_the_eight_hour_reference_config_runs_a_session_when_confirmed(
             "--bounds", "tasks/eight_hour_bounds.py",
             "--root", str(tmp_path),
             "--session-id", "2027-01-14_01",
-            "--subject", "REFERENCE",
+            "--subject", "testmonk",
             "--out-of-cage-at", _hours_ago(5),
             "--confirm-out-of-cage",
             "--delivered-today", "0",
@@ -3499,7 +3499,7 @@ def test_a_linked_headless_run_never_calls_await_return(tmp_path, monkeypatch):
             "--bounds", BOUNDS,
             "--root", str(tmp_path),
             "--session-id", "2027-01-14_01",
-            "--subject", "REFERENCE",
+            "--subject", "testmonk",
             "--out-of-cage-at", _hhmm(),
             "--delivered-today", "0",
             "--trials", "5",
@@ -4001,7 +4001,7 @@ def test_each_attempt_at_the_return_shows_the_clock_and_the_warning(
     before_second = rest.partition("<<prompt 2>>")[0]
     for shown in (before_first, before_second):
         assert "out of cage: " in shown and " so far" in shown
-    assert captured.err.count("WARNING: out_of_cage: subject 'REFERENCE' has ") == 2
+    assert captured.err.count("WARNING: out_of_cage: subject 'testmonk' has ") == 2
 
 
 def test_the_closed_interval_is_printed_once_the_return_is_taken(
@@ -4159,7 +4159,7 @@ def test_wlx_run_records_which_bounded_config_it_ran_under(tmp_path):
             "--bounds", BOUNDS,
             "--root", str(tmp_path),
             "--session-id", "2027-01-14_09",
-            "--subject", "REFERENCE",
+            "--subject", "testmonk",
             "--out-of-cage-at", _hhmm(),
             "--delivered-today", "0",
             "--trials", "2",
@@ -4357,16 +4357,16 @@ def test_wlx_console_names_the_animal_by_its_id_and_nickname():
     assert "animal ziggy (\ufffd)" in render(_telemetry(subject="Ziggy", nickname="\x9b"))
     # Two folders giving one ID are each named with the folder too (the rig readings review, I2),
     # the frame holding the listing a case-sensitive host gives, Task 1's stand-in; and the test
-    # monkey by its folder's spelling (the review, M1), as `service.REFERENCE` is spelled.
+    # monkey by its ID, which is its folder's spelling, `service.TEST_MONKEY` (XC-639).
     shared = render(idle(animals=("Ab1", "ab1", "Ziggy"), nicknames=(("ab1", "Abby"),),
                          stranded=(Stranded("2027-01-13_01", "Ab1", 1_700_000_000.0),)))
     assert "  animals: ab1 (folder Ab1), ab1 (Abby) · folder ab1, ziggy" in shared.splitlines()
     assert "  STRANDED: ab1 (folder Ab1), session 2027-01-13_01, left its cage at" in shared
-    assert render(_telemetry(subject="REFERENCE", demo=True)).startswith(
-        "DEMO  session 2027-01-14_01  animal REFERENCE  trial ")
-    assert "  animals: REFERENCE" in render(idle(demo=True, animals=("REFERENCE",))).splitlines()
+    assert render(_telemetry(subject="testmonk", demo=True)).startswith(
+        "DEMO  session 2027-01-14_01  animal testmonk  trial ")
+    assert "  animals: testmonk" in render(idle(demo=True, animals=("testmonk",))).splitlines()
     from wl_xcon import service as _service
-    assert cli.REFERENCE == _service.REFERENCE
+    assert cli.TEST_MONKEY == _service.TEST_MONKEY
 
 
 def test_the_terminal_console_reads_an_idle_frame_carrying_a_closed_summary():
@@ -4569,14 +4569,14 @@ def test_the_terminal_console_says_a_rigs_stranded_demo_holds_up_only_demos():
     """XC-504: a stranded demo in a rig's demo folder (`Stranded.demo_folder`) holds up only
     another demo, and `wlx console` says so, as the page does; one under `--root` still holds up
     every open."""
-    demo = Stranded("demo-\x1b[2J1", "REFERENCE", 1_700_000_000.0, False, "a demo",
+    demo = Stranded("demo-\x1b[2J1", "testmonk", 1_700_000_000.0, False, "a demo",
                     demo_folder=True)
     shown = render(idle(stranded=(demo,)))
 
     assert "STRANDED DEMO: session demo-\ufffd[2J1, in this rig's demo folder" in shown
     assert "no demo opens until it is; a real animal's session opens beside it" in shown
     assert "no session opens" not in shown and "\x1b" not in shown
-    held = render(idle(stranded=(Stranded("demo-1", "REFERENCE", 1_700_000_000.0),)))
+    held = render(idle(stranded=(Stranded("demo-1", "testmonk", 1_700_000_000.0),)))
     assert "no session opens until it is resumed or its return recorded" in held
 
 
@@ -4755,7 +4755,7 @@ def _tripwire_settings(tmp_path) -> tuple[Path, Path]:
     path.write_text(
         f"from pathlib import Path\nPath({str(marker)!r}).write_text('read')\n"
         "from wl_xcon.geometry import SubjectSettings\n"
-        "SETTINGS = SubjectSettings(subject='REFERENCE', half_ipd_cm=0.0)\n",
+        "SETTINGS = SubjectSettings(subject='testmonk', half_ipd_cm=0.0)\n",
         encoding="utf-8",
     )
     return path, marker

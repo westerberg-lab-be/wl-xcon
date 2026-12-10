@@ -9,9 +9,12 @@ that the units are stated.
 
 Two guards, so a copy of this file cannot quietly become a real one:
 
-- **The subject is `REFERENCE`.** A session refuses a bounded config whose subject is
+- **The subject is `testmonk`.** A session refuses a bounded config whose subject is
   not its own, so running this against a real animal is impossible without editing
-  the name -- and the name then appears on every trial row in the record.
+  the name -- and the name then appears on every trial row in the record. **This guard
+  is weaker than it was** (XC-639, 2026-12-09, the PI told so when he approved it):
+  `testmonk` is a valid animal ID where `REFERENCE` could name no animal, so this file
+  would run unedited for a real animal whose folder is `testmonk`; never name one so.
 - **The numbers are deliberately implausible**, each in whichever direction makes it
   unmistakable. Most are far too small to be a protocol figure. `reward_correct`'s
   *maximum* is the exception and runs the other way: 10 mL is far too large to be a
@@ -35,7 +38,7 @@ human has to read before signing it off, and a diff is how they see what changed
 from wl_xcon.bounds import Bounds, Ceiling, Floor
 
 BOUNDS = Bounds(
-    subject="REFERENCE",
+    subject="testmonk",
     ceilings={
         # What one correct trial pays, and a **fault bound** on it -- specifically a
         # runaway-fluid one (PI, 2026-09-19). Not a ration and not a protocol dose:

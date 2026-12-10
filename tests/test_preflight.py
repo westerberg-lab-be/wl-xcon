@@ -282,12 +282,12 @@ def test_a_bare_exit_from_a_task_or_bounds_file_still_says_something(tmp_path):
 
 
 def test_the_animals_files_pass_when_they_load_and_name_it(tmp_path):
-    folder = tmp_path / "REFERENCE"
+    folder = tmp_path / "testmonk"
     folder.mkdir()
     shutil.copy("tasks/reference_bounds.py", folder / "bounds.py")
     shutil.copy("tasks/reference_subject.py", folder / "settings.py")
 
-    items = preflight.files(folder / "bounds.py", "REFERENCE", folder / "settings.py")
+    items = preflight.files(folder / "bounds.py", "testmonk", folder / "settings.py")
 
     assert [(i.name, i.result) for i in items] == [
         ("bounded config", "pass"), ("subject settings", "pass"),
@@ -305,7 +305,7 @@ def test_settings_that_name_another_animal_or_an_undrawn_half_ipd_pass_saying_so
         "from wl_xcon.geometry import SubjectSettings\n"
         "SETTINGS = SubjectSettings(subject='B', half_ipd_cm=2.4)\n")
 
-    _, settings = preflight.files(folder / "bounds.py", "REFERENCE", folder / "settings.py")
+    _, settings = preflight.files(folder / "bounds.py", "testmonk", folder / "settings.py")
 
     assert settings.result == "pass"
     assert "gives 'B''s half-IPD of 2.4 cm" in settings.said
@@ -320,7 +320,7 @@ def test_the_animals_files_fail_when_they_name_another_or_do_not_load(tmp_path):
     items = preflight.files(folder / "bounds.py", "B", folder / "settings.py")
 
     assert [i.result for i in items] == ["fail", "fail"]
-    assert "'REFERENCE'" in items[0].said and "must define SETTINGS" in items[1].said
+    assert "'testmonk'" in items[0].said and "must define SETTINGS" in items[1].said
 
 
 def test_the_out_of_cage_item_passes_while_the_mark_is_in_and_the_limit_is_not_reached(tmp_path):

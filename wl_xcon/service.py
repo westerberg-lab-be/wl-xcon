@@ -53,9 +53,9 @@ hardware port exists (docs/CHECKPOINT.md: nothing has touched hardware); a rig's
 replace them when they do.
 
 **Demo mode** (its design §3.1-§3.7): a session whose eye is the mouse on its page
-(`pointer`), on the simulated card and pump, for the test monkey, `REFERENCE`, kept apart from
+(`pointer`), on the simulated card and pump, for the test monkey, `testmonk`, kept apart from
 real data by where it is written. **`wlx taskd --demo DIR` is a demo service**: `DIR` made new
-(`demo_folder`), holding `REFERENCE` alone and the folder its sessions go to, every open in it a
+(`demo_folder`), holding `testmonk` alone and the folder its sessions go to, every open in it a
 demo (`Service._route`), its card and pump the simulators always. **A rig service opens a demo
 only with a demo folder of its own** (`--demo-root`; the PI, 2026-11-14, "A demo folder of its
 own"), never under `--root`, so a demo never sits among the real sessions and a stranded one
@@ -65,7 +65,7 @@ way a demo needs the link's fourth endpoint, where its page's pointer reports ar
 resumed, only ended; and its pre-flight names the mouse as its gaze and gives each input a key
 (`Service._preflight`). **A demo opens only through `Service._open`'s demo path**, its two
 changes the PI approved (demo mode §8; 2026-11-07, "Approve both and the design"): a demo for any
-animal but `REFERENCE` is refused before anything is written, and a demo is built on the simulated
+animal but `testmonk` is refused before anything is written, and a demo is built on the simulated
 card and pump, and on an unmeasured rig the stand-in field, whatever the service was built with. A
 demo command reaching `_session_for` by any other path is refused, never quietly a live session.
 
@@ -215,8 +215,11 @@ def display_for(choice: str, rig: Rig, system: str | None = None):
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
 
 #: **The test monkey**, a demo's one animal (demo mode §3.1, §3.7): the subject of the checkout's
-#: reference bounded configs, whose files refuse any real animal.
-REFERENCE = "REFERENCE"
+#: reference bounded configs, whose files refuse any real animal. Its folder is its animal ID
+#: (`animals.animal_id`, `animals.is_id`), so every name a demo sends off the rig is one, and a
+#: demo's session can land in wl-xpreproc, whose subject is element-animal's `varchar(8)` (XC-639,
+#: 2026-12-09; it was `REFERENCE`, nine capitals, which gave none).
+TEST_MONKEY = "testmonk"
 
 #: **Why a stranded demo is offered only *end*** (demo mode §8, Review Focus 7): what its banner
 #: and a resume's refusal say. A crashed demo never comes back as a live session.
@@ -263,7 +266,7 @@ def lock_rig(*, exclusive: bool, wait: bool = False) -> "int | None":
 
 def demo_folder(path: Path) -> tuple[Path, Path]:
     """**A demo service's folder** (`wlx taskd --demo DIR`; demo mode §3.1): `path` made new,
-    **refused if it exists**, holding a subjects folder with **`REFERENCE` alone** -- its
+    **refused if it exists**, holding a subjects folder with **`testmonk` alone** -- its
     `bounds.py` and `settings.py` copied from the checkout's `tasks/eight_hour_bounds.py` and
     `tasks/reference_subject.py` (the PI, 2026-10-07: "The 8-hour file"; `cli.checkout_tasks`,
     refused with no checkout) -- and an empty folder its sessions go to. Returned as `--subjects`
@@ -282,19 +285,19 @@ def demo_folder(path: Path) -> tuple[Path, Path]:
     for source in files.values():
         if not source.is_file():
             raise SystemExit(
-                f"refused: {_printable(str(source))} is not there, and a demo's {REFERENCE} is "
+                f"refused: {_printable(str(source))} is not there, and a demo's {TEST_MONKEY} is "
                 f"written from it. Nothing was made"
             )
     subjects, root = path / "subjects", path / "sessions"
     try:
-        (subjects / REFERENCE).mkdir(parents=True)
+        (subjects / TEST_MONKEY).mkdir(parents=True)
     except FileExistsError as made:
         raise SystemExit(
             f"refused: --demo {_printable(str(path))} was made by something else as this one made "
             f"it, and a demo's folder is its own"
         ) from made
     for name, source in files.items():
-        shutil.copyfile(source, subjects / REFERENCE / name)
+        shutil.copyfile(source, subjects / TEST_MONKEY / name)
     root.mkdir()
     return subjects, root
 
@@ -325,7 +328,7 @@ def _demos_marked(found: list, root: Path) -> list:
 def _not_demos(demo_root: Path) -> list[tuple[str, str]]:
     """**Every session in a rig's demo folder that is no demo**, stranded or not, as `(session id,
     animal)`, in folder order: a folder holding an `xcon` record whose `config.json` does not say
-    `demo` for `REFERENCE` (`resume.is_demo`), the animal its `config.json` names, or `""` when it
+    `demo` for `testmonk` (`resume.is_demo`), the animal its `config.json` names, or `""` when it
     cannot be read. What `wlx taskd` warns of at every start (the build's re-review, N2): a demo
     folder holds demos alone, and a real session left there -- ended, resumed and ended, or
     stranded -- is named each time until it is moved out."""
@@ -342,7 +345,7 @@ def _not_demos(demo_root: Path) -> list[tuple[str, str]]:
             config = None
         subject = config.get("subject") if isinstance(config, dict) else None
         subject = subject if isinstance(subject, str) else ""
-        if subject == REFERENCE and _resume_mod.is_demo(record):
+        if subject == TEST_MONKEY and _resume_mod.is_demo(record):
             continue
         found.append((record.parent.name, subject))
     return found
@@ -351,7 +354,7 @@ def _not_demos(demo_root: Path) -> list[tuple[str, str]]:
 def _demo_folder_split(found: list, demo_root: Path) -> tuple[list, list]:
     """`found`, the stranded sessions in a rig's demo folder (`--demo-root`), as **the demos and
     the rest**. A demo is a record whose `config.json` carries `demo` (`resume.is_demo`) **and**
-    whose animal is `REFERENCE`, marked not resumable (`DEMO_UNRESUMED`). **Every other one is the
+    whose animal is `testmonk`, marked not resumable (`DEMO_UNRESUMED`). **Every other one is the
     real session it is** (the whole-build review's I1, 2026-11-16): a real animal's session left
     in a folder later named as `--demo-root` -- by a typo, last week's root, a sibling rig's share
     -- or a record nobody can read, which fails closed. It is marked as one under `--root` is
@@ -359,7 +362,7 @@ def _demo_folder_split(found: list, demo_root: Path) -> tuple[list, list]:
     is marked a demo's (`Stranded.demo`; telemetry schema 24), as `_demos_marked` marks one."""
     demos, real = [], []
     for entry in found:
-        if (entry.left_at is not None and entry.subject == REFERENCE
+        if (entry.left_at is not None and entry.subject == TEST_MONKEY
                 and _resume_mod.is_demo(Path(demo_root) / entry.session_id / XCON_DIRNAME)):
             demos.append(dataclasses.replace(entry, resumable=False, why=DEMO_UNRESUMED, demo=True))
         else:
@@ -1500,9 +1503,9 @@ class Service:
         # beside its bounds.py, read once here, an open's and a resume's alike, and never a reason
         # to refuse; a folder that gives no animal ID, two that give one, and a Nickname file not
         # used, each a warning its first run's pre-flight asks. Never for a demo or the test
-        # monkey, `REFERENCE`, whose folder is no ID and which no animal of wl.works' is.
+        # monkey, `testmonk`, which is no animal of wl.works'.
         nickname = _names.read_nickname(folder)
-        if not demo and animal != REFERENCE:
+        if not demo and animal != TEST_MONKEY:
             try:
                 others = self._animals()
             except OSError:
@@ -1637,11 +1640,11 @@ class Service:
             return
         # **A demo is for the test monkey alone** (demo mode §8, change 1; the PI, 2026-11-07,
         # "Approve both and the design"): refused before anything is written.
-        if command.demo and command.animal != "REFERENCE":
+        if command.demo and command.animal != TEST_MONKEY:
             self._refuse(
                 "open",
                 command.by,
-                "a demo is for the test monkey, REFERENCE, alone: nothing simulated may enter "
+                f"a demo is for the test monkey, {TEST_MONKEY}, alone: nothing simulated may enter "
                 "another animal's records. Nothing was recorded",
             )
             return
@@ -2813,7 +2816,7 @@ def _say_started(service: Service, link, demo, defaulted: tuple = (),
                 "it out" if found is not None else "Move it out")
         print(
             f"  warning: the demo folder {service.demo_root} holds session {session_id} "
-            f"({animal}), which is no demo: a demo is REFERENCE's, its config.json saying "
+            f"({animal}), which is no demo: a demo is testmonk's, its config.json saying "
             f"demo, and a demo folder holds demos alone. Its folder is "
             f"{service.demo_root / session_id}. {then} of {service.demo_root}, or name "
             f"another folder as --demo-root",

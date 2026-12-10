@@ -447,7 +447,7 @@ def test_a_host_clock_stepped_back_between_two_frames_leaves_the_reward_age_righ
             allocation="tasks/allocation.py",
             root=tmp_path,
             session_id="2027-01-14_09",
-            subject="REFERENCE",
+            subject="testmonk",
             trials=1,
             frame_period=1 / 240,
             seed=1,
@@ -1376,7 +1376,7 @@ def test_the_console_follows_a_simulated_session_through_a_restart_to_its_end(
                 "--bounds", EIGHT_HOURS,
                 "--root", str(tmp_path),
                 "--session-id", "2027-01-14_08",
-                "--subject", "REFERENCE",
+                "--subject", "testmonk",
                 "--out-of-cage-at", time.strftime("%H:%M"),
                 "--delivered-today", "0",
                 "--trials", "100000",
@@ -1549,7 +1549,7 @@ def test_a_frame_this_console_cannot_read_is_shown_as_refused_not_guessed(
 _SCHEMA_6_PAYLOAD = {
     "schema": 6,
     "session_id": "2027-01-14_08",
-    "subject": "REFERENCE",
+    "subject": "testmonk",
     "trial_index": 5,
     "block": "block-1",
     "stopped_because": None,
@@ -2650,7 +2650,7 @@ def test_a_clear_or_a_drum_the_page_sends_is_held_to_the_wires_rules(body, said)
 #: the dialog sends it with its box ticked: every warning the stand-in rig's idle frame lists; and
 #: no number, which the sync box gives (XC-460).
 OPEN_BODY = {
-    "kind": "open", "by": "jake", "session_id": "", "animal": "REFERENCE",
+    "kind": "open", "by": "jake", "session_id": "", "animal": "testmonk",
     "deployment": "rig_fixed", "view": "direct", "session_kind": "training",
     "departure": "09:30", "delivered_today": 12, "answer": None, "amend_to": None,
     "amend_reason": "", "accepted": [list(pair) for pair in OPEN_ACCEPTED],
@@ -2667,13 +2667,13 @@ PAGE = Box("jake")
     ("body", "expected"),
     [
         (OPEN_BODY, OpenSession(
-            by=PAGE, session_id="", animal="REFERENCE", deployment="rig_fixed",
+            by=PAGE, session_id="", animal="testmonk", deployment="rig_fixed",
             view="direct", session_kind="training", departure="09:30", delivered_today=12.0,
             answer=None, amend_to=None, amend_reason="", accepted=OPEN_ACCEPTED,
         )),
         ({**OPEN_BODY, "answer": "amend", "amend_to": "09:10", "amend_reason": "typed 9:30"},
          OpenSession(
-            by=PAGE, session_id="", animal="REFERENCE", deployment="rig_fixed",
+            by=PAGE, session_id="", animal="testmonk", deployment="rig_fixed",
             view="direct", session_kind="training", departure="09:30", delivered_today=12.0,
             answer="amend", amend_to="09:10", amend_reason="typed 9:30", accepted=OPEN_ACCEPTED,
         )),
@@ -3403,7 +3403,7 @@ class _Session:
                     "--bounds", str(self.bounds),
                     "--root", str(self.root),
                     "--session-id", self.session_id,
-                    "--subject", "REFERENCE",
+                    "--subject", "testmonk",
                     "--out-of-cage-at", self.departure,
                     "--delivered-today", "0",
                     "--trials", "100000",
@@ -3635,7 +3635,7 @@ def test_e2e_the_limit_ends_a_session_paused_in_front_of_it(
     bounds = tmp_path / "short_bounds.py"
     bounds.write_text(
         "from wl_xcon.bounds import Bounds, Ceiling, Floor\n"
-        "BOUNDS = Bounds(subject='REFERENCE', ceilings={"
+        "BOUNDS = Bounds(subject='testmonk', ceilings={"
         "'reward_correct': Ceiling(value=0.05, maximum=10.0, unit='mL'), "
         f"'out_of_cage': Ceiling(value={limit!r}, maximum=28800.0, unit='s')}}, "
         "minima={'daily_fluid': Floor(value=20.0, unit='mL')})\n",
@@ -4088,14 +4088,14 @@ BY_MAP = {"kind": "box", "name": "jake"}
 HEAD_FIXED, HEAD_RELEASED, RUN_START, RUN_END = 4128, 4129, 4135, 4136
 
 
-def _service_folders(tmp_path, bounds: str = EIGHT_HOURS, animals=("REFERENCE",)):
+def _service_folders(tmp_path, bounds: str = EIGHT_HOURS, animals=("testmonk",)):
     """`--subjects`, `--tasks` and `--root` for a service, as `tests/test_service.py`'s
     `_folders` builds them -- copied, for `_main_uninterrupted`'s reason."""
     subjects, tasks, root = tmp_path / "subjects", tmp_path / "tasks", tmp_path / "sessions"
     for animal in animals:
         (subjects / animal).mkdir(parents=True)
         (subjects / animal / "bounds.py").write_text(
-            Path(bounds).read_text().replace('subject="REFERENCE"', f'subject="{animal}"')
+            Path(bounds).read_text().replace('subject="testmonk"', f'subject="{animal}"')
         )
     tasks.mkdir()
     shutil.copy(f"tasks/{TASK}", tasks / TASK)
@@ -4115,7 +4115,7 @@ def _open_body(**over) -> dict:
     with its box ticked: every warning the stand-in rig's idle frame lists; and no number, which
     the sync box gives (XC-460)."""
     body = {
-        "kind": "open", "session_id": "", "animal": "REFERENCE",
+        "kind": "open", "session_id": "", "animal": "testmonk",
         "deployment": "rig_fixed", "view": "direct", "session_kind": "training",
         "departure": _typed(), "delivered_today": 0, "answer": None, "amend_to": None,
         "amend_reason": "", "accepted": [list(pair) for pair in OPEN_ACCEPTED],
@@ -4372,7 +4372,7 @@ def test_page_e2e_a_crash_strands_the_animal_and_its_return_is_recorded_from_its
     """Spec §6.5: a crash and restart refuses a new session until the stranded animal's
     return is recorded -- here from the page: its banner's *end session…* names its
     session, and the refusal tells a person to use it (XC-176)."""
-    folders = _service_folders(tmp_path, EIGHT_HOURS, ("B", "REFERENCE"))
+    folders = _service_folders(tmp_path, EIGHT_HOURS, ("B", "testmonk"))
     with _Taskd(tmp_path, monkeypatch, zmq_cleanup, folders=folders) as first:
         first.post(_open_body())
         first.seen(_between)
@@ -5194,7 +5194,7 @@ def test_page_e2e_a_stranded_session_resumed_from_the_page_is_the_members(
     writes its `session resumed` row under the member's map."""
     from _issuer import ISSUER
 
-    folders = _service_folders(tmp_path, EIGHT_HOURS, ("B", "REFERENCE"))
+    folders = _service_folders(tmp_path, EIGHT_HOURS, ("B", "testmonk"))
     with _Taskd(tmp_path, monkeypatch, zmq_cleanup, folders=folders) as first:
         first.post(_open_body())
         first.seen(_between)

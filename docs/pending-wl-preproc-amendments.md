@@ -1227,6 +1227,10 @@ processes it as asked, not refused, and everything it publishes from it says it 
 description and the listing, naming what stood in for the eye), in a later branch of its own; until then a demo
 reads as any session of `REFERENCE` would (XC-502). The text below is the ask as sent.
 
+> **Since XC-639 (2026-12-09):** the test monkey is `testmonk`, its folder its animal ID, so a demo's `config.json`
+> `subject` is `testmonk`, which wl-xpreproc's subject (element-animal's `varchar(8)`) and its rig reader's ID rule
+> take; `REFERENCE`, nine capitals, gave no ID and could not land. `REFERENCE` below is the test monkey as it was then.
+
 ## What changes on our side
 
 Demo mode lets a person play a task with the mouse standing in for an eye, on the rig's own gaze path, against the

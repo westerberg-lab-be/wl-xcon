@@ -66,7 +66,7 @@ LIMIT = (
 )
 
 #: A demo left without its return in a rig's demo folder (`--demo-root`; demo mode's XC-504).
-DEMO = Stranded("demo-20261114-101010", "REFERENCE", 1_699_990_000.0, demo_folder=True)
+DEMO = Stranded("demo-20261114-101010", "testmonk", 1_699_990_000.0, demo_folder=True)
 
 #: `(frame, seconds since it arrived)` for every row of spec §3's verdict table, and
 #: the absences and markup a reading must survive.
@@ -807,7 +807,7 @@ def test_a_rigs_stranded_demo_is_said_as_a_demos_and_degrades_nothing():
         "idle · no session open · a demo's return is not recorded"
     )
     assert rows(alone)["stranded"]["value"] == (
-        "demo-20261114-101010 · REFERENCE · demo · return not recorded"
+        "demo-20261114-101010 · testmonk · demo · return not recorded"
     )
     beside, _ = CASES["stranded demo beside an animal"]
     assert rows(beside)["state"]["value"] == (
@@ -815,7 +815,7 @@ def test_a_rigs_stranded_demo_is_said_as_a_demos_and_degrades_nothing():
     )
     assert rows(beside)["stranded"]["value"] == (
         "2027-01-13_01 · b · return not recorded · "
-        "demo-20261114-101010 · REFERENCE · demo · return not recorded"
+        "demo-20261114-101010 · testmonk · demo · return not recorded"
     )
     refused = rows(alone, REFUSED)
     assert verdict(alone, frame_age_s=1.0, stale_after_s=30.0, rejected=REFUSED) == "degraded"
@@ -909,14 +909,14 @@ def test_no_frame_an_idle_frame_and_a_closed_session_publish_no_session():
 
 def test_a_demo_publishes_none_of_the_five_keys():
     """XC-435's rule: "neither reading names a demo session"; the frame says `demo`."""
-    out = Stranded("demo-20270114-0900", "REFERENCE", LEFT)
+    out = Stranded("demo-20270114-0900", "testmonk", LEFT)
     for found in (
         frame(demo=True, left_cage_at=LEFT, returned_at=None),
         idle(demo=True, stranded=(out,)),
     ):
         assert not set(CONTRACT) & set(_keys(_body(found))), found
     # The same entry, the service not a demo's: published, so the demo is what kept it out.
-    assert _keys(_body(idle(stranded=(out,))))["subject"] == "reference"
+    assert _keys(_body(idle(stranded=(out,))))["subject"] == "testmonk"
 
 
 @pytest.mark.parametrize(
@@ -1016,9 +1016,10 @@ def test_the_stranded_line_names_the_animal_by_its_id_and_marks_a_demo():
     reading names each animal by its ID (`animals.animal_id`), as `subject` does beside it, never
     its folder's spelling (`Ziggy`), and **says "demo" for every demo**: one stranded under a rig's
     `--root` (`Stranded.demo`) as one in its demo folder (`demo_folder`), once for one that is
-    both. **A demo keeps its folder's spelling, `REFERENCE`**: the test monkey is no animal of
-    wl.works' and has no ID (the PI's approval of the rig readings merge, 2026-11-29). The ordinary
-    case is unchanged: an animal whose folder is its ID, and a record that cannot be read."""
+    both. **A demo is named by its ID too**, the test monkey's, `testmonk` (XC-639: every name
+    leaving the rig is an animal ID; a demo kept `REFERENCE`, its folder's spelling, which gave
+    none). The ordinary case is unchanged: an animal whose folder is its ID, and a record that
+    cannot be read."""
 
     def line(*found):
         return _keys(_body(idle(stranded=found)))["stranded"]
@@ -1027,13 +1028,15 @@ def test_the_stranded_line_names_the_animal_by_its_id_and_marks_a_demo():
         "2027-01-14_01 · ziggy · return not recorded")
     assert line(Stranded("2027-01-14_01", "Ziggy", LEFT))[len("2027-01-14_01 · "):].startswith(
         _keys(_body(idle(stranded=(Stranded("2027-01-14_01", "Ziggy", LEFT),))))["subject"])
-    assert line(Stranded("demo-20270114-0900", "REFERENCE", LEFT, demo=True)) == (
-        "demo-20270114-0900 · REFERENCE · demo · return not recorded")
-    assert line(Stranded("demo-20270114-0900", "REFERENCE", LEFT, demo=True,
+    assert line(Stranded("demo-20270114-0900", "testmonk", LEFT, demo=True)) == (
+        "demo-20270114-0900 · testmonk · demo · return not recorded")
+    assert line(Stranded("demo-20270114-0900", "testmonk", LEFT, demo=True,
                          demo_folder=True)) == (
-        "demo-20270114-0900 · REFERENCE · demo · return not recorded")
-    assert line(Stranded("demo-20270114-0800", "REFERENCE", LEFT, demo_folder=True)) == (
-        "demo-20270114-0800 · REFERENCE · demo · return not recorded")
+        "demo-20270114-0900 · testmonk · demo · return not recorded")
+    assert line(Stranded("demo-20270114-0800", "testmonk", LEFT, demo_folder=True)) == (
+        "demo-20270114-0800 · testmonk · demo · return not recorded")
+    assert line(Stranded("demo-20270114-0700", "TestMonk", LEFT, demo=True)) == (
+        "demo-20270114-0700 · testmonk · demo · return not recorded")
     assert line(Stranded("2027-01-14_02", "nala", LEFT)) == (
         "2027-01-14_02 · nala · return not recorded")
     assert line(Stranded("2027-01-14_03", "", None)) == (
@@ -1064,7 +1067,7 @@ def test_a_stranded_entry_that_cannot_be_published_is_passed_over():
         Stranded("2027-01-14_03", "Nala", float("-inf")),
         Stranded("2027-01-14_04", "Nala", -1e20),
         Stranded("2027-01-14_06", "", 1_799_000_000.0),
-        Stranded("demo-20270114-0800", "REFERENCE", 1_799_000_000.0, demo_folder=True),
+        Stranded("demo-20270114-0800", "testmonk", 1_799_000_000.0, demo_folder=True),
         Stranded("2027-01-14_07", "Nala", 1_799_000_000.0, demo=True),
     )
     for one in unpublishable:
@@ -1096,12 +1099,12 @@ def test_a_stranded_animal_after_a_restart_reaches_health_through_the_service(tm
     zone("Europe/Brussels")
     subjects, tasks, root = tmp_path / "subjects", tmp_path / "tasks", tmp_path / "sessions"
     bounds = Path("tasks/eight_hour_bounds.py").read_text()
-    for animal in ("REFERENCE", "Ziggy"):
+    for animal in ("testmonk", "Ziggy"):
         (subjects / animal).mkdir(parents=True)
         (subjects / animal / "bounds.py").write_text(
-            bounds.replace('subject="REFERENCE"', f'subject="{animal}"')
+            bounds.replace('subject="testmonk"', f'subject="{animal}"')
         )
-    shutil.copy("tasks/reference_subject.py", subjects / "REFERENCE" / "settings.py")
+    shutil.copy("tasks/reference_subject.py", subjects / "testmonk" / "settings.py")
     tasks.mkdir()
     shutil.copy("tasks/fixation_detection.py", tasks / "fixation_detection.py")
     directory = root / "2027-01-14_01" / "xcon"

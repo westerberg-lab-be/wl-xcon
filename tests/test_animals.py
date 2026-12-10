@@ -232,7 +232,25 @@ def test_shown_names_the_folder_too_when_another_offered_folder_gives_its_id():
     assert animals.shown("Ab1", None, ("Ab1",)) == "ab1"
 
 
-def test_shown_as_the_folder_keeps_its_spelling():
-    """The review, M1: the test monkey `REFERENCE` is named by its folder, as its caller says."""
-    assert animals.shown("REFERENCE", None, as_folder=True) == "REFERENCE"
-    assert animals.shown("REFERENCE", "Ref", as_folder=True) == "REFERENCE (Ref)"
+def _bounded(name: str):
+    spec = importlib.util.spec_from_file_location(f"_tasks_{name}", _ROOT / "tasks" / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_test_monkey_is_an_animal_id_and_named_by_it():
+    """XC-639: the test monkey's folder is its animal ID, `testmonk`, so every name a demo sends
+    off the rig is one and its session can land in wl-xpreproc. Every copy of the name agrees: the
+    service's, the terminal's, the page's, and the subject of the checkout's files a demo is
+    written from. It is named by its ID, as any animal is."""
+    from wl_xcon import cli, service, web
+
+    folder = service.TEST_MONKEY
+    assert animals.is_id(folder) and animals.animal_id(folder) == folder
+    assert cli.TEST_MONKEY == web.TEST_MONKEY == folder
+    assert _bounded("reference_bounds").BOUNDS.subject == folder
+    assert _bounded("eight_hour_bounds").BOUNDS.subject == folder
+    assert _bounded("reference_subject").SETTINGS.subject == folder
+    assert animals.shown(folder, None) == folder
+    assert animals.shown(folder, "the test monkey") == f"{folder} (the test monkey)"

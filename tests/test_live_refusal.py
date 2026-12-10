@@ -390,7 +390,7 @@ def test_wlx_run_given_values_that_make_an_impossible_trial_does_not_start(tmp_p
         "run", "tasks/fixation_detection.py",
         "--rig", RIG_FILE, "--view", "direct", "--kind", "training", "--accept-warnings",
         "--allocation", "tasks/allocation.py", "--bounds", "tasks/reference_bounds.py",
-        "--root", str(tmp_path), "--session-id", "2027-01-14_01", "--subject", "REFERENCE",
+        "--root", str(tmp_path), "--session-id", "2027-01-14_01", "--subject", "testmonk",
         "--out-of-cage-at", time.strftime("%H:%M"), "--delivered-today", "0", "--trials", "2",
         "--set", "fix_acquisition=4.0", "--set", "fix_hold=0.3", "--set", "response_deadline=0.6",
         "--set", "target_hold=3.5", "--set", "fix_window=2.0", "--set", "target_window=3.0",
@@ -426,7 +426,7 @@ def _wlx_run(tmp_path: Path, task: str, *sets: str, plan: str | None = None) -> 
         "--rig", RIG_FILE, "--view", "direct", "--kind", "training", "--accept-warnings",
         "--allocation", "tasks/allocation.py", "--bounds", "tasks/reference_bounds.py",
         "--root", str(tmp_path / "root"), "--session-id", "2027-01-14_01",
-        "--subject", "REFERENCE", "--out-of-cage-at", time.strftime("%H:%M"),
+        "--subject", "testmonk", "--out-of-cage-at", time.strftime("%H:%M"),
         "--delivered-today", "0", "--trials", "2",
         *[arg for name, value in values.items() for arg in ("--set", f"{name}={value}")],
     ]

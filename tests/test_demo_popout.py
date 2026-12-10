@@ -41,7 +41,7 @@ from wl_xcon.task import Outcome
 
 #: The shortened timings every run here takes (the module docstring).
 SHORT = {"inter_trial": 0.25, "target_hold": 0.1, "timeout": 0.0}
-#: `tasks/eight_hour_bounds.py`'s `reward_correct`, mL, which REFERENCE's demo pays.
+#: `tasks/eight_hour_bounds.py`'s `reward_correct`, mL, which testmonk's demo pays.
 REWARD_ML = 0.05
 #: The codes read here, `tasks/allocation.py`'s as the pop-out strobes them: the odd one held, the
 #: reward commanded, the error's blank begun, the answer's saccade begun.
@@ -434,9 +434,9 @@ def test_a_demo_record_reads_back_through_wl_preproc(answered):
     lines = demo.rows("trials.jsonl")
     changes = demo.rows("parameter_changes.jsonl")
 
-    trials = read_rig_trials(folder, "REFERENCE")
-    runs = read_rig_runs(folder, "REFERENCE")
-    rig = read_rig_session(folder, "REFERENCE")
+    trials = read_rig_trials(folder, "testmonk")
+    runs = read_rig_runs(folder, "testmonk")
+    rig = read_rig_session(folder, "testmonk")
     records = read_rig_records(folder)
     fields, problems = change_fields([json.dumps(row) for row in changes])
 

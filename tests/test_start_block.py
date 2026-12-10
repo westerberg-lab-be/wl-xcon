@@ -183,7 +183,7 @@ def _cli(tmp_path, *extra: str) -> list:
     return ["run", str(path), "--rig", RIG_FILE, "--view", "direct", "--kind", "training",
             "--accept-warnings", "--allocation", ALLOCATION,
             "--bounds", "tasks/eight_hour_bounds.py", "--root", str(tmp_path / "root"),
-            "--session-id", "2027-01-14_01", "--subject", "REFERENCE",
+            "--session-id", "2027-01-14_01", "--subject", "testmonk",
             "--out-of-cage-at", time.strftime("%H:%M"), "--delivered-today", "0",
             "--trials", "2",
             *[arg for name, value in sets.items() for arg in ("--set", f"{name}={value}")],
@@ -265,9 +265,9 @@ def _folders(tmp_path, stages: list[str]) -> tuple:
     """`--subjects`, `--tasks` and `--root` for a service: the reference animal with its bounds and
     settings, and `search.py` of `stages`."""
     subjects, tasks, root = tmp_path / "subjects", tmp_path / "tasks", tmp_path / "sessions"
-    (subjects / "REFERENCE").mkdir(parents=True)
-    shutil.copy("tasks/eight_hour_bounds.py", subjects / "REFERENCE" / "bounds.py")
-    shutil.copy("tasks/reference_subject.py", subjects / "REFERENCE" / "settings.py")
+    (subjects / "testmonk").mkdir(parents=True)
+    shutil.copy("tasks/eight_hour_bounds.py", subjects / "testmonk" / "bounds.py")
+    shutil.copy("tasks/reference_subject.py", subjects / "testmonk" / "settings.py")
     tasks.mkdir()
     (tasks / "search.py").write_text(_source(stages, plans=(
         ", 'other': Plan([" + ", ".join(stages) + f"], order={CONFIRMED})")))
@@ -295,7 +295,7 @@ def _step(service, *commands):
 def _open() -> OpenSession:
     """A real open: no number, which the service's sync box gives (XC-460; `tests/_sync.py`)."""
     return OpenSession(
-        by=JAKE, session_id="", animal="REFERENCE", deployment="rig_fixed",
+        by=JAKE, session_id="", animal="testmonk", deployment="rig_fixed",
         view="direct", session_kind="training", departure=typed(60), delivered_today=0.0,
         answer=None, amend_to=None, amend_reason="", accepted=OPEN_ACCEPTED,
     )

@@ -317,7 +317,7 @@ def _run_argv(tmp_path, *extra: str) -> list[str]:
         "run", "tasks/fixation_detection.py", "--rig", RIG_FILE, "--view", "direct",
         "--kind", "training", "--allocation", "tasks/allocation.py",
         "--bounds", "tasks/reference_bounds.py", "--root", str(tmp_path),
-        "--session-id", SESSION, "--subject", "REFERENCE",
+        "--session-id", SESSION, "--subject", "testmonk",
         "--out-of-cage-at", time.strftime("%H:%M"), "--delivered-today", "0",
         "--trials", "2",
         *(item for name, value in VALUES.items() for item in ("--set", f"{name}={value}")),

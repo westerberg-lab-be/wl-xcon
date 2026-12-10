@@ -1627,7 +1627,7 @@ class Telemetry:
     #: no pool, and between runs. `None` by default.
     pool: "Pooled | None" = None
     #: **Whether this is a demo session's frame** (schema 21; demo mode §3.7): the mouse is its
-    #: eye, `REFERENCE` its animal, its folder apart from the real sessions, so every page and `wlx
+    #: eye, `testmonk` its animal, its folder apart from the real sessions, so every page and `wlx
     #: console` says DEMO on it. `False` by default, a real session's; `Telemetry.of` reads it from
     #: the session's spec (`taskd.SessionSpec.demo`).
     demo: bool = False
@@ -3178,7 +3178,7 @@ class OpenSession:
     amend_reason: str
     accepted: tuple
     #: **Whether the session opened is a demo** (demo mode §3.1, §8): the mouse its eye, the
-    #: simulated card and pump its apparatus, `REFERENCE` its animal, its folder apart from the real
+    #: simulated card and pump its apparatus, `testmonk` its animal, its folder apart from the real
     #: sessions. `wlx taskd --demo` makes every open one (`service.Service._route`). On the wire since
     #: demo mode's Task 9 (`_encode_command`, `_command_from`, `serve.parse_command`): `open`'s
     #: `demo`, true or false, false where it is absent; the page's demo box sends it.

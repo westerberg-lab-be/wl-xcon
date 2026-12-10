@@ -277,7 +277,7 @@ def test_taskd_streams_every_session_it_holds(tmp_path, readers):
     a listed reader sees all six lines, `seq` unbroken from 0, one `publisher`, and two `session`
     values, each line its own session's file's line."""
     keys = _keys(tmp_path)
-    folders = svc._folders(tmp_path / "service", animals=("B", "REFERENCE"))
+    folders = svc._folders(tmp_path / "service", animals=("B", "testmonk"))
     with trialstream.ZmqTrialStream(LOOPBACK, hwm=1000, key=keys.rig) as stream:
         sub = readers(stream.endpoint, keys.reader)
         _joined(stream, sub)
@@ -288,7 +288,7 @@ def test_taskd_streams_every_session_it_holds(tmp_path, readers):
             sync_box=_sync.box(folders[2]), trial_stream=stream,
         )
         sessions = []
-        for animal in ("REFERENCE", "B"):
+        for animal in ("testmonk", "B"):
             svc._step(service, svc._open(animal=animal))
             sessions.append(service.session)
             assert service.session.trial_stream is stream

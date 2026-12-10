@@ -1039,17 +1039,17 @@ def _printable(text: str) -> str:
     )
 
 
-#: **The test monkey's folder**: `service.REFERENCE`, which this module does not import where it
-#: loads (`service` imports it); `tests/test_cli.py` holds the two equal.
-REFERENCE = "REFERENCE"
+#: **The test monkey's folder and animal ID**: `service.TEST_MONKEY`, which this module does not
+#: import where it loads (`service` imports it); `tests/test_cli.py` holds the two equal.
+TEST_MONKEY = "testmonk"
 
 
 def _animal(folder: str, nickname: str | None, offered: tuple[str, ...] = ()) -> str:
     """How the terminal names an animal, as the page does (`web._animal`; the design §10): its ID
     then its Nickname, `animals.shown`; with its folder too when another `offered` folder gives its
-    ID (the rig readings review, I2); the test monkey by its folder's spelling, `REFERENCE` (the
-    review, M1). Wire text, so through `_printable`."""
-    return _printable(_names.shown(folder, nickname, offered, as_folder=folder == REFERENCE))
+    ID (the rig readings review, I2); the test monkey, `testmonk`, by its ID as any animal (XC-639).
+    Wire text, so through `_printable`."""
+    return _printable(_names.shown(folder, nickname, offered))
 
 
 def _moment(at: object) -> str:
@@ -1971,8 +1971,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     service_parser.add_argument(
         "--demo", type=Path, default=None, metavar="DIR",
-        help="a demo service (demo mode): make DIR, refused if it exists, holding the reference "
-        "animal REFERENCE alone, from the checkout's tasks/eight_hour_bounds.py and "
+        help="a demo service (demo mode): make DIR, refused if it exists, holding the test "
+        "monkey, testmonk, alone, from the checkout's tasks/eight_hour_bounds.py and "
         "tasks/reference_subject.py, and the folder its sessions go to; every session is a demo, "
         "the mouse on its page as its eye, on the simulated card and pump. Refuses --subjects, "
         "--root and --demo-root, needs --link's four endpoints, and prints them on one line, "
@@ -2121,7 +2121,7 @@ def main(argv: list[str] | None = None) -> int:
     demo_parser = sub.add_parser(
         "demo",
         help="play a task with the mouse as the eye: a private rig service and its page, a "
-        "session for the test monkey REFERENCE and a run, opened in the browser (demo mode §5)",
+        "session for the test monkey, testmonk, and a run, opened in the browser (demo mode §5)",
     )
     demo_parser.add_argument(
         "task", metavar="TASK",
@@ -2416,11 +2416,11 @@ def main(argv: list[str] | None = None) -> int:
         # beside `--bounds` when that file's folder is named as `--subject`, the animal folder's
         # layout, and otherwise none; a subject that gives no animal ID, or a Nickname file not
         # used, a warning among the rest. `wlx run` has no `--subjects`, so no `animal ID shared`;
-        # and none for the test monkey, `REFERENCE`.
+        # and none for the test monkey, `testmonk`.
         bounds_folder = Path(args.bounds).parent
         nickname = (_names.read_nickname(bounds_folder) if bounds_folder.name == args.subject
                     else _names.Nickname(None, None))
-        named = ([] if args.subject == _service.REFERENCE
+        named = ([] if args.subject == _service.TEST_MONKEY
                  else warnlist.of_animal(args.subject, None, nickname))
         # **The warnings this session runs with** (engine spec §19.2-19.3): the calibration's,
         # the deployment's, the host clock's when it is not confirmed synchronized (the lab-time

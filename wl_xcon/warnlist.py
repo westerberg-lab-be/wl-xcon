@@ -66,7 +66,7 @@ kind, and the development window, accepted in none (the plan's Call 8); and the 
 rig readings design §4; the PI, 2026-11-21, REC-29): a folder that gives no animal ID (`animal
 ID`), two folders under `--subjects` that give one (`animal ID shared`), and a Nickname file that
 is not used (`nickname not used`), each asked with a session's first run, never for a demo or the
-test monkey `REFERENCE`; and since the lab-time build (its spec §4; the PI, 2026-11-20: "Warn for
+test monkey `testmonk`; and since the lab-time build (its spec §4; the PI, 2026-11-20: "Warn for
 unknown too"), **the host clock** (`host clock`, `of_host_clock`): this computer's clock not
 confirmed synchronized -- chrony or the kernel says not, or answers without a state, or nothing
 could be read -- so a session whose sync box fails cannot place the eye tracker and cameras on its
@@ -528,7 +528,7 @@ def of_animal(
     name lowercased is no animal ID (`animals.is_id`); **`animal ID shared`**, another folder among
     `others` -- every animal folder under `--subjects`, or `None` where there is no such folder
     (`wlx run`) -- gives the same ID; and **`nickname not used`**, a Nickname file there and not
-    used, saying why (`animals.read_nickname`). Never asked for a demo or for `REFERENCE`: its
+    used, saying why (`animals.read_nickname`). Never asked for a demo or for `testmonk`: its
     callers leave them out (`service.Service._build`, `cli.main`). Every sentence fits
     `link.NOTE_LIMIT` for a folder of up to 64 characters, as `service._folder_name` holds one."""
     entries = []

@@ -374,12 +374,11 @@ def readings(
         if frame.stranded:
             # Each animal by its ID, as `subject` names it, and "demo" for every demo, one under
             # a rig's `--root` (`demo`) as one in its demo folder (`demo_folder`): the PI,
-            # 2026-11-29, "Use the ID, mark demos" (XC-564). A demo keeps its folder's spelling,
-            # `REFERENCE`: the test monkey is no animal of wl.works' and has no ID (the PI's
-            # approval of the rig readings merge, 2026-11-29).
+            # 2026-11-29, "Use the ID, mark demos" (XC-564). A demo's is the test monkey's ID,
+            # `testmonk`, its folder's own spelling (XC-639; it kept `REFERENCE`, which gave none).
             def named(found: Stranded) -> str:
                 demo = found.demo_folder or found.demo
-                who = found.subject if demo else _names.animal_id(found.subject)
+                who = _names.animal_id(found.subject)
                 return (f"{found.session_id} · {who or 'record unreadable'} · "
                         + ("demo · " if demo else "") + "return not recorded")
 
