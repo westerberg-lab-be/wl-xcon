@@ -9039,7 +9039,7 @@ _PAGE_SCRIPT = """
     deliver(command, {}, then, done);
   }
   function deliver(command, extra, then, done) {
-    tell("sending…", "");
+    tell("Sending…", "");
     var headers = { "Content-Type": "application/json" };
     Object.keys(extra).forEach(function (key) { headers[key] = extra[key]; });
     var carried = String(headers["Authorization"] || "").replace("Bearer ", "");
@@ -10649,9 +10649,18 @@ html[data-theme="dark"] .approve { box-shadow: inset 3px 0 0 var(--warn); }
 .kwarn .code { font-family: var(--mono); font-size: 12.5px; color: var(--warn); font-weight: 600; }
 .kwarn.dot .code { color: var(--crit); }
 .edit { display: grid; gap: 6px; }
-.edit .rowf { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; font-size: 13px; }
-.edit .rowf .field { width: 11em; }
-.edit .rowf .field.wide { width: 20em; max-width: 100%; }
+.edit .egrid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; align-items: center; font-size: 13px; }
+.edit .egrid .field, .edit .egrid select { width: 100%; max-width: 26em; min-width: 0; }
+.edit .egrid .pair { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.edit .egrid .pair .field { width: 12.5em; max-width: 100%; }
+.edit .flow, .panel .flow { margin: 2px 0 0; overflow-wrap: anywhere; }
+.acts.end { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.kiosk .pf.kpf .row { grid-template-columns: 12px minmax(0, 11em) minmax(0, 1fr) auto; align-items: baseline; }
+.kiosk .pf.kpf .row > span { min-width: 0; overflow-wrap: anywhere; }
+.kiosk .pf.kpf .row.sub { grid-template-columns: 12px minmax(0, 11em) minmax(0, 1fr) auto; font-size: 12.5px; min-height: 0; }
+.kiosk .pf.kpf .row.sub .mono { color: var(--warn); font-weight: 600; font-size: 12px; }
+.kiosk .crit { color: var(--crit); }
+.kiosk select:disabled { opacity: 1; }
 .kboxes { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 6px; align-items: start; }
 .kbox > .head { grid-template-columns: minmax(0, 1fr); }
 .kbox .lbl { grid-column: 1; }
@@ -10785,6 +10794,19 @@ def _span(seconds: float) -> str:
     return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
 
 
+def _duration(seconds: float) -> str:
+    """**A span in words with its units, for staff** (the Task 18 review, I4): `2 s`, `7 min 08 s`,
+    `1 h 03 min`."""
+    seconds = max(0, int(seconds))
+    hours, rest = divmod(seconds, 3600)
+    minutes, secs = divmod(rest, 60)
+    if hours:
+        return f"{hours} h {minutes:02d} min"
+    if minutes:
+        return f"{minutes} min {secs:02d} s"
+    return f"{secs} s"
+
+
 def _wait_words(seconds: float) -> str:
     """A wait in plain words: whole minutes as `N min`, else seconds."""
     return f"{seconds / 60:g} min" if seconds >= 60 and seconds % 60 == 0 else f"{seconds:g} s"
@@ -10832,7 +10854,7 @@ def _kiosk_top(frame: Idle, k, view: View) -> str:
         if k.resume_at is not None:
             left = max(0.0, k.resume_at - frame.wall_at)
             resume = (f'<span class="resume" role="timer"><span class="k">trials resume in</span>'
-                      f'<b id="k-left" data-left="{left:.0f}">{_span(left)}</b></span>')
+                      f'<b id="k-left" data-left="{left:.0f}">{_duration(left)}</b></span>')
         else:
             resume = (f'<span class="resume" role="timer"><span class="k">trials resume</span>'
                       f'<b class="w">{_e(_UNTIL_WORDS.get(k.paused_source or "", "when it clears"))}'
@@ -10842,7 +10864,7 @@ def _kiosk_top(frame: Idle, k, view: View) -> str:
         resume = ""
     opened = "" if k.opened_at is None else (
         f'<span class="bn"><span class="k">in session</span>'
-        f'<b>{_span(frame.wall_at - k.opened_at)}</b></span>')
+        f'<b>{_duration(frame.wall_at - k.opened_at)}</b></span>')
     doses = k.manual_doses
     reward_title = ("charged to the animal the camera sees at the spout, or recorded "
                     "unattributed")
@@ -10855,7 +10877,7 @@ def _kiosk_top(frame: Idle, k, view: View) -> str:
         <span class="bn"><span class="k">kiosk</span><b>{_e(k.session_id)}</b></span>
         <span class="bn"><span class="k">lanes</span><b>{running}</b> <span class="u">running ·</span> <b>{held}</b> <span class="u">paused</span></span>
         <span class="bn"><span class="k">trials today</span><b>{k.trials_today}</b></span>
-        <span class="bn"><span class="k">water today</span><b>{k.water_today_ml:.1f}</b> <span class="u">mL</span></span>
+        <span class="bn" title="the water the kiosk commanded the pump to give today, every animal's and the unattributed together"><span class="k">commanded today</span><b>{k.water_today_ml:.1f}</b> <span class="u">mL</span></span>
         {opened}
       </span>
       <div class="ctlrow"><button class="btn" type="button" data-k="reward" title="{_e(reward_title)}"{off}>give reward · {doses} dose{'s' if doses != 1 else ''}</button><button class="btn danger" type="button" data-k="end"{off}>end session</button></div>
@@ -10881,24 +10903,26 @@ def _kiosk_head(frame: Idle, k, view: View) -> str:
 
 def _kiosk_banners(frame: Idle, k) -> str:
     out = []
+    animals = _animal_ids(k)
     if k.held is not None:
         out.append(f'<div class="banner crit" role="status"><span class="tag">held</span>'
-                   f'<span>{_e(k.held)}</span></div>')
+                   f'<span class="prose">{_e(_sentence(_prose(k.held, animals)))}</span></div>')
     if k.paused_for is not None:
+        # What stopped, when and why first (the kiosk's sentence), then how long it has been.
         since = "" if k.paused_since is None else (
-            f"{'' if k.paused_for.rstrip().endswith(('.', '!', '?')) else '.'} Paused for "
-            f"{_span(frame.wall_at - k.paused_since)}, since {_clock_time(k.paused_since)}; "
-            f"manual rewards still go.")
+            f" Paused for {_duration(frame.wall_at - k.paused_since)} so far; manual rewards "
+            f"still go.")
         tag = _SOURCE_WORDS.get(k.paused_source or "", "fault")
         out.append(f'<div class="banner crit" role="status" data-paused="{_e(k.paused_source or "")}">'
                    f'<span class="tag">paused · {_e(tag)}</span>'
-                   f'<span>{_e(k.paused_for)}{_e(since)}</span></div>')
+                   f'<span class="prose">{_e(_sentence(_prose(k.paused_for, animals)))}{_e(since)}'
+                   f'</span></div>')
     for row in k.behind:
         rows = "" if row.rows is None else f" · {row.rows} row{'s' if row.rows != 1 else ''} kept"
         out.append(f'<div class="banner warn" role="status" data-behind="{_e(row.animal)}">'
                    f'<span class="tag">file behind · {_e(row.animal)}</span>'
-                   f'<span><span class="mono">{_e(row.file)}</span>{_e(rows)} · {_e(row.said)}'
-                   f'</span></div>')
+                   f'<span><span class="mono">{_e(row.file)}</span>{_e(rows)}. <span class="prose">'
+                   f'{_e(_sentence(_prose(row.said, animals)))}</span></span></div>')
     return '<div class="banners">' + "".join(out) + "</div>" if out else ""
 
 
@@ -10979,8 +11003,9 @@ def _kiosk_now(frame: Idle, k, view: View) -> str:
         f'<div class="ev{(" " + ev.tone) if ev.tone else ""}"><span class="mono t">'
         f'{_clock_time(ev.at)}</span><span><span class="kind">{_e(ev.kind)}</span> {_e(ev.said)}'
         f'</span></div>' for ev in k.recent) or '<span class="nm">nothing yet</span>'
-    retry_warn = (f' <span class="wrn">· {_e("above 15 min")}</span>'
-                  if k.pump_retry_s > 900 else "")
+    from wl_xcon.kiosk import PUMP_RETRY_WARN_S  # here: the kiosk pulls in the engine
+    retry_warn = (f' <span class="wrn">· above {_e(_wait_words(PUMP_RETRY_WARN_S))}</span>'
+                  if k.pump_retry_s > PUMP_RETRY_WARN_S else "")
     finger = (f'{k.finger_width_mm:g} mm <span class="nm">· placeholder, not measured</span>'
               if k.finger_mm is None else f"{k.finger_mm:g} mm")
     dose = "no calibration: no reward is given" if k.ml_per_dose is None else (
@@ -11047,7 +11072,7 @@ def _lane_acts(row, view: View) -> str:
 
 
 def _kiosk_animals(frame: Idle, k, view: View) -> str:
-    rows = []
+    rows, animals = [], _animal_ids(k)
     for row in k.lanes:
         if row.here:
             seen = '<span class="seen now">at the kiosk now</span>'
@@ -11062,18 +11087,18 @@ def _kiosk_animals(frame: Idle, k, view: View) -> str:
         rows.append(f"""
           <div class="lane{' here' if row.here else ''}" role="row" data-animal="{_e(row.animal)}" data-state="{_e(row.state)}">
             <div class="who" role="cell"><span class="mono idn">{_e(row.animal)}</span><span class="nick">{_e(row.nickname or '')}</span>{seen}{behind}</div>
-            <div class="state" role="cell">{_pill(row.state)}<span class="by">{_e(row.said)}</span><span class="acts">{_lane_acts(row, view)}</span></div>
+            <div class="state" role="cell">{_pill(row.state)}<span class="by prose">{_e(_prose(row.said, animals))}</span><span class="acts">{_lane_acts(row, view)}</span></div>
             <div class="task" role="cell"><span class="mono">{_e(row.task or '—')}</span><span class="stg">{_e(row.stage or '')}</span></div>
             <div class="trials" role="cell"><span class="mono n">{row.trials}</span><span class="stg">{_e(pct)}</span></div>
             <div role="cell">{_water(row)}</div>
           </div>""")
     lanes = "".join(rows) or '<span class="nm">no animals enrolled</span>'
     unat = "".join(f'<div class="unat"><span class="mono t">{_clock_time(ev.at)}</span>'
-                   f'<span>{_e(ev.said)}</span></div>' for ev in k.unattributed) or (
-        '<span class="nm">none</span>')
+                   f'<span class="prose">{_e(_prose(ev.said, animals))}</span></div>'
+                   for ev in k.unattributed) or '<span class="nm">none today</span>'
     shared = "".join(f'<div class="unat"><span class="mono t">{_clock_time(ev.at)}</span>'
-                     f'<span>{_e(ev.said)}</span></div>' for ev in k.shared) or (
-        '<span class="nm">none</span>')
+                     f'<span class="prose">{_e(_prose(ev.said, animals))}</span></div>'
+                     for ev in k.shared) or '<span class="nm">none today</span>'
     return f"""<section class="panel glass"><div class="top"><h2>Animals</h2><span class="sub">today, lab day {_e(k.lab_day)} · resets at Brussels midnight</span></div>
           <div class="lanes" role="table" aria-label="animals" id="k-lanes">
             <div class="lane hd" role="row"><span role="columnheader">animal</span><span role="columnheader">state</span><span role="columnheader">task · stage</span><span role="columnheader">trials today</span><span role="columnheader">water received today</span></div>
@@ -11127,8 +11152,53 @@ def _kiosk_faces(frame: Idle, k) -> str:
         </section>"""
 
 
+#: The pre-flight item under which a run's warnings are listed (`preflight.WARNINGS`).
+_PREFLIGHT_WARNINGS = "warnings"
+
+#: An exception's class name before its message, as Python prints one (`OSError: ...`): a name
+#: ending as an exception's does, or one of two or more capitalized parts (`IdentityAbsent: `).
+_CLASS_NAME = re.compile(r"\b(?:[A-Z]\w*(?:Error|Fault|Exception|Exit|Interrupt|Refused|Absent|Torn)"
+                         r"|[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+): ")
+
+
+#: An ASCII double dash used as a dash: spaced, or between two words -- never a command's flag
+#: (`--display`), which a sentence may name.
+_ASCII_DASH = re.compile(r"(?<=\S)--(?=\w)|(?<=\w)--(?=\S)|(?<=\s)--(?=\s)")
+
+
+def _animal_ids(k) -> tuple:
+    """Every animal the kiosk's page names, whose IDs open a sentence small (`_prose`)."""
+    return tuple(set(k.roster) | set(k.enrolled) | {lane.animal for lane in k.lanes}
+                 | {row.animal for row in k.assignments})
+
+
+def _sentence(text: str) -> str:
+    """A sentence ended: a full stop where it has no mark of its own."""
+    text = text.rstrip()
+    return text if not text or text.endswith((".", "!", "?", "…")) else text + "."
+
+
+def _prose(text: str, animals: tuple = ()) -> str:
+    """**A sentence from the service, as staff read it** (the Task 18 review, I4): a real dash for
+    an ASCII `--` (a command's flag kept), no exception's class name, and a capital at its start -- unless it starts with
+    an animal ID, which is lowercase by rule (`animals.is_id`) and kept as it is. The kiosk writes
+    its own sentences so; this holds the ones other parts write (a pre-flight item, a refusal)."""
+    text = _ASCII_DASH.sub("—", _CLASS_NAME.sub("", str(text))).strip()
+    if not text:
+        return text
+    first = re.split(r"[\s'’:;,.(]", text, maxsplit=1)[0]
+    if first in animals:
+        return text
+    return text[:1].upper() + text[1:]
+
+
 def _kiosk_assign(frame: Idle, k, view: View) -> str:
+    """**The Assignments tab** (the design §5.1, §5.8; the Task 18 review, I1 and I3): each animal's
+    standing assignment, its pre-flight as its lane's start would take it, an approval that
+    acknowledges that pre-flight's unknown items by name, an editor that creates a first assignment
+    and changes any of its fields, and its history."""
     off = "" if view.can_write else " disabled"
+    animals = _animal_ids(k)
     items, panels = [], []
     for row in k.assignments:
         if row.version is None:
@@ -11141,31 +11211,25 @@ def _kiosk_assign(frame: Idle, k, view: View) -> str:
                      f'{_e(row.animal)}</span><span></span><span class="ast {tone}">'
                      f'{_e(status)}</span></div>')
         if row.version is None:
-            detail = f'<p class="sub flow">{_e(row.said or "no assignment yet")}</p>'
+            detail = (f'<p class="sub flow prose">{_e(_prose(row.said or "no assignment yet", animals))}. '
+                      f'An animal gets trials only from an approved assignment: give it one below.</p>')
         else:
             values = "".join(f"<dt>{_e(name)}</dt><dd>{_e(value)}</dd>" for name, value in row.values)
             plan = row.plan or "plain run"
             stage = "" if row.start_block is None else f" · starts at {row.start_block}"
+            length = "" if row.plan is not None or row.trials is None else f" · {row.trials} trials"
             approved = ("" if not row.approved else
-                        f"approved by {row.approved_by}, {row.approved_at}")
+                        f"Approved by {row.approved_by}, {row.approved_at}.")
             ack = ", ".join(row.acknowledged) or "none"
             detail = f"""<dl class="dl">
-                <dt>task</dt><dd>{_e(row.task or '—')} · {_e(plan)}{_e(stage)}</dd>
+                <dt>task</dt><dd>{_e(row.task or '—')} · {_e(plan)}{_e(stage)}{_e(length)}</dd>
                 {values}
-                <dt>trials</dt><dd>{_e(row.trials if row.trials is not None else '—')}</dd>
-                <dt>pre-flight</dt><dd>{_e(ack)} acknowledged</dd>
+                <dt>acknowledged</dt><dd>{_e(ack)}</dd>
               </dl>"""
             if not row.approved:
-                ticks = "".join(
-                    f'<label class="chk"><input type="checkbox" data-ack="{_e(row.animal)}" '
-                    f'data-item="{_e(item)}"{off}> {_e(words)}</label>'
-                    for item, words in _acknowledgeable())
-                detail += (f'<h3>Acknowledge, once for every session this version runs</h3>'
-                           f'<div class="acks">{ticks}</div><div class="acts end"><button '
-                           f'class="btn primary" type="button" data-k="approve" '
-                           f'data-animal="{_e(row.animal)}"{off}>approve v{row.version}</button></div>')
+                detail += _approval(row, animals, off)
             else:
-                detail += f'<p class="sub flow">{_e(approved)}</p>'
+                detail += f'<p class="sub flow prose">{_e(approved)}</p>'
         hist = "".join(
             f'<div class="hrow"><span class="mono">v{h.version}</span><span><span class="mono">'
             f'{_e(h.at[:16].replace("T", " "))}</span><span class="by">{_e(h.by)}</span></span>'
@@ -11173,18 +11237,9 @@ def _kiosk_assign(frame: Idle, k, view: View) -> str:
         history = (f'<h3>History</h3><div class="hist" data-history="{_e(row.animal)}">'
                    f'<div class="hrow hd"><span>ver.</span><span>changed</span><span>what changed'
                    f'</span></div>{hist}</div>') if hist else ""
-        edit = (f'<div class="edit" data-edit="{_e(row.animal)}"><h3>Edit</h3><div class="rowf">'
-                f'<input class="field mono" data-f="name" placeholder="setting" aria-label="the '
-                f'setting to change for {_e(row.animal)}" autocomplete="off"{off}>'
-                f'<input class="field mono" data-f="value" placeholder="its new value" aria-label='
-                f'"its new value" autocomplete="off"{off}>'
-                f'<button class="btn small" type="button" data-k="edit" data-animal="{_e(row.animal)}"{off}>'
-                f'propose</button></div><p class="sub flow">An edit is a new version, waiting for '
-                f'approval; one that changes settings alone takes effect at the lane\'s next trial.'
-                f'</p></div>')
         tone_cls = " approve" if row.version is not None and not row.approved else ""
         panels.append(f"""<section class="panel glass{tone_cls}" data-assignment="{_e(row.animal)}"><div class="top"><h2>{_e(row.animal)} · standing assignment</h2><span class="ast {tone}">{_e(status)}</span></div>
-              {detail}{edit}{history}
+              {detail}{_assignment_editor(row, frame.offered_tasks, off)}{history}
             </section>""")
     alist = "".join(items) or '<span class="nm">no animals enrolled</span>'
     return f"""<div class="asgn">
@@ -11195,16 +11250,94 @@ def _kiosk_assign(frame: Idle, k, view: View) -> str:
         </div>"""
 
 
-def _acknowledgeable() -> tuple:
-    """**The pre-flight items an approval may acknowledge**, each with what ticking it says: the
-    run's warnings (`preflight.WARNINGS`), and the two items that are unknown until measured, the
-    pump's calibration and the eye tracker's health. A person ticks each; none is ticked for
-    them."""
-    from wl_xcon.preflight import EYE_TRACKER, PUMP_CALIBRATION, WARNINGS
+def _approval(row, animals: tuple, off: str) -> str:
+    """**An unapproved version's approval** (the design §5.1: its checks "acknowledged when the
+    assignment is approved, by name, as they are at a rig's start"; the Task 18 review, I3): its
+    pre-flight as its lane's start would take it, each item's dot, name and sentence, the run's
+    warnings each by code and sentence under the warnings item, and for each unknown item a box
+    that acknowledges it by name, never ticked here. A fail is shown and blocks the lane's start
+    whatever is acknowledged (`preflight.gate`); a pre-flight that could not be taken says why."""
+    if row.checks_said:
+        checks = f'<p class="sub flow prose crit">{_e(_prose(row.checks_said, animals))}.</p>'
+    else:
+        lines = []
+        for item in row.checks:
+            said = item.said
+            if item.name == _PREFLIGHT_WARNINGS and row.run_warnings:
+                # Its sentence repeats the warnings, each listed under it by its code.
+                count = len(row.run_warnings)
+                said = (f"{count} run warning{'s' if count != 1 else ''}, each below by its code, "
+                        f"acknowledged together")
+            box = (f'<label class="chk"><input type="checkbox" data-ack="{_e(row.animal)}" '
+                   f'data-item="{_e(item.name)}" aria-label="acknowledge {_e(item.name)}"{off}> '
+                   f'acknowledge</label>' if item.result == "unknown" else "<span></span>")
+            lines.append(
+                f'<div class="row" data-check="{_e(item.name)}"><span class="st '
+                f'{_DOTS.get(item.result, "fail")}" title="{_e(item.result)}"></span>'
+                f'<span>{_e(item.name)}</span><span class="val prose">'
+                f'{_e(_prose(said, animals))}</span>{box}</div>')
+            if item.name == _PREFLIGHT_WARNINGS:
+                lines += [f'<div class="row sub" data-run-warning="{_e(code)}"><span></span>'
+                          f'<span class="mono">{_e(code)}</span><span class="val prose">'
+                          f'{_e(_prose(detail, animals))}</span><span></span></div>'
+                          for code, detail in row.run_warnings]
+        failed = any(item.result not in ("pass", "unknown") for item in row.checks)
+        checks = (f'<div class="pf kpf" data-preflight="{_e(row.animal)}">{"".join(lines)}</div>'
+                  + ('<p class="sub flow prose crit">A failed item keeps this version from '
+                     'starting a lane, whatever is acknowledged.</p>' if failed else ""))
+    return (f'<h3>Pre-flight, acknowledged once for every session this version runs</h3>{checks}'
+            f'<div class="acts end"><button class="btn primary" type="button" data-k="approve" '
+            f'data-animal="{_e(row.animal)}"{off}>approve v{row.version}</button></div>')
 
-    return ((WARNINGS, "accept the run's warnings"),
-            (PUMP_CALIBRATION, "pump calibration not measured"),
-            (EYE_TRACKER, "eye tracker health not reported"))
+
+def _assignment_editor(row, tasks: tuple, off: str) -> str:
+    """**The editor** (the design §5.1: an assignment "is created and changed only on the kiosk's
+    console page"; the Task 18 review, I1): its task, plan, stage and plain run's length, and one
+    setting's value, each sent only when changed, as a new version waiting for approval. A first
+    assignment names its task. The settings go whole, the one changed among them, as the wire's
+    edit replaces them whole."""
+    animal = _e(row.animal)
+    was = json.dumps({"task": row.task, "plan": row.plan, "start_block": row.start_block,
+                      "trials": row.trials})
+    values = json.dumps({name: json.loads(value) for name, value in row.values_json}) \
+        if row.version is not None else "{}"
+    choose = "" if row.task in tasks else (
+        f'<option value="" selected>{_e("choose a task" if row.task is None else row.task)}</option>')
+    options = choose + "".join(
+        f'<option value="{_e(t)}"{" selected" if t == row.task else ""}>{_e(t)}</option>'
+        for t in tasks)
+    plans = "".join(f'<option value="{_e(name)}"></option>' for name in row.plans)
+    stages = "".join(f'<option value="{_e(name)}"></option>' for name in row.stages)
+    first = row.version is None
+    return (
+        f'<div class="edit" data-edit="{animal}" data-was="{_e(was)}" data-values="{_e(values)}" '
+        f'data-whole="{"1" if row.values_whole else "0"}">'
+        f'<h3>{"Give it a first assignment" if first else "Edit"}</h3>'
+        f'<div class="egrid">'
+        f'<label class="sub" for="ed-task-{animal}">task</label><select id="ed-task-{animal}" '
+        f'data-f="task"{off}>{options}</select>'
+        f'<label class="sub" for="ed-plan-{animal}">plan</label><input class="field mono" '
+        f'id="ed-plan-{animal}" data-f="plan" list="pl-{animal}" value="{_e(row.plan or "")}" '
+        f'placeholder="blank: the plain run" autocomplete="off"{off}><datalist id="pl-{animal}">'
+        f'{plans}</datalist>'
+        f'<label class="sub" for="ed-stage-{animal}">stage</label><input class="field mono" '
+        f'id="ed-stage-{animal}" data-f="start_block" list="st-{animal}" '
+        f'value="{_e(row.start_block or "")}" placeholder="blank: the plan\'s first" '
+        f'autocomplete="off"{off}><datalist id="st-{animal}">{stages}</datalist>'
+        f'<label class="sub" for="ed-trials-{animal}">trials</label><input class="field mono" '
+        f'id="ed-trials-{animal}" data-f="trials" inputmode="numeric" '
+        f'value="{"" if row.trials is None else row.trials}" placeholder="a plain run\'s length" '
+        f'autocomplete="off"{off}>'
+        f'<label class="sub" for="ed-name-{animal}">setting</label><span class="pair">'
+        f'<input class="field mono" id="ed-name-{animal}" data-f="name" placeholder="its name" '
+        f'aria-label="the setting to change for {animal}" autocomplete="off"{off}>'
+        f'<input class="field mono" data-f="value" placeholder="its new value" '
+        f'aria-label="its new value" autocomplete="off"{off}></span>'
+        f'</div><div class="acts end"><button class="btn small" type="button" data-k="edit" '
+        f'data-animal="{animal}"{off}>{"propose a first version" if first else "propose"}</button>'
+        f'</div><p class="sub flow">Each change is a new version, waiting for approval. One that '
+        f'changes settings alone takes effect at the lane\'s next trial; a new task, plan, stage or '
+        f'length, at its next session.</p></div>')
 
 
 def _kiosk_warn(frame: Idle, k) -> str:
@@ -11213,23 +11346,27 @@ def _kiosk_warn(frame: Idle, k) -> str:
     rows = "".join(
         f'<div class="kwarn{" dot" if row.code == "dot-under-finger" else ""}" data-warning="{_e(row.code)}" '
         f'data-animal="{_e(row.animal)}"><span class="mono idn">{_e(row.animal)}</span>'
-        f'<span class="code">{_e(row.code)}</span><span>{_e(row.detail)}</span></div>'
+        f'<span class="code">{_e(row.code)}</span><span class="prose">'
+        f'{_e(_prose(row.detail, _animal_ids(k)))}</span></div>'
         for row in k.warnings) or '<span class="nm">no lane has accepted a warning</span>'
     return (f'<section class="panel glass"><div class="top"><h2>Each lane\'s run warnings</h2>'
             f'<span class="sub">accepted at each run\'s start, by animal</span></div>'
             f'<div id="k-warnlist">{rows}</div></section>'
             f'<section class="panel glass"><div class="top"><h2>The kiosk\'s warnings and refusals'
-            f'</h2><span class="sub">newest first</span></div>{_kiosk_said(frame)}</section>')
+            f'</h2><span class="sub">newest first</span></div>{_kiosk_said(frame, _animal_ids(k))}'
+            f'</section>')
 
 
-def _kiosk_said(frame: Idle) -> str:
-    """The service's warnings and refusals on the idle frame, newest first."""
+def _kiosk_said(frame: Idle, animals: tuple = ()) -> str:
+    """The service's warnings and refusals on the idle frame, newest first, each as a sentence for
+    staff (`_prose`): a refusal under its command's name."""
     lines = [(c.at, "warning", "warn", c.said) for c in frame.controls if c.kind == "warning"]
-    lines += [(None, "refused", "crit", f"{r.name}: {r.why}") for r in frame.refusals]
+    lines += [(None, f"refused · {r.name}", "crit", r.why) for r in frame.refusals]
     lines.sort(key=lambda line: -(line[0] or 0.0))
     return "".join(
         f'<div class="ev {tone}"><span class="mono t">{_clock_time(at) if at else "—"}</span>'
-        f'<span><span class="kind">{_e(kind)}</span> {_e(said)}</span></div>'
+        f'<span><span class="kind">{_e(kind)}</span> <span class="prose">'
+        f'{_e(_sentence(_prose(said, animals)))}</span></span></div>'
         for at, kind, tone, said in lines) or '<span class="nm">nothing said</span>'
 
 
@@ -11257,7 +11394,8 @@ def _kiosk_aside(frame: Idle, k) -> str:
 def _kiosk_state(frame: Idle) -> str:
     """What the script reads off a frame: the page's kind, and whether a fault pauses the kiosk."""
     k = frame.kiosk_frame
-    faulted = k is not None and (k.paused_for is not None)
+    # Held after a restart is no less stopped than paused (the Task 18 review, M6).
+    faulted = k is not None and (k.paused_for is not None or k.held is not None)
     return (f'<span data-page="{_e(page_kind(frame))}" data-faulted="{int(faulted)}" '
             f'data-session="{_e("" if k is None else k.session_id)}"></span>')
 
@@ -11298,10 +11436,13 @@ def _setting_box(name: str, form, start, view: View) -> str:
     shown = "" if start is None else (
         f"{start / form.scale:g}" if form.scale != 1 else f"{start:g}")
     edges = f' data-min="{form.minimum / form.scale:g}"' + (
+        ' data-above="1"' if form.above else "") + (
         "" if form.maximum is None else f' data-max="{form.maximum / form.scale:g}"')
     warn = "" if form.warn_above is None else (
         f' data-warn-above="{form.warn_above / form.scale:g}" data-warn="{_e(form.warn)}"')
-    placeholder = ' placeholder="blank"' if form.optional else ""
+    from wl_xcon.touch import FINGER_MM
+    placeholder = (f' placeholder="blank" data-placeholder="{FINGER_MM:g}"' if form.optional
+                   else "")
     return f"""<div class="box kbox" data-setting="{_e(name)}">
           <div class="head"><span class="names"><span class="lbl">{_e(form.label)}</span><span class="code">{_e(name)}</span></span></div>
           <div class="editor"><span class="fu"><span class="spin"><button type="button" class="stp" data-dir="-1" tabindex="-1" aria-label="decrease {_e(name)}"{off}>−</button><input class="field mono{' blank' if form.optional else ''}" data-open="{_e(name)}" data-step="{form.step / form.scale:g}"{edges}{warn} data-scale="{form.scale:g}"{' data-whole="1"' if form.whole else ''}{' data-optional="1"' if form.optional else ''} inputmode="{'numeric' if form.whole else 'decimal'}" value="{_e(shown)}" aria-label="{_e(form.label)}" autocomplete="off"{placeholder}{off}><button type="button" class="stp" data-dir="1" tabindex="-1" aria-label="increase {_e(name)}"{off}>+</button></span><span class="unit">{_e(form.unit)}</span></span></div>
@@ -11348,7 +11489,19 @@ _KIOSK_SCRIPT = r"""
   var canWrite = body.getAttribute("data-can-write") === "1";
   var NAME_KEY = "wlx-console-name";
   function el(id) { return document.getElementById(id); }
-  function swap(id, html) { var node = el(id); if (node) { node.innerHTML = html; } }
+  // A fragment swapped while staff type in it keeps what they typed and where (the editor's boxes).
+  function swap(id, html) {
+    var node = el(id);
+    if (!node) { return; }
+    var kept = [], focused = document.activeElement && node.contains(document.activeElement) ? document.activeElement.id : "";
+    Array.prototype.forEach.call(node.querySelectorAll("input[id], select[id]"), function (box) {
+      var typed = box.tagName === "SELECT" ? !box.options[box.selectedIndex] || !box.options[box.selectedIndex].defaultSelected : box.value !== box.defaultValue;
+      if (typed || box.checked !== box.defaultChecked) { kept.push([box.id, box.value, box.checked]); }
+    });
+    node.innerHTML = html;
+    kept.forEach(function (one) { var box = el(one[0]); if (box) { box.value = one[1]; box.checked = one[2]; } });
+    if (focused && el(focused)) { el(focused).focus(); }
+  }
   function storedName() { try { return localStorage.getItem(NAME_KEY) || ""; } catch (e) { return ""; } }
   var name = storedName();
   function showName() { var who = el("k-who"); if (who) { who.textContent = name || "not given yet"; } }
@@ -11358,18 +11511,25 @@ _KIOSK_SCRIPT = r"""
     said.textContent = text;
     said.className = "said" + (tone ? " " + tone : "");
   }
+  // What the server answers, as a sentence for staff: a capital, a real dash, a full stop.
+  function prose(text) {
+    text = String(text || "").replace(/ -- /g, " \u2014 ").replace(/(\w)--(\w)/g, "$1\u2014$2");
+    if (!text) { return text; }
+    text = text.charAt(0).toUpperCase() + text.slice(1);
+    return /[.!?\u2026]$/.test(text) ? text : text + ".";
+  }
   function send(command, then) {
-    if (!canWrite) { tell("not sent: commands are sent from the box's own page", "crit"); return; }
-    if (!name) { tell("not sent: give your name first -- every command records who sent it", "crit"); askName(); return; }
+    if (!canWrite) { tell("Not sent: commands are sent from the box's own page.", "crit"); return; }
+    if (!name) { tell("Not sent: give your name first, since every command records who sent it.", "crit"); askName(); return; }
     command.by = name;
-    tell("sending…", "");
+    tell("Sending…", "");
     fetch("/commands", { method: "POST", headers: { "Content-Type": "application/json" },
                          body: JSON.stringify(command), cache: "no-store" })
       .then(function (r) { return r.json(); })
       .then(function (answer) {
-        tell(answer.said, answer.status === "sent" ? "ok" : "crit");
+        tell(prose(answer.said), answer.status === "sent" ? "ok" : "crit");
         if (then) { then(answer); }
-      }, function () { tell("not delivered: this page could not reach wlx serve", "crit"); });
+      }, function () { tell("Not delivered: this page could not reach wlx serve.", "crit"); });
   }
   function askName() {
     var form = el("k-name-form");
@@ -11439,18 +11599,41 @@ _KIOSK_SCRIPT = r"""
       send({ kind: "approve_assignment", animal: animal, acknowledged: items });
       return;
     }
-    if (k === "edit") {
-      var who = target.getAttribute("data-animal");
-      var box = document.querySelector('[data-edit="' + who + '"]');
-      var setting = box.querySelector('[data-f="name"]').value.trim();
-      var raw = box.querySelector('[data-f="value"]').value.trim();
-      if (!setting || !raw) { tell("not sent: name the setting and its new value", "crit"); return; }
-      var value = raw !== "" && !isNaN(Number(raw)) ? Number(raw) : raw;
-      var values = {}; values[setting] = value;
-      send({ kind: "edit_assignment", animal: who, fields: { values: values } });
-      return;
-    }
+    if (k === "edit") { proposeEdit(target.getAttribute("data-animal")); return; }
   });
+  // An edit sends only the fields changed from the version shown; its settings go whole, the one
+  // named among them, since the wire's edit replaces them whole.
+  function proposeEdit(who) {
+    var box = document.querySelector('[data-edit="' + who + '"]');
+    var was = JSON.parse(box.getAttribute("data-was"));
+    function field(f) { return box.querySelector('[data-f="' + f + '"]').value.trim(); }
+    var fields = {};
+    var task = field("task");
+    if (!task) { tell("Not sent: choose its task first.", "crit"); return; }
+    if (task !== was.task) { fields.task = task; }
+    var plan = field("plan") || null, stage = field("start_block") || null;
+    if (stage && !plan) { tell("Not sent: a stage belongs to a plan, so name the plan too.", "crit"); return; }
+    if (plan !== was.plan) { fields.plan = plan; }
+    if (stage !== was.start_block) { fields.start_block = stage; }
+    var trials = field("trials");
+    if (trials !== "") {
+      var n = Number(trials);
+      if (!/^[0-9]+$/.test(trials) || n < 1) { tell("Not sent: a plain run's length is a whole number of trials, at least 1.", "crit"); return; }
+      if (n !== was.trials) { fields.trials = n; }
+    }
+    var setting = field("name"), raw = field("value");
+    if (setting || raw) {
+      if (!setting || !raw) { tell("Not sent: name the setting and give its new value.", "crit"); return; }
+      if (box.getAttribute("data-whole") !== "1") { tell("Not sent: its settings are too long to show here whole, so change them in its file.", "crit"); return; }
+      var values = JSON.parse(box.getAttribute("data-values"));
+      var value;
+      try { value = JSON.parse(raw); } catch (e) { value = raw; }
+      values[setting] = value;
+      fields.values = values;
+    }
+    if (!Object.keys(fields).length) { tell("Not sent: nothing was changed.", "crit"); return; }
+    send({ kind: "edit_assignment", animal: who, fields: fields });
+  }
   document.addEventListener("keydown", function (event) {
     if (event.target && event.target.id === "k-name-in" && event.key === "Enter") { saveName(); }
     if (event.key === "Escape" && confirming) { settle(); }
@@ -11461,8 +11644,9 @@ _KIOSK_SCRIPT = r"""
     var input = button.parentNode.querySelector("input");
     var size = Number(input.getAttribute("data-step")) || 1;
     var lo = input.hasAttribute("data-min") ? Number(input.getAttribute("data-min")) : -Infinity;
+    if (input.hasAttribute("data-above")) { lo += size; }
     var hi = input.hasAttribute("data-max") ? Number(input.getAttribute("data-max")) : Infinity;
-    var now = input.value.trim() === "" ? (input.hasAttribute("data-optional") ? 15 : lo) : Number(input.value);
+    var now = input.value.trim() === "" ? (input.hasAttribute("data-optional") ? Number(input.getAttribute("data-placeholder")) : lo) : Number(input.value);
     if (isNaN(now)) { now = lo; }
     var next = Math.min(hi, Math.max(lo, now + Number(button.getAttribute("data-dir")) * size));
     input.value = next.toFixed(decimals(size));
@@ -11474,14 +11658,15 @@ _KIOSK_SCRIPT = r"""
     var raw = input.value.trim();
     var text = "", tone = "";
     if (raw === "") {
-      text = input.hasAttribute("data-optional") ? "blank: the 15 mm placeholder, not measured" : "give a value";
+      text = input.hasAttribute("data-optional") ? "Blank: the " + input.getAttribute("data-placeholder") + " mm placeholder, not measured." : "Give a value.";
       tone = input.hasAttribute("data-optional") ? "warn" : "crit";
-    } else if (isNaN(Number(raw))) { text = "a number"; tone = "crit"; }
+    } else if (isNaN(Number(raw))) { text = "A number."; tone = "crit"; }
     else {
       var v = Number(raw);
-      if (input.hasAttribute("data-min") && v < Number(input.getAttribute("data-min"))) { text = "at least " + input.getAttribute("data-min"); tone = "crit"; }
-      else if (input.hasAttribute("data-max") && v > Number(input.getAttribute("data-max"))) { text = "at most " + input.getAttribute("data-max"); tone = "crit"; }
-      else if (input.hasAttribute("data-whole") && Math.floor(v) !== v) { text = "a whole number"; tone = "crit"; }
+      if (input.hasAttribute("data-above") && v <= Number(input.getAttribute("data-min"))) { text = "Above " + input.getAttribute("data-min") + "."; tone = "crit"; }
+      else if (input.hasAttribute("data-min") && v < Number(input.getAttribute("data-min"))) { text = "At least " + input.getAttribute("data-min") + "."; tone = "crit"; }
+      else if (input.hasAttribute("data-max") && v > Number(input.getAttribute("data-max"))) { text = "At most " + input.getAttribute("data-max") + "."; tone = "crit"; }
+      else if (input.hasAttribute("data-whole") && Math.floor(v) !== v) { text = "A whole number."; tone = "crit"; }
       else if (input.hasAttribute("data-warn-above") && v > Number(input.getAttribute("data-warn-above"))) { text = input.getAttribute("data-warn"); tone = "warn"; }
     }
     if (say) { say.textContent = text; say.className = "say" + (tone ? " " + tone : ""); }
@@ -11503,7 +11688,7 @@ _KIOSK_SCRIPT = r"""
       var v = Number(raw) * Number(input.getAttribute("data-scale") || 1);
       block[key] = input.hasAttribute("data-whole") ? Math.round(v) : v;
     });
-    if (!good) { tell("not sent: a setting needs a value it can hold, as its box says", "crit"); return; }
+    if (!good) { tell("Not sent: a setting needs a value it can hold, as its box says.", "crit"); return; }
     var accepted = [];
     var box = el("ko-accept");
     if (box && box.checked) {
@@ -11518,11 +11703,14 @@ _KIOSK_SCRIPT = r"""
   }
   Array.prototype.forEach.call(document.querySelectorAll("[data-open]"), judgeBox);
   // --- the stream -------------------------------------------------------------------------
-  var source = null, closed = false, left = null, leftAt = 0;
+  var source = null, closed = false, left = null, leftAt = 0, SESSION = null;
   function readState() {
     var state = document.querySelector("#k-state [data-page]");
     if (!state) { return; }
     if (state.getAttribute("data-page") !== PAGE) { location.reload(); return; }
+    // Another kiosk session on the same kind of page (the Task 18 review, M5): drawn afresh.
+    var sid = state.getAttribute("data-session");
+    if (SESSION === null) { SESSION = sid; } else if (sid !== SESSION) { location.reload(); return; }
     body.classList.toggle("faulted", state.getAttribute("data-faulted") === "1");
     var count = el("k-left");
     left = count ? Number(count.getAttribute("data-left")) : null;
@@ -11535,7 +11723,7 @@ _KIOSK_SCRIPT = r"""
     if (!count || left === null) { return; }
     var rest = Math.max(0, Math.round(left - (performance.now() - leftAt) / 1000));
     var h = Math.floor(rest / 3600), m = Math.floor((rest % 3600) / 60), s = rest % 60;
-    count.textContent = (h ? h + ":" + String(m).padStart(2, "0") : String(m)) + ":" + String(s).padStart(2, "0");
+    count.textContent = h ? h + " h " + String(m).padStart(2, "0") + " min" : (m ? m + " min " + String(s).padStart(2, "0") + " s" : s + " s");
   }
   setInterval(tick, 1000);
   function onFrame(event) {

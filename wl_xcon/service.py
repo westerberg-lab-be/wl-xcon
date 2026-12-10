@@ -912,6 +912,14 @@ class Service:
         #: `touch.Panel` forms, or `None` each for a rig's service, which opens no kiosk
         #: (`_open`). **The kiosk session open**, a `kiosk.Kiosk`, or `None`: one number for the
         #: whole kiosk, and while it is open no other session opens.
+        # **A kiosk's identity takes a staff member's word on who is at it** (D17; the Task 18
+        # review, I6): wrapped in `identity.Asserted`, which changes nothing until enrollment is
+        # turned on, so staff can assert an animal from the kiosk page on real hardware as in the
+        # simulator; in early use the one way a seen drink is credited. A demo's keys are not
+        # wrapped: they already say who is at the screen.
+        if (identity is not None and not isinstance(identity, _identity.Asserted)
+                and not isinstance(identity, pointer.Keyed)):
+            identity = _identity.Asserted(identity)
         self.identity, self.panel = identity, panel
         #: The sentence the kiosk page last could not be built with, said once (`_kiosk_frame`).
         self._page_broken: str | None = None
@@ -1229,14 +1237,23 @@ class Service:
         try:
             built = kiosk.frame()
         except Exception as broken:  # noqa: BLE001 -- the page's, contained; said once
-            sentence = (f"kiosk session {kiosk.session_id}'s console page could not be built "
-                        f"({_said(broken)}); trials and water go on, and the page shows what it "
-                        f"last could")
+            sentence = (f"Kiosk session {kiosk.session_id}'s console page could not be built "
+                        f"({_kiosk._cause(broken)}); trials and water go on, and the page shows "
+                        f"what it last could")
             if self._page_broken != sentence:
                 self._page_broken = sentence
                 self._kiosk_warning(sentence)
-            return kiosk._page.frame
+            # Never the console's page while a kiosk is open (the Task 18 review, M11): the last
+            # frame built, or one with nothing read.
+            return kiosk._page.frame or kiosk.bare_frame()
         self._page_broken = None
+        broken = kiosk.log.memory.broken
+        if broken is not None:
+            # A row the page could not read (`kiosk._LogMemory.taken`; the Task 18 review, M10),
+            # said once.
+            kiosk.log.memory.broken = None
+            self._kiosk_warning(f"Kiosk session {kiosk.session_id}'s console page is missing a "
+                                f"row: {broken}; trials and water go on")
         return built
 
     def shutdown(self, why: str = "wlx taskd stopped with the session open") -> None:
@@ -1342,7 +1359,8 @@ class Service:
                 self._kiosk_fault(broken, "manual reward")
                 self._refuse("reward", command.by, (
                     f"a kiosk session is open ({self.kiosk.session_id}), and its manual reward "
-                    f"raised {_said(broken)}: it may not have been given, and a dose charged before "
+                    f"failed ({_kiosk._cause(broken)}): it may not have been given, and a dose "
+                    f"charged before "
                     f"the fault is recorded as charged. Check the pump before pressing again"))
         elif isinstance(command, (_link.EditAssignment, _link.ApproveAssignment)):
             self._assignment_command(command)
@@ -1985,8 +2003,12 @@ class Service:
                 f"written"))
             return
         kiosk = self.kiosk
-        if (isinstance(command, _link.EditAssignment) and kiosk is not None
-                and animal in kiosk.lanes and kiosk.held is None):
+        # **Through the lane only while it may still run** (the Task 18 review, I2): an edit for an
+        # animal whose lane was stopped for the session is proposed for its next session, as an
+        # animal with no lane's is, never refused by a lane that runs no more.
+        lane = None if kiosk is None else kiosk.lanes.get(animal)
+        if (isinstance(command, _link.EditAssignment) and lane is not None
+                and lane.state != _kiosk.STOPPED and kiosk.held is None):
             try:
                 kiosk.route(_link.ToLane(animal=animal, command=command))
             except _link.CommandRefused as refused:
@@ -2023,7 +2045,7 @@ class Service:
         if not isinstance(identity, _identity.Asserted):
             self._refuse(command.KIND, by, (
                 f"kiosk session {kiosk.session_id}'s identity takes no staff word on who is at the "
-                f"kiosk (it is no `identity.Asserted`); nothing was done"))
+                f"kiosk, so nothing was done"))
             return
         try:
             if isinstance(command, _link.Enroll):
@@ -2822,8 +2844,10 @@ class Service:
             kiosk.lane_fault = None
             sentence = lane[1]
         else:
-            sentence = (f"kiosk session {kiosk.session_id}'s {what} raised {_said(broken)}; the "
-                        f"kiosk is still open and takes its next boundary")
+            # In plain words for staff, no class name (the Task 18 review, I4).
+            sentence = (f"Kiosk session {kiosk.session_id}'s {what} failed "
+                        f"({_kiosk._cause(broken)}); the kiosk is still open and takes its next "
+                        f"boundary")
         if kiosk.fault(sentence):
             self._kiosk_warning(sentence)
 

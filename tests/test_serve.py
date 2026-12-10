@@ -4897,6 +4897,47 @@ def test_a_refused_token_answers_401_with_its_reason_and_dispatches_nothing(tmp_
     assert dispatch.seen == []
 
 
+@pytest.mark.parametrize("command", [
+    {"kind": "enroll", "on": True}, {"kind": "assert_animal", "animal": "ab01"},
+    {"kind": "end_assertion"}, {"kind": "edit_assignment", "animal": "ab01", "fields": {"trials": 9}},
+    {"kind": "approve_assignment", "animal": "ab01", "acknowledged": []},
+    {"kind": "lane", "animal": "ab01", "command": {"kind": "pause"}},
+    {"kind": "reward"}, {"kind": "pause"}])
+def test_a_signed_in_page_sends_a_kiosk_nothing(tmp_path, command):
+    """**XC-666; the Task 18 review, M1**: the kiosk page greys its controls on a page signed in to
+    wl.works, and the server holds to it: a signed-in POST of a kiosk's own command, or of any
+    command while the frame is a kiosk's, is refused saying why, and nothing is dispatched. The
+    box's own page sends them (`test_kiosk_page`)."""
+    from test_web import _kiosk_frame
+    from wl_xcon.serve import KIOSK_AT_THE_BOX
+
+    dispatch = _Dispatch()
+    hub = _hub()
+    hub.offer(_kiosk_frame(tmp_path / "kiosk"))
+    server, thread, port, page, issuer, context = _page_served(tmp_path, hub, dispatch=dispatch)
+    try:
+        status, answer = _from_page(port, context, page, "/commands", command,
+                                    issuer.mint(aud=page.origin))
+    finally:
+        _stop_page(server, thread, hub)
+    assert (status, answer["status"], answer["said"]) == (403, "refused", KIOSK_AT_THE_BOX)
+    assert dispatch.seen == []
+
+
+def test_a_signed_in_page_still_sends_a_rig_its_commands(tmp_path):
+    """The refusal above is the kiosk's alone: with a rig's frame, a signed-in pause is dispatched."""
+    dispatch = _Dispatch()
+    hub = _hub()
+    hub.offer(idle())
+    server, thread, port, page, issuer, context = _page_served(tmp_path, hub, dispatch=dispatch)
+    try:
+        status, _answer = _from_page(port, context, page, "/commands", {"kind": "pause"},
+                                     issuer.mint(aud=page.origin))
+    finally:
+        _stop_page(server, thread, hub)
+    assert status == 200 and len(dispatch.seen) == 1
+
+
 def test_a_wrong_host_and_an_unlisted_path_on_https_read_their_answers_with_a_body_sent(tmp_path):
     hub = _hub()
     server, thread, port, page, issuer, context = _page_served(tmp_path, hub)

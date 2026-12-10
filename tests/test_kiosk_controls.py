@@ -539,7 +539,8 @@ def test_a_lanes_trial_reward_is_refused_with_its_calibration_gone(tmp_path):
 
     _at(service, cage, 5.0)
 
-    assert any("Uncalibrated" in control.said for control in service.controls)
+    assert any("for ab01 is refused: no dose calibration record was given to this kiosk" in
+               control.said for control in service.controls)
     a = service.kiosk.lanes["ab01"]
     assert cage.pump.delivered == [] and a.session.welfare.commanded == 0.0
     assert a.state == "stopped"

@@ -550,7 +550,7 @@ def test_a_trial_dose_the_pump_failed_on_keeps_its_charged_row(tmp_path):
 
     _earn(service, "ab01")
     (fault,) = [row for row in _log(service, "fault") if row.get("source") == "pump"]
-    assert fault["by"] == {"kind": "system", "name": "pump"} and "Jammed" in fault["why"]
+    assert fault["by"] == {"kind": "system", "name": "pump"} and "(the pump stalled)" in fault["why"]
     assert [row["source"] for row in _log(service, "fault_cleared")] == ["pump"]
     assert lane.state == kiosk.RUNNING and service.kiosk.lane_fault is None
     assert service.kiosk.paused_for is None

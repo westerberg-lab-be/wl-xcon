@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shutil
 import threading
 import time
 from http.server import ThreadingHTTPServer
@@ -24,14 +26,18 @@ import pytest
 
 import _cage
 from _browser import browser
+from _frames import view
 from _ports import endpoints as free_endpoints
 from test_kiosk_open import FIRST, _block, _kiosk_open, _log, _service
 from test_service import _step
 from wl_xcon import assignment, identity, link, welfare
+from wl_xcon import web as _web
 from wl_xcon.serve import Hub, make_handler
 from wl_xcon.welfare import lab_day
 
 WAIT_S = 10.0
+#: A second task the page may choose (`_opened`'s `second_task`), a copy of the fixture's.
+SECOND_TASK = "touch_task_b.py"
 TOKEN = "t0ken-for-tests"
 NAME = "Box Op"
 ENDPOINT = "tcp://127.0.0.1:5571"
@@ -81,7 +87,8 @@ class _Page:
         with self.lock:
             _step(self.service, request)
             self.offer()
-        return 200, {"status": "sent", "said": "sent: test"}
+        # As `wlx serve` words an answer: small first, an ASCII dash; the page writes it as prose.
+        return 200, {"status": "sent", "said": "sent -- taken at taskd's next pass"}
 
     def at(self, seconds: float) -> None:
         with self.lock:
@@ -118,12 +125,23 @@ def launched():
         yield made
 
 
-def _opened(tmp_path, script, animals=None, *, pump=None, drinks=None, **block):
+def _opened(tmp_path, script, animals=None, *, pump=None, drinks=None, unassigned=(),
+            second_task=False, staff=(), **block):
     cage = _cage.Cage(tmp_path, animals or [_cage.Animal("ab01", accuracy=1.0, rt_s=0.3),
                                             _cage.Animal("cd02", accuracy=1.0, rt_s=0.3)], script,
-                      drinks or {})
+                      drinks or {}, staff=list(staff))
     if pump is not None:
         cage.pump = pump
+    for animal in unassigned:
+        # An animal no one has given an assignment yet: its file is not there.
+        assignment.path(cage.subjects, animal).unlink()
+    if second_task:
+        # Two tasks offered, so one can be changed for the other: the fixture's, and a copy of it.
+        tasks = tmp_path / "tasks"
+        tasks.mkdir()
+        for name in (_cage.TASK, SECOND_TASK):
+            shutil.copy(cage.tasks / _cage.TASK, tasks / name)
+        cage.tasks = tasks
     service = _service(cage)
     _step(service, _kiosk_open(kiosk=_block(**block)))
     assert service.kiosk is not None
@@ -309,6 +327,350 @@ def test_an_assignment_is_edited_approved_and_its_history_shown(tmp_path, launch
         rig.close()
 
 
+def _status(rig, animal: str, text: str) -> None:
+    rig.until(f"(document.querySelector('[data-assignment=\"{animal}\"] .top .ast') || {{}})"
+              f".textContent === {json.dumps(text)}")
+
+
+def test_a_first_assignment_is_created_and_each_field_changed_on_the_page(tmp_path, launched):
+    """**The Task 18 review, I1** (the design §5.1: an assignment "is created and changed only on the
+    kiosk's console page"). cd02 has none: the page offers it a first, naming its task, and the file
+    holds version 1 with it. Then its task is changed for another and its plain run lengthened, then
+    a plan and stage named, then the plan taken away again, each a new version waiting for approval;
+    the history shows each change as the file holds it, the two tasks among them."""
+    cage, service = _opened(tmp_path, [], unassigned=("cd02",), second_task=True)
+    assert assignment.load(cage.subjects, "cd02") is None
+    rig = _Page(launched, cage, service)
+    box = '[data-edit="cd02"]'
+    try:
+        _tab(rig.page, "assign")
+        rig.until(f"document.querySelector('{box}') !== null")
+        assert "Give it a first assignment" in rig.page.text_content(box)
+        rig.page.select_option(f'{box} [data-f="task"]', _cage.TASK)
+        rig.page.click(f'{box} [data-k="edit"]')
+        _status(rig, "cd02", "v1 · to approve")
+        first = assignment.load(cage.subjects, "cd02")
+        assert (first.version, first.task, first.plan, first.approved) == (1, _cage.TASK, None, False)
+
+        rig.page.select_option(f'{box} [data-f="task"]', SECOND_TASK)
+        rig.page.fill(f'{box} [data-f="trials"]', "40")
+        rig.page.click(f'{box} [data-k="edit"]')
+        _status(rig, "cd02", "v2 · to approve")
+        second = assignment.load(cage.subjects, "cd02")
+        assert (second.task, second.trials, second.values) == (SECOND_TASK, 40, first.values)
+
+        rig.page.fill(f'{box} [data-f="plan"]', "warmup")
+        rig.page.fill(f'{box} [data-f="start_block"]', "first")
+        rig.page.click(f'{box} [data-k="edit"]')
+        _status(rig, "cd02", "v3 · to approve")
+        third = assignment.load(cage.subjects, "cd02")
+        assert (third.task, third.plan, third.start_block) == (SECOND_TASK, "warmup", "first")
+
+        rig.page.fill(f'{box} [data-f="plan"]', "")
+        rig.page.fill(f'{box} [data-f="start_block"]', "")
+        rig.page.click(f'{box} [data-k="edit"]')
+        _status(rig, "cd02", "v4 · to approve")
+        fourth = assignment.load(cage.subjects, "cd02")
+        assert (fourth.plan, fourth.start_block, fourth.task) == (None, None, SECOND_TASK)
+
+        shown = rig.page.evaluate("""() => Array.from(document.querySelectorAll(
+            '[data-history="cd02"] .hrow:not(.hd)')).map((row) => row.textContent)""")
+        assert len(shown) == len(assignment.history(cage.subjects, "cd02")) == 4
+        assert _cage.TASK in shown[3] and SECOND_TASK in shown[2] and "40" in shown[2]
+        assert "warmup" in shown[1] and "first" in shown[1] and NAME in shown[0]
+    finally:
+        rig.close()
+
+
+def test_an_edit_for_an_animal_whose_lane_stopped_is_proposed_for_its_next_session(tmp_path,
+                                                                                   launched):
+    """**The Task 18 review, I2**: ab01's lane is stopped on the page; an edit of its assignment there
+    is proposed for its next session -- its version rises, unapproved, ready for the next open -- and
+    is never refused by a lane that runs no more. The lane stays stopped."""
+    cage, service = _opened(tmp_path, [_cage.arrive(5.0, "ab01")])
+    rig = _Page(launched, cage, service)
+    try:
+        for second in (5.0, 6.0):
+            rig.at(second)
+        was = assignment.load(cage.subjects, "ab01")
+        _tab(rig.page, "animals")
+        rig.page.click('[data-lane="ab01"][data-act="stop"]')
+        rig.page.click("#k-confirm-yes")
+        rig.until("document.querySelector('.lane[data-animal=\"ab01\"]').getAttribute('data-state') === 'stopped'")
+        _tab(rig.page, "assign")
+        rig.page.fill('[data-edit="ab01"] [data-f="name"]', "fix_hold")
+        rig.page.fill('[data-edit="ab01"] [data-f="value"]', "0.4")
+        rig.page.click('[data-edit="ab01"] [data-k="edit"]')
+        _status(rig, "ab01", f"v{was.version + 1} · to approve")
+        now = assignment.load(cage.subjects, "ab01")
+        assert (now.version, now.approved, now.values) == (
+            was.version + 1, False, {**was.values, "fix_hold": 0.4})
+        assert not [r for r in rig.service.link.published[-1].refusals
+                    if r.name == "edit_assignment"]
+        assert service.kiosk.lanes["ab01"].state == "stopped"
+    finally:
+        rig.close()
+
+
+def test_approval_shows_the_versions_pre_flight_and_acknowledges_its_unknowns_by_name(
+        tmp_path, launched):
+    """**The Task 18 review, I3** (the design §5.1: checks "acknowledged when the assignment is
+    approved, by name, as they are at a rig's start"). cd02's proposal shows its pre-flight as its
+    lane's start takes it: each item by name with its sentence, the run's warnings each by its code,
+    and a box for each unknown item alone. Approved with none ticked, cd02's lane is refused at its
+    arrival, naming what was not acknowledged (the gate stays); proposed again and approved with every
+    box the page shows ticked, its lane opens, and the run warnings its lane accepts are the ones the
+    page listed."""
+    cage, service = _opened(tmp_path, [_cage.arrive(5.0, "cd02"), _cage.leave(8.0),
+                                       _cage.arrive(20.0, "cd02")])
+    _step(service, link.EditAssignment(animal="cd02", fields={"values": {"fix_hold": 0.4}},
+                                       by=_cage.STAFF))
+    rig = _Page(launched, cage, service)
+    panel = '[data-assignment="cd02"]'
+    try:
+        _tab(rig.page, "assign")
+        rig.until(f"document.querySelector('{panel} [data-preflight]') !== null")
+        checks = rig.page.evaluate(f"""() => Array.from(document.querySelectorAll('{panel} [data-check]'))
+            .map((row) => [row.getAttribute('data-check'), row.querySelector('.st').getAttribute('title'),
+                           row.querySelector('.val').textContent, !!row.querySelector('[data-ack]')])""")
+        names = [name for name, _, _, _ in checks]
+        assert len(names) > 3 and len(set(names)) == len(names), names
+        assert {"pass", "unknown"} <= {result for _, result, _, _ in checks}
+        assert all(ticked == (result == "unknown") for _, result, _, ticked in checks), checks
+        assert all(said.strip() for _, _, said, _ in checks)
+        codes = rig.page.evaluate(f"""() => Array.from(document.querySelectorAll('{panel} [data-run-warning]'))
+            .map((row) => row.getAttribute('data-run-warning'))""")
+        assert codes, "the run's warnings are listed by code"
+        unknowns = [name for name, result, _, _ in checks if result == "unknown"]
+
+        rig.page.click(f'{panel} [data-k="approve"]')
+        _status(rig, "cd02", f"v{assignment.load(cage.subjects, 'cd02').version} · approved")
+        assert assignment.load(cage.subjects, "cd02").acknowledged == ()
+        for second in (5.0, 6.0):
+            rig.at(second)
+        assert "cd02" not in service.kiosk.lanes
+        assert all(name in service.kiosk._refused["cd02"] for name in unknowns), \
+            service.kiosk._refused["cd02"]
+
+        rig.at(8.0)
+        _step(service, link.EditAssignment(animal="cd02", fields={"values": {"fix_hold": 0.5}},
+                                           by=_cage.STAFF))
+        rig.offer()
+        rig.until(f"document.querySelectorAll('{panel} [data-ack]').length === {len(unknowns)}")
+        for name in unknowns:
+            rig.page.check(f'{panel} [data-ack="cd02"][data-item="{name}"]')
+        rig.page.click(f'{panel} [data-k="approve"]')
+        rig.until(f"document.querySelector('{panel} .top .ast').textContent.endsWith('approved')")
+        assert set(assignment.load(cage.subjects, "cd02").acknowledged) == set(unknowns)
+        for second in (20.0, 21.0):
+            rig.at(second)
+        assert "cd02" in service.kiosk.lanes
+        path = cage.sessions / FIRST / "cd02" / "xcon" / "warnings.jsonl"
+        accepted = {json.loads(line)["code"] for line in path.read_text().splitlines()}
+        # Its run's warnings, each as the page listed it, beside the items acknowledged.
+        assert set(codes) <= accepted and accepted - set(codes) <= set(unknowns), accepted
+    finally:
+        rig.close()
+
+
+#: What no sentence the page writes for staff holds (the Task 18 review, I4): an ASCII double dash
+#: used as a dash -- spaced, or between words; a command's flag (`--display`) may be named -- and an
+#: exception's class name.
+NOT_PROSE = re.compile(r"(?<=\S)--(?=\w)|(?<=\w)--(?=\S)|(?<=\s)--(?=\s)|--$"
+                       r"|\w+(Error|Fault|Exception|Absent|Refused|Torn):")
+
+PROSE = r"""() => Array.from(document.querySelectorAll('.prose, #k-said'))
+  .map((node) => node.textContent.replace(/\s+/g, ' ').trim()).filter((text) => text)"""
+
+
+def _not_prose(texts, animals=("ab01", "cd02")) -> list[str]:
+    """Each sentence that is not prose for staff: a double dash, a class name, or a small first
+    letter -- unless it opens with an animal's ID, which is small by rule."""
+    return [text for text in texts
+            if NOT_PROSE.search(text)
+            or (text[:1].islower() and not text.startswith(tuple(animals)))]
+
+
+def test_every_sentence_the_page_writes_for_staff_is_prose(tmp_path, launched):
+    """**The Task 18 review, I4**: a kiosk paused for its pump, whose lane cd02 a fault stopped, with
+    a refusal, warnings, its pump's fault said and a command answered: every sentence the page writes
+    for staff -- the pause band, each lane's state, each warning and refusal, each pre-flight item,
+    the answer to a press -- has no ASCII `--`, no exception's class name and a capital first. The
+    pause band says what stopped first, then when, with durations in units."""
+    cage, service = _busy(tmp_path, paused=True)
+    _step(service, link.EditAssignment(animal="cd02", fields={"values": {"fix_hold": 0.4}},
+                                       by=_cage.STAFF))
+    _step(service, link.EditAssignment(animal="cd02", fields={"values": {"fix_hold": 0.4}},
+                                       by=_cage.STAFF))
+    for second in (5.0, 6.0, 10.0, 20.0, 21.0, 26.0, 27.0, 30.0):
+        cage.clock.advance(max(0.0, second - cage.clock()))
+        _step(service)
+    assert service.kiosk.paused_for is not None and service.link.published[-1].refusals
+    rig = _Page(launched, cage, service)
+    try:
+        rig.until("document.querySelector('[data-paused]') !== null")
+        texts = []
+        for tab in TABS:
+            _tab(rig.page, tab)
+            texts += rig.page.evaluate(PROSE)
+        _tab(rig.page, "now")
+        rig.page.click('[data-k="enroll"]')
+        rig.until("!['', 'Sending…'].includes(document.querySelector('#k-said').textContent)")
+        assert rig.page.text_content("#k-said") == "Sent — taken at taskd's next pass."
+        texts += rig.page.evaluate(PROSE)
+        assert len(texts) > 15, texts
+        assert _not_prose(texts) == []
+        band = rig.page.text_content("[data-paused] .prose")
+        assert re.match(r"The pump failed at \d\d:\d\d:\d\d \(", band), band
+        assert re.search(r"Paused for (\d+ s|\d+ min \d\d s) so far", band), band
+        rig.page.wait_for_timeout(1200)  # past the countdown's first tick, which the script writes
+        left = rig.page.text_content("#k-left").strip()
+        assert re.fullmatch(r"\d+ min \d\d s|\d+ s", left), left
+    finally:
+        rig.close()
+
+
+def test_the_prose_check_finds_what_it_is_for():
+    """The check above, shown each fault it is there to find."""
+    assert _not_prose(["The pump faulted -- no trial", "Stopped (OSError: gone).", "the pump.",
+                       "Ab01 went."]) == ["The pump faulted -- no trial", "Stopped (OSError: gone).",
+                                          "the pump."]
+    assert _not_prose(["ab01's lane stopped.", "The pump failed at 12:00:08 (it stalled).",
+                       "Run wlx taskd --display to draw on it."]) == []
+    assert _not_prose(["It stopped--then went.", "It stopped -- then went."]) == [
+        "It stopped--then went.", "It stopped -- then went."]
+
+
+def test_last_seen_is_when_the_animal_was_last_seen_not_when_it_arrived(tmp_path, launched):
+    """**The Task 18 review, I5**: ab01 arrives at 5 s and is in view until 10 s; at 30 s its row
+    says it was last seen when it left view -- the instant the `seen` row after its own was written
+    -- not when it arrived."""
+    cage, service = _opened(tmp_path, [_cage.arrive(5.0, "ab01"), _cage.leave(10.0)])
+    for second in (5.0, 6.0, 10.0, 11.0, 30.0):
+        cage.clock.advance(max(0.0, second - cage.clock()))
+        _step(service)
+    seen = _rows(cage, "seen")
+    arrived = next(i for i, row in enumerate(seen) if row["animal"] == "ab01")
+    left = seen[arrived + 1]
+    assert left["animal"] != "ab01" and left["at"] > seen[arrived]["at"]
+    (row,) = [lane for lane in service.link.published[-1].kiosk_frame.lanes if lane.animal == "ab01"]
+    # To the millisecond: a wall instant's relative tolerance would be half an hour.
+    assert row.last_seen == pytest.approx(left["at"], abs=1e-3) and not row.here
+
+
+def test_staff_enroll_assert_end_reward_and_end_on_a_plain_identity(tmp_path, launched):
+    """**The Task 18 review, I6 and M2**: a kiosk whose identity is a plain camera, as on real
+    hardware, takes a staff member's word from the page -- the service wraps it in
+    `identity.Asserted` -- so *turn enrollment on*, *assert who this is* and *end the assertion*
+    each act, recorded in the session log with the name on the page; *give reward* gives the manual
+    reward; *end session*, confirmed, ends the kiosk."""
+    cage, service = _opened(tmp_path, [_cage.arrive(5.0, "ab01")])
+    assert not isinstance(cage.identity, identity.Asserted)
+    assert isinstance(service.identity, identity.Asserted)
+    rig = _Page(launched, cage, service)
+    try:
+        rig.at(5.0)
+        rig.page.click('[data-k="enroll"]')
+        rig.until("!!document.querySelector('#k-assert-who')")
+        rig.page.select_option("#k-assert-who", "cd02")
+        rig.page.click('[data-k="assert"]')
+        rig.at(6.0)
+        rig.until("!!document.querySelector('[data-k=\"end-assertion\"]')")
+        rig.page.click('[data-k="end-assertion"]')
+        rig.at(7.0)
+        changes = [(row["what"], row.get("animal"), row["by"]["name"])
+                   for row in _rows(cage, "assertion")
+                   if row["what"] in ("enrolling", "asserted", "assertion_ended")]
+        assert changes == [("enrolling", None, NAME), ("asserted", "cd02", NAME),
+                           ("assertion_ended", "cd02", NAME)], changes
+
+        rig.page.click('[data-k="reward"]')
+        rig.at(8.0)
+        (manual,) = _rows(cage, "manual_reward")
+        assert manual["by"]["name"] == NAME
+
+        rig.page.click('[data-k="end"]')
+        rig.page.click("#k-confirm-yes")
+        rig.until("document.body.getAttribute('data-page') === 'kiosk-open'")
+        assert service.kiosk is None
+    finally:
+        rig.close()
+
+
+def test_a_page_that_cannot_be_built_before_its_first_is_still_the_kiosks(tmp_path):
+    """**The Task 18 review, M11**: a kiosk whose page raises before it was ever built publishes a
+    frame with nothing read, its session and settings alone -- the kiosk's page, never the
+    console's -- and says once, in plain words, why; the frame crosses the wire and draws."""
+    cage, service = _opened(tmp_path, [])
+    service.kiosk._page.frame = None
+
+    def broken():
+        raise ValueError("a row of the page's own")
+
+    service.kiosk.frame = broken
+    sent = _step(service)
+    _step(service)
+    assert _web.page_kind(sent) == "kiosk" and sent.kiosk_frame.session_id == FIRST
+    assert sent.kiosk_frame.lanes == () and sent.kiosk_frame.assignments == ()
+    said = [c.said for c in service.controls if "could not be built" in c.said]
+    assert said == [f"Kiosk session {FIRST}'s console page could not be built (a row of the "
+                    f"page's own); trials and water go on, and the page shows what it last could"]
+    crossed = link.decode(link.encode(sent))
+    assert set(_web.kiosk_fragments(crossed, view(can_write=True))) == set(
+        _web.KIOSK_FRAGMENT_IDS)
+
+
+def test_settings_too_long_to_carry_whole_are_not_edited_on_the_page(tmp_path):
+    """The editor sends an assignment's settings whole (the wire's edit replaces them whole), so an
+    assignment with a setting past what the frame carries whole says so, carries none of them, and
+    its editor refuses a setting's change rather than send the others away (XC-667)."""
+    cage, service = _opened(tmp_path, [])
+    _step(service, link.EditAssignment(animal="cd02", fields={"values": {"note": "x" * 400}},
+                                       by=_cage.STAFF))
+    service.kiosk.page_changed()
+    service.kiosk._page.frame = None
+    sent = _step(service)
+    (row,) = [row for row in sent.kiosk_frame.assignments if row.animal == "cd02"]
+    assert (row.values_whole, row.values_json) == (False, ())
+    assert 'data-whole="0"' in _web.kiosk_fragments(sent, view(can_write=True))["k-assign"]
+
+
+def test_doses_listed_as_unattributed_or_drunk_by_another_are_todays_alone(tmp_path):
+    """**The Task 18 review, M4**: the lists say *today*, so a dose charged on an earlier lab day is
+    not in them, and one charged today is."""
+    cage, service = _opened(tmp_path, [])
+    memory, today = service.kiosk.log.memory, lab_day(cage.clock.wall())
+    for day, dose in (("2000-01-01", 1), (today, 2)):
+        row = {"kind": "attributed", "at": cage.clock.wall(), "dose": dose, "earned_by": None,
+               "received_by": None, "ml": 0.1, "doses": 1, "lab_day": day}
+        memory.unattributed.append(row)
+        memory.shared.append({**row, "earned_by": "ab01", "received_by": "cd02"})
+    service.kiosk.page_changed()
+    service.kiosk._page.frame = None
+    k = _step(service).kiosk_frame
+    assert len(k.unattributed) == len(k.shared) == 1
+    assert "dose 2" in k.unattributed[0].said and "dose 2" in k.shared[0].said
+
+
+def test_another_kiosk_session_on_the_page_draws_it_afresh(tmp_path, launched):
+    """**The Task 18 review, M5**: a frame of another kiosk session -- the same kind of page -- makes
+    the page load again, so nothing of the last session's stays on it."""
+    import dataclasses
+
+    cage, service = _opened(tmp_path, [])
+    rig = _Page(launched, cage, service)
+    try:
+        rig.until("document.querySelector('#k-lanes') !== null")
+        rig.page.evaluate("() => { window.__before = 1; }")
+        sent = link.decode(link.encode(service.link.published[-1]))
+        other = dataclasses.replace(sent, kiosk_frame=dataclasses.replace(
+            sent.kiosk_frame, session_id="2027-01-14_02"))
+        rig.hub.offer(other)
+        rig.until("window.__before === undefined && document.querySelector('#k-lanes') !== null")
+    finally:
+        rig.close()
+
+
 # --- one animal's lane ----------------------------------------------------------------------------
 
 
@@ -417,6 +779,10 @@ def test_the_finger_width_box_says_its_start_is_an_unmeasured_placeholder(tmp_pa
             assert words in said, words
         assert rig.page.input_value(f"{box} input") == ""
         assert "placeholder, not measured" in rig.page.text_content(f"{box} [data-say]")
+        # Any width above zero, as the kiosk takes it, and no other (the Task 18 review, M13).
+        for typed, said in (("0.2", ""), ("0", "Above 0.")):
+            rig.page.fill(f"{box} input", typed)
+            assert rig.page.text_content(f"{box} [data-say]") == said, typed
     finally:
         rig.close()
 
@@ -461,7 +827,9 @@ def test_each_lanes_run_warnings_are_in_the_warnings_list_dot_under_finger_among
             path = cage.sessions / FIRST / animal / "xcon" / "warnings.jsonl"
             rows = [json.loads(line) for line in path.read_text().splitlines()]
             assert "dot-under-finger" in [row["code"] for row in rows]
-            expected |= {(animal, row["code"], " ".join(row["detail"].split())) for row in rows}
+            # In plain words for staff (the Task 18 review, I4): its sentence, a capital first.
+            expected |= {(animal, row["code"], " ".join(_web._prose(row["detail"]).split()))
+                         for row in rows}
         _tab(rig.page, "warn")
         shown = rig.page.evaluate("""() => Array.from(document.querySelectorAll('#k-warnlist [data-warning]'))
             .map((row) => [row.getAttribute('data-animal'), row.getAttribute('data-warning'),
@@ -725,10 +1093,12 @@ def test_no_text_overlaps_or_is_cut_at_1024_1280_1440(tmp_path, launched):
                         found += _problems(rig.page, f"{state} {theme} {width} {tab}")
                         if state == "paused":
                             found += _under_border(rig.page, f"{state} {theme} {width} {tab}")
-                        if shots and width == 1280 and tab == "animals":
+                        if shots and width == 1280 and (tab == "animals" or (
+                                tab == "assign" and state == "running")):
                             Path(shots).mkdir(parents=True, exist_ok=True)
-                            rig.page.screenshot(path=str(Path(shots) / f"kiosk-{state}-{theme}-1280.png"),
-                                                full_page=True)
+                            name = (f"kiosk-{state}-{theme}-1280.png" if tab == "animals"
+                                    else f"kiosk-assign-{theme}-1280.png")
+                            rig.page.screenshot(path=str(Path(shots) / name), full_page=True)
                 finally:
                     rig.close()
     assert not found, "\n".join(found)

@@ -5149,9 +5149,16 @@ def test_a_kiosk_services_frame_crosses_the_wire_whole(tmp_path):
     before = _step(service)
     assert before.kiosk_host and before.kiosk_frame is None
     _step(service, _kiosk_open(kiosk=_block(finger_mm=500.0)))
+    _step(service, _link.EditAssignment(animal="cd02", fields={"values": {"fix_hold": 0.4}},
+                                        by=_cage.STAFF))
     for second in (5.0, 6.0, 10.0, 20.0, 21.0):
         cage.clock.advance(max(0.0, second - cage.clock()))
         sent = _step(service)
     k = sent.kiosk_frame
     assert k is not None and k.lanes and k.faces.rows and k.recent and k.warnings
+    # Each assignment's pre-flight and its settings as JSON (the Task 18 review, I1 and I3) cross too.
+    assert all(row.checks and row.values_whole for row in k.assignments)
+    assert any(row.run_warnings for row in k.assignments)
+    (cd02,) = [row for row in k.assignments if row.animal == "cd02"]
+    assert ("fix_hold", "0.4") in cd02.values_json
     assert _link.decode(_link.encode(sent)) == sent

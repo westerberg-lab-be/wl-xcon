@@ -1031,7 +1031,8 @@ def test_a_lanes_fault_at_a_boundary_stops_that_lane_and_is_contained(tmp_path):
 
     assert service.kiosk is not None
     assert service.kiosk.lanes["ab01"].state == kiosk.STOPPED
-    assert any("Uncalibrated" in control.said for control in service.controls)
+    assert any("for ab01 is refused: no dose calibration record was given to this kiosk" in
+               control.said for control in service.controls)
 
 
 def test_a_lane_stopped_by_its_trials_fault_names_the_animal_and_its_water_on_the_console(
@@ -1063,7 +1064,8 @@ def test_a_lane_stopped_by_its_trials_fault_names_the_animal_and_its_water_on_th
         assert said.startswith(f"{animal}'s lane stopped: {animal} gets no more trials, and so no "
                                "water from the kiosk"), said
         assert "End this session and open a new one" in said and "still open" not in said
-        assert said.index("End this session") < said.index("RuntimeError")
+        assert said.index("End this session") < said.index("Its trial failed: ")
+        assert "RuntimeError" not in said
         assert str(service.kiosk.lanes[animal].session.directory) in said
         (fault,) = [row for row in _rows(cage, "fault") if row["why"] == said]
     assert not [control.said for control in service.controls
@@ -1084,11 +1086,12 @@ def test_a_manual_press_whose_pump_jams_is_contained_and_refused(tmp_path):
     frame = _step(service, link.ManualReward(by=BY))
 
     assert service.kiosk is not None and cage.pump.delivered == []
-    (why,) = [why for why in _refused(frame) if "manual reward raised" in why]
-    assert "Jammed: the pump stalled" in why and "Check the pump" in why
-    assert any("manual reward raised Jammed" in control.said for control in service.controls)
+    (why,) = [why for why in _refused(frame) if "manual reward failed" in why]
+    assert "failed (the pump stalled)" in why and "Check the pump" in why and "Jammed" not in why
+    assert any("manual reward failed (the pump stalled)" in control.said
+               for control in service.controls)
     (fault,) = [row for row in _rows(cage, "fault")
-                if "Jammed" in row["why"] and "source" not in row]
+                if "the pump stalled" in row["why"] and "source" not in row]
     assert "manual reward" in fault["why"]
     # And it is a pump fault, as a trial's is (the Task 16 review; the PI, 2026-12-10): this pump
     # has a reading, which says it is clear, so the pause opens and clears at the next boundary.

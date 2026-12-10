@@ -1358,6 +1358,31 @@ class AssignmentRow:
     acknowledged: tuple
     history: tuple = ()
     said: str = ""
+    #: **Its version's pre-flight, as a lane's start would take it** (the Task 18 review, I3; the
+    #: design §5.1: acknowledged at the approval, by name, as at a rig's start): each item
+    #: (`KioskCheck`), the run's warnings by code and sentence, and what the pre-flight could not
+    #: take, if anything (`checks_said`); the plans its task declares and the stages of its plan,
+    #: for the page's editor.
+    checks: tuple = ()
+    run_warnings: tuple = ()
+    checks_said: str = ""
+    plans: tuple = ()
+    stages: tuple = ()
+    #: Its settings as JSON, each `(name, its value's JSON)`, for the page's editor, which sends
+    #: them whole with the one it changes (the wire's edit replaces them whole); empty, and the
+    #: page's settings not editable, where one is past `TEXT_LIMIT` (`values_whole` false).
+    values_json: tuple = ()
+    values_whole: bool = True
+
+
+@dataclass(frozen=True, slots=True)
+class KioskCheck:
+    """**One pre-flight item of an assignment's version** (the Task 18 review, I3): its name, as an
+    approval acknowledges it, `pass`, `unknown` or `fail`, and its sentence."""
+
+    name: str
+    result: str
+    said: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -1456,7 +1481,10 @@ def _kiosk_kinds() -> dict:
                             "approved_by": "str?", "approved_at": "str?", "task": "str?",
                             "plan": "str?", "start_block": "str?", "values": "pairs",
                             "trials": "int?", "acknowledged": "words",
-                            "history": (HistoryRow,), "said": "str"},
+                            "history": (HistoryRow,), "said": "str", "checks": (KioskCheck,),
+                            "run_warnings": "pairs", "checks_said": "str", "plans": "words",
+                            "stages": "words", "values_json": "pairs", "values_whole": "bool"},
+            KioskCheck: {"name": "str", "result": "str", "said": "str"},
             KioskWarning: {"animal": "str", "code": "str", "detail": "str"},
             KioskFrame: {"session_id": "str", "cage": "str", "group": "str", "enrolled": "words",
                          "roster": "words", "opened_at": "num?", "opened_by": "str?",

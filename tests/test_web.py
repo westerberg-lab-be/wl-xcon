@@ -6554,6 +6554,29 @@ def test_the_page_a_frame_is_shown_on_is_the_kiosks_while_one_is_open(tmp_path):
         web.KIOSK_OPEN_FRAGMENT_IDS)
 
 
+def test_a_kiosk_held_after_a_restart_is_bordered_as_a_fault(tmp_path):
+    """**The Task 18 review, M6**: a kiosk held after a restart has stopped trials no less than a
+    fault's pause: the page's state says faulted, which draws its red border; a running one does
+    not."""
+    sent = _kiosk_frame(tmp_path)
+    assert 'data-faulted="0"' in web._kiosk_state(sent)
+    held = replace(sent, kiosk_frame=replace(sent.kiosk_frame, held="its record could not be read"))
+    assert 'data-faulted="1"' in web._kiosk_state(held)
+
+
+def test_a_sentence_from_the_service_is_written_as_prose_for_staff():
+    """**The Task 18 review, I4**: a real dash for an ASCII one, no exception's class name, a capital
+    first -- but an animal's ID, small by rule, kept as it is."""
+    assert web._prose("the pump faulted -- OSError: [Errno 5] gone") == "The pump faulted — [Errno 5] gone"
+    assert web._prose("refused (IdentityAbsent: no stream)") == "Refused (no stream)"
+    assert web._prose("note: Box Op said so") == "Note: Box Op said so"
+    assert web._prose("ab01's lane stopped", ("ab01",)) == "ab01's lane stopped"
+    assert web._prose("run wlx taskd --display, then--go") == "Run wlx taskd --display, then—go"
+    assert web._prose("ab01's lane stopped") == "Ab01's lane stopped"
+    assert web._duration(2) == "2 s" and web._duration(428) == "7 min 08 s"
+    assert web._duration(3780) == "1 h 03 min"
+
+
 def test_a_camera_frame_is_shown_as_a_png_of_its_own_size():
     """The camera's frame, an 8-bit binary PGM, is made a PNG of its width and height whose rows
     are its bytes; a PNG or a JPEG is shown as it is; anything else, or a PGM shorter than its

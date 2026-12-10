@@ -221,9 +221,9 @@ PAUSED_BY = {source: System(source) for source in FAULT_SOURCES}
 #: `link.NOTE_LIMIT` whatever a source raised.
 CAUSE_LIMIT = 160
 #: What stopped, as a pause's sentence starts (`_paused_sentence`), and what it waits for.
-_STOPPED = {IDENTITY: "identity stopped answering", CAMERA: "the camera stopped",
-            TOUCH: "the touch panel stopped", PUMP: "the pump faulted",
-            RESERVOIR: "the reservoir reads empty"}
+_STOPPED = {IDENTITY: "Identity stopped answering", CAMERA: "The camera stopped",
+            TOUCH: "The touch panel stopped", PUMP: "The pump failed",
+            RESERVOIR: "The reservoir reads empty"}
 _UNTIL = {IDENTITY: "identity answers again", CAMERA: "the camera answers again",
           TOUCH: "the touch panel answers again", PUMP: "the pump reads clear",
           RESERVOIR: "the reservoir reads above empty"}
@@ -361,6 +361,10 @@ class SettingForm:
     help: str = ""
     warn_above: float | None = None
     warn: str = ""
+    #: Whether it must lie above `minimum` rather than at or above it, as `Settings` holds a
+    #: threshold and a finger's width (the Task 18 review, M13: the page refuses no value the
+    #: kiosk takes).
+    above: bool = False
 
 
 #: **The pump retry wait above which the console warns** (the PI, 2026-12-10, asked in the UI: "Warn
@@ -375,7 +379,7 @@ PUMP_RETRY_WARN_S = 900.0
 #: defaults; each minimum is `Settings`' own rule.
 SETTING_FORMS = {
     "threshold": SettingForm(
-        label="Confirms at", unit="confidence", minimum=0.01, step=0.01, maximum=1.0,
+        label="Confirms at", unit="confidence", minimum=0.0, above=True, step=0.01, maximum=1.0,
         help="face ID's confidence at or above which an animal counts as at the kiosk; an "
              "engineering default, not measured"),
     "grace_s": SettingForm(
@@ -387,7 +391,7 @@ SETTING_FORMS = {
         help="the doses one press of give reward gives, still capped by the animal's own reward "
              "limit; three to start, the PI's number"),
     "finger_mm": SettingForm(
-        label="Finger width", unit="mm", minimum=0.5, step=0.5, optional=True,
+        label="Finger width", unit="mm", minimum=0.0, above=True, step=0.5, optional=True,
         help="Its 15 mm start (touch.FINGER_MM) is a placeholder that no one measured: the lab "
              "should measure its animals' fingertip contact width on the panel and set it here. "
              "It feeds only the dot-under-finger warning (TSK-84), which a held dot no wider than "
@@ -1075,7 +1079,7 @@ class _LogMemory:
 
     __slots__ = ("written", "counts", "opened", "recent", "faces", "unattributed", "shared",
                  "last_seen", "seen_since", "said", "several", "asserted", "frames", "frame_bytes",
-                 "files_at", "behind")
+                 "files_at", "behind", "here", "broken")
 
     def __init__(self) -> None:
         limit = _link.KIOSK_LIST_LIMIT
@@ -1088,8 +1092,12 @@ class _LogMemory:
         self.faces: deque = deque(maxlen=limit)
         self.unattributed: deque = deque(maxlen=limit)
         self.shared: deque = deque(maxlen=limit)
-        #: Each animal's last `seen` row confirming it, its instant; and when what is seen now began.
+        #: **When each animal was last seen** (the Task 18 review, I5): the instant of the `seen` row
+        #: that ended its confirmation -- what was seen changed from it -- or, while it is still the
+        #: one confirmed, the row that confirmed it (the page says it is at the kiosk now). `here`,
+        #: the animal the last `seen` row confirmed. And when what is seen now began.
         self.last_seen: dict[str, float] = {}
+        self.here: str | None = None
         self.seen_since: float | None = None
         #: Each lane's last pause, resume or stop, by animal: `(kind, by in words, at, why)`.
         self.said: dict[str, tuple] = {}
@@ -1102,6 +1110,17 @@ class _LogMemory:
         #: Each animal's own record that a `fault` row says is behind, by `(animal, file name)`: the
         #: sentence; a `fault_cleared` row naming the same file takes it away.
         self.behind: dict[tuple[str, str], str] = {}
+        #: Why a row could not be read for the page, if one could not (`taken`).
+        self.broken: str | None = None
+
+    def taken(self, row: dict) -> None:
+        """`take`, **contained** (the Task 18 review, M10): the page's bookkeeping runs in the
+        record's write and a restart's read, and a fault in it must never read as either failing.
+        One that raises leaves the page short of that row, and the page says so (`broken`)."""
+        try:
+            self.take(row)
+        except Exception as fault:  # noqa: BLE001 -- see the docstring
+            self.broken = f"a {row.get('kind')} row could not be read for the page: {_cause(fault)}"
 
     def take(self, row: dict) -> None:
         kind = row.get("kind")
@@ -1116,8 +1135,12 @@ class _LogMemory:
             self.recent.append(row)
         if kind == "seen":
             self.seen_since = at
-            if row.get("animal") is not None:
-                self.last_seen[row["animal"]] = at
+            animal = row.get("animal")
+            if self.here is not None and at is not None:
+                self.last_seen[self.here] = at
+            self.here = animal
+            if animal is not None and at is not None:
+                self.last_seen[animal] = at
             if row.get("seen") == "several":
                 self.several += 1
         elif kind == "unknown_face":
@@ -1196,7 +1219,7 @@ class _Page:
     animal's trial tally, and the boundary's reading of who is at the kiosk."""
 
     __slots__ = ("frame", "written", "built_at", "files_at", "files_read_at", "assignments",
-                 "warnings", "image", "image_at", "tallies", "reading", "stale")
+                 "warnings", "image", "image_at", "tallies", "reading", "stale", "previews")
 
     def __init__(self) -> None:
         self.frame = None
@@ -1212,6 +1235,9 @@ class _Page:
         self.reading = None
         #: Set by a command that changed a file the page reads (`Kiosk.page_changed`).
         self.stale = False
+        #: Each assignment version's pre-flight as the page shows it (`Kiosk._preview`), by
+        #: `(animal, version, task, plan, start_block)`: taken once per version, at housekeeping.
+        self.previews: dict[tuple, tuple] = {}
 
 
 def _words_of(by: object) -> str | None:
@@ -1250,7 +1276,7 @@ class SessionLog:
         # killed process left torn is ended first, so a restart's `restarted` row is never glued
         # onto it and lost with it.
         codelog.append_lines(self.path, line + "\n")
-        self.memory.take({"kind": kind, "at": at, **fields})
+        self.memory.taken({"kind": kind, "at": at, **fields})
 
 
 class Kiosk:
@@ -1564,8 +1590,7 @@ class Kiosk:
         except SystemExit as refused:
             raise _NoLane(f"{bounds_path} did not load: {refused}") from None
         except Exception as broken:  # noqa: BLE001 -- a bounds file is code
-            raise _NoLane(f"{bounds_path} did not load: {type(broken).__name__}: "
-                          f"{broken}") from None
+            raise _NoLane(f"{bounds_path} did not load: {_cause(broken)}") from None
         if bounds.subject != animal:
             raise _NoLane(f"{bounds_path} holds {bounds.subject!r}'s bounded config, and this "
                           f"folder is {animal!r}'s; ceilings belong to an animal")
@@ -1603,7 +1628,7 @@ class Kiosk:
             raise _NoLane(f"its assignment's task {held.task!r} did not load: {refused}") from None
         except Exception as broken:  # noqa: BLE001 -- a task file is code
             raise _NoLane(f"its assignment's task {held.task!r} did not load: "
-                          f"{type(broken).__name__}: {broken}") from None
+                          f"{_cause(broken)}") from None
         try:
             session = parts.session(self, animal, bounds, bounds_path,
                                     _assignment.recorded(held))
@@ -1887,7 +1912,7 @@ class Kiosk:
             if not self._words_unwritten:
                 self._words_unwritten = True
                 self._warn(f"kiosk session {self.session_id}'s word log ({codelog.WORDS}) could not be "
-                           f"written ({type(failed).__name__}: {failed}); its words are kept and "
+                           f"written ({_cause(failed)}); its words are kept and "
                            f"written at the next boundary that can, and the kiosk goes on")
             return
         self._words_unwritten = False
@@ -1908,7 +1933,7 @@ class Kiosk:
             if not self._clock_unwritten:
                 self._clock_unwritten = True
                 self._warn(f"kiosk session {self.session_id}'s clock log ({hostclock.CLOCK}) could "
-                           f"not be written ({type(failed).__name__}: {failed}); its {kind} row is "
+                           f"not be written ({_cause(failed)}); its {kind} row is "
                            f"lost, and the kiosk goes on")
             return
         self._clock_unwritten = False
@@ -2147,8 +2172,11 @@ class Kiosk:
             faults.causes[index] = None
             index += 1
             if (now or seen) and source not in paused:
-                sentence = _paused_sentence(source, cause, self.session_id, self._until(source))
                 at = self.wall()
+                retry_at = (self._pump_retry_at if source == PUMP
+                            and not self._faulting.reads_pump else None)
+                sentence = _paused_sentence(source, cause, self.session_id, self._until(source),
+                                            at, retry_at, self.settings.pump_retry_s)
                 paused[source] = sentence
                 entry = {"at": at, "why": sentence}
                 self._faults.append(entry)
@@ -2182,7 +2210,7 @@ class Kiosk:
         the console's retry wait (the PI, 2026-12-10), never for a reading it does not have."""
         if source == PUMP and not self._faulting.reads_pump:
             return (f"its pump retry wait of {_wait(self.settings.pump_retry_s)} is over (the "
-                    f"pump cannot say it is clear, so the next dose tests it)")
+                    f"pump cannot say it is clear, so the next reward tests it)")
         return _UNTIL[source]
 
     def _staff(self, reading: _identity.Reading | None) -> None:
@@ -2458,7 +2486,7 @@ class Kiosk:
         except BaseException as fault:
             faulted = True
             self._stopped(lane, self.wall(), None, session.stopped_because
-                          or f"{type(fault).__name__}: {fault}")
+                          or _cause(fault))
             # **What staff are told, naming the animal** (the Task 15 re-review, R1): said by the
             # service that contains the fault (`Service._kiosk_fault`), in place of its "still open".
             self.lane_fault = (fault, _lane_faulted(animal, self.session_id, fault))
@@ -2817,7 +2845,7 @@ class Kiosk:
                 sentence = (f"{animal}'s own water record, {path}, could not be written ({error}): "
                             f"trials and water go on for every animal, its rows are kept and "
                             f"written when the file can be, and a restart rebuilds it from the "
-                            f"session log; until then {animal}'s own record is behind -- check the "
+                            f"session log; until then {animal}'s own record is behind. Check the "
                             f"disk and the folder's permissions")
                 self._warn(sentence)
                 self._dose_fault_row("fault", sentence, animal, path)
@@ -3223,7 +3251,7 @@ class Kiosk:
         # The page's memory of the log, from every row it holds (`_LogMemory`), before the restart
         # writes its own.
         for row in rows:
-            kiosk.log.memory.take(row)
+            kiosk.log.memory.taken(row)
         kiosk._restore(rows, torn, resumed_code)
         return kiosk
 
@@ -3391,7 +3419,7 @@ class Kiosk:
             try:
                 self.words(self.display.mode().frame_period).emit(resumed_code)
             except Exception as broken:  # noqa: BLE001 -- said, never the restart's end
-                said.append(f"SESSION_RESUMED was not strobed ({type(broken).__name__}: {broken})")
+                said.append(f"its resumption's event code was not strobed ({_cause(broken)})")
         if torn:
             said.append(f"{torn} line(s) of its session log could not be read and were passed over")
         said += skipped
@@ -3399,14 +3427,14 @@ class Kiosk:
             # **A restart into an open pause says so first** (the Task 16 review, I2): what it is
             # paused for and what it waits for, never that it resumes.
             first = next(iter(self._paused))
-            self._warn(f"kiosk session {self.session_id} restarted still paused, since "
-                       f"{_STOPPED[first]}: no trial starts, so no animal gets water from the "
+            self._warn(f"Kiosk session {self.session_id} restarted still paused, since "
+                       f"{_lower(_STOPPED[first])}: no trial starts, so no animal gets water from the "
                        f"kiosk, until {self._until(first)}; wlx taskd stopped with it open, it "
                        f"keeps its number, and each animal's lane is rebuilt from its own record "
                        f"as the animal next arrives"
                        + "".join(f"; {sentence}" for sentence in said))
             return
-        self._warn(f"kiosk session {self.session_id} restarted: wlx taskd stopped with it open, and "
+        self._warn(f"Kiosk session {self.session_id} restarted: wlx taskd stopped with it open, and "
                    f"it resumes with the same number; each animal's lane is rebuilt from its own "
                    f"record as the animal next arrives"
                    + "".join(f"; {sentence}" for sentence in said))
@@ -3624,8 +3652,12 @@ class Kiosk:
                 rows=tuple(_face_row(row) for row in reversed(memory.faces))),
             recent=tuple(event for event in (_event_words(row) for row in reversed(memory.recent))
                          if event is not None),
-            unattributed=tuple(_dose_event(row) for row in reversed(memory.unattributed)),
-            shared=tuple(_dose_event(row) for row in reversed(memory.shared)),
+            # Today's alone, as the page heads them (the Task 18 review, M4): each by the lab day its
+            # dose was charged on.
+            unattributed=tuple(_dose_event(row) for row in reversed(memory.unattributed)
+                               if row.get("lab_day") == today),
+            shared=tuple(_dose_event(row) for row in reversed(memory.shared)
+                         if row.get("lab_day") == today),
             behind=self._behind(),
             warnings=page.warnings,
             assignments=page.assignments,
@@ -3774,11 +3806,90 @@ class Kiosk:
             for change in reversed(changes[-_link.KIOSK_LIST_LIMIT:]))
         values = tuple((str(name), _link.cut(_value_words(value), _link.TEXT_LIMIT))
                        for name, value in sorted(held.values.items()))[:_link.KIOSK_LIST_LIMIT]
+        checks, warned, said, plans, stages = self._preview(animal, held)
+        raw = tuple((str(name), json.dumps(value, sort_keys=True))
+                    for name, value in sorted(held.values.items()))
+        whole = (len(raw) <= _link.KIOSK_LIST_LIMIT
+                 and all(len(name) <= _link.TEXT_LIMIT and len(value) <= _link.TEXT_LIMIT
+                         for name, value in raw))
         return _link.AssignmentRow(
             animal, held.version, held.approved,
             None if held.approved_by is None else str(held.approved_by), held.approved_at,
             held.task, held.plan, held.start_block, values, held.trials,
-            tuple(held.acknowledged)[:_link.KIOSK_LIST_LIMIT], history)
+            tuple(held.acknowledged)[:_link.KIOSK_LIST_LIMIT], history, checks=checks,
+            run_warnings=warned, checks_said=said, plans=plans, stages=stages,
+            values_json=raw if whole else (), values_whole=whole)
+
+    def _preview(self, animal: str, held: _assignment.Assignment) -> tuple:
+        """**An assignment version's pre-flight, as its lane's start would take it** (the Task 18
+        review, I3; the design §5.1: its checks acknowledged at the approval, by name, as at a rig's
+        start): the items (`link.KioskCheck`), the run's warnings by code and sentence, what kept it
+        from being taken (`""` when nothing did), and the plans its task declares and the stages of
+        its plan. **Taken once per version**, at housekeeping (`_Page.previews`), on a session built
+        as its lane's is and never opened, so nothing is written: what an approval is asked to
+        acknowledge. A lane's open takes its own again (`_lane`), which is what its gate judges."""
+        key = (animal, held.version, held.task, held.plan, held.start_block)
+        cached = self._page.previews.get(key)
+        if cached is not None:
+            return cached
+        found = ((), (), "", (), ())
+        parts = self.parts
+        try:
+            if parts is None:
+                raise _NoLane("the kiosk's service has not given it its lanes' parts")
+            if self.calibration is None:
+                raise _NoLane(self.uncalibrated)
+            bounds_path = self.subjects / animal / "bounds.py"
+            if not bounds_path.is_file():
+                raise _NoLane(f"{animal} has no bounds file, {bounds_path}")
+            bounds = _load_bounds(bounds_path)
+            task_path = parts.tasks / held.task
+            if not task_path.is_file():
+                raise _NoLane(f"its task {held.task!r} is not a task file under {parts.tasks}")
+            session = parts.session(self, animal, bounds, bounds_path,
+                                    _assignment.recorded(held))
+            checked, owed = parts.preflight(session, task_path, dict(held.values), held.plan,
+                                            held.start_block)
+        except SystemExit as refused:
+            found = ((), (), _link.cut(f"its pre-flight could not be taken: {refused}",
+                                       _link.NOTE_LIMIT), (), ())
+        except Exception as broken:  # noqa: BLE001 -- the page's; the lane's open judges again
+            found = ((), (), _link.cut(f"its pre-flight could not be taken: {_cause(broken)}",
+                                       _link.NOTE_LIMIT), (), ())
+        else:
+            limit = _link.KIOSK_LIST_LIMIT
+            found = (
+                tuple(_link.KioskCheck(_link.cut(item.name, _link.TEXT_LIMIT), item.result,
+                                       _link.cut(item.said, _link.NOTE_LIMIT))
+                      for item in checked.items)[:limit],
+                tuple((_link.cut(entry.code, _link.TEXT_LIMIT),
+                       _link.cut(entry.detail, _link.NOTE_LIMIT)) for entry in owed)[:limit],
+                "",
+                tuple(_link.cut(str(plan), _link.TEXT_LIMIT) for plan in checked.plans)[:limit],
+                tuple(_link.cut(stage.name, _link.TEXT_LIMIT) for stage in checked.stages)[:limit])
+        self._page.previews[key] = found
+        return found
+
+    def bare_frame(self) -> _link.KioskFrame:
+        """**The page's frame with nothing read** (the Task 18 review, M11): the session, its
+        settings and its pause, every list empty -- for a page that could not be built before it
+        ever was, so the kiosk's page, never the console's, is what staff see."""
+        settings, group, now = self.settings, self.group, self.wall()
+        paused_source = next(iter(self._paused), None)
+        return _link.KioskFrame(
+            session_id=self.session_id, cage="" if group is None else group.cage,
+            group="" if group is None else group.group,
+            enrolled=() if group is None else tuple(sorted(group.enrolled)),
+            roster=() if group is None else tuple(sorted(group.roster)),
+            opened_at=None, opened_by=None, lab_day=lab_day(now), threshold=settings.threshold,
+            grace_s=settings.grace_s, manual_doses=settings.manual_doses, ml_per_dose=None,
+            pump_retry_s=settings.pump_retry_s, finger_mm=settings.finger_mm,
+            finger_width_mm=settings.finger_width_mm, frames=settings.frames,
+            frame_bytes=settings.frame_bytes, paused_for=self.paused_for,
+            paused_source=paused_source, paused_since=None, resume_at=None, held=self.held,
+            devices=(), lanes=(), at_kiosk=_link.AtKiosk(None, None, None, None, None),
+            faces=_link.Faces(0, 0, 0, 0, 0, 0), recent=(), unattributed=(), shared=(),
+            behind=(), warnings=(), assignments=(), trials_today=0, water_today_ml=0.0)
 
 
 def _value_words(value: object) -> str:
@@ -3980,12 +4091,30 @@ def _never() -> Generator:
 
 
 def _cause(fault: BaseException) -> str:
-    """A fault in its own words -- an `OSError` names its file (`filename`), when it was given one --
-    or, should saying it raise, its type alone: saying a fault must not become a second one."""
+    """**A fault in plain words, for staff** (the Task 18 review, I4): its own message, an `OSError`'s
+    reason and the file it names, never its class's name; one with no message says so. Should
+    saying it raise, a sentence saying that: saying a fault must not become a second one."""
     try:
-        return f"{type(fault).__name__}: {fault}"
+        if isinstance(fault, OSError) and fault.strerror:
+            said = str(fault.strerror) + ("" if fault.filename is None else f" ({fault.filename})")
+        else:
+            said = str(fault).strip()
     except Exception:  # noqa: BLE001
-        return type(fault).__name__
+        said = ""
+    return said or "it gave no reason"
+
+
+def _lower(sentence: str) -> str:
+    """A sentence's first letter made small, for its use inside another."""
+    return sentence[:1].lower() + sentence[1:]
+
+
+def _clock(at: float) -> str:
+    """A wall instant as staff read a clock: local `HH:MM:SS`."""
+    try:
+        return datetime.fromtimestamp(at).strftime("%H:%M:%S")
+    except (OverflowError, OSError, ValueError):
+        return "an unknown time"
 
 
 def _lane_faulted(animal: str, session_id: str, fault: BaseException) -> str:
@@ -3993,27 +4122,36 @@ def _lane_faulted(animal: str, session_id: str, fault: BaseException) -> str:
     the animal, that it gets no more trials and so no water from the kiosk this session, that the
     others go on and what restores it -- **then the cause, last** (the Task 15 re-review 2, M2): a
     warning is cut at `link.NOTE_LIMIT`, and a cause naming a long path must never cut the water
-    fact. **A write its own record refused is no such fault** (the plan's Task 15b): the lane goes on
-    (`_lane_file_sentence`)."""
+    fact. In plain words, no class name (the Task 18 review, I4). **A write its own record refused
+    is no such fault** (the plan's Task 15b): the lane goes on (`_lane_file_sentence`)."""
     return (f"{animal}'s lane stopped: {animal} gets no more trials, and so no water from the kiosk, "
             f"for the rest of kiosk session {session_id}; the other animals go on. To give {animal} "
             f"trials again, fix the cause, then End this session and open a new one. Its trial "
-            f"raised {_cause(fault)}")
+            f"failed: {_cause(fault)}")
 
 
-def _paused_sentence(source: str, cause: object, session_id: str, until: str) -> str:
-    """**A pause, in a sentence for staff** (the plan's Task 16; the polish rule): **what stopped and
-    why first** -- the source, and what it said or raised, cut to `CAUSE_LIMIT` -- then what the
-    pause does and what it waits for (`Kiosk._until`), so the whole is within `link.NOTE_LIMIT` and
-    never cut."""
+def _paused_sentence(source: str, cause: object, session_id: str, until: str, at: float,
+                     retry_at: float | None = None, wait_s: float = 0.0) -> str:
+    """**A pause, in sentences for staff** (the plan's Task 16; the Task 18 review, I4: plain prose,
+    as the approved mock-up has it): **what stopped, when, and why first** -- the source, the clock
+    time, and what it said, cut to `CAUSE_LIMIT`, no class name -- then what the pause does and
+    until when, then that it resumes by itself; so the whole is within `link.NOTE_LIMIT` and never
+    cut. **A pump that cannot say it is clear** waits for the console's retry wait, `retry_at`, and
+    its next reward tests it (the PI, 2026-12-10)."""
     if cause is None:
         why = ""
     else:
         said = _cause(cause) if isinstance(cause, BaseException) else str(cause)
         why = f" ({_link.cut(said, CAUSE_LIMIT)})"
-    return (f"{_STOPPED[source]}{why}: kiosk session {session_id} is paused -- no new trial "
-            f"starts, so no animal gets water from the kiosk, and a trial in flight ends unpaid, "
-            f"recorded as fault -- until {until}, when it resumes by itself")
+    stopped = f"{_STOPPED[source]} at {_clock(at)}{why}."
+    effect = ("so no animal gets water from the kiosk; a trial in flight ends unpaid, recorded as "
+              "a fault.")
+    if retry_at is not None:
+        return (f"{stopped} No trial starts until {_clock(retry_at)}, when its pump retry wait of "
+                f"{_wait(wait_s)} is over, {effect} Then kiosk session {session_id} resumes by "
+                f"itself, and the next reward tests the pump.")
+    return (f"{stopped} No trial starts until {until}, {effect} Then kiosk session {session_id} "
+            f"resumes by itself.")
 
 
 def _resumed_sentence(source: str, session_id: str, still: Mapping[str, str],
@@ -4021,12 +4159,12 @@ def _resumed_sentence(source: str, session_id: str, still: Mapping[str, str],
     """**A pause cleared, in a sentence for staff** (the plan's Task 16): what came back first, then
     whether the kiosk resumes or stays paused for another, named. **A pump retried after the
     console's wait** says only that (the PI, 2026-12-10): it never claims a reading it has not got."""
-    back = (f"the pump retry wait of {_wait(wait_s)} is over, and the next dose tests the pump"
-            if retried else _UNTIL[source])
+    back = (f"The pump retry wait of {_wait(wait_s)} is over, and the next reward tests the pump"
+            if retried else _UNTIL[source][:1].upper() + _UNTIL[source][1:])
     if not still:
-        return f"{back}: kiosk session {session_id} resumes by itself"
-    return (f"{back}: kiosk session {session_id} stays paused, since "
-            f"{_STOPPED[next(iter(still))]}")
+        return f"{back}; kiosk session {session_id} resumes by itself."
+    return (f"{back}; kiosk session {session_id} stays paused, since "
+            f"{_lower(_STOPPED[next(iter(still))])}.")
 
 
 def _wait(seconds: float) -> str:

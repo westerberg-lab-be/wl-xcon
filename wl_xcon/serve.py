@@ -741,6 +741,16 @@ REWARD_UNKNOWN = (
 #: the frames that follow, as a session, a pre-flight, a run, the question a far mark
 #: raises, or a refusal with its sentence. `SENT`'s "at its next trial boundary" is a
 #: run's command's, and not true of an open between runs.
+#: **What a signed-in page is told when it sends a kiosk a command** (XC-666; the Task 18 review,
+#: M1): the kiosk's commands are the box's own page's until a signed-in page may send them.
+KIOSK_AT_THE_BOX = (
+    "not sent: a kiosk's commands are sent from the box's own page; a page signed in to wl.works "
+    "shows the kiosk and sends it nothing yet"
+)
+#: The kiosk's own commands, which only a kiosk takes.
+_KIOSK_ONLY = (_link.ToLane, _link.Enroll, _link.AssertAnimal, _link.EndAssertion,
+               _link.EditAssignment, _link.ApproveAssignment)
+
 SERVICE_SENT = (
     "sent: the rig has it; the page shows what it did -- a session, a pre-flight, a run, "
     "a question to answer, or a refusal with its reason"
@@ -2127,11 +2137,27 @@ def make_handler(
                     },
                 )
                 return
+            if member is not None and self._kiosk_command(request):
+                # **A signed-in page sends the kiosk nothing yet** (XC-666; the Task 18 review,
+                # M1): the kiosk page greys its controls there, and the server holds to it.
+                self._send_json(403, {"status": "refused", "said": KIOSK_AT_THE_BOX})
+                return
             if self._dispatch is None:
                 code, answer = not_delivered("this console has no command path")
             else:
                 code, answer = self._dispatch(request)
             self._send_json(code, answer)
+
+        def _kiosk_command(self, request) -> bool:
+            """Whether `request` acts on a kiosk: one of the kiosk's own commands, an open with a
+            kiosk block, or any command while the latest frame is a kiosk's (`web.page_kind`)."""
+            if isinstance(request, _KIOSK_ONLY):
+                return True
+            if isinstance(request, _link.OpenSession) and request.kiosk is not None:
+                return True
+            latest, _ = self._hub.snapshot(on_box=on_box(self.client_address[0]),
+                                           stale_after_s=self._stale_after_s)
+            return _web.page_kind(latest) == "kiosk"
 
         def _own_page(self) -> bool:
             """**This console's own page sent it**: on the https listener, `_from_the_page`; on
