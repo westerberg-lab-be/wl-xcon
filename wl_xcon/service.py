@@ -2022,7 +2022,9 @@ class Service:
                 _assignment.approve(self.subjects, animal, command.acknowledged, by,
                                     clock=self.wall_now)
         except (_assignment.Refused, _assignment.Torn, OSError) as why:
-            self._refuse(command.KIND, by, f"{animal}'s assignment is not changed: {_said(why)}; "
+            # In plain words for staff: the kiosk page shows it (the Task 18 re-review, R2).
+            self._refuse(command.KIND, by, f"{animal}'s assignment is not changed: "
+                                           f"{_kiosk._cause(why)}; "
                                            f"nothing was written")
         if kiosk is not None:
             kiosk.page_changed()
@@ -2800,7 +2802,7 @@ class Service:
         try:
             card, pump = self._card(), self._pump()
         except Exception as broken:  # noqa: BLE001 -- as `_built` refuses a build that raises
-            why.append(f"its card or pump could not be built ({_said(broken)})")
+            why.append(f"its card or pump could not be built ({_kiosk._cause(broken)})")
         try:
             code = self.allocation.code_for("SESSION_RESUMED")
         except KeyError:
@@ -2814,7 +2816,7 @@ class Service:
             kiosk = _kiosk.Kiosk(number, self.root, self.subjects, None, _kiosk.Settings(),
                                  self.identity, self.panel, card, pump, self.display,
                                  self.sync_box, wall=self.wall_now)
-            kiosk.held = f"it could not be resumed from its folder ({_said(broken)})"
+            kiosk.held = f"it could not be resumed from its folder ({_kiosk._cause(broken)})"
             kiosk.lanes_from(self._lane_parts())
             self._kiosk_warning(f"kiosk session {number} was open when wlx taskd stopped, and it "
                                 f"restarted held, not resumed: {kiosk.held}. End it to close it")
@@ -2828,7 +2830,7 @@ class Service:
         except OSError as unwritten:
             self._kiosk_warning(
                 f"the exchange with {_box_named(self.sync_box)} at kiosk session {number}'s "
-                f"restart was not written to its {SYNC_ROWS} ({_said(unwritten)})")
+                f"restart was not written to its {SYNC_ROWS} ({_kiosk._cause(unwritten)})")
 
     def _kiosk_fault(self, broken: BaseException, what: str = "boundary") -> None:
         """**A fault out of the open kiosk's boundary, contained** (XC-638), or out of `what` it was
@@ -3233,7 +3235,7 @@ class Service:
             parked = kiosk.parked()
             ended = sorted(set(kiosk.lanes) - set(parked))
             said = [f"kiosk session {kiosk.session_id} could not be ended, since a write to its "
-                    f"folder failed ({_said(unwritten)}), so it is still open"]
+                    f"folder failed ({_kiosk._cause(unwritten)}), so it is still open"]
             if len(ended) == 1:
                 said.append(f"the run of its lane {ended[0]} has ended, so that animal gets no "
                             f"more trials in it")

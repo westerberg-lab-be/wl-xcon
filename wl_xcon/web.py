@@ -41,6 +41,7 @@ posted to `/gaze` by the script; and the New session dialog's demo choice (`_dn_
 
 from __future__ import annotations
 
+import builtins
 import html
 import dataclasses
 import json
@@ -10927,7 +10928,8 @@ def _kiosk_banners(frame: Idle, k) -> str:
 
 
 def _kiosk_tabs(k) -> str:
-    to_approve = sum(1 for row in k.assignments if row.version is not None and not row.approved)
+    to_approve = sum(1 for row in k.assignments
+                     if row.version is not None and (not row.approved or row.reapprove))
     faces = k.faces.unknown + k.faces.swaps
     count = (lambda n, cls="": f'<span class="ct{(" " + cls) if cls else ""}">{n}</span>'
              if n else "")
@@ -11155,10 +11157,26 @@ def _kiosk_faces(frame: Idle, k) -> str:
 #: The pre-flight item under which a run's warnings are listed (`preflight.WARNINGS`).
 _PREFLIGHT_WARNINGS = "warnings"
 
-#: An exception's class name before its message, as Python prints one (`OSError: ...`): a name
-#: ending as an exception's does, or one of two or more capitalized parts (`IdentityAbsent: `).
-_CLASS_NAME = re.compile(r"\b(?:[A-Z]\w*(?:Error|Fault|Exception|Exit|Interrupt|Refused|Absent|Torn)"
-                         r"|[A-Z][a-z0-9]+(?:[A-Z][a-z0-9]+)+): ")
+#: **The exception classes a cause may name** (the Task 18 re-review, R2): Python's own and
+#: wl-xcon's, each by name, since this process does not import every module that raises one;
+#: `test_web` holds the list to every class wl-xcon defines. A sentence a kiosk route writes never
+#: names one (`kiosk._cause`); this is for those other parts write.
+_EXCEPTION_NAMES = frozenset(
+    {name for name, value in vars(builtins).items()
+     if isinstance(value, type) and issubclass(value, BaseException)}
+    | {"BadCommand", "BadGaze", "ClockRefused", "CommandRefused", "ComposeRefused", "Exceeded",
+       "Fault", "FrameError", "IdentityAbsent", "Interrupted", "ManualRefused", "NotAllocated",
+       "NotAnActor", "NotBuilt", "NotDelivered", "NotYetDrawable", "OtherIssuer", "Owed", "Refused",
+       "RegionRefused", "RemoteBindRefused", "SchemaMismatch", "StreamsFull", "TooLarge",
+       "TooManyInputs", "Torn", "TouchAbsent", "Unacknowledged", "Unbound", "Uncalibrated",
+       "Unknown", "Unresumable", "Unsupported", "Unwired", "_Damaged", "_Ended", "_HttpsOff",
+       "_NoAnswer", "_NoLane", "_NoReason", "_Unbounded", "_Unmeasurable", "_Unreal"})
+
+#: An exception's class name before its message, as Python prints one (`OSError: ...`): one of
+#: `_EXCEPTION_NAMES`, or any name ending as an exception's does (another library's).
+_CLASS_NAME = re.compile(
+    r"(?<![\w.])(?:[A-Za-z_]\w*\.)*(?:" + "|".join(sorted(map(re.escape, _EXCEPTION_NAMES), key=len, reverse=True))
+    + r"|[A-Za-z_]\w*(?:Error|Exception|Fault|Exit|Interrupt|Warning))(?:\[[^\]]*\])?: ")
 
 
 #: An ASCII double dash used as a dash: spaced, or between two words -- never a command's flag
@@ -11180,14 +11198,16 @@ def _sentence(text: str) -> str:
 
 def _prose(text: str, animals: tuple = ()) -> str:
     """**A sentence from the service, as staff read it** (the Task 18 review, I4): a real dash for
-    an ASCII `--` (a command's flag kept), no exception's class name, and a capital at its start -- unless it starts with
+    an ASCII `--` (a command's flag kept), no exception's class name, and a capital at its start
+    -- unless its first word is a file's or code's name (`touch_task.py`), kept as written -- unless it starts with
     an animal ID, which is lowercase by rule (`animals.is_id`) and kept as it is. The kiosk writes
     its own sentences so; this holds the ones other parts write (a pre-flight item, a refusal)."""
     text = _ASCII_DASH.sub("—", _CLASS_NAME.sub("", str(text))).strip()
     if not text:
         return text
     first = re.split(r"[\s'’:;,.(]", text, maxsplit=1)[0]
-    if first in animals:
+    if first in animals or re.match(r"\S*[\w)][._/]\w", text):
+        # An animal's ID, small by rule, or a file's or code's name, kept as it is written.
         return text
     return text[:1].upper() + text[1:]
 
@@ -11203,6 +11223,8 @@ def _kiosk_assign(frame: Idle, k, view: View) -> str:
     for row in k.assignments:
         if row.version is None:
             status, tone = (row.said or "no assignment"), "warn"
+        elif row.approved and row.reapprove:
+            status, tone = f"v{row.version} · refused at its start", "warn"
         elif row.approved:
             status, tone = f"v{row.version} · approved", "ok"
         else:
@@ -11228,6 +11250,13 @@ def _kiosk_assign(frame: Idle, k, view: View) -> str:
               </dl>"""
             if not row.approved:
                 detail += _approval(row, animals, off)
+            elif row.reapprove:
+                # Its lane was refused at its start (the Task 18 re-review, R3): its pre-flight
+                # again, to acknowledge what it named, with no edit.
+                detail += (f'<p class="sub flow prose crit">{_e(approved)} Its lane was refused at '
+                           f'its start: its pre-flight has an unknown item this approval does not '
+                           f'acknowledge. Acknowledge it below and approve again.</p>'
+                           + _approval(row, animals, off))
             else:
                 detail += f'<p class="sub flow prose">{_e(approved)}</p>'
         hist = "".join(
@@ -11237,7 +11266,8 @@ def _kiosk_assign(frame: Idle, k, view: View) -> str:
         history = (f'<h3>History</h3><div class="hist" data-history="{_e(row.animal)}">'
                    f'<div class="hrow hd"><span>ver.</span><span>changed</span><span>what changed'
                    f'</span></div>{hist}</div>') if hist else ""
-        tone_cls = " approve" if row.version is not None and not row.approved else ""
+        tone_cls = " approve" if row.version is not None and (
+            not row.approved or row.reapprove) else ""
         panels.append(f"""<section class="panel glass{tone_cls}" data-assignment="{_e(row.animal)}"><div class="top"><h2>{_e(row.animal)} · standing assignment</h2><span class="ast {tone}">{_e(status)}</span></div>
               {detail}{_assignment_editor(row, frame.offered_tasks, off)}{history}
             </section>""")
@@ -11287,7 +11317,8 @@ def _approval(row, animals: tuple, off: str) -> str:
                      'starting a lane, whatever is acknowledged.</p>' if failed else ""))
     return (f'<h3>Pre-flight, acknowledged once for every session this version runs</h3>{checks}'
             f'<div class="acts end"><button class="btn primary" type="button" data-k="approve" '
-            f'data-animal="{_e(row.animal)}"{off}>approve v{row.version}</button></div>')
+            f'data-animal="{_e(row.animal)}"{off}>{"approve again" if row.approved else "approve"} '
+            f'v{row.version}</button></div>')
 
 
 def _assignment_editor(row, tasks: tuple, off: str) -> str:
@@ -11357,11 +11388,20 @@ def _kiosk_warn(frame: Idle, k) -> str:
             f'</section>')
 
 
+#: **A refused command's name, in words for staff** (the Task 18 re-review's minor 2): the kiosk
+#: page's own commands and the session's; any other by its name with its underscores spaced.
+_COMMAND_WORDS = {
+    "enroll": "enrollment", "assert_animal": "assertion", "end_assertion": "ending an assertion",
+    "edit_assignment": "assignment edit", "approve_assignment": "approval", "lane": "lane",
+    "open": "open", "end": "end", "resume_session": "resume", "reward": "reward"}
+
+
 def _kiosk_said(frame: Idle, animals: tuple = ()) -> str:
     """The service's warnings and refusals on the idle frame, newest first, each as a sentence for
-    staff (`_prose`): a refusal under its command's name."""
+    staff (`_prose`): a refusal under its command's name, in words (`_COMMAND_WORDS`)."""
     lines = [(c.at, "warning", "warn", c.said) for c in frame.controls if c.kind == "warning"]
-    lines += [(None, f"refused · {r.name}", "crit", r.why) for r in frame.refusals]
+    lines += [(None, "refused · " + _COMMAND_WORDS.get(r.name, r.name.replace("_", " ")), "crit",
+               r.why) for r in frame.refusals]
     lines.sort(key=lambda line: -(line[0] or 0.0))
     return "".join(
         f'<div class="ev {tone}"><span class="mono t">{_clock_time(at) if at else "—"}</span>'
@@ -11592,11 +11632,16 @@ _KIOSK_SCRIPT = r"""
     if (k === "end-assertion") { send({ kind: "end_assertion" }); return; }
     if (k === "approve") {
       var animal = target.getAttribute("data-animal");
-      var items = [];
-      Array.prototype.forEach.call(document.querySelectorAll('[data-ack="' + animal + '"]:checked'), function (tick) {
-        items.push(tick.getAttribute("data-item"));
+      var items = [], open = [];
+      Array.prototype.forEach.call(document.querySelectorAll('[data-ack="' + animal + '"]'), function (tick) {
+        (tick.checked ? items : open).push(tick.getAttribute("data-item"));
       });
-      send({ kind: "approve_assignment", animal: animal, acknowledged: items });
+      var approve = function () { send({ kind: "approve_assignment", animal: animal, acknowledged: items }); };
+      if (!open.length) { approve(); return; }
+      // Warned, never refused (the Task 18 re-review, R3): an unknown left unacknowledged keeps
+      // this version's lane from starting.
+      confirm("Not acknowledged: " + open.join(", ") + ". " + animal + "'s lane will be refused at its start until " +
+              (open.length === 1 ? "it is" : "they are") + " acknowledged. Approve anyway?", "approve anyway", approve);
       return;
     }
     if (k === "edit") { proposeEdit(target.getAttribute("data-animal")); return; }
@@ -11773,7 +11818,10 @@ def kiosk_page(parts: dict[str, str], frame, view: View, *, nonce: str,
         '<span class="who">watching · controls work on the box\'s own page</span>')
     if kind == "kiosk":
         p = {key: parts[key] for key in KIOSK_FRAGMENT_IDS}
-        faulted = frame.kiosk_frame.paused_for is not None
+        # Held after a restart is bordered from the first paint, as `_kiosk_state` marks it (the
+        # Task 18 re-review's minor 4).
+        faulted = (frame.kiosk_frame.paused_for is not None
+                   or frame.kiosk_frame.held is not None)
         main = f"""  <div id="k-top" class="frag">{p['k-top']}</div>
   <section class="session" aria-label="the kiosk session">
     <div class="head glass"><div id="k-head" class="frag">{p['k-head']}</div><span class="spacer"></span>{who}</div>

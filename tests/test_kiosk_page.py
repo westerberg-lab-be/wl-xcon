@@ -312,6 +312,9 @@ def test_an_assignment_is_edited_approved_and_its_history_shown(tmp_path, launch
 
         rig.page.check(f'{panel} [data-item="warnings"]')
         rig.page.click(f'{panel} [data-k="approve"]')
+        # The unknowns left unticked are warned of by name first (the Task 18 re-review, R3).
+        assert "warnings" not in rig.page.text_content("#k-confirm-say").split(".")[0]
+        rig.page.click("#k-confirm-yes")
         rig.until(f"document.querySelector('{panel} .top .ast').textContent === 'v{was.version + 1} · approved'")
         approved = assignment.load(cage.subjects, "cd02")
         assert approved.approved and approved.acknowledged == ("warnings",)
@@ -417,9 +420,11 @@ def test_approval_shows_the_versions_pre_flight_and_acknowledges_its_unknowns_by
     """**The Task 18 review, I3** (the design §5.1: checks "acknowledged when the assignment is
     approved, by name, as they are at a rig's start"). cd02's proposal shows its pre-flight as its
     lane's start takes it: each item by name with its sentence, the run's warnings each by its code,
-    and a box for each unknown item alone. Approved with none ticked, cd02's lane is refused at its
-    arrival, naming what was not acknowledged (the gate stays); proposed again and approved with every
-    box the page shows ticked, its lane opens, and the run warnings its lane accepts are the ones the
+    and a box for each unknown item alone. Approved with none ticked, the page warns, naming each,
+    and approves only when told to go on (the Task 18 re-review, R3); cd02's lane is then refused at
+    its arrival, naming what was not acknowledged (the gate stays). The page offers that approved
+    version's pre-flight and its approval again -- no edit -- and approved with every box ticked,
+    the history records it, its lane opens, and the run warnings its lane accepts are the ones the
     page listed."""
     cage, service = _opened(tmp_path, [_cage.arrive(5.0, "cd02"), _cage.leave(8.0),
                                        _cage.arrive(20.0, "cd02")])
@@ -443,8 +448,14 @@ def test_approval_shows_the_versions_pre_flight_and_acknowledges_its_unknowns_by
         assert codes, "the run's warnings are listed by code"
         unknowns = [name for name, result, _, _ in checks if result == "unknown"]
 
+        version = assignment.load(cage.subjects, "cd02").version
         rig.page.click(f'{panel} [data-k="approve"]')
-        _status(rig, "cd02", f"v{assignment.load(cage.subjects, 'cd02').version} · approved")
+        assert rig.page.is_visible("#k-confirm")
+        said = rig.page.text_content("#k-confirm-say")
+        assert said.startswith("Not acknowledged: ") and all(name in said for name in unknowns)
+        assert not assignment.load(cage.subjects, "cd02").approved, "a warning waits for its answer"
+        rig.page.click("#k-confirm-yes")
+        _status(rig, "cd02", f"v{version} · approved")
         assert assignment.load(cage.subjects, "cd02").acknowledged == ()
         for second in (5.0, 6.0):
             rig.at(second)
@@ -453,15 +464,16 @@ def test_approval_shows_the_versions_pre_flight_and_acknowledges_its_unknowns_by
             service.kiosk._refused["cd02"]
 
         rig.at(8.0)
-        _step(service, link.EditAssignment(animal="cd02", fields={"values": {"fix_hold": 0.5}},
-                                           by=_cage.STAFF))
-        rig.offer()
+        _status(rig, "cd02", f"v{version} · refused at its start")
         rig.until(f"document.querySelectorAll('{panel} [data-ack]').length === {len(unknowns)}")
         for name in unknowns:
             rig.page.check(f'{panel} [data-ack="cd02"][data-item="{name}"]')
         rig.page.click(f'{panel} [data-k="approve"]')
-        rig.until(f"document.querySelector('{panel} .top .ast').textContent.endsWith('approved')")
-        assert set(assignment.load(cage.subjects, "cd02").acknowledged) == set(unknowns)
+        _status(rig, "cd02", f"v{version} · approved")
+        again = assignment.load(cage.subjects, "cd02")
+        assert (again.version, set(again.acknowledged)) == (version, set(unknowns))
+        history = assignment.history(cage.subjects, "cd02")
+        assert [change.version for change in history[-2:]] == [version, version]
         for second in (20.0, 21.0):
             rig.at(second)
         assert "cd02" in service.kiosk.lanes
@@ -473,11 +485,195 @@ def test_approval_shows_the_versions_pre_flight_and_acknowledges_its_unknowns_by
         rig.close()
 
 
+def test_a_second_kiosk_session_in_one_service_carries_none_of_the_firsts_assertions(tmp_path):
+    """**The Task 18 re-review, R1.** One `wlx taskd`, two kiosk sessions: in the first, staff
+    enroll, assert ab01 and end it, and leave enrollment on. The second's log and page hold none of
+    the first's assertions, and the enrollment left on never reaches it: an assertion sent in the
+    second is refused until staff enroll again."""
+    import test_service
+
+    cage, service = _opened(tmp_path, [])
+    staff = _cage.STAFF
+    _step(service, link.Enroll(on=True, by=staff))
+    _step(service, link.AssertAnimal(animal="ab01", by=staff))
+    _step(service, link.EndAssertion(by=staff))
+    cage.clock.advance(1.0)
+    _step(service)
+    first = [row["what"] for row in _log(cage.sessions) if row["kind"] == "assertion"]
+    assert first == ["enrolling", "asserted", "assertion_ended"], first
+    _step(service, test_service._end(returned=None))
+    assert service.kiosk is None
+    # Enrollment left on however it was (the End turns it off; a kiosk opens with it off anyway).
+    service.identity.enroll(True, staff)
+    _step(service, _kiosk_open(kiosk=_block()))
+    second_id = service.kiosk.session_id
+    assert second_id != FIRST and service.kiosk.identity.enrolling is False
+    cage.clock.advance(1.0)
+    service.kiosk._page.frame = None
+    assert _step(service).kiosk_frame.faces.asserted == 0
+    assert [row for row in _log(cage.sessions, second_id) if row["kind"] == "assertion"
+            and row.get("what") in ("enrolling", "asserted", "assertion_ended")] == []
+    _step(service, link.AssertAnimal(animal="cd02", by=staff))
+    cage.clock.advance(1.0)
+    service.kiosk._page.frame = None
+    assert _step(service).kiosk_frame.faces.asserted == 0, "an assertion needs enrollment, ended"
+    _step(service, link.Enroll(on=True, by=staff))
+    _step(service, link.AssertAnimal(animal="cd02", by=staff))
+    cage.clock.advance(1.0)
+    service.kiosk._page.frame = None
+    assert _step(service).kiosk_frame.faces.asserted == 1
+    rows = [(row["what"], row.get("animal")) for row in _log(cage.sessions, second_id)
+            if row["kind"] == "assertion"]
+    # The enrollment the open turned off is the second's own first row.
+    assert rows == [("enrolling_ended", None), ("enrolling", None), ("asserted", "cd02")], rows
+
+
+def test_an_approval_its_lanes_start_refuses_is_offered_again_and_its_lane_opens(tmp_path,
+                                                                                 launched):
+    """**The Task 18 re-review, R3: the path.** The approval's pre-flight and the lane's start
+    disagree -- here the preview staff approve from leaves out the eye tracker, as one taken before
+    a file changed would -- so staff acknowledge every box they are shown, and cd02's lane is refused
+    at its arrival, naming the eye tracker. The page shows that approved version's pre-flight as
+    its start now takes it, the eye tracker among its boxes; staff acknowledge it and approve again,
+    the history records it, and cd02's lane opens at its next arrival. No setting is edited."""
+    cage, service = _opened(tmp_path, [_cage.arrive(5.0, "cd02"), _cage.leave(8.0),
+                                       _cage.arrive(20.0, "cd02")])
+    _step(service, link.EditAssignment(animal="cd02", fields={"values": {"fix_hold": 0.4}},
+                                       by=_cage.STAFF))
+    taken = service.kiosk._preview
+
+    def without_the_eye_tracker(animal, held):
+        checks, *rest = taken(animal, held)
+        found = (tuple(c for c in checks if c.name != "eye tracker"), *rest)
+        # Kept as the kiosk keeps its own, so only dropping it shows the start's again.
+        previews = service.kiosk._page.previews
+        for key, value in list(previews.items()):
+            if value[0] is checks:
+                previews[key] = found
+        return found
+
+    service.kiosk._preview = without_the_eye_tracker
+    service.kiosk.page_changed()
+    _step(service)
+    rig = _Page(launched, cage, service)
+    panel = '[data-assignment="cd02"]'
+    try:
+        _tab(rig.page, "assign")
+        rig.until(f"document.querySelector('{panel} [data-preflight]') !== null")
+        shown = rig.page.evaluate(f"""() => Array.from(document.querySelectorAll('{panel} [data-ack]'))
+            .map((box) => box.getAttribute('data-item'))""")
+        assert shown and "eye tracker" not in shown
+        for name in shown:
+            rig.page.check(f'{panel} [data-ack="cd02"][data-item="{name}"]')
+        rig.page.click(f'{panel} [data-k="approve"]')
+        version = assignment.load(cage.subjects, "cd02").version
+        _status(rig, "cd02", f"v{version} · approved")
+        del service.kiosk._preview  # the preview as the kiosk takes it, from here on
+        for second in (5.0, 6.0):
+            rig.at(second)
+        assert "cd02" not in service.kiosk.lanes and "eye tracker" in service.kiosk._refused["cd02"]
+
+        _status(rig, "cd02", f"v{version} · refused at its start")
+        rig.until(f"!!document.querySelector('{panel} [data-ack][data-item=\"eye tracker\"]')")
+        for name in rig.page.evaluate(f"""() => Array.from(document.querySelectorAll('{panel} [data-ack]'))
+                .map((box) => box.getAttribute('data-item'))"""):
+            rig.page.check(f'{panel} [data-ack="cd02"][data-item="{name}"]')
+        rig.page.click(f'{panel} [data-k="approve"]')
+        _status(rig, "cd02", f"v{version} · approved")
+        now = assignment.load(cage.subjects, "cd02")
+        assert now.version == version and "eye tracker" in now.acknowledged
+        assert "fix_hold" not in "".join(str(change.what) for change in
+                                         assignment.history(cage.subjects, "cd02")[-1:])
+        for second in (8.0, 20.0, 21.0):
+            rig.at(second)
+        assert "cd02" in service.kiosk.lanes
+    finally:
+        rig.close()
+
+
+def test_the_approvals_pre_flight_is_taken_again_when_its_task_file_changes(tmp_path):
+    """**The Task 18 re-review, R3**: the approval's pre-flight is kept while what it reads stands,
+    and taken again when its task file changes -- here its dot drawn smaller than the finger, so the
+    run's warnings gain `dot-under-finger` -- with no command sent."""
+    cage, service = _opened(tmp_path, [], second_task=True)
+    _step(service, link.EditAssignment(animal="cd02", fields={"values": {"fix_hold": 0.4}},
+                                       by=_cage.STAFF))
+
+    def codes():
+        service.kiosk._page.frame = None
+        service.kiosk._page.files_read_at = None
+        (row,) = [r for r in _step(service).kiosk_frame.assignments if r.animal == "cd02"]
+        return {code for code, _ in row.run_warnings}
+
+    assert "dot-under-finger" not in codes()
+    task = cage.tasks / _cage.TASK
+    task.write_text(task.read_text().replace('Param("fix_size", unit="deg", low=0.0, start=3.0)',
+                                             'Param("fix_size", unit="deg", low=0.0, start=0.5)'))
+    assert "dot-under-finger" in codes()
+
+
+def test_the_approvals_pre_flight_is_taken_at_the_stage_its_lane_carries_on_from(tmp_path,
+                                                                                 monkeypatch):
+    """**The Task 18 re-review, R3**: where the animal's last kiosk record carries its lane on
+    (`assignment.carried`), the approval's pre-flight is taken there, as the lane's start takes it:
+    no start block of the assignment's, the carried stage on its session; where nothing carries,
+    at the assignment's own start block."""
+    import dataclasses
+    import types
+
+    from wl_xcon import kiosk as _kiosk_module
+
+    cage, service = _opened(tmp_path, [])
+    kiosk = service.kiosk
+    taken = []
+
+    def preflight(session, task_path, values, plan, start_block):
+        taken.append((start_block, session.carried_on))
+        raise RuntimeError("taken")
+
+    kiosk.parts = dataclasses.replace(kiosk.parts, preflight=preflight)
+    held = dataclasses.replace(assignment.load(cage.subjects, "cd02"), plan="training",
+                               start_block="stage2")
+    went = types.SimpleNamespace(position=1, stage="stage3")
+    monkeypatch.setattr(_kiosk_module._assignment, "carried",
+                        lambda root, animal, held, task, write=True, **_: went)
+    kiosk._preview("cd02", held)
+    monkeypatch.setattr(_kiosk_module._assignment, "carried",
+                        lambda root, animal, held, task, write=True, **_: None)
+    kiosk._page.previews.clear()
+    kiosk._preview("cd02", held)
+    assert taken == [(None, went), ("stage2", None)], taken
+
+
+def test_the_approvals_pre_flight_reads_the_carried_record_and_writes_nothing(tmp_path):
+    """**The Task 18 re-review, R3**: the preview reads where the lane would carry on from
+    (`assignment.carried`) without writing: a record owed rows its session log carried is read with
+    them and left as it was."""
+    from wl_xcon import record as _record
+
+    folder = tmp_path / "2027-01-13_01"
+    (folder / "kiosk").mkdir(parents=True)
+    xcon = folder / "ab01" / "xcon"
+    xcon.mkdir(parents=True)
+    (xcon / "trials.jsonl").write_text('{"a": 1}\n')
+    row = {"kind": _record.LANE_ROW, "animal": "ab01", "file": "trials.jsonl", "row": {"a": 2}}
+    (folder / "kiosk" / "session.jsonl").write_text(json.dumps(row) + "\n")
+    left = assignment._mended(folder, "ab01", None, write=False)
+    assert (xcon / "trials.jsonl").read_text() == '{"a": 1}\n'
+    assert list(left) == ["trials.jsonl"] and len(left["trials.jsonl"]) == 1
+    assignment._mended(folder, "ab01", None)
+    assert (xcon / "trials.jsonl").read_text().count("\n") == 2
+
+
 #: What no sentence the page writes for staff holds (the Task 18 review, I4): an ASCII double dash
 #: used as a dash -- spaced, or between words; a command's flag (`--display`) may be named -- and an
 #: exception's class name.
 NOT_PROSE = re.compile(r"(?<=\S)--(?=\w)|(?<=\w)--(?=\S)|(?<=\s)--(?=\s)|--$"
-                       r"|\w+(Error|Fault|Exception|Absent|Refused|Torn):")
+                       r"|\w+(Error|Fault|Exception|Absent):"
+                       # One-word class names the kiosk's own paths could raise (the Task 18
+                       # re-review, R2), and any capitalized word at a sentence's head before a colon.
+                       r"|\b(Refused|Torn|Exceeded|Unwired|Uncalibrated|Unresumable|Interrupted):"
+                       r"|^[A-Z][A-Za-z]+: ")
 
 PROSE = r"""() => Array.from(document.querySelectorAll('.prose, #k-said'))
   .map((node) => node.textContent.replace(/\s+/g, ' ').trim()).filter((text) => text)"""
@@ -485,10 +681,11 @@ PROSE = r"""() => Array.from(document.querySelectorAll('.prose, #k-said'))
 
 def _not_prose(texts, animals=("ab01", "cd02")) -> list[str]:
     """Each sentence that is not prose for staff: a double dash, a class name, or a small first
-    letter -- unless it opens with an animal's ID, which is small by rule."""
+    letter -- unless it opens with an animal's ID, which is small by rule, or a file's name."""
     return [text for text in texts
             if NOT_PROSE.search(text)
-            or (text[:1].islower() and not text.startswith(tuple(animals)))]
+            or (text[:1].islower() and not text.startswith(tuple(animals))
+                and not re.match(r"\S*\w[._/]\w", text))]
 
 
 def test_every_sentence_the_page_writes_for_staff_is_prose(tmp_path, launched):
@@ -502,6 +699,12 @@ def test_every_sentence_the_page_writes_for_staff_is_prose(tmp_path, launched):
                                        by=_cage.STAFF))
     _step(service, link.EditAssignment(animal="cd02", fields={"values": {"fix_hold": 0.4}},
                                        by=_cage.STAFF))
+    # `assignment.propose`'s own refusal, an `assignment.Refused` (the Task 18 re-review, R2),
+    # worded at its source: no class name even before the page's filter.
+    refused = _step(service, link.EditAssignment(animal="cd02", fields={"start_block": "stage2"},
+                                                 by=_cage.STAFF)).refusals
+    assert refused and not _not_prose([refused[-1].why[:1].upper() + refused[-1].why[1:]]), \
+        refused
     for second in (5.0, 6.0, 10.0, 20.0, 21.0, 26.0, 27.0, 30.0):
         cage.clock.advance(max(0.0, second - cage.clock()))
         _step(service)
@@ -535,6 +738,10 @@ def test_the_prose_check_finds_what_it_is_for():
     assert _not_prose(["The pump faulted -- no trial", "Stopped (OSError: gone).", "the pump.",
                        "Ab01 went."]) == ["The pump faulted -- no trial", "Stopped (OSError: gone).",
                                           "the pump."]
+    named = ["Not changed: Refused: a stage.", "It (Torn: x).", "Exceeded: y.", "Unwired: z.",
+             "Uncalibrated: w.", "Jammed: the pump stalled."]
+    assert _not_prose(named) == named
+    assert _not_prose(["touch_task.py passes its checks."]) == []
     assert _not_prose(["ab01's lane stopped.", "The pump failed at 12:00:08 (it stalled).",
                        "Run wlx taskd --display to draw on it."]) == []
     assert _not_prose(["It stopped--then went.", "It stopped -- then went."]) == [

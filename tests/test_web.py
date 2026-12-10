@@ -6562,6 +6562,20 @@ def test_a_kiosk_held_after_a_restart_is_bordered_as_a_fault(tmp_path):
     assert 'data-faulted="0"' in web._kiosk_state(sent)
     held = replace(sent, kiosk_frame=replace(sent.kiosk_frame, held="its record could not be read"))
     assert 'data-faulted="1"' in web._kiosk_state(held)
+    # And from the first paint (the Task 18 re-review's minor 4).
+    def body(frame):
+        page = web.kiosk_page(web.kiosk_fragments(frame, view()), frame, view(), nonce="n",
+                              stale_after_s=5.0)
+        return page.split("<body", 1)[1].split(">", 1)[0]
+
+    assert 'class="kiosk faulted"' in body(held) and 'class="kiosk"' in body(sent)
+
+
+def test_a_refusal_on_the_kiosk_page_names_its_command_in_words():
+    """**The Task 18 re-review's minor 2**: "refused · assignment edit", never its code name."""
+    refused = link.Refused(name="edit_assignment", by=None, why="cd02's assignment is not changed: why")
+    said = web._kiosk_said(replace(idle(), refusals=(refused,)), ("cd02",))
+    assert "refused · assignment edit" in said and "edit_assignment" not in said
 
 
 def test_a_sentence_from_the_service_is_written_as_prose_for_staff():
@@ -6572,9 +6586,38 @@ def test_a_sentence_from_the_service_is_written_as_prose_for_staff():
     assert web._prose("note: Box Op said so") == "Note: Box Op said so"
     assert web._prose("ab01's lane stopped", ("ab01",)) == "ab01's lane stopped"
     assert web._prose("run wlx taskd --display, then--go") == "Run wlx taskd --display, then—go"
+    assert web._prose("refused: Refused: a stage") == "Refused: a stage"
+    assert web._prose("zmq.error.ZMQError: gone") == "Gone"
+    assert web._prose("touch_task.py passes its checks") == "touch_task.py passes its checks"
     assert web._prose("ab01's lane stopped") == "Ab01's lane stopped"
     assert web._duration(2) == "2 s" and web._duration(428) == "7 min 08 s"
     assert web._duration(3780) == "1 h 03 min"
+
+
+def test_every_exception_class_wl_xcon_defines_is_one_a_sentence_for_staff_never_names():
+    """**The Task 18 re-review, R2**: `web._prose` strips a class name it knows by name, since `wlx
+    serve` does not import every module that raises one; every class wl-xcon defines is known."""
+    import importlib
+    import pkgutil
+
+    import wl_xcon
+
+    for found in pkgutil.iter_modules(wl_xcon.__path__):
+        try:
+            importlib.import_module(f"wl_xcon.{found.name}")
+        except Exception:  # noqa: BLE001 -- a module needing hardware or a missing extra
+            continue
+
+    def every(cls):
+        for sub in cls.__subclasses__():
+            yield sub
+            yield from every(sub)
+
+    defined = {cls.__name__ for cls in every(BaseException) if cls.__module__.startswith("wl_xcon")}
+    assert len(defined) > 30
+    assert defined - web._EXCEPTION_NAMES == set()
+    for name in sorted(defined):
+        assert web._prose(f"it stopped ({name}: the reason)") == "It stopped (the reason)", name
 
 
 def test_a_camera_frame_is_shown_as_a_png_of_its_own_size():

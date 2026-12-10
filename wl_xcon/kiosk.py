@@ -1300,6 +1300,10 @@ class Kiosk:
         self.lanes: dict[str, Lane] = {}
         #: Why each animal refused a lane was last refused, by animal: a reason warned once.
         self._refused: dict[str, str] = {}
+        #: **Each animal whose lane its pre-flight's gate refused** (the Task 18 re-review, R3): the
+        #: version and acknowledgements it was refused under, so the page offers that version's
+        #: pre-flight and approval again until it is approved with others.
+        self._gate_refused: dict[str, tuple] = {}
         #: What lanes open with (`lanes_from`), the kiosk's kind of session (`open`), its word log
         #: over the shared card (`words`), made with the first lane, and the lanes' one clock.
         self.parts: LaneParts | None = None
@@ -1347,7 +1351,15 @@ class Kiosk:
         self._camera_seen: tuple[str | None, str] | None = None
         self._disagreed: tuple[object, set[str]] | None = None
         #: How many of the staff's assertion changes (`identity.Asserted.log`) are in the log.
-        self._assertions = 0
+        #: **A kiosk's are its own** (the Task 18 re-review, R1): the service's identity outlives
+        #: each kiosk session it opens, so this one reads from where its log stands now, never an
+        #: earlier session's changes again; and an enrollment an earlier one left on -- its End
+        #: turns it off (`end`), so only one that never ended can -- is turned off here, by the
+        #: kiosk, said in this session's log at its first boundary, so no assertion is carried in.
+        changes = getattr(identity, "log", None)
+        self._assertions = 0 if changes is None else len(changes)
+        if getattr(identity, "enrolling", False) is True:
+            identity.enroll(False, KIOSK)
         #: The unknown-face frames kept, their bytes, and whether their bound has been warned.
         self._frames = 0
         self._frame_bytes = 0
@@ -1552,6 +1564,7 @@ class Kiosk:
                                 f"{self.session_id}: {why}. Its arrivals are logged")
             return None
         self._refused.pop(animal, None)
+        self._gate_refused.pop(animal, None)
         self._resumed.pop(animal, None)
         self.lanes[animal] = lane
         # Its floor beside its daily figures (`welfare.DayFigures`), from its own bounds.
@@ -1767,6 +1780,10 @@ class Kiosk:
         checked, owed = parts.preflight(session, task_path, values, held.plan, start_block)
         why = _preflight.gate(checked, held.acknowledged)
         if why is not None:
+            if resumed is None:
+                self._gate_refused[animal] = (held.version, tuple(held.acknowledged))
+                self._page.previews.clear()
+                self._page.stale = True
             raise _NoLane(f"{why} (its assignment's approval, version {held.version}, "
                           f"acknowledges {', '.join(held.acknowledged) or 'nothing'})")
         session.preflight = checked
@@ -3571,8 +3588,10 @@ class Kiosk:
 
     def page_changed(self) -> None:
         """**A file the page reads changed** -- an assignment approved or proposed by the service
-        (`service.Service._route`) -- so the next `frame` reads them again."""
+        (`service.Service._route`) -- so the next `frame` reads them again, each approval's pre-flight
+        taken afresh (`_preview`; the Task 18 re-review, R3)."""
         self._page.stale = True
+        self._page.previews.clear()
 
     def frame(self) -> _link.KioskFrame:
         """**What the kiosk page shows** (`link.KioskFrame`), built at a housekeeping pass
@@ -3818,22 +3837,28 @@ class Kiosk:
             held.task, held.plan, held.start_block, values, held.trials,
             tuple(held.acknowledged)[:_link.KIOSK_LIST_LIMIT], history, checks=checks,
             run_warnings=warned, checks_said=said, plans=plans, stages=stages,
-            values_json=raw if whole else (), values_whole=whole)
+            values_json=raw if whole else (), values_whole=whole,
+            reapprove=held.approved and self._gate_refused.get(animal) == (
+                held.version, tuple(held.acknowledged)))
 
     def _preview(self, animal: str, held: _assignment.Assignment) -> tuple:
         """**An assignment version's pre-flight, as its lane's start would take it** (the Task 18
         review, I3; the design §5.1: its checks acknowledged at the approval, by name, as at a rig's
         start): the items (`link.KioskCheck`), the run's warnings by code and sentence, what kept it
         from being taken (`""` when nothing did), and the plans its task declares and the stages of
-        its plan. **Taken once per version**, at housekeeping (`_Page.previews`), on a session built
-        as its lane's is and never opened, so nothing is written: what an approval is asked to
-        acknowledge. A lane's open takes its own again (`_lane`), which is what its gate judges."""
-        key = (animal, held.version, held.task, held.plan, held.start_block)
+        its plan. **Taken where the lane would start** (the Task 18 re-review, R3): at the stage its
+        last kiosk record carries it to (`assignment.carried`, read and never written), else its
+        assignment's own, on a session built as its lane's is and never opened, so nothing is
+        written. **Kept while what it reads stands**: its version, its bounds and task files, the
+        calibration; dropped when a command changes a file the page reads (`page_changed`) and when
+        a lane's gate refuses (`_lane`). A lane's open takes its own again, which its gate judges."""
+        parts = self.parts
+        key = (animal, held.version, held.task, held.plan, held.start_block,
+               _stamp(self.subjects / animal / "bounds.py"),
+               None if parts is None else _stamp(parts.tasks / held.task), id(self.calibration))
         cached = self._page.previews.get(key)
         if cached is not None:
             return cached
-        found = ((), (), "", (), ())
-        parts = self.parts
         try:
             if parts is None:
                 raise _NoLane("the kiosk's service has not given it its lanes' parts")
@@ -3846,10 +3871,18 @@ class Kiosk:
             task_path = parts.tasks / held.task
             if not task_path.is_file():
                 raise _NoLane(f"its task {held.task!r} is not a task file under {parts.tasks}")
+            task = _load_task(task_path)
             session = parts.session(self, animal, bounds, bounds_path,
                                     _assignment.recorded(held))
+            try:
+                went = _assignment.carried(self.root, animal, held, task, write=False)
+            except _assignment.Torn:
+                went = None  # as the lane's open: it starts from its assignment, warned there
+            if went is not None and went.position is None:
+                went = None
+            session.carried_on = went
             checked, owed = parts.preflight(session, task_path, dict(held.values), held.plan,
-                                            held.start_block)
+                                            None if went is not None else held.start_block)
         except SystemExit as refused:
             found = ((), (), _link.cut(f"its pre-flight could not be taken: {refused}",
                                        _link.NOTE_LIMIT), (), ())
@@ -4102,6 +4135,15 @@ def _cause(fault: BaseException) -> str:
     except Exception:  # noqa: BLE001
         said = ""
     return said or "it gave no reason"
+
+
+def _stamp(path: Path) -> tuple | None:
+    """A file as a cache sees it changed: its size and time of change, or `None` where it is not."""
+    try:
+        found = path.stat()
+    except OSError:
+        return None
+    return (found.st_size, found.st_mtime_ns)
 
 
 def _lower(sentence: str) -> str:

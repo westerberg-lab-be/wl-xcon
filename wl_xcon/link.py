@@ -1373,6 +1373,10 @@ class AssignmentRow:
     #: page's settings not editable, where one is past `TEXT_LIMIT` (`values_whole` false).
     values_json: tuple = ()
     values_whole: bool = True
+    #: **Its approved version's lane was refused at its start by its pre-flight** (the Task 18
+    #: re-review, R3): an unknown item it does not acknowledge. The page offers its pre-flight and
+    #: its approval again, so staff acknowledge it without an edit.
+    reapprove: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1483,7 +1487,8 @@ def _kiosk_kinds() -> dict:
                             "trials": "int?", "acknowledged": "words",
                             "history": (HistoryRow,), "said": "str", "checks": (KioskCheck,),
                             "run_warnings": "pairs", "checks_said": "str", "plans": "words",
-                            "stages": "words", "values_json": "pairs", "values_whole": "bool"},
+                            "stages": "words", "values_json": "pairs", "values_whole": "bool",
+                            "reapprove": "bool"},
             KioskCheck: {"name": "str", "result": "str", "said": "str"},
             KioskWarning: {"animal": "str", "code": "str", "detail": "str"},
             KioskFrame: {"session_id": "str", "cage": "str", "group": "str", "enrolled": "words",

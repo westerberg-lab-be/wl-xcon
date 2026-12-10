@@ -269,7 +269,7 @@ def approve(subjects: Path, animal: str, acknowledged: Collection[str], by: Acto
 
 
 def carried(root: Path, animal: str, assignment: Assignment, task: "Task", *,
-            seen: dict | None = None) -> "_WentOn | None":
+            seen: dict | None = None, write: bool = True) -> "_WentOn | None":
     """**Where the animal's lane goes on** (the design §5.1, "Carrying over"): its last kiosk
     record -- `<session_id>/<animal>/xcon/` beside a `<session_id>/kiosk/`, the session folders
     under `root` newest name first, the first in which the animal ran a run -- read with
@@ -289,7 +289,9 @@ def carried(root: Path, animal: str, assignment: Assignment, task: "Task", *,
     files never took (`record.behind`) are written to them first, in order, each once
     (`record.mend`) -- how a closed session's lane record is made whole -- and those its files still
     refuse are read after the files' own rows, so the stage carried is the record's as it was
-    written, never what the disk happened to take."""
+    written, never what the disk happened to take. **With `write` false nothing is written**: the
+    rows owed are read after the files' own, as those a file refuses are (the kiosk page's preview of
+    a lane's pre-flight, `kiosk.Kiosk._preview`; the Task 18 re-review, R3)."""
     from wl_xcon.taskd import went_on
 
     if assignment.animal != animal:
@@ -303,7 +305,7 @@ def carried(root: Path, animal: str, assignment: Assignment, task: "Task", *,
         directory = folder / animal / XCON_DIRNAME
         if not (folder / KIOSK_DIRNAME).is_dir() or not directory.is_dir():
             continue
-        owed = _mended(folder, animal, seen)
+        owed = _mended(folder, animal, seen, write)
         if not (directory / CONFIG).is_file() and CONFIG not in owed:
             continue
         try:
@@ -351,7 +353,8 @@ def _rows(directory: Path, name: str, owed: Mapping[str, list[str]] | None = Non
     return rows
 
 
-def _mended(folder: Path, animal: str, seen: dict | None = None) -> dict[str, list[str]]:
+def _mended(folder: Path, animal: str, seen: dict | None = None,
+            write: bool = True) -> dict[str, list[str]]:
     """**`animal`'s lane record in kiosk session `folder`, made whole from that session's log** (the
     kiosk plan's Task 15b): the rows the log carried for it (`record.behind`) written to its files,
     in order, each once (`record.mend`); and, by file, those its files still refuse, for the reader
@@ -374,6 +377,18 @@ def _mended(folder: Path, animal: str, seen: dict | None = None) -> dict[str, li
     owed = _record.behind(rows, animal)
     if not owed:
         return {}
+    if not write:
+        # What each file does not hold, read and never written.
+        left: dict[str, list[str]] = {}
+        for name, lines in owed.items():
+            try:
+                kept = (lines[-1:] if name in _record.WHOLE
+                        else _record.unwritten(folder / animal / XCON_DIRNAME / name, lines)[0])
+            except OSError:
+                kept = list(lines)
+            if kept:
+                left[name] = kept
+        return left
     written: dict[str, int] = {}
     left = _record.mend(folder / animal / XCON_DIRNAME, owed, written)
     if written and seen is not None:
