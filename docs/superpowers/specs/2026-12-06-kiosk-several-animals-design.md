@@ -231,7 +231,9 @@ Each lane keeps the scheduled stops `_ends` already offers (by clock, trial coun
 
 All reset at the lab day's boundary (local lab time). No limit acts on them: the PI chose track only.
 
-**What reaches wl.works.** Received water goes to wl.works as received, each entry carrying its `basis`. wl.works is told of the PI's decision on `credited_to_earner` when the listing is built.
+**A dose the pump raised on is not received water** (the PI, 2026-12-11, asked in the UI: "Don't count it"; decisions WEL-30). It stays charged, earned and in the day's commanded total, and is listed apart as `pump_raised` beside the animal that drank it, never in either received figure: in the ledger (`Ledger.pump_raised`, `DayFigures.pump_raised_ml`), on the console's row and in the listing alike. The PI's answer is the welfare approval of that change to `welfare.py`.
+
+**What reaches wl.works.** Received water goes to wl.works as received, each entry carrying its `basis`. wl.works is told of the PI's decision on `credited_to_earner` when the listing is built. Since the plan's Task 19 it is the listing, `GET /sessions` (§5.8), which wl.works files from; it counts a dose only once its `charged` and its `attributed` rows are both on disk, so a received total never falls.
 
 **The reservoir.** It is shared. Reconciliation (commanded, delivered, the reservoir's drop: XC-384, XC-389) runs for the session as a whole, per lab day. Per-animal figures come only from the attribution above.
 
@@ -268,9 +270,9 @@ How it is built (the plan's Task 16, `kiosk._Faults`):
 - with each lane rebuilt from its own record, the way `_WentOn` rebuilds a run;
 - with a `restarted` row in the session log, and in every lane's record as a gap row.
 
-**Alerts.**
-- `/health` answers `down` with the reason while paused (XC-436), and reports a restart. wl.works polls and alerts the animals' people (XC-104).
-- How a restart is held long enough to be polled is the kiosk appendix's to define (XC-434).
+**Alerts** (the plan's Task 19; its field draft, which wl.works accepted on 2026-12-11).
+- `/health` answers `down`, first match wins: quiet past its stale wait, held after a restart, a pause open, a pause opened and cleared since the previous answer (for that one answer, so a camera that flaps faster than wl.works polls still alerts once), the session log unwritable, or a lane a fault stopped. It answers `degraded` for a refused frame, a restart no person has acknowledged that resumed (wl.works' answer 3: no alert), or an animal's own file behind; otherwise `ok`. A missing reconciliation figure is never any of them. wl.works polls and alerts the animals' people on `down` (XC-104).
+- **A restart is published until a person acknowledges it** on the kiosk page: `restarted_at`, the latest `restarted` row's instant, featured while `degraded`, until a `restart_acknowledged` row (`link.AcknowledgeRestart`; `Kiosk.acknowledge_restart`) covers it. It is read from the log, so a process restarted again still holds it.
 - The kiosk never calls out (S13 §4.1).
 - S13's residual stands: an unreachable kiosk looks idle. A local indicator at the cage is `wl-touchtrain`'s to consider.
 
@@ -279,12 +281,13 @@ How it is built (the plan's Task 16, `kiosk._Faults`):
 **Folders.** One kiosk session folder, `<session_id>/`, holds:
 - **`kiosk/`:** the shared files.
   - `words.jsonl` and `clock.jsonl`;
-  - `session.jsonl`, the session log: identity changes, unknown faces with their frame files, swaps, faults and pauses, lanes opened, paused and stopped, assignment edits, restarts, and lab-day boundaries.
+  - `session.jsonl`, the session log: identity changes, unknown faces with their frame files, swaps, faults and pauses, lanes opened, paused and stopped (a `lane_stopped` row a fault wrote carries `fault: true`), assignment edits, restarts and their acknowledgements (`restart_acknowledged`, naming who and the restart it covers; the plan's Task 19), and lab-day boundaries.
 - **`<animal>/xcon/`:** one folder per animal that worked or drank, shaped like an ordinary one-animal record:
   - `config.json`, with that animal as `subject` and its assignment as it stood;
   - `trials.jsonl`;
   - `welfare_notes.jsonl`;
   - the animal's dose rows, `doses.jsonl`: a `charged` row in its earner's record, an `attributed` row in the earner's and in the drinker's (built in the plan's Task 15).
+  - a lane's `trial_starts.jsonl` rows carry the trial's start instant and lab day (`at`, `at_local`, `lab_day`; the plan's Task 19), which the listing's first and last activity read; a rig's rows are unchanged.
 
 **Trial numbers.** Trial numbers are unique across the whole kiosk session, from one counter. That keeps the event-code recording joinable to each animal's trials, since codes carry no subject. Each trial row also carries the animal's own count (`trial_in_animal`).
 
@@ -342,9 +345,10 @@ Mock-ups go to the PI before the build, per the polish rule.
 
 **Not on the page yet.** A lane's setting is changed only by an assignment edit, judged whole by the lane at its boundary (`Kiosk._edit`); there is no per-lane live setting box, so no lane-level *Judge* (XC-665). The signed-in page shows the kiosk but sends no command, and `wlx serve` refuses one sent from it (XC-666). The editor changes one setting per version, and settings too long to show whole are not edited on the page (XC-667). The bar has no *mark*, *Explanations* switch or *session* menu of the approved look (XC-669). The page's build at a boundary grows with the session (XC-668).
 
-**What wl.works reads**
-- `/health` and the listing carry the kiosk session and a `subjects` list, one entry per animal per lab day, as wl.works itself leaned.
-- wl.works files one ELN session per (kiosk session, animal, lab day).
+**What wl.works reads** (the plan's Task 19; its field draft, `.superpowers/sdd/2026-12-06-kiosk-several-animals/task-19-field-draft.md`, accepted by wl.works as a whole on 2026-12-11, with yes to its five questions).
+- `/health` carries the kiosk as readings, `HealthResponse` taking no new field: `session`, `kind` (`kiosk`), `cage`, `group`, `subjects` (each animal-day not yet closed), `subject` (the animal at the kiosk), `state`, `paused_since`, `resumes_at` and `restarted_at` are read by key; each open animal-day's `water:<id>:<day>` and today's `unattributed` are for display only. A rig's `/health` is unchanged byte for byte.
+- `GET /sessions?since=&limit=` (`wl_xcon/listing.py`, served by `wlx serve --kiosk-root`, behind `/health`'s token) lists each kiosk session in wl-xpreproc's `{"cursor", "sessions"}` paging, listed again whenever a figure in it changes: a `subjects` entry per (animal, lab day) with received water by mark (`seen_drinking`, `credited_to_earner`), each with its doses, its staff-asserted part and its as-of, who asserted (a member's display name never sent), `pump_raised`, `earned`, `day_closed` and `pending_rewards`; and a `days` entry per lab day with commanded water, the part the pump raised on, the unattributed count, and the delivered and reservoir figures `null` with `not_measured` naming them (XC-384, XC-389), never a fault. A day is closed once it has passed for the session and every dose charged on it has its `attributed` row. Demo sessions are never listed; a rig's console answers `404`.
+- wl.works files one ELN session per (kiosk session, animal, lab day), from the listing alone.
 
 **The roster.** A setup naming the allowed animals is a console setting at start, empty by default (any recognized face). It is meant to move to wl.works with the assignments.
 

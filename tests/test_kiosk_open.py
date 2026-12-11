@@ -628,6 +628,9 @@ def test_the_kiosk_commands_are_built_with_their_fields():
         "task": "t.py"}
     assert link.ApproveAssignment(animal="ab01", acknowledged=("warnings",),
                                   by=BY).acknowledged == ("warnings",)
+    acknowledged = link.AcknowledgeRestart(by=BY)
+    assert link._decode_command(link._encode_command(acknowledged)) == acknowledged
     kinds = {command.KIND for command in (link.Enroll, link.AssertAnimal, link.EndAssertion,
-                                          link.EditAssignment, link.ApproveAssignment)}
-    assert len(kinds) == 5 and "lane" not in kinds
+                                          link.EditAssignment, link.ApproveAssignment,
+                                          link.AcknowledgeRestart)}
+    assert len(kinds) == 6 and "lane" not in kinds

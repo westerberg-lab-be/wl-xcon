@@ -1530,6 +1530,10 @@ class DayFigures:
     received_credited_ml: float
     earned_ml: float
     floor_ml: float | None
+    #: **What it drank of doses the pump raised on** (the PI, 2026-12-11, asked in the UI:
+    #: "Don't count it"): charged and recorded, never received water, so in neither received
+    #: figure; listed apart here.
+    pump_raised_ml: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -1558,6 +1562,8 @@ class Ledger:
         self._charges: dict[int, _Charge] = {}
         self._attributions: dict[int, Attribution] = {}
         self._floors: dict[str, float] = {}
+        #: The doses the pump raised on (`pump_raised`).
+        self._raised: set[int] = set()
 
     def charged(self, dose: int, animal: str | None, ml: float, wall: float, *,
                 doses: float) -> None:
@@ -1618,6 +1624,15 @@ class Ledger:
             )
         self._attributions[dose] = attribution
 
+    def pump_raised(self, dose: int) -> None:
+        """**The pump raised giving charged dose `dose`** (the PI, 2026-12-11, asked in the
+        UI: "Don't count it"): it stays charged, earned and commanded, and is never received
+        water -- `day` lists it apart. Refused: a dose not charged."""
+        if dose not in self._charges:
+            raise Exceeded(f"dose {dose} is marked as the pump's only once it is charged, and "
+                           f"it is not")
+        self._raised.add(dose)
+
     def floor(self, animal: str, ml: float) -> None:
         """`animal`'s daily floor, in mL, set as its lane opens, shown beside its figures."""
         _magnitude(f"{animal}'s daily floor", ml)
@@ -1641,8 +1656,10 @@ class Ledger:
 
     def day(self, animal: str, lab_day: str) -> DayFigures:
         """**`animal`'s figures for `lab_day`**: received, from the attributions alone,
-        while seen and as credited; earned, from the charges alone; and its floor."""
-        seen = credited = earned = 0.0
+        while seen and as credited; earned, from the charges alone; and its floor. **A dose
+        the pump raised on is in neither received figure**, but apart, as `pump_raised_ml`
+        (the PI, 2026-12-11, asked in the UI: "Don't count it")."""
+        seen = credited = earned = raised = 0.0
         for dose, charge in self._charges.items():
             if charge.day != lab_day:
                 continue
@@ -1651,8 +1668,10 @@ class Ledger:
             attribution = self._attributions.get(dose)
             if attribution is None or attribution.received_by != animal:
                 continue
-            if attribution.basis == SEEN_DRINKING:
+            if dose in self._raised:
+                raised += charge.ml
+            elif attribution.basis == SEEN_DRINKING:
                 seen += charge.ml
             else:
                 credited += charge.ml
-        return DayFigures(seen, credited, earned, self._floors.get(animal))
+        return DayFigures(seen, credited, earned, self._floors.get(animal), raised)

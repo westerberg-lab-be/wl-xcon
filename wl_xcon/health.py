@@ -47,11 +47,23 @@ and `session_kind`, and offers the rig's departure from `subject` and `out_since
 
 Every other reading is for display and is no contract; the verdict and the featured
 reading do not depend on the five.
+
+**A kiosk** (the kiosk plan's Task 19; its field draft
+`.superpowers/sdd/2026-12-06-kiosk-several-animals/task-19-field-draft.md` §1, which wl.works
+accepted as a whole on 2026-12-11, with yes to all five of its questions): while the idle frame
+carries an open kiosk (`Idle.kiosk_frame`), the readings are the kiosk's -- `session`, `kind`,
+`cage`, `group`, `subjects`, `subject`, `state`, `paused_since`, `resumes_at` and `restarted_at`
+its contract keys, never sent empty, and each animal-day's `water:` and today's `unattributed` for
+display, read from the same rows as the listing (`listing.Listing`, which `wlx serve` hands in as
+`Kiosk.entry`) -- and the verdict is `_kiosk_verdict`'s table, first match wins. **A rig's body is
+unchanged, byte for byte** (`test_a_rig_health_reading_is_unchanged`): every kiosk branch is taken
+only for a frame carrying a kiosk, which a rig's never does.
 """
 
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 from datetime import datetime, timezone, tzinfo
 
 from wl_xcon import animals as _names
@@ -154,6 +166,153 @@ def families(outcomes: dict) -> list[tuple[str, str, list[tuple[str, object]]]]:
     return grouped
 
 
+def _lab_zone() -> tzinfo:
+    """**The lab's zone** (`welfare.LAB_ZONE`, Europe/Brussels): a kiosk's instants are given in it
+    (the field draft's conventions), whatever the host's own zone."""
+    from wl_xcon.welfare import LAB_ZONE
+    return LAB_ZONE
+
+
+@dataclass(frozen=True, slots=True)
+class Kiosk:
+    """**What `/health` reads of a kiosk beside its frame** (the kiosk plan's Task 19), handed in by
+    `wlx serve`: the open session's listing entry (`listing.Listing.entry`), or `None` where none
+    could be read; whether this console reads the kiosk's water at all (`--kiosk-root`); and the
+    count of pauses the session log held at the last `/health` answer (`KioskFrame.pauses`), or
+    `None` before any, so a pause that opened and cleared between two answers is `down` once (the
+    field draft §1.3, row 4)."""
+
+    entry: dict | None = None
+    reads_water: bool = True
+    pauses_answered: int | None = None
+    #: The session that last count was answered for: another session's count is no baseline.
+    answered_session: str | None = None
+
+
+def kiosk_open(frame: Telemetry | Idle | None):
+    """The open, non-demo kiosk `frame` carries (`Idle.kiosk_frame`), or `None`."""
+    if isinstance(frame, Idle) and frame.kiosk_frame is not None and not frame.demo:
+        return frame.kiosk_frame
+    return None
+
+
+def _lanes_open(k) -> int:
+    return sum(1 for lane in k.lanes if lane.state in ("running", "paused"))
+
+
+def _flapped(k, seen: Kiosk | None) -> bool:
+    """Row 4: a pause opened since the previous answer, for the same session, and cleared."""
+    return (seen is not None and seen.pauses_answered is not None
+            and seen.answered_session == k.session_id and k.pauses > seen.pauses_answered)
+
+
+def _flap_text(k) -> str:
+    """What stopped, when, and that it resumed: the newest pause and its clearing on the page's
+    recent list, or, pushed out of it, that one opened and cleared."""
+    fault = next((ev for ev in k.recent if ev.kind == "fault"), None)
+    cleared = next((ev for ev in k.recent if ev.kind == "cleared"), None)
+    if fault is None:
+        return ("a pause opened and cleared since the last answer; the kiosk has resumed")
+    when = iso_local(cleared.at, _lab_zone()) if cleared is not None else None
+    return (f"{fault.said} · the kiosk resumed" + (f" at {when}" if when else "")
+            + "; it paused and resumed since the last answer")
+
+
+def _kiosk_verdict(
+    frame: Idle, k, *, frame_age_s: float | None, stale_after_s: float, rejected: str | None,
+    seen: Kiosk | None,
+) -> tuple[str, str]:
+    """**A kiosk's verdict and its `state`, first match wins** (the field draft §1.3; wl.works'
+    answers of 2026-12-11): quiet for `stale_after_s` while a kiosk is open, held after a restart, a
+    pause open, a pause opened and cleared since the last answer, its session log unwritable, or a
+    lane a fault stopped: `down`. A refused frame, a restart no person has acknowledged (it resumed:
+    wl.works' answer 3), or an animal's own file behind: `degraded`. Otherwise `ok`. A missing
+    reconciliation figure is never any of them (§2.5)."""
+    running = f"running · {_lanes_open(k)} lane{'' if _lanes_open(k) == 1 else 's'} open"
+    if _stale(frame, frame_age_s, stale_after_s):
+        return "down", (f"kiosk session {k.session_id} has sent nothing for "
+                        f"{ago(frame_age_s)}: no animal can be said to be getting water from it")
+    if k.held is not None:
+        return "down", f"held after a restart, not resumed: {k.held}"
+    if k.paused_for is not None:
+        return "down", k.paused_for
+    if _flapped(k, seen):
+        return "down", _flap_text(k)
+    if k.log_refused is not None:
+        return "down", (f"trials stopped: the session log cannot be written: {k.log_refused}")
+    faulted = [lane for lane in k.lanes if lane.faulted]
+    if faulted:
+        return "down", " · ".join(
+            f"{lane.animal} can no longer earn water at the kiosk: a fault stopped its lane"
+            + (f" ({lane.said})" if lane.said else "") for lane in faulted)
+    if rejected:
+        return "degraded", running
+    if k.restarted_at is not None:
+        return "degraded", running + " · restarted, not yet acknowledged at the console"
+    if k.behind:
+        return "degraded", running + " · " + " · ".join(
+            f"{row.animal}'s {row.file} is behind" for row in k.behind)
+    return "ok", running
+
+
+def _water_text(entry: dict) -> str:
+    received = entry["received"]
+    pending = entry["pending_rewards"]
+    parts = [f"seen drinking {received['seen_drinking']['ml']:.3f} mL",
+             f"credited to earner {received['credited_to_earner']['ml']:.3f} mL",
+             f"earned {entry['earned']['ml']:.3f} mL"]
+    if entry["pump_raised"]["ml"]:
+        parts.append(f"pump raised {entry['pump_raised']['ml']:.3f} mL, not received")
+    parts.append(f"{pending} reward{'' if pending == 1 else 's'} pending")
+    parts.append("day closed" if entry["day_closed"] else "day open")
+    return " · ".join(parts)
+
+
+def _kiosk_rows(k, state: str, rejected: str | None,
+                seen: Kiosk | None) -> list[tuple[str, str, str]]:
+    """A kiosk's readings, in the field draft §1.2's order."""
+    rows = [("session", "Session", k.session_id), ("kind", "Machine", "kiosk")]
+    rows += [(key, label, value) for key, label, value in
+             (("cage", "Cage", k.cage), ("group", "Group", k.group)) if value]
+    entry = None if seen is None else seen.entry
+    if seen is not None and not seen.reads_water:
+        rows.append(("water", "Water", "not read: this console was started without "
+                                       "--kiosk-root, so it cannot read the kiosk's water"))
+    elif entry is not None:
+        open_days = [found for found in entry["subjects"] if not found["day_closed"]]
+        rows.append(("subjects", "Animals", " · ".join(
+            f"{found['subject']} {found['lab_day']}" for found in open_days) or "none yet"))
+        for found in open_days:
+            rows.append((f"water:{found['subject']}:{found['lab_day']}",
+                         f"{found['subject']} · {found['lab_day']}", _water_text(found)))
+        today = next((day for day in entry["days"] if day["lab_day"] == k.lab_day), None)
+        if today is not None:
+            count = today["unattributed"]
+            rows.append(("unattributed", "Unattributed today",
+                         f"{count['rewards']} reward{'' if count['rewards'] == 1 else 's'} · "
+                         f"{count['doses']} dose{'' if count['doses'] == 1 else 's'} · "
+                         f"{count['ml']:.3f} mL"))
+    if k.at_kiosk.animal:
+        rows.append(("subject", "At the kiosk", k.at_kiosk.animal))
+    rows.append(("state", "State", state))
+    if rejected:
+        rows.append(("refused", "Refused", rejected))
+    zone = _lab_zone()
+    if k.paused_for is not None and k.paused_since is not None:
+        since = iso_local(k.paused_since, zone)
+        if since is not None:
+            rows.append(("paused_since", "Paused since", since))
+    if k.paused_for is not None and k.resume_at is not None:
+        resumes = iso_local(k.resume_at, zone)
+        if resumes is not None:
+            rows.append(("resumes_at", "Trials resume at", resumes))
+    if k.restarted_at is not None:
+        restarted = iso_local(k.restarted_at, zone)
+        if restarted is not None:
+            rows.append(("restarted_at", "Restarted at", restarted))
+    return rows
+
+
 def expects_frames(frame: Telemetry | Idle | None) -> bool:
     """Whether more frames are due: the loop is running, a rig session is still
     publishing its out-of-cage clock until the return (P4d-2a), or `wlx taskd` sent it,
@@ -210,6 +369,7 @@ def verdict(
     frame_age_s: float | None,
     stale_after_s: float,
     rejected: str | None,
+    kiosk: Kiosk | None = None,
 ) -> str:
     """Spec §3's table, first match wins:
 
@@ -226,7 +386,12 @@ def verdict(
     - `wlx taskd` idle: `ok`; `degraded` while an animal's stranded session exists, a
       frame was refused, or the stream went quiet. A stranded demo in a rig's demo folder
       is no animal's, so it is said and degrades nothing (`_animal_stranded`)
+    - **an open kiosk**: `_kiosk_verdict`'s table (the kiosk plan's Task 19)
     """
+    k = kiosk_open(frame)
+    if k is not None:
+        return _kiosk_verdict(frame, k, frame_age_s=frame_age_s, stale_after_s=stale_after_s,
+                              rejected=rejected, seen=kiosk)[0]
     if isinstance(frame, Idle):
         # No session: `ok`, unless a frame was refused, the stream went quiet, or an
         # animal's return is missing -- `degraded` until it is recorded, as a session
@@ -251,6 +416,12 @@ def verdict(
 def _state_text(frame: Telemetry | Idle) -> str:
     if isinstance(frame, Idle):
         text = "idle · no session open"
+        if frame.kiosk is not None and frame.kiosk_frame is None:
+            # A demo kiosk (its page is the console's demo screen): the test monkeys', no animal's.
+            text = "idle · a demo kiosk is open, no animal's"
+        elif frame.kiosk_host:
+            # A kiosk host with none open (the field draft §1.2).
+            text = "idle · no kiosk session open"
         if not frame.stranded:
             return text
         whose = "an animal's" if _animal_stranded(frame) else "a demo's"
@@ -336,6 +507,7 @@ def readings(
     stale_after_s: float,
     rejected: str | None,
     endpoint: str,
+    kiosk: Kiosk | None = None,
 ) -> list[dict]:
     """The readings, in spec §3's order as the rig readings design amends it
     (2026-11-21): the contract's `session`, `subject`, `session_kind` and `task` (the
@@ -353,6 +525,22 @@ def readings(
     until 2026-11-21, when `session` became the bare id wl.works reads by key, absent
     with no session."""
     refused = [("refused", "Refused", rejected)] if rejected else []
+    k = kiosk_open(frame)
+    if k is not None:
+        # **An open kiosk** (the kiosk plan's Task 19): its readings, and exactly one featured --
+        # `state` while `down`, else `restarted_at` while no person has acknowledged it, else
+        # `state` (the field draft §1.2).
+        verdict_, state = _kiosk_verdict(frame, k, frame_age_s=frame_age_s,
+                                         stale_after_s=stale_after_s, rejected=rejected, seen=kiosk)
+        rows = _kiosk_rows(k, state, rejected, kiosk)
+        rows.append(("last_frame", "Last frame", _age_text(frame_age_s)))
+        featured = ("restarted_at" if verdict_ != "down" and any(
+            key == "restarted_at" for key, _, _ in rows) else "state")
+        return [
+            {"key": key, "label": label, "value": plain_text(str(value)),
+             "featured": key == featured}
+            for key, label, value in rows
+        ]
     if frame is None:
         waiting = (
             "waiting for a frame this console can read · a session is sending on "
@@ -466,16 +654,20 @@ def response(
     rejected: str | None,
     endpoint: str,
     streams: tuple[int, int] | None = None,
+    kiosk: Kiosk | None = None,
 ) -> dict:
     """The whole `/health` body: `HealthResponse`'s three fields, `actions` always
     empty. `streams` is `(open `/events` streams, the cap)`: one more reading, never
     featured, so an operator can tell a full cap from a dead link (XC-043); the body's
-    fields are wl-preproc's and gain none."""
+    fields are wl-preproc's and gain none. `kiosk` is what `wlx serve` read of an open
+    kiosk beside its frame (`Kiosk`), and nothing for a rig."""
     seen = {
         "frame_age_s": frame_age_s,
         "stale_after_s": stale_after_s,
         "rejected": rejected,
     }
+    if kiosk is not None:
+        seen["kiosk"] = kiosk
     rows = readings(frame, **seen, endpoint=endpoint)
     if streams is not None:
         rows.append(

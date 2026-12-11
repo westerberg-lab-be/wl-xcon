@@ -107,9 +107,11 @@ def _earned(rows: list[dict]) -> float:
     return sum(row["ml"] for row in rows if row["kind"] == "charged")
 
 
-def _received(animal: str, rows: list[dict]) -> float:
-    return sum(row["ml"] for row in rows
-               if row["kind"] == "attributed" and row["received_by"] == animal)
+def _received(animal: str, rows: list[dict], raised: frozenset = frozenset()) -> float:
+    """What `animal` received by its rows: its `attributed` rows, **the doses the pump raised on
+    left out** (`raised`; the PI, 2026-12-11, asked in the UI: "Don't count it")."""
+    return sum(row["ml"] for row in rows if row["kind"] == "attributed"
+               and row["received_by"] == animal and row["dose"] not in raised)
 
 
 # --- the two rows of a dose -------------------------------------------------------------------------
@@ -522,9 +524,11 @@ def _jam(cage) -> None:
 def _whole(service, day: str, animals) -> None:
     """Every dose the ledger charged on `day` has its volume in the record: the session log's
     `charged` rows sum to the day's commanded total, each animal's `doses.jsonl` sums to its
-    figures, and no row holds a dose of no volume."""
+    figures, and no row holds a dose of no volume. A dose the pump raised on is in no animal's
+    received water and in its drinker's `pump_raised_ml` (the PI, 2026-12-11)."""
     kiosk_ = service.kiosk
     charged = _log(service, "charged")
+    raised = frozenset(row["dose"] for row in charged if row.get("pump_raised"))
     assert all(row["ml"] is not None for row in charged + _log(service, "attributed"))
     assert kiosk_.reconciliation(day).commanded == pytest.approx(kiosk_.ledger.charged_ml())
     assert sum(row["ml"] for row in charged) == pytest.approx(kiosk_.ledger.charged_ml())
@@ -532,8 +536,11 @@ def _whole(service, day: str, animals) -> None:
         rows, figures = _doses(service, animal), kiosk_.day_figures(animal, day)
         assert all(row["ml"] is not None for row in rows), rows
         assert _earned(rows) == pytest.approx(figures.earned_ml)
-        assert _received(animal, rows) == pytest.approx(
+        assert _received(animal, rows, raised) == pytest.approx(
             figures.received_seen_ml + figures.received_credited_ml)
+        assert sum(row["ml"] for row in rows if row["kind"] == "attributed"
+                   and row["received_by"] == animal and row["dose"] in raised) == pytest.approx(
+            figures.pump_raised_ml)
 
 
 def test_a_trial_dose_the_pump_failed_on_keeps_its_charged_row(tmp_path):
@@ -566,6 +573,10 @@ def test_a_trial_dose_the_pump_failed_on_keeps_its_charged_row(tmp_path):
     assert [row.get("pump_raised") for row in _doses(service, "ab01")] == [True, None]
     assert [(row["kind"], row["dose"], row["ml"]) for row in _doses(service, "ab01")] == [
         ("charged", 1, ML), ("attributed", 1, ML)]
+    # Seen drunk, and never received water (the PI, 2026-12-11, asked in the UI: "Don't count it").
+    figures = service.kiosk.day_figures("ab01", day)
+    assert (figures.received_seen_ml, figures.received_credited_ml, figures.pump_raised_ml) == (
+        0.0, 0.0, pytest.approx(ML))
     _whole(service, day, ["ab01"])
 
     again, _ = _restarted(cage)
@@ -573,6 +584,9 @@ def test_a_trial_dose_the_pump_failed_on_keeps_its_charged_row(tmp_path):
     assert again.kiosk is not None and again.kiosk.held is None
     assert again.kiosk.reconciliation(day).commanded == pytest.approx(ML)
     assert again.kiosk.day_figures("ab01", day).earned_ml == pytest.approx(ML)
+    # Restored from the rows, still never received water (the PI, 2026-12-11).
+    figures = again.kiosk.day_figures("ab01", day)
+    assert (figures.received_seen_ml, figures.pump_raised_ml) == (0.0, pytest.approx(ML))
 
 
 @pytest.mark.parametrize("fault", ["pump", "log"])
@@ -615,7 +629,12 @@ def test_a_manual_press_keeps_its_charged_row_whatever_fails(tmp_path, fault):
         assert (press["dose"], press["by"]) == (1, {"kind": "box", "name": "jake"})
     assert [(row["kind"], row["dose"], row["ml"]) for row in _doses(service, "cd02")] == [
         ("attributed", 1, pytest.approx(3 * ML))]
-    assert service.kiosk.day_figures("cd02", day).received_seen_ml == pytest.approx(3 * ML)
+    figures = service.kiosk.day_figures("cd02", day)
+    if fault == "pump":
+        # The pump raised on it: never received water (the PI, 2026-12-11, asked in the UI).
+        assert (figures.received_seen_ml, figures.pump_raised_ml) == (0.0, pytest.approx(3 * ML))
+    else:
+        assert (figures.received_seen_ml, figures.pump_raised_ml) == (pytest.approx(3 * ML), 0.0)
     _whole(service, day, ANIMALS)
 
     again, _ = _restarted(cage)

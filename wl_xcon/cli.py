@@ -1593,7 +1593,7 @@ def main(argv: list[str] | None = None) -> int:
         "`withdraw` (a waiting change taken back), `judge` (whether a draft would warn or be "
         "refused, changing nothing) and `revert` (the run's counts, blocks, "
         "settings and draws), and the "
-        "twelve only `wlx taskd` acts on, which a `wlx run` session refuses: `open` (open "
+        "thirteen only `wlx taskd` acts on, which a `wlx run` session refuses: `open` (open "
         "a session, recording the departure time and the fluid the animal has already "
         "had today, and accepting warnings), `check`, `start` (start a run, "
         "acknowledging unknown pre-flight items), `end` (end a session, recording the "
@@ -1601,8 +1601,9 @@ def main(argv: list[str] | None = None) -> int:
         "any of the run's commands above but `reward`), the kiosk's `enroll`, `assert_animal` "
         "and `end_assertion` (a staff word on which animal is at it, crediting its trials and "
         "doses), `edit_assignment` and `approve_assignment` (an animal's standing kiosk "
-        "assignment, a reward among its settings), and `define_color` (write a new color "
-        "as a color set's proposed file beside the tasks folder); "
+        "assignment, a reward among its settings), `acknowledge_restart` (a kiosk's restart "
+        "acknowledged, so the lab host is no longer told of it), and `define_color` (write a "
+        "new color as a color set's proposed file beside the tasks folder); "
         "any host that can reach the MARK port can put marks on the record. S9a §6 "
         "designs the real thing and it is P4d-3's; this flag does not make a remote "
         "bind safe, only deliberate",
@@ -1737,6 +1738,16 @@ def main(argv: list[str] | None = None) -> int:
         help="where to keep wl.works' discovery document and keys, so the rig can check "
         "sign-ins while wl.works is unreachable",
     )
+    server_parser.add_argument(
+        "--kiosk-root",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help="a kiosk host's: the folder wlx taskd keeps its sessions in (its --root). Given, "
+        "GET /sessions lists the kiosk sessions there for wl.works, behind the /health token, "
+        "and /health reads an open kiosk's water from them; omitted, as on a rig, GET /sessions "
+        "is 404",
+    )
 
     service_parser = sub.add_parser(
         "taskd",
@@ -1862,7 +1873,8 @@ def main(argv: list[str] | None = None) -> int:
         "run), the kiosk's `enroll`, `assert_animal` and `end_assertion` (a staff word on which "
         "animal is at it, crediting its trials and doses), `edit_assignment` and "
         "`approve_assignment` (an animal's standing kiosk assignment, a reward among its "
-        "settings), and `define_color` (write a new color as a color set's proposed "
+        "settings), `acknowledge_restart` (a kiosk's restart acknowledged, so the lab host is no "
+        "longer told of it), and `define_color` (write a new color as a color set's proposed "
         "file beside the tasks folder), and `wlx run`'s as well: `set` (a reward volume among the "
         "settings), `stop` and `pause` (of the run), `resume`, `reward` (a manual "
         "reward, also while the animal's return is awaited), `schedule`, `cancel`, "

@@ -10609,8 +10609,13 @@ html[data-theme="light"] .lane .seen.now { color: #0A6E6B; }
 .bar.two .fill.earner { background: #67B2EA; }
 .wsub { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 12px; color: var(--muted); }
 .wsub .mono { color: var(--ink); }
+/* A restart no person has acknowledged (the kiosk plan's Task 19): its button at the band's end. */
+.banner.ack { align-items: center; }
+.banner.ack > .prose { flex: 1 1 24em; }
+.banner.ack > .btn { flex: 0 0 auto; margin-left: auto; white-space: nowrap; }
 i.sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
 i.sw.seen { background: var(--accent); } i.sw.earner { background: #67B2EA; }
+i.sw.raised { background: var(--warn); }
 .foot { margin: 4px 0 0; }
 .unat { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 10px; align-items: baseline; font-size: 13px; padding: 3px 0; }
 .unat .t { color: var(--muted); font-size: 12.5px; }
@@ -10902,7 +10907,7 @@ def _kiosk_head(frame: Idle, k, view: View) -> str:
       </div>"""
 
 
-def _kiosk_banners(frame: Idle, k) -> str:
+def _kiosk_banners(frame: Idle, k, view: View) -> str:
     out = []
     animals = _animal_ids(k)
     if k.held is not None:
@@ -10918,6 +10923,20 @@ def _kiosk_banners(frame: Idle, k) -> str:
                    f'<span class="tag">paused · {_e(tag)}</span>'
                    f'<span class="prose">{_e(_sentence(_prose(k.paused_for, animals)))}{_e(since)}'
                    f'</span></div>')
+    if k.restarted_at is not None:
+        # **A restart no person has acknowledged** (the kiosk plan's Task 19): wl.works is told of
+        # it on `/health` until someone here acknowledges it.
+        off = "" if view.can_write else " disabled"
+        ran = ("" if k.held is not None else
+               " It resumed with the same number, and each animal's lane is rebuilt from its own "
+               "record.")
+        out.append(f'<div class="banner warn ack" role="status" data-restart="{k.restarted_at:.0f}">'
+                   f'<span class="tag">restarted · {_e(_clock_time(k.restarted_at))}</span>'
+                   f'<span class="prose">This kiosk session was restarted at '
+                   f'{_e(_clock_time(k.restarted_at))}.{_e(ran)} The lab host is told of the '
+                   f'restart until someone acknowledges it here.</span>'
+                   f'<button class="btn small" type="button" data-k="ack-restart"{off}>'
+                   f'acknowledge the restart</button></div>')
     for row in k.behind:
         rows = "" if row.rows is None else f" · {row.rows} row{'s' if row.rows != 1 else ''} kept"
         out.append(f'<div class="banner warn" role="status" data-behind="{_e(row.animal)}">'
@@ -11003,7 +11022,10 @@ def _kiosk_now(frame: Idle, k, view: View) -> str:
             + "</div>")
     feed = "".join(
         f'<div class="ev{(" " + ev.tone) if ev.tone else ""}"><span class="mono t">'
-        f'{_clock_time(ev.at)}</span><span><span class="kind">{_e(ev.kind)}</span> {_e(ev.said)}'
+        f'{_clock_time(ev.at)}</span><span><span class="kind">{_e(ev.kind)}</span> '
+        # As prose (the Task 18 review's m1, carried into Task 19): each row's words are the
+        # session log's, a refusal's or a fault's among them.
+        f'<span class="prose">{_e(_sentence(_prose(ev.said, _animal_ids(k))))}</span>'
         f'</span></div>' for ev in k.recent) or '<span class="nm">nothing yet</span>'
     from wl_xcon.kiosk import PUMP_RETRY_WARN_S  # here: the kiosk pulls in the engine
     retry_warn = (f' <span class="wrn">· above {_e(_wait_words(PUMP_RETRY_WARN_S))}</span>'
@@ -11045,6 +11067,12 @@ def _kiosk_now(frame: Idle, k, view: View) -> str:
 
 def _water(row) -> str:
     received = row.received_seen_ml + row.received_credited_ml
+    # **What it drank of doses the pump raised on**, apart and never received (the PI, 2026-12-11,
+    # asked in the UI: "Don't count it").
+    raised = ("" if not row.pump_raised_ml else
+              f'<span title="doses the pump raised on: charged, never counted as received">'
+              f'<i class="sw raised"></i>pump raised <span class="mono">{row.pump_raised_ml:.2f}'
+              f'</span> · not counted</span>')
     if row.floor_ml:
         seen_w = min(100.0, 100.0 * row.received_seen_ml / row.floor_ml)
         earner_w = min(100.0 - seen_w, 100.0 * row.received_credited_ml / row.floor_ml)
@@ -11055,7 +11083,7 @@ def _water(row) -> str:
     return f"""<div class="water">
               <div class="wtop"><span class="mono"><b>{received:.1f}</b> <span class="u">{_e(floor)}</span></span></div>
               <div class="bar two"><span class="fill" style="width: {seen_w:.1f}%"></span><span class="fill earner" style="left: {seen_w:.1f}%; width: {earner_w:.1f}%"></span></div>
-              <div class="wsub"><span><i class="sw seen"></i>seen <span class="mono">{row.received_seen_ml:.1f}</span></span><span><i class="sw earner"></i>to earner <span class="mono">{row.received_credited_ml:.1f}</span></span><span>earned <span class="mono">{row.earned_ml:.1f}</span></span></div>
+              <div class="wsub"><span><i class="sw seen"></i>seen <span class="mono">{row.received_seen_ml:.1f}</span></span><span><i class="sw earner"></i>to earner <span class="mono">{row.received_credited_ml:.1f}</span></span><span>earned <span class="mono">{row.earned_ml:.1f}</span></span>{raised}</div>
             </div>"""
 
 
@@ -11106,7 +11134,7 @@ def _kiosk_animals(frame: Idle, k, view: View) -> str:
             <div class="lane hd" role="row"><span role="columnheader">animal</span><span role="columnheader">state</span><span role="columnheader">task · stage</span><span role="columnheader">trials today</span><span role="columnheader">water received today</span></div>
             {lanes}
           </div>
-          <p class="sub foot">Water given at this kiosk only: water given elsewhere today is not read here, so no shortfall is figured. <i class="sw seen"></i>seen: the camera saw this animal drink it. <i class="sw earner"></i>to earner: nobody was seen drinking, so it is credited to the animal that earned it.</p>
+          <p class="sub foot">Water given at this kiosk only: water given elsewhere today is not read here, so no shortfall is figured. <i class="sw seen"></i>seen: the camera saw this animal drink it. <i class="sw earner"></i>to earner: nobody was seen drinking, so it is credited to the animal that earned it. <i class="sw raised"></i>pump raised: the pump faulted giving it, so it is not counted as water received.</p>
         </section>
         <section class="panel glass"><div class="top"><h2>Unattributed doses</h2><span class="sub">nobody was seen at the spout</span></div>{unat}</section>
         <section class="panel glass"><div class="top"><h2>Drunk by another animal</h2><span class="sub">in both records, counted once</span></div>{shared}</section>"""
@@ -11164,7 +11192,7 @@ _PREFLIGHT_WARNINGS = "warnings"
 _EXCEPTION_NAMES = frozenset(
     {name for name, value in vars(builtins).items()
      if isinstance(value, type) and issubclass(value, BaseException)}
-    | {"BadCommand", "BadGaze", "ClockRefused", "CommandRefused", "ComposeRefused", "Exceeded",
+    | {"BadCommand", "BadGaze", "BadQuery", "ClockRefused", "CommandRefused", "ComposeRefused", "Exceeded",
        "Fault", "FrameError", "IdentityAbsent", "Interrupted", "ManualRefused", "NotAllocated",
        "NotAnActor", "NotBuilt", "NotDelivered", "NotYetDrawable", "OtherIssuer", "Owed", "Refused",
        "RegionRefused", "RemoteBindRefused", "SchemaMismatch", "StreamsFull", "TooLarge",
@@ -11393,6 +11421,7 @@ def _kiosk_warn(frame: Idle, k) -> str:
 _COMMAND_WORDS = {
     "enroll": "enrollment", "assert_animal": "assertion", "end_assertion": "ending an assertion",
     "edit_assignment": "assignment edit", "approve_assignment": "approval", "lane": "lane",
+    "acknowledge_restart": "restart acknowledgement",
     "open": "open", "end": "end", "resume_session": "resume", "reward": "reward"}
 
 
@@ -11449,7 +11478,7 @@ def kiosk_fragments(frame, view: View) -> dict[str, str]:
     k = frame.kiosk_frame
     return {
         "k-top": _kiosk_top(frame, k, view), "k-head": _kiosk_head(frame, k, view),
-        "k-banners": _kiosk_banners(frame, k), "k-tabs": _kiosk_tabs(k),
+        "k-banners": _kiosk_banners(frame, k, view), "k-tabs": _kiosk_tabs(k),
         "k-now": _kiosk_now(frame, k, view), "k-animals": _kiosk_animals(frame, k, view),
         "k-faces": _kiosk_faces(frame, k), "k-assign": _kiosk_assign(frame, k, view),
         "k-warn": _kiosk_warn(frame, k), "k-aside": _kiosk_aside(frame, k),
@@ -11630,6 +11659,7 @@ _KIOSK_SCRIPT = r"""
     if (k === "enroll") { send({ kind: "enroll", on: target.getAttribute("data-on") === "1" }); return; }
     if (k === "assert") { send({ kind: "assert_animal", animal: el("k-assert-who").value }); return; }
     if (k === "end-assertion") { send({ kind: "end_assertion" }); return; }
+    if (k === "ack-restart") { send({ kind: "acknowledge_restart" }); return; }
     if (k === "approve") {
       var animal = target.getAttribute("data-animal");
       var items = [], open = [];

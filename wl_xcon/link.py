@@ -347,7 +347,9 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: kiosk page shows** while a kiosk is open (`KioskFrame`: its lanes, who is at the kiosk, its faces
 #: and swaps, its pause, its files behind, its assignments), and `Idle.kiosk_host`, whether this
 #: service can open a kiosk at all. Nothing else changed meaning. A reader of 28 refuses 29 and 29
-#: refuses 28, by name, for all three shapes.
+#: refuses 28, by name, for all three shapes. **The plan's Task 19 adds to 29 before it is released**
+#: (unmerged, as build E added to 25): `KioskFrame.restarted_at`, `pauses` and `log_refused`, what
+#: `/health` reads, and `LaneRow.faulted` and `pump_raised_ml`.
 SCHEMA = 29
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
@@ -1237,6 +1239,12 @@ class LaneRow:
     said: str = ""
     here: bool = False
     behind: tuple = ()
+    #: **Its lane was stopped by a fault**, not by a person or its own stop (the plan's Task 19):
+    #: the animal can no longer earn water this session, and `/health` says so, `down`.
+    faulted: bool = False
+    #: **What it drank today of doses the pump raised on** (the PI, 2026-12-11, asked in the UI:
+    #: "Don't count it"): in neither received figure, shown apart.
+    pump_raised_ml: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -1453,6 +1461,15 @@ class KioskFrame:
     assignments: tuple
     trials_today: int
     water_today_ml: float
+    #: **What `/health` reads** (the plan's Task 19; the field draft wl.works accepted on
+    #: 2026-12-11): the latest restart no person has acknowledged, its instant, or `None`
+    #: (`restart_acknowledged` rows; read from the log, so a process restarted again holds it);
+    #: how many pauses the session log holds (`fault` rows with `pauses` true), so a pause that
+    #: opened and cleared between two polls is still `down` once; and why the session log refused
+    #: its last write, with its path, or `None` -- trials stop while it does.
+    restarted_at: float | None = None
+    pauses: int = 0
+    log_refused: str | None = None
 
 
 #: **Each kiosk page class's fields by kind** (`_kiosk_out`, `_kiosk_in`): a word, a number, a
@@ -1469,7 +1486,7 @@ def _kiosk_kinds() -> dict:
                       "received_credited_ml": "num", "earned_ml": "num", "floor_ml": "num?",
                       "trials": "int", "percent_correct": "num?", "task": "str?", "stage": "str?",
                       "state": "str", "last_seen": "num?", "said": "str", "here": "bool",
-                      "behind": "words"},
+                      "behind": "words", "faulted": "bool", "pump_raised_ml": "num"},
             AtKiosk: {"animal": "str?", "confidence": "num?", "source": "str?",
                       "asserted_by": "str?", "image_at": "num?", "seen": "str", "since": "num?",
                       "image": "bytes?", "enrolling": "bool?"},
@@ -1502,7 +1519,8 @@ def _kiosk_kinds() -> dict:
                          "faces": Faces, "recent": (KioskEvent,), "unattributed": (KioskEvent,),
                          "shared": (KioskEvent,), "behind": (BehindRow,),
                          "warnings": (KioskWarning,), "assignments": (AssignmentRow,),
-                         "trials_today": "int", "water_today_ml": "num"},
+                         "trials_today": "int", "water_today_ml": "num",
+                         "restarted_at": "num?", "pauses": "int", "log_refused": "str?"},
         })
     return _KIOSK_KINDS
 
@@ -4136,6 +4154,17 @@ class EndAssertion:
 
 
 @dataclass(frozen=True, slots=True)
+class AcknowledgeRestart:
+    """**A person acknowledges a kiosk's restart** (the kiosk plan's Task 19; the field draft §1.4,
+    which wl.works accepted on 2026-12-11): `/health` publishes `restarted_at` until one does, and a
+    `restart_acknowledged` row says who (`kiosk.Kiosk.acknowledge_restart`)."""
+
+    KIND: ClassVar[str] = "acknowledge_restart"
+
+    by: Actor
+
+
+@dataclass(frozen=True, slots=True)
 class EditAssignment:
     """**Propose a new version of one animal's standing assignment** (`assignment.propose`): its
     changed `fields`, unapproved until `ApproveAssignment`. Routed by the kiosk plan's Task 9."""
@@ -4196,6 +4225,7 @@ Command = (
     | EndAssertion
     | EditAssignment
     | ApproveAssignment
+    | AcknowledgeRestart
     # **Not a command** (the setting drawings design's §5.5): a draft to judge, with no `by`,
     # never recorded, staged or fed, which travels on the command socket as one does (its plan's
     # Call 3) and is drained with them.
@@ -4205,9 +4235,11 @@ Command = (
 #: **The kiosk's commands** (the kiosk plan's Task 7 interfaces), **on the wire since its Task 18**
 #: (XC-636), the page that sends them: `Enroll`, `AssertAnimal` and `EndAssertion`, a staff member's
 #: word on who is at the kiosk (D17), and `EditAssignment` and `ApproveAssignment`, an animal's
-#: standing assignment proposed and approved (the design §5.1). Each is `wlx taskd`'s alone
+#: standing assignment proposed and approved (the design §5.1); and since the plan's Task 19
+#: `AcknowledgeRestart`, a person's acknowledgement of a restart. Each is `wlx taskd`'s alone
 #: (`service._SERVICE_COMMANDS`), routed by `service.Service._route`.
-KioskCommand = Enroll | AssertAnimal | EndAssertion | EditAssignment | ApproveAssignment
+KioskCommand = (Enroll | AssertAnimal | EndAssertion | EditAssignment | ApproveAssignment
+                | AcknowledgeRestart)
 
 #: **What a lane command may carry** (`ToLane`; the kiosk plan's Task 9): the kinds of one session's
 #: run, by their wire names. Never another lane command, nor a command for the service -- an open, a
@@ -4428,6 +4460,8 @@ def _encode_command(command: Command) -> bytes:
                    "animal": command.animal}
     elif isinstance(command, EndAssertion):
         payload = {"kind": EndAssertion.KIND, "by": actors.to_map(command.by)}
+    elif isinstance(command, AcknowledgeRestart):
+        payload = {"kind": AcknowledgeRestart.KIND, "by": actors.to_map(command.by)}
     elif isinstance(command, EditAssignment):
         payload = {"kind": EditAssignment.KIND, "by": actors.to_map(command.by),
                    "animal": command.animal, "fields": dict(command.fields)}
@@ -5212,7 +5246,7 @@ def _lane(data: dict) -> ToLane:
 
 #: **The kiosk's own commands' wire kinds** (XC-636; the kiosk plan's Task 18).
 _KIOSK_KINDS_ON_WIRE = frozenset({"enroll", "assert_animal", "end_assertion", "edit_assignment",
-                                  "approve_assignment"})
+                                  "approve_assignment", "acknowledge_restart"})
 #: **The fields an assignment edit may carry** (`EditAssignment.fields`): `assignment.FIELDS`, which
 #: this module cannot import (`assignment` imports it), held equal to it by a test.
 ASSIGNMENT_FIELDS = ("task", "plan", "start_block", "values", "trials")
@@ -5251,6 +5285,8 @@ def _kiosk_command(kind: str, data: dict):
         return Enroll(on=on, by=by)
     if kind == EndAssertion.KIND:
         return EndAssertion(by=by)
+    if kind == AcknowledgeRestart.KIND:
+        return AcknowledgeRestart(by=by)
     animal = _animal_of(data, kind, by)
     if kind == AssertAnimal.KIND:
         return AssertAnimal(animal=animal, by=by)
@@ -5668,6 +5704,7 @@ _COMMAND_EXPOSURE = {
     "end_assertion": ("taskd", "end a staff assertion of who is at a kiosk"),
     "edit_assignment": ("taskd", "propose a new version of an animal's standing kiosk assignment, a reward among its settings"),
     "approve_assignment": ("taskd", "approve an animal's standing kiosk assignment, acknowledging its pre-flight items"),
+    "acknowledge_restart": ("taskd", "acknowledge a kiosk's restart, so the lab host is no longer told of it"),
     "define_color": ("taskd", "write a new color as a color set's proposed file, in the stimuli folder beside its tasks folder"),
 }
 

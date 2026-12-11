@@ -197,6 +197,7 @@ KINDS = (
     "lane_paused", "lane_resumed", "lane_stopped", "assignment_edit", "fault", "fault_cleared",
     "restarted", "lab_day", "assertion", "scale", "calibration", "manual_reward",
     "charged", "attributed", "service_stopped", "numbered", "lane_row", "mended",
+    "restart_acknowledged",
 )
 #: **Who a restart's own rows name** (the plan's Task 12): the rig itself, `wlx taskd` starting
 #: again with nobody pressing anything -- its `restarted` row, the doses it credits, the staff
@@ -819,6 +820,8 @@ class _Charged:
                     # ends `fault` at its next frame (`Watch`) unless it ended on this one.
                     kiosk._faulting.pump_raised = fault
                     kiosk._undelivered.add(dose)
+                    # Never received water (the PI, 2026-12-11, asked in the UI: "Don't count it").
+                    kiosk.ledger.pump_raised(dose)
                     return
             raise
         # **The dose, kept for the session log** (`Kiosk._charged`; the plan's Task 12), once
@@ -1067,7 +1070,7 @@ _FILE_ROWS = ("lane_opened", "assignment_edit", "opened", "restarted")
 _RECENT_ROWS = frozenset({
     "opened", "calibration", "seen", "unknown_face", "swap", "lane_opened", "lane_refused",
     "lane_paused", "lane_resumed", "lane_stopped", "assignment_edit", "fault", "fault_cleared",
-    "restarted", "lab_day", "assertion", "manual_reward", "mended",
+    "restarted", "lab_day", "assertion", "manual_reward", "mended", "restart_acknowledged",
 })
 
 
@@ -1079,7 +1082,7 @@ class _LogMemory:
 
     __slots__ = ("written", "counts", "opened", "recent", "faces", "unattributed", "shared",
                  "last_seen", "seen_since", "said", "several", "asserted", "frames", "frame_bytes",
-                 "files_at", "behind", "here", "broken")
+                 "files_at", "behind", "here", "broken", "restarted_at", "pauses")
 
     def __init__(self) -> None:
         limit = _link.KIOSK_LIST_LIMIT
@@ -1112,6 +1115,15 @@ class _LogMemory:
         self.behind: dict[tuple[str, str], str] = {}
         #: Why a row could not be read for the page, if one could not (`taken`).
         self.broken: str | None = None
+        #: **The latest restart no person has acknowledged** (the plan's Task 19; the field draft
+        #: §1.4): the last `restarted` row's instant, until a `restart_acknowledged` row after it,
+        #: which covers every restart before it. Read from the log, so a process restarted again
+        #: holds it.
+        self.restarted_at: float | None = None
+        #: **How many pauses the log holds** (`fault` rows with `pauses` true; the plan's Task 19):
+        #: `/health` stays `down` for one answer after a pause opened since its last (the field
+        #: draft §1.3, row 4).
+        self.pauses = 0
 
     def taken(self, row: dict) -> None:
         """`take`, **contained** (the Task 18 review, M10): the page's bookkeeping runs in the
@@ -1131,6 +1143,8 @@ class _LogMemory:
             self.files_at += 1
         if kind == "opened" and self.opened is None:
             self.opened = row
+        if kind == "fault" and row.get("pauses") is True:
+            self.pauses += 1
         if kind in _RECENT_ROWS:
             self.recent.append(row)
         if kind == "seen":
@@ -1153,7 +1167,13 @@ class _LogMemory:
         elif kind == "assertion" and row.get("what") == "asserted":
             self.asserted += 1
         elif kind in ("lane_paused", "lane_resumed", "lane_stopped") and row.get("animal"):
-            self.said[row["animal"]] = (kind, _words_of(row.get("by")), at, row.get("why"))
+            # And whether a fault stopped it (the plan's Task 19: `/health` is `down` for it).
+            self.said[row["animal"]] = (kind, _words_of(row.get("by")), at, row.get("why"),
+                                        kind == "lane_stopped" and row.get("fault") is True)
+        elif kind == "restarted":
+            self.restarted_at = at
+        elif kind == "restart_acknowledged":
+            self.restarted_at = None
         elif kind == "attributed":
             earned, received = row.get("earned_by"), row.get("received_by")
             if row.get("basis") == _welfare.UNATTRIBUTED:
@@ -1262,6 +1282,9 @@ class SessionLog:
         #: written, and at a restart each row the log held (`Kiosk.resume`), so the page is read from
         #: the rows the record holds and never from a count kept beside them.
         self.memory = _LogMemory()
+        #: **Why the last write was refused**, or `None` once one succeeds (the plan's Task 19):
+        #: trials stop while the log cannot be written, and `/health` says so, with the path.
+        self.refused: str | None = None
 
     def row(self, kind: str, at: float, **fields: Any) -> None:
         if kind not in KINDS:
@@ -1275,7 +1298,12 @@ class SessionLog:
         # **On a line of its own** (`docs/pitfalls.md` P38; the kiosk plan's Task 14): a last row a
         # killed process left torn is ended first, so a restart's `restarted` row is never glued
         # onto it and lost with it.
-        codelog.append_lines(self.path, line + "\n")
+        try:
+            codelog.append_lines(self.path, line + "\n")
+        except OSError as refused:
+            self.refused = f"{_cause(refused)} ({self.path})"
+            raise
+        self.refused = None
         self.memory.taken({"kind": kind, "at": at, **fields})
 
 
@@ -2480,7 +2508,10 @@ class Kiosk:
             "trial_in_animal": lane.count + 1,
             # **The lab day it starts on** (the plan's Call 7: a trial belongs to the day it
             # started; Task 15), whatever day its dose is charged on.
-            "lab_day": lab_day(now)}
+            "lab_day": lab_day(now),
+            # **And the instant it starts**, on its start row (the plan's Task 19: an animal's
+            # first and last activity of a lab day, which wl.works files).
+            "at": now}
         # **The gap its trial owes** (`_gap`; the design §5.7), written by its session as the trial
         # starts, at the boundary, and by none if the pass runs no trial.
         session.trial_gap = self._gap(lane, now)
@@ -2492,7 +2523,8 @@ class Kiosk:
         try:
             lane.boundary = lane.trials.send(Turn.RUN)
         except StopIteration:
-            self._stopped(lane, self.wall(), None, session.stopped_because)
+            self._stopped(lane, self.wall(), None, session.stopped_because,
+                          fault=session.stop_kind == "fault")
         except KeyboardInterrupt:
             # **Ctrl-C at `wlx taskd` mid-trial is the process stopping** (the Task 12 re-review 2,
             # I4; the coordinator's ruling, 2026-12-07): the trial and its run end as a rig's do
@@ -2503,7 +2535,7 @@ class Kiosk:
         except BaseException as fault:
             faulted = True
             self._stopped(lane, self.wall(), None, session.stopped_because
-                          or _cause(fault))
+                          or _cause(fault), fault=True)
             # **What staff are told, naming the animal** (the Task 15 re-review, R1): said by the
             # service that contains the fault (`Service._kiosk_fault`), in place of its "still open".
             self.lane_fault = (fault, _lane_faulted(animal, self.session_id, fault))
@@ -2575,11 +2607,15 @@ class Kiosk:
         return lane.session.welfare.deliver_doses(
             ref, calibration.ml_per_dose, lane.session.wall_now(), dose=dose, ledger=self.ledger)
 
-    def _stopped(self, lane: Lane, at: float, by: Actor | None, why: str) -> None:
-        """The lane stopped for the session, with its row: who stopped it, if a person did, and why."""
+    def _stopped(self, lane: Lane, at: float, by: Actor | None, why: str,
+                 fault: bool = False) -> None:
+        """The lane stopped for the session, with its row: who stopped it, if a person did, why, and
+        `fault` true where a fault stopped it, not a person or its own stop (the plan's Task 19:
+        `/health` is `down` while that animal can no longer earn water)."""
         lane.state = STOPPED
         self.log.row("lane_stopped", at, animal=lane.animal,
-                     by=None if by is None else _actor_map(by), why=why)
+                     by=None if by is None else _actor_map(by), why=why,
+                     **({"fault": True} if fault else {}))
 
     def manual_reward(self, by: Actor) -> float:
         """**A manual reward at the kiosk** (the PI's item 6 as he changed it, 2026-12-06): the
@@ -2649,6 +2685,8 @@ class Kiosk:
                     # next boundary pauses the kiosk, and the dose is marked undelivered (M2).
                     self._faulting.pump_raised = failed
                     self._undelivered.add(dose)
+                    # Never received water (the PI, 2026-12-11, asked in the UI: "Don't count it").
+                    self.ledger.pump_raised(dose)
                 ml = _welfare.dose_ml(doses, calibration.ml_per_dose)
                 self._charges.keep(dose, None, doses, ml, at, drinker)
                 # Who pressed it, its cap and who was seen, kept too (the Task 15 re-review, N1).
@@ -3201,6 +3239,20 @@ class Kiosk:
         if unwritten is not None:
             raise unwritten
 
+    def acknowledge_restart(self, by: Actor) -> None:
+        """**A person acknowledges the kiosk's restart** (the plan's Task 19; the field draft §1.4,
+        which wl.works accepted on 2026-12-11): a `restart_acknowledged` row naming who, and the
+        latest restart's instant it covers -- every restart up to its own instant -- so `/health`
+        stops publishing `restarted_at`. Held or not: a held kiosk stays `down` for being held.
+        Refused (`ValueError`), nothing written: no restart waits for one. Raises the log's
+        `OSError`."""
+        restarted = self.log.memory.restarted_at
+        if restarted is None:
+            raise ValueError(f"kiosk session {self.session_id} has no restart waiting to be "
+                             f"acknowledged")
+        self.log.row("restart_acknowledged", self.wall(), by=_actor_map(by),
+                     restarted_at=restarted)
+
     def fault(self, sentence: str) -> bool:
         """**A fault out of a boundary, contained** (XC-638): whether it is new -- not the one said
         at the last boundary that raised, with none clean between -- and so to be said on the
@@ -3363,6 +3415,9 @@ class Kiosk:
         for dose in sorted(charges):
             row = charges[dose]
             ledger.charged(dose, row["earned_by"], row["ml"], row["at"], doses=row["doses"])
+            if row.get("pump_raised") is True:
+                # Never received water (the PI, 2026-12-11, asked in the UI: "Don't count it").
+                ledger.pump_raised(dose)
             if row["earned_by"] is not None:
                 earned = self._earned_before.get(row["earned_by"], 0.0)
                 self._earned_before[row["earned_by"]] = earned + row["ml"]
@@ -3682,6 +3737,9 @@ class Kiosk:
             assignments=page.assignments,
             trials_today=trials_today,
             water_today_ml=self._commanded.get(today, 0.0),
+            restarted_at=memory.restarted_at,
+            pauses=memory.pauses,
+            log_refused=self.log.refused,
         )
 
     def _lane_row(self, animal: str, today: str, here: str | None) -> _link.LaneRow:
@@ -3702,7 +3760,7 @@ class Kiosk:
         trials, correct = trials + more[0], correct + more[1]
         lane = self.lanes.get(animal)
         task = stage = nickname = None
-        said = ""
+        said, faulted = "", False
         if lane is None:
             state = "no_lane"
             said = self._refused.get(animal) or (
@@ -3718,7 +3776,7 @@ class Kiosk:
             nickname = getattr(latest, "nickname", None)
             last = self.log.memory.said.get(animal)
             if state != RUNNING and last is not None:
-                kind, by, at, why = last
+                kind, by, at, why, faulted = last
                 said = why if kind == "lane_stopped" and why else (
                     f"by {by}" if by else "by the kiosk")
         behind = tuple(sorted({name for (who, name) in self.log.memory.behind if who == animal}
@@ -3732,7 +3790,8 @@ class Kiosk:
             percent_correct=None if trials == 0 else 100.0 * correct / trials,
             task=task, stage=stage, state=state,
             last_seen=self.log.memory.last_seen.get(animal), said=said,
-            here=animal == here, behind=behind)
+            here=animal == here, behind=behind, faulted=faulted and state == STOPPED,
+            pump_raised_ml=figures.pump_raised_ml)
 
     def _at_kiosk(self, image: bytes | None, image_at: float | None) -> _link.AtKiosk:
         """Who the last boundary confirmed, with the reading's confidence and source, and the image."""
@@ -3922,7 +3981,9 @@ class Kiosk:
             paused_source=paused_source, paused_since=None, resume_at=None, held=self.held,
             devices=(), lanes=(), at_kiosk=_link.AtKiosk(None, None, None, None, None),
             faces=_link.Faces(0, 0, 0, 0, 0, 0), recent=(), unattributed=(), shared=(),
-            behind=(), warnings=(), assignments=(), trials_today=0, water_today_ml=0.0)
+            behind=(), warnings=(), assignments=(), trials_today=0, water_today_ml=0.0,
+            restarted_at=self.log.memory.restarted_at, pauses=self.log.memory.pauses,
+            log_refused=self.log.refused)
 
 
 def _value_words(value: object) -> str:
@@ -4065,7 +4126,13 @@ def _event_words(row: dict) -> _link.KioskEvent | None:
                 else f"pump calibration read · {row['ml_per_dose'] * 1000:.0f} µL a dose")
         tone = "crit" if row.get("ml_per_dose") is None else ""
     elif kind == "restarted":
-        word, tone, said = "restarted", "warn", "wlx taskd restarted and resumed this kiosk session"
+        word, tone = "restarted", "warn"
+        # Said as staff read it (the Task 18 review's m1): no program's name opening the sentence.
+        said = ("This kiosk session restarted, and wlx taskd held it" if row.get("held")
+                else "This kiosk session restarted, and wlx taskd resumed it")
+    elif kind == "restart_acknowledged":
+        word, tone = "restart", "ok"
+        said = f"restart acknowledged by {by}" if by else "restart acknowledged"
     elif kind == "lab_day":
         word, said = "lab day", f"the lab day turned to {row.get('day')}"
     elif kind == "mended":

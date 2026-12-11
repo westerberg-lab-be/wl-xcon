@@ -1113,11 +1113,18 @@ class SessionRecord:
         self._row(TRIALS, line)
         return stimuli
 
-    def trial_start(self, position: Position, *, run: int, task: str) -> None:
+    def trial_start(self, position: Position, *, run: int, task: str,
+                    started: tuple[float, str] | None = None) -> None:
         """One row of `TRIAL_STARTS`: the trial's position, its run (from 0) and its
-        task, flushed before returning, since the trial it names may never end."""
+        task, flushed before returning, since the trial it names may never end. **A kiosk
+        lane's** (`started`, its wall instant and lab day; the kiosk plan's Task 19) carries
+        `at`, `at_local` and `lab_day` too, so an animal's first and last activity of a lab day
+        is read from its record; a rig's row is unchanged."""
+        lane = {} if started is None else {"at": started[0], "at_local": _local(started[0]),
+                                           "lab_day": started[1]}
         self._row(TRIAL_STARTS,
-                  json.dumps({"run": run, "task": task, **position.as_record()}, sort_keys=True))
+                  json.dumps({"run": run, "task": task, **position.as_record(), **lane},
+                             sort_keys=True))
 
     def gap(self, gap: Gap) -> None:
         """**A kiosk lane's break, a row of `trials.jsonl`** (the kiosk design §5.7; its plan's Task

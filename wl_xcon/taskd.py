@@ -9805,7 +9805,12 @@ class Session:
                     # trial writes none, and the kiosk owes it again.
                     record.gap(self.trial_gap)
                     self.trial_gap = None
-                record.trial_start(position, run=self.run_index, task=run.task)
+                record.trial_start(
+                    position, run=self.run_index, task=run.task,
+                    # A kiosk lane's start row says when, and on which lab day (the kiosk plan's
+                    # Task 19); a rig's is unchanged.
+                    started=None if self.trial_identity is None else (
+                        self.trial_identity["at"], self.trial_identity["lab_day"]))
                 commanded_before = self.welfare.commanded
                 # **A block opens with its first trial** (session-levels spec §4; plan
                 # ruling 1): `BLOCK_START` with its number in the session and its task's

@@ -733,6 +733,47 @@ def test_every_sentence_the_page_writes_for_staff_is_prose(tmp_path, launched):
         rig.close()
 
 
+#: "Recent at the kiosk", each row's words.
+FEED = "Array.from(document.querySelectorAll('#k-recent .prose')).map((n) => n.textContent)"
+
+
+def test_a_restart_is_acknowledged_on_the_page_and_its_words_are_prose(tmp_path, launched):
+    """**The restart's acknowledgement** (the kiosk plan's Task 19; the field draft §1.4): a kiosk
+    resumed after a crash shows a band saying when it restarted, that it resumed, and that the lab
+    host is told until someone acknowledges it here, with the button that does. Pressed, a
+    `restart_acknowledged` row names who, and the band goes. Every sentence of the band and of
+    "Recent at the kiosk" -- the restart and its acknowledgement among them -- is prose (the Task 18
+    review's m1)."""
+    from test_kiosk_restart import _restarted
+
+    cage, service = _opened(tmp_path, [_cage.arrive(5.0, "ab01")])
+    for second in (5.0, 6.0, 10.0):
+        cage.clock.advance(max(0.0, second - cage.clock()))
+        _step(service)
+    again, _ = _restarted(cage)
+    (restarted,) = _rows(cage, "restarted")
+    rig = _Page(launched, cage, again)
+    try:
+        rig.until("document.querySelector('[data-restart]') !== null")
+        band = rig.page.text_content("[data-restart] .prose")
+        assert band.startswith("This kiosk session was restarted at ") and "resumed" in band, band
+        assert "acknowledges it here" in band
+        texts = rig.page.evaluate(PROSE)
+        feed = rig.page.evaluate(FEED)
+        assert any("restart" in text.lower() for text in feed), feed
+        rig.page.click('[data-k="ack-restart"]')
+        rig.until("document.querySelector('[data-restart]') === null")
+        (acknowledged,) = _rows(cage, "restart_acknowledged")
+        assert acknowledged["by"] == {"kind": "box", "name": NAME}
+        assert acknowledged["restarted_at"] == restarted["at"]
+        texts += rig.page.evaluate(PROSE)
+        assert _not_prose(texts) == [], texts
+        feed = rig.page.evaluate(FEED)
+        assert any(text.startswith("Restart acknowledged by ") for text in feed), feed
+    finally:
+        rig.close()
+
+
 def test_the_prose_check_finds_what_it_is_for():
     """The check above, shown each fault it is there to find."""
     assert _not_prose(["The pump faulted -- no trial", "Stopped (OSError: gone).", "the pump.",
@@ -1244,6 +1285,13 @@ def test_no_text_overlaps_or_is_cut_at_1024_1280_1440(tmp_path, launched):
         for second in (5.0, 6.0, 10.0, 20.0, 21.0, 26.0, 27.0, 30.0):
             cage.clock.advance(max(0.0, second - cage.clock()))
             _step(service)
+    # The paused kiosk restarted and not yet acknowledged (the kiosk plan's Task 19): its band and
+    # its button beside the pause's, the most a kiosk's page shows at once.
+    from test_kiosk_restart import _restarted
+
+    cage, service = states[1][1], _restarted(states[1][1])[0]
+    _step(service)
+    states[1] = ("paused", cage, service)
     assert states[1][2].kiosk.paused_for is not None, "the dead pump paused the kiosk"
     assert states[0][2].kiosk.paused_for is None
     open_dir = tmp_path / "open"
@@ -1271,6 +1319,8 @@ def test_no_text_overlaps_or_is_cut_at_1024_1280_1440(tmp_path, launched):
                     rig.until("document.querySelector('#k-lanes') !== null")
                     faulted = rig.page.evaluate("document.body.classList.contains('faulted')")
                     assert faulted == (state == "paused")
+                    restart = rig.page.evaluate("document.querySelector('[data-restart] button') !== null")
+                    assert restart == (state == "paused")
                     # The red border around the whole page while a fault pauses the kiosk, and
                     # none otherwise.
                     border = rig.page.evaluate("""() => { const s = getComputedStyle(document.body, '::after');

@@ -700,6 +700,8 @@ _SERVICE_COMMANDS = (
     # animal's standing assignment proposed and approved.
     _link.Enroll, _link.AssertAnimal, _link.EndAssertion, _link.EditAssignment,
     _link.ApproveAssignment,
+    # A person's acknowledgement of a kiosk's restart (the kiosk plan's Task 19).
+    _link.AcknowledgeRestart,
 )
 #: **Why a lane command is refused with no kiosk open** (the kiosk plan's Task 9): it names one
 #: animal's lane of a kiosk session, and a one-animal session has none.
@@ -1366,6 +1368,8 @@ class Service:
             self._assignment_command(command)
         elif isinstance(command, (_link.Enroll, _link.AssertAnimal, _link.EndAssertion)):
             self._staff_command(command)
+        elif isinstance(command, _link.AcknowledgeRestart):
+            self._acknowledge_restart(command)
         elif self.kiosk is not None and not isinstance(command, (_link.DefineColor, _link.Judge)):
             # **A kiosk takes a command of one animal's run only naming the animal** (the kiosk
             # plan's Call 5), inside a lane command (above): sent bare, it is refused, nothing done.
@@ -2061,6 +2065,25 @@ class Service:
                 identity.end(by)
         except _identity.Refused as why:
             self._refuse(command.KIND, by, f"{why}; nothing was done")
+
+    def _acknowledge_restart(self, command: _link.AcknowledgeRestart) -> None:
+        """**A person acknowledges the open kiosk's restart** (the kiosk plan's Task 19; the field
+        draft §1.4): a `restart_acknowledged` row (`kiosk.Kiosk.acknowledge_restart`), after which
+        `/health` no longer publishes `restarted_at`. Refused, nothing written: with no kiosk open,
+        with no restart waiting, and with a session log that cannot be written."""
+        kiosk, by = self.kiosk, command.by
+        if kiosk is None:
+            self._refuse(command.KIND, by, "no kiosk session is open, so no restart waits to be "
+                                           "acknowledged; nothing was done")
+            return
+        try:
+            kiosk.acknowledge_restart(by)
+        except ValueError as why:
+            self._refuse(command.KIND, by, f"{why}; nothing was done")
+        except OSError as unwritten:
+            self._refuse(command.KIND, by, (
+                f"kiosk session {kiosk.session_id}'s session log could not be written "
+                f"({_kiosk._cause(unwritten)}), so its restart is not acknowledged"))
 
     def _kiosk_warning(self, sentence: str) -> None:
         """A kiosk's warning on the idle feed, as its open's are."""

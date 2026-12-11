@@ -2040,6 +2040,9 @@ NOT_ENTRY_POINTS = {
     "DayFigures.received_credited_ml": "an output, summed from checked charges",
     "DayFigures.earned_ml": "an output, summed from checked charges",
     "DayFigures.floor_ml": "an output, the floor Ledger.floor checked",
+    "DayFigures.pump_raised_ml": "an output, summed from checked charges",
+    "Ledger.pump_raised.dose": "a dose's number, refused unless it names a dose already "
+                               "charged, whose number Ledger.charged checked",
 }
 
 

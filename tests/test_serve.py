@@ -506,8 +506,10 @@ def _served(
     max_streams: int = serve.MAX_EVENT_STREAMS,
     steer=None,
     https_page: bool = False,
+    listing=None,
 ):
-    """The handler on a real loopback socket, with no ZMQ anywhere."""
+    """The handler on a real loopback socket, with no ZMQ anywhere; `listing` a kiosk host's
+    sessions (`--kiosk-root`), none for a rig's."""
     server = ThreadingHTTPServer(
         ("127.0.0.1", 0),
         make_handler(
@@ -520,6 +522,7 @@ def _served(
             max_streams=max_streams,
             steer=steer,
             https_page=https_page,
+            listing=listing,
         ),
     )
     # A short poll, so `shutdown()` returns in a twentieth of a second rather than
@@ -4901,6 +4904,7 @@ def test_a_refused_token_answers_401_with_its_reason_and_dispatches_nothing(tmp_
     {"kind": "enroll", "on": True}, {"kind": "assert_animal", "animal": "ab01"},
     {"kind": "end_assertion"}, {"kind": "edit_assignment", "animal": "ab01", "fields": {"trials": 9}},
     {"kind": "approve_assignment", "animal": "ab01", "acknowledged": []},
+    {"kind": "acknowledge_restart"},
     {"kind": "lane", "animal": "ab01", "command": {"kind": "pause"}},
     {"kind": "reward"}, {"kind": "pause"}])
 def test_a_signed_in_page_sends_a_kiosk_nothing(tmp_path, command):
@@ -7396,5 +7400,9 @@ def test_the_kiosks_own_commands_from_the_page_parse_to_the_wires():
     assert parse_command({"kind": "approve_assignment", "by": "jake", "animal": "ab01",
                           "acknowledged": ["warnings"]}) == \
         _link.ApproveAssignment(animal="ab01", acknowledged=("warnings",), by=by)
+    assert parse_command({"kind": "acknowledge_restart", "by": "jake"}) == \
+        _link.AcknowledgeRestart(by=by)
+    with pytest.raises(BadCommand):
+        parse_command({"kind": "acknowledge_restart", "by": "jake", "animal": "ab01"})
     with pytest.raises(BadCommand):
         parse_command({"kind": "enroll", "by": "jake", "on": True, "animal": "ab01"})

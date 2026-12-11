@@ -15,6 +15,13 @@ already runs, so no new dependency:
   carries `live` and `age` -- how long this process has held the latest frame, `null`
   before any -- which the page's stale timer runs on (Ruling 12, 2026-09-27).
 - `GET /health` -- `health.py`'s body for wl-works, behind a bearer token.
+- `GET /sessions?since=&limit=` (the kiosk plan's Task 19) -- **a kiosk host's sessions**, as
+  wl.works files each animal's water from them (`listing.Listing`), behind the same token, served
+  only by a console given `--kiosk-root`, the folder `wlx taskd` keeps the kiosk's sessions in; a
+  rig's console answers `404`, as before (XC-394). `/health` reads an open kiosk's water from the
+  same reader, so the two never disagree, and **holds `down` for one answer** after a pause that
+  opened and cleared since its last answer, of any kind (the field draft §1.3, row 4; wl.works'
+  answer 4, 2026-12-11).
 
 - `POST /commands` (P4d-2b b2a, spec §5.3) -- one JSON command, validated before
   anything is queued (`parse_command`) and answered *sent*, *not delivered* or *busy*,
@@ -111,6 +118,7 @@ from wl_xcon import actor as actors
 from wl_xcon import demoscreen as _demoscreen
 from wl_xcon import health as _health
 from wl_xcon import link as _link
+from wl_xcon import listing as _listing
 from wl_xcon import pointer as _pointer
 from wl_xcon import web as _web
 from wl_xcon import welfare as _welfare
@@ -241,6 +249,11 @@ class Hub:
         #: The latest drawing's keys, `Drawn.keys` (key `k`'s input at index `k - 1`), which the
         #: page's key list names beside B (demo mode §3.4, §4.3); `()` before any.
         self._drawing_keys: tuple = ()
+        #: **An open kiosk's pauses at the last `/health` answer** (the kiosk plan's Task 19):
+        #: `(session, KioskFrame.pauses)`, or `None` before any; and the lock one answer holds from
+        #: reading it to writing it, so two answers at once hold `down` for one of them alone.
+        self._pauses_answered: tuple[str, int] | None = None
+        self.health_lock = threading.Lock()
 
     def offer(self, frame: _link.Telemetry | _link.Idle) -> None:
         """Keep `frame` as the latest and hand it to every open stream.
@@ -388,6 +401,14 @@ class Hub:
             https_page=https_page,
             streams=None if streams_max is None else (streams, streams_max),
         )
+
+    def pauses_answered(self) -> tuple[str, int] | None:
+        """`(session, pauses)` at the last `/health` answer for an open kiosk, or `None`."""
+        return self._pauses_answered
+
+    def answered_pauses(self, session: str, pauses: int) -> None:
+        """`/health` answered with `pauses` for kiosk `session` (under `health_lock`)."""
+        self._pauses_answered = (session, pauses)
 
     def subscribe(self, *, on_box: bool, limit: int | None = None) -> queue.Queue:
         """A new stream's bounded queue. After `close`, one that is already closed.
@@ -749,7 +770,7 @@ KIOSK_AT_THE_BOX = (
 )
 #: The kiosk's own commands, which only a kiosk takes.
 _KIOSK_ONLY = (_link.ToLane, _link.Enroll, _link.AssertAnimal, _link.EndAssertion,
-               _link.EditAssignment, _link.ApproveAssignment)
+               _link.EditAssignment, _link.ApproveAssignment, _link.AcknowledgeRestart)
 
 SERVICE_SENT = (
     "sent: the rig has it; the page shows what it did -- a session, a pre-flight, a run, "
@@ -851,6 +872,8 @@ _SHAPES = {
     "end_assertion": frozenset(),
     "edit_assignment": frozenset({"animal", "fields"}),
     "approve_assignment": frozenset({"animal", "acknowledged"}),
+    # A person's acknowledgement of a kiosk's restart (the kiosk plan's Task 19).
+    "acknowledge_restart": frozenset(),
 }
 #: **The kinds one change of an `apply_many` may be**, each by the fields its own command takes
 #: (`_SHAPES`), its `kind` among them, and never a `by` or a `cid`: the act's are the command's.
@@ -875,7 +898,7 @@ _WIRE_KINDS = _SERVICE_KINDS | {"clear", "drum", "training", "hand_back", "range
                                 "define_color", "shaping", "apply_many", "withdraw",
                                 # The kiosk page's (the kiosk plan's Task 18; XC-636).
                                 "enroll", "assert_animal", "end_assertion", "edit_assignment",
-                                "approve_assignment"}
+                                "approve_assignment", "acknowledge_restart"}
 
 
 def _finite(value: int | float) -> bool:
@@ -1733,6 +1756,7 @@ def make_handler(
     https_off: str | None = None,
     max_streams: int = MAX_EVENT_STREAMS,
     steer: Callable[[object], tuple[int, dict]] | None = None,
+    listing: "_listing.Listing | None" = None,
 ) -> type[BaseHTTPRequestHandler]:
     """A handler class closing over `hub` and the token, built the way wl-preproc's
     `make_handler` is and for its reason: `BaseHTTPRequestHandler` handles the whole
@@ -1751,6 +1775,10 @@ def make_handler(
     **Demo mode §4.5.** `steer` takes each `POST /gaze` body past the write checks and
     `parse_gaze`, and says what became of it (`Server.steer`); a handler given none answers every
     report *not delivered*.
+
+    **The kiosk plan's Task 19.** `listing` is a kiosk host's sessions (`--kiosk-root`), which
+    `GET /sessions` lists and `/health` reads an open kiosk's water from; `None` on a rig, whose
+    `GET /sessions` stays `404`.
     """
     if not token or not token.isascii():
         raise ValueError(
@@ -1776,6 +1804,7 @@ def make_handler(
         # plain callable it was given.
         _dispatch = None if dispatch is None else staticmethod(dispatch)
         _steer = None if steer is None else staticmethod(steer)
+        _listing = listing
         # No interpreter version in any `Server` header (wl-preproc's Important 5).
         server_version = ""
         sys_version = ""
@@ -2258,6 +2287,13 @@ def make_handler(
                 # A look's swatch (the setting drawings build's Task 9), as a new color's preview:
                 # it writes nothing, so any viewer may ask, and its fields are its query string.
                 self._look_preview()
+            elif path == "/sessions" and self._listing is not None:
+                # A kiosk host's listing (the kiosk plan's Task 19), behind `/health`'s token; on a
+                # rig it is 404, as before.
+                if not self._authorized():
+                    self._send_json(401, _UNAUTHORIZED)
+                    return
+                self._sessions()
             elif "?" in self.path:
                 self._refuse_method()  # only the page and the previews take a query string
             elif path == "/events":
@@ -2382,19 +2418,47 @@ def make_handler(
 
         def _health(self) -> None:
             """`health.response` from one snapshot, the refusal included (Ruling 11,
-            2026-09-27): a console refusing every frame is `degraded`, never `ok`."""
-            latest, view = self._hub.snapshot(
-                on_box=False, stale_after_s=self._stale_after_s, streams_max=self._max_streams
-            )
-            body = _health.response(
-                latest,
-                frame_age_s=view.frame_age_s,
-                stale_after_s=view.stale_after_s,
-                rejected=view.rejected,
-                endpoint=view.endpoint,
-                streams=view.streams,
-            )
+            2026-09-27): a console refusing every frame is `degraded`, never `ok`.
+
+            **An open kiosk** (the kiosk plan's Task 19): its session's entry read from the
+            listing's reader, and the pauses its last answer saw, so a pause that opened and
+            cleared since is `down` for this one answer; then this answer's count is kept."""
+            hub = self._hub
+            with hub.health_lock:
+                latest, view = hub.snapshot(
+                    on_box=False, stale_after_s=self._stale_after_s, streams_max=self._max_streams
+                )
+                k = _health.kiosk_open(latest)
+                kiosk = None
+                if k is not None:
+                    answered = hub.pauses_answered()
+                    kiosk = _health.Kiosk(
+                        entry=None if self._listing is None else self._listing.entry(k.session_id),
+                        reads_water=self._listing is not None,
+                        pauses_answered=None if answered is None else answered[1],
+                        answered_session=None if answered is None else answered[0])
+                body = _health.response(
+                    latest,
+                    frame_age_s=view.frame_age_s,
+                    stale_after_s=view.stale_after_s,
+                    rejected=view.rejected,
+                    endpoint=view.endpoint,
+                    streams=view.streams,
+                    **({} if kiosk is None else {"kiosk": kiosk}),
+                )
+                if k is not None:
+                    hub.answered_pauses(k.session_id, k.pauses)
             self._send_json(200, body)
+
+        def _sessions(self) -> None:
+            """**`GET /sessions?since=&limit=`** (the kiosk plan's Task 19; the field draft §2.1):
+            the listing's page, or a `422` naming what is wrong with the query."""
+            try:
+                since, limit = _listing.query(self.path.partition("?")[2])
+            except _listing.BadQuery as bad:
+                self._send_json(422, {"error": "unprocessable query", "said": str(bad)})
+                return
+            self._send_json(200, self._listing.page(since, limit))
 
         def _events(self) -> None:
             """One browser's stream (spec §4.3): a full render on connect, then an
@@ -2616,6 +2680,7 @@ class Server:
         https_off: str | None = None,
         gaze: str | None = None,
         steady: Callable[[], float] = _welfare.steady_seconds,
+        kiosk_root: Path | None = None,
     ) -> None:
         if (https is None) != (tls is None) or (https is None) != (remote is None):
             raise ValueError(
@@ -2625,6 +2690,8 @@ class Server:
         if https is not None and https_off is not None:
             raise ValueError("an https page cannot be both given and off")
         self.hub = Hub(endpoint=sub, marks=mark is not None, gaze=gaze is not None)
+        #: **A kiosk host's sessions** (`--kiosk-root`; the kiosk plan's Task 19), or `None`.
+        self.listing = None if kiosk_root is None else _listing.Listing(kiosk_root)
         self._sub = sub
         # `req` is not kept on `self`: nothing reads it after this constructor --
         # the command thread's `Outbox` closes over it directly (fix round 1,
@@ -2713,6 +2780,7 @@ class Server:
                 https_page=https is not None,
                 https_off=https_off,
                 steer=self.steer,
+                listing=self.listing,
             ),
         )
         page_http = None
@@ -2723,7 +2791,7 @@ class Server:
                     make_handler(
                         self.hub, token=token, stale_after_s=stale_after_s,
                         keepalive_s=keepalive_s, dispatch=self.dispatch, remote=remote,
-                        steer=self.steer,
+                        steer=self.steer, listing=self.listing,
                     ),
                     tls,
                 )
@@ -2814,6 +2882,7 @@ class Server:
                 _link.EndAssertion,
                 _link.EditAssignment,
                 _link.ApproveAssignment,
+                _link.AcknowledgeRestart,
             ),
         ):
             return self._commands.submit(_delivered(request, SERVICE_SENT))
@@ -3297,6 +3366,7 @@ def run(args) -> int:
             allow_hosts=tuple(args.allow_host),
             https_off=https_off,
             gaze=gaze,
+            kiosk_root=getattr(args, "kiosk_root", None),
             **listener,
         )
     except OSError as exc:

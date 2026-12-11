@@ -182,6 +182,9 @@ RETURNS: dict[str, str] = {
     # The kiosk plan's Task 7: the kiosk session (`Kiosk`, `Settings`, `SessionLog`, `lab_day`). Its
     # tests run the simulated cage in tmp_path; nothing outside the process.
     "kiosk": "None",
+    # The kiosk plan's Task 19: what a kiosk host lists for wl.works (`Listing`, `query`). Its
+    # tests run the simulated cage in tmp_path and a loopback `wlx serve`; nothing outside.
+    "listing": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,
