@@ -87,7 +87,9 @@ and a rig's `GET /sessions` stays `404`.
   `paused_since`, `resumes_at` and `restarted_at`; instants are in `Europe/Brussels` with their offset, whatever
   the host's zone. `water:<id>:<lab day>` and `unattributed` are for display only. The verdict is `down` while the
   kiosk is quiet, held after a restart, paused, or was paused and resumed since the previous answer (for that one
-  answer), when its session log cannot be written, or when a fault stopped a lane; `degraded` for a refused frame,
+  answer, the first answer for a session included), when its session log cannot be written, when a fault stopped
+  a lane, or when this `wlx serve` cannot read the kiosk's water (started without `--kiosk-root`, or given a folder
+  with no log of the open session: `state` says which, and `subjects` is not sent); `degraded` for a refused frame,
   a restart no person has acknowledged at the console, or an animal's own file behind. With no kiosk open, `state`
   is `idle · no kiosk session open` and the verdict `ok`.
 - **`GET /sessions?since=&limit=`** is served, behind the `/health` token: wl-xpreproc's `{"cursor", "sessions"}`

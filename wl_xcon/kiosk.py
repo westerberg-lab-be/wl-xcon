@@ -840,6 +840,17 @@ class _Charged:
 #: A dose `Kiosk._owed` no longer holds: no earner, no drinker bound.
 _NO_OWED = (None, None)
 
+
+def _dose_count(value: Any) -> Any:
+    """**A count of doses as the records write it: a whole number as an `int`** (the Task 19
+    review, I1). A reward the console set arrives as a float (`link._setting` gives `float(value)`),
+    and its lane's ceiling keeps it so, here and after a restart, which reads the recorded value
+    back; the listing types `doses` as an integer, and wl.works files it so. Anything else is
+    written as it came, for the reader to refuse."""
+    if isinstance(value, float) and math.isfinite(value) and value.is_integer():
+        return int(value)
+    return value
+
 #: **The `charged` rows one trial keeps before its end** (`_Charges`), made with the kiosk; a trial
 #: paying more than this keeps the rest too, its slot made in the frame. An engineering default,
 #: unmeasured: a trial pays once, or a few times at most.
@@ -1082,7 +1093,8 @@ class _LogMemory:
 
     __slots__ = ("written", "counts", "opened", "recent", "faces", "unattributed", "shared",
                  "last_seen", "seen_since", "said", "several", "asserted", "frames", "frame_bytes",
-                 "files_at", "behind", "here", "broken", "restarted_at", "pauses")
+                 "files_at", "behind", "here", "broken", "restarted_at", "pauses", "last_pause",
+                 "last_resumed_at")
 
     def __init__(self) -> None:
         limit = _link.KIOSK_LIST_LIMIT
@@ -1124,6 +1136,12 @@ class _LogMemory:
         #: `/health` stays `down` for one answer after a pause opened since its last (the field
         #: draft §1.3, row 4).
         self.pauses = 0
+        #: **The newest pause's sentence, and the instant the kiosk resumed from it** (`None`
+        #: while open): the `fault` and `fault_cleared` rows with `pauses` true, never an animal's
+        #: file fault, which pauses nothing -- what `/health` names when a pause opened and cleared
+        #: between two answers (the Task 19 review, m6).
+        self.last_pause: str | None = None
+        self.last_resumed_at: float | None = None
 
     def taken(self, row: dict) -> None:
         """`take`, **contained** (the Task 18 review, M10): the page's bookkeeping runs in the
@@ -1145,6 +1163,10 @@ class _LogMemory:
             self.opened = row
         if kind == "fault" and row.get("pauses") is True:
             self.pauses += 1
+            self.last_pause, self.last_resumed_at = str(row.get("why") or ""), None
+        elif kind == "fault_cleared" and row.get("pauses") is True \
+                and isinstance(at, (int, float)) and not isinstance(at, bool):
+            self.last_resumed_at = float(at)
         if kind in _RECENT_ROWS:
             self.recent.append(row)
         if kind == "seen":
@@ -1359,7 +1381,8 @@ class Kiosk:
         self._fault_entries: dict[str, dict] = {}
         #: **The doses the pump raised on**, charged and recorded but not given: each one's
         #: `charged` row says so (`pump_raised`; the Task 16 review, M2), so a reconciliation can
-        #: tell them from water given.
+        #: tell them from water given; kept for the session, and read back at a restart, so staff
+        #: are never told one was given (the Task 19 review, m1). Rare: one per pump fault.
         self._undelivered: set[int] = set()
         self._faulting = _Faults(self)
         self._paused: dict[str, str] = {}
@@ -2691,7 +2714,8 @@ class Kiosk:
                 self._charges.keep(dose, None, doses, ml, at, drinker)
                 # Who pressed it, its cap and who was seen, kept too (the Task 15 re-review, N1).
                 self._rows_owed.append(("manual_reward", at, {
-                    "by": _actor_map(by), "dose": dose, "doses": doses, "ml": ml, "cap": cap,
+                    "by": _actor_map(by), "dose": dose, "doses": _dose_count(doses), "ml": ml,
+                    "cap": cap,
                     "cap_of": cap_of, "seen": seen, "event_code": code}))
                 try:
                     self._charges.flush(self)
@@ -2705,8 +2729,8 @@ class Kiosk:
         # whose next boundary that cannot write it stops trials as any failed log write does.
         self._charges.keep(dose, None, doses, ml, at, drinker)
         self._rows_owed.append(("manual_reward", at, {
-            "by": _actor_map(by), "dose": dose, "doses": doses, "ml": ml, "cap": cap,
-            "cap_of": cap_of, "seen": seen, "event_code": code}))
+            "by": _actor_map(by), "dose": dose, "doses": _dose_count(doses), "ml": ml,
+            "cap": cap, "cap_of": cap_of, "seen": seen, "event_code": code}))
         try:
             self._charges.flush(self)
             self._flush_numbered()
@@ -2771,8 +2795,10 @@ class Kiosk:
             self._attributed_row(attribution, None)
             if attribution.basis == UNATTRIBUTED:
                 self._warn(f"dose {dose}, a manual reward in kiosk session {self.session_id}, was "
-                           f"seen drunk by no animal: it was given and is recorded unattributed, in "
-                           f"no animal's figures, for staff to assign")
+                           f"seen drunk by no animal: it is recorded unattributed, in no animal's "
+                           f"figures, for staff to assign"
+                           + (", and the pump raised on it, so it is not known to "
+                              "have been given" if dose in self._undelivered else ""))
 
     def _charged(self, dose: int, binding: Binding | None, doses: float, ml: float,
                  at: float, drinker: tuple | None) -> None:
@@ -2786,7 +2812,9 @@ class Kiosk:
 
         **And in its earner's own record** (`doses.jsonl`, `record.DOSE_ROWS`; the plan's Task 15),
         the same row, kept for the boundary's `_flush_doses`; a manual reward, which nobody earned,
-        is in no animal's. Its mL count toward its lab day's commanded total (`reconciliation`)."""
+        is in no animal's. Its mL count toward its lab day's commanded total (`reconciliation`).
+        Its count of doses is written whole (`_dose_count`)."""
+        doses = _dose_count(doses)
         day = lab_day(at)
         fields = {
             "dose": dose, "earned_by": None if binding is None else binding.animal,
@@ -2802,7 +2830,6 @@ class Kiosk:
             # take as given (the Task 16 review, M2).
             fields["pump_raised"] = True
         self.log.row("charged", at, **fields)
-        self._undelivered.discard(dose)
         self._dose_info[dose] = (ml, doses, day)
         self._commanded[day] = self._commanded.get(day, 0.0) + ml
         if binding is not None:
@@ -2937,7 +2964,7 @@ class Kiosk:
                 expected.append((row["earned_by"], "charged", row))
             elif kind == "attributed":
                 charge = charges.get(row.get("dose"), {})
-                filled = {"ml": charge.get("ml"), "doses": charge.get("doses"),
+                filled = {"ml": charge.get("ml"), "doses": _dose_count(charge.get("doses")),
                           "lab_day": charge.get("lab_day"), **row}
                 for animal in dict.fromkeys((row.get("earned_by"), row.get("received_by"))):
                     if animal is not None:
@@ -3418,6 +3445,7 @@ class Kiosk:
             if row.get("pump_raised") is True:
                 # Never received water (the PI, 2026-12-11, asked in the UI: "Don't count it").
                 ledger.pump_raised(dose)
+                self._undelivered.add(dose)
             if row["earned_by"] is not None:
                 earned = self._earned_before.get(row["earned_by"], 0.0)
                 self._earned_before[row["earned_by"]] = earned + row["ml"]
@@ -3425,7 +3453,7 @@ class Kiosk:
             # Its lab day's commanded total (`reconciliation`), and what its attribution carries.
             day = row.get("lab_day") or lab_day(row["at"])
             self._commanded[day] = self._commanded.get(day, 0.0) + row["ml"]
-            self._dose_info[dose] = (row["ml"], row["doses"], day)
+            self._dose_info[dose] = (row["ml"], _dose_count(row["doses"]), day)
         for row in attributions:
             ledger.attributed(_welfare.Attribution(
                 row["dose"], row["earned_by"], row["received_by"], row["basis"],
@@ -3477,8 +3505,10 @@ class Kiosk:
             self._attributed_row(attribution, RESTART)
             if attribution.basis == UNATTRIBUTED:
                 self._warn(f"dose {dose}, a manual reward in kiosk session {self.session_id}, was "
-                           f"given before the restart and seen drunk by no animal: it is recorded "
-                           f"unattributed, in no animal's figures, for staff to assign")
+                           f"charged before the restart and seen drunk by no animal: it is recorded "
+                           f"unattributed, in no animal's figures, for staff to assign"
+                           + (", and the pump raised on it, so it is not known to have been "
+                              "given" if dose in self._undelivered else ""))
         # Each animal's dose rows, the mended and the restart's own, written now (`_flush_doses`).
         self._flush_doses()
         if self.held is not None:
@@ -3740,6 +3770,8 @@ class Kiosk:
             restarted_at=memory.restarted_at,
             pauses=memory.pauses,
             log_refused=self.log.refused,
+            last_pause=memory.last_pause,
+            last_resumed_at=memory.last_resumed_at,
         )
 
     def _lane_row(self, animal: str, today: str, here: str | None) -> _link.LaneRow:
@@ -3983,6 +4015,7 @@ class Kiosk:
             faces=_link.Faces(0, 0, 0, 0, 0, 0), recent=(), unattributed=(), shared=(),
             behind=(), warnings=(), assignments=(), trials_today=0, water_today_ml=0.0,
             restarted_at=self.log.memory.restarted_at, pauses=self.log.memory.pauses,
+            last_pause=self.log.memory.last_pause, last_resumed_at=self.log.memory.last_resumed_at,
             log_refused=self.log.refused)
 
 

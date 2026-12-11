@@ -177,16 +177,22 @@ def _lab_zone() -> tzinfo:
 class Kiosk:
     """**What `/health` reads of a kiosk beside its frame** (the kiosk plan's Task 19), handed in by
     `wlx serve`: the open session's listing entry (`listing.Listing.entry`), or `None` where none
-    could be read; whether this console reads the kiosk's water at all (`--kiosk-root`); and the
-    count of pauses the session log held at the last `/health` answer (`KioskFrame.pauses`), or
-    `None` before any, so a pause that opened and cleared between two answers is `down` once (the
-    field draft §1.3, row 4)."""
+    could be read; whether this console reads the kiosk's water at all (`--kiosk-root`), and the
+    folder it reads it from; and **the count of pauses to compare with** (`KioskFrame.pauses`), so
+    a pause that opened and cleared between two answers is `down` once (the field draft §1.3, row
+    4): the count at the last `/health` answer for this session, or, before any, the count in the
+    first frame of it this console received (the Task 19 review, I2) -- 0 for a session that
+    opened while it ran, so a pause before the session's first answer is `down` too."""
 
     entry: dict | None = None
     reads_water: bool = True
+    root: str | None = None
     pauses_answered: int | None = None
     #: The session that last count was answered for: another session's count is no baseline.
     answered_session: str | None = None
+    #: The count in the first frame of a kiosk session this console received, and its session.
+    pauses_first_seen: int | None = None
+    first_seen_session: str | None = None
 
 
 def kiosk_open(frame: Telemetry | Idle | None):
@@ -201,21 +207,46 @@ def _lanes_open(k) -> int:
 
 
 def _flapped(k, seen: Kiosk | None) -> bool:
-    """Row 4: a pause opened since the previous answer, for the same session, and cleared."""
-    return (seen is not None and seen.pauses_answered is not None
-            and seen.answered_session == k.session_id and k.pauses > seen.pauses_answered)
+    """Row 4: a pause opened since the previous answer for this session -- or, before any, since
+    the first frame of it this console received -- and cleared."""
+    if seen is None:
+        return False
+    if seen.answered_session == k.session_id and seen.pauses_answered is not None:
+        baseline = seen.pauses_answered
+    elif seen.first_seen_session == k.session_id and seen.pauses_first_seen is not None:
+        baseline = seen.pauses_first_seen
+    else:
+        return False
+    return k.pauses > baseline
 
 
 def _flap_text(k) -> str:
-    """What stopped, when, and that it resumed: the newest pause and its clearing on the page's
-    recent list, or, pushed out of it, that one opened and cleared."""
-    fault = next((ev for ev in k.recent if ev.kind == "fault"), None)
-    cleared = next((ev for ev in k.recent if ev.kind == "cleared"), None)
-    if fault is None:
-        return ("a pause opened and cleared since the last answer; the kiosk has resumed")
-    when = iso_local(cleared.at, _lab_zone()) if cleared is not None else None
-    return (f"{fault.said} · the kiosk resumed" + (f" at {when}" if when else "")
+    """What stopped, when, and that it resumed: the session log's newest pause and the instant the
+    kiosk resumed from it (`KioskFrame.last_pause`, `last_resumed_at`; never an animal's file fault,
+    which pauses nothing: the Task 19 review, m6)."""
+    if k.last_pause is None:
+        return "a pause opened and cleared since the last answer; the kiosk has resumed"
+    when = None if k.last_resumed_at is None else iso_local(k.last_resumed_at, _lab_zone())
+    return (f"{k.last_pause} · the kiosk resumed" + (f" at {when}" if when else "")
             + "; it paused and resumed since the last answer")
+
+
+def _water_unread(k, seen: Kiosk | None) -> str | None:
+    """**Why wl.works cannot be told this kiosk's water**, or `None` when it can (the Task 19
+    review, I3): `wlx serve` started without `--kiosk-root`, or given a folder that holds no log
+    for the open session. Nothing about the kiosk's animals is wrong; but every animal working
+    there would be filed as not watered, so it is `down`, never a quiet `ok`. Not asked where no
+    console's reading was handed in (`seen` `None`: the console page's own preview)."""
+    if seen is None:
+        return None
+    if not seen.reads_water:
+        return (f"the kiosk's water is not read: this console was started without --kiosk-root, "
+                f"so wl.works is told no animal's water from kiosk session {k.session_id}")
+    if seen.entry is None:
+        where = f" {seen.root}" if seen.root else ""
+        return (f"the kiosk's water is not read: this console's --kiosk-root{where} holds no log "
+                f"of kiosk session {k.session_id}, so wl.works is told no animal's water from it")
+    return None
 
 
 def _kiosk_verdict(
@@ -224,8 +255,9 @@ def _kiosk_verdict(
 ) -> tuple[str, str]:
     """**A kiosk's verdict and its `state`, first match wins** (the field draft §1.3; wl.works'
     answers of 2026-12-11): quiet for `stale_after_s` while a kiosk is open, held after a restart, a
-    pause open, a pause opened and cleared since the last answer, its session log unwritable, or a
-    lane a fault stopped: `down`. A refused frame, a restart no person has acknowledged (it resumed:
+    pause open, a pause opened and cleared since the last answer, its session log unwritable, a
+    lane a fault stopped, or its water unread for want of `--kiosk-root` (wl-xcon's own row, after
+    the draft's sixth; the Task 19 review, I3): `down`. A refused frame, a restart no person has acknowledged (it resumed:
     wl.works' answer 3), or an animal's own file behind: `degraded`. Otherwise `ok`. A missing
     reconciliation figure is never any of them (§2.5)."""
     running = f"running · {_lanes_open(k)} lane{'' if _lanes_open(k) == 1 else 's'} open"
@@ -245,6 +277,9 @@ def _kiosk_verdict(
         return "down", " · ".join(
             f"{lane.animal} can no longer earn water at the kiosk: a fault stopped its lane"
             + (f" ({lane.said})" if lane.said else "") for lane in faulted)
+    unread = _water_unread(k, seen)
+    if unread is not None:
+        return "down", unread
     if rejected:
         return "degraded", running
     if k.restarted_at is not None:
@@ -275,9 +310,11 @@ def _kiosk_rows(k, state: str, rejected: str | None,
     rows += [(key, label, value) for key, label, value in
              (("cage", "Cage", k.cage), ("group", "Group", k.group)) if value]
     entry = None if seen is None else seen.entry
-    if seen is not None and not seen.reads_water:
-        rows.append(("water", "Water", "not read: this console was started without "
-                                       "--kiosk-root, so it cannot read the kiosk's water"))
+    unread = _water_unread(k, seen)
+    if unread is not None:
+        # **No `subjects`**, which only the listing can name: the verdict is `down` and this says
+        # why, whatever else its `state` says first (the Task 19 review, I3).
+        rows.append(("water", "Water", unread))
     elif entry is not None:
         open_days = [found for found in entry["subjects"] if not found["day_closed"]]
         rows.append(("subjects", "Animals", " · ".join(

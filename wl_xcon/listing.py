@@ -17,11 +17,13 @@ written again is the same row, read once.
 `docs/ops/lab-host-protocol.md`, "landed-session listing"), one entry per kiosk session with a flat
 `subjects` list, one per (animal, lab day), and a `days` list, one per lab day (`entry`). **A session
 is listed again whenever any figure in it changes**, found at the request that reads it. The cursor
-is this process's own counter, which starts at the wall's whole seconds when `wlx serve` starts, so a
-cursor an earlier process gave is below every one this one gives and the whole host is listed again
-(the field draft §2.1: "if the host cannot honor a `since` ... it lists every session"); a `since`
-above the counter (a clock set back between two processes) is honored by listing every session
-again, numbered past it. Housekeeping, not a measurement: nothing here is timed.
+is this process's own counter, from the wall's whole seconds when `wlx serve` starts. **A `since`
+this process did not give lists every session again** (the field draft §2.1: "if the host cannot
+honor a `since` ... it lists every session"), numbered past it: an earlier process's cursor may
+number the same changes lower than this one does, as when `wlx serve` restarts within seconds of
+the last (the Task 19 review, m2), so it is never compared, only recognized. A session's entry is
+made again only when its log or a lane's start rows changed. Housekeeping, not a measurement:
+nothing here is timed.
 
 **Not measured, never a fault** (the field draft §2.5): no row carries the sync box's delivered
 line (XC-384) or the reservoir's readings (XC-389), so every day lists them `null`, its `verdict`
@@ -41,6 +43,7 @@ import json
 import math
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
 from pathlib import Path
 
@@ -79,6 +82,17 @@ def _finite(value: object) -> bool:
 
 def _whole(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _count(value: object) -> int:
+    """**A `charged` row's count of doses, as an `int`**: a whole number, or a float with a whole
+    value -- a reward the console set is a float (`link._setting`), and a log written before the
+    Task 19 review (I1) holds it so -- and 0 for anything else."""
+    if _whole(value):
+        return value
+    if _finite(value) and float(value).is_integer():
+        return int(value)
+    return 0
 
 
 def _actor(by: object) -> dict | None:
@@ -124,6 +138,8 @@ class _Session:
         self.attributions: dict[int, dict] = {}
         self.animals: set[str] = set()
         self.carried: list[dict] = []
+        #: The entry last made, and what it was made from (`entry`).
+        self.made: tuple[tuple, dict] | None = None
 
     def read(self) -> None:
         """The rows written since the last read, each complete line once; a file shorter than what
@@ -221,6 +237,13 @@ class _Session:
         opened = self.opened
         if opened is None or self.demo or not _finite(opened.get("at")):
             return None
+        # **Made again only when what it is made from changed** (the Task 19 review, m3): the log's
+        # bytes read and each lane's start rows, so a session that has not changed -- every ended
+        # one -- costs a page a `stat` per file, not a pass over every row it holds.
+        starts = {animal: self._starts(animal) for animal in sorted(self.animals)}
+        made_of = (self.offset, tuple(self.starts[animal].stamp for animal in starts))
+        if self.made is not None and self.made[0] == made_of:
+            return self.made[1]
         charges, attributions = self.charges, self.attributions
         days = {row["lab_day"] for row in charges.values()} | set(self.entered)
         days.add(lab_day(float(opened["at"])))
@@ -251,7 +274,7 @@ class _Session:
         for dose in sorted(charges):
             charge = charges[dose]
             day, ml, at = charge["lab_day"], float(charge["ml"]), float(charge["at"])
-            doses = charge.get("doses") if _whole(charge.get("doses")) else 0
+            doses = _count(charge.get("doses"))
             raised = charge.get("pump_raised") is True
             figure = commanded.setdefault(day, [0.0, 0, 0.0])
             figure[0] += ml
@@ -293,8 +316,8 @@ class _Session:
                     held["asserted"].append(who)
             when = float(attribution["at"])
             mark[3] = when if mark[3] is None else max(mark[3], when)
-        for animal in sorted(self.animals):
-            for day, (first, last) in self._starts(animal).items():
+        for animal, found in starts.items():
+            for day, (first, last) in found.items():
                 held = subject(animal, day)
                 held["activity"] += [first, last]
                 days.add(day)
@@ -316,7 +339,7 @@ class _Session:
                 "day_closed": closed(day),
                 "pending_rewards": pending.get(day, 0),
             })
-        return {
+        made = {
             "session": self.session_id,
             "kind": KIND,
             "cage": str(opened.get("cage") or ""),
@@ -343,6 +366,8 @@ class _Session:
                 "pending_rewards": pending.get(day, 0),
             } for day in sorted(days)],
         }
+        self.made = (made_of, made)
+        return made
 
 
 class BadQuery(ValueError):
@@ -373,6 +398,11 @@ def query(text: str) -> tuple[int | None, int | None]:
     return since, limit
 
 
+#: **The cursors a listing holds as its own** (`Listing.page`): wl.works sends back the last it
+#: was given, so a few are plenty; one forgotten costs a full listing, never a skipped session.
+ISSUED_KEPT = 64
+
+
 class Listing:
     """**A kiosk host's sessions, as `GET /sessions` lists them** (`page`), and one session's entry
     as `/health` reads it (`entry`), from one reader per session (`_Session`). Thread-safe: `wlx
@@ -384,8 +414,13 @@ class Listing:
         self._sessions: dict[str, _Session] = {}
         #: Each session's entry as last listed, and the cursor value it was listed at.
         self._listed: dict[str, tuple[int, dict]] = {}
-        #: **The cursor**: this process's counter, from the wall's whole seconds at its start.
+        #: **The cursor**: this process's counter, from the wall's whole seconds at its start, so a
+        #: cursor is mostly above an earlier process's; but never trusted to be (`page`).
         self._seq = int(wall())
+        #: **The cursors this process gave**, the newest `ISSUED_KEPT`: a `since` among them is
+        #: one it can honor. Any other -- an earlier process's, or one too old to be held --
+        #: lists every session again (the field draft §2.1; the Task 19 review, m2).
+        self._issued: deque[int] = deque(maxlen=ISSUED_KEPT)
 
     def _found(self) -> list[str]:
         try:
@@ -421,12 +456,15 @@ class Listing:
         """**`GET /sessions?since=&limit=`'s body** (the field draft §2.1): every session whose entry
         changed after `since` (all of them without it), ordered by their latest change, at most
         `limit`; `cursor` the latest `change_seq` on the page, or `since` (0 without it) when it is
-        empty. A `since` past this process's counter -- a cursor it never gave -- lists every
-        session again, numbered past it, so the cursor only increases."""
+        empty. **A `since` this process did not give** -- an earlier process's, which may number
+        the same changes lower than this one does (a restart within seconds of the last), or one
+        given too long ago to be held -- lists every session again, numbered past both it and
+        this process's counter, so no changed session is skipped and the cursor only increases
+        (the Task 19 review, m2)."""
         with self._lock:
             entries = [found for found in map(self._refresh, self._found()) if found is not None]
-            if since is not None and since > self._seq:
-                self._seq = since
+            if since is not None and since not in self._issued:
+                self._seq = max(self._seq, since)
                 renumbered = []
                 for found in entries:
                     self._seq += 1
@@ -439,6 +477,8 @@ class Listing:
             if limit is not None:
                 listed = listed[:limit]
             cursor = listed[-1]["change_seq"] if listed else after
+            if cursor not in self._issued:
+                self._issued.append(cursor)
             return {"cursor": cursor, "sessions": listed}
 
 

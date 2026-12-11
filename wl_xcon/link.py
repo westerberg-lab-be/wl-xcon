@@ -348,8 +348,9 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: and swaps, its pause, its files behind, its assignments), and `Idle.kiosk_host`, whether this
 #: service can open a kiosk at all. Nothing else changed meaning. A reader of 28 refuses 29 and 29
 #: refuses 28, by name, for all three shapes. **The plan's Task 19 adds to 29 before it is released**
-#: (unmerged, as build E added to 25): `KioskFrame.restarted_at`, `pauses` and `log_refused`, what
-#: `/health` reads, and `LaneRow.faulted` and `pump_raised_ml`.
+#: (unmerged, as build E added to 25): `KioskFrame.restarted_at`, `pauses`, `log_refused`,
+#: `last_pause` and `last_resumed_at`, what `/health` reads, and `LaneRow.faulted` and
+#: `pump_raised_ml`.
 SCHEMA = 29
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
@@ -1466,10 +1467,15 @@ class KioskFrame:
     #: (`restart_acknowledged` rows; read from the log, so a process restarted again holds it);
     #: how many pauses the session log holds (`fault` rows with `pauses` true), so a pause that
     #: opened and cleared between two polls is still `down` once; and why the session log refused
-    #: its last write, with its path, or `None` -- trials stop while it does.
+    #: its last write, with its path, or `None` -- trials stop while it does. And the newest
+    #: pause's sentence and the instant the kiosk resumed from it (`None` while it is open), which
+    #: `/health` names for a pause that opened and cleared between two answers (the Task 19
+    #: review, m6).
     restarted_at: float | None = None
     pauses: int = 0
     log_refused: str | None = None
+    last_pause: str | None = None
+    last_resumed_at: float | None = None
 
 
 #: **Each kiosk page class's fields by kind** (`_kiosk_out`, `_kiosk_in`): a word, a number, a
@@ -1520,7 +1526,8 @@ def _kiosk_kinds() -> dict:
                          "shared": (KioskEvent,), "behind": (BehindRow,),
                          "warnings": (KioskWarning,), "assignments": (AssignmentRow,),
                          "trials_today": "int", "water_today_ml": "num",
-                         "restarted_at": "num?", "pauses": "int", "log_refused": "str?"},
+                         "restarted_at": "num?", "pauses": "int", "log_refused": "str?",
+                         "last_pause": "str?", "last_resumed_at": "num?"},
         })
     return _KIOSK_KINDS
 

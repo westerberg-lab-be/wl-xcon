@@ -643,6 +643,31 @@ def test_a_manual_press_keeps_its_charged_row_whatever_fails(tmp_path, fault):
     assert again.kiosk.reconciliation(day).commanded == pytest.approx(3 * ML)
 
 
+@pytest.mark.parametrize("fault", ["pump", None, "pump, then a restart"])
+def test_a_manual_press_nobody_drank_is_said_given_only_if_the_pump_did_not_raise(tmp_path, fault):
+    """A manual press nobody is seen drinking is unattributed, and staff are warned to assign it.
+    Given, the warning says nothing of the pump; the pump raised on it, the warning says it is not
+    known to have been given -- never that it was (the Task 19 review, m1) -- and so it does when a
+    restart came between the press and the kiosk's end, which attributes it."""
+    cage, service = _kiosk(tmp_path, {1: None} if fault != "pump, then a restart" else {})
+    _lanes(service, cage, *ANIMALS)
+    if fault is not None:
+        _jam(cage)
+        with pytest.raises(Jammed):
+            service.kiosk.manual_reward(BY)
+    else:
+        assert service.kiosk.manual_reward(BY) == pytest.approx(3 * ML)
+    _boundary(service)
+    if fault == "pump, then a restart":
+        assert service.kiosk.ledger.pending() == (1,)
+        service, _ = _restarted(cage)
+        service.kiosk.end(BY)
+
+    (said,) = _warnings(service, "seen drunk by no animal")
+    assert "recorded unattributed" in said and "was given" not in said
+    assert ("not known to have been given" in said) is (fault is not None)
+
+
 # --- an animal's own record that cannot be written (the PI, 2026-12-09) -----------------------------
 
 

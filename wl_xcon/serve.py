@@ -254,6 +254,11 @@ class Hub:
         #: reading it to writing it, so two answers at once hold `down` for one of them alone.
         self._pauses_answered: tuple[str, int] | None = None
         self.health_lock = threading.Lock()
+        #: **The pauses in the first frame of the open kiosk session this console received**,
+        #: `(session, KioskFrame.pauses)`: before `/health` has answered for a session, the count
+        #: its first answer compares with, so a pause that opened and cleared before that answer is
+        #: `down` too (the Task 19 review, I2). 0 for a session opened while this console ran.
+        self._pauses_first_seen: tuple[str, int] | None = None
 
     def offer(self, frame: _link.Telemetry | _link.Idle) -> None:
         """Keep `frame` as the latest and hand it to every open stream.
@@ -285,6 +290,10 @@ class Hub:
                     self._points.popleft()
                 self._newest = (now, frame.trial_index)
             self._frame, self._received, self._rejected = frame, now, None
+            kiosk = frame.kiosk_frame if isinstance(frame, _link.Idle) else None
+            if kiosk is not None and (self._pauses_first_seen is None
+                                      or self._pauses_first_seen[0] != kiosk.session_id):
+                self._pauses_first_seen = (kiosk.session_id, kiosk.pauses)
             subscribers = list(self._subscribers)
         for subscriber in subscribers:
             _put_dropping_oldest(subscriber, frame)
@@ -405,6 +414,11 @@ class Hub:
     def pauses_answered(self) -> tuple[str, int] | None:
         """`(session, pauses)` at the last `/health` answer for an open kiosk, or `None`."""
         return self._pauses_answered
+
+    def pauses_first_seen(self) -> tuple[str, int] | None:
+        """`(session, pauses)` in the first frame of the latest kiosk session received, or `None`."""
+        with self._lock:
+            return self._pauses_first_seen
 
     def answered_pauses(self, session: str, pauses: int) -> None:
         """`/health` answered with `pauses` for kiosk `session` (under `health_lock`)."""
@@ -2421,8 +2435,11 @@ def make_handler(
             2026-09-27): a console refusing every frame is `degraded`, never `ok`.
 
             **An open kiosk** (the kiosk plan's Task 19): its session's entry read from the
-            listing's reader, and the pauses its last answer saw, so a pause that opened and
-            cleared since is `down` for this one answer; then this answer's count is kept."""
+            listing's reader, and the pauses its last answer saw (or, before any, its first frame
+            received), so a pause that opened and cleared since is `down` for this one answer;
+            then, **once the answer is sent**, this answer's count is kept: an answer that could
+            not be sent spends no `down` (the Task 19 review, m3). The lock is held through the
+            send, which the request's timeout bounds (`REQUEST_TIMEOUT_S`)."""
             hub = self._hub
             with hub.health_lock:
                 latest, view = hub.snapshot(
@@ -2432,11 +2449,15 @@ def make_handler(
                 kiosk = None
                 if k is not None:
                     answered = hub.pauses_answered()
+                    first = hub.pauses_first_seen()
                     kiosk = _health.Kiosk(
                         entry=None if self._listing is None else self._listing.entry(k.session_id),
                         reads_water=self._listing is not None,
+                        root=None if self._listing is None else str(self._listing.root),
                         pauses_answered=None if answered is None else answered[1],
-                        answered_session=None if answered is None else answered[0])
+                        answered_session=None if answered is None else answered[0],
+                        pauses_first_seen=None if first is None else first[1],
+                        first_seen_session=None if first is None else first[0])
                 body = _health.response(
                     latest,
                     frame_age_s=view.frame_age_s,
@@ -2446,9 +2467,9 @@ def make_handler(
                     streams=view.streams,
                     **({} if kiosk is None else {"kiosk": kiosk}),
                 )
+                self._send_json(200, body)
                 if k is not None:
                     hub.answered_pauses(k.session_id, k.pauses)
-            self._send_json(200, body)
 
         def _sessions(self) -> None:
             """**`GET /sessions?since=&limit=`** (the kiosk plan's Task 19; the field draft §2.1):
