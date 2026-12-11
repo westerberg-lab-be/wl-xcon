@@ -20,6 +20,8 @@ number is refused. A resume the box cannot confirm carries on with a warning (th
 warning"); one the box holds another session for is refused. The PI approved the design's welfare items 1 to 5 on
 2026-12-03, and reviews the built `Service._open` before the merge. `tests/test_syncbox_contract.py` runs the client
 against `wl_sync.endpoint` itself. Nothing is asked of wl-sync; no open against a real box is measured yet (XC-626).)*
+*(Dated note, 2026-12-11: **a kiosk session uses the same three routes, and wl-sync is told so** (the kiosk plan's
+Task 20; XC-680), in "Told 2026-12-11: a kiosk session", the last section.)*
 XC-327 kept a remainder (its PFI line and the line-out's grounding); **wl-sync drew both later on 2026-10-18 and
 XC-327 is closed**: see "ANSWERED 2026-10-18, later" below.
 
@@ -354,3 +356,34 @@ them and `wlo dependents wl-sync` would not otherwise show it:
 3. **Cameras free-run and the box records their `ExposureActive` strobes** on GPIO 26/27. So
    `wl-xcon` does not trigger cameras and does not set their rate — a role it might
    otherwise have assumed.
+
+---
+
+# Told 2026-12-11: a kiosk session uses the session routes unchanged (the kiosk plan's Task 20; XC-680)
+
+> Nothing is asked of your code. Written 2026-12-11 from wl-xcon's kiosk branch `kiosk-design` (built, not yet merged
+> to its `main`), its design [`superpowers/specs/2026-12-06-kiosk-several-animals-design.md`](superpowers/specs/2026-12-06-kiosk-several-animals-design.md)
+> §2 and §6. Read against wl-sync's `origin/main` at `a49ee29` (2026-12-07): `wl_sync/endpoint.py` (its route table:
+> `GET /session`, `POST /session/open`, `POST /session/close`), `docs/boards.md` and `tests/test_board_profiles.py`
+> (the `kiosk` board), and `docs/superpowers/specs/2026-10-18-session-identity-design.md` §1 and §2. wl-touchtrain's
+> kiosk design (its `origin/main` `7c3e530`, §3.2 and §14) calls you wl-xsync; the lab's registry
+> (wl-orchestrator `registry/packages/wl-sync.yaml`, read 2026-12-11) still names you wl-sync.
+
+- **A kiosk session uses your three routes unchanged.** `wlx taskd` asks for the kiosk session's number with `POST
+  /session/open` at the kiosk's open, exactly as a rig's open does (XC-460's client, `request_id` and retry
+  included); reads it with `GET /session` when it resumes a kiosk session after a restart; and tells you the close
+  with `POST /session/close` at the kiosk's End. A box that cannot be reached refuses the open and says why, as on a
+  rig.
+- **The kiosk's reduced sync module is to serve the same routes.** It is wl-touchtrain's carrier (`wl-kiosk-sync0`,
+  your `kiosk` board), running your recorder and session endpoint; wl-touchtrain asked you to confirm both on that
+  board (its §14). If it serves the same three routes with the same bodies, wl-xcon needs no change.
+- **One number, several animals.** By the PI's decision of 2026-12-06 (wl-xcon's kiosk design §2, "Numbering"), a
+  kiosk session is one session number from you for a cage session in which several animals each work in their own
+  lane, possibly over several days; each animal's record is filed under its ID inside that folder. Your
+  session-identity design's anti-goal, "a session folder holding two animals' records", and its §1 reading of
+  wl-xcon's rule ("a session is one animal's visit, cage to cage") hold for a rig and not for a kiosk. No route or
+  body changes; the box holds one open session at a time, and a kiosk holds that one for as long as it is open. A
+  kiosk resumed after a restart while the box holds another session is held, not resumed, until its End.
+- **wl-xpreproc is told the same** (`pending-wl-preproc-amendments.md`, the kiosk record's section).
+
+Asked: **only an acknowledgement**, and a word if any of this breaks a rule of yours the routes do not show.

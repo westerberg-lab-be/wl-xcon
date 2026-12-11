@@ -1,0 +1,96 @@
+# Amendments to wl-touchtrain
+
+Asks of wl-touchtrain, written here, in the requesting repository, for the other side to accept, amend or refuse, as
+the other `pending-*-amendments.md` files are. wl-touchtrain owns the cage-side kiosk's hardware: the camera and its
+face-ID service, the touch panel, the reduced sync module's carrier and the USB bridge on it (its kiosk design,
+`docs/superpowers/specs/2026-12-06-wl-touchtrain-kiosk-design.md`). wl-xcon runs the kiosk's sessions on it and owns
+the USB port (that design §6.5). Nothing in wl-xcon imports wl-touchtrain.
+
+---
+
+# OPEN — what wl-xcon consumes from the kiosk (the kiosk plan's Task 20, 2026-12-11; XC-681)
+
+> Written 2026-12-11 from wl-xcon's kiosk branch `kiosk-design` (built, not yet merged to its `main`); the design is
+> [`superpowers/specs/2026-12-06-kiosk-several-animals-design.md`](superpowers/specs/2026-12-06-kiosk-several-animals-design.md)
+> §5.3 to §5.5 and §6. Read against wl-touchtrain's `origin/main` at `7c3e530` (2026-12-08): its kiosk design §3.1,
+> §6, §8.2, §9 and §14, and `docs/wl-xcon-interface-note.md`, revision 4. Yours to accept, amend or refuse.
+> **The bridge itself is the kiosk plan's Task 21**, which starts only once your interface note exists, versioned,
+> and the PI has approved your design (that plan's Step 0).
+
+Your design's §14 owes wl-xcon an interface note covering the bridge protocol, the kiosk GPIO map, the
+identity-sample format, the scale stream and the clock-map method, and one "who drank it" answer per dose (R73).
+Below is what wl-xcon's built code consumes, so the note can be written to it. **Where the note says otherwise, wl-xcon
+changes to the note**, and says so before it builds.
+
+## The note's version
+
+- **Pinned: protocol version 1, note revision 4** (`docs/wl-xcon-interface-note.md` at your `3dc1a12`, sha256
+  `51b70a003618f1783423faa822a79e98c6ba05b6020a6d0bb1c7b2cfc859735f`, unchanged at `7c3e530`). Task 21's tests replay
+  your two vector files, `docs/bridge-vectors/protocol-v1.json` and `policy-v1.json`, pinned by path and hash.
+- **wl-xcon refuses a bridge whose `HelloAck.proto` it does not know**, as your §1 asks of a host.
+- **Asked: announce each note revision with its sha256**, and say which change is a new protocol version. R73's per-dose
+  answer (your 2026-12-07 commit `90d1a7e`) is in your design and not yet in the note.
+
+## The identity stream, with per-dose drinking
+
+wl-xcon reads identity through one interface (`wl_xcon/identity.py`, `Identity`), the same in its simulated cage, its
+demo and the camera. `identity.Hardware`, your stream's form, refuses today, naming the identity-sample format your
+§14 owes. What it must give:
+
+- **The latest reading**: exactly one confirmed animal, by its **animal ID** (1 to 8 lowercase letters or digits,
+  never a nickname), with a confidence from 0 to 1; or **nobody**; or **an unknown face**; or **several faces**. wl-xcon
+  applies its own threshold (a console setting) to the confidence. A reading is read in every frame of a trial, so
+  it must be readable without waiting on the stream.
+- **The frame of the latest reading**, an image wl-xcon keeps in its session log for an unknown face (staff see it).
+  The simulated cage uses a binary PGM; tell wl-xcon the format the camera gives.
+- **Whether the stream is answering at all.** A stream that stops is a fault that pauses the whole kiosk; it must
+  never read as "nobody", which would look like an empty cage.
+- **One "who drank it" answer per dose** (R73): the confirmed animal seen drinking it, or nobody. **wl-xcon numbers
+  its doses one counter per kiosk session**, a lane's reward and a manual press alike, and asks who drank dose `n`
+  by that number (`identity.drank(n)`; wl-xcon's XC-645). Your bridge carries dose counts only, so **asked: how an
+  answer names the dose it is for** (wl-xcon's number sent to the service, or the dose's instant on a clock both
+  share). Until an answer comes, wl-xcon waits; one that never comes keeps the lab day open until the End credits the
+  dose to its earner.
+- **Each sample's time**: wl-xcon stamps a reading on the host's `CLOCK_MONOTONIC`. Your §8.2 gives each sample its
+  frame's recorder time, from the camera's exposure on `cam_frame_beh`. **Asked: carry both, or the frame's index**,
+  so an offline reader can join a sample to its exposure edge, and wl-xcon can order samples against its own words.
+- **Staff assertion stays wl-xcon's.** During enrollment a staff member asserts who is at the screen on the console
+  (your D17); wl-xcon wraps the camera's stream and records the assertion as `staff_asserted`, with who. The stream
+  sends only what the camera saw.
+
+## The panel
+
+- **wl-xcon opens the touch panel's evdev device itself** (`wl_xcon/touch.py`, `Evdev`) and sets its clock with
+  `EVIOCSCLOCKID(CLOCK_MONOTONIC)`, as agreed with you on 2026-12-06 (note §6), so each touch's kernel stamp is on the
+  clock its words' `mono` is logged on.
+- **Asked: the panel's axis ranges** (`EVIOCGABS` on `ABS_X` and `ABS_Y`, or `ABS_MT_POSITION_*`) and how they map to
+  the display's pixels. wl-xcon takes `ABS_X` and `ABS_Y` as pixels today, right only for a panel whose range is its
+  display's (wl-xcon's XC-656).
+- **Asked, when your Phase 0 spike says: whether the panel reports contact size** (`ABS_MT_TOUCH_MAJOR`/`MINOR`). The
+  kiosk's finger width is a placeholder nobody measured, and a measured contact would replace it.
+- **A panel that stops** is a fault that pauses the kiosk; say how its stop shows (a device gone, or silent).
+
+## The frame-time line
+
+- The camera's exposure output on **`cam_frame_beh`** (your §6.2 and §8.2) gives every camera frame a recorder
+  time. wl-xcon reads no edge itself; it needs only that each identity sample names its frame so that edge can be
+  found offline (above).
+
+## The dose and witness lines
+
+- **A dose is sent only after `Welfare.deliver` charges it**, as the kiosk's `Pump` form (welfare-listed, the PI's item
+  9): `Dose(k)` for a reward of `k` pump doses, a whole number. Volume is never the bridge's: it is `k` × the
+  calibrated µL per dose from the session's calibration record (wl-xcon's XC-642, with wl-juicer's gravimetric
+  calibration).
+- **The witness line's reading is the pump's fault reading.** A refused or timed-out `Dose`, or a witness that says
+  the dose did not run, must show on the bridge's `fault()` reading, so the kiosk pauses and resumes when it says
+  clear (wl-xcon's design §5.6; WEL-28). A pump with no such reading is retried after a console-set wait.
+  **Revolutions per dose** are announced on the witness line (a wl-juicer DIP setting) and logged beside the
+  calibration.
+- **A dose the pump raised on stays charged and recorded, and is not received water** (the PI, 2026-12-11).
+- **Heartbeat and session state** are sent from outside the trial loop, and stop at close, as your §5 asks; the scale
+  stream is logged per lab day as evidence of water at the cage.
+- **No latency is claimed** for the USB path until a wl-xcon `tools/` script measures it.
+
+Asked: **the next note revision to cover the identity-sample format, the per-dose answer's dose key, and the
+panel's axes**, or a separate note for the camera and the panel if you prefer; wl-xcon pins whichever by hash.

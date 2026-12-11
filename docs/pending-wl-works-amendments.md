@@ -41,6 +41,10 @@ rig's appendix to copy, under "Our reply (2026-11-21)", at the end.
 **And one told 2026-12-01 (XC-564)**: the `stranded` display reading's words, changed on the PI's answer of
 2026-11-29, under "The stranded line", at the end.
 
+**And the kiosk's, written 2026-12-11 (the kiosk plan's Task 20; XC-434 closed)**: copy the kiosk's appendix as
+Appendix C (XC-677); one `down` row wl-xcon added after wl.works accepted the Task 19 field draft, told and accepted
+that day; and what is told beside it, under "The kiosk's appendix", at the end.
+
 **Both build on a document that is itself proposed, not agreed.**
 `wl-preproc/docs/ops/lab-host-protocol.md` says so in its own opening line: it is written
 by wl-preproc, describes the host half, and is *"proposed to wl.works rather than written
@@ -834,3 +838,87 @@ appendix (`docs/ops/lab-host-protocol-rig.md`) says so. Nothing is asked.
   index from 01 to 99; a typed one is refused. So an id of another form reaches wl.works only from a session opened
   before this and resumed after it.
 - **Copy the appendix again at the commit that merges this build** (branch `jan-path`) to wl-xcon's `main`.
+
+---
+
+# OPEN — the kiosk's appendix, and one `down` row, accepted (written 2026-12-11; XC-677)
+
+Written 2026-12-11 for wl-xcon's kiosk plan, Task 20, on its branch `kiosk-design`, which is built and not yet merged
+to wl-xcon's `main`. Read against wl.works' `origin/main` at `2a1e1bc7` (2026-12-11): its kiosk design
+`docs/superpowers/specs/2026-12-07-one-kiosk-session-several-animals-design.md` §4, §5, §6 and §9 (the note "Answered
+2026-12-11"), its lab-host spec `docs/superpowers/specs/2026-10-11-what-wl-works-gives-a-lab-host-and-a-workstation-design.md`
+§5.3, and its protocol copy `docs/ops/lab-host-protocol.md` Part 1 and Appendix C. Its source holds no kiosk reader
+yet: `src/features/lab-hosts/` reads a rig's readings only (`attach-decision.ts`, `observe.ts`). Yours to accept, amend
+or refuse.
+
+## The ask: copy the kiosk's appendix as Appendix C (XC-677)
+
+**Copy `docs/ops/lab-host-protocol-kiosk.md` byte for byte as your Appendix C, at the commit that merges wl-xcon's
+kiosk branch to its `main`** (`git log --grep 'Merge kiosk-design'` once it exists; wl-xcon names the commit when it
+merges). It states your accepted Task 19 field draft as built. Copy **Appendix B again at the same commit**: its
+opening and its last section now point at Appendix C instead of saying it is not written, and nothing else in it
+changed.
+
+Where the build differs from the draft you accepted, the appendix says so; none of it changes a field you read:
+
+- `cage` and `group` are left out of `/health` when the open named none, as every contract key is never sent empty;
+  in the listing they are `""` then.
+- A pause before a session's first answer is held `down` once too (row 4 compares with the count in the first frame
+  `wlx serve` received), and an answer's count is spent only once the answer is sent.
+- `delivered_note` is always `null` today: the delivered figure is held in memory only, and the listing reads rows
+  (wl-xcon's XC-671, waiting on XC-384).
+
+## ANSWERED 2026-12-11 — verdict row 7, and what is absent in its state
+
+**Told 2026-12-11 by message, after the field draft was accepted, and accepted by wl.works the same day** (relayed to
+this session by wl-xcon's coordinator: yes to the new row, on the PI's word in wl.works' menu, recorded in its kiosk
+spec §9; not yet on its `origin/main` when this was written, which is still `2a1e1bc7`). The appendix's verdict table
+marks it accepted. What was told:
+
+1. **A new `down` row**, after the draft's row 6 (a lane a fault stopped) and before its row 7 (a refused frame),
+   which becomes row 8: **this `wlx serve` cannot read the kiosk's water**, because it was started without
+   `--kiosk-root`, or its `--kiosk-root` holds no log of the open session. `state` says which in a sentence, which may
+   carry the host's folder path. *Why `down`:* the animals work and drink all day while you file none of their water,
+   so every one reads as not watered, and `/health` would otherwise read `ok`. Rows 1, 5 and 6 are already
+   wl-xcon's own calls made for the animals' water, and row 1 already accepts an alert when only wiring is broken.
+2. **In that state `session`, `kind`, `cage`, `group` are sent, but `subjects`, every `water:<id>:<day>` reading and
+   `unattributed` are not.** This departs from the draft's §1.2, which has `subjects` present whenever `session` is.
+   **Read the absence as "unknown": not "no animals", not "the day is closed", and file nothing from it.** Sending
+   `none yet` would be false, and a sentence in a contract key would break your parse.
+3. **A display-only reading keyed `water`, with no colon**, repeats the cause, so it is still shown when a more
+   urgent row owns `state`. A parser of `water:` keys must not take it for one.
+
+**wl.works' alert still names the animals in that state**: it takes them from the kiosk sessions it already holds
+for that kiosk and day (its kiosk design §6), not from `/health`. The appendix says so.
+
+## Told, nothing asked
+
+- **The first `GET /sessions` after a `wlx serve` restart relists every kiosk session.** The listing honors only the
+  last 64 cursors its own process gave; any other `since` lists everything again, numbered past it. Your draft §2.1
+  already allows this; it now happens at every restart. wl.works answered 2026-12-11 that this is fine: it upserts
+  and files only differences.
+- **How `unattributed` and `pump_raised_ml` overlap.** Every reward charged on a day is in exactly one of four places:
+  pending, the day's `unattributed`, one animal's `pump_raised`, or one animal's `received`. The day's
+  `pump_raised_ml` is an "of which" figure across all four, so it overlaps `unattributed` and the pending rewards by
+  design: a manual reward nobody was seen drinking, on which the pump raised, is in `unattributed` and in
+  `pump_raised_ml`, and in no animal's figures. **`unattributed` counts rewards recorded for no animal, not water
+  known to have been given.** Your queued brainstorm on disputed and unattributed rewards (your kiosk design §5.3)
+  should tell that raised part apart before any person can assign one to an animal, or an animal is recorded as
+  watered with water it did not get.
+- **A dose the pump raised on is not received water** (the PI, 2026-12-11, asked in the UI: *"Don't count it"*), as
+  your §9 note already records: `pump_raised`, apart from both marks, never filed.
+- **The marks you file as `basis`** are the two keys of each entry's `received`: `seen_drinking` and
+  `credited_to_earner`, closed (your §5.1). The second is **the PI's decision of 2026-12-06** (wl-xcon's kiosk design
+  §2): a reward no confirmed animal was seen drinking is credited to the animal that earned it, reaches you as
+  received, and says so. Staff-asserted water is a part of each mark (`staff_asserted_ml`, `asserted_by`), not a
+  third.
+- **The `subjects` listing per lab day** gives exactly one entry per (kiosk session, animal, lab day), the key of
+  your §4.1's one ELN session each, with `first_activity`, `last_activity` and `day_closed` for its span.
+- **What the kiosk cannot report.** An unreachable kiosk looks idle, as your lab-host spec §5.3 states (nothing fires
+  on silence). Also, a `wlx serve` started while `wlx taskd` sends nothing answers `ok` as a host with no session
+  open (wl-xcon's XC-679); a pause wholly inside a `wlx serve` restart (XC-672), or before a session's first frame
+  reached it (XC-674), is never answered `down`. The appendix's last section says each.
+- **Later, and not asked now: the assignments and the roster.** A kiosk animal's standing assignment and the
+  session's roster are console settings today, built "with intention to migrate to wl.works" (the PI, 2026-12-06;
+  wl-xcon's kiosk design §2 and §5.8), and you queued their move as a brainstorm of your own on 2026-12-07 (your kiosk
+  design §10). wl-xcon asks nothing of it until that brainstorm is held.

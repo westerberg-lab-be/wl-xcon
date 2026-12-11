@@ -233,7 +233,7 @@ All reset at the lab day's boundary (local lab time). No limit acts on them: the
 
 **A dose the pump raised on is not received water** (the PI, 2026-12-11, asked in the UI: "Don't count it"; decisions WEL-30). It stays charged, earned and in the day's commanded total, and is listed apart as `pump_raised` beside the animal that drank it, never in either received figure: in the ledger (`Ledger.pump_raised`, `DayFigures.pump_raised_ml`), on the console's row and in the listing alike. The PI's answer is the welfare approval of that change to `welfare.py`.
 
-**What reaches wl.works.** Received water goes to wl.works as received, each entry carrying its `basis`. wl.works is told of the PI's decision on `credited_to_earner` when the listing is built. Since the plan's Task 19 it is the listing, `GET /sessions` (§5.8), which wl.works files from; it counts a dose only once its `charged` and its `attributed` rows are both on disk, so a received total never falls.
+**What reaches wl.works.** Received water goes to wl.works as received, each entry carrying its `basis`. wl.works is told of the PI's decision on `credited_to_earner` when the listing is built (told 2026-12-11, the plan's Task 20). Since the plan's Task 19 it is the listing, `GET /sessions` (§5.8), which wl.works files from; it counts a dose only once its `charged` and its `attributed` rows are both on disk, so a received total never falls.
 
 **The reservoir.** It is shared. Reconciliation (commanded, delivered, the reservoir's drop: XC-384, XC-389) runs for the session as a whole, per lab day. Per-animal figures come only from the attribution above.
 
@@ -271,10 +271,10 @@ How it is built (the plan's Task 16, `kiosk._Faults`):
 - with a `restarted` row in the session log, and in every lane's record as a gap row.
 
 **Alerts** (the plan's Task 19; its field draft, which wl.works accepted on 2026-12-11).
-- `/health` answers `down`, first match wins: quiet past its stale wait, held after a restart, a pause open, a pause opened and cleared since the previous answer (for that one answer, so a camera that flaps faster than wl.works polls still alerts once), the session log unwritable, a lane a fault stopped, or, wl-xcon's own row after those, its water unread because `wlx serve` was started without `--kiosk-root` or given a folder with no log of the open session (its `state` says which, and no `subjects` is sent: every animal working there would otherwise be filed as not watered while `/health` read `ok`). Before `/health` has answered for a session, a pause is new against the count in the first frame of it `wlx serve` received (0 for a session opened while it ran), and an answer's count is kept only once the answer is sent. It answers `degraded` for a refused frame, a restart no person has acknowledged that resumed (wl.works' answer 3: no alert), or an animal's own file behind; otherwise `ok`. A missing reconciliation figure is never any of them. wl.works polls and alerts the animals' people on `down` (XC-104).
+- `/health` answers `down`, first match wins: quiet past its stale wait, held after a restart, a pause open, a pause opened and cleared since the previous answer (for that one answer, so a camera that flaps faster than wl.works polls still alerts once), the session log unwritable, a lane a fault stopped, or, wl-xcon's own row after those, its water unread because `wlx serve` was started without `--kiosk-root` or given a folder with no log of the open session (accepted by wl.works 2026-12-11; its `state` says which, and no `subjects` is sent: every animal working there would otherwise be filed as not watered while `/health` read `ok`). Before `/health` has answered for a session, a pause is new against the count in the first frame of it `wlx serve` received (0 for a session opened while it ran), and an answer's count is kept only once the answer is sent. It answers `degraded` for a refused frame, a restart no person has acknowledged that resumed (wl.works' answer 3: no alert), or an animal's own file behind; otherwise `ok`. A missing reconciliation figure is never any of them. wl.works polls and alerts the animals' people on `down` (XC-104).
 - **A restart is published until a person acknowledges it** on the kiosk page: `restarted_at`, the latest `restarted` row's instant, featured while `degraded`, until a `restart_acknowledged` row (`link.AcknowledgeRestart`; `Kiosk.acknowledge_restart`) covers it. It is read from the log, so a process restarted again still holds it.
 - The kiosk never calls out (S13 §4.1).
-- S13's residual stands: an unreachable kiosk looks idle. A local indicator at the cage is `wl-touchtrain`'s to consider.
+- S13's residual stands: an unreachable kiosk looks idle, since wl.works alerts only on an answer of `down`. A local indicator at the cage is `wl-touchtrain`'s to consider. A `wlx serve` restarted while `wlx taskd` sends nothing also answers `ok` (XC-679). The kiosk's appendix lists what it cannot report.
 
 ### 5.7 The record
 
@@ -352,7 +352,7 @@ Mock-ups go to the PI before the build, per the polish rule.
 
 **The roster.** A setup naming the allowed animals is a console setting at start, empty by default (any recognized face). It is meant to move to wl.works with the assignments.
 
-**The protocol appendix.** The kiosk's appendix to the lab-host protocol (XC-434) is written with this build.
+**The protocol appendix.** The kiosk's appendix to the lab-host protocol is [`docs/ops/lab-host-protocol-kiosk.md`](../../ops/lab-host-protocol-kiosk.md) (the plan's Task 20, 2026-12-11), for wl.works to copy as its Appendix C at this branch's merge: the readings and their absence rules, the verdict table with wl-xcon's water-unread row (accepted by wl.works 2026-12-11), the listing's fields, how `unattributed` and `pump_raised_ml` overlap, and what the kiosk cannot report.
 
 ### 5.9 Welfare-listed changes
 

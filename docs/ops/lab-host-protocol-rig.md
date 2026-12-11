@@ -6,8 +6,8 @@ This is the rig's appendix of the lab-host protocol. The common part is wl.works
 the token, `GET /health`, the codes and the timings. A rig is a machine whose `lab_host.kind` is `rig`. Its
 `GET /health` is served by `wlx serve` (`wl_xcon/health.py`). The body is wl-preproc's `HealthResponse`, schema
 version 1, and wl-xcon contract-tests it against wl-preproc's own model. This appendix says what a rig's readings
-mean. Where it and the common part differ for a rig, this text holds. The kiosk's appendix is a separate file, not
-yet written (wl-xcon's XC-434); how a kiosk host differs from a rig is at the end of this one.
+mean. Where it and the common part differ for a rig, this text holds. The kiosk's appendix is a separate file,
+`docs/ops/lab-host-protocol-kiosk.md` (Appendix C); how a kiosk host differs from a rig is at the end of this one.
 
 ## The readings wl.works reads by key
 
@@ -77,9 +77,9 @@ An animal has two names on a rig.
 ## A kiosk host is not a rig
 
 A kiosk host (`lab_host.kind` `kiosk`) runs the same `wlx serve`, given `--kiosk-root`. Its fields are wl-xcon's
-kiosk plan's Task 19 field draft, which wl.works accepted as a whole on 2026-12-11, until the kiosk's appendix
-(XC-434) is written from it. Nothing in it changes a rig's answer: **a rig's `/health` is the same, byte for byte**,
-and a rig's `GET /sessions` stays `404`.
+kiosk plan's Task 19 field draft, which wl.works accepted as a whole on 2026-12-11, as built and written in the
+kiosk's appendix, `docs/ops/lab-host-protocol-kiosk.md`, which holds where the two differ. Nothing in it changes a
+rig's answer: **a rig's `/health` is the same, byte for byte**, and a rig's `GET /sessions` stays `404`. In short:
 
 - **`/health` while a kiosk session is open** carries no rig contract key (`session_kind`, `task`, `out_since`).
   Its contract keys are `session`, `kind` (always `kiosk`), `cage`, `group`, `subjects` (each animal-day not yet
