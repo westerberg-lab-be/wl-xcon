@@ -452,6 +452,14 @@ class Listing:
         with self._lock:
             return self._refresh(session_id)
 
+    def open_sessions(self) -> list[str]:
+        """**The sessions this host holds open on disk** -- an entry whose `end` is `null` -- by
+        number, as `/health` asks while no frame names a kiosk (XC-679; the Task 20 review). A demo's
+        is never one. Gives no cursor, so a page's are untouched."""
+        with self._lock:
+            return [found["session"] for found in map(self._refresh, self._found())
+                    if found is not None and found["end"] is None]
+
     def page(self, since: int | None = None, limit: int | None = None) -> dict:
         """**`GET /sessions?since=&limit=`'s body** (the field draft §2.1): every session whose entry
         changed after `since` (all of them without it), ordered by their latest change, at most

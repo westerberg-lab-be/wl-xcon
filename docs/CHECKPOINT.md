@@ -29,11 +29,14 @@ water** (the design above, approved 2026-12-06). Built, reviewed and unmerged; l
 - **Tasks 1 to 19 are complete**, each behind a full suite and a review (Task 19, `/health`, the restart and the
   listing: commits `42d6b718..f8de684d`, 8593 passed). The PI's welfare items 1 to 12 were approved 2026-12-06, and
   every listed change since names his approval (`tools/welfare_diff.py`).
-- **Task 20 is this commit**: the kiosk's appendix of the lab-host protocol,
-  `docs/ops/lab-host-protocol-kiosk.md` (wl.works' Appendix C; XC-434 closed), and the cross-repo asks, written and
-  not sent: wl.works (copy the appendix at the merge, XC-677), wl-xpreproc (the kiosk record, XC-678), wl-sync (told,
-  XC-680), wl-touchtrain (what wl-xcon consumes, XC-681, a new file). wl.works accepted the Task 19 field draft and,
-  on 2026-12-11, wl-xcon's own `down` row for a kiosk whose water `wlx serve` cannot read. The wl-xtasks ask for
+- **Task 20 is complete** (`9bb6ecd4`, and its review's fixes in this commit): the kiosk's appendix of the lab-host
+  protocol, `docs/ops/lab-host-protocol-kiosk.md` (wl.works' Appendix C; XC-434 closed), and the cross-repo asks,
+  written here and **sent by the session coordinating this branch**: wl.works (copy the appendix at the merge, and
+  accept verdict row 0, XC-677), wl-xpreproc (the kiosk record, XC-678), wl-sync (told, XC-680), wl-touchtrain (what
+  wl-xcon consumes, XC-681, a new file; it gates Task 21). wl.works accepted the Task 19 field draft and, on
+  2026-12-11, row 7, a kiosk whose water `wlx serve` cannot read (its `119c0a5a`). **The review's fixes**: row 0,
+  `down` for a kiosk open on disk that no frame names (XC-679 closed), and a kiosk page that cannot be built now
+  gives `/health` its pause, hold, log and lanes live (`kiosk.Kiosk.kept_frame`). The wl-xtasks ask for
   `RESPONSE_TOUCH`'s code (XC-654) and the `RESPONSE_TOUCH`/`mono` note to wl-xpreproc go with them.
 - **Next: Task 21**, the USB bridge, `dio`'s first hardware form (welfare item 9). It waits on wl-touchtrain: Step 0
   is their interface note, versioned and pinned by hash (revision 4 today, sha256 `51b70a00…735f`), and the PI's
@@ -84,7 +87,7 @@ whole build, and his welfare review of any welfare-listed change; every merge wa
 - **Suite**: `WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p
   no:cacheprovider -n auto` (a `wl-preproc` checkout or link at the root, at `d8fe06b` or later, and a `wl-xtasks`
   one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **8593 passed on
-  this branch** at Task 19's last commit (`f8de684d`); none skipped.
+  this branch** at Task 20's commit (`9bb6ecd4`); none skipped.
 - **CI**: a branch's pushes run the suite on Python 3.12 alone; `main`, the nightly, a dispatch and a pull request on 3.11,
   3.12 and 3.13 (the PI, 2026-12-06). A branch's pushes run no mutation (the PI, 2026-12-08: "No mutation on branch pushes"); its mutants are swept by its hand dispatch before its merge and then the nightly. Each push to `main` and each pull request sweeps with mutants only the functions its diff touched and, for a changed test file, those its touched
   tests reached by the map and those the map does not list, a whole module where it cannot say or a file moved (`tools/mutation_gate.py`'s `narrow`, the PI 2026-12-07; only that push's own change, against the

@@ -43,7 +43,8 @@ rig's appendix to copy, under "Our reply (2026-11-21)", at the end.
 
 **And the kiosk's, written 2026-12-11 (the kiosk plan's Task 20; XC-434 closed)**: copy the kiosk's appendix as
 Appendix C (XC-677); one `down` row wl-xcon added after wl.works accepted the Task 19 field draft, told and accepted
-that day; and what is told beside it, under "The kiosk's appendix", at the end.
+that day (row 7), and one more asked (row 0, XC-679); and what is told beside it, under "The kiosk's appendix", at the
+end.
 
 **Both build on a document that is itself proposed, not agreed.**
 `wl-preproc/docs/ops/lab-host-protocol.md` says so in its own opening line: it is written
@@ -841,23 +842,25 @@ appendix (`docs/ops/lab-host-protocol-rig.md`) says so. Nothing is asked.
 
 ---
 
-# OPEN — the kiosk's appendix, and one `down` row, accepted (written 2026-12-11; XC-677)
+# OPEN — the kiosk's appendix, one `down` row accepted and one asked (written 2026-12-11; XC-677)
 
-Written 2026-12-11 for wl-xcon's kiosk plan, Task 20, on its branch `kiosk-design`, which is built and not yet merged
-to wl-xcon's `main`. Read against wl.works' `origin/main` at `2a1e1bc7` (2026-12-11): its kiosk design
+Written 2026-12-11 for wl-xcon's kiosk plan, Task 20, on its branch `kiosk-design`, which is built and not yet merged to
+wl-xcon's `main`. Read against wl.works' `origin/main` at `2a1e1bc7` (2026-12-11): its kiosk design
 `docs/superpowers/specs/2026-12-07-one-kiosk-session-several-animals-design.md` §4, §5, §6 and §9 (the note "Answered
-2026-12-11"), its lab-host spec `docs/superpowers/specs/2026-10-11-what-wl-works-gives-a-lab-host-and-a-workstation-design.md`
-§5.3, and its protocol copy `docs/ops/lab-host-protocol.md` Part 1 and Appendix C. Its source holds no kiosk reader
-yet: `src/features/lab-hosts/` reads a rig's readings only (`attach-decision.ts`, `observe.ts`). Yours to accept, amend
-or refuse.
+2026-12-11"), its lab-host spec
+`docs/superpowers/specs/2026-10-11-what-wl-works-gives-a-lab-host-and-a-workstation-design.md` §5.3, and its protocol
+copy `docs/ops/lab-host-protocol.md` Part 1 and Appendix C; and again at `119c0a5a` (pushed 2026-12-11), where its kiosk
+spec §9's "Amended the same day" records verdict row 7. Its source holds no kiosk reader yet: `src/features/lab-hosts/`
+reads a rig's readings only (`attach-decision.ts`, `observe.ts`). Yours to accept, amend or refuse.
 
 ## The ask: copy the kiosk's appendix as Appendix C (XC-677)
 
 **Copy `docs/ops/lab-host-protocol-kiosk.md` byte for byte as your Appendix C, at the commit that merges wl-xcon's
 kiosk branch to its `main`** (`git log --grep 'Merge kiosk-design'` once it exists; wl-xcon names the commit when it
 merges). It states your accepted Task 19 field draft as built. Copy **Appendix B again at the same commit**: its
-opening and its last section now point at Appendix C instead of saying it is not written, and nothing else in it
-changed.
+opening and its last section now point at Appendix C instead of saying it is not written, and its sentence on a
+kiosk host with no kiosk open now gives that verdict as Appendix C does (a rig's idle rule, and row 0 below); nothing
+else in it changed.
 
 Where the build differs from the draft you accepted, the appendix says so; none of it changes a field you read:
 
@@ -867,12 +870,18 @@ Where the build differs from the draft you accepted, the appendix says so; none 
   `wlx serve` received), and an answer's count is spent only once the answer is sent.
 - `delivered_note` is always `null` today: the delivered figure is held in memory only, and the listing reads rows
   (wl-xcon's XC-671, waiting on XC-384).
+- With no kiosk open, the verdict follows a rig's idle rule: `degraded` for a refused frame or a quiet stream from
+  `wlx taskd`, where the draft said `ok`; and `down` in row 0's state (below).
+- `unattributed` is sent only once the listing holds the kiosk's current lab day, where the draft said "with
+  `session`".
+- A lab day is in `days[]` when a reward was charged on it or a trial started on it, as well as the open's day and
+  each day the session entered.
 
 ## ANSWERED 2026-12-11 — verdict row 7, and what is absent in its state
 
 **Told 2026-12-11 by message, after the field draft was accepted, and accepted by wl.works the same day** (relayed to
 this session by wl-xcon's coordinator: yes to the new row, on the PI's word in wl.works' menu, recorded in its kiosk
-spec §9; not yet on its `origin/main` when this was written, which is still `2a1e1bc7`). The appendix's verdict table
+spec §9's "Amended the same day" at its `origin/main` `119c0a5a`, pushed 2026-12-11). The appendix's verdict table
 marks it accepted. What was told:
 
 1. **A new `down` row**, after the draft's row 6 (a lane a fault stopped) and before its row 7 (a refused frame),
@@ -890,6 +899,32 @@ marks it accepted. What was told:
 
 **wl.works' alert still names the animals in that state**: it takes them from the kiosk sessions it already holds
 for that kiosk and day (its kiosk design §6), not from `/health`. The appendix says so.
+
+## ASKED 2026-12-11 — verdict row 0: a kiosk open on disk that no frame names (XC-679)
+
+**One more `down` row, wl-xcon's own, added after row 7 was accepted.** It comes before row 1 and is numbered 0, so
+rows 1 to 11 keep the numbers you accepted. The appendix's verdict table gives it, and the note under the table says
+why. The row:
+
+> **0** — no frame from `wlx taskd` names an open kiosk of animals (a demo kiosk's frame names none), and this
+> `wlx serve`'s `--kiosk-root` holds a kiosk session open on disk (its listing entry's `end` is `null`; a demo's is
+> never listed) — **`down`** — `state`: `kiosk session <session> is open on this host, and no frame from wlx taskd
+> names it: no animal can be said to be getting water from it`; several open sessions are named together, joined by
+> `, `, and the sentence is put in the plural.
+
+- *Why `down`:* `wlx taskd` resumes every kiosk session it finds open before it opens anything else, so a session
+  open on disk that no frame names is one nothing runs. That is the state after a reboot, or a `wlx serve` restart,
+  when `wlx taskd` does not come back: no frame has arrived, so row 1 cannot fire, and the answer was `ok`, a host
+  with no session attached, while animals could be at the cage.
+- *Its readings:* `state` (featured), `refused` when a frame was refused, `last_frame` and `streams`. **No contract key
+  is sent**, `session` and `subjects` included: only a frame names them. As in row 7's state, your alert takes the
+  animals from the kiosk sessions you already hold for that kiosk and day (your §6); the session named in `state` is
+  in the listing, with `end` `null`.
+- *Nothing else changes:* a session that was ended answers as before, and a rig never takes the row (it is never
+  given `--kiosk-root`).
+
+**Asked:** accept row 0 as written, or say what you need instead. Its sentence names only session numbers, never a
+path.
 
 ## Told, nothing asked
 
@@ -915,9 +950,8 @@ for that kiosk and day (its kiosk design §6), not from `/health`. The appendix 
 - **The `subjects` listing per lab day** gives exactly one entry per (kiosk session, animal, lab day), the key of
   your §4.1's one ELN session each, with `first_activity`, `last_activity` and `day_closed` for its span.
 - **What the kiosk cannot report.** An unreachable kiosk looks idle, as your lab-host spec §5.3 states (nothing fires
-  on silence). Also, a `wlx serve` started while `wlx taskd` sends nothing answers `ok` as a host with no session
-  open (wl-xcon's XC-679); a pause wholly inside a `wlx serve` restart (XC-672), or before a session's first frame
-  reached it (XC-674), is never answered `down`. The appendix's last section says each.
+  on silence). A pause wholly inside a `wlx serve` restart (wl-xcon's XC-672), or before a session's first
+  frame reached it (XC-674), is never answered `down`. The appendix's last section says each.
 - **Later, and not asked now: the assignments and the roster.** A kiosk animal's standing assignment and the
   session's roster are console settings today, built "with intention to migrate to wl.works" (the PI, 2026-12-06;
   wl-xcon's kiosk design §2 and §5.8), and you queued their move as a brainstorm of your own on 2026-12-07 (your kiosk

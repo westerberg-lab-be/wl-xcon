@@ -3792,25 +3792,14 @@ class Kiosk:
         trials, correct = trials + more[0], correct + more[1]
         lane = self.lanes.get(animal)
         task = stage = nickname = None
-        said, faulted = "", False
-        if lane is None:
-            state = "no_lane"
-            said = self._refused.get(animal) or (
-                "not at the kiosk yet this session" if animal not in self.log.memory.last_seen
-                else "no lane")
-        else:
-            state = lane.state
+        state, said, faulted = self._lane_state(animal)
+        if lane is not None:
             latest = getattr(lane.session.link, "latest", None)
             assigned = lane.assigned or {}
             task = getattr(latest, "task", None) or assigned.get("task")
             task = None if task is None else Path(str(task)).name
             stage = getattr(latest, "block", None) or assigned.get("start_block")
             nickname = getattr(latest, "nickname", None)
-            last = self.log.memory.said.get(animal)
-            if state != RUNNING and last is not None:
-                kind, by, at, why, faulted = last
-                said = why if kind == "lane_stopped" and why else (
-                    f"by {by}" if by else "by the kiosk")
         behind = tuple(sorted({name for (who, name) in self.log.memory.behind if who == animal}
                               | set(self._owing(animal))
                               | ({DOSE_ROWS} if animal in self._dose_failing else set())))
@@ -3822,8 +3811,24 @@ class Kiosk:
             percent_correct=None if trials == 0 else 100.0 * correct / trials,
             task=task, stage=stage, state=state,
             last_seen=self.log.memory.last_seen.get(animal), said=said,
-            here=animal == here, behind=behind, faulted=faulted and state == STOPPED,
+            here=animal == here, behind=behind, faulted=faulted,
             pump_raised_ml=figures.pump_raised_ml)
+
+    def _lane_state(self, animal: str) -> tuple[str, str, bool]:
+        """**`animal`'s lane as it is now** (`_lane_row`, `kept_frame`): its state, who paused or
+        stopped it or why it has none, and whether a fault stopped it."""
+        lane = self.lanes.get(animal)
+        if lane is None:
+            return "no_lane", self._refused.get(animal) or (
+                "not at the kiosk yet this session" if animal not in self.log.memory.last_seen
+                else "no lane"), False
+        state, said, faulted = lane.state, "", False
+        last = self.log.memory.said.get(animal)
+        if state != RUNNING and last is not None:
+            kind, by, at, why, faulted = last
+            said = why if kind == "lane_stopped" and why else (
+                f"by {by}" if by else "by the kiosk")
+        return state, said, bool(faulted) and state == STOPPED
 
     def _at_kiosk(self, image: bytes | None, image_at: float | None) -> _link.AtKiosk:
         """Who the last boundary confirmed, with the reading's confidence and source, and the image."""
@@ -3994,29 +3999,68 @@ class Kiosk:
         self._page.previews[key] = found
         return found
 
+    def _live(self) -> dict:
+        """**What `/health` reads of the page, as it is now** (the Task 20 review, I3): the lab day,
+        the pause, its source, since when and when trials resume, the hold, the session log's
+        refusal, the restart and the pauses counted -- read from the kiosk itself, never from the
+        last page built, so a page that cannot be built never hides one of them."""
+        memory, now = self.log.memory, self.wall()
+        paused_source = next(iter(self._paused), None)
+        entry = None if paused_source is None else self._fault_entries.get(paused_source)
+        return dict(
+            lab_day=lab_day(now), paused_for=self.paused_for, paused_source=paused_source,
+            paused_since=None if entry is None else entry.get("at"),
+            resume_at=self._pump_retry_at if paused_source == PUMP else None, held=self.held,
+            restarted_at=memory.restarted_at, pauses=memory.pauses, last_pause=memory.last_pause,
+            last_resumed_at=memory.last_resumed_at, log_refused=self.log.refused)
+
+    def kept_frame(self) -> _link.KioskFrame:
+        """**The page's frame when it cannot be built** (`service.Service._kiosk_frame`; the Task
+        20 review, I3): the last one built, or one with nothing read (`bare_frame`), with what
+        `/health` reads taken from the kiosk now (`_live`) and each animal's row built again, or,
+        where that raises too, its last row with its lane's state and fault now (`_lane_state`):
+        a pause, a hold, an unwritable log or a lane a fault stopped after the page broke is
+        `down`, never the `ok` of the last page built. An animal the last page did not name and
+        whose row cannot be built is given its lane's state and no figure."""
+        base = self._page.frame or self.bare_frame()
+        today = lab_day(self.wall())
+        here = None if self._seen is None else self._seen[0]
+        before = {row.animal: row for row in base.lanes}
+        lanes = []
+        for animal in self._animals():
+            try:
+                lanes.append(self._lane_row(animal, today, here))
+                continue
+            except Exception:  # noqa: BLE001 -- the page's, said by the service once
+                pass
+            state, said, faulted = self._lane_state(animal)
+            row = before.get(animal) or _link.LaneRow(
+                animal=animal, nickname=None, received_seen_ml=0.0, received_credited_ml=0.0,
+                earned_ml=0.0, floor_ml=None, trials=0, percent_correct=None, task=None,
+                stage=None, state=state, last_seen=self.log.memory.last_seen.get(animal))
+            lanes.append(dataclasses.replace(row, state=state, said=said, faulted=faulted))
+        return dataclasses.replace(base, lanes=tuple(lanes), **self._live())
+
     def bare_frame(self) -> _link.KioskFrame:
         """**The page's frame with nothing read** (the Task 18 review, M11): the session, its
         settings and its pause, every list empty -- for a page that could not be built before it
-        ever was, so the kiosk's page, never the console's, is what staff see."""
-        settings, group, now = self.settings, self.group, self.wall()
-        paused_source = next(iter(self._paused), None)
+        ever was, so the kiosk's page, never the console's, is what staff see; what `/health`
+        reads of it taken now (`_live`)."""
+        settings, group = self.settings, self.group
         return _link.KioskFrame(
             session_id=self.session_id, cage="" if group is None else group.cage,
             group="" if group is None else group.group,
             enrolled=() if group is None else tuple(sorted(group.enrolled)),
             roster=() if group is None else tuple(sorted(group.roster)),
-            opened_at=None, opened_by=None, lab_day=lab_day(now), threshold=settings.threshold,
+            opened_at=None, opened_by=None, threshold=settings.threshold,
             grace_s=settings.grace_s, manual_doses=settings.manual_doses, ml_per_dose=None,
             pump_retry_s=settings.pump_retry_s, finger_mm=settings.finger_mm,
             finger_width_mm=settings.finger_width_mm, frames=settings.frames,
-            frame_bytes=settings.frame_bytes, paused_for=self.paused_for,
-            paused_source=paused_source, paused_since=None, resume_at=None, held=self.held,
+            frame_bytes=settings.frame_bytes,
             devices=(), lanes=(), at_kiosk=_link.AtKiosk(None, None, None, None, None),
             faces=_link.Faces(0, 0, 0, 0, 0, 0), recent=(), unattributed=(), shared=(),
             behind=(), warnings=(), assignments=(), trials_today=0, water_today_ml=0.0,
-            restarted_at=self.log.memory.restarted_at, pauses=self.log.memory.pauses,
-            last_pause=self.log.memory.last_pause, last_resumed_at=self.log.memory.last_resumed_at,
-            log_refused=self.log.refused)
+            **self._live())
 
 
 def _value_words(value: object) -> str:

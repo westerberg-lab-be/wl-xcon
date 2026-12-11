@@ -848,7 +848,9 @@ def test_staff_enroll_assert_end_reward_and_end_on_a_plain_identity(tmp_path, la
 def test_a_page_that_cannot_be_built_before_its_first_is_still_the_kiosks(tmp_path):
     """**The Task 18 review, M11**: a kiosk whose page raises before it was ever built publishes a
     frame with nothing read, its session and settings alone -- the kiosk's page, never the
-    console's -- and says once, in plain words, why; the frame crosses the wire and draws."""
+    console's -- and says once, in plain words, why; the frame crosses the wire and draws. **Each
+    animal's row is built as far as it can be** (the Task 20 review, I3): `/health` reads a lane's
+    state from it, so it is the lane's now."""
     cage, service = _opened(tmp_path, [])
     service.kiosk._page.frame = None
 
@@ -859,7 +861,10 @@ def test_a_page_that_cannot_be_built_before_its_first_is_still_the_kiosks(tmp_pa
     sent = _step(service)
     _step(service)
     assert _web.page_kind(sent) == "kiosk" and sent.kiosk_frame.session_id == FIRST
-    assert sent.kiosk_frame.lanes == () and sent.kiosk_frame.assignments == ()
+    assert sent.kiosk_frame.assignments == ()
+    assert [(row.animal, row.state) for row in sent.kiosk_frame.lanes] == [
+        (animal, "no_lane") for animal in service.kiosk._animals()]
+    assert sent.kiosk_frame.lanes
     said = [c.said for c in service.controls if "could not be built" in c.said]
     assert said == [f"Kiosk session {FIRST}'s console page could not be built (a row of the "
                     f"page's own); trials and water go on, and the page shows what it last could"]

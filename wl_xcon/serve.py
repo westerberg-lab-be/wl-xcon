@@ -2439,7 +2439,9 @@ def make_handler(
             received), so a pause that opened and cleared since is `down` for this one answer;
             then, **once the answer is sent**, this answer's count is kept: an answer that could
             not be sent spends no `down` (the Task 19 review, m3). The lock is held through the
-            send, which the request's timeout bounds (`REQUEST_TIMEOUT_S`)."""
+            send, which the request's timeout bounds (`REQUEST_TIMEOUT_S`). **With no frame naming
+            a kiosk**, a console given `--kiosk-root` asks its listing for sessions open on disk,
+            each `down` (XC-679)."""
             hub = self._hub
             with hub.health_lock:
                 latest, view = hub.snapshot(
@@ -2458,6 +2460,12 @@ def make_handler(
                         answered_session=None if answered is None else answered[0],
                         pauses_first_seen=None if first is None else first[1],
                         first_seen_session=None if first is None else first[0])
+                elif self._listing is not None:
+                    # **No frame names a kiosk** (XC-679; the Task 20 review): one open on disk is
+                    # a kiosk nothing runs, `down`, never the `ok` of a host with none attached.
+                    unsent = tuple(self._listing.open_sessions())
+                    if unsent:
+                        kiosk = _health.Kiosk(root=str(self._listing.root), open_on_disk=unsent)
                 body = _health.response(
                     latest,
                     frame_age_s=view.frame_age_s,

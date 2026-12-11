@@ -193,6 +193,9 @@ class Kiosk:
     #: The count in the first frame of a kiosk session this console received, and its session.
     pauses_first_seen: int | None = None
     first_seen_session: str | None = None
+    #: **The kiosk sessions `--kiosk-root` holds open on disk** (`listing.Listing.open_sessions`),
+    #: handed in only while no frame names a kiosk (XC-679; the Task 20 review): each is `down`.
+    open_on_disk: tuple[str, ...] = ()
 
 
 def kiosk_open(frame: Telemetry | Idle | None):
@@ -200,6 +203,21 @@ def kiosk_open(frame: Telemetry | Idle | None):
     if isinstance(frame, Idle) and frame.kiosk_frame is not None and not frame.demo:
         return frame.kiosk_frame
     return None
+
+
+def _kiosk_unsent(frame: Telemetry | Idle | None, seen: Kiosk | None) -> str | None:
+    """**A kiosk open on disk that no frame names** (XC-679; the Task 20 review), as `state` says
+    it, or `None`. `wlx taskd` resumes every kiosk session it finds open before it opens anything
+    else (`service.Service._restart_kiosk`), so one open on disk while no frame carries its page is
+    a kiosk nothing runs -- `wlx taskd` down, or started where it cannot see it -- and nobody may be
+    at the cage: `down`, never the `ok` of a host with no session attached."""
+    if seen is None or not seen.open_on_disk or kiosk_open(frame) is not None:
+        return None
+    named = ", ".join(seen.open_on_disk)
+    many = len(seen.open_on_disk) > 1
+    return (f"kiosk session{'s' if many else ''} {named} {'are' if many else 'is'} open on this "
+            f"host, and no frame from wlx taskd names {'them' if many else 'it'}: no animal can be "
+            f"said to be getting water from {'them' if many else 'it'}")
 
 
 def _lanes_open(k) -> int:
@@ -424,11 +442,15 @@ def verdict(
       frame was refused, or the stream went quiet. A stranded demo in a rig's demo folder
       is no animal's, so it is said and degrades nothing (`_animal_stranded`)
     - **an open kiosk**: `_kiosk_verdict`'s table (the kiosk plan's Task 19)
+    - **a kiosk open on disk that no frame names**: `down`, before every row above
+      (`_kiosk_unsent`; XC-679)
     """
     k = kiosk_open(frame)
     if k is not None:
         return _kiosk_verdict(frame, k, frame_age_s=frame_age_s, stale_after_s=stale_after_s,
                               rejected=rejected, seen=kiosk)[0]
+    if _kiosk_unsent(frame, kiosk) is not None:
+        return "down"
     if isinstance(frame, Idle):
         # No session: `ok`, unless a frame was refused, the stream went quiet, or an
         # animal's return is missing -- `degraded` until it is recorded, as a session
@@ -576,6 +598,17 @@ def readings(
         return [
             {"key": key, "label": label, "value": plain_text(str(value)),
              "featured": key == featured}
+            for key, label, value in rows
+        ]
+    unsent = _kiosk_unsent(frame, kiosk)
+    if unsent is not None:
+        # **A kiosk nothing runs** (XC-679): the state alone, featured, and what was refused and
+        # when the last frame came, as beside any state; no contract key, which only a frame names.
+        rows = [("state", "State", unsent), *refused,
+                ("last_frame", "Last frame", _age_text(frame_age_s))]
+        return [
+            {"key": key, "label": label, "value": plain_text(str(value)),
+             "featured": key == "state"}
             for key, label, value in rows
         ]
     if frame is None:

@@ -13,9 +13,11 @@ text holds. A rig's appendix is `docs/ops/lab-host-protocol-rig.md` (Appendix B)
 **Where it comes from.** It states as built the field draft of wl-xcon's kiosk plan, Task 19, which wl.works accepted
 as a whole on 2026-12-11, with yes to its five questions (wl.works' kiosk design
 `docs/superpowers/specs/2026-12-07-one-kiosk-session-several-animals-design.md` §9, read at its `origin/main`
-`2a1e1bc7` on 2026-12-11). Where the build differs from the draft, the build is written here. **One row is wl-xcon's
-own, added after that acceptance: verdict row 7 below, the kiosk's water unread, with its absence rule. It was sent to
-wl.works on 2026-12-11 and accepted by wl.works the same day (its kiosk spec §9), on the PI's word.**
+`2a1e1bc7` on 2026-12-11). Where the build differs from the draft, the build is written here. **Two rows are
+wl-xcon's own, added after that acceptance.** Verdict row 7 below, the kiosk's water unread, with its absence rule, was
+sent to wl.works on 2026-12-11 and accepted the same day on the PI's word: wl.works' kiosk spec §9, "Amended the same
+day", at its `origin/main` `119c0a5a`. **Verdict row 0, a kiosk open on disk that no frame names, was added after
+that (wl-xcon's XC-679, 2026-12-11) and is sent to wl.works with this appendix.**
 
 ## Conventions
 
@@ -43,7 +45,7 @@ is absent means what its absence rule says. It is never sent with an empty value
 | `kind` | Machine | always `kiosk` | with `session` | with `session` |
 | `cage` | Cage | the cage's name as the console opened the session | with `session`, when the open named one | with `session`; and when the open's name was empty |
 | `group` | Group | the social group's name | with `session`, when the open named one | as `cage` |
-| `subjects` | Animals | each animal-day not yet closed, `<id> <lab day>`, joined by ` · `, sorted by day and then ID, e.g. `bambi 2027-01-12 · mango 2027-01-12`; `none yet` before any animal has worked or drunk | with `session`, **while this `wlx serve` reads the kiosk's water** | with `session`; **and while the kiosk's water is unread (verdict row 7): then it means "unknown", never "no animals" or "every day closed"** |
+| `subjects` | Animals | each animal-day not yet closed, `<id> <lab day>`, joined by ` · `, sorted by day and then ID, e.g. `bambi 2027-01-12 · mango 2027-01-12`; `none yet` while no animal-day is open: before any animal has worked or drunk, and after every day so far has closed (overnight, once the earlier day has closed), until an animal works or drinks again | with `session`, **while this `wlx serve` reads the kiosk's water** | with `session`; **and while the kiosk's water is unread (verdict row 7): then it means "unknown", never "no animals" or "every day closed"** |
 | `subject` | At the kiosk | the animal confirmed at the screen now, by the camera or by a staff assertion | someone is confirmed | nobody is confirmed; a demo |
 | `state` | State | the kiosk's own words: `running · 3 lanes open`, or, while the verdict is `down`, why (the verdict table) | always | never |
 | `paused_since` | Paused since | an instant: when the open pause began | while the whole kiosk is paused | no pause is open |
@@ -56,7 +58,9 @@ is absent means what its absence rule says. It is never sent with an empty value
   is open, no animal's`.
 - **With no kiosk session open** on a kiosk host, the readings are `state` (`idle · no kiosk session open`) and
   `last_frame`, and the verdict follows a rig's idle rule: `ok`, or `degraded` while a frame is refused or the stream
-  from `wlx taskd` has gone quiet.
+  from `wlx taskd` has gone quiet. **Unless `--kiosk-root` holds a kiosk session open on disk** that no frame names:
+  then it is verdict row 0, `down`, and the readings are `state`, `refused` when a frame was refused, `last_frame`
+  and `streams`, with `state` featured. No contract key is sent: only a frame names them.
 
 ### The readings for display
 
@@ -71,9 +75,10 @@ These are not a contract. wl.works shows them as text and files nothing from the
 | `last_frame`, `streams` | as on a rig | as on a rig | as on a rig |
 
 **A key parser must not take `water` for a `water:` reading.** The `water:` readings and `unattributed` come from the
-same reader of the written rows as the listing, and never show a figure the listing does not have. **wl.works files
-a kiosk's water from `GET /sessions` alone.** wl.works reads at most 64 KB of an answer; a kiosk's stays small because
-it lists only the animal-days not yet closed.
+same reader of the written rows as the listing, and never show a figure the listing does not have. **wl.works files a
+kiosk's water from `GET /sessions` alone.** wl.works reads at most 64 KB of a `/health` answer; a kiosk's stays small
+because it lists only the animal-days not yet closed. **`GET /sessions` has no such bound without `limit`** (a relist
+after a restart holds every kiosk session the host has kept), so a reader with a size cap pages it with `limit`.
 
 **Exactly one reading is featured**: `state` while the verdict is `down`; otherwise `restarted_at` while it is sent;
 otherwise `state`.
@@ -82,35 +87,44 @@ otherwise `state`.
 
 | # | condition | verdict | `state` says |
 |---|---|---|---|
+| **0** | **no frame from `wlx taskd` names an open kiosk of animals (a demo kiosk's frame names none), and this `wlx serve`'s `--kiosk-root` holds a kiosk session open on disk (its listing entry's `end` is `null`; a demo's is never listed). wl-xcon's own row (XC-679), put to wl.works with this appendix, 2026-12-11** | **`down`** | **`kiosk session <session> is open on this host, and no frame from wlx taskd names it: no animal can be said to be getting water from it`; several open sessions are named together, joined by `, `, and the sentence is put in the plural** |
 | 1 | the kiosk session is open and no frame has come from `wlx taskd` for `wlx serve`'s stale wait (`--stale-after`) | `down` | that kiosk session `<session>` has sent nothing for that long, and that no animal can be said to be getting water from it |
 | 2 | `wlx taskd` restarted and holds the kiosk, not resumed | `down` | `held after a restart, not resumed:` and why |
 | 3 | **a pause is open**: identity, the camera, the touch panel, the pump or the reservoir stopped the whole kiosk | `down` | the pause's own sentence: what stopped first, then when, why, and until when |
 | 4 | **a pause opened since the previous answer and has already cleared** | `down`, for that one answer | what stopped, that the kiosk resumed and at what instant, and that it paused and resumed since the last answer |
 | 5 | trials stopped because the session log cannot be written | `down` | `trials stopped: the session log cannot be written:` and the cause, with the path |
 | 6 | a fault stopped an animal's lane (not a person, and not the lane's own stop) | `down` | `<id> can no longer earn water at the kiosk: a fault stopped its lane`, for each such lane |
-| **7** | **this `wlx serve` cannot read the kiosk's water: it was started without `--kiosk-root`, or its `--kiosk-root` holds no log of the open session. wl-xcon's own row; accepted by wl.works 2026-12-11 (their kiosk spec §9)** | **`down`** | **`the kiosk's water is not read:` and which of the two, naming the session; the second names the folder, a path on the host** |
+| **7** | **this `wlx serve` cannot read the kiosk's water: it was started without `--kiosk-root`, or its `--kiosk-root` holds no log of the open session. wl-xcon's own row; accepted by wl.works 2026-12-11 (their kiosk spec §9, at `119c0a5a`)** | **`down`** | **`the kiosk's water is not read:` and which of the two, naming the session; the second names the folder, a path on the host** |
 | 8 | a frame this console refused | `degraded` | `running · N lanes open` |
 | 9 | a restart no person has acknowledged, the kiosk resumed | `degraded` | `running · N lanes open · restarted, not yet acknowledged at the console`, with `restarted_at` featured |
 | 10 | an animal's own file is behind (its record could not be written; the rows wait in the session log) | `degraded` | `running · N lanes open · <id>'s <file> is behind`, for each |
 | 11 | otherwise | `ok` | `running · N lanes open` |
 
+- **Row 0 comes before every other row**, and is numbered 0 so that rows 1 to 11 keep the numbers wl.works
+  accepted. Rows 1 to 11 apply while a frame names an open kiosk; row 0 while none does. `wlx taskd` resumes every
+  kiosk session it finds open before it opens anything else, under the same number, so a kiosk session open on disk
+  that no frame names is one nothing runs: `wlx taskd` is down, or was started where it cannot see that folder.
+  **This is the state after a reboot or a `wlx serve` restart when `wlx taskd` does not come back**: no frame has
+  arrived, so row 1 cannot fire, and without row 0 the answer would be the `ok` of a host with no session attached.
+  A session that was ended (its `closed` row written) is not open, and a host whose sessions are all ended answers as
+  before. Only a `wlx serve` given `--kiosk-root` reads the folder, so a rig never takes this row.
 - **Row 4 is how a pause shorter than wl.works' poll still raises one alert.** `wlx serve` keeps the count of the
   kiosk's pauses that its last answer for this session saw, and answers `down` once when the frame's count is
   higher. "The previous answer" is the previous authorized `/health` answer of any kind, a member's *Ask now*
   included. Before its first answer for a session, it compares with the count in the first frame of that session
   it received, which is 0 for a session opened while it ran. **An answer's count is kept only once the answer has
   been sent**, so an answer that could not be sent spends no `down`. "Sent" means handed to the host's kernel.
-- **Rows 1, 5, 6 and 7 are wl-xcon's own calls**, made for the animals' water. Row 1 can alert when only the link
+- **Rows 0, 1, 5, 6 and 7 are wl-xcon's own calls**, made for the animals' water. Row 1 can alert when only the link
   between `wlx taskd` and `wlx serve` is broken while the kiosk still runs; the people then check the cage.
-- **Row 7 (accepted by wl.works 2026-12-11, their kiosk spec §9).** Animals working and drinking while `wlx serve`
-  reads none of it would be filed as not watered, while `/health` read `ok`. So it is `down`, and its `state` says
-  why. Its sentence may carry the host's `--kiosk-root` path. **In row 7's state, `session`, `kind`, `cage`, `group`,
-  `subject`, `state` and the pause and restart instants are sent as usual. `subjects`, every `water:<id>:<lab day>`
-  reading and `unattributed` are not.** `subjects` is not sent because only the listing can name the animals, and a
-  sentence in a contract key would break wl.works' parse. **wl.works reads their absence as "unknown": not "no
-  animals" and not "the day is closed", and files nothing from it.** The display reading `water` repeats the cause.
-  `GET /sessions` is `404` without `--kiosk-root`, and with a folder that holds no log of the session it lists no
-  entry for it. A more urgent row (1 to 6) owns `state` first; the `water` reading still names the wiring.
+- **Row 7 (accepted by wl.works 2026-12-11, their kiosk spec §9, at `119c0a5a`).** Animals working and drinking while
+  `wlx serve` reads none of it would be filed as not watered, while `/health` read `ok`. So it is `down`, and its
+  `state` says why. Its sentence may carry the host's `--kiosk-root` path. **In row 7's state, `session`, `kind`,
+  `cage`, `group`, `subject`, `state` and the pause and restart instants are sent as usual. `subjects`, every
+  `water:<id>:<lab day>` reading and `unattributed` are not.** `subjects` is not sent because only the listing can name
+  the animals, and a sentence in a contract key would break wl.works' parse. **wl.works reads their absence as
+  "unknown": not "no animals" and not "the day is closed", and files nothing from it.** The display reading `water`
+  repeats the cause. `GET /sessions` is `404` without `--kiosk-root`, and with a folder that holds no log of the session
+  it lists no entry for it. A more urgent row (1 to 6) owns `state` first; the `water` reading still names the wiring.
 - **wl.works' alert names the animals without `subjects`.** When a kiosk starts answering `down`, wl.works tells the
   people of every animal with a kiosk session it already holds for that kiosk and day, and its message names them
   (wl.works' kiosk design §6). Those names come from what it has already filed from the listing, not from `/health`,
@@ -152,8 +166,8 @@ Served behind the `/health` token only by a `wlx serve` given `--kiosk-root`. Wi
   lists every session again**, each numbered past both that `since` and this process's own counter. **So the first
   `GET /sessions` after a `wlx serve` restart relists every kiosk session on the host**: the restarted process gave
   no cursor yet. **wl.works accepts this** (2026-12-11): it upserts each entry and files only the difference from
-  what it has already filed, so a relisted session files nothing twice. A cursor given more than 64 pages ago lists
-  everything again, the same way.
+  what it has already filed, so a relisted session files nothing twice. A cursor older than the last 64 distinct
+  cursors this process gave lists everything again, the same way.
 - **Demo sessions are never listed.** Without `since`, every kiosk session on the host is listed.
 
 ### One entry per kiosk session
@@ -270,10 +284,6 @@ holds nothing.
   protocol copy's Part 1, item 4, read at its `origin/main` `2a1e1bc7` on 2026-12-11). A dead kiosk host or a broken
   network is silence, which reads the same as a kiosk nobody uses (S13 §4.1's residual, stated rather than solved).
   Only a light at the cage can report it, and that is wl-touchtrain's status light.
-- **A `wlx serve` started while `wlx taskd` sends nothing answers as a host with no session open**: no frame has
-  arrived, so no kiosk is known to be open, and the verdict is `ok`. A `wlx serve` that has received a kiosk's
-  frames and then stops hearing from it is `down` (row 1); one restarted after `wlx taskd` stopped is not (wl-xcon's
-  backlog XC-679).
 - **A pause wholly inside a restart of `wlx serve` is never answered `down`.** Row 4's count is kept in that
   process's memory; a restarted `wlx serve` compares with the count in the first frame it receives (XC-672).
 - **A pause that opened before the session's first frame reached `wlx serve` and cleared before its first answer**
@@ -281,6 +291,6 @@ holds nothing.
 
 ## A rig is unchanged
 
-Every branch above is taken only while the idle frame carries a kiosk. **A rig's `/health` is the same, byte for
-byte**, as before the kiosk was built (`tests/fixtures/rig_health_42d6b718.json` holds it), and a rig's `GET
-/sessions` stays `404` (wl-xcon's XC-394).
+Every branch above is taken only while the idle frame carries a kiosk, or, for row 0, by a `wlx serve` given
+`--kiosk-root`, which a rig's never is. **A rig's `/health` is the same, byte for byte**, as before the kiosk was built
+(`tests/fixtures/rig_health_42d6b718.json` holds it), and a rig's `GET /sessions` stays `404` (wl-xcon's XC-394).

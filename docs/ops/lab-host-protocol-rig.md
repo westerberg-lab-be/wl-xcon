@@ -91,7 +91,9 @@ rig's answer: **a rig's `/health` is the same, byte for byte**, and a rig's `GET
   a lane, or when this `wlx serve` cannot read the kiosk's water (started without `--kiosk-root`, or given a folder
   with no log of the open session: `state` says which, and `subjects` is not sent); `degraded` for a refused frame,
   a restart no person has acknowledged at the console, or an animal's own file behind. With no kiosk open, `state`
-  is `idle · no kiosk session open` and the verdict `ok`.
+  is `idle · no kiosk session open` and the verdict a rig's idle one: `ok`, or `degraded` for a refused frame or a
+  quiet stream; but `down` when `--kiosk-root` holds a kiosk session open on disk that no frame names (Appendix C's
+  row 0).
 - **`GET /sessions?since=&limit=`** is served, behind the `/health` token: wl-xpreproc's `{"cursor", "sessions"}`
   paging, one entry per kiosk session with a `subjects` entry per (animal, lab day) and a `days` entry per lab
   day. wl.works files kiosk water from it alone.

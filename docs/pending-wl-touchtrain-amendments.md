@@ -27,7 +27,8 @@ changes to the note**, and says so before it builds.
 - **Pinned: protocol version 1, note revision 4** (`docs/wl-xcon-interface-note.md` at your `3dc1a12`, sha256
   `51b70a003618f1783423faa822a79e98c6ba05b6020a6d0bb1c7b2cfc859735f`, unchanged at `7c3e530`). Task 21's tests replay
   your two vector files, `docs/bridge-vectors/protocol-v1.json` and `policy-v1.json`, pinned by path and hash.
-- **wl-xcon refuses a bridge whose `HelloAck.proto` it does not know**, as your §1 asks of a host.
+- **wl-xcon will refuse a bridge whose `HelloAck.proto` it does not know**, as your §1 asks of a host; the bridge is
+  its next task, Task 21, and not built yet.
 - **Asked: announce each note revision with its sha256**, and say which change is a new protocol version. R73's per-dose
   answer (your 2026-12-07 commit `90d1a7e`) is in your design and not yet in the note.
 

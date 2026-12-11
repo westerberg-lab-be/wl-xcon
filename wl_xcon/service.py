@@ -1231,8 +1231,9 @@ class Service:
     def _kiosk_frame(self) -> "_link.KioskFrame | None":
         """**The open kiosk's page** (`kiosk.Kiosk.frame`; the kiosk plan's Task 18), or `None` with
         no kiosk open or a demo's, whose page is the console's demo screen. **A page that cannot be
-        built is said once and the last one kept** (`_page_broken`): never the end of a pass, and
-        never a pause, since the kiosk's work goes on without its page."""
+        built is said once and the last one kept** (`_page_broken`), its pause, hold, log and lanes
+        read live (`kiosk.Kiosk.kept_frame`): never the end of a pass, and never a pause, since the
+        kiosk's work goes on without its page."""
         kiosk = self.kiosk
         if kiosk is None or self.demo_service:
             return None
@@ -1246,8 +1247,13 @@ class Service:
                 self._page_broken = sentence
                 self._kiosk_warning(sentence)
             # Never the console's page while a kiosk is open (the Task 18 review, M11): the last
-            # frame built, or one with nothing read.
-            return kiosk._page.frame or kiosk.bare_frame()
+            # frame built, or one with nothing read -- with what `/health` reads of it taken live
+            # (`kiosk.Kiosk.kept_frame`; the Task 20 review, I3), so a pause, hold, unwritable log
+            # or lane fault after the page broke is never answered `ok` from the page before it.
+            try:
+                return kiosk.kept_frame()
+            except Exception:  # noqa: BLE001 -- the page's again: the frame with nothing read
+                return kiosk.bare_frame()
         self._page_broken = None
         broken = kiosk.log.memory.broken
         if broken is not None:

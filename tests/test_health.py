@@ -2284,3 +2284,97 @@ def test_a_kiosk_whose_log_cannot_be_written_is_down_until_it_can(tmp_path, zone
     assert state.startswith("trials stopped: the session log cannot be written: ")
     assert plain_text(str(path)) in state
     assert written["verdict"] == "ok"
+
+
+# --- a kiosk open on disk that no frame names (XC-679), and a page that cannot be built (I3) -----
+#
+# The Task 20 review, 2026-12-11.
+
+
+def test_a_kiosk_open_on_disk_with_no_frame_is_down_and_a_closed_one_is_not(tmp_path, zone):
+    """`wlx taskd` dies with a kiosk session open, and `wlx serve` starts again before it does: no
+    frame has arrived, and `--kiosk-root` holds the session open on disk. `/health` is `down`,
+    featuring `state`, which names the session and says why, and no contract key (XC-679). The
+    session ended, a serve started again with no frame reads as it always has: `ok`, waiting for
+    the session's telemetry."""
+    from test_service import _end, _step
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {})
+    session = service.kiosk.session_id
+    with _host(service) as host:
+        dark = _health(host)
+    root = service.kiosk.root
+    _step(service, _end(returned=None))
+    assert service.kiosk is None
+    with _host(service, root) as host:
+        ended = _health(host)
+
+    values = _keys(dark)
+    assert dark["verdict"] == "down" and dark["featured"] == "state"
+    assert values["state"] == (
+        f"kiosk session {session} is open on this host, and no frame from wlx taskd names it: no "
+        f"animal can be said to be getting water from it")
+    assert set(values) == {"state", "last_frame", "streams"}
+    assert ended["verdict"] == "ok" and ended["featured"] == "state"
+    assert _keys(ended)["state"].startswith("waiting for the session's telemetry · ")
+
+
+def test_a_pause_after_the_kiosk_page_broke_is_down(tmp_path, zone):
+    """The kiosk's page cannot be built from 7 s; the camera stops at 8 s and the kiosk pauses:
+    `/health` is `down`, featuring the pause's own sentence -- read from the kiosk, never from the
+    page last built, which had no pause (the Task 20 review, I3)."""
+    from test_kiosk_faults import AT
+
+    zone("UTC")
+    cage, service = _faulting(tmp_path, "camera")
+    with _host(service) as host:
+        _passes(host, service, cage, AT - 1.0)
+        before = _health(host)
+
+        def broken():
+            raise ValueError("a row of the page's own")
+
+        service.kiosk.frame = broken
+        _passes(host, service, cage, AT + 0.5)
+        assert service.kiosk.paused_for is not None
+        during = _health(host)
+
+    assert before["verdict"] == "ok"
+    assert during["verdict"] == "down" and during["featured"] == "state"
+    assert _keys(during)["state"] == plain_text(service.kiosk.paused_for)
+
+
+@pytest.mark.parametrize("rows", ["built", "unbuildable"])
+def test_a_lane_a_fault_stopped_after_the_kiosk_page_broke_is_down(tmp_path, zone, rows):
+    """The kiosk's page cannot be built -- nor, the second time, any animal's row on it; then ab01's
+    run raises in its trial and a fault stops its lane: `/health` is `down`, naming ab01, from the
+    lane as it is now (the Task 20 review, I3)."""
+    from test_kiosk_doses import _earn, _lanes
+
+    from wl_xcon import kiosk
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {})
+    _lanes(service, cage, "ab01")
+    with _host(service) as host:
+        _publish(host, service)
+        before = _health(host)
+
+        def broken():
+            raise ValueError("a row of the page's own")
+
+        service.kiosk.frame = broken
+        if rows == "unbuildable":
+            service.kiosk._lane_row = lambda *_: broken()
+        calibration, service.kiosk.calibration = service.kiosk.calibration, None
+        with pytest.raises(kiosk.Uncalibrated):
+            _earn(service, "ab01")
+        service.kiosk.calibration = calibration
+        _publish(host, service)
+        body = _health(host)
+
+    assert before["verdict"] == "ok"
+    assert body["verdict"] == "down" and body["featured"] == "state"
+    assert _keys(body)["state"].startswith(
+        "ab01 can no longer earn water at the kiosk: a fault stopped its lane")

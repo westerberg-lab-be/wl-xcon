@@ -1930,7 +1930,7 @@ fit today:
   drank with no lane has a folder holding `doses.jsonl` alone. An animal ID `kiosk` is refused, so no animal's folder
   is `kiosk/`.
 - **`SessionManifest.subject` is one string.** A kiosk session has several animals, and who they are is known only
-  as they come. Who writes a kiosk session's manifest is open with the rig's (our XC-356, XC-098).
+  as they come. Who writes a kiosk session's manifest is open with the rig's (our XC-356).
 - **"One record is one wl-xcon session, which is one animal"** (`events/rigruns.py`). On a kiosk, one record is one
   animal's lane in a session several animals share. Each lane's `config.json` names its own animal, so your
   `config.json` check reads each animal's folder as its own.
