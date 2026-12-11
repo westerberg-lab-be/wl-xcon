@@ -16,8 +16,9 @@ as a whole on 2026-12-11, with yes to its five questions (wl.works' kiosk design
 `2a1e1bc7` on 2026-12-11). Where the build differs from the draft, the build is written here. **Two rows are
 wl-xcon's own, added after that acceptance.** Verdict row 7 below, the kiosk's water unread, with its absence rule, was
 sent to wl.works on 2026-12-11 and accepted the same day on the PI's word: wl.works' kiosk spec §9, "Amended the same
-day", at its `origin/main` `119c0a5a`. **Verdict row 0, a kiosk open on disk that no frame names, was added after
-that (wl-xcon's XC-679, 2026-12-11) and is sent to wl.works with this appendix.**
+day", at its `origin/main` `119c0a5a`. **Verdict row 0, a kiosk open on disk that no frame has named for the stale
+wait, was added after that (wl-xcon's XC-679) and accepted by wl.works the same day on the PI's word: its kiosk spec
+§9, "Amended again the same day", at its `origin/main` `c710b8b8`.**
 
 ## Conventions
 
@@ -58,9 +59,9 @@ is absent means what its absence rule says. It is never sent with an empty value
   is open, no animal's`.
 - **With no kiosk session open** on a kiosk host, the readings are `state` (`idle · no kiosk session open`) and
   `last_frame`, and the verdict follows a rig's idle rule: `ok`, or `degraded` while a frame is refused or the stream
-  from `wlx taskd` has gone quiet. **Unless `--kiosk-root` holds a kiosk session open on disk** that no frame names:
-  then it is verdict row 0, `down`, and the readings are `state`, `refused` when a frame was refused, `last_frame`
-  and `streams`, with `state` featured. No contract key is sent: only a frame names them.
+  from `wlx taskd` has gone quiet. **Unless `--kiosk-root` holds a kiosk session open on disk** that no frame has named
+  for the stale wait: then it is verdict row 0, `down`, and the readings are `state`, `refused` when a frame was
+  refused, `last_frame` and `streams`, with `state` featured. No contract key is sent: only a frame names them.
 
 ### The readings for display
 
@@ -87,7 +88,7 @@ otherwise `state`.
 
 | # | condition | verdict | `state` says |
 |---|---|---|---|
-| **0** | **no frame from `wlx taskd` names an open kiosk of animals (a demo kiosk's frame names none), and this `wlx serve`'s `--kiosk-root` holds a kiosk session open on disk (its listing entry's `end` is `null`; a demo's is never listed). wl-xcon's own row (XC-679), put to wl.works with this appendix, 2026-12-11** | **`down`** | **`kiosk session <session> is open on this host, and no frame from wlx taskd names it: no animal can be said to be getting water from it`; several open sessions are named together, joined by `, `, and the sentence is put in the plural** |
+| **0** | **this `wlx serve`'s `--kiosk-root` holds a kiosk session open on disk (its listing entry's `end` is `null`; a demo's is never listed), and no frame from `wlx taskd` has named an open kiosk of animals (a demo kiosk's frame names none) for `wlx serve`'s stale wait (`--stale-after`), counted from this `wlx serve`'s start while it has received no frame, and otherwise from its first answer that saw the session unnamed. wl-xcon's own row (XC-679); accepted by wl.works 2026-12-11 (their kiosk spec §9, at `c710b8b8`)** | **`down`** | **`kiosk session <session> is open on this host, and no frame from wlx taskd has named it for <age>: no animal can be said to be getting water from it`; several open sessions are named together, joined by `, `, and the sentence is put in the plural** |
 | 1 | the kiosk session is open and no frame has come from `wlx taskd` for `wlx serve`'s stale wait (`--stale-after`) | `down` | that kiosk session `<session>` has sent nothing for that long, and that no animal can be said to be getting water from it |
 | 2 | `wlx taskd` restarted and holds the kiosk, not resumed | `down` | `held after a restart, not resumed:` and why |
 | 3 | **a pause is open**: identity, the camera, the touch panel, the pump or the reservoir stopped the whole kiosk | `down` | the pause's own sentence: what stopped first, then when, why, and until when |
@@ -103,11 +104,15 @@ otherwise `state`.
 - **Row 0 comes before every other row**, and is numbered 0 so that rows 1 to 11 keep the numbers wl.works
   accepted. Rows 1 to 11 apply while a frame names an open kiosk; row 0 while none does. `wlx taskd` resumes every
   kiosk session it finds open before it opens anything else, under the same number, so a kiosk session open on disk
-  that no frame names is one nothing runs: `wlx taskd` is down, or was started where it cannot see that folder.
-  **This is the state after a reboot or a `wlx serve` restart when `wlx taskd` does not come back**: no frame has
-  arrived, so row 1 cannot fire, and without row 0 the answer would be the `ok` of a host with no session attached.
-  A session that was ended (its `closed` row written) is not open, and a host whose sessions are all ended answers as
-  before. Only a `wlx serve` given `--kiosk-root` reads the folder, so a rig never takes this row.
+  that no frame has named for the stale wait is one nothing runs: `wlx taskd` is down, or was started where it cannot
+  see that folder. **This is the state after a reboot or a `wlx serve` restart when `wlx taskd` does not come back**:
+  no frame has arrived, so row 1 cannot fire, and without row 0 the answer would be the `ok` of a host with no session
+  attached. **Row 0 has row 1's grace.** A `wlx serve` restarted beside a kiosk that runs has no frame until `wlx
+  taskd`'s next pass, which can take a whole trial, and a kiosk's `opened` row reaches the disk before the pass that
+  names it; within the stale wait neither is `down`, and the answer is the one row 0 would replace. A frame naming a
+  kiosk ends the count. A session that was ended (its `closed` row written) is not open, and a host whose sessions are
+  all ended answers as before. Only a `wlx serve` given `--kiosk-root` reads the folder, so a rig never takes this
+  row.
 - **Row 4 is how a pause shorter than wl.works' poll still raises one alert.** `wlx serve` keeps the count of the
   kiosk's pauses that its last answer for this session saw, and answers `down` once when the frame's count is
   higher. "The previous answer" is the previous authorized `/health` answer of any kind, a member's *Ask now*
@@ -284,6 +289,9 @@ holds nothing.
   protocol copy's Part 1, item 4, read at its `origin/main` `2a1e1bc7` on 2026-12-11). A dead kiosk host or a broken
   network is silence, which reads the same as a kiosk nobody uses (S13 §4.1's residual, stated rather than solved).
   Only a light at the cage can report it, and that is wl-touchtrain's status light.
+- **A second kiosk session open on disk waits behind the first.** `wlx taskd` resumes the sessions it finds open one
+  at a time, and while a frame names the first, row 0 is not asked, so a second that nothing runs is not reported
+  until the first ends (XC-682).
 - **A pause wholly inside a restart of `wlx serve` is never answered `down`.** Row 4's count is kept in that
   process's memory; a restarted `wlx serve` compares with the count in the first frame it receives (XC-672).
 - **A pause that opened before the session's first frame reached `wlx serve` and cleared before its first answer**

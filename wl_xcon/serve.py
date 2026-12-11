@@ -259,6 +259,11 @@ class Hub:
         #: its first answer compares with, so a pause that opened and cleared before that answer is
         #: `down` too (the Task 19 review, I2). 0 for a session opened while this console ran.
         self._pauses_first_seen: tuple[str, int] | None = None
+        #: **When this process started**, on `steady`, and **since when a kiosk session open on disk
+        #: has gone unnamed by any frame** (`unnamed_for`; XC-679, the Task 20 re-review, R1), or
+        #: `None` while none has.
+        self._started = steady()
+        self._unnamed_since: float | None = None
 
     def offer(self, frame: _link.Telemetry | _link.Idle) -> None:
         """Keep `frame` as the latest and hand it to every open stream.
@@ -423,6 +428,23 @@ class Hub:
     def answered_pauses(self, session: str, pauses: int) -> None:
         """`/health` answered with `pauses` for kiosk `session` (under `health_lock`)."""
         self._pauses_answered = (session, pauses)
+
+    def unnamed_for(self, unnamed: bool) -> float | None:
+        """**How long a kiosk session open on disk has gone unnamed by any frame**, on `steady`, as
+        `/health` asks (under `health_lock`; XC-679, the Task 20 re-review, R1), or `None` when
+        `unnamed` is false -- a frame names a kiosk, or none is open on disk -- which ends the
+        count. Counted **from this process's start while it has received no frame**, so a `wlx
+        serve` restarted beside a `wlx taskd` that does not come back is `down` after the stale
+        wait, as row 1 is; **otherwise from the first answer that saw it unnamed**, so a kiosk
+        opened between two publishes is not `down` before the next frame names it."""
+        now = self._steady()
+        with self._lock:
+            if not unnamed:
+                self._unnamed_since = None
+                return None
+            if self._unnamed_since is None:
+                self._unnamed_since = self._started if self._frame is None else now
+            return now - self._unnamed_since
 
     def subscribe(self, *, on_box: bool, limit: int | None = None) -> queue.Queue:
         """A new stream's bounded queue. After `close`, one that is already closed.
@@ -2441,7 +2463,7 @@ def make_handler(
             not be sent spends no `down` (the Task 19 review, m3). The lock is held through the
             send, which the request's timeout bounds (`REQUEST_TIMEOUT_S`). **With no frame naming
             a kiosk**, a console given `--kiosk-root` asks its listing for sessions open on disk,
-            each `down` (XC-679)."""
+            `down` once they have gone unnamed for the stale wait (`Hub.unnamed_for`; XC-679)."""
             hub = self._hub
             with hub.health_lock:
                 latest, view = hub.snapshot(
@@ -2450,6 +2472,7 @@ def make_handler(
                 k = _health.kiosk_open(latest)
                 kiosk = None
                 if k is not None:
+                    hub.unnamed_for(False)
                     answered = hub.pauses_answered()
                     first = hub.pauses_first_seen()
                     kiosk = _health.Kiosk(
@@ -2464,8 +2487,10 @@ def make_handler(
                     # **No frame names a kiosk** (XC-679; the Task 20 review): one open on disk is
                     # a kiosk nothing runs, `down`, never the `ok` of a host with none attached.
                     unsent = tuple(self._listing.open_sessions())
+                    unnamed_s = hub.unnamed_for(bool(unsent))
                     if unsent:
-                        kiosk = _health.Kiosk(root=str(self._listing.root), open_on_disk=unsent)
+                        kiosk = _health.Kiosk(root=str(self._listing.root), open_on_disk=unsent,
+                                              unnamed_s=unnamed_s)
                 body = _health.response(
                     latest,
                     frame_age_s=view.frame_age_s,

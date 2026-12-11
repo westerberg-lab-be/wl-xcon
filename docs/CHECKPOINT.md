@@ -29,15 +29,16 @@ water** (the design above, approved 2026-12-06). Built, reviewed and unmerged; l
 - **Tasks 1 to 19 are complete**, each behind a full suite and a review (Task 19, `/health`, the restart and the
   listing: commits `42d6b718..f8de684d`, 8593 passed). The PI's welfare items 1 to 12 were approved 2026-12-06, and
   every listed change since names his approval (`tools/welfare_diff.py`).
-- **Task 20 is complete** (`9bb6ecd4`, and its review's fixes in this commit): the kiosk's appendix of the lab-host
-  protocol, `docs/ops/lab-host-protocol-kiosk.md` (wl.works' Appendix C; XC-434 closed), and the cross-repo asks,
-  written here and **sent by the session coordinating this branch**: wl.works (copy the appendix at the merge, and
-  accept verdict row 0, XC-677), wl-xpreproc (the kiosk record, XC-678), wl-sync (told, XC-680), wl-touchtrain (what
-  wl-xcon consumes, XC-681, a new file; it gates Task 21). wl.works accepted the Task 19 field draft and, on
-  2026-12-11, row 7, a kiosk whose water `wlx serve` cannot read (its `119c0a5a`). **The review's fixes**: row 0,
-  `down` for a kiosk open on disk that no frame names (XC-679 closed), and a kiosk page that cannot be built now
-  gives `/health` its pause, hold, log and lanes live (`kiosk.Kiosk.kept_frame`). The wl-xtasks ask for
-  `RESPONSE_TOUCH`'s code (XC-654) and the `RESPONSE_TOUCH`/`mono` note to wl-xpreproc go with them.
+- **Task 20 is complete** (`9bb6ecd4`, and its two review rounds' fixes, the last in this commit): the kiosk's
+  appendix of the lab-host protocol, `docs/ops/lab-host-protocol-kiosk.md` (wl.works' Appendix C; XC-434 closed), and
+  the cross-repo asks, written here and **sent by the session coordinating this branch**: wl.works (copy the appendix
+  at the merge, XC-677), wl-xpreproc (the kiosk record, XC-678), wl-sync (told, XC-680), wl-touchtrain (what wl-xcon
+  consumes, XC-681, a new file; it gates Task 21). wl.works accepted the Task 19 field draft and, on 2026-12-11, row
+  7, a kiosk whose water `wlx serve` cannot read (its `119c0a5a`), and row 0 (its `c710b8b8`). **The reviews' fixes**:
+  row 0, `down` for a kiosk open on disk that no frame has named for `--stale-after` (XC-679 closed; the grace keeps a
+  `wlx serve` restart beside a healthy kiosk from reading `down`), and a kiosk page that cannot be built now gives
+  `/health` its pause, hold, log and lanes live (`kiosk.Kiosk.kept_frame`). The wl-xtasks ask for `RESPONSE_TOUCH`'s
+  code (XC-654) and the `RESPONSE_TOUCH`/`mono` note to wl-xpreproc go with them.
 - **Next: Task 21**, the USB bridge, `dio`'s first hardware form (welfare item 9). It waits on wl-touchtrain: Step 0
   is their interface note, versioned and pinned by hash (revision 4 today, sha256 `51b70a00…735f`), and the PI's
   approval of their design. Re-pin before building; their R73 (one "who drank it" answer per dose) is in their design

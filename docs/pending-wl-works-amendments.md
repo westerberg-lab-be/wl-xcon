@@ -43,7 +43,7 @@ rig's appendix to copy, under "Our reply (2026-11-21)", at the end.
 
 **And the kiosk's, written 2026-12-11 (the kiosk plan's Task 20; XC-434 closed)**: copy the kiosk's appendix as
 Appendix C (XC-677); one `down` row wl-xcon added after wl.works accepted the Task 19 field draft, told and accepted
-that day (row 7), and one more asked (row 0, XC-679); and what is told beside it, under "The kiosk's appendix", at the
+that day (row 7), and one more, told and accepted the same day (row 0, XC-679); and what is told beside it, under "The kiosk's appendix", at the
 end.
 
 **Both build on a document that is itself proposed, not agreed.**
@@ -842,7 +842,7 @@ appendix (`docs/ops/lab-host-protocol-rig.md`) says so. Nothing is asked.
 
 ---
 
-# OPEN — the kiosk's appendix, one `down` row accepted and one asked (written 2026-12-11; XC-677)
+# OPEN — the kiosk's appendix, and two `down` rows, accepted (written 2026-12-11; XC-677)
 
 Written 2026-12-11 for wl-xcon's kiosk plan, Task 20, on its branch `kiosk-design`, which is built and not yet merged to
 wl-xcon's `main`. Read against wl.works' `origin/main` at `2a1e1bc7` (2026-12-11): its kiosk design
@@ -900,22 +900,27 @@ marks it accepted. What was told:
 **wl.works' alert still names the animals in that state**: it takes them from the kiosk sessions it already holds
 for that kiosk and day (its kiosk design §6), not from `/health`. The appendix says so.
 
-## ASKED 2026-12-11 — verdict row 0: a kiosk open on disk that no frame names (XC-679)
+## ANSWERED 2026-12-11 — verdict row 0: a kiosk open on disk that no frame names (XC-679)
+
+**Accepted by wl.works the same day**, on the PI's word, recorded in its kiosk spec §9's "Amended again the same day"
+at its `origin/main` `c710b8b8`. The appendix's verdict table marks it accepted.
 
 **One more `down` row, wl-xcon's own, added after row 7 was accepted.** It comes before row 1 and is numbered 0, so
 rows 1 to 11 keep the numbers you accepted. The appendix's verdict table gives it, and the note under the table says
 why. The row:
 
-> **0** — no frame from `wlx taskd` names an open kiosk of animals (a demo kiosk's frame names none), and this
-> `wlx serve`'s `--kiosk-root` holds a kiosk session open on disk (its listing entry's `end` is `null`; a demo's is
-> never listed) — **`down`** — `state`: `kiosk session <session> is open on this host, and no frame from wlx taskd
-> names it: no animal can be said to be getting water from it`; several open sessions are named together, joined by
-> `, `, and the sentence is put in the plural.
+> **0** — this `wlx serve`'s `--kiosk-root` holds a kiosk session open on disk (its listing entry's `end` is `null`; a
+> demo's is never listed), and no frame from `wlx taskd` has named an open kiosk of animals (a demo kiosk's frame
+> names none) for `wlx serve`'s stale wait (`--stale-after`), counted from this `wlx serve`'s start while it has
+> received no frame, and otherwise from its first answer that saw the session unnamed — **`down`** — `state`:
+> `kiosk session <session> is open on this host, and no frame from wlx taskd has named it for <age>: no animal can be
+> said to be getting water from it`; several open sessions are named together, joined by `, `, and the sentence is put
+> in the plural.
 
-- *Why `down`:* `wlx taskd` resumes every kiosk session it finds open before it opens anything else, so a session
-  open on disk that no frame names is one nothing runs. That is the state after a reboot, or a `wlx serve` restart,
-  when `wlx taskd` does not come back: no frame has arrived, so row 1 cannot fire, and the answer was `ok`, a host
-  with no session attached, while animals could be at the cage.
+- *Why `down`:* `wlx taskd` resumes every kiosk session it finds open before it opens anything else, so a session open
+  on disk that no frame has named for the stale wait is one nothing runs. That is the state after a reboot, or a `wlx
+  serve` restart, when `wlx taskd` does not come back: no frame has arrived, so row 1 cannot fire, and the answer was
+  `ok`, a host with no session attached, while animals could be at the cage.
 - *Its readings:* `state` (featured), `refused` when a frame was refused, `last_frame` and `streams`. **No contract key
   is sent**, `session` and `subjects` included: only a frame names them. As in row 7's state, your alert takes the
   animals from the kiosk sessions you already hold for that kiosk and day (your §6); the session named in `state` is
@@ -923,8 +928,13 @@ why. The row:
 - *Nothing else changes:* a session that was ended answers as before, and a rig never takes the row (it is never
   given `--kiosk-root`).
 
-**Asked:** accept row 0 as written, or say what you need instead. Its sentence names only session numbers, never a
-path.
+Its sentence names only session numbers, never a path.
+
+**Told after the acceptance: row 0 now has row 1's grace** (wl-xcon's Task 20 re-review, R1, 2026-12-11), which
+narrows when it fires. It is `down` only once no frame has named a kiosk for `wlx serve`'s stale wait (`--stale-after`),
+counted from that process's start while it has received no frame, and otherwise from its first answer that saw the
+session unnamed; its `state` says for how long (`... has named it for <age>: ...`). Without the grace, a `wlx serve`
+restarted beside a healthy kiosk answered `down` until `wlx taskd`'s next pass, which can be a whole trial.
 
 ## Told, nothing asked
 

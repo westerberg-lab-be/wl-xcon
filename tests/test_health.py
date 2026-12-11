@@ -1240,15 +1240,15 @@ _KIOSK_ROOT = object()
 
 
 @contextmanager
-def _host(service, root=_KIOSK_ROOT):
+def _host(service, root=_KIOSK_ROOT, steady=None):
     """`wlx serve` over `service`'s kiosk host: its hub, fed by `_publish`, and its listing over the
     kiosk's root, on a real loopback socket; or over `root`, or with no listing for `None` (no
-    `--kiosk-root`)."""
+    `--kiosk-root`); its steady clock `steady` (`test_serve._Clock`), else one held at 0."""
     from test_serve import _hub, _served
 
     from wl_xcon.listing import Listing
 
-    hub = _hub()
+    hub = _hub(steady)
     root = service.kiosk.root if root is _KIOSK_ROOT else root
     with _served(hub, listing=None if root is None else Listing(root)) as port:
         yield SimpleNamespace(port=port, hub=hub)
@@ -2291,39 +2291,116 @@ def test_a_kiosk_whose_log_cannot_be_written_is_down_until_it_can(tmp_path, zone
 # The Task 20 review, 2026-12-11.
 
 
-def test_a_kiosk_open_on_disk_with_no_frame_is_down_and_a_closed_one_is_not(tmp_path, zone):
-    """`wlx taskd` dies with a kiosk session open, and `wlx serve` starts again before it does: no
-    frame has arrived, and `--kiosk-root` holds the session open on disk. `/health` is `down`,
-    featuring `state`, which names the session and says why, and no contract key (XC-679). The
-    session ended, a serve started again with no frame reads as it always has: `ok`, waiting for
-    the session's telemetry."""
+def test_a_kiosk_open_on_disk_with_no_frame_is_down_after_the_stale_wait(tmp_path, zone):
+    """`wlx taskd` dies with a kiosk session open, and `wlx serve` starts again: no frame arrives,
+    and `--kiosk-root` holds the session open on disk. Within the stale wait, counted from serve's
+    start, `/health` is not `down` (row 1's grace: the Task 20 re-review, R1); once the wait has
+    passed with no frame, it is, featuring `state`, which names the session and how long, and no
+    contract key (XC-679). The session ended, a serve with no frame past the wait reads as it
+    always has: `ok`, waiting for the session's telemetry."""
+    from test_serve import _Clock
     from test_service import _end, _step
 
     zone("UTC")
     cage, service = _water_kiosk(tmp_path, {})
     session = service.kiosk.session_id
-    with _host(service) as host:
+    clock = _Clock(1000.0)
+    with _host(service, steady=clock) as host:
+        clock.t += 29.0
+        early = _health(host)
+        clock.t += 1.0
         dark = _health(host)
     root = service.kiosk.root
     _step(service, _end(returned=None))
     assert service.kiosk is None
-    with _host(service, root) as host:
+    clock = _Clock(1000.0)
+    with _host(service, root, steady=clock) as host:
+        clock.t += 60.0
         ended = _health(host)
 
+    assert early["verdict"] == "ok" and early["featured"] == "state"
+    assert _keys(early)["state"].startswith("waiting for the session's telemetry · ")
     values = _keys(dark)
     assert dark["verdict"] == "down" and dark["featured"] == "state"
     assert values["state"] == (
-        f"kiosk session {session} is open on this host, and no frame from wlx taskd names it: no "
-        f"animal can be said to be getting water from it")
+        f"kiosk session {session} is open on this host, and no frame from wlx taskd has named it "
+        f"for 30 s: no animal can be said to be getting water from it")
     assert set(values) == {"state", "last_frame", "streams"}
     assert ended["verdict"] == "ok" and ended["featured"] == "state"
     assert _keys(ended)["state"].startswith("waiting for the session's telemetry · ")
 
 
-def test_a_pause_after_the_kiosk_page_broke_is_down(tmp_path, zone):
-    """The kiosk's page cannot be built from 7 s; the camera stops at 8 s and the kiosk pauses:
-    `/health` is `down`, featuring the pause's own sentence -- read from the kiosk, never from the
-    page last built, which had no pause (the Task 20 review, I3)."""
+def test_a_serve_restarted_beside_a_healthy_kiosk_is_never_down(tmp_path, zone):
+    """A kiosk runs, and `wlx serve` restarts: asked before `wlx taskd`'s next pass, at any time
+    within the stale wait, `/health` is never `down`; that pass names the kiosk, and it is `ok`
+    (the Task 20 re-review, R1)."""
+    from test_serve import _Clock
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {})
+    with _host(service) as host:
+        _publish(host, service)
+        assert _health(host)["verdict"] == "ok"
+    clock = _Clock(1000.0)
+    answers = []
+    with _host(service, steady=clock) as host:
+        for _ in range(3):
+            answers.append(_health(host))
+            clock.t += 9.5
+        _publish(host, service)
+        clock.t += 25.0
+        answers.append(_health(host))
+
+    assert [body["verdict"] for body in answers] == ["ok"] * 4
+    assert _keys(answers[-1])["state"].startswith("running · ")
+
+
+def test_a_kiosk_opened_between_two_frames_has_the_stale_wait_from_the_first_answer(tmp_path,
+                                                                                      zone):
+    """`wlx serve` holds a frame naming no kiosk, long after its start, when a kiosk's `opened` row
+    reaches the disk before the pass that names it: the wait counts from the first answer that saw
+    it unnamed, not from serve's start, so that answer is not `down`; a wait later with no frame
+    naming it, it is (the Task 20 re-review, R1). A frame naming it ends the count, so one naming
+    it no longer starts the wait afresh."""
+    from dataclasses import replace
+
+    from test_serve import _Clock
+    from test_service import _step
+
+    from wl_xcon.link import decode, encode
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {})
+    named = _step(service)
+    unnamed = replace(named, kiosk=None, kiosk_frame=None)
+    clock = _Clock(1000.0)
+    with _host(service, steady=clock) as host:
+        clock.t += 3600.0
+        host.hub.offer(decode(encode(unnamed)))
+        first = _health(host)
+        clock.t += 29.0
+        within = _health(host)
+        clock.t += 1.0
+        after = _health(host)
+        host.hub.offer(decode(encode(named)))
+        resumed = _health(host)
+        clock.t += 10.0
+        host.hub.offer(decode(encode(unnamed)))
+        afresh = _health(host)
+
+    assert first["verdict"] == within["verdict"] == "ok"
+    assert after["verdict"] == "down"
+    assert resumed["verdict"] == afresh["verdict"] == "ok"
+    assert "no frame from wlx taskd has named it for 30 s" in _keys(after)["state"]
+
+
+@pytest.mark.parametrize("fallback", ["kept", "bare"])
+def test_a_pause_after_the_kiosk_page_broke_is_down(tmp_path, zone, fallback):
+    """The kiosk's page cannot be built from 7 s -- nor, the second time, the frame kept in its
+    place (`kept_frame`), so the service gives the one with nothing read (the re-review, n3); the
+    camera stops at 8 s and the kiosk pauses: `/health` is `down`, featuring the pause's own
+    sentence -- read from the kiosk, never from the page last built, which had no pause (the Task
+    20 review, I3)."""
     from test_kiosk_faults import AT
 
     zone("UTC")
@@ -2336,20 +2413,25 @@ def test_a_pause_after_the_kiosk_page_broke_is_down(tmp_path, zone):
             raise ValueError("a row of the page's own")
 
         service.kiosk.frame = broken
+        if fallback == "bare":
+            service.kiosk.kept_frame = broken
         _passes(host, service, cage, AT + 0.5)
+        sent = _publish(host, service).kiosk_frame
         assert service.kiosk.paused_for is not None
         during = _health(host)
 
     assert before["verdict"] == "ok"
     assert during["verdict"] == "down" and during["featured"] == "state"
     assert _keys(during)["state"] == plain_text(service.kiosk.paused_for)
+    assert (sent.lanes == ()) == (fallback == "bare") and sent.paused_for is not None
 
 
-@pytest.mark.parametrize("rows", ["built", "unbuildable"])
+@pytest.mark.parametrize("rows", ["built", "unbuildable", "unread"])
 def test_a_lane_a_fault_stopped_after_the_kiosk_page_broke_is_down(tmp_path, zone, rows):
-    """The kiosk's page cannot be built -- nor, the second time, any animal's row on it; then ab01's
-    run raises in its trial and a fault stops its lane: `/health` is `down`, naming ab01, from the
-    lane as it is now (the Task 20 review, I3)."""
+    """The kiosk's page cannot be built -- nor, the second time, any animal's row on it, whose water
+    is then read from the ledger; nor, the third, that water, which the row says is the last
+    page's (the re-review, n1); then ab01's run raises in its trial and a fault stops its lane:
+    `/health` is `down`, naming ab01, from the lane as it is now (the Task 20 review, I3)."""
     from test_kiosk_doses import _earn, _lanes
 
     from wl_xcon import kiosk
@@ -2365,15 +2447,19 @@ def test_a_lane_a_fault_stopped_after_the_kiosk_page_broke_is_down(tmp_path, zon
             raise ValueError("a row of the page's own")
 
         service.kiosk.frame = broken
-        if rows == "unbuildable":
+        if rows != "built":
             service.kiosk._lane_row = lambda *_: broken()
         calibration, service.kiosk.calibration = service.kiosk.calibration, None
         with pytest.raises(kiosk.Uncalibrated):
             _earn(service, "ab01")
         service.kiosk.calibration = calibration
-        _publish(host, service)
+        if rows == "unread":
+            service.kiosk.day_figures = lambda *_: broken()
+        (row,) = [row for row in _publish(host, service).kiosk_frame.lanes if row.animal == "ab01"]
         body = _health(host)
 
+    assert row.faulted and row.said.endswith("water as the last page showed it") == (
+        rows == "unread")
     assert before["verdict"] == "ok"
     assert body["verdict"] == "down" and body["featured"] == "state"
     assert _keys(body)["state"].startswith(

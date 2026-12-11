@@ -4017,11 +4017,13 @@ class Kiosk:
     def kept_frame(self) -> _link.KioskFrame:
         """**The page's frame when it cannot be built** (`service.Service._kiosk_frame`; the Task
         20 review, I3): the last one built, or one with nothing read (`bare_frame`), with what
-        `/health` reads taken from the kiosk now (`_live`) and each animal's row built again, or,
+        `/health` reads taken from the kiosk now (`_live`), who is at the kiosk and the files behind
+        read again where they can be (the re-review, n2), and each animal's row built again, or,
         where that raises too, its last row with its lane's state and fault now (`_lane_state`):
         a pause, a hold, an unwritable log or a lane a fault stopped after the page broke is
-        `down`, never the `ok` of the last page built. An animal the last page did not name and
-        whose row cannot be built is given its lane's state and no figure."""
+        `down`, never the `ok` of the last page built. **A row built that way takes its water from
+        the ledger** (`day_figures`); where that raises too, its `said` tells staff its figures are
+        not today's (the re-review, n1): the last page's, or, for an animal it did not name, none."""
         base = self._page.frame or self.bare_frame()
         today = lab_day(self.wall())
         here = None if self._seen is None else self._seen[0]
@@ -4034,12 +4036,33 @@ class Kiosk:
             except Exception:  # noqa: BLE001 -- the page's, said by the service once
                 pass
             state, said, faulted = self._lane_state(animal)
-            row = before.get(animal) or _link.LaneRow(
+            last = before.get(animal)
+            row = last or _link.LaneRow(
                 animal=animal, nickname=None, received_seen_ml=0.0, received_credited_ml=0.0,
                 earned_ml=0.0, floor_ml=None, trials=0, percent_correct=None, task=None,
                 stage=None, state=state, last_seen=self.log.memory.last_seen.get(animal))
+            try:
+                figures = self.day_figures(animal, today)
+                row = dataclasses.replace(
+                    row, received_seen_ml=figures.received_seen_ml,
+                    received_credited_ml=figures.received_credited_ml,
+                    earned_ml=figures.earned_ml, floor_ml=figures.floor_ml,
+                    pump_raised_ml=figures.pump_raised_ml)
+            except Exception:  # noqa: BLE001 -- the page's: its figures said not to be today's
+                unread = ("water as the last page showed it" if last is not None
+                          else "water not read, 0 is no figure")
+                said = f"{said} · {unread}" if said else unread
             lanes.append(dataclasses.replace(row, state=state, said=said, faulted=faulted))
-        return dataclasses.replace(base, lanes=tuple(lanes), **self._live())
+        read: dict = {}
+        try:
+            read["at_kiosk"] = self._at_kiosk(self._page.image, self._page.image_at)
+        except Exception:  # noqa: BLE001 -- the page's: the last page's reading kept
+            pass
+        try:
+            read["behind"] = self._behind()
+        except Exception:  # noqa: BLE001 -- the page's: the last page's list kept
+            pass
+        return dataclasses.replace(base, lanes=tuple(lanes), **read, **self._live())
 
     def bare_frame(self) -> _link.KioskFrame:
         """**The page's frame with nothing read** (the Task 18 review, M11): the session, its
