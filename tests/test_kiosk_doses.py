@@ -26,7 +26,7 @@
   `MANUAL_REWARD` first, as a rig's press does (XC-644).
 - **The kiosk's lanes have no daily figure from wl.works** (XC-438): `shortfall()` is `None`.
 
-On the simulated cage (`tests/_cage.py`, whose pump's calibration is 2 x 23.5 uL a dose, not the
+On the simulated cage (`tests/_cage.py`, whose pump's calibration is 2 x 46.5 uL a dose, not the
 nominal 50 uL), each lane scripted to touch the target on each trial's second frame
 (`test_kiosk_controls._scripted`) and turned by hand with the binding a boundary would give it.
 """
@@ -99,15 +99,15 @@ def _today(service, cage, animal: str) -> welfare.DayFigures:
 
 
 def test_a_one_dose_reward_charges_the_calibrated_volume_not_one_ml(tmp_path):
-    """ab01's reward is one dose. The pump is commanded the record's volume of one dose, 2 x 23.5 uL
-    = 0.047 mL -- not 1 mL, not a nominal 50 uL -- and ab01's lane is charged it, its trial's line
+    """ab01's reward is one dose. The pump is commanded the record's volume of one dose, 2 x 46.5 uL
+    = 0.093 mL -- not 1 mL, not a nominal 50 uL -- and ab01's lane is charged it, its trial's line
     saying so."""
     cage, service = _opened(tmp_path, {1: "ab01"})
     (a,) = _lanes(service, cage, "ab01")
 
     _earn(service, "ab01")
 
-    assert cage.pump.delivered == [ML] and ML == 0.047
+    assert cage.pump.delivered == [ML] and ML == 0.093
     assert a.session.welfare.commanded == ML and a.session.welfare.deliveries == 1
     lines = [json.loads(line) for line in (a.session.directory / "trials.jsonl").read_text()
              .splitlines()]

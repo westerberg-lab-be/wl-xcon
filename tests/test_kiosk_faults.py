@@ -52,6 +52,57 @@ def _cage_with(tmp_path, source: str | None, script=None):
                       script or [_cage.arrive(5.0, "ab01")], **spells)
 
 
+@pytest.mark.parametrize("cut", [None, "a trial", "a press"])
+def test_a_stop_as_a_pump_with_no_answers_gives_a_dose_leaves_it_not_known_given(tmp_path, cut):
+    """The cage's simulated pump says nothing of what became of a dose. One given is received; one the
+    process is stopped in the middle of is charged, with its row, received by nobody, and the restart
+    waits for the pump."""
+    cage = _cage_with(tmp_path, None, [_cage.arrive(5000.0 if cut == "a press" else 5.0, "ab01")])
+    service = _kiosk(cage, asserted=True)
+    _lanes(service, cage, "ab01", "cd02")
+    held, deliver = service.kiosk, cage.pump.deliver
+
+    def stopping(ml):
+        deliver(ml)
+        cage.clock.advance(2.0)
+        raise KeyboardInterrupt
+
+    if cut is None:
+        _passes_until(service, cage, 12.0)
+        held.manual_reward(BY)
+        rows = _rows(cage, "charged")
+        assert len(rows) > 1 and not any(row.get("pump_raised") for row in rows)
+        assert held._given == []
+        return
+    if cut == "a press":
+        # cd02 is put at the spout by hand, so the press is its to drink.
+        cage.asserted.enroll(True, BY)
+        cage.asserted.assert_("cd02", BY)
+    else:
+        # One press before it, whose row is written once, as given.
+        held.manual_reward(BY)
+    cage.pump.deliver = stopping
+    with pytest.raises(KeyboardInterrupt):
+        if cut == "a press":
+            held.manual_reward(BY)
+        _passes_until(service, cage, 30.0)
+    service.shutdown()
+    cage.pump.deliver = deliver
+    *before, row = _rows(cage, "charged")
+    (press,) = _rows(cage, "manual_reward")
+    assert row["pump_raised"] is True and not any("pump_raised" in given for given in before)
+    if cut == "a press":
+        # As it was charged: whose it is, and when, whatever the pump took over it.
+        assert not before and row["drinker"]["animal"] == "cd02" and row["at"] == press["at"]
+    else:
+        assert press["dose"] == before[0]["dose"] and row["earned_by"] == "ab01"
+    (fault,) = _rows(cage, "fault")
+    assert "stopped while the dose was being given" in fault["why"]
+    again, _ = _restarted(cage)
+    assert again.kiosk.paused_for == fault["why"]
+    assert again.kiosk._pump_retry_at == fault["retry_at"]
+
+
 def _passes_until(service, cage, seconds: float) -> list[str | None]:
     """The service's passes, each with its boundary, until the cage's clock reaches `seconds`: why
     the kiosk was paused after each."""

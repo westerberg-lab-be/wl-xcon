@@ -41,15 +41,16 @@ water** (the design above, approved 2026-12-06). Built, reviewed and unmerged; p
   reading `down`), and a kiosk page that cannot be built now gives `/health` its pause, hold, log and lanes live
   (`kiosk.Kiosk.kept_frame`). The wl-xtasks ask for `RESPONSE_TOUCH`'s code (XC-654) and the `RESPONSE_TOUCH`/`mono`
   note to wl-xpreproc go with them.
-- **Task 21 is built, reviewed and fixed once, and waits for the PI** (2026-12-12): the USB bridge (`wl_xcon/bridge.py`), `dio`'s
-  first hardware form and the kiosk's pump, on wl-touchtrain's note revision 4 (sha256 `51b70a00…735f`), tested
-  against a stand-in held to the note's vectors; no board exists. **The PI's welfare approval of its dose path is
-  pending and nothing merges before it**: its seven `bridge.py` entries in `tests/welfare_manifest.json` say so in
-  words, but `tools/welfare_diff.py` reads only their form and won't stop on them. For the same review, unlisted:
-  `Kiosk._settle`, `Kiosk._room`, the pump's latch on every raise (the PI, 2026-12-12: "Always wait the set time"), and
-  `preflight.unmeasured`, whose pump item now passes a real pump on its session's calibration record, and asks a
-  person about an odd one (S9a §10). **For the PI too**: a kill of `wlx taskd` mid-trial loses that trial's charges
-  (its review's M5), and the manifest has no form for an entry not yet approved (M10).
+- **Task 21 is built, reviewed twice and fixed twice, and waits for the PI** (2026-12-12): the USB bridge
+  (`wl_xcon/bridge.py`), `dio`'s first hardware form and the kiosk's pump, on wl-touchtrain's note revision 4 (sha256
+  `51b70a00…735f`), tested against a stand-in held to the note's vectors; no board exists. **The PI's welfare approval
+  of its dose path is pending and nothing merges before it**: its seven `bridge.py` entries in
+  `tests/welfare_manifest.json` say so in words, but `tools/welfare_diff.py` reads only their form and won't stop on
+  them. For the same review, unlisted: `Kiosk._settle`, `Kiosk._keep_charged`, `Kiosk._room`, the pump's latch on
+  every raise (the PI, 2026-12-12: "Always wait the set time"), and `preflight.unmeasured`, whose pump item now passes
+  a real pump on its session's calibration record, and asks a person about each thing odd in one, under its own name
+  (S9a §10). **For the PI too**: a kill of `wlx taskd` mid-trial loses that trial's charges (its review's M5), and the
+  manifest has no form for an entry not yet approved (M10).
 - **Then the final whole-branch review**, then the merge ask. **The merge-time welfare summary** names: `Service._open`
   (the pump retry wait and the manual doses, each approved), `_Charged.reward` (a pump fault pauses the kiosk; not
   listed), and `welfare.py`'s pump-raised change (the PI, 2026-12-11, "Don't count it"). Welfare-file wording left for

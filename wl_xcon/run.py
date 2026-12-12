@@ -536,6 +536,52 @@ def _emit(actions: "list[Action]", effects: "Effects",
             placed += 1
 
 
+class _PaidOnly:
+    """What `payments` gives the loop as its world and its effects: each reward, by name, as paid."""
+
+    def __init__(self) -> None:
+        self.paid: list[str] = []
+
+    def began(self, state: str, frame: int) -> None:
+        pass
+
+    def mark(self, code: int) -> None:
+        pass
+
+    def reward(self, ref: str) -> None:
+        self.paid.append(ref)
+
+
+def payments(trial: Trial) -> "tuple[tuple[str, ...], dict[str, tuple]]":
+    """**Every reward a trial of `trial` can pay, and where**: the rewards paid as it starts, and
+    for each state, each of its edges as `(the rewards paid as it is taken, where it goes)`, a
+    state's name or an `Outcome`. An edge's are its own and those of the state it enters.
+
+    **Read off the loop itself** (`_Loop`), which takes each edge of `trial` in turn (`_take`), so
+    what is counted here is what a trial pays, by one rule: the loop pays through `_emit` alone, as
+    a trial starts, as an edge is taken and as a state is entered, and nothing is paid as a state is
+    left, by a grace running out, or as a trial ends or hangs. The trial taken through it is
+    `trial` with its rewards and its edges alone, every edge a plain wait, so one edge is taken at a
+    time whatever the settings' values. Between trials only: it builds a trial."""
+    plain = replace(trial, windows=[], params=[], tolerances=Tolerances(), states=[
+        replace(state, enter=[do for do in state.enter if isinstance(do, Reward)],
+                go=[replace(edge, guard=After(1.0),
+                            do=[do for do in edge.do if isinstance(do, Reward)])
+                    for edge in state.go])
+        for state in trial.states])
+    paying = _PaidOnly()
+    loop = _Loop(plain, paying, 1.0, None, paying, None)
+    start, taken = tuple(paying.paid), {}
+    for state in plain.states:
+        edges = []
+        for edge in state.go:
+            paying.paid.clear()
+            ended = loop._take(edge, 1)
+            edges.append((tuple(paying.paid), loop.ended_as if ended else loop.current.name))
+        taken[state.name] = tuple(edges)
+    return start, taken
+
+
 #: **The longest trial** (engine spec §6.8), in seconds: a trial that reaches it without an
 #: outcome ends there as a hang (`Result.outcome` `None`), which `taskd` records as `hang` and
 #: counts as a missed acquisition (`task.HANG_COUNTS_AS`; the PI, 2026-10-11, XC-287). Five

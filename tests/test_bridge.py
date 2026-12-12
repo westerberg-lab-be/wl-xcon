@@ -18,6 +18,7 @@ import dataclasses
 import errno
 import hashlib
 import json
+import sys
 import threading
 import time
 import tracemalloc
@@ -1203,6 +1204,110 @@ def _pays_twice(tmp_path):
     return tasks
 
 
+#: Where a stop can fall on a dose, from the press or the trial that asks for it to its row: the
+#: functions it goes through, by file.
+_ON_THE_WAY = {
+    "kiosk.py": {"reward", "charge", "manual_reward", "keep", "_keep_charged", "_not_given", "_settle",
+                 "flush", "_charged"},
+    "welfare.py": {"deliver_doses", "give", "charged", "pump_raised"},
+    "bridge.py": {"deliver", "dose", "settle"},
+}
+
+
+def _cut_at(passed: list):
+    """A tracer that stops the process, once, at the first line on a dose's way not in `passed`."""
+    def trace(frame, event, arg):
+        code = frame.f_code
+        if code.co_name not in _ON_THE_WAY.get(code.co_filename.rsplit("/", 1)[-1], ()):
+            return None
+        line = (code.co_name, code.co_filename, frame.f_lineno)
+        if event == "line" and line not in passed:
+            passed.append(line)
+            sys.settrace(None)
+            raise KeyboardInterrupt
+        return trace
+
+    return trace
+
+
+@pytest.mark.parametrize("answers", [True, False])
+@pytest.mark.parametrize("given", ["a trial", "a press"])
+def test_a_stop_at_any_line_keeps_the_charge_and_begins_the_pumps_wait(tmp_path, given, answers):
+    """A stop at each line a dose goes through, from its asking to its row, one at a time. Whatever
+    the line: a dose charged has its `charged` row, sent or not, and a press its `manual_reward` row;
+    it is received only if the bridge took it; and where it is not known given, `wlx taskd` started
+    again is paused for the pump, its retry wait begun, as after any dose that failed. And where the
+    bridge's answers are lost, no dose is ever received."""
+    press, passed, seen = given == "a press", [], set()
+    for number in range(400):
+        folder = tmp_path / str(number)
+        folder.mkdir()
+        cage, service, cable, port = _bridged(folder, script=[_cage.arrive(5000.0, "ab01")])
+        (lane,) = _lanes(service, cage, "ab01")
+        held = service.kiosk
+        held.bound = kiosk.Binding("ab01", "camera", None)
+        before = len(passed)
+        if not answers:
+            cable.mute = {"Dose"}
+        sys.settrace(_cut_at(passed))
+        try:
+            if press:
+                held.manual_reward(BY)
+            else:
+                # A trial's reward, and what its end does with it (`Kiosk.turn`).
+                try:
+                    lane.session.rig.reward("reward_correct")
+                finally:
+                    held._settle()
+                    held._charges.flush(held)
+        except (KeyboardInterrupt, bridge.Failed):
+            pass
+        finally:
+            sys.settrace(None)
+        service.shutdown()
+        if len(passed) == before:
+            break
+        charged = {row["dose"]: row for row in _rows(cage, "charged")}
+        assert set(charged) == set(held.ledger._charges), passed[-1]
+        assert all(row["earned_by"] == (None if press else "ab01") for row in charged.values())
+        if press:
+            assert len(_rows(cage, "manual_reward")) == len(charged), passed[-1]
+        marked = any(row.get("pump_raised") for row in charged.values())
+        assert marked or not charged or cable.doses() == (3 if press else 1)
+        if not answers:
+            assert marked or not charged, passed[-1]
+        elif passed[-1][0] in ("reward", "keep") and charged:
+            # Cut after the pump had it and before its row: the bridge's answer says it was taken.
+            assert not marked, passed[-1]
+        seen.add((bool(charged), marked))
+        if marked:
+            again, _, _ = _again(cage, port)
+            (fault,) = [row for row in _rows(cage, "fault") if row.get("source") == "pump"]
+            assert again.kiosk._pump_retry_at == fault["retry_at"] > again.kiosk.wall()
+            assert again.kiosk.paused_for == fault["why"] and not again.kiosk.ready()
+            assert again.kiosk._charges.holds(1) and not again.kiosk._charges.holds(2)
+    else:
+        raise AssertionError("a dose's way never ended")
+    assert len(passed) > 60
+    assert seen == {(False, False), (True, True)} | ({(True, False)} if answers else set())
+
+
+def test_a_press_the_bridge_refuses_at_once_says_why_in_its_pause(tmp_path):
+    """The port doesn't take a press's dose: the pause and its `fault` row give the port's own reason,
+    as a refused answer's do."""
+    cage, service, cable, port = _bridged(tmp_path, script=[_cage.arrive(5000.0, "ab01")])
+    _lanes(service, cage, "ab01")
+    service.kiosk._words.emit = lambda code: None
+    cable.full = True
+    with pytest.raises(bridge.Failed) as refused:
+        service.kiosk.manual_reward(BY)
+    cable.full = False
+    _step(service)
+    (row,) = [row for row in _rows(cage, "fault") if row["source"] == "pump"]
+    assert str(refused.value) in row["why"] and row["why"] == service.kiosk._paused["pump"]
+    assert [charged["pump_raised"] for charged in _rows(cage, "charged")] == [True]
+
+
 def test_a_stop_keeps_the_doses_already_known_taken_as_received(tmp_path):
     """ab01's trial pays twice; the bridge has answered the first as the stop comes: the first is
     received, and the second alone is marked."""
@@ -1535,6 +1640,79 @@ def test_no_trial_starts_while_the_pump_has_no_room_for_all_it_could_pay(tmp_pat
     assert "16 doses in one trial" in said and len(said) <= link.NOTE_LIMIT
 
 
+def _pays_on_entry(tmp_path):
+    """The cage's task, its right trial paying as it enters a state of its own, half a tenth of a
+    second before it ends."""
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    text = (_cage.FIXTURES / _cage.TASK).read_text(encoding="utf-8")
+    for was, now in (
+            ('On(Touched("target"), Outcome.CORRECT, do=[Reward("reward_correct")]),',
+             'On(Touched("target"), "paid"),'),
+            ('        State(\n            "go",',
+             '        State("paid", enter=[Reward("reward_correct")],\n'
+             '              go=[On(After(0.05), Outcome.CORRECT)]),\n'
+             '        State(\n            "go",'),
+            ("to=(Outcome.CORRECT, Outcome.WRONG_TARGET)", 'to=("paid", Outcome.WRONG_TARGET)')):
+        assert text.count(was) == 1, was
+        text = text.replace(was, now)
+    (tasks / _cage.TASK).write_text(text, encoding="utf-8")
+    return tasks
+
+
+def test_a_reward_paid_on_entering_a_state_waits_for_the_pumps_room_too(tmp_path):
+    """ab01's right trial pays as it enters a state, not on a transition. With the pump's queue full
+    no trial starts until it has room, and every dose charged is taken."""
+    cage, service, cable, port = _bridged(tmp_path, tasks=_pays_on_entry(tmp_path))
+    (lane,) = _lanes(service, cage, "ab01")
+    _until(service, cage, lambda: len(_rows(cage, "charged")) >= 1)
+    turn, rooms = service.kiosk.turn, []
+    service.kiosk.turn = lambda *given: rooms.append(port.room()) or turn(*given)
+    # Four doses' time past a full queue, longer than a trial takes, so a trial started at once would
+    # be refused its dose.
+    port._dose_s = 2.0
+    port._drained_at = cable.now + 19 * 2.0
+    _until(service, cage, lambda: len(_rows(cage, "charged")) >= 3, seconds=60.0)
+    assert rooms and min(rooms) >= 1
+    assert not _paused(service) and not any(
+        row.get("pump_raised") for row in _rows(cage, "charged"))
+
+
+@pytest.mark.parametrize("was, now, room, starts", [(1, 3, 1, False), (1, 3, 3, True),
+                                                    (3, 1, 1, True)])
+def test_the_room_is_asked_for_at_the_reward_the_next_trial_pays(tmp_path, was, now, room, starts):
+    """ab01's reward changed from the console applies as its next trial begins, so that trial's room
+    is asked for at the new value: none starts with room for the old alone, and one starts once the
+    new, smaller, fits. No dose is refused."""
+    cage, service, cable, port = _bridged(tmp_path, script=[_cage.arrive(5.0, "ab01")])
+    _bounds(cage, "ab01", f'"reward_correct": Ceiling(value={was}, maximum=4, unit="doses")')
+    (lane,) = _lanes(service, cage, "ab01")
+    _until(service, cage, lambda: len(_rows(cage, "charged")) >= 1)
+    service.kiosk.route(link.ToLane("ab01", link.SetParameter("reward_correct", now, BY)))
+    started = len(_starts(lane))
+    port._dose_s = 100.0
+    port._drained_at = cable.now + (15 - room) * 100.0 - 1.0
+    assert port.room() == room and service.kiosk.ready() is starts
+    for _ in range(3):
+        _step(service)
+    assert (len(_starts(lane)) > started) is starts and not _paused(service)
+    if not starts:
+        port._drained_at = cable.now
+        _until(service, cage, lambda: len(_starts(lane)) > started)
+    _until(service, cage, lambda: _rows(cage, "charged")[-1]["doses"] == now)
+    assert not any(row.get("pump_raised") for row in _rows(cage, "charged"))
+
+
+def test_a_task_setting_named_as_a_reward_changes_no_room(tmp_path, monkeypatch):
+    """What is staged under a reward's name counts only where it is the reward's own value: a task's
+    setting may have the same name, and a hand-back of one is staged as words."""
+    cage, service, cable, port = _bridged(tmp_path, script=[_cage.arrive(5000.0, "ab01")])
+    (lane,) = _lanes(service, cage, "ab01")
+    row = ("reward_correct", 2.0, "its draw", BY, False, "hand_back", (), True, "", None, ())
+    monkeypatch.setattr(type(lane.session), "staged", property(lambda session: (row,)))
+    assert service.kiosk._pays("ab01") == 1
+
+
 def _warned(service) -> list[str]:
     return [control.said for control in service.controls if control.kind == "warning"]
 
@@ -1549,9 +1727,10 @@ def test_the_most_a_trial_can_pay_is_its_dearest_way_through():
     doses = {"reward_correct": 3, "jackpot": 8, "small": 1}
     ends = Outcome.CORRECT
 
-    def most(*states):
-        return kiosk._most_paid(Trial(start="a", states=[State(name, go=go) for name, go in states]),
-                                doses)
+    def most(*states, **enter):
+        return kiosk._most_paid(Trial(start="a", states=[
+            State(name, enter=[Reward(ref) for ref in enter.get(name, ())], go=go)
+            for name, go in states]), doses)
 
     assert most(("a", [edge(ends)])) == 0
     assert most(("a", [edge(ends, "reward_correct"), edge(ends, "jackpot")])) == 8
@@ -1559,6 +1738,15 @@ def test_the_most_a_trial_can_pay_is_its_dearest_way_through():
                 ("b", [edge(ends, "small", "small"), edge(ends)])) == 5
     assert most(("a", [edge("b"), edge(ends)]), ("b", [edge("a"), edge(ends, "jackpot")])) == 8
     assert most(("a", [edge("b")]), ("b", [edge("a", "small"), edge(ends)])) == float("inf")
+    # Paid on entering a state, the start among them, as on a transition; and a loop through a state
+    # that pays on entry has no most.
+    assert most(("a", [edge(ends)]), a=["jackpot"]) == 8
+    assert most(("a", [edge("b", "small"), edge(ends, "reward_correct")]), ("b", [edge(ends)]),
+                b=["reward_correct"]) == 4
+    assert most(("a", [edge("b")]), ("b", [edge("a"), edge(ends)]), b=["small"]) == float("inf")
+    assert most(("a", [edge("b")]), ("b", [edge("a"), edge(ends)]), a=["small"]) == float("inf")
+    # A state no trial reaches pays nobody.
+    assert most(("a", [edge(ends)]), ("z", [edge(ends, "jackpot")])) == 0
     # A reward in mL, or in no bounds, is none of the pump's doses.
     assert most(("a", [edge(ends, "elsewhere")])) == 0
 
@@ -1622,25 +1810,28 @@ def test_a_bridge_that_does_not_take_the_sessions_open_or_close_is_said(tmp_path
 
 
 def test_a_lane_is_not_opened_on_an_odd_calibration_record_nobody_acknowledged(tmp_path):
-    """The session's record is 31 days old on the rig's calendar. ab01's assignment was approved
-    without the pump's calibration among what it acknowledges, so ab01 gets no lane, and its
-    `lane_refused` row names it; cd02's acknowledges it, and cd02 works, the record's
-    oddity in what its run was started accepting."""
+    """The session's record is 31 days old on the rig's calendar. Both animals' assignments were
+    approved naming the pump's calibration, which says nothing of a record that has since grown old,
+    so neither gets a lane until a person is asked: ab01's refusal names what is odd. cd02's is
+    approved again with that name, and cd02 works, the record's oddity in what its run was started
+    accepting."""
     cage = _cage.Cage(tmp_path, [_cage.Animal("ab01"), _cage.Animal("cd02")],
                       [_cage.arrive(5000.0, "ab01")])
     today = date.fromtimestamp(cage.clock.wall())
     record = json.loads(cage.dose_calibration.read_text())
     record["measured_on"] = (today - timedelta(days=31)).isoformat()
     cage.dose_calibration.write_text(json.dumps(record))
-    assignment.approve(cage.subjects, "ab01", [name for name in _cage.ACKNOWLEDGED
-                                               if name != "pump calibration"], _cage.STAFF,
-                       clock=cage.clock.wall)
+    assert "pump calibration" in _cage.ACKNOWLEDGED
     _, port = on_cage(cage)
     service = _served(cage, port)
     _step(service, _kiosk_open(kiosk=_block()))
-    assert service.kiosk.open_lane("ab01", cage.clock.wall()) is None
-    (refused,) = _rows(cage, "lane_refused")
-    assert "pump calibration" in refused["why"]
+    name = f"pump calibration of {record['measured_on']} at 46.5 µL a turn: over 30 days old"
+    for animal in ("ab01", "cd02"):
+        assert service.kiosk.open_lane(animal, cage.clock.wall()) is None
+    for refused in _rows(cage, "lane_refused"):
+        assert name in refused["why"]
+    assignment.approve(cage.subjects, "cd02", [*_cage.ACKNOWLEDGED, name], _cage.STAFF,
+                       clock=cage.clock.wall)
     (lane,) = _lanes(service, cage, "cd02")
     run = json.loads((lane.session.directory / "runs.jsonl").read_text().splitlines()[0])
     assert "measured 31 days ago" in json.dumps(run, ensure_ascii=False)

@@ -64,13 +64,14 @@ EYE_TRACKER = "eye tracker"
 DEMO_INPUTS = "demo inputs"
 
 #: **When a pump's calibration record is odd enough for a person to look at it** (`unmeasured`): past
-#: this many days since it was measured, since a pump's tube gives less as it wears, or a dose more
-#: than this factor off wl-juicer's nominal dose (its design, at its `5deca59`: "a 50 µL dose", one
-#: revolution of its pump; a pump set to three or four gives more, and is asked about). **The days and the factor are starting guesses**,
-#: engineering defaults no one has measured: how fast a tube drifts is what will set them (XC-697).
+#: this many days since it was measured, since a pump's tube gives less as it wears, or a volume per
+#: turn of the pump more than this factor off wl-juicer's nominal 50 µL (its design, at its
+#: `5deca59`). The turn is what is compared, not the dose: a pump set to give one to four turns a dose
+#: is an ordinary one. **The days and the factor are starting guesses**, engineering defaults no one
+#: has measured: how fast a tube drifts is what will set them (XC-697).
 PUMP_CALIBRATION_WARN_AFTER_DAYS = 30
-NOMINAL_DOSE_UL = 50.0
-ODD_DOSE_FACTOR = 2.0
+NOMINAL_UL_PER_TURN = 50.0
+ODD_TURN_FACTOR = 2.0
 
 #: **A layout the pre-flight could not judge** (`laid_out`): a check that raised, refused under a
 #: code of its own so the starting values item and the warnings record name no cause nobody found
@@ -710,29 +711,42 @@ def out_of_cage(session) -> PreflightItem:
     )
 
 
-def _odd_calibration(calibration, today: date) -> list[str]:
-    """What is odd in a pump's calibration record, in plain words, as it is read on `today`: dated
-    after it, more than `PUMP_CALIBRATION_WARN_AFTER_DAYS` old, or a dose more than
-    `ODD_DOSE_FACTOR` times off `NOMINAL_DOSE_UL`."""
+def _microliters(ul: float) -> str:
+    """A volume in µL in words, to the hundredth: 50, 46.5, 5000."""
+    return f"{ul:.2f}".rstrip("0").rstrip(".") + " µL"
+
+
+def _odd_calibration(calibration, today: date) -> list[tuple[str, str]]:
+    """What is odd in a pump's calibration record as it is read on `today`, each as its pre-flight
+    item's name and what is odd in plain words: dated after `today`, more than
+    `PUMP_CALIBRATION_WARN_AFTER_DAYS` old, or a volume per turn of the pump more than
+    `ODD_TURN_FACTOR` times off `NOMINAL_UL_PER_TURN`.
+
+    **Each has a name of its own, the record's date and its volume per turn in it** (`unmeasured`)."""
+    turn = calibration.ul_per_revolution
+    record = f"{PUMP_CALIBRATION} of {calibration.measured_on} at {_microliters(turn)} a turn"
     odd = []
     age = (today - date.fromisoformat(calibration.measured_on)).days
     if age < 0:
-        odd.append(f"it is dated after today ({today.isoformat()}), so its date or this computer's "
-                   f"clock is wrong")
+        odd.append((f"{record}: dated after today",
+                    f"it is dated after today ({today.isoformat()}), so its date or this computer's "
+                    f"clock is wrong"))
     elif age > PUMP_CALIBRATION_WARN_AFTER_DAYS:
-        odd.append(f"it was measured {age} days ago, and a pump's tube gives less as it wears")
-    dose = calibration.revolutions_per_dose * calibration.ul_per_revolution
-    off = (f"more than {ODD_DOSE_FACTOR:g} times" if dose > NOMINAL_DOSE_UL * ODD_DOSE_FACTOR else
-           f"less than 1/{ODD_DOSE_FACTOR:g} of" if dose < NOMINAL_DOSE_UL / ODD_DOSE_FACTOR else None)
+        odd.append((f"{record}: over {PUMP_CALIBRATION_WARN_AFTER_DAYS} days old",
+                    f"it was measured {age} days ago, and a pump's tube gives less as it wears"))
+    off = (f"more than {ODD_TURN_FACTOR:g} times" if turn > NOMINAL_UL_PER_TURN * ODD_TURN_FACTOR else
+           f"less than 1/{ODD_TURN_FACTOR:g} of" if turn < NOMINAL_UL_PER_TURN / ODD_TURN_FACTOR
+           else None)
     if off is not None:
-        odd.append(f"its dose is {off} the {NOMINAL_DOSE_UL:g} µL that wl-juicer's pump nominally "
-                   f"gives")
+        odd.append((f"{record}: odd volume",
+                    f"one turn of the pump gives {_microliters(turn)}, {off} the "
+                    f"{_microliters(NOMINAL_UL_PER_TURN)} that wl-juicer's pump nominally gives"))
     return odd
 
 
 def unmeasured(pump: object, demo: bool = False, calibration=None,
                today: date | None = None) -> list[PreflightItem]:
-    """The two items spec §6.2 names as **unknown until measured**. Each says what it
+    """The items spec §6.2 names as **unknown until measured**. Each says what it
     waits for, so the next reader can find it rather than believe it (CLAUDE.md).
 
     **The pump calibration is acknowledgeable only while the pump is one no valve is
@@ -747,45 +761,46 @@ def unmeasured(pump: object, demo: bool = False, calibration=None,
     measured record the session converts its doses with** (`kiosk.DoseCalibration`, the kiosk's own
     snapshot), and says it, claiming nothing of how it was measured, which the record does not say;
     without one it fails as before, and nobody can acknowledge it. A kiosk with no record opens no
-    lane at all (`Kiosk.calibrate`). **An odd record is an unknown** (`_odd_calibration`, read on
-    `today`, the service's calendar day, as the display calibration's age is; the coordinator's
-    ruling, 2026-12-12): warned and asked, never refused and never passed unsaid, since one file a
-    person wrote sets every dose's volume in the water record.
+    lane at all (`Kiosk.calibrate`). **An odd record is an unknown instead** (`_odd_calibration`,
+    read on `today`, the service's calendar day, as the display calibration's age is; the
+    coordinator's ruling, 2026-12-12): warned and asked, never refused and never passed unsaid,
+    since one file a person wrote sets every dose's volume in the water record. **Each thing odd is
+    an item of its own, under a name of its own**, since an unknown is acknowledged by name
+    (`gate`): an approval that names the pump calibration, an earlier record, or another oddity of
+    this one covers none of them, so a person is asked about each, whenever it turns odd.
 
     **In a demo** (`demo`; demo mode §3.7) the eye tracker's item says the session's gaze is
     the mouse on its demo page, still an unknown to acknowledge: nothing reports a tracker's
     health, and whoever starts the run reads, and acknowledges, that the eye is a hand."""
     if isinstance(pump, (Simulated, Absent)):
-        pump_item = PreflightItem(
+        pump_items = [PreflightItem(
             PUMP_CALIBRATION,
             UNKNOWN,
             "no pump calibration has been measured (V10), so no milliliter is known to "
             "be what the valve gives; this rig's pump is the simulator. Acknowledgeable "
             "only because no water is behind it: a real pump's driver passes on its measured "
             "calibration and on nothing else (S9a §10)",
-        )
+        )]
     elif calibration is not None:
-        dose = (f"a dose is {calibration.ml_per_dose * 1000:.3g} µL, measured on "
+        dose = (f"a dose is {_microliters(calibration.ml_per_dose * 1000)}, measured on "
                 f"{calibration.measured_on} by {calibration.measured_by} with {calibration.fluid} "
                 f"and tube batch {calibration.tube_batch}")
-        odd = _odd_calibration(calibration, today)
-        pump_item = PreflightItem(PUMP_CALIBRATION, PASS, dose) if not odd else PreflightItem(
-            PUMP_CALIBRATION,
-            UNKNOWN,
-            _link.cut(f"the pump's calibration record needs a person to check it before any animal "
-                      f"is paid by it: {'; and '.join(odd)}. It says {dose}", _link.NOTE_LIMIT),
-        )
+        pump_items = [PreflightItem(name, UNKNOWN, _link.cut(
+            f"the pump's calibration record needs a person to check it before any animal is paid by "
+            f"it: {odd}. It says {dose}", _link.NOTE_LIMIT))
+            for name, odd in _odd_calibration(calibration, today)
+        ] or [PreflightItem(PUMP_CALIBRATION, PASS, dose)]
     else:
-        pump_item = PreflightItem(
+        pump_items = [PreflightItem(
             PUMP_CALIBRATION,
             FAIL,
             f"this rig's pump is a {type(pump).__name__}, a real pump driver, and no pump "
             f"calibration has been measured (V10): S9a §10 lets the calibration be an "
             f"acknowledged unknown only while no real driver exists, so it blocks until "
             f"a calibration is measured and this rule is revisited",
-        )
+        )]
     return [
-        pump_item,
+        *pump_items,
         PreflightItem(
             EYE_TRACKER,
             UNKNOWN,

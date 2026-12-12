@@ -129,8 +129,8 @@ BOUNDS = Bounds(
 #: not wl-juicer's nominal 50 uL a dose, so a test can tell the record's volume from a guess and
 #: from a dose count taken as mL.
 REVOLUTIONS_PER_DOSE = 2
-UL_PER_REVOLUTION = 23.5
-#: One dose of the cage's pump, in mL: 2 x 23.5 uL.
+UL_PER_REVOLUTION = 46.5
+#: One dose of the cage's pump, in mL: 2 x 46.5 uL.
 ML_PER_DOSE = REVOLUTIONS_PER_DOSE * UL_PER_REVOLUTION / 1000.0
 CALIBRATION = {"revolutions_per_dose": REVOLUTIONS_PER_DOSE, "ul_per_revolution": UL_PER_REVOLUTION,
                "fluid": "water", "tube_batch": "test-batch", "measured_on": "2027-01-10",

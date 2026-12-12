@@ -7,10 +7,16 @@ simulated world substituted for hardware.
 
 from __future__ import annotations
 
+import ast
+import inspect
+import random
+
 import pytest
 
+from wl_xcon import run
 from wl_xcon.run import (
-    LONGEST_TRIAL_S, Interrupted, Quiet, Recorded, Scripted, longest_trial_frames, run_trial,
+    LONGEST_TRIAL_S, Interrupted, Quiet, Recorded, Scripted, longest_trial_frames, payments,
+    run_trial,
 )
 from wl_xcon.task import (
     After,
@@ -891,3 +897,97 @@ def test_every_reference_tasks_outcomes_are_unchanged_at_their_starts(name):
         counted[seed] = {outcome.value: n for outcome, n in census.outcomes.items()}
 
     assert counted == _AT_BASE[name]
+
+
+# --- what a trial can pay (`payments`) ---------------------------------------------------------------
+
+
+class _Walk:
+    """Takes one way through a trial: in each state, the edge the next choice names."""
+
+    def __init__(self, choose, signal_lost_at=None):
+        self.choose, self.lost, self.way = choose, signal_lost_at, []
+
+    def began(self, state, frame):
+        self.edge = self.choose()
+
+    def happened(self, guard, state, frame):
+        if guard.window != f"{state}{self.edge}":
+            return False
+        self.way.append((state, self.edge))
+        return True
+
+    def signal(self, frame):
+        return "lost" if self.lost is not None and frame >= self.lost else "ok"
+
+    def in_window(self, window, frame, eye="both"):
+        return False
+
+    def display(self, visible, frame):
+        return None
+
+
+def _paying_trial() -> Trial:
+    """Pays as it starts, on an edge, on entering a state, on entering one a zero wait leaves on the
+    same frame, and again on each time round."""
+    def edge(name, to, *refs):
+        return On(SaccadeTo(name), to, do=[Mark(1), *(Reward(ref) for ref in refs)])
+
+    return Trial(
+        start="a", params=[Param("wait", unit="s", start=0.0)],
+        windows=[Window("w", at=(0.0, 0.0), radius=P("wait"))],
+        tolerances=Tolerances(blink=P("wait"), tracker_lost=P("wait")),
+        states=[
+            State("a", enter=[Reward("starting")],
+                  go=[edge("a0", "b", "edge"), edge("a1", "c"), edge("a2", Outcome.CORRECT, "end")]),
+            State("b", enter=[Mark(2), Reward("entering"), Reward("entering")],
+                  go=[edge("b0", "a"), edge("b1", Outcome.CORRECT), edge("b2", "c", "edge")]),
+            State("c", enter=[Reward("passing")], go=[On(After(P("wait")), "b", do=[Reward("pass")])]),
+        ])
+
+
+def test_what_a_trial_can_pay_is_what_the_loop_pays():
+    """`payments` beside trials played: along each of 300 ways through a task that pays everywhere a
+    task can, the rewards given are those `payments` says the start and each edge taken pay, in
+    order; also where the trial is cut off by a lost signal or by its longest time, which pay
+    nothing."""
+    trial = _paying_trial()
+    start, taken = payments(trial)
+    assert start == ("starting",)
+    assert taken["a"] == ((("edge", "entering", "entering"), "b"), (("passing",), "c"),
+                          (("end",), Outcome.CORRECT))
+    assert taken["b"] == ((("starting",), "a"), ((), Outcome.CORRECT), (("edge", "passing"), "c"))
+    assert taken["c"] == ((("pass", "entering", "entering"), "b"),)
+    rng, ends = random.Random(21), set()
+    for number in range(300):
+        effects = Recorded()
+        world = _Walk(lambda: rng.randrange(4 if number % 3 == 0 else 3),
+                      rng.randrange(1, 9) if number % 3 == 1 else None)
+        result = run_trial(trial, world, frame_period=20.0, values={"wait": 0.0}, effects=effects)
+        way, expected = list(world.way), list(start)
+        for at, (state, edge) in enumerate(way):
+            refs, to = taken[state][edge]
+            expected += refs
+            if to == "c":
+                expected += taken["c"][0][0]
+        assert [ref for kind, ref in effects.log if kind == "reward"] == expected
+        ends.add(result.outcome)
+    assert ends == {Outcome.CORRECT, Outcome.TRACKER_LOST, None}
+
+
+def test_the_loop_pays_from_one_place_at_three_moments():
+    """What `payments` rests on: a reward is given by `_emit` alone, and `_emit` is called as a trial
+    starts (its start state's `enter`) and as an edge is taken (its `do`, then the entered state's
+    `enter`), nowhere else. A fourth place would be one `payments` could not see."""
+    def calls(name):
+        found = []
+        for function in ast.walk(ast.parse(inspect.getsource(run))):
+            if isinstance(function, ast.FunctionDef):
+                found += [(function.name, ast.unparse(call.args[0]) if call.args else "")
+                          for call in ast.walk(function) if isinstance(call, ast.Call)
+                          and ast.unparse(call.func).split(".")[-1] == name]
+        return sorted(found)
+
+    assert calls("reward") == [("_emit", "action.ref.name")]
+    assert calls("_emit") == [("__init__", "self.current.enter"), ("_take", "current.enter"),
+                              ("_take", "do"), ("_take", "do")]

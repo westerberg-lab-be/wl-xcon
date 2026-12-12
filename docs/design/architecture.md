@@ -570,16 +570,19 @@ and **`Port.settle`**, at the trial's end, says what became of each dose. The po
 the answers and the trial loop takes them, so the last three change a dose under the port's one lock,
 and one `settle` gives up on is late from then, never an answer to the dose sent after it. A dose
 refused or never answered is a pump that raised: charged, marked `pump_raised`, never received water
-(WEL-30), and the kiosk paused for the console's wait (WEL-28), from the last dose that failed. **So
-is a dose a stop of the process cut short** (Ctrl-C while its answer is awaited): marked before the
-stop goes on, so a restart counts it received by nobody. A mistake in any of these gives an animal a
-count nobody
-charged, or counts water it did not get. Not listed, and for the same review: `Kiosk._settle` and
-`_Faults` (`kiosk.py`), which act on what `settle` says, `Kiosk._room`, which starts no trial that
-could pay more than the pump has room for, and `preflight.unmeasured`, whose pump item now passes for
-a real pump on the session's measured calibration record alone, and is an unknown a person must
-acknowledge where that record is odd: dated after today, more than 30 days old, or a dose more than 2
-times off wl-juicer's nominal 50 µL, both starting guesses (S9a §10; XC-697).
+(WEL-30), and the kiosk paused for the console's wait (WEL-28), from the last dose that failed. **A
+dose a stop of the process cut short** (Ctrl-C) is in the record wherever the stop fell, once it was
+charged: the bridge's answer says whether it was taken, and with no answer it is such a dose, marked
+before the process goes, so a restart counts it received by nobody and begins with the pump's wait. A
+mistake in any of these gives an animal a count nobody charged, or counts water it did not get. Not
+listed, and for the same review: `Kiosk._settle`, `Kiosk._keep_charged` and `_Faults` (`kiosk.py`),
+which act on what `settle` says and keep every charged dose's row; `Kiosk._room`, which starts no
+trial that could pay more than the pump has room for, by the engine's own account of what a trial
+pays (`run.payments`) at the rewards that trial will play with; and `preflight.unmeasured`, whose pump
+item now passes for a real pump on the session's measured calibration record alone. Where that record
+is odd it is an unknown a person must acknowledge, one for each thing odd and each named for itself:
+dated after today, more than 30 days old, or a volume per turn of the pump more than 2 times off
+wl-juicer's nominal 50 µL, both limits starting guesses (S9a §10; XC-697).
 
 **A kiosk session after a restart** (the kiosk plan's Task 12; the PI approved the kiosk design's
 welfare item 3 on 2026-12-06, asked in the UI: "crash resume, same number, staff alert"; the design

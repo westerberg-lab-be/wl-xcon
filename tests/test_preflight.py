@@ -18,13 +18,13 @@ from wl_xcon.actor import Box
 from wl_xcon.check import PAST_LIMIT, parameters_used
 from wl_xcon.cli import _load_allocation, _load_task
 from wl_xcon.findings import NOT_RECORDING, SESSION_KINDS
-from wl_xcon.link import NOTE_LIMIT, Preflight, PreflightItem
+from wl_xcon.link import NOTE_LIMIT, TEXT_LIMIT, Preflight, PreflightItem
 from wl_xcon.photometry import SRGB, Gray
 from wl_xcon.task import (
     After, Block, Condition, Disc, Entered, On, Outcome, P, Param, Plan, Pressed, Show, State,
     Stimulus, Task, Trial, Window,
 )
-from wl_xcon.warnlist import Entry
+from wl_xcon.warnlist import Entry, of_unknowns
 from wl_xcon.welfare import Absent, Deployment, Simulated
 
 ALLOCATION = _load_allocation(Path("tasks/allocation.py"))
@@ -503,42 +503,94 @@ def test_a_real_pump_passes_on_its_sessions_measured_calibration_alone():
     assert preflight.unmeasured(Simulated(), calibration=record) == preflight.unmeasured(Simulated())
 
 
+#: What each thing odd in a record is called and said to be.
+OLD = ("over 30 days old",
+       "it was measured 31 days ago, and a pump's tube gives less as it wears")
+AHEAD = ("dated after today",
+         "it is dated after today (2027-01-14), so its date or this computer's clock is wrong")
+
+
+def _volume(said: str) -> tuple[str, str]:
+    return "odd volume", (f"one turn of the pump gives {said} the 50 µL that wl-juicer's pump "
+                          f"nominally gives")
+
+
 @pytest.mark.parametrize("revolutions, ul, measured, odd", [
-    (1, 50.0, "2027-01-14", None),
-    (1, 50.0, "2026-12-15", None),
-    (1, 50.0, "2026-12-14", "it was measured 31 days ago, and a pump's tube gives less as it wears"),
-    (1, 50.0, "2027-01-15", "it is dated after today (2027-01-14), so its date or this computer's "
-                            "clock is wrong"),
-    (1, 25.0, "2027-01-10", None),
-    (2, 50.0, "2027-01-10", None),
-    (1, 24.9, "2027-01-10", "its dose is less than 1/2 of the 50 µL that wl-juicer's pump nominally "
-                            "gives"),
-    (3, 33.4, "2027-01-10", "its dose is more than 2 times the 50 µL that wl-juicer's pump "
-                            "nominally gives"),
+    (1, 50.0, "2027-01-14", []),
+    (1, 50.0, "2026-12-15", []),
+    (1, 50.0, "2026-12-14", [OLD]),
+    (1, 50.0, "2027-01-15", [AHEAD]),
+    # Two, three or four turns a dose, at an ordinary volume a turn.
+    (2, 50.0, "2027-01-10", []),
+    (3, 48.0, "2027-01-10", []),
+    (4, 50.0, "2027-01-10", []),
+    (4, 25.0, "2027-01-10", []),
+    (4, 100.0, "2027-01-10", []),
+    (4, 12.5, "2027-01-10", [_volume("12.5 µL, less than 1/2 of")]),
+    (1, 24.9, "2027-01-10", [_volume("24.9 µL, less than 1/2 of")]),
+    (1, 100.2, "2027-01-10", [_volume("100.2 µL, more than 2 times")]),
+    (1, 5000.0, "2026-12-14", [OLD, _volume("5000 µL, more than 2 times")]),
 ])
 def test_an_odd_calibration_record_is_asked_about_never_passed_nor_refused(revolutions, ul,
                                                                            measured, odd):
     """The record is one file a person wrote, and every dose's volume in the water record rests on
-    it. Dated after today, more than 30 days old, or a dose more than 2 times off wl-juicer's
-    nominal 50 µL (both starting guesses): an unknown, so a person must acknowledge it, saying what
-    is odd in plain words. At each limit it still passes."""
+    it. Dated after today, more than 30 days old, or more than 2 times off wl-juicer's nominal 50 µL
+    a turn (both starting guesses): an unknown each, so a person must acknowledge it, saying what is
+    odd in plain words, with the dose. At each limit it still passes, whatever turns a dose is."""
     record = kiosk.DoseCalibration(revolutions, ul, "water", "T-12", measured, "ann")
-    item = preflight.unmeasured(bridge.Pump(None), calibration=record, today=date(2027, 1, 14))[0]
-    if odd is None:
-        assert item.result == "pass"
+    *items, eye = preflight.unmeasured(bridge.Pump(None), calibration=record, today=date(2027, 1, 14))
+    assert eye.name == preflight.EYE_TRACKER
+    if not odd:
+        assert [(item.name, item.result) for item in items] == [(preflight.PUMP_CALIBRATION, "pass")]
         return
-    assert item.result == "unknown" and item.name == preflight.PUMP_CALIBRATION
-    assert item.said == (f"the pump's calibration record needs a person to check it before any "
-                         f"animal is paid by it: {odd}. It says a dose is {revolutions * ul:.3g} "
-                         f"µL, measured on {measured} by ann with water and tube batch T-12")
+    assert [item.result for item in items] == ["unknown"] * len(odd)
+    for item, (name, why) in zip(items, odd, strict=True):
+        assert item.name == f"pump calibration of {measured} at {ul:g} µL a turn: {name}"
+        assert item.said == (f"the pump's calibration record needs a person to check it before any "
+                             f"animal is paid by it: {why}. It says a dose is {revolutions * ul:g} "
+                             f"µL, measured on {measured} by ann with water and tube batch T-12")
 
 
-def test_everything_odd_in_a_calibration_record_is_said_whatever_its_names():
+def test_no_acknowledgement_covers_another_oddity_or_another_record():
+    """`gate` matches an acknowledgement by its item's name, and each thing odd has its own: one for
+    "pump calibration", for what an earlier record had, for the same record's other oddity, or for a
+    record of the same day with another volume, leaves it asked; and one a person gave still holds as
+    the same record grows older."""
+    def asked(ul, measured, today, *acknowledged):
+        record = kiosk.DoseCalibration(1, ul, "water", "T-12", measured, "ann")
+        items = preflight.unmeasured(bridge.Pump(None), calibration=record, today=today)
+        marked = PreflightItem(preflight.OUT_OF_CAGE_MARK, "pass", "marked")
+        why = preflight.gate(Preflight("t.py", (*items, marked)),
+                             (preflight.EYE_TRACKER, *acknowledged))
+        return [item.name for item in items if item.result == "unknown"][:-1], why
+
+    later = date(2027, 2, 20)
+    assert asked(50.0, "2027-01-10", date(2027, 1, 14)) == ([], None)
+    (old,), why = asked(50.0, "2027-01-10", later, preflight.PUMP_CALIBRATION)
+    assert old in why
+    assert asked(50.0, "2027-01-10", later, old)[1] is None
+    assert asked(50.0, "2027-01-10", date(2027, 3, 20), old)[1] is None
+    (newer,), why = asked(50.0, "2027-01-11", later, old)
+    assert newer != old and why is not None
+    (same, volume), why = asked(120.0, "2027-01-10", later, old)
+    assert same != old and why is not None
+    assert asked(120.0, "2027-01-10", later, same)[1] is not None
+    assert asked(120.0, "2027-01-10", later, volume)[1] is not None
+    assert asked(120.0, "2027-01-10", later, same, volume)[1] is None
+    (other,), why = asked(130.0, "2027-01-10", date(2027, 1, 14), volume)
+    assert other != volume and why is not None
+
+
+def test_what_is_odd_in_a_calibration_record_is_said_whatever_its_names():
     """What is odd comes first, so names too long for the line lose nothing of it."""
     record = kiosk.DoseCalibration(1, 5000.0, "water" * 100, "?", "2099-01-01", "nobody")
-    said = preflight.unmeasured(bridge.Pump(None), calibration=record, today=date(2027, 1, 14))[0].said
-    assert "dated after today" in said and "; and its dose is more than 2 times" in said
-    assert len(said) <= NOTE_LIMIT + 1
+    ahead, volume, _ = preflight.unmeasured(bridge.Pump(None), calibration=record,
+                                            today=date(2027, 1, 14))
+    assert "dated after today" in ahead.said and "more than 2 times" in volume.said
+    for item in (ahead, volume):
+        assert len(item.said) <= NOTE_LIMIT + 1 and len(item.name) <= TEXT_LIMIT
+        # And a run keeps each as a warning accepted under its name (`warnlist.CODE_REFUSES`).
+        assert of_unknowns([item])[0].code == item.name
 
 
 def _checked(*results: str, mark: bool = True) -> Preflight:

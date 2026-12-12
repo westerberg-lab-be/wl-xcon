@@ -567,8 +567,11 @@ is the simulator or absent, and fails it for any other pump. **Revisited 2026-12
 first real driver, the kiosk's USB bridge** (the kiosk plan's Task 21; the PI's approval of its code
 pending): a real pump's item passes on the measured calibration record its session converts doses
 with, which it states, and still fails without one. A record that is odd (dated after today, more
-than 30 days old, or a dose more than 2 times off wl-juicer's nominal 50 µL; both limits starting
-guesses) is an unknown, so a person acknowledges it by name. `wlx run` takes no pre-flight,
+than 30 days old, or a volume per turn of the pump more than 2 times off wl-juicer's nominal 50 µL,
+whatever number of turns a dose is; both limits starting guesses) is an unknown instead, one for each
+thing odd. Each has a name of its own, with the record's date and its volume per turn, so an
+acknowledgement of "pump calibration", of another record or of another oddity covers none of them and
+a person is asked. `wlx run` takes no pre-flight,
 so its runs are not covered; today it builds only the simulator's pump.
 
 ---
