@@ -29,6 +29,7 @@ from __future__ import annotations
 import dataclasses
 import math
 from collections.abc import Collection
+from datetime import date
 from pathlib import Path
 
 from wl_xcon import actor as actors
@@ -61,6 +62,15 @@ PUMP_CALIBRATION = "pump calibration"
 EYE_TRACKER = "eye tracker"
 #: A demo's alone (demo mode §3.4): whether each input the task waits on has a number key.
 DEMO_INPUTS = "demo inputs"
+
+#: **When a pump's calibration record is odd enough for a person to look at it** (`unmeasured`): past
+#: this many days since it was measured, since a pump's tube gives less as it wears, or a dose more
+#: than this factor off wl-juicer's nominal dose (its design, at its `5deca59`: "a 50 µL dose", one
+#: revolution of its pump; a pump set to three or four gives more, and is asked about). **The days and the factor are starting guesses**,
+#: engineering defaults no one has measured: how fast a tube drifts is what will set them (XC-697).
+PUMP_CALIBRATION_WARN_AFTER_DAYS = 30
+NOMINAL_DOSE_UL = 50.0
+ODD_DOSE_FACTOR = 2.0
 
 #: **A layout the pre-flight could not judge** (`laid_out`): a check that raised, refused under a
 #: code of its own so the starting values item and the warnings record name no cause nobody found
@@ -693,7 +703,28 @@ def out_of_cage(session) -> PreflightItem:
     )
 
 
-def unmeasured(pump: object, demo: bool = False, calibration=None) -> list[PreflightItem]:
+def _odd_calibration(calibration, today: date) -> list[str]:
+    """What is odd in a pump's calibration record, in plain words, as it is read on `today`: dated
+    after it, more than `PUMP_CALIBRATION_WARN_AFTER_DAYS` old, or a dose more than
+    `ODD_DOSE_FACTOR` times off `NOMINAL_DOSE_UL`."""
+    odd = []
+    age = (today - date.fromisoformat(calibration.measured_on)).days
+    if age < 0:
+        odd.append(f"it is dated after today ({today.isoformat()}), so its date or this computer's "
+                   f"clock is wrong")
+    elif age > PUMP_CALIBRATION_WARN_AFTER_DAYS:
+        odd.append(f"it was measured {age} days ago, and a pump's tube gives less as it wears")
+    dose = calibration.revolutions_per_dose * calibration.ul_per_revolution
+    off = (f"more than {ODD_DOSE_FACTOR:g} times" if dose > NOMINAL_DOSE_UL * ODD_DOSE_FACTOR else
+           f"less than 1/{ODD_DOSE_FACTOR:g} of" if dose < NOMINAL_DOSE_UL / ODD_DOSE_FACTOR else None)
+    if off is not None:
+        odd.append(f"its dose is {off} the {NOMINAL_DOSE_UL:g} µL that wl-juicer's pump nominally "
+                   f"gives")
+    return odd
+
+
+def unmeasured(pump: object, demo: bool = False, calibration=None,
+               today: date | None = None) -> list[PreflightItem]:
     """The two items spec §6.2 names as **unknown until measured**. Each says what it
     waits for, so the next reader can find it rather than believe it (CLAUDE.md).
 
@@ -707,8 +738,12 @@ def unmeasured(pump: object, demo: bool = False, calibration=None) -> list[Prefl
     **Revisited for the first real driver, the kiosk's USB bridge** (the kiosk plan's Task 21, its
     code waiting for the PI's welfare approval): a driver's item **passes with `calibration`, the
     measured record the session converts its doses with** (`kiosk.DoseCalibration`, the kiosk's own
-    snapshot), and says it; without one it fails as before, and nobody can acknowledge it. A kiosk
-    with no record opens no lane at all (`Kiosk.calibrate`).
+    snapshot), and says it, claiming nothing of how it was measured, which the record does not say;
+    without one it fails as before, and nobody can acknowledge it. A kiosk with no record opens no
+    lane at all (`Kiosk.calibrate`). **An odd record is an unknown** (`_odd_calibration`, read on
+    `today`, the service's calendar day, as the display calibration's age is; the coordinator's
+    ruling, 2026-12-12): warned and asked, never refused and never passed unsaid, since one file a
+    person wrote sets every dose's volume in the water record.
 
     **In a demo** (`demo`; demo mode §3.7) the eye tracker's item says the session's gaze is
     the mouse on its demo page, still an unknown to acknowledge: nothing reports a tracker's
@@ -723,12 +758,15 @@ def unmeasured(pump: object, demo: bool = False, calibration=None) -> list[Prefl
             "calibration and on nothing else (S9a §10)",
         )
     elif calibration is not None:
-        pump_item = PreflightItem(
+        dose = (f"a dose is {calibration.ml_per_dose * 1000:.3g} µL, measured on "
+                f"{calibration.measured_on} by {calibration.measured_by} with {calibration.fluid} "
+                f"and tube batch {calibration.tube_batch}")
+        odd = _odd_calibration(calibration, today)
+        pump_item = PreflightItem(PUMP_CALIBRATION, PASS, dose) if not odd else PreflightItem(
             PUMP_CALIBRATION,
-            PASS,
-            f"a dose is {calibration.ml_per_dose * 1000:.3g} µL by weight, measured on "
-            f"{calibration.measured_on} by {calibration.measured_by} with {calibration.fluid} "
-            f"and tube batch {calibration.tube_batch}",
+            UNKNOWN,
+            _link.cut(f"the pump's calibration record needs a person to check it before any animal "
+                      f"is paid by it: {'; and '.join(odd)}. It says {dose}", _link.NOTE_LIMIT),
         )
     else:
         pump_item = PreflightItem(

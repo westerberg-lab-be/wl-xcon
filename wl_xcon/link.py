@@ -3634,9 +3634,8 @@ class KioskOpen:
     records that none was sent (the Task 13b review's concern 3); a real
     kiosk's open passes it on (`service.Service._open`; the PI, 2026-12-07, asked in the UI:
     "Approve (Recommended)"), as a demo kiosk's does. It feeds only the `dot-under-finger`
-    warning. And **how long a pump that failed a dose and cannot say it is clear keeps the kiosk
-    paused before the next dose tries it**, `pump_retry_s` (`kiosk.Settings.pump_retry_s`, its form
-    `kiosk.SETTING_FORMS`; the PI, 2026-12-10, "Retry after a set time", and his approval of
+    warning. And **how long a pump that failed a dose keeps the kiosk paused before the next dose
+    tries it**, `pump_retry_s` (`kiosk.Settings.pump_retry_s`, its form `kiosk.SETTING_FORMS`; the PI, 2026-12-10, "Retry after a set time", and his approval of
     `service.Service._open` passing it the same day, "Approve"): ten minutes where an open sends
     none (`PUMP_RETRY_S`)."""
 

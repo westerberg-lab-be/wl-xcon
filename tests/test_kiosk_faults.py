@@ -570,6 +570,26 @@ def test_a_pump_that_raises_while_it_reads_faulted_waits_too_and_a_restart_keeps
     assert again.kiosk._pump_retry_at == second["retry_at"]
 
 
+def test_a_press_that_fails_in_the_wait_of_a_pump_with_no_reading_renews_it(tmp_path):
+    """The pump has no reading. It fails ab01's dose, and two minutes into that wait it fails a press:
+    the wait is the set time from the press, in a `fault` row and a warning of its own, and a restart
+    keeps it."""
+    cage, service, _ = _dead_pump(tmp_path)
+    _until_paused(service, cage, 20.0)
+    _jump(cage, cage.clock() + 120.0)
+    _step(service, link.ManualReward(by=BY))
+    _step(service)
+    first, second = [row for row in _rows(cage, "fault") if row.get("source") == "pump"]
+    assert second["retry_at"] == pytest.approx(second["at"] + 600.0)
+    assert second["retry_at"] > first["retry_at"] + 100.0
+    assert service.kiosk._pump_retry_at == second["retry_at"]
+    assert service.kiosk.paused_for == second["why"]
+    assert _warned(service, "The pump failed") == [first["why"], second["why"]]
+    again, _ = _restarted(cage, touches={"ab01": "target", "cd02": "target"})
+    assert again.kiosk._pump_retry_at == second["retry_at"]
+    assert again.kiosk.paused_for == second["why"]
+
+
 def test_a_pump_that_recovers_is_given_doses_again_after_the_wait(tmp_path):
     """The pump with no reading fails ab01's first dose and is mended during the wait. When the wait
     is over the kiosk resumes by itself, the next dose tests the pump and is given, and trials run

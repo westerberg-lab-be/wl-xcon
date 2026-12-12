@@ -302,7 +302,7 @@
       "path": "wl_xcon/bridge.py",
       "qualname": "Port._answered",
       "doc": "`Port._answered`",
-      "sha256": "15a23eb811af07e3e2d590d9f33b4101151429c3afeeaec75c715526da7515e1",
+      "sha256": "2cee4ea6f589809e4becb34e855cb0fede5a66522fe87c7e5ec5e561f676cc80",
       "approved": "PI approval pending, not to merge: he has not reviewed this code. What he has decided, the PI, 2026-12-06, asked in the UI, is only that the bridge's dose path joins the welfare list (kiosk welfare review item 9)"
     },
     {
@@ -311,7 +311,7 @@
       "path": "wl_xcon/bridge.py",
       "qualname": "Port._expire",
       "doc": "`Port._expire`",
-      "sha256": "c8d9d8e9e061da1e72934e242855453fd4e1a1a704f2f60bf9a07f0176226d8f",
+      "sha256": "1587e6bb51e3978ad6ab756ea0ae53d2294f5f4f1c76da977e10dd4c60be4576",
       "approved": "PI approval pending, not to merge: he has not reviewed this code. What he has decided, the PI, 2026-12-06, asked in the UI, is only that the bridge's dose path joins the welfare list (kiosk welfare review item 9)"
     },
     {
@@ -320,7 +320,7 @@
       "path": "wl_xcon/bridge.py",
       "qualname": "Port.settle",
       "doc": "`Port.settle`",
-      "sha256": "87698075733daf537cfa1e8721e3ef862b7e1750ee89f8f02963ced990630f1e",
+      "sha256": "f173ca8b766cf6170fb0e36b0b638beed32e1885d2132bff540be7c92ba9fdfd",
       "approved": "PI approval pending, not to merge: he has not reviewed this code. What he has decided, the PI, 2026-12-06, asked in the UI, is only that the bridge's dose path joins the welfare list (kiosk welfare review item 9)"
     }
   ]

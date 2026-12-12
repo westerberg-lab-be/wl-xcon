@@ -566,7 +566,9 @@ nobody measured, while appearing to work. Since P4d-2b b3a the code holds this f
 is the simulator or absent, and fails it for any other pump. **Revisited 2026-12-12 for the
 first real driver, the kiosk's USB bridge** (the kiosk plan's Task 21; the PI's approval of its code
 pending): a real pump's item passes on the measured calibration record its session converts doses
-with, which it states, and still fails without one. `wlx run` takes no pre-flight,
+with, which it states, and still fails without one. A record that is odd (dated after today, more
+than 30 days old, or a dose more than 2 times off wl-juicer's nominal 50 µL; both limits starting
+guesses) is an unknown, so a person acknowledges it by name. `wlx run` takes no pre-flight,
 so its runs are not covered; today it builds only the simulator's pump.
 
 ---

@@ -21,6 +21,7 @@ import json
 import threading
 import time
 import tracemalloc
+from datetime import date, timedelta
 from pathlib import Path
 
 import pytest
@@ -35,7 +36,8 @@ from test_kiosk_binding import _jump, _lanes, _starts
 from test_kiosk_lanes import _bounds, _rows
 from test_kiosk_open import ALLOCATION, _allocation, _block, _kiosk_open, _Kiosked
 from test_service import BY, _end, _open, _refused, _step
-from wl_xcon import bridge, cli, codelog, kiosk, link, service as services, syncbox, welfare
+from wl_xcon import assignment, bridge, cli, codelog, hostclock, kiosk, link, service as services, syncbox, welfare
+from wl_xcon.task import After, On, Outcome, Reward, State, Trial
 
 FIXTURES = Path(__file__).parent / "fixtures" / "wl-touchtrain"
 #: `wl-touchtrain`'s vector files at `7c3e530`: a published version is never edited there.
@@ -607,15 +609,207 @@ def test_a_heartbeat_that_could_not_keep_the_bridge_armed_is_refused():
         _port(Cable(), answer_s=0.0)
 
 
+@pytest.mark.parametrize("when", ["as its last frame is answered", "as it is done"])
+def test_a_fault_that_comes_as_the_link_is_made_again_is_kept(when):
+    """A word the port does not take while the link is being made again, at its last step: the dose
+    line is off once more, so the bridge stays at fault until the next recovery. Cleared with the
+    old one, no fault would stand, the kiosk would go on, and every dose would be charged and
+    refused."""
+    cable, port, _ = _armed()
+    cable.mute = {"Code"}
+    port.word(7)
+    cable.run(0.2)
+    port.turn(0.0)
+    cable.mute = set()
+    assert port.fault() is not None
+    name = "_beat" if when == "as its last frame is answered" else "_cycle"
+    step, refused = getattr(port, name), []
+
+    def then_refused(*given):
+        done = step(*given)
+        if done and cable.board.armed and not refused:
+            refused.append(done)
+            cable.full = True
+            port.word(9)
+            cable.full = False
+        return done
+
+    setattr(port, name, then_refused)
+    port.turn()
+    assert refused == [True] and not port._armed
+    assert port.fault() is not None, "the dose line is off and no fault stands"
+    _recovered(port, cable)
+    assert port._armed and cable.board.armed and port.ready(1) is None
+
+
+def test_a_fault_is_ended_and_the_dose_line_held_for_on_at_one_instant():
+    """The trial loop's word is refused the moment the port's thread lets go of the lock it ended the
+    old fault under: the new fault stands."""
+    cable, port, _ = _armed()
+    cable.mute = {"Code"}
+    port.word(7)
+    cable.run(0.2)
+    port.turn(0.0)
+    cable.mute = set()
+    assert port.fault() is not None
+    lock, refused = port._lock, []
+
+    class Lock:
+        def __enter__(self):
+            return lock.__enter__()
+
+        def __exit__(self, *raised):
+            lock.__exit__(*raised)
+            if port._armed and not refused:
+                refused.append(True)
+                cable.full = True
+                port.word(9)
+                cable.full = False
+
+    port._lock = Lock()
+    port.turn()
+    assert refused == [True] and not port._armed and port.fault() is not None
+
+
+@pytest.mark.parametrize("cut", ["the link not made again", "answers lost", "closed unheard"])
+def test_doses_cut_short_are_in_doubt_whatever_disarmed_the_link(cut):
+    """The bridge has taken 15 doses when something else fails first, so this side already holds the
+    line for off as the bridge, hearing no heartbeat for 1 s, drops the pulses not started. The log
+    still says how many: for the recorder's witness line to decide."""
+    cable, port, pump = _armed()
+    port.paced(0.9)
+    cable.run(0.5)
+    pump.deliver(15 * ML)
+    assert pump.settle() == (None,)
+    if cut == "closed unheard":
+        # Its every answer lost, and the kiosk ends: nothing will be heard from it again.
+        cable.deaf = {"Heartbeat", "Hello", "Session"}
+        assert port.session(False) is not None
+    else:
+        cable.mute = {"Code"}
+        port.word(3)
+        while port._fault is None:
+            port.turn()
+        port.fault()
+        assert not port._armed and len(cable.pulses) < 15
+        if cut == "answers lost":
+            cable.deaf = {"Heartbeat"}
+        cable.mute = {"Hello"}
+        for _ in range(12):
+            port.turn()
+            cable.run(0.1)
+        cable.mute, cable.deaf = set(), set()
+        _recovered(port, cable)
+    cable.run(1.5)
+    (doubt,) = _kinds(port, "in_doubt")
+    assert 0 < 15 - len(cable.pulses) <= doubt["doses"] <= 15 - len(cable.pulses) + 2
+
+
+@pytest.mark.parametrize("cut", ["asleep", "switched off"])
+def test_doses_cut_short_are_in_doubt_by_whichever_sign_comes(cut):
+    """The computer asleep past the bridge's 1 s, the bridge's own word of it lost; and the bridge
+    saying its dose line is off while this side, at fault for a word, already held it for that."""
+    cable, port, pump = _armed()
+    port.paced(0.9)
+    cable.run(0.5)
+    pump.deliver(15 * ML)
+    assert pump.settle() == (None,)
+    if cut == "asleep":
+        cable.mute = {""}
+        cable.run(1.0)
+        port.turn(0.0)
+    else:
+        cable.mute = {"Code"}
+        port.word(3)
+        cable.run(0.11)
+        port.turn(0.0)
+        assert port._fault is not None and not port._armed
+        cable.board.armed, cable.board.queued = False, 0
+        port._stated(0, 0)
+    (doubt,) = _kinds(port, "in_doubt")
+    assert 0 < 15 - len(cable.pulses) <= doubt["doses"] <= 15 - len(cable.pulses) + 2
+
+
+def test_a_silence_is_counted_from_when_the_last_heartbeat_answered_was_sent():
+    """Not from when its answer was read, and not from one sent since that nobody answered."""
+    cable, port, _ = _armed()
+    cable.slow = {"Heartbeat": 0.05}
+    while len(cable.sent("Heartbeat")) < 5:
+        port.turn()
+    port.turn(0.06)
+    sent = [at for at, message in cable.frames if message["type"] == "Heartbeat"]
+    assert port._heard_at == pytest.approx(sent[-1], abs=1e-3)
+    cable.mute = {"Heartbeat"}
+    while len(cable.sent("Heartbeat")) < 6:
+        port.turn()
+    assert port._heard_at == pytest.approx(sent[-1], abs=1e-3) and port._beat_at > sent[-1] + 0.1
+
+
+def test_a_session_change_the_thread_never_comes_to_is_a_fault():
+    """The port's thread held: the kiosk's open comes back in a bounded time, saying so, and the
+    bridge is at fault, so no trial starts on a dose line nobody turned on."""
+    cable, port, _ = _armed()
+    port._thread = object()
+    port._told.wait = lambda seconds: cable.run(seconds)
+    assert "did not answer" in port.session(True)
+    assert "did not answer" in port.fault() and port.ready(1) is not None
+
+
+def test_a_dose_is_never_taken_on_the_answer_to_the_one_before_it():
+    """**The hand-over of a trial's doses between the two threads.** The port's thread is part way
+    through the first dose's answer as the trial loop gives up on it and sends the next trial's dose,
+    whose own answer never comes. However the two fall, the first answer settles the first dose
+    alone: the second is not known given."""
+    cable, port, pump = _armed()
+    cable.mute = {"Dose"}
+    seq = port._head
+    pump.deliver(ML)
+    clock, inside, go = port._clock, threading.Event(), threading.Event()
+
+    def held() -> float:
+        if threading.current_thread() is reader and not inside.is_set():
+            inside.set()
+            go.wait(0.3)
+        return clock()
+
+    reader = threading.Thread(target=lambda: port._answered(seq & 0xFFFF, 0))
+    port._clock = held
+    reader.start()
+    assert inside.wait(5.0)
+    first = pump.settle(wait=False)
+    pump.deliver(2 * ML)
+    go.set()
+    reader.join(5.0)
+    assert len(first) == 1
+    assert pump.settle() == (f"it did not answer a dose within {bridge.ANSWER_S:g} s",)
+
+
+def test_a_dose_given_up_on_is_answered_late_and_touches_nothing_after_it():
+    """The trial loop stops waiting before the threshold: the dose is not known given, is named in
+    the log as unanswered, and its answer is logged late when it comes, the next dose untouched."""
+    cable, port, pump = _armed()
+    cable.slow = {"Dose": 0.05}
+    pump.deliver(ML)
+    assert pump.settle(wait=False) == ("its answer was never read",)
+    assert port.fault() is not None and not port._armed
+    rows = port.notes()
+    assert [row["arg"] for row in rows if row["kind"] == "unanswered"] == [1]
+    cable.run(0.06)
+    port._poll(0.0)
+    assert len(_kinds(port, "late")) == 1 and pump.settle(wait=False) == ()
+
+
 # --- the kiosk on the bridge, through Service.step ---------------------------------------------------
 
 
-def _bridged(tmp_path, script=None, drinks=None, board=None, opened=True, **block):
+def _bridged(tmp_path, script=None, drinks=None, board=None, opened=True, tasks=None, **block):
     """A service on a simulated cage whose card and pump are the bridge, its kiosk open: ab01, at the
     screen from 5 s, and cd02, each right at every trial."""
     cage = _cage.Cage(tmp_path, [_cage.Animal("ab01", accuracy=1.0, rt_s=0.3),
                                  _cage.Animal("cd02", accuracy=1.0, rt_s=0.3)],
                       script or [_cage.arrive(5.0, "ab01")], drinks or {})
+    if tasks is not None:
+        cage.tasks = tasks
     cable, port = on_cage(cage, board)
     service = _served(cage, port)
     if opened:
@@ -865,6 +1059,188 @@ def test_a_manual_press_whose_answer_is_lost_is_refused_as_not_known_given(tmp_p
     assert cable.sent("Dose") == [{"type": "Dose", "k": 3}]
 
 
+def _again(cage, port):
+    """`wlx taskd` started again on the same cage, its port let go and opened afresh."""
+    port.close()
+    cable, port = on_cage(cage)
+    service = _served(cage, port)
+    _step(service)
+    return service, cable, port
+
+
+def _later(cage, cable, port, seconds: float) -> None:
+    """`seconds` pass at once, the link kept as it was: the board and the port's heartbeat with
+    the cage's clock."""
+    _jump(cage, cage.clock() + seconds)
+    cable.now = port._beat_at = port._heard_at = cage.clock()
+    cable.board.ticks = cable.board.beat_us = 0
+
+
+def test_each_dose_the_pump_fails_renews_the_wait_and_a_restart_keeps_the_last(tmp_path):
+    """**The PI, 2026-12-12: "Always wait the set time"**, from the last dose that failed. A press
+    fails; five minutes into its ten-minute wait, the link long made again, staff press once more and
+    that fails too. The second is a `fault` row of its own with its own `retry_at`, a warning of its
+    own, and the pause's sentence from then; and `wlx taskd` started again waits for the second's
+    time, not the first's."""
+    cage, service, cable, port = _bridged(tmp_path, script=[_cage.arrive(50_000.0, "ab01")],
+                                          pump_retry_s=600.0)
+    _lanes(service, cage, "ab01", "cd02")
+    for press in range(2):
+        cable.mute = {"Dose"}
+        assert any("did not answer a dose" in why
+                   for why in _refused(_step(service, link.ManualReward(by=BY))))
+        cable.mute = set()
+        for _ in range(200):
+            _step(service)
+        assert port.fault() is None and _paused(service)
+        if press == 0:
+            _later(cage, cable, port, 300.0)
+            for _ in range(20):
+                _step(service)
+            assert port.fault() is None and _paused(service)
+
+    first, second = [row for row in _rows(cage, "fault") if row.get("source") == "pump"]
+    assert first["retry_at"] == pytest.approx(first["at"] + 600.0)
+    assert second["retry_at"] == pytest.approx(second["at"] + 600.0)
+    assert second["retry_at"] > first["retry_at"] + 300.0
+    kiosk_ = service.kiosk
+    assert kiosk_._pump_retry_at == second["retry_at"] and kiosk_.paused_for == second["why"]
+    assert second["why"] != first["why"] and len(second["why"]) <= link.NOTE_LIMIT
+    warned = [control.said for control in service.controls if control.kind == "warning"]
+    assert warned.count(first["why"]) == warned.count(second["why"]) == 1
+    # What the next gap says of the break: one pause, with what it last said.
+    assert [entry["why"] for entry in kiosk_._faults if "pump" in entry["why"]] == [second["why"]]
+
+    again, _, _ = _again(cage, port)
+    assert again.kiosk._pump_retry_at == second["retry_at"]
+    assert again.kiosk.paused_for == second["why"]
+
+
+def _stopping(cable, port, stopped) -> None:
+    """The next wait for a dose's answer is cut by `stopped`, once."""
+    wait, settle = cable.wait, port.settle
+
+    def settling(*given, **named):
+        def cut(fd, seconds):
+            cable.wait = wait
+            raise stopped
+
+        if port._given and port.settle is settling:
+            port.settle, cable.wait = settle, cut
+        return settle(*given, **named)
+
+    port.settle = settling
+
+
+@pytest.mark.parametrize("stopped", [KeyboardInterrupt, SystemExit])
+@pytest.mark.parametrize("given", ["a trial", "a press"])
+def test_a_stop_while_a_dose_waits_for_its_answer_never_counts_it_received(tmp_path, given, stopped):
+    """Ctrl-C, or an exit, as a trial's dose or a press's three wait for the bridge's answer. It is
+    not known given, so it is marked before the stop goes on: its `charged` row has `pump_raised`,
+    the bridge's log names it, and `wlx taskd` started again has nobody as having received it
+    (WEL-30)."""
+    press = given == "a press"
+    cage, service, cable, port = _bridged(
+        tmp_path, drinks={1: "ab01"}, script=[_cage.arrive(5000.0, "ab01")] if press else None)
+    _lanes(service, cage, "ab01", "cd02")
+    log = cage.sessions / service.kiosk.session_id / "kiosk" / kiosk.BRIDGE_LOG
+    cable.mute = {"Dose"}
+    _stopping(cable, port, stopped)
+    with pytest.raises(stopped):
+        if press:
+            service.kiosk.manual_reward(BY)
+        for _ in range(3000):
+            _step(service)
+    service.shutdown()
+    (charged,) = _rows(cage, "charged")
+    assert charged["pump_raised"] is True and charged["doses"] == (3 if press else 1)
+    rows = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [row["sent"] for row in rows if row["kind"] == "unanswered"
+            and row["sent"] == "Dose"] == ["Dose"]
+    again, _, _ = _again(cage, port)
+    for animal in ("ab01", "cd02"):
+        figures = again.kiosk.day_figures(animal, charged["lab_day"])
+        assert (figures.received_seen_ml, figures.received_credited_ml) == (0.0, 0.0)
+
+
+@pytest.mark.parametrize("cut", ["a trial's, as it is sent", "a press's, as it is sent",
+                                 "a trial's, stopped twice", "a press's, stopped twice"])
+def test_a_stop_at_any_point_of_a_dose_never_counts_it_received(tmp_path, cut):
+    """Charged, then cut short: as the pump is told, or again while the first stop is being taken
+    in. Nothing says the pump took it, so it is marked."""
+    press, twice = cut.startswith("a press"), cut.endswith("twice")
+    cage, service, cable, port = _bridged(
+        tmp_path, script=[_cage.arrive(5000.0, "ab01")] if press else None)
+    _lanes(service, cage, "ab01", "cd02")
+    pump = service.kiosk.pump
+
+    def stop(*_, **__):
+        raise KeyboardInterrupt
+
+    if twice:
+        pump.settle = stop
+    else:
+        pump.deliver = stop
+    with pytest.raises(KeyboardInterrupt):
+        if press:
+            service.kiosk.manual_reward(BY)
+        for _ in range(3000):
+            _step(service)
+    assert service.kiosk.ledger.charged_ml() > 0.0
+    service.shutdown()
+    (charged,) = _rows(cage, "charged")
+    assert charged["pump_raised"] is True
+
+
+def _pays_twice(tmp_path):
+    """The cage's task, its right trial paying twice."""
+    tasks = tmp_path / "tasks"
+    tasks.mkdir()
+    text = (_cage.FIXTURES / _cage.TASK).read_text(encoding="utf-8")
+    one = 'Reward("reward_correct")'
+    assert text.count(one) == 1
+    (tasks / _cage.TASK).write_text(text.replace(one, f"{one}, {one}"), encoding="utf-8")
+    return tasks
+
+
+def test_a_stop_keeps_the_doses_already_known_taken_as_received(tmp_path):
+    """ab01's trial pays twice; the bridge has answered the first as the stop comes: the first is
+    received, and the second alone is marked."""
+    cage, service, cable, port = _bridged(tmp_path, drinks={1: "ab01", 2: "ab01"},
+                                          tasks=_pays_twice(tmp_path))
+    _lanes(service, cage, "ab01")
+    take, taken = cable.board.take, []
+
+    def second_lost(rx, now, tx):
+        if bridge.decode(rx)[0]["type"] == "Dose":
+            taken.append(now)
+            cable.mute = {"Dose"} if len(taken) == 2 else set()
+        return take(rx, now, tx)
+
+    cable.board.take = second_lost
+    wait, settle, cut = cable.wait, port.settle, []
+
+    def stopping(fd, seconds):
+        cable.wait = wait
+        raise KeyboardInterrupt
+
+    def settling(*given, **named):
+        if port._given and not cut:
+            cable.run(0.01)
+            port._poll(0.0)
+            cut.extend(dose.state for dose in port._doses[:port._given])
+            cable.wait = stopping
+        return settle(*given, **named)
+
+    port.settle = settling
+    with pytest.raises(KeyboardInterrupt):
+        for _ in range(3000):
+            _step(service)
+    assert cut == [bridge._TAKEN, bridge._WAITING]
+    service.shutdown()
+    assert [row.get("pump_raised") for row in _rows(cage, "charged")] == [None, True]
+
+
 def test_a_press_while_the_bridge_is_out_is_refused_before_anything_is_charged(tmp_path):
     cage, service, cable, port = _bridged(tmp_path, script=[_cage.arrive(5000.0, "ab01")])
     _lanes(service, cage, "ab01", "cd02")
@@ -964,7 +1340,7 @@ def test_one_write_of_the_scale_is_split_at_midnight_at_a_gap_and_at_a_new_run(
     now = [0.0]
     port = bridge.Port(PATH, clock=lambda: now[0])
     log = bridge.ScaleLog(tmp_path, port, lambda: 1000.0 + now[0],
-                          lambda at: "2027-01-14" if at < 1010.0 else "2027-01-15")
+                          lambda at: "2027-01-14" if at < 1010.0 else "2027-01-15", 4)
     port.runs = {1: 0.5, 2: 13.0}
     for run, indices, start in ((1, range(200), 9.0), (2, range(60), 13.0)):
         port.run = run
@@ -991,6 +1367,7 @@ def test_one_write_of_the_scale_is_split_at_midnight_at_a_gap_and_at_a_new_run(
            for name, of in lines.items()}
     assert got == {"2027-01-14": [(1, 0, 100)], "2027-01-15": [(1, 100, 50), (1, 160, 40),
                                                                (2, 0, 60)]}
+    assert {line["process"] for of in lines.values() for line in of} == {4}
     assert lines["2027-01-14"][0]["status"] == {"3": 1} and "status" not in lines["2027-01-15"][0]
     assert [line["opened_mono"] for line in lines["2027-01-15"]] == [0.5, 0.5, 13.0]
     assert [(row["lab_day"], row["run"], row["samples"], row["missing"]) for row in rows] == [
@@ -1043,6 +1420,70 @@ def test_the_bridges_session_closes_before_the_boxs_and_a_restart_opens_its_own(
     assert told == [False]
 
 
+def test_the_scales_runs_are_told_apart_across_a_restart(tmp_path):
+    """Each process numbers its bridge's sessions from 1, so a run is named by its process too, the
+    number the word log and the clock log give it: in the scale's lines, the session log's `scale`
+    rows and the bridge's log, which joins a run to the instant its open was sent."""
+    cage, service, cable, port = _bridged(tmp_path, script=[_cage.arrive(5000.0, "ab01")])
+    session = service.kiosk.session_id
+    for process in range(2):
+        cable.scale = True
+        for _ in range(100):
+            _step(service)
+        service.shutdown()
+        if process == 0:
+            service, cable, port = _again(cage, port)
+    folder = cage.sessions / session / "kiosk"
+
+    def rows(name: str) -> list[dict]:
+        return [json.loads(line) for line in (folder / name).read_text().splitlines()]
+
+    runs = {(0, 1), (1, 1)}
+    (scale,) = folder.glob("scale-*.jsonl")
+    chunks = rows(scale.name)
+    assert {(chunk["process"], chunk["run"]) for chunk in chunks} == runs
+    assert {(row["process"], row["run"]) for row in rows("session.jsonl")
+            if row["kind"] == "scale"} == runs
+    opens = {(row["process"], row["run"]): row["mono"] for row in rows(kiosk.BRIDGE_LOG)
+             if row["kind"] == "session" and row["open"]}
+    assert set(opens) == runs and opens[0, 1] != opens[1, 1]
+    assert all(chunk["opened_mono"] == opens[chunk["process"], chunk["run"]] for chunk in chunks)
+    assert {row["process"] for row in rows(hostclock.CLOCK)} == {0, 1}
+
+
+def test_a_kiosk_runs_on_its_bridge_with_the_ports_own_thread(tmp_path):
+    """**The whole path with nothing stood in but the board**: `Service.step` on this thread, the
+    port's thread and its system calls on the other, over a pseudo-terminal. ab01's trials pay, each
+    dose is answered and settled at its trial's end, credited to ab01, and the board gives exactly
+    the doses charged. No time is asserted."""
+    cage = _cage.Cage(tmp_path, [_cage.Animal("ab01", accuracy=1.0, rt_s=0.3),
+                                 _cage.Animal("cd02")], [_cage.arrive(5.0, "ab01")],
+                      {dose: "ab01" for dose in range(1, 40)})
+    with Live() as live:
+        # A threshold no loaded machine reaches: what is tested is the hand-over, not how long.
+        port = bridge.Port(live.path, answer_s=10.0)
+        service = _served(cage, port)
+        try:
+            _step(service, _kiosk_open(kiosk=_block()))
+            assert port._thread.is_alive() and port.fault() is None
+            (lane,) = _lanes(service, cage, "ab01")
+            end = time.monotonic() + 120.0
+            while len(_rows(cage, "charged")) < 4:
+                assert time.monotonic() < end, service.kiosk.paused_for
+                _step(service)
+            _step(service)
+            service.shutdown()
+        finally:
+            port.close()
+        charged = _rows(cage, "charged")
+        pulses = live.pulses
+    assert len(_starts(lane)) >= len(charged) >= 4 and _rows(cage, "fault") == []
+    assert not any("pump_raised" in row for row in charged)
+    assert pulses == sum(row["doses"] for row in charged)
+    attributed = {row["dose"]: row["received_by"] for row in _rows(cage, "attributed")}
+    assert {attributed[row["dose"]] for row in charged[:4]} == {"ab01"}
+
+
 def test_a_lane_whose_bounds_allow_more_than_the_bridge_takes_is_refused(tmp_path):
     cage, service, cable, port = _bridged(tmp_path, script=[_cage.arrive(5000.0, "ab01")])
     _bounds(cage, "ab01", '"reward_correct": Ceiling(value=1, maximum=16, unit="doses")')
@@ -1067,6 +1508,59 @@ def test_no_trial_starts_while_the_pumps_queue_has_no_room_for_its_reward(tmp_pa
     assert len(_starts(lane)) == started and not _paused(service) and not service.kiosk.ready()
     _until(service, cage, lambda: len(_starts(lane)) > started)
     assert service.kiosk.pump.room() >= 1
+
+
+def test_no_trial_starts_while_the_pump_has_no_room_for_all_it_could_pay(tmp_path):
+    """ab01's trial can pay twice, eight doses each time it is told to, so sixteen: more than the
+    pump's queue of 15 holds. It starts only once the pump has given every dose before it, and staff
+    are told so once. At seven doses a reward it needs room for fourteen, not seven."""
+    cage, service, cable, port = _bridged(tmp_path, tasks=_pays_twice(tmp_path),
+                                          script=[_cage.arrive(5000.0, "ab01")])
+    _bounds(cage, "ab01", '"reward_correct": Ceiling(value=7, maximum=8, unit="doses")')
+    (lane,) = _lanes(service, cage, "ab01")
+    room = service.kiosk._room
+
+    def giving(doses: int) -> None:
+        port._drained_at = cable.now + doses * port._dose_s
+
+    for left, starts in ((2, False), (1, True), (0, True)):
+        giving(left)
+        assert port.room() == 15 - left and room("ab01") is starts, left
+    assert not [said for said in _warned(service) if "ab01" in said and "pump" in said]
+    lane.session.welfare.bounds.set("reward_correct", 8, BY)
+    for left, starts in ((1, False), (0, True), (0, True)):
+        giving(left)
+        assert room("ab01") is starts, left
+    (said,) = [said for said in _warned(service) if "ab01" in said and "pump" in said]
+    assert "16 doses in one trial" in said and len(said) <= link.NOTE_LIMIT
+
+
+def _warned(service) -> list[str]:
+    return [control.said for control in service.controls if control.kind == "warning"]
+
+
+def test_the_most_a_trial_can_pay_is_its_dearest_way_through():
+    """Counted over the trial's states: the dearest way through it, not the sum of every reward it
+    names nor the largest alone; a loop that pays nothing adds nothing; and a loop that pays has no
+    most."""
+    def edge(to, *refs, after=1.0):
+        return On(After(after), to, do=[Reward(ref) for ref in refs])
+
+    doses = {"reward_correct": 3, "jackpot": 8, "small": 1}
+    ends = Outcome.CORRECT
+
+    def most(*states):
+        return kiosk._most_paid(Trial(start="a", states=[State(name, go=go) for name, go in states]),
+                                doses)
+
+    assert most(("a", [edge(ends)])) == 0
+    assert most(("a", [edge(ends, "reward_correct"), edge(ends, "jackpot")])) == 8
+    assert most(("a", [edge("b", "reward_correct")]),
+                ("b", [edge(ends, "small", "small"), edge(ends)])) == 5
+    assert most(("a", [edge("b"), edge(ends)]), ("b", [edge("a"), edge(ends, "jackpot")])) == 8
+    assert most(("a", [edge("b")]), ("b", [edge("a", "small"), edge(ends)])) == float("inf")
+    # A reward in mL, or in no bounds, is none of the pump's doses.
+    assert most(("a", [edge(ends, "elsewhere")])) == 0
 
 
 def test_the_pumps_witness_line_pauses_the_kiosk_while_it_is_wrong(tmp_path):
@@ -1095,6 +1589,61 @@ def test_the_kiosks_settings_pace_the_bridges_heartbeat(tmp_path):
     while cable.now < start + 2.0:
         _step(service)
     assert len(cable.sent("Heartbeat")) - before == pytest.approx(20, abs=2)
+
+
+@pytest.mark.parametrize("when", ["open", "closed", "stopped"])
+def test_a_bridge_that_does_not_take_the_sessions_open_or_close_is_said(tmp_path, when):
+    """The bridge answers no `Session` frame. As the kiosk opens, staff are told its dose line is
+    off, and no trial starts; as it ends, or `wlx taskd` stops, they are told its dose line turns
+    itself off, and the session log holds it in a `fault` row by the bridge that pauses nothing."""
+    cage, service, cable, port = _bridged(tmp_path, opened=False)
+    if when == "open":
+        cable.mute = {"Session", "Hello"}
+    _step(service, _kiosk_open(kiosk=_block()))
+    session = service.kiosk.session_id
+    if when == "open":
+        said = [said for said in _warned(service) if "did not take the session's opening" in said]
+        for _ in range(50):
+            _step(service)
+        assert _paused(service) and not cable.board.armed
+        assert "dose line is off" in said[0]
+    else:
+        cable.mute = {"Session", "Hello"}
+        if when == "closed":
+            _step(service, _end())
+        else:
+            service.shutdown()
+        said = [said for said in _warned(service) if "did not take the session's close" in said]
+        rows = _rows(cage, "fault")
+        assert [(row["by"]["name"], row["source"], row["why"]) for row in rows] == [
+            ("bridge", "bridge", said[0])] and "pauses" not in rows[0]
+        assert "turns itself off" in said[0]
+    assert len(said) == 1 and session in said[0] and len(said[0]) <= link.NOTE_LIMIT
+
+
+def test_a_lane_is_not_opened_on_an_odd_calibration_record_nobody_acknowledged(tmp_path):
+    """The session's record is 31 days old on the rig's calendar. ab01's assignment was approved
+    without the pump's calibration among what it acknowledges, so ab01 gets no lane, and its
+    `lane_refused` row names it; cd02's acknowledges it, and cd02 works, the record's
+    oddity in what its run was started accepting."""
+    cage = _cage.Cage(tmp_path, [_cage.Animal("ab01"), _cage.Animal("cd02")],
+                      [_cage.arrive(5000.0, "ab01")])
+    today = date.fromtimestamp(cage.clock.wall())
+    record = json.loads(cage.dose_calibration.read_text())
+    record["measured_on"] = (today - timedelta(days=31)).isoformat()
+    cage.dose_calibration.write_text(json.dumps(record))
+    assignment.approve(cage.subjects, "ab01", [name for name in _cage.ACKNOWLEDGED
+                                               if name != "pump calibration"], _cage.STAFF,
+                       clock=cage.clock.wall)
+    _, port = on_cage(cage)
+    service = _served(cage, port)
+    _step(service, _kiosk_open(kiosk=_block()))
+    assert service.kiosk.open_lane("ab01", cage.clock.wall()) is None
+    (refused,) = _rows(cage, "lane_refused")
+    assert "pump calibration" in refused["why"]
+    (lane,) = _lanes(service, cage, "cd02")
+    run = json.loads((lane.session.directory / "runs.jsonl").read_text().splitlines()[0])
+    assert "measured 31 days ago" in json.dumps(run, ensure_ascii=False)
 
 
 def test_a_held_kiosk_arms_no_dose_line(tmp_path):

@@ -33,8 +33,9 @@ would stop for as long as a trial lasts; this thread is how it is sent from outs
 (the note §5). It shows that this process is alive, not that its trial loop is. The trial loop's side
 is three calls. `fault()`, every frame, hands back a sentence already held, or `None`. `Card.emit`
 and `Pump.deliver`, at an event and at a reward, each put one frame into buffers made beforehand and
-write it once to a port opened non-blocking, sharing a lock with the thread's own writes; neither
-waits for its answer. **A dose's answer is read at its trial's end** (`Pump.settle`), outside the
+write it once to a port opened non-blocking; neither waits for its answer. **What both threads
+change, they change under one lock**, never held while either waits: the frame being written, what
+became of a dose, and a fault begun or ended. **A dose's answer is read at its trial's end** (`Pump.settle`), outside the
 frames, where waiting at most the threshold costs no frame.
 
 **No latency is claimed here.** The note promises an answer within 20 ms of the host's write; nobody
@@ -383,7 +384,8 @@ class Port:
         self._stop = threading.Event()
         #: Set by the thread whenever a frame is answered or a request is done.
         self._told = threading.Event()
-        #: One frame is built and written at a time: the trial loop's and the thread's.
+        #: **What the trial loop and the port's thread both change, changed by one at a time**: a
+        #: frame built and written, what became of a dose, and a fault begun or ended.
         self._lock = threading.Lock()
         self._fd = -1
         #: The bridge has said a version this module knows, on the port as it is open now.
@@ -425,7 +427,8 @@ class Port:
         self._witness: str | None = None
         self._flags: int | None = None
         self._beating = False
-        self._beat_at = -math.inf
+        #: When the last heartbeat was sent, and when the last the bridge answered was.
+        self._beat_at = self._heard_at = -math.inf
         self._armed = False
         self._wanted = False
         self._asks = self._done = 0
@@ -479,7 +482,6 @@ class Port:
             why = self._fault or "it did not answer"
             self._shut()
             raise Refused(f"the kiosk's USB bridge at {self.path} cannot be used: {why}")
-        self._fault = self._said = None
         if self._threaded:
             self._thread = threading.Thread(target=self._run, name="bridge", daemon=True)
             self._thread.start()
@@ -489,7 +491,8 @@ class Port:
         """**The bridge's session opened or closed**, at a kiosk's open and end, never in a trial:
         what stands in the way, or `None` once the bridge has answered every frame of it. An open
         arms the dose line. A close waits for the pulses the bridge has already taken, so a dose it
-        acknowledged is not cut. An open that fails is made again as the link recovers."""
+        acknowledged is not cut. An open that fails is made again as the link recovers; one the
+        thread never came to is a fault too, so it is said and made again as any other."""
         self._wanted = open
         self._asks += 1
         if self._thread is None:
@@ -499,8 +502,8 @@ class Port:
             while self._done != self._asks and self._clock() < limit:
                 self._told.wait(self.answer_s)
                 self._told.clear()
-            if self._done != self._asks and self._fault is None:
-                return "it did not answer"
+            if self._done != self._asks:
+                self._faulted("it did not answer the session's change in time")
         return self._fault
 
     def close(self) -> None:
@@ -566,39 +569,52 @@ class Port:
         self._given += 1
         self._drained_at = max(self._drained_at, self._clock()) + k * self._dose_s
 
-    def settle(self) -> tuple[str | None, ...]:
+    def settle(self, wait: bool = True) -> tuple[str | None, ...]:
         """**Each dose sent since the last `settle`, in order: `None` once the bridge has taken it,
         or why it is not known to have** -- refused, or unanswered past the threshold.
         Welfare-critical (`docs/design/architecture.md`): what it says was not taken is never counted
         as received water (WEL-30). Waits for the answers still owed, at most the threshold, so it is
-        called at a trial's end, never in its frames."""
+        called at a trial's end, never in its frames. **Not `wait`** (a stop that cut the wait short):
+        as they stand now.
+
+        **The doses change hands under the lock** the thread settles each answer under: one still
+        unanswered here is declared missing, as `_expire` declares it, and its frame with it, so an
+        answer that comes after is late, and settles no dose sent since in its place."""
         given = self._given
         if not given:
             return ()
         limit = self._clock() + 3 * self.answer_s
-        while any(dose.state == _WAITING for dose in self._doses[:given]):
+        while wait and any(dose.state == _WAITING for dose in self._doses[:given]):
             if self._thread is None and self._fd >= 0:
                 self._poll(self.answer_s)
             elif self._clock() < limit and self._fd >= 0:
                 self._told.wait(self.answer_s)
                 self._told.clear()
             else:
-                # The thread has not said: never taken for given.
-                self._lost_all("the bridge's answer was never read")
-                self._faulted("a dose's answer was never read")
                 break
-        said = tuple(None if dose.state == _TAKEN else dose.why or "the bridge did not say"
-                     for dose in self._doses[:given])
-        self._given = 0
+        unread = []
+        with self._lock:
+            for count in range(self._tail, self._head):
+                slot = count % SLOTS
+                if self._kinds[slot] == DOSE:
+                    self._kinds[slot], self._states[slot] = _LATE, _LOST
+                    unread.append((self._args[slot], self._seqs[slot]))
+            said = tuple(None if dose.state == _TAKEN else dose.why or "its answer was never read"
+                         for dose in self._doses[:given])
+            self._given = 0
+        for k, seq in unread:
+            self._note("unanswered", sent=FRAMES[DOSE][0], arg=k, seq=seq)
+        if unread:
+            self._faulted("a dose's answer was never read")
         return said
 
     def heartbeat(self) -> None:
         """**One heartbeat**, sent every `heartbeat_s` by the port's own thread, never by the trial
         loop. One sent 1 s or more after the last is a loss the bridge has latched (the note §4):
         its dose line is off until the session is closed and opened again."""
+        self._unheard()
         now = self._clock()
         if self._armed and now - self._beat_at >= self.timeout_s:
-            self._doubted(self._beat_at + HEARTBEAT_TIMEOUT_S)
             self._faulted(f"this computer sent it no heartbeat for {self.timeout_s:g} s, after which "
                           f"it turns its dose line off")
         self._beat_at = now
@@ -653,23 +669,27 @@ class Port:
     def _asked(self) -> None:
         """A session change asked for (`session`), made; a link at fault is made again for it."""
         asks = self._asks
+        done = False
         if self._fault is None:
-            self._cycle("the kiosk opened" if self._wanted else "the kiosk ended")
+            done = self._cycle("the kiosk opened" if self._wanted else "the kiosk ended")
         elif not self._refused:
-            self._recover()
+            done = self._recover()
+        if not (done or self._wanted):
+            # The kiosk ends with nothing more to be heard from it: it stops by itself.
+            self._doubted(self._heard_at + HEARTBEAT_TIMEOUT_S)
         self._done = asks
         self._told.set()
 
-    def _recover(self) -> None:
+    def _recover(self) -> bool:
         """**The link made again from the start** (the note §3 and §4): the port reopened, the
         greeting, the heartbeat, a close, and an open if a kiosk is open. The fault ends only once
-        each frame of it is answered; otherwise it stands, and this is tried again."""
+        each frame of it is answered (`_cycle`); otherwise it stands, and this is tried again."""
         why = self._fault
         if self._connect() and self._cycle(why or "the link was lost"):
-            self._fault = self._said = None
             self._note("recovered", why=why, armed=self._armed)
-        else:
-            self._retry_at = self._clock() + RETRY_S
+            return True
+        self._retry_at = self._clock() + RETRY_S
+        return False
 
     def _connect(self) -> bool:
         """The port opened and the bridge's version known. What was sent before is answered or
@@ -713,8 +733,10 @@ class Port:
     def _cycle(self, why: str) -> bool:
         """**A heartbeat, a close, and, if a kiosk is open, an open and the heartbeat that arms it**
         (the note §4's order), the pulses already taken let finish first: whether every frame, these
-        and any sent meanwhile, was answered."""
-        failures = self._failures
+        and any sent meanwhile, was answered. **Only then, and at one instant, is the dose line held
+        for on and a standing fault ended**: a failure the trial loop meets as this succeeds comes
+        before it, and keeps the fault, or after it, and is one."""
+        failures, wanted = self._failures, self._wanted
         if not self._beat():
             return False
         while self._fd >= 0 and self._clock() < self._pulses_until:
@@ -723,15 +745,19 @@ class Port:
         if not self._session_frame(0, why):
             return False
         self._witness = None
-        if self._wanted:
+        if wanted:
             self.run += 1
             if not (self._session_frame(1, why) and self._beat()):
                 return False
-            if failures == self._failures:
-                self._armed = True
-        return failures == self._failures
+        with self._lock:
+            if failures != self._failures:
+                return False
+            self._armed = wanted
+            self._fault = self._said = None
+        return True
 
     def _beat(self) -> bool:
+        self._unheard()
         self._beat_at = self._clock()
         return self._command(HEARTBEAT, 0)
 
@@ -902,30 +928,37 @@ class Port:
         taken. Only an `Ack` read before the frame is declared missing says so; a refusal is a fault,
         and an answer after that changes nothing but the log."""
         slot = seq % SLOTS
-        kind = self._kinds[slot]
-        if not kind or self._seqs[slot] != seq:
+        why = None
+        with self._lock:
+            kind = self._kinds[slot] if self._seqs[slot] == seq else 0
+            now, arg = self._clock(), self._args[slot]
+            if kind:
+                self._kinds[slot] = 0
+            if kind and kind != _LATE:
+                owner = self._owner[slot]
+                if reason:
+                    why = f"it refused {_CALLED[kind]}: {_REFUSED[reason]}"
+                    self._states[slot] = _LOST
+                    if owner >= 0:
+                        dose = self._doses[owner]
+                        dose.why, dose.state = why, _LOST
+                else:
+                    self._states[slot] = _TAKEN
+                    if owner >= 0:
+                        self._doses[owner].state = _TAKEN
+                        self._pulses_until = max(self._pulses_until, now) + arg * PULSE_S
+                    elif kind == HEARTBEAT:
+                        self._heard_at = self._sent[slot]
+        if not kind:
             self._note("unasked", seq=seq, refused=REASONS.get(reason))
             return
-        self._kinds[slot] = 0
-        now, arg = self._clock(), self._args[slot]
         if kind == _LATE:
             self._note("late", seq=seq, refused=REASONS.get(reason), arg=arg,
                        after_s=now - self._sent[slot])
             return
-        owner = self._owner[slot]
-        if reason:
-            why = f"it refused {_CALLED[kind]}: {_REFUSED[reason]}"
-            self._states[slot] = _LOST
-            if owner >= 0:
-                dose = self._doses[owner]
-                dose.why, dose.state = why, _LOST
+        if why is not None:
             self._note("refused", sent=FRAMES[kind][0], arg=arg, refused=REASONS[reason])
             self._faulted(why)
-        else:
-            self._states[slot] = _TAKEN
-            if owner >= 0:
-                self._doses[owner].state = _TAKEN
-                self._pulses_until = max(self._pulses_until, now) + arg * PULSE_S
         self._told.set()
 
     def _expire(self, now: float) -> None:
@@ -934,15 +967,17 @@ class Port:
         (`docs/design/architecture.md`)."""
         while self._tail < self._head:
             slot = self._tail % SLOTS
-            kind = self._kinds[slot]
+            with self._lock:
+                kind = self._kinds[slot]
+                if kind and kind != _LATE:
+                    if self._due[slot] > now:
+                        return
+                    why = f"it did not answer {_CALLED[kind]} within {self.answer_s:g} s"
+                    self._kinds[slot], self._states[slot] = _LATE, _LOST
+                    if self._owner[slot] >= 0:
+                        dose = self._doses[self._owner[slot]]
+                        dose.why, dose.state = why, _LOST
             if kind and kind != _LATE:
-                if self._due[slot] > now:
-                    return
-                why = f"it did not answer {_CALLED[kind]} within {self.answer_s:g} s"
-                self._kinds[slot], self._states[slot] = _LATE, _LOST
-                if self._owner[slot] >= 0:
-                    dose = self._doses[self._owner[slot]]
-                    dose.why, dose.state = why, _LOST
                 self._note("unanswered", sent=FRAMES[kind][0], arg=self._args[slot],
                            seq=self._seqs[slot])
                 self._faulted(why)
@@ -953,16 +988,17 @@ class Port:
         """Every answer still awaited, lost with the port."""
         for count in range(self._tail, self._head):
             slot = count % SLOTS
-            kind = self._kinds[slot]
+            with self._lock:
+                kind = self._kinds[slot]
+                self._kinds[slot] = 0
+                if kind and kind != _LATE:
+                    self._states[slot] = _LOST
+                    if self._owner[slot] >= 0:
+                        dose = self._doses[self._owner[slot]]
+                        dose.why, dose.state = why, _LOST
             if kind and kind != _LATE:
-                self._kinds[slot], self._states[slot] = 0, _LOST
-                if self._owner[slot] >= 0:
-                    dose = self._doses[self._owner[slot]]
-                    dose.why, dose.state = why, _LOST
                 self._note("unanswered", sent=FRAMES[kind][0], arg=self._args[slot],
                            seq=self._seqs[slot])
-            elif kind:
-                self._kinds[slot] = 0
         self._tail = self._head
         self._told.set()
 
@@ -973,8 +1009,9 @@ class Port:
             self._note("state", light=LIGHTS[light],
                        **{flag: bool(flags & 1 << bit) for bit, flag in enumerate(FLAGS)})
         self._flags = flags
+        if not flags & ARMED:
+            self._doubted(min(self._clock(), self._heard_at + HEARTBEAT_TIMEOUT_S))
         if self._armed and not flags & ARMED:
-            self._doubted(min(self._clock(), self._beat_at + HEARTBEAT_TIMEOUT_S))
             self._faulted("it turned its dose line off: it missed this computer's heartbeats, or "
                           "it restarted")
         self._witness = ("the pump's witness line stayed on too long: the pump is off, being "
@@ -988,6 +1025,12 @@ class Port:
                                self._clock(), self.run, *fields)
         self._sample_head += 1
 
+    def _unheard(self) -> None:
+        """A heartbeat about to be sent 1 s or more after the last the bridge answered: it has turned
+        its dose line off since, whether or not this side still held it for on."""
+        if self._clock() - self._heard_at >= HEARTBEAT_TIMEOUT_S:
+            self._doubted(self._heard_at + HEARTBEAT_TIMEOUT_S)
+
     def _doubted(self, at: float) -> None:
         """**Doses the bridge had taken and may not have sent** by `at`, when it stopped (the note
         §4: a loss discards the pulses not started). They were acknowledged, so they are recorded as
@@ -998,15 +1041,18 @@ class Port:
             self._pulses_until = at
 
     def _faulted(self, why: str) -> None:
-        self._armed = False
-        self._failures += 1
-        if self._said != why:
-            self._said = why
+        """**A failure, on either thread**: the dose line held for off, and a fault standing. Under the
+        lock, so `_cycle` ends none it has not counted; never called with it held."""
+        with self._lock:
+            self._armed = False
+            self._failures += 1
+            said, self._said = self._said, why
+            if self._fault is None:
+                self._retry_at = self._clock()
+                self._read = False
+                self._fault = why
+        if said != why:
             self._note("fault", why=why)
-        if self._fault is None:
-            self._retry_at = self._clock()
-            self._read = False
-            self._fault = why
 
     def _gone(self, why: str) -> None:
         """The port lost under us."""
@@ -1094,9 +1140,9 @@ class Pump:
     def room(self) -> int:
         return self.port.room()
 
-    def settle(self) -> tuple[str | None, ...]:
+    def settle(self, wait: bool = True) -> tuple[str | None, ...]:
         """What became of each dose since the last `settle` (`Port.settle`)."""
-        return self.port.settle()
+        return self.port.settle(wait)
 
     def fault(self) -> str | None:
         """**What the pump's witness line says is wrong, or `None`**: a sentence already held, read
@@ -1115,8 +1161,9 @@ SCALE_ROW_S = 60.0
 class ScaleLog:
     """**The scale's samples on disk, one file per lab day** (the design §5.4a: "logged ... as
     evidence of water received at the cage, per lab day"): `<sid>/kiosk/scale-YYYY-MM-DD.jsonl`.
-    Each line is a stretch of one run with no index missing: its `run`, the monotonic instant that
-    run's open was sent (`opened_mono`), the `first` index, the instants its first sample was read
+    Each line is a stretch of one run with no index missing: its `process` and its `run`, which each
+    process numbers from 1, so the two together name it; the monotonic instant that run's open was
+    sent (`opened_mono`), the `first` index, the instants its first sample was read
     (`at`, `mono`), and the raw codes `ch0` and `ch1`, with `status` only where one is not 0. **A
     missing index always starts a new line**, so a run that cannot be aligned with the recorder's
     edges (the note §7) shows it.
@@ -1126,8 +1173,10 @@ class ScaleLog:
     trial's frames. A write that fails keeps its lines for the next."""
 
     def __init__(self, directory: Path, port: Port, wall: Callable[[], float],
-                 lab_day: Callable[[float], str]) -> None:
+                 lab_day: Callable[[float], str], process: int) -> None:
         self.directory, self.port, self.wall, self.lab_day = Path(directory), port, wall, lab_day
+        #: This process's number in the kiosk's logs, as the word log's rows carry it.
+        self.process = process
         self._owed: list[tuple[str, str]] = []
         self._rows: list[dict] = []
         self._row: dict | None = None
@@ -1169,7 +1218,7 @@ class ScaleLog:
             follows = (day, sample.run, sample.index)
             if follows != self._next or chunk is None:
                 ended()
-                chunk = {"lab_day": day, "run": sample.run, "opened_mono":
+                chunk = {"lab_day": day, "process": self.process, "run": sample.run, "opened_mono":
                          self.port.runs.get(sample.run), "first": sample.index, "at": at,
                          "mono": sample.mono, "ch0": [], "ch1": [], "status": {}}
             row = self._row
@@ -1177,7 +1226,8 @@ class ScaleLog:
                     or sample.mono - self._from >= SCALE_ROW_S):
                 if row is not None:
                     self._rows.append(self._said())
-                row = self._row = {"lab_day": day, "file": f"scale-{day}.jsonl", "run": sample.run,
+                row = self._row = {"lab_day": day, "file": f"scale-{day}.jsonl",
+                                   "process": self.process, "run": sample.run,
                                    "first": sample.index, "last": sample.index, "samples": 0,
                                    "missing": 0, "ch0_first": sample.ch0, "ch0_last": sample.ch0}
                 self._from = sample.mono

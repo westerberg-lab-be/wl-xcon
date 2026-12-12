@@ -3119,7 +3119,7 @@ class Service:
                     lambda: _preflight.unmeasured(
                         session.pump, demo=demo,
                         calibration=None if session.spec.lane is None or self.kiosk is None
-                        else self.kiosk.calibration),
+                        else self.kiosk.calibration, today=self._today()),
                 ),
                 *(_contained((_preflight.DEMO_INPUTS,), lambda: _preflight.demo_inputs(
                     loaded, getattr(self.identity, "animals", ())

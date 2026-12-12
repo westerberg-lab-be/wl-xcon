@@ -52,7 +52,7 @@ is absent means what its absence rule says. It is never sent with an empty value
 | `subject` | At the kiosk | the animal confirmed at the screen now, by the camera or by a staff assertion | someone is confirmed | nobody is confirmed; a demo |
 | `state` | State | the kiosk's own words: `running · 3 lanes open`, or, while the verdict is `down`, why (the verdict table) | always | never |
 | `paused_since` | Paused since | an instant: when the open pause began | while the whole kiosk is paused | no pause is open |
-| `resumes_at` | Trials resume at | an instant: when trials resume after a pump that cannot say it is clear | while a pause is open and its retry wait holds | otherwise |
+| `resumes_at` | Trials resume at | an instant: when trials resume after a pump that failed a dose | while a pause is open and its retry wait holds | otherwise |
 | `restarted_at` | Restarted at | an instant: the latest restart of `wlx taskd` | from a restart until a person acknowledges it on the kiosk page | no restart waits to be acknowledged |
 
 - **A kiosk never sends a rig's contract keys** `session_kind`, `task` or `out_since`. None of a kiosk's animals

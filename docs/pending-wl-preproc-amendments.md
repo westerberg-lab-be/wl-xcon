@@ -2020,14 +2020,16 @@ folders to your answer before any animal records.
 
 - **On a kiosk that runs on the USB bridge** (added 2026-12-12, with the kiosk plan's Task 21), two more kinds of file
   in `kiosk/`:
-  - **`bridge.jsonl`**, the bridge's own log, one row a line with `kind`, `at`, `at_local` and `mono`. Its `session`
-    rows with `open: true` carry the `CLOCK_MONOTONIC` instant each of the bridge's sessions was opened, and `run`,
-    that session's number: what wl-touchtrain's note §7 pairs the scale's samples with the recorder's edges by. An
+  - **`bridge.jsonl`**, the bridge's own log, one row a line with `kind`, `at`, `at_local`, `mono` and `process`, the
+    number `words.jsonl` and `clock.jsonl` give the process that wrote it. Its `session` rows with `open: true` carry
+    the `CLOCK_MONOTONIC` instant each of the bridge's sessions was opened, and `run`, that session's number **within
+    its process: each process counts from 1, so after a restart only `process` and `run` together name one**. It is
+    what wl-touchtrain's note §7 pairs the scale's samples with the recorder's edges by. An
     `unsent` row names a word the recorder never got though `words.jsonl` has it, an `unanswered` row a frame whose
     answer never came, and an `in_doubt` row doses the bridge acknowledged and may not have given, which the
     recorder's witness line decides (our XC-694);
   - **`scale-YYYY-MM-DD.jsonl`**, the scale's raw samples, a file per Brussels day: each line a stretch of one `run`
-    from index `first`, its codes in `ch0` (the drip catch) and `ch1`, with no index missing inside a line. No grams:
+    of one `process` (join both to `bridge.jsonl`'s) from index `first`, its codes in `ch0` (the drip catch) and `ch1`, with no index missing inside a line. No grams:
     no scale calibration is in the session's snapshot yet (our XC-693). The session log's `scale` rows say what each
     file gained.
 

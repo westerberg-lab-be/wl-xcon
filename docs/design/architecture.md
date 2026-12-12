@@ -450,7 +450,7 @@ no item is added to the list.
 **`Service._open` and the pump retry wait** (the kiosk plan's Task 16; the PI's approval, asked in
 the UI on 2026-12-10: "Approve"). Welfare-listed `Service._open` passes the console's pump retry
 wait to the kiosk's `Settings` (`pump_retry_s=block.pump_retry_s`), one setting beside those it
-already passed: how long a pump that failed a dose and cannot say it is clear keeps the kiosk paused
+already passed: how long a pump that failed a dose keeps the kiosk paused
 before the next dose tests it (ten minutes to start, at least a minute; decisions WEL-28). It rides
 the open's kiosk block (`link.KioskOpen.pump_retry_s`, ten minutes where an open sends none), is
 recorded in the `opened` row and kept across a restart; the demo kiosk's open passes it the same
@@ -566,12 +566,20 @@ it. **`Port.dose`** sends that count once, refused with nothing sent while the b
 session is closed, or wl-juicer's queue, which the bridge cannot see, has no room by its own design
 times; **`Port._send`** puts the frame on the wire, never twice. **`Port._answered`** matches each
 answer to its frame by sequence number, **`Port._expire`** declares one missing past the threshold,
-and **`Port.settle`**, at the trial's end, says what became of each dose. A dose refused or never
-answered is a pump that raised: charged, marked `pump_raised`, never received water (WEL-30), and the
-kiosk paused for the console's wait (WEL-28). A mistake in any of these gives an animal a count nobody
+and **`Port.settle`**, at the trial's end, says what became of each dose. The port's thread settles
+the answers and the trial loop takes them, so the last three change a dose under the port's one lock,
+and one `settle` gives up on is late from then, never an answer to the dose sent after it. A dose
+refused or never answered is a pump that raised: charged, marked `pump_raised`, never received water
+(WEL-30), and the kiosk paused for the console's wait (WEL-28), from the last dose that failed. **So
+is a dose a stop of the process cut short** (Ctrl-C while its answer is awaited): marked before the
+stop goes on, so a restart counts it received by nobody. A mistake in any of these gives an animal a
+count nobody
 charged, or counts water it did not get. Not listed, and for the same review: `Kiosk._settle` and
-`_Faults` (`kiosk.py`), which act on what `settle` says, and `preflight.unmeasured`, whose pump item
-now passes for a real pump on the session's measured calibration record alone (S9a §10).
+`_Faults` (`kiosk.py`), which act on what `settle` says, `Kiosk._room`, which starts no trial that
+could pay more than the pump has room for, and `preflight.unmeasured`, whose pump item now passes for
+a real pump on the session's measured calibration record alone, and is an unknown a person must
+acknowledge where that record is odd: dated after today, more than 30 days old, or a dose more than 2
+times off wl-juicer's nominal 50 µL, both starting guesses (S9a §10; XC-697).
 
 **A kiosk session after a restart** (the kiosk plan's Task 12; the PI approved the kiosk design's
 welfare item 3 on 2026-12-06, asked in the UI: "crash resume, same number, staff alert"; the design

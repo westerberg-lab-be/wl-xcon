@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import dataclasses
 import shutil
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -490,15 +491,54 @@ def test_a_real_pump_makes_the_calibration_a_fail_not_an_acknowledgeable_unknown
 
 def test_a_real_pump_passes_on_its_sessions_measured_calibration_alone():
     """S9a §10's rule revisited for the first real driver, the kiosk's USB bridge: the record is
-    said, and the simulator's item stays an unknown whatever record there is."""
+    said, with no claim of how it was measured, which it does not say; and the simulator's item
+    stays an unknown whatever record there is."""
     record = kiosk.DoseCalibration(2, 46.7, "water", "T-12", "2027-01-10", "ann")
     pump = bridge.Pump(None)
-    (item, eye) = preflight.unmeasured(pump, calibration=record)
+    (item, eye) = preflight.unmeasured(pump, calibration=record, today=date(2027, 1, 14))
     assert (item.name, item.result) == ("pump calibration", "pass") and eye.result == "unknown"
-    assert item.said == ("a dose is 93.4 µL by weight, measured on 2027-01-10 by ann with water "
+    assert item.said == ("a dose is 93.4 µL, measured on 2027-01-10 by ann with water "
                          "and tube batch T-12")
     assert preflight.unmeasured(pump)[0].result == "fail"
     assert preflight.unmeasured(Simulated(), calibration=record) == preflight.unmeasured(Simulated())
+
+
+@pytest.mark.parametrize("revolutions, ul, measured, odd", [
+    (1, 50.0, "2027-01-14", None),
+    (1, 50.0, "2026-12-15", None),
+    (1, 50.0, "2026-12-14", "it was measured 31 days ago, and a pump's tube gives less as it wears"),
+    (1, 50.0, "2027-01-15", "it is dated after today (2027-01-14), so its date or this computer's "
+                            "clock is wrong"),
+    (1, 25.0, "2027-01-10", None),
+    (2, 50.0, "2027-01-10", None),
+    (1, 24.9, "2027-01-10", "its dose is less than 1/2 of the 50 µL that wl-juicer's pump nominally "
+                            "gives"),
+    (3, 33.4, "2027-01-10", "its dose is more than 2 times the 50 µL that wl-juicer's pump "
+                            "nominally gives"),
+])
+def test_an_odd_calibration_record_is_asked_about_never_passed_nor_refused(revolutions, ul,
+                                                                           measured, odd):
+    """The record is one file a person wrote, and every dose's volume in the water record rests on
+    it. Dated after today, more than 30 days old, or a dose more than 2 times off wl-juicer's
+    nominal 50 µL (both starting guesses): an unknown, so a person must acknowledge it, saying what
+    is odd in plain words. At each limit it still passes."""
+    record = kiosk.DoseCalibration(revolutions, ul, "water", "T-12", measured, "ann")
+    item = preflight.unmeasured(bridge.Pump(None), calibration=record, today=date(2027, 1, 14))[0]
+    if odd is None:
+        assert item.result == "pass"
+        return
+    assert item.result == "unknown" and item.name == preflight.PUMP_CALIBRATION
+    assert item.said == (f"the pump's calibration record needs a person to check it before any "
+                         f"animal is paid by it: {odd}. It says a dose is {revolutions * ul:.3g} "
+                         f"µL, measured on {measured} by ann with water and tube batch T-12")
+
+
+def test_everything_odd_in_a_calibration_record_is_said_whatever_its_names():
+    """What is odd comes first, so names too long for the line lose nothing of it."""
+    record = kiosk.DoseCalibration(1, 5000.0, "water" * 100, "?", "2099-01-01", "nobody")
+    said = preflight.unmeasured(bridge.Pump(None), calibration=record, today=date(2027, 1, 14))[0].said
+    assert "dated after today" in said and "; and its dose is more than 2 times" in said
+    assert len(said) <= NOTE_LIMIT + 1
 
 
 def _checked(*results: str, mark: bool = True) -> Preflight:
