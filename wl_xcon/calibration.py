@@ -15,7 +15,7 @@ records for the event codec. So `basis` and `conditioning` are reimplemented her
 random constellations. What we never write is a *reader*: reading the file back is
 their side of the contract and a second reader would be a second definition.
 
-**Fitting allocates; applying does not.** `fit_eye` runs at a block boundary and uses
+**Fitting allocates; applying does not.** `fit_holds` and `fit_eye` run between trials and use
 numpy freely. A map is applied to every gaze sample inside the trial loop
 (`Mapping.degrees_of`, once a frame for each eye), so each axis is its polynomial on plain
 floats (`_polynomial`), with no array, nothing built but the `(x, y)` pair returned, and no
@@ -26,7 +26,9 @@ conditioning, because conditioning is structurally blind to under-determination:
 their `fit_map` docstring records four spread targets against a six-term basis
 scoring a healthy 0.2787 while the design is 4x6 and two dimensions are simply
 missing. Conditioning is checked before the fit, so a degenerate constellation is a
-named finding rather than a singular matrix. And extent is reported after both,
+named finding rather than a singular matrix. (Passing them does not choose the second-order map:
+both are fitted, and the one that better predicts dots left out of the fit is used, `fit_holds`.)
+And extent is reported after both,
 because it is the one thing conditioning *cannot* see -- being scale-invariant by
 design -- and it is the difference between a calibration that is honest about its own
 error and one that understates it. See
@@ -37,6 +39,8 @@ from __future__ import annotations
 
 import dataclasses
 import math
+import statistics
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import TYPE_CHECKING, NoReturn
@@ -181,104 +185,287 @@ def _polynomial(c: "tuple[float, ...]", dx: float, dy: float) -> float:
     return c[0] + c[1] * dx + c[2] * dy
 
 
-def fit_eye(
-    fixations: tuple[Fixation, ...],
-    tested_eccentricity_deg: float | None = None,
-) -> tuple[EyeMap | None, list[Finding]]:
-    """One eye's map, or `None` and the reason.
+@dataclass(frozen=True, slots=True)
+class DotHold:
+    """One good hold of a dot by one eye: where the dot was, in degrees, and what the eye read,
+    in the tracker's raw units."""
 
-    Reaches for `SECOND_ORDER` and falls back to `AFFINE`, because which rung a
-    session reaches is decided by the constellation the animal actually worked, not
-    by what was presented. A fallback is reported (non-blocking) rather than
-    silently taken: it roughly doubles the error, and an operator who does not know
-    it happened cannot decide to recalibrate.
+    dot: tuple[float, float]
+    raw: tuple[float, float]
+
+
+@dataclass(frozen=True, slots=True)
+class Score:
+    """How far a map misses dots it was not fitted on, in true degrees.
+
+    `miss_deg` is the mean over `per_dot`, each a dot and that dot's miss. It is what the screen
+    calls "off by about", never the fit's own leftover error, which flatters the map."""
+
+    kind: Model
+    miss_deg: float
+    per_dot: tuple[tuple[tuple[float, float], float], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class EyeFit:
+    """One eye's fit: the map in use, how good it is, and both kinds' scores."""
+
+    map: EyeMap | None
+    #: `"good"`, `"fair"`, `"poor"`, `"not judged"` (`quality`) or `"no map"`.
+    quality: str
+    #: `None` where that kind cannot be judged on these dots (`_left_out`). A curved map not judged
+    #: is not used either.
+    affine: Score | None
+    second: Score | None
+    #: `"score"`, `"person"`, or `"only one possible"`: the curved map was not judged, so there was
+    #: nothing to choose between (nor is there where no map was made).
+    picked_by: str
+    #: The holds left out, by their place among those given: outliers, and readings no fit can use.
+    dropped: tuple[int, ...]
+    findings: tuple[Finding, ...]
+
+    @property
+    def miss_deg(self) -> float | None:
+        """The score of the map in use, or `None` where it has none."""
+        if self.map is None:
+            return None
+        score = self.second if self.map.model is Model.SECOND_ORDER else self.affine
+        return None if score is None else score.miss_deg
+
+
+#: Fewer dots than this and a map is not judged, whatever its score (the design's §4, a call).
+FEWEST_JUDGED = 5
+
+#: Scores this close, in degrees, are a tie, and a tie goes to the straight line.
+_TIE_DEG = 1e-9
+
+
+def quality(miss_deg: float | None, n_dots: int, good_deg: float, fair_deg: float) -> str:
+    """What a map off by `miss_deg` on `n_dots` is called: each limit belongs to the better name
+    (the PI, 2026-12-12: good to 0.5°, fair to 1°)."""
+    if miss_deg is None or n_dots < FEWEST_JUDGED:
+        return "not judged"
+    if miss_deg <= good_deg:
+        return "good"
+    return "fair" if miss_deg <= fair_deg else "poor"
+
+
+def _usable(raw: tuple[float, float]) -> bool:
+    """Whether a fit can take this reading: a number, and small enough for the second-order basis,
+    whose squares pass a float's range from about 1.3e154 and made the least-squares fit raise."""
+    return all(math.isfinite(term) for term in basis_row(*raw, Model.SECOND_ORDER))
+
+
+def _readings(holds: Sequence[DotHold]) -> tuple[tuple[Fixation, ...], tuple[int, ...]]:
+    """One reading per dot, in the order the dots are first met, and which holds were left out.
+
+    A reading is the median of the dot's holds, each axis on its own. Left out first: what no fit
+    can use (`_usable`), and then, at a dot with three holds or more, any hold farther from its
+    dot's median than the eye's median distance and three interquartile ranges
+    [@ressmeyer2026openirisdpi, §2.4]. **Only those dots' distances make the limit**: a dot held once
+    is its own median, so a block of single holds would put the limit at zero and drop every hold
+    but the median of the few dots held more.
     """
+    by_dot: dict[tuple[float, float], list[int]] = {}
+    dropped = []
+    for index, hold in enumerate(holds):
+        if _usable(hold.raw):
+            by_dot.setdefault(hold.dot, []).append(index)
+        else:
+            dropped.append(index)
+
+    def median(indices: list[int]) -> tuple[float, float]:
+        return (statistics.median(holds[i].raw[0] for i in indices),
+                statistics.median(holds[i].raw[1] for i in indices))
+
+    away = {
+        i: math.dist(holds[i].raw, center)
+        for indices in by_dot.values() if len(indices) >= 3
+        for center in (median(indices),)
+        for i in indices
+    }
+    if away:
+        lower, middle, upper = (float(q) for q in np.percentile(list(away.values()), (25, 50, 75)))
+        limit = middle + 3.0 * (upper - lower)
+        outliers = {i for i, distance in away.items() if distance > limit}
+        dropped += outliers
+        by_dot = {dot: [i for i in indices if i not in outliers]
+                  for dot, indices in by_dot.items()}
+    # A median taken an axis at a time need not be near any hold, so a dot whose holds lie all apart
+    # can lose every one: it has no reading.
+    return (tuple(Fixation(median(indices), dot) for dot, indices in by_dot.items() if indices),
+            tuple(sorted(dropped)))
+
+
+def _coefficients(
+    readings: Sequence[Fixation], model: Model
+) -> tuple[tuple[float, ...], tuple[float, ...]]:
+    """The least-squares map of `model` through `readings`, per axis, in `basis_row`'s order."""
+    design = np.array([basis_row(*r.raw, model) for r in readings], dtype=float)
+    degrees = np.array([r.target for r in readings], dtype=float)
+    coefficients, *_ = np.linalg.lstsq(design, degrees, rcond=None)
+    return (tuple(float(v) for v in coefficients[:, 0]),
+            tuple(float(v) for v in coefficients[:, 1]))
+
+
+def _miss(predicted: tuple[float, float], dot: tuple[float, float]) -> float:
+    """The true angle between where a map puts gaze and where the dot was. A place that is no
+    number, which only a map ruined by a huge reading gives, misses by all there is: 180°."""
+    if not (math.isfinite(predicted[0]) and math.isfinite(predicted[1])):
+        return 180.0
+    return separation_deg(*predicted, *dot)
+
+
+def _spread(dots: tuple[tuple[float, float], ...], model: Model) -> float:
+    """`conditioning` at its worst: over all the dots, and over them with any one left out."""
+    return min(conditioning(some, model)
+               for some in (dots, *(dots[:i] + dots[i + 1:] for i in range(len(dots)))))
+
+
+def _left_out(readings: tuple[Fixation, ...], model: Model) -> Score | None:
+    """`model` judged by leaving out one dot at a time: fitted on the others, how far it misses the
+    one left out (the design's §4). Works with one hold a dot.
+
+    `None` where the dots cannot carry `model` with any one of them gone: too few, which
+    conditioning cannot see, or too little spread. So a curved map needs seven dots to be judged,
+    and a straight line four.
+    """
+    dots = tuple(r.target for r in readings)
+    if len(dots) <= n_terms(model) or _spread(dots, model) < MIN_CONDITIONING[model]:
+        return None
+    per_dot = []
+    for i, out in enumerate(readings):
+        x, y = _coefficients(readings[:i] + readings[i + 1:], model)
+        predicted = (_polynomial(x, *out.raw), _polynomial(y, *out.raw))
+        per_dot.append((out.target, _miss(predicted, out.target)))
+    return Score(model, sum(miss for _, miss in per_dot) / len(per_dot), tuple(per_dot))
+
+
+def score_map(
+    eye_map: EyeMap, offset: tuple[float, float], holds: Sequence[DotHold]
+) -> Score:
+    """An existing map, with its shift in degrees, judged on holds it was not fitted on: last
+    session's map on today's dots (the design's §7), the map in force on a rerun's (§9).
+
+    The readings are the ones `fit_holds` would take from the same holds, so an old map and a new
+    one are judged on the same thing. With no usable hold there is no score: `miss_deg` is NaN and
+    `per_dot` empty.
+    """
+    readings, _ = _readings(holds)
+    per_dot = []
+    for reading in readings:
+        x, y = eye_map.degrees(reading.raw)
+        per_dot.append((reading.target, _miss((x + offset[0], y + offset[1]), reading.target)))
+    mean = sum(miss for _, miss in per_dot) / len(per_dot) if per_dot else math.nan
+    return Score(eye_map.model, mean, tuple(per_dot))
+
+
+def fit_holds(
+    holds: Sequence[DotHold],
+    *,
+    kind: Model | None = None,
+    good_deg: float = 0.5,
+    fair_deg: float = 1.0,
+    tested_eccentricity_deg: float | None = None,
+) -> EyeFit:
+    """One eye's map from its good holds, of the kind that better predicts the dots left out.
+
+    Passing conditioning does not make the curved map the better one: in simulation it loses to the
+    straight line wherever gaze scatters much about a dot
+    (`docs/measurements/dev-machine/2026-12-12-calibration-map-choice.md`). So both are judged
+    (`_left_out`), the lower score wins, a tie goes to the straight line, and the winner is refitted
+    on every dot. A curved map that cannot be judged is not used, and a non-blocking finding says why.
+
+    `kind` is a person's choice, taken where that map was judged. **It never raises, whatever the
+    readings**: a hold no fit can use is left out and said, and dots that carry no map give
+    `map=None`, `"no map"` and the finding that says which way they fall short.
+    """
+    readings, dropped = _readings(holds)
+    dots = tuple(r.target for r in readings)
     findings: list[Finding] = []
-    targets = tuple(f.target for f in fixations)
+
+    unusable = [hold.raw for hold in holds if not _usable(hold.raw)]
+    if unusable:
+        findings.append(Finding(
+            "unusable-reading",
+            f"{len(unusable)} held reading(s) left out, the first ({unusable[0][0]:.3g}, "
+            f"{unusable[0][1]:.3g}) in the eye's raw units: no number, or too large to fit",
+            blocking=False,
+        ))
+
+    def no_map(why: Finding) -> EyeFit:
+        return EyeFit(None, "no map", None, None, "only one possible", dropped, (*findings, why))
 
     # Count first. Conditioning cannot see under-determination -- four spread
     # targets on a six-term basis score a healthy 0.2787 against a 4x6 design.
-    if len(fixations) < n_terms(Model.AFFINE):
-        findings.append(
-            Finding(
-                "too-few-targets",
-                f"{len(fixations)} target(s) worked; even an affine map needs "
-                f"{n_terms(Model.AFFINE)}. No map is produced for this eye",
-            )
-        )
-        return None, findings
-
-    model = None
-    for candidate in (Model.SECOND_ORDER, Model.AFFINE):
-        if len(fixations) < n_terms(candidate):
-            continue
-        score = conditioning(targets, candidate)
-        if score >= MIN_CONDITIONING[candidate]:
-            model = candidate
-            break
-
-    if model is None:
-        second = conditioning(targets, Model.SECOND_ORDER)
-        affine = conditioning(targets, Model.AFFINE)
-        findings.append(
-            Finding(
-                "degenerate-constellation",
-                f"{len(fixations)} targets condition the second-order basis at "
-                f"{second:.4f} and the affine basis at {affine:.4f}, against minima "
-                f"of {MIN_CONDITIONING[Model.SECOND_ORDER]:.2f} and "
-                f"{MIN_CONDITIONING[Model.AFFINE]:.2f}. Targets on a line carry "
-                f"neither basis; targets on a circle carry the affine one and never "
-                f"the quadratic, since dx²+dy²=r² collapses the constant and both "
-                f"square columns together",
-            )
-        )
-        return None, findings
-
-    if model is Model.AFFINE:
-        findings.append(
-            Finding(
-                "affine-fallback",
-                f"{len(fixations)} targets reached only the affine rung; the "
-                f"second-order basis conditioned at "
-                f"{conditioning(targets, Model.SECOND_ORDER):.4f} against a "
-                f"{MIN_CONDITIONING[Model.SECOND_ORDER]:.2f} minimum",
-                blocking=False,
-            )
-        )
-
-    raw = np.array([f.raw for f in fixations], dtype=float)
-    degrees = np.array([f.target for f in fixations], dtype=float)
-    with np.errstate(over="ignore", invalid="ignore"):
-        design = np.array([basis_row(dx, dy, model) for dx, dy in raw], dtype=float)
-    # **A held reading too large for the basis is no map, and says so** (the review of 498460d and
-    # d932cb3, its M3): the second-order basis squares the raw vector, which passes a float's
-    # range from about 1.3e154, and the least-squares fit then raised `LinAlgError`, LAPACK
-    # complaining on stderr. Judged before the fit: a blocking finding, this eye unmapped, the
-    # other fitted as ever.
-    if not np.isfinite(design).all():
-        worst = raw[~np.isfinite(design).all(axis=1)][0]
-        findings.append(Finding(
-            "unusable-reading",
-            f"a held reading of ({worst[0]:.3g}, {worst[1]:.3g}) in the eye's raw units is too "
-            f"large for the {model.name.lower().replace('_', '-')} basis, whose terms pass a "
-            f"float's range; no map is produced for this eye",
+    if len(dots) < n_terms(Model.AFFINE):
+        return no_map(Finding(
+            "too-few-targets",
+            f"{len(dots)} target(s) worked; even an affine map needs "
+            f"{n_terms(Model.AFFINE)}. No map is produced for this eye",
         ))
-        return None, findings
-    coefficients, *_ = np.linalg.lstsq(design, degrees, rcond=None)
+    # The affine basis is some of the second-order one's columns, so it is never the worse
+    # conditioned of the two: where it fails, both do.
+    if conditioning(dots, Model.AFFINE) < MIN_CONDITIONING[Model.AFFINE]:
+        return no_map(Finding(
+            "degenerate-constellation",
+            f"{len(dots)} targets condition the second-order basis at "
+            f"{conditioning(dots, Model.SECOND_ORDER):.4f} and the affine basis at "
+            f"{conditioning(dots, Model.AFFINE):.4f}, against minima "
+            f"of {MIN_CONDITIONING[Model.SECOND_ORDER]:.2f} and "
+            f"{MIN_CONDITIONING[Model.AFFINE]:.2f}. Targets on a line carry "
+            f"neither basis; targets on a circle carry the affine one and never "
+            f"the quadratic, since dx²+dy²=r² collapses the constant and both "
+            f"square columns together",
+        ))
 
-    residual = design @ coefficients - degrees
-    rms = float(np.sqrt((residual**2).sum(axis=1).mean()))
+    affine = _left_out(readings, Model.AFFINE)
+    second = _left_out(readings, Model.SECOND_ORDER)
+    if second is None:
+        model, picked_by = Model.AFFINE, "only one possible"
+        short = (
+            f"that takes {n_terms(Model.SECOND_ORDER) + 1}"
+            if len(dots) <= n_terms(Model.SECOND_ORDER) else
+            f"with the worst one gone its basis conditions at "
+            f"{_spread(dots, Model.SECOND_ORDER):.4f} against a "
+            f"{MIN_CONDITIONING[Model.SECOND_ORDER]:.2f} minimum"
+        )
+        findings.append(Finding(
+            "affine-fallback",
+            f"{len(dots)} targets reached only the affine rung: a second-order map is used only "
+            f"where the targets still carry it with any one of them gone, and {short}",
+            blocking=False,
+        ))
+    elif kind is not None:
+        model, picked_by = kind, "person"
+    else:
+        # `affine` has its score wherever `second` has one, by the same columns argument.
+        curved = second.miss_deg < affine.miss_deg - _TIE_DEG
+        model, picked_by = (Model.SECOND_ORDER if curved else Model.AFFINE), "score"
+
+    x, y = _coefficients(readings, model)
+    residuals = [math.dist((_polynomial(x, *r.raw), _polynomial(y, *r.raw)), r.target)
+                 for r in readings]
+    eye_map = EyeMap(
+        model=model,
+        x=x,
+        y=y,
+        conditioning=conditioning(dots, model),
+        rms_residual_deg=math.sqrt(sum(d * d for d in residuals) / len(residuals)),
+        n_points=len(dots),
+    )
 
     # How far out the targets reach: each one's true visual angle from straight ahead (the PI,
     # 2026-10-19), as far as a window there holds gaze (`gaze.Tracked.in_window`).
-    outer = max(separation_deg(0.0, 0.0, x, y) for x, y in targets)
+    outer = max(separation_deg(0.0, 0.0, *dot) for dot in dots)
     if tested_eccentricity_deg is not None and outer < tested_eccentricity_deg:
         findings.append(
             Finding(
                 "constellation-inside-tested-region",
                 f"targets reach {outer:.2f} deg but windows can land out to "
                 f"{tested_eccentricity_deg:.2f} deg, so gaze beyond {outer:.2f} deg "
-                f"is extrapolated and the {rms:.3f} deg residual understates the "
+                f"is extrapolated and the {eye_map.rms_residual_deg:.3f} deg residual "
+                f"understates the "
                 f"error there. Conditioning cannot see this -- it is scale-invariant "
                 f"by construction, and scores a shrunken grid exactly as it scores "
                 f"one that spans the field",
@@ -286,17 +473,36 @@ def fit_eye(
             )
         )
 
-    return (
-        EyeMap(
-            model=model,
-            x=tuple(float(v) for v in coefficients[:, 0]),
-            y=tuple(float(v) for v in coefficients[:, 1]),
-            conditioning=conditioning(targets, model),
-            rms_residual_deg=rms,
-            n_points=len(fixations),
-        ),
-        findings,
+    score = second if model is Model.SECOND_ORDER else affine
+    return EyeFit(
+        eye_map,
+        quality(None if score is None else score.miss_deg, len(dots), good_deg, fair_deg),
+        affine, second, picked_by, dropped, tuple(findings),
     )
+
+
+def fit_eye(
+    fixations: tuple[Fixation, ...],
+    tested_eccentricity_deg: float | None = None,
+) -> tuple[EyeMap | None, list[Finding]]:
+    """One eye's map, or `None` and the reason: `fit_holds`, for a caller that has one reading a
+    target already (`Collector`, until the calibration block replaces it).
+
+    **One unusable reading refuses the whole eye here** (the review of 498460d and d932cb3, its M3),
+    where `fit_holds` leaves that hold out: an average of a target's fixations cannot say which of
+    them was bad.
+    """
+    for fixation in fixations:
+        if not _usable(fixation.raw):
+            return None, [Finding(
+                "unusable-reading",
+                f"a held reading of ({fixation.raw[0]:.3g}, {fixation.raw[1]:.3g}) in the eye's raw "
+                f"units is no number, or too large for the second-order basis, whose terms pass a "
+                f"float's range; no map is produced for this eye",
+            )]
+    fit = fit_holds([DotHold(f.target, f.raw) for f in fixations],
+                    tested_eccentricity_deg=tested_eccentricity_deg)
+    return fit.map, list(fit.findings)
 
 
 def _yaml_float(value: float) -> str:
@@ -387,6 +593,12 @@ MARGIN = 0.85
 REACH: dict[str, float] = {"direct": 0.85, "stereoscope": 1.0}
 INTERMEDIATE = 0.50
 
+#: Direct view's six added dots (the PI, 2026-12-12), in degrees. The fourth Purkinje image is
+#: probably hidden past about 10° in macaques [@ressmeyer2026openirisdpi, §2.2], which leaves five of
+#: the thirteen, one too few for the second-order map. The places are the lab's simulation's
+#: (`docs/measurements/dev-machine/2026-12-12-calibration-constellation-p4-loss.md`).
+DIRECT_EXTRA = ((7.0, 0.0), (-7.0, 0.0), (0.0, 7.0), (0.0, -7.0), (2.71, 2.71), (-2.71, -2.71))
+
 
 def region(geometry: Geometry) -> tuple[float, float]:
     """The half-extents, in degrees, that `geometry`'s constellation is placed over.
@@ -405,7 +617,9 @@ def constellation(
     intermediate: float = INTERMEDIATE,
     margin: float = MARGIN,
 ) -> tuple[tuple[float, float], ...]:
-    """The thirteen targets the calibration block presents, in degrees.
+    """The targets the calibration block presents, in degrees: thirteen, and in direct view
+    `DIRECT_EXTRA`'s six after them. Where `reach` is given, the thirteen alone: the six were placed
+    beside the setup's own reach.
 
     A 3x3 grid plus four intermediates on the diagonals, scaled to each axis of the
     setup's calibration region separately (`region`), at that setup's `REACH` unless
@@ -427,6 +641,7 @@ def constellation(
     extent_h, extent_v = region(geometry)
     half_h = extent_h * margin
     half_v = extent_v * margin
+    extra = DIRECT_EXTRA if geometry.view == "direct" and reach is None else ()
     reach = REACH[geometry.view] if reach is None else reach
     outer_x, outer_y = reach * half_h, reach * half_v
     inner_x, inner_y = intermediate * outer_x, intermediate * outer_y
@@ -439,7 +654,7 @@ def constellation(
     targets += [
         (sx * inner_x, sy * inner_y) for sx in (-1.0, 1.0) for sy in (-1.0, 1.0)
     ]
-    return tuple(targets)
+    return (*targets, *extra)
 
 
 # ---------------------------------------------------------------------------
@@ -752,7 +967,7 @@ def conditions(
 ) -> list["SchedulerCondition"]:
     """The constellation as a scheduler block's conditions -- one per target.
 
-    Presenting the thirteen targets is then the ordinary business of a block: the
+    Presenting the targets is then the ordinary business of a block: the
     scheduler shuffles them, counts what each is owed, and an animal that refuses one
     simply leaves that condition short. Nothing about calibration needs a bespoke
     sequencer, which is the same finding as `tasks/calibration.py` being expressible

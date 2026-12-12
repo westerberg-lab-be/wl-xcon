@@ -29,6 +29,10 @@ bench data. **No number printed here is a claim about our hardware.**
 **`--setup direct-p4-loss` asks a second question**, with the same forward model: which
 dots to add to direct view's thirteen when the fourth Purkinje image is lost past some
 eccentricity, so that a dot beyond it gives no usable reading. It prints its own sections.
+
+**`--setup direct-map-choice` asks a third**: whether choosing the map by the dots left out, as
+`wl_xcon.calibration.fit_holds` does, is better than always taking the straight line or the curved
+one, and how its score compares with the error it stands for. It runs the rig's own fit.
 """
 
 from __future__ import annotations
@@ -70,7 +74,15 @@ except ImportError as exc:  # pragma: no cover - operator-facing
     ) from exc
 
 from tasks.rig import RIG  # noqa: E402
-from wl_xcon.calibration import DIRECT_REGION_DEG, REACH  # noqa: E402
+from wl_xcon.calibration import (  # noqa: E402
+    DIRECT_REGION_DEG,
+    REACH,
+    DotHold,
+    EyeMap,
+    Model,
+    constellation,
+    fit_holds,
+)
 from wl_xcon.geometry import Geometry  # noqa: E402
 
 #: The geometry the 2026-09-05 record was measured on: S0's 31.5-inch 16:9 panel (an
@@ -133,6 +145,8 @@ class Setup:
     reach: float
     #: Whether the run is the P4-loss one (`p4_loss`), not sections 1 to 7.
     p4_loss: bool = False
+    #: Whether the run is the one that chooses a map by the dots left out (`map_choice`).
+    map_choice: bool = False
 
 
 #: The stereoscope's record is measured at the drawing's `E` = 1.6 cm. Its ±12° mask
@@ -171,6 +185,16 @@ SETUPS: dict[str, Setup] = {
         max_tested_deg=16.0,
         reach=REACH["direct"],
         p4_loss=True,
+    ),
+    # Direct view's nineteen dots, as the session presents them, through the rig's own fit.
+    "direct-map-choice": Setup(
+        record="2026-12-12-calibration-map-choice.md",
+        extent="Calibration region, direct view",
+        half=(DIRECT_REGION_DEG, DIRECT_REGION_DEG),
+        field=None,
+        max_tested_deg=16.0,
+        reach=REACH["direct"],
+        map_choice=True,
     ),
     # The mask, which is the stereoscope's field and its calibration region at once.
     # Windows land anywhere inside it, so the tested disc runs to its half-angle.
@@ -944,6 +968,222 @@ def p4_loss(rng: np.random.Generator) -> None:
     loss_recommended()
 
 
+# ---------------------------------------------------------------------------
+# Choosing the map by the dots left out.
+# ---------------------------------------------------------------------------
+# The rig's own fit (`calibration.fit_holds`) on simulated blocks: what it chooses, what that
+# costs against always taking one kind, and how its score compares with the error it stands for.
+# Every angle here is a true one, at the eye.
+
+#: Gaze about the dot from hold to hold (SD, per axis, degrees): unmeasured in our animals.
+CHOICE_SCATTERS = (0.10, 0.20, 0.35, 0.50)
+
+#: Good holds per dot: a rerun's one, the least the block stops early at, and the usual five.
+CHOICE_HOLDS = (1, 2, 5)
+
+#: Where P4 is lost, in degrees of eccentricity; `None` is no loss.
+CHOICE_LIMITS: tuple[float | None, ...] = (8.0, 10.0, 12.0, None)
+
+#: Simulated calibrations behind each case, under each optics assumption.
+CHOICE_REPEATS = 500
+
+#: The block's rules for a dot that gives no signal (its design's section 2): set aside after this
+#: many lost tries in a row past `LOST_PAST_DEG`, and after `MOST_FAILED` failed tries anywhere.
+LOST_IN_A_ROW = 3
+LOST_PAST_DEG = 8.0
+MOST_FAILED = 10
+
+
+def presented() -> tuple[tuple[float, float], ...]:
+    """Direct view's dots, as the session presents them. The geometry is only asked for its view:
+    direct view's own does not exist without the housings, which are unmeasured (`tasks/rig.py`)."""
+    class _Direct:
+        view = "direct"
+
+    return constellation(_Direct())
+
+
+def true_angle(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """`geometry.separation_deg`, over arrays of positions in degrees."""
+    def direction(p):
+        x, y = np.radians(p[..., 0]), np.radians(p[..., 1])
+        return np.stack([np.sin(x) * np.cos(y), np.cos(x) * np.sin(y), np.cos(x) * np.cos(y)], -1)
+
+    u, v = direction(np.asarray(a, dtype=float)), direction(np.asarray(b, dtype=float))
+    return np.degrees(np.arctan2(np.linalg.norm(np.cross(u, v), axis=-1), (u * v).sum(axis=-1)))
+
+
+def taken(
+    optics: dict,
+    limit: float | None,
+    scatter: float,
+    holds: int,
+    rng: np.random.Generator,
+    *,
+    limit_scatter: float = P4_SCATTER_DEG,
+) -> list[DotHold]:
+    """One block's good holds. Each dot is tried until it has `holds` of them or is set aside, and
+    a try is good when gaze, not the dot, is inside that try's P4 limit."""
+    dots = np.array(presented())
+    tries = holds + MOST_FAILED
+    gaze = dots[:, None, :] + rng.normal(0.0, scatter, (len(dots), tries, 2))
+    reach = (np.inf if limit is None else limit) + rng.normal(0.0, limit_scatter, gaze.shape[:2])
+    seen = true_angle(gaze, np.zeros(2)) <= reach
+    far = true_angle(dots, np.zeros(2)) > LOST_PAST_DEG
+    raw = forward(gaze.reshape(-1, 2), **optics).reshape(gaze.shape)
+    good = []
+    for i, dot in enumerate(presented()):
+        got = failed = in_a_row = 0
+        for k in range(tries):
+            if seen[i, k]:
+                good.append(DotHold(dot, (float(raw[i, k, 0]), float(raw[i, k, 1]))))
+                got, in_a_row = got + 1, 0
+            else:
+                failed, in_a_row = failed + 1, in_a_row + 1
+            if got == holds or failed == MOST_FAILED or (far[i] and in_a_row == LOST_IN_A_ROW):
+                break
+    return good
+
+
+def off(eye_map: EyeMap, positions: np.ndarray, raw: np.ndarray) -> np.ndarray:
+    """How far `eye_map` misses true gaze at `positions`, whose raw vectors are `raw`."""
+    coefficients = np.column_stack([eye_map.x, eye_map.y])
+    return true_angle(predict(raw, coefficients, CalibrationModel(eye_map.model.value)), positions)
+
+
+def choice_cell(
+    name: str, limit: float | None, scatter: float, holds: int
+) -> dict[str, np.ndarray]:
+    """`CHOICE_REPEATS` blocks of one case, from a seed of its own, so one case can be run again.
+
+    P95 error inside `INSIDE_DEG` for the straight line, the curved map and the one chosen (the
+    curved one only where `fit_holds` offers it, else the straight line); whether the curved one was
+    chosen; the score; and the chosen map's true mean error, at the dots it was fitted on and over
+    gaze inside `INSIDE_DEG`."""
+    rng = np.random.default_rng([
+        20261212, list(OPTICS).index(name), CHOICE_LIMITS.index(limit),
+        CHOICE_SCATTERS.index(scatter), CHOICE_HOLDS.index(holds)])
+    optics = OPTICS[name]
+    region = tested_region()
+    region = region[true_angle(region, np.zeros(2)) <= INSIDE_DEG]
+    region_raw = forward(region, **optics)
+    rows = []
+    for _ in range(CHOICE_REPEATS):
+        good = taken(optics, limit, scatter, holds, rng)
+        fit = fit_holds(good)
+        curved = fit.map.model is Model.SECOND_ORDER
+        other = fit if fit.second is None else fit_holds(
+            good, kind=Model.AFFINE if curved else Model.SECOND_ORDER)
+        inside = off(fit.map, region, region_raw)
+        p95 = float(np.percentile(inside, 95))
+        p95_other = float(np.percentile(off(other.map, region, region_raw), 95))
+        dots = np.array([dot for dot, _ in fit.affine.per_dot])
+        rows.append((p95_other if curved else p95, p95 if curved else p95_other, p95, curved,
+                     fit.miss_deg, off(fit.map, dots, forward(dots, **optics)).mean(),
+                     inside.mean()))
+    names = ("affine", "second", "chosen", "curved", "score", "at_dots", "inside")
+    return {key: np.array(column, dtype=float) for key, column in zip(names, zip(*rows))}
+
+
+def choice_exact() -> None:
+    print("## 1. With no scatter\n")
+    print("One hold a dot, gaze exactly on it. Each score is the mean miss, in degrees, at the dot")
+    print("left out; the last column is the map `calibration.fit_holds` uses.\n")
+    _head("optics", "dots", "straight line", "curved", "used")
+    every = presented()
+    inner = [dot for dot in every if true_angle(np.array(dot), np.zeros(2)) <= INSIDE_DEG]
+    for name, optics in OPTICS.items():
+        for label, dots in (("all 19", every), ("the 11 inside 10°", inner)):
+            raw = forward(np.array(dots), **optics)
+            fit = fit_holds([DotHold(dot, (float(x), float(y))) for dot, (x, y) in zip(dots, raw)])
+            _row(name, label, "%.3f" % fit.affine.miss_deg, "%.3f" % fit.second.miss_deg,
+                 "curved" if fit.map.model is Model.SECOND_ORDER else "straight line")
+
+
+def map_choice() -> None:
+    print("%d simulated calibrations per case and optics assumption. `scatter` is gaze about the"
+          % CHOICE_REPEATS)
+    print("dot from hold to hold (SD, per axis); `holds` is how many good ones each dot was worked")
+    print("for. P4's limit varies by %g° (SD) from hold to hold.\n" % P4_SCATTER_DEG)
+    choice_exact()
+
+    cases = [(limit, scatter, holds) for limit in CHOICE_LIMITS for scatter in CHOICE_SCATTERS
+             for holds in CHOICE_HOLDS]
+    cells = {(name, *case): choice_cell(name, *case) for case in cases for name in OPTICS}
+
+    def mean(case, key):
+        return float(np.mean([cells[name, *case][key].mean() for name in OPTICS]))
+
+    def error(key):
+        return max(float(np.sqrt(sum(cells[name, *case][key].var() for name in OPTICS)
+                                 / CHOICE_REPEATS) / len(OPTICS)) for case in cases)
+
+    def label(case):
+        return (_limit(case[0]), "%.2f°" % case[1], case[2])
+
+    print("\n## 2. The choice against each map alone\n")
+    print("P95 error (deg) for gaze inside 10°, means over the four optics assumptions. `curved` is")
+    print("the curved map wherever the dots still carry it with any one gone, else the straight")
+    print("line. `lost` is what the choice gives up to the better of the two.\n")
+    _head("P4 lost past", "scatter", "holds", "straight line", "curved", "the choice", "lost",
+          "curved used")
+    for case in cases:
+        affine, second, chosen = (mean(case, key) for key in ("affine", "second", "chosen"))
+        _row(*label(case), *("%.3f" % v for v in (affine, second, chosen)),
+             "%.3f" % (chosen - min(affine, second)), _share(mean(case, "curved")))
+    lost = [mean(case, "chosen") - min(mean(case, "affine"), mean(case, "second"))
+            for case in cases]
+    print("\nOver these %d cases the mean P95 is %.3f deg for the straight line, %.3f for the curved"
+          % (len(cases), *(np.mean([mean(case, key) for case in cases])
+                           for key in ("affine", "second"))))
+    print("map and %.3f for the choice; the choice is at most %.3f deg behind the better of the two."
+          % (np.mean([mean(case, "chosen") for case in cases]), max(lost)))
+    print("Repeat noise: the largest standard error of a P95 above is %.3f deg."
+          % max(error(key) for key in ("affine", "second", "chosen")))
+
+    print("\n## 3. The same, under each optics assumption\n")
+    print("P95 error (deg) inside 10°, P4 lost past %g°: straight line / curved / the choice.\n"
+          % P4_LIMIT_DEG)
+    _head("scatter", "holds", *OPTICS)
+    for scatter in CHOICE_SCATTERS:
+        for holds in CHOICE_HOLDS:
+            _row("%.2f°" % scatter, holds, *(
+                " / ".join("%.3f" % cells[name, P4_LIMIT_DEG, scatter, holds][key].mean()
+                           for key in ("affine", "second", "chosen")) for name in OPTICS))
+
+    print("\n## 4. The score beside the true error\n")
+    print("Degrees, means over the optics, for the map chosen. `the score` is what the screen calls")
+    print("\"off by about\". `truly, at its dots` is the map's mean error there with gaze exactly on")
+    print("each dot; `truly, inside 10°` is its mean error for gaze anywhere inside 10°. The last")
+    print("column is how often the score is the larger of the first two.\n")
+    _head("P4 lost past", "scatter", "holds", "the score", "truly, at its dots",
+          "truly, inside 10°", "score is higher")
+    for case in cases:
+        higher = np.mean([(cells[name, *case]["score"] > cells[name, *case]["at_dots"]).mean()
+                          for name in OPTICS])
+        _row(*label(case), *("%.3f" % mean(case, key) for key in ("score", "at_dots", "inside")),
+             _share(higher))
+    print("\nRepeat noise: the largest standard error of a figure above is %.3f deg."
+          % max(error(key) for key in ("score", "at_dots", "inside")))
+
+    print("\n## 5. What the map is called, and what it is\n")
+    print("P4 lost past %g°, over all four optics. Good is a score of 0.5° or less, fair 1° or less."
+          % P4_LIMIT_DEG)
+    print("The last two columns are shares of all calibrations: called good with a true mean error")
+    print("inside 10° over 0.5°, and called fair or poor with one of 0.5° or less.\n")
+    _head("scatter", "holds", "good", "fair", "poor", "good, truly over 0.5°",
+          "not good, truly within 0.5°")
+    for scatter in CHOICE_SCATTERS:
+        for holds in CHOICE_HOLDS:
+            runs = [cells[name, P4_LIMIT_DEG, scatter, holds] for name in OPTICS]
+            score, inside = (np.concatenate([run[key] for run in runs])
+                             for key in ("score", "inside"))
+            good = score <= 0.5
+            _row("%.2f°" % scatter, holds, *("%.1f%%" % (100 * share.mean()) for share in (
+                good, (score > 0.5) & (score <= 1.0), score > 1.0,
+                good & (inside > 0.5), ~good & (inside <= 0.5))))
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--setup", choices=sorted(SETUPS), default="2026-09-05")
@@ -953,6 +1193,9 @@ def main(argv: list[str] | None = None) -> None:
     print("Generated by `tools/calibration_design.py`. Do not edit the numbers by hand.\n")
     if setup.p4_loss:
         p4_loss(rng)
+        return
+    if setup.map_choice:
+        map_choice()
         return
     section_conditioning()
     section_honesty(rng)

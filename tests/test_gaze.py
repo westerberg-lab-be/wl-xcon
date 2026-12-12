@@ -695,8 +695,10 @@ def test_the_collector_fits_both_eyes_from_held_fixations():
 
     left, right, findings = collector.fit()
     assert left is not None and right is not None
-    assert left.model is Model.SECOND_ORDER
-    assert [f for f in findings if f.blocking] == []
+    # `_raw_for` is linear, which both maps carry exactly: a tie, and the straight line's (the
+    # fit has chosen by the dots left out since 2026-12-12; it took the curved one wherever it could).
+    assert left.model is Model.AFFINE
+    assert findings == []
     assert left.n_points == 13
 
 
@@ -938,7 +940,7 @@ def test_a_whole_calibration_block_produces_an_installed_map():
     left, right, findings = collector.fit(tested_eccentricity_deg=16.0)
     assert left is not None and right is not None
     assert [f for f in findings if f.blocking] == []
-    assert left.model is Model.SECOND_ORDER
+    assert left.model is Model.AFFINE, "a linear signal, which both maps carry: the tie's"
     assert left.n_points == 13, "a target worked twice contributes one pairing"
 
     installed = log.install(at=42.0, targets=_targets(), left=left, right=right,

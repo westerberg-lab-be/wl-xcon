@@ -117,9 +117,11 @@ records are `docs/measurements/dev-machine/2026-09-28-calibration-constellation-
 `…-stereoscope.md`; the 75% above is the 2026-09-05 record's, on the 31.5-inch stereoscope, and
 stands as written.
 
-**Amended 2026-12-12 (approved by the PI, not built yet)**, by
+**Amended 2026-12-12 (approved by the PI)**, by
 [the eye-calibration block's design](2026-12-12-eye-calibration-block-design.md), in direct view;
-the stereoscope keeps its thirteen:
+the stereoscope keeps its thirteen. **Built 2026-12-12**: the dots (`calibration.constellation`) and
+the choice of map (`calibration.fit_holds`). **Not built yet**: the block that judges each hold and
+asks the person (that plan's Tasks 5 and 8).
 
 - **Nineteen dots, not thirteen** (its §2): the thirteen above plus (±7°, 0), (0, ±7°),
   (2.71°, 2.71°) and (−2.71°, −2.71°). P4 is probably hidden past about 10° in macaques
@@ -129,7 +131,10 @@ the stereoscope keeps its thirteen:
 - **Conditioning is asked only of dots that eye really saw** (its §4): a hold without P4 never
   enters the fit.
 - **Passing conditioning no longer chooses the second-order map.** Both maps are fitted, and the one
-  that better predicts dots it was not fitted on is used, per eye (its §4).
+  that better predicts dots it was not fitted on is used, per eye (its §4). The second-order map is
+  only offered where the dots still pass with any one of them left out, so it needs seven. What the
+  choice costs and gains, simulated, is in
+  `docs/measurements/dev-machine/2026-12-12-calibration-map-choice.md`.
 - **A degenerate constellation is no longer refused** (its §7): it still makes no map, and the rig
   says so and lets the person choose how to go on. This replaces "refuses to advance" above.
 

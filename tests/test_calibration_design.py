@@ -24,6 +24,7 @@ import numpy as np
 import pytest
 
 from wl_xcon.calibration import DIRECT_REGION_DEG, REACH
+from wl_xcon.geometry import separation_deg
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDS = ROOT / "docs" / "measurements" / "dev-machine"
@@ -290,3 +291,113 @@ def test_a_p4_loss_run_prints_every_section_and_none_of_the_others(monkeypatch, 
     assert "What the reported residual hides" not in out
     for name in tool.p4_designs():
         assert out.count(f"| {name} |") >= 7, name
+
+
+# ---------------------------------------------------------------------------
+# `--setup direct-map-choice`: the map chosen by the dots left out.
+# ---------------------------------------------------------------------------
+
+
+def _choice_tool(repeats: int | None = None):
+    tool = _tool()
+    tool.use("direct-map-choice")
+    if repeats is not None:
+        tool.CHOICE_REPEATS = repeats
+    return tool
+
+
+def _table(text: str, head: str) -> list[list[str]]:
+    """The rows under the first table whose header begins with `head`."""
+    lines = text[text.index(head):].splitlines()[2:]
+    rows = []
+    for line in lines:
+        if not line.startswith("|"):
+            break
+        rows.append([cell.strip() for cell in line.strip("|").split("|")])
+    return rows
+
+
+def test_the_map_choice_setup_presents_what_the_session_does():
+    tool = _choice_tool()
+    direct, choice = tool.SETUPS["direct"], tool.SETUPS["direct-map-choice"]
+
+    assert choice.record == "2026-12-12-calibration-map-choice.md"
+    assert (choice.half, choice.field, choice.max_tested_deg) == (
+        direct.half, direct.field, direct.max_tested_deg)
+    assert [name for name, setup in tool.SETUPS.items() if setup.map_choice] == [
+        "direct-map-choice"]
+    dots = tool.presented()
+    assert len(dots) == 19
+    # The layout the P4-loss record recommends, its pair at 2.709 rounded to the 2.71 approved.
+    recommended = np.vstack([tool.augmented(), tool.p4_added()])
+    apart = np.hypot(*(recommended[:, None] - np.array(dots)[None]).transpose(2, 0, 1))
+    assert (apart.min(axis=1) < 2e-3).all() and len(set(apart.argmin(axis=1))) == 19
+
+
+def test_the_tools_true_angle_is_the_rigs():
+    tool = _choice_tool()
+    rng = np.random.default_rng(1)
+    a, b = rng.uniform(-20, 20, (2, 50, 2))
+
+    assert tool.true_angle(a, b) == pytest.approx(
+        [separation_deg(*p, *q) for p, q in zip(a, b)], abs=1e-9)
+
+
+def test_a_dot_is_worked_until_its_holds_are_good_or_it_is_set_aside():
+    """The block's rules (its design's §2): the holds asked for at every dot P4 is seen at, none at
+    a dot past reach, and gaze, not the dot, decides which a hold is."""
+    tool = _choice_tool()
+    optics = tool.OPTICS["moderate"]
+
+    def worked(limit, holds, scatter=0.0, spread=0.0):
+        taken = tool.taken(optics, limit, scatter, holds, np.random.default_rng(3),
+                           limit_scatter=spread)
+        return [sum(hold.dot == dot for hold in taken) for dot in tool.presented()], taken
+
+    counts, taken = worked(None, 2)
+    assert counts == [2] * 19
+    assert all(hold.raw == pytest.approx(tuple(tool.forward(np.array([hold.dot]), **optics)[0]))
+               for hold in taken)
+    counts, _ = worked(10.0, 5)
+    assert counts == [5 if separation_deg(0.0, 0.0, *dot) <= 10.0 else 0
+                      for dot in tool.presented()]
+    # A limit that moves by a degree from hold to hold reads a dot at 10.8° on some sessions.
+    read = [worked(10.0, 5, spread=1.0)[0][1]]
+    read += [sum(hold.dot == tool.presented()[1] for hold in tool.taken(
+        optics, 10.0, 0.35, 5, np.random.default_rng(seed))) for seed in range(40)]
+    assert min(read) == 0 and max(read) > 0
+
+
+def test_the_map_choice_record_is_what_the_tool_prints_now(capsys):
+    """Section 1 has no chance in it, so it is compared digit for digit. One cell of section 3 is
+    simulated again, from its own seed, and met to 0.002°: the machines' floating point differs far
+    below that, and a fit that chooses otherwise does not."""
+    tool = _choice_tool()
+    record = (RECORDS / tool.SETUPS["direct-map-choice"].record).read_text()
+
+    tool.choice_exact()
+    assert capsys.readouterr().out.strip() == record[
+        record.index("## 1. "):record.index("## 2. ")].strip()
+
+    assert "%d simulated calibrations" % tool.CHOICE_REPEATS in record
+    rows = _table(record, "| scatter | holds | near-axial |")
+    row = next(row for row in rows if row[:2] == ["0.35°", "1"])
+    cell = tool.choice_cell("moderate", 10.0, 0.35, 1)
+    assert [float(value) for value in row[2 + list(tool.OPTICS).index("moderate")].split(" / ")] \
+        == pytest.approx([cell[name].mean() for name in ("affine", "second", "chosen")], abs=2e-3)
+
+
+def test_a_map_choice_run_prints_every_section_and_every_case(monkeypatch, capsys):
+    tool = _tool()
+    monkeypatch.setattr(tool, "CHOICE_REPEATS", 2)
+    tool.main(["--setup", "direct-map-choice"])
+    out = capsys.readouterr().out
+
+    sections = [line for line in out.splitlines() if line.startswith("## ")]
+    assert [line.split(".")[0] for line in sections] == [f"## {k}" for k in range(1, 6)]
+    cases = {(limit, scatter, holds) for limit in ("8°", "10°", "12°", "no loss")
+             for scatter in ("0.10°", "0.20°", "0.35°", "0.50°") for holds in ("1", "2", "5")}
+    for head in ("| P4 lost past | scatter | holds | straight",
+                 "| P4 lost past | scatter | holds | the score"):
+        assert {tuple(row[:3]) for row in _table(out, head)} == cases
+    assert "nan" not in out

@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import math
 import os
+import random
 
 import pytest
 
 from _rig import DIRECT, RIG
+from wl_xcon import calibration as cal
 from wl_xcon.calibration import (
     DIRECT_REGION_DEG,
     MIN_CONDITIONING,
@@ -32,7 +34,8 @@ from wl_xcon.calibration import (
     n_terms,
     region,
 )
-from wl_xcon.geometry import Geometry
+from wl_xcon.geometry import Geometry, separation_deg
+from wl_xcon.simeye import Optics
 
 GEOMETRY = Geometry.stereoscope(
     panel_width_cm=58.997, panel_height_cm=33.293, screen_distance_cm=50.0, half_ipd_cm=1.6
@@ -186,12 +189,26 @@ def test_every_target_of_both_setups_can_be_shown():
             assert geometry.can_show(x, y), f"({x:.2f}, {y:.2f}) in {geometry.view}"
 
 
+def test_direct_view_has_nineteen_dots_and_the_stereoscope_thirteen():
+    """The thirteen stay, and come first; direct view adds six inside the 10° where the fourth
+    Purkinje image is probably seen (the PI, 2026-12-12)."""
+    direct, masked = constellation(DIRECT), constellation(MASKED)
+
+    assert len(direct) == len(set(direct)) == 19
+    assert direct[13:] == cal.DIRECT_EXTRA == (
+        (7.0, 0.0), (-7.0, 0.0), (0.0, 7.0), (0.0, -7.0), (2.71, 2.71), (-2.71, -2.71))
+    assert direct[:13] == constellation(DIRECT, reach=REACH["direct"])
+    assert sum(separation_deg(0.0, 0.0, *dot) > 10.0 for dot in direct) == 8
+    assert conditioning(direct, Model.SECOND_ORDER) == pytest.approx(0.3351, abs=1e-4)
+    assert len(masked) == len(set(masked)) == 13
+    assert masked == constellation(MASKED, reach=REACH["stereoscope"])
+
+
 def test_both_setups_carry_the_second_order_map_and_survive_losing_four():
     """Scaling moves where the targets are, never whether they constrain the model:
-    each setup's thirteen condition the quadratic basis, and so do its first nine."""
+    each setup's constellation conditions the quadratic basis, and so do its first nine."""
     for geometry in (DIRECT, MASKED):
         targets = constellation(geometry)
-        assert len(targets) == 13
         assert conditioning(targets, Model.SECOND_ORDER) >= MIN_CONDITIONING[Model.SECOND_ORDER]
         assert conditioning(targets[:9], Model.SECOND_ORDER) >= MIN_CONDITIONING[
             Model.SECOND_ORDER
@@ -308,6 +325,425 @@ def test_a_constellation_that_spans_the_tested_region_reports_nothing():
     fixations = _fixations(constellation(GEOMETRY))
     _, findings = fit_eye(fixations, tested_eccentricity_deg=16.0)
     assert [f.code for f in findings] == []
+
+
+# ---------------------------------------------------------------------------
+# Choosing the map by the dots left out (the eye-calibration block's design, §4)
+# ---------------------------------------------------------------------------
+
+#: Three arrangements of the optics, as `tools/calibration_design.py` names them. An assumption
+#: that gives the fit something curved to find, not the rig's.
+MODERATE = Optics(25.0, 10.0, 0.04)
+NEAR_AXIAL = Optics(5.0, 2.0, 0.01)
+STRONG = Optics(40.0, 20.0, 0.08)
+
+#: How far the intermediates sit on each axis in direct view.
+MID = 0.5 * 0.85 * 0.85 * 15.0
+#: Too few dots for a curved map to be judged; and eight that condition it well whole, but not
+#: without (0, 7) or (−7, 0).
+SIX = ((0.0, 0.0), (-MID, -MID), (-MID, MID), (MID, -MID), (MID, MID), (7.0, 0.0))
+EIGHT = SIX + ((-7.0, 0.0), (0.0, 7.0))
+#: Seven that still carry it whichever one is lost.
+SEVEN = ((0.0, 0.0), (-MID, MID), (-MID, -MID), (7.0, 0.0), (-7.0, 0.0), (0.0, -7.0), (2.71, 2.71))
+
+
+def _holds(dots, optics=MODERATE):
+    """One hold a dot, gaze exactly on it."""
+    return [cal.DotHold(dot, optics.raw(*dot)) for dot in dots]
+
+
+def _codes(fit) -> list:
+    return [f.code for f in fit.findings]
+
+
+def _crossed(x, y, step, last=None):
+    """Five holds at a dot whose raw center is (x, y): on it, and `step` to each side. `last`
+    stands in for the fifth."""
+    around = [(0.0, 0.0), (step, 0.0), (-step, 0.0), (0.0, step), (0.0, -step)]
+    if last is not None:
+        around[4] = last
+    return [cal.DotHold((x, y), (x + dx, y + dy)) for dx, dy in around]
+
+
+#: Raw is degrees, and nine dots at whole numbers.
+IDENTITY = EyeMap(Model.AFFINE, (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), 1.0, 0.0, 9)
+WHOLE = tuple((float(x), float(y)) for x in (-8, 0, 8) for y in (-8, 0, 8))
+
+
+def test_a_dots_reading_is_the_median_of_its_holds():
+    """Holds at raw x 1.0 four times and 1.5 once read 1.0, where their mean is 1.1. The other dots'
+    holds are spread wider, so the one at 1.5 is no outlier and only the median passes it over."""
+    holds = [hold for x, y in WHOLE for hold in _crossed(x, y, 1.0)]
+    holds += [cal.DotHold((1.0, 0.0), (x, 0.0)) for x in (1.0, 1.5, 1.0, 1.0, 1.0)]
+
+    fit = cal.fit_holds(holds)
+    scored = cal.score_map(IDENTITY, (0.0, 0.0), holds)
+
+    assert fit.dropped == ()
+    assert fit.map.n_points == 10, "one reading a dot, however many holds it had"
+    assert fit.map.rms_residual_deg == pytest.approx(0.0, abs=1e-9)
+    assert fit.map.degrees((3.0, -2.0)) == pytest.approx((3.0, -2.0), abs=1e-9)
+    assert scored.per_dot[-1] == ((1.0, 0.0), pytest.approx(0.0, abs=1e-12))
+    assert scored.miss_deg == pytest.approx(0.0, abs=1e-12)
+
+
+def test_an_outlying_hold_is_dropped_and_one_at_the_limit_kept():
+    """The limit is the eye's median distance and three interquartile ranges: here 0.125 and
+    none, so the holds 0.125 out are at it and stay. `dropped` names the hold by its place in what
+    was given, the dots being interleaved. Two holds at a dot say nothing about which is wrong."""
+    by_dot = [_crossed(x, y, 0.125, last=(5.0, 0.0) if (x, y) == (8.0, 0.0) else None)
+              for x, y in WHOLE]
+    holds = [five[k] for k in range(5) for five in by_dot]
+    outlier = next(i for i, h in enumerate(holds) if h.raw == (13.0, 0.0))
+
+    fit = cal.fit_holds(holds)
+
+    assert fit.dropped == (outlier,)
+    assert fit.map.rms_residual_deg == pytest.approx(0.0, abs=1e-9)
+
+    twice = [cal.DotHold((3.0, 3.0), (0.5, 3.0)), cal.DotHold((3.0, 3.0), (5.5, 3.0))]
+    assert cal.fit_holds(holds + twice).dropped == (outlier,)
+    assert cal.fit_holds(twice + _holds(WHOLE)).dropped == ()
+
+
+@pytest.mark.parametrize(("far", "dropped"), [(4.0, ()), (4.25, (44,))])
+def test_the_limit_is_the_median_and_three_interquartile_ranges(far, dropped):
+    """Of 45 holds' distances from their dots' medians, the quartiles are 1, 1 and 2: the limit is
+    1 + 3 × 1."""
+    across = {dot: (-2.0, -1.0, 0.0, 1.0, 2.0) for dot in WHOLE}
+    across[WHOLE[-1]] = (0.0, 0.0, 1.0, -1.0, far)
+    holds = [cal.DotHold((x, y), (x + dx, y)) for (x, y), five in across.items() for dx in five]
+
+    assert cal.fit_holds(holds).dropped == dropped
+
+
+def test_a_dot_whose_holds_lie_all_apart_has_no_reading():
+    """Three holds about a dot, each 5 from where their median falls and the other dots' 0.125: all
+    three are outliers, and the dot is one the eye was not seen to look at."""
+    holds = [hold for x, y in WHOLE for hold in _crossed(x, y, 0.125)]
+    apart = [cal.DotHold((4.0, 4.0), raw) for raw in ((9.0, 4.0), (-1.0, 9.0), (4.0, -1.0))]
+
+    fit = cal.fit_holds(holds + apart)
+
+    assert fit.dropped == (45, 46, 47)
+    assert fit.map.n_points == 9
+
+
+def test_dots_held_once_do_not_tighten_the_limit():
+    """A dot held once or twice is its own median, 0 away. Counted among the distances, sixteen
+    such would put the limit at 0 and drop two good holds in three of the dots held more."""
+    holds = [hold for x, y in WHOLE[:3] for hold in _crossed(x, y, 0.125)]
+    holds += [cal.DotHold(dot, dot) for dot in WHOLE[3:] + ((4.0, 4.0), (-4.0, 4.0), (4.0, -4.0),
+                                                            (-4.0, -4.0), (2.0, 0.0), (0.0, 2.0))]
+    holds += [cal.DotHold((-2.0, 0.0), (-2.0, 0.0))] * 2
+    holds += [cal.DotHold((0.0, -2.0), (0.0, -2.0))] * 2
+
+    assert cal.fit_holds(holds).dropped == ()
+
+
+@pytest.mark.parametrize(
+    ("optics", "dots", "affine", "second", "used"),
+    [
+        (MODERATE, "all", 0.221, 0.090, Model.SECOND_ORDER),
+        (NEAR_AXIAL, "all", 0.069, 0.093, Model.AFFINE),
+        (STRONG, "inside", 0.153, 0.017, Model.SECOND_ORDER),
+    ],
+)
+def test_the_map_that_predicts_the_left_out_dot_better_is_used(optics, dots, affine, second, used):
+    """Neither map can be exact for these optics, and which is nearer turns on them. The score of
+    the map in use is what the screen calls "off by about"; it is refitted on every dot."""
+    shown = [dot for dot in constellation(DIRECT)
+             if dots == "all" or separation_deg(0.0, 0.0, *dot) < 10.0]
+    assert len(shown) == {"all": 19, "inside": 11}[dots]
+
+    fit = cal.fit_holds(_holds(shown, optics))
+
+    assert (fit.affine.kind, fit.second.kind) == (Model.AFFINE, Model.SECOND_ORDER)
+    assert fit.affine.miss_deg == pytest.approx(affine, abs=1e-3)
+    assert fit.second.miss_deg == pytest.approx(second, abs=1e-3)
+    assert (fit.map.model, fit.picked_by, fit.quality) == (used, "score", "good")
+    assert fit.miss_deg == min(fit.affine.miss_deg, fit.second.miss_deg)
+    assert fit.map.n_points == len(shown)
+    assert fit.findings == () and fit.dropped == ()
+    for score in (fit.affine, fit.second):
+        assert [dot for dot, _ in score.per_dot] == shown
+        assert score.miss_deg == pytest.approx(
+            sum(miss for _, miss in score.per_dot) / len(shown), abs=1e-12)
+
+
+def test_a_dot_left_out_is_predicted_by_the_others_alone():
+    """One dot read 5° off, in a map otherwise exact: its own miss is the whole 5°, which no other
+    dot's is near. Fitted with it, the map would have bent toward it and said less."""
+    holds = [cal.DotHold(dot, dot) for dot in WHOLE[:8]] + [cal.DotHold((8.0, 8.0), (3.0, 8.0))]
+
+    fit = cal.fit_holds(holds)
+
+    off = dict(fit.affine.per_dot)
+    assert off[(8.0, 8.0)] == pytest.approx(separation_deg(3.0, 8.0, 8.0, 8.0), abs=1e-9)
+    assert max(miss for dot, miss in off.items() if dot != (8.0, 8.0)) < 2.5
+
+
+@pytest.mark.parametrize(
+    ("dots", "whole", "worst", "candidate"),
+    [(SIX, 0.1947, None, False), (EIGHT, 0.1826, 0.0379, False), (SEVEN, 0.2059, 0.1028, True)],
+)
+def test_the_curved_map_must_survive_losing_any_dot(dots, whole, worst, candidate):
+    """Each passes conditioning whole, the old rule. Six cannot lose one; the eight rest on one dot."""
+    assert conditioning(dots, Model.SECOND_ORDER) == pytest.approx(whole, abs=1e-4)
+    assert whole > MIN_CONDITIONING[Model.SECOND_ORDER]
+    if worst is not None:
+        assert min(conditioning(dots[:i] + dots[i + 1:], Model.SECOND_ORDER)
+                   for i in range(len(dots))) == pytest.approx(worst, abs=1e-4)
+
+    fit = cal.fit_holds(_holds(dots))
+
+    assert (fit.second is not None) is candidate
+    assert fit.affine is not None
+    if candidate:
+        assert fit.picked_by == "score"
+    else:
+        assert (fit.map.model, fit.picked_by) == (Model.AFFINE, "only one possible")
+        assert _codes(fit) == ["affine-fallback"] and not fit.findings[0].blocking
+
+
+def test_a_tie_goes_to_the_straight_line():
+    """Raw is degrees over ten, which both maps carry exactly: whatever the last digit says, the
+    one with fewer terms."""
+    fit = cal.fit_holds([cal.DotHold((x, y), (x / 10.0, y / 10.0))
+                         for x, y in constellation(DIRECT)])
+
+    assert fit.affine.miss_deg == pytest.approx(0.0, abs=1e-9)
+    assert fit.second.miss_deg == pytest.approx(0.0, abs=1e-9)
+    assert fit.map.model is Model.AFFINE
+    assert fit.picked_by == "score"
+
+
+@pytest.mark.parametrize(("bend", "used"), [(1e-13, Model.AFFINE), (1e-11, Model.SECOND_ORDER)])
+def test_scores_a_billionth_of_a_degree_apart_are_a_tie(bend, used):
+    """A signal bent so little that the curved map wins by less than 1e-9°, and by more."""
+    fit = cal.fit_holds([cal.DotHold((x, y), (x / 10.0 + bend * x * x, y / 10.0))
+                         for x, y in constellation(DIRECT)])
+
+    ahead = fit.affine.miss_deg - fit.second.miss_deg
+    assert ahead > 1e-11 and (ahead > 1e-9) is (used is Model.SECOND_ORDER)
+    assert fit.map.model is used
+
+
+def test_quality_at_its_edges():
+    """Good to 0.5° and fair to 1°, each limit included (the PI, 2026-12-12); fewer than five dots
+    are not judged, whatever the score."""
+    assert [cal.quality(miss, 19, 0.5, 1.0) for miss in (0.0, 0.5, 0.5001, 1.0, 1.0001)] == [
+        "good", "good", "fair", "fair", "poor"]
+    assert [cal.quality(0.3, 19, *limits) for limits in ((0.2, 1.0), (0.1, 0.2))] == ["fair", "poor"]
+    assert [cal.quality(miss, 4, 0.5, 1.0) for miss in (0.0, 0.7, 9.0)] == ["not judged"] * 3
+    assert cal.quality(0.1, 5, 0.5, 1.0) == "good"
+    assert cal.quality(None, 19, 0.5, 1.0) == "not judged"
+
+    four = cal.fit_holds(_holds(((-7.0, 0.0), (7.0, 0.0), (0.0, 7.0), (0.0, -7.0))))
+    assert four.affine is not None and four.miss_deg == four.affine.miss_deg
+    assert four.quality == "not judged"
+
+    two = cal.fit_holds(_holds(((0.0, 0.0), (7.0, 0.0))))
+    line = cal.fit_holds(_holds(tuple((2.0 * k, k) for k in (-2.0, -1.0, 0.0, 1.0, 2.0))))
+    nothing = cal.fit_holds([])
+    for fit, code in ((two, "too-few-targets"), (nothing, "too-few-targets"),
+                      (line, "degenerate-constellation")):
+        assert (fit.map, fit.quality, fit.miss_deg) == (None, "no map", None)
+        assert (fit.affine, fit.second) == (None, None)
+        assert _codes(fit) == [code]
+
+
+def test_the_limits_of_good_and_fair_are_the_callers():
+    """They are console settings. The moderate optics' 19 dots score 0.090. What is judged is the map
+    in use: near the axis the straight line's 0.069, not the curved one's 0.093."""
+    holds = _holds(constellation(DIRECT))
+
+    assert cal.fit_holds(holds, good_deg=0.05).quality == "fair"
+    assert cal.fit_holds(holds, good_deg=0.05, fair_deg=0.08).quality == "poor"
+    axial = _holds(constellation(DIRECT), NEAR_AXIAL)
+    assert cal.fit_holds(axial, good_deg=0.08).quality == "good"
+    assert cal.fit_holds(axial, good_deg=0.08, kind=Model.SECOND_ORDER).quality == "fair"
+
+
+def test_three_dots_make_a_map_that_is_not_judged():
+    fit = cal.fit_holds(_holds(((0.0, 0.0), (7.0, 0.0), (0.0, 7.0))))
+
+    assert fit.map.model is Model.AFFINE
+    assert (fit.affine, fit.second, fit.miss_deg) == (None, None, None)
+    assert (fit.quality, fit.picked_by) == ("not judged", "only one possible")
+
+
+def test_dots_on_a_line_but_one_are_not_judged():
+    """Four in a row and one beside them make a map, but without the one beside them nothing says
+    where it lies: no figure is given, not a wild one."""
+    dots = ((-8.0, 0.0), (-4.0, 0.0), (4.0, 0.0), (8.0, 0.0), (0.0, 7.0))
+
+    fit = cal.fit_holds(_holds(dots))
+
+    assert fit.map.model is Model.AFFINE
+    assert (fit.affine, fit.quality) == (None, "not judged")
+
+
+def test_a_person_can_take_the_other_map():
+    """Either way, and both scores stay on the screen. A map the dots cannot carry is not on
+    offer: the straight line, and why."""
+    moderate, axial = _holds(constellation(DIRECT)), _holds(constellation(DIRECT), NEAR_AXIAL)
+
+    straight = cal.fit_holds(moderate, kind=Model.AFFINE)
+    assert (straight.map.model, straight.picked_by) == (Model.AFFINE, "person")
+    assert (straight.affine.miss_deg, straight.second.miss_deg) == pytest.approx(
+        (0.221, 0.090), abs=1e-3)
+    assert straight.miss_deg == straight.affine.miss_deg
+    assert straight.findings == ()
+
+    curved = cal.fit_holds(axial, kind=Model.SECOND_ORDER)
+    assert (curved.map.model, curved.picked_by) == (Model.SECOND_ORDER, "person")
+    assert curved.miss_deg == curved.second.miss_deg > curved.affine.miss_deg
+
+    few = cal.fit_holds(_holds(SIX), kind=Model.SECOND_ORDER)
+    assert (few.map.model, few.second, few.picked_by) == (Model.AFFINE, None, "only one possible")
+    assert _codes(few) == ["affine-fallback"]
+    assert "6 targets" in few.findings[0].detail and "7" in few.findings[0].detail
+    eight = cal.fit_holds(_holds(EIGHT), kind=Model.SECOND_ORDER)
+    assert "0.0379" in eight.findings[0].detail
+
+
+def test_a_map_is_scored_on_holds_it_was_not_fitted_on():
+    """The map against new holds, with its shift: the moderate fit, shifted 0.3° in x, misses its
+    own dots by about that, and a shift that undoes where gaze moved to brings it back."""
+    dots = constellation(DIRECT)
+    fit = cal.fit_holds(_holds(dots))
+
+    still = cal.score_map(fit.map, (0.0, 0.0), _holds(dots))
+    shifted = cal.score_map(fit.map, (0.3, 0.0), _holds(dots))
+    assert shifted.kind is Model.SECOND_ORDER
+    assert still.miss_deg < 0.1
+    assert shifted.miss_deg == pytest.approx(0.3, abs=0.05)
+    assert [dot for dot, _ in shifted.per_dot] == list(dots)
+
+    moved = [cal.DotHold((x, y), MODERATE.raw(x + 0.3, y)) for x, y in dots]
+    assert cal.score_map(fit.map, (0.0, 0.0), moved).miss_deg == pytest.approx(0.3, abs=0.05)
+    assert cal.score_map(fit.map, (-0.3, 0.0), moved).miss_deg < 0.1
+    up = [cal.DotHold((x, y), MODERATE.raw(x, y + 0.3)) for x, y in dots]
+    assert cal.score_map(fit.map, (0.0, -0.3), up).miss_deg < 0.1
+
+
+def test_a_place_that_is_no_number_misses_by_all_there_is():
+    """A map ruined by a huge reading can send another past a float's range. That is the worst miss
+    there can be, 180°, and never an error or a figure the record cannot hold."""
+    ruined = EyeMap(Model.AFFINE, (0.0, 1e200, 0.0), (0.0, 0.0, 1.0), 1.0, 0.0, 9)
+
+    score = cal.score_map(ruined, (0.0, 0.0), [cal.DotHold((0.0, 0.0), (1e120, 0.0)),
+                                               cal.DotHold((0.0, 7.0), (0.0, 7.0))])
+
+    assert score.per_dot == (((0.0, 0.0), 180.0), ((0.0, 7.0), 0.0))
+    assert score.miss_deg == 90.0
+
+
+def test_a_map_is_scored_on_the_readings_a_fit_would_take():
+    """Old map and new are compared on the same holds, so an outlier leaves both."""
+    holds = [hold for x, y in WHOLE
+             for hold in _crossed(x, y, 0.125, last=(5.0, 0.0) if (x, y) == (8.0, 0.0) else None)]
+    # Dropping (13, 0) leaves four at (8, 0): (8, 0), (8.125, 0), (7.875, 0), (8, 0.125).
+    score = cal.score_map(IDENTITY, (0.0, 0.0), holds)
+
+    assert score.miss_deg == pytest.approx(0.0, abs=1e-12)
+
+    nothing = cal.score_map(IDENTITY, (0.0, 0.0), [])
+    assert nothing.per_dot == () and math.isnan(nothing.miss_deg)
+
+
+@pytest.mark.parametrize("bad", [math.nan, math.inf, -math.inf, 1e200, -1.7e308])
+def test_a_reading_that_is_no_number_or_too_large_is_left_out_and_said(bad):
+    """Left out of the fit and of a score, with the other dots as they would have been without it."""
+    dots = constellation(DIRECT)
+    clean = cal.fit_holds(_holds(dots[:4] + dots[5:]))
+    holds = _holds(dots)
+    holds[4] = cal.DotHold(dots[4], (0.1, bad))
+
+    fit = cal.fit_holds(holds)
+
+    assert fit.dropped == (4,)
+    assert _codes(fit) == ["unusable-reading"] and not fit.findings[0].blocking
+    assert fit.map == clean.map and fit.second == clean.second
+    assert len(cal.score_map(fit.map, (0.0, 0.0), holds).per_dot) == 18
+
+
+def test_a_huge_reading_never_makes_a_good_map():
+    """1e100 is a number the fit can square, so it is fitted, one hold among nineteen dots, and the
+    map it ruins is called poor (XC-457's plausible range comes before the fit, in the block)."""
+    holds = _holds(constellation(DIRECT))
+    holds[4] = cal.DotHold(holds[4].dot, (1e100, 0.0))
+
+    assert cal.fit_holds(holds).quality == "poor"
+
+
+def test_the_fit_never_raises_whatever_the_readings(recwarn):
+    """No hold the tracker could give may stop a session: any number of dots and holds, readings of
+    every size, numbers or not. What comes back is whole: a figure is finite, or there is none."""
+    rng = random.Random(720)
+    wild = (0.0, -0.0, 1e-320, 1e-300, 1.0, 1e8, 1e77, 1e100, 1.3e154, 1.4e154, 1.7e308,
+            math.inf, -math.inf, math.nan)
+    dots = constellation(DIRECT)
+    for _ in range(400):
+        chance = rng.choice((0.0, 0.1, 0.5, 1.0))
+        holds = []
+        for dot in rng.sample(dots, rng.randrange(len(dots) + 1)):
+            for _ in range(rng.choice((1, 2, 3, 5))):
+                raw = MODERATE.raw(dot[0] + rng.gauss(0, 0.3), dot[1] + rng.gauss(0, 0.3))
+                raw = tuple(rng.choice(wild) * rng.choice((1, -1)) if rng.random() < chance else v
+                            for v in raw)
+                holds.append(cal.DotHold(dot, raw))
+        fit = cal.fit_holds(holds, kind=rng.choice((None, *Model)), tested_eccentricity_deg=16.0)
+
+        assert fit.quality in ("good", "fair", "poor", "not judged", "no map")
+        assert (fit.map is None) == (fit.quality == "no map")
+        assert fit.picked_by in ("score", "only one possible", "person")
+        for score in (fit.affine, fit.second):
+            if score is not None:
+                assert all(0.0 <= miss <= 180.0 for _, miss in score.per_dot)
+                assert 0.0 <= score.miss_deg <= 180.0
+        if fit.map is not None:
+            assert all(math.isfinite(c) for c in fit.map.x + fit.map.y)
+            cal.score_map(fit.map, (0.1, 0.0), holds)
+            GazeCalibration(1, dots, left=fit.map).to_yaml()
+    assert [str(w.message) for w in recwarn] == []
+
+
+def test_a_fits_leftover_error_is_the_rms_of_its_residuals_and_flatters_the_map():
+    """What wl-xpreproc's file carries, on the dots the map was fitted on; the score is the larger."""
+    holds = _holds(constellation(DIRECT), NEAR_AXIAL)
+    fit = cal.fit_holds(holds)
+
+    squares = [math.dist(fit.map.degrees(h.raw), h.dot) ** 2 for h in holds]
+    assert fit.map.rms_residual_deg == pytest.approx(math.sqrt(sum(squares) / 19), abs=1e-12)
+    assert 0.0 < fit.map.rms_residual_deg
+    assert sum(math.sqrt(q) for q in squares) / 19 < fit.miss_deg
+
+
+@pytest.mark.parametrize("bad", [math.nan, 1e200])
+def test_fit_eye_refuses_the_eye_for_one_unusable_reading(bad):
+    """It is given one average a target, which cannot say which of its fixations was bad."""
+    fixations = [Fixation(MODERATE.raw(*dot), dot) for dot in constellation(DIRECT)]
+    fixations[4] = Fixation((bad, 0.0), fixations[4].target)
+
+    eye, findings = fit_eye(tuple(fixations))
+
+    assert eye is None
+    assert [(f.code, f.blocking) for f in findings] == [("unusable-reading", True)]
+
+
+def test_fit_eye_chooses_as_fit_holds_does():
+    """The older door, kept until the block uses the new one: the same map, the same findings."""
+    for optics, model in ((MODERATE, Model.SECOND_ORDER), (NEAR_AXIAL, Model.AFFINE)):
+        dots = constellation(DIRECT)[9:]
+        fit = cal.fit_holds(_holds(dots, optics), tested_eccentricity_deg=16.0)
+        eye, findings = fit_eye(tuple(Fixation(optics.raw(*dot), dot) for dot in dots),
+                                tested_eccentricity_deg=16.0)
+
+        assert eye == fit.map
+        assert findings == list(fit.findings)
+        assert [f.code for f in findings] == ["constellation-inside-tested-region"]
 
 
 # ---------------------------------------------------------------------------

@@ -561,9 +561,8 @@ def test_a_false_alarm_rate_is_a_probability():
 #: Four arrangements of the optics, as `tools/calibration_design.py` names them.
 _MODERATE = {"yaw_deg": 25.0, "pitch_deg": 10.0, "kappa": 0.04}
 _NEAR_AXIAL = {"yaw_deg": 5.0, "pitch_deg": 2.0, "kappa": 0.01}
-#: Direct view's nineteen dots (the design's §2): `calibration.constellation`'s thirteen, and six.
-_DOTS = tuple(sorted(set(constellation(DIRECT)) | {
-    (7.0, 0.0), (-7.0, 0.0), (0.0, 7.0), (0.0, -7.0), (2.71, 2.71), (-2.71, -2.71)}))
+#: Direct view's nineteen dots (the design's §2).
+_DOTS = tuple(sorted(constellation(DIRECT)))
 #: The calibration task's trial, and what its display draws while its dot is up.
 _DOT_UP = {"cal_target": None}
 
