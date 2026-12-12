@@ -2539,3 +2539,144 @@ def test_a_lane_a_fault_stopped_after_the_kiosk_page_broke_is_down(tmp_path, zon
     assert body["verdict"] == "down" and body["featured"] == "state"
     assert _keys(body)["state"] == plain_text(
         f"ab01 can no longer earn water at the kiosk: a fault stopped its lane ({stopped['why']})")
+
+
+# --- an animal that can earn no water is never silent (the final review, I3) ------------------------
+
+
+def _unrebuildable(tmp_path):
+    """ab01's lane ran and paid; `wlx taskd` was killed, and the lane's `config.json` is damaged."""
+    from test_kiosk_doses import _earn, _lanes
+    from test_kiosk_open import FIRST
+
+    cage, service = _water_kiosk(tmp_path, {1: "ab01"})
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    config = cage.sessions / FIRST / "ab01" / "xcon" / "config.json"
+    whole = config.read_text()
+    config.write_text(whole[:8])
+    return cage, service, config, whole
+
+
+def test_a_lane_that_cannot_be_rebuilt_after_a_restart_is_down_acknowledged_or_not(tmp_path, zone):
+    """ab01 was earning its water; after a restart its lane cannot be rebuilt as it arrives:
+    `/health` is `down`, naming it and why, before the restart is acknowledged and after, and after
+    a second restart before ab01 has come back; and `ok` once the lane is rebuilt."""
+    from test_kiosk_restart import _restarted
+    from test_service import BY
+
+    from wl_xcon import link
+
+    zone("UTC")
+    cage, _, config, whole = _unrebuildable(tmp_path)
+    again, _ = _restarted(cage)
+    with _host(again) as host:
+        _publish(host, again)
+        assert again.kiosk.open_lane("ab01", cage.clock.wall()) is None
+        _publish(host, again)
+        before = _health(host)
+        _publish(host, again, link.AcknowledgeRestart(by=BY))
+        _publish(host, again)
+        after = _health(host)
+    twice, _ = _restarted(cage)
+    with _host(twice) as host:
+        _publish(host, twice, link.AcknowledgeRestart(by=BY))
+        _publish(host, twice)
+        second = _health(host)
+        config.write_text(whole)
+        assert twice.kiosk.open_lane("ab01", cage.clock.wall()) is not None
+        _publish(host, twice)
+        _publish(host, twice)
+        rebuilt = _health(host)
+    # Rebuilt since, so a third restart, ab01 not yet back, does not say it again.
+    thrice, _ = _restarted(cage)
+    with _host(thrice) as host:
+        _publish(host, thrice, link.AcknowledgeRestart(by=BY))
+        _publish(host, thrice)
+        assert thrice.kiosk.lanes == {}
+        restarted = _health(host)
+
+    for body in (before, after, second):
+        assert body["verdict"] == "down" and body["featured"] == "state"
+        state = _keys(body)["state"]
+        assert state.startswith("ab01 can no longer earn water at the kiosk: its lane could not be "
+                                "rebuilt after the restart (its record in kiosk session")
+    assert rebuilt["verdict"] == restarted["verdict"] == "ok"
+
+
+def test_an_animal_refused_a_lane_it_never_had_is_not_down(tmp_path, zone):
+    """cd02 never ran before the restart, so its refused lane is said on the page and is no fault:
+    the restart, acknowledged, leaves `/health` `ok`."""
+    from test_kiosk_doses import _lanes
+    from test_kiosk_restart import _restarted
+    from test_service import BY
+
+    from wl_xcon import assignment, link
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {})
+    _lanes(service, cage, "ab01")
+    assignment.path(cage.subjects, "cd02").unlink()
+    again, _ = _restarted(cage)
+    with _host(again) as host:
+        assert again.kiosk.open_lane("cd02", cage.clock.wall()) is None
+        _publish(host, again, link.AcknowledgeRestart(by=BY))
+        _publish(host, again)
+        assert _health(host)["verdict"] == "ok"
+
+
+def test_a_lane_a_fault_stopped_is_still_down_after_a_restart(tmp_path, zone):
+    """A fault stopped ab01's lane for the session; `wlx taskd` starts again and the restart is
+    acknowledged: ab01 can still earn no water, and `/health` still says so."""
+    from test_kiosk_doses import _opened
+    from test_kiosk_restart import _restarted
+    from test_service import BY, _step
+
+    from wl_xcon import link
+
+    zone("UTC")
+    cage, service = _opened(tmp_path, script=[_cage.arrive(1.0, "ab01"), _cage.leave(60.0)])
+    cage.clock.advance(1.5)
+    _step(service)
+    service.kiosk.calibration = None  # its next reward is refused, which stops its lane
+    _step(service)
+    assert service.kiosk.lanes["ab01"].state == "stopped"
+    cage.clock.advance(61.0)  # ab01 has left, so nothing rebuilds its lane
+    again, _ = _restarted(cage)
+    with _host(again) as host:
+        _publish(host, again, link.AcknowledgeRestart(by=BY))
+        _publish(host, again)
+        body = _health(host)
+    assert again.kiosk.lanes == {}
+    assert body["verdict"] == "down"
+    assert _keys(body)["state"].startswith(
+        "ab01 can no longer earn water at the kiosk: a fault stopped its lane")
+
+
+def test_a_kiosk_with_no_pump_calibration_is_down_restarted_acknowledged_or_not(tmp_path, zone):
+    """A kiosk open with no pump calibration opens no lane and gives no reward: `/health` is `down`,
+    saying no animal can earn water and why -- as it opens, and after a restart that is
+    acknowledged."""
+    from test_kiosk_open import _kiosk_open, _service
+    from test_kiosk_restart import _restarted
+    from test_service import BY, _step
+
+    from wl_xcon import link
+
+    zone("UTC")
+    cage = _cage.Cage(tmp_path, [_cage.Animal("ab01"), _cage.Animal("cd02")], [])
+    service = _service(cage, calibrated=False)
+    service.identity = cage.asserted
+    _step(service, _kiosk_open())
+    with _host(service) as host:
+        _publish(host, service)
+        opened = _health(host)
+    again, _ = _restarted(cage)
+    with _host(again) as host:
+        _publish(host, again, link.AcknowledgeRestart(by=BY))
+        _publish(host, again)
+        restarted = _health(host)
+    for body in (opened, restarted):
+        assert body["verdict"] == "down" and body["featured"] == "state"
+        assert _keys(body)["state"].startswith(
+            "no animal can earn water at the kiosk: no dose calibration")

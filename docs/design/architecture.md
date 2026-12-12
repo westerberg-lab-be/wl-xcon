@@ -483,7 +483,7 @@ duration bound cage-side; **changed in `_ends`**: a trial ended `animal_changed`
 trial-count stop and one ended `left` does, those since the stop was set taken off (a rig's trial
 never ends so). **Item 6, as the PI changed it**: a kiosk's manual reward names no animal; it is given
 at the spout and charged to the animal the camera sees drinking it, or recorded unattributed when it
-sees none or cannot tell which (`kiosk.received`); **changed in `Session._manual_reward`**: a kiosk
+sees none or cannot tell which (`welfare.attribute`); **changed in `Session._manual_reward`**: a kiosk
 lane's session refuses one of its own first, in every phase, nothing given; a rig's is unchanged.
 **No kiosk reward is a dose count charged as mL**: since the plan's Task 11 every kiosk reward path
 -- a lane's trial reward (`kiosk.Kiosk.charge`, below) and the manual reward
@@ -623,12 +623,22 @@ assertion bound at its charge if one did, a manual reward nobody earned unattrib
 its frames (the PI, the same day: the hot-path rule), kept from `_Charged.reward` in slots made before
 the trial (`kiosk._Charges`) and written by `Kiosk.turn` at its boundary, a failed write kept for the
 next. **A crash may so under-count one trial's rewards** in the log (usually one), which errs toward a
-larger shortfall, never a reward past a limit; and an `attributed` row once identity answers; each animal's own dose rows are the plan's Task 15's. **Held,
+larger shortfall, never a reward past a limit; and an `attributed` row once identity answers, **kept owed in order when
+the disk refuses it** (`Kiosk._flush_attributions`; the final review, I1), as the `charged` rows are; each
+animal's own dose rows are the plan's Task 15's. **At a restart a damaged dose is skipped**, warned
+about by its line, and counted for no animal (`kiosk._Doses`; M1). **A lane that ran before a restart
+and cannot be rebuilt after it** puts `/health` at `down` until it is (`Kiosk._unrebuilt`; I3), as does
+a kiosk with no pump calibration. **The page's *today* is the lab day**: the day's earlier kiosk sessions
+on the host are read from their logs once, as the kiosk opens or resumes (`kiosk._Earlier`; I2), never in a
+frame, for the page alone; a lane's stops count its own session. **A kiosk whose calibration cannot be
+written as it opens is not opened** (`Service._not_opened_after_all`; M2). **Held,
 not resumed** (`Kiosk.held`): a kiosk whose box holds another session, on a service with no camera or
-no touch panel, whose card or pump cannot be built, or whose log cannot give its group and settings
+no touch panel, whose card or pump cannot be built, whose log cannot give its group and settings, or
+whose folder cannot be read or written as it resumes
 takes no boundary, opens no lane and gives no reward; nothing else opens beside it, and its End closes
 it, as any kiosk's End does, with no return. **XC-688**: `Service.shutdown` leaves an open kiosk open
-with a `service_stopped` row (`Kiosk.stopped`), never `closed`, so the next start resumes it. **Ctrl-C
+with a `service_stopped` row (`Kiosk.stopped`), never `closed`, so the next start resumes it; a fault
+out of `wlx taskd`'s loop shuts it down the same way (`service._serve`; M3). **Ctrl-C
 at `wlx taskd` is the process stopping, never a person ending a lane** (the Task 12 re-review 2, I4),
 as on a rig: `Kiosk.stopped` first ends each lane's parked run `INTERRUPTED` (`Session.close_run`),
 and Ctrl-C mid-trial ends that trial and its run so and writes no `lane_stopped`, so every lane goes

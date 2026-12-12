@@ -350,7 +350,8 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: refuses 28, by name, for all three shapes. **The plan's Task 19 adds to 29 before it is released**
 #: (unmerged, as build E added to 25): `KioskFrame.restarted_at`, `pauses`, `log_refused`,
 #: `last_pause` and `last_resumed_at`, what `/health` reads, and `LaneRow.faulted` and
-#: `pump_raised_ml`.
+#: `pump_raised_ml`; and the fixes after the final review, 2026-12-12, `KioskFrame.earlier_unread` and
+#: `uncalibrated`.
 SCHEMA = 29
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
@@ -1248,7 +1249,9 @@ class LaneRow:
     here: bool = False
     behind: tuple = ()
     #: **Its lane was stopped by a fault**, not by a person or its own stop (the plan's Task 19):
-    #: the animal can no longer earn water this session, and `/health` says so, `down`.
+    #: the animal can no longer earn water this session, and `/health` says so, `down`. **Or its lane
+    #: ran before a restart and could not be rebuilt after it** (the final review, I3), with `state`
+    #: `no_lane` and why in `said`.
     faulted: bool = False
     #: **What it drank today of doses the pump raised on** (the PI, 2026-12-11, asked in the UI:
     #: "Don't count it"): in neither received figure, shown apart.
@@ -1490,6 +1493,12 @@ class KioskFrame:
     log_refused: str | None = None
     last_pause: str | None = None
     last_resumed_at: float | None = None
+    #: **Why today's water and trials may be too low**, or `""` (the final review, I2): the day's
+    #: earlier kiosk sessions on this host that could not be read, or not in full, in words.
+    earlier_unread: str = ""
+    #: **Why no dose has a volume at this kiosk**, or `None` where its pump calibration was read (the
+    #: final review, I3): no lane opens and no reward is given, and `/health` is `down`.
+    uncalibrated: str | None = None
 
 
 #: **Each kiosk page class's fields by kind** (`_kiosk_out`, `_kiosk_in`): a word, a number, a
@@ -1541,7 +1550,8 @@ def _kiosk_kinds() -> dict:
                          "warnings": (KioskWarning,), "assignments": (AssignmentRow,),
                          "trials_today": "int", "water_today_ml": "num",
                          "restarted_at": "num?", "pauses": "int", "log_refused": "str?",
-                         "last_pause": "str?", "last_resumed_at": "num?"},
+                         "last_pause": "str?", "last_resumed_at": "num?",
+                         "earlier_unread": "str", "uncalibrated": "str?"},
         })
     return _KIOSK_KINDS
 

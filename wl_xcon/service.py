@@ -82,6 +82,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
+import errno
 import fcntl
 import gc
 import json
@@ -1339,6 +1340,41 @@ class Service:
 
     # --- commands -----------------------------------------------------------------
 
+    def _not_opened_after_all(self, command: _link.OpenSession, unwritten: OSError, feed: tuple,
+                              kept: int) -> None:
+        """**A kiosk whose pump calibration record could not be kept as it opened is not opened** (the
+        final review, M2): without it no dose has a volume, now or after any restart, so no animal
+        could get water from it. Its folder is taken back, so no restart, listing or `/health` finds
+        it open (`kiosk.Kiosk.taken_back`); the feed is as it was before the open (`feed`), with what
+        the open said of the box after its first `kept` warnings, but not that a kiosk is open; the
+        open is refused, saying the disk is full where it is; and the
+        box is told to close the number, as for any open refused after it gave one (`_sync_release`)
+        -- but for a demo's, which no box gave."""
+        kiosk, self.kiosk = self.kiosk, None
+        refusals, self.refusals_dropped, controls, self.closed = feed
+        self.refusals[:] = refusals
+        self.controls[:] = controls[:kept] + [
+            control for control in controls[kept:]
+            if "kiosk is open" not in control.said and "kiosk opened" not in control.said]
+        why = ("the disk is full" if unwritten.errno in (errno.ENOSPC, errno.EDQUOT)
+               else f"a write to it failed ({_kiosk._cause(unwritten)})")
+        said = (f"kiosk session {kiosk.session_id} was not opened: the pump's calibration "
+                f"could not be written to its folder, since {why}, and no reward has a volume "
+                f"without it")
+        try:
+            kiosk.taken_back()
+        except OSError as left:
+            said += (f". Its folder could not be removed ({_kiosk._cause(left)}); remove "
+                     f"{kiosk.directory.parent} before wlx taskd starts again, or it is taken for an "
+                     f"open session")
+        if not self.demo_service:
+            said += ". The sync box is told to close the number"
+        self._refuse("open", command.by, f"{said}. Make room on the disk, then open again"
+                     if unwritten.errno in (errno.ENOSPC, errno.EDQUOT) else f"{said}. Open again "
+                     f"once the folder can be written")
+        if not self.demo_service:
+            self._sync_release(kiosk.session_id, command.by)
+
     def _route(self, command) -> None:
         if isinstance(command, _link.OpenSession):
             if self.demo_service:
@@ -1366,6 +1402,7 @@ class Service:
                 self.kiosk.lanes_from(self._lane_parts())
                 # Its reservoir's reading, which pauses it when empty (the kiosk plan's Task 16).
                 self.kiosk.reservoir = self.reservoir
+                feed = list(self.refusals), self.refusals_dropped, list(self.controls), self.closed
                 # As for a session (below), the idle feed starts afresh with a kiosk, keeping only
                 # what its open said itself (`_open`): a box's missed close, a row not written.
                 self.refusals.clear()
@@ -1375,7 +1412,11 @@ class Service:
                 # **The pump's calibration record, snapshotted for the kiosk** (the kiosk plan's Task
                 # 11; the PI's item 12): read once, as it opens; with none, no dose has a volume and
                 # the kiosk says so on the feed, after the feed starts afresh (above).
-                self.kiosk.calibrate(self.dose_calibration)
+                try:
+                    self.kiosk.calibrate(self.dose_calibration)
+                except OSError as unwritten:
+                    self._not_opened_after_all(command, unwritten, feed, kept)
+                    return
                 if self.bridge is not None:
                     # Its USB bridge, once a dose has a volume (the kiosk plan's Task 21).
                     self.kiosk.bridged(self.bridge)
@@ -3342,6 +3383,10 @@ class Service:
                             f"animals get no more trials in it")
             if parked:
                 said.append(f"{', '.join(parked)} {'runs' if len(parked) == 1 else 'run'} on")
+            # **And what of the animals' water its log does not hold yet** (the final review, I1).
+            unwritten_water = kiosk.unwritten()
+            if unwritten_water:
+                said.append(unwritten_water)
             said.append("send End again once its folder can be written")
             self._refuse("end", command.by, "; ".join(said))
             return
@@ -4103,15 +4148,16 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
             # missing row is the signal, as for `wlx run`. **Said through `_said`**
             # (XC-291): a fault whose own `str()` raised here, before `shutdown` was called,
             # skipped the rows that make the next start find the session stranded.
-            if service.session is not None:
+            # **A kiosk open is shut down too** (the final review, M3), so the water rows a full disk
+            # left kept are written and its log says why it stopped (`kiosk.Kiosk.stopped`).
+            in_session, kiosk = service.session is not None, service.kiosk
+            if in_session or kiosk is not None:
                 service.shutdown(
                     f"wlx taskd stopped on a fault with the session open: {_said(fault)}"
                 )
-                print(
-                    f"taskd: stopped by {_type_name(fault)} -- the session was open, "
-                    f"and the return to the cage was not recorded; the next start finds "
-                    f"it stranded",
-                    file=sys.stderr,
-                )
+                left = ("the session was open, and the return to the cage was not recorded; the "
+                        "next start finds it stranded" if in_session else
+                        f"kiosk session {kiosk.session_id} was open; the next start resumes it")
+                print(f"taskd: stopped by {_type_name(fault)} -- {left}", file=sys.stderr)
             raise
     return 0

@@ -43,8 +43,8 @@ rig's appendix to copy, under "Our reply (2026-11-21)", at the end.
 
 **And the kiosk's, written 2026-12-11 (the kiosk plan's Task 20; XC-434 closed)**: copy the kiosk's appendix as
 Appendix C (XC-677); one `down` row wl-xcon added after wl.works accepted the Task 19 field draft, told and accepted
-that day (row 7), and one more, told and accepted the same day (row 0, XC-679); and what is told beside it, under "The kiosk's appendix", at the
-end.
+that day (row 7), and one more, told and accepted the same day (row 0, XC-679); two causes added 2026-12-12, still to be told (row 5a and
+row 6's second); and what is told beside it, under "The kiosk's appendix", at the end.
 
 **Both build on a document that is itself proposed, not agreed.**
 `wl-preproc/docs/ops/lab-host-protocol.md` says so in its own opening line: it is written
@@ -938,6 +938,28 @@ row 1's grace** (wl-xcon's Task 20 re-review, R1, added
 (`--stale-after`), counted from that process's start while it has received no frame, and otherwise from its first answer
 that saw the session unnamed; its `state` says for how long (`... has named it for <age>: ...`). Without the grace, a
 `wlx serve` restarted beside a healthy kiosk answered `down` until `wlx taskd`'s next pass, which can be a whole trial.
+
+## TO BE TOLD — two more causes of `down`: no pump calibration, and a lane a restart could not rebuild
+
+Written 2026-12-12, after wl-xcon's final review of the kiosk branch, and not yet sent. In both, animals that were to get
+their water at the kiosk can get none, and `/health` read `ok` once a person had acknowledged the restart. The appendix's
+verdict table marks each "added 2026-12-12, wl.works to be told". **No reading, key or schema changes**, and rows 1 to 11
+keep the numbers you accepted. Yours to accept, amend or refuse.
+
+> **5a** — the open kiosk has no pump calibration: none was given as it opened, or its copy in the session folder cannot
+> be read after a restart, so no lane opens and no reward is given — **`down`** — `state`: `no animal can earn water at
+> the kiosk: <why>`, where `<why>` names the file, a path on the host, when one cannot be read.
+>
+> **6, a second cause** — a lane that ran before a restart, or that a person had paused, could not be rebuilt after it —
+> **`down`** — `state`: `<id> can no longer earn water at the kiosk: its lane could not be rebuilt after the restart
+> (<reason>)`, joined by ` · ` with any other animal's. `<reason>` may name a path on the host.
+
+- *When each ends:* acknowledging a restart clears neither. Row 5a holds until the session is ended and the kiosk opened
+  again with a calibration record. Row 6's second cause shows when the animal next arrives, since a lane is rebuilt
+  then, holds through later restarts, and ends when the lane is rebuilt or the session ends.
+- *A lane a fault stopped* before a restart (row 6's first cause) now stays `down` after it, whether or not its animal has
+  come back; it was `down` only once the animal had.
+- *Not `down`:* an animal refused a lane it never had in this session, which the console says.
 
 ## Told, nothing asked
 

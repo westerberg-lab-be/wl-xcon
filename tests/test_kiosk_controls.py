@@ -49,9 +49,8 @@ from test_kiosk_open import _service
 from test_service import BY, _refused, _Script, _start, _step
 from test_service import _open as _rig_open
 from test_service import _service as _rig_service
-from wl_xcon import assignment, kiosk, link
+from wl_xcon import assignment, kiosk, link, welfare
 from wl_xcon import service as kiosk_service
-from wl_xcon.identity import Drank
 from wl_xcon.run import Interrupted
 from wl_xcon.task import Outcome
 
@@ -515,12 +514,13 @@ def test_a_lanes_own_manual_reward_is_refused(tmp_path):
 def test_who_receives_a_manual_reward_is_who_was_seen_drinking_it_or_nobody():
     """The animal seen drinking a dose receives it; nobody seen, or several that cannot be told
     apart, leaves it unattributed (`received_by` empty, `basis` `unattributed`), for staff to see."""
-    assert kiosk.received(Drank(dose=1, animal="ab01", source="camera", by=None)) == (
-        "ab01", "seen_drinking")
-    assert kiosk.received(Drank(dose=2, animal=None, source="camera", by=None)) == (
-        None, "unattributed")
-    assert kiosk.received(Drank(dose=3, animal="cd02", source="staff_asserted",
-                                by=_cage.STAFF)) == ("cd02", "seen_drinking")
+    def who(drinker):
+        given = welfare.attribute(1, None, drinker)
+        return given.received_by, given.basis
+
+    assert who(("ab01", "camera", None)) == ("ab01", "seen_drinking")
+    assert who(None) == (None, "unattributed")
+    assert who(("cd02", "staff_asserted", _cage.STAFF)) == ("cd02", "seen_drinking")
 
 
 def test_a_lanes_trial_reward_is_refused_with_its_calibration_gone(tmp_path):

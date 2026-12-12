@@ -293,11 +293,12 @@ def _kiosk_verdict(
 ) -> tuple[str, str]:
     """**A kiosk's verdict and its `state`, first match wins** (the field draft §1.3; wl.works'
     answers of 2026-12-11): quiet for `stale_after_s` while a kiosk is open, held after a restart, a
-    pause open, a pause opened and cleared since the last answer, its session log unwritable, a
-    lane a fault stopped, or its water unread for want of `--kiosk-root` (wl-xcon's own row, after
-    the draft's sixth; the Task 19 review, I3): `down`. A refused frame, a restart no person has acknowledged (it resumed:
-    wl.works' answer 3), or an animal's own file behind: `degraded`. Otherwise `ok`. A missing
-    reconciliation figure is never any of them (§2.5)."""
+    pause open, a pause opened and cleared since the last answer, its session log unwritable, no pump
+    calibration (so no lane opens and no reward is given), a lane a fault stopped or that could not
+    be rebuilt after a restart (the final review, I3), or its water unread for want of `--kiosk-root`
+    (wl-xcon's own row, after the draft's sixth; the Task 19 review, I3): `down`. A refused frame, a
+    restart no person has acknowledged (it resumed: wl.works' answer 3), or an animal's own file
+    behind: `degraded`. Otherwise `ok`. A missing reconciliation figure is never any of them (§2.5)."""
     running = f"running · {_lanes_open(k)} lane{'' if _lanes_open(k) == 1 else 's'} open"
     if _stale(frame, frame_age_s, stale_after_s):
         return "down", (f"kiosk session {k.session_id} has sent nothing for "
@@ -310,10 +311,14 @@ def _kiosk_verdict(
         return "down", _flap_text(k)
     if k.log_refused is not None:
         return "down", (f"trials stopped: the session log cannot be written: {k.log_refused}")
+    if k.uncalibrated is not None:
+        return "down", f"no animal can earn water at the kiosk: {k.uncalibrated}"
     faulted = [lane for lane in k.lanes if lane.faulted]
     if faulted:
         return "down", " · ".join(
-            f"{lane.animal} can no longer earn water at the kiosk: a fault stopped its lane"
+            f"{lane.animal} can no longer earn water at the kiosk: "
+            + ("its lane could not be rebuilt after the restart" if lane.state == "no_lane"
+               else "a fault stopped its lane")
             + (f" ({reason})" if (reason := _lane_reason(lane.said)) else "")
             for lane in faulted)
     unread = _water_unread(k, seen)

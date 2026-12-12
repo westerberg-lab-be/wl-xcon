@@ -1471,3 +1471,113 @@ def test_no_text_overlaps_or_is_cut_at_1024_1280_1440(tmp_path, launched):
                 finally:
                     rig.close()
     assert not found, "\n".join(found)
+
+
+# --- the final review's fixes (2026-12-12): no water is silent, and no figure is said whole that is not
+
+
+def _said(page, selector: str) -> str:
+    return " ".join(page.inner_text(selector).split())
+
+
+def test_a_pause_for_the_usb_bridge_does_not_say_manual_rewards_still_go(tmp_path, launched):
+    """M5. While the USB bridge is the fault a press is refused, so the pause's banner does not offer
+    one; while the camera is the fault, it does, since one is given."""
+    from test_bridge import _bridged, _until
+    from test_kiosk_faults import _cage_with
+    from test_kiosk_binding import _kiosk as _on
+
+    cage, service, cable, _ = _bridged(tmp_path / "bridge")
+    for _ in range(5):
+        _step(service)
+    cable.unplug()
+    _until(service, cage, lambda: service.kiosk.paused_for is not None)
+    for _ in range(3):
+        _step(service)
+    seen = _cage_with(tmp_path / "camera", "camera")
+    camera = _on(seen)
+    seen.clock.advance(8.2)
+    for _ in range(3):
+        _step(camera)
+    assert camera.kiosk.paused_for is not None
+    for cage_, service_, gives in ((cage, service, False), (seen, camera, True)):
+        rig = _Page(launched, cage_, service_)
+        try:
+            rig.until("document.querySelector('.banner.crit') !== null")
+            said = _said(rig.page, ".banner.crit")
+            assert "so far" in said and ("manual rewards still go" in said) is gives, said
+        finally:
+            rig.close()
+
+
+def _short_of_figures(tmp_path):
+    """A kiosk opened again the same day, its morning's session unreadable and its lanes' water shown:
+    the page with the most notes beside its figures."""
+    from test_service import _end
+
+    cage, service = _busy(tmp_path, paused=False)
+    for second in (5.0, 6.0, 10.0):
+        cage.clock.advance(max(0.0, second - cage.clock()))
+        _step(service)
+    _step(service, _end(returned=None))
+    (cage.sessions / FIRST / "kiosk" / "session.jsonl").write_bytes(b"\xff\xfe" * 40)
+    _step(service, _kiosk_open(kiosk=_block()))
+    for second in (20.0, 21.0, 26.0, 27.0, 30.0):
+        cage.clock.advance(max(0.0, second - cage.clock()))
+        _step(service)
+    return cage, service
+
+
+def _uncalibrated(tmp_path):
+    """A kiosk open with no pump calibration record."""
+    cage = _cage.Cage(tmp_path, [_cage.Animal("ab01"), _cage.Animal("cd02")],
+                      [_cage.arrive(5.0, "ab01")])
+    service = _service(cage, calibrated=False)
+    _step(service, _kiosk_open(kiosk=_block()))
+    for second in (5.0, 6.0, 10.0):
+        cage.clock.advance(max(0.0, second - cage.clock()))
+        _step(service)
+    return cage, service
+
+
+def test_figures_that_may_be_short_and_a_kiosk_with_no_water_say_so_with_nothing_cut(
+        tmp_path, launched):
+    """I2 and I3 on the page. An earlier session today that could not be read is said in a band and
+    beside each animal's water; a kiosk with no pump calibration says in red that no reward is given
+    and what to do. At 1024, 1280 and 1440 px, in both themes, nothing overlaps or is cut."""
+    shots = os.environ.get("WLX_KIOSK_SHOTS")
+    (tmp_path / "short").mkdir()
+    (tmp_path / "none").mkdir()
+    states = {"short": _short_of_figures(tmp_path / "short"),
+              "uncalibrated": _uncalibrated(tmp_path / "none")}
+    found: list[str] = []
+    for state, (cage, service) in states.items():
+        for theme in THEMES:
+            for width in WIDTHS:
+                rig = _Page(launched, cage, service, theme=theme, width=width)
+                try:
+                    rig.until("document.querySelector('#k-lanes') !== null")
+                    if state == "short":
+                        band = _said(rig.page, "#k-earlier")
+                        assert ("An earlier session today could not be read (2027-01-14_01), so the "
+                                "water and trials shown for today may be too low.") in band
+                        _tab(rig.page, "animals")
+                        notes = rig.page.eval_on_selector_all(
+                            ".lane .earlier", "(all) => all.map((one) => one.textContent)")
+                        assert notes == ["An earlier session today could not be read"] * 2
+                        assert "none today" not in rig.page.content()
+                    else:
+                        band = _said(rig.page, "#k-uncalibrated")
+                        assert "No lane opens and no reward is given" in band
+                        assert "no dose calibration record was given to this kiosk" in band
+                        assert rig.page.query_selector("#k-earlier") is None
+                    for tab in ("now", "animals"):
+                        _tab(rig.page, tab)
+                        found += _problems(rig.page, f"{state} {theme} {width} {tab}")
+                        if shots and width == 1024:
+                            Path(shots).mkdir(parents=True, exist_ok=True)
+                            rig.page.screenshot(path=str(
+                                Path(shots) / f"kiosk-{state}-{tab}-{theme}-1024.png"), full_page=True)
+                finally:
+                    rig.close()
+    assert not found, "\n".join(found)

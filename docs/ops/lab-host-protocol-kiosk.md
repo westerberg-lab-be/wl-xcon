@@ -96,7 +96,8 @@ otherwise `state`.
 | 3 | **a pause is open**: identity, the camera, the touch panel, the pump or the reservoir stopped the whole kiosk | `down` | the pause's own sentence: what stopped first, then when, why, and until when |
 | 4 | **a pause opened since the previous answer and has already cleared** | `down`, for that one answer | what stopped, that the kiosk resumed and at what instant, and that it paused and resumed since the last answer |
 | 5 | trials stopped because the session log cannot be written | `down` | `trials stopped: the session log cannot be written:` and the cause, with the path |
-| 6 | a fault stopped an animal's lane (not a person, and not the lane's own stop) | `down` | `<id> can no longer earn water at the kiosk: a fault stopped its lane (<reason>)`, for each such lane, joined by ` · `; `<reason>` is the one its `lane_stopped` row gives, or who stopped it where that row gives none. A note the console page shows of its own figures is never sent |
+| **5a** | **the open kiosk has no pump calibration: none was given as it opened, or its copy in the session folder cannot be read after a restart. No lane opens and no reward is given. Added 2026-12-12, wl.works to be told** | **`down`** | **`no animal can earn water at the kiosk:` and why, which names the file where one cannot be read, a path on the host** |
+| 6 | a fault stopped an animal's lane (not a person, and not the lane's own stop), **before a restart or since; or, added 2026-12-12, wl.works to be told, a lane that ran before a restart, or that a person had paused, could not be rebuilt after it** | `down` | `<id> can no longer earn water at the kiosk: a fault stopped its lane (<reason>)`, **or `<id> can no longer earn water at the kiosk: its lane could not be rebuilt after the restart (<reason>)`**, for each such lane, joined by ` · `; `<reason>` is the one its `lane_stopped` row gives, or who stopped it where that row gives none, **or for a lane not rebuilt the one its `lane_refused` row gives, which may name a path on the host**. A note the console page shows of its own figures is never sent |
 | **7** | **this `wlx serve` cannot read the kiosk's water: it was started without `--kiosk-root`, or its `--kiosk-root` holds no log of the open session. wl-xcon's own row; accepted by wl.works 2026-12-11 (their kiosk spec §9, at `119c0a5a`)** | **`down`** | **`the kiosk's water is not read:` and which of the two, naming the session; the second names the folder, a path on the host** |
 | 8 | a frame this console refused | `degraded` | `running · N lanes open` |
 | 9 | a restart no person has acknowledged, the kiosk resumed | `degraded` | `running · N lanes open · restarted, not yet acknowledged at the console`, with `restarted_at` featured |
@@ -121,7 +122,14 @@ otherwise `state`.
   included. Before its first answer for a session, it compares with the count in the first frame of that session
   it received, which is 0 for a session opened while it ran. **An answer's count is kept only once the answer has
   been sent**, so an answer that could not be sent spends no `down`. "Sent" means handed to the host's kernel.
-- **Rows 0, 1, 5, 6 and 7 are wl-xcon's own calls**, made for the animals' water. Row 1 can alert when only the link
+- **Row 5a and row 6's second cause (added 2026-12-12, wl.works to be told).** In both an animal that was to get its
+  water at the kiosk can get none, and `/health` read `ok` once the restart was acknowledged. Neither is cleared by
+  acknowledging a restart. Row 5a holds until the session is ended and the kiosk opened again with a calibration
+  record. A lane is rebuilt as its animal next arrives, so row 6's second cause shows at that arrival, holds through
+  later restarts, and clears when the lane is rebuilt or the session ends. An animal refused a lane it never had this
+  session is said on the console and is not `down`. Row 5a is numbered so that rows 1 to 11 keep the numbers wl.works
+  accepted; the answer's readings and `HealthResponse` are as they were.
+- **Rows 0, 1, 5, 5a, 6 and 7 are wl-xcon's own calls**, made for the animals' water. Row 1 can alert when only the link
   between `wlx taskd` and `wlx serve` is broken while the kiosk still runs; the people then check the cage.
 - **Row 7 (accepted by wl.works 2026-12-11, their kiosk spec §9, at `119c0a5a`).** Animals working and drinking while
   `wlx serve` reads none of it would be filed as not watered, while `/health` read `ok`. So it is `down`, and its
@@ -131,7 +139,7 @@ otherwise `state`.
   the animals, and a sentence in a contract key would break wl.works' parse. **wl.works reads their absence as
   "unknown": not "no animals" and not "the day is closed", and files nothing from it.** The display reading `water`
   repeats the cause. `GET /sessions` is `404` without `--kiosk-root`, and with a folder that holds no log of the session
-  it lists no entry for it. A more urgent row (1 to 6) owns `state` first; the `water` reading still names the wiring.
+  it lists no entry for it. A more urgent row (1 to 6, 5a included) owns `state` first; the `water` reading still names the wiring.
 - **wl.works' alert names the animals without `subjects`.** When a kiosk starts answering `down`, wl.works tells the
   people of every animal with a kiosk session it already holds for that kiosk and day, and its message names them
   (wl.works' kiosk design §6). Those names come from what it has already filed from the listing, not from `/health`,

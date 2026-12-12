@@ -89,8 +89,8 @@ whether or not it reads clear before (the PI, 2026-12-12: "Always wait the set t
 
 **A manual reward names no animal** (the PI's item 6 as he changed it, 2026-12-06): it is given at the
 spout and charged to the animal the camera sees drinking it, or recorded unattributed, `received_by`
-empty and `basis` `unattributed`, when it sees none or cannot tell which (`received`), for the staff
-view to list; one addressed to a lane is refused, and a lane's `Session` gives none of its own. **A
+empty and `basis` `unattributed`, when it sees none or cannot tell which (`welfare.attribute`), for
+the staff view to list; one addressed to a lane is refused, and a lane's `Session` gives none of its own. **A
 press is capped** (the PI, 2026-12-06, asked in the UI: "Animal's reward limit";
 `welfare.manual_cap`) by the per-trial reward limit of the animal confirmed at the spout, or, with
 none confirmed, the smallest among the lanes; past it, or with no lane's limit, it is refused
@@ -142,6 +142,7 @@ from collections import Counter, deque
 import inspect
 import json
 import math
+import shutil
 import time
 from collections.abc import Callable, Generator, Mapping
 from dataclasses import asdict, dataclass
@@ -249,7 +250,7 @@ RUNNING, PAUSED, STOPPED = "running", "paused", "stopped"
 #: (`Kiosk.end`), the End's actor following. A restart reads it back (`_restore`, `_ended_by_end`):
 #: an End refused after it, its `closed` row unwritten, has still ended that lane for the session.
 ENDED_BY_END = "the kiosk session was ended by "
-#: **Who received a dose** (`received`; the PI's item 6 as he changed it, 2026-12-06): the animal
+#: **Who received a dose** (`welfare.attribute`; the PI's item 6 as he changed it, 2026-12-06): the animal
 #: seen drinking it, or nobody it can be charged to (`welfare`'s bases).
 SEEN_DRINKING, UNATTRIBUTED = _welfare.SEEN_DRINKING, _welfare.UNATTRIBUTED
 #: **The pump's calibration record's snapshot**, in `<sid>/kiosk/` (the design §5.4a: "both come
@@ -339,6 +340,115 @@ def _log_rows(path: Path) -> tuple[list[dict], int]:
         return [], 0
     read = _resume.passing_over(text)
     return read.rows, read.passed
+
+
+def _log_lines(path: Path) -> list[tuple[int, dict | None]]:
+    """**A session log's lines with their numbers**, from 1 as an editor counts them: each its row, or
+    `None` for one that is not a row (`resume.passing_over`'s rule), blank lines left out, so a
+    damaged dose can be warned about by its line. Raises `OSError` or `ValueError` for a file that
+    cannot be read."""
+    lines = []
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+        if line.strip():
+            rows = _resume.passing_over(line).rows
+            lines.append((number, rows[0] if rows else None))
+    return lines
+
+
+#: What a damaged dose that is skipped means, in its warning (`_Doses`).
+UNCOUNTED = ", so it is counted in no animal's water"
+
+
+class _Doses:
+    """**A session log's doses, read back** (`Kiosk._restore_water`, `_Earlier`): each charged,
+    and attributed where its `attributed` row is there, in a ledger of their own; the pump's commanded
+    mL by lab day; the rows they were read from, in order (`rows`); who earned each and any drinker
+    bound as it was given (`owed`); and each dose's mL, count and lab day (`info`).
+
+    **A damaged dose is skipped and never counted** (the final review, M1): a `charged` row whose
+    figures cannot be read, and an `attributed` row of a dose with no `charged` row that can be, each
+    said in `skipped` by its line. The first row of each kind for a dose stands, as `wlx serve`'s
+    listing reads them (`listing._Session`)."""
+
+    __slots__ = ("ledger", "commanded", "raised", "rows", "owed", "info", "last", "skipped",
+                 "passed_over")
+
+    def __init__(self, lines: list[tuple[int, dict | None]]) -> None:
+        self.ledger = _welfare.Ledger()
+        self.commanded: dict[str, float] = {}
+        self.raised: set[int] = set()
+        self.rows: list[dict] = []
+        self.owed: dict[int, tuple[tuple | None, tuple | None]] = {}
+        self.info: dict[int, tuple[float, float, str]] = {}
+        #: The largest dose number any row of the log names, a damaged dose's too: never given again.
+        self.last = 0
+        self.skipped: list[str] = []
+        #: The `attributed` rows skipped, by identity, which the page must not list either.
+        self.passed_over: set[int] = set()
+        answered: set[int] = set()
+        unread: list[int] = []
+        for number, row in lines:
+            if row is None:
+                unread.append(number)
+                continue
+            kind = row.get("kind")
+            if kind not in ("charged", "attributed", "manual_reward"):
+                continue
+            dose = row.get("dose")
+            if not _whole(dose):
+                if kind != "manual_reward":
+                    self.skipped.append(f"line {number} names no dose that can be read{UNCOUNTED}")
+                    self.passed_over.add(id(row))
+                continue
+            self.last = max(self.last, dose)
+            if kind == "charged" and dose not in self.info:
+                try:
+                    self._charged(dose, row)
+                except (KeyError, TypeError, ValueError, _welfare.Exceeded):
+                    self.skipped.append(f"dose {dose}: line {number}, where it was charged, "
+                                        f"cannot be read{UNCOUNTED}")
+            elif kind == "attributed" and dose not in answered:
+                if dose not in self.info:
+                    if not any(said.startswith(f"dose {dose}:") for said in self.skipped):
+                        damaged = "" if not unread else (
+                            f" (line{'' if len(unread) == 1 else 's'} "
+                            f"{', '.join(map(str, unread[-5:]))} before it cannot be read)")
+                        self.skipped.append(f"dose {dose}: line {number} says who drank it, and no "
+                                            f"line that can be read says it was charged{damaged}"
+                                            f"{UNCOUNTED}")
+                    self.passed_over.add(id(row))
+                    continue
+                try:
+                    self.ledger.attributed(_welfare.Attribution(
+                        dose, row["earned_by"], row["received_by"], row["basis"],
+                        row["identity_source"], _actor_read(row["asserted_by"])))
+                except (KeyError, TypeError, ValueError, _welfare.Exceeded):
+                    self.skipped.append(f"dose {dose}: line {number}, who drank it, cannot be read, "
+                                        f"so it is credited as if nobody had been seen")
+                    self.passed_over.add(id(row))
+                    continue
+                answered.add(dose)
+                self.rows.append(row)
+
+    def _charged(self, dose: int, row: dict) -> None:
+        earner = None if row["earned_by"] is None else (
+            row["earned_by"], row["source"], _actor_read(row["asserted_by"]))
+        drinker = row.get("drinker")
+        if drinker is not None:
+            drinker = (drinker["animal"], drinker["source"], _actor_read(drinker["by"]))
+        ml, doses = row["ml"], row["doses"]
+        # Its lab day, as its row says it; a row written before the plan's Task 15 says none.
+        day = row.get("lab_day") or lab_day(row["at"])
+        date.fromisoformat(day)
+        self.ledger.charged(dose, row["earned_by"], ml, row["at"], doses=doses)
+        if row.get("pump_raised") is True:
+            # Never received water (the PI, 2026-12-11, asked in the UI: "Don't count it").
+            self.ledger.pump_raised(dose)
+            self.raised.add(dose)
+        self.commanded[day] = self.commanded.get(day, 0.0) + ml
+        self.info[dose] = (ml, _dose_count(doses), day)
+        self.owed[dose] = (earner, drinker)
+        self.rows.append(row)
 
 
 def _number(value: object) -> bool:
@@ -1292,6 +1402,145 @@ class _Tally:
             day[1] += 1
 
 
+#: **How much of the end of an earlier session's log is read to find whether it closed before today**
+#: (`_closed_before`), in bytes: far more than one `closed` row. An engineering default, unmeasured.
+_LAST_LINE_BYTES = 1 << 16
+
+
+class _Earlier:
+    """**What this host's earlier kiosk sessions gave on lab day `day`** (the final review, I2; the PI's
+    page shows water and trials *today*, whichever session gave them): each animal's water
+    (`figures`, its `welfare.DayFigures`) and its trials and those correct (`trials`), the pump's
+    commanded mL, and the `attributed` rows the page lists, each with its session. **Read once, as a
+    kiosk opens or resumes** (`Kiosk._read_earlier`), from the sessions' own logs by the rules the
+    kiosk's own is read by (`_Doses`, `_Tally`), never in a trial's frames. For the page alone: what
+    a lane stops at counts its own session, as before.
+
+    **A session that cannot be read is never taken as nothing**: one whose log cannot be read is in
+    `unread`, and one that lacks some of it -- a damaged line, a dose never answered for, an animal's
+    trials -- in `short`, and `said` is the sentence the page puts beside the figures."""
+
+    __slots__ = ("day", "figures", "trials", "commanded", "unattributed", "shared", "unread",
+                 "short")
+
+    def __init__(self, day: str) -> None:
+        self.day = day
+        self.figures: dict[str, _welfare.DayFigures] = {}
+        self.trials: dict[str, list[int]] = {}
+        self.commanded = 0.0
+        self.unattributed: list[tuple[dict, str]] = []
+        self.shared: list[tuple[dict, str]] = []
+        self.unread: list[str] = []
+        self.short: list[str] = []
+
+    def read(self, root: Path, session_id: str) -> None:
+        """Every kiosk session under `root` but `session_id` that may hold something of the day: none
+        that closed before it, and no demo's."""
+        try:
+            folders = sorted(folder for folder in Path(root).iterdir() if folder.is_dir())
+        except FileNotFoundError:
+            return
+        for folder in folders:
+            log = folder / KIOSK_DIRNAME / SESSION_LOG
+            if folder.name == session_id:
+                continue
+            try:
+                log.stat()
+            except (FileNotFoundError, NotADirectoryError):
+                continue  # no kiosk session's folder
+            except OSError:
+                pass  # it is there, and cannot be read: said below
+            try:
+                if not _closed_before(log, self.day):
+                    self._session(folder, _log_lines(log))
+            except Exception:  # noqa: BLE001 -- said beside the figures, never the open's end
+                if _may_be_of(folder.name, log, self.day):
+                    self.unread.append(folder.name)
+
+    def _session(self, folder: Path, lines: list[tuple[int, dict | None]]) -> None:
+        rows = [row for _, row in lines if row is not None]
+        opened = next((row for row in rows if row.get("kind") == "opened"), None)
+        if opened is None:
+            raise ValueError("it holds no opened row that can be read")
+        if opened.get("demo") is True:
+            return
+        day, doses = self.day, _Doses(lines)
+        short = bool(doses.skipped) or any(row is None for _, row in lines)
+        short = short or any(doses.info[dose][2] == day for dose in doses.ledger.pending())
+        self.commanded += doses.commanded.get(day, 0.0)
+        animals = {row.get("animal") for row in rows if row.get("kind") == LANE_ROW}
+        animals |= {path.parent.parent.name for path in folder.glob(f"*/{XCON_DIRNAME}/{TRIALS}")}
+        for row in doses.rows:
+            animals |= {row.get("earned_by"), row.get("received_by")}
+            if row["kind"] != "attributed" or doses.info[row["dose"]][2] != day:
+                continue
+            if row["basis"] == UNATTRIBUTED:
+                self.unattributed.append((row, folder.name))
+            elif row["earned_by"] not in (None, row["received_by"]):
+                self.shared.append((row, folder.name))
+        for animal in sorted(name for name in animals if isinstance(name, str) and is_id(name)
+                             and name != KIOSK_DIRNAME):
+            self.figures[animal] = _summed(self.figures.get(animal), doses.ledger.day(animal, day))
+            tally = _Tally(folder / animal / XCON_DIRNAME / TRIALS)
+            try:
+                held = _record.whole_lines(tally.path.parent, TRIALS, rows, animal)
+            except OSError:
+                short = True
+                continue
+            for line in held:
+                tally.count(line)
+            ran = self.trials.setdefault(animal, [0, 0])
+            for index, count in enumerate(tally.days.get(day, (0, 0))):
+                ran[index] += count
+        of_the_day = any(_number(row.get("at")) and lab_day(row["at"]) == day for row in rows)
+        if short and (of_the_day or _may_be_of(folder.name, folder / KIOSK_DIRNAME / SESSION_LOG,
+                                               day)):
+            self.short.append(folder.name)
+
+    def said(self) -> str:
+        """**What the page says beside today's figures** when they may be too low, or `""`."""
+        if not (self.unread or self.short):
+            return ""
+        named = sorted(self.unread + self.short)
+        which = "an earlier session" if len(named) == 1 else "earlier sessions"
+        return _link.cut(f"{which} today could not be read{' in full' if self.short else ''} "
+                         f"({', '.join(named)})", _link.NOTE_LIMIT)
+
+
+def _summed(one: _welfare.DayFigures | None, two: _welfare.DayFigures) -> _welfare.DayFigures:
+    """Two sessions' figures for one animal on one lab day, together; the floor is `two`'s."""
+    if one is None:
+        return two
+    return _welfare.DayFigures(
+        one.received_seen_ml + two.received_seen_ml,
+        one.received_credited_ml + two.received_credited_ml, one.earned_ml + two.earned_ml,
+        two.floor_ml, one.pump_raised_ml + two.pump_raised_ml)
+
+
+def _closed_before(log: Path, day: str) -> bool:
+    """**Whether a session closed on a lab day before `day`**, from its log's last line alone (nothing
+    is written after a `closed` row), so a host's old sessions are not read through at every open."""
+    with log.open("rb") as raw:
+        size = raw.seek(0, 2)
+        raw.seek(max(0, size - _LAST_LINE_BYTES))
+        last = raw.read().strip().rpartition(b"\n")[2]
+    rows = _resume.passing_over(last.decode("utf-8", errors="replace")).rows
+    if not rows or rows[0].get("kind") != "closed" or not _number(rows[0].get("at")):
+        return False
+    return lab_day(rows[0]["at"]) < day
+
+
+def _may_be_of(name: str, log: Path, day: str) -> bool:
+    """**Whether a session whose log cannot be read may hold something of `day`**: its number is of that
+    day, or its log was written that day or later. So an old damaged log is not said for ever."""
+    if name.startswith(day):
+        return True
+    try:
+        return lab_day(log.stat().st_mtime) >= day
+    except OSError:
+        return True
+
+
 class _Page:
     """**What the kiosk page was last built from** (`Kiosk.frame`): the frame, the log's count and
     wall instant it was built at, the files' read, the camera image and when it was taken, each
@@ -1463,9 +1712,11 @@ class Kiosk:
         self._assertions = 0 if changes is None else len(changes)
         if getattr(identity, "enrolling", False) is True:
             identity.enroll(False, KIOSK)
-        #: The unknown-face frames kept, their bytes, and whether their bound has been warned.
+        #: The unknown-face frames kept, their bytes, the last one's number, and whether their bound
+        #: has been warned. Counted on across a restart, from the session log (`_restore`).
         self._frames = 0
         self._frame_bytes = 0
+        self._last_face = 0
         self._frames_warned = False
         #: **The session's doses** (`welfare.Ledger`; the plan's Task 11, the PI's items 6, 8, 10 and
         #: 12): each charged before the pump runs, attributed once identity answers who drank it.
@@ -1484,6 +1735,11 @@ class Kiosk:
         #: row is written** (`_charged`, `_attributed_row`; the plan's Task 15), so the attribution
         #: carries them into every record that holds it.
         self._dose_info: dict[int, tuple[float, float, str]] = {}
+        #: **Who drank each dose, known and not yet in the session log** (`_attributed`,
+        #: `_flush_attributions`; the final review, I1), `(attribution, by, at)` in order, `at` the
+        #: instant it was known: a write that fails keeps each for the next boundary, as `_Charges`
+        #: keeps a `charged` row.
+        self._attributions_owed: list[tuple[_welfare.Attribution, Actor | None, float]] = []
         #: **The rows of each animal's `doses.jsonl` not yet written** (`_dose_row`, `_flush_doses`;
         #: the plan's Task 15), `(animal, kind, row)` in order, written at a boundary, never in a
         #: trial's frames; a write that fails keeps them for the next. Each animal's record by animal,
@@ -1506,6 +1762,9 @@ class Kiosk:
         #: figure for a day, when one is given (`reconcile`; read from nowhere yet, XC-384).
         self._commanded: dict[str, float] = {}
         self._delivered: dict[str, float] = {}
+        #: **What the day's earlier kiosk sessions on this host gave** (`_Earlier`; `_read_earlier`),
+        #: for the page's figures of today alone, or `None` before `open` or `resume` reads it.
+        self._earlier: _Earlier | None = None
         #: **The lab day the session log last said** (`open`'s `opened`, or a `lab_day` row), and the
         #: wall instant its next local midnight falls at (`_lab_day_boundary`), `None` before `open`.
         self._day: str | None = None
@@ -1526,6 +1785,10 @@ class Kiosk:
         #: break began (`_restore`, XC-646) -- rebuilt from its own record as its animal next arrives
         #: (`open_lane`), and the instant of the last restart.
         self._resumed: dict[str, tuple[str, int, float]] = {}
+        #: **Why each animal's lane that ran before a restart could not be rebuilt after it**, by animal
+        #: (`open_lane`; the final review, I3), read only while it has none: the animal can earn no water
+        #: here, so `/health` is `down`. Read back from the session log at the next restart.
+        self._unrebuilt: dict[str, str] = {}
         self._restarted_at: float | None = None
         #: **The fluid each animal earned in this session before a restart**, from the `charged` rows,
         #: a resumed lane's own fluid so far never below it (`_lane`).
@@ -1595,6 +1858,38 @@ class Kiosk:
         self._clock_row("open", opened=at)
         # The lab day it opened on, which its first `lab_day` row turns from (`_lab_day_boundary`).
         self._said_day(lab_day(at))
+        self._read_earlier()
+
+    def _read_earlier(self) -> None:
+        """**What today's earlier kiosk sessions gave, read once**, as the kiosk opens or resumes
+        (`_Earlier`; the final review, I2), so the page's *today* is the day's and not this session's.
+        A demo kiosk's folder holds demos alone, so it finds none."""
+        earlier = _Earlier(lab_day(self.wall()))
+        try:
+            earlier.read(self.root, self.session_id)
+        except Exception:  # noqa: BLE001 -- said beside the figures, never the open's end
+            earlier.unread.append("its folder")
+        self._earlier = earlier
+
+    def _today(self, animal: str, today: str) -> _welfare.DayFigures:
+        """**`animal`'s water on lab day `today` at this host's kiosk**, for the page: this session's
+        (`day_figures`) and, on the day they were read for, its earlier sessions' (`_Earlier`)."""
+        own, earlier = self.day_figures(animal, today), self._earlier
+        if earlier is None or earlier.day != today:
+            return own
+        return _summed(earlier.figures.get(animal), own)
+
+    def _no_water(self) -> str | None:
+        """**Why this kiosk can give no animal water**, for its page and `/health`: no pump calibration
+        (`uncalibrated`, without its aside on how a dose is measured); `None` while it has one."""
+        if self.calibration is not None:
+            return None
+        return _link.cut(self.uncalibrated.partition(": a kiosk reward is")[0], _link.NOTE_LIMIT)
+
+    def _earlier_said(self, today: str) -> str:
+        """What the page says beside today's figures where an earlier session of it could not be read."""
+        earlier = self._earlier
+        return "" if earlier is None or earlier.day != today else earlier.said()
 
     def lanes_from(self, parts: LaneParts) -> None:
         """**What this kiosk opens its lanes with**: its service's (`LaneParts`)."""
@@ -1630,6 +1925,17 @@ class Kiosk:
         self.log.row("calibration", at, record=record, ml_per_dose=calibration.ml_per_dose,
                      why=None, source=str(path))
 
+    def taken_back(self) -> None:
+        """**This kiosk's open undone, its folder removed** (`service.Service._not_opened_after_all`; the
+        final review, M2): `<sid>/kiosk/`, which `open` made new and nothing but this open has
+        written to, and `<sid>/` with it if nothing else is there. Raises the disk's `OSError`."""
+        shutil.rmtree(self.directory)
+        try:
+            self.directory.parent.rmdir()
+        except OSError:
+            pass  # something else is in it, and it holds no session log now
+        self.ended = True
+
     def words(self, frame_period: float) -> codelog.Timed:
         """**The kiosk's word log**: every lane strobes through this one `codelog.Timed` over the
         shared card (the plan's Call 1), sized as a session sizes its own, from the longest trial
@@ -1644,8 +1950,9 @@ class Kiosk:
         """**`animal`'s lane, opened from its bounds and its approved assignment** (the module
         docstring), its run started and parked at its first boundary, with a `lane_opened` row;
         or `None`, with a `lane_refused` row and one warning by name for each reason it is
-        refused. Its lane, if it has one already. Raises `RuntimeError` without its service's
-        parts (`lanes_from`)."""
+        refused. Its lane, if it has one already. **One that ran before a restart and cannot be
+        rebuilt** is kept in `_unrebuilt`, its row saying `rebuilding`, for `/health`. Raises
+        `RuntimeError` without its service's parts (`lanes_from`)."""
         if self.parts is None:
             raise RuntimeError(
                 f"kiosk session {self.session_id} has no lane parts: a kiosk opens lanes only "
@@ -1656,16 +1963,28 @@ class Kiosk:
             return lane
         if self.held is not None:
             return None
+        # **A lane the restart left running, or paused by a person** (the final review, I3): one that
+        # cannot be rebuilt leaves its animal without the water it was earning. Not while staff are
+        # ending the session, when no lane opens.
+        rebuilding = (self.ending is None and animal in self._resumed
+                      and self._resumed[animal][0] != STOPPED)
         try:
             lane, opened = self._lane(animal, at)
         except _NoLane as refused:
             why = str(refused)
+            if rebuilding:
+                self._unrebuilt[animal] = why
             if self._refused.get(animal) != why:
                 self._refused[animal] = why
-                self.log.row("lane_refused", at, animal=animal, why=why)
+                self.log.row("lane_refused", at, animal=animal, why=why,
+                             **({"rebuilding": True} if rebuilding else {}))
                 self.parts.warn(f"{animal} gets no lane and no trials in kiosk session "
                                 f"{self.session_id}: {why}. Its arrivals are logged")
             return None
+        except Exception as broken:
+            if rebuilding:
+                self._unrebuilt[animal] = _cause(broken)
+            raise
         self._refused.pop(animal, None)
         self._gate_refused.pop(animal, None)
         self._resumed.pop(animal, None)
@@ -2178,11 +2497,13 @@ class Kiosk:
         # re-review 2, M1): the next is this boundary's own.
         self.lane_fault = None
         # A trial's `charged` and `numbered` rows that a failed write left kept (`_Charges.flush`,
-        # `_flush_numbered`), the `lane_row` rows a lane's refused record left, and each animal's
+        # `_flush_numbered`), who drank each dose where that was not written
+        # (`_flush_attributions`), the `lane_row` rows a lane's refused record left, and each animal's
         # dose rows (`_flush_doses`), written first: the session log's raising, an animal's own
         # record's warned and passed (the PI, 2026-12-09). Then each lane file that owes rows is
         # given them if it takes them now (`_catch_up`; the plan's Task 15b).
         self._charges.flush(self)
+        self._flush_attributions()
         self._flush_numbered()
         self._flush_doses()
         self._catch_up()
@@ -2477,16 +2798,41 @@ class Kiosk:
                 self._warn(f"kiosk session {self.session_id} keeps no more unknown-face frames: "
                            f"{why}; unknown faces are still logged, without a frame")
         else:
-            self._frames += 1
-            self._frame_bytes += len(frame)
-            folder = self.directory / FACES
-            folder.mkdir(exist_ok=True)
-            name = f"face-{self._frames:04d}.{'pgm' if frame.startswith(b'P5') else 'bin'}"
-            with (folder / name).open("xb") as handle:
-                handle.write(frame)
-            kept = f"{FACES}/{name}"
+            try:
+                kept = self._kept_face(frame)
+            except OSError as failed:
+                why = f"its frame could not be written ({_cause(failed)})"
+            else:
+                self._frames += 1
+                self._frame_bytes += len(frame)
         self.log.row("unknown_face", at, frame=kept, bytes=None if frame is None else len(frame),
                      why=why)
+
+    def _kept_face(self, frame: bytes) -> str:
+        """**A camera frame kept in `<sid>/kiosk/faces/`**, and its name there: numbered after the last,
+        and **never over one already there** (the final review, I4) -- one whose number is taken, by a
+        picture the session log does not hold, gets the next after every picture in the folder. A
+        frame half written is taken back. Raises the disk's `OSError`."""
+        folder = self.directory / FACES
+        folder.mkdir(exist_ok=True)
+        ending = "pgm" if frame.startswith(b"P5") else "bin"
+        for _ in range(2):
+            self._last_face += 1
+            path = folder / f"face-{self._last_face:04d}.{ending}"
+            try:
+                handle = path.open("xb")
+            except FileExistsError as taken:
+                held = taken
+                self._last_face = _last_face(folder)
+                continue
+            try:
+                with handle:
+                    handle.write(frame)
+            except OSError:
+                path.unlink(missing_ok=True)
+                raise
+            return f"{FACES}/{path.name}"
+        raise held
 
     def _warn(self, sentence: str) -> None:
         """A warning on the console, through its service (`LaneParts.warn`); a kiosk given no parts
@@ -3030,7 +3376,7 @@ class Kiosk:
             return None
         return (reading.animal, reading.source, reading.by)
 
-    def _attribute(self, final: bool = False, ask: bool = True) -> None:
+    def _attribute(self, final: bool = False, ask: bool = True, by: Actor | None = None) -> None:
         """**Who drank each dose still owed an attribution** (the design §5.5; the PI's items 6, 8 and
         10), asked at each boundary: the drinker bound when it was given (a staff assertion), else
         identity's answer (`identity.drank`) -- the animal seen at the spout, or nobody. An answer
@@ -3038,7 +3384,9 @@ class Kiosk:
         when the dose was given and so does not take it. Each answered dose is attributed once
         (`welfare.attribute`, `Ledger.attributed`): seen drinking, credited to its earner, or, for a
         manual reward nobody was seen drinking, unattributed, warned on the console for staff to
-        assign. **`final`** (the kiosk's end): every dose still unanswered is attributed as if
+        assign. **Its row is owed until it is written** (`_attributed`, `_flush_attributions`; the
+        final review, I1): a write that fails raises with every dose answered, none forgotten.
+        **`final`** (the kiosk's end): every dose still unanswered is attributed as if
         nobody was seen -- credited to its earner, or unattributed -- so none is left uncounted.
         **Not `ask`** (the plan's Task 16: identity refusing, the camera stopped): identity is not
         asked, and a dose its staff assertion did not bind waits; **identity that raises as it is
@@ -3059,16 +3407,57 @@ class Kiosk:
                         drinker = (answer.animal, answer.source, answer.by)
                 elif not final:
                     continue
-            attribution = _welfare.attribute(dose, earner, drinker)
-            ledger.attributed(attribution)
-            self._owed.pop(dose, None)
-            self._attributed_row(attribution, None)
-            if attribution.basis == UNATTRIBUTED:
-                self._warn(f"dose {dose}, a manual reward in kiosk session {self.session_id}, was "
-                           f"seen drunk by no animal: it is recorded unattributed, in no animal's "
-                           f"figures, for staff to assign"
-                           + (", and the pump raised on it, so it is not known to "
-                              "have been given" if dose in self._undelivered else ""))
+            self._attributed(_welfare.attribute(dose, earner, drinker), by)
+        self._flush_attributions()
+
+    def _attributed(self, attribution: _welfare.Attribution, by: Actor | None) -> None:
+        """**Who drank a dose, known**: in the ledger, so the page shows it now, and its row owed to the
+        session log from now until it is written (`_flush_attributions`; the final review, I1) --
+        `by` the restart when it was the restart that credited it. **A manual reward nobody was seen
+        drinking is warned here**, before any write, so a disk that refuses its row never costs staff
+        the warning."""
+        dose = attribution.dose
+        self.ledger.attributed(attribution)
+        self._owed.pop(dose, None)
+        self._attributions_owed.append((attribution, by, self.wall()))
+        if attribution.basis == UNATTRIBUTED:
+            self._warn(f"dose {dose}, a manual reward in kiosk session {self.session_id}, was "
+                       + ("charged before the restart and " if by == RESTART else "")
+                       + "seen drunk by no animal: it is recorded unattributed, in no animal's "
+                         "figures, for staff to assign"
+                       + (", and the pump raised on it, so it is not known to have been given"
+                          if dose in self._undelivered else ""))
+
+    def _flush_attributions(self) -> None:
+        """**Each `attributed` row owed, written once, in order** (`_attributed`), at a boundary, an End
+        or a stop, never in a trial's frames, and only after the `charged` rows (`_Charges.flush`), so
+        none is in the log before its dose's. A write that fails keeps it and the rest for the next,
+        and raises."""
+        owed = self._attributions_owed
+        while owed:
+            attribution, by, at = owed[0]
+            self._attributed_row(attribution, by, at)
+            owed.pop(0)
+            self._dose_info.pop(attribution.dose, None)
+
+    def unwritten(self) -> str:
+        """**What of the kiosk's water its session log does not hold yet**, in plain words for a
+        refused End (`service.Service._ended`; the final review, I1): the doses whose own rows are kept
+        (`_Charges`), and those whose drinkers are known and not written (`_attributions_owed`); `""`
+        when it holds them all."""
+        charges = self._charges
+        given = [slot[0] for slot in charges.slots[charges.written:charges.count]]
+        drank = [attribution.dose for attribution, _, _ in self._attributions_owed]
+        parts = []
+        if given:
+            parts.append(f"{_doses_named(given)} {'itself' if len(given) == 1 else 'themselves'}")
+        if drank:
+            parts.append(f"who drank {_doses_named(drank)}")
+        if not parts:
+            return ""
+        one = len(parts) == 1 and (bool(drank) or len(given) == 1)
+        return (f"{' and '.join(parts)} {'is' if one else 'are'} not yet written to its session "
+                f"log, and {'is' if one else 'are'} kept and written once it can be")
 
     def _charged(self, dose: int, binding: Binding | None, doses: float, ml: float,
                  at: float, drinker: tuple | None) -> None:
@@ -3105,11 +3494,13 @@ class Kiosk:
         if binding is not None:
             self._dose_row(binding.animal, "charged", {"at": at, "at_local": _local(at), **fields})
 
-    def _attributed_row(self, attribution: _welfare.Attribution, by: Actor | None) -> None:
+    def _attributed_row(self, attribution: _welfare.Attribution, by: Actor | None,
+                        at: float) -> None:
         """**Who drank a dose, in the session log** (the plan's Task 12): its attribution, and `by`,
-        the restart when it was the restart that credited it (`resume`), else nobody; with its mL,
-        its count of doses and the lab day it was charged on (`lab_day`), the day it counts toward
-        whenever it is attributed (the plan's Call 7).
+        the restart when it was the restart that credited it (`resume`), else nobody, at `at`, the
+        instant it was known (`_attributed`), however late the disk takes it; with its mL, its count
+        of doses and the lab day it was charged on (`lab_day`), the day it counts toward whenever it
+        is attributed (the plan's Call 7).
 
         **And in each animal's own record that holds it** (`doses.jsonl`; the design §5.5, "It goes
         in both records when they differ"; the plan's Task 15): its earner's, which shows it earned
@@ -3118,7 +3509,6 @@ class Kiosk:
         `_flush_doses`."""
         dose = attribution.dose
         ml, doses, day = self._dose_info.get(dose, (None, None, None))
-        at = self.wall()
         fields = {
             "dose": dose, "earned_by": attribution.earned_by,
             "received_by": attribution.received_by, "basis": attribution.basis,
@@ -3128,7 +3518,6 @@ class Kiosk:
             "by": None if by is None else _actor_map(by),
             "ml": ml, "doses": doses, "lab_day": day}
         self.log.row("attributed", at, **fields)
-        self._dose_info.pop(dose, None)
         row = {"at": at, "at_local": _local(at), **fields}
         for animal in dict.fromkeys((attribution.earned_by, attribution.received_by)):
             if animal is not None:
@@ -3220,13 +3609,15 @@ class Kiosk:
         except OSError:
             pass
 
-    def _mend_doses(self, rows: list[dict], charges: dict[int, dict]) -> None:
+    def _mend_doses(self, rows: list[dict]) -> None:
         """**Each animal's `doses.jsonl` made whole from the session log, at a restart** (the plan's
         Task 15): a row the stopped process kept and never wrote -- a write that failed, then the
         stop -- or left half written, kept again for `_flush_doses` in the session log's order, so
         each animal's record holds every dose of its own that the session log holds. A row there
         already is never written twice. An `attributed` row written before the plan's Task 15 takes
-        its mL, doses and lab day from its dose's `charged` row."""
+        its mL, doses and lab day from its dose's `charged` row. `rows` are the doses' alone, a
+        damaged one left out (`_Doses.rows`)."""
+        charges = {row["dose"]: row for row in rows if row["kind"] == "charged"}
         expected: list[tuple[str, str, dict]] = []
         for row in rows:
             kind = row.get("kind")
@@ -3524,6 +3915,9 @@ class Kiosk:
                 unwritten = unwritten or error
         try:
             self._charges.flush(self)
+            # Who drank each dose where it is known and not written: a restart, which cannot know
+            # it, would credit the earner (`_flush_attributions`; the final review, I1).
+            self._flush_attributions()
         except OSError as error:
             unwritten = unwritten or error
         if self._faulting.pump_raised is not None:
@@ -3611,7 +4005,11 @@ class Kiosk:
         takes no boundary, opens no lane and gives no reward, and its End closes it: its doses are
         still credited, so its End leaves none uncounted."""
         directory = Path(root) / session_id / KIOSK_DIRNAME
-        rows, torn = _log_rows(directory / SESSION_LOG)
+        try:
+            lines = _log_lines(directory / SESSION_LOG)
+        except (OSError, ValueError):
+            lines = []  # It holds no `opened` row that can be read, so it is held, below.
+        rows = [row for _, row in lines if row is not None]
         opened = next((row for row in rows if row.get("kind") == "opened"), None)
         group, settings, unread = None, Settings(), None
         try:
@@ -3627,15 +4025,54 @@ class Kiosk:
         kiosk.parts = parts
         kiosk.session_kind = None if opened is None else opened.get("session_kind")
         kiosk.held = "; ".join(why for why in (unread, held) if why is not None) or None
-        # The page's memory of the log, from every row it holds (`_LogMemory`), before the restart
-        # writes its own.
+        # **Its doses, before anything is written** (the final review, I1): a restart the disk then
+        # refuses still holds every one, so its End leaves none uncounted.
+        doses = kiosk._restore_water(lines)
+        # The page's memory of the log, from every row it holds but a damaged dose's (`_LogMemory`),
+        # before the restart writes its own.
         for row in rows:
-            kiosk.log.memory.taken(row)
-        kiosk._restore(rows, torn, resumed_code)
+            if id(row) not in doses.passed_over:
+                kiosk.log.memory.taken(row)
+        kiosk._read_earlier()
+        try:
+            kiosk._restore(rows, [number for number, row in lines if row is None], resumed_code)
+        except Exception as broken:  # noqa: BLE001 -- held and said, never the service's end
+            # **Its folder could not be written, or its record read** (the service's own words for a
+            # resume that raises): held with its doses, and its End closes it once it can be written.
+            kiosk.held = "; ".join(why for why in (
+                kiosk.held, f"it could not be resumed from its folder ({_cause(broken)})")
+                if why is not None)
+            kiosk._warn(f"kiosk session {session_id} was open when wlx taskd stopped, and it "
+                        f"restarted held, not resumed: {kiosk.held}. End it to close it")
         return kiosk
 
-    def _restore(self, rows: list[dict], torn: int, resumed_code: int | None) -> None:
-        """`resume`'s reading and writing, in its order."""
+    def _restore_water(self, lines: list[tuple[int, dict | None]]) -> _Doses:
+        """**`resume`'s doses, read from the session log** (`_Doses`), nothing written: the ledger, what
+        each animal earned, the day's commanded water, the dose counter above every number the log
+        holds, what each dose still owed an answer is credited by, and the rows each animal's
+        `doses.jsonl` lacks, kept for the next flush (`_mend_doses`). **A damaged dose is warned about
+        by its line** (the final review, M1), and the kiosk goes on without it."""
+        doses = _Doses(lines)
+        self.ledger, self._undelivered = doses.ledger, doses.raised
+        self._commanded, self._dose_info = doses.commanded, doses.info
+        self._charges.last = self._issued_doses = doses.last
+        for row in doses.rows:
+            if row["kind"] == "charged" and row["earned_by"] is not None:
+                earned = self._earned_before.get(row["earned_by"], 0.0)
+                self._earned_before[row["earned_by"]] = earned + row["ml"]
+        pending = set(self.ledger.pending())
+        self._owed = {dose: owed for dose, owed in doses.owed.items() if dose in pending}
+        for dose in [dose for dose in self._dose_info if dose not in pending]:
+            del self._dose_info[dose]
+        for said in doses.skipped:
+            self._warn(f"A dose in kiosk session {self.session_id}'s session log is damaged: "
+                       f"{said}. The log is {self.log.path}")
+        self._mend_doses(doses.rows)
+        return doses
+
+    def _restore(self, rows: list[dict], torn: list[int], resumed_code: int | None) -> None:
+        """The rest of `resume`'s reading and its writing, in its order; `torn`, the numbers of the
+        log's lines that are no rows."""
         at = self._restarted_at = self.wall()
         self._recalibrate(rows)
         # The trial counter, above every number any lane took (the design §5.7: unique across the
@@ -3658,8 +4095,6 @@ class Kiosk:
         # The last number a stopped process can have taken: a gap counts the trials before it from
         # the records (`_before_restart`), and those after it as this process runs them.
         self._restart_issued = self._issued
-        charges: dict[int, dict] = {}
-        attributions: list[dict] = []
         # Each lane by animal: its state, the restarts its break holds, and when that break began --
         # the last instant the process stopped by the first of them wrote (`_gap`). **Counted from
         # the animal's last trial, never from its lane's last opening** (XC-646): a lane rebuilt
@@ -3688,16 +4123,15 @@ class Kiosk:
             when = row.get("at")
             if isinstance(when, (int, float)) and not isinstance(when, bool) and math.isfinite(when):
                 last_at = float(when)
-            if kind == "charged":
-                charges[row["dose"]] = row
-            elif kind == "attributed":
-                attributions.append(row)
-            elif kind == "numbered" and row.get("level") in self._wired:
+            if kind == "numbered" and row.get("level") in self._wired:
                 wire = row.get("wire")
                 if isinstance(wire, int) and not isinstance(wire, bool):
                     self._wired[row["level"]] = max(self._wired[row["level"]], wire)
             elif kind == "lane_opened":
                 lanes.setdefault(animal, [RUNNING, 0, None])[0] = row.get("state", RUNNING)
+                self._unrebuilt.pop(animal, None)
+            elif kind == "lane_refused" and row.get("rebuilding") is True and animal in lanes:
+                self._unrebuilt[animal] = str(row.get("why") or "")
             elif kind in ("lane_paused", "lane_resumed", "lane_stopped") and animal in lanes:
                 lanes[animal][0] = {"lane_paused": PAUSED, "lane_resumed": RUNNING,
                                     "lane_stopped": STOPPED}[kind]
@@ -3711,7 +4145,11 @@ class Kiosk:
                 # **A pause the stopped process left open** (the plan's Task 16) stays open: the
                 # first boundary reads its source again and clears it, or keeps it, one row each.
                 if kind == "fault" and isinstance(row.get("why"), str):
-                    # The last row of an open pause is what it says (`_sense`).
+                    # The last row of an open pause is what it says, and the first when it began
+                    # (`_sense`; the final review, M4): `paused_since` outlives a restart.
+                    if row["source"] not in self._paused:
+                        self._fault_entries[row["source"]] = {"at": row.get("at")}
+                    self._fault_entries[row["source"]]["why"] = row["why"]
                     self._paused[row["source"]] = row["why"]
                     retry = row.get("retry_at")
                     if row["source"] == PUMP and isinstance(retry, (int, float)) \
@@ -3720,33 +4158,10 @@ class Kiosk:
                         self._pump_retry_at = float(retry)
                 else:
                     self._paused.pop(row["source"], None)
+                    self._fault_entries.pop(row["source"], None)
                     if row["source"] == PUMP:
                         self._pump_retry_at = None
-        ledger = self.ledger
-        for dose in sorted(charges):
-            row = charges[dose]
-            ledger.charged(dose, row["earned_by"], row["ml"], row["at"], doses=row["doses"])
-            if row.get("pump_raised") is True:
-                # Never received water (the PI, 2026-12-11, asked in the UI: "Don't count it").
-                ledger.pump_raised(dose)
-                self._undelivered.add(dose)
-            if row["earned_by"] is not None:
-                earned = self._earned_before.get(row["earned_by"], 0.0)
-                self._earned_before[row["earned_by"]] = earned + row["ml"]
-            self._issued_doses = max(self._issued_doses, dose)
-            # Its lab day's commanded total (`reconciliation`), and what its attribution carries.
-            day = row.get("lab_day") or lab_day(row["at"])
-            self._commanded[day] = self._commanded.get(day, 0.0) + row["ml"]
-            self._dose_info[dose] = (row["ml"], _dose_count(row["doses"]), day)
-        self._charges.last = self._issued_doses
-        for row in attributions:
-            ledger.attributed(_welfare.Attribution(
-                row["dose"], row["earned_by"], row["received_by"], row["basis"],
-                row["identity_source"], _actor_read(row["asserted_by"])))
-            self._dose_info.pop(row["dose"], None)
-        # **Each animal's `doses.jsonl` made whole** (`_mend_doses`) before the restart adds to it,
-        # and the lab day the log last said, which the next `lab_day` row turns from.
-        self._mend_doses(rows, charges)
+        # The lab day the log last said, which the next `lab_day` row turns from.
         if said_day is not None:
             self._said_day(said_day)
         # **A lane whose run an End ended stays stopped** (the reviewer, 2026-12-07): the End was
@@ -3761,6 +4176,11 @@ class Kiosk:
         # that number, and no number is strobed twice.
         for level in self._wired:
             self._wired[level] += 1
+        # **The unknown-face frames kept, counted on** (the final review, I4): how many and their bytes,
+        # from the rows that say so, and the last one's number, from the folder.
+        memory = self.log.memory
+        self._frames, self._frame_bytes = memory.frames, memory.frame_bytes
+        self._last_face = _last_face(self.directory / FACES)
         self._restarts_here = 1 + sum(1 for row in rows if row.get("kind") == "restarted")
         self.paused_for = next(iter(self._paused.values()), None)
         if self._pump_retry_at is not None:
@@ -3770,7 +4190,7 @@ class Kiosk:
         stopped_at = at if last_at is None else last_at
         self._resumed = {animal: (state, restarts + 1, stopped_at if began is None else began)
                          for animal, (state, restarts, began) in lanes.items()}
-        self.log.row("restarted", at, by=_actor_map(RESTART), held=self.held, torn=torn,
+        self.log.row("restarted", at, by=_actor_map(RESTART), held=self.held, torn=len(torn),
                      issued=self._issued, doses=self._issued_doses,
                      lanes={animal: state for animal, (state, _, _) in sorted(self._resumed.items())})
         # **This process's number in the kiosk's lab-time logs** (`_lab_time`; lab-time spec §3.2):
@@ -3778,22 +4198,16 @@ class Kiosk:
         self._process, skipped = hostclock.next_process(self.directory)
         self._clock_row("open", opened=at)
         self._end_assertion(asserted, at)
-        for dose in ledger.pending():
-            row = charges[dose]
-            earner = None if row["earned_by"] is None else (
-                row["earned_by"], row["source"], _actor_read(row["asserted_by"]))
-            drinker = row.get("drinker")
-            if drinker is not None:
-                drinker = (drinker["animal"], drinker["source"], _actor_read(drinker["by"]))
-            attribution = _welfare.attribute(dose, earner, drinker)
-            ledger.attributed(attribution)
-            self._attributed_row(attribution, RESTART)
-            if attribution.basis == UNATTRIBUTED:
-                self._warn(f"dose {dose}, a manual reward in kiosk session {self.session_id}, was "
-                           f"charged before the restart and seen drunk by no animal: it is recorded "
-                           f"unattributed, in no animal's figures, for staff to assign"
-                           + (", and the pump raised on it, so it is not known to have been "
-                              "given" if dose in self._undelivered else ""))
+        # **Every dose still owed an answer, credited now** -- to the drinker a staff assertion bound as
+        # it was given, else to its earner -- identity not asked: it saw nothing of them.
+        try:
+            self._attribute(final=True, ask=False, by=RESTART)
+        except OSError as failed:
+            # Kept, and tried first at the next boundary, which starts no trial until it can be
+            # written (`_flush_attributions`).
+            self._warn(f"kiosk session {self.session_id} restarted, and who drank its last doses "
+                       f"could not be written to its session log ({_cause(failed)}): it is kept, and "
+                       f"no trial starts until it is written")
         # Each animal's dose rows, the mended and the restart's own, written now (`_flush_doses`).
         self._flush_doses()
         if self.held is not None:
@@ -3808,7 +4222,11 @@ class Kiosk:
             except Exception as broken:  # noqa: BLE001 -- said, never the restart's end
                 said.append(f"its resumption's event code was not strobed ({_cause(broken)})")
         if torn:
-            said.append(f"{torn} line(s) of its session log could not be read and were passed over")
+            lines = (f"line {torn[0]}" if len(torn) == 1 else
+                     f"{len(torn)} lines ({', '.join(map(str, torn[:10]))}"
+                     f"{', and more' if len(torn) > 10 else ''})")
+            said.append(f"{lines} of its session log could not be read and "
+                        f"{'was' if len(torn) == 1 else 'were'} passed over")
         said += skipped
         if self._paused:
             # **A restart into an open pause says so first** (the Task 16 review, I2): what it is
@@ -3894,9 +4312,10 @@ class Kiosk:
             raise RuntimeError(f"kiosk session {self.session_id} has already ended")
         # Pending from here until `closed` is written: no lane opens meanwhile (`_lane`).
         self.ending = by
-        # A trial's `charged` and `numbered` rows a failed write left kept, written before the close
-        # (`_Charges`, `_flush_numbered`).
+        # A trial's `charged` and `numbered` rows, and who drank each dose, that a failed write left
+        # kept, written before the close (`_Charges`, `_flush_attributions`, `_flush_numbered`).
         self._charges.flush(self)
+        self._flush_attributions()
         self._flush_numbered()
         # **Each lane's run still parked ends with the session, saying so** (`Session.close_run`;
         # the Task 12 re-review 2, I4): never left to the collector, which writes it no end row.
@@ -4012,6 +4431,14 @@ class Kiosk:
             row = self._lane_row(animal, today, here)
             trials_today += row.trials
             lanes.append(row)
+        # The day's earlier sessions at this kiosk (`_Earlier`): their water, their doses to list, and
+        # the trials of an animal this session has no row for.
+        earlier = self._earlier
+        if earlier is None or earlier.day != today:
+            earlier = _Earlier(today)
+        named = {row.animal for row in lanes}
+        trials_today += sum(count for animal, (count, _) in earlier.trials.items()
+                            if animal not in named)
         opened = memory.opened or {}
         group = self.group
         paused_source = next(iter(self._paused), None)
@@ -4045,15 +4472,15 @@ class Kiosk:
                          if event is not None),
             # Today's alone, as the page heads them (the Task 18 review, M4): each by the lab day its
             # dose was charged on.
-            unattributed=tuple(_dose_event(row) for row in reversed(memory.unattributed)
-                               if row.get("lab_day") == today),
-            shared=tuple(_dose_event(row) for row in reversed(memory.shared)
-                         if row.get("lab_day") == today),
+            unattributed=_dose_events(memory.unattributed, earlier.unattributed, today),
+            shared=_dose_events(memory.shared, earlier.shared, today),
             behind=self._behind(),
             warnings=(*self._own_warnings(now), *page.warnings)[:_link.KIOSK_LIST_LIMIT],
             assignments=page.assignments,
             trials_today=trials_today,
-            water_today_ml=self._commanded.get(today, 0.0),
+            water_today_ml=self._commanded.get(today, 0.0) + earlier.commanded,
+            earlier_unread=self._earlier_said(today),
+            uncalibrated=self._no_water(),
             restarted_at=memory.restarted_at,
             pauses=memory.pauses,
             log_refused=self.log.refused,
@@ -4062,9 +4489,10 @@ class Kiosk:
         )
 
     def _lane_row(self, animal: str, today: str, here: str | None) -> _link.LaneRow:
-        """`animal`'s row: its water from the ledger, its trials today from its own trial lines, its
-        run's task and stage from its lane's last frame, its state and who set it."""
-        figures = self.day_figures(animal, today)
+        """`animal`'s row: its water today from the ledger and the day's earlier sessions (`_today`), its
+        trials today from its own trial lines and theirs, its run's task and stage from its lane's
+        last frame, its state and who set it."""
+        figures = self._today(animal, today)
         tally = self._page.tallies.get(animal)
         if tally is None:
             tally = self._page.tallies[animal] = _Tally(
@@ -4077,6 +4505,10 @@ class Kiosk:
             owed.count(line)
         more = owed.days.get(today, (0, 0))
         trials, correct = trials + more[0], correct + more[1]
+        earlier = self._earlier
+        if earlier is not None and earlier.day == today:
+            ran, right = earlier.trials.get(animal, (0, 0))
+            trials, correct = trials + ran, correct + right
         lane = self.lanes.get(animal)
         task = stage = nickname = None
         state, said, faulted = self._lane_state(animal)
@@ -4103,14 +4535,22 @@ class Kiosk:
 
     def _lane_state(self, animal: str) -> tuple[str, str, bool]:
         """**`animal`'s lane as it is now** (`_lane_row`, `kept_frame`): its state, who paused or
-        stopped it or why it has none, and whether a fault stopped it."""
+        stopped it or why it has none, and whether a fault stopped it or a restart could not rebuild
+        it (`_unrebuilt`; the final review, I3), which `/health` answers `down` for, whether or not
+        the restart was acknowledged."""
         lane = self.lanes.get(animal)
-        if lane is None:
-            return "no_lane", self._refused.get(animal) or (
-                "not at the kiosk yet this session" if animal not in self.log.memory.last_seen
-                else "no lane"), False
-        state, said, faulted = lane.state, "", False
         last = self.log.memory.said.get(animal)
+        if lane is None:
+            unrebuilt = self._unrebuilt.get(animal)
+            if unrebuilt is not None:
+                return "no_lane", unrebuilt, True
+            resumed = self._resumed.get(animal)
+            if resumed is None or resumed[0] != STOPPED or last is None or not last[4]:
+                return "no_lane", self._refused.get(animal) or (
+                    "not at the kiosk yet this session" if animal not in self.log.memory.last_seen
+                    else "no lane"), False
+        # A lane a fault stopped before a restart is stopped still, its animal back or not.
+        state, said, faulted = STOPPED if lane is None else lane.state, "", False
         if state != RUNNING and last is not None:
             kind, by, at, why, faulted = last
             said = why if kind == "lane_stopped" and why else (
@@ -4311,7 +4751,9 @@ class Kiosk:
         paused_source = next(iter(self._paused), None)
         entry = None if paused_source is None else self._fault_entries.get(paused_source)
         return dict(
-            lab_day=lab_day(now), paused_for=self.paused_for, paused_source=paused_source,
+            lab_day=lab_day(now), earlier_unread=self._earlier_said(lab_day(now)),
+            uncalibrated=self._no_water(),
+            paused_for=self.paused_for, paused_source=paused_source,
             paused_since=None if entry is None else entry.get("at"),
             resume_at=self._pump_retry_at if paused_source == PUMP else None, held=self.held,
             restarted_at=memory.restarted_at, pauses=memory.pauses, last_pause=memory.last_pause,
@@ -4325,7 +4767,7 @@ class Kiosk:
         where that raises too, its last row with its lane's state and fault now (`_lane_state`):
         a pause, a hold, an unwritable log or a lane a fault stopped after the page broke is
         `down`, never the `ok` of the last page built. **A row built that way takes its water from
-        the ledger** (`day_figures`); where that raises too, its `said` tells staff its figures are
+        the ledger** (`_today`); where that raises too, its `said` tells staff its figures are
         not today's (the re-review, n1): the last page's, or, for an animal it did not name, none."""
         base = self._page.frame or self.bare_frame()
         today = lab_day(self.wall())
@@ -4345,7 +4787,7 @@ class Kiosk:
                 earned_ml=0.0, floor_ml=None, trials=0, percent_correct=None, task=None,
                 stage=None, state=state, last_seen=self.log.memory.last_seen.get(animal))
             try:
-                figures = self.day_figures(animal, today)
+                figures = self._today(animal, today)
                 row = dataclasses.replace(
                     row, received_seen_ml=figures.received_seen_ml,
                     received_credited_ml=figures.received_credited_ml,
@@ -4431,6 +4873,12 @@ def _moved(name: str, was: object, now: object) -> str:
     return f"{name} {_value_words(was)} → {'—' if now is None else _value_words(now)}"
 
 
+def _last_face(folder: Path) -> int:
+    """The largest number of a picture in an unknown-face folder, or 0."""
+    numbers = [path.stem.rpartition("-")[2] for path in folder.glob("face-*")]
+    return max((int(number) for number in numbers if number.isdecimal()), default=0)
+
+
 def _face_row(row: dict) -> _link.FaceRow:
     """A row of the faces list from an `unknown_face` or `swap` row of the session log."""
     if row.get("kind") == "swap":
@@ -4440,8 +4888,18 @@ def _face_row(row: dict) -> _link.FaceRow:
                          row.get("frame"), _link.cut(str(row.get("why") or ""), _link.NOTE_LIMIT))
 
 
-def _dose_event(row: dict) -> _link.KioskEvent:
-    """An `attributed` row as a line of the unattributed or the drunk-by-another list."""
+def _dose_events(own, earlier: list[tuple[dict, str]], today: str) -> tuple:
+    """**Today's lines of the unattributed or the drunk-by-another list**, newest first: this session's
+    rows, then the day's earlier sessions', each naming its session, whose doses have their own
+    numbers; at most `link.KIOSK_LIST_LIMIT`."""
+    lines = [_dose_event(row) for row in reversed(own) if row.get("lab_day") == today]
+    lines += [_dose_event(row, session) for row, session in reversed(earlier)]
+    return tuple(lines[:_link.KIOSK_LIST_LIMIT])
+
+
+def _dose_event(row: dict, session: str | None = None) -> _link.KioskEvent:
+    """An `attributed` row as a line of the unattributed or the drunk-by-another list; `session`, the
+    earlier session it is from."""
     ml, doses = row.get("ml"), row.get("doses")
     amount = ("" if doses is None else f"{_value_words(doses)} doses") + (
         "" if ml is None else f" · {ml:.2f} mL")
@@ -4454,6 +4912,8 @@ def _dose_event(row: dict) -> _link.KioskEvent:
     else:
         said = (f"{earned} earned dose {row.get('dose')} ({amount.strip(' ·')}); {received} was "
                 f"seen drinking it")
+    if session is not None:
+        said += f" · earlier today, in session {session}"
     return _link.KioskEvent(float(row.get("at") or 0.0), "dose", "warn",
                             _link.cut(said, _link.NOTE_LIMIT))
 
@@ -4544,15 +5004,11 @@ def _event_words(row: dict) -> _link.KioskEvent | None:
     return _link.KioskEvent(at, _link.cut(str(word), _link.TEXT_LIMIT), tone,
                             _link.cut(said, _link.NOTE_LIMIT))
 
-def received(drank: _identity.Drank) -> tuple[str | None, str]:
-    """**Who received a dose, as identity answered for it** (the PI's item 6 as he changed it,
-    2026-12-06; the design §5.5): the animal seen drinking it, `SEEN_DRINKING`, a camera's or a staff
-    member's (its `source` says which); or nobody, `UNATTRIBUTED`, when none was seen or several
-    could not be told apart -- `received_by` empty, for the staff view to list. A manual reward is
-    charged to whoever this names, never to an animal it was addressed to."""
-    if drank.animal is None:
-        return None, UNATTRIBUTED
-    return drank.animal, SEEN_DRINKING
+def _doses_named(doses: list[int]) -> str:
+    """Doses by number, in words: `dose 3`, `doses 1 and 2`, `doses 1, 2 and 5`."""
+    if len(doses) == 1:
+        return f"dose {doses[0]}"
+    return f"doses {', '.join(map(str, doses[:-1]))} and {doses[-1]}"
 
 
 def _days_entered(began: float, ended: float) -> list[str]:
@@ -4800,4 +5256,4 @@ __all__ = ["Binding", "CALIBRATION_FIELDS", "DOSES", "DOSE_CALIBRATION", "DoseCa
            "NO_WORLD", "PAUSED", "RESTART",
            "REVOLUTIONS", "RUNNING", "SEEN_DRINKING", "SESSION_LOG", "STOPPED", "SessionLog",
            "Settings", "UNATTRIBUTED", "UNCALIBRATED", "Unbound", "Uncalibrated", "Watch", "bind",
-           "lab_day", "open_kiosks", "read_dose_calibration", "received"]
+           "lab_day", "open_kiosks", "read_dose_calibration"]

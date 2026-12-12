@@ -10600,7 +10600,9 @@ html[data-theme="light"] .lane .seen.now { color: #0A6E6B; }
 .lane .by:empty { display: none; }
 .lane .acts { gap: 4px; margin-top: 2px; }
 .lane .task .mono { font-size: 12.5px; overflow-wrap: anywhere; }
-.lane .behind { font-size: 12px; color: var(--warn); font-weight: 600; overflow-wrap: anywhere; }
+.lane .behind, .lane .earlier { font-size: 12px; color: var(--warn); font-weight: 600; overflow-wrap: anywhere; }
+/* On the light row of the animal at the kiosk the warn color is under 4.5:1 (4.48), so the ink. */
+html[data-theme="light"] .lane.here .behind, html[data-theme="light"] .lane.here .earlier { color: var(--ink); }
 .stg { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 .lane .trials .n { font-size: 17px; font-weight: 600; line-height: 1.15; }
 .water { display: grid; gap: 4px; width: 100%; min-width: 0; }
@@ -10887,7 +10889,7 @@ def _kiosk_top(frame: Idle, k, view: View) -> str:
         <span class="bn"><span class="k">kiosk</span><b>{_e(k.session_id)}</b></span>
         <span class="bn"><span class="k">lanes</span><b>{running}</b> <span class="u">running ·</span> <b>{held}</b> <span class="u">paused</span></span>
         <span class="bn"><span class="k">trials today</span><b>{k.trials_today}</b></span>
-        <span class="bn" title="the water the kiosk commanded the pump to give today, every animal's and the unattributed together"><span class="k">commanded today</span><b>{k.water_today_ml:.1f}</b> <span class="u">mL</span></span>
+        <span class="bn" title="the water this kiosk commanded the pump to give today, in every session of the day, every animal's and the unattributed together"><span class="k">commanded today</span><b>{k.water_today_ml:.1f}</b> <span class="u">mL</span></span>
         {opened}
       </span>
       <div class="ctlrow"><button class="btn" type="button" data-k="reward" title="{_e(reward_title)}"{off}>give reward · {doses} dose{'s' if doses != 1 else ''}</button><button class="btn danger" type="button" data-k="end"{off}>end session</button></div>
@@ -10917,11 +10919,21 @@ def _kiosk_banners(frame: Idle, k, view: View) -> str:
     if k.held is not None:
         out.append(f'<div class="banner crit" role="status"><span class="tag">held</span>'
                    f'<span class="prose">{_e(_sentence(_prose(k.held, animals)))}</span></div>')
+    if k.uncalibrated is not None and k.held is None:
+        # **No animal can get water here** (the final review, I3): the kiosk serves, and gives none.
+        out.append(f'<div class="banner crit" role="status" id="k-uncalibrated">'
+                   f'<span class="tag">no water</span><span class="prose">No lane opens and no '
+                   f'reward is given: {_e(_sentence(k.uncalibrated))} End this session, and open '
+                   f'the kiosk again with the pump\'s calibration record.</span></div>')
     if k.paused_for is not None:
-        # What stopped, when and why first (the kiosk's sentence), then how long it has been.
+        # What stopped, when and why first (the kiosk's sentence), then how long it has been. **And
+        # that a press still gives water, only where it does** (the final review, M5): one is refused
+        # while the USB bridge is at fault, and by a kiosk held or with no calibration.
+        gives = k.held is None and k.uncalibrated is None and not any(
+            row.name == "USB bridge" and row.state == "fail" for row in k.devices)
         since = "" if k.paused_since is None else (
-            f" Paused for {_duration(frame.wall_at - k.paused_since)} so far; manual rewards "
-            f"still go.")
+            f" Paused for {_duration(frame.wall_at - k.paused_since)} so far"
+            + ("; manual rewards still go." if gives else "."))
         tag = _SOURCE_WORDS.get(k.paused_source or "", "fault")
         out.append(f'<div class="banner crit" role="status" data-paused="{_e(k.paused_source or "")}">'
                    f'<span class="tag">paused · {_e(tag)}</span>'
@@ -10941,6 +10953,12 @@ def _kiosk_banners(frame: Idle, k, view: View) -> str:
                    f'restart until someone acknowledges it here.</span>'
                    f'<button class="btn small" type="button" data-k="ack-restart"{off}>'
                    f'acknowledge the restart</button></div>')
+    if k.earlier_unread:
+        # **Today's figures may be too low** (the final review, I2): never shown as if whole.
+        out.append(f'<div class="banner warn" role="status" id="k-earlier">'
+                   f'<span class="tag">today may be more</span><span class="prose">'
+                   f'{_e(_prose(k.earlier_unread))}, so the water and trials shown for today may be '
+                   f'too low.</span></div>')
     for row in k.behind:
         rows = "" if row.rows is None else f" · {row.rows} row{'s' if row.rows != 1 else ''} kept"
         out.append(f'<div class="banner warn" role="status" data-behind="{_e(row.animal)}">'
@@ -11069,7 +11087,10 @@ def _kiosk_now(frame: Idle, k, view: View) -> str:
         </div>"""
 
 
-def _water(row) -> str:
+def _water(row, unread: str = "") -> str:
+    """An animal's water today; `unread`, what is said beside it where the day's earlier sessions could
+    not all be read (`KioskFrame.earlier_unread`, without their numbers, which the banner gives)."""
+    note = f'<span class="earlier">{_e(_prose(unread))}</span>' if unread else ""
     received = row.received_seen_ml + row.received_credited_ml
     # **What it drank of doses the pump raised on**, apart and never received (the PI, 2026-12-11,
     # asked in the UI: "Don't count it").
@@ -11087,7 +11108,7 @@ def _water(row) -> str:
     return f"""<div class="water">
               <div class="wtop"><span class="mono"><b>{received:.1f}</b> <span class="u">{_e(floor)}</span></span></div>
               <div class="bar two"><span class="fill" style="width: {seen_w:.1f}%"></span><span class="fill earner" style="left: {seen_w:.1f}%; width: {earner_w:.1f}%"></span></div>
-              <div class="wsub"><span><i class="sw seen"></i>seen <span class="mono">{row.received_seen_ml:.1f}</span></span><span><i class="sw earner"></i>to earner <span class="mono">{row.received_credited_ml:.1f}</span></span><span>earned <span class="mono">{row.earned_ml:.1f}</span></span>{raised}</div>
+              <div class="wsub"><span><i class="sw seen"></i>seen <span class="mono">{row.received_seen_ml:.1f}</span></span><span><i class="sw earner"></i>to earner <span class="mono">{row.received_credited_ml:.1f}</span></span><span>earned <span class="mono">{row.earned_ml:.1f}</span></span>{raised}</div>{note}
             </div>"""
 
 
@@ -11124,21 +11145,23 @@ def _kiosk_animals(frame: Idle, k, view: View) -> str:
             <div class="state" role="cell">{_pill(row.state)}<span class="by prose">{_e(_prose(row.said, animals))}</span><span class="acts">{_lane_acts(row, view)}</span></div>
             <div class="task" role="cell"><span class="mono">{_e(row.task or '—')}</span><span class="stg">{_e(row.stage or '')}</span></div>
             <div class="trials" role="cell"><span class="mono n">{row.trials}</span><span class="stg">{_e(pct)}</span></div>
-            <div role="cell">{_water(row)}</div>
+            <div role="cell">{_water(row, k.earlier_unread.partition(" (")[0])}</div>
           </div>""")
     lanes = "".join(rows) or '<span class="nm">no animals enrolled</span>'
+    none = ('<span class="nm">none today</span>' if not k.earlier_unread
+            else '<span class="nm">none in what could be read of today</span>')
     unat = "".join(f'<div class="unat"><span class="mono t">{_clock_time(ev.at)}</span>'
                    f'<span class="prose">{_e(_prose(ev.said, animals))}</span></div>'
-                   for ev in k.unattributed) or '<span class="nm">none today</span>'
+                   for ev in k.unattributed) or none
     shared = "".join(f'<div class="unat"><span class="mono t">{_clock_time(ev.at)}</span>'
                      f'<span class="prose">{_e(_prose(ev.said, animals))}</span></div>'
-                     for ev in k.shared) or '<span class="nm">none today</span>'
+                     for ev in k.shared) or none
     return f"""<section class="panel glass"><div class="top"><h2>Animals</h2><span class="sub">today, lab day {_e(k.lab_day)} · resets at Brussels midnight</span></div>
           <div class="lanes" role="table" aria-label="animals" id="k-lanes">
             <div class="lane hd" role="row"><span role="columnheader">animal</span><span role="columnheader">state</span><span role="columnheader">task · stage</span><span role="columnheader">trials today</span><span role="columnheader">water received today</span></div>
             {lanes}
           </div>
-          <p class="sub foot">Water given at this kiosk only: water given elsewhere today is not read here, so no shortfall is figured. <i class="sw seen"></i>seen: the camera saw this animal drink it. <i class="sw earner"></i>to earner: nobody was seen drinking, so it is credited to the animal that earned it. <i class="sw raised"></i>pump raised: the pump faulted giving it, so it is not counted as water received.</p>
+          <p class="sub foot">Water given at this kiosk only, in every session of the day: water given elsewhere today is not read here, so no shortfall is figured. <i class="sw seen"></i>seen: the camera saw this animal drink it. <i class="sw earner"></i>to earner: nobody was seen drinking, so it is credited to the animal that earned it. <i class="sw raised"></i>pump raised: the pump faulted giving it, so it is not counted as water received.</p>
         </section>
         <section class="panel glass"><div class="top"><h2>Unattributed doses</h2><span class="sub">nobody was seen at the spout</span></div>{unat}</section>
         <section class="panel glass"><div class="top"><h2>Drunk by another animal</h2><span class="sub">in both records, counted once</span></div>{shared}</section>"""

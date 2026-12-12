@@ -41,7 +41,7 @@ import _cage
 from test_kiosk_controls import _scripted, _to
 from test_kiosk_doses import ANIMALS, ML, _earn, _lanes, _opened
 from test_kiosk_lanes import _planned, _rows, _runs, _warnings
-from test_kiosk_open import FIRST, SECOND, _box_rows, _kinds, _kiosk_open, _log, _service
+from test_kiosk_open import FIRST, SECOND, _block, _box_rows, _kinds, _kiosk_open, _log, _service
 from test_service import BY, _end, _refused, _step, _strand
 from wl_xcon import actor as actors
 from wl_xcon import assignment, identity, kiosk, link, record, resume, stranded, taskd, welfare
@@ -1194,7 +1194,7 @@ def test_a_kiosk_end_refused_before_its_lanes_ended_says_they_run_on(tmp_path):
     _earn(service, "ab01")
     real = service.kiosk._charges
 
-    class Unwritable:
+    class Unwritable(kiosk._Charges):
         def flush(self, kiosk):
             raise OSError("no space left on the device")
 
@@ -1512,3 +1512,176 @@ def test_a_lane_whose_kiosk_end_was_refused_stays_stopped_across_a_restart(tmp_p
     (opened,) = [row for row in _rows(cage, "lane_opened") if row["animal"] == "ab01"
                  and row["resumed"]]
     assert opened["state"] == kiosk.STOPPED
+
+
+# --- what a restart reads back whole (the final review: I4, M1, M4) ---------------------------------
+
+
+def _faces(cage) -> list[str]:
+    folder = cage.sessions / FIRST / "kiosk" / "faces"
+    return sorted(path.name for path in folder.iterdir())
+
+
+def _passes_at(service, cage, *seconds: float):
+    for second in seconds:
+        cage.clock.advance(max(0.0, second - cage.clock()))
+        frame = _step(service)
+    return frame
+
+
+def test_unknown_face_pictures_go_on_after_a_restart_and_none_is_written_over(tmp_path):
+    """Two unknown faces, a restart, two more, then ab01: each picture is its own file, the ones there
+    before untouched, and the counts the page and the bounds use are of all four; nothing is a
+    fault, and ab01 gets its lane."""
+    script = [step for at in (1.0, 3.0, 5.0, 7.0)
+              for step in (_cage.unknown(at), _cage.leave(at + 1.0))]
+    cage, service = _opened(tmp_path, script=[*script, _cage.arrive(9.0, "ab01")])
+    _passes_at(service, cage, 1.2, 2.2, 3.2, 4.2)
+    before = {name: (cage.sessions / FIRST / "kiosk" / "faces" / name).read_bytes()
+              for name in _faces(cage)}
+    assert len(before) == 2
+
+    again, _ = _restarted(cage)
+    assert again.kiosk._frames == 2
+    assert again.kiosk._frame_bytes == sum(map(len, before.values()))
+    frame = _passes_at(again, cage, 5.2, 6.2, 7.2, 8.2, 9.2)
+
+    rows = _rows(cage, "unknown_face")
+    assert [row["frame"] for row in rows] == [f"faces/{name}" for name in _faces(cage)]
+    assert len(rows) == 4 and len(set(row["frame"] for row in rows)) == 4
+    for name, held in before.items():
+        assert (cage.sessions / FIRST / "kiosk" / "faces" / name).read_bytes() == held
+    assert frame.kiosk_frame.faces.frames_kept == again.kiosk._frames == 4
+    assert _rows(cage, "fault") == [] and "ab01" in again.kiosk.lanes
+
+
+def test_the_unknown_face_bound_counts_the_pictures_before_a_restart(tmp_path):
+    """A bound of two pictures, two kept before the restart: the next unknown face is logged with no
+    picture, its row saying why."""
+    script = [step for at in (1.0, 3.0, 5.0)
+              for step in (_cage.unknown(at), _cage.leave(at + 1.0))]
+    cage = _cage.Cage(tmp_path, [_cage.Animal(animal) for animal in ANIMALS], script)
+    service = _service(cage)
+    service.identity = cage.asserted
+    _step(service, _kiosk_open(kiosk=_block(frames=2)))
+    _passes_at(service, cage, 1.2, 2.2, 3.2, 4.2)
+    assert len(_faces(cage)) == 2
+    again, _ = _restarted(cage)
+    _passes_at(again, cage, 5.2, 6.2)
+    last = _rows(cage, "unknown_face")[-1]
+    assert len(_faces(cage)) == 2 and last["frame"] is None and last["why"]
+
+
+def test_a_picture_the_log_does_not_hold_is_never_written_over(tmp_path):
+    """A picture on disk whose row was never written -- a stop between the two -- keeps its name and
+    its bytes; the next takes the number after it."""
+    cage, service = _opened(tmp_path, script=[_cage.unknown(1.0), _cage.leave(2.0),
+                                              _cage.unknown(3.0), _cage.leave(4.0)])
+    _passes_at(service, cage, 1.2, 2.2)
+    folder = cage.sessions / FIRST / "kiosk" / "faces"
+    (only,) = _faces(cage)
+    stray = folder / only.replace("0001", "0002")
+    stray.write_bytes(b"kept")
+    _passes_at(service, cage, 3.2, 4.2)
+    assert stray.read_bytes() == b"kept"
+    assert _rows(cage, "unknown_face")[-1]["frame"] == f"faces/{only.replace('0001', '0003')}"
+
+
+def _damaged(cage, kind: str, dose: int) -> int:
+    """The log's `kind` row of `dose` cut to its first 40 characters; the number of its line."""
+    path = cage.sessions / FIRST / "kiosk" / "session.jsonl"
+    lines = path.read_text().splitlines()
+    (at,) = [i for i, line in enumerate(lines)
+             if (row := json.loads(line))["kind"] == kind and row["dose"] == dose]
+    lines[at] = lines[at][:40]
+    path.write_text("\n".join(lines) + "\n")
+    return at + 1
+
+
+@pytest.mark.parametrize("unreadable", ["cut", "no figure"])
+def test_a_damaged_dose_is_skipped_warned_about_by_its_line_and_never_counted(tmp_path, unreadable):
+    """ab01 drank two doses; the first one's `charged` row is damaged -- cut short, or its volume not
+    a number. The kiosk restarts and runs, not held; the dose is named with its line on the console
+    and counted nowhere -- not its ledger, its page, nor `GET /sessions`; the next dose has a number
+    of its own; and the kiosk ends."""
+    from wl_xcon import listing
+
+    cage, service = _opened(tmp_path, {1: "ab01", 2: "ab01"})
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _earn(service, "ab01")
+    _step(service)
+    if unreadable == "cut":
+        line = _damaged(cage, "charged", 1)
+    else:
+        path = cage.sessions / FIRST / "kiosk" / "session.jsonl"
+        rows = [json.loads(text) for text in path.read_text().splitlines()]
+        (line,) = [i + 1 for i, row in enumerate(rows)
+                   if row["kind"] == "charged" and row["dose"] == 1]
+        rows[line - 1]["ml"] = "a lot"
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    again, frame = _restarted(cage)
+
+    assert again.kiosk.held is None
+    said = " ".join(control.said for control in frame.controls)
+    assert "dose 1" in said and f"line {line}" in said
+    assert "counted in no animal's water" in said
+    assert again.kiosk.ledger.day("ab01", "2027-01-14").received_seen_ml == pytest.approx(ML)
+    (row,) = [row for row in _step(again).kiosk_frame.lanes if row.animal == "ab01"]
+    assert row.received_seen_ml == pytest.approx(ML)
+    _lanes(again, cage, "ab01")
+    _earn(again, "ab01")
+    held = [json.loads(text) for text in (cage.sessions / FIRST / "kiosk" / "session.jsonl"
+                                          ).read_text().splitlines()[line:]]
+    assert [row["dose"] for row in held if row["kind"] == "charged"] == [2, 3]
+    _step(again, _end(returned=None))
+    assert again.kiosk is None
+    (subject,) = [subject for subject in listing.Listing(cage.sessions).entry(FIRST)["subjects"]
+                  if subject["subject"] == "ab01"]
+    assert sum(mark["ml"] for mark in subject["received"].values()) == pytest.approx(2 * ML)
+
+
+def test_a_damaged_doses_number_is_never_given_again(tmp_path):
+    """The session's only dose, its `charged` row damaged: the next dose is the second."""
+    cage, service = _opened(tmp_path, {1: "ab01"})
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _step(service)
+    line = _damaged(cage, "charged", 1)
+    again, _ = _restarted(cage)
+    _lanes(again, cage, "ab01")
+    _earn(again, "ab01")
+    held = (cage.sessions / FIRST / "kiosk" / "session.jsonl").read_text().splitlines()[line:]
+    assert [row["dose"] for row in map(json.loads, held) if row["kind"] == "charged"] == [2]
+
+
+def test_a_dose_with_only_who_drank_it_damaged_is_credited_to_its_earner(tmp_path):
+    """The `attributed` row of ab01's dose is damaged: the dose was given, so it is kept, credited to
+    the animal that earned it as one nobody was seen to drink, and the console says so."""
+    cage, service = _opened(tmp_path, {1: "cd02"})
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _step(service)
+    line = _damaged(cage, "attributed", 1)
+    again, frame = _restarted(cage)
+    said = " ".join(control.said for control in frame.controls)
+    assert f"line {line}" in said and "counted in no animal's water" not in said
+    day = again.kiosk.ledger.day("ab01", "2027-01-14")
+    assert again.kiosk.held is None and again.kiosk.ledger.pending() == ()
+    assert day.received_credited_ml == pytest.approx(ML)
+    assert again.kiosk.ledger.day("cd02", "2027-01-14").received_seen_ml == 0.0
+
+
+def test_a_pause_open_at_a_restart_keeps_when_it_began(tmp_path):
+    """The pump stalls and the kiosk pauses; `wlx taskd` starts again with it stalled still: the page's
+    and `/health`'s *paused since* is the pause's first instant, not missing, not the restart's."""
+    cage, service = _opened(tmp_path, {})
+    service.kiosk.pump.fault = lambda: "stalled"
+    before = _passes_at(service, cage, 1.0, 2.0).kiosk_frame
+    assert before.paused_for is not None and before.paused_since is not None
+    again, _ = _restarted(cage)
+    again.kiosk.pump.fault = lambda: "stalled"
+    after = _passes_at(again, cage, 30.0, 31.0).kiosk_frame
+    assert after.paused_for is not None
+    assert after.paused_since == before.paused_since == _rows(cage, "fault")[0]["at"]
