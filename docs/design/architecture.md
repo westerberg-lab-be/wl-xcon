@@ -1140,7 +1140,13 @@ world answers (a lever, a touch, the photodiode; `simulate.gazes`), stays with t
 trial was the `Subject`'s, which fires a guard by a hazard rate and has no gaze: the XC-410
 review's probe L scored 115 CORRECT / 85 WRONG_TARGET by its rates where the rig scored where the
 eye landed. The simulator is not the rig, but `gaze.Tracked` is: a frame through the eye builds
-only what a rig's frame builds and the eye's sample (`tests/test_simeye.py`).
+only what a rig's frame builds and the eye's sample (`tests/test_simeye.py`). **Given a
+`simeye.Realism`, the eye has real optics and faults** (the eye-calibration block's design, §16): each
+eye's raw vector comes from `tools/calibration_design.py`'s curved forward model, its meaning drifts
+and jumps, P4 is lost past an eccentricity, an eye is lost for a stretch, flickering or for good, as
+our own tracker's marks or as OpenIris's zeros through `eye.parse`, and its gaze scatters about the
+dot; `Eye.truth` keeps the truth to test against. Nothing gives a session one yet, and the identity
+is not its map: the calibration block's session does both (that plan's Task 8).
 
 **An answer the settings let come before the saccade detector is ready is warned of** (XC-505; the
 PI, 2026-11-14, "Warn when settings allow it"). The detector is per trial (S5 §5): it takes its

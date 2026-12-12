@@ -16,26 +16,34 @@ fixation is the answer, a state the eye leaving the fixation window enters askin
 
 from __future__ import annotations
 
+import hashlib
+import importlib.util
 import json
+import os
+import random
+import sys
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from _builds import built_on, builds_of
 from _rig import DIRECT
 from wl_xcon import simeye, simulate
 from wl_xcon.bounds import Bounds, Ceiling, Floor
+from wl_xcon.calibration import Fixation, Mapping, constellation, fit_eye
 from wl_xcon.cli import _load_task
 from wl_xcon.dio import Simulated as Card
-from wl_xcon.eye import Tracker
+from wl_xcon.eye import EyeReading, Tracker
 from wl_xcon.gaze import Tracked
 from wl_xcon.geometry import separation_deg
 from wl_xcon.photometry import SRGB
 from wl_xcon.run import Recorded, run_trial
 from wl_xcon.saccade import Detector, detect
 from wl_xcon.task import (After, Entered, Exited, Hold, On, Outcome, Pressed, SaccadeTo, State, Trial,
-                          Window)
+                          Window, placements)
 from wl_xcon.taskd import Session, SessionSpec
 from wl_xcon.welfare import Deployment, Simulated as Pump
 
@@ -420,8 +428,6 @@ def test_a_timer_from_a_window_edge_never_ends_its_state_through_the_eye_as_on_a
     window edge; the trial ends on another edge. Through the eye it never starts either, so a
     simulated session of such a task scores as the rig would; the hazard `Subject` fires it by its
     rate, so its census does not."""
-    from dataclasses import replace
-
     states = [
         state if state.name != "go" else replace(state, go=[
             On(After(0.05, since=Exited("center")), Outcome.EARLY_RESPONSE),
@@ -548,3 +554,480 @@ def test_a_false_alarm_rate_is_a_probability():
     for bad in (-0.1, 1.5):
         with pytest.raises(ValueError, match="false_alarm_rate"):
             simeye.Eye(accuracy=1.0, rt_median_s=0.2, early_rate=0.0, seed=1, false_alarm_rate=bad)
+
+
+# --- Real optics, drift and lost reflections (the eye-calibration block's design §16) ----------
+
+#: Four arrangements of the optics, as `tools/calibration_design.py` names them.
+_MODERATE = {"yaw_deg": 25.0, "pitch_deg": 10.0, "kappa": 0.04}
+_NEAR_AXIAL = {"yaw_deg": 5.0, "pitch_deg": 2.0, "kappa": 0.01}
+#: Direct view's nineteen dots (the design's §2): `calibration.constellation`'s thirteen, and six.
+_DOTS = tuple(sorted(set(constellation(DIRECT)) | {
+    (7.0, 0.0), (-7.0, 0.0), (0.0, 7.0), (0.0, -7.0), (2.71, 2.71), (-2.71, -2.71)}))
+#: The calibration task's trial, and what its display draws while its dot is up.
+_DOT_UP = {"cal_target": None}
+
+
+@pytest.fixture(scope="module")
+def dot_trial() -> Trial:
+    return _load_task(Path("tasks/calibration.py")).trial
+
+
+def _eye(seed: int = 7, rt_median_s: float = 0.02, realism="plain", **faults) -> simeye.Eye:
+    """An eye that always looks, soon; with realism, its two eyes' optics not alike."""
+    if realism == "plain":
+        realism = simeye.Realism(simeye.Optics(**_MODERATE), simeye.Optics(**_NEAR_AXIAL), **faults)
+    return simeye.Eye(accuracy=1.0, rt_median_s=rt_median_s, early_rate=0.0, seed=seed,
+                      realism=realism)
+
+
+def _asked(dot, window: float = 4.0) -> dict:
+    return {"target_x": dot[0], "target_y": dot[1], "cal_window": window, "fix_acquisition": 4.0,
+            "cal_hold": 0.6, "target_luminance": 40.0}
+
+
+def _looks(eye, trial: Trial, dot, window: float = 4.0, frames: int = 60):
+    """A trial with one dot up, long enough for the eye to land: its sample then."""
+    eye.new_trial(trial, _asked(dot, window), FRAME)
+    eye.began("await_fix", 1)
+    for frame in range(1, frames + 1):
+        eye.see(_DOT_UP, frame)
+    return eye.poll(0.0)
+
+
+def _read_back(optics: simeye.Optics, raw) -> tuple:
+    """Where gaze is for `optics` to send `raw`: the forward model turned around by Newton's
+    method, so a test reads degrees without taking the eye's word for them."""
+    x = y = 0.0
+    h = 1e-6
+    for _ in range(50):
+        at = optics.raw(x, y)
+        a, c = [(p - q) / h for p, q in zip(optics.raw(x + h, y), at)]
+        b, d = [(p - q) / h for p, q in zip(optics.raw(x, y + h), at)]
+        u, v = raw[0] - at[0], raw[1] - at[1]
+        step = ((d * u - b * v) / (a * d - b * c), (a * v - c * u) / (a * d - b * c))
+        x, y = x + step[0], y + step[1]
+        if max(map(abs, step)) < 1e-12:
+            break
+    return (x, y)
+
+
+def _seen(sample) -> str:
+    """Which eyes a sample says are valid, in `Eye.truth`'s words."""
+    return {(True, True): "both", (True, False): "left", (False, True): "right",
+            (False, False): "none"}[sample.left.valid, sample.right.valid]
+
+
+#: The first 2,000 samples of seed 7 in the search task, each its number and its image to nine
+#: places, as the eye made them before it had realism (captured at 9313958b).
+_SAMPLES_BEFORE = "c0feb3b0513d8fb3a32ee4b62c019f25191d46e3546b0d16d49575490d17f27c"
+
+
+def test_no_realism_is_the_eye_it_was(search):
+    """**`None` is the eye as it was**, sample for sample: the first 2,000 of seed 7 in the search
+    task, over trials answered right and wrong, broken early and not engaged in, are those it made
+    before (captured then), and the same whether `realism` is left out or given as `None`. One
+    reading serves both eyes, P4 and the pupil at zero, and no truth is kept."""
+    made = []
+    for given in ({}, {"realism": None}):
+        eye = simeye.Eye(accuracy=0.8, rt_median_s=0.2, early_rate=0.15, seed=7, engagement=0.9,
+                         **given)
+        kept: list = []
+        index = 0
+        while len(kept) < 2000:
+            values = {"target_index": index % 4}
+            world = eye.world(search, values, FRAME)
+            world.source = _Kept(world.source, kept)
+            run_trial(search, world, FRAME, values=values, effects=Recorded())
+            index += 1
+        made.append(kept[:2000])
+        assert eye.truth == []
+    assert made[0] == made[1]
+    for sample in made[0]:
+        assert sample.left is sample.right
+        assert sample.left == EyeReading(sample.left.frame, (0.0, 0.0), 1.0, sample.left.p1,
+                                         (0.0, 0.0))
+    written = "\n".join(f"{s.left.frame} {s.left.p1[0]:.9f} {s.left.p1[1]:.9f}" for s in made[0])
+    assert hashlib.sha256(written.encode()).hexdigest() == _SAMPLES_BEFORE
+
+
+def _design_tool():
+    """`tools/calibration_design.py`, which measures with wl-preproc's own metric and so cannot be
+    read without it (`tests/test_calibration_design.py`)."""
+    try:
+        import wl_preproc.eye.calibration  # noqa: F401
+    except ImportError as exc:  # pragma: no cover - exercised by the CI job
+        if os.environ.get("WLX_REQUIRE_PREPROC") == "1":
+            raise AssertionError(f"WLX_REQUIRE_PREPROC=1 but wl-preproc is not importable "
+                                 f"({exc})") from exc
+        pytest.skip("wl-preproc checkout not beside this repo; the tool cannot run")
+    path = Path(__file__).resolve().parents[1] / "tools" / "calibration_design.py"
+    spec = importlib.util.spec_from_file_location("calibration_design_for_simeye", path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        del sys.modules[spec.name]
+    return module
+
+
+def test_the_optics_are_the_design_tools():
+    """**The eye's optics are the design tool's forward model**, on plain floats: for each of its
+    four arrangements and the nineteen dots, the same raw vector to 1e-12."""
+    tool = _design_tool()
+    assert len(_DOTS) == 19 and len(tool.OPTICS) == 4
+    for name, given in tool.OPTICS.items():
+        optics = simeye.Optics(**given)
+        expected = tool.forward(np.array(_DOTS), **given)
+        for dot, theirs in zip(_DOTS, expected):
+            ours = optics.raw(*dot)
+            assert all(type(value) is float for value in ours)
+            assert ours == pytest.approx(tuple(theirs), abs=1e-12, rel=0.0), (name, dot)
+
+
+@pytest.mark.parametrize("message", ["marks", "openiris"])
+def test_each_eye_sends_its_own_optics_of_where_it_looks(dot_trial, message, monkeypatch):
+    """P1 less P4 is each eye's own optics at the gaze, noise aside, in both messages; a valid eye
+    is the tracker's word with marks and this rig's without."""
+    monkeypatch.setattr(simeye, "NOISE_DEG", 0.0)
+    eye = _eye(message=message)
+    for number, dot in enumerate([(0.0, 0.0), (7.0, 0.0), (-10.8375, 10.8375)], start=1):
+        sample = _looks(eye, dot_trial, dot)
+        assert eye.truth[-1] == ("both", *dot)
+        for reading, optics in ((sample.left, _MODERATE), (sample.right, _NEAR_AXIAL)):
+            assert reading.valid and reading.why == "" and reading.frame == number
+            assert reading.said_by == ("tracker" if message == "marks" else "inferred")
+            assert reading.dpi() == pytest.approx(simeye.Optics(**optics).raw(*dot), abs=1e-12)
+
+
+def test_the_noise_is_in_degrees_before_the_optics(dot_trial):
+    """Each sample's noise is `NOISE_DEG` of gaze, as it was, drawn from the same generator: the
+    optics are asked for where the noisy eye looks."""
+    eye = _eye()
+    _looks(eye, dot_trial, (7.0, 0.0))
+    expected = random.Random("7: the simulated eye's noise")
+    expected.gauss(0.0, 1.0), expected.gauss(0.0, 1.0)
+    for _ in range(20):
+        x = 7.0 + expected.gauss(0.0, simeye.NOISE_DEG)
+        y = expected.gauss(0.0, simeye.NOISE_DEG)
+        sample = eye.poll(0.0)
+        assert sample.left.dpi() == simeye.Optics(**_MODERATE).raw(x, y)
+        assert sample.right.dpi() == simeye.Optics(**_NEAR_AXIAL).raw(x, y)
+
+
+@pytest.mark.parametrize("message, why, said_by", [("marks", "P4 lost", "tracker"),
+                                                   ("openiris", "no P4", "inferred")])
+def test_p4_is_lost_past_its_limit_in_both_message_forms(dot_trial, message, why, said_by):
+    """**P4 hidden past 10°**: fixating 10.8375° out loses both eyes, 7° neither, said as our own
+    tracker would mark it and as OpenIris's zeros are read. The limit is a true angle: a dot 8°
+    across and 8° up, 11.2° out, is past it."""
+    eye = _eye(message=message, p4_limit_deg=10.0, p4_scatter_deg=0.0)
+
+    for dot, lost in (((10.8375, 0.0), True), ((7.0, 0.0), False), ((0.0, -10.8375), True),
+                      ((8.0, 8.0), True), ((0.0, 0.0), False)):
+        sample = _looks(eye, dot_trial, dot)
+        for reading in (sample.left, sample.right):
+            assert (reading.valid, reading.why, reading.said_by) \
+                == ((False, why, said_by) if lost
+                    else (True, "", "tracker" if message == "marks" else "inferred")), dot
+            assert reading.frame == sample.left.frame > 0
+        assert eye.truth[-1] == ("none" if lost else "both", *dot)
+
+
+def test_the_p4_limit_is_drawn_once_a_fixation(dot_trial):
+    """**It varies from hold to hold, and not within one**: about a 10° limit with a 1° spread, a
+    dot 10.8375° out is lost on the share of fixations whose limit fell short of it, 80%, in both
+    eyes at once; and every sample of a fixation says the same. The same dot asked again is a new
+    fixation."""
+    eye = _eye(p4_limit_deg=10.0)
+    lost = 0
+    for _ in range(1000):
+        first = _seen(_looks(eye, dot_trial, (10.8375, 0.0)))
+        assert first in ("none", "both")
+        assert {_seen(eye.poll(0.0)) for _ in range(5)} == {first}
+        lost += first == "none"
+    assert 0.75 <= lost / 1000 <= 0.85, lost
+
+
+@pytest.mark.parametrize("message", ["marks", "openiris"])
+def test_an_eye_lost_for_a_stretch_flickering_and_for_good(dot_trial, message):
+    """**The three shapes of `EyeLoss`**, in the eye's own seconds, the first sample at 0: the left
+    lost from 0.5 s to 1 s; the right, from 1.5 s to 2.5 s, lost for a tenth of a second and seen
+    for the next; both from 3 s for good. `truth` says which eyes were seen on every sample, and
+    each sample's `valid` agrees."""
+    eye = _eye(message=message, losses=(
+        simeye.EyeLoss("left", 0.5, 1.0), simeye.EyeLoss("right", 1.5, 2.5, 0.1, why="blink"),
+        simeye.EyeLoss("both", 3.0, why="no P1")))
+    eye.new_trial(dot_trial, _asked((0.0, 0.0)), FRAME)
+
+    samples = [eye.poll(index * FRAME) for index in range(960)]
+
+    def expected(index: int) -> str:
+        if 120 <= index < 240:
+            return "right"
+        if 360 <= index < 600 and (index - 360) // 24 % 2 == 0:
+            return "left"
+        return "none" if index >= 720 else "both"
+
+    assert [row[0] for row in eye.truth] == [expected(index) for index in range(960)]
+    assert [_seen(sample) for sample in samples] == [row[0] for row in eye.truth]
+    if message == "marks":
+        assert (samples[120].left.why, samples[360].right.why, samples[720].left.why) \
+            == ("other loss", "blink", "no P1")
+        assert samples[120].left.said_by == "tracker"
+    else:
+        assert (samples[120].left.why, samples[360].right.why, samples[720].left.why) \
+            == ("no pupil", "no pupil", "no P1")
+        assert samples[120].left.said_by == "inferred"
+    assert samples[120].left.frame == samples[120].right.frame == 121
+
+
+def test_drift_and_a_jump_move_the_reading_not_the_gaze(dot_trial, monkeypatch):
+    """**What the raw signal means moves, never where the eye looks**: at 3° an hour for 600 s the
+    reading is 0.5° off, read back through each eye's own optics; a jump of 0.4° moves it by that
+    from its instant on, two add up; and where it truly looks is the same without either."""
+    monkeypatch.setattr(simeye, "NOISE_DEG", 0.0)
+
+    def watched(**faults) -> tuple:
+        eye = _eye(**faults)
+        _looks(eye, dot_trial, (2.71, 2.71))
+        eye._frame_period = 1.0  # a sample a second, so ten minutes are 600 samples
+        samples = [eye.poll(0.0) for _ in range(600)]
+        return eye, samples
+
+    still, plain = watched()
+    drifting, drifted = watched(drift_deg_per_hour=(3.0, -1.5))
+    jumping, jumped = watched(jumps=((100.0, 0.4, 0.0), (300.0, 0.0, -0.2)))
+    assert still.truth == drifting.truth == jumping.truth
+    assert {row[1:] for row in still.truth} == {(2.71, 2.71)}
+
+    for which, given in (("left", _MODERATE), ("right", _NEAR_AXIAL)):
+        optics = simeye.Optics(**given)
+
+        def moved(samples, index: int) -> tuple:
+            """How far sample `index` of the eye, counted from 0, reads from where it looks."""
+            reading = getattr(samples[index - 1], which)
+            x, y = _read_back(optics, reading.dpi())
+            return (x - 2.71, y - 2.71)
+
+        assert moved(plain, 600) == pytest.approx((0.0, 0.0), abs=1e-9)
+        assert moved(drifted, 600) == pytest.approx((0.5, -0.25), abs=1e-9)
+        assert moved(drifted, 300) == pytest.approx((0.25, -0.125), abs=1e-9)
+        assert moved(jumped, 99) == pytest.approx((0.0, 0.0), abs=1e-9)
+        assert moved(jumped, 100) == pytest.approx((0.4, 0.0), abs=1e-9)
+        assert moved(jumped, 600) == pytest.approx((0.4, -0.2), abs=1e-9)
+
+
+def test_it_never_looks_at_a_dot_it_refuses(dot_trial):
+    """**A refused dot is never looked at**, whichever dot was up before it: the eye stays where it
+    was, or looks away where that is inside the refused dot's window, so a hold there is not its
+    doing. Every other dot is looked at."""
+    refused = ((0.0, 0.0), (10.8375, 10.8375))
+    eye = _eye(refuses=refused)
+    looked = 0
+    for dot in [*_DOTS, (2.71, 2.71), (0.0, 0.0), (7.0, 0.0), (10.8375, 10.8375)] * 3:
+        _looks(eye, dot_trial, dot)
+        _, x, y = eye.truth[-1]
+        if dot in refused:
+            assert separation_deg(x, y, *dot) > 4.0, dot
+        else:
+            assert (x, y) == dot
+            looked += 1
+    assert looked == 3 * (17 + 2)
+
+    # Having looked away, it is still away as the next trial begins, not back on the dot before.
+    _looks(eye, dot_trial, (2.71, 2.71))
+    _looks(eye, dot_trial, (0.0, 0.0))
+    away = eye.truth[-1][1:]
+    assert _looks(eye, dot_trial, (0.0, 0.0), frames=1) and eye.truth[-1][1:] == away
+
+
+def _answers(search: Trial, accuracy: float, refuses) -> set:
+    """Where an eye that refuses `refuses` is after the go of each of 20 search trials, the target
+    the first item."""
+    optics = simeye.Optics(**_MODERATE)
+    eye = simeye.Eye(accuracy=accuracy, rt_median_s=0.02, early_rate=0.0, seed=3,
+                     realism=simeye.Realism(optics, optics, refuses=tuple(refuses)))
+    landed = set()
+    for _ in range(20):
+        eye.world(search, {"target_index": 0}, FRAME)
+        eye.began("await_fix", 1)
+        for frame in range(1, 61):
+            eye.see({"fix": search.states[0].enter[0].stimulus}, frame)
+        eye.began("go", 61)
+        shown = {"search": search.states[1].go[0].do[1].stimulus}
+        for frame in range(61, 200):
+            eye.see(shown, frame)
+        eye.poll(0.0)
+        landed.add(eye.truth[-1][1:])
+    return landed
+
+
+def test_it_never_answers_to_a_target_or_a_distractor_it_refuses(search):
+    """Refusing holds for what a saccade answers to as well. Of the search task's four items, 8°
+    out: refusing the target, it does not answer, and stays at the center; an eye that always errs
+    goes to the one distractor it does not refuse, and refusing all three, to empty space."""
+    (option,) = next(iter(placements(search, {"target_index": 0}).values()))
+    target, *others = [option.windows[name].at for of in ("search.target", "search.distractor")
+                       for name in option.members[of]]
+    assert len(others) == 3
+    assert _answers(search, 1.0, ()) == {target}
+    assert _answers(search, 1.0, (target,)) == {(0.0, 0.0)}
+
+    assert _answers(search, 0.0, ()) == set(others)
+    assert _answers(search, 0.0, others[:2]) == {others[2]}
+    empty = _answers(search, 0.0, others)
+    assert len(empty) == 20
+    assert all(separation_deg(*at, *item) > 1.5 for at in empty for item in (target, *others))
+
+
+def test_a_habit_moves_every_fixation_alike(dot_trial):
+    """**An off-center habit**: with no scatter every landing is the dot plus the habit, at the
+    center and 7° out, whichever dot it came from."""
+    eye = _eye(habit_deg=(0.5, 0.0))
+    for dot in ((0.0, 0.0), (7.0, 0.0)) * 20:
+        _looks(eye, dot_trial, dot)
+        assert eye.truth[-1][1:] == pytest.approx((dot[0] + 0.5, dot[1]), abs=1e-9)
+
+
+def test_it_looks_at_the_dot_drawn_though_another_s_window_holds_it(dot_trial):
+    """**It looks at the dot, not into the window**: the dots nearest the center are 3.8° from it,
+    inside a 4° window, and an eye left on one would be read as held on the other. Without
+    realism the eye stays, as it always has."""
+    for dots in (((0.0, 0.0), (2.71, 2.71)), ((2.71, 2.71), (0.0, 0.0)),
+                 ((7.0, 0.0), (10.8375, 0.0))):
+        eye = _eye()
+        _looks(eye, dot_trial, dots[0])
+        _looks(eye, dot_trial, dots[1])
+        assert eye.truth[-1][1:] == dots[1]
+
+    before = _eye(realism=None)
+    _looks(before, dot_trial, (2.71, 2.71))
+    sample = _looks(before, dot_trial, (0.0, 0.0))
+    assert sample.left.dpi() == pytest.approx((2.71, 2.71), abs=0.2)
+
+
+def test_scatter_is_per_fixation(dot_trial):
+    """**Scatter is where a fixation lands**, not a sample's noise: over 4,000 fixations its spread
+    is the 0.35° asked for on each axis, about the dot and its axes apart from each other; a
+    fixation stays where it landed. Asking the same dot again is a new fixation, and so is each
+    saccade within a trial."""
+    eye = _eye(scatter_deg=0.35)
+    _looks(eye, dot_trial, (0.0, 0.0))
+    _looks(eye, dot_trial, (7.0, 0.0), frames=1)
+    _, x, y = eye.truth[-1]
+    for frame in range(2, 61):
+        eye.see(_DOT_UP, frame)
+    eye.poll(0.0)
+    assert eye.truth[-1][1:] != pytest.approx((x + 7.0, y), abs=1e-6)
+    eye = _eye(scatter_deg=0.35)
+    across, up = [], []
+    for index in range(4000):
+        dot = ((0.0, 0.0), (7.0, 0.0), (7.0, 0.0))[index % 3]
+        _looks(eye, dot_trial, dot, frames=40)
+        _, x, y = eye.truth[-1]
+        across.append(x - dot[0])
+        up.append(y - dot[1])
+        if index < 50:
+            eye.see(_DOT_UP, 41)
+            eye.poll(0.0)
+            assert eye.truth[-1][1:] == (x, y)
+    assert len(set(across)) == len(set(up)) == 4000
+    assert abs(np.std(across) - 0.35) < 0.02 and abs(np.std(up) - 0.35) < 0.02
+    assert abs(np.mean(across)) < 0.03 and abs(np.mean(up)) < 0.03
+    assert abs(np.corrcoef(across, up)[0, 1]) < 0.06
+
+
+def test_the_faults_draw_from_a_generator_of_their_own(dot_trial):
+    """**No fault moves a draw the eye made before**: with every fault on, what it decides and its
+    samples' noise are drawn as with none, so each generator stands where it would; the faults' is
+    seeded from the same seed, and another seed faults otherwise. Turning one fault on moves no
+    other's draws."""
+    def played(seed: int = 7, **faults):
+        eye = _eye(seed=seed, **faults)
+        for dot in _DOTS:
+            _looks(eye, dot_trial, dot)
+        return eye
+
+    plain = played()
+    faulty = played(scatter_deg=0.35, habit_deg=(0.2, 0.1), p4_limit_deg=10.0,
+                    drift_deg_per_hour=(3.0, 0.0), jumps=((0.5, 0.4, 0.0),),
+                    losses=(simeye.EyeLoss("left", 0.0, 1.0),), message="openiris")
+    assert plain._rng.getstate() == faulty._rng.getstate()
+    assert plain._noise.getstate() == faulty._noise.getstate()
+
+    scattered = played(scatter_deg=0.35)
+    assert [row[1:] for row in scattered.truth] == [
+        row[1:] for row in played(scatter_deg=0.35, p4_limit_deg=10.0).truth]
+    assert scattered.truth == played(scatter_deg=0.35).truth
+    assert scattered.truth != played(seed=8, scatter_deg=0.35).truth
+    # Three draws a fixation: across, up, and the P4 limit.
+    expected = random.Random("7: the simulated eye's faults")
+    eye = _eye(scatter_deg=1.0)
+    fixations = [(expected.gauss(0.0, 1.0), expected.gauss(0.0, 1.0), expected.gauss(0.0, 1.0))
+                 for _ in range(10)]
+    _looks(eye, dot_trial, (0.0, 0.0), window=8.0)
+    assert any(eye.truth[-1][1:] == pytest.approx(drawn[:2]) for drawn in fixations)
+    # A look away is a fixation too, with a P4 limit of its own: here the eye's making, each of two
+    # trials' beginnings, a look at a dot and a look away from one, five in all.
+    expected = random.Random("7: the simulated eye's faults")
+    for _ in range(5 * 3):
+        expected.gauss(0.0, 1.0)
+    eye = _eye(refuses=((0.0, 0.0),))
+    _looks(eye, dot_trial, (2.71, 2.71))
+    _looks(eye, dot_trial, (0.0, 0.0))
+    assert eye._faults.getstate() == expected.getstate()
+
+
+def test_a_calibrated_rig_scores_its_holds_and_its_losses(dot_trial, monkeypatch):
+    """**The whole path**: the calibration task played by `gaze.Tracked` on this eye, through a map
+    fitted to each eye's optics. Where it holds a dot the trial is CORRECT, at each dot P4 is seen
+    at; a dot past the P4 limit is TRACKER_LOST, and one it refuses is never held. The loss
+    tolerance is the 2 s the design gives this task (its §13): an eye still on a dot past the limit
+    as the next trial begins is lost until it looks."""
+    trial = replace(dot_trial, tolerances=replace(dot_trial.tolerances, tracker_lost=2.0))
+    optics = (simeye.Optics(**_MODERATE), simeye.Optics(**_NEAR_AXIAL))
+    maps = [fit_eye(tuple(Fixation(of.raw(*dot), dot) for dot in _DOTS))[0] for of in optics]
+    monkeypatch.setattr(simeye, "MAPPING", Mapping(1, _DOTS, *maps))
+    for message in ("marks", "openiris"):
+        eye = _eye(message=message, rt_median_s=0.2, scatter_deg=0.2, p4_limit_deg=10.0,
+                   p4_scatter_deg=0.0, refuses=((0.0, 7.0),))
+        for dot in _DOTS:
+            outcome = run_trial(trial, eye.world(trial, _asked(dot), FRAME), FRAME,
+                                values=_asked(dot), effects=Recorded()).outcome
+            if dot == (0.0, 7.0):
+                assert outcome in (Outcome.NO_FIXATION, Outcome.FIXATION_BREAK,
+                                   Outcome.TRACKER_LOST), dot
+            elif separation_deg(0.0, 0.0, *dot) > 10.0:
+                assert outcome is Outcome.TRACKER_LOST, dot
+            else:
+                assert outcome is Outcome.CORRECT, dot
+
+
+def test_a_fault_that_cannot_be_is_refused():
+    """A setting no eye could have is refused where it is written, not found out mid-test."""
+    optics = simeye.Optics(**_MODERATE)
+    for bad, says in (({"message": "openIris"}, "message"), ({"scatter_deg": -0.1}, "scatter_deg"),
+                      ({"p4_scatter_deg": -1.0}, "p4_scatter_deg"),
+                      ({"p4_limit_deg": float("nan")}, "p4_limit_deg")):
+        with pytest.raises(ValueError, match=says):
+            simeye.Realism(optics, optics, **bad)
+    for bad, says in ((("neither", 0.0), "which"), (("left", 1.0, 1.0), "to_s"),
+                      (("left", 0.0, None, 0.0), "flicker_s"),
+                      (("left", 0.0, None, None, "asleep"), "why"),
+                      (("left", 0.0, None, None, ""), "why"),
+                      (("left", 0.0, None, None, "map"), "why"),
+                      (("left", float("nan")), "from_s")):
+        with pytest.raises(ValueError, match=says):
+            simeye.EyeLoss(*bad)
+
+
+def test_a_realistic_eye_s_decisions_build_nothing_on_a_frame():
+    """**Hot-path discipline**: with realism on, a decision, a landing and the draws of a fixation
+    still build nothing. The sample does: two readings' images and the truth's row, and OpenIris's
+    datagram. No rig runs it."""
+    on_a_frame = (simeye.Eye._look, simeye.Eye._look_away, simeye.Eye._fixation,
+                  simeye.Eye._shown, simeye.Eye._refused, simeye.Eye._where, simeye.Eye._decide)
+    assert [built for method in on_a_frame for built in builds_of(method)] == []
+    assert builds_of(simeye.Eye.poll) == [("Eye.poll", "tuple")]
