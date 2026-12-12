@@ -506,8 +506,10 @@ def _served(
     max_streams: int = serve.MAX_EVENT_STREAMS,
     steer=None,
     https_page: bool = False,
+    listing=None,
 ):
-    """The handler on a real loopback socket, with no ZMQ anywhere."""
+    """The handler on a real loopback socket, with no ZMQ anywhere; `listing` a kiosk host's
+    sessions (`--kiosk-root`), none for a rig's."""
     server = ThreadingHTTPServer(
         ("127.0.0.1", 0),
         make_handler(
@@ -520,6 +522,7 @@ def _served(
             max_streams=max_streams,
             steer=steer,
             https_page=https_page,
+            listing=listing,
         ),
     )
     # A short poll, so `shutdown()` returns in a twentieth of a second rather than
@@ -828,7 +831,8 @@ def test_a_quiet_stream_is_refreshed_each_keepalive_not_sent_a_comment():
     ]
     assert len(payloads) >= 10
     assert tuple(payloads[0]["frags"]) == FRAGMENT_IDS
-    assert all(p == {"frags": {}, "live": True, "age": 0.0, "judged": []} for p in payloads[1:])
+    assert all(p == {"frags": {}, "page": "console", "live": True, "age": 0.0, "judged": []}
+               for p in payloads[1:])
 
 
 def _since_last_reward(payload: dict) -> str:
@@ -2718,7 +2722,8 @@ def test_each_session_command_the_page_sends_is_the_one_the_wire_would_decode(bo
         ({**OPEN_BODY, "session_id": 7}, "session_id is text of 0 to 200 characters"),
         ({**OPEN_BODY, "session_id": "x" * 201}, "session_id is text of 0 to 200 characters"),
         ({**OPEN_BODY, "departure": ""}, "departure is text of 1 to 200 characters"),
-        ({**OPEN_BODY, "deployment": "cage_side"}, "deployment is rig_fixed or rig_chaired"),
+        # The kiosk plan's Task 7 (item 7): cage_side only as a kiosk session, with its block.
+        ({**OPEN_BODY, "deployment": "cage_side"}, "cage_side opens only as a kiosk session"),
         ({**OPEN_BODY, "view": "both"}, "setup is direct or stereoscope"),
         ({**OPEN_BODY, "delivered_today": "lots"}, "delivered_today is mL or nothing"),
         ({**OPEN_BODY, "delivered_today": float("inf")}, "delivered_today is mL or nothing"),
@@ -4895,6 +4900,48 @@ def test_a_refused_token_answers_401_with_its_reason_and_dispatches_nothing(tmp_
     assert dispatch.seen == []
 
 
+@pytest.mark.parametrize("command", [
+    {"kind": "enroll", "on": True}, {"kind": "assert_animal", "animal": "ab01"},
+    {"kind": "end_assertion"}, {"kind": "edit_assignment", "animal": "ab01", "fields": {"trials": 9}},
+    {"kind": "approve_assignment", "animal": "ab01", "acknowledged": []},
+    {"kind": "acknowledge_restart"},
+    {"kind": "lane", "animal": "ab01", "command": {"kind": "pause"}},
+    {"kind": "reward"}, {"kind": "pause"}])
+def test_a_signed_in_page_sends_a_kiosk_nothing(tmp_path, command):
+    """**XC-666; the Task 18 review, M1**: the kiosk page greys its controls on a page signed in to
+    wl.works, and the server holds to it: a signed-in POST of a kiosk's own command, or of any
+    command while the frame is a kiosk's, is refused saying why, and nothing is dispatched. The
+    box's own page sends them (`test_kiosk_page`)."""
+    from test_web import _kiosk_frame
+    from wl_xcon.serve import KIOSK_AT_THE_BOX
+
+    dispatch = _Dispatch()
+    hub = _hub()
+    hub.offer(_kiosk_frame(tmp_path / "kiosk"))
+    server, thread, port, page, issuer, context = _page_served(tmp_path, hub, dispatch=dispatch)
+    try:
+        status, answer = _from_page(port, context, page, "/commands", command,
+                                    issuer.mint(aud=page.origin))
+    finally:
+        _stop_page(server, thread, hub)
+    assert (status, answer["status"], answer["said"]) == (403, "refused", KIOSK_AT_THE_BOX)
+    assert dispatch.seen == []
+
+
+def test_a_signed_in_page_still_sends_a_rig_its_commands(tmp_path):
+    """The refusal above is the kiosk's alone: with a rig's frame, a signed-in pause is dispatched."""
+    dispatch = _Dispatch()
+    hub = _hub()
+    hub.offer(idle())
+    server, thread, port, page, issuer, context = _page_served(tmp_path, hub, dispatch=dispatch)
+    try:
+        status, _answer = _from_page(port, context, page, "/commands", {"kind": "pause"},
+                                     issuer.mint(aud=page.origin))
+    finally:
+        _stop_page(server, thread, hub)
+    assert status == 200 and len(dispatch.seen) == 1
+
+
 def test_a_wrong_host_and_an_unlisted_path_on_https_read_their_answers_with_a_body_sent(tmp_path):
     hub = _hub()
     server, thread, port, page, issuer, context = _page_served(tmp_path, hub)
@@ -6811,7 +6858,7 @@ def test_drawings_reach_the_stream_as_their_own_event_apart_from_frames():
     with _served(hub) as port, _stream(port) as response:
         events = _named_events(response)
         name, payload = next(events)
-        assert (name, sorted(payload)) == ("frame", ["age", "frags", "judged", "live"])
+        assert (name, sorted(payload)) == ("frame", ["age", "frags", "judged", "live", "page"])
         hub.offer(frame(demo=True))
         name, payload = next(events)
         assert name == "frame" and "svg" not in payload
@@ -7305,3 +7352,57 @@ def test_a_frame_event_carries_each_answer_once_per_stream():
     assert on_connect[0]["lines"] == [{
         "kind": "new", "gist": "If applied: ⚠ the discs crowd",
         "whole": "If applied: ⚠ crowded-array: the discs crowd"}]
+
+
+# --- the kiosk's page (the kiosk plan's Task 18) ---------------------------------------------------
+
+
+def test_a_lane_command_from_the_page_carries_its_person_inside():
+    """A press on one animal's row is a `lane` command: the animal, and its own command by its own
+    kind's fields, the person carried inside it as the wire's `ToLane` holds it."""
+    from wl_xcon import link as _link
+    from wl_xcon.actor import Box as _Box
+
+    sent = parse_command({"kind": "lane", "by": "jake", "animal": "ab01",
+                          "command": {"kind": "pause"}})
+    assert sent == _link.ToLane(animal="ab01", command=_link.Pause(by=_Box("jake")))
+    assert sent.by == _Box("jake")
+
+
+@pytest.mark.parametrize(
+    ("command", "said"),
+    [
+        ({"kind": "open"}, "one animal's run"),
+        ({"kind": "lane", "animal": "cd02", "command": {"kind": "pause"}}, "one animal's run"),
+        ("pause", "one animal's run"),
+        ({"kind": "pause", "trials": 3}, "takes no trials"),
+    ],
+)
+def test_a_lane_command_carries_one_animals_run_command_by_its_own_fields(command, said):
+    with pytest.raises(BadCommand, match=said):
+        parse_command({"kind": "lane", "by": "jake", "animal": "ab01", "command": command})
+
+
+def test_the_kiosks_own_commands_from_the_page_parse_to_the_wires():
+    """XC-686: enrollment, a staff assertion and its end, an assignment's edit and approval, each
+    by the wire's names, with the person the page names."""
+    from wl_xcon import link as _link
+    from wl_xcon.actor import Box as _Box
+
+    by = _Box("jake")
+    assert parse_command({"kind": "enroll", "by": "jake", "on": True}) == _link.Enroll(on=True, by=by)
+    assert parse_command({"kind": "assert_animal", "by": "jake", "animal": "ab01"}) == \
+        _link.AssertAnimal(animal="ab01", by=by)
+    assert parse_command({"kind": "end_assertion", "by": "jake"}) == _link.EndAssertion(by=by)
+    assert parse_command({"kind": "edit_assignment", "by": "jake", "animal": "ab01",
+                          "fields": {"values": {"fix_hold": 0.4}}}) == \
+        _link.EditAssignment(animal="ab01", fields={"values": {"fix_hold": 0.4}}, by=by)
+    assert parse_command({"kind": "approve_assignment", "by": "jake", "animal": "ab01",
+                          "acknowledged": ["warnings"]}) == \
+        _link.ApproveAssignment(animal="ab01", acknowledged=("warnings",), by=by)
+    assert parse_command({"kind": "acknowledge_restart", "by": "jake"}) == \
+        _link.AcknowledgeRestart(by=by)
+    with pytest.raises(BadCommand):
+        parse_command({"kind": "acknowledge_restart", "by": "jake", "animal": "ab01"})
+    with pytest.raises(BadCommand):
+        parse_command({"kind": "enroll", "by": "jake", "on": True, "animal": "ab01"})

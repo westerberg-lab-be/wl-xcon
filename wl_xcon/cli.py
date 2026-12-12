@@ -97,7 +97,8 @@ TRIAL_STREAM_HELP = (
     "key file (--trial-stream-key, required with it) can read it: any other host that reaches "
     "the port, a reader removed from the list among them, gets nothing. It opens no command "
     "socket, and a remote stream never makes --link remote: --link stays loopback unless "
-    "--link-allow-remote"
+    "--link-allow-remote. A kiosk's service opens none, and says why as it starts: the stream's "
+    "messages name no animal, and a kiosk session holds several"
 )
 TRIAL_STREAM_KEY_HELP = (
     "the rig's key file for --trial-stream, made by `wlx trial-stream-key rig PATH`: the stream's "
@@ -1797,12 +1798,17 @@ def main(argv: list[str] | None = None) -> int:
         "`withdraw` (a waiting change taken back), `judge` (whether a draft would warn or be "
         "refused, changing nothing) and `revert` (the run's counts, blocks, "
         "settings and draws), and the "
-        "six only `wlx taskd` acts on, which a `wlx run` session refuses: `open` (open "
+        "thirteen only `wlx taskd` acts on, which a `wlx run` session refuses: `open` (open "
         "a session, recording the departure time and the fluid the animal has already "
         "had today, and accepting warnings), `check`, `start` (start a run, "
         "acknowledging unknown pre-flight items), `end` (end a session, recording the "
-        "return time), `resume_session`, and `define_color` (write a new color as a color "
-        "set's proposed file beside the tasks folder); "
+        "return time), `resume_session`, `lane` (one animal's lane of a kiosk session sent "
+        "any of the run's commands above but `reward`), the kiosk's `enroll`, `assert_animal` "
+        "and `end_assertion` (a staff word on which animal is at it, crediting its trials and "
+        "doses), `edit_assignment` and `approve_assignment` (an animal's standing kiosk "
+        "assignment, a reward among its settings), `acknowledge_restart` (a kiosk's restart "
+        "acknowledged, so the lab host is no longer told of it), and `define_color` (write a "
+        "new color as a color set's proposed file beside the tasks folder); "
         "any host that can reach the MARK port can put marks on the record. S9a §6 "
         "designs the real thing and it is P4d-3's; this flag does not make a remote "
         "bind safe, only deliberate",
@@ -1938,6 +1944,16 @@ def main(argv: list[str] | None = None) -> int:
         help="where to keep wl.works' discovery document and keys, so the rig can check "
         "sign-ins while wl.works is unreachable",
     )
+    server_parser.add_argument(
+        "--kiosk-root",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help="a kiosk host's: the folder wlx taskd keeps its sessions in (its --root). Given, "
+        "GET /sessions lists the kiosk sessions there for wl.works, behind the /health token, "
+        "and /health reads an open kiosk's water from them; omitted, as on a rig, GET /sessions "
+        "is 404",
+    )
 
     service_parser = sub.add_parser(
         "taskd",
@@ -2030,6 +2046,34 @@ def main(argv: list[str] | None = None) -> int:
         help="seconds between tries (default 1, as wl-sync's MATLAB client; unmeasured)",
     )
     service_parser.add_argument(
+        "--kiosk", action="store_true",
+        help="serve a kiosk: one home-cage session in which several face-identified animals each "
+        "run their own task (the kiosk design, 2026-12-06), on the USB bridge --bridge names. Not "
+        "built yet: its camera is not, so it is refused, naming it, before anything is loaded, once "
+        "its bridge has answered",
+    )
+    service_parser.add_argument(
+        "--bridge", type=Path, default=None, metavar="PATH",
+        help="the kiosk's USB bridge, which strobes its events and gives its water: its device node, "
+        "/dev/wl-touchtrain-bridge by wl-touchtrain's udev rule. Refused when no device answers "
+        "there or it speaks a protocol version wl-xcon does not know. Beside --kiosk alone",
+    )
+    service_parser.add_argument(
+        "--bridge-answer-timeout", type=float, default=None, metavar="S",
+        help="seconds the bridge may take to answer anything sent to it before the kiosk pauses on a "
+        "fault (default 0.1, unmeasured; the bridge's own promise is 0.02)",
+    )
+    service_parser.add_argument(
+        "--demo-kiosk", nargs="+", default=None, metavar="ANIMAL",
+        help="with --demo alone: a demo kiosk's service (`wlx demo --kiosk` starts it), these "
+        "animals each a demo subject in the demo's folder, the keys 1 to 9 choosing who is at the "
+        "screen and the page's mouse its touch panel; its task is --demo-kiosk-task",
+    )
+    service_parser.add_argument(
+        "--demo-kiosk-task", default=None, metavar="NAME",
+        help="the task file under --tasks each demo kiosk animal's standing assignment names",
+    )
+    service_parser.add_argument(
         "--link", required=True, metavar="PUB,REP[,MARK[,GAZE]]",
         help="the endpoints this service binds, as `wlx run --link` takes them; `wlx "
         "serve --link` takes the same value. Loopback only unless --link-allow-remote. The "
@@ -2043,7 +2087,12 @@ def main(argv: list[str] | None = None) -> int:
         "recording the departure time and the fluid the animal has already had today, "
         "and accepting warnings), `check`, `start` (start a run, acknowledging unknown "
         "pre-flight items), `end` (end a session, recording the return time), "
-        "`resume_session`, and `define_color` (write a new color as a color set's proposed "
+        "`resume_session`, `lane` (one animal's lane of a kiosk session sent a command for its "
+        "run), the kiosk's `enroll`, `assert_animal` and `end_assertion` (a staff word on which "
+        "animal is at it, crediting its trials and doses), `edit_assignment` and "
+        "`approve_assignment` (an animal's standing kiosk assignment, a reward among its "
+        "settings), `acknowledge_restart` (a kiosk's restart acknowledged, so the lab host is no "
+        "longer told of it), and `define_color` (write a new color as a color set's proposed "
         "file beside the tasks folder), and `wlx run`'s as well: `set` (a reward volume among the "
         "settings), `stop` and `pause` (of the run), `resume`, `reward` (a manual "
         "reward, also while the animal's return is awaited), `schedule`, `cancel`, "
@@ -2183,6 +2232,12 @@ def main(argv: list[str] | None = None) -> int:
         "--keep", type=Path, default=None, metavar="DIR",
         help="when the demo ends, first copy the session's folder to DIR, which must not exist "
         "(refused at the start if it does); without it the demo leaves nothing behind",
+    )
+    demo_parser.add_argument(
+        "--kiosk", nargs="+", default=None, metavar="ANIMAL",
+        help="a demo kiosk: these animals (1 to 9 animal IDs) at one screen, each running TASK "
+        "from a standing assignment made for the demo, the number keys choosing who is there "
+        "(1 the first) and the mouse as the touch panel, its button the finger",
     )
     demo_parser.add_argument(
         "--no-browser", action="store_true",

@@ -11,10 +11,19 @@ one two-part ZeroMQ message (the plan's Call 2):
   `demo`;
 - part 1, the line's UTF-8 bytes as `record.SessionRecord.trial` wrote them (`last_line`).
 
+**One animal a session: a kiosk's trials are never on the stream** (the merge of 2026-12-12). The
+envelope names a session, a task and a run, never an animal, which only the line inside does; a
+kiosk session holds several animals, each lane counting its own runs from 0, so two animals' lines
+would share a `session` and a `run`, and the one reader there is takes a session's animal from the
+first line it sees (wl-xonline's `live.py`, `LiveRunner.add`, read at its `96aab81`): it would show
+every animal's trials as the first one's. So a lane is built on `Off()`
+(`service.Service._lane_session`), and `wlx taskd` opens no stream where it serves a kiosk, saying
+why where it was asked for one (`service.KIOSK_UNSTREAMED`). Adding the animal to the envelope is XC-690.
+
 `SCHEMA` covers the framing and the envelope's keys only (Call 1). The line inside carries no
 version, as `trials.jsonl` carries none: its shape is the record's, versioned with it.
 
-**When.** Once a trial, in `taskd.Session.run`, in the statement right after `record.trial`
+**When.** Once a trial, in `taskd.Session.trials`, in the statement right after `record.trial`
 returns, so after the line is written and flushed, and never in a frame. `offer` never blocks and
 never raises: it sends with `DONTWAIT` on an in-process PUSH to the stream's relay thread
 (`_Relay`), which owns the PUB, so no reader's subscription is ever read on the trial thread (the

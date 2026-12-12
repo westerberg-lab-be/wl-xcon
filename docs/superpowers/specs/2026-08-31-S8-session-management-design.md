@@ -690,7 +690,7 @@ made by the PI and conditional on the reporting above.
 
 **"Is this refusal earned?" should be a lookup, not a reading.** §5.2c earns the
 `_finite`/`_magnitude` refusals as a class — two messages every numeric entry point reaches
-— but `welfare.py` has **thirty-two** `raise` sites and `bounds.py` **five**, and a
+— but `welfare.py` has **forty-eight** `raise` sites and `bounds.py` **five**, and a
 reviewer sitting at `returned_to_cage`'s five would not find them there. Every one is below,
 with the failure it was written against and where the argument lives.
 
@@ -747,10 +747,29 @@ wl_xcon/` lands on the `raise`. Interpolated values are elided.
 | `which takes no head-fixation marks, so the animal cannot be recorded as released` | **The closing half of the same record.** `taskd.Session.head_released` strobes `HEAD_RELEASED`, so guarding only the opening mark left a console action able to put a 4129 in a stream that never carried a 4128 — a restraint record for restraint nothing marked. Found by asking what the documented claim *"no stream carries a HEAD_RELEASED with no HEAD_FIXED before it"* actually depended on: `run()`, and nothing else | §5.2 item 4 |
 | `was amended with no reason given, so it is refused rather than recorded blank` | **A blank reason looks like an answer.** The PI asked for a reason on 2026-09-20 precisely so that a departure time somebody changed can be explained months later; a row recording the change and not the cause answers nothing it would be read for, and is worse than the absence of a row because it appears to | §5.2 item 4 |
 | `was amended by nobody, so it is refused` | **An anonymous change to the clock that bounds a session.** `--as WHO` is required for a console write because a forgeable or invented actor is worse than none, and this moves the one quantity `must_stop` reads. It is in `welfare` rather than in `cli` so that the console action P4d-2 adds cannot reach the record around it | §5.2 item 4 |
+| **`welfare.py`: the kiosk's doses** (the kiosk plan's Task 11; the PI's welfare review of 2026-12-06, items 6, 8, 10 and 12) | | |
+| `a kiosk reward, and a dose count is never charged as mL` | **A dose count read as a volume.** A kiosk reward is a whole number of doses; through `deliver`, one dose would be charged and pumped as 1 mL, twenty times a nominal 50 µL dose. Until Task 11 every kiosk reward path raised before `deliver` for this reason | kiosk design §5.4a, §5.9 item 12 |
+| `so no reward of it is given` | `deliver_doses`' own unknown name: a reward the bounds never named, refused before anything is charged rather than raising a bare `KeyError` mid-trial | §4 |
+| `is in …, and a kiosk reward is a whole number of doses` | A reward in mL reaching the dose path, which would multiply a volume by a dose's volume | kiosk design §5.9 item 12 |
+| `past its maximum of` | **A dose past the animal's ceiling.** `Bounds.set` holds the maximum only when a console sets the value; a bounded config can be written with its value above its maximum, and nothing else between it and the pump would notice | kiosk design §5.5; the kiosk plan's Global Constraints |
+| `and a count of doses is a whole number` | A part of a dose, which the pump cannot give: a fractional count would be charged as a volume nobody delivered | kiosk design §5.9 item 12 |
+| `doses are numbered from 1` | A dose number that is not one, so "counted once" could be dodged by a number no other dose could collide with | kiosk design §5.5 |
+| `a dose of no volume is a calibration nobody measured` | A calibrated volume of zero would turn every dose into nothing and every daily figure into "nothing given" while the pump ran | kiosk design §5.4a |
+| `is an animal ID or nobody, not` | An attribution naming something that is not an animal, which no animal's figures would ever count | kiosk design §5.5 |
+| `'s attribution is refused:` | **An attribution that contradicts itself** — credited to an earner it was not received by, seen drunk with no drinker, unattributed though earned, staff-asserted naming nobody — so each side of a dose can be summed without a second reading of what it means | kiosk design §5.5, §5.9 items 6, 8 and 10 |
+| `is charged already, and a dose is charged once` | **A dose counted twice**, charged a second time under its number | kiosk design §5.5 ("no dose is counted twice") |
+| `is attributed only once it is charged` | Water received that was never charged: a drinker's figure the pump's commanded total cannot account for | kiosk design §5.5 |
+| `is marked as the pump's only once it is charged` | A pump fault marked on a dose that was never charged, which no figure holds: received water could not be kept from it | the PI, 2026-12-11 ("Don't count it"); kiosk design §5.5 |
+| `is attributed already, and a dose is counted once` | **A dose received twice**, by two drinkers or by one twice | kiosk design §5.5 |
+| `cannot move who earned it` | Who earned a dose is fixed when it is charged, before the pump runs; an attribution moving it would let one dose be earned by two animals | kiosk design §5.5 |
+| `a manual press of … doses is past its cap of` | **A manual press given past its cap**, or trimmed to it: `Ledger.give` holds the press to the cap it is required to be given, before anything is charged or pumped, so no caller gives one uncapped | the PI, 2026-12-06, asked in the UI: "Animal's reward limit" |
+| `per-trial reward limit caps a manual press` | **A manual press with nothing to cap it**: no lane of the kiosk holds a `reward_correct` in doses, so no animal's limit is known, and a press bounded only by its own setting is refused | the PI, 2026-12-06, asked in the UI: "Animal's reward limit" |
+| `'s per-trial reward limit of` | **A manual press past the limit of the animal at the spout**, or, with nobody seen or the camera unsure, of the smallest lane's: its `reward_correct` maximum in doses, which a rig's press stays within as one delivery of it | the PI, 2026-12-06, asked in the UI: "Animal's reward limit"; `taskd.Session._manual_reward` |
 
-**Thirty-seven refusals. Two rows are the §5.2c guards** — `is not a real number` and
-`cannot be negative`, which every numeric entry point reaches — **and thirty-five are
-structural.** (This said "nine of them are the two guards"; that figure counted neither rows
+**Fifty-three refusals. Two rows are the §5.2c guards** — `is not a real number` and
+`cannot be negative`, which every numeric entry point reaches — **and fifty-one are
+structural** (sixteen of them the kiosk's doses: thirteen added with the kiosk plan's Task 11 on
+2026-12-06, and three with its manual press's cap the same day). (This said "nine of them are the two guards"; that figure counted neither rows
 nor `raise` sites and could not be reproduced from either, so it is replaced with two that
 `tests/test_welfare.py` checks.) Every message is kept verbatim in the code — they are what an
 operator reads — and this table is the index into why each exists.

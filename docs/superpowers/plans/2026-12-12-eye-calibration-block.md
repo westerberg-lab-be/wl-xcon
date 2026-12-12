@@ -7,9 +7,9 @@
 > Global Constraints, Review Focus, Calls, the design, and the Interfaces blocks of earlier tasks. No complete code is
 > given here; the tests are the specification.
 
-**Status: written 2026-12-12, not started.** Tasks 1 to 5 may start at once. **Task 6 is the first that must wait for
-the kiosk branch (`kiosk-design`) to merge into main**, and everything after it waits with it. Task 13 also waits for
-the `paradigms` branches of both repositories.
+**Status: Tasks 1 to 5 built (2026-12-12).** Tasks 6 on needed the kiosk branch (`kiosk-design`), and start on it
+**merged into this branch** (2026-12-13), not on its merge to main; this branch still reaches main only after the kiosk.
+Task 13 also waits for the `paradigms` branches of both repositories.
 
 **Goal:** a session starts with a calibration block that ends with a map per eye in use, an honest figure for how far
 off it is, and a record that resolves every moment of the session to the eyes and the map in force.
@@ -393,14 +393,16 @@ socket and no session in either module; files only through a path given. **Welfa
 
 ---
 
-# Phase B: waits for the kiosk merge
+# Phase B: on the kiosk branch, merged in
 
-**Before Task 6:** `kiosk-design` is in main, main is merged into this branch, and the suite is green. If the merged
-code differs from what Task 6 describes, the plan is corrected first. Read at `ac151174`.
+**Before Task 6:** `kiosk-design` is merged into this branch, and the suite is green (the coordinator, 2026-12-13: not its
+merge to main, since its code is final and reviewed and only the PI's approval is to come; if that changes code, a
+second merge brings it). If the merged code differs from what Task 6 describes, the plan is corrected first. Written
+from `ac151174`; merged at `7f320ae8`.
 
 ### Task 6: Lift the boundary and play-one-trial out of the trial loop (§17)
 
-**THE FIRST TASK THAT WAITS FOR THE KIOSK MERGE.**
+**The first task that needs the kiosk branch, merged in before it.**
 
 **What it should find in the merged `taskd.py`:**
 - `Session.run(...)` is a thin driver over `Session.trials(...) -> Generator[int, Turn, Census]`, which yields the trial index at the

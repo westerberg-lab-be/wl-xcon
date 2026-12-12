@@ -76,6 +76,10 @@ class Outcome(Enum):
     NO_FIXATION = "no_fixation"
     NO_RESPONSE = "no_response"
     ABORT = "abort"
+    #: **The animal walked away from a kiosk mid-trial** (the kiosk plan's Call 4): ended by the
+    #: framework (`run.Interrupted`), never by a task's edge. It takes the animal's own count and
+    #: counts as left, not as an error.
+    LEFT = "left"
 
     # Breaks: a hold that was not maintained
     FIXATION_BREAK = "fixation_break"
@@ -92,6 +96,10 @@ class Outcome(Enum):
     # to tell whether to fix the animal or the camera.
     TRACKER_LOST = "tracker_lost"
     FAULT = "fault"
+    #: **Another animal was confirmed at a kiosk's screen mid-trial** (the kiosk plan's Call 4):
+    #: ended by the framework (`run.Interrupted`), never by a task's edge, unpaid, and no answer of
+    #: the animal the trial was bound to.
+    ANIMAL_CHANGED = "animal_changed"
 
     @property
     def family(self) -> "Family":
@@ -115,6 +123,7 @@ _FAMILY: dict[Outcome, Family] = {
     Outcome.NO_FIXATION: Family.NO_ENGAGEMENT,
     Outcome.NO_RESPONSE: Family.NO_ENGAGEMENT,
     Outcome.ABORT: Family.NO_ENGAGEMENT,
+    Outcome.LEFT: Family.NO_ENGAGEMENT,
     Outcome.FIXATION_BREAK: Family.BREAKS,
     Outcome.TARGET_BREAK: Family.BREAKS,
     Outcome.CATCH_BREAK: Family.BREAKS,
@@ -122,6 +131,7 @@ _FAMILY: dict[Outcome, Family] = {
     Outcome.BLINK_BREAK: Family.BREAKS,
     Outcome.TRACKER_LOST: Family.RIG,
     Outcome.FAULT: Family.RIG,
+    Outcome.ANIMAL_CHANGED: Family.RIG,
 }
 
 
@@ -678,6 +688,52 @@ class Released(Guard):
 
 @dataclass(frozen=True, slots=True)
 class Touched(Guard):
+    """**A new touch inside a window**: a finger came down inside it **after this state began**
+    (the PI, 2026-12-07: "touch starts the trial", and a finger already resting on the dot "must
+    lift and touch again"). A finger down from before -- resting on the screen as a trial starts,
+    or still on the fixation dot as the go state begins -- must lift and touch again before it
+    counts, so a held finger never decides trial after trial. The touch analogue of `Entered`.
+
+    **An edge the touch world follows** (`touch.World`, the demo's `pointer.Pointing`): it sees
+    the panel each frame, and a contact counts once the world has seen the panel up since the
+    state began (or the state began with no finger down). Never by comparing a touch's stamp with
+    the trial's clock, which are not one clock (a demo's panel stamps `time.monotonic`, a trial is
+    paced on `time.perf_counter`). A lift and a new touch inside one frame are one contact."""
+
+    window: str
+
+
+@dataclass(frozen=True, slots=True)
+class HoldTouch(Guard):
+    """**A finger kept down inside a window for a duration**: gaze's `Hold`, by touch (the PI,
+    2026-12-07: the animal "must continue to touch the fixation dot until they make their response
+    to the target"). The trial loop derives it as it derives `Hold`, from whether a finger is down
+    inside the window on each frame (`Touching`): continuously since the state began, its first
+    frame counting, and **restarted by a lift or a slide out of the window** -- which `Untouched`
+    sees, as `Exited` sees gaze leave. Imperative, as `Hold` is."""
+
+    window: str
+    seconds: "float | P"
+
+
+@dataclass(frozen=True, slots=True)
+class Untouched(Guard):
+    """**The finger left a window it was down inside**: lifted, or slid out of it, on this frame
+    -- the touch analogue of `Exited`, and how a task says a touch hold broke (the PI, 2026-12-07:
+    lifting before the dot dims is a break, as leaving fixation before go is on the eye rig). A
+    finger not inside as the state begins has left nothing. The loop derives it from `Touching`,
+    as it derives `Exited` from gaze's membership."""
+
+    window: str
+
+
+@dataclass(frozen=True, slots=True)
+class Touching(Guard):
+    """**The loop's question, never a task's**: is a finger down inside `window` now, whenever it
+    came down? What `HoldTouch` and `Untouched` are derived from (`run._Loop`), asked of the touch
+    world every frame as gaze's membership is (`World.in_window`), and never strobed. The checks
+    refuse it in a task (`touch-membership`)."""
+
     window: str
 
 
@@ -2046,9 +2102,12 @@ ANSWERS = frozenset(
 )
 
 #: Ending before the decision, the animal not engaging or the rig failing: owed by default (§16.2;
-#: TSK-29), so the condition still gets its datum.
+#: TSK-29), so the condition still gets its datum. **And a kiosk's two** (the kiosk plan's Call 4):
+#: a trial ended because another animal came to the screen, or its animal walked away, leaves its
+#: condition owed in that animal's lane, as a fault does.
 REPEATED = frozenset(
-    {Outcome.FIXATION_BREAK, Outcome.NO_FIXATION, Outcome.TRACKER_LOST, Outcome.FAULT}
+    {Outcome.FIXATION_BREAK, Outcome.NO_FIXATION, Outcome.TRACKER_LOST, Outcome.FAULT,
+     Outcome.ANIMAL_CHANGED, Outcome.LEFT}
 )
 
 #: The breaks after the stimulus appears (§16.2's "other breaks"): leaving the target, a catch
@@ -3463,7 +3522,8 @@ BETWEEN_SECTION = "Stimuli"
 #: `FIXATION_ACQUIRED`, in seconds (`run._Loop`, `eyecodes`). It starts at `eyecodes.SETTLE_S`,
 #: **an engineering default, not a measurement** (decisions.md EYE-31; XC-633). A task declares
 #: no setting of this name (`check`'s `reserved-setting`), and one whose structures have no
-#: fixation window (`eyecodes.fixation`) does not carry it (`fixation_settle_setting`).
+#: fixation window (`eyecodes.fixation`) does not carry it (`fixation_settle_setting`). A kiosk's
+#: lane, which strobes no fixation, is not offered it (`taskd.Session._take`).
 FIXATION_SETTLE = "fixation_settle"
 #: Every task's own settings, by name: what a task may not declare (`check`'s `reserved-setting`).
 EVERY_TASKS = (BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY, FIXATION_SETTLE)

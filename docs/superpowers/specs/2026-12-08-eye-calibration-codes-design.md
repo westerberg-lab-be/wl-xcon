@@ -70,7 +70,8 @@ edges are judged. So:
 PI's rule of 2026-11-07 that every number is a console setting. No task declares it: like the screen
 between trials (DISP-35) it is one of every task's own settings (`task.EVERY_TASKS`), added by the
 framework to `Task.params` of every task whose structures have a fixation window
-(`fixation_settle_setting`), and a task declaring it is refused at load (`reserved-setting`). So a
+(`fixation_settle_setting`), and a task declaring it is refused at load (`reserved-setting`); a
+kiosk's lane, which strobes no fixation, is not offered it (2026-12-12). So a
 person changes it live as any timing (seconds, 0 or more, steps of 10 ms), each trial row records it
 in `params`, a change is in `parameter_changes.jsonl`, and the loop reads it once a trial, at the
 trial's values, into a float a frame compares (`_Loop.fix_settle`); a bare trial with no value for it
@@ -120,7 +121,8 @@ fixation `Hold` of each state, and the `TARGET_POSITION` words of each action th
 point (`eyecodes.target_words`). A task author writes nothing and cannot forget anything; a task's own
 `Mark(256)` is an unallocated code, refused at load (`check._unallocated_codes`). `run_trial`'s
 default is off, so a census (`simulate.run`, which strobes nothing) and the unit tests of the loop
-are unchanged.
+are unchanged. **Since 2026-12-12 a kiosk lane's trials pass it off** (the kiosk branch's merge of
+main): no eye tracker reads a kiosk's animal, so a hold judged there is no fixation.
 
 **2.6 No strobe card.** The codes travel exactly as a task's marks do: `effects.mark` →
 `welfare.Rig.mark` (unchanged) → `codelog.Timed.emit` → the card. With the simulated card

@@ -12,6 +12,15 @@ sections below keep their headings as sent. **And one from the pop-out search, o
 **answered 2026-11-14** (wl-preproc's session, by message): accepted, with one rename, the trial line's `realized` now
 `color_realized`. **And one from demo mode, opened and answered 2026-11-14**, the last section.
 
+**Told, not asked, written 2026-12-06 and not yet delivered (the kiosk plan's Task 2):** a framework event named
+`RESPONSE_TOUCH`, its number asked of wl-xtasks, and a new key in every `words.jsonl` word row, `mono`, each word's
+send instant on the host's `CLOCK_MONOTONIC`. It goes with the kiosk's other asks (the kiosk plan's Task 20). The last
+section of this file.
+
+**Opened 2026-12-11, not yet delivered (the kiosk plan's Task 20; XC-678):** a kiosk session's record, one session
+number for several animals: its folders, what its rows add, and how it might land (S13 §5, candidate 3). Sent with
+the `RESPONSE_TOUCH` note below it. The last section of this file.
+
 **Told, not asked (XC-475, 2026-12-03):** a new warning code, `pool-swaps-at-two-objects`, a value in `warnings.jsonl`'s `code`, not a shape. The last section of this file.
 
 **Told before the change, at wl-preproc's request (XC-565, built 2026-12-01):** a ring (`Annulus`) and a `Bar` drawn in a color set's light now write `light_xy` and `light_xyz_cd_m2`, where both were null; built on branch `ring-light-stranded`. Its reader already names this null case, and only its words go stale. Its section is headed "TOLD BEFORE THE CHANGE", third from the end.
@@ -1865,3 +1874,163 @@ build C7, in a file of its own, so the word log's reader never changes (our XC-3
   no right answer. A warning in every session kind, never a refusal (the PI, 2026-12-03, "Check the actual settings,
   warn"), accepted at a run's start (`how` `start`) or by whoever made the change that brought it about (`how` `set`).
   Its `detail` names the block, its conditions, the settings that gave two objects and the pairings.
+
+---
+
+# TOLD, NOT ASKED — `RESPONSE_TOUCH`, and each word's `mono` in `words.jsonl` (the kiosk plan's Task 2, 2026-12-06)
+
+> Nothing is asked. Written 2026-12-06 and not yet delivered: it goes with the kiosk's asks (the kiosk plan's Task 20,
+> [`superpowers/plans/2026-12-06-kiosk-several-animals.md`](superpowers/plans/2026-12-06-kiosk-several-animals.md)).
+> The kiosk design is [`superpowers/specs/2026-12-06-kiosk-several-animals-design.md`](superpowers/specs/2026-12-06-kiosk-several-animals-design.md)
+> §5.4 and §5.4a.
+
+- **`RESPONSE_TOUCH`**, a new framework event (`codes.FRAMEWORK_EVENTS`). A kiosk strobes it each time a task's
+  `Touched(window)` guard decides on a touch, once per contact. It is a `TaskEvent` (S2 §5.1), so **its number is
+  asked of wl-xtasks**, not of you (ADR-0007; our `pending-wl-xtasks-amendments.md`, "OPEN — a code for
+  RESPONSE_TOUCH"). No number exists yet, and no session strobes it until one does: the strobe refuses without one
+  (`touch.response_touch`). It rides your existing framing, like every `TaskEvent`.
+- **`mono` in every word row of `xcon/words.jsonl`.** A word row is now `{"at": float, "mono": float, "n": int,
+  "process": int, "word": int}`, keys sorted. The overflow row is unchanged and has no `mono`.
+  - `mono` is the host's `CLOCK_MONOTONIC` in seconds, read in the same emit just after `at`, both after the card's
+    emit returned, so after the strobe and on the same side of it for every word. Like `at`, **no accuracy is stated
+    for it**: its offset from the strobe edge is unmeasured.
+  - It is on every session's words, rig and demo included, not only a kiosk's. On a rig nothing else is stamped on
+    that clock, and you may ignore it.
+  - **Why it is there.** A kiosk's touch panel stamps each touch in the kernel on `CLOCK_MONOTONIC`. wl-xcon sets that
+    clock on the device (`EVIOCSCLOCKID`), as agreed with wl-touchtrain on 2026-12-06 (its interface note §6, branch
+    `kiosk-design` at `f80f1b9`). On a kiosk, a linear fit of the recorder's strobe stamps against `mono`, over every
+    strobe of a session, maps that clock onto the recorder's. Each touch is then placed from its own kernel stamp, and
+    `RESPONSE_TOUCH`'s strobe checks the fit.
+  - **No record writes a decided touch's own kernel stamp yet.** The world keeps the touch each strobe was for
+    (`touch.World.decided`), but no kiosk record row carries it (our XC-657). Until one does, a kiosk's touch is timed by
+    its `RESPONSE_TOUCH` strobe alone. The row's shape will be told before it is written.
+  - `mono` is not `clock.jsonl`'s `host`, which is `time.time()`. A process's `mono` values have no meaning across a
+    reboot.
+
+---
+
+# OPEN — a kiosk session's record: one session number, several animals (the kiosk plan's Task 20, 2026-12-11; XC-678)
+
+> Opened 2026-12-11, written from wl-xcon's kiosk branch `kiosk-design` (built, not yet merged to its `main`); the
+> design is [`superpowers/specs/2026-12-06-kiosk-several-animals-design.md`](superpowers/specs/2026-12-06-kiosk-several-animals-design.md)
+> §5.5 to §5.7. Read against wl-xpreproc's `origin/main` at `c8c88b8e` (2026-12-11): `contracts/paths.py`,
+> `contracts/manifest.py`, `ingest/discover.py`, `events/rigtrials.py`, `events/rigruns.py`, `events/rigrecords.py`,
+> `events/rigsession.py` and `schema/core.py`. **No animal works at a kiosk until the branch is built and merged** (the
+> PI's D18, kept by wl-touchtrain), so nothing lands before you answer. Yours to accept, amend or refuse. The
+> `RESPONSE_TOUCH` note above goes with it.
+
+## The ask
+
+**Say how you will take in a kiosk session: one session number, from the sync box, for a cage session in which
+several animals each work in their own lane and drink from one spout.** S13 §5's third candidate is a distinct record
+type with `expected_systems` empty. Your `SessionManifest._known` has accepted an empty list since your part 3a (it
+refuses only unknown names), and `expects_rig_record` already lands a session on the rig's `DONE` alone. What does not
+fit today:
+
+- **`SessionLayout.xcon_dir` is `<sid>/xcon/`.** A kiosk session has none. It has `<sid>/kiosk/` for the shared files,
+  and `<sid>/<animal>/xcon/` for each animal that worked or drank, shaped like a one-animal record: `config.json` with
+  that animal as `subject`, `trials.jsonl`, `trial_starts.jsonl`, `runs.jsonl`, `welfare_notes.jsonl`,
+  `controls.jsonl`, `parameter_changes.jsonl`, `warnings.jsonl`, `refusals.jsonl` and `doses.jsonl`. An animal that
+  drank with no lane has a folder holding `doses.jsonl` alone. An animal ID `kiosk` is refused, so no animal's folder
+  is `kiosk/`.
+- **`SessionManifest.subject` is one string.** A kiosk session has several animals, and who they are is known only
+  as they come. Who writes a kiosk session's manifest is open with the rig's (our XC-356).
+- **"One record is one wl-xcon session, which is one animal"** (`events/rigruns.py`). On a kiosk, one record is one
+  animal's lane in a session several animals share. Each lane's `config.json` names its own animal, so your
+  `config.json` check reads each animal's folder as its own.
+- **Your runs-and-trials design's "one sync-box recording holds one animal"**, and wl-sync's session-identity
+  anti-goal "a session folder holding two animals' records", are what a kiosk session is by the PI's decision of
+  2026-12-06 (one kiosk session number; wl-xcon's kiosk design §2). wl-sync is told separately.
+
+Asked: **which pipeline session (or sessions) a kiosk session becomes, and keyed how**; whether you read
+`<sid>/<animal>/xcon/` through a layout of its own; and what the manifest names as `subject`. wl-xcon changes its
+folders to your answer before any animal records.
+
+## What a kiosk's record adds, beside a rig's
+
+**Codes carry no subject.** So on a kiosk the card's numbers are the session's, and each lane's record maps them:
+
+- **Trial numbers are unique across the whole kiosk session**, one counter for every lane, and equal to the stream's
+  `TRIAL_NUMBER`, as on a rig. Each lane line also carries **`trial_in_animal`**, the animal's own count from 1
+  (`null` for a trial ended `animal_changed`, which is no trial of that animal's).
+- **Run and block numbers on the wire are session-wide counters** (our XC-685 ruling): each lane's own record keeps
+  its own run and block numbers, and `kiosk/session.jsonl`'s **`numbered`** rows map them (`animal`, `level`, `own`,
+  `wire`). **They have holes**: each restart of `wlx taskd` skips one run and one block number on the wire, with no
+  `numbered` row for either.
+- **No eye-calibration code is ever strobed on a kiosk**: no `TARGET_POSITION` of role 0, no `FIXATION_ACQUIRED` and
+  no `FIXATION_END`, whatever a lane's task is (added 2026-12-12, when the codes' build reached this branch). No eye
+  tracker reads a kiosk's animal, so a kiosk session has no eye calibration to fit, and their absence is no fault.
+- **Each lane line** carries, beside a rig line's fields, `trial_in_animal`, **`identity_source`** (`camera` or
+  `staff_asserted`, who confirmed the animal), **`asserted_by`** (the staff member's actor map, or `null`) and
+  **`lab_day`**, the Brussels date its trial started on. A rig's line carries none of the four.
+- **Two new outcomes**, both ended by the framework, never by a task's edge: **`left`**, the animal walked away
+  mid-trial (its own trial, counted as left, not an error); **`animal_changed`**, another animal was confirmed at the
+  screen mid-trial (unpaid, and no trial of either animal's). Your `rigtrials` keeps `outcome` as text, so both read;
+  your NWB `outcome` column's description names five outcomes and would not explain them.
+- **`trials.jsonl` holds `gap` rows**, the one row of that file that is not a trial: `{"kind": "gap", "subject",
+  "began", "ended", "began_from", "others", "idle_s", "faults", "pauses", "restarts", "lab_days", "after_trial",
+  "before_trial"}`, written before the trial that ends the break: what happened between this animal's trials (other
+  animals' trials by animal, idle time, faults, pauses, restarts and lab days crossed). It carries no `index`,
+  `run` or `trial_number`, so today your `rigtrials` reports each as a problem line. Read a row whose `kind` is
+  `gap` as a break, never a trial.
+- **`trial_starts.jsonl` rows carry `at`, `at_local` and `lab_day`** on a kiosk lane; a rig's are byte-identical to
+  before.
+- **`doses.jsonl`**, each animal's own dose rows, one a line, `kind` and `subject` the file's:
+  - **`charged`**, in its earner's file alone: `dose` (the reward's number, one counter per session), `earned_by`,
+    `source` and `asserted_by` (how the earner was confirmed), `doses` (pump doses, a whole number), `ml`,
+    `lab_day` (the day it was charged), `drinker` (who was seen drinking, or `null`), `at`, `at_local`, and
+    **`pump_raised: true` when the pump raised giving it**;
+  - **`attributed`**, who drank it, in its earner's file and, when another animal drank it, in the drinker's too:
+    `dose`, `earned_by`, `received_by`, `basis` (`seen_drinking`, `credited_to_earner` or `unattributed`),
+    `identity_source`, `asserted_by`, `by`, `ml`, `doses`, `lab_day`, `at`, `at_local`.
+  - Earned is read from `charged` rows, received from `attributed` rows whose `received_by` is the file's animal, so
+    a reward two files hold counts once in each sum. **De-duplicate on `(kind, dose)`**: a row whose write raised is
+    written again.
+  - **A raised dose is marked on its `charged` row only, not on its `attributed` row** (wl-xcon's Task 19 review,
+    m8). A reader summing `attributed` rows alone counts water the animal did not get as received: join on `dose`
+    and leave out every dose whose `charged` row says `pump_raised`. That is the PI's ruling of 2026-12-11 (*"Don't
+    count it"*): a dose the pump raised on is not received water. A drinker's file that holds only the `attributed`
+    row (another animal earned it) has no `charged` row to join; the earner's file and `kiosk/session.jsonl` hold
+    it.
+  - A manual reward nobody was seen drinking (`unattributed`) is in no animal's file, only in the session log. **On
+    a kiosk `MANUAL_REWARD` names no animal**: the strobe carries no subject, and who drank it is the session log's
+    `attributed` row.
+- **`kiosk/session.jsonl`**, the session log, one row a line with `kind`, `at` and `at_local`: `opened`, `closed`,
+  `seen`, `unknown_face`, `swap`, `lane_opened`, `lane_refused`, `lane_paused`, `lane_resumed`, `lane_stopped`
+  (`fault: true` when a fault stopped it), `assignment_edit`, `fault`, `fault_cleared`, `restarted`,
+  `restart_acknowledged`, `lab_day`, `assertion`, `scale`, `calibration`, `manual_reward`, `charged`, `attributed`,
+  `service_stopped`, `numbered`, `lane_row` and `mended`. Among them:
+  - **`lab_day` rows**, one at each Brussels midnight the session crosses, `day` and, after a restart whose down time
+    crossed midnight, the days it `entered`;
+  - **`lane_row` rows**: an animal's row its own file refused, carried in order (`animal`, `file`, `row`). **The
+    reader's rule** (`record.whole_lines`): a file's rows are its own, then the log's `lane_row` rows for that animal
+    and file after the last `fault_cleared` naming it, less those the file already ends with; exact where rows are
+    distinct (`trials.jsonl`, `trial_starts.jsonl`, `runs.jsonl`). The `closed` row's `behind` names the files an End
+    left short, and a later session's **`mended`** row (the closed session, the animal, the rows written per file)
+    says the file was made whole;
+  - `fault` and `fault_cleared` rows of two kinds: a **pause** of the whole kiosk (`source`, `pauses: true`), or an
+    animal's own **file** that cannot be written (`animal`, `file`), which pauses nothing.
+- **`kiosk/words.jsonl` and `kiosk/clock.jsonl`**, the card's words and the process's clock pairs, in the shapes you
+  accepted for `xcon/` (lab time), one pair for the whole kiosk, every word's `mono` among them (the note above).
+- **New `system` actors**, `{"kind": "system", "name": ...}` as build E's `display`: **`taskd`** (a restart's own
+  rows: its `restarted` row, the rewards it credits, the lanes it resumes), **`kiosk`** (a fault at a kiosk's
+  boundary), and **`identity`**, **`camera`**, **`touch`**, **`pump`**, **`reservoir`** and, since 2026-12-12,
+  **`bridge`** (each pause by its source). Your `by_kind` and `by_name` columns take them as text, so nothing breaks; the names are told so a count
+  of "the rig's own pauses" can tell them apart.
+
+- **On a kiosk that runs on the USB bridge** (added 2026-12-12, with the kiosk plan's Task 21), two more kinds of file
+  in `kiosk/`:
+  - **`bridge.jsonl`**, the bridge's own log, one row a line with `kind`, `at`, `at_local`, `mono` and `process`, the
+    number `words.jsonl` and `clock.jsonl` give the process that wrote it. Its `session` rows with `open: true` carry
+    the `CLOCK_MONOTONIC` instant each of the bridge's sessions was opened, and `run`, that session's number **within
+    its process: each process counts from 1, so after a restart only `process` and `run` together name one**. It is
+    what wl-touchtrain's note §7 pairs the scale's samples with the recorder's edges by. An
+    `unsent` row names a word the recorder never got though `words.jsonl` has it, an `unanswered` row a frame whose
+    answer never came, and an `in_doubt` row doses the bridge acknowledged and may not have given, which the
+    recorder's witness line decides (our XC-694);
+  - **`scale-YYYY-MM-DD.jsonl`**, the scale's raw samples, a file per Brussels day: each line a stretch of one `run`
+    of one `process` (join both to `bridge.jsonl`'s) from index `first`, its codes in `ch0` (the drip catch) and `ch1`, with no index missing inside a line. No grams:
+    no scale calibration is in the session's snapshot yet (our XC-693). The session log's `scale` rows say what each
+    file gained.
+
+Nothing above is strobed differently from a rig, beyond `RESPONSE_TOUCH` and the session-wide numbering.

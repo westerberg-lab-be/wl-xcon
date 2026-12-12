@@ -174,9 +174,27 @@ RETURNS: dict[str, str] = {
     # XC-460: the sync box client. Its tests run a stub box and, under WLX_REQUIRE_PREPROC, wl-sync's
     # own endpoint, both on 127.0.0.1.
     "syncbox": "None",
+    # The kiosk plan's Task 1: who is at the kiosk's screen (`Simulated`, `Keys`, `Absent`,
+    # `Asserted`, `Group`, `confirmed`). Its tests need nothing outside the process.
+    "identity": "None",
+    # The kiosk plan's Task 2: touch as a world (`Simulated`, `Absent`, `Evdev`, `parse`,
+    # `OnPanel`, `World`, `response_touch`). Its tests fake the device; nothing outside the process.
+    "touch": "None",
+    # The kiosk plan's Task 3: standing assignments (`propose`, `approve`, `load`, `history`,
+    # `carried`). Its tests write into tmp_path and run one simulated session; nothing outside.
+    "assignment": "None",
+    # The kiosk plan's Task 7: the kiosk session (`Kiosk`, `Settings`, `SessionLog`, `lab_day`). Its
+    # tests run the simulated cage in tmp_path; nothing outside the process.
+    "kiosk": "None",
+    # The kiosk plan's Task 19: what a kiosk host lists for wl.works (`Listing`, `query`). Its
+    # tests run the simulated cage in tmp_path and a loopback `wlx serve`; nothing outside.
+    "listing": "None",
     # wl-xonline's Task 2: the trial stream, each trial's line for the live-analysis PC. Its tests
     # bind on 127.0.0.1 and run the pop-out search from wl-xtasks.
     "trialstream": "None",
+    # The kiosk plan's Task 21: the USB bridge (`Port`, `Card`, `Pump`, `ScaleLog`). Its tests run a
+    # stand-in for the carrier board, in the process and over a pseudo-terminal; nothing outside.
+    "bridge": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,

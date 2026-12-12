@@ -82,6 +82,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import dataclasses
+import errno
 import fcntl
 import gc
 import json
@@ -99,12 +100,16 @@ import uuid
 from collections.abc import Callable
 from datetime import date
 from pathlib import Path
-from typing import TypeVar
+from typing import NoReturn, TypeVar
 
 from wl_xcon import animals as _names
+from wl_xcon import assignment as _assignment
+from wl_xcon import bridge as _bridge
 from wl_xcon import cli as _cli
 from wl_xcon import display as _display
 from wl_xcon import hostclock as _hostclock
+from wl_xcon import identity as _identity
+from wl_xcon import kiosk as _kiosk
 from wl_xcon import link as _link
 from wl_xcon import marks as _marks
 from wl_xcon import pointer
@@ -115,7 +120,7 @@ from wl_xcon import stranded as _stranded
 from wl_xcon import syncbox
 from wl_xcon import trialstream
 from wl_xcon import warnlist
-from wl_xcon.actor import Actor
+from wl_xcon.actor import Actor, Box
 from wl_xcon.bounds import Bounds, Exceeded
 from wl_xcon.cli import (
     _load_allocation,
@@ -126,7 +131,7 @@ from wl_xcon.cli import (
     _printable,
 )
 from wl_xcon.check import in_reach
-from wl_xcon.codes import Allocation
+from wl_xcon.codes import UNNUMBERED, Allocation
 from wl_xcon.dio import Simulated as SimulatedCard
 from wl_xcon.geometry import NOMINAL_HALF_IPD_CM, Rig, stand_in_housings
 from wl_xcon.photometry import SRGB, Calibration
@@ -155,6 +160,70 @@ HOST_CLOCK_EVERY_S = 60.0
 #: head-fixation at open, its release at the end, an applied setting, and each run's
 #: start and end (the b3a-1 plan, decision 12).
 FRAMEWORK_CODES = ("HEAD_FIXED", "HEAD_RELEASED", "PARAM_CHANGED", "RUN_START", "RUN_END")
+
+#: **The framework events a kiosk session strobes beyond `FRAMEWORK_CODES`, which its allocation
+#: must give** (the kiosk design §5.4; its plan's Task 2): a touch a guard decided on. Checked at
+#: a kiosk's open (the kiosk plan's Task 7), refused there naming the ask while no allocation gives
+#: it (`codes.UNNUMBERED`); a rig session never strobes it and is never asked for it.
+KIOSK_CODES = ("RESPONSE_TOUCH",)
+
+#: **What `wlx taskd --kiosk` waits for**: the kiosk session, its lanes and trials, and its USB
+#: bridge (`--bridge`; the kiosk plan's Task 21) are built, but a kiosk opens only on a service given
+#: a camera that says who is at it (`Service._open`), and none can be given until
+#: `identity.Hardware` is built. The flag so still refuses, naming it, rather than serving a kiosk
+#: that could run no trial (`_kiosk_devices`).
+KIOSK_WAITS_FOR = f"its camera ({_identity.HARDWARE_WAITS_FOR})"
+#: **A demo kiosk animal's bounds** (`demo_kiosk_animals`; the kiosk plan's Task 13): cage-side, a
+#: reward a whole number of doses as a kiosk's is (the PI's item 12, 2026-12-06), and the daily
+#: floor, no out-of-cage ceiling. **Placeholder numbers, no protocol's**, as the simulated cage's
+#: (`tests/_cage.py`): a demo's pump is the simulator, which gives nothing.
+DEMO_KIOSK_BOUNDS = '''"""A demo kiosk animal's bounds, written by wlx demo --kiosk: placeholder
+numbers, no protocol's. Its pump is the simulator, which gives nothing."""
+
+from wl_xcon.bounds import Bounds, Ceiling, Floor
+
+BOUNDS = Bounds(
+    subject={animal!r},
+    ceilings={{"reward_correct": Ceiling(value=1, maximum=3, unit="doses")}},
+    minima={{"daily_fluid": Floor(value=250.0, unit="mL")}},
+)
+'''
+#: **A demo kiosk's dose calibration record** (`kiosk.DoseCalibration`), so its lanes run: a
+#: placeholder, named as one in its own fields, never a pump's measurement; wl-juicer's nominal
+#: 50 uL a dose (its §9) as one revolution of 50 uL.
+DEMO_KIOSK_CALIBRATION = {"revolutions_per_dose": 1, "ul_per_revolution": 50.0,
+                          "fluid": "none (a demo's simulated pump)", "tube_batch": "none (demo)",
+                          "measured_on": "2026-12-07", "measured_by": "nobody (wlx demo placeholder)"}
+#: **Who makes and approves a demo kiosk animal's standing assignment** (`assignment.propose`,
+#: `approve`, which take a person): the demo itself, a box actor, unverified.
+DEMO_KIOSK_BY = Box("wlx demo")
+#: **The pre-flight items a demo kiosk's assignments acknowledge**: what a demo on the simulators
+#: leaves unknown -- the simulated pump's calibration, an eye tracker nobody reads, and the
+#: warnings an open accepts -- as the simulated cage's do.
+DEMO_KIOSK_ACKNOWLEDGED = (_preflight.PUMP_CALIBRATION, _preflight.EYE_TRACKER,
+                           _preflight.WARNINGS)
+#: **What a demo kiosk's touches strobe while no allocation numbers `RESPONSE_TOUCH`** (XC-654):
+#: nothing, said once on its feed as it opens (`_open_demo_kiosk`). A demo records to no
+#: recorder, and its folder goes when the demo ends.
+DEMO_UNSTROBED = ("a demo kiosk's touches strobe nothing: RESPONSE_TOUCH has no number in this "
+                  "allocation (asked of wl-xtasks, XC-654), and a demo records to no recorder")
+
+
+#: **What `wlx taskd` says of a trial stream it was asked for and serves a kiosk** (`_serve`,
+#: `_say_started`; the merge of 2026-12-12, and its review's M3): it opens none, since no kiosk
+#: lane's trial could go out on it (`trialstream`'s docstring; XC-690), so its port is left to a rig
+#: service on the same computer.
+KIOSK_UNSTREAMED = ("not opened, since this service runs a kiosk: the stream's messages name a "
+                    "session and never an animal, and a kiosk session holds several, so a reader "
+                    "would show one animal's trials as another's. Each animal's own record holds its "
+                    "trials")
+
+
+def refuse_kiosk(command: str, waits_for: str) -> NoReturn:
+    """**`command` is not built: refused, naming what it waits for**, before anything is loaded,
+    bound or made."""
+    raise SystemExit(f"refused: {command} is not built yet: it waits for {waits_for}. Nothing was "
+                     f"loaded or made")
 
 #: **The four bounds of a real sync box's exchanges** (XC-460; the sync box client's design §5):
 #: each as `(flag, args name, syncbox.Http's keyword, default, unit)`. Each default is an
@@ -300,6 +369,77 @@ def demo_folder(path: Path) -> tuple[Path, Path]:
         shutil.copyfile(source, subjects / TEST_MONKEY / name)
     root.mkdir()
     return subjects, root
+
+
+def demo_kiosk_refused(animals, task: str, tasks: Path) -> str | None:
+    """**Why a demo kiosk's animals and task are refused**, or `None`: 1 to 9 distinct animal IDs,
+    one a number key (`identity.KEYS_ANIMALS`), none the kiosk's shared folder's name (XC-683)
+    nor the test monkey's (`TEST_MONKEY`), whose folder the demo holds already and whose name is an
+    animal ID since XC-639; and a task file under `tasks`. Asked by `run` before anything is made, and by
+    `demo_kiosk_animals` before it writes."""
+    from wl_xcon.assignment import KIOSK_DIRNAME
+
+    animals = tuple(animals)
+    if not 1 <= len(animals) <= _identity.KEYS_ANIMALS or len(set(animals)) != len(animals):
+        return (f"a demo kiosk has 1 to {_identity.KEYS_ANIMALS} distinct animals, one a number "
+                f"key, not {_printable(', '.join(map(str, animals)))}")
+    for animal in animals:
+        if not _names.is_id(animal) or animal in (KIOSK_DIRNAME, TEST_MONKEY):
+            return (f"{_printable(repr(animal))} is not an animal ID a demo kiosk takes: 1 to 8 "
+                    f"lowercase letters or digits, and not {KIOSK_DIRNAME!r} or {TEST_MONKEY!r}")
+    if not (_folder_name(task) and (Path(tasks) / task).is_file()):
+        return (f"the demo kiosk's task {_printable(task)} is not a task file under "
+                f"{_printable(str(tasks))}")
+    return None
+
+
+def demo_kiosk_animals(subjects: Path, animals, task: str, tasks: Path) -> Path:
+    """**A demo kiosk's animals, each a demo subject** (`wlx taskd --demo DIR --demo-kiosk ...`;
+    the kiosk plan's Task 13), in the demo's own `subjects` (`demo_folder`), never a real animal's:
+    each animal's `bounds.py` (`DEMO_KIOSK_BOUNDS`) and an approved standing assignment naming
+    `task` (`assignment.propose`, `approve`, by `DEMO_KIOSK_BY`, acknowledging
+    `DEMO_KIOSK_ACKNOWLEDGED`); and the demo's dose calibration record beside `subjects`
+    (`DEMO_KIOSK_CALIBRATION`), whose path is returned, as `wlx taskd` is given one. **Refused
+    before anything is written**: 1 to 9 distinct animal IDs, none the test monkey's folder or the
+    kiosk's shared one (XC-683), and a task file under `tasks`."""
+    from wl_xcon import assignment as _assignment
+
+    refused = demo_kiosk_refused(animals, task, tasks)
+    if refused is not None:
+        raise SystemExit(f"refused: {refused}. Nothing was written for its animals")
+    for animal in animals:
+        folder = Path(subjects) / animal
+        folder.mkdir()
+        (folder / "bounds.py").write_text(DEMO_KIOSK_BOUNDS.format(animal=animal),
+                                          encoding="utf-8")
+        _assignment.propose(subjects, animal, {"task": task}, DEMO_KIOSK_BY)
+        _assignment.approve(subjects, animal, DEMO_KIOSK_ACKNOWLEDGED, DEMO_KIOSK_BY)
+    calibration = Path(subjects).parent / _kiosk.DOSE_CALIBRATION
+    calibration.write_text(json.dumps(DEMO_KIOSK_CALIBRATION, indent=2), encoding="utf-8")
+    return calibration
+
+
+def demo_kiosk_parts(link, rig: Rig, subjects: Path, animals, task: str, tasks: Path, *,
+                     seed: int | None = None, clock: Callable[[], float] = time.monotonic):
+    """**What a demo kiosk's service is built with** (the kiosk plan's Task 13), as `_serve` builds
+    it: its animals made demo subjects (`demo_kiosk_animals`); the rig with the stand-in housings
+    where its own are unmeasured (demo mode §3.6), and whether it was given them; and the
+    `Service` keywords -- one `pointer.Source` over `link`'s pointer reports (no noise: a finger
+    lands where the hand puts it), the keys over it as the camera (`pointer.Keyed`), the mouse as
+    the touch panel on the direct view's one viewport (`pointer.Panel`), the dose calibration
+    record, and the source. `clock` stamps a key's reading and a touch, the host's monotonic clock
+    by default."""
+    calibration = demo_kiosk_animals(subjects, animals, task, tasks)
+    stand_in = not rig.housings
+    if stand_in:
+        rig = dataclasses.replace(rig, housings=stand_in_housings(rig.panel_width_cm))
+    source = pointer.Source(link.gaze_into, seed=_fresh_seed() if seed is None else seed,
+                            noise_deg=0.0)
+    view = pointer.viewport.viewports(rig, rig.direct())[0]
+    return rig, stand_in, dict(
+        identity=pointer.Keyed(source, tuple(animals), clock=clock),
+        panel=pointer.Panel(source, view, clock=clock), dose_calibration=calibration,
+        pointer_source=source)
 
 
 def _within(inner: Path, outer: Path) -> bool:
@@ -571,7 +711,18 @@ _UNRESUMED = "the session could not be resumed"
 #: The service's own commands: taken between runs, never handed to a run.
 _SERVICE_COMMANDS = (
     _link.OpenSession, _link.CheckRun, _link.StartRun, _link.EndSession, _link.ResumeSession,
+    _link.ToLane,
+    # The kiosk's own (XC-686; the kiosk plan's Task 18): a staff word on who is at it, and an
+    # animal's standing assignment proposed and approved.
+    _link.Enroll, _link.AssertAnimal, _link.EndAssertion, _link.EditAssignment,
+    _link.ApproveAssignment,
+    # A person's acknowledgement of a kiosk's restart (the kiosk plan's Task 19).
+    _link.AcknowledgeRestart,
 )
+#: **Why a lane command is refused with no kiosk open** (the kiosk plan's Task 9): it names one
+#: animal's lane of a kiosk session, and a one-animal session has none.
+NO_KIOSK = ("no kiosk session is open, and a lane command is for one animal's lane of a kiosk "
+            "session; nothing was done")
 
 #: **The service's commands taken in any phase** (the console settings build's Task 8): never a
 #: run's, and never refused for a run in progress -- a new color is saved as its set's proposed
@@ -644,6 +795,9 @@ class _Routed:
                 # A new color is the service's in any phase, a run's never (the console settings
                 # build's Task 8): saved as its set's proposed file at this boundary, between trials.
                 service._define_color(command)
+            elif isinstance(command, _link.ToLane):
+                # A one-animal session's run has no lanes (the kiosk plan's Task 9).
+                service.session.refuse(command.KIND, command.by, NO_KIOSK)
             elif isinstance(command, _SERVICE_COMMANDS):
                 service.session.refuse(
                     command.KIND,
@@ -687,7 +841,13 @@ class Service:
         pace_sleep: Callable[[float], None] = time.sleep,
         display=None,
         sync_box=syncbox.Absent(),
+        identity: _identity.Identity | None = None,
+        panel=None,
+        dose_calibration: Path | None = None,
+        pointer_source: "pointer.Source | None" = None,
+        reservoir=None,
         trial_stream=trialstream.Off(),
+        bridge: "_bridge.Port | None" = None,
     ) -> None:
         missing = [
             name for name in FRAMEWORK_CODES if name not in allocation.task_events.values()
@@ -706,6 +866,20 @@ class Service:
                 "§3.2): its rewards are counted and never delivered, and its event codes go to no "
                 "sync box, and it was given another"
             )
+        if bridge is not None:
+            # **The USB bridge is a kiosk's card and its pump, both or neither** (`bridge`; the kiosk
+            # plan's Task 21): never one beside a simulator, whose doses would be counted and never
+            # given, and never a rig's or a demo's.
+            if demo_service:
+                raise SystemExit("refused: a demo service gives no water and strobes no recorder, so "
+                                 "it runs on no USB bridge, and it was given one")
+            if card is not SimulatedCard or pump is not SimulatedPump:
+                raise SystemExit("refused: the USB bridge is the kiosk's card and its pump, and this "
+                                 "service was given another beside it")
+            if identity is None or panel is None:
+                raise SystemExit("refused: the USB bridge is a kiosk's, and this service was given no "
+                                 "camera or no touch panel, so it serves none")
+            card, pump = (lambda: _bridge.Card(bridge)), (lambda: _bridge.Pump(bridge))
         if demo_service and not isinstance(sync_box, syncbox.Absent):
             # The sync box client's design §4: "A demo never asks the box", so a demo service names
             # none, as its card and pump are the simulators always.
@@ -763,7 +937,7 @@ class Service:
         #: wl-xonline's plan, Task 3): `--trial-stream`'s `ZmqTrialStream`, one for the service's
         #: life, so a reader sees every session it holds on one publisher, `seq` unbroken; or
         #: `trialstream.Off()`, publishing nothing. Owned by `_serve`, which closes it; handed to
-        #: each session by `_build`.
+        #: each session by `_build`, and never to a kiosk's lane (`_lane_session`).
         self.trial_stream = trial_stream
         self._card, self._pump, self._seed = card, pump, seed
         #: **The sync box a real session's number comes from** (XC-460; the sync box client's
@@ -774,6 +948,48 @@ class Service:
         #: (`_ended`, since Task 4), and read by a resume once every refusal it has is passed
         #: (`_sync_read`, since Task 5).
         self.sync_box = sync_box
+        #: **The kiosk's camera and touch panel** (the kiosk plan's Task 7): `identity.Identity` and
+        #: `touch.Panel` forms, or `None` each for a rig's service, which opens no kiosk
+        #: (`_open`). **The kiosk session open**, a `kiosk.Kiosk`, or `None`: one number for the
+        #: whole kiosk, and while it is open no other session opens.
+        # **A kiosk's identity takes a staff member's word on who is at it** (D17; the Task 18
+        # review, I6): wrapped in `identity.Asserted`, which changes nothing until enrollment is
+        # turned on, so staff can assert an animal from the kiosk page on real hardware as in the
+        # simulator; in early use the one way a seen drink is credited. A demo's keys are not
+        # wrapped: they already say who is at the screen.
+        if (identity is not None and not isinstance(identity, _identity.Asserted)
+                and not isinstance(identity, pointer.Keyed)):
+            identity = _identity.Asserted(identity)
+        self.identity, self.panel = identity, panel
+        #: The sentence the kiosk page last could not be built with, said once (`_kiosk_frame`).
+        self._page_broken: str | None = None
+        #: **A demo kiosk's mouse** (`wlx taskd --demo DIR --demo-kiosk ...`; the kiosk plan's Task
+        #: 13): the page's pointer reports, which its keys (`identity`, a `pointer.Keyed`), its touch
+        #: panel (`panel`, a `pointer.Panel`) and each lane's worlds (`_demo_lane_worlds`) read; or
+        #: `None`, for every other service. Only a demo service is given one.
+        self.pointer_source = pointer_source
+        #: Whether this service's rig carries the stand-in housings in the place of unmeasured ones
+        #: (demo mode §3.6), as a demo kiosk's does (`_serve`): its drawing says so.
+        self.stand_in_housings = False
+        if pointer_source is not None and not demo_service:
+            raise SystemExit("refused: a demo kiosk's mouse is a demo service's alone (wlx demo "
+                             "--kiosk), never a rig's")
+        #: **The pump's dose calibration record** a kiosk opens with (`kiosk.Kiosk.calibrate`; the
+        #: kiosk plan's Task 11): a file the service is started with, or `None`, and then no kiosk
+        #: reward is given. Where it comes from in the end is wl-juicer's calibration (XC-642).
+        self.dose_calibration = dose_calibration
+        #: **A reading of the kiosk's reservoir** (the kiosk plan's Task 16; the design §5.6: "the
+        #: reservoir reading empty" pauses the kiosk): an object whose `empty()` says so, given to
+        #: each kiosk this service opens or resumes (`kiosk.Kiosk.reservoir`), or `None`, and then
+        #: none is read. Nothing gives one yet: no reservoir is read on any rig (XC-389).
+        self.reservoir = reservoir
+        #: **The kiosk's USB bridge**, opened before the service is made (`_bridge_opened`), given to
+        #: each kiosk it opens or resumes (`kiosk.Kiosk.bridged`), or `None`: the simulators. Its
+        #: rows are stamped on this service's wall.
+        self.bridge = bridge
+        if bridge is not None:
+            bridge.wall = self.wall_now
+        self.kiosk: _kiosk.Kiosk | None = None
         #: **The `request_id` of the last open the box gave no number for** (the plan's call 2, as
         #: the ruling of 2026-12-03 on the whole-build review's I2 amends it): a lost answer, a 500,
         #: or any refusal after them. The next real open sends it again, so a box that did open
@@ -797,6 +1013,11 @@ class Service:
         #: is published as an animal's, and is resumed or ended in its own folder (`_astray`).
         self.stranded_demos: list = []
         self.stranded_astray: list = []
+        #: **The kiosk sessions found open as the service starts** (`kiosk.open_kiosks`; the kiosk
+        #: plan's Task 12, the design §5.6: "a kiosk session open with no close row is found at
+        #: restart"), each resumed in turn by a pass that finds nothing open (`_restart_kiosk`),
+        #: before any command it drains: never closed by the start, and never opened beside.
+        self.open_kiosks: list[str] = _kiosk.open_kiosks(self.root)
         if self.demo_root is not None:
             self.stranded_demos, self.stranded_astray = _demo_folder_split(
                 _stranded.find(self.demo_root), self.demo_root)
@@ -949,14 +1170,55 @@ class Service:
         mark, take every command waiting, publish one frame -- and then run a run
         accepted in this pass, finishing an `EndSession` that arrived during it. Each pass first
         starts a new reading of the host clock when one is due, on a thread of its own
-        (`_refresh_host_clock`)."""
+        (`_refresh_host_clock`).
+
+        **A kiosk serving trials does not wait** (XC-687; the kiosk plan's Task 10): while its next
+        boundary binds a trial (`kiosk.Kiosk.ready`), the pass drains the link without waiting, and
+        its trials run back to back, each paced by the display as a run's are; an idle kiosk waits
+        for a console as the service does.
+
+        **A kiosk found open as the service started is resumed first** (`_restart_kiosk`; the kiosk
+        plan's Task 12), by a pass that finds no session and no kiosk open, before the commands it
+        drains, so nothing opens beside it. **A kiosk's boundary that raises is contained**
+        (`_kiosk_fault`; XC-688): never the end of the service's loop."""
         self._refresh_host_clock()
-        mark = self.link.idle(HOUSEKEEPING_S)
+        if self.open_kiosks and self.kiosk is None and self.session is None:
+            self._restart_kiosk(self.open_kiosks.pop(0))
+        try:
+            serving = self.kiosk is not None and self.kiosk.ready()
+        except Exception as broken:  # noqa: BLE001 -- contained (XC-688), said by `_kiosk_fault`
+            serving = False
+            self._kiosk_fault(broken)
+        mark = self.link.idle(0.0 if serving else HOUSEKEEPING_S)
         if mark:
             self._mark(mark)
         for command in self.link.drain():
             self._route(command)
         self.publish()
+        if self.kiosk is not None:
+            # A kiosk session's boundary (the kiosk plan's Task 7): no run of `_start`'s is ever
+            # accepted beside it (`_route`). **A fault out of it is contained** (XC-688): said, and
+            # the kiosk takes its next boundary; a lane whose trial raised is stopped by its turn.
+            try:
+                self.kiosk.step()
+            except Exception as broken:  # noqa: BLE001 -- contained (XC-688)
+                self._kiosk_fault(broken)
+            finally:
+                if self.pointer_source is not None:
+                    # **Every trial the boundary ran has ended**, a fault's too (the Task 13
+                    # review, I1): a trial runs whole within `Kiosk.step`, and one that raised
+                    # never reached its world's `ended`, so its page's keys are read again here.
+                    self.pointer_source.trial_over()
+            if self.pointer_source is not None and self.kiosk is not None and not serving:
+                # **A demo kiosk's field, for its page to point at** (the kiosk plan's Task 13):
+                # published each pass that ran no trial, as a demo run's waiting trial publishes
+                # it (`pointer.Worlds.waiting`), since its keys act only over the drawing and no
+                # trial is drawn until a key says who is there.
+                self.link.publish(pointer.Drawing(
+                    self.rig, self.rig.direct(), self.calibration,
+                    session_id=self.kiosk.session_id,
+                    stand_in=self.stand_in_housings).field(self.kiosk.upcoming_index()))
+            return
         if self._starting is None:
             return
         run, rows, by, accepted = self._starting
@@ -1000,14 +1262,71 @@ class Service:
                 and (self.demo_service or self.demo_root is not None),
                 # Schema 26 (the sync box client's design §6): which box the number comes from.
                 sync_box=self.sync_box.address,
+                # Schema 27 (the kiosk plan's Task 7): the kiosk session open, by its number.
+                kiosk=None if self.kiosk is None else self.kiosk.session_id,
+                # Schema 29 (the kiosk plan's Task 18): what the kiosk page shows, built here, at a
+                # housekeeping pass, never in a trial; and whether this service can open a kiosk.
+                kiosk_frame=self._kiosk_frame(),
+                kiosk_host=self.identity is not None and self.panel is not None
+                and not self.demo_service,
             )
         )
+
+    def _kiosk_frame(self) -> "_link.KioskFrame | None":
+        """**The open kiosk's page** (`kiosk.Kiosk.frame`; the kiosk plan's Task 18), or `None` with
+        no kiosk open or a demo's, whose page is the console's demo screen. **A page that cannot be
+        built is said once and the last one kept** (`_page_broken`), its pause, hold, log and lanes
+        read live (`kiosk.Kiosk.kept_frame`): never the end of a pass, and never a pause, since the
+        kiosk's work goes on without its page."""
+        kiosk = self.kiosk
+        if kiosk is None or self.demo_service:
+            return None
+        try:
+            built = kiosk.frame()
+        except Exception as broken:  # noqa: BLE001 -- the page's, contained; said once
+            sentence = (f"Kiosk session {kiosk.session_id}'s console page could not be built "
+                        f"({_kiosk._cause(broken)}); trials and water go on, and the page shows "
+                        f"what it last could")
+            if self._page_broken != sentence:
+                self._page_broken = sentence
+                self._kiosk_warning(sentence)
+            # Never the console's page while a kiosk is open (the Task 18 review, M11): the last
+            # frame built, or one with nothing read -- with what `/health` reads of it taken live
+            # (`kiosk.Kiosk.kept_frame`; the Task 20 review, I3), so a pause, hold, unwritable log
+            # or lane fault after the page broke is never answered `ok` from the page before it.
+            try:
+                return kiosk.kept_frame()
+            except Exception:  # noqa: BLE001 -- the page's again: the frame with nothing read
+                return kiosk.bare_frame()
+        self._page_broken = None
+        broken = kiosk.log.memory.broken
+        if broken is not None:
+            # A row the page could not read (`kiosk._LogMemory.taken`; the Task 18 review, M10),
+            # said once.
+            kiosk.log.memory.broken = None
+            self._kiosk_warning(f"Kiosk session {kiosk.session_id}'s console page is missing a "
+                                f"row: {broken}; trials and water go on")
+        return built
 
     def shutdown(self, why: str = "wlx taskd stopped with the session open") -> None:
         """The process is stopping -- Ctrl-C at `wlx taskd`'s terminal, or a fault out of
         its loop (`run`) -- so a session still open is recorded as ended without its
         return, saying `why`, and its clock closed. The next start finds it stranded
-        (`stranded.find`), which is what makes it safe to stop rather than wait."""
+        (`stranded.find`), which is what makes it safe to stop rather than wait.
+
+        **A kiosk open is left open, saying so** (XC-688; the kiosk plan's Task 12): a
+        `service_stopped` row with `why` (`kiosk.Kiosk.stopped`), never `closed`, so the next start
+        finds it (`kiosk.open_kiosks`) and resumes it with its number, as after a crash; the box is
+        told nothing, as for a session. A write that fails as it stops is said on stderr."""
+        kiosk, self.kiosk = self.kiosk, None
+        if kiosk is not None:
+            try:
+                kiosk.stopped(why, how="wlx taskd")
+            except OSError as unwritten:
+                # A lane's end row, a kept `charged` row or the `service_stopped` row (`stopped`).
+                print(f"wlx taskd: a write to kiosk session {kiosk.session_id}'s folder failed as "
+                      f"it stopped ({_said(unwritten)}); the next start resumes it",
+                      file=sys.stderr)
         session, self.session = self.session, None
         if session is None:
             return
@@ -1021,14 +1340,86 @@ class Service:
 
     # --- commands -----------------------------------------------------------------
 
+    def _not_opened_after_all(self, command: _link.OpenSession, unwritten: OSError, feed: tuple,
+                              kept: int) -> None:
+        """**A kiosk whose pump calibration record could not be kept as it opened is not opened** (the
+        final review, M2): without it no dose has a volume, now or after any restart, so no animal
+        could get water from it. Its folder is taken back, so no restart, listing or `/health` finds
+        it open (`kiosk.Kiosk.taken_back`); the feed is as it was before the open (`feed`), with what
+        the open said of the box after its first `kept` warnings, but not that a kiosk is open; the
+        open is refused, saying the disk is full where it is; and the
+        box is told to close the number, as for any open refused after it gave one (`_sync_release`)
+        -- but for a demo's, which no box gave."""
+        kiosk, self.kiosk = self.kiosk, None
+        refusals, self.refusals_dropped, controls, self.closed = feed
+        self.refusals[:] = refusals
+        self.controls[:] = controls[:kept] + [
+            control for control in controls[kept:]
+            if "kiosk is open" not in control.said and "kiosk opened" not in control.said]
+        why = ("the disk is full" if unwritten.errno in (errno.ENOSPC, errno.EDQUOT)
+               else f"a write to it failed ({_kiosk._cause(unwritten)})")
+        said = (f"kiosk session {kiosk.session_id} was not opened: the pump's calibration "
+                f"could not be written to its folder, since {why}, and no reward has a volume "
+                f"without it")
+        try:
+            kiosk.taken_back()
+        except OSError as left:
+            said += (f". Its folder could not be removed ({_kiosk._cause(left)}); remove "
+                     f"{kiosk.directory.parent} before wlx taskd starts again, or it is taken for an "
+                     f"open session")
+        if not self.demo_service:
+            said += ". The sync box is told to close the number"
+        self._refuse("open", command.by, f"{said}. Make room on the disk, then open again"
+                     if unwritten.errno in (errno.ENOSPC, errno.EDQUOT) else f"{said}. Open again "
+                     f"once the folder can be written")
+        if not self.demo_service:
+            self._sync_release(kiosk.session_id, command.by)
+
     def _route(self, command) -> None:
         if isinstance(command, _link.OpenSession):
             if self.demo_service:
                 # **Every open in a demo service is a demo** (demo mode §3.1; the plan's call: one
                 # path), whatever the page sent, so `_open`'s demo path takes each.
                 command = dataclasses.replace(command, demo=True)
-            idle = self.session is None
-            self._open(command)
+            if self.bridge is not None and command.kiosk is None:
+                # The bridge's pump takes a kiosk's whole doses, from its calibration snapshot, and no
+                # rig session's mL (`bridge.Pump`), so such a session could give no reward.
+                self._refuse("open", command.by, "this computer serves a kiosk, through its USB "
+                             "bridge, so it opens kiosk sessions alone; nothing was opened")
+                return
+            idle = self.session is None and self.kiosk is None
+            kept = len(self.controls)
+            if self.demo_service and command.kiosk is not None:
+                # **A demo kiosk opens by its own path** (the kiosk plan's Task 13; `_open`'s
+                # docstring: "the demo-mode kiosk is its own path"), never `_open`'s kiosk open,
+                # which asks the box for a real number.
+                self._open_demo_kiosk(command)
+            else:
+                self._open(command)
+            if idle and self.kiosk is not None:
+                # **What the kiosk opens its lanes with** (the kiosk plan's Task 8): this service's
+                # build of a lane's session, its pre-flight and its feed (`_lane_parts`).
+                self.kiosk.lanes_from(self._lane_parts())
+                # Its reservoir's reading, which pauses it when empty (the kiosk plan's Task 16).
+                self.kiosk.reservoir = self.reservoir
+                feed = list(self.refusals), self.refusals_dropped, list(self.controls), self.closed
+                # As for a session (below), the idle feed starts afresh with a kiosk, keeping only
+                # what its open said itself (`_open`): a box's missed close, a row not written.
+                self.refusals.clear()
+                self.refusals_dropped = 0
+                del self.controls[:kept]
+                self.closed = None
+                # **The pump's calibration record, snapshotted for the kiosk** (the kiosk plan's Task
+                # 11; the PI's item 12): read once, as it opens; with none, no dose has a volume and
+                # the kiosk says so on the feed, after the feed starts afresh (above).
+                try:
+                    self.kiosk.calibrate(self.dose_calibration)
+                except OSError as unwritten:
+                    self._not_opened_after_all(command, unwritten, feed, kept)
+                    return
+                if self.bridge is not None:
+                    # Its USB bridge, once a dose has a volume (the kiosk plan's Task 21).
+                    self.kiosk.bridged(self.bridge)
             if idle and self.session is not None:
                 # **The idle feed starts afresh with each session** (the b3a-1 final
                 # review, Minor 7): its refusals were about the time before this one --
@@ -1042,6 +1433,63 @@ class Service:
                 self.closed = None
         elif isinstance(command, _link.EndSession):
             self._ended(command)
+        elif self.kiosk is not None and isinstance(command, _link.ToLane):
+            # **A command for one animal's lane** (the kiosk plan's Call 5 and Task 9; the PI's
+            # welfare approval of 2026-12-06, items 4 and 5): the kiosk routes it, or refuses it with
+            # nothing done.
+            try:
+                self.kiosk.route(command)
+            except _link.CommandRefused as refused:
+                self._refuse(refused.name, refused.by, refused.why)
+        elif self.kiosk is not None and isinstance(command, _link.ManualReward):
+            # **A manual reward is the kiosk's, naming no animal** (the PI's item 6 as he changed it,
+            # 2026-12-06): given, charged to the animal seen drinking it, or recorded unattributed;
+            # refused with no dose calibration record (`kiosk.Uncalibrated`; the plan's Task 11),
+            # past its cap, with no lane's limit to cap it, or with no MANUAL_REWARD code
+            # (`kiosk.ManualRefused`; the PI, 2026-12-06: "Animal's reward limit"), nothing given.
+            try:
+                self.kiosk.manual_reward(command.by)
+            except (_kiosk.Uncalibrated, _kiosk.ManualRefused) as refused:
+                self._refuse("reward", command.by,
+                             f"a kiosk session is open ({self.kiosk.session_id}), and {refused}")
+            except Exception as broken:  # noqa: BLE001 -- contained (XC-661), said by `_kiosk_fault`
+                # **A press whose pump raises is a fault, contained** (XC-661; the Task 15
+                # re-review, R2): said, refused, and the kiosk left to take its next boundary, as a
+                # trial's pump fault is (XC-688) -- never the end of `wlx taskd`. A dose the ledger
+                # charged keeps its `charged` row (`Kiosk.manual_reward`).
+                self._kiosk_fault(broken, "manual reward")
+                self._refuse("reward", command.by, (
+                    f"a kiosk session is open ({self.kiosk.session_id}), and its manual reward "
+                    f"failed ({_kiosk._cause(broken)}): it may not have been given, and a dose "
+                    f"charged before "
+                    f"the fault is recorded as charged. Check the pump before pressing again"))
+        elif isinstance(command, (_link.EditAssignment, _link.ApproveAssignment)):
+            self._assignment_command(command)
+        elif isinstance(command, (_link.Enroll, _link.AssertAnimal, _link.EndAssertion)):
+            self._staff_command(command)
+        elif isinstance(command, _link.AcknowledgeRestart):
+            self._acknowledge_restart(command)
+        elif self.kiosk is not None and not isinstance(command, (_link.DefineColor, _link.Judge)):
+            # **A kiosk takes a command of one animal's run only naming the animal** (the kiosk
+            # plan's Call 5), inside a lane command (above): sent bare, it is refused, nothing done.
+            # A draft to judge is no command, and with no session of one animal open it is dropped
+            # below, never refused (the merge of the setting drawings).
+            # A resume too: no session is resumed beside a kiosk, as none opens beside it
+            # (`_open`). **A start or a check, saying where a lane's run comes from** (the design
+            # §5.1 and §5.9, item 2): `_start` is never reached in a kiosk.
+            why = ("a command for one animal's run must name the animal, inside a lane command "
+                   "(`lane`), and this one names none")
+            if isinstance(command, _link.ResumeSession):
+                why = "no session is resumed beside it"
+            if isinstance(command, (_link.StartRun, _link.CheckRun)):
+                why = ("a lane starts only from its animal's approved assignment "
+                       "(subjects/<animal>/kiosk.json), as its animal is first confirmed, never "
+                       "from a console's start")
+            self._refuse(
+                command.name if isinstance(command, _link.SetParameter) else command.KIND,
+                getattr(command, "by", None),
+                f"a kiosk session is open ({self.kiosk.session_id}), and {why}; nothing was done",
+            )
         elif isinstance(command, _link.CheckRun):
             self._check(command)
         elif isinstance(command, _link.StartRun):
@@ -1060,6 +1508,9 @@ class Service:
                 self.closed = None
         elif isinstance(command, _link.DefineColor):
             self._define_color(command)
+        elif isinstance(command, _link.ToLane):
+            # With no kiosk open (above), a lane command has no lane (the kiosk plan's Task 9).
+            self._refuse(command.KIND, command.by, NO_KIOSK)
         elif isinstance(command, _link.Judge):
             # **Not a command** (the setting drawings plan's Call 3): a draft to judge goes to the
             # open session, which answers it on its next frame, and with none open it is dropped,
@@ -1554,6 +2005,265 @@ class Service:
         )
         return session, bounds
 
+    def _open_demo_kiosk(self, command: _link.OpenSession) -> None:
+        """**A demo kiosk opened** (`wlx demo --kiosk`; the kiosk plan's Task 13): on a demo service
+        given a demo kiosk's mouse (`pointer_source`), its keys and its panel, a kiosk session on
+        the simulators -- the card and the pump this service is refused anything but -- in the
+        demo's own folder, **numbered by the demo itself, never by a box** (`command.session_id`,
+        `demo-YYYYMMDD-HHMMSS` as `wlx demo` names it; the sync box client's design §4: "a demo
+        never asks the box"), and its group and settings the open's block. Its lanes are its
+        animals' demo subjects (`demo_kiosk_animals`), each playing the mouse (`_lane_session`).
+
+        **Refused, with nothing written**, as `_open` refuses a kiosk: while a session or a kiosk is
+        open, on a service with no demo kiosk's mouse, on another deployment than `cage_side`, with
+        a number that is not a demo's or is taken, with a group or settings that cannot be, and
+        with its warnings not accepted. **Said as it opens**, on its feed: that its touches strobe
+        nothing while no allocation numbers `RESPONSE_TOUCH` (`DEMO_UNSTROBED`)."""
+        refused = None
+        if self.session is not None or self.kiosk is not None:
+            refused = "a session or a kiosk is open here; end it before another opens"
+        elif self.pointer_source is None or self.identity is None or self.panel is None:
+            refused = ("this demo service serves no kiosk: `wlx demo --kiosk` starts one, its "
+                       "animals named as it starts")
+        elif command.deployment != Deployment.CAGE_SIDE.value:
+            refused = (f"a kiosk session is cage_side, and this open's deployment is "
+                       f"{command.deployment!r}")
+        elif not (command.session_id.startswith("demo-") and _folder_name(command.session_id)):
+            refused = (f"a demo kiosk is numbered by the demo, demo-YYYYMMDD-HHMMSS, never by a "
+                       f"box, and {_printable(repr(command.session_id))} is not such a number")
+        elif (self.root / command.session_id).exists():
+            refused = f"a session {command.session_id} is already in this demo's folder"
+        if refused is None:
+            block = command.kiosk
+            try:
+                group = _identity.Group(block.cage, block.group, frozenset(block.enrolled),
+                                        frozenset(block.roster))
+                settings = _kiosk.Settings(threshold=block.threshold, grace_s=block.grace_s,
+                                           frames=block.frames, frame_bytes=block.frame_bytes,
+                                           manual_doses=block.manual_doses,
+                                           finger_mm=block.finger_mm,
+                                           pump_retry_s=block.pump_retry_s)
+            except ValueError as wrong:
+                refused = _sentence_or(wrong, "the kiosk's group or settings cannot be")
+        if refused is None:
+            offered = [entry for entry in self.open_warnings(Deployment.CAGE_SIDE)
+                       if command.session_kind in entry.accepted_in]
+            unaccepted = warnlist.owed(offered, set(command.accepted))
+            if unaccepted:
+                refused = (f"a session opens once its warnings are accepted, and these are not, "
+                           f"as they read now: {warnlist.sentence(unaccepted)}")
+        if refused is not None:
+            self._refuse("open", command.by, f"{refused}. Nothing was recorded")
+            return
+        apparatus = self._built("open", command.by, lambda: (self._card(), self._pump()))
+        if apparatus is None:
+            return
+        card, pump = apparatus
+        kiosk = _kiosk.Kiosk(command.session_id, self.root, self.subjects, group, settings,
+                             self.identity, self.panel, card, pump, self.display, self.sync_box,
+                             wall=self.wall_now)
+        try:
+            kiosk.open(command.by, session_kind=command.session_kind,
+                       accepted=tuple((entry.code, entry.detail) for entry in offered), demo=True)
+        except OSError as unwritten:
+            self._refuse("open", command.by, (
+                f"demo kiosk {command.session_id}'s folder could not be made or its open written "
+                f"({_said(unwritten)})"))
+            return
+        self.question = None
+        self.kiosk = kiosk
+        if "RESPONSE_TOUCH" not in self.allocation.task_events.values():
+            self.controls.append(_link.Control(kind="warning", by=None, at=self.wall_now(),
+                                               said=DEMO_UNSTROBED))
+
+    def _lane_parts(self) -> _kiosk.LaneParts:
+        """**What the open kiosk opens its lanes with** (`kiosk.LaneParts`; the kiosk plan's Task
+        8): this service's tasks folder, its build of a lane's session (`_lane_session`), its
+        pre-flight, as a console's start takes it (`_preflight`), its idle feed for a warning, its
+        seeds, and the code its allocation gives `MANUAL_REWARD`, or `None` when it gives none
+        (looked up, never invented: `codes.Allocation.code_for`; XC-644)."""
+        try:
+            manual_code = self.allocation.code_for("MANUAL_REWARD")
+        except KeyError:
+            manual_code = None
+        return _kiosk.LaneParts(tasks=self.tasks, session=self._lane_session,
+                                preflight=self._preflight, warn=self._kiosk_warning,
+                                seed=self._seed, manual_code=manual_code)
+
+    def _assignment_command(self, command) -> None:
+        """**An animal's standing assignment proposed or approved from the kiosk page** (XC-686; the
+        kiosk plan's Task 18; the design §5.1): an edit of an animal with a lane open is the lane's,
+        judged by it and applied from its next trial when it changes its settings alone
+        (`kiosk.Kiosk.route`, `_edit`); any other edit is proposed (`assignment.propose`), for its
+        next session. An approval is `assignment.approve`'s, acknowledging the items named. **Taken
+        with or without a kiosk open**, since an animal with no approved assignment gets no lane;
+        refused with the assignment's own sentence, nothing written, while a session of one animal
+        is open, which the kiosk's assignments are not."""
+        by, animal = command.by, command.animal
+        if self.session is not None:
+            self._refuse(command.KIND, by, (
+                f"a session of one animal is open ({self.session.spec.session_id}), and a kiosk's "
+                f"assignments are changed only beside a kiosk or with nothing open; nothing was "
+                f"written"))
+            return
+        kiosk = self.kiosk
+        # **Through the lane only while it may still run** (the Task 18 review, I2): an edit for an
+        # animal whose lane was stopped for the session is proposed for its next session, as an
+        # animal with no lane's is, never refused by a lane that runs no more.
+        lane = None if kiosk is None else kiosk.lanes.get(animal)
+        if (isinstance(command, _link.EditAssignment) and lane is not None
+                and lane.state != _kiosk.STOPPED and kiosk.held is None):
+            try:
+                kiosk.route(_link.ToLane(animal=animal, command=command))
+            except _link.CommandRefused as refused:
+                self._refuse(command.KIND, by, refused.why)
+            kiosk.page_changed()
+            return
+        try:
+            if isinstance(command, _link.EditAssignment):
+                _assignment.propose(self.subjects, animal, command.fields, by, clock=self.wall_now)
+            else:
+                _assignment.approve(self.subjects, animal, command.acknowledged, by,
+                                    clock=self.wall_now)
+        except (_assignment.Refused, _assignment.Torn, OSError) as why:
+            # In plain words for staff: the kiosk page shows it (the Task 18 re-review, R2).
+            self._refuse(command.KIND, by, f"{animal}'s assignment is not changed: "
+                                           f"{_kiosk._cause(why)}; "
+                                           f"nothing was written")
+        if kiosk is not None:
+            kiosk.page_changed()
+
+    def _staff_command(self, command) -> None:
+        """**A staff member's word on who is at the kiosk** (D17; XC-686; the kiosk plan's Task 18):
+        enrollment turned on or off, an animal asserted, an assertion ended, each by the kiosk's
+        identity (`identity.Asserted`), which the kiosk logs at its next boundary (`Kiosk._staff`).
+        Refused, nothing done: with no kiosk open, a kiosk held after a restart, and an identity
+        that takes no staff word."""
+        kiosk, by = self.kiosk, command.by
+        identity = None if kiosk is None else kiosk.identity
+        if kiosk is None:
+            self._refuse(command.KIND, by, f"{NO_KIOSK}; nothing was done")
+            return
+        if kiosk.held is not None:
+            self._refuse(command.KIND, by, f"kiosk session {kiosk.session_id} is held, not "
+                                           f"resumed: {kiosk.held}; nothing was done")
+            return
+        if not isinstance(identity, _identity.Asserted):
+            self._refuse(command.KIND, by, (
+                f"kiosk session {kiosk.session_id}'s identity takes no staff word on who is at the "
+                f"kiosk, so nothing was done"))
+            return
+        try:
+            if isinstance(command, _link.Enroll):
+                identity.enroll(command.on, by)
+            elif isinstance(command, _link.AssertAnimal):
+                if kiosk.group is None or not kiosk.group.may_work(command.animal):
+                    raise _identity.Refused(
+                        f"{command.animal} is not an animal this kiosk's group lets work")
+                identity.assert_(command.animal, by)
+            else:
+                identity.end(by)
+        except _identity.Refused as why:
+            self._refuse(command.KIND, by, f"{why}; nothing was done")
+
+    def _acknowledge_restart(self, command: _link.AcknowledgeRestart) -> None:
+        """**A person acknowledges the open kiosk's restart** (the kiosk plan's Task 19; the field
+        draft §1.4): a `restart_acknowledged` row (`kiosk.Kiosk.acknowledge_restart`), after which
+        `/health` no longer publishes `restarted_at`. Refused, nothing written: with no kiosk open,
+        with no restart waiting, and with a session log that cannot be written."""
+        kiosk, by = self.kiosk, command.by
+        if kiosk is None:
+            self._refuse(command.KIND, by, "no kiosk session is open, so no restart waits to be "
+                                           "acknowledged; nothing was done")
+            return
+        try:
+            kiosk.acknowledge_restart(by)
+        except ValueError as why:
+            self._refuse(command.KIND, by, f"{why}; nothing was done")
+        except OSError as unwritten:
+            self._refuse(command.KIND, by, (
+                f"kiosk session {kiosk.session_id}'s session log could not be written "
+                f"({_kiosk._cause(unwritten)}), so its restart is not acknowledged"))
+
+    def _kiosk_warning(self, sentence: str) -> None:
+        """A kiosk's warning on the idle feed, as its open's are."""
+        self.controls.append(_link.Control(kind="warning", by=None, at=self.wall_now(),
+                                           said=_link.cut(sentence, _link.NOTE_LIMIT)))
+        del self.controls[: -_link.CONTROL_HISTORY]
+
+    def _lane_session(self, kiosk: _kiosk.Kiosk, animal: str, bounds: Bounds, bounds_path: Path,
+                      assigned: dict) -> Session:
+        """**`animal`'s lane of `kiosk`, built and not opened** (the kiosk plan's Call 1 and Task 8):
+        a `taskd.Session` whose `SessionSpec.lane` is the animal, under `bounds` as loaded from
+        `bounds_path`, cage-side -- its `Welfare` refusing an `out_of_cage` ceiling -- in the
+        kiosk's session folder, its `config.json` holding the assignment as `assigned`; in direct
+        view, at the display's frame period, as `_build` builds a rig's; on the kiosk's pump, its
+        word log over the shared card, its clock and its trial counter, and an `Inbox` of its own
+        for a link. No departure, and no daily figure from wl.works (`None`: a cage-side lane's
+        shortfall is unknown, XC-438). **Its trials on no trial stream** (`KIOSK_UNSTREAMED`)."""
+        try:
+            mode = self.display.mode()
+        except (_display.Unwired, _shm.RegionRefused, _shm.Unsupported) as down:
+            raise ValueError(f"the display process is not running: {down}") from None
+        geometry = self.rig.direct()
+        display_setup = None
+        if self.display.wants_screens:
+            display_setup = _display.setup_for(self.rig, geometry, self.calibration, mode)
+        session = Session(
+            SessionSpec(
+                task="", allocation=self.allocation_path, root=self.root,
+                session_id=kiosk.session_id, subject=animal, trials=0,
+                frame_period=mode.frame_period, seed=0, values={}, bounds=bounds,
+                already_delivered_today=None, deployment=Deployment.CAGE_SIDE,
+                geometry=geometry, session_kind=kiosk.session_kind,
+                calibration=self.calibration, bounds_config=str(bounds_path),
+                rig_config=self.rig_path,
+                setup_warnings=tuple(warnlist.of_display(mode, self.rig, demo=False)),
+                lane=animal, assignment=assigned,
+            ),
+            pump=kiosk.pump, link=_kiosk.Inbox(), service=True, display=self.display,
+            display_setup=display_setup, words=kiosk.words(mode.frame_period),
+            anchored=kiosk.anchored, next_index=kiosk.next_index,
+            # **Never this service's trial stream** (`KIOSK_UNSTREAMED`): its envelope names no
+            # animal, so one animal's trials would be read as another's.
+            trial_stream=trialstream.Off(),
+        )
+        # **The dot a finger rests on, judged again at each change of a value mid-run** (the Task
+        # 13b review's M2): against the kiosk's finger width as it is when the change comes, a
+        # warning as any layout warning is, never a refusal (`Session._laid_out`); a check that
+        # cannot finish says so in a warning of its own and lets the change through
+        # (`finger_judged`; the Task 13b re-review's R1).
+        distance_cm = geometry.viewing_distance_cm
+        session.layout_also = lambda task, values: _preflight.finger_judged(
+            task, values, distance_cm, kiosk.settings.finger_mm)
+        if self.pointer_source is not None:
+            # **A demo kiosk's lane plays the page's mouse** (the kiosk plan's Task 13): its touch
+            # world over the mouse as the panel; a real kiosk's lane has none yet (XC-640).
+            session.world = self._demo_lane_worlds(kiosk, session, geometry, mode.frame_period)
+        return session
+
+    def _demo_lane_worlds(self, kiosk: _kiosk.Kiosk, session: Session, geometry,
+                          frame_period: float) -> pointer.KioskWorlds:
+        """**A demo kiosk lane's worlds** (`pointer.KioskWorlds`; the kiosk plan's Task 13): the
+        touch world over the mouse as the panel (`self.panel`), each trial's windows at its values;
+        paced on this service's wall clock (`pace_clock`, `pace_sleep`), as a demo run is; its
+        screen drawn with the rig, the field and the calibration and published through the link,
+        as a demo's is (`_demo_worlds`); a decided touch strobing `RESPONSE_TOUCH` on the lane's
+        card if the allocation numbers it, else nothing (`DEMO_UNSTROBED`)."""
+        from wl_xcon import touch as _touch
+
+        try:
+            strobe = _touch.response_touch(session.card, self.allocation)
+        except _touch.NotAllocated:
+            def strobe() -> None:
+                return None
+        view = pointer.viewport.viewports(self.rig, geometry)[0]
+        pace = pointer.Pace(frame_period, clock=self._pace_clock, sleep=self._pace_sleep)
+        drawing = pointer.Drawing(self.rig, geometry, self.calibration,
+                                  session_id=kiosk.session_id, stand_in=self.stand_in_housings)
+        return pointer.KioskWorlds(self.pointer_source, self.panel, view, pace=pace,
+                                   strobe=strobe, drawing=drawing, publish=self.link.publish)
+
     def _demo_worlds(self, routed: _Routed, rig: Rig, geometry, session_id: str,
                      record: Demo, frame_period: float) -> Callable[[RunSpec], Callable]:
         """**A demo session's worlds, made for each run** (`Session.run_world`; demo mode
@@ -1616,7 +2326,21 @@ class Service:
         a number is refused as before, and the box told to close that number (`_sync_release`); a
         typed number is refused (`_session_for`), so a far departure's question is bound to the
         animal, deployment and setup it was asked for and no longer to a number. A demo keeps its
-        own number and never asks the box."""
+        own number and never asks the box.
+
+        **And a kiosk session, one number** (the kiosk plan's Task 7; the design §5.2 and §5.9, item
+        1, approved by the PI on 2026-12-06): an open carrying a kiosk block is the whole kiosk's.
+        "One open session" and "none while one is stranded" hold for it as a whole: refused while a
+        session or a kiosk is open, or an animal is stranded, and while it is open every other open
+        is refused. Then refused, before the box is asked and with nothing written, as a demo (the
+        demo-mode kiosk is its own path), with a typed number, on another deployment than
+        `cage_side`, while the allocation gives no code to a framework event a kiosk strobes
+        (`KIOSK_CODES`, naming the ask), on a service with no camera or no touch panel (a rig's),
+        with a group or settings that cannot be, and with its warnings not accepted. Then its
+        number is the box's, asked exactly as a rig open asks (`_sync_open`), and only then is
+        `<sid>/kiosk/` made with `opened` its first row (`kiosk.Kiosk.open`); a folder that cannot
+        be made refuses the open and the box is told to close the number (`_sync_release`). No
+        departure is marked: none of a kiosk's animals leaves its cage."""
         if self.session is not None:
             self._refuse(
                 "open",
@@ -1624,6 +2348,12 @@ class Service:
                 f"a session is open for {self.session.spec.subject!r} "
                 f"({self.session.spec.session_id}); end it, with its animal's return, "
                 f"before another opens",
+            )
+            return
+        if self.kiosk is not None:
+            self._refuse(
+                "open", command.by,
+                f"a kiosk session is open ({self.kiosk.session_id}); end it before another opens",
             )
             return
         if self.stranded:
@@ -1637,6 +2367,96 @@ class Service:
                 f"no session opens while an animal's return is not recorded: {names}. "
                 f"Resume it, or record its return with End session, naming its session",
             )
+            return
+        if command.kiosk is not None:
+            block = command.kiosk
+            refused = None
+            missing = [name for name in KIOSK_CODES
+                       if name not in self.allocation.task_events.values()]
+            lacking = [name for name, given in (("camera", self.identity),
+                                                ("touch panel", self.panel)) if given is None]
+            if command.demo:
+                refused = ("a demo kiosk opens through wlx demo --kiosk (the kiosk plan's Task 13), "
+                           "never as a kiosk open here")
+            elif command.session_id != "":
+                refused = TYPED_NUMBER
+            elif command.deployment != Deployment.CAGE_SIDE.value:
+                refused = (f"a kiosk session is cage_side, and this open's deployment is "
+                           f"{command.deployment!r}")
+            elif missing:
+                asks = "; ".join(f"{name}'s is asked: {UNNUMBERED.get(name, 'of wl-xtasks')}"
+                                 for name in missing)
+                refused = (f"a kiosk session strobes {', '.join(missing)}, and the allocation "
+                           f"{self.allocation_path or '(none given, so the provisional one)'} "
+                           f"gives it no code; {asks}")
+            elif lacking:
+                refused = (f"this service has no {' and no '.join(lacking)}, so it serves no "
+                           f"kiosk: a kiosk session opens on the kiosk's own computer")
+            if refused is None:
+                try:
+                    group = _identity.Group(block.cage, block.group, frozenset(block.enrolled),
+                                            frozenset(block.roster))
+                    settings = _kiosk.Settings(threshold=block.threshold, grace_s=block.grace_s,
+                                               frames=block.frames, frame_bytes=block.frame_bytes,
+                                               manual_doses=block.manual_doses,
+                                               finger_mm=block.finger_mm,
+                                               pump_retry_s=block.pump_retry_s)
+                except ValueError as wrong:
+                    refused = _sentence_or(wrong, "the kiosk's group or settings cannot be")
+            unlisted = None
+            if refused is None:
+                try:
+                    listed = self.open_warnings(Deployment.CAGE_SIDE)
+                except Exception as broken:  # noqa: BLE001 -- as a rig open's (call 31)
+                    listed, unlisted = [], _fault(broken)
+                offered = [entry for entry in listed if command.session_kind in entry.accepted_in]
+                unaccepted = warnlist.owed(offered, set(command.accepted))
+                if unaccepted:
+                    refused = (f"a session opens once its warnings are accepted, and these are "
+                               f"not, as they read now: {warnlist.sentence(unaccepted)}")
+            if refused is not None:
+                self._refuse("open", command.by, f"{refused}. Nothing was recorded")
+                return
+            # **The card and the pump are built before the box is asked** (the Task 7 review's
+            # Important finding; item 1's order): a factory that raises refuses the open through
+            # the handler a rig open's build uses (`_built`), with no number asked and nothing
+            # written.
+            apparatus = self._built("open", command.by, lambda: (self._card(), self._pump()))
+            if apparatus is None:
+                return
+            card, pump = apparatus
+            opened = self._sync_open(command.by)
+            if opened is None:
+                return
+            number = opened[0].session_id
+            kiosk = _kiosk.Kiosk(number, self.root, self.subjects, group, settings, self.identity,
+                                 self.panel, card, pump, self.display, self.sync_box,
+                                 wall=self.wall_now)
+            try:
+                kiosk.open(command.by, session_kind=command.session_kind,
+                           accepted=tuple((entry.code, entry.detail) for entry in offered))
+            except OSError as unwritten:
+                self._refuse("open", command.by, (
+                    f"kiosk session {number}'s folder could not be made or its open written "
+                    f"({_said(unwritten)}); the box is told to close the number"))
+                self._sync_release(number, command.by)
+                return
+            self.question = None
+            self.kiosk = kiosk
+            said = [] if unlisted is None else [
+                f"the warnings an open asks to accept could not be listed ({unlisted}); the kiosk "
+                f"opened with none accepted"]
+            if opened[0].closed is not None:
+                said.append(_missed_close(self.sync_box, opened[0].closed))
+            try:
+                self._sync_row(kiosk.directory, opened[1])
+            except OSError as unwritten:
+                said.append(f"the exchange with {_box_named(self.sync_box)} at kiosk session "
+                            f"{number}'s open was not written to its {SYNC_ROWS} "
+                            f"({_said(unwritten)}). The kiosk is open")
+            for sentence in said:
+                self.controls.append(_link.Control(kind="warning", by=None, at=self.wall_now(),
+                                                   said=sentence))
             return
         # **A demo is for the test monkey alone** (demo mode §8, change 1; the PI, 2026-11-07,
         # "Approve both and the design"): refused before anything is written.
@@ -2042,6 +2862,19 @@ class Service:
           The number is already the box's, so nothing is typed. With none open, wl-sync records
           into its unassigned folder (`sessions.unassigned_dir`, wl-sync `d10df6c`), not this
           session's, until the rig's next open."""
+        row, warning, another = self._box_holds(number)
+        if another is None:
+            return row, warning
+        self._refuse(command.KIND, command.by, (
+            f"{another}, so session {number} is not resumed, and nothing was written. Record its "
+            f"animal's return with End session instead"))
+        return None
+
+    def _box_holds(self, number: str) -> tuple[dict, str | None, str | None]:
+        """**Which session the sync box holds, asked for a resume of session `number`** (`_sync_read`,
+        `_restart_kiosk`): the exchange's `sync_box.jsonl` row; the warning a resume carries on
+        with, or `None` -- the box holding none, or not answering, or none named; and, when the
+        box holds another session, the sentence saying so, or `None`. A read only."""
         box = self.sync_box
         row: dict = {"at": self.wall_now(), "asked": "current", "address": box.address}
         try:
@@ -2051,25 +2884,103 @@ class Service:
             if isinstance(box, syncbox.Absent):
                 return row, (
                     f"no sync box can confirm session {number}: {_printable(refused.sentence)}. "
-                    f"The session resumes, and no box records this visit into its folder")
+                    f"The session resumes, and no box records this visit into its folder"), None
             return row, (
                 f"{_box_named(box)} cannot confirm session {number}, since it could not be asked "
                 f"which session it holds: {_printable(refused.sentence)}. The session resumes, and "
-                f"whether the box records this visit into its folder is unknown")
+                f"whether the box records this visit into its folder is unknown"), None
         row.update(answer={"session_id": current.session_id, "opened_at": current.opened_at})
         if current.session_id == number:
-            return row, None
+            return row, None, None
         if current.session_id is None:
             return row, (
                 f"{_box_named(box)} cannot confirm session {number}: it holds no open session, so "
                 f"for the rest of this visit it records into its unassigned folder, not session "
-                f"{number}'s. The session resumes")
-        self._refuse(command.KIND, command.by, (
+                f"{number}'s. The session resumes"), None
+        return row, None, (
             f"{_box_named(box)} holds session {_printable(current.session_id)}, not {number}: "
-            f"resumed, this visit's records from the box would land in another visit's folder, "
-            f"so session {number} is not resumed, and nothing was written. Record its animal's "
-            f"return with End session instead"))
-        return None
+            f"resumed, this visit's records from the box would land in another visit's folder")
+
+    def _restart_kiosk(self, number: str) -> None:
+        """**A kiosk session found open as the service started, resumed with its number** (the kiosk
+        plan's Task 12; the design §5.6 and §5.9, item 3, the PI's welfare approval of 2026-12-06:
+        "crash resume, same number, staff alert"), by the first pass that finds nothing open:
+        **the box is asked which session it holds** as a rig's resume asks it (`_box_holds`), and
+        then the kiosk is resumed from its folder (`kiosk.Kiosk.resume`) with this service's lane
+        parts, its apparatus, and the code its allocation gives `SESSION_RESUMED`; the exchange
+        one row of its `sync_box.jsonl`, and every warning on the console.
+
+        **Held, not resumed** -- no boundary, no lane, no reward, and nothing else opens until its
+        End closes it -- when the box holds another session, when this service has no camera or
+        no touch panel, when its card or pump cannot be built, or when its log cannot give what it
+        opened with. **A resume that raises** (its folder cannot be written) leaves it held
+        without a row, said on the console, so its End is still asked for."""
+        why = []
+        lacking = [name for name, given in (("camera", self.identity),
+                                            ("touch panel", self.panel)) if given is None]
+        if lacking:
+            why.append(f"this service has no {' and no '.join(lacking)}, so it serves no kiosk: a "
+                       f"kiosk session runs on the kiosk's own computer")
+        row, warning, another = self._box_holds(number)
+        if another is not None:
+            why.append(another)
+        card = pump = None
+        try:
+            card, pump = self._card(), self._pump()
+        except Exception as broken:  # noqa: BLE001 -- as `_built` refuses a build that raises
+            why.append(f"its card or pump could not be built ({_kiosk._cause(broken)})")
+        try:
+            code = self.allocation.code_for("SESSION_RESUMED")
+        except KeyError:
+            code = None
+        try:
+            kiosk = _kiosk.Kiosk.resume(
+                number, self.root, self.subjects, self.identity, self.panel, card, pump,
+                self.display, self.sync_box, wall=self.wall_now, parts=self._lane_parts(),
+                held="; ".join(why) or None, resumed_code=code)
+        except Exception as broken:  # noqa: BLE001 -- said, never the service's end
+            kiosk = _kiosk.Kiosk(number, self.root, self.subjects, None, _kiosk.Settings(),
+                                 self.identity, self.panel, card, pump, self.display,
+                                 self.sync_box, wall=self.wall_now)
+            kiosk.held = f"it could not be resumed from its folder ({_kiosk._cause(broken)})"
+            kiosk.lanes_from(self._lane_parts())
+            self._kiosk_warning(f"kiosk session {number} was open when wlx taskd stopped, and it "
+                                f"restarted held, not resumed: {kiosk.held}. End it to close it")
+        # Its reservoir's reading, which pauses it when empty (the kiosk plan's Task 16).
+        kiosk.reservoir = self.reservoir
+        if self.bridge is not None:
+            # Its USB bridge, its session opened afresh (the kiosk plan's Task 21).
+            kiosk.bridged(self.bridge)
+        self.kiosk = kiosk
+        if warning is not None:
+            self._kiosk_warning(warning)
+        try:
+            self._sync_row(kiosk.directory, row)
+        except OSError as unwritten:
+            self._kiosk_warning(
+                f"the exchange with {_box_named(self.sync_box)} at kiosk session {number}'s "
+                f"restart was not written to its {SYNC_ROWS} ({_kiosk._cause(unwritten)})")
+
+    def _kiosk_fault(self, broken: BaseException, what: str = "boundary") -> None:
+        """**A fault out of the open kiosk's boundary, contained** (XC-688), or out of `what` it was
+        doing -- a manual reward (XC-661): said on the console and as a `fault` row, once while the
+        same one repeats (`kiosk.Kiosk.fault`), and the kiosk left open to take its next boundary.
+        **A lane whose trial raised has stopped already, and the warning is its own** (the Task 15
+        re-review, R1; `kiosk.Kiosk.lane_fault`): the animal named, its trials and kiosk water
+        stopped for the session, and what restores them -- never "still open", and never taken
+        for a repeat of another animal's. Never the end of the service's loop."""
+        kiosk = self.kiosk
+        lane = kiosk.lane_fault
+        if lane is not None and lane[0] is broken:
+            kiosk.lane_fault = None
+            sentence = lane[1]
+        else:
+            # In plain words for staff, no class name (the Task 18 review, I4).
+            sentence = (f"Kiosk session {kiosk.session_id}'s {what} failed "
+                        f"({_kiosk._cause(broken)}); the kiosk is still open and takes its next "
+                        f"boundary")
+        if kiosk.fault(sentence):
+            self._kiosk_warning(sentence)
 
     def _sync_resumed(self, session: Session, row: dict, warning: str | None) -> None:
         """**A resumed session given what `_sync_read` found**: its warning on the session's feed,
@@ -2127,7 +3038,8 @@ class Service:
         return path
 
     def _preflight(self, session: Session, task: Path, values: dict,
-                   plan: str | None = None, start_block: str | None = None) -> tuple:
+                   plan: str | None = None, start_block: str | None = None,
+                   resumed: bool = False) -> tuple:
         """Spec §6.2's items, taken now, in order -- the out-of-cage item always among
         them, since `preflight.gate` refuses a pre-flight without it.
 
@@ -2149,9 +3061,17 @@ class Service:
         **In a demo** (demo mode §3.4, §3.7): the eye tracker's item names the mouse on its demo
         page as the session's gaze, still an unknown (`preflight.unmeasured`), and one more item
         fails a task waiting on more inputs than a demo has keys, naming them
-        (`preflight.demo_inputs`)."""
+        (`preflight.demo_inputs`). **A demo kiosk's lane asks that item too** (the Task 13
+        re-review's N1): its session carries no demo record, the kiosk's open being the demo's, so
+        it is known by playing the page's mouse (`pointer_source`), and its item names the number
+        keys as its animals and fails a task waiting on any input.
+
+        **`resumed`**: the pre-flight of a kiosk's lane resumed after a restart, which the date of
+        the pump's calibration record its session was running on never shuts
+        (`preflight.unmeasured`)."""
         settings = Path(session.spec.subject_settings) if session.spec.subject_settings else None
         demo = session.spec.demo is not None
+        demo_lane = session.spec.lane is not None and self.pointer_source is not None
         owed: list = []
         try:
             item, loaded, findings = _preflight.task(
@@ -2186,7 +3106,16 @@ class Service:
         beyond += [finding for finding in _preflight.laid_out(
             loaded, values, plan, self.allocation, session.spec.geometry,
             session.spec.calibration, session.spec.deployment,
-            frame_period=session.spec.frame_period) if finding not in findings]
+            frame_period=session.spec.frame_period, fixation_codes=session.spec.lane is None)
+            if finding not in findings]
+        # **A kiosk lane's held dot no wider than a finger** (the kiosk plan's Task 13b; the PI,
+        # 2026-12-07): a warning of the run's, at its starting values, against the kiosk's own
+        # finger width, asked with its others; a check that cannot finish says so in a warning of
+        # its own, never leaving the dot unsaid (`finger_judged`; the Task 13b re-review's R1).
+        if self.kiosk is not None and session.spec.lane is not None and loaded is not None:
+            reached = reached + _preflight.finger_judged(
+                loaded, _preflight.starting(loaded, values),
+                session.spec.geometry.viewing_distance_cm, self.kiosk.settings.finger_mm)
 
         def warned():
             try:
@@ -2223,7 +3152,8 @@ class Service:
                 *_contained(
                     (_preflight.STARTING_VALUES,),
                     lambda: _preflight.values(loaded, values, [f for f in beyond if f.blocking],
-                                              plan, calibration=session.spec.calibration),
+                                              plan, calibration=session.spec.calibration,
+                                              fixation_codes=session.spec.lane is None),
                 ),
                 *_contained(
                     (_preflight.BOUNDED_CONFIG,)
@@ -2237,10 +3167,15 @@ class Service:
                 ),
                 *_contained(
                     (_preflight.PUMP_CALIBRATION, _preflight.EYE_TRACKER),
-                    lambda: _preflight.unmeasured(session.pump, demo=demo),
+                    lambda: _preflight.unmeasured(
+                        session.pump, demo=demo,
+                        calibration=None if session.spec.lane is None or self.kiosk is None
+                        else self.kiosk.calibration, today=self._today(), resumed=resumed),
                 ),
-                *(_contained((_preflight.DEMO_INPUTS,), lambda: _preflight.demo_inputs(loaded))
-                  if demo else ()),
+                *(_contained((_preflight.DEMO_INPUTS,), lambda: _preflight.demo_inputs(
+                    loaded, getattr(self.identity, "animals", ())
+                    if self.pointer_source is not None else ()))
+                  if demo or demo_lane else ()),
             ),
             plan=plan,
             plans=() if loaded is None else tuple(loaded.plans),
@@ -2415,6 +3350,9 @@ class Service:
         held = None
         if self.session is not None and self.session.spec.demo is None:
             held = (self.session.spec.session_id, self.session.directory)
+        elif self.kiosk is not None:
+            # A kiosk session (the kiosk plan's Task 7): its number, and its `kiosk/` folder.
+            held = (self.kiosk.session_id, self.kiosk.directory)
         astray = {found.session_id for found in self.stranded_astray}
         stranded = [
             (found.session_id,
@@ -2422,9 +3360,39 @@ class Service:
              / found.session_id / XCON_DIRNAME)
             for found in self.stranded if not found.demo
         ]
-        self._end_routed(command)
+        kiosk = self.kiosk
+        try:
+            self._end_routed(command)
+        except OSError as unwritten:
+            if kiosk is None or self.kiosk is not kiosk:
+                raise
+            # **A kiosk End that cannot write its rows is not ended** (XC-688): it stays open, the
+            # box told nothing, and the End can be sent again. **The refusal says what it did end**
+            # (the Task 12 re-review 3, N1): a failure at a lane's end row or the `closed` row comes
+            # after every lane's run has ended (`Kiosk.end`), so those animals get no more trials,
+            # read here from the runs themselves (`Kiosk.parked`), never assumed.
+            parked = kiosk.parked()
+            ended = sorted(set(kiosk.lanes) - set(parked))
+            said = [f"kiosk session {kiosk.session_id} could not be ended, since a write to its "
+                    f"folder failed ({_kiosk._cause(unwritten)}), so it is still open"]
+            if len(ended) == 1:
+                said.append(f"the run of its lane {ended[0]} has ended, so that animal gets no "
+                            f"more trials in it")
+            elif ended:
+                said.append(f"the runs of its lanes {', '.join(ended)} have ended, so those "
+                            f"animals get no more trials in it")
+            if parked:
+                said.append(f"{', '.join(parked)} {'runs' if len(parked) == 1 else 'run'} on")
+            # **And what of the animals' water its log does not hold yet** (the final review, I1).
+            unwritten_water = kiosk.unwritten()
+            if unwritten_water:
+                said.append(unwritten_water)
+            said.append("send End again once its folder can be written")
+            self._refuse("end", command.by, "; ".join(said))
+            return
+        del kiosk
         closed = []
-        if held is not None and self.session is None:
+        if held is not None and self.session is None and self.kiosk is None:
             closed.append(held)
         left = {found.session_id for found in self.stranded}
         closed.extend(entry for entry in stranded if entry[0] not in left)
@@ -2510,7 +3478,32 @@ class Service:
 
         **Never during a run**: one sent then stops the run (`_Routed`) and is finished
         here once the run has returned (`step`), so the session is between runs or
-        awaiting its return whenever this runs."""
+        awaiting its return whenever this runs.
+
+        **And the kiosk session's end** (the kiosk plan's Task 7; the design §5.2 and §5.9, item 1,
+        approved by the PI on 2026-12-06): an End naming another session ends nothing; otherwise
+        `closed` is written (`kiosk.Kiosk.end`) and the kiosk is no longer open, so `_ended` tells
+        the box its number closed. A kiosk has no return to take, so an End carrying a return time
+        still ends it, and the idle feed says the time was not recorded."""
+        if self.kiosk is not None:
+            kiosk = self.kiosk
+            if command.session_id not in (None, kiosk.session_id):
+                self._refuse("end", command.by, (
+                    f"the session open is the kiosk {kiosk.session_id}, not "
+                    f"{command.session_id}; nothing was ended"))
+                return
+            kiosk.end(command.by)
+            self.kiosk = None
+            if command.returned is not None:
+                self.controls.append(_link.Control(kind="note", by=command.by, at=self.wall_now(),
+                                                   said=(
+                    f"kiosk session {kiosk.session_id} ended; a kiosk session records no return, "
+                    f"since none of its animals leaves its cage, so the return time sent with its "
+                    f"End ({_printable(command.returned)}) was not recorded")))
+                del self.controls[: -_link.CONTROL_HISTORY]
+            del kiosk
+            gc.collect()
+            return
         if self.session is None:
             self._close_stranded(command)
             return
@@ -2697,10 +3690,88 @@ def run(args) -> int:
     shared, for its life** (`RIG_LOCK`; demo mode's Task 10), taken once its refusals are past and
     before its link binds; while `wlx demo` holds it, it says so and waits for the demo to end.
     **The sync box's flags are refused first where they make no sense** (`_sync_refused`; XC-460):
-    any beside `--demo`, a real box without its token file, and the rest. **The trial stream's
-    flags are refused, and the rig's key read, before the lock is taken or anything binds**
-    (`cli._trial_stream_key`; wl-xonline's plan, Task 3); the stream itself is opened after the
-    link (`_serve`), so a link refused binds no stream."""
+    any beside `--demo`, a real box without its token file, and the rest. **`--kiosk` asks its USB
+    bridge first** (`--bridge`; `_bridge_opened`), refused when its port is missing or its version not
+    known, and is then refused for the camera it waits for (`_kiosk_devices`, `KIOSK_WAITS_FOR`),
+    before anything else is loaded. **The trial stream's flags are refused, and the rig's key read,
+    before the lock is taken or anything binds** (`cli._trial_stream_key`; wl-xonline's plan, Task
+    3); the stream itself is opened after the link (`_serve`), so a link refused binds no stream."""
+    _bridge_refused(args)
+    if args.kiosk:
+        port = None if getattr(args, "bridge", None) is None else _bridge_opened(args)
+        with contextlib.ExitStack() as held:
+            if port is not None:
+                held.callback(port.close)
+            devices = _kiosk_devices(args)
+            if port is None:
+                raise SystemExit("refused: --kiosk names no USB bridge (--bridge PATH), through which "
+                                 "it strobes its events and gives water. Nothing was loaded or made")
+            return _run(args, {**devices, "bridge": port})
+    return _run(args)
+
+
+def _kiosk_devices(args) -> dict:
+    """**A kiosk computer's camera and touch panel, as `Service` takes them** (`identity`, `panel`).
+    Refused today (`refuse_kiosk`, `KIOSK_WAITS_FOR`): no camera form can be built until
+    `identity.Hardware` is, and the flags naming the panel and the dose calibration come with it."""
+    refuse_kiosk("wlx taskd --kiosk", KIOSK_WAITS_FOR)
+
+
+#: The USB bridge's flags, as `(flag, args name)`: a kiosk's alone.
+BRIDGE_FLAGS = (("--bridge", "bridge"), ("--bridge-answer-timeout", "bridge_answer_timeout"))
+
+
+def _bridge_refused(args) -> None:
+    """**The USB bridge's flags, refused where they make no sense**, before anything is made: either
+    without `--kiosk`, a timeout with no bridge to time, and one that is no number of seconds."""
+    given = [flag for flag, name in BRIDGE_FLAGS if getattr(args, name, None) is not None]
+    if given and not args.kiosk:
+        raise SystemExit(f"refused: {' and '.join(given)} {'is' if len(given) == 1 else 'are'} a "
+                         f"kiosk's, beside --kiosk alone. Nothing was made")
+    timeout = getattr(args, "bridge_answer_timeout", None)
+    if timeout is None:
+        return
+    if getattr(args, "bridge", None) is None:
+        raise SystemExit("refused: --bridge-answer-timeout bounds a USB bridge's answers, and no "
+                         "--bridge is named. Nothing was made")
+    if not math.isfinite(timeout) or timeout <= 0.0:
+        raise SystemExit(f"refused: --bridge-answer-timeout {timeout:g} is not a number of seconds "
+                         f"above 0. Nothing was made")
+
+
+def _bridge_opened(args) -> _bridge.Port:
+    """**The USB bridge `--bridge` names, open and its heartbeat running** (`bridge.Port`), said on
+    one line; refused in a sentence when its port is missing, it does not answer, or it speaks a
+    protocol version wl-xcon does not know."""
+    given = getattr(args, "bridge_answer_timeout", None)
+    try:
+        port = _bridge.Port(args.bridge,
+                            answer_s=_bridge.ANSWER_S if given is None else given).open()
+    except _bridge.Refused as refused:
+        raise SystemExit(f"refused: {_printable(str(refused))}. Nothing was loaded or made") from None
+    device = port.device
+    print(f"wlx taskd: USB bridge at {_printable(str(port.path))}: board "
+          f"{_printable(str(device['serial'] or 'of unknown serial number'))}, revision "
+          f"{device['board_rev']}, firmware {device['fw']}, protocol {device['proto']}; an answer "
+          f"later than {port.answer_s:g} s is a fault"
+          + (" (default, unmeasured)" if given is None else ""), flush=True)
+    return port
+
+
+def _run(args, kiosk_parts: dict | None = None) -> int:
+    """`run`'s own, a kiosk's devices and its open bridge in `kiosk_parts`."""
+    demo_kiosk = getattr(args, "demo_kiosk", None)
+    kiosk_task = getattr(args, "demo_kiosk_task", None)
+    if (demo_kiosk is not None or kiosk_task is not None) and args.demo is None:
+        raise SystemExit("refused: --demo-kiosk and --demo-kiosk-task are a demo kiosk's, beside "
+                         "--demo alone (wlx demo --kiosk starts one). Nothing was made")
+    if (demo_kiosk is None) != (kiosk_task is None):
+        raise SystemExit("refused: a demo kiosk names its animals (--demo-kiosk) and their task "
+                         "(--demo-kiosk-task), both or neither. Nothing was made")
+    if demo_kiosk is not None:
+        refused = demo_kiosk_refused(demo_kiosk, kiosk_task, args.tasks)
+        if refused is not None:
+            raise SystemExit(f"refused: {refused}. Nothing was made")
     rig = _load_rig(args.rig)
     allocation = _load_allocation(args.allocation)
     demo = args.demo
@@ -2759,15 +3830,16 @@ def run(args) -> int:
             print("taskd: interrupted", file=sys.stderr)
             return 130
     try:
-        return _serve(args, rig, allocation, parts, stream_key)
+        return _serve(args, rig, allocation, parts, stream_key, kiosk_parts)
     finally:
         os.close(held)
 
 
 def _say_started(service: Service, link, demo, defaulted: tuple = (),
-                 stream_file=None) -> None:
+                 stream_file=None, unstreamed: bool = False) -> None:
     """**`wlx taskd`'s startup lines**, each flushed (the whole-build review's M6): where it
-    publishes, its demo folder, the sync box (`_say_sync_box`, the bounds in `defaulted` labeled),
+    publishes, its demo folder, its trial stream, or why a kiosk's service opened none of the one it
+    was asked for (`unstreamed`), the sync box (`_say_sync_box`, the bounds in `defaulted` labeled),
     each stranded session, each record in the demo folder that is no demo (its re-review, N2) and
     a refused calibration. Said inside `_serve`'s `try` (XC-512): the
     first line is the one a supervisor or a test waits for, and a Ctrl-C taken while the rest are
@@ -2796,6 +3868,8 @@ def _say_started(service: Service, link, demo, defaulted: tuple = (),
         # After the first line, which a demo's starter reads alone (`wlx demo`).
         print(f"  trial stream: {_cli._trial_stream_words(service.trial_stream, stream_file)}",
               flush=True)
+    elif unstreamed:
+        print(f"  trial stream: {KIOSK_UNSTREAMED}", flush=True)
     _say_sync_box(service, defaulted)
     for found in service.stranded:
         print(
@@ -2921,8 +3995,10 @@ def _sync_refused(args) -> None:
     `--sync-box` neither `HOST:PORT` nor `simulated`; a real box without `--sync-token-file`; a
     token file beside `simulated` or no box; a bound beside no real box, which would bound nothing
     (my call); and a bound that is no bound -- a timeout not above 0, a gap below 0, either not
-    finite, fewer than one attempt. **Not yet**: `simulated` beside a real card or pump, refused here
-    once `wlx taskd` can be given one, which waits on XC-063 (the backlog's XC-627)."""
+    finite, fewer than one attempt. **And `simulated` beside a kiosk's USB bridge** (the sync box
+    client's design §4: "The day `wlx taskd` gains a real card or pump, `simulated` is refused
+    beside it"): real words and real water never run on a number no box holds. A rig's own card,
+    which waits on XC-063, is to be refused here too (XC-627)."""
     given = _sync_given(args)
     if args.demo is not None:
         if given:
@@ -2933,6 +4009,10 @@ def _sync_refused(args) -> None:
         return
     named = getattr(args, "sync_box", None)
     simulated = named == "simulated"
+    if simulated and getattr(args, "bridge", None) is not None:
+        raise SystemExit("refused: --sync-box simulated gives a session's number from this process, "
+                         "and --bridge strobes real events and gives real water, so a kiosk on it "
+                         "takes its numbers from a real box (--sync-box HOST:PORT)")
     if named is not None and not simulated and _host_port(named) is None:
         raise SystemExit(
             f"refused: --sync-box takes HOST:PORT, a port 1 to 65535, or simulated, not "
@@ -2982,12 +4062,18 @@ def _sync_box(args, root: Path, wall_clock: Callable[[], float]):
     return syncbox.Http(host, port, args.sync_token_file, **bounds)
 
 
-def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None) -> int:
+def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
+           kiosk_parts: dict | None = None) -> int:
     """`run`'s own, once its refusals are past and, for a rig service, the rig lock is held: the
     link bound, then the trial stream with `stream_key` (`trialstream.Off()` without one), so a
     link refused binds no stream; the service built, and served until interrupted, the stream
-    closed with the link."""
+    closed with the link. **A kiosk's service opens no stream** (`KIOSK_UNSTREAMED`; the merge
+    review's M3), and says so where it was asked for one."""
     demo = args.demo
+    unstreamed = stream_key is not None and (
+        bool(kiosk_parts) or getattr(args, "demo_kiosk", None) is not None)
+    if unstreamed:
+        stream_key = None
     pub, rep, *more = parts
     try:
         link = _link.ZmqLink(
@@ -3006,6 +4092,14 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None)
         # The simulated box reads the service's own wall (`Service.wall_now`), bound once it exists.
         service = None
         box = _sync_box(args, root, lambda: service.wall_now())
+        kiosk_parts = kiosk_parts or {}
+        stand_in = False
+        if getattr(args, "demo_kiosk", None) is not None:
+            # **A demo kiosk's service** (the kiosk plan's Task 13): its animals demo subjects in
+            # the demo's folder, the page's mouse its keys and its touch panel, in direct view on
+            # the stand-in housings where the rig's are unmeasured (demo mode §3.6).
+            rig, stand_in, kiosk_parts = demo_kiosk_parts(
+                link, rig, subjects, args.demo_kiosk, args.demo_kiosk_task, args.tasks)
         service = Service(
             rig=rig,
             rig_path=str(args.rig),
@@ -3019,8 +4113,10 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None)
             demo_root=args.demo_root,
             display=display_for(getattr(args, "display", "noop"), rig),
             sync_box=box,
+            **kiosk_parts,
             trial_stream=stream,
         )
+        service.stand_in_housings = stand_in
         if args.demo_root is not None:
             try:
                 args.demo_root.mkdir(parents=True, exist_ok=True)
@@ -3032,7 +4128,7 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None)
         try:
             _say_started(service, link, demo, defaulted=tuple(
                 flag for flag, name, *_ in SYNC_BOUNDS if getattr(args, name, None) is None),
-                stream_file=getattr(args, "trial_stream_key", None))
+                stream_file=getattr(args, "trial_stream_key", None), unstreamed=unstreamed)
             service.serve(threading.Event())
         except KeyboardInterrupt:
             open_session = service.session is not None
@@ -3052,15 +4148,16 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None)
             # missing row is the signal, as for `wlx run`. **Said through `_said`**
             # (XC-291): a fault whose own `str()` raised here, before `shutdown` was called,
             # skipped the rows that make the next start find the session stranded.
-            if service.session is not None:
+            # **A kiosk open is shut down too** (the final review, M3), so the water rows a full disk
+            # left kept are written and its log says why it stopped (`kiosk.Kiosk.stopped`).
+            in_session, kiosk = service.session is not None, service.kiosk
+            if in_session or kiosk is not None:
                 service.shutdown(
                     f"wlx taskd stopped on a fault with the session open: {_said(fault)}"
                 )
-                print(
-                    f"taskd: stopped by {_type_name(fault)} -- the session was open, "
-                    f"and the return to the cage was not recorded; the next start finds "
-                    f"it stranded",
-                    file=sys.stderr,
-                )
+                left = ("the session was open, and the return to the cage was not recorded; the "
+                        "next start finds it stranded" if in_session else
+                        f"kiosk session {kiosk.session_id} was open; the next start resumes it")
+                print(f"taskd: stopped by {_type_name(fault)} -- {left}", file=sys.stderr)
             raise
     return 0
