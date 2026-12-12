@@ -68,7 +68,7 @@ from datetime import datetime, timezone, tzinfo
 
 from wl_xcon import animals as _names
 from wl_xcon.cli import _clock
-from wl_xcon.link import Idle, Stranded, Telemetry
+from wl_xcon.link import CONSOLE_NOTES, Idle, Stranded, Telemetry
 from wl_xcon.task import Family, Outcome
 
 #: `wl_preproc.contracts.protocol.SCHEMA_VERSION`, read from their source 2026-09-26.
@@ -276,6 +276,17 @@ def _water_unread(k, seen: Kiosk | None) -> str | None:
     return None
 
 
+def _lane_reason(said: str) -> str:
+    """A stopped lane's reason as `state` gives it: `LaneRow.said` without the console's note on its
+    own figures (`link.CONSOLE_NOTES`; the Task 20 re-review 2, p2), which speaks of a page wl.works
+    does not show."""
+    for note in CONSOLE_NOTES:
+        if said == note:
+            return ""
+        said = said.removesuffix(f" · {note}")
+    return said
+
+
 def _kiosk_verdict(
     frame: Idle, k, *, frame_age_s: float | None, stale_after_s: float, rejected: str | None,
     seen: Kiosk | None,
@@ -303,7 +314,8 @@ def _kiosk_verdict(
     if faulted:
         return "down", " · ".join(
             f"{lane.animal} can no longer earn water at the kiosk: a fault stopped its lane"
-            + (f" ({lane.said})" if lane.said else "") for lane in faulted)
+            + (f" ({reason})" if (reason := _lane_reason(lane.said)) else "")
+            for lane in faulted)
     unread = _water_unread(k, seen)
     if unread is not None:
         return "down", unread

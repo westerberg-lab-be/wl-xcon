@@ -903,7 +903,7 @@ for that kiosk and day (its kiosk design §6), not from `/health`. The appendix 
 ## ANSWERED 2026-12-11 — verdict row 0: a kiosk open on disk that no frame names (XC-679)
 
 **Accepted by wl.works the same day**, on the PI's word, recorded in its kiosk spec §9's "Amended again the same day"
-at its `origin/main` `c710b8b8`. The appendix's verdict table marks it accepted.
+at its `origin/main` `c710b8b8`, **without the grace below**. The appendix's verdict table says both.
 
 **One more `down` row, wl-xcon's own, added after row 7 was accepted.** It comes before row 1 and is numbered 0, so
 rows 1 to 11 keep the numbers you accepted. The appendix's verdict table gives it, and the note under the table says
@@ -930,11 +930,11 @@ why. The row:
 
 Its sentence names only session numbers, never a path.
 
-**Told after the acceptance: row 0 now has row 1's grace** (wl-xcon's Task 20 re-review, R1, 2026-12-11), which
-narrows when it fires. It is `down` only once no frame has named a kiosk for `wlx serve`'s stale wait (`--stale-after`),
-counted from that process's start while it has received no frame, and otherwise from its first answer that saw the
-session unnamed; its `state` says for how long (`... has named it for <age>: ...`). Without the grace, a `wlx serve`
-restarted beside a healthy kiosk answered `down` until `wlx taskd`'s next pass, which can be a whole trial.
+**Told 2026-12-12, after the acceptance: row 0 now has row 1's grace** (wl-xcon's Task 20 re-review, R1, added
+2026-12-11), which narrows when it fires. It is `down` only once no frame has named a kiosk for `wlx serve`'s stale wait
+(`--stale-after`), counted from that process's start while it has received no frame, and otherwise from its first answer
+that saw the session unnamed; its `state` says for how long (`... has named it for <age>: ...`). Without the grace, a
+`wlx serve` restarted beside a healthy kiosk answered `down` until `wlx taskd`'s next pass, which can be a whole trial.
 
 ## Told, nothing asked
 

@@ -4049,8 +4049,7 @@ class Kiosk:
                     earned_ml=figures.earned_ml, floor_ml=figures.floor_ml,
                     pump_raised_ml=figures.pump_raised_ml)
             except Exception:  # noqa: BLE001 -- the page's: its figures said not to be today's
-                unread = ("water as the last page showed it" if last is not None
-                          else "water not read, 0 is no figure")
+                unread = _link.WATER_AS_LAST_SHOWN if last is not None else _link.WATER_NOT_READ
                 said = f"{said} · {unread}" if said else unread
             lanes.append(dataclasses.replace(row, state=state, said=said, faulted=faulted))
         read: dict = {}

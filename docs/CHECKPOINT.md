@@ -1,6 +1,6 @@
 # Where this build is
 
-**Last updated 2026-12-11**, on the kiosk branch `kiosk-design`, at the commit this file was committed in (`git log -1
+**Last updated 2026-12-12**, on the kiosk branch `kiosk-design`, at the commit this file was committed in (`git log -1
 -- docs/CHECKPOINT.md`). **This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`. A session ends by
 updating this page (CLAUDE.md).
@@ -29,16 +29,17 @@ water** (the design above, approved 2026-12-06). Built, reviewed and unmerged; l
 - **Tasks 1 to 19 are complete**, each behind a full suite and a review (Task 19, `/health`, the restart and the
   listing: commits `42d6b718..f8de684d`, 8593 passed). The PI's welfare items 1 to 12 were approved 2026-12-06, and
   every listed change since names his approval (`tools/welfare_diff.py`).
-- **Task 20 is complete** (`9bb6ecd4`, and its two review rounds' fixes, the last in this commit): the kiosk's
+- **Task 20 is complete** (`9bb6ecd4`, and its three review rounds' fixes, the last in this commit): the kiosk's
   appendix of the lab-host protocol, `docs/ops/lab-host-protocol-kiosk.md` (wl.works' Appendix C; XC-434 closed), and
   the cross-repo asks, written here and **sent by the session coordinating this branch**: wl.works (copy the appendix
   at the merge, XC-677), wl-xpreproc (the kiosk record, XC-678), wl-sync (told, XC-680), wl-touchtrain (what wl-xcon
   consumes, XC-681, a new file; it gates Task 21). wl.works accepted the Task 19 field draft and, on 2026-12-11, row
-  7, a kiosk whose water `wlx serve` cannot read (its `119c0a5a`), and row 0 (its `c710b8b8`). **The reviews' fixes**:
-  row 0, `down` for a kiosk open on disk that no frame has named for `--stale-after` (XC-679 closed; the grace keeps a
-  `wlx serve` restart beside a healthy kiosk from reading `down`), and a kiosk page that cannot be built now gives
-  `/health` its pause, hold, log and lanes live (`kiosk.Kiosk.kept_frame`). The wl-xtasks ask for `RESPONSE_TOUCH`'s
-  code (XC-654) and the `RESPONSE_TOUCH`/`mono` note to wl-xpreproc go with them.
+  7, a kiosk whose water `wlx serve` cannot read (its `119c0a5a`), and row 0 (its `c710b8b8`, without the grace, which
+  was added after and told 2026-12-12). **The reviews' fixes**: row 0, `down` for a kiosk open on disk that no frame
+  has named for `--stale-after` (XC-679 closed; the grace keeps a `wlx serve` restart beside a healthy kiosk from
+  reading `down`), and a kiosk page that cannot be built now gives `/health` its pause, hold, log and lanes live
+  (`kiosk.Kiosk.kept_frame`). The wl-xtasks ask for `RESPONSE_TOUCH`'s code (XC-654) and the `RESPONSE_TOUCH`/`mono`
+  note to wl-xpreproc go with them.
 - **Next: Task 21**, the USB bridge, `dio`'s first hardware form (welfare item 9). It waits on wl-touchtrain: Step 0
   is their interface note, versioned and pinned by hash (revision 4 today, sha256 `51b70a00…735f`), and the PI's
   approval of their design. Re-pin before building; their R73 (one "who drank it" answer per dose) is in their design
@@ -50,7 +51,7 @@ water** (the design above, approved 2026-12-06). Built, reviewed and unmerged; l
   its next approved change: XC-658 and the Task 19 review's m7.
 - **`origin/main` has moved past this branch's last merge of it** (`ab623dd3`): it is `a5f1b819` (2026-12-10,
   eye-codes, trial-stream, test-monkey-id), with `link.SCHEMA` 27 and its own next free XC-640 there. Merge it in before
-  the merge ask; this branch holds schema 29 and backlog IDs to XC-681.
+  the merge ask; this branch holds schema 29 and backlog IDs to XC-682.
 
 ## What exists
 - **Tasks**: the task object and its load check (`task.py`, `check.py`), engine builds A1 to C3; five reference
@@ -87,8 +88,8 @@ whole build, and his welfare review of any welfare-listed change; every merge wa
 ## Working here
 - **Suite**: `WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p
   no:cacheprovider -n auto` (a `wl-preproc` checkout or link at the root, at `d8fe06b` or later, and a `wl-xtasks`
-  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **8593 passed on
-  this branch** at Task 20's commit (`9bb6ecd4`); none skipped.
+  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **8601 passed on
+  this branch** at `b3a20375`; none skipped.
 - **CI**: a branch's pushes run the suite on Python 3.12 alone; `main`, the nightly, a dispatch and a pull request on 3.11,
   3.12 and 3.13 (the PI, 2026-12-06). A branch's pushes run no mutation (the PI, 2026-12-08: "No mutation on branch pushes"); its mutants are swept by its hand dispatch before its merge and then the nightly. Each push to `main` and each pull request sweeps with mutants only the functions its diff touched and, for a changed test file, those its touched
   tests reached by the map and those the map does not list, a whole module where it cannot say or a file moved (`tools/mutation_gate.py`'s `narrow`, the PI 2026-12-07; only that push's own change, against the

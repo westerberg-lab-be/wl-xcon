@@ -16,9 +16,10 @@ as a whole on 2026-12-11, with yes to its five questions (wl.works' kiosk design
 `2a1e1bc7` on 2026-12-11). Where the build differs from the draft, the build is written here. **Two rows are
 wl-xcon's own, added after that acceptance.** Verdict row 7 below, the kiosk's water unread, with its absence rule, was
 sent to wl.works on 2026-12-11 and accepted the same day on the PI's word: wl.works' kiosk spec §9, "Amended the same
-day", at its `origin/main` `119c0a5a`. **Verdict row 0, a kiosk open on disk that no frame has named for the stale
-wait, was added after that (wl-xcon's XC-679) and accepted by wl.works the same day on the PI's word: its kiosk spec
-§9, "Amended again the same day", at its `origin/main` `c710b8b8`.**
+day", at its `origin/main` `119c0a5a`. **Verdict row 0, a kiosk open on disk that no frame names, was added after
+that (wl-xcon's XC-679) and accepted by wl.works the same day on the PI's word: its kiosk spec §9, "Amended again the
+same day", at its `origin/main` `c710b8b8`. That commit accepted the row without its grace, the stale wait: wl-xcon
+added the grace after it, and wl.works was told 2026-12-12.**
 
 ## Conventions
 
@@ -88,31 +89,31 @@ otherwise `state`.
 
 | # | condition | verdict | `state` says |
 |---|---|---|---|
-| **0** | **this `wlx serve`'s `--kiosk-root` holds a kiosk session open on disk (its listing entry's `end` is `null`; a demo's is never listed), and no frame from `wlx taskd` has named an open kiosk of animals (a demo kiosk's frame names none) for `wlx serve`'s stale wait (`--stale-after`), counted from this `wlx serve`'s start while it has received no frame, and otherwise from its first answer that saw the session unnamed. wl-xcon's own row (XC-679); accepted by wl.works 2026-12-11 (their kiosk spec §9, at `c710b8b8`)** | **`down`** | **`kiosk session <session> is open on this host, and no frame from wlx taskd has named it for <age>: no animal can be said to be getting water from it`; several open sessions are named together, joined by `, `, and the sentence is put in the plural** |
+| **0** | **this `wlx serve`'s `--kiosk-root` holds a kiosk session open on disk (its listing entry's `end` is `null`; a demo's is never listed), and no frame from `wlx taskd` has named an open kiosk of animals (a demo kiosk's frame names none) for `wlx serve`'s stale wait (`--stale-after`), counted from this `wlx serve`'s start while it has received no frame, and otherwise from its first answer that saw the session unnamed. wl-xcon's own row (XC-679); accepted by wl.works 2026-12-11 without the stale wait (their kiosk spec §9, at `c710b8b8`), which was added after and told 2026-12-12** | **`down`** | **`kiosk session <session> is open on this host, and no frame from wlx taskd has named it for <age>: no animal can be said to be getting water from it`; several open sessions are named together, joined by `, `, and the sentence is put in the plural** |
 | 1 | the kiosk session is open and no frame has come from `wlx taskd` for `wlx serve`'s stale wait (`--stale-after`) | `down` | that kiosk session `<session>` has sent nothing for that long, and that no animal can be said to be getting water from it |
 | 2 | `wlx taskd` restarted and holds the kiosk, not resumed | `down` | `held after a restart, not resumed:` and why |
 | 3 | **a pause is open**: identity, the camera, the touch panel, the pump or the reservoir stopped the whole kiosk | `down` | the pause's own sentence: what stopped first, then when, why, and until when |
 | 4 | **a pause opened since the previous answer and has already cleared** | `down`, for that one answer | what stopped, that the kiosk resumed and at what instant, and that it paused and resumed since the last answer |
 | 5 | trials stopped because the session log cannot be written | `down` | `trials stopped: the session log cannot be written:` and the cause, with the path |
-| 6 | a fault stopped an animal's lane (not a person, and not the lane's own stop) | `down` | `<id> can no longer earn water at the kiosk: a fault stopped its lane`, for each such lane |
+| 6 | a fault stopped an animal's lane (not a person, and not the lane's own stop) | `down` | `<id> can no longer earn water at the kiosk: a fault stopped its lane (<reason>)`, for each such lane, joined by ` · `; `<reason>` is the one its `lane_stopped` row gives, or who stopped it where that row gives none. A note the console page shows of its own figures is never sent |
 | **7** | **this `wlx serve` cannot read the kiosk's water: it was started without `--kiosk-root`, or its `--kiosk-root` holds no log of the open session. wl-xcon's own row; accepted by wl.works 2026-12-11 (their kiosk spec §9, at `119c0a5a`)** | **`down`** | **`the kiosk's water is not read:` and which of the two, naming the session; the second names the folder, a path on the host** |
 | 8 | a frame this console refused | `degraded` | `running · N lanes open` |
 | 9 | a restart no person has acknowledged, the kiosk resumed | `degraded` | `running · N lanes open · restarted, not yet acknowledged at the console`, with `restarted_at` featured |
 | 10 | an animal's own file is behind (its record could not be written; the rows wait in the session log) | `degraded` | `running · N lanes open · <id>'s <file> is behind`, for each |
 | 11 | otherwise | `ok` | `running · N lanes open` |
 
-- **Row 0 comes before every other row**, and is numbered 0 so that rows 1 to 11 keep the numbers wl.works
-  accepted. Rows 1 to 11 apply while a frame names an open kiosk; row 0 while none does. `wlx taskd` resumes every
-  kiosk session it finds open before it opens anything else, under the same number, so a kiosk session open on disk
-  that no frame has named for the stale wait is one nothing runs: `wlx taskd` is down, or was started where it cannot
-  see that folder. **This is the state after a reboot or a `wlx serve` restart when `wlx taskd` does not come back**:
-  no frame has arrived, so row 1 cannot fire, and without row 0 the answer would be the `ok` of a host with no session
-  attached. **Row 0 has row 1's grace.** A `wlx serve` restarted beside a kiosk that runs has no frame until `wlx
-  taskd`'s next pass, which can take a whole trial, and a kiosk's `opened` row reaches the disk before the pass that
-  names it; within the stale wait neither is `down`, and the answer is the one row 0 would replace. A frame naming a
-  kiosk ends the count. A session that was ended (its `closed` row written) is not open, and a host whose sessions are
-  all ended answers as before. Only a `wlx serve` given `--kiosk-root` reads the folder, so a rig never takes this
-  row.
+- **Row 0 comes before every other row**, and is numbered 0 so that rows 1 to 11 keep the numbers wl.works accepted.
+  Rows 1 to 11 apply while a frame names an open kiosk; row 0 while none does. `wlx taskd` resumes every kiosk session
+  it finds open before it opens anything else, under the same number, so a kiosk session open on disk that no frame has
+  named for the stale wait is one nothing runs: `wlx taskd` is down, or was started where it cannot see that folder.
+  **This is the state after a reboot or a `wlx serve` restart when `wlx taskd` does not come back**: no frame has
+  arrived, so row 1 cannot fire, and without row 0 the answer would be the `ok` of a host with no session attached.
+  **Row 0 has row 1's grace.** A `wlx serve` restarted beside a kiosk that runs has no frame until `wlx taskd`'s next
+  pass, which can take a whole trial, and a kiosk's `opened` row reaches the disk before the pass that names it; within
+  the stale wait neither is `down`, and the answer is the one row 0 would replace. A frame naming a kiosk ends the count
+  when it arrives, whether or not `/health` is asked while it is held. A session that was ended (its `closed` row
+  written) is not open, and a host whose sessions are all ended answers as before. Only a `wlx serve` given
+  `--kiosk-root` reads the folder, so a rig never takes this row.
 - **Row 4 is how a pause shorter than wl.works' poll still raises one alert.** `wlx serve` keeps the count of the
   kiosk's pauses that its last answer for this session saw, and answers `down` once when the frame's count is
   higher. "The previous answer" is the previous authorized `/health` answer of any kind, a member's *Ask now*

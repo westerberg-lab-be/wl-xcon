@@ -1212,6 +1212,13 @@ KIOSK_LIST_LIMIT = 40
 #: 269 bytes (`identity.SYNTHETIC_FRAME`), and the hardware camera's size is not known
 #: (`identity.HARDWARE_WAITS_FOR`).
 KIOSK_IMAGE_LIMIT = 256 * 1024
+#: **What a kiosk row says to staff of its own water figures** while the page cannot be built and they
+#: could not be read (`kiosk.Kiosk.kept_frame`), after the lane's reason in `LaneRow.said`, joined by
+#: ` · `: notes about the page, which `/health` leaves out (`health._lane_reason`; the Task 20
+#: re-review 2, p2).
+WATER_AS_LAST_SHOWN = "water as the last page showed it"
+WATER_NOT_READ = "water not read, 0 is no figure"
+CONSOLE_NOTES = (WATER_AS_LAST_SHOWN, WATER_NOT_READ)
 
 
 @dataclass(frozen=True, slots=True)

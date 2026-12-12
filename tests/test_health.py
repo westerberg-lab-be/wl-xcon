@@ -2394,6 +2394,69 @@ def test_a_kiosk_opened_between_two_frames_has_the_stale_wait_from_the_first_ans
     assert "no frame from wlx taskd has named it for 30 s" in _keys(after)["state"]
 
 
+def test_a_frame_naming_the_kiosk_ends_the_count_with_no_answer_between(tmp_path, zone):
+    """An answer saw the session unnamed; then frames name it, with `/health` not asked; then one
+    names none. The next answer is not `down`, though the first unnamed one is a wait ago: the
+    frame itself ended the count (the Task 20 re-review 2, S1). A demo kiosk's frame names no
+    kiosk of animals, so it ends nothing."""
+    from dataclasses import replace
+
+    from test_serve import _Clock
+    from test_service import _step
+
+    from wl_xcon.link import decode, encode
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {})
+    named = _step(service)
+    unnamed = replace(named, kiosk=None, kiosk_frame=None)
+    verdicts = {}
+    for what, between in (("named", named), ("demo", replace(named, demo=True))):
+        clock = _Clock(1000.0)
+        with _host(service, steady=clock) as host:
+            host.hub.offer(decode(encode(unnamed)))
+            assert _health(host)["verdict"] == "ok"
+            clock.t += 59.0
+            host.hub.offer(decode(encode(between)))
+            clock.t += 1.0
+            host.hub.offer(decode(encode(unnamed)))
+            verdicts[what] = _health(host)["verdict"]
+
+    assert verdicts == {"named": "ok", "demo": "down"}
+
+
+def test_who_is_at_the_kiosk_and_the_files_behind_are_read_after_the_page_broke(tmp_path, zone,
+                                                                                monkeypatch):
+    """ab01 is at the kiosk, and the disk refuses its `trials.jsonl`, when the page last builds; then
+    the page breaks, cd02 takes ab01's place, and the disk takes the file again: `/health` names
+    cd02 at the kiosk and no longer says ab01's file is behind -- both read from the kiosk now (the
+    Task 20 re-review, n2)."""
+    from test_kiosk_lane_record import _disk
+    from test_kiosk_page import _opened
+
+    from wl_xcon import record
+
+    zone("UTC")
+    cage, service = _opened(tmp_path, [_cage.arrive(1.0, "ab01"), _cage.swap(30.0, "cd02")])
+    switch = _disk(monkeypatch, tmp_path, "ab01", (record.TRIALS,))
+    with _host(service) as host:
+        _passes(host, service, cage, 10.0)
+        before = _health(host)
+
+        def broken():
+            raise ValueError("a row of the page's own")
+
+        service.kiosk.frame = broken
+        switch["on"] = False
+        _passes(host, service, cage, 45.0)
+        after = _health(host)
+
+    assert _keys(before)["subject"] == "ab01" and before["verdict"] == "degraded"
+    assert f"ab01's {record.TRIALS} is behind" in _keys(before)["state"]
+    assert _keys(after)["subject"] == "cd02"
+    assert after["verdict"] == "ok" and "behind" not in _keys(after)["state"]
+
+
 @pytest.mark.parametrize("fallback", ["kept", "bare"])
 def test_a_pause_after_the_kiosk_page_broke_is_down(tmp_path, zone, fallback):
     """The kiosk's page cannot be built from 7 s -- nor, the second time, the frame kept in its
@@ -2426,13 +2489,17 @@ def test_a_pause_after_the_kiosk_page_broke_is_down(tmp_path, zone, fallback):
     assert (sent.lanes == ()) == (fallback == "bare") and sent.paused_for is not None
 
 
-@pytest.mark.parametrize("rows", ["built", "unbuildable", "unread"])
+@pytest.mark.parametrize("rows", ["built", "unbuildable", "unread", "unnamed"])
 def test_a_lane_a_fault_stopped_after_the_kiosk_page_broke_is_down(tmp_path, zone, rows):
     """The kiosk's page cannot be built -- nor, the second time, any animal's row on it, whose water
     is then read from the ledger; nor, the third, that water, which the row says is the last
-    page's (the re-review, n1); then ab01's run raises in its trial and a fault stops its lane:
-    `/health` is `down`, naming ab01, from the lane as it is now (the Task 20 review, I3)."""
+    page's (the re-review, n1), or, the fourth, not read at all, for an animal no page has named.
+    ab01's run raises in its trial and a fault stops its lane: `/health` is `down`, naming ab01,
+    from the lane as it is now (the Task 20 review, I3), with the lane's reason, and **never the
+    console's note on its own figures** (the re-review 2, p2)."""
     from test_kiosk_doses import _earn, _lanes
+
+    from test_kiosk_water import _log
 
     from wl_xcon import kiosk
 
@@ -2453,14 +2520,18 @@ def test_a_lane_a_fault_stopped_after_the_kiosk_page_broke_is_down(tmp_path, zon
         with pytest.raises(kiosk.Uncalibrated):
             _earn(service, "ab01")
         service.kiosk.calibration = calibration
-        if rows == "unread":
+        if rows in ("unread", "unnamed"):
             service.kiosk.day_figures = lambda *_: broken()
+        if rows == "unnamed":
+            service.kiosk._page.frame = None
         (row,) = [row for row in _publish(host, service).kiosk_frame.lanes if row.animal == "ab01"]
         body = _health(host)
 
-    assert row.faulted and row.said.endswith("water as the last page showed it") == (
-        rows == "unread")
+    (stopped,) = _log(service, "lane_stopped")
+    note = {"unread": " · water as the last page showed it",
+            "unnamed": " · water not read, 0 is no figure"}.get(rows, "")
+    assert row.faulted and stopped["why"] and row.said == stopped["why"] + note
     assert before["verdict"] == "ok"
     assert body["verdict"] == "down" and body["featured"] == "state"
-    assert _keys(body)["state"].startswith(
-        "ab01 can no longer earn water at the kiosk: a fault stopped its lane")
+    assert _keys(body)["state"] == plain_text(
+        f"ab01 can no longer earn water at the kiosk: a fault stopped its lane ({stopped['why']})")

@@ -299,6 +299,10 @@ class Hub:
             if kiosk is not None and (self._pauses_first_seen is None
                                       or self._pauses_first_seen[0] != kiosk.session_id):
                 self._pauses_first_seen = (kiosk.session_id, kiosk.pauses)
+            if kiosk is not None and not frame.demo:
+                # **A frame naming an open kiosk ends row 0's count** (`unnamed_for`), whether or not
+                # `/health` is asked while it is held (the Task 20 re-review 2, S1).
+                self._unnamed_since = None
             subscribers = list(self._subscribers)
         for subscriber in subscribers:
             _put_dropping_oldest(subscriber, frame)
@@ -433,7 +437,7 @@ class Hub:
         """**How long a kiosk session open on disk has gone unnamed by any frame**, on `steady`, as
         `/health` asks (under `health_lock`; XC-679, the Task 20 re-review, R1), or `None` when
         `unnamed` is false -- a frame names a kiosk, or none is open on disk -- which ends the
-        count. Counted **from this process's start while it has received no frame**, so a `wlx
+        count, as a frame naming one does when it arrives (`offer`). Counted **from this process's start while it has received no frame**, so a `wlx
         serve` restarted beside a `wlx taskd` that does not come back is `down` after the stale
         wait, as row 1 is; **otherwise from the first answer that saw it unnamed**, so a kiosk
         opened between two publishes is not `down` before the next frame names it."""
