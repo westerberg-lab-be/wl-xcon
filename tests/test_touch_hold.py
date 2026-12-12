@@ -26,8 +26,10 @@ number here (CLAUDE.md).
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
+import sys
 
 import pytest
 
@@ -356,15 +358,23 @@ def test_touching_is_the_loops_question_and_refused_in_a_task():
 # --- the hot path -----------------------------------------------------------------------------------
 
 
+#: Where this Python keeps `dataclasses.replace`'s body: 3.13 moved it, unchanged in what it builds,
+#: into `dataclasses._replace`, which `replace` calls; 3.11 and 3.12 run it in `replace` itself (both
+#: sources read 2026-12-12). One call of ours, `run._apply`'s, measured under two names.
+_REPLACES = "_replace" if hasattr(dataclasses, "_replace") else "replace"
 #: What an `Update` taking effect builds, besides `_A_TRANSITION`'s, on the frame of its edge: the
 #: fields it sets (`Update.changes`) and the stimulus made from the one shown with them
 #: (`dataclasses.replace`), as `run._apply` has built them for every `Update` since before the kiosk
 #: plan; no touch trial's own.
 _AN_UPDATE = {
     ("Update.changes", "dict"), ("Update.changes", "iterator"), ("Update.changes", "tuple"),
-    ("_replace", "arguments"), ("_replace", "dict"), ("_replace", "iterator"),
-    ("_replace", "string"), ("replace", "arguments"), ("replace", "dict"), ("replace", "tuple"),
+    (_REPLACES, "arguments"), (_REPLACES, "dict"), (_REPLACES, "iterator"),
+    (_REPLACES, "string"), ("replace", "arguments"), ("replace", "dict"), ("replace", "tuple"),
 }
+if sys.version_info < (3, 12):
+    # `Update.changes` is one dict comprehension: a function of its own until PEP 709 inlined it in
+    # 3.12, so 3.11 names the same dict by that function, and the function beside it.
+    _AN_UPDATE |= {("Update.changes", "function"), ("Update.changes.<locals>.<dictcomp>", "dict")}
 
 
 def test_a_frame_of_a_touch_trial_builds_only_its_transitions(monkeypatch):
