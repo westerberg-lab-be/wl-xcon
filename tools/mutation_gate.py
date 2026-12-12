@@ -124,6 +124,8 @@ RETURNS: dict[str, str] = {
     "run": "None",
     "eyecodes": "None",
     "eyes": "None",
+    "calblock": "None",
+    "eyemaps": "None",
     "simulate": "None",
     "simeye": "None",
     "pointer": "None",
