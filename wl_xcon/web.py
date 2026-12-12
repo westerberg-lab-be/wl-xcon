@@ -11524,24 +11524,27 @@ def _setting_box(name: str, form, start, view: View) -> str:
 def _open_form(frame: Idle, view: View, warnings: str) -> str:
     """**The kiosk's open form** (the plan's Task 18): its cage, group and enrolled animals; **the
     roster, empty by default**, which lets any enrolled face work; what the session is for; each
-    setting a box; and the warnings an open asks to accept."""
+    setting a box; and the warnings an open asks to accept. **The test monkey is never offered, and the
+    page sends no open naming it** (`TEST_MONKEY`; the merge review of 2026-12-12, M1): its folder
+    sits among the animals' and its name is an animal ID, so a kiosk opened with it would report its
+    water to wl.works as an animal's."""
     from wl_xcon.kiosk import SETTING_FORMS, Settings
 
     off = "" if view.can_write else " disabled"
+    animals = tuple(name for name in frame.animals if name != TEST_MONKEY)
     start = Settings()
     boxes = "".join(_setting_box(name, form, getattr(start, name), view)
                     for name, form in SETTING_FORMS.items())
-    animals = ", ".join(frame.animals)
     return f"""<section class="panel glass openform" id="k-open" aria-label="open a kiosk session">
       <div class="top"><h2>Open a kiosk session</h2><span class="sub">one session for the group; each animal its own lane</span></div>
       <div class="grid">
         <label class="sub" for="ko-cage">cage</label><input class="field mono" id="ko-cage" autocomplete="off" placeholder="the cage, as the lab names it"{off}>
         <label class="sub" for="ko-group">group</label><input class="field mono" id="ko-group" autocomplete="off" placeholder="the group whose faces are enrolled"{off}>
-        <label class="sub" for="ko-enrolled">enrolled</label><input class="field mono" id="ko-enrolled" autocomplete="off" placeholder="animal IDs, separated by spaces or commas" value="{_e(' '.join(frame.animals))}"{off}>
+        <label class="sub" for="ko-enrolled">enrolled</label><input class="field mono" id="ko-enrolled" autocomplete="off" placeholder="animal IDs, separated by spaces or commas" value="{_e(' '.join(animals))}" data-test-monkey="{TEST_MONKEY}"{off}>
         <label class="sub" for="ko-roster">roster</label><input class="field mono" id="ko-roster" autocomplete="off" placeholder="empty: any enrolled face may work" value=""{off}>
         <label class="sub" for="ko-kind">for</label><select id="ko-kind"{off}><option value="training">training</option><option value="piloting">piloting</option><option value="recording">recording</option></select>
       </div>
-      <p class="sub flow">Animals with a folder here: {_e(animals or 'none')}. Leave the roster empty to let any enrolled face work; name animals there to let only them.</p>
+      <p class="sub flow">Animals with a folder here: {_e(', '.join(animals) or 'none')}. Leave the roster empty to let any enrolled face work; name animals there to let only them.</p>
       <h3>Settings, each set for this session</h3>
       <div class="kboxes">{boxes}</div>
       <h3>Warnings an open asks to accept</h3>
@@ -11755,6 +11758,11 @@ _KIOSK_SCRIPT = r"""
   function openKiosk() {
     var block = { cage: el("ko-cage").value.trim(), group: el("ko-group").value.trim(),
                   enrolled: ids(el("ko-enrolled").value), roster: ids(el("ko-roster").value) };
+    var monkey = el("ko-enrolled").getAttribute("data-test-monkey");
+    if (block.enrolled.concat(block.roster).some(function (one) { return one.toLowerCase() === monkey; })) {
+      tell("Not sent: " + monkey + " is the test monkey, not an animal in the cage, so a kiosk cannot enroll it or put it on the roster. Take it out, then open the kiosk.", "crit");
+      return;
+    }
     var good = true;
     Array.prototype.forEach.call(document.querySelectorAll("[data-open]"), function (input) {
       if (!judgeBox(input)) { good = false; return; }

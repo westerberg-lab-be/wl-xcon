@@ -17,8 +17,8 @@ kiosk session holds several animals, each lane counting its own runs from 0, so 
 would share a `session` and a `run`, and the one reader there is takes a session's animal from the
 first line it sees (wl-xonline's `live.py`, `LiveRunner.add`, read at its `96aab81`): it would show
 every animal's trials as the first one's. So a lane is built on `Off()`
-(`service.Service._lane_session`), and `wlx taskd` says so as it starts where it serves a kiosk
-beside a stream (`service.KIOSK_UNSTREAMED`). Adding the animal to the envelope is XC-690.
+(`service.Service._lane_session`), and `wlx taskd` opens no stream where it serves a kiosk, saying
+why where it was asked for one (`service.KIOSK_UNSTREAMED`). Adding the animal to the envelope is XC-690.
 
 `SCHEMA` covers the framing and the envelope's keys only (Call 1). The line inside carries no
 version, as `trials.jsonl` carries none: its shape is the record's, versioned with it.

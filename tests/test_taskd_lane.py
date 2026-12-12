@@ -22,6 +22,7 @@ from wl_xcon import codelog, task as tasks
 from wl_xcon.actor import Box
 from wl_xcon.bounds import Bounds, Ceiling, Floor
 from wl_xcon.cli import _load_task
+from wl_xcon.check import SETTLE_SWALLOWS_HOLD
 from wl_xcon.codes import PROVISIONAL, TRIAL_END
 from wl_xcon.dio import Simulated as Card
 from wl_xcon.encode import TRIAL_NUMBER, words_for
@@ -30,6 +31,7 @@ from wl_xcon.photometry import SRGB
 from wl_xcon.run import Interrupted, Scripted
 from wl_xcon.scheduler import EVERY_TRIAL
 from wl_xcon.task import (
+    FIXATION_SETTLE,
     Block,
     Condition,
     Family,
@@ -151,6 +153,38 @@ def _lane(root: Path, kiosk: _Kiosk, animal: str, script: list[str], *, link=Non
     )
     session.world = lambda trial, values, index: _search_trial(script[index], values)
     return session
+
+
+@pytest.mark.parametrize("asked", [{}, {FIXATION_SETTLE: 0.1}], ids=["its start", "one given"])
+def test_a_lane_is_not_offered_the_settle_of_a_code_it_never_strobes(tmp_path, asked):
+    """**The merge review's M2** (2026-12-12): a kiosk's lane strobes no fixation, so the settle before
+    `FIXATION_ACQUIRED` would change nothing there. The same task's session on a rig has the setting
+    on its console and warns when a live hold is no longer than it; a lane has neither, refuses a
+    live change of it as a setting it does not have, and has every other setting as the rig has.
+    One an assignment gives changes nothing, and stops nothing."""
+    said = {}
+    for lane in (None, "ab01"):
+        link = _Drained({2: [SetParameter("fix_hold", 0.04, JAKE),
+                             SetParameter(FIXATION_SETTLE, 0.03, JAKE)]})
+        spec = _spec(tmp_path / str(lane), "ab01", ["right"] * 4, lane=lane)
+        spec.values.update(asked)
+        shared = _Kiosk()
+        session = Session(spec, pump=Pump(), link=link, **(
+            dict(card=Card()) if lane is None else
+            dict(words=shared.words, anchored=shared.clock, next_index=shared.next_index)))
+        session.world = lambda trial, values, index: _search_trial("right", values)
+        session.run()
+        assert [line["params"]["fix_hold"] for line in _lines(session)][-1] == 0.04
+        rows = [json.loads(line) for line in
+                (session.directory / "warnings.jsonl").read_text().splitlines()]
+        frame = [sent for sent in link.published if getattr(sent, "params", ())][-1]
+        said[lane] = ({row.name for row in frame.params}, set(_lines(session)[0]["params"]),
+                      {row["code"] for row in rows}, " ".join(map(str, session.refusals)))
+    rig, lane = said[None], said["ab01"]
+    assert FIXATION_SETTLE in rig[0] and lane[0] == rig[0] - {FIXATION_SETTLE}
+    assert FIXATION_SETTLE in rig[1] and lane[1] == rig[1] - ({FIXATION_SETTLE} - set(asked))
+    assert SETTLE_SWALLOWS_HOLD in rig[2] and SETTLE_SWALLOWS_HOLD not in lane[2]
+    assert FIXATION_SETTLE not in rig[3] and FIXATION_SETTLE in lane[3]
 
 
 def _lines(session: Session) -> list[dict]:

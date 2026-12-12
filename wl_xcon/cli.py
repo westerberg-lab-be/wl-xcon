@@ -97,7 +97,8 @@ TRIAL_STREAM_HELP = (
     "key file (--trial-stream-key, required with it) can read it: any other host that reaches "
     "the port, a reader removed from the list among them, gets nothing. It opens no command "
     "socket, and a remote stream never makes --link remote: --link stays loopback unless "
-    "--link-allow-remote"
+    "--link-allow-remote. A kiosk's service opens none, and says why as it starts: the stream's "
+    "messages name no animal, and a kiosk session holds several"
 )
 TRIAL_STREAM_KEY_HELP = (
     "the rig's key file for --trial-stream, made by `wlx trial-stream-key rig PATH`: the stream's "

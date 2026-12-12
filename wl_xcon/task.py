@@ -3522,7 +3522,8 @@ BETWEEN_SECTION = "Stimuli"
 #: `FIXATION_ACQUIRED`, in seconds (`run._Loop`, `eyecodes`). It starts at `eyecodes.SETTLE_S`,
 #: **an engineering default, not a measurement** (decisions.md EYE-31; XC-633). A task declares
 #: no setting of this name (`check`'s `reserved-setting`), and one whose structures have no
-#: fixation window (`eyecodes.fixation`) does not carry it (`fixation_settle_setting`).
+#: fixation window (`eyecodes.fixation`) does not carry it (`fixation_settle_setting`). A kiosk's
+#: lane, which strobes no fixation, is not offered it (`taskd.Session._take`).
 FIXATION_SETTLE = "fixation_settle"
 #: Every task's own settings, by name: what a task may not declare (`check`'s `reserved-setting`).
 EVERY_TASKS = (BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY, FIXATION_SETTLE)

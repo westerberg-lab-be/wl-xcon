@@ -28,10 +28,14 @@ import _cage
 from _browser import browser
 from _frames import view
 from _ports import endpoints as free_endpoints
+from _rig import DIRECT
 from test_kiosk_open import FIRST, _block, _kiosk_open, _log, _service
 from test_service import _step
-from wl_xcon import assignment, identity, link, welfare
+from wl_xcon import assignment, check, identity, link, preflight, welfare
 from wl_xcon import web as _web
+from wl_xcon.cli import _load_task
+from wl_xcon.codes import PROVISIONAL
+from wl_xcon.photometry import SRGB
 from wl_xcon.serve import Hub, make_handler
 from wl_xcon.welfare import lab_day
 
@@ -612,6 +616,42 @@ def test_the_approvals_pre_flight_is_taken_again_when_its_task_file_changes(tmp_
     assert "dot-under-finger" in codes()
 
 
+def test_a_gaze_tasks_approval_says_nothing_untrue_of_a_settle_a_lane_never_uses(tmp_path):
+    """**The merge review's M2** (2026-12-12): a gaze task proposed for cd02 with a fixation hold no
+    longer than the settle before the fixation code. On a rig that is a warning; a lane strobes no
+    such code, so cd02's approval lists no warning of it, and of a settle the assignment gives it
+    says that it does nothing there."""
+    cage, service = _opened(tmp_path, [], second_task=True)
+    shutil.copy(Path("tasks/fixation_detection.py"), cage.tasks)
+
+    def previewed(values):
+        _step(service, link.EditAssignment(
+            animal="cd02", fields={"task": "fixation_detection.py", "values": values},
+            by=_cage.STAFF))
+        service.kiosk._page.frame = None
+        service.kiosk._page.files_read_at = None
+        (row,) = [r for r in _step(service).kiosk_frame.assignments if r.animal == "cd02"]
+        assert row.task == "fixation_detection.py"
+        (starting,) = [item for item in row.checks if item.name == preflight.STARTING_VALUES]
+        return {code for code, _ in row.run_warnings}, starting
+
+    codes, starting = previewed({"fix_hold": 0.04})
+    assert starting.result == preflight.PASS and "does nothing" not in starting.said
+    assert check.SETTLE_SWALLOWS_HOLD not in codes and codes
+    codes, starting = previewed({"fix_hold": 0.04, "fixation_settle": 0.1})
+    assert starting.result == preflight.PASS and check.SETTLE_SWALLOWS_HOLD not in codes
+    assert starting.said.endswith(
+        "; 'fixation_settle' was given and does nothing here: no eye tracker reads an animal at a "
+        "kiosk, so no fixation code is sent for it to time")
+    task = _load_task(cage.tasks / "fixation_detection.py")
+    for strobed, found in ((True, True), (False, False)):
+        laid = preflight.laid_out(task, {"fix_hold": 0.04}, None, PROVISIONAL, DIRECT, SRGB, None,
+                                  fixation_codes=strobed)
+        assert (check.SETTLE_SWALLOWS_HOLD in {f.code for f in laid}) is found
+        given = preflight.values(task, {"fixation_settle": 0.1}, fixation_codes=strobed)
+        assert ("does nothing" in given.said) is not strobed
+
+
 def test_the_approvals_pre_flight_is_taken_at_the_stage_its_lane_carries_on_from(tmp_path,
                                                                                  monkeypatch):
     """**The Task 18 re-review, R3**: where the animal's last kiosk record carries its lane on
@@ -998,6 +1038,40 @@ def test_the_roster_is_set_at_the_start_empty_by_default(tmp_path, launched):
         assert opened["settings"]["manual_doses"] == 3 and opened["settings"]["finger_mm"] is None
         assert service.kiosk.group.roster == frozenset()
         assert page.text_content("[data-roster]") == f"any face in {_cage.GROUP}"
+    finally:
+        rig.close()
+
+
+def test_the_open_form_never_offers_the_test_monkey_and_refuses_it_in_plain_words(tmp_path,
+                                                                                  launched):
+    """**The merge review's M1** (2026-12-12): the folder of `testmonk`, the test monkey, sits among
+    the animals' on every rig, and its name is an animal ID, so a kiosk opened with it would report
+    its water to wl.works as an animal's. The form neither fills it in nor lists it; typed in, into
+    either box and in any case, the page says why it does not open, and sends nothing. Taken out,
+    the kiosk opens."""
+    cage = _cage.Cage(tmp_path, [_cage.Animal("ab01"), _cage.Animal("cd02"),
+                                 _cage.Animal("testmonk")], [])
+    service = _service(cage)
+    frame = _step(service)
+    assert "testmonk" in frame.animals, "a rig's own open still offers it"
+    rig = _Page(launched, cage, service)
+    try:
+        page = rig.page
+        rig.until("document.querySelector('#k-open') !== null")
+        assert page.input_value("#ko-enrolled") == "ab01 cd02"
+        assert "testmonk" not in page.text_content("#k-open")
+        _fill_open(page)
+        for box, value, back in (("#ko-enrolled", "ab01 testmonk", "ab01 cd02"),
+                                 ("#ko-roster", "Testmonk", "")):
+            page.fill(box, value)
+            page.click("#ko-open")
+            assert page.text_content("#ko-msg") == (
+                "Not sent: testmonk is the test monkey, not an animal in the cage, so a kiosk "
+                "cannot enroll it or put it on the roster. Take it out, then open the kiosk.")
+            page.fill(box, back)
+        assert _step(service).kiosk is None
+        page.click("#ko-open")
+        rig.until("document.body.getAttribute('data-page') === 'kiosk'")
     finally:
         rig.close()
 

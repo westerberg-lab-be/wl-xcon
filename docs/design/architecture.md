@@ -1489,8 +1489,9 @@ change and says it on the feed, the change going through), never at load. XC-343
   (2026-12-12): the envelope names a session and never an animal, a kiosk session holds several,
   each lane counting its runs from 0, and wl-xonline takes a session's animal from its first line
   (its `live.py`, `LiveRunner.add`, read at `96aab81`), so it would show every animal's trials as
-  one animal's. Each lane is built on `trialstream.Off()` (`Service._lane_session`), and a service
-  with a kiosk's camera and a stream says so as it starts (`service.KIOSK_UNSTREAMED`). Each
+  one animal's. Each lane is built on `trialstream.Off()` (`Service._lane_session`), and **a kiosk's
+  service opens no stream at all**: given `--trial-stream` it binds no port, so the port stays free
+  for a rig service on the same computer, and says why as it starts (`service.KIOSK_UNSTREAMED`). Each
   animal's `trials.jsonl` holds its trials as ever. Adding the animal to the envelope is XC-690.
 - **The screen** (taskd <-> `wlx-display`, since build E): **shared memory**, one region
   `/dev/shm/wlx-display` (ADR-0013, the fourth path beside ADR-0003's three): the layout in one of two
@@ -1614,7 +1615,9 @@ change and says it on the feed, the change going through), never at load. XC-343
   animal, so no task writes them. **A kiosk lane strobes none of the three, whatever its task**
   (2026-12-12): its animal is head-free and answers by touch, and no eye tracker reads it. A
   touch task has no fixation window to find; a gaze task assigned to a lane has one, and its
-  hold would have been strobed as a fixation no eye made. They go through `welfare.Rig.mark`, unchanged, as a task's marks do; a census
+  hold would have been strobed as a fixation no eye made. **So a lane is not offered the settle
+  either**: `fixation_settle` is not among its settings, `settle-swallows-hold` is never said of it,
+  and one its assignment gives is said, at the starting values, to do nothing there. They go through `welfare.Rig.mark`, unchanged, as a task's marks do; a census
   (`simulate.run`) strobes none. 256 and 257 were allocated before ADR-0007 and are emitted,
   not allocated; no allocation names them.
   **A resumed session goes on in the same recording** (XC-026, 2026-10-01): the crashed

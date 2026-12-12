@@ -1191,7 +1191,7 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
              geometry: Geometry | None = None, calibration: Calibration | None = None,
              deployment: Deployment | None = None, fixed: dict | None = None,
              held: "frozenset[str]" = frozenset(),
-             frame_period: float | None = None) -> list[Finding]:
+             frame_period: float | None = None, fixation_codes: bool = True) -> list[Finding]:
     """**The layout checks at the values set** (`LAYOUT`; the console settings design's §4): each
     structure's, on `task` with each setting `values` names pinned there (`at_values`: a number,
     or a draw's or a staircase's `(least, most)`) and every other open side at its start
@@ -1213,8 +1213,10 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
     warning, **and an answer the values let come inside the saccade detector's warm-up**, counted
     in frames of `frame_period` (`answer-inside-saccade-warmup`, `answers_inside_warmup`; XC-505).
     **And a ticked pairing a held color makes one color** (`_held_one_color`;
-    `pairing-one-color`), `held` naming the settings a person holds, a warning. Run between
-    trials, never in a frame."""
+    `pairing-one-color`), `held` naming the settings a person holds, a warning. **And a settle as
+    long as a fixation hold** (`settle_swallows_hold`), unless the run strobes no fixation
+    (`fixation_codes`; a kiosk's lane), which has no settle. Run between trials, never in a
+    frame."""
     values, scaled = _scaled_sizes(task, dict(values), fixed or {})
     pinned, unstarted = _at_start(at_values(task, values))
     own, _ = _at_start(task)
@@ -1255,8 +1257,10 @@ def laid_out(task: Task, values, *, allocation: Allocation = PROVISIONAL,
     # An answer the settings let come inside the saccade detector's warm-up (XC-505), at the
     # values set, at `frame_period` (`FRAME_PERIOD` where none is named).
     findings += answers_inside_warmup(task, values, frame_period)
-    # A settle as long as a fixation hold, which leaves the eye's calibration nothing (EYE-31).
-    findings += settle_swallows_hold(task, values)
+    # A settle as long as a fixation hold, which leaves the eye's calibration nothing (EYE-31):
+    # never where the run strobes no fixation, a kiosk's lane (`fixation_codes`).
+    if fixation_codes:
+        findings += settle_swallows_hold(task, values)
     del deployment  # read by no structure's check: a head's is the task's (`_head_faults`)
     return findings
 

@@ -56,7 +56,8 @@ water** (the design above, approved 2026-12-06). Built, reviewed and unmerged; p
   its next approved change: XC-658 and the Task 19 review's m7.
 - **`origin/main` is merged in to `a5f1b819`** (2026-12-12: the eye codes, the trial stream, the `testmonk` ID). A
   kiosk lane strobes no eye-calibration code (no eye tracker reads it) and its trials are never on the trial stream
-  (its envelope names no animal; XC-690). This branch's `link.SCHEMA` is 29 over main's 27; its backlog items
+  (its envelope names no animal; XC-690), so a kiosk's service opens no stream and a lane is offered no
+  `fixation_settle`; the kiosk's open form never offers `testmonk` and refuses it. This branch's `link.SCHEMA` is 29 over main's 27; its backlog items
   XC-633 and XC-635 to XC-639, whose IDs main had taken, and XC-634, which the unmerged `paradigms` branch holds, are
   now XC-683 to XC-689 (closed items, cited in code; commits before this one use the old IDs).
 

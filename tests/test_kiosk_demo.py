@@ -22,7 +22,6 @@ import re
 import shutil
 import time
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -599,25 +598,15 @@ class _Stream:
         self.offered.append({"line": json.loads(line), **envelope})
 
 
-def test_no_kiosk_trial_goes_out_on_the_trial_stream_and_the_service_says_so(tmp_path, capsys):
+def test_no_kiosk_trial_goes_out_on_the_trial_stream(tmp_path):
     """**The trial stream's envelope names a session and never an animal**, and its one reader
     takes a session's animal from its first line (wl-xonline's `live.py`), so a kiosk's lanes offer
     it nothing: ab01 and cd02 each play a trial on a service holding an open stream, each line in
-    its own animal's file, and the stream was offered none. The service's startup lines say so
-    beside where the stream publishes; a service with no kiosk's camera says no such thing."""
+    its own animal's file, and the stream was offered none. **So a kiosk's service binds no port
+    for one** (`tests/test_trial_stream_cli.py`)."""
     stream = _Stream()
-    service, page, root = _kiosk(tmp_path, stream=stream)
-    assert service.trial_stream is stream
-    bound = SimpleNamespace(pub_endpoint="", rep_endpoint="", mark_endpoint="", gaze_endpoint="")
-    service_module._say_started(service, bound, tmp_path / "demo", stream_file="rig.key")
-    said = capsys.readouterr().out
-    assert "publishing each trial's line on tcp://127.0.0.1:5590" in said
-    assert f"  trial stream: {service_module.KIOSK_UNSTREAMED}" in said.splitlines()
-    service.identity = None
-    service_module._say_started(service, bound, tmp_path / "demo", stream_file="rig.key")
-    assert service_module.KIOSK_UNSTREAMED not in capsys.readouterr().out
-
     service, page, root = _kiosk(tmp_path / "played", stream=stream)
+    assert service.trial_stream is stream
     _open(service, page)
     for key in (1, 2):
         page.point(0.0, 0.0, key=key)

@@ -208,11 +208,14 @@ DEMO_UNSTROBED = ("a demo kiosk's touches strobe nothing: RESPONSE_TOUCH has no 
                   "allocation (asked of wl-xtasks, XC-654), and a demo records to no recorder")
 
 
-#: **What `wlx taskd` says of its trial stream where it serves a kiosk** (`_say_started`; the merge
-#: of 2026-12-12): no kiosk lane's trial goes out on it (`trialstream`'s docstring; XC-690).
-KIOSK_UNSTREAMED = ("no kiosk trial goes out on it: its messages name a session and never an "
-                    "animal, and a kiosk session holds several, so a reader would show one animal's "
-                    "trials as another's. Each animal's own record holds them all")
+#: **What `wlx taskd` says of a trial stream it was asked for and serves a kiosk** (`_serve`,
+#: `_say_started`; the merge of 2026-12-12, and its review's M3): it opens none, since no kiosk
+#: lane's trial could go out on it (`trialstream`'s docstring; XC-690), so its port is left to a rig
+#: service on the same computer.
+KIOSK_UNSTREAMED = ("not opened, since this service runs a kiosk: the stream's messages name a "
+                    "session and never an animal, and a kiosk session holds several, so a reader "
+                    "would show one animal's trials as another's. Each animal's own record holds its "
+                    "trials")
 
 
 def refuse_kiosk(command: str, waits_for: str) -> NoReturn:
@@ -3057,7 +3060,8 @@ class Service:
         beyond += [finding for finding in _preflight.laid_out(
             loaded, values, plan, self.allocation, session.spec.geometry,
             session.spec.calibration, session.spec.deployment,
-            frame_period=session.spec.frame_period) if finding not in findings]
+            frame_period=session.spec.frame_period, fixation_codes=session.spec.lane is None)
+            if finding not in findings]
         # **A kiosk lane's held dot no wider than a finger** (the kiosk plan's Task 13b; the PI,
         # 2026-12-07): a warning of the run's, at its starting values, against the kiosk's own
         # finger width, asked with its others; a check that cannot finish says so in a warning of
@@ -3102,7 +3106,8 @@ class Service:
                 *_contained(
                     (_preflight.STARTING_VALUES,),
                     lambda: _preflight.values(loaded, values, [f for f in beyond if f.blocking],
-                                              plan, calibration=session.spec.calibration),
+                                              plan, calibration=session.spec.calibration,
+                                              fixation_codes=session.spec.lane is None),
                 ),
                 *_contained(
                     (_preflight.BOUNDED_CONFIG,)
@@ -3781,9 +3786,10 @@ def _run(args, kiosk_parts: dict | None = None) -> int:
 
 
 def _say_started(service: Service, link, demo, defaulted: tuple = (),
-                 stream_file=None) -> None:
+                 stream_file=None, unstreamed: bool = False) -> None:
     """**`wlx taskd`'s startup lines**, each flushed (the whole-build review's M6): where it
-    publishes, its demo folder, the sync box (`_say_sync_box`, the bounds in `defaulted` labeled),
+    publishes, its demo folder, its trial stream, or why a kiosk's service opened none of the one it
+    was asked for (`unstreamed`), the sync box (`_say_sync_box`, the bounds in `defaulted` labeled),
     each stranded session, each record in the demo folder that is no demo (its re-review, N2) and
     a refused calibration. Said inside `_serve`'s `try` (XC-512): the
     first line is the one a supervisor or a test waits for, and a Ctrl-C taken while the rest are
@@ -3812,8 +3818,8 @@ def _say_started(service: Service, link, demo, defaulted: tuple = (),
         # After the first line, which a demo's starter reads alone (`wlx demo`).
         print(f"  trial stream: {_cli._trial_stream_words(service.trial_stream, stream_file)}",
               flush=True)
-        if service.identity is not None:
-            print(f"  trial stream: {KIOSK_UNSTREAMED}", flush=True)
+    elif unstreamed:
+        print(f"  trial stream: {KIOSK_UNSTREAMED}", flush=True)
     _say_sync_box(service, defaulted)
     for found in service.stranded:
         print(
@@ -4011,8 +4017,13 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
     """`run`'s own, once its refusals are past and, for a rig service, the rig lock is held: the
     link bound, then the trial stream with `stream_key` (`trialstream.Off()` without one), so a
     link refused binds no stream; the service built, and served until interrupted, the stream
-    closed with the link."""
+    closed with the link. **A kiosk's service opens no stream** (`KIOSK_UNSTREAMED`; the merge
+    review's M3), and says so where it was asked for one."""
     demo = args.demo
+    unstreamed = stream_key is not None and (
+        bool(kiosk_parts) or getattr(args, "demo_kiosk", None) is not None)
+    if unstreamed:
+        stream_key = None
     pub, rep, *more = parts
     try:
         link = _link.ZmqLink(
@@ -4067,7 +4078,7 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
         try:
             _say_started(service, link, demo, defaulted=tuple(
                 flag for flag, name, *_ in SYNC_BOUNDS if getattr(args, name, None) is None),
-                stream_file=getattr(args, "trial_stream_key", None))
+                stream_file=getattr(args, "trial_stream_key", None), unstreamed=unstreamed)
             service.serve(threading.Event())
         except KeyboardInterrupt:
             open_session = service.session is not None

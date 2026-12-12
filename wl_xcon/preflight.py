@@ -45,7 +45,7 @@ from wl_xcon.check import laid_out as check_laid_out
 from wl_xcon.cli import _load_bounds, _load_subject_settings, _load_task, _setup_words
 from wl_xcon.findings import Finding
 from wl_xcon.link import Preflight, PreflightItem
-from wl_xcon.task import Block, Condition, Distribution, Param, Task
+from wl_xcon.task import FIXATION_SETTLE, Block, Condition, Distribution, Param, Task
 from wl_xcon.variation import directions, expanded, extremes, in_force, own_ranges
 from wl_xcon.welfare import OUT_OF_CAGE, Absent, Simulated
 
@@ -263,7 +263,7 @@ def beyond(task: Task | None, given: dict, allocation, geometry, calibration, de
 
 
 def laid_out(task: Task | None, given: dict, plan: str | None, allocation, geometry, calibration,
-             deployment, frame_period: float | None = None) -> list:
+             deployment, frame_period: float | None = None, fixation_codes: bool = True) -> list:
     """**The layout at the run's values** (the console settings design's §4: "warnings come from
     the layout actually set"; `check.laid_out`): at its starting values (`starting`), for each
     block and condition it plays, the condition's values over them, and each setting a draw gives
@@ -278,7 +278,8 @@ def laid_out(task: Task | None, given: dict, plan: str | None, allocation, geome
     a warning judged over the blocks the run plays at its starting values, each staircase read
     there rather than over its settings' declared ranges. Returns the findings, as
     `beyond` does. Timings are counted in the session's frames (`frame_period`; XC-505's
-    warning). Between runs, never in a frame."""
+    warning), and `fixation_codes` says whether the run strobes its fixations (`check.laid_out`).
+    Between runs, never in a frame."""
     if task is None:
         return []
     try:
@@ -307,7 +308,8 @@ def laid_out(task: Task | None, given: dict, plan: str | None, allocation, geome
                 if key not in asked:
                     asked[key] = check_laid_out(task, values, allocation=allocation,
                                                 geometry=geometry, calibration=calibration,
-                                                deployment=deployment, frame_period=frame_period)
+                                                deployment=deployment, frame_period=frame_period,
+                                                fixation_codes=fixation_codes)
                 where = ("the plain run" if plan is None else
                          f"plan {plan!r}, block {block.name!r}, condition {condition.name!r}")
                 for finding in asked[key]:
@@ -435,7 +437,7 @@ def _impossible(task: Task, given: dict, plan: str | None) -> list:
 
 
 def values(task: Task | None, given: dict, refused=(), plan: str | None = None,
-           calibration=None) -> PreflightItem:
+           calibration=None, fixation_codes: bool = True) -> PreflightItem:
     """A run's starting values -- its task's own (`Param.start`), with what a console
     sent over them (P4d-2b spec §6.2; S8 §3.4) -- against the task's declarations, the union of
     its trial structures' (engine spec §3.5):
@@ -466,7 +468,9 @@ def values(task: Task | None, given: dict, refused=(), plan: str | None = None,
     (engine build C3's spec §11 and call 24: no run is refused for a number "nothing gives"): in
     the plain run, one the task draws; in a plan's, one the block's own draw or the task's gives
     there (`variation.in_force`) or the condition draws from its own range, its factorials
-    expanded, so the structure a factor's conditions play needs its numbers too."""
+    expanded, so the structure a factor's conditions play needs its numbers too. **A settle before
+    the fixation code given to a run that strobes none** (`task.FIXATION_SETTLE`, without
+    `fixation_codes`: a kiosk's lane) does nothing, and is said, never refused."""
     if task is None:
         return PreflightItem(
             STARTING_VALUES, FAIL, "the task did not load, so its values cannot be checked"
@@ -585,6 +589,9 @@ def values(task: Task | None, given: dict, refused=(), plan: str | None = None,
         f"; {DRAWN_GIVEN} ({', '.join(repr(name) for name in overdrawn)}): the run draws "
         f"{'it' if len(overdrawn) == 1 else 'each'} every trial, so the value given does nothing; "
         f"set a value live, or change the draw, to hold one")
+    if not fixation_codes and FIXATION_SETTLE in given and FIXATION_SETTLE in declared:
+        unused += (f"; {FIXATION_SETTLE!r} was given and does nothing here: no eye tracker reads an "
+                   f"animal at a kiosk, so no fixation code is sent for it to time")
     if wrong:
         return PreflightItem(STARTING_VALUES, FAIL, "; ".join(wrong) + unused)
     if outside:

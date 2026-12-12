@@ -125,8 +125,8 @@ from wl_xcon.task import (
     OTHER, OTHER_STEP, UNIT_STEPS,
 )
 from wl_xcon.task import (
-    BY_CONDITIONS, EASIER, EXPECTED, FRESH, HARDER, NOT_DIFFICULTY, SAME, SHAPES, SHAPING,
-    Background, Distribution, Factorial, Listed,
+    BY_CONDITIONS, EASIER, EXPECTED, FIXATION_SETTLE, FRESH, HARDER, NOT_DIFFICULTY, SAME,
+    SHAPES, SHAPING, Background, Distribution, Factorial, Listed,
 )
 from wl_xcon.variation import easier
 from wl_xcon.warnlist import PAUSE_UNMARKED, REFRESH_WITHIN, Entry, of_findings, sentence
@@ -3396,7 +3396,8 @@ class Session:
                                     calibration=self.spec.calibration,
                                     deployment=self.spec.deployment, fixed=fixed,
                                     held=frozenset(held),
-                                    frame_period=self.spec.frame_period):
+                                    frame_period=self.spec.frame_period,
+                                    fixation_codes=self.spec.lane is None):
                 if any(_among(finding, [one]) for one, _ in found):
                     continue
                 found.append((finding, where))
@@ -7143,9 +7144,13 @@ class Session:
         return self._declared
 
     def _take(self, task: Task) -> None:
-        """Hold `task` as the session's, with its settings by name, built here once (`_params`)."""
+        """Hold `task` as the session's, with its settings by name, built here once (`_params`).
+        **A kiosk's lane holds no settle before `FIXATION_ACQUIRED`** (`task.FIXATION_SETTLE`; the
+        merge review of 2026-12-12, M2): it strobes no fixation, so the setting would change nothing,
+        and one that would change nothing is not offered (`task.fixation_settle_setting`)."""
         self._task = task
-        self._declared = {param.name: param for param in task.params}
+        self._declared = {param.name: param for param in task.params
+                          if self.spec.lane is None or param.name != FIXATION_SETTLE}
 
     def _apply_staged(self, index: int) -> None:
         """Applied atomically in the inter-trial interval, and all of them at once.
@@ -9007,7 +9012,9 @@ class Session:
         # **The task's own starting values, under the run's** (P4d-2b spec §6.2:
         # "Starting values are the task's own"; S8 §3.4's task layer; the b3a-2 plan,
         # decision 1): each declared `Param.start` that the run was not given, merged below.
-        starts = {param.name: param.start for param in task.params if param.start is not None}
+        # A kiosk's lane starts no settle: it strobes no fixation, and is not offered it (`_take`).
+        starts = {param.name: param.start for param in task.params if param.start is not None
+                  and (self.spec.lane is None or param.name != FIXATION_SETTLE)}
         given = dict(run.values)
         if going is not None and task.pool is not None:
             given[task.pool.setting] = going.pool
