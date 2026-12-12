@@ -932,7 +932,8 @@ why. The row:
 
 Its sentence names only session numbers, never a path.
 
-**Told 2026-12-12, after the acceptance: row 0 now has row 1's grace** (wl-xcon's Task 20 re-review, R1, added
+**Accepted by wl.works 2026-12-12 (its kiosk spec §9, "Row 0 narrowed 2026-12-12", at its `1bfbea2a`): row 0 now has
+row 1's grace** (wl-xcon's Task 20 re-review, R1, added
 2026-12-11), which narrows when it fires. It is `down` only once no frame has named a kiosk for `wlx serve`'s stale wait
 (`--stale-after`), counted from that process's start while it has received no frame, and otherwise from its first answer
 that saw the session unnamed; its `state` says for how long (`... has named it for <age>: ...`). Without the grace, a

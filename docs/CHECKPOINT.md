@@ -35,7 +35,7 @@ water** (the design above, approved 2026-12-06). Built, reviewed and unmerged; p
   at the merge, XC-677), wl-xpreproc (the kiosk record, XC-678), wl-sync (told, XC-680), wl-touchtrain (what wl-xcon
   consumes, XC-681, a new file; it gates Task 21). wl.works accepted the Task 19 field draft and, on 2026-12-11, row
   7, a kiosk whose water `wlx serve` cannot read (its `119c0a5a`), and row 0 (its `c710b8b8`, without the grace, which
-  was added after and told 2026-12-12). **The reviews' fixes**: row 0, `down` for a kiosk open on disk that no frame
+  was added after and accepted by wl.works 2026-12-12, its `1bfbea2a`). **The reviews' fixes**: row 0, `down` for a kiosk open on disk that no frame
   has named for `--stale-after` (XC-679 closed; the grace keeps a `wlx serve` restart beside a healthy kiosk from
   reading `down`), and a kiosk page that cannot be built now gives `/health` its pause, hold, log and lanes live
   (`kiosk.Kiosk.kept_frame`). The wl-xtasks ask for `RESPONSE_TOUCH`'s code (XC-654) and the `RESPONSE_TOUCH`/`mono`

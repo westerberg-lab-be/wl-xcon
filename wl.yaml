@@ -38,10 +38,10 @@ third_party:
   - name: python
     constraint: ">=3.11,<3.13"
     why: >-
-      The floor is what wl-sync and wl-preproc both support. **The ceiling is
+      The floor is what wl-sync and wl-xpreproc both support. **The ceiling is
       PsychoPy's**: 2026.2.3 declares `>=3.10,<3.13`, so Python 3.13 cannot run the
       display layer at all. That is not a preference and it reaches past this
-      package -- wl-preproc's CI tests 3.13 because "3.13 is what Fedora ships",
+      package -- wl-xpreproc's CI tests 3.13 because "3.13 is what Fedora ships",
       so a Fedora machine cannot run this project's display code, and the task
       PC's Ubuntu 24.04 (Python 3.12) is the right choice for a second reason
       beyond NI-DAQmx. Discovered 2026-08-31 by installing it; nothing in either
@@ -118,7 +118,7 @@ publishes:
       What a finished session did: trials run, performance by condition, fluid
       delivered, task and config versions, the parameter-change log, the abort
       census and the preflight result. Written into the session directory and
-      ingested by wl-preproc, not served over the wire -- the lab host protocol
+      ingested by wl-xpreproc, not served over the wire -- the lab host protocol
       declines result upload ("wl.works pulls; this host never pushes") and a
       summary is a result. Live session state reaches wl-works separately, as
       readings on GET /health. Shape not agreed yet; the amendment proposing both
@@ -138,7 +138,7 @@ publishes:
       rig's key file lists (CURVE, a keypair per reader, made by `wlx
       trial-stream-key`). The envelope is versioned by trialstream.SCHEMA; the
       line's shape is the record's, and a key renamed or removed is told to
-      wl-xonline as to wl-preproc. Contract in docs/design/architecture.md,
+      wl-xonline as to wl-xpreproc. Contract in docs/design/architecture.md,
       "Message contracts".
 
   - name: task-definition
@@ -170,9 +170,9 @@ consumes:
       (pitfalls P15).
   - name: health-response
     why: >-
-      This controller implements wl-preproc's lab-host protocol rather than a
+      This controller implements wl-xpreproc's lab-host protocol rather than a
       second one, so wl-works polls one shape across both lab hosts and its own
-      contract tests -- which already run against a fake wl-preproc -- carry over.
+      contract tests -- which already run against a fake wl-xpreproc -- carry over.
 
 learnings:
   - at: docs/pitfalls.md

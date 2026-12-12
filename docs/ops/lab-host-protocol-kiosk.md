@@ -19,7 +19,8 @@ sent to wl.works on 2026-12-11 and accepted the same day on the PI's word: wl.wo
 day", at its `origin/main` `119c0a5a`. **Verdict row 0, a kiosk open on disk that no frame names, was added after
 that (wl-xcon's XC-679) and accepted by wl.works the same day on the PI's word: its kiosk spec §9, "Amended again the
 same day", at its `origin/main` `c710b8b8`. That commit accepted the row without its grace, the stale wait: wl-xcon
-added the grace after it, and wl.works was told 2026-12-12.**
+added the grace after it, and it was accepted by wl.works 2026-12-12 on the PI's word: its kiosk spec §9, "Row 0
+narrowed 2026-12-12", at its `1bfbea2a`.**
 
 ## Conventions
 
@@ -89,7 +90,7 @@ otherwise `state`.
 
 | # | condition | verdict | `state` says |
 |---|---|---|---|
-| **0** | **this `wlx serve`'s `--kiosk-root` holds a kiosk session open on disk (its listing entry's `end` is `null`; a demo's is never listed), and no frame from `wlx taskd` has named an open kiosk of animals (a demo kiosk's frame names none) for `wlx serve`'s stale wait (`--stale-after`), counted from this `wlx serve`'s start while it has received no frame, and otherwise from its first answer that saw the session unnamed. wl-xcon's own row (XC-679); accepted by wl.works 2026-12-11 without the stale wait (their kiosk spec §9, at `c710b8b8`), which was added after and told 2026-12-12** | **`down`** | **`kiosk session <session> is open on this host, and no frame from wlx taskd has named it for <age>: no animal can be said to be getting water from it`; several open sessions are named together, joined by `, `, and the sentence is put in the plural** |
+| **0** | **this `wlx serve`'s `--kiosk-root` holds a kiosk session open on disk (its listing entry's `end` is `null`; a demo's is never listed), and no frame from `wlx taskd` has named an open kiosk of animals (a demo kiosk's frame names none) for `wlx serve`'s stale wait (`--stale-after`), counted from this `wlx serve`'s start while it has received no frame, and otherwise from its first answer that saw the session unnamed. wl-xcon's own row (XC-679); accepted by wl.works 2026-12-11 without the stale wait (their kiosk spec §9, at `c710b8b8`), which was added after and accepted by wl.works 2026-12-12 (at `1bfbea2a`)** | **`down`** | **`kiosk session <session> is open on this host, and no frame from wlx taskd has named it for <age>: no animal can be said to be getting water from it`; several open sessions are named together, joined by `, `, and the sentence is put in the plural** |
 | 1 | the kiosk session is open and no frame has come from `wlx taskd` for `wlx serve`'s stale wait (`--stale-after`) | `down` | that kiosk session `<session>` has sent nothing for that long, and that no animal can be said to be getting water from it |
 | 2 | `wlx taskd` restarted and holds the kiosk, not resumed | `down` | `held after a restart, not resumed:` and why |
 | 3 | **a pause is open**: identity, the camera, the touch panel, the pump or the reservoir stopped the whole kiosk | `down` | the pause's own sentence: what stopped first, then when, why, and until when |
