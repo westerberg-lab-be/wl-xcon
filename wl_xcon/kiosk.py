@@ -738,10 +738,11 @@ class LaneParts:
     `tasks`, the folder an assignment's task is named in; `session(kiosk, animal, bounds,
     bounds_path, assigned)`, the lane's `taskd.Session`, built and not opened, `assigned` the
     assignment as its `config.json` holds it (`assignment.recorded`); `preflight(session, task,
-    values, plan, start_block)`, the pre-flight taken now and the run's warnings not yet accepted,
-    as a console's start takes them; `warn(sentence)`, the feed a warning goes to; `seed()`, a
-    run's seed; and `manual_code`, the code the service's allocation gives `MANUAL_REWARD`, which a
-    manual press strobes (XC-644), or `None` when it gives none."""
+    values, plan, start_block, resumed=False)`, the pre-flight taken now and the run's warnings not
+    yet accepted, as a console's start takes them, `resumed` for a lane a restart left;
+    `warn(sentence)`, the feed a warning goes to; `seed()`, a run's seed; and `manual_code`, the code
+    the service's allocation gives `MANUAL_REWARD`, which a manual press strobes (XC-644), or `None`
+    when it gives none."""
 
     tasks: Path
     session: Callable[..., Session]
@@ -1879,7 +1880,8 @@ class Kiosk:
             session.carried_on = went
         start_block = None if went is not None else held.start_block
         values = dict(held.values)
-        checked, owed = parts.preflight(session, task_path, values, held.plan, start_block)
+        checked, owed = parts.preflight(session, task_path, values, held.plan, start_block,
+                                        resumed=resumed is not None)
         why = _preflight.gate(checked, held.acknowledged)
         if why is not None:
             if resumed is None:
@@ -4048,7 +4050,7 @@ class Kiosk:
             shared=tuple(_dose_event(row) for row in reversed(memory.shared)
                          if row.get("lab_day") == today),
             behind=self._behind(),
-            warnings=page.warnings,
+            warnings=(*self._own_warnings(now), *page.warnings)[:_link.KIOSK_LIST_LIMIT],
             assignments=page.assignments,
             trials_today=trials_today,
             water_today_ml=self._commanded.get(today, 0.0),
@@ -4174,6 +4176,18 @@ class Kiosk:
                 said.get((animal, DOSE_ROWS)) or f"{animal}'s {DOSE_ROWS} is behind",
                 _link.NOTE_LIMIT)))
         return tuple(rows[:_link.KIOSK_LIST_LIMIT])
+
+    def _own_warnings(self, now: float) -> tuple:
+        """**The kiosk's own warnings, in force at `now`** (`link.KIOSK_ITSELF`), read as each page is
+        built, so one comes and goes by itself: its pump calibration record past its days, or dated
+        after today on this host's calendar, as `service.Service._today` reads it
+        (`warnlist.of_pump_calibration`). Nobody is asked to accept one."""
+        if self.calibration is None:
+            return ()
+        return tuple(_link.KioskWarning(_link.KIOSK_ITSELF, entry.code,
+                                        _link.cut(entry.detail, _link.NOTE_LIMIT))
+                     for entry in warnlist.of_pump_calibration(self.calibration,
+                                                               date.fromtimestamp(now)))
 
     def _lane_warnings(self) -> tuple:
         """**Each lane's accepted run warnings** (its `warnings.jsonl`, `preflight.WARNINGS`' row),

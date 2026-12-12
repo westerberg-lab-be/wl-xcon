@@ -1406,10 +1406,16 @@ class KioskCheck:
     said: str
 
 
+#: Whose a warning on the kiosk page is when it is the kiosk's own, not a lane's: the name of its
+#: shared folder, which no animal with a lane has (XC-683).
+KIOSK_ITSELF = "kiosk"
+
+
 @dataclass(frozen=True, slots=True)
 class KioskWarning:
     """**A warning a lane's run accepted at its start** (its `warnings.jsonl`; the Task 13b review,
-    I2), named by its animal: the warning's code and its sentence."""
+    I2), named by its animal: the warning's code and its sentence. **Or one of the kiosk's own, in
+    force now and asked of nobody** (`KIOSK_ITSELF`; `warnlist.of_pump_calibration`)."""
 
     animal: str
     code: str

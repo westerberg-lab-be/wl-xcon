@@ -2997,7 +2997,8 @@ class Service:
         return path
 
     def _preflight(self, session: Session, task: Path, values: dict,
-                   plan: str | None = None, start_block: str | None = None) -> tuple:
+                   plan: str | None = None, start_block: str | None = None,
+                   resumed: bool = False) -> tuple:
         """Spec §6.2's items, taken now, in order -- the out-of-cage item always among
         them, since `preflight.gate` refuses a pre-flight without it.
 
@@ -3022,7 +3023,11 @@ class Service:
         (`preflight.demo_inputs`). **A demo kiosk's lane asks that item too** (the Task 13
         re-review's N1): its session carries no demo record, the kiosk's open being the demo's, so
         it is known by playing the page's mouse (`pointer_source`), and its item names the number
-        keys as its animals and fails a task waiting on any input."""
+        keys as its animals and fails a task waiting on any input.
+
+        **`resumed`**: the pre-flight of a kiosk's lane resumed after a restart, which the date of
+        the pump's calibration record its session was running on never shuts
+        (`preflight.unmeasured`)."""
         settings = Path(session.spec.subject_settings) if session.spec.subject_settings else None
         demo = session.spec.demo is not None
         demo_lane = session.spec.lane is not None and self.pointer_source is not None
@@ -3124,7 +3129,7 @@ class Service:
                     lambda: _preflight.unmeasured(
                         session.pump, demo=demo,
                         calibration=None if session.spec.lane is None or self.kiosk is None
-                        else self.kiosk.calibration, today=self._today()),
+                        else self.kiosk.calibration, today=self._today(), resumed=resumed),
                 ),
                 *(_contained((_preflight.DEMO_INPUTS,), lambda: _preflight.demo_inputs(
                     loaded, getattr(self.identity, "animals", ())

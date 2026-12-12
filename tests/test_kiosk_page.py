@@ -13,12 +13,14 @@ also saves the page at 1280, dark and light, paused and not, there.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
 import shutil
 import threading
 import time
+from datetime import date, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -1165,6 +1167,37 @@ def test_each_lanes_run_warnings_are_in_the_warnings_list_dot_under_finger_among
         dots = [row for row in shown if row[1] == "dot-under-finger"]
         assert {row[0] for row in dots} == {"ab01", "cd02"}
         assert all("mm across on the panel" in row[2] for row in dots)
+    finally:
+        rig.close()
+
+
+def test_the_kiosks_own_warning_stands_above_the_lanes_and_goes_by_itself(tmp_path, launched):
+    """**The pump's calibration record past 30 days** is a warning of the kiosk's, nobody's to accept:
+    a panel of its own above the lanes' run warnings, in plain words, counted on the tab, with no
+    animal named, and never among the lanes'. With a record in force that says nothing, the panel
+    isn't drawn."""
+    cage, service = _opened(tmp_path, [_cage.arrive(5.0, "ab01")])
+    today = date.fromtimestamp(cage.clock.wall())
+    ordinary = service.kiosk.calibration
+    service.kiosk.calibration = dataclasses.replace(
+        ordinary, measured_on=(today - timedelta(days=31)).isoformat())
+    rig = _Page(launched, cage, service)
+    text = "(q) => Array.from(document.querySelectorAll(q)).map((found) => found.innerText)"
+    try:
+        for second in (6.0, 12.0):
+            rig.at(second)
+        _tab(rig.page, "warn")
+        rig.until("document.querySelector('#k-standing') && document.querySelector('#k-warnlist .idn')")
+        (panel,) = rig.page.evaluate(text, "#k-standing")
+        assert "The pump's calibration record is 31 days old" in panel
+        lanes = rig.page.evaluate(text, "#k-warnlist .idn")
+        assert lanes and set(lanes) == {"ab01"}
+        (count,) = rig.page.evaluate(text, 'label[for="kt-warn"] .ct')
+        assert int(count) == len(lanes) + 1
+        service.kiosk.calibration = ordinary
+        rig.at(14.0)
+        rig.until("!document.querySelector('#k-standing')")
+        assert set(rig.page.evaluate(text, "#k-warnlist .idn")) == {"ab01"}
     finally:
         rig.close()
 

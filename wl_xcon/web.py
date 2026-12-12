@@ -60,7 +60,9 @@ from wl_xcon.actor import Actor, Member, System
 from wl_xcon.check import IN_PROPORTION as _IN_PROPORTION
 from wl_xcon.cli import _clock, _moment, _setup_words
 from wl_xcon.demoscreen import GAZE_EVERY_MS
-from wl_xcon.link import RECENT_OUTCOMES, ConditionRow, Counts, Idle, Judged, Question, Telemetry
+from wl_xcon.link import (
+    KIOSK_ITSELF, RECENT_OUTCOMES, ConditionRow, Counts, Idle, Judged, Question, Telemetry,
+)
 # The segments' bound, said where a choice is said in short (`link.choice_label`).
 from wl_xcon.link import CHOICE_LABEL_LIMIT, choice_label  # noqa: F401
 from wl_xcon.pointer import KEYS as _KEYS
@@ -10650,6 +10652,7 @@ html[data-theme="dark"] .approve { box-shadow: inset 3px 0 0 var(--warn); }
 .hrow.hd { border-top: 0; font-family: var(--cond); font-weight: 700; font-size: 11px; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); padding-top: 2px; }
 .acks { display: flex; flex-wrap: wrap; gap: 4px 16px; }
 .kwarn { display: grid; grid-template-columns: 5.5em minmax(8em, 12em) minmax(0, 1fr); gap: 4px 12px; padding: 5px 0; border-top: 1px solid var(--rule); font-size: 13px; align-items: baseline; }
+.kwarn.own { grid-template-columns: minmax(8em, 12em) minmax(0, 1fr); }
 .kwarn:first-child { border-top: 0; }
 .kwarn > span { min-width: 0; overflow-wrap: anywhere; }
 .kwarn .code { font-family: var(--mono); font-size: 12.5px; color: var(--warn); font-weight: 600; }
@@ -11402,14 +11405,23 @@ def _assignment_editor(row, tasks: tuple, off: str) -> str:
 
 def _kiosk_warn(frame: Idle, k) -> str:
     """**The warnings list** (the plan's Task 18): each lane's accepted run warnings, named by
-    animal -- `dot-under-finger` among them -- and the kiosk's own warnings and refusals."""
+    animal -- `dot-under-finger` among them -- and the kiosk's own warnings and refusals. Above them,
+    while there is one, what the kiosk warns of now and asks of nobody (`link.KIOSK_ITSELF`)."""
+    own = "".join(
+        f'<div class="kwarn own" data-standing="{_e(row.code)}"><span class="code">{_e(row.code)}</span>'
+        f'<span class="prose">{_e(_prose(row.detail, _animal_ids(k)))}</span></div>'
+        for row in k.warnings if row.animal == KIOSK_ITSELF)
+    standing = (f'<section class="panel glass" id="k-standing"><div class="top"><h2>In force now</h2>'
+                f'<span class="sub">the kiosk\'s own; each goes by itself when its cause does</span>'
+                f'</div>{own}</section>' if own else "")
     rows = "".join(
         f'<div class="kwarn{" dot" if row.code == "dot-under-finger" else ""}" data-warning="{_e(row.code)}" '
         f'data-animal="{_e(row.animal)}"><span class="mono idn">{_e(row.animal)}</span>'
         f'<span class="code">{_e(row.code)}</span><span class="prose">'
         f'{_e(_prose(row.detail, _animal_ids(k)))}</span></div>'
-        for row in k.warnings) or '<span class="nm">no lane has accepted a warning</span>'
-    return (f'<section class="panel glass"><div class="top"><h2>Each lane\'s run warnings</h2>'
+        for row in k.warnings
+        if row.animal != KIOSK_ITSELF) or '<span class="nm">no lane has accepted a warning</span>'
+    return (f'{standing}<section class="panel glass"><div class="top"><h2>Each lane\'s run warnings</h2>'
             f'<span class="sub">accepted at each run\'s start, by animal</span></div>'
             f'<div id="k-warnlist">{rows}</div></section>'
             f'<section class="panel glass"><div class="top"><h2>The kiosk\'s warnings and refusals'

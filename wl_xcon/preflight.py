@@ -63,13 +63,11 @@ EYE_TRACKER = "eye tracker"
 #: A demo's alone (demo mode §3.4): whether each input the task waits on has a number key.
 DEMO_INPUTS = "demo inputs"
 
-#: **When a pump's calibration record is odd enough for a person to look at it** (`unmeasured`): past
-#: this many days since it was measured, since a pump's tube gives less as it wears, or a volume per
-#: turn of the pump more than this factor off wl-juicer's nominal 50 µL (its design, at its
-#: `5deca59`). The turn is what is compared, not the dose: a pump set to give one to four turns a dose
-#: is an ordinary one. **The days and the factor are starting guesses**, engineering defaults no one
-#: has measured: how fast a tube drifts is what will set them (XC-697).
-PUMP_CALIBRATION_WARN_AFTER_DAYS = 30
+#: **When a pump's calibration record is odd enough for a person to look at it** (`unmeasured`): dated
+#: after today, or a volume per turn of the pump more than this factor off wl-juicer's nominal 50 µL
+#: (its design, at its `5deca59`). The turn is what is compared, not the dose: a pump set to give one
+#: to four turns a dose is an ordinary one. **The factor is a starting guess**, an engineering default
+#: no one has measured (XC-697). A record's age never asks: it warns (`warnlist.of_pump_calibration`).
 NOMINAL_UL_PER_TURN = 50.0
 ODD_TURN_FACTOR = 2.0
 
@@ -716,24 +714,19 @@ def _microliters(ul: float) -> str:
     return f"{ul:.2f}".rstrip("0").rstrip(".") + " µL"
 
 
-def _odd_calibration(calibration, today: date) -> list[tuple[str, str]]:
+def _odd_calibration(calibration, today: date, resumed: bool) -> list[tuple[str, str]]:
     """What is odd in a pump's calibration record as it is read on `today`, each as its pre-flight
-    item's name and what is odd in plain words: dated after `today`, more than
-    `PUMP_CALIBRATION_WARN_AFTER_DAYS` old, or a volume per turn of the pump more than
-    `ODD_TURN_FACTOR` times off `NOMINAL_UL_PER_TURN`.
+    item's name and what is odd in plain words: dated after `today`, but for a lane `resumed`, or a
+    volume per turn of the pump more than `ODD_TURN_FACTOR` times off `NOMINAL_UL_PER_TURN`.
 
     **Each has a name of its own, the record's date and its volume per turn in it** (`unmeasured`)."""
     turn = calibration.ul_per_revolution
     record = f"{PUMP_CALIBRATION} of {calibration.measured_on} at {_microliters(turn)} a turn"
     odd = []
-    age = (today - date.fromisoformat(calibration.measured_on)).days
-    if age < 0:
+    if date.fromisoformat(calibration.measured_on) > today and not resumed:
         odd.append((f"{record}: dated after today",
                     f"it is dated after today ({today.isoformat()}), so its date or this computer's "
                     f"clock is wrong"))
-    elif age > PUMP_CALIBRATION_WARN_AFTER_DAYS:
-        odd.append((f"{record}: over {PUMP_CALIBRATION_WARN_AFTER_DAYS} days old",
-                    f"it was measured {age} days ago, and a pump's tube gives less as it wears"))
     off = (f"more than {ODD_TURN_FACTOR:g} times" if turn > NOMINAL_UL_PER_TURN * ODD_TURN_FACTOR else
            f"less than 1/{ODD_TURN_FACTOR:g} of" if turn < NOMINAL_UL_PER_TURN / ODD_TURN_FACTOR
            else None)
@@ -745,7 +738,7 @@ def _odd_calibration(calibration, today: date) -> list[tuple[str, str]]:
 
 
 def unmeasured(pump: object, demo: bool = False, calibration=None,
-               today: date | None = None) -> list[PreflightItem]:
+               today: date | None = None, resumed: bool = False) -> list[PreflightItem]:
     """The items spec §6.2 names as **unknown until measured**. Each says what it
     waits for, so the next reader can find it rather than believe it (CLAUDE.md).
 
@@ -762,12 +755,16 @@ def unmeasured(pump: object, demo: bool = False, calibration=None,
     snapshot), and says it, claiming nothing of how it was measured, which the record does not say;
     without one it fails as before, and nobody can acknowledge it. A kiosk with no record opens no
     lane at all (`Kiosk.calibrate`). **An odd record is an unknown instead** (`_odd_calibration`,
-    read on `today`, the service's calendar day, as the display calibration's age is; the
-    coordinator's ruling, 2026-12-12): warned and asked, never refused and never passed unsaid,
-    since one file a person wrote sets every dose's volume in the water record. **Each thing odd is
-    an item of its own, under a name of its own**, since an unknown is acknowledged by name
-    (`gate`): an approval that names the pump calibration, an earlier record, or another oddity of
-    this one covers none of them, so a person is asked about each, whenever it turns odd.
+    read on `today`, the service's calendar day; the coordinator's ruling, 2026-12-12): asked, never
+    refused and never passed unsaid, since one file a person wrote sets every dose's volume in the
+    water record. **Each thing odd is an item of its own, under a name of its own**, since an unknown
+    is acknowledged by name (`gate`): an approval that names the pump calibration, an earlier record,
+    or another oddity of this one covers none of them, so a person is asked about each. **Its age
+    never asks**: past its days the kiosk page warns (`warnlist.of_pump_calibration`) and the item
+    passes, as the display calibration's age only warns, since a lane kept shut could cost an animal
+    its water. **Nor does its date, of a lane `resumed`** after a restart: its session judged it as
+    it opened, so a date after today then says this computer's clock may be wrong, and the page warns
+    of that.
 
     **In a demo** (`demo`; demo mode §3.7) the eye tracker's item says the session's gaze is
     the mouse on its demo page, still an unknown to acknowledge: nothing reports a tracker's
@@ -788,7 +785,7 @@ def unmeasured(pump: object, demo: bool = False, calibration=None,
         pump_items = [PreflightItem(name, UNKNOWN, _link.cut(
             f"the pump's calibration record needs a person to check it before any animal is paid by "
             f"it: {odd}. It says {dose}", _link.NOTE_LIMIT))
-            for name, odd in _odd_calibration(calibration, today)
+            for name, odd in _odd_calibration(calibration, today, resumed)
         ] or [PreflightItem(PUMP_CALIBRATION, PASS, dose)]
     else:
         pump_items = [PreflightItem(

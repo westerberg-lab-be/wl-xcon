@@ -504,8 +504,6 @@ def test_a_real_pump_passes_on_its_sessions_measured_calibration_alone():
 
 
 #: What each thing odd in a record is called and said to be.
-OLD = ("over 30 days old",
-       "it was measured 31 days ago, and a pump's tube gives less as it wears")
 AHEAD = ("dated after today",
          "it is dated after today (2027-01-14), so its date or this computer's clock is wrong")
 
@@ -518,7 +516,9 @@ def _volume(said: str) -> tuple[str, str]:
 @pytest.mark.parametrize("revolutions, ul, measured, odd", [
     (1, 50.0, "2027-01-14", []),
     (1, 50.0, "2026-12-15", []),
-    (1, 50.0, "2026-12-14", [OLD]),
+    # Age alone never asks: it is the console's to warn of (`warnlist.of_pump_calibration`).
+    (1, 50.0, "2026-12-14", []),
+    (1, 50.0, "2020-01-01", []),
     (1, 50.0, "2027-01-15", [AHEAD]),
     # Two, three or four turns a dose, at an ordinary volume a turn.
     (2, 50.0, "2027-01-10", []),
@@ -529,14 +529,16 @@ def _volume(said: str) -> tuple[str, str]:
     (4, 12.5, "2027-01-10", [_volume("12.5 µL, less than 1/2 of")]),
     (1, 24.9, "2027-01-10", [_volume("24.9 µL, less than 1/2 of")]),
     (1, 100.2, "2027-01-10", [_volume("100.2 µL, more than 2 times")]),
-    (1, 5000.0, "2026-12-14", [OLD, _volume("5000 µL, more than 2 times")]),
+    (1, 100.2, "2027-01-15", [AHEAD, _volume("100.2 µL, more than 2 times")]),
+    (1, 5000.0, "2026-12-14", [_volume("5000 µL, more than 2 times")]),
 ])
 def test_an_odd_calibration_record_is_asked_about_never_passed_nor_refused(revolutions, ul,
                                                                            measured, odd):
     """The record is one file a person wrote, and every dose's volume in the water record rests on
-    it. Dated after today, more than 30 days old, or more than 2 times off wl-juicer's nominal 50 µL
-    a turn (both starting guesses): an unknown each, so a person must acknowledge it, saying what is
-    odd in plain words, with the dose. At each limit it still passes, whatever turns a dose is."""
+    it. Dated after today, or more than 2 times off wl-juicer's nominal 50 µL a turn (a starting
+    guess): an unknown each, so a person must acknowledge it, saying what is odd in plain words, with
+    the dose. At the limit it still passes, whatever turns a dose is; and a record however old passes,
+    since a lane kept shut could cost an animal its water."""
     record = kiosk.DoseCalibration(revolutions, ul, "water", "T-12", measured, "ann")
     *items, eye = preflight.unmeasured(bridge.Pump(None), calibration=record, today=date(2027, 1, 14))
     assert eye.name == preflight.EYE_TRACKER
@@ -555,7 +557,7 @@ def test_no_acknowledgement_covers_another_oddity_or_another_record():
     """`gate` matches an acknowledgement by its item's name, and each thing odd has its own: one for
     "pump calibration", for what an earlier record had, for the same record's other oddity, or for a
     record of the same day with another volume, leaves it asked; and one a person gave still holds as
-    the same record grows older."""
+    the days go by."""
     def asked(ul, measured, today, *acknowledged):
         record = kiosk.DoseCalibration(1, ul, "water", "T-12", measured, "ann")
         items = preflight.unmeasured(bridge.Pump(None), calibration=record, today=today)
@@ -564,21 +566,36 @@ def test_no_acknowledgement_covers_another_oddity_or_another_record():
                              (preflight.EYE_TRACKER, *acknowledged))
         return [item.name for item in items if item.result == "unknown"][:-1], why
 
-    later = date(2027, 2, 20)
-    assert asked(50.0, "2027-01-10", date(2027, 1, 14)) == ([], None)
-    (old,), why = asked(50.0, "2027-01-10", later, preflight.PUMP_CALIBRATION)
-    assert old in why
-    assert asked(50.0, "2027-01-10", later, old)[1] is None
-    assert asked(50.0, "2027-01-10", date(2027, 3, 20), old)[1] is None
-    (newer,), why = asked(50.0, "2027-01-11", later, old)
-    assert newer != old and why is not None
-    (same, volume), why = asked(120.0, "2027-01-10", later, old)
-    assert same != old and why is not None
-    assert asked(120.0, "2027-01-10", later, same)[1] is not None
-    assert asked(120.0, "2027-01-10", later, volume)[1] is not None
-    assert asked(120.0, "2027-01-10", later, same, volume)[1] is None
-    (other,), why = asked(130.0, "2027-01-10", date(2027, 1, 14), volume)
+    today = date(2027, 1, 14)
+    assert asked(50.0, "2027-01-10", today) == ([], None)
+    (ahead,), why = asked(50.0, "2027-01-20", today, preflight.PUMP_CALIBRATION)
+    assert ahead in why
+    assert asked(50.0, "2027-01-20", today, ahead)[1] is None
+    assert asked(50.0, "2027-01-20", date(2027, 1, 15), ahead)[1] is None
+    (newer,), why = asked(50.0, "2027-01-21", today, ahead)
+    assert newer != ahead and why is not None
+    (same, volume), why = asked(120.0, "2027-01-20", today, ahead)
+    assert same != ahead and why is not None
+    assert asked(120.0, "2027-01-20", today, same)[1] is not None
+    assert asked(120.0, "2027-01-20", today, volume)[1] is not None
+    assert asked(120.0, "2027-01-20", today, same, volume)[1] is None
+    (other,), why = asked(130.0, "2027-01-10", today, volume)
     assert other != volume and why is not None
+
+
+def test_a_resumed_lane_is_never_asked_the_date_of_the_record_it_was_running_on():
+    """Its session judged the record's date as it opened, so a date after today at a restart says the
+    clock was set back: the item passes, and the console warns (`warnlist.of_pump_calibration`). An
+    odd volume is asked as ever, under the name the lane's approval acknowledges."""
+    def names(ul, resumed):
+        record = kiosk.DoseCalibration(1, ul, "water", "T-12", "2027-01-15", "ann")
+        *items, _ = preflight.unmeasured(bridge.Pump(None), calibration=record,
+                                         today=date(2027, 1, 14), resumed=resumed)
+        return [(item.name.partition(": ")[2], item.result) for item in items]
+
+    assert names(50.0, False) == [(AHEAD[0], "unknown")]
+    assert names(50.0, True) == [("", "pass")]
+    assert names(120.0, True) == [("odd volume", "unknown")]
 
 
 def test_what_is_odd_in_a_calibration_record_is_said_whatever_its_names():

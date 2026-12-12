@@ -6,8 +6,9 @@ and `_start` for a run's in its pre-flight (spec §19.3: "Accepted once per sess
 recorded"; "a warning appearing later asks again").
 
 **What this build lists:** the default calibration and a calibration past 30 days (spec §7.1,
-§7.10); a calibration that will not load -- a record, or a rig field that is no record's path
--- in whose place the default runs, and one dated after today (accepted in every kind since the
+§7.10), and a kiosk's pump calibration record by its date, the one warning shown and never asked
+(`of_pump_calibration`); a calibration that will not load -- a record, or a rig field that is no
+record's path -- in whose place the default runs, and one dated after today (accepted in every kind since the
 PI's rulings on XC-352, 2026-10-11, E1 and E2: no kind accepted them, and every run's pre-flight
 failed on them, until then); a resumed session's calibration, when it is not the one the
 session opened on (the warnings-over-refusals review's I2), and its half-IPD, when it is not
@@ -118,6 +119,8 @@ SETUP_CHANGED = "setup changed"
 HEAD_FREE = "head free"
 NOMINAL_HALF_IPD = "nominal half-IPD"
 OTHER_ANIMALS_SETTINGS = "another animal's settings"
+#: A pump's calibration record past its days, or dated after today (`of_pump_calibration`).
+PUMP_CALIBRATION_AGE = "pump calibration age"
 HALF_IPD_OUTSIDE = "half-IPD outside the optics"
 SETTINGS_NOT_READ = "settings not read"
 #: A pause the allocation cannot mark (`taskd.Session._pause`; the PI, 2026-10-11, XC-352's D5).
@@ -157,6 +160,11 @@ HOST_CLOCK = "host clock"
 #: Past this many days a calibration is listed; it never expires (spec §7.10; the PI, N§4
 #: batch 3: "never expires, but there is an age ... A warning pops after 30 days").
 CALIBRATION_WARN_AFTER_DAYS = 30
+
+#: Past this many days a pump's calibration record warns, since a pump's tube gives less as it wears
+#: (`of_pump_calibration`). **A starting guess**, an engineering default no one has measured: how fast
+#: a tube drifts is what will set it (XC-697).
+PUMP_CALIBRATION_WARN_AFTER_DAYS = 30
 
 #: What no warning's code holds: a run's pre-flight names the codes it asks to accept as a list
 #: in parentheses, a repeated one with its count ("luminance-step ×30"; `preflight.warnings`),
@@ -239,6 +247,31 @@ def of_calibration(calibration: Calibration, today: date, unloaded: bool = False
             f"calibration {calibration.id} was measured on {calibration.measured_on}, {age} days "
             f"ago; past {CALIBRATION_WARN_AFTER_DAYS} days a calibration is listed, never refused "
             f"(engine spec §7.10)"), SESSION_KINDS)]
+    return []
+
+
+def of_pump_calibration(calibration, today: date) -> list[Entry]:
+    """**A pump's calibration record by its date** (`kiosk.DoseCalibration`, the one a kiosk session
+    converts its doses with), as `of_calibration` reads the display's: past
+    `PUMP_CALIBRATION_WARN_AFTER_DAYS`, or dated after `today`. **Shown while it holds and asked of
+    nobody** (`kiosk.Kiosk._own_warnings`; the coordinator's ruling, 2026-12-12): age never shuts a
+    lane, since a lane kept shut could cost an animal its water. A date after today is asked of a
+    person too, as a lane first opens (`preflight.unmeasured`), and never of one resumed."""
+    age = (today - date.fromisoformat(calibration.measured_on)).days
+    if age < 0:
+        return [Entry(PUMP_CALIBRATION_AGE, (
+            f"The pump's calibration record is dated {calibration.measured_on}, after today "
+            f"({today.isoformat()}), so this computer's clock may be wrong, or the record's date is. "
+            f"Check the clock first: the time of every trial and each animal's water for the day "
+            f"follow it. An animal already working goes on; one starting now waits until the date is "
+            f"right or a person accepts it in that animal's assignment."), SESSION_KINDS)]
+    if age > PUMP_CALIBRATION_WARN_AFTER_DAYS:
+        return [Entry(PUMP_CALIBRATION_AGE, (
+            f"The pump's calibration record is {age} days old (measured on "
+            f"{calibration.measured_on}). A pump's tube gives less as it wears, so an animal may be "
+            f"getting less water than its record says. Measure the pump's dose again, and open the "
+            f"next kiosk session with the new record. Trials and water go on meanwhile."),
+            SESSION_KINDS)]
     return []
 
 

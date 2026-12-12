@@ -581,8 +581,11 @@ trial that could pay more than the pump has room for, by the engine's own accoun
 pays (`run.payments`) at the rewards that trial will play with; and `preflight.unmeasured`, whose pump
 item now passes for a real pump on the session's measured calibration record alone. Where that record
 is odd it is an unknown a person must acknowledge, one for each thing odd and each named for itself:
-dated after today, more than 30 days old, or a volume per turn of the pump more than 2 times off
-wl-juicer's nominal 50 µL, both limits starting guesses (S9a §10; XC-697).
+dated after today, or a volume per turn of the pump more than 2 times off wl-juicer's nominal 50 µL.
+A record more than 30 days old passes and warns on the kiosk page (`warnlist.of_pump_calibration`),
+since a lane kept shut could cost an animal its water; and a lane resumed after a restart is never
+shut by the date of the record its session was running on, which warns too. Both limits are starting
+guesses (S9a §10; XC-697).
 
 **A kiosk session after a restart** (the kiosk plan's Task 12; the PI approved the kiosk design's
 welfare item 3 on 2026-12-06, asked in the UI: "crash resume, same number, staff alert"; the design

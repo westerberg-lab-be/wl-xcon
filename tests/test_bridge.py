@@ -1809,23 +1809,165 @@ def test_a_bridge_that_does_not_take_the_sessions_open_or_close_is_said(tmp_path
     assert len(said) == 1 and session in said[0] and len(said[0]) <= link.NOTE_LIMIT
 
 
+def _recorded(cage, days_ago: int, **fields) -> str:
+    """The cage's calibration record as measured `days_ago` days before its today on the rig's
+    calendar (`date.fromtimestamp`), with `fields` changed; its date."""
+    record = json.loads(cage.dose_calibration.read_text())
+    today = date.fromtimestamp(cage.clock.wall())
+    record.update(fields, measured_on=(today - timedelta(days=days_ago)).isoformat())
+    cage.dose_calibration.write_text(json.dumps(record))
+    return record["measured_on"]
+
+
+def _standing(service) -> list[tuple[str, str]]:
+    """The warnings the kiosk page shows as the kiosk's own, in force now."""
+    frame = service.kiosk.frame()
+    return [(row.code, row.detail) for row in frame.warnings if row.animal == link.KIOSK_ITSELF]
+
+
+def _two(tmp_path, days_ago: int, **fields):
+    """A bridged kiosk of ab01, at the screen from 5 s, and cd02, each right at every trial, opened
+    on a record measured `days_ago` days before; with the record's date."""
+    cage = _cage.Cage(tmp_path, [_cage.Animal("ab01", accuracy=1.0, rt_s=0.3),
+                                 _cage.Animal("cd02", accuracy=1.0, rt_s=0.3)],
+                      [_cage.arrive(5.0, "ab01")])
+    measured = _recorded(cage, days_ago, **fields)
+    cable, port = on_cage(cage)
+    service = _served(cage, port)
+    _step(service, _kiosk_open(kiosk=_block()))
+    return cage, service, cable, port, measured
+
+
+def test_an_old_calibration_record_warns_and_every_lane_opens(tmp_path):
+    """The PI's rule for the display's calibration, the pump's too: 31 days old, the record warns and
+    shuts nothing, since a lane kept shut could cost an animal its water. Nobody acknowledged it and
+    both lanes open; the page's warnings say how old it is, why that matters and what to do; ab01
+    is paid. At 30 days it says nothing."""
+    cage, service, cable, port, measured = _two(tmp_path, 31)
+    _lanes(service, cage, "ab01", "cd02")
+    assert _rows(cage, "lane_refused") == []
+    ((code, said),) = _standing(service)
+    assert code == "pump calibration age"
+    assert f"The pump's calibration record is 31 days old (measured on {measured})" in said
+    assert "A pump's tube gives less as it wears" in said
+    assert "Measure the pump's dose again" in said and "with the new record" in said
+    assert "--" not in said and len(said) <= link.NOTE_LIMIT
+    _until(service, cage, lambda: _rows(cage, "charged"))
+
+    ordinary = _two(tmp_path / "ordinary", 30)
+    assert _standing(ordinary[1]) == []
+
+
+def test_the_records_age_is_counted_on_this_computers_calendar(tmp_path, monkeypatch):
+    """As the display calibration's (`service.Service._today`), never on the lab day doses are kept
+    by: where it is already the next day, a record 30 days old on the lab's calendar is 31 here."""
+    cage, service, *_ = _two(tmp_path, 30)
+    wall = cage.clock.wall()
+    with monkeypatch.context() as zoned:
+        zoned.setenv("TZ", "Pacific/Kiritimati")
+        time.tzset()
+        try:
+            here = date.fromtimestamp(wall)
+            assert here.isoformat() > welfare.lab_day(wall)
+            service.kiosk.calibration = dataclasses.replace(
+                service.kiosk.calibration, measured_on=(here - timedelta(days=31)).isoformat())
+            service.kiosk.page_changed()
+            ((_, said),) = _standing(service)
+        finally:
+            zoned.undo()
+            time.tzset()
+    assert "is 31 days old" in said
+
+
+def test_the_kiosks_own_warning_comes_first_and_a_kiosk_with_no_record_has_none(tmp_path):
+    """The page's list is cut at its limit, and what is cut is never the kiosk's own; and with no
+    record the page is still built, with nothing said of one."""
+    cage, service, *_ = _two(tmp_path, 31)
+    opened = service.kiosk
+    opened._lane_warnings = lambda: tuple(
+        link.KioskWarning("ab01", f"code {at}", "said") for at in range(link.KIOSK_LIST_LIMIT))
+    opened.page_changed()
+    shown = opened.frame().warnings
+    assert len(shown) == link.KIOSK_LIST_LIMIT and shown[0].animal == link.KIOSK_ITSELF
+    assert link.KIOSK_ITSELF not in {row.animal for row in shown[1:]}
+    opened.calibration = None
+    opened.page_changed()
+    assert _standing(service) == []
+
+
+def test_a_record_passing_thirty_days_in_a_session_warns_then_and_a_newer_one_clears_it(tmp_path):
+    """The record is 30 days old as the kiosk opens and 31 the next day, the same session still open:
+    the warning comes by itself, once on the page however long it stands, and no lane is touched. The
+    next kiosk session opens on a newer record, and the warning is gone with the old one."""
+    cage, service, cable, port, _ = _two(tmp_path, 30)
+    lanes = _lanes(service, cage, "ab01", "cd02")
+    _step(service)
+    assert _standing(service) == []
+    for days in (31, 32):
+        _later(cage, cable, port, 86_400.0)
+        for _ in range(3):
+            _step(service)
+        ((code, said),) = _standing(service)
+        assert code == "pump calibration age" and f"is {days} days old" in said
+    assert [service.kiosk.lanes[lane.animal] for lane in lanes] == list(lanes)
+    _step(service, _end())
+    assert service.kiosk is None
+    _recorded(cage, 0)
+    _step(service, _kiosk_open(kiosk=_block()))
+    assert service.kiosk is not None and _standing(service) == []
+
+
+def test_a_lane_resumes_whatever_the_date_of_the_record_its_session_was_running_on(tmp_path):
+    """**A resumed lane is never shut by its own session's record's date**, judged as the kiosk opened.
+    Measured today, then a restart finds the clock set back two days: ab01's lane resumes, nothing is
+    refused, and the page says this computer's clock may be wrong. cd02, whose lane had not opened, is
+    asked the date as on any open. The clock put right, the warning goes by itself."""
+    cage, service, cable, port, measured = _two(tmp_path, 0)
+    _lanes(service, cage, "ab01")
+    service.shutdown()
+    cage.clock.wall_start -= 2 * 86_400.0
+    service, cable, port = _again(cage, port)
+    _lanes(service, cage, "ab01")
+    assert _rows(cage, "lane_refused") == []
+    ((code, said),) = _standing(service)
+    assert code == "pump calibration age"
+    assert f"dated {measured}" in said and "this computer's clock may be wrong" in said
+    assert "--" not in said and len(said) <= link.NOTE_LIMIT
+    assert service.kiosk.open_lane("cd02", cage.clock.wall()) is None
+    (refused,) = _rows(cage, "lane_refused")
+    assert refused["animal"] == "cd02" and "dated after today" in refused["why"]
+    cage.clock.wall_start += 2 * 86_400.0
+    _step(service)
+    assert _standing(service) == []
+
+
+def test_a_lane_resumes_on_a_record_that_passed_thirty_days_while_the_program_was_down(tmp_path):
+    """30 days old at the stop and 31 at the restart: the lane resumes, and the page warns."""
+    cage, service, cable, port, _ = _two(tmp_path, 30)
+    _lanes(service, cage, "ab01")
+    assert _standing(service) == []
+    service.shutdown()
+    cage.clock.wall_start += 86_400.0
+    service, cable, port = _again(cage, port)
+    _lanes(service, cage, "ab01", "cd02")
+    assert _rows(cage, "lane_refused") == []
+    ((code, said),) = _standing(service)
+    assert code == "pump calibration age" and "is 31 days old" in said
+
+
 def test_a_lane_is_not_opened_on_an_odd_calibration_record_nobody_acknowledged(tmp_path):
-    """The session's record is 31 days old on the rig's calendar. Both animals' assignments were
-    approved naming the pump's calibration, which says nothing of a record that has since grown old,
-    so neither gets a lane until a person is asked: ab01's refusal names what is odd. cd02's is
-    approved again with that name, and cd02 works, the record's oddity in what its run was started
-    accepting."""
+    """The session's record gives 120 µL a turn. Both animals' assignments were approved naming the
+    pump's calibration, which says nothing of what is odd in a record, so neither gets a lane until a
+    person is asked: ab01's refusal names what is odd. cd02's is approved again with that name, and
+    cd02 works, the record's oddity in what its run was started accepting."""
     cage = _cage.Cage(tmp_path, [_cage.Animal("ab01"), _cage.Animal("cd02")],
                       [_cage.arrive(5000.0, "ab01")])
-    today = date.fromtimestamp(cage.clock.wall())
-    record = json.loads(cage.dose_calibration.read_text())
-    record["measured_on"] = (today - timedelta(days=31)).isoformat()
-    cage.dose_calibration.write_text(json.dumps(record))
+    measured = _recorded(cage, 4, ul_per_revolution=120.0)
     assert "pump calibration" in _cage.ACKNOWLEDGED
     _, port = on_cage(cage)
     service = _served(cage, port)
     _step(service, _kiosk_open(kiosk=_block()))
-    name = f"pump calibration of {record['measured_on']} at 46.5 µL a turn: over 30 days old"
+    name = f"pump calibration of {measured} at 120 µL a turn: odd volume"
     for animal in ("ab01", "cd02"):
         assert service.kiosk.open_lane(animal, cage.clock.wall()) is None
     for refused in _rows(cage, "lane_refused"):
@@ -1834,7 +1976,7 @@ def test_a_lane_is_not_opened_on_an_odd_calibration_record_nobody_acknowledged(t
                        clock=cage.clock.wall)
     (lane,) = _lanes(service, cage, "cd02")
     run = json.loads((lane.session.directory / "runs.jsonl").read_text().splitlines()[0])
-    assert "measured 31 days ago" in json.dumps(run, ensure_ascii=False)
+    assert "one turn of the pump gives 120 µL" in json.dumps(run, ensure_ascii=False)
 
 
 def test_a_held_kiosk_arms_no_dose_line(tmp_path):
