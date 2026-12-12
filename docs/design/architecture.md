@@ -1148,6 +1148,19 @@ our own tracker's marks or as OpenIris's zeros through `eye.parse`, and its gaze
 dot; `Eye.truth` keeps the truth to test against. Nothing gives a session one yet, and the identity
 is not its map: the calibration block's session does both (that plan's Task 8).
 
+**One gaze position from both eyes, or from the one that tracks** (the eye-calibration block's
+design, §6, for direct view; the PI, 2026-12-12). Given an `eyes.Eyes`, `gaze.Tracked` settles it
+once a frame, and a window on both eyes, the saccade detector and the gaze signal all read its one
+position: the two eyes' mean, or the one left when the other is lost or is left out for its map's
+quality (`EyeRule`). An eye alone is corrected by half the mean difference over the last 0.1 s both
+were in use that trial, so losing one does not move the position, and a lost eye returns only after
+0.05 s of valid samples. With neither, the last position is held for the tracker's staleness and
+then there is none. A late datagram is no loss. A window that names one eye reads that eye alone.
+`Eyes.changes` says, between trials, which eyes were used from which frame and why, in room made
+before the trial. Without an `Eyes`, the stereoscope's rule stands: each eye on its own, both
+required where a window asks for both. **No session gives one yet**, nor writes the changes: the
+calibration block's session does (that plan's Task 8).
+
 **An answer the settings let come before the saccade detector is ready is warned of** (XC-505; the
 PI, 2026-11-14, "Warn when settings allow it"). The detector is per trial (S5 §5): it takes its
 first velocity on a trial's fifth sample and is ready only once it has `saccade.Params.warmup_samples`

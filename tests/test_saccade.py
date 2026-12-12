@@ -22,6 +22,7 @@ import pytest
 
 from wl_xcon.calibration import EyeMap, Mapping, Model
 from wl_xcon.eye import Replay, Tracker, parse
+from wl_xcon.eyes import EyeRule, Eyes
 from wl_xcon.gaze import Tracked
 from wl_xcon.run import Recorded, run_trial
 from wl_xcon.saccade import (
@@ -1960,3 +1961,79 @@ def test_a_catch_trial_is_not_ended_early_by_a_lost_sample_beside_a_noise_veloci
     result = run_trial(_CATCH, world, _FRAME, values={}, effects=Recorded())
 
     assert (result.outcome, result.frames) == (Outcome.CORRECT_REJECT, 500)
+
+
+# ---------------------------------------------------------------------------
+# One position from one eye or both (the eye-calibration block's design, section 6)
+# ---------------------------------------------------------------------------
+
+#: The two eyes' maps 0.8° apart about where the animal looks.
+_EYES_APART = Mapping(version=1, targets=(), left=_IDENTITY, right=_IDENTITY,
+                      offsets=((0.4, 0.0), (-0.4, 0.0)))
+
+
+def _with_eyes_lost(gaze, lost) -> Replay:
+    """`gaze` as datagrams, `lost(k)` naming the eyes whose P4 is lost in datagram `k`."""
+    payloads = []
+    for k, (x, y) in enumerate(gaze):
+        datagram = json.loads(_datagram(x, y, k))
+        for eye in lost(k):
+            datagram[eye]["CRs"][3] = {"X": 0.0, "Y": 0.0}
+        payloads.append((0.0, json.dumps(datagram)))
+    return Replay(payloads=payloads)
+
+
+@pytest.mark.parametrize("gone", ["Left", "Right"])
+def test_losing_an_eye_is_no_saccade_and_no_window_crossing(gone):
+    """A still eye, its two maps 0.8° apart, one of them lost and seen by turns of 0.1 s for 10 s
+    at 240 Hz: no saccade is confirmed, gaze is in a 0.5° window about the mean, and in one of
+    0.3°, on every frame, and the position is the mean itself. An eye taken alone as it reads would
+    stand 0.4° off it."""
+    frame_period = 1 / 240
+    gaze, _ = _fixating(n=2400)
+    trial = Trial(start="s", windows=[Window("w", at=(0.0, 0.0), radius=0.5, on=REMEMBERED),
+                                      Window("near", at=(0.0, 0.0), radius=0.3, on=REMEMBERED)],
+                  states=[State("s", go=[On(After(20.0), Outcome.NO_RESPONSE)])])
+    eyes = Eyes(EyeRule(), frame_period)
+    detector = Detector()
+    world = Tracked(Tracker(), _EYES_APART, trial, frame_period, {}, detector=detector, eyes=eyes,
+                    source=_with_eyes_lost(gaze, lambda k: [gone] if k // 24 % 2 else []))
+    confirmed = []
+    for frame in range(1, 2401):
+        world.display({}, frame)
+        if detector.onset is not None:
+            confirmed.append(detector.onset)
+        assert world.in_window("w", frame) and world.in_window("near", frame), frame
+        assert world.gaze_cyclopean(frame) == pytest.approx(gaze[frame - 1], abs=1e-9)
+        assert world.signal(frame) == "ok"
+    assert confirmed == [] and detector.ready
+    assert len(eyes.changes()) == 100, "a loss and a return each 0.2 s, but for the last return"
+
+
+@pytest.mark.parametrize("lost_at", [180, 206, 230], ids=["before", "in flight", "after landing"])
+@pytest.mark.parametrize("gone", ["Left", "Right"])
+def test_a_saccade_is_scored_the_same_with_an_eye_lost_around_it(gone, lost_at):
+    """An eye lost for good just before the saccade to the target, in its flight, or once it has
+    landed: the trial ends as it does with both, on the same frame, by the same saccade."""
+    gaze, _ = _trace([(200, 12, 8.0, 0.0)], n=800)
+
+    def played(lost):
+        detector, confirmed = Detector(), []
+        accept = detector.accept
+
+        def keeping(at, gaze_deg):
+            saccade = accept(at, gaze_deg)
+            if saccade is not None:
+                confirmed.append((saccade.start, saccade.stop, saccade.flagged))
+            return saccade
+
+        detector.accept = keeping
+        world = Tracked(Tracker(), _EYES_APART, _RESPOND, _FRAME, {}, detector=detector,
+                        source=_with_eyes_lost(gaze, lost), eyes=Eyes(EyeRule(), _FRAME))
+        result = run_trial(_RESPOND, world, _FRAME, values={}, effects=Recorded())
+        return result.outcome, result.frames, confirmed
+
+    whole = played(lambda k: [])
+    assert whole[0] is Outcome.CORRECT and len(whole[2]) == 1
+
+    assert played(lambda k: [gone] if k >= lost_at else []) == whole

@@ -123,6 +123,7 @@ RETURNS: dict[str, str] = {
     "saccade": "None",
     "run": "None",
     "eyecodes": "None",
+    "eyes": "None",
     "simulate": "None",
     "simeye": "None",
     "pointer": "None",

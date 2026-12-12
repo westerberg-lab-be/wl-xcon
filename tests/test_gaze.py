@@ -32,7 +32,8 @@ from wl_xcon.calibration import (
 )
 from wl_xcon.bounds import Bounds, Ceiling, Floor
 from wl_xcon.dio import Simulated as Card
-from wl_xcon.eye import Replay, Tracker, parse
+from wl_xcon.eye import Replay, Sample, Tracker, lost as lost_eye, parse
+from wl_xcon.eyes import EyeRule, Eyes
 from wl_xcon.findings import NOT_RECORDING, Finding
 from wl_xcon.gaze import Calibrating, Tracked
 from wl_xcon.geometry import Geometry
@@ -651,16 +652,20 @@ def test_before_any_map_either_eye_is_a_signal(lost):
         assert world.signal(frame) == "ok" and not world.in_window("fix", frame)
 
 
+@pytest.mark.parametrize("one_position", [False, True], ids=["each eye", "one position"])
 @pytest.mark.parametrize("lost, conversions", [("", ["left", "right"]), ("Right", ["left"]),
                                                ("Left", ["right"]), ("Left Right", [])])
-def test_a_frame_converts_each_valid_eye_once_and_rebuilds_no_sample(lost, conversions, monkeypatch):
+def test_a_frame_converts_each_valid_eye_once_and_rebuilds_no_sample(
+        lost, conversions, one_position, monkeypatch):
     """After a whole sample, a frame with the eyes in `lost` lost, every reader of its gaze asked:
     each valid eye goes through its map once, a held one not again, the sample the tracker keeps is
-    the one the source gave, and nothing is built beyond the tuples of `_ONCE_A_FRAME`."""
+    the one the source gave, and nothing is built beyond the tuples of `_ONCE_A_FRAME`. With
+    `eyes.Eyes` taking one position from them, no more."""
     whole = parse(_eyes(0.0, 0.0), at=0.002)
     sample = parse(_eyes(0.5, 0.0, lost=lost), at=0.004)
     world = Tracked(Tracker(), _fitted_mapping(), _holding("both"), 0.002,
-                    source=_Arrived([whole, sample]))
+                    source=_Arrived([whole, sample]),
+                    eyes=Eyes(EyeRule(), 0.002) if one_position else None)
     world.display({}, 1)
     converted = []
     degrees_of = Mapping.degrees_of
@@ -681,6 +686,214 @@ def test_a_frame_converts_each_valid_eye_once_and_rebuilds_no_sample(lost, conve
     assert converted == conversions
     assert world.tracker.latest is (whole if lost == "Left Right" else sample)
     assert built <= _ONCE_A_FRAME
+
+
+# ---------------------------------------------------------------------------
+# One position from one eye or both (the eye-calibration block's design, section 6; `eyes.Eyes`)
+# ---------------------------------------------------------------------------
+
+#: Each eye's map off by 0.4° across, so the two disagree by 0.8°, the left reading more.
+_APART = ((0.4, 0.0), (-0.4, 0.0))
+
+
+def _one_position(trial: Trial, payloads: list, frame_period: float, *, mapping=None,
+                  source=None, tracker=None, **rule) -> "tuple[Tracked, Eyes]":
+    """A world that takes one position by `eyes.Eyes`, its maps `_APART`, and those eyes."""
+    eyes = Eyes(EyeRule(**rule), frame_period)
+    eyes.new_trial()
+    mapping = mapping or replace(_fitted_mapping(), offsets=_APART)
+    source = source or Replay(payloads=[(0.0, payload) for payload in payloads])
+    return Tracked(tracker or Tracker(), mapping, trial, frame_period, {}, source=source,
+                   eyes=eyes), eyes
+
+
+def _changes(eyes: Eyes) -> list:
+    return [(change.frame, change.eyes, change.why) for change in eyes.changes()]
+
+
+@pytest.mark.parametrize("gone", ["Left", "Right"])
+def test_with_an_eye_lost_windows_and_the_detector_go_on_by_the_other(gone):
+    """Both readers of gaze have the one position, on every frame: the two eyes' mean, and from the
+    frame an eye is lost the other's corrected to it. It follows the eye left, at once."""
+    payloads = ([_eyes(1.0, 0.0)] * 20 + [_eyes(1.0, 0.0, lost=gone)] * 20
+                + [_eyes(5.0, 0.0, lost=gone)] * 20)
+    world, eyes = _one_position(_holding("both"), payloads, 0.008)
+    fed = _fed_to(world)
+    for frame in range(1, 61):
+        world.display({}, frame)
+        where = (1.0 if frame <= 40 else 5.0, 0.0)
+        assert world.gaze_cyclopean(frame) == pytest.approx(where, abs=1e-9)
+        assert fed[-1] == world.gaze_cyclopean(frame) == (eyes.x, eyes.y)
+        assert world.in_window("fix", frame) is (frame <= 40)
+        assert world.signal(frame) == "ok"
+    other = "right" if gone == "Left" else "left"
+    assert _changes(eyes) == [(1, "both", "start"), (21, other, f"{gone.lower()} lost: no P4")]
+
+
+def _fed_to(world: Tracked) -> list:
+    """What `world`'s detector is given from now on, in order."""
+    fed, accept = [], world.detector.accept
+
+    def keeping(at, gaze_deg):
+        fed.append(gaze_deg)
+        return accept(at, gaze_deg)
+
+    world.detector.accept = keeping
+    return fed
+
+
+@pytest.mark.parametrize("neither", ["marked lost", "no datagram"])
+def test_neither_eye_holds_the_last_position_then_is_lost(neither):
+    """From frame 11 no eye is seen. The position stands while it is younger than 0.05 s, six
+    frames of 8 ms, and then there is none, never the center. One row, at the frame it began,
+    whether the tracker said so or went quiet. Seen again from frame 31, they return on the 7th
+    frame, and **until then the signal is still "lost"**: read as "ok" it would put gaze out of
+    the window and score the animal a break."""
+    payload = _eyes(1.0, 0.0, lost="Left Right") if neither == "marked lost" else ""
+    world, eyes = _one_position(_holding("both"), [_eyes(1.0, 0.0)] * 10 + [payload] * 20
+                                + [_eyes(1.0, 0.0)] * 10, 0.008)
+    fed = _fed_to(world)
+    for frame in range(1, 41):
+        world.display({}, frame)
+        held = frame <= 16 or frame >= 37
+        assert world.signal(frame) == ("ok" if held else "lost"), frame
+        assert world.in_window("fix", frame) is held
+        assert world.gaze_cyclopean(frame) == (pytest.approx((1.0, 0.0), abs=1e-9) if held
+                                               else None)
+        assert fed[-1] == world.gaze_cyclopean(frame)
+    assert _changes(eyes) == [(1, "both", "start"), (11, "none", "both lost"),
+                              (37, "left", "left back"), (37, "both", "right back")]
+
+
+def test_a_late_datagram_loses_neither_eye():
+    """Every fifth datagram never comes, as a poll-based tracker's do not: neither eye is lost by
+    it, so neither waits 0.05 s to return; and one eye's return is not begun again by it."""
+    payloads = [_eyes(1.0, 0.0, lost="Right" if 20 <= n < 30 else "") if n % 5 else ""
+                for n in range(60)]
+    world, eyes = _one_position(_holding("both"), payloads, 0.008)
+    for frame in range(1, 61):
+        world.display({}, frame)
+        assert world.signal(frame) == ("lost" if frame == 1 else "ok")
+        if frame > 1:
+            assert world.gaze_cyclopean(frame) == pytest.approx((1.0, 0.0), abs=1e-9)
+    # Back on its 7th valid frame, 0.05 s being 6.25: datagrams 31 to 34 and 36 to 38.
+    assert _changes(eyes) == [(1, "none", "start"), (2, "left", "left back"),
+                              (2, "both", "right back"), (22, "left", "right lost: no P4"),
+                              (39, "both", "right back")]
+
+
+def test_a_single_late_datagram_does_not_begin_a_long_lost_eye_s_return_again():
+    """Both eyes lost far longer than the staleness, then seen, every other datagram missing: the
+    silence between two that come is short, so they return on the 7th that comes."""
+    payloads = ([_eyes(1.0, 0.0)] * 5 + [_eyes(1.0, 0.0, lost="Left Right")] * 20
+                + [_eyes(1.0, 0.0), ""] * 10)
+    world, eyes = _one_position(_holding("both"), payloads, 0.008)
+    for frame in range(1, 46):
+        world.display({}, frame)
+    assert _changes(eyes)[1:] == [(6, "none", "both lost"), (38, "left", "left back"),
+                                  (38, "both", "right back")]
+
+
+@pytest.mark.parametrize("which, other", [("right", "left"), ("left", "right")])
+def test_a_window_naming_one_eye_gets_that_eye_or_nothing(which, other):
+    """The eye named lost from frame 11: judged on its last position for 0.05 s and then on none,
+    though the other eye is in the window and the one position with it. Its own position, never the
+    corrected one."""
+    world, _ = _one_position(_holding(which), [_eyes(1.0, 0.0)] * 10
+                             + [_eyes(0.5, 0.0, lost=which.capitalize())] * 20, 0.008)
+    for frame in range(1, 31):
+        world.display({}, frame)
+        assert world.in_window("fix", frame, which) is (frame <= 16)
+        assert world.signal(frame) == ("ok" if frame <= 16 else "lost")
+        assert world.in_window("fix", frame, other) and world.in_window("fix", frame)
+        offset = _APART[0 if other == "left" else 1][0]
+        assert world.gaze(other, frame) == pytest.approx(
+            ((1.0 if frame <= 10 else 0.5) + offset, 0.0), abs=1e-9)
+
+
+@pytest.mark.parametrize("fails", ["left", "right"])
+def test_an_eye_whose_map_fails_or_is_missing_gives_no_position(fails):
+    """A map that overflows loses its eye for `"map"`, as the world says it; an eye with no map is
+    never used, and losing it changes nothing."""
+    good = _fitted_mapping()
+    datagram = json.loads(_payload(1.0, 0.0))
+    datagram[fails.capitalize()]["CRs"][0]["X"] = 1e308
+    other = "right" if fails == "left" else "left"
+    world, eyes = _one_position(_holding("both"), [_payload(1.0, 0.0), json.dumps(datagram)], 0.008,
+                                mapping=replace(good, **{fails: _overflowing_map()}))
+    # Its ordinary reading, 300 camera units through a map of ten degrees each, is a number.
+    for frame in (1, 2):
+        world.display({}, frame)
+    assert _changes(eyes) == [(1, "both", "start"), (2, other, f"{fails} lost: map")]
+
+    world, eyes = _one_position(
+        _holding("both"), [_eyes(1.0, 0.0, lost=fails.capitalize() if n % 2 else "")
+                           for n in range(20)], 0.008, mapping=replace(good, **{fails: None}))
+    for frame in range(1, 21):
+        world.display({}, frame)
+        assert world.gaze_cyclopean(frame) == pytest.approx((1.0, 0.0), abs=1e-9)
+    assert _changes(eyes) == [(1, other, "start")]
+
+
+@pytest.mark.parametrize("lost, outcome", [("Left", Outcome.CORRECT), ("Right", Outcome.CORRECT),
+                                           ("Left Right", Outcome.TRACKER_LOST)])
+def test_a_hold_goes_on_with_one_eye_and_ends_as_the_rig_s_loss_with_neither(lost, outcome):
+    """**Through the trial loop**: an eye lost for good 0.1 s into a 0.3 s hold on both, which the
+    animal keeps. Without `eyes`, either alone ends it `TRACKER_LOST`, as the stereoscope's
+    always has."""
+    payloads = [_eyes(0.0, 0.0, lost=lost if n >= 50 else "", frame=n) for n in range(400)]
+    trial = _holding("both")
+    world, _ = _one_position(trial, payloads, 0.002)
+
+    assert run_trial(trial, world, 0.002, values={}, effects=Recorded()).outcome is outcome
+
+
+def test_a_trial_reading_gaze_for_one_eye_and_for_both_needs_each():
+    """The one position there, and the eye a window names gone: lost."""
+    trial = Trial(start="s", windows=[Window("a", at=(0.0, 0.0), radius=2.0, on="s", eye="left"),
+                                      Window("b", at=(0.0, 0.0), radius=2.0, on="s")],
+                  states=[State("s", enter=[Show(Stimulus("s", at=(0.0, 0.0)))],
+                                go=[On(After(1.0), Outcome.NO_RESPONSE)])])
+    for gone, at_the_end in (("Left", "lost"), ("Right", "ok"), ("Left Right", "lost")):
+        world, _ = _one_position(trial, [_eyes(0.0, 0.0)] * 10
+                                 + [_eyes(0.0, 0.0, lost=gone)] * 20, 0.008)
+        for frame in range(1, 31):
+            world.display({}, frame)
+        assert world.signal(30) == at_the_end
+
+
+def test_a_world_refuses_eyes_it_cannot_use():
+    """Eyes still holding another trial, whose difference between the eyes would carry over and
+    whose changes would run on, and a world with no source, which settles nothing."""
+    world, eyes = _one_position(_holding("both"), [_eyes(0.0, 0.0)], 0.008)
+    world.display({}, 1)
+    with pytest.raises(ValueError, match="new_trial"):
+        Tracked(Tracker(), _fitted_mapping(), _holding("both"), 0.008, source=Replay(payloads=[]),
+                eyes=eyes)
+    eyes.new_trial()
+    Tracked(Tracker(), _fitted_mapping(), _holding("both"), 0.008, source=Replay(payloads=[]),
+            eyes=eyes)
+    with pytest.raises(ValueError, match="source"):
+        Tracked(Tracker(), _fitted_mapping(), _holding("both"), 0.008, eyes=eyes)
+    with pytest.raises(ValueError, match="frame"):
+        Tracked(Tracker(), _fitted_mapping(), _holding("both"), 0.004, source=Replay(payloads=[]),
+                eyes=eyes)
+
+
+@pytest.mark.parametrize("gone", ["Left", "Right"])
+def test_without_eyes_the_stereoscope_is_as_it_was(gone):
+    """No `eyes` given: with one eye lost, a window on both has the last whole sample for the
+    staleness and then nothing, and the detector is fed that one mean and then nothing, though the
+    eye still seen has moved."""
+    world = Tracked(Tracker(), replace(_fitted_mapping(), offsets=_APART), _holding("both"), 0.008,
+                    source=Replay(payloads=[(0.0, _eyes(1.0, 0.0))] * 10
+                                  + [(0.0, _eyes(0.0, 1.0, lost=gone))] * 20))
+    fed = _fed_to(world)
+    for frame in range(1, 31):
+        world.display({}, frame)
+        assert world.in_window("fix", frame) is (frame <= 16)
+        assert world.signal(frame) == ("ok" if frame <= 16 else "lost")
+    assert fed[:16] == [pytest.approx((1.0, 0.0), abs=1e-9)] * 16 and fed[16:] == [None] * 14
 
 
 # ---------------------------------------------------------------------------
@@ -2960,9 +3173,10 @@ class _Arrived:
         return sample
 
 
+@pytest.mark.parametrize("one_position", [False, True], ids=["each eye", "one position"])
 @pytest.mark.parametrize("fixation_codes", [False, True])
 def test_a_frame_of_a_running_trial_builds_only_each_eye_s_gaze_and_their_mean(
-        monkeypatch, fixation_codes):
+        monkeypatch, fixation_codes, one_position):
     """**Every frame `run_trial` runs of the reference search task**, through `gaze.Tracked`, the
     rig's gaze world, with the animal fixating, the array shown, a saccade to the target confirmed by
     the detector, landing there and held: a frame that takes no edge builds only the tuples a
@@ -2974,15 +3188,24 @@ def test_a_frame_of_a_running_trial_builds_only_each_eye_s_gaze_and_their_mean(
     detector's result. **With the eye-calibration codes too** (`fixation_codes`, as `taskd` runs
     every trial; the eye-calibration codes design, 2026-12-08): the frame that strobes
     `FIXATION_ACQUIRED` takes no edge, and builds only what the simulator's port logs it with
-    (`Recorded.mark`'s tuple; a rig's port is the card's)."""
+    (`Recorded.mark`'s tuple; a rig's port is the card's). **With one position taken from both
+    eyes** (`one_position`, `eyes.Eyes`), the right lost and back throughout, both lost once, and
+    the record of it overfull: not one object more."""
     from tasks.visual_search import search
     from wl_xcon import run
 
     to = _search_drawn()["search.1"]
     samples = [parse(text, at=(n + 1) * _SEARCH_FRAME)
                for n, (_, text) in enumerate(_saccades(to).payloads)]
+    eyes = None
+    if one_position:
+        gone = lost_eye("no P4")
+        samples = [Sample(sample.at, gone if n == 100 else sample.left,
+                          gone if n == 100 or n % 40 < 5 else sample.right)
+                   for n, sample in enumerate(samples)]
+        eyes = Eyes(EyeRule(return_after_s=0.02, room=8), _SEARCH_FRAME)
     world = Tracked(Tracker(), _fitted_mapping(), search, _SEARCH_FRAME, _SEARCH,
-                    source=_Arrived(samples))
+                    source=_Arrived(samples), eyes=eyes)
     effects = Recorded()
     frame_of = run._Loop.frame
     records = _records()
@@ -3013,6 +3236,9 @@ def test_a_frame_of_a_running_trial_builds_only_each_eye_s_gaze_and_their_mean(
     logged = {("Recorded.mark", "tuple")} if fixation_codes else set()
     assert sorted(steady - _ONCE_A_FRAME - logged) == []
     assert sorted(took - _ONCE_A_FRAME - _A_TRANSITION) == []
+    if one_position:
+        assert {change.eyes for change in eyes.changes()} == {"left", "both", "none"}
+        assert eyes.incomplete_from is not None
 
 
 #: A task whose one window is centered by a whole-point setting (the gaze-followups review's first,

@@ -71,6 +71,7 @@ from typing import Mapping as MappingType, NoReturn
 
 from wl_xcon.calibration import Collector, Mapping, MappingLog
 from wl_xcon.eye import EyeReading, Replay, Sample, Tracker, lost
+from wl_xcon.eyes import Eyes
 from wl_xcon.geometry import separation_deg
 from wl_xcon.saccade import Detector
 from wl_xcon.task import (
@@ -183,6 +184,7 @@ class Tracked:
         started_at: float = 0.0,
         source=None,
         detector: Detector | None = None,
+        eyes: Eyes | None = None,
     ) -> None:
         self.tracker = tracker
         self.mapping = mapping
@@ -204,6 +206,30 @@ class Tracked:
                 f"reset (`Detector.reset`)"
             )
         self.detector = detector if detector is not None else Detector()
+        #: **The one position from both eyes or the one that tracks, and which** (`eyes.Eyes`; the
+        #: eye-calibration block's design §6), or `None`, the stereoscope's rule: each eye on its
+        #: own, both required where a window asks for both. With it, an `eye="both"` window,
+        #: `gaze_cyclopean` and the detector all read its position, settled once a frame in
+        #: `display`; a window naming one eye still reads that eye alone. Readied by whoever keeps
+        #: it, after its last trial's changes are read, so one still holding a trial is refused.
+        if eyes is not None:
+            if eyes.settled:
+                raise ValueError(
+                    f"these eyes still hold a trial of {eyes.settled} frames, whose difference "
+                    f"between the eyes and changes would run on into this one: read their changes, "
+                    f"then call `Eyes.new_trial`"
+                )
+            if source is None:
+                raise ValueError("a gaze world takes one position from the eyes as it polls its "
+                                 "source each frame, so with `eyes` it needs a source")
+            if eyes.frame_period != frame_period:
+                raise ValueError(f"these eyes count frames of {eyes.frame_period} s, and this "
+                                 f"world's last {frame_period} s")
+        self.eyes = eyes
+        #: When the last sample that gave `eyes` a position was taken, by which that position is
+        #: held for the tracker's staleness; and when the last sample of any kind was.
+        self._positioned_at: float | None = None
+        self._heard_at: float | None = None
         #: **The last saccade the detector confirmed, as a guard may take it** (XC-410): the frame
         #: of its onset, its first sample (`Saccade.start`), by which a `SaccadeOnset` takes it
         #: only in the state it began in; the frame it was confirmed on, the one frame
@@ -340,10 +366,13 @@ class Tracked:
         (`_whole`): **while either mapped eye is lost, nothing new**, that sample's mean held for
         the tracker's staleness and then `None`, since the two eyes' maps never agree exactly and a
         step from their mean to one eye looks like a saccade. One eye alone when the other has no
-        map.
+        map. **With `eyes`**, their one position instead, which makes no such step.
 
         **On the trial loop's path** (`display`, every frame), so each eye is the frame's one
         conversion (`_look`), and the mean is taken without a list or a generator (XC-413)."""
+        eyes = self.eyes
+        if eyes is not None:
+            return (eyes.x, eyes.y) if self._positioned(frame) else None
         if frame != self._looked or self.tracker.latest is not self._sample:
             self._look(frame)
         left = self._both_left
@@ -357,6 +386,31 @@ class Tracked:
         # `(5e-324 + 5e-324) / 2` is 5e-324; no gaze is near one), and finite whenever both eyes
         # are, where their sum could overflow.
         return (left[0] * 0.5 + right[0] * 0.5, left[1] * 0.5 + right[1] * 0.5)
+
+    def _positioned(self, frame: int) -> bool:
+        """Whether `eyes` have a position at `frame`: the last they gave, for the tracker's
+        staleness."""
+        at = self._positioned_at
+        return at is not None and (self.when(frame) - at) < self.tracker.staleness
+
+    def _settle(self, sample: "Sample | None", frame: int) -> None:
+        """**The frame's sample given to `eyes`**, as `_mapped` left it: an eye with no map is lost
+        to them as one its map failed is. **A frame with no sample is no word of either eye**, and
+        says both are lost only once the last sample is as old as the tracker's staleness: the
+        eyes' return is counted from a loss, not from a late datagram."""
+        eyes = self.eyes
+        if sample is None:
+            heard = self._heard_at
+            why = ("" if heard is None or (self.when(frame) - heard) < self.tracker.staleness
+                   else "missing")
+            eyes.settle(frame, None, None, why, why)
+            return
+        self._heard_at = sample.at
+        left = self._left_deg if sample.left.valid else None
+        right = self._right_deg if sample.right.valid else None
+        eyes.settle(frame, left, right, sample.left.why or "map", sample.right.why or "map")
+        if eyes.using != "none":
+            self._positioned_at = sample.at
 
     def _whole(self) -> "Sample | None":
         """**The last sample whole**: every eye with a map valid in it, the newest of any where
@@ -383,7 +437,8 @@ class Tracked:
             self._right_of = sample
             self._right_deg = self._degrees("right", sample.right)
         self._right = self._right_deg if tracker.fresh(sample, now) else None
-        whole = self._whole()
+        # With `eyes`, what both eyes read is theirs (`_settle`), and no whole sample is asked for.
+        whole = self._whole() if self.eyes is None else None
         if whole is not self._whole_of:
             self._whole_of = whole
             self._whole_left = (self._left_deg if whole is self._left_of
@@ -436,8 +491,9 @@ class Tracked:
         mean is taken without a list or a generator.
 
         **`eye="both"` needs every mapped eye in one sample** (`_whole`): while one is lost, the
-        last sample that had both is held for the tracker's staleness, then none. **A window naming
-        one eye** reads that eye alone, its last valid reading held as long."""
+        last sample that had both is held for the tracker's staleness, then none. **With `eyes`**
+        it is their one position, the detector's own. **A window naming one eye** reads that eye
+        alone, its last valid reading held as long, with `eyes` or without."""
         judged = self._judged.get(window)
         if judged is None:
             return False
@@ -445,6 +501,9 @@ class Tracked:
             # These values could not place it when this world was built: resolved here, raising.
             judged = _placed(judged, self._values)
         cx, cy, radius = judged
+        eyes = self.eyes
+        if eyes is not None and eye == "both":
+            return self._positioned(frame) and separation_deg(eyes.x, eyes.y, cx, cy) <= radius
         if frame != self._looked or self.tracker.latest is not self._sample:
             self._look(frame)
         if eye == "both":
@@ -597,7 +656,8 @@ class Tracked:
         window or a saccade, is lost while the last whole sample (`_whole`) is stale, so one lost
         eye freezes its clocks, then ends it `TRACKER_LOST`, as a lost sample always has: read as
         "ok", it would put gaze out of every such window and score the rig's loss as the animal's
-        break. A trial whose windows name one eye is lost only with that eye.
+        break. **With `eyes`**, such a trial is lost only while they have no position, held as
+        long: one eye is enough. A trial whose windows name one eye is lost only with that eye.
 
         **Never `"blink"`**: OpenIris does not tell a blink from a lost P4 (`eye.py`), and a
         tracker's own marked blink is recorded but still read as a loss here (the eye-calibration
@@ -606,7 +666,8 @@ class Tracked:
         loss, which over-reports equipment failure rather than under-reporting it."""
         tracker = self.tracker
         now = self.when(frame)
-        if ((self._reads_both and not tracker.fresh(self._whole(), now))
+        if ((self._reads_both and not (tracker.fresh(self._whole(), now) if self.eyes is None
+                                       else self._positioned(frame)))
                 or (self._reads_left and not tracker.fresh(tracker.last_left, now))
                 or (self._reads_right and not tracker.fresh(tracker.last_right, now))):
             return "lost"
@@ -653,6 +714,8 @@ class Tracked:
             if sample is not None:
                 sample = self._mapped(sample)
             self.tracker.accept(sample)
+            if self.eyes is not None:
+                self._settle(sample, frame)
         # Feed the detector from the same sample the window tests will read, so a
         # saccade and the gaze that guards see cannot come from different frames.
         now = self.when(frame)
