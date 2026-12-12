@@ -101,13 +101,14 @@ def _raw_for(x_deg: float, y_deg: float) -> tuple[float, float]:
 def _payload(x_deg: float, y_deg: float, frame: int = 1) -> str:
     """What OpenIrisDPI would emit for an animal looking there.
 
-    P1 carries the signal and P4 sits at a fixed offset, so `dpi()` -- their
-    difference -- is `_raw_for` exactly. Building the payload rather than the
+    P1 carries the signal and P4 sits at a fixed place, so `dpi()` -- their
+    difference -- is `_raw_for`. P4 is not at the origin: a lost image's place (`eye.parse`). Building the payload rather than the
     `Sample` keeps the parser in the path: a unit or an index error in `eye.parse`
     is precisely the sort of thing this test exists to catch.
     """
-    p1x, p1y = _raw_for(x_deg, y_deg)
-    p4x, p4y = 0.0, 0.0
+    raw_x, raw_y = _raw_for(x_deg, y_deg)
+    p4x, p4y = 16.0, 16.0
+    p1x, p1y = raw_x + p4x, raw_y + p4y
     eye = {
         "FrameNumber": frame,
         "Pupil": {"Center": {"X": p1x, "Y": p1y}, "Size": {"Width": 30.0, "Height": 28.0}},
@@ -480,6 +481,209 @@ def test_a_tracker_that_stops_delivering_is_equipment_not_behaviour():
 
 
 # ---------------------------------------------------------------------------
+# One eye lost (the eye-calibration block's design, section 5)
+# ---------------------------------------------------------------------------
+
+
+def _eyes(x: float, y: float, *, lost: str = "", frame: int = 1) -> str:
+    """`_payload`, the eyes named in `lost` (`"Left"`, `"Right"`, `"Left Right"`) with their fourth
+    image at exactly 0, as OpenIris sends one it has not found."""
+    datagram = json.loads(_payload(x, y, frame=frame))
+    for eye in lost.split():
+        datagram[eye]["CRs"][3] = {"X": 0.0, "Y": 0.0}
+    return json.dumps(datagram)
+
+
+def _holding(eye: str) -> Trial:
+    """Gaze held 0.3 s in a 2° window at the center, scored on `eye`, and leaving it a break."""
+    return Trial(start="hold", windows=[Window("fix", at=(0.0, 0.0), radius=2.0, on="s", eye=eye)],
+                 states=[State("hold", enter=[Show(Stimulus("s", at=(0.0, 0.0)))],
+                               go=[On(Exited("fix"), Outcome.FIXATION_BREAK),
+                                   On(Hold("fix", 0.3), Outcome.CORRECT),
+                                   On(After(1.0), Outcome.NO_RESPONSE)])])
+
+
+def _overflowing_map() -> EyeMap:
+    """A map that takes a raw value of 1e308, a finite one, past a float's range."""
+    return EyeMap(Model.AFFINE, (0.0, 10.0, 0.0), (0.0, 0.0, 10.0), 1.0, 0.0, 13)
+
+
+def test_one_eyes_map_failing_loses_that_eye_alone():
+    """The left eye's map overflows: that eye has no position and the right keeps its own, so a
+    trial scored on the right eye goes on. Until 2026-12-12 the whole sample was lost."""
+    mapping = replace(_fitted_mapping(), left=_overflowing_map())
+    datagram = json.loads(_payload(1.0, -1.0, frame=7))
+    datagram["Left"]["CRs"][0]["X"] = 1e308
+    world = Tracked(Tracker(), mapping, _holding("right"), 0.002,
+                    source=Replay(payloads=[(0.0, json.dumps(datagram))]))
+
+    world.display({}, 1)
+
+    assert world.gaze("left", 1) is None and not world.in_window("fix", 1, "left")
+    assert world.gaze("right", 1) == pytest.approx((1.0, -1.0), abs=1e-9)
+    assert world.in_window("fix", 1, "right")
+    assert world.signal(1) == "ok"
+    left = world.tracker.latest.left
+    assert (left.valid, left.why, left.said_by, left.frame) == (False, "map", "inferred", 7)
+    assert (world.tracker.received, world.tracker.dropped) == (1, 0)
+
+
+def test_the_right_eyes_map_failing_loses_the_right_and_both_failing_loses_the_sample():
+    mapping = replace(_fitted_mapping(), right=_overflowing_map())
+    datagram = json.loads(_payload(1.0, -1.0))
+    datagram["Right"]["CRs"][0]["X"] = 1e308
+    source = Replay(payloads=[(0.0, json.dumps(datagram))])
+    world = Tracked(Tracker(), mapping, _holding("left"), 0.002, source=source)
+    world.display({}, 1)
+
+    assert world.gaze("right", 1) is None and world.signal(1) == "ok"
+    assert world.gaze("left", 1) == pytest.approx((1.0, -1.0), abs=1e-9)
+    assert world.tracker.latest.right.why == "map"
+
+    datagram["Left"]["CRs"][0]["X"] = 1e308
+    neither = Tracked(Tracker(), replace(mapping, left=_overflowing_map()), _holding("left"), 0.002,
+                      source=Replay(payloads=[(0.0, json.dumps(datagram))]))
+    neither.display({}, 1)
+
+    assert (neither.tracker.received, neither.tracker.dropped) == (0, 1)
+    assert neither.signal(1) == "lost" and neither.tracker.latest is None
+
+
+@pytest.mark.parametrize("seen, gone", [("left", "right"), ("right", "left")])
+def test_a_lost_eye_is_held_on_its_own_and_both_from_the_last_whole_sample(seen, gone):
+    """The eye `gone` lost from frame 2 on while gaze moves from the center to 5° right. A window on
+    the eye still seen follows it at once. A window on the lost one holds its last position for the
+    staleness, 0.045 s at 0.01 s a frame, and then has none. So does a window on both, and the
+    detector: never one eye's new place against the other's old one, nor the seen eye alone."""
+    source = Replay(payloads=[(0.0, _eyes(0.0, 0.0))]
+                    + [(0.0, _eyes(5.0, 0.0, lost=gone.capitalize()))] * 9)
+    world = Tracked(Tracker(staleness=0.045), _fitted_mapping(), _holding("both"), 0.01,
+                    source=source)
+    world.display({}, 1)
+    assert world.gaze_cyclopean(1) == pytest.approx((0.0, 0.0), abs=1e-9)
+
+    inside = []
+    for frame in range(2, 9):
+        world.display({}, frame)
+        inside.append((world.in_window("fix", frame, seen), world.in_window("fix", frame, gone),
+                       world.in_window("fix", frame, "both"), world.signal(frame)))
+        assert world.gaze(seen, frame) == pytest.approx((5.0, 0.0), abs=1e-9)
+        assert world.gaze_cyclopean(frame) \
+            == (pytest.approx((0.0, 0.0), abs=1e-9) if frame < 6 else None)
+
+    assert inside == [(False, True, True, "ok")] * 4 + [(False, False, False, "lost")] * 3
+
+
+def test_two_eyes_never_seen_together_are_no_gaze_for_a_window_on_both():
+    """Each eye lost on every other sample: either alone is held throughout, and a whole sample
+    never arrives."""
+    source = Replay(payloads=[(0.0, _eyes(0.0, 0.0, lost=("Left", "Right")[n % 2]))
+                              for n in range(6)])
+    world = Tracked(Tracker(), _fitted_mapping(), _holding("both"), 0.002, source=source)
+    for frame in range(1, 7):
+        world.display({}, frame)
+
+    assert world.in_window("fix", 6, "left") and world.in_window("fix", 6, "right")
+    assert not world.in_window("fix", 6, "both") and world.gaze_cyclopean(6) is None
+    assert world.signal(6) == "lost"
+
+
+@pytest.mark.parametrize("eye, lost, outcome", [
+    ("both", "Left", Outcome.TRACKER_LOST),
+    ("both", "Right", Outcome.TRACKER_LOST),
+    ("left", "Right", Outcome.CORRECT),
+    ("left", "Left", Outcome.TRACKER_LOST),
+    ("right", "Left", Outcome.CORRECT),
+    ("right", "Right", Outcome.TRACKER_LOST),
+])
+def test_an_eye_lost_for_good_ends_only_a_trial_that_needs_it_and_never_as_a_break(
+        eye, lost, outcome):
+    """**Through the trial loop**, one eye lost 0.1 s into a 0.3 s hold the animal keeps: a window
+    on the other eye alone is held to the end. One that needs the lost eye ends as the rig's loss,
+    as the stereoscope's always has, never the animal's `FIXATION_BREAK`, which a signal of "ok"
+    while either eye tracked would have made of it."""
+    trial = _holding(eye)
+    source = Replay(payloads=[(0.0, _eyes(0.0, 0.0, lost=lost if n >= 50 else "", frame=n))
+                              for n in range(400)])
+    world = Tracked(Tracker(), _fitted_mapping(), trial, 0.002, {}, source=source)
+
+    assert run_trial(trial, world, 0.002, values={}, effects=Recorded()).outcome is outcome
+
+
+@pytest.mark.parametrize("guard", [SaccadeTo("fix"), SaccadeOnset(),
+                                   After(0.1, since=SaccadeOnset())],
+                         ids=["to", "onset", "a clock from one"])
+def test_a_trial_waiting_for_a_saccade_needs_both_eyes_whatever_its_window_names(guard):
+    """The detector runs on the two eyes' mean, so with an eye lost it reports nothing: the trial
+    is the rig's loss, not an animal that never answered."""
+    trial = Trial(start="wait", windows=[Window("fix", at=(0.0, 0.0), radius=2.0, on="s",
+                                                eye="left")],
+                  states=[State("wait", enter=[Show(Stimulus("s", at=(0.0, 0.0)))],
+                                go=[On(guard, Outcome.CORRECT),
+                                    On(After(0.5), Outcome.NO_RESPONSE)])])
+    source = Replay(payloads=[(0.0, _eyes(0.0, 0.0, lost="Right", frame=n)) for n in range(400)])
+    world = Tracked(Tracker(), _fitted_mapping(), trial, 0.002, {}, source=source)
+
+    assert run_trial(trial, world, 0.002, values={}, effects=Recorded()).outcome \
+        is Outcome.TRACKER_LOST
+
+
+@pytest.mark.parametrize("mapped, lost", [("left", "Right"), ("right", "Left")])
+def test_losing_an_eye_that_has_no_map_loses_nothing(mapped, lost):
+    """With one eye mapped, the detector's position is that eye's, whole without the other."""
+    mapping = replace(_fitted_mapping(), **{"right" if mapped == "left" else "left": None})
+    source = Replay(payloads=[(0.0, _eyes(0.1 * n, 0.0, lost=lost)) for n in range(40)])
+    world = Tracked(Tracker(), mapping, _holding("both"), 0.01, source=source)
+    for frame in range(1, 41):
+        world.display({}, frame)
+        assert world.signal(frame) == "ok"
+        assert world.gaze_cyclopean(frame) == pytest.approx((0.1 * (frame - 1), 0.0), abs=1e-9)
+
+
+@pytest.mark.parametrize("lost", ["Left", "Right"])
+def test_before_any_map_either_eye_is_a_signal(lost):
+    """Version 0 places nothing, so it needs no eye in particular: the tracker is answering."""
+    source = Replay(payloads=[(0.0, _eyes(0.0, 0.0, lost=lost))] * 40)
+    world = Tracked(Tracker(), MappingLog(_targets()).current, _holding("both"), 0.01,
+                    source=source)
+    for frame in range(1, 41):
+        world.display({}, frame)
+        assert world.signal(frame) == "ok" and not world.in_window("fix", frame)
+
+
+@pytest.mark.parametrize("lost, conversions", [("", ["left", "right"]), ("Right", ["left"]),
+                                               ("Left", ["right"]), ("Left Right", [])])
+def test_a_frame_converts_each_valid_eye_once_and_rebuilds_no_sample(lost, conversions, monkeypatch):
+    """After a whole sample, a frame with the eyes in `lost` lost, every reader of its gaze asked:
+    each valid eye goes through its map once, a held one not again, the sample the tracker keeps is
+    the one the source gave, and nothing is built beyond the tuples of `_ONCE_A_FRAME`."""
+    whole = parse(_eyes(0.0, 0.0), at=0.002)
+    sample = parse(_eyes(0.5, 0.0, lost=lost), at=0.004)
+    world = Tracked(Tracker(), _fitted_mapping(), _holding("both"), 0.002,
+                    source=_Arrived([whole, sample]))
+    world.display({}, 1)
+    converted = []
+    degrees_of = Mapping.degrees_of
+
+    def counted(self, which, dx, dy):
+        converted.append(which)
+        return degrees_of(self, which, dx, dy)
+
+    def frame() -> None:
+        world.display({}, 2)
+        for eye in ("both", "left", "right"):
+            world.in_window("fix", 2, eye)
+        world.signal(2)
+
+    monkeypatch.setattr(Mapping, "degrees_of", counted)
+    built = {(name, what) for name, what in built_on(frame) if "<locals>" not in name}
+
+    assert converted == conversions
+    assert world.tracker.latest is (whole if lost == "Left Right" else sample)
+    assert built <= _ONCE_A_FRAME
+
+
+# ---------------------------------------------------------------------------
 # The collector, and the versioned map
 # ---------------------------------------------------------------------------
 
@@ -533,6 +737,24 @@ def test_the_collector_tags_each_finding_by_eye_and_keeps_every_other_field(monk
         Finding("a-stand-in:left", said, blocking=False, accepted_in=NOT_RECORDING),
         Finding("a-stand-in:right", said, blocking=False, accepted_in=NOT_RECORDING),
     ]
+
+
+def test_the_collector_takes_each_eyes_valid_readings_alone():
+    """A lost eye's images are no numbers (`eye.lost`): averaged in, one sample of a hold would take
+    that eye's whole fit. The other eye's readings are all kept, an eye with too few is declined
+    alone, and a target neither eye has is declined."""
+    collector = Collector(minimum_samples=2)
+    held = [parse(_eyes(2.0, 2.0), at=0.0), parse(_eyes(2.0, 2.0), at=0.0),
+            parse(_eyes(5.0, 2.0, lost="Left"), at=0.0)]
+
+    assert collector.accept((2.0, 2.0), held)
+    assert collector.fixations("left")[0].raw == pytest.approx(_raw_for(2.0, 2.0))
+    assert collector.fixations("right")[0].raw == pytest.approx(_raw_for(3.0, 2.0))
+
+    assert collector.accept((4.0, 0.0), [parse(_eyes(4.0, 0.0, lost="Right"), at=0.0)] * 2)
+    assert len(collector.fixations("left")) == 2 and len(collector.fixations("right")) == 1
+    assert not collector.accept((6.0, 0.0), [parse(_eyes(6.0, 0.0, lost="Left Right"), at=0.0)] * 3)
+    assert not Collector(0).accept((6.0, 0.0), [])
 
 
 def test_a_target_worked_twice_still_counts_once():

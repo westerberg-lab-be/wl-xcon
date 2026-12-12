@@ -664,11 +664,10 @@ class Collector:
     one to calibrate against, and letting a `FIXATION_BREAK` contribute its samples
     would put the moment the animal looked away into the map.
 
-    **No validity rule is invented here.** What OpenIris emits when one eye's
-    tracking fails is UNVERIFIED (`eye.py`), and inventing a rule in the component
-    that decides where the animal is looking is the specific mistake that file
-    refuses to make. The caller filters; this averages what it is given, and
-    declines a target that arrived with too few samples to average.
+    **No validity rule is invented here.** `eye.parse` judges each eye of each
+    sample; this averages an eye's valid readings, and declines the target for an eye
+    that has too few of them. A lost eye's images are no numbers, and one averaged in
+    would take that eye's whole fit with it.
     """
 
     def __init__(self, minimum_samples: int = 1) -> None:
@@ -679,18 +678,21 @@ class Collector:
         }
 
     def accept(self, target: tuple[float, float], samples) -> bool:
-        """One target's worth of held gaze. `False` if it was declined."""
+        """One target's worth of held gaze, each eye on its own. `False` if neither took it."""
         samples = tuple(samples)
-        if len(samples) < self._minimum:
-            return False
+        taken = False
         for which in ("left", "right"):
-            readings = [getattr(sample, which).dpi() for sample in samples]
+            eyes = [getattr(sample, which) for sample in samples]
+            readings = [eye.dpi() for eye in eyes if eye.valid]
+            if len(readings) < max(1, self._minimum):
+                continue
+            taken = True
             mean = (
                 sum(r[0] for r in readings) / len(readings),
                 sum(r[1] for r in readings) / len(readings),
             )
             self._raw[which].setdefault(target, []).append(mean)
-        return True
+        return taken
 
     def fixations(self, which: str) -> tuple[Fixation, ...]:
         """One pairing per target, averaged over however many times it was worked.

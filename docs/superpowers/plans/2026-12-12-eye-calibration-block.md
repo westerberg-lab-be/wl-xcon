@@ -218,7 +218,7 @@ seeded `f"{seed}: the simulated eye's faults"`, so the two present ones do not m
 `tests/test_calibration.py`, `tests/test_calibration_design.py`.
 
 **Must not touch:** `GazeCalibration.to_yaml`, `basis_row`, `conditioning`, `MIN_CONDITIONING` (wl-xpreproc's contract);
-the 2026-09 and 2026-12-12 records' numbers. **Welfare:** none. **Closes XC-683.**
+the 2026-09 and 2026-12-12 records' numbers. **Welfare:** none. **Closes XC-720.**
 
 **Interfaces, produces:**
 - `DIRECT_EXTRA = ((7.0, 0.0), (-7.0, 0.0), (0.0, 7.0), (0.0, -7.0), (2.71, 2.71), (-2.71, -2.71))`;
@@ -269,8 +269,8 @@ A miss is `geometry.separation_deg(predicted, dot)`. A tie is scores within 1e-9
 **The record:** the choice against each map alone, at scatter 0.10, 0.20, 0.35 and 0.50°, holds 1, 2 and 5, the tool's four
 optics, P4 lost past 8, 10 and 12° and not at all; error inside 10°; and the score beside the true error, so the claim
 that it errs high is a number. It opens with the simulation warning the other records carry.
-**Docs:** remove XC-683's line; EYE-06, EYE-33 and S5 §2 say "built".
-**Commit:** `Fit both maps and use the one that predicts the dots left out (closes XC-683)`
+**Docs:** remove XC-720's line; EYE-06, EYE-33 and S5 §2 say "built".
+**Commit:** `Fit both maps and use the one that predicts the dots left out (closes XC-720)`
 
 ### Task 4: One position from one eye or both (§6)
 

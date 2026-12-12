@@ -70,10 +70,11 @@ from pathlib import Path
 from typing import Mapping as MappingType, NoReturn
 
 from wl_xcon.calibration import Collector, Mapping, MappingLog
-from wl_xcon.eye import Replay, Tracker
+from wl_xcon.eye import EyeReading, Replay, Sample, Tracker, lost
 from wl_xcon.geometry import separation_deg
 from wl_xcon.saccade import Detector
 from wl_xcon.task import (
+    After,
     Guard,
     Outcome,
     P,
@@ -119,6 +120,26 @@ def _judged(window: "Window | None", values: dict) -> "tuple[float, float, float
         return _placed(window, values)
     except Exception:
         return window
+
+
+def _reads(trial: Trial) -> "tuple[bool, bool, bool]":
+    """**What gaze `trial` reads**: both eyes together, the left alone, the right alone. A window
+    reads the eye it names, and a saccade guard, or a clock one starts, both: the detector runs on
+    the two eyes' mean."""
+    eyes = {window.eye for window in trial.windows}
+    for state in trial.states:
+        for edge in state.go or ():
+            guard = edge.guard
+            if isinstance(guard, After):
+                guard = guard.since
+            if isinstance(guard, (SaccadeOnset, SaccadeTo)):
+                eyes.add("both")
+    return ("both" in eyes, "left" in eyes, "right" in eyes)
+
+
+def _finite(position: "tuple[float, float] | None") -> bool:
+    """Whether a map's answer is usable: finite, or `None`, the answer for an eye with no map."""
+    return position is None or (math.isfinite(position[0]) and math.isfinite(position[1]))
 
 
 def _untold(state: str, told: "str | None") -> NoReturn:
@@ -245,21 +266,31 @@ class Tracked:
         #: when an array's placement switches, which swaps in the placement's own (`display`).
         self._judged: dict = {name: _judged(window, self._values)
                               for name, window in self._windows.items()}
-        #: **Each eye's gaze, converted once a frame** however many windows ask (XC-413): the
-        #: frame and the sample it was converted for, and each eye's position or `None`. Gaze at a
-        #: frame is a function of the two, the map, the clock and the tracker's staleness being
-        #: fixed for a world's trial; `display` converts it, for the detector, before any window is
-        #: asked about, and a frame asked about without one, or a sample accepted since, converts
-        #: it again.
+        #: **The frame's gaze, settled once a frame** however many windows ask (XC-413): the frame
+        #: and the tracker's newest sample it was settled for, each eye's own position or `None`
+        #: (`_left`, `_right`, what a window naming one eye reads), and the two of the last whole
+        #: sample (`_both_left`, `_both_right`, what `eye="both"` and the detector read; `_whole`).
+        #: Gaze at a frame is a function of the tracker's samples, the map and the clock, all fixed
+        #: for a frame; `display` settles it, for the detector, before any window is asked about,
+        #: and a frame asked about without one, or a sample accepted since, settles it again.
         self._looked: int | None = None
-        self._sample = None
+        self._sample: Sample | None = None
         self._left: tuple[float, float] | None = None
         self._right: tuple[float, float] | None = None
-        #: **The last sample `display` judged usable and the eyes' positions it converted to**
-        #: (`_usable`), so the frame's one conversion is that one when the tracker still holds it.
-        self._usable_sample = None
-        self._usable_left: tuple[float, float] | None = None
-        self._usable_right: tuple[float, float] | None = None
+        self._both_left: tuple[float, float] | None = None
+        self._both_right: tuple[float, float] | None = None
+        #: **Each eye's last valid sample and the position its map gave**, so a reading is
+        #: converted once, when `display` takes it (`_mapped`), however long it is held; and the
+        #: last whole sample, with the two positions it gave.
+        self._left_of: Sample | None = None
+        self._left_deg: tuple[float, float] | None = None
+        self._right_of: Sample | None = None
+        self._right_deg: tuple[float, float] | None = None
+        self._whole_of: Sample | None = None
+        self._whole_left: tuple[float, float] | None = None
+        self._whole_right: tuple[float, float] | None = None
+        #: What gaze this trial reads, which is what `signal` answers for.
+        self._reads_both, self._reads_left, self._reads_right = _reads(trial)
         #: Which mapping version scored this trial. S5 §6: every trial cites the
         #: version in force, and it is read off the map rather than passed in, so a
         #: trial cannot cite a version it was not actually scored under.
@@ -271,47 +302,52 @@ class Tracked:
     def gaze(self, which: str, frame: int) -> tuple[float, float] | None:
         """Where that eye is looking, in degrees, or `None`.
 
-        `None` means one of three different things -- no sample yet, the sample is
-        too old, or this eye has no map -- and they are deliberately not told apart
-        here. The loop asks `signal` when it needs to know which, because a window
-        test only ever needed the answer "not usable".
+        `None` means one of three different things -- this eye has had no valid
+        reading yet, its last one is too old, or it has no map -- and they are
+        deliberately not told apart here. The loop asks `signal` when it needs to know
+        which, because a window test only ever needed the answer "not usable".
 
-        **On the trial loop's path**, once a frame for each eye (`_look`), so the eye's
-        dual-Purkinje vector reaches its map as its two numbers (`EyeReading.dpi_x`, `dpi_y`;
-        `Mapping.degrees_of`) and the one thing built is the position returned (XC-414).
+        **Each eye on its own** (the eye-calibration block's design §5, 2026-12-12): the eye's last
+        valid reading, held for the tracker's staleness (`Tracker.held`), whatever the other eye
+        does.
+
+        **On the trial loop's path**, so the eye's dual-Purkinje vector reaches its map as its two
+        numbers (`EyeReading.dpi_x`, `dpi_y`; `Mapping.degrees_of`) and the one thing built is the
+        position returned (XC-414).
 
         **No position either where the map's answer is not finite**, for a tracker driven directly
         (the controller's ruling of 2026-11-06): a sample that reaches the world through `display`
-        never gives one, being a lost sample there when its map's answer is not finite
-        (`_usable`), its last good one held; a tracker given one some other way gives that eye no
-        position on the frame rather than an infinity, which raised in a window's angle and the
-        saccade detector's directions. A backstop, not the rule: an eye that has a map has a
-        position on every frame the tracker is "ok", and one without has none on any.
+        never gives one, that eye being lost there (`_mapped`) and its last good reading held; a
+        tracker given one some other way gives that eye no position on the frame rather than an
+        infinity, which raised in a window's angle and the saccade detector's directions. A
+        backstop, not the rule.
         """
-        if self.tracker.state(self.when(frame)) != "ok":
+        reading = self.tracker.held(which, self.when(frame))
+        if reading is None:
             return None
-        sample = self.tracker.latest
-        if sample is None:
-            return None
-        reading = getattr(sample, which)
+        return self._degrees(which, reading)
+
+    def _degrees(self, which: str, reading: EyeReading) -> "tuple[float, float] | None":
+        """One eye's reading through its map: `None` with no map, or where the answer is not finite
+        (`gaze`)."""
         position = self.mapping.degrees_of(which, reading.dpi_x(), reading.dpi_y())
-        if position is not None and not (math.isfinite(position[0])
-                                         and math.isfinite(position[1])):
-            return None
-        return position
+        return position if _finite(position) else None
 
     def gaze_cyclopean(self, frame: int) -> tuple[float, float] | None:
         """Both eyes averaged, which is what the detector runs on. A per-eye detector
         would need a per-eye threshold and would answer a question no guard asks:
-        `SaccadeOnset` is about the animal, not about one of its eyes. One eye alone when the
-        other has no position, and `None` when neither has.
+        `SaccadeOnset` is about the animal, not about one of its eyes. Of the last sample whole
+        (`_whole`): **while either mapped eye is lost, nothing new**, that sample's mean held for
+        the tracker's staleness and then `None`, since the two eyes' maps never agree exactly and a
+        step from their mean to one eye looks like a saccade. One eye alone when the other has no
+        map.
 
         **On the trial loop's path** (`display`, every frame), so each eye is the frame's one
         conversion (`_look`), and the mean is taken without a list or a generator (XC-413)."""
         if frame != self._looked or self.tracker.latest is not self._sample:
             self._look(frame)
-        left = self._left
-        right = self._right
+        left = self._both_left
+        right = self._both_right
         if left is None:
             return right
         if right is None:
@@ -322,49 +358,86 @@ class Tracked:
         # are, where their sum could overflow.
         return (left[0] * 0.5 + right[0] * 0.5, left[1] * 0.5 + right[1] * 0.5)
 
-    def _look(self, frame: int) -> None:
-        """Each eye's gaze at `frame`, kept for the rest of the frame (`_looked`): the positions
-        `display` converted the sample to when it judged it usable, while the tracker holds it and
-        it is fresh, so a frame converts each eye once; else as `gaze` gives them."""
-        sample = self.tracker.latest
-        if sample is not None and sample is self._usable_sample:
-            if self.tracker.state(self.when(frame)) == "ok":
-                self._left = self._usable_left
-                self._right = self._usable_right
-            else:
-                self._left = None
-                self._right = None
-        else:
-            self._left = self.gaze("left", frame)
-            self._right = self.gaze("right", frame)
-        self._looked = frame
-        self._sample = sample
+    def _whole(self) -> "Sample | None":
+        """**The last sample whole**: every eye with a map valid in it, the newest of any where
+        neither has one."""
+        tracker = self.tracker
+        if self.mapping.left is None:
+            return tracker.latest if self.mapping.right is None else tracker.last_right
+        return tracker.last_left if self.mapping.right is None else tracker.last_both
 
-    def _usable(self, sample) -> bool:
-        """**Whether a sample is usable**: each eye's map's answer finite (the controller's ruling
-        of 2026-11-06, on the review of d932cb3, its I3: a reading whose P1 - P4, map or eyes' mean
-        is not finite is a lost sample for the whole datagram). `eye.parse` judges P1 - P4; the map
-        is this world's, so it is judged here, before the tracker accepts the sample, and the eyes'
-        mean, halved then summed, is finite whenever both eyes are. Until then an eye whose map
-        overflowed had no position for that frame while the signal said "ok": a hold broke, and
-        two such frames made a saccade. The positions are kept for the frame's conversion
-        (`_look`)."""
-        left = self.mapping.degrees_of("left", sample.left.dpi_x(), sample.left.dpi_y())
-        if left is not None and not (math.isfinite(left[0]) and math.isfinite(left[1])):
-            return False
-        right = self.mapping.degrees_of("right", sample.right.dpi_x(), sample.right.dpi_y())
-        if right is not None and not (math.isfinite(right[0]) and math.isfinite(right[1])):
-            return False
-        self._usable_sample = sample
-        self._usable_left = left
-        self._usable_right = right
-        return True
+    def _look(self, frame: int) -> None:
+        """The frame's gaze, kept for the rest of the frame (`_looked`): each eye's last valid
+        reading, and both of the last whole sample, each while it is fresh. Positions `display`
+        converted already (`_mapped`) are used as they are, so a frame converts each eye once; a
+        tracker driven directly has its samples converted here."""
+        tracker = self.tracker
+        now = self.when(frame)
+        sample = tracker.last_left
+        if sample is not self._left_of:
+            self._left_of = sample
+            self._left_deg = self._degrees("left", sample.left)
+        self._left = self._left_deg if tracker.fresh(sample, now) else None
+        sample = tracker.last_right
+        if sample is not self._right_of:
+            self._right_of = sample
+            self._right_deg = self._degrees("right", sample.right)
+        self._right = self._right_deg if tracker.fresh(sample, now) else None
+        whole = self._whole()
+        if whole is not self._whole_of:
+            self._whole_of = whole
+            self._whole_left = (self._left_deg if whole is self._left_of
+                                else self._degrees("left", whole.left))
+            self._whole_right = (self._right_deg if whole is self._right_of
+                                 else self._degrees("right", whole.right))
+        if tracker.fresh(whole, now):
+            self._both_left = self._whole_left
+            self._both_right = self._whole_right
+        else:
+            self._both_left = None
+            self._both_right = None
+        self._looked = frame
+        self._sample = tracker.latest
+
+    def _mapped(self, sample: Sample) -> Sample:
+        """**`sample` as this world can use it**: an eye whose map's answer is not finite is lost,
+        `"map"` its reason, and the other kept (the eye-calibration block's design §5, 2026-12-12;
+        until then the whole sample was, by the controller's ruling of 2026-11-06 on the review of
+        d932cb3, its I3). `eye.parse` judges P1 - P4; the map is this world's, so it is judged here,
+        before the tracker accepts the sample. Each eye's position is kept for the frame
+        (`_look`). Nothing is built but for an eye lost here: its reading, and the sample with it.
+        """
+        left = sample.left
+        right = sample.right
+        left_deg = None
+        right_deg = None
+        if left.valid:
+            left_deg = self.mapping.degrees_of("left", left.dpi_x(), left.dpi_y())
+            if not _finite(left_deg):
+                left = lost("map", frame=left.frame)
+        if right.valid:
+            right_deg = self.mapping.degrees_of("right", right.dpi_x(), right.dpi_y())
+            if not _finite(right_deg):
+                right = lost("map", frame=right.frame)
+        if left is not sample.left or right is not sample.right:
+            sample = Sample(sample.at, left, right)
+        if left.valid:
+            self._left_of = sample
+            self._left_deg = left_deg
+        if right.valid:
+            self._right_of = sample
+            self._right_deg = right_deg
+        return sample
 
     def in_window(self, window: str, frame: int, eye: str = "both") -> bool:
         """**On the trial loop's path**, every frame for every window a guard asks about, so it
         builds nothing (XC-413): the window's center and radius were resolved between trials
         (`_judged`), each eye's gaze is the frame's one conversion (`_look`), and the two eyes'
-        mean is taken without a list or a generator."""
+        mean is taken without a list or a generator.
+
+        **`eye="both"` needs every mapped eye in one sample** (`_whole`): while one is lost, the
+        last sample that had both is held for the tracker's staleness, then none. **A window naming
+        one eye** reads that eye alone, its last valid reading held as long."""
         judged = self._judged.get(window)
         if judged is None:
             return False
@@ -379,8 +452,8 @@ class Tracked:
             # `eye="both"` window asks where the animal is looking, and under dichoptic
             # presentation one eye alone answers a different question. A window that
             # wants one eye says so, which is what `Window.eye` exists for.
-            left = self._left
-            right = self._right
+            left = self._both_left
+            right = self._both_right
             if left is None or right is None:
                 return False
             # Halved, then summed, as `gaze_cyclopean` takes it (the review of d932cb3, its I2).
@@ -519,13 +592,25 @@ class Tracked:
         return False
 
     def signal(self, frame: int) -> str:
-        """`"ok"` or `"lost"`. **Never `"blink"`**, because telling a blink from a
-        dropped camera needs the pupil-area collapse `eye.py` records as UNVERIFIED
-        -- what OpenIris emits when tracking fails is not documented in the material
-        read, and a fabricated rule here decides whether an animal is looking. Until
-        the V3 bench measurement, a blink reaches the loop as tracker loss, which
-        over-reports equipment failure rather than under-reporting it."""
-        return self.tracker.state(self.when(frame))
+        """`"ok"` or `"lost"`: **whether the gaze this trial reads is there** (`_reads`), no reading
+        older than the tracker's staleness. A trial that reads both eyes, by an `eye="both"`
+        window or a saccade, is lost while the last whole sample (`_whole`) is stale, so one lost
+        eye freezes its clocks, then ends it `TRACKER_LOST`, as a lost sample always has: read as
+        "ok", it would put gaze out of every such window and score the rig's loss as the animal's
+        break. A trial whose windows name one eye is lost only with that eye.
+
+        **Never `"blink"`**: OpenIris does not tell a blink from a lost P4 (`eye.py`), and a
+        tracker's own marked blink is recorded but still read as a loss here (the eye-calibration
+        block's design §5), since tasks allow no blink by default and honoring the mark would end
+        trials on one tracker that go on with another. A blink so reaches the loop as tracker
+        loss, which over-reports equipment failure rather than under-reporting it."""
+        tracker = self.tracker
+        now = self.when(frame)
+        if ((self._reads_both and not tracker.fresh(self._whole(), now))
+                or (self._reads_left and not tracker.fresh(tracker.last_left, now))
+                or (self._reads_right and not tracker.fresh(tracker.last_right, now))):
+            return "lost"
+        return tracker.state(now)
 
     def display(self, visible: MappingType[str, Stimulus], frame: int) -> None:
         """Also where gaze is polled, which is not an abuse of the name.
@@ -562,11 +647,11 @@ class Tracked:
                     self._members.update(placement.members)
                     break
         if self.source is not None:
-            # **An unusable reading is a lost sample** (`_usable`): dropped before the tracker
-            # accepts it, its last good sample held under staleness, as for a missing datagram.
+            # **An eye its map cannot use is lost before the tracker accepts the sample**
+            # (`_mapped`), its last good reading held under staleness, as for a missing datagram.
             sample = self.source.poll(self.when(frame))
-            if sample is not None and not self._usable(sample):
-                sample = None
+            if sample is not None:
+                sample = self._mapped(sample)
             self.tracker.accept(sample)
         # Feed the detector from the same sample the window tests will read, so a
         # saccade and the gaze that guards see cannot come from different frames.

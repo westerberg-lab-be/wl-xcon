@@ -1740,8 +1740,8 @@ def test_in_flight_is_false_on_a_still_eye():
 
 _FRAME = 0.002
 
-#: An eye whose map is the identity: P1 at the gaze in degrees and P4 at the origin, so a payload
-#: states where the animal looks.
+#: An eye whose map is the identity: P1 - P4 is the gaze in degrees, so a payload states where the
+#: animal looks.
 _IDENTITY = EyeMap(model=Model.AFFINE, x=(0.0, 1.0, 0.0), y=(0.0, 0.0, 1.0), conditioning=1.0,
                    rms_residual_deg=0.0, n_points=3)
 
@@ -1755,11 +1755,17 @@ _RESPOND = Trial(
 )
 
 
+#: Where P4 sits in a payload, on each axis. Not the origin: OpenIris's lost image is at exactly 0
+#: (`eye.parse`).
+_P4_AT = 64.0
+
+
 def _datagram(x: float, y: float, frame: int) -> str:
     """What OpenIrisDPI sends for both eyes looking at `(x, y)` under `_IDENTITY`."""
     eye = {"FrameNumber": frame,
            "Pupil": {"Center": {"X": x, "Y": y}, "Size": {"Width": 30.0, "Height": 28.0}},
-           "CRs": [{"X": x, "Y": y}, {"X": 0.0, "Y": 0.0}, {"X": 0.0, "Y": 0.0}, {"X": 0.0, "Y": 0.0}]}
+           "CRs": [{"X": _P4_AT + x, "Y": _P4_AT + y}, {"X": 0.0, "Y": 0.0}, {"X": 0.0, "Y": 0.0},
+                   {"X": _P4_AT, "Y": _P4_AT}]}
     return json.dumps({"Left": eye, "Right": eye})
 
 
@@ -1808,8 +1814,8 @@ def test_a_datagram_whose_gaze_is_no_finite_number_is_a_lost_sample(value):
     on the definitions the PI agreed that day in wl-preproc's session: "Lost: no measurement, or
     none to trust ... a value that is not a number"). The left eye's first Purkinje image reads
     `value` in the datagram five samples into `_TWELVE`'s saccade to the target: the trial runs on,
-    the tracker counts the datagram dropped, and the trial ends, and its saccade is confirmed and
-    flagged, exactly as with that datagram missing. Until then `Infinity` raised in the true-angle
+    the detector is given no position that frame though the right eye is kept (2026-12-12), and the
+    trial ends, and its saccade is confirmed and flagged, exactly as with that datagram missing. Until then `Infinity` raised in the true-angle
     arithmetic mid-session, and `NaN` was taken as a sample."""
     _, kept = _responded(8.0)
     bad = kept[0].start + 5
@@ -1823,7 +1829,7 @@ def test_a_datagram_whose_gaze_is_no_finite_number_is_a_lost_sample(value):
     assert (result.outcome, result.frames) == (missing.outcome, missing.frames)
     assert [(s.start, s.stop, s.flagged) for s in confirmed] \
         == [(s.start, s.stop, s.flagged) for s in missed]
-    assert (tracker.received, tracker.dropped) == (lost.received, lost.dropped)
+    assert (tracker.received, tracker.dropped) == (lost.received + 1, 0), "the right eye was read"
 
 
 @pytest.mark.parametrize("to_x,outcome", [(8.0, Outcome.CORRECT), (-8.0, Outcome.WRONG_TARGET)],
@@ -1864,8 +1870,7 @@ def _scored(trial: Trial, sent: dict, left: EyeMap, right: EyeMap, gaze=None):
 
 
 def _overflowing(k: int) -> str:
-    """Datagram `k` with the left eye's first Purkinje image at 1e308 across, its fourth at the
-    origin: a finite gaze signal that `_tenfold`'s map takes past a float's range."""
+    """Datagram `k` with the left eye's first Purkinje image at 1e308 across: a finite gaze signal that `_tenfold`'s map takes past a float's range."""
     datagram = json.loads(_datagram(0.0, 0.0, k))
     datagram["Left"]["CRs"][0]["X"] = 1e308
     return json.dumps(datagram)
@@ -1881,7 +1886,7 @@ def test_a_reading_the_map_takes_past_a_float_s_range_is_a_lost_sample_in_a_hold
     """**An unusable reading behaves exactly as a lost sample** (the controller's ruling of
     2026-11-06, on the review's I3): a datagram the left eye's map takes past a float's range, in
     the middle of a 0.6 s hold, is judged where it enters the gaze world, before the tracker
-    accepts it, and dropped, so the tracker holds its last sample through it, as through a missing
+    accepts it, and that eye lost, so a window on both eyes sees no new sample, as through a missing
     datagram: the hold completes as it does with that datagram missing. Until then that eye alone
     had no position for the frame while the signal said "ok", gaze left the window, and the trial
     was a `FIXATION_BREAK` at frame 151."""
@@ -1891,7 +1896,7 @@ def test_a_reading_the_map_takes_past_a_float_s_range_is_a_lost_sample_in_a_hold
     result, tracker = _scored(_FIXATE, {150: _overflowing(150)}, _tenfold(), _tenfold())
 
     assert (result.outcome, result.frames) == (missing.outcome, missing.frames)
-    assert (tracker.received, tracker.dropped) == (lost.received, lost.dropped)
+    assert (tracker.received, tracker.dropped) == (lost.received + 1, 0), "the right eye was read"
 
 
 def test_two_readings_past_a_float_s_range_make_no_saccade_on_a_catch_trial():
