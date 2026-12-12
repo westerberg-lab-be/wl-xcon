@@ -117,6 +117,22 @@ records are `docs/measurements/dev-machine/2026-09-28-calibration-constellation-
 `…-stereoscope.md`; the 75% above is the 2026-09-05 record's, on the 31.5-inch stereoscope, and
 stands as written.
 
+**Amended 2026-12-12 (approved by the PI, not built yet)**, by
+[the eye-calibration block's design](2026-12-12-eye-calibration-block-design.md), in direct view;
+the stereoscope keeps its thirteen:
+
+- **Nineteen dots, not thirteen** (its §2): the thirteen above plus (±7°, 0), (0, ±7°),
+  (2.71°, 2.71°) and (−2.71°, −2.71°). P4 is probably hidden past about 10° in macaques
+  [@ressmeyer2026openirisdpi, §2.2], which leaves five of the thirteen, one too few for the
+  second-order map. The places come from a simulation with P4 lost,
+  `docs/measurements/dev-machine/2026-12-12-calibration-constellation-p4-loss.md`.
+- **Conditioning is asked only of dots that eye really saw** (its §4): a hold without P4 never
+  enters the fit.
+- **Passing conditioning no longer chooses the second-order map.** Both maps are fitted, and the one
+  that better predicts dots it was not fitted on is used, per eye (its §4).
+- **A degenerate constellation is no longer refused** (its §7): it still makes no map, and the rig
+  says so and lets the person choose how to go on. This replaces "refuses to advance" above.
+
 ---
 
 ## 3. Ingest

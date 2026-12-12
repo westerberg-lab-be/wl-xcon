@@ -102,6 +102,10 @@ if the box cannot be reached the rig refuses to open and says why. Its client is
     unmeasured: XC-633; one not shorter than the hold is a warning), and `FIXATION_END` (257) as it completes,
     so wl-xpreproc can calibrate a session's eye from the stream. No welfare item changes; no wl-xtasks branch. Open with the PI: a calibration epoch or block (what the animal sees), and whether
     sessions write an online map.
+- **Designed and planned, not built: `calibration-block`** (2026-12-12): the eye calibration at session start, drift, and
+  reruns, on the PI's "Yes, plan and build it". Design `docs/superpowers/specs/2026-12-12-eye-calibration-block-design.md`,
+  plan `docs/superpowers/plans/2026-12-12-eye-calibration-block.md`: Tasks 1 to 5 may start now, Task 6 waits for
+  `kiosk-design`'s merge, Task 13 for `paradigms`. With the PI before its merge: three welfare items (the plan's W1 to W3).
 - **Built, unmerged, local, each already up to date with `293a66e1`** (merged 2026-11-24, each behind a full suite;
   ledgers in each worktree's `.superpowers/sdd/`). Each merges this main in, is pushed for CI, and merges on the PI's
   yes by name:

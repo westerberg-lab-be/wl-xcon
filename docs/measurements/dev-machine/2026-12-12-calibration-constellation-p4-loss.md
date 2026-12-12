@@ -22,8 +22,9 @@ tested disc out to 16° and its thirteen dots. **Against:** `wl-preproc` at `b7c
 [@ressmeyer2026openirisdpi, §2.2]. That leaves five of the thirteen dots, and the second-order
 map needs six. On 2026-12-12 the PI decided to keep the thirteen, to add four or more dots
 inside 10°, and to take five good holds of 0.6 s at each, in random order. This asks how many
-to add, and where. **The layout below is a recommendation; the PI has not approved it, and
-`calibration.constellation` is unchanged.**
+to add, and where. **The PI approved the layout below, all 19 dots, the same day**, as part of
+[the eye-calibration block's design](../../superpowers/specs/2026-12-12-eye-calibration-block-design.md)
+(§2); `calibration.constellation` is unchanged until that is built.
 
 **The method is 2026-09-28's, with P4 loss added**: the same forward model, optics sweep and
 scatter of gaze about a dot (0.35° per axis). What is new, each part an assumption:
@@ -66,7 +67,8 @@ compared (four, six, eight) that keeps the second-order map when the animal skip
    calibrations, where dots at 7° pass in all (section 6).
 
 **The added dots buy the second-order map and tolerance of skipped dots. In this model they buy
-little accuracy inside 10°, and that should be read before the layout is approved.**
+little accuracy inside 10°.** The PI approved the layout on 2026-12-12; this limit on what it buys
+stands.
 
 - P95 inside 10° is 0.354° with today's thirteen and 0.326° with the six added. At a limit of 9°
   today's thirteen, on their affine map, are slightly better: 0.328° against 0.347°.
