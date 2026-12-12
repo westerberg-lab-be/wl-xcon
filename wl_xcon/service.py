@@ -103,6 +103,7 @@ from typing import NoReturn, TypeVar
 
 from wl_xcon import animals as _names
 from wl_xcon import assignment as _assignment
+from wl_xcon import bridge as _bridge
 from wl_xcon import cli as _cli
 from wl_xcon import display as _display
 from wl_xcon import hostclock as _hostclock
@@ -165,14 +166,12 @@ FRAMEWORK_CODES = ("HEAD_FIXED", "HEAD_RELEASED", "PARAM_CHANGED", "RUN_START", 
 #: it (`codes.UNNUMBERED`); a rig session never strobes it and is never asked for it.
 KIOSK_CODES = ("RESPONSE_TOUCH",)
 
-#: **What `wlx taskd --kiosk` waits for** (the kiosk plan's Tasks 5 and 7): the kiosk session is
-#: `Service`'s since Task 7 (`Service.kiosk`), opened only on a service given a camera and a touch
-#: panel; a kiosk computer has neither until its lanes run trials and its camera and bridge exist,
-#: so the flag still refuses, naming them, rather than serving a kiosk that could run no trial.
-KIOSK_WAITS_FOR = (
-    f"the kiosk's lanes and trials, plan Tasks 8 to 12, its camera ({_identity.HARDWARE_WAITS_FOR})"
-    f" and its bridge, plan Task 21"
-)
+#: **What `wlx taskd --kiosk` waits for**: the kiosk session, its lanes and trials, and its USB
+#: bridge (`--bridge`; the kiosk plan's Task 21) are built, but a kiosk opens only on a service given
+#: a camera that says who is at it (`Service._open`), and none can be given until
+#: `identity.Hardware` is built. The flag so still refuses, naming it, rather than serving a kiosk
+#: that could run no trial (`_kiosk_devices`).
+KIOSK_WAITS_FOR = f"its camera ({_identity.HARDWARE_WAITS_FOR})"
 #: **A demo kiosk animal's bounds** (`demo_kiosk_animals`; the kiosk plan's Task 13): cage-side, a
 #: reward a whole number of doses as a kiosk's is (the PI's item 12, 2026-12-06), and the daily
 #: floor, no out-of-cage ceiling. **Placeholder numbers, no protocol's**, as the simulated cage's
@@ -844,6 +843,7 @@ class Service:
         pointer_source: "pointer.Source | None" = None,
         reservoir=None,
         trial_stream=trialstream.Off(),
+        bridge: "_bridge.Port | None" = None,
     ) -> None:
         missing = [
             name for name in FRAMEWORK_CODES if name not in allocation.task_events.values()
@@ -862,6 +862,20 @@ class Service:
                 "§3.2): its rewards are counted and never delivered, and its event codes go to no "
                 "sync box, and it was given another"
             )
+        if bridge is not None:
+            # **The USB bridge is a kiosk's card and its pump, both or neither** (`bridge`; the kiosk
+            # plan's Task 21): never one beside a simulator, whose doses would be counted and never
+            # given, and never a rig's or a demo's.
+            if demo_service:
+                raise SystemExit("refused: a demo service gives no water and strobes no recorder, so "
+                                 "it runs on no USB bridge, and it was given one")
+            if card is not SimulatedCard or pump is not SimulatedPump:
+                raise SystemExit("refused: the USB bridge is the kiosk's card and its pump, and this "
+                                 "service was given another beside it")
+            if identity is None or panel is None:
+                raise SystemExit("refused: the USB bridge is a kiosk's, and this service was given no "
+                                 "camera or no touch panel, so it serves none")
+            card, pump = (lambda: _bridge.Card(bridge)), (lambda: _bridge.Pump(bridge))
         if demo_service and not isinstance(sync_box, syncbox.Absent):
             # The sync box client's design §4: "A demo never asks the box", so a demo service names
             # none, as its card and pump are the simulators always.
@@ -965,6 +979,12 @@ class Service:
         #: each kiosk this service opens or resumes (`kiosk.Kiosk.reservoir`), or `None`, and then
         #: none is read. Nothing gives one yet: no reservoir is read on any rig (XC-389).
         self.reservoir = reservoir
+        #: **The kiosk's USB bridge**, opened before the service is made (`_bridge_opened`), given to
+        #: each kiosk it opens or resumes (`kiosk.Kiosk.bridged`), or `None`: the simulators. Its
+        #: rows are stamped on this service's wall.
+        self.bridge = bridge
+        if bridge is not None:
+            bridge.wall = self.wall_now
         self.kiosk: _kiosk.Kiosk | None = None
         #: **The `request_id` of the last open the box gave no number for** (the plan's call 2, as
         #: the ruling of 2026-12-03 on the whole-build review's I2 amends it): a lost answer, a 500,
@@ -1322,6 +1342,12 @@ class Service:
                 # **Every open in a demo service is a demo** (demo mode §3.1; the plan's call: one
                 # path), whatever the page sent, so `_open`'s demo path takes each.
                 command = dataclasses.replace(command, demo=True)
+            if self.bridge is not None and command.kiosk is None:
+                # The bridge's pump takes a kiosk's whole doses, from its calibration snapshot, and no
+                # rig session's mL (`bridge.Pump`), so such a session could give no reward.
+                self._refuse("open", command.by, "this computer serves a kiosk, through its USB "
+                             "bridge, so it opens kiosk sessions alone; nothing was opened")
+                return
             idle = self.session is None and self.kiosk is None
             kept = len(self.controls)
             if self.demo_service and command.kiosk is not None:
@@ -1347,6 +1373,9 @@ class Service:
                 # 11; the PI's item 12): read once, as it opens; with none, no dose has a volume and
                 # the kiosk says so on the feed, after the feed starts afresh (above).
                 self.kiosk.calibrate(self.dose_calibration)
+                if self.bridge is not None:
+                    # Its USB bridge, once a dose has a volume (the kiosk plan's Task 21).
+                    self.kiosk.bridged(self.bridge)
             if idle and self.session is not None:
                 # **The idle feed starts afresh with each session** (the b3a-1 final
                 # review, Minor 7): its refusals were about the time before this one --
@@ -2875,6 +2904,9 @@ class Service:
                                 f"restarted held, not resumed: {kiosk.held}. End it to close it")
         # Its reservoir's reading, which pauses it when empty (the kiosk plan's Task 16).
         kiosk.reservoir = self.reservoir
+        if self.bridge is not None:
+            # Its USB bridge, its session opened afresh (the kiosk plan's Task 21).
+            kiosk.bridged(self.bridge)
         self.kiosk = kiosk
         if warning is not None:
             self._kiosk_warning(warning)
@@ -3084,7 +3116,10 @@ class Service:
                 ),
                 *_contained(
                     (_preflight.PUMP_CALIBRATION, _preflight.EYE_TRACKER),
-                    lambda: _preflight.unmeasured(session.pump, demo=demo),
+                    lambda: _preflight.unmeasured(
+                        session.pump, demo=demo,
+                        calibration=None if session.spec.lane is None or self.kiosk is None
+                        else self.kiosk.calibration),
                 ),
                 *(_contained((_preflight.DEMO_INPUTS,), lambda: _preflight.demo_inputs(
                     loaded, getattr(self.identity, "animals", ())
@@ -3600,14 +3635,76 @@ def run(args) -> int:
     shared, for its life** (`RIG_LOCK`; demo mode's Task 10), taken once its refusals are past and
     before its link binds; while `wlx demo` holds it, it says so and waits for the demo to end.
     **The sync box's flags are refused first where they make no sense** (`_sync_refused`; XC-460):
-    any beside `--demo`, a real box without its token file, and the rest. **`--kiosk` is refused
-    first**, naming what it waits for (`refuse_kiosk`, `KIOSK_WAITS_FOR`): the kiosk session is the
-    service's since the kiosk plan's Task 7, and a kiosk computer has no lanes, camera or bridge
-    yet. **The trial stream's flags are refused, and the rig's key read, before the lock is taken or
-    anything binds** (`cli._trial_stream_key`; wl-xonline's plan, Task 3); the stream itself is
-    opened after the link (`_serve`), so a link refused binds no stream."""
+    any beside `--demo`, a real box without its token file, and the rest. **`--kiosk` asks its USB
+    bridge first** (`--bridge`; `_bridge_opened`), refused when its port is missing or its version not
+    known, and is then refused for the camera it waits for (`_kiosk_devices`, `KIOSK_WAITS_FOR`),
+    before anything else is loaded. **The trial stream's flags are refused, and the rig's key read,
+    before the lock is taken or anything binds** (`cli._trial_stream_key`; wl-xonline's plan, Task
+    3); the stream itself is opened after the link (`_serve`), so a link refused binds no stream."""
+    _bridge_refused(args)
     if args.kiosk:
-        refuse_kiosk("wlx taskd --kiosk", KIOSK_WAITS_FOR)
+        port = None if getattr(args, "bridge", None) is None else _bridge_opened(args)
+        with contextlib.ExitStack() as held:
+            if port is not None:
+                held.callback(port.close)
+            devices = _kiosk_devices(args)
+            if port is None:
+                raise SystemExit("refused: --kiosk names no USB bridge (--bridge PATH), through which "
+                                 "it strobes its events and gives water. Nothing was loaded or made")
+            return _run(args, {**devices, "bridge": port})
+    return _run(args)
+
+
+def _kiosk_devices(args) -> dict:
+    """**A kiosk computer's camera and touch panel, as `Service` takes them** (`identity`, `panel`).
+    Refused today (`refuse_kiosk`, `KIOSK_WAITS_FOR`): no camera form can be built until
+    `identity.Hardware` is, and the flags naming the panel and the dose calibration come with it."""
+    refuse_kiosk("wlx taskd --kiosk", KIOSK_WAITS_FOR)
+
+
+#: The USB bridge's flags, as `(flag, args name)`: a kiosk's alone.
+BRIDGE_FLAGS = (("--bridge", "bridge"), ("--bridge-answer-timeout", "bridge_answer_timeout"))
+
+
+def _bridge_refused(args) -> None:
+    """**The USB bridge's flags, refused where they make no sense**, before anything is made: either
+    without `--kiosk`, a timeout with no bridge to time, and one that is no number of seconds."""
+    given = [flag for flag, name in BRIDGE_FLAGS if getattr(args, name, None) is not None]
+    if given and not args.kiosk:
+        raise SystemExit(f"refused: {' and '.join(given)} {'is' if len(given) == 1 else 'are'} a "
+                         f"kiosk's, beside --kiosk alone. Nothing was made")
+    timeout = getattr(args, "bridge_answer_timeout", None)
+    if timeout is None:
+        return
+    if getattr(args, "bridge", None) is None:
+        raise SystemExit("refused: --bridge-answer-timeout bounds a USB bridge's answers, and no "
+                         "--bridge is named. Nothing was made")
+    if not math.isfinite(timeout) or timeout <= 0.0:
+        raise SystemExit(f"refused: --bridge-answer-timeout {timeout:g} is not a number of seconds "
+                         f"above 0. Nothing was made")
+
+
+def _bridge_opened(args) -> _bridge.Port:
+    """**The USB bridge `--bridge` names, open and its heartbeat running** (`bridge.Port`), said on
+    one line; refused in a sentence when its port is missing, it does not answer, or it speaks a
+    protocol version wl-xcon does not know."""
+    given = getattr(args, "bridge_answer_timeout", None)
+    try:
+        port = _bridge.Port(args.bridge,
+                            answer_s=_bridge.ANSWER_S if given is None else given).open()
+    except _bridge.Refused as refused:
+        raise SystemExit(f"refused: {_printable(str(refused))}. Nothing was loaded or made") from None
+    device = port.device
+    print(f"wlx taskd: USB bridge at {_printable(str(port.path))}: board "
+          f"{_printable(str(device['serial'] or 'of unknown serial number'))}, revision "
+          f"{device['board_rev']}, firmware {device['fw']}, protocol {device['proto']}; an answer "
+          f"later than {port.answer_s:g} s is a fault"
+          + (" (default, unmeasured)" if given is None else ""), flush=True)
+    return port
+
+
+def _run(args, kiosk_parts: dict | None = None) -> int:
+    """`run`'s own, a kiosk's devices and its open bridge in `kiosk_parts`."""
     demo_kiosk = getattr(args, "demo_kiosk", None)
     kiosk_task = getattr(args, "demo_kiosk_task", None)
     if (demo_kiosk is not None or kiosk_task is not None) and args.demo is None:
@@ -3678,7 +3775,7 @@ def run(args) -> int:
             print("taskd: interrupted", file=sys.stderr)
             return 130
     try:
-        return _serve(args, rig, allocation, parts, stream_key)
+        return _serve(args, rig, allocation, parts, stream_key, kiosk_parts)
     finally:
         os.close(held)
 
@@ -3842,8 +3939,10 @@ def _sync_refused(args) -> None:
     `--sync-box` neither `HOST:PORT` nor `simulated`; a real box without `--sync-token-file`; a
     token file beside `simulated` or no box; a bound beside no real box, which would bound nothing
     (my call); and a bound that is no bound -- a timeout not above 0, a gap below 0, either not
-    finite, fewer than one attempt. **Not yet**: `simulated` beside a real card or pump, refused here
-    once `wlx taskd` can be given one, which waits on XC-063 (the backlog's XC-627)."""
+    finite, fewer than one attempt. **And `simulated` beside a kiosk's USB bridge** (the sync box
+    client's design §4: "The day `wlx taskd` gains a real card or pump, `simulated` is refused
+    beside it"): real words and real water never run on a number no box holds. A rig's own card,
+    which waits on XC-063, is to be refused here too (XC-627)."""
     given = _sync_given(args)
     if args.demo is not None:
         if given:
@@ -3854,6 +3953,10 @@ def _sync_refused(args) -> None:
         return
     named = getattr(args, "sync_box", None)
     simulated = named == "simulated"
+    if simulated and getattr(args, "bridge", None) is not None:
+        raise SystemExit("refused: --sync-box simulated gives a session's number from this process, "
+                         "and --bridge strobes real events and gives real water, so a kiosk on it "
+                         "takes its numbers from a real box (--sync-box HOST:PORT)")
     if named is not None and not simulated and _host_port(named) is None:
         raise SystemExit(
             f"refused: --sync-box takes HOST:PORT, a port 1 to 65535, or simulated, not "
@@ -3903,7 +4006,8 @@ def _sync_box(args, root: Path, wall_clock: Callable[[], float]):
     return syncbox.Http(host, port, args.sync_token_file, **bounds)
 
 
-def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None) -> int:
+def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
+           kiosk_parts: dict | None = None) -> int:
     """`run`'s own, once its refusals are past and, for a rig service, the rig lock is held: the
     link bound, then the trial stream with `stream_key` (`trialstream.Off()` without one), so a
     link refused binds no stream; the service built, and served until interrupted, the stream
@@ -3927,7 +4031,7 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None)
         # The simulated box reads the service's own wall (`Service.wall_now`), bound once it exists.
         service = None
         box = _sync_box(args, root, lambda: service.wall_now())
-        kiosk_parts = {}
+        kiosk_parts = kiosk_parts or {}
         stand_in = False
         if getattr(args, "demo_kiosk", None) is not None:
             # **A demo kiosk's service** (the kiosk plan's Task 13): its animals demo subjects in

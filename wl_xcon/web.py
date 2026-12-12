@@ -10823,10 +10823,11 @@ _STATE_WORDS = {"running": "running", "paused": "paused", "stopped": "stopped",
                 "no_lane": "no lane"}
 #: The devices' words for a source of a pause (`KioskFrame.paused_source`).
 _SOURCE_WORDS = {"camera": "camera", "identity": "identity", "touch": "touch panel",
-                 "pump": "pump", "reservoir": "reservoir"}
+                 "pump": "pump", "reservoir": "reservoir", "bridge": "USB bridge"}
 _UNTIL_WORDS = {"camera": "when the camera answers", "identity": "when identity answers",
                 "touch": "when the touch panel answers", "pump": "when the pump answers",
-                "reservoir": "when the reservoir is filled"}
+                "reservoir": "when the reservoir is filled",
+                "bridge": "when the USB bridge answers"}
 
 
 def _pill(state: str) -> str:
@@ -11193,9 +11194,9 @@ _EXCEPTION_NAMES = frozenset(
     {name for name, value in vars(builtins).items()
      if isinstance(value, type) and issubclass(value, BaseException)}
     | {"BadCommand", "BadGaze", "BadQuery", "ClockRefused", "CommandRefused", "ComposeRefused", "Exceeded",
-       "Fault", "FrameError", "IdentityAbsent", "Interrupted", "KeyRefused", "ManualRefused", "NotAllocated",
-       "NotAnActor", "NotBuilt", "NotDelivered", "NotYetDrawable", "OtherIssuer", "Owed", "Refused",
-       "RegionRefused", "RemoteBindRefused", "SchemaMismatch", "StreamsFull", "TooLarge",
+       "Failed", "Fault", "FrameError", "IdentityAbsent", "Interrupted", "KeyRefused", "Malformed",
+       "ManualRefused", "NotAllocated", "NotAnActor", "NotBuilt", "NotDelivered", "NotYetDrawable",
+       "OtherIssuer", "Owed", "Refused", "RegionRefused", "RemoteBindRefused", "SchemaMismatch", "StreamsFull", "TooLarge",
        "TooManyInputs", "Torn", "TouchAbsent", "Unacknowledged", "Unbound", "Uncalibrated",
        "Unknown", "Unresumable", "Unsupported", "Unwired", "_Damaged", "_Ended", "_HttpsOff",
        "_NoAnswer", "_NoLane", "_NoReason", "_Unbounded", "_Unmeasurable", "_Unreal"})

@@ -14,8 +14,8 @@ the USB port (that design §6.5). Nothing in wl-xcon imports wl-touchtrain.
 > [`superpowers/specs/2026-12-06-kiosk-several-animals-design.md`](superpowers/specs/2026-12-06-kiosk-several-animals-design.md)
 > §5.3 to §5.5 and §6. Read against wl-touchtrain's `origin/main` at `7c3e530` (2026-12-08): its kiosk design §3.1,
 > §6, §8.2, §9 and §14, and `docs/wl-xcon-interface-note.md`, revision 4. Yours to accept, amend or refuse.
-> **The bridge itself is the kiosk plan's Task 21**, which starts only once your interface note exists, versioned,
-> and the PI has approved your design (that plan's Step 0).
+> **The bridge itself is the kiosk plan's Task 21**, begun on 2026-12-12 once the PI had approved your design (that
+> plan's Step 0).
 
 Your design's §14 owes wl-xcon an interface note covering the bridge protocol, the kiosk GPIO map, the
 identity-sample format, the scale stream and the clock-map method, and one "who drank it" answer per dose (R73).
@@ -27,8 +27,9 @@ changes to the note**, and says so before it builds.
 - **Pinned: protocol version 1, note revision 4** (`docs/wl-xcon-interface-note.md` at your `3dc1a12`, sha256
   `51b70a003618f1783423faa822a79e98c6ba05b6020a6d0bb1c7b2cfc859735f`, unchanged at `7c3e530`). Task 21's tests replay
   your two vector files, `docs/bridge-vectors/protocol-v1.json` and `policy-v1.json`, pinned by path and hash.
-- **wl-xcon will refuse a bridge whose `HelloAck.proto` it does not know**, as your §1 asks of a host; the bridge is
-  its next task, Task 21, and not built yet.
+- **wl-xcon refuses a bridge whose `HelloAck.proto` it does not know**, as your §1 asks of a host. Its side of the
+  bridge is built (`wl_xcon/bridge.py`, 2026-12-12, on `kiosk-design`), tested against a stand-in held to your vectors,
+  which are vendored whole in `tests/fixtures/wl-touchtrain/`. It has run on no board, and is not merged.
 - **Asked: announce each note revision with its sha256**, and say which change is a new protocol version. R73's per-dose
   answer (your 2026-12-07 commit `90d1a7e`) is in your design and not yet in the note.
 
@@ -83,9 +84,11 @@ demo and the camera. `identity.Hardware`, your stream's form, refuses today, nam
   9): `Dose(k)` for a reward of `k` pump doses, a whole number. Volume is never the bridge's: it is `k` × the
   calibrated µL per dose from the session's calibration record (wl-xcon's XC-642, with wl-juicer's gravimetric
   calibration).
-- **The witness line's reading is the pump's fault reading.** A refused or timed-out `Dose`, or a witness that says
-  the dose did not run, must show on the bridge's `fault()` reading, so the kiosk pauses and resumes when it says
-  clear (wl-xcon's design §5.6; WEL-28). A pump with no such reading is retried after a console-set wait.
+- **The witness line's reading is the pump's fault reading** (`State`'s `witness_fault`). A refused or timed-out
+  `Dose` is the bridge's own fault, which ends as the link is made again, and a pump that raised, which is retried
+  after a console-set wait whatever it reads (the PI, 2026-12-12: "Always wait the set time"; WEL-28).
+- **A session's close discards the pulses you have queued**, so wl-xcon closes only once every pulse it was
+  acknowledged has had time to go out, and paces doses so wl-juicer's own queue never holds more than 15.
   **Revolutions per dose** are announced on the witness line (a wl-juicer DIP setting) and logged beside the
   calibration.
 - **A dose the pump raised on stays charged and recorded, and is not received water** (the PI, 2026-12-11).

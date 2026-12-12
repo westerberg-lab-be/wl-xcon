@@ -186,7 +186,7 @@ Each lane keeps the scheduled stops `_ends` already offers (by clock, trial coun
 
 ### 5.4a The kiosk's DIO: `wl-touchtrain`'s USB bridge
 
-`wl-touchtrain` proposes (its spec §6.4-6.5 and §14, not yet approved by the PI) that the kiosk host, which has no DIO card, reaches the recorder through a USB microcontroller on the reduced sync module's carrier. The bridge drives:
+The kiosk host, which has no DIO card, reaches the recorder through a USB microcontroller on the reduced sync module's carrier (`wl-touchtrain`'s spec §6.4-6.5 and §14, approved by the PI on 2026-12-12). The bridge drives:
 - the 16 code bits and the strobe;
 - `rwd_cmd`;
 - the dose line to `wl-juicer`;
@@ -201,7 +201,17 @@ Each lane keeps the scheduled stops `_ends` already offers (by clock, trial coun
 - **Heartbeat and session state:** the service sends the heartbeat and session-open state that drive the cage's status light, from outside the trial loop. Proposed period 250 ms and timeout 1 s, to be confirmed in `wl-touchtrain`'s firmware plan. If heartbeats stop for the timeout, the MCU drops the dose enable and sends no dose until a fresh session-open; doses already queued in `wl-juicer` may complete and are witnessed.
 - **A failed or unacknowledged write** is a fault (§5.6). The kiosk pauses; it never carries on silently.
 - **The scale-sample stream** (the drip catch) is logged in the session log as evidence of water received at the cage, per lab day.
-- **No latency is claimed** for the USB path until a `tools/` script measures it.
+- **No latency is claimed** for the USB path until a `tools/` script measures it (XC-692).
+
+**How it is built** (the plan's Task 21, 2026-12-12; `wl_xcon/bridge.py`). It speaks protocol version 1 from the interface note's revision 4 (sha256 `51b70a00…735f`), and its tests replay both of the note's vector files. The carrier board doesn't exist yet, so nothing has run on hardware. **The PI's welfare approval of the dose path's code is pending, and it is not to merge before it.**
+- **The port has its own thread.** The thread reads the answers, sends the heartbeat and remakes the link. A trial runs whole inside one service step, so a heartbeat sent from the service's loop would stop for as long as a trial lasts. The heartbeat therefore shows that the process is alive, not that its trial loop is (XC-695).
+- **Answers are matched by sequence number**, in whatever order they come. Each must come within a threshold, `--bridge-answer-timeout`, 0.1 s to start: an engineering default, unmeasured.
+- **Nothing is sent twice.** A dose sent again could double a reward. A late answer is logged and changes nothing.
+- **A dose's answer is read at its trial's end**, outside the frames. A dose refused or never answered is then treated as a pump that raised: charged, earned, marked `pump_raised`, and never received water, even where the water did run and only the answer was lost.
+- **Pacing.** `wl-juicer` queues 15 doses and drops the rest, and the bridge cannot see that queue. No trial starts while the queue has no room for the animal's largest reward, counted by `wl-juicer`'s own design times, which nobody has measured. A lane whose bounds allow more than 15 doses in one reward is refused as it opens.
+- **A manual press is refused before anything is charged** while the bridge is at fault, or the queue has no room.
+- **The pump calibration's pre-flight item passes on the session's calibration record**, and fails without one, for this pump as for any real one (S9a §10's rule, revisited for the first real driver; also awaiting the PI).
+- **The flags**: `wlx taskd --kiosk --bridge PATH`. A port that is missing or silent, or a version wl-xcon doesn't know, is refused in one sentence before anything is loaded. `--kiosk` is then still refused for its camera (`identity.Hardware`). `--sync-box simulated` is refused beside a bridge.
 
 ### 5.5 Reward and water
 
@@ -242,7 +252,7 @@ All reset at the lab day's boundary (local lab time). No limit acts on them: the
 ### 5.6 Faults, restarts and alerts
 
 **Faults.**
-- **What pauses the kiosk:** the camera stopping, `Identity` going absent, a pump fault, the reservoir reading empty, or the touch panel stopping. The bridge joins them with the plan's Task 21.
+- **What pauses the kiosk:** the camera stopping, `Identity` going absent, a pump fault, the reservoir reading empty, the touch panel stopping, or the USB bridge at fault (`bridge.Port.fault`; the plan's Task 21): a frame it refused or didn't answer, a write its port didn't take, its port gone, or its heartbeats lost. The bridge's pause ends once its link is made again and every frame of that is answered.
 - **While paused:** no new trial starts, and the screen shows its between-trials look. A running trial ends without reward and is recorded as `fault`.
 - **Coming back:** the kiosk resumes by itself when the fault clears.
 - Each pause and resume is a session-log row with its reason.
@@ -252,8 +262,8 @@ How it is built (the plan's Task 16, `kiosk._Faults`):
 - **What counts as a fault.**
   - Identity is faulted when its `alive()` or its reading raises (`identity.Absent`). The pause holds until a reading succeeds.
   - The camera and the touch panel are faulted when their `alive()` is false.
-  - The pump is faulted when it raises giving a charged dose, or when a pump that has a `fault()` reading says so. The bridge's witness line is to be that reading.
-  - **A pump that cannot say it is clear is retried after a set wait** (the PI, 2026-12-10, asked in the UI: "Retry after a set time"; decisions WEL-28). A pause opened by a pump that raised, where the pump has no `fault()` reading, holds for the console's wait, `pump_retry_s`: ten minutes to start, at least a minute, set at the kiosk's open (`link.KioskOpen.pump_retry_s`, which `Service._open` passes to the kiosk with the PI's approval, asked in the UI on 2026-12-10: "Approve"). Then trials resume and the next dose tests the pump. If it fails again, the kiosk pauses again and staff are warned again. A dead pump so costs one charged, recorded and undelivered dose per wait. A pump that has a `fault()` reading resumes when that reading says it is clear. The wait goes on across a restart, never longer than one wait from the restart, so a clock set back between the two processes cannot stretch it.
+  - The pump is faulted when it raises giving a charged dose, or when a pump that has a `fault()` reading says so. The bridge's witness line is that reading.
+  - **A pump that failed a dose is retried after a set wait** (the PI, 2026-12-10, asked in the UI: "Retry after a set time"; decisions WEL-28), **one that reads clear included** (the PI, 2026-12-12: "Always wait the set time"). A pause opened by a pump that raised holds for the console's wait, `pump_retry_s`: ten minutes to start, at least a minute, set at the kiosk's open (`link.KioskOpen.pump_retry_s`, which `Service._open` passes to the kiosk with the PI's approval, asked in the UI on 2026-12-10: "Approve"). Then trials resume and the next dose tests the pump. If it fails again, the kiosk pauses again and staff are warned again. A dead pump so costs one charged, recorded and undelivered dose per wait. A pump faulted only by its `fault()` reading, with no dose failed, resumes when that reading says it is clear. The wait goes on across a restart, never longer than one wait from the restart, so a clock set back between the two processes cannot stretch it.
   - The reservoir is faulted when the service's reading of it says empty. No rig reads one yet (XC-389), so until one is given this fault is never read.
 - **Rows.** Each pause is a `fault` row, and its end a `fault_cleared` row. Each is named by the source's own system actor (`System("camera")` and so on), and carries `source` and `pauses: true`. They never carry `animal` or `file`, which an animal's own record's fault rows carry. Each is also a console warning. The sentence starts with what stopped and why, and fits the console's limit whole.
 - **A pump that raises giving a charged dose pauses the kiosk**, a trial's or a manual press's. It no longer stops that animal's lane, since the pump is every lane's. The dose stays charged (§5.5), its `charged` row marked `pump_raised: true` so a reconciliation can tell it from water given, and the trial keeps the outcome its reward was for.
@@ -281,7 +291,8 @@ How it is built (the plan's Task 16, `kiosk._Faults`):
 **Folders.** One kiosk session folder, `<session_id>/`, holds:
 - **`kiosk/`:** the shared files.
   - `words.jsonl` and `clock.jsonl`;
-  - `session.jsonl`, the session log: identity changes, unknown faces with their frame files, swaps, faults and pauses, lanes opened, paused and stopped (a `lane_stopped` row a fault wrote carries `fault: true`), assignment edits, restarts and their acknowledgements (`restart_acknowledged`, naming who and the restart it covers; the plan's Task 19), and lab-day boundaries.
+  - `session.jsonl`, the session log: identity changes, unknown faces with their frame files, swaps, faults and pauses, what each of the scale's files gained (`scale` rows), lanes opened, paused and stopped (a `lane_stopped` row a fault wrote carries `fault: true`), assignment edits, restarts and their acknowledgements (`restart_acknowledged`, naming who and the restart it covers; the plan's Task 19), and lab-day boundaries.
+  - on a kiosk that runs on the USB bridge (the plan's Task 21), `bridge.jsonl`, its own log: what the board said of itself, each of its sessions' opens and closes with `mono`, its `CLOCK_MONOTONIC` send instant, beside its anchored `at`, each fault and recovery, and each word or answer that went missing; and `scale-YYYY-MM-DD.jsonl`, the scale's raw samples, one file per lab day, each line a stretch of one run with no index missing. Grams are not computed, since no scale calibration is in the snapshot (XC-693).
 - **`<animal>/xcon/`:** one folder per animal that worked or drank, shaped like an ordinary one-animal record:
   - `config.json`, with that animal as `subject` and its assignment as it stood;
   - `trials.jsonl`;

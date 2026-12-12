@@ -44,10 +44,9 @@ from wl_xcon.welfare import OUT_OF_CAGE, Deployment, Welfare
 
 from _rig import DIRECT
 
-#: What `wlx taskd --kiosk` waits for since the kiosk plan's Task 7, which built the kiosk session:
-#: its lanes, its camera and its bridge.
-WAITS = ("the kiosk's lanes and trials, plan Tasks 8 to 12, its camera (wl-touchtrain's interface "
-         "note, identity-sample format (its spec §14)) and its bridge, plan Task 21")
+#: What `wlx taskd --kiosk` waits for since the kiosk plan's Task 21, which built its bridge: its
+#: camera.
+WAITS = "its camera (wl-touchtrain's interface note, identity-sample format (its spec §14))"
 
 
 # --- what the cage writes ------------------------------------------------------------------------
@@ -321,7 +320,7 @@ def test_the_camera_and_the_panel_stop_and_start_as_scripted(tmp_path):
 
 
 def test_wlx_taskd_kiosk_refuses_naming_what_it_waits_for(tmp_path):
-    """`wlx taskd --kiosk` exists and refuses, naming the plan's task it waits for, before its rig
+    """`wlx taskd --kiosk` exists and refuses, naming the camera it waits for, before its rig
     is loaded (the rig given here fails if it is), its link bound or a folder made."""
     rig = tmp_path / "rig.py"
     rig.write_text("raise AssertionError('the rig was loaded')\n", encoding="utf-8")

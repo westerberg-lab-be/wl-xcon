@@ -693,7 +693,7 @@ def out_of_cage(session) -> PreflightItem:
     )
 
 
-def unmeasured(pump: object, demo: bool = False) -> list[PreflightItem]:
+def unmeasured(pump: object, demo: bool = False, calibration=None) -> list[PreflightItem]:
     """The two items spec §6.2 names as **unknown until measured**. Each says what it
     waits for, so the next reader can find it rather than believe it (CLAUDE.md).
 
@@ -704,6 +704,12 @@ def unmeasured(pump: object, demo: bool = False) -> list[PreflightItem]:
     a real driver exists, and until it is, the code refuses rather than trusting that
     someone remembers.
 
+    **Revisited for the first real driver, the kiosk's USB bridge** (the kiosk plan's Task 21, its
+    code waiting for the PI's welfare approval): a driver's item **passes with `calibration`, the
+    measured record the session converts its doses with** (`kiosk.DoseCalibration`, the kiosk's own
+    snapshot), and says it; without one it fails as before, and nobody can acknowledge it. A kiosk
+    with no record opens no lane at all (`Kiosk.calibrate`).
+
     **In a demo** (`demo`; demo mode §3.7) the eye tracker's item says the session's gaze is
     the mouse on its demo page, still an unknown to acknowledge: nothing reports a tracker's
     health, and whoever starts the run reads, and acknowledges, that the eye is a hand."""
@@ -713,8 +719,16 @@ def unmeasured(pump: object, demo: bool = False) -> list[PreflightItem]:
             UNKNOWN,
             "no pump calibration has been measured (V10), so no milliliter is known to "
             "be what the valve gives; this rig's pump is the simulator. Acknowledgeable "
-            "only because no real pump driver exists yet -- when one is written, S9a §10 "
-            "says this rule must be revisited before it ships",
+            "only because no water is behind it: a real pump's driver passes on its measured "
+            "calibration and on nothing else (S9a §10)",
+        )
+    elif calibration is not None:
+        pump_item = PreflightItem(
+            PUMP_CALIBRATION,
+            PASS,
+            f"a dose is {calibration.ml_per_dose * 1000:.3g} µL by weight, measured on "
+            f"{calibration.measured_on} by {calibration.measured_by} with {calibration.fluid} "
+            f"and tube batch {calibration.tube_batch}",
         )
     else:
         pump_item = PreflightItem(

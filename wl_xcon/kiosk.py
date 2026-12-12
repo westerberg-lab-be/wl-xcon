@@ -49,7 +49,7 @@ be read** (`assignment.Torn`) is warned by name and the lane starts from the ass
 stands: the controller's ruling, warnings over refusals, the animal still works. **A kiosk reward is
 a whole number of doses** (the PI's item 12): a lane's bounds holding a reward ceiling in mL, or a
 fraction of a dose, refuse the lane; its mL, from the pump's calibration record in the session
-snapshot, is not shown here, since no calibration record exists yet (the plan's Task 21).
+snapshot (`calibrate`), is shown on the kiosk's page, not here.
 
 **An animal refused a lane** gets no trials, a `lane_refused` row and **one warning by name** for
 each reason it is refused (Review Focus 5: once a session, not once per arrival), and its arrivals
@@ -150,6 +150,7 @@ from pathlib import Path
 from typing import Any
 
 from wl_xcon import assignment as _assignment
+from wl_xcon import bridge as _bridge
 from wl_xcon import codelog, hostclock
 from wl_xcon import identity as _identity
 from wl_xcon import link as _link
@@ -209,12 +210,14 @@ KIOSK = System("kiosk")
 #: **What pauses the whole kiosk** (the design §5.6; the plan's Task 16 and Call 11), each read at
 #: every boundary and in every frame of a trial, in this order (`_Faults`): identity refusing to
 #: answer at all (`identity.Absent`, a stream gone), the camera stopped (`alive()` false), the touch
-#: panel stopped, a pump fault, and the reservoir reading empty. Each is named in its `fault` and
-#: `fault_cleared` rows by its own system actor (`PAUSED_BY`). The bridge joins them with the plan's
-#: Task 21. **An animal's own record that cannot be written is no pause** (the PI, 2026-12-09: "Warn
-#: loudly, keep going", "Keep going, rebuild later"): its rows name the animal and the file instead.
+#: panel stopped, a pump fault, the reservoir reading empty, and the USB bridge at fault
+#: (`bridge.Port.fault`; the plan's Task 21). Each is named in its `fault` and `fault_cleared` rows by
+#: its own system actor (`PAUSED_BY`). **An animal's own record that cannot be written is no pause**
+#: (the PI, 2026-12-09: "Warn loudly, keep going", "Keep going, rebuild later"): its rows name the
+#: animal and the file instead.
 IDENTITY, CAMERA, TOUCH, PUMP, RESERVOIR = "identity", "camera", "touch", "pump", "reservoir"
-FAULT_SOURCES = (IDENTITY, CAMERA, TOUCH, PUMP, RESERVOIR)
+BRIDGE = "bridge"
+FAULT_SOURCES = (IDENTITY, CAMERA, TOUCH, PUMP, RESERVOIR, BRIDGE)
 #: Each pause's actor (the plan's Call 11), built once.
 PAUSED_BY = {source: System(source) for source in FAULT_SOURCES}
 #: **How much of a fault's cause its sentence quotes**, in characters: the sentence's own words
@@ -224,10 +227,14 @@ CAUSE_LIMIT = 160
 #: What stopped, as a pause's sentence starts (`_paused_sentence`), and what it waits for.
 _STOPPED = {IDENTITY: "Identity stopped answering", CAMERA: "The camera stopped",
             TOUCH: "The touch panel stopped", PUMP: "The pump failed",
-            RESERVOIR: "The reservoir reads empty"}
+            RESERVOIR: "The reservoir reads empty", BRIDGE: "The USB bridge failed"}
 _UNTIL = {IDENTITY: "identity answers again", CAMERA: "the camera answers again",
           TOUCH: "the touch panel answers again", PUMP: "the pump reads clear",
-          RESERVOIR: "the reservoir reads above empty"}
+          RESERVOIR: "the reservoir reads above empty", BRIDGE: "the USB bridge answers again"}
+#: **The USB bridge's own log**, in `<sid>/kiosk/` (the plan's Task 21): what it said of itself, each
+#: of its sessions' opens and closes with its monotonic send instant, each fault and recovery, and
+#: each word or answer that went missing (`bridge.Port.notes`).
+BRIDGE_LOG = "bridge.jsonl"
 
 
 #: **A kiosk reward's unit** (the PI, 2026-12-06, item 12): a whole number of doses, each the
@@ -422,7 +429,8 @@ class Settings:
     the walk-away grace, `grace_s` seconds, at least 0; the unknown-face frames kept, at most
     `frames` and `frame_bytes` in a session, whole numbers from 0; and the bridge's heartbeat,
     `heartbeat_s`, and its timeout, `heartbeat_timeout_s`, above 0 and the timeout not below the
-    heartbeat (wl-touchtrain's proposal, §5.4a). And the doses a manual reward's press gives,
+    heartbeat nor past the 1 s after which the bridge turns its dose line off (wl-touchtrain's
+    interface note, §4; §5.4a). And the doses a manual reward's press gives,
     `manual_doses`, a whole number from 1: **three to start, the PI's number** (2026-12-06), not an
     engineering default. And **how wide a finger is on the panel**, `finger_mm`, above 0, which a
     lane's pre-flight warns a held dot no wider than (`preflight.finger`; the PI, 2026-12-07, the
@@ -460,9 +468,11 @@ class Settings:
             value = getattr(self, name)
             if not _number(value) or value <= 0.0:
                 raise ValueError(f"a kiosk's {name} is seconds above 0, and {value!r} is not")
-        if self.heartbeat_timeout_s < self.heartbeat_s:
+        if not self.heartbeat_s < self.heartbeat_timeout_s <= _bridge.HEARTBEAT_TIMEOUT_S:
             raise ValueError(f"a kiosk's heartbeat_timeout_s ({self.heartbeat_timeout_s!r}) is "
-                             f"not below its heartbeat_s ({self.heartbeat_s!r})")
+                             f"above its heartbeat_s ({self.heartbeat_s!r}) and at most the "
+                             f"{_bridge.HEARTBEAT_TIMEOUT_S:g} s after which the bridge turns its "
+                             f"dose line off")
         if not _whole(self.manual_doses) or self.manual_doses < 1:
             raise ValueError(f"a kiosk's manual_doses is a whole number of doses from 1, and "
                              f"{self.manual_doses!r} is not one")
@@ -832,6 +842,7 @@ class _Charged:
         # (`last_delivery_wall_at`), so its row's lab day is the ledger's whatever the pump took
         # (the plan's Task 15; Call 7: a dose belongs to the day it was charged).
         dose = kiosk._issued_doses
+        kiosk._given.append(dose)
         held = kiosk.lanes[binding.animal].session.welfare
         kiosk._charges.keep(dose, binding, held.bounds.ceilings[ref].value, ml,
                             held.last_delivery_wall_at, kiosk._owed.get(dose, _NO_OWED)[1])
@@ -946,21 +957,25 @@ class _Faults:
       gone -- latched while either does (the Task 16 review, I1);
     - **the camera**: `identity.alive()` false (a stopped camera holds its last reading);
     - **the touch panel**: its `alive()` false or raising;
-    - **the pump**: **a pump that raised giving a dose** (`pump_raised`, kept by `_Charged.reward` and
-      `Kiosk.manual_reward`), and then (the PI, 2026-12-10, asked in the UI: "Retry after a set
-      time"): a pump with a `fault()` reading -- a reading, or `None` when clear; the bridge's, from
-      its witness line (the plan's Task 21) -- is faulted while that reading says so; **a pump with
-      none cannot say it is clear, so its pause is latched** until the console's wait
-      (`Settings.pump_retry_s`, ten minutes to start) is over (`Kiosk._pump_retry_at`), when trials
-      resume and the next dose tests it: one dose the pump failed, charged and recorded, for each
-      wait, never a burst;
+    - **the pump**: **a pump that raised giving a dose** (`pump_raised`, kept by `_Charged.reward`,
+      `Kiosk.manual_reward` and `Kiosk._settle`) **is latched until the console's wait is over**
+      (`Settings.pump_retry_s`, ten minutes to start; `Kiosk._pump_retry_at`), when trials resume and
+      the next dose tests it: one dose the pump failed, charged and recorded, for each wait, never a
+      burst (the PI, 2026-12-10, asked in the UI: "Retry after a set time"), **whether or not the
+      pump has a reading that says it is clear** (the PI, 2026-12-12: "Always wait the set time"). And
+      a pump with a `fault()` reading -- a reading, or `None` when clear; the bridge's, from its
+      witness line -- is faulted while that says so, wait or no wait;
     - **the reservoir**: `Kiosk.reservoir.empty()` true or raising, for a kiosk given a reading of it
-      (`service.Service`'s `reservoir`); none is read until one is.
+      (`service.Service`'s `reservoir`); none is read until one is;
+    - **the USB bridge**: `Kiosk.bridge.fault()` saying why (`bridge.Port`; the plan's Task 21), for a
+      kiosk that runs on one: a frame it refused or never answered, a dose among them, a write its
+      port did not take, its port gone, or its heartbeats lost.
 
     **Each source's reading is called in every frame of a trial** (the Task 16 review, M7): a pump's
-    `fault()`, a reservoir's `empty()`, and identity's and the panel's `alive()` must answer from
-    state already held -- no I/O, no wait, nothing built -- as `identity.Identity` and the panel's
-    readers do; the bridge's (the plan's Task 21) and the reservoir's reader (XC-389) are held to it.
+    `fault()`, a reservoir's `empty()`, the bridge's `fault()`, and identity's and the panel's
+    `alive()` must answer from state already held -- no I/O, no wait, nothing built -- as
+    `identity.Identity`, the panel's readers and the bridge's port do; the reservoir's reader (XC-389)
+    is held to it.
 
     **Hot path**: a clear read calls each source's method and builds nothing; a faulted one keeps a
     reference to what the source said or raised, for the boundary -- an exception with its traceback
@@ -1016,19 +1031,28 @@ class _Faults:
             if raised is not None:
                 causes[3] = raised
                 return True
-            if not self.reads_pump:
-                # **Latched until the console's wait is over** (the PI, 2026-12-10: "Retry after a
-                # set time"): a pump with no reading cannot say it is clear.
-                retry = kiosk._pump_retry_at
-                return retry is not None and kiosk.wall() < retry
-            try:
-                reading = kiosk.pump.fault()
-            except Exception as refused:  # noqa: BLE001 -- the pump's fault
-                causes[3] = refused.with_traceback(None)
-                return True
-            if reading is None:
+            if self.reads_pump:
+                try:
+                    reading = kiosk.pump.fault()
+                except Exception as refused:  # noqa: BLE001 -- the pump's fault
+                    causes[3] = refused.with_traceback(None)
+                    return True
+                if reading is not None:
+                    causes[3] = reading
+                    return True
+            # **Latched until the console's wait is over** (the PI, 2026-12-10: "Retry after a set
+            # time"), a pump that reads clear included (the PI, 2026-12-12: "Always wait the set
+            # time").
+            retry = kiosk._pump_retry_at
+            return retry is not None and kiosk.wall() < retry
+        if index == 5:
+            port = kiosk.bridge
+            if port is None:
                 return False
-            causes[3] = reading
+            why = port.fault()
+            if why is None:
+                return False
+            causes[5] = why
             return True
         reservoir = kiosk.reservoir
         if reservoir is None:
@@ -1371,10 +1395,21 @@ class Kiosk:
         #: kiosk), an object whose `empty()` says so, given by the service after the kiosk is built
         #: (`service.Service`'s `reservoir`), or `None`: none is read until one is (XC-389).
         self.reservoir = None
+        #: **The USB bridge the kiosk strobes and doses through** (`bridge.Port`; the plan's Task 21),
+        #: given by the service after the kiosk is built (`bridged`), or `None` on the simulators;
+        #: its scale's log, its own log's rows not yet written, and whether a failed write of either
+        #: has been said.
+        self.bridge = None
+        self._scale: _bridge.ScaleLog | None = None
+        self._bridge_owed: list[dict] = []
+        self._bridge_unwritten = False
+        #: **The doses handed to the pump since the last `_settle`**, in order, so a pump that says
+        #: later what became of each (`bridge.Pump.settle`) is heard.
+        self._given: list[int] = []
         #: **What pauses the kiosk, read** (`_Faults`; the plan's Task 16), and **each pause open**,
         #: by source, its sentence, in the order they began: no new trial starts while any is.
-        #: **When a pump with no reading may be tried again** (`Settings.pump_retry_s`; the PI,
-        #: 2026-12-10), a wall instant, or `None` while no such pause holds.
+        #: **When a pump that raised may be tried again** (`Settings.pump_retry_s`; the PI,
+        #: 2026-12-10 and 2026-12-12), a wall instant, or `None` while no such pause holds.
         self._pump_retry_at: float | None = None
         #: Each open pause's entry in `_faults`, by source, given its end when it clears (the gap
         #: rows' faults, the Task 16 review's M5).
@@ -1658,7 +1693,7 @@ class Kiosk:
         if bounds.subject != animal:
             raise _NoLane(f"{bounds_path} holds {bounds.subject!r}'s bounded config, and this "
                           f"folder is {animal!r}'s; ceilings belong to an animal")
-        rewards = _doses(bounds, bounds_path)
+        rewards = _doses(bounds, bounds_path, getattr(self.pump, "most", None))
         resumed = self._resumed.get(animal)
         # The lines of its record read past, by file (`_said_passed`), none until one is.
         passed: dict = {}
@@ -2134,6 +2169,8 @@ class Kiosk:
         self._catch_up()
         # The words sent since the last boundary, and a clock pair when one is due (`_lab_time`).
         self._lab_time()
+        # The bridge's log and the scale's samples since then (`_flush_bridge`).
+        self._flush_bridge()
         # The first boundary past local midnight says the lab day turned (`_lab_day_boundary`).
         self._lab_day_boundary()
         self.display.idle()
@@ -2188,7 +2225,7 @@ class Kiosk:
         self._flush_doses()
         # **No new trial while the kiosk is paused** (the plan's Task 16): `turn` takes none.
         binding = bind(reading, self)
-        if binding is not None:
+        if binding is not None and self._room(binding.animal):
             self.turn(binding.animal, binding)
         # A boundary that raised nothing: the next fault is a new one (`fault`; XC-688).
         self._fault_said = None
@@ -2206,7 +2243,20 @@ class Kiosk:
             reading = self.identity.latest()
         except Exception:  # noqa: BLE001 -- identity's fault, said at the next boundary
             return False
-        return bind(reading, self) is not None
+        binding = bind(reading, self)
+        return binding is not None and self._room(binding.animal)
+
+    def _room(self, animal: str) -> bool:
+        """**Whether the pump's queue has room for `animal`'s next reward** (`bridge.Pump.room`;
+        wl-touchtrain's note §4: wl-juicer's queue holds 15 doses, drops what is past them, and only
+        wl-xcon's pacing keeps it from filling). With none, no trial starts at this boundary, so a
+        dose is never earned that the pump would drop. A pump that says nothing of its room has it."""
+        room = getattr(self.pump, "room", None)
+        if room is None:
+            return True
+        ceilings = self.lanes[animal].session.welfare.bounds.ceilings.values()
+        return max((ceiling.value for ceiling in ceilings if ceiling.unit == DOSES),
+                   default=0) <= room()
 
     def _sense(self) -> None:
         """**What pauses the kiosk, read at a boundary** (the plan's Task 16; the design §5.6): each
@@ -2224,11 +2274,22 @@ class Kiosk:
         its failures do."""
         faults = self._faulting
         raised, faults.pump_raised = faults.pump_raised, None
-        if raised is not None and not faults.reads_pump:
-            # **A pump that failed a dose and cannot say when it is clear is latched** for the
-            # console's wait (the PI, 2026-12-10: "Retry after a set time").
-            self._pump_retry_at = self.wall() + self.settings.pump_retry_s
         paused = self._paused
+        if raised is not None:
+            # **A pump that failed a dose is latched for the console's wait** (the PI, 2026-12-10:
+            # "Retry after a set time"), **a pump that says it is clear included** (the PI,
+            # 2026-12-12: "Always wait the set time").
+            begun = self._pump_retry_at is not None
+            at = self.wall()
+            self._pump_retry_at = at + self.settings.pump_retry_s
+            if PUMP in paused and not begun:
+                # A pause its reading opened, now with a wait that a restart must find: a press
+                # given while the pump read faulted raised.
+                self._rows_owed.append(("fault", at, {
+                    "by": _actor_map(PAUSED_BY[PUMP]), "source": PUMP, "pauses": True,
+                    "retry_at": self._pump_retry_at, "why": _paused_sentence(
+                        PUMP, raised, self.session_id, self._until(PUMP), at, self._pump_retry_at,
+                        self.settings.pump_retry_s)}))
         index = 0
         for source in FAULT_SOURCES:
             now = faults.check(index)
@@ -2241,8 +2302,7 @@ class Kiosk:
             index += 1
             if (now or seen) and source not in paused:
                 at = self.wall()
-                retry_at = (self._pump_retry_at if source == PUMP
-                            and not self._faulting.reads_pump else None)
+                retry_at = self._pump_retry_at if source == PUMP else None
                 sentence = _paused_sentence(source, cause, self.session_id, self._until(source),
                                             at, retry_at, self.settings.pump_retry_s)
                 paused[source] = sentence
@@ -2274,8 +2334,9 @@ class Kiosk:
         self._flush_numbered()
 
     def _until(self, source: str) -> str:
-        """What a pause of `source` waits for, in words: a pump that cannot say it is clear waits for
-        the console's retry wait (the PI, 2026-12-10), never for a reading it does not have."""
+        """What a pause of `source` waits for, in words: a pump that raised waits for the console's
+        retry wait (the PI, 2026-12-10 and 2026-12-12), and one that cannot say it is clear never for
+        a reading it does not have."""
         if source == PUMP and not self._faulting.reads_pump:
             return (f"its pump retry wait of {_wait(self.settings.pump_retry_s)} is over (the "
                     f"pump cannot say it is clear, so the next reward tests it)")
@@ -2586,6 +2647,8 @@ class Kiosk:
             # its frames. A write that fails keeps them for the next boundary; it is said unless the
             # trial's own fault is already on its way, which it would hide.
             try:
+                # What the pump says became of the trial's doses, before their rows are written.
+                self._settle()
                 self._charges.flush(self)
                 self._flush_numbered()
                 self._flush_doses()
@@ -2595,8 +2658,10 @@ class Kiosk:
                 if not faulted:
                     raise
             finally:
-                # Its words, and a clock pair when due, at its end (`_lab_time`): never raises.
+                # Its words, and a clock pair when due, at its end (`_lab_time`); and the bridge's
+                # log and scale (`_flush_bridge`): neither raises.
                 self._lab_time()
+                self._flush_bridge()
         return True
 
     def charge(self, binding: Binding | None, ref: str) -> float:
@@ -2690,6 +2755,12 @@ class Kiosk:
         if code is None:
             raise ManualRefused("this session's allocation has no MANUAL_REWARD event code, so "
                                 "the recording could not show the reward; no reward was given")
+        # A pump that can say beforehand why it cannot give them now (`bridge.Pump.ready`: the bridge
+        # at fault, or its queue still full) is asked before anything is charged.
+        ready = getattr(self.pump, "ready", None)
+        unready = None if ready is None else ready(doses)
+        if unready is not None:
+            raise ManualRefused(f"{unready}; no reward was given")
         self._issued_doses += 1
         dose = self._issued_doses
         at = self.wall()
@@ -2698,6 +2769,10 @@ class Kiosk:
         drinker = self._owed.get(dose, _NO_OWED)[1]
         try:
             ml = self.ledger.give(dose, doses, calibration.ml_per_dose, at, self.pump, cap=cap)
+            self._given.append(dose)
+            for _, undelivered in self._settled():
+                # Given to the pump, which did not take it: a raise, as one it refuses at once is.
+                raise undelivered
         except BaseException as failed:
             # **A dose the ledger charged is kept whatever the pump did** (the Task 15 review, I1):
             # `Ledger.give` charges before the pump runs, so a pump that raises leaves the dose
@@ -2745,6 +2820,84 @@ class Kiosk:
                        f"{ml:g} mL) while the reservoir reads empty: the animal may have got less "
                        f"than that; refill the reservoir")
         return ml
+
+    def _settled(self) -> list[tuple[int, Exception]]:
+        """**The doses given to the pump since the last call that it did not take**, each with why:
+        none from a pump that raises at once or not at all; from one that answers later
+        (`bridge.Pump.settle`), each dose it refused, or never said it took. A boundary's, since it
+        waits for the answers."""
+        given, self._given = self._given, []
+        settle = getattr(self.pump, "settle", None)
+        if settle is None or not given:
+            return []
+        said = settle()
+        return [(dose, _bridge.Failed(said[index] if index < len(said)
+                                      else "the bridge did not say it took a dose"))
+                for index, dose in enumerate(given)
+                if index >= len(said) or said[index] is not None]
+
+    def _settle(self) -> None:
+        """**The trial's doses the pump did not take, marked as a pump that raised** (the plan's Task
+        21), at the trial's end, before their `charged` rows are written: charged and earned, never
+        counted as received water (the PI, 2026-12-11: "Don't count it"; WEL-30), and the kiosk
+        paused for the console's wait, exactly as when the pump raises in the frame
+        (`_Charged.reward`)."""
+        for dose, failed in self._settled():
+            self._undelivered.add(dose)
+            self.ledger.pump_raised(dose)
+            self._faulting.pump_raised = failed
+
+    def bridged(self, port: "_bridge.Port") -> None:
+        """**The kiosk runs on the USB bridge** (`bridge.Port`; the plan's Task 21), given by its
+        service once the kiosk is open, or resumed, and its calibration read: the pump told what a
+        dose is from the session's own snapshot, the heartbeat paced by the kiosk's settings, and the
+        bridge's session opened, which arms its dose line. A bridge that cannot is a fault, said at
+        the first boundary (`_sense`). A held kiosk gives no reward, so it arms nothing."""
+        self.bridge = port
+        port.paced(self.settings.heartbeat_s, self.settings.heartbeat_timeout_s)
+        self._scale = _bridge.ScaleLog(self.directory, port, self.wall, lab_day)
+        calibration = self.calibration
+        if self.held is not None or calibration is None:
+            return
+        self.pump.calibrated(calibration.ml_per_dose, calibration.revolutions_per_dose)
+        port.session(True)
+
+    def _unbridged(self) -> None:
+        """**The bridge's session closed** with the kiosk's (`end`, `stopped`), before the sync box's
+        (the note §5), once every pulse it has taken is sent; then the last of its log and scale."""
+        port = self.bridge
+        if port is None:
+            return
+        port.session(False)
+        self._flush_bridge(final=True)
+
+    def _flush_bridge(self, final: bool = False) -> None:
+        """**The bridge's log and its scale's samples, written** at a boundary, never in a trial's
+        frames (`BRIDGE_LOG`; `bridge.ScaleLog`, one file per lab day), each stretch of samples said
+        in a `scale` row of the session log. **A failed write never stops the kiosk**: the rows are
+        kept for the next boundary, the samples while there is room for them, and it is said once on
+        the console until a write succeeds again."""
+        port = self.bridge
+        if port is None:
+            return
+        try:
+            if not self._bridge_owed:
+                self._bridge_owed = port.notes()
+            if self._bridge_owed:
+                codelog.append_lines(self.directory / BRIDGE_LOG, "".join(
+                    json.dumps({**row, "at_local": _local(row["at"])}, sort_keys=True) + "\n"
+                    for row in self._bridge_owed))
+                self._bridge_owed = []
+            for row in self._scale.flush(final):
+                self._rows_owed.append(("scale", self.wall(), row))
+        except OSError as failed:
+            if not self._bridge_unwritten:
+                self._bridge_unwritten = True
+                self._warn(f"kiosk session {self.session_id}'s bridge log or scale samples could not "
+                           f"be written ({_cause(failed)}); they are kept and written at the next "
+                           f"boundary that can, and the kiosk goes on")
+            return
+        self._bridge_unwritten = False
 
     def _asserted(self) -> tuple | None:
         """**The drinker a staff assertion names now** (item 10; the Task 1 carry: bound when the
@@ -3250,6 +3403,8 @@ class Kiosk:
             self._charges.flush(self)
         except OSError as error:
             unwritten = unwritten or error
+        # The USB bridge's dose line turned off, and its last rows kept (`_unbridged`).
+        self._unbridged()
         try:
             self._flush_numbered()
             # Each lane file given what it owes, if it takes it now; the rest is rebuilt from the
@@ -3623,6 +3778,8 @@ class Kiosk:
                 unwritten = unwritten or error
         if unwritten is not None:
             raise unwritten
+        # The USB bridge's session closed before the sync box's, its last rows kept (`_unbridged`).
+        self._unbridged()
         # **The rows the close's end rows left carried, then each lane file given what it owes**
         # (`_catch_up`; the plan's Task 15b), the last try before the close.
         self._flush_numbered()
@@ -3851,14 +4008,18 @@ class Kiosk:
                              since=self.log.memory.seen_since, image=image, enrolling=enrolling)
 
     def _devices(self) -> tuple:
-        """The kiosk's devices, each as `_sense` last read it: faulted while its pause is open."""
+        """The kiosk's devices, each as `_sense` last read it: faulted while its pause is open. The
+        USB bridge's is a row only of a kiosk that runs on one."""
         paused = self._paused
         rows = []
         for source, name, fine in ((CAMERA, "camera", "taking frames"),
                                    (IDENTITY, "identity", "answering"),
                                    (TOUCH, "touch panel", "alive"),
                                    (PUMP, "pump", "ready"),
-                                   (RESERVOIR, "reservoir", "not empty")):
+                                   (RESERVOIR, "reservoir", "not empty"),
+                                   (BRIDGE, "USB bridge", "answering")):
+            if source == BRIDGE and self.bridge is None:
+                continue
             if source in paused:
                 why = ""
                 if source == PUMP and self._pump_retry_at is not None:
@@ -4344,8 +4505,8 @@ def _paused_sentence(source: str, cause: object, session_id: str, until: str, at
     as the approved mock-up has it): **what stopped, when, and why first** -- the source, the clock
     time, and what it said, cut to `CAUSE_LIMIT`, no class name -- then what the pause does and
     until when, then that it resumes by itself; so the whole is within `link.NOTE_LIMIT` and never
-    cut. **A pump that cannot say it is clear** waits for the console's retry wait, `retry_at`, and
-    its next reward tests it (the PI, 2026-12-10)."""
+    cut. **A pump that failed a dose** waits for the console's retry wait, `retry_at`, and its next
+    reward tests it (the PI, 2026-12-10 and 2026-12-12)."""
     if cause is None:
         why = ""
     else:
@@ -4439,11 +4600,11 @@ def _whole_doses(value: object) -> bool:
     return _number(value) and float(value).is_integer()
 
 
-def _doses(bounds, bounds_path: Path) -> dict:
+def _doses(bounds, bounds_path: Path, most: int | None = None) -> dict:
     """**A kiosk reward is a whole number of doses** (the PI, 2026-12-06, item 12): each reward
     ceiling of a lane's bounds, by name, `{"doses": value, "maximum": maximum}`; `_NoLane` for
-    one in mL, a value or a maximum that is not a whole number of doses, or a value past its
-    maximum."""
+    one in mL, a value or a maximum that is not a whole number of doses, a value past its maximum,
+    or a maximum past `most`, the doses the kiosk's pump takes at once (`bridge.Pump.most`)."""
     rewards = {}
     for name, ceiling in bounds.ceilings.items():
         if ceiling.unit == MILLILITERS:
@@ -4460,6 +4621,9 @@ def _doses(bounds, bounds_path: Path) -> dict:
             # charge refuses it too (`welfare.Welfare.deliver_doses`), where the dose is.
             raise _NoLane(f"{bounds_path}'s {name!r} is {ceiling.value!r} doses, past its own "
                           f"maximum of {ceiling.maximum!r}")
+        if most is not None and ceiling.maximum > most:
+            raise _NoLane(f"{bounds_path}'s {name!r} allows {int(ceiling.maximum)} doses in one "
+                          f"reward, and the kiosk's pump takes at most {most} at once")
         rewards[name] = {"doses": int(ceiling.value), "maximum": int(ceiling.maximum)}
     return rewards
 

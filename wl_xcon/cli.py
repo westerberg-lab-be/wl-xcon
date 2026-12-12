@@ -2047,8 +2047,20 @@ def main(argv: list[str] | None = None) -> int:
     service_parser.add_argument(
         "--kiosk", action="store_true",
         help="serve a kiosk: one home-cage session in which several face-identified animals each "
-        "run their own task (the kiosk design, 2026-12-06). Not built yet: its session is, but not "
-        "its lanes, camera or bridge, so it is refused, naming them, before anything is loaded",
+        "run their own task (the kiosk design, 2026-12-06), on the USB bridge --bridge names. Not "
+        "built yet: its camera is not, so it is refused, naming it, before anything is loaded, once "
+        "its bridge has answered",
+    )
+    service_parser.add_argument(
+        "--bridge", type=Path, default=None, metavar="PATH",
+        help="the kiosk's USB bridge, which strobes its events and gives its water: its device node, "
+        "/dev/wl-touchtrain-bridge by wl-touchtrain's udev rule. Refused when no device answers "
+        "there or it speaks a protocol version wl-xcon does not know. Beside --kiosk alone",
+    )
+    service_parser.add_argument(
+        "--bridge-answer-timeout", type=float, default=None, metavar="S",
+        help="seconds the bridge may take to answer anything sent to it before the kiosk pauses on a "
+        "fault (default 0.1, unmeasured; the bridge's own promise is 0.02)",
     )
     service_parser.add_argument(
         "--demo-kiosk", nargs="+", default=None, metavar="ANIMAL",

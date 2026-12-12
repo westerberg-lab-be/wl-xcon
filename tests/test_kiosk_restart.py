@@ -1093,8 +1093,9 @@ def test_a_manual_press_whose_pump_jams_is_contained_and_refused(tmp_path):
     (fault,) = [row for row in _rows(cage, "fault")
                 if "the pump stalled" in row["why"] and "source" not in row]
     assert "manual reward" in fault["why"]
-    # And it is a pump fault, as a trial's is (the Task 16 review; the PI, 2026-12-10): this pump
-    # has a reading, which says it is clear, so the pause opens and clears at the next boundary.
+    # And it is a pump fault, as a trial's is (the Task 16 review; the PI, 2026-12-10): the kiosk
+    # pauses for the console's wait, though this pump's reading says it is clear (the PI, 2026-12-12:
+    # "Always wait the set time"), and then goes on.
     assert [row["source"] for row in _rows(cage, "fault") if "source" in row] == ["pump"]
     assert [row.get("pump_raised") for row in _rows(cage, "charged")] == [True]
     (charged,) = _rows(cage, "charged")
@@ -1103,6 +1104,9 @@ def test_a_manual_press_whose_pump_jams_is_contained_and_refused(tmp_path):
     assert press["dose"] == 1 and press["by"] == actors.to_map(BY)
 
     cage.clock.advance(1.5)
+    _step(service)
+    assert service.kiosk.paused_for is not None and service.kiosk.lanes["ab01"].count == 0
+    cage.clock.advance(service.kiosk.settings.pump_retry_s)
     for _ in range(3):
         _step(service)
 

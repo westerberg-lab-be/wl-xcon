@@ -312,6 +312,9 @@ class _Apparatus:
         self.gone = identity.IdentityAbsent("gone")
         self.identity = self.pump = self.reservoir = self
         self.panel = _Panel(self)
+        self.bridge = _Bridge(self)
+        #: No pump has raised, so no wait holds.
+        self._pump_retry_at = None
 
     def alive(self) -> bool:
         if self.faulted == "identity":
@@ -326,6 +329,16 @@ class _Apparatus:
 
     def empty(self) -> bool:
         return self.faulted == "reservoir"
+
+
+class _Bridge:
+    """The USB bridge as its fault is read: a sentence already held (`bridge.Port.fault`)."""
+
+    def __init__(self, apparatus: _Apparatus) -> None:
+        self.apparatus = apparatus
+
+    def fault(self) -> str | None:
+        return "its port closed" if self.apparatus.faulted == "bridge" else None
 
 
 class _Panel:
@@ -492,6 +505,69 @@ def test_a_pump_that_fails_every_dose_costs_one_recorded_dose_per_wait(tmp_path)
     assert len(cleared) == 2 and all(row["why"].startswith(
         "The pump retry wait of 10 minutes is over, and the next reward tests the pump; kiosk "
         "session") for row in cleared)
+
+
+def test_a_pump_that_raised_waits_the_set_time_though_it_reads_clear(tmp_path):
+    """**The PI, 2026-12-12, asked in the UI: "Always wait the set time"** (WEL-28). The cage's pump
+    has a `fault()` reading. It raises at ab01's first dose and its reading says it is clear at once:
+    the kiosk stays paused for the whole console wait all the same, saying so, and then the next
+    dose tests the pump, which gives it."""
+    cage = _cage_with(tmp_path, None)
+    service = _kiosk(cage)
+    (lane,) = _lanes(service, cage, "ab01")
+    assert service.kiosk._faulting.reads_pump
+    deliver, asked = cage.pump.deliver, []
+
+    def once(ml: float) -> None:
+        asked.append(ml)
+        if len(asked) == 1:
+            raise _cage.PumpFault(_cage.PUMP_STALLED)
+        deliver(ml)
+
+    cage.pump.deliver = once
+    _jump(cage, 5.0)
+    _until_paused(service, cage, 20.0)
+    wait = service.kiosk.settings.pump_retry_s
+    (fault,) = _rows(cage, "fault")
+    assert fault["source"] == "pump" and fault["retry_at"] == pytest.approx(fault["at"] + wait)
+    assert "pump retry wait of 10 minutes is over" in fault["why"]
+    assert cage.pump.fault() is None
+
+    _jump(cage, cage.clock() + wait - 1.0)
+    started = len(_starts(lane))
+    for _ in range(20):
+        _step(service)
+    assert service.kiosk.paused_for == fault["why"]
+    assert len(asked) == 1 and len(_starts(lane)) == started
+
+    _jump(cage, cage.clock() + 1.0)
+    _passes_until(service, cage, cage.clock() + 3.0)
+    assert service.kiosk.paused_for is None and len(cage.pump.delivered) >= 1
+    assert len(_rows(cage, "fault")) == len(_rows(cage, "fault_cleared")) == 1
+
+
+def test_a_pump_that_raises_while_it_reads_faulted_waits_too_and_a_restart_keeps_the_wait(tmp_path):
+    """The pump's reading has paused the kiosk, with no wait, when a manual press finds it raising:
+    the wait begins then, and is in a row of its own, so a restart holds it."""
+    cage = _cage_with(tmp_path, "pump")
+    service = _kiosk(cage)
+    _lanes(service, cage, "ab01", "cd02")
+    _jump(cage, AT + 0.1)
+    _step(service)
+    assert service.kiosk.paused_for is not None and service.kiosk._pump_retry_at is None
+
+    _step(service, link.ManualReward(by=BY))
+    _step(service)
+    wait = service.kiosk.settings.pump_retry_s
+    first, second = _rows(cage, "fault")[0], _rows(cage, "fault")[-1]
+    assert "retry_at" not in first and second["source"] == "pump"
+    assert second["retry_at"] == pytest.approx(second["at"] + wait)
+    _jump(cage, AT + FOR + 1.0)
+    _step(service)
+    assert cage.pump.fault() is None and service.kiosk.paused_for is not None
+
+    again, _ = _restarted(cage, touches={"ab01": "target", "cd02": "target"})
+    assert again.kiosk._pump_retry_at == second["retry_at"]
 
 
 def test_a_pump_that_recovers_is_given_doses_again_after_the_wait(tmp_path):

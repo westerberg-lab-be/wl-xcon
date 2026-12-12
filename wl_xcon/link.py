@@ -1321,8 +1321,9 @@ class KioskEvent:
 
 @dataclass(frozen=True, slots=True)
 class DeviceRow:
-    """**One of the kiosk's devices** (camera, identity, touch panel, pump, reservoir): its state
-    (`DEVICE_STATES`), what it reads in a word or two, and why it faulted."""
+    """**One of the kiosk's devices** (camera, identity, touch panel, pump, reservoir, and the USB
+    bridge of a kiosk that runs on one): its state (`DEVICE_STATES`), what it reads in a word or two,
+    and why it faulted."""
 
     name: str
     state: str

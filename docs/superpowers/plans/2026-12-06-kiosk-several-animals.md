@@ -625,7 +625,11 @@ sent), `docs/design/architecture.md`, `docs/CHECKPOINT.md`.
 
 ### Task 21: The bridge, `dio`'s first hardware form (item 9; §5.4a)
 
-- [ ] **Step 0: the interface note exists** in `/Users/jakewesterberg/GitHub/wl-touchtrain/docs/` (its spec §14: the
+**Built 2026-12-12** against the note's revision 4 at wl-touchtrain's `7c3e530` (sha256 `51b70a00…735f`); **the PI's
+welfare approval of its code is pending, and the branch is not to merge before it**. What it became, where it differs
+from the text below, is in the design's §5.4a.
+
+- [x] **Step 0: the interface note exists** in `/Users/jakewesterberg/GitHub/wl-touchtrain/docs/` (its spec §14: the
   bridge protocol, kiosk GPIO map, identity-sample format, scale stream, clock-map method), versioned, and the PI has
   approved wl-touchtrain's spec. Record its path, commit and date in the ledger. **If not, stop here.**
 

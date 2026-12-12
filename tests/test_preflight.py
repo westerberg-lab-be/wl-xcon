@@ -12,7 +12,7 @@ import pytest
 from _rig import DIRECT, STEREOSCOPE
 import _sessions
 from _sessions import WALL, session
-from wl_xcon import preflight
+from wl_xcon import bridge, kiosk, preflight
 from wl_xcon.actor import Box
 from wl_xcon.check import PAST_LIMIT, parameters_used
 from wl_xcon.cli import _load_allocation, _load_task
@@ -486,6 +486,19 @@ def test_a_real_pump_makes_the_calibration_a_fail_not_an_acknowledgeable_unknown
     assert (items[0].name, items[0].result) == ("pump calibration", "fail")
     assert "V10" in items[0].said and "driver" in items[0].said
     assert items[1].result == "unknown"
+
+
+def test_a_real_pump_passes_on_its_sessions_measured_calibration_alone():
+    """S9a §10's rule revisited for the first real driver, the kiosk's USB bridge: the record is
+    said, and the simulator's item stays an unknown whatever record there is."""
+    record = kiosk.DoseCalibration(2, 46.7, "water", "T-12", "2027-01-10", "ann")
+    pump = bridge.Pump(None)
+    (item, eye) = preflight.unmeasured(pump, calibration=record)
+    assert (item.name, item.result) == ("pump calibration", "pass") and eye.result == "unknown"
+    assert item.said == ("a dose is 93.4 µL by weight, measured on 2027-01-10 by ann with water "
+                         "and tube batch T-12")
+    assert preflight.unmeasured(pump)[0].result == "fail"
+    assert preflight.unmeasured(Simulated(), calibration=record) == preflight.unmeasured(Simulated())
 
 
 def _checked(*results: str, mark: bool = True) -> Preflight:

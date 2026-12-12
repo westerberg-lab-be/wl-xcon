@@ -18,7 +18,8 @@ updating this page (CLAUDE.md).
 
 ## The goal, and the four day-one legs
 A real animal's session on a rig, its data read by wl-xpreproc, in January 2027 (hardware is bought at KU Leuven
-from then). **Hardware verified: none.** DIO out: `dio.py`'s protocol, `Simulated` and `Absent`. Gaze in: UDP
+from then). **Hardware verified: none.** DIO out: `dio.py`'s protocol, `Simulated` and `Absent`, and the
+kiosk's USB bridge, never run on a board. Gaze in: UDP
 ingest, replay, calibration and online saccades, no hardware. Frame on screen: built (build E), its 120 Hz proof on
 wh-dws0, to repeat on the PG32UCDM3 (XC-588). Reward out: to a simulated pump, the day's floor accounted. **The
 session number** comes from the sync box (wl-sync's `/session` routes; XC-460 built).
@@ -40,11 +41,13 @@ water** (the design above, approved 2026-12-06). Built, reviewed and unmerged; p
   reading `down`), and a kiosk page that cannot be built now gives `/health` its pause, hold, log and lanes live
   (`kiosk.Kiosk.kept_frame`). The wl-xtasks ask for `RESPONSE_TOUCH`'s code (XC-654) and the `RESPONSE_TOUCH`/`mono`
   note to wl-xpreproc go with them.
-- **Next: Task 21**, the USB bridge, `dio`'s first hardware form (welfare item 9). It waits on wl-touchtrain: Step 0
-  is their interface note, versioned and pinned by hash (revision 4 today, sha256 `51b70a00…735f`), and the PI's
-  approval of their design. Re-pin before building; their R73 (one "who drank it" answer per dose) is in their design
-  and not yet in the note. **Ask the PI when Task 21 is briefed**: whether a pump's retry wait arms on every raise,
-  a pump with a fault reading included.
+- **Task 21 is built and waits for its review and the PI** (2026-12-12): the USB bridge (`wl_xcon/bridge.py`), `dio`'s
+  first hardware form and the kiosk's pump, on wl-touchtrain's note revision 4 (sha256 `51b70a00…735f`), tested
+  against a stand-in held to the note's vectors; no board exists. **The PI's welfare approval of its dose path is
+  pending and nothing merges before it**: its seven `bridge.py` entries in `tests/welfare_manifest.json` say so in
+  words, but `tools/welfare_diff.py` reads only their form and won't stop on them. For the same review, unlisted:
+  `Kiosk._settle`, the pump's latch on every raise (the PI, 2026-12-12: "Always wait the set time"), and
+  `preflight.unmeasured`, whose pump item now passes a real pump on its session's calibration record (S9a §10).
 - **Then the final whole-branch review**, then the merge ask. **The merge-time welfare summary** names: `Service._open`
   (the pump retry wait and the manual doses, each approved), `_Charged.reward` (a pump fault pauses the kiosk; not
   listed), and `welfare.py`'s pump-raised change (the PI, 2026-12-11, "Don't count it"). Welfare-file wording left for
@@ -76,11 +79,12 @@ water** (the design above, approved 2026-12-06). Built, reviewed and unmerged; p
   record**: the session folder `xcon/` that wl-preproc reads (`record.py`).
 - **The kiosk** (this branch): `kiosk.py`, `identity.py`, `touch.py`, `assignment.py`, the kiosk page (`web.py`),
   `/health`'s kiosk readings and `GET /sessions` (`health.py`, `listing.py`, `wlx serve --kiosk-root`); a session
-  folder of `kiosk/` and one `<animal>/xcon/` per animal. Hardware forms of identity, the panel's mapping and the
-  bridge wait on wl-touchtrain (XC-681, Task 21).
+  folder of `kiosk/` and one `<animal>/xcon/` per animal. Its USB bridge is `bridge.py`
+  (`wlx taskd --kiosk --bridge PATH`, refused today for its camera). Identity's hardware form and the panel's mapping
+  wait on wl-touchtrain (XC-681).
 
 ## What is next
-1. **This branch**: Task 21 when wl-touchtrain's note and the PI allow it, the final review, the merge.
+1. **This branch**: Task 21's review, the PI's welfare approval of the bridge's dose path, the final review, the merge.
 2. **The merges on `main`**, each on the PI's yes by name after clean CI (`paradigms` among them).
 3. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
 

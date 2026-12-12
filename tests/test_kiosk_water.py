@@ -549,8 +549,9 @@ def test_a_trial_dose_the_pump_failed_on_keeps_its_charged_row(tmp_path):
     next boundary ab01 is seen drinking it and its `attributed` row carries the volume too. The
     day's commanded total, the session log and ab01's file agree with the ledger, and a restart
     resumes the kiosk rather than holding it. **The pump's raise pauses the kiosk, never stops
-    ab01's lane** (the plan's Task 16): a `fault` row by the pump at the trial's end, and, the pump
-    reading clear, a `fault_cleared` row with it; ab01's lane runs on."""
+    ab01's lane** (the plan's Task 16): a `fault` row by the pump at the trial's end, and, though the
+    pump reads clear, the kiosk paused for the console's wait (the PI, 2026-12-12: "Always wait the
+    set time"); ab01's lane goes on after it."""
     cage, service = _kiosk(tmp_path, {1: "ab01"})
     (lane,) = _lanes(service, cage, "ab01")
     _jam(cage)
@@ -558,9 +559,10 @@ def test_a_trial_dose_the_pump_failed_on_keeps_its_charged_row(tmp_path):
     _earn(service, "ab01")
     (fault,) = [row for row in _log(service, "fault") if row.get("source") == "pump"]
     assert fault["by"] == {"kind": "system", "name": "pump"} and "(the pump stalled)" in fault["why"]
-    assert [row["source"] for row in _log(service, "fault_cleared")] == ["pump"]
+    assert cage.pump.fault() is None and _log(service, "fault_cleared") == []
+    assert fault["retry_at"] == pytest.approx(fault["at"] + service.kiosk.settings.pump_retry_s)
     assert lane.state == kiosk.RUNNING and service.kiosk.lane_fault is None
-    assert service.kiosk.paused_for is None
+    assert service.kiosk.paused_for == fault["why"]
     _boundary(service)
 
     day = "2027-01-14"

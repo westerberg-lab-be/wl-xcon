@@ -189,6 +189,9 @@ RETURNS: dict[str, str] = {
     # wl-xonline's Task 2: the trial stream, each trial's line for the live-analysis PC. Its tests
     # bind on 127.0.0.1 and run the pop-out search from wl-xtasks.
     "trialstream": "None",
+    # The kiosk plan's Task 21: the USB bridge (`Port`, `Card`, `Pump`, `ScaleLog`). Its tests run a
+    # stand-in for the carrier board, in the process and over a pseudo-terminal; nothing outside.
+    "bridge": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,

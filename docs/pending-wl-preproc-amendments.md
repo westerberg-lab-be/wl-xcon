@@ -2014,8 +2014,21 @@ folders to your answer before any animal records.
   accepted for `xcon/` (lab time), one pair for the whole kiosk, every word's `mono` among them (the note above).
 - **New `system` actors**, `{"kind": "system", "name": ...}` as build E's `display`: **`taskd`** (a restart's own
   rows: its `restarted` row, the rewards it credits, the lanes it resumes), **`kiosk`** (a fault at a kiosk's
-  boundary), and **`identity`**, **`camera`**, **`touch`**, **`pump`** and **`reservoir`** (each pause by its
-  source). Your `by_kind` and `by_name` columns take them as text, so nothing breaks; the names are told so a count
+  boundary), and **`identity`**, **`camera`**, **`touch`**, **`pump`**, **`reservoir`** and, since 2026-12-12,
+  **`bridge`** (each pause by its source). Your `by_kind` and `by_name` columns take them as text, so nothing breaks; the names are told so a count
   of "the rig's own pauses" can tell them apart.
+
+- **On a kiosk that runs on the USB bridge** (added 2026-12-12, with the kiosk plan's Task 21), two more kinds of file
+  in `kiosk/`:
+  - **`bridge.jsonl`**, the bridge's own log, one row a line with `kind`, `at`, `at_local` and `mono`. Its `session`
+    rows with `open: true` carry the `CLOCK_MONOTONIC` instant each of the bridge's sessions was opened, and `run`,
+    that session's number: what wl-touchtrain's note §7 pairs the scale's samples with the recorder's edges by. An
+    `unsent` row names a word the recorder never got though `words.jsonl` has it, an `unanswered` row a frame whose
+    answer never came, and an `in_doubt` row doses the bridge acknowledged and may not have given, which the
+    recorder's witness line decides (our XC-694);
+  - **`scale-YYYY-MM-DD.jsonl`**, the scale's raw samples, a file per Brussels day: each line a stretch of one `run`
+    from index `first`, its codes in `ch0` (the drip catch) and `ch1`, with no index missing inside a line. No grams:
+    no scale calibration is in the session's snapshot yet (our XC-693). The session log's `scale` rows say what each
+    file gained.
 
 Nothing above is strobed differently from a rig, beyond `RESPONSE_TOUCH` and the session-wide numbering.
