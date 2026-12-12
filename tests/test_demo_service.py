@@ -79,15 +79,15 @@ class _Pace:
         self.t += seconds
 
 
-def _folders(tmp_path, animals=("REFERENCE",)):
+def _folders(tmp_path, animals=("testmonk",)):
     """`--subjects`, `--tasks` and `--root` for a rig service, as `tests/test_service.py` makes
-    them: each animal the eight-hour file renamed for it, `REFERENCE` with its settings, one task."""
+    them: each animal the eight-hour file renamed for it, `testmonk` with its settings, one task."""
     subjects, tasks, root = tmp_path / "subjects", tmp_path / "tasks", tmp_path / "sessions"
     for animal in animals:
         (subjects / animal).mkdir(parents=True)
         (subjects / animal / "bounds.py").write_text(
-            EIGHT_HOURS.read_text().replace('subject="REFERENCE"', f'subject="{animal}"'))
-    shutil.copy("tasks/reference_subject.py", subjects / "REFERENCE" / "settings.py")
+            EIGHT_HOURS.read_text().replace('subject="testmonk"', f'subject="{animal}"'))
+    shutil.copy("tasks/reference_subject.py", subjects / "testmonk" / "settings.py")
     tasks.mkdir()
     shutil.copy(f"tasks/{TASK}", tasks / TASK)
     root.mkdir()
@@ -128,7 +128,7 @@ def _rig_service(tmp_path, *, demo_root=True, **over) -> Service:
 
 def _open(**over) -> OpenSession:
     fields = dict(
-        by=BY, session_id=SESSION, animal="REFERENCE", deployment="rig_fixed", view="direct",
+        by=BY, session_id=SESSION, animal="testmonk", deployment="rig_fixed", view="direct",
         session_kind="training", departure=typed(60), delivered_today=0.0, answer=None,
         amend_to=None, amend_reason="", accepted=OPEN_ACCEPTED,
     )
@@ -241,7 +241,7 @@ def _taskd(*extra, link=FOUR) -> list[str]:
 
 def test_taskd_demo_refuses_subjects_and_root_beside_it_and_an_existing_dir(tmp_path, monkeypatch):
     """§3.1, §7: `--subjects`, `--root` (and a rig's `--demo-root`) beside `--demo`, an existing
-    `DIR`, fewer than four endpoints and no checkout to copy `REFERENCE` from are each refused at
+    `DIR`, fewer than four endpoints and no checkout to copy `testmonk` from are each refused at
     start, **nothing made**; without `--demo`, `--subjects` and `--root` are required."""
     monkeypatch.setattr(Service, "serve", _never_served)
     subjects, tasks, root = _folders(tmp_path)
@@ -286,7 +286,7 @@ def test_taskd_demo_refuses_subjects_and_root_beside_it_and_an_existing_dir(tmp_
 
 
 def test_checkout_tasks_is_this_checkouts_folder_or_refused_saying_why(tmp_path, monkeypatch):
-    """Where a demo's `REFERENCE` is copied from: the repository's own `tasks/`, beside the
+    """Where a demo's `testmonk` is copied from: the repository's own `tasks/`, beside the
     package this `wlx` runs from; a `wlx` with no checkout says so."""
     assert cli.checkout_tasks() == Path(cli.__file__).resolve().parents[1] / "tasks"
     assert (cli.checkout_tasks() / "eight_hour_bounds.py").is_file()
@@ -296,7 +296,7 @@ def test_checkout_tasks_is_this_checkouts_folder_or_refused_saying_why(tmp_path,
 
 
 def test_taskd_demo_makes_its_folder_with_reference_alone(tmp_path, monkeypatch, capsys):
-    """§3.1: `DIR` made, holding `REFERENCE` alone -- the eight-hour file and the reference
+    """§3.1: `DIR` made, holding `testmonk` alone -- the eight-hour file and the reference
     settings, byte for byte -- and an empty sessions folder; a demo service on the simulators, the
     four bound endpoints printed on one line for `wlx demo` to read."""
     tasks = tmp_path / "tasks"
@@ -314,8 +314,8 @@ def test_taskd_demo_makes_its_folder_with_reference_alone(tmp_path, monkeypatch,
 
     assert main(_taskd("--tasks", str(tasks), "--demo", str(demo))) == 130
     assert sorted(p.name for p in demo.iterdir()) == ["sessions", "subjects"]
-    assert [p.name for p in (demo / "subjects").iterdir()] == ["REFERENCE"]
-    reference = demo / "subjects" / "REFERENCE"
+    assert [p.name for p in (demo / "subjects").iterdir()] == ["testmonk"]
+    reference = demo / "subjects" / "testmonk"
     assert sorted(p.name for p in reference.iterdir()) == ["bounds.py", "settings.py"]
     assert (reference / "bounds.py").read_bytes() == Path("tasks/eight_hour_bounds.py").read_bytes()
     assert (reference / "settings.py").read_bytes() == Path("tasks/reference_subject.py").read_bytes()
@@ -324,7 +324,7 @@ def test_taskd_demo_makes_its_folder_with_reference_alone(tmp_path, monkeypatch,
     assert (service.demo_service, service.subjects, service.root) == (
         True, demo / "subjects", demo / "sessions")
     assert (service._card, service._pump) == (dio.Simulated, SimulatedPump)
-    assert service._animals() == ("REFERENCE",)
+    assert service._animals() == ("testmonk",)
     first = capsys.readouterr().out.splitlines()[0]
     assert first.startswith("wlx taskd: --link ")
     endpoints = first.removeprefix("wlx taskd: --link ").split(",")
@@ -462,7 +462,7 @@ def test_build_with_demo_runs_on_the_factories_it_is_given(tmp_path):
     own = service._session_for(_live())
     assert type(own.card) is codelog.Timed
     assert made == [own.card.inner] and type(own.pump) is _Pump, "a live session's are the service's"
-    built, _ = service._build(session_id="x", animal="REFERENCE", deployment="rig_fixed",
+    built, _ = service._build(session_id="x", animal="testmonk", deployment="rig_fixed",
                               view="direct", session_kind="training", delivered_today=0.0,
                               card=lambda: mine, pump=lambda: my_pump, demo=False)
     assert type(built.card) is codelog.Timed
@@ -926,7 +926,7 @@ def test_a_demos_start_shows_no_real_sessions_end(tmp_path, monkeypatch):
     _step(service, _end())
     _step(service, _demo())
     _step(service, CheckRun(by=BY, task=TASK, values=dict(VALUES)))
-    assert asked == [(service.root, "REFERENCE", SESSION), (service.demo_root, "REFERENCE", DEMO)]
+    assert asked == [(service.root, "testmonk", SESSION), (service.demo_root, "testmonk", DEMO)]
 
 
 def test_a_demo_record_is_never_resumed_only_ended(tmp_path):
@@ -1011,9 +1011,9 @@ def test_an_end_naming_a_stranded_demo_whose_id_a_real_session_has_is_refused_en
     real.mkdir(parents=True)
     left_at = WALL - 3600
     for kind in ("departure", "returned") if returned else ("departure",):
-        welfare_note(real, kind=kind, subject="REFERENCE", was=left_at, now=left_at, reason="",
+        welfare_note(real, kind=kind, subject="testmonk", was=left_at, now=left_at, reason="",
                      by=BY, how="t", recorded_at=left_at)
-    (real / "config.json").write_text(json.dumps({"session_id": DEMO, "subject": "REFERENCE"}))
+    (real / "config.json").write_text(json.dumps({"session_id": DEMO, "subject": "testmonk"}))
 
     def files(root: Path) -> dict:
         return {path: path.read_bytes() for path in sorted((root / DEMO).rglob("*"))
@@ -1050,7 +1050,7 @@ def _old_root_as_demo_root(tmp_path, animal="M1"):
     and dies, so that session is stranded under its `--root`; the next start uses a new `--root`
     and names A's old one as `--demo-root` -- a typo, last week's root, a sibling rig's share.
     The service so started, and A's old root."""
-    subjects, tasks, old = _folders(tmp_path, animals=("REFERENCE", "M1"))
+    subjects, tasks, old = _folders(tmp_path, animals=("testmonk", "M1"))
     first = _made((subjects, tasks, old), demo_root=tmp_path / "demos-a")
     _step(first, _live(animal=animal))
     assert first.session.spec.session_id == REAL
@@ -1066,7 +1066,7 @@ def _degraded(frame) -> bool:
 
 
 def test_a_real_session_stranded_in_the_demo_folder_holds_up_every_open_until_its_return(tmp_path):
-    """**I1**: only a record whose `config.json` says `demo` and whose animal is `REFERENCE` is a
+    """**I1**: only a record whose `config.json` says `demo` and whose animal is `testmonk` is a
     demo. M1's session found in the demo folder is the real session it is: in `stranded`, where it
     holds up a new real open for M1 and a demo alike, said as an animal's on the page and on
     `/health`, degraded, and offered resume or end as one under `--root` is. Its End records its
@@ -1116,17 +1116,17 @@ def test_a_real_session_stranded_in_the_demo_folder_is_resumed_in_its_own_folder
     assert service.session is None and _kinds(old, REAL)[-2:] == ["returned", "session ended"]
 
 
-@pytest.mark.parametrize("record", ["demo, another animal", "REFERENCE, no demo"])
+@pytest.mark.parametrize("record", ["demo, another animal", "testmonk, no demo"])
 def test_a_demo_is_a_record_saying_demo_for_reference_and_nothing_else_is(tmp_path, record):
     """I1's two edges, each real: a record whose `config.json` says `demo` but whose animal is
-    another (here a demo's record hand-edited to M1), and `REFERENCE`'s session with no `demo` (a
+    another (here a demo's record hand-edited to M1), and `testmonk`'s session with no `demo` (a
     real session for the test monkey). Each holds up every open, is said as an animal's, and is
     offered what one under `--root` is: a record saying `demo` is never resumed."""
-    if record == "REFERENCE, no demo":
-        service, old = _old_root_as_demo_root(tmp_path, animal="REFERENCE")
-        found_id, animal, resumable, why = REAL, "REFERENCE", True, ""
+    if record == "testmonk, no demo":
+        service, old = _old_root_as_demo_root(tmp_path, animal="testmonk")
+        found_id, animal, resumable, why = REAL, "testmonk", True, ""
     else:
-        first = _made(_folders(tmp_path, animals=("REFERENCE", "M1")),
+        first = _made(_folders(tmp_path, animals=("testmonk", "M1")),
                       demo_root=tmp_path / "demos")
         _step(first, _demo())
         first.shutdown()
@@ -1134,8 +1134,8 @@ def test_a_demo_is_a_record_saying_demo_for_reference_and_nothing_else_is(tmp_pa
         for name in ("welfare_notes.jsonl", "config.json"):
             path = _xcon(old, DEMO) / name
             text = path.read_text()
-            assert '"subject": "REFERENCE"' in text, name
-            path.write_text(text.replace('"subject": "REFERENCE"', '"subject": "M1"'))
+            assert '"subject": "testmonk"' in text, name
+            path.write_text(text.replace('"subject": "testmonk"', '"subject": "M1"'))
         assert "demo" in _config(old, DEMO)
         service = _made((first.subjects, first.tasks, first.root), demo_root=old)
         found_id, animal, resumable, why = DEMO, "M1", False, DEMO_UNRESUMED
@@ -1163,7 +1163,7 @@ def test_wlx_taskd_warns_of_a_real_session_in_the_demo_folder_and_starts(tmp_pat
     assert (f"  stranded: session {REAL} (M1); no session opens until its return is recorded"
             in out)
     assert (f"  warning: the demo folder {old} holds session {REAL} (M1), which is no demo: a "
-            f"demo is REFERENCE's, its config.json saying demo, and a demo folder holds demos "
+            f"demo is testmonk's, its config.json saying demo, and a demo folder holds demos "
             f"alone. Its folder is {old / REAL}. It is held as the stranded session it is; once "
             f"its return is recorded, move it out of {old}, or name another folder as "
             f"--demo-root") in out
@@ -1175,8 +1175,8 @@ def test_wlx_taskd_names_every_real_session_in_the_demo_folder_at_every_start(tm
     """The build's re-review, N2: a real session in the demo folder is named at every start,
     stranded or not -- here M1's, its return recorded, so it holds up nothing and no banner shows
     it, yet it still sits among the demos -- with where its folder is; and so is every other record
-    there that is no demo: `REFERENCE`'s without `demo`, `demo` for another animal, and one whose
-    `config.json` cannot be read. A demo (`demo` for `REFERENCE`), stranded beside them, is not."""
+    there that is no demo: `testmonk`'s without `demo`, `demo` for another animal, and one whose
+    `config.json` cannot be read. A demo (`demo` for `testmonk`), stranded beside them, is not."""
     service, old = _old_root_as_demo_root(tmp_path)
     _step(service, _end(session_id=REAL))
     assert _kinds(old, REAL)[-1] == "returned" and service.stranded == []
@@ -1184,7 +1184,7 @@ def test_wlx_taskd_names_every_real_session_in_the_demo_folder_at_every_start(tm
     _step(demo, _demo())
     demo.shutdown()
     shutil.copytree(demo.demo_root / DEMO, old / DEMO)
-    planted = {"ref-real": {"subject": "REFERENCE"}, "m1-demo": {"subject": "M1", "demo": {}},
+    planted = {"ref-real": {"subject": "testmonk"}, "m1-demo": {"subject": "M1", "demo": {}},
                "unreadable": None}
     for name, config in planted.items():
         _xcon(old, name).mkdir(parents=True)
@@ -1195,10 +1195,10 @@ def test_wlx_taskd_names_every_real_session_in_the_demo_folder_at_every_start(tm
                        "--root", str(service.root), "--demo-root", str(old))) == 130
     out = capsys.readouterr().out
     assert (f"  warning: the demo folder {old} holds session {REAL} (M1), which is no demo: a "
-            f"demo is REFERENCE's, its config.json saying demo, and a demo folder holds demos "
+            f"demo is testmonk's, its config.json saying demo, and a demo folder holds demos "
             f"alone. Its folder is {old / REAL}. Move it out of {old}, or name another folder as "
             f"--demo-root") in out
-    for name, animal in (("m1-demo", "M1"), ("ref-real", "REFERENCE"),
+    for name, animal in (("m1-demo", "M1"), ("ref-real", "testmonk"),
                          ("unreadable", "record unreadable")):
         assert (f"  warning: the demo folder {old} holds session {name} ({animal}), which is no "
                 f"demo") in out, name

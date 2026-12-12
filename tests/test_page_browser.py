@@ -1458,7 +1458,7 @@ def test_the_new_session_dialog_has_no_number_field_on_a_rig(rig):
     elements"). Ticking a demo shows the demo's own id in its place."""
     page = rig.browser_page()
     _sign_in(page)
-    rig.hub.offer(idle(sync_box="wl-rig-sync0.local:8740", gaze=True, animals=("A", "REFERENCE")))
+    rig.hub.offer(idle(sync_box="wl-rig-sync0.local:8740", gaze=True, animals=("A", "testmonk")))
     page.wait_for_selector('#dn-number [data-sync-box="wl-rig-sync0.local:8740"]', state="attached")
     page.click('[data-cmd="new"]')
     assert page.is_hidden("#dn-id") and page.is_hidden("#dn-id-k")
@@ -1486,13 +1486,13 @@ def test_the_new_session_dialog_says_when_no_box_is_named(rig):
     a demo still opens. No text overlaps or is cut at 1024, 1280 and 1440 wide."""
     page = rig.browser_page()
     _sign_in(page)
-    rig.hub.offer(idle(sync_box="none", gaze=True, animals=("A", "REFERENCE")))
+    rig.hub.offer(idle(sync_box="none", gaze=True, animals=("A", "testmonk")))
     page.wait_for_selector('#dn-number [data-sync-box="none"]', state="attached")
     page.click('[data-cmd="new"]')
     assert page.is_disabled("#dn-ok") and page.get_attribute("#dn-ok", "data-nobox") == "1"
     _dialog_whole(page, web.NO_SYNC_BOX)
     # A frame that changes the dialog's fragments, each swap the sign-in's pass over every control.
-    rig.hub.offer(idle(sync_box="none", gaze=True, animals=("A", "B", "REFERENCE")))
+    rig.hub.offer(idle(sync_box="none", gaze=True, animals=("A", "B", "testmonk")))
     page.wait_for_selector(_ANIMAL.format("B"), state="attached")
     assert page.is_disabled("#dn-ok"), "still disabled"
 
@@ -1515,7 +1515,7 @@ def test_the_new_session_dialog_says_when_no_box_is_named(rig):
     page.wait_for_selector("#dn-demo-box", state="visible")
     page.uncheck("#dn-demo-box")
     assert page.is_disabled("#dn-ok")
-    rig.hub.offer(idle(sync_box="simulated", gaze=True, animals=("A", "REFERENCE")))
+    rig.hub.offer(idle(sync_box="simulated", gaze=True, animals=("A", "testmonk")))
     page.wait_for_selector('#dn-number [data-sync-box="simulated"]', state="attached")
     assert page.is_enabled("#dn-ok"), "a box named, open session is live again"
 
@@ -3314,11 +3314,11 @@ def test_the_demo_screen_shows_only_this_sessions_drawing_and_goes_with_the_demo
 
 
 def test_a_demo_services_dialog_fills_now_offers_reference_and_opens_a_demo(demo_box):
-    """§4.1: on a demo service *New session* offers `REFERENCE` alone, fills *←cage at* with the
+    """§4.1: on a demo service *New session* offers `testmonk` alone, fills *←cage at* with the
     clock's minute and the id with `demo-YYYYMMDD-HHMMSS`, both editable, and the open sends
     `demo`."""
     page = demo_box.page
-    demo_box.hub.offer(idle(demo=True, gaze=True, animals=("REFERENCE",)))
+    demo_box.hub.offer(idle(demo=True, gaze=True, animals=("testmonk",)))
     page.goto(demo_box.url)
     before = time.time()
     page.click('[data-cmd="new"]')
@@ -3330,7 +3330,7 @@ def test_a_demo_services_dialog_fills_now_offers_reference_and_opens_a_demo(demo
     stamps = {time.strftime("demo-%Y%m%d-%H%M%S", time.localtime(at))
               for at in range(math.floor(before), math.ceil(after) + 1)}
     assert given in stamps
-    assert page.evaluate(_ANIMAL_STATE) == ["REFERENCE", True], "chosen, and fixed"
+    assert page.evaluate(_ANIMAL_STATE) == ["testmonk", True], "chosen, and fixed"
     # Edited, a fill is the person's: the dialog reopened keeps it, and refills one cleared.
     page.fill("#dn-id", given + "b")
     page.fill("#dn-left", "")
@@ -3345,25 +3345,25 @@ def test_a_demo_services_dialog_fills_now_offers_reference_and_opens_a_demo(demo
     demo_box.wait_for(lambda: _opens(demo_box))
     (opened,) = _opens(demo_box)
     assert (opened.demo, opened.animal, opened.session_id, opened.departure) == (
-        True, "REFERENCE", given + "b", left)
+        True, "testmonk", given + "b", left)
 
 
 def test_the_rig_pages_demo_box_locks_reference_fills_now_and_opens_a_demo(demo_box):
-    """§4.1 on a live rig: where the idle frame says `gaze` and offers `REFERENCE`, the demo box
-    locks the subject to `REFERENCE` and fills the departure and id; unticked, the subject is the
+    """§4.1 on a live rig: where the idle frame says `gaze` and offers `testmonk`, the demo box
+    locks the subject to `testmonk` and fills the departure and id; unticked, the subject is the
     person's again and the fills go; the open sends `demo`. Grayed with its reason where the frame
     says no gaze."""
     page = demo_box.page
-    demo_box.hub.offer(idle(gaze=True, animals=("A", "REFERENCE")))
+    demo_box.hub.offer(idle(gaze=True, animals=("A", "testmonk")))
     page.goto(demo_box.url)
     page.click('[data-cmd="new"]')
     assert page.evaluate(_ANIMAL_STATE) == ["", False] and page.input_value("#dn-id") == ""
     page.check("#dn-demo-box")
-    assert page.evaluate(_ANIMAL_STATE) == ["REFERENCE", True]
+    assert page.evaluate(_ANIMAL_STATE) == ["testmonk", True]
     assert re.fullmatch(r"demo-\d{8}-\d{6}", page.input_value("#dn-id"))
     assert re.fullmatch(r"\d{2}:\d{2}", page.input_value("#dn-left"))
     page.uncheck("#dn-demo-box")
-    assert page.evaluate(_ANIMAL_STATE) == ["REFERENCE", False], "the person's again"
+    assert page.evaluate(_ANIMAL_STATE) == ["testmonk", False], "the person's again"
     assert page.input_value("#dn-id") == "" and page.input_value("#dn-left") == ""
     page.check("#dn-demo-box")
     page.select_option("#dn-deployment", "rig_fixed")
@@ -3371,9 +3371,9 @@ def test_the_rig_pages_demo_box_locks_reference_fills_now_and_opens_a_demo(demo_
     page.click("#dn-ok")
     demo_box.wait_for(lambda: _opens(demo_box))
     (opened,) = _opens(demo_box)
-    assert (opened.demo, opened.animal) == (True, "REFERENCE")
+    assert (opened.demo, opened.animal) == (True, "testmonk")
 
-    demo_box.hub.offer(idle(gaze=False, animals=("A", "REFERENCE")))
+    demo_box.hub.offer(idle(gaze=False, animals=("A", "testmonk")))
     page.wait_for_selector("#dn-demo-box[disabled]", state="attached")
     assert page.get_attribute("#dn-demo-box", "title") == web.NO_GAZE
 

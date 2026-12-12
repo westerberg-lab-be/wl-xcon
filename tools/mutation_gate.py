@@ -122,6 +122,7 @@ RETURNS: dict[str, str] = {
     "gaze": "[]",
     "saccade": "None",
     "run": "None",
+    "eyecodes": "None",
     "simulate": "None",
     "simeye": "None",
     "pointer": "None",
@@ -185,6 +186,9 @@ RETURNS: dict[str, str] = {
     # The kiosk plan's Task 19: what a kiosk host lists for wl.works (`Listing`, `query`). Its
     # tests run the simulated cage in tmp_path and a loopback `wlx serve`; nothing outside.
     "listing": "None",
+    # wl-xonline's Task 2: the trial stream, each trial's line for the live-analysis PC. Its tests
+    # bind on 127.0.0.1 and run the pop-out search from wl-xtasks.
+    "trialstream": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,

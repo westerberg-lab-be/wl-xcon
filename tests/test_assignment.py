@@ -69,7 +69,7 @@ def test_an_assignment_round_trips_and_its_history_grows_one_row_per_change(subj
         what={"task": {"was": None, "now": "search.py"}, "plan": {"was": None, "now": "train"},
               "start_block": {"was": None, "now": "Warm"},
               "values": {"was": None, "now": {"set_size": 6, "reward_correct": 0.15}},
-              # A plain run's length, at its default until a person sets one (XC-639).
+              # A plain run's length, at its default until a person sets one (XC-689).
               "trials": {"was": None, "now": assignment.PLAIN_TRIALS}})]
 
     approved = assignment.approve(subjects, ANIMAL, ["pump calibration"], TECH,
@@ -208,7 +208,7 @@ def test_a_proposal_is_refused_where_it_is_not_what_an_assignment_holds(subjects
                    {**FIRST, "task": "search"}, {**FIRST, "plan": None},
                    {**FIRST, "values": {"reward_correct": float("nan")}},
                    {**FIRST, "values": {"reward_correct": object()}},
-                   # A plain run's length (XC-639): a whole number of trials from 1.
+                   # A plain run's length (XC-689): a whole number of trials from 1.
                    {**FIRST, "trials": 0}, {**FIRST, "trials": 2.0}, {**FIRST, "trials": True},
                    {**FIRST, "trials": None}, {**FIRST, "trials": 2**63}):
         with pytest.raises(Refused):

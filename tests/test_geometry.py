@@ -495,7 +495,7 @@ def test_the_reference_subject_is_the_reference_bounds_subject():
     from tasks.reference_bounds import BOUNDS
     from tasks.reference_subject import SETTINGS
 
-    assert SETTINGS.subject == BOUNDS.subject == "REFERENCE"
+    assert SETTINGS.subject == BOUNDS.subject == "testmonk"
 
 
 def test_the_vergence_offset_is_atan_e_over_d_per_eye_and_none_in_direct_view():

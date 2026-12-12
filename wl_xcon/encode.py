@@ -37,6 +37,21 @@ BLOCK_START = 0x8002
 #: framework's escape, the run wl-preproc measures.
 RUN_ESCAPE = 0x8006
 
+#: wl-preproc's `Escape.TARGET_POSITION`: three payload words, `(role, x_dva, y_dva)`, each axis
+#: offset-binary hundredths of a degree (their `encode_dva`), +x rightward, +y upward, straight
+#: ahead `(0, 0)`. `run._Loop` strobes it for the fixation point, role `FIXATION_POINT`, each time
+#: the point is shown or moved (`eyecodes`; the eye-calibration codes design, 2026-12-08).
+TARGET_POSITION = 0x8004
+
+#: wl-preproc's `TargetRole.FIXATION_POINT`: the role word of a fixation point's position, the
+#: one their calibration pairs a `FIXATION_ACQUIRED`/`FIXATION_END` window with.
+FIXATION_POINT = 0
+
+#: Their `DVA_SCALE` and `DVA_OFFSET`, mirrored as `PAYLOAD_WORD_COUNTS` is: a position in
+#: hundredths of a degree, offset so straight ahead is 32768 and no sign is carried.
+DVA_SCALE = 100
+DVA_OFFSET = 32768
+
 #: The task type code a task carries until wl-xtasks allocates codes (spec §4).
 #: wl-preproc's `TaskTypeCode` namespace is 1-255 (`contracts/events.py`), so 0 names no
 #: task: it says "not allocated" rather than naming another.
@@ -126,3 +141,31 @@ def words_for_run(run_number: int, task_code: int) -> list[int]:
     Called before anything of the run is strobed, as `words_for_block` is for a block:
     a value that cannot be framed raises ahead of the stream."""
     return _numbered(RUN_ESCAPE, "run", run_number, task_code)
+
+
+def _dva(degrees: float, axis: str) -> int:
+    """One axis of a position as a payload word: wl-preproc's `encode_dva`, refusing as theirs
+    does, on the degrees, a position outside -327.68° to 327.67° (a NaN too, by the same compare),
+    **never clamped**: a clamped target reports a position the task did not use. Their `round`, so
+    a half-hundredth rounds to even as theirs."""
+    if not -DVA_OFFSET / DVA_SCALE <= degrees <= (WORD_MASK - DVA_OFFSET) / DVA_SCALE:
+        raise ValueError(
+            f"target position {axis} = {degrees} deg is out of range for a payload word "
+            f"({-DVA_OFFSET / DVA_SCALE:g} to {(WORD_MASK - DVA_OFFSET) / DVA_SCALE:g} deg); refused "
+            f"rather than clamped"
+        )
+    return round(degrees * DVA_SCALE) + DVA_OFFSET
+
+
+def words_for_target(role: int, x_deg: float, y_deg: float) -> list[int]:
+    """`TARGET_POSITION`'s full word sequence: the escape, the role, x and y in degrees as their
+    `encode_dva` frames them, and the checksum every escape carries.
+
+    **Degrees per axis, as the rig places the point** (`task.position_of`; a `Polar` converted
+    exactly by `geometry.polar_deg`): the frame wl-preproc fits gaze in, +x rightward, +y upward,
+    straight ahead `(0, 0)`. Called between trials (`eyecodes.target_words`), so a position that
+    cannot be framed raises before the trial's first frame, never in one."""
+    if not 0 <= role <= WORD_MASK:
+        raise ValueError(f"target role out of 16-bit range: {role}")
+    payload = [role, _dva(x_deg, "x"), _dva(y_deg, "y")]
+    return [TARGET_POSITION, *payload, _checksum(TARGET_POSITION, payload)]

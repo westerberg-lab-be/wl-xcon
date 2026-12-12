@@ -33,7 +33,9 @@ from _demo import REPORT_EVERY_S, Person, target, xtasks_or_skip
 from _rig import PATH as RIG_FILE
 from _zmq_release import _every_zmq_context_released  # noqa: F401
 from wl_xcon import pointer
+from wl_xcon.animals import animal_id, is_id
 from wl_xcon.link import Drawn, Telemetry, ZmqConsole
+from wl_xcon.service import TEST_MONKEY
 
 ROOT = Path(__file__).resolve().parents[1]
 #: `wlx` as its own process, as `tests/test_serve.py` starts `wlx serve`.
@@ -51,7 +53,7 @@ UNSTEERED_S = 1.5
 _STARTED = re.compile(r"^wlx demo: (wlx taskd --demo|wlx serve) started \(process (\d+)\)$")
 _FOLDER = re.compile(r"^wlx demo: its folder is (.+), deleted when it ends$")
 _ADDRESS = re.compile(r"^wlx demo: the demo screen is at (http://127\.0\.0\.1:(\d+)/#demo)$")
-_OPENED = re.compile(r"^wlx demo: session (demo-\d{8}-\d{6}) opened for REFERENCE")
+_OPENED = re.compile(r"^wlx demo: session (demo-\d{8}-\d{6}) opened for testmonk")
 _WAITING = re.compile(r"^wlx demo: the run's first trial waits for the pointer")
 _LINK = re.compile(r"^wlx taskd: --link (\S+)$")
 
@@ -242,12 +244,12 @@ def _post_gaze(port: int, body: dict) -> tuple[int, dict]:
 
 
 def _rig_service(wlx: _Wlx, tmp_path: Path, *, demo_root: bool = False) -> tuple[_Process, dict]:
-    """A rig service, `wlx taskd` without `--demo`, with `REFERENCE` under its own `--subjects`,
+    """A rig service, `wlx taskd` without `--demo`, with `testmonk` under its own `--subjects`,
     this checkout's tasks and its own `--root` (and `--demo-root`), on two loopback endpoints."""
     folders = {name: tmp_path / name for name in ("subjects", "root", "demos")}
-    (folders["subjects"] / "REFERENCE").mkdir(parents=True)
+    (folders["subjects"] / "testmonk").mkdir(parents=True)
     shutil.copy(ROOT / "tasks" / "eight_hour_bounds.py",
-                folders["subjects"] / "REFERENCE" / "bounds.py")
+                folders["subjects"] / "testmonk" / "bounds.py")
     folders["root"].mkdir()
     extra = ["--demo-root", str(folders["demos"])] if demo_root else []
     link = ",".join(["tcp://127.0.0.1:0"] * (4 if demo_root else 2))
@@ -491,7 +493,7 @@ def test_keep_copies_the_session_folder_first(wlx, tmp_path):
     """§5 item 6: `--keep DIR` copies the session's folder there before the demo's own is deleted:
     its whole record, the run started with `--set`'s value over the task's own (§5 item 4, the
     PI's try-out's `response_deadline=3.0`) and ended by the operator, the session ended by its
-    return, and its `config.json` saying demo."""
+    return, and its `config.json` saying demo, its subject the test monkey's animal ID."""
     kept = tmp_path / "kept"
     demo = wlx.demo(str(_popout()), "--no-browser", "--keep", str(kept),
                     "--set", "response_deadline=3.0")
@@ -502,6 +504,10 @@ def test_keep_copies_the_session_folder_first(wlx, tmp_path):
     xcon = kept / "xcon"
     assert json.loads((xcon / "config.json").read_text())["demo"]["gaze"] == "mouse"
     assert json.loads((xcon / "config.json").read_text())["session_id"] == started["session"]
+    # XC-639: the subject is the test monkey's animal ID, so the session can land in wl-xpreproc,
+    # whose rig reader compares `subject` by that rule.
+    subject = json.loads((xcon / "config.json").read_text())["subject"]
+    assert subject == animal_id(subject) == TEST_MONKEY and is_id(subject), subject
     assert _kinds(xcon)[-2:] == ["returned", "session ended"]
     run_start, run_end = map(json.loads, (xcon / "runs.jsonl").read_text().splitlines())
     assert run_start["layers"]["run"] == {"response_deadline": 3.0}, "--set, over the task's own"
@@ -756,14 +762,14 @@ def test_a_rig_service_started_after_a_demo_finds_nothing_of_it(wlx, tmp_path, e
 
 
 def _taskd_args(tmp_path: Path, *, demo: bool) -> list[str]:
-    """`wlx taskd`'s arguments: a demo service's, or a rig service's with `REFERENCE` alone."""
+    """`wlx taskd`'s arguments: a demo service's, or a rig service's with `testmonk` alone."""
     common = ["taskd", "--rig", RIG_FILE, "--tasks", "tasks", "--allocation", "tasks/allocation.py"]
     if demo:
         return [*common, "--demo", str(tmp_path / "demo"), "--link",
                 ",".join(["tcp://127.0.0.1:0"] * 4)]
-    (tmp_path / "subjects" / "REFERENCE").mkdir(parents=True)
+    (tmp_path / "subjects" / "testmonk").mkdir(parents=True)
     shutil.copy(ROOT / "tasks" / "eight_hour_bounds.py",
-                tmp_path / "subjects" / "REFERENCE" / "bounds.py")
+                tmp_path / "subjects" / "testmonk" / "bounds.py")
     (tmp_path / "root").mkdir()
     return [*common, "--subjects", str(tmp_path / "subjects"), "--root", str(tmp_path / "root"),
             "--link", "tcp://127.0.0.1:0,tcp://127.0.0.1:0"]

@@ -413,7 +413,7 @@ def _wlx_run(root: Path, session: str, *extra: str) -> int:
         "run", str(TASK), "--rig", RIG_FILE, "--view", "direct", "--kind", "training",
         "--accept-warnings", "--allocation", "tasks/allocation.py",
         "--bounds", "tasks/reference_bounds.py", "--root", str(root), "--session-id", session,
-        "--subject", "REFERENCE", "--out-of-cage-at", time.strftime("%H:%M"),
+        "--subject", "testmonk", "--out-of-cage-at", time.strftime("%H:%M"),
         "--delivered-today", "0", "--trials", "2", *extra])
 
 
@@ -458,7 +458,7 @@ def test_wlx_run_of_a_plan_whose_factorial_places_nothing_is_refused_before_any_
             "run", str(path), "--rig", RIG_FILE, "--view", "direct", "--kind", "training",
             "--accept-warnings", "--allocation", "tasks/allocation.py",
             "--bounds", "tasks/reference_bounds.py", "--root", str(root),
-            "--session-id", "2027-01-14_01", "--subject", "REFERENCE",
+            "--session-id", "2027-01-14_01", "--subject", "testmonk",
             "--out-of-cage-at", time.strftime("%H:%M"), "--delivered-today", "0",
             "--trials", "2", "--plan", "u", "--seed", "3"])
     except SystemExit as stop:

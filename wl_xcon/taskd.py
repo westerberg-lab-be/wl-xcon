@@ -55,6 +55,7 @@ from wl_xcon import display as _display
 from wl_xcon import drawings as _drawings
 from wl_xcon import link as _link
 from wl_xcon import shm as _shm
+from wl_xcon import trialstream
 from wl_xcon import variation
 from wl_xcon.actor import Actor, System, to_map_or_none
 from wl_xcon.animals import is_id
@@ -1351,7 +1352,7 @@ def went_on(task: Task, last) -> _WentOn | None:
     events = [((line["index"], 1, 0.0, n), "line", line) for n, line in enumerate(lines)]
     if lines:
         # **A change goes before the first line whose trial is the one it was made ahead of, or
-        # later** (XC-634): its `trial_number` is the number of the next trial to start as it was
+        # later** (XC-684): its `trial_number` is the number of the next trial to start as it was
         # made, the session's last plus one. A session that numbers its own trials makes that the
         # next line's, as `trial_number - index` would; a kiosk lane's trials take their numbers from
         # the kiosk's one counter, so its next is any later number, other lanes' trials between,
@@ -1753,6 +1754,13 @@ class Session:
     #: a hard rule. `Absent()` is a real configuration, not a stub: the cage-side kiosk
     #: runs unattended.
     link: object = field(default_factory=_link.Absent)
+    #: **Where each trial's record line is published for the live-analysis PC**
+    #: (`trialstream`; wl-xonline's plan, Task 2): offered once a trial, right after
+    #: `record.trial` writes and flushes it, never in a frame, and an offer never blocks or
+    #: raises. `Off()`, the default, publishes nothing. Beside the link, never inside it: the
+    #: link, its sockets and `link.SCHEMA` are untouched. **A kiosk lane's is always `Off()`**
+    #: (`service.Service._lane_session`): the stream's envelope names no animal.
+    trial_stream: object = field(default_factory=trialstream.Off)
     #: Whether this is a `wlx taskd` session, which holds several runs (P4d-2b spec
     #: §6.1; the b3a-1 plan, decision 1): it waits `between_runs` before its first and
     #: after each, keeps its head fixed until `end_runs`, and drops a staged change a
@@ -1820,7 +1828,7 @@ class Session:
     #: §5.7), set by the kiosk before a pass (`kiosk.Kiosk.turn`) and written into `trials.jsonl` as
     #: that pass's trial starts, then cleared; `None` for none.
     trial_gap: object = None
-    #: **A kiosk lane's run and block numbers on the card** (XC-635; the kiosk plan's Task 14):
+    #: **A kiosk lane's run and block numbers on the card** (XC-685; the kiosk plan's Task 14):
     #: `(level, own) -> number`, `level` `"run"` or `"block"` and `own` the lane's own number, set by
     #: the kiosk as it builds the lane (`kiosk.Kiosk._lane`), which numbers every lane's from one
     #: counter each and maps the two in its session log; `None` for a session that is no lane, whose
@@ -9824,6 +9832,13 @@ class Session:
                 # The display's reports since the last trial, let go, so this trial's are its own.
                 self._display_read(counting=False)
                 self._display_restarted(index)
+                # **The eye-calibration codes, for every task** (the eye-calibration codes design,
+                # 2026-12-08): the loop strobes the fixation point's place and the bounds of each
+                # completed hold on it through `self.rig`, as it strobes a task's marks, so
+                # wl-xpreproc can fit this session's gaze map from the stream (`eyecodes`).
+                # **Never for a kiosk lane** (the merge of 2026-12-12): its animal is head-free and
+                # answers by touch, and no eye tracker reads it, so a hold its task judged by gaze
+                # says nothing of an eye, and its code would be a fixation nobody made.
                 result = run_trial(
                     trial,
                     world,
@@ -9831,6 +9846,7 @@ class Session:
                     values=shown_values,
                     effects=self.rig,
                     each_frame=each_frame,
+                    fixation_codes=self.spec.lane is None,
                 )
                 # **The trial has ended, at its boundary** (demo mode §3.9): a world that shows its
                 # screen to a page blanks it now, as the animal's screen is until the next trial's
@@ -10014,6 +10030,9 @@ class Session:
                         # The lab day it started on (the kiosk plan's Task 15).
                         "lab_day": self.trial_identity["lab_day"]}),
                 )
+                self.trial_stream.offer(record.last_line, session=self.spec.session_id,
+                                        task=run.task, run=self.run_index,
+                                        demo=self.spec.demo is not None)
                 new = [entry for entry in stimuli if entry["unresolved"]
                        and (entry["name"], entry["unresolved"]) not in self._unresolved_said]
                 if new:

@@ -15,7 +15,7 @@ design §5.5, "Where the dose is recorded", "Each animal's daily figures" and "T
   dose to the day it was charged on (Review Focus 2).
 - **The reservoir is shared**, so its water is reconciled for the session as a whole, per lab day
   (`Kiosk.reconciliation`, `Welfare.report`'s rule).
-- An animal whose record cannot be a folder of its own -- `kiosk` (XC-633; the Task 14 review's M6) --
+- An animal whose record cannot be a folder of its own -- `kiosk` (XC-683; the Task 14 review's M6) --
   gets no `doses.jsonl`, with a warning; and a restart writes each animal's dose rows the stopped
   process kept and never wrote.
 - **A dose the ledger charged keeps its `charged` row whatever the pump does** (the Task 15 review,
@@ -420,7 +420,7 @@ def test_the_reservoir_is_reconciled_per_session_per_lab_day(tmp_path):
 
 
 def test_a_dose_drunk_by_an_animal_enrolled_as_kiosk_is_filed_in_no_folder_of_its_own(tmp_path):
-    """The Task 14 review's M6: an animal enrolled as `kiosk`, the shared folder's name (XC-633), is
+    """The Task 14 review's M6: an animal enrolled as `kiosk`, the shared folder's name (XC-683), is
     refused a lane, and a dose of ab01's the camera sees it drink is still received by it and
     counted -- but its rows go into no `<sid>/kiosk/xcon/`: they are in the session log alone, and
     staff are warned once, by name, however many it drinks."""

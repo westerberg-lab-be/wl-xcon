@@ -32,8 +32,9 @@ from enum import Enum
 
 from wl_xcon.photometry import ColorSet, ColorSetLight
 from wl_xcon.task import (
-    BACKGROUND, BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY, CLEAR_CUT, CRITERION, EASIER, EXPECTED, HARDER,
-    NEITHER, NOT_DIFFICULTY, STIMULUS, Meaning, Reward, Task, Unchanged, actions_of,
+    BACKGROUND, BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY, CLEAR_CUT, CRITERION, EASIER, EXPECTED,
+    FIXATION_SETTLE, HARDER, NEITHER, NOT_DIFFICULTY, STIMULUS, Meaning, Reward, Task, Unchanged,
+    actions_of,
 )
 
 #: Where a resolved meaning came from: the shared list, the task's own declaration of a setting only
@@ -110,11 +111,11 @@ BOUNDED: dict[str, Meaning] = {
 
 
 #: **The meanings of every task's own settings** (`task.EVERY_TASKS`, the screen between trials;
-#: DISP-35, the PI, 2026-11-21): the builder's, not the shared list's, which the PI confirmed item by
-#: item. What the screen shows between trials is no difficulty setting and neither a criterion nor a
+#: DISP-35, the PI, 2026-11-21; and the settle before `FIXATION_ACQUIRED`, EYE-31): the builder's,
+#: not the shared list's, which the PI confirmed item by item. What the screen shows between trials is no difficulty setting and neither a criterion nor a
 #: trial's stimulus: nothing is scored on it and no trial is shown on it. **No part of a task's
-#: content** (`content`): every task carries them alike, so they would move every hash and say
-#: nothing of the task.
+#: content** (`content`): the framework gives them, alike on every task that carries them, so they
+#: would move every hash and say nothing of the task.
 EVERY_TASKS_MEANINGS: dict[str, Meaning] = {
     BETWEEN_TRIALS: Meaning(NOT_DIFFICULTY, NEITHER, note=(
         "what the screen shows between trials, with nothing on it: no trial is shown or scored on "
@@ -122,6 +123,10 @@ EVERY_TASKS_MEANINGS: dict[str, Meaning] = {
     BETWEEN_TRIALS_GRAY: Meaning(NOT_DIFFICULTY, NEITHER, note=(
         "the luminance of the gray the screen shows between trials when it shows one: no trial is "
         "shown or scored on it")),
+    # The settle before FIXATION_ACQUIRED (EYE-31): when a code is strobed, never what is scored.
+    FIXATION_SETTLE: Meaning(NOT_DIFFICULTY, NEITHER, note=(
+        "how long a fixation hold runs before FIXATION_ACQUIRED is strobed: it moves a code in the "
+        "record, never what the animal sees or how a trial is scored")),
 }
 
 

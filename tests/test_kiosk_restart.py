@@ -1,6 +1,6 @@
 """**A kiosk session after a restart** (the kiosk plan's Task 12; the design §5.6, "Restarts", and §5.9,
 item 3, the PI's welfare review in the UI on 2026-12-06: "crash resume, same number, staff alert"),
-and **XC-638**: a stopped service says so in the session log, and a kiosk's faults are contained.
+and **XC-688**: a stopped service says so in the session log, and a kiosk's faults are contained.
 
 - **Found.** A kiosk session with an `opened` row and no `closed` row is found as `wlx taskd` starts
   (`kiosk.open_kiosks`); `stranded.find`, which looks for a departure with no return, still does not
@@ -18,7 +18,7 @@ and **XC-638**: a stopped service says so in the session log, and a kiosk's faul
   or panel, or whose log cannot be read, takes no trial and nothing else opens; its End closes it.
 - **Its End** closes it without a return, as any kiosk's does. An End refused after its lanes' runs
   ended leaves them stopped across a restart, never reopened at their plan's first stage.
-- **XC-638.** `shutdown` writes a `service_stopped` row and leaves the kiosk open, so the next start
+- **XC-688.** `shutdown` writes a `service_stopped` row and leaves the kiosk open, so the next start
   resumes it; a fault out of a kiosk's boundary is said on the console and in the log, never the
   service's end; and an End whose `closed` row cannot be written is refused, the kiosk still open.
   A lane stopped by its trial's fault is said naming the animal, its trials and kiosk water stopped
@@ -965,11 +965,11 @@ def test_a_rig_stranded_session_is_unchanged(tmp_path):
     assert kiosk.open_kiosks(cage.sessions) == [FIRST]
 
 
-# --- XC-638 --------------------------------------------------------------------------------------------
+# --- XC-688 --------------------------------------------------------------------------------------------
 
 
 def test_shutdown_with_a_kiosk_open_says_so_and_leaves_it_to_resume(tmp_path):
-    """XC-638: `wlx taskd` stopped with a kiosk open writes a `service_stopped` row saying why -- not
+    """XC-688: `wlx taskd` stopped with a kiosk open writes a `service_stopped` row saying why -- not
     `closed`, since the next start resumes the kiosk with its number -- tells the box nothing, and
     the next start resumes it."""
     cage, service = _opened(tmp_path)
@@ -989,7 +989,7 @@ def test_shutdown_with_a_kiosk_open_says_so_and_leaves_it_to_resume(tmp_path):
 
 
 def test_a_fault_out_of_a_kiosk_boundary_is_contained_and_said_once(tmp_path):
-    """XC-638: a boundary that raises -- the display failing -- ends neither the service's loop nor
+    """XC-688: a boundary that raises -- the display failing -- ends neither the service's loop nor
     the kiosk: the fault is a warning on the console and a `fault` row, once while it repeats, and
     again once it changes; the kiosk takes its next boundary when the fault is gone."""
     cage, service = _opened(tmp_path)
@@ -1018,7 +1018,7 @@ def test_a_fault_out_of_a_kiosk_boundary_is_contained_and_said_once(tmp_path):
 
 
 def test_a_lanes_fault_at_a_boundary_stops_that_lane_and_is_contained(tmp_path):
-    """XC-638: a trial whose reward is refused at a boundary -- the kiosk's calibration gone, so
+    """XC-688: a trial whose reward is refused at a boundary -- the kiosk's calibration gone, so
     `Uncalibrated` -- stops that lane, saying why, and is said on the console; the service and the
     kiosk go on."""
     cage, service = _opened(tmp_path, script=[_cage.arrive(1.0, "ab01")])
@@ -1111,7 +1111,7 @@ def test_a_manual_press_whose_pump_jams_is_contained_and_refused(tmp_path):
 
 
 def test_a_kiosk_end_whose_closed_row_cannot_be_written_is_refused_and_it_stays_open(tmp_path):
-    """XC-638: an End whose `closed` row cannot be written ends nothing: refused, saying why, the
+    """XC-688: an End whose `closed` row cannot be written ends nothing: refused, saying why, the
     kiosk still open and the box told nothing; once the log can be written, the End closes it."""
     cage, service = _opened(tmp_path)
     log = service.kiosk.log

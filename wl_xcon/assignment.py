@@ -25,7 +25,7 @@ judges a value against the animal's bounds; a lane's `Session` does that as it d
 to its value, in the task's own units, a reward in mL among them. JSON-normalized as written (a
 tuple becomes a list), and refused where JSON cannot hold it exactly (`nan`, `inf`).
 
-**And a plain run's length** (`trials`, XC-639; the kiosk plan's Task 9): the trials a lane whose
+**And a plain run's length** (`trials`, XC-689; the kiosk plan's Task 9): the trials a lane whose
 assignment names no plan plays, as a console's start gives a rig's run its trials (`RunSpec.trials`;
 the PI, 2026-11-07: every task number is a console setting). A whole number from 1, and
 `PLAIN_TRIALS` until a person sets one, an engineering default: so many that only the session's end
@@ -85,7 +85,7 @@ KIOSK_DIRNAME = "kiosk"
 #: What a proposal may set: the task file, the plan, the stage it starts at, the settings, and a plain
 #: run's length.
 FIELDS = ("task", "plan", "start_block", "values", "trials")
-#: **A plain run's length until a person sets one** (XC-639): engineering default, unmeasured, and a
+#: **A plain run's length until a person sets one** (XC-689): engineering default, unmeasured, and a
 #: console setting (`trials`), so many trials that only the session's end or the lane's own stops
 #: (the kiosk plan's Task 9) end its run.
 PLAIN_TRIALS = 100_000

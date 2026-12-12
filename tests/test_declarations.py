@@ -69,8 +69,10 @@ def _task(*params: Param, **meanings: Meaning) -> Task:
 
 
 #: **Every task's own settings, resolved** (the screen between trials, `task.between_settings`;
-#: DISP-35): on every task, after its own, each its `EVERY_TASKS_MEANINGS` meaning.
-EVERY = {name: (meaning, EVERY_TASK) for name, meaning in EVERY_TASKS_MEANINGS.items()}
+#: DISP-35): on every task, after its own, each its `EVERY_TASKS_MEANINGS` meaning. These tasks
+#: fixate nowhere, so not the settle before FIXATION_ACQUIRED (`task.fixation_settle_setting`).
+EVERY = {name: (meaning, EVERY_TASK) for name, meaning in EVERY_TASKS_MEANINGS.items()
+         if name != vocabulary.FIXATION_SETTLE}
 
 
 def test_a_setting_on_the_shared_list_inherits_its_meaning():
@@ -88,10 +90,18 @@ def test_every_tasks_own_settings_have_their_meaning_and_are_no_part_of_its_cont
     no difficulty setting, on every task; and neither is in the task's content, so its hash is
     the task's alone."""
     assert set(EVERY) == {"between_trials", "between_trials_gray"}
+    assert set(EVERY_TASKS_MEANINGS) == {*EVERY, "fixation_settle"} == set(vocabulary.EVERY_TASKS)
     assert all(meaning.kind == NOT_DIFFICULTY and meaning.role == NEITHER
-               for meaning, _ in EVERY.values())
+               for meaning in EVERY_TASKS_MEANINGS.values())
     task = _task(HOLD)
     assert set(content(task)["meanings"]) == {"fix_hold"}
+    # A task that fixates carries the settle too, with its meaning, and no part of its content.
+    fixates = Path("tasks/fixation_detection.py")
+    from wl_xcon.cli import _load_task
+    loaded = _load_task(fixates)
+    assert resolved(loaded)["fixation_settle"] == (
+        EVERY_TASKS_MEANINGS["fixation_settle"], EVERY_TASK)
+    assert "fixation_settle" not in content(loaded)["meanings"]
 
 
 def test_a_task_may_override_a_shared_meaning_and_it_is_marked_an_override():

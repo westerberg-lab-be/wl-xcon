@@ -905,7 +905,7 @@ _SHAPES = {
     "apply_many": frozenset({"changes"}),
     "withdraw": frozenset(),
     # The kiosk page (the kiosk plan's Task 18): a command for one animal's lane, its own command by
-    # its own kind's fields (its `_SHAPES`), and the kiosk's own (XC-636), by the wire's names.
+    # its own kind's fields (its `_SHAPES`), and the kiosk's own (XC-686), by the wire's names.
     "lane": frozenset({"animal", "command"}),
     "enroll": frozenset({"on"}),
     "assert_animal": frozenset({"animal"}),
@@ -936,7 +936,7 @@ _SERVICE_KINDS = frozenset({"open", "check", "start", "end", "resume_session"})
 _WIRE_KINDS = _SERVICE_KINDS | {"clear", "drum", "training", "hand_back", "range", "revert",
                                 "next_block", "back_block", "decline", "form", "color", "choice",
                                 "define_color", "shaping", "apply_many", "withdraw",
-                                # The kiosk page's (the kiosk plan's Task 18; XC-636).
+                                # The kiosk page's (the kiosk plan's Task 18; XC-686).
                                 "enroll", "assert_animal", "end_assertion", "edit_assignment",
                                 "approve_assignment", "acknowledge_restart"}
 
@@ -2934,7 +2934,7 @@ class Server:
                 _link.StartRun,
                 _link.EndSession,
                 _link.ResumeSession,
-                # The kiosk's own (XC-636; the kiosk plan's Task 18), `wlx taskd`'s alone.
+                # The kiosk's own (XC-686; the kiosk plan's Task 18), `wlx taskd`'s alone.
                 _link.Enroll,
                 _link.AssertAnimal,
                 _link.EndAssertion,

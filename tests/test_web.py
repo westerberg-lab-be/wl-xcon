@@ -87,8 +87,8 @@ from wl_xcon.web import (
     DEMO_STRANDED,
     GAZE_EVERY_MS,
     NO_GAZE,
-    NO_REFERENCE,
-    REFERENCE,
+    NO_TEST_MONKEY,
+    TEST_MONKEY,
     demo_keys,
 )
 
@@ -2570,15 +2570,15 @@ def test_the_animal_is_named_by_its_id_and_nickname_wherever_the_page_names_it()
     demo = replace(_named_idle().stranded[0], demo_folder=True, why="a demo is never resumed")
     banner = fragments(_named_idle(stranded=(demo,)), view())["banners"]
     assert f"demo session 2027-01-13_01 of {ZIGGY_SHOWN} left its cage at" in banner
-    # A demo service's dialog offers `REFERENCE` alone, chosen and fixed, sent by its folder and
+    # A demo service's dialog offers `testmonk` alone, chosen and fixed, sent by its folder and
     # named by it too, as the dialog's demo line names the test monkey (the review, M1).
     assert fragments(idle(demo=True, animals=_RIG_ANIMALS), view())["dn-subject"] == _picks(
-        ("REFERENCE", "REFERENCE"), attrs=" checked disabled")
-    reference = idle(demo=True, animals=_RIG_ANIMALS, nicknames=(("REFERENCE", "Ref"),))
+        ("testmonk", "testmonk"), attrs=" checked disabled")
+    reference = idle(demo=True, animals=_RIG_ANIMALS, nicknames=(("testmonk", "Ref"),))
     assert fragments(reference, view())["dn-subject"] == _picks(
-        ("REFERENCE", "REFERENCE (Ref)"), attrs=" checked disabled")
-    on_demo = fragments(frame(subject="REFERENCE", nickname=None, demo=True), view())["head-id"]
-    assert '<span class="k">Animal</span><span class="v">REFERENCE</span>' in on_demo
+        ("testmonk", "testmonk (Ref)"), attrs=" checked disabled")
+    on_demo = fragments(frame(subject="testmonk", nickname=None, demo=True), view())["head-id"]
+    assert '<span class="k">Animal</span><span class="v">testmonk</span>' in on_demo
     document = page(parts, stale_after_s=30.0, nonce="n0nce", can_write=True)
     assert ('<span class="sub top" id="dn-subject-k">animal</span><div class="picks" '
             'id="dn-subject" role="radiogroup" aria-labelledby="dn-subject-k">') in document
@@ -4539,9 +4539,9 @@ def test_the_lock_holds_the_level_exactly_not_as_shown():
 
 # --- A demo (demo mode §4.1-§4.3, §4.6; its plan's Task 9) ------------------------------------
 
-#: The demo service's `REFERENCE` alone, and a rig offering it beside a real animal.
-_REF_ONLY = ("REFERENCE",)
-_RIG_ANIMALS = ("A", "REFERENCE")
+#: The demo service's `testmonk` alone, and a rig offering it beside a real animal.
+_REF_ONLY = ("testmonk",)
+_RIG_ANIMALS = ("A", "testmonk")
 
 
 def _tag(frame_) -> str:
@@ -4665,19 +4665,19 @@ def test_the_key_list_names_each_input_b_and_the_limits():
 
 
 def test_the_dialog_on_a_demo_service_offers_reference_alone_with_now_filled():
-    """§4.1: a demo service's New session dialog offers `REFERENCE` alone, chosen -- whatever else
+    """§4.1: a demo service's New session dialog offers `testmonk` alone, chosen -- whatever else
     its frame lists -- says every session there is a demo, and its script fills *←cage at* with
     the clock's time and the id with `demo-YYYYMMDD-HHMMSS`, both editable, and sends `demo`
     (the browser's own test plays it)."""
-    parts = fragments(idle(demo=True, gaze=True, animals=("A", "REFERENCE")), view())
+    parts = fragments(idle(demo=True, gaze=True, animals=("A", "testmonk")), view())
 
-    assert parts["dn-subject"] == _picks(("REFERENCE", "REFERENCE"), attrs=" checked disabled")
+    assert parts["dn-subject"] == _picks(("testmonk", "testmonk"), attrs=" checked disabled")
     assert 'data-demo-service="1"' in parts["dn-demo"]
-    assert "every session here is a demo, for REFERENCE alone" in parts["dn-demo"]
+    assert "every session here is a demo, for testmonk alone" in parts["dn-demo"]
     assert 'id="dn-demo-box"' not in parts["dn-demo"]
     empty = fragments(idle(demo=True, animals=()), view())["dn-subject"]
-    assert empty == '<span class="nm">no REFERENCE folder under <span class="flag">--subjects</span></span>'
-    assert REFERENCE == service.REFERENCE
+    assert empty == '<span class="nm">no testmonk folder under <span class="flag">--subjects</span></span>'
+    assert TEST_MONKEY == service.TEST_MONKEY
     fill = _script_between("  function fillDemo() {", "  function unfillDemo() {")
     assert 'var left = two(now.getHours()) + ":" + two(now.getMinutes());' in fill
     assert ('var id = "demo-" + now.getFullYear() + two(now.getMonth() + 1) + two(now.getDate()) '
@@ -4695,7 +4695,7 @@ def test_the_dialog_on_a_demo_service_offers_reference_alone_with_now_filled():
 
 def test_a_flag_in_the_dialogs_notes_is_kept_on_one_line():
     """The rig readings review's fixes (the PI's "i hate unpolished elements"): a line breaks after
-    a hyphen, so the dialog's note read "no REFERENCE folder under --" over "subjects". Each flag in
+    a hyphen, so the dialog's note read "no testmonk folder under --" over "subjects". Each flag in
     the dialog's notes is held in a span that never wraps (`_flagged`, the browser test measures
     it), and the rest of the note is escaped as every text."""
     from wl_xcon.web import _CSS, _flagged
@@ -4710,30 +4710,30 @@ def test_a_flag_in_the_dialogs_notes_is_kept_on_one_line():
 def test_the_rig_pages_demo_box_is_grayed_without_reference_or_gaze_saying_why():
     """§4.1 and the PI's folder answer (2026-11-14): a rig service's dialog has a **demo** box,
     offered only where its idle frame says `gaze` (a gaze endpoint and a `--demo-root`) and offers
-    `REFERENCE`; grayed otherwise, saying why where it is grayed and in its title: no REFERENCE,
-    no gaze, or both. Ticked, the script locks the subject to `REFERENCE` (read from the box) and
+    `testmonk`; grayed otherwise, saying why where it is grayed and in its title: no testmonk,
+    no gaze, or both. Ticked, the script locks the subject to `testmonk` (read from the box) and
     fills the departure and id as a demo service does. A viewer who cannot write sees it grayed as
     every control, and the https page's waits for the sign-in."""
     def box(frame_, view_=None):
         return fragments(frame_, view_ or view())["dn-demo"]
 
     offered = box(idle(gaze=True, animals=_RIG_ANIMALS))
-    assert re.search(r'<input type="checkbox" id="dn-demo-box" data-reference="REFERENCE">',
+    assert re.search(r'<input type="checkbox" id="dn-demo-box" data-test-monkey="testmonk">',
                      offered)
     assert "demo-why" not in offered
     cases = {
         (False, _RIG_ANIMALS): NO_GAZE,
-        (True, ("A",)): NO_REFERENCE,
-        (False, ("A",)): f"{NO_GAZE}; {NO_REFERENCE}",
+        (True, ("A",)): NO_TEST_MONKEY,
+        (False, ("A",)): f"{NO_GAZE}; {NO_TEST_MONKEY}",
     }
     for (gaze, animals), why in cases.items():
         grayed = box(idle(gaze=gaze, animals=animals))
-        assert re.search(r'id="dn-demo-box" data-reference="REFERENCE" disabled title="'
+        assert re.search(r'id="dn-demo-box" data-test-monkey="testmonk" disabled title="'
                          + re.escape(html.escape(why, quote=True)) + '">', grayed), why
         kept = html.escape(why).replace("--subjects", '<span class="flag">--subjects</span>').replace(
             "--demo-root", '<span class="flag">--demo-root</span>')
         assert f'<span class="sub" id="dn-demo-why">{kept}</span>' in grayed, why
-    assert NO_REFERENCE == "no REFERENCE folder under --subjects"
+    assert NO_TEST_MONKEY == "no testmonk folder under --subjects"
     assert NO_GAZE == "this rig names no gaze endpoint or no --demo-root"
     lan = box(idle(gaze=True, animals=_RIG_ANIMALS), view(can_write=False))
     assert re.search(r'id="dn-demo-box"[^>]* disabled title="[^"]+">', lan)
@@ -4741,16 +4741,16 @@ def test_the_rig_pages_demo_box_is_grayed_without_reference_or_gaze_saying_why()
     assert re.search(r'id="dn-demo-box"[^>]* disabled data-signin title=', https)
     # The rig's dialog keeps its animals, none chosen, the demo box beside them.
     rigs = fragments(idle(gaze=True, animals=_RIG_ANIMALS), view())["dn-subject"]
-    assert rigs == _picks(("A", "a"), ("REFERENCE", "REFERENCE")) and "checked" not in rigs
+    assert rigs == _picks(("A", "a"), ("testmonk", "testmonk")) and "checked" not in rigs
     changed = _script_between('    else if (e.target.id === "dn-demo-box") {',
                               '    else if (e.target.id === "task-sel") {')
     assert "if (demoBoxed) { fillDemo(); } else { unfillDemo(); }" in changed
     assert "lockSubject(demoBoxed);" in changed
     lock = _script_between("  function lockSubject(locked) {", "  function restoreDemoBox() {")
-    assert 'chooseAnimal(box.getAttribute("data-reference"), false);' in lock
+    assert 'chooseAnimal(box.getAttribute("data-test-monkey"), false);' in lock
     assert "radio.disabled = true;" in lock and 'radio.setAttribute("data-demo-locked", "1");' in lock
     # Unlocked, only the radios the lock disabled are the person's again: a demo service's
-    # `REFERENCE` is served disabled and stays so.
+    # `testmonk` is served disabled and stays so.
     assert 'if (!radio.hasAttribute("data-demo-locked")) { return; }' in lock
 
 
@@ -4759,7 +4759,7 @@ def test_a_stranded_demo_in_the_demo_folder_holds_up_only_demos_and_new_session_
     page says so in a banner of its own, offers *end session…* and no resume, keeps *new session*
     live beside it, and grays the demo box saying why. A stranded session under `--root`, a demo
     service's own demo among them, still holds up every open, as before."""
-    demo = Stranded("demo-20261114-101200", "REFERENCE", 1_700_000_000.0, False,
+    demo = Stranded("demo-20261114-101200", "testmonk", 1_700_000_000.0, False,
                     "a demo is never resumed, only ended: record its return with End session",
                     demo_folder=True)
     parts = fragments(idle(gaze=True, animals=_RIG_ANIMALS, stranded=(demo,)), view())
@@ -4790,7 +4790,7 @@ def test_a_stranded_demo_in_the_demo_folder_holds_up_only_demos_and_new_session_
 
 #: An open as the New session dialog sends it, from the box's page.
 _OPEN = {
-    "kind": "open", "by": "jake", "session_id": "demo-20261114-120000", "animal": "REFERENCE",
+    "kind": "open", "by": "jake", "session_id": "demo-20261114-120000", "animal": "testmonk",
     "deployment": "rig_fixed", "view": "direct", "session_kind": "training",
     "departure": "12:00", "delivered_today": None, "answer": None, "amend_to": None,
     "amend_reason": "", "accepted": [],

@@ -1,7 +1,7 @@
 """Demo mode's two `Service._open` changes (its design §8; its plan's Task 5), welfare-listed and
 approved by the PI on 2026-11-07, asked in the UI: "Approve both and the design".
 
-1. **A demo is refused for any animal but `REFERENCE`, before anything is written**: no question
+1. **A demo is refused for any animal but `testmonk`, before anything is written**: no question
    posed, nothing marked, no folder made, the id free.
 2. **A demo session gets the simulated card and pump, and on an unmeasured rig the stand-in field,
    whatever the service was built with**, decided in `_open` and passed to `_build`, so no demo can
@@ -48,8 +48,8 @@ UNMEASURED = Path("tasks/rig.py")
 #: The session a test opens, and the demo beside it.
 SESSION, DEMO = "2027-01-14_01", "demo-20270114-1200"
 #: **Change 1's sentence**, word for word.
-FOR_REFERENCE_ALONE = (
-    "a demo is for the test monkey, REFERENCE, alone: nothing simulated may enter another "
+FOR_TEST_MONKEY_ALONE = (
+    "a demo is for the test monkey, testmonk, alone: nothing simulated may enter another "
     "animal's records. Nothing was recorded"
 )
 #: `tasks/eight_hour_bounds.py`'s: its `reward_correct` (mL), and its out-of-cage ceiling (s).
@@ -82,15 +82,15 @@ class _Pace:
         self.t += seconds
 
 
-def _folders(tmp_path, animals=("M1", "REFERENCE"), tasks=None):
+def _folders(tmp_path, animals=("M1", "testmonk"), tasks=None):
     """`--subjects`, `--tasks` and `--root` for a live rig service holding `animals`, each the
-    eight-hour file renamed for it, `REFERENCE` with its settings; the tasks `tasks`, or one."""
+    eight-hour file renamed for it, `testmonk` with its settings; the tasks `tasks`, or one."""
     subjects, root = tmp_path / "subjects", tmp_path / "sessions"
     for animal in animals:
         (subjects / animal).mkdir(parents=True)
         (subjects / animal / "bounds.py").write_text(
-            EIGHT_HOURS.read_text().replace('subject="REFERENCE"', f'subject="{animal}"'))
-    shutil.copy("tasks/reference_subject.py", subjects / "REFERENCE" / "settings.py")
+            EIGHT_HOURS.read_text().replace('subject="testmonk"', f'subject="{animal}"'))
+    shutil.copy("tasks/reference_subject.py", subjects / "testmonk" / "settings.py")
     if tasks is None:
         tasks = tmp_path / "tasks"
         tasks.mkdir()
@@ -116,7 +116,7 @@ def _made(folders, *, link=None, rig=RIG, rig_path=RIG_FILE, pace=None, **over) 
     )
 
 
-def _rig_service(tmp_path, *, demo_root=True, animals=("M1", "REFERENCE"), tasks=None,
+def _rig_service(tmp_path, *, demo_root=True, animals=("M1", "testmonk"), tasks=None,
                  **over) -> Service:
     """A live rig service that offers demos: a gaze endpoint (`Simulated`'s) and, with
     `demo_root`, a demo folder of its own beside `--root`."""
@@ -128,7 +128,7 @@ def _open(**over) -> OpenSession:
     """A real open, as a rig's page sends it: no number, which comes from the sync box (XC-460;
     `tests/_sync.py`, the first `SESSION`)."""
     fields = dict(
-        by=BY, session_id="", animal="REFERENCE", deployment="rig_fixed", view="direct",
+        by=BY, session_id="", animal="testmonk", deployment="rig_fixed", view="direct",
         session_kind="training", departure=typed(60), delivered_today=0.0, answer=None,
         amend_to=None, amend_reason="", accepted=OPEN_ACCEPTED,
     )
@@ -206,11 +206,11 @@ def _recording():
     return _RigCard, _Valve, cards, valves
 
 
-# --- Change 1: a demo is for REFERENCE alone -----------------------------------------------------
+# --- Change 1: a demo is for testmonk alone -----------------------------------------------------
 
 
 def test_a_demo_is_refused_for_any_animal_but_reference_before_anything_is_written(tmp_path):
-    """§8, change 1; Review Focus 1: on a live rig service holding `M1` and `REFERENCE`, a demo
+    """§8, change 1; Review Focus 1: on a live rig service holding `M1` and `testmonk`, a demo
     for `M1` is refused saying so, **before anything is written**: no folder under either root,
     no departure marked, no question posed, the id free. A far departure for `M1` sent as a demo,
     which a live open would ask confirm-or-amend of, is refused by this and never asked; so is one
@@ -223,26 +223,26 @@ def test_a_demo_is_refused_for_any_animal_but_reference_before_anything_is_writt
                  _demo(animal="M1", departure=far, answer="confirm")):
         frame = _step(service, sent)
         assert isinstance(frame, Idle) and frame.question is None
-        assert _refused(frame)[-1] == FOR_REFERENCE_ALONE
+        assert _refused(frame)[-1] == FOR_TEST_MONKEY_ALONE
         assert service.session is None and service.question is None
-    assert _refused(frame) == [FOR_REFERENCE_ALONE] * 3
+    assert _refused(frame) == [FOR_TEST_MONKEY_ALONE] * 3
     assert list(service.root.iterdir()) == [] and not service.demo_root.exists()
     assert _marked(tmp_path) == []
 
     bare = _rig_service(tmp_path / "bare", demo_root=False)
-    assert _refused(_step(bare, _demo(animal="M1")))[-1] == FOR_REFERENCE_ALONE
+    assert _refused(_step(bare, _demo(animal="M1")))[-1] == FOR_TEST_MONKEY_ALONE
 
-    # The id is free: the same id opens a demo for REFERENCE, and while it is open a demo for M1
+    # The id is free: the same id opens a demo for testmonk, and while it is open a demo for M1
     # is refused as any open is, the open session's refusal first.
     opened = _step(service, _demo())
     assert isinstance(opened, Telemetry) and opened.demo is True and opened.session_id == DEMO
     assert _refused(_step(service, _demo(animal="M1", session_id="demo-2")))[-1].startswith(
-        "a session is open for 'REFERENCE'")
+        "a session is open for 'testmonk'")
     _step(service, _end())
     # And a live open for M1 is today's: its far departure is asked, never refused by this.
     asked = _step(service, _open(animal="M1", departure=far))
     assert isinstance(asked, Idle) and asked.question is not None
-    assert asked.question.mark == "departure" and FOR_REFERENCE_ALONE not in _refused(asked)
+    assert asked.question.mark == "departure" and FOR_TEST_MONKEY_ALONE not in _refused(asked)
     live = _step(service, _open(animal="M1", departure=far, answer="confirm"))
     assert isinstance(live, Telemetry) and live.demo is False
     assert _kinds(service.root, SESSION)[:3] == ["departure", "departure confirmed",
@@ -250,7 +250,7 @@ def test_a_demo_is_refused_for_any_animal_but_reference_before_anything_is_writt
 
 
 def test_a_live_open_for_reference_is_unchanged(tmp_path):
-    """§8: an open that is not a demo goes today's path, for `REFERENCE` too: under `--root`, on
+    """§8: an open that is not a demo goes today's path, for `testmonk` too: under `--root`, on
     the card and the pump the service was built with, no `demo` in its record or its frames, and
     nothing in the demo folder."""
     card, valve, cards, valves = _recording()
@@ -328,7 +328,7 @@ def test_a_demo_on_an_unmeasured_rig_gets_the_stand_in_field(tmp_path):
 def test_in_a_demo_service_every_open_is_a_demo(tmp_path):
     """§3.1, §8: in a demo service (`wlx taskd --demo`) every open is a demo, whatever the page
     sent, so both changes apply to each: one for another animal is refused by change 1's sentence,
-    not by its missing files; one for `REFERENCE` opens as a demo on the simulators."""
+    not by its missing files; one for `testmonk` opens as a demo on the simulators."""
     subjects, root = demo_folder(tmp_path / "demo")
     tasks = tmp_path / "tasks"
     tasks.mkdir()
@@ -337,7 +337,7 @@ def test_in_a_demo_service_every_open_is_a_demo(tmp_path):
 
     # A demo service's every open is a demo, its number its own.
     refused = _step(service, _open(animal="M1", demo=False, session_id=SESSION))
-    assert _refused(refused) == [FOR_REFERENCE_ALONE] and service.session is None
+    assert _refused(refused) == [FOR_TEST_MONKEY_ALONE] and service.session is None
     assert list(root.iterdir()) == []
 
     opened = _step(service, _open(demo=False, session_id=SESSION))
@@ -433,8 +433,8 @@ class _Steering(Simulated):
 
 def test_a_demo_from_a_live_rigs_page_opens_runs_and_ends_through_open_start_and_end(tmp_path):
     """**The path** (§8: "A demo session goes through `Service._open`, `_start` and `_end` exactly
-    as a page's session does, and every limit runs against `REFERENCE`'s eight-hour file"): on a
-    live rig service holding `M1` and `REFERENCE`, a demo opened for `REFERENCE` is checked, and
+    as a page's session does, and every limit runs against `testmonk`'s eight-hour file"): on a
+    live rig service holding `M1` and `testmonk`, a demo opened for `testmonk` is checked, and
     a run of the pop-out search (read from wl-xtasks) is started at its first stage, steered by a
     page through the gaze channel, each look to the odd disc scored correct by the rig's own eye
     rules and paid on the simulated pump; a person's stop ends the run, and End records the return.
@@ -455,7 +455,7 @@ def test_a_demo_from_a_live_rigs_page_opens_runs_and_ends_through_open_start_and
     assert isinstance(opened, Telemetry) and opened.demo is True
     assert opened.out_of_cage_limit_s == EIGHT_HOURS_S, "the eight-hour file's ceiling"
     assert _config(service.demo_root, DEMO)["versions"]["bounds"] == str(
-        service.subjects / "REFERENCE" / "bounds.py")
+        service.subjects / "testmonk" / "bounds.py")
 
     run = dict(task="popout_search.py", values={}, plan="training", start_block="Alone")
     checked = _step(service, CheckRun(by=BY, **run)).preflight

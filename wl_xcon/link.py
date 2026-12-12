@@ -2078,7 +2078,7 @@ class Telemetry:
     #: no pool, and between runs. `None` by default.
     pool: "Pooled | None" = None
     #: **Whether this is a demo session's frame** (schema 21; demo mode §3.7): the mouse is its
-    #: eye, `REFERENCE` its animal, its folder apart from the real sessions, so every page and `wlx
+    #: eye, `testmonk` its animal, its folder apart from the real sessions, so every page and `wlx
     #: console` says DEMO on it. `False` by default, a real session's; `Telemetry.of` reads it from
     #: the session's spec (`taskd.SessionSpec.demo`).
     demo: bool = False
@@ -3680,7 +3680,7 @@ class OpenSession:
     amend_reason: str
     accepted: tuple
     #: **Whether the session opened is a demo** (demo mode §3.1, §8): the mouse its eye, the
-    #: simulated card and pump its apparatus, `REFERENCE` its animal, its folder apart from the real
+    #: simulated card and pump its apparatus, `testmonk` its animal, its folder apart from the real
     #: sessions. `wlx taskd --demo` makes every open one (`service.Service._route`). On the wire since
     #: demo mode's Task 9 (`_encode_command`, `_command_from`, `serve.parse_command`): `open`'s
     #: `demo`, true or false, false where it is absent; the page's demo box sends it.
@@ -4233,7 +4233,7 @@ Command = (
     | DefineColor
     | Revert
     | Decline
-    # The kiosk's own (XC-636; the kiosk plan's Task 18, the page that sends them).
+    # The kiosk's own (XC-686; the kiosk plan's Task 18, the page that sends them).
     | Enroll
     | AssertAnimal
     | EndAssertion
@@ -4247,7 +4247,7 @@ Command = (
 )
 
 #: **The kiosk's commands** (the kiosk plan's Task 7 interfaces), **on the wire since its Task 18**
-#: (XC-636), the page that sends them: `Enroll`, `AssertAnimal` and `EndAssertion`, a staff member's
+#: (XC-686), the page that sends them: `Enroll`, `AssertAnimal` and `EndAssertion`, a staff member's
 #: word on who is at the kiosk (D17), and `EditAssignment` and `ApproveAssignment`, an animal's
 #: standing assignment proposed and approved (the design §5.1); and since the plan's Task 19
 #: `AcknowledgeRestart`, a person's acknowledgement of a restart. Each is `wlx taskd`'s alone
@@ -5258,7 +5258,7 @@ def _lane(data: dict) -> ToLane:
     return ToLane(animal=animal, command=_command_from(inner))
 
 
-#: **The kiosk's own commands' wire kinds** (XC-636; the kiosk plan's Task 18).
+#: **The kiosk's own commands' wire kinds** (XC-686; the kiosk plan's Task 18).
 _KIOSK_KINDS_ON_WIRE = frozenset({"enroll", "assert_animal", "end_assertion", "edit_assignment",
                                   "approve_assignment", "acknowledge_restart"})
 #: **The fields an assignment edit may carry** (`EditAssignment.fields`): `assignment.FIELDS`, which
@@ -5284,7 +5284,7 @@ def _assignment_value(value: object) -> bool:
 
 
 def _kiosk_command(kind: str, data: dict):
-    """**One of the kiosk's own commands, every field checked** (XC-636): who sent it, by
+    """**One of the kiosk's own commands, every field checked** (XC-686): who sent it, by
     `_actor`; an animal by its ID; an enrollment's `on`, a flag; an edit's `fields`, a map of
     `ASSIGNMENT_FIELDS`, each a word, a number or nothing, and `values` a map of at most
     `VALUES_LIMIT` settings, each a name and a word or a number (what each may be is the

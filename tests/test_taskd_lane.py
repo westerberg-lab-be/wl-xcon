@@ -184,10 +184,10 @@ def test_run_behaves_as_before():
     """Call 2: `Session.run` drives `Session.trials` with `Turn.RUN`, and a session plays byte for
     byte as before. The existing suite is most of that proof; this is the rest -- two seeded
     simulated sessions' lines, wall-clock fields aside, and every word their cards strobed, equal
-    to what they were at `7b70ab8e`, before the loop became a generator
-    (`tests/fixtures/run_before_7b70ab8e.json`; `_unchanged` says how it was written)."""
+    to what they were at `a5f1b819`, `main` before the loop became a generator there
+    (`tests/fixtures/run_before_a5f1b819.json`; `_unchanged` says how it was written)."""
     before = json.loads(_unchanged.FIXTURE.read_text(encoding="utf-8"))
-    assert before.pop("commit") == "7b70ab8e"
+    assert before.pop("commit") == "a5f1b819"
 
     now = _unchanged.sessions()
 

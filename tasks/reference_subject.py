@@ -6,10 +6,10 @@ holds the animal's half-IPD, `E`, which the stereoscope's field is built from; d
 view reads nothing from it.
 
 **The number is not a measurement.** 1.6 cm is the optics drawing's nominal `E`, and
-the subject is `REFERENCE`, the one `reference_bounds.py` is written for, so a session
+the subject is `testmonk`, the one `reference_bounds.py` is written for, so a session
 warns that it holds another animal's settings for any real animal (XC-352's C8).
 """
 
 from wl_xcon.geometry import SubjectSettings
 
-SETTINGS = SubjectSettings(subject="REFERENCE", half_ipd_cm=1.6)
+SETTINGS = SubjectSettings(subject="testmonk", half_ipd_cm=1.6)

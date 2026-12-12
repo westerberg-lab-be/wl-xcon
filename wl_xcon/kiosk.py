@@ -110,8 +110,8 @@ gap row** goes into a lane's `trials.jsonl` before its trial that follows a brea
 trials, a spell with nobody confirmed, a fault, a pause of its own, a restart, a lab day entered --
 saying what the break held (`_gap`, `record.Gap`), written by the lane at its trial's start, never in a
 frame; back-to-back trials of one animal get none. Its lines carry `trial_in_animal`, the animal's own
-count. Runs and blocks take session-wide numbers on the card (`_wire_number`, XC-635), each record
-keeping its own. An animal enrolled as `kiosk`, the shared folder's name, gets no lane (XC-633).
+count. Runs and blocks take session-wide numbers on the card (`_wire_number`, XC-685), each record
+keeping its own. An animal enrolled as `kiosk`, the shared folder's name, gets no lane (XC-683).
 **A lane's own file that refuses a row stops nothing** (the plan's Task 15b; the PI, 2026-12-09, asked
 in the UI: "Keep going, rebuild later"): the animal goes on working and drinking, the row and every
 later row of that file carried on the session log as `lane_row` rows (`_LaneFiles`), said once, and
@@ -203,7 +203,7 @@ KINDS = (
 #: again with nobody pressing anything -- its `restarted` row, the doses it credits, the staff
 #: assertion it ends, the lanes it resumes.
 RESTART = System("taskd")
-#: **Who a fault at a kiosk's boundary names** (XC-638; the plan's Call 11's system actors): the
+#: **Who a fault at a kiosk's boundary names** (XC-688; the plan's Call 11's system actors): the
 #: kiosk itself, the part of the rig that raised.
 KIOSK = System("kiosk")
 #: **What pauses the whole kiosk** (the design §5.6; the plan's Task 16 and Call 11), each read at
@@ -1478,7 +1478,7 @@ class Kiosk:
         #: **The fluid each animal earned in this session before a restart**, from the `charged` rows,
         #: a resumed lane's own fluid so far never below it (`_lane`).
         self._earned_before: dict[str, float] = {}
-        #: The last fault a boundary raised, said once while it repeats (`fault`; XC-638).
+        #: The last fault a boundary raised, said once while it repeats (`fault`; XC-688).
         self._fault_said: str | None = None
         #: **What a lane's gap row is measured with** (`_gap`; the plan's Task 14, the design §5.7),
         #: each since this process began: the seconds nobody was confirmed at a boundary
@@ -1495,7 +1495,7 @@ class Kiosk:
         #: most one torn line in each of a lane's files, so lines passed over past that many were
         #: damaged some other way (`_said_passed`; the Task 14 re-review's R2).
         self._restarts_here = 0
-        #: **The last run and block numbers the card carried** (XC-635; `_wire_number`), one counter
+        #: **The last run and block numbers the card carried** (XC-685; `_wire_number`), one counter
         #: each for every lane, as the trial numbers are.
         self._wired = {"run": 0, "block": 0}
         #: The `numbered` rows asked for inside a trial, kept and written at its end
@@ -1632,7 +1632,7 @@ class Kiosk:
         if not (isinstance(animal, str) and is_id(animal)):
             raise _NoLane(f"{animal!r} is not an animal ID")
         if animal == KIOSK_DIRNAME:
-            # XC-633 (the ledger's Task 14 ruling): its record, `<sid>/kiosk/xcon/`, would sit
+            # XC-683 (the ledger's Task 14 ruling): its record, `<sid>/kiosk/xcon/`, would sit
             # inside the kiosk's shared folder, which `assignment.carried` and every reader of the
             # session take for the kiosk's own.
             raise _NoLane(f"{KIOSK_DIRNAME!r} is the name of the kiosk session's shared folder, so "
@@ -1712,7 +1712,7 @@ class Kiosk:
                       frame_period=session.spec.frame_period, also=session.each_frame_also,
                       faults=self._faulting)
         session.each_frame_also = watch
-        # **Its runs and blocks numbered on the card from the kiosk's counters** (XC-635), before its
+        # **Its runs and blocks numbered on the card from the kiosk's counters** (XC-685), before its
         # run starts, which strobes the first.
         session.wire_number = functools.partial(self._wire_number, animal)
         # **A lane a restart left** (the plan's Task 12; the design §5.6): its session is resumed from
@@ -1845,7 +1845,7 @@ class Kiosk:
             if item.name in named and item.name != _preflight.WARNINGS)
         if restoration is None:
             session.open(how="kiosk")
-        # A plain run plays the assignment's own length (XC-639): a console setting; after a
+        # A plain run plays the assignment's own length (XC-689): a console setting; after a
         # restart, what is left of it (`left`, above).
         length = held.trials if resumed is None or left is None else left
         run = RunSpec(task=str(task_path), trials=length, seed=parts.seed(), values=values,
@@ -2068,7 +2068,7 @@ class Kiosk:
         return self._issued
 
     def _wire_number(self, animal: str, level: str, own: int) -> int:
-        """**The number `animal`'s run or block takes on the card** (XC-635; the ledger's Task 4
+        """**The number `animal`'s run or block takes on the card** (XC-685; the ledger's Task 4
         ruling, built in Task 14), asked by its lane as the run starts or the block opens, a
         boundary (`taskd.Session.wire_number`): one counter for each level across the kiosk's
         lanes, as for trials, since a code carries no animal and two lanes' runs each numbered
@@ -2190,13 +2190,13 @@ class Kiosk:
         binding = bind(reading, self)
         if binding is not None:
             self.turn(binding.animal, binding)
-        # A boundary that raised nothing: the next fault is a new one (`fault`; XC-638).
+        # A boundary that raised nothing: the next fault is a new one (`fault`; XC-688).
         self._fault_said = None
 
     def ready(self) -> bool:
         """**Whether the next boundary binds a trial** (`bind`, read now), so its service takes the
         next pass at once rather than after a console's wait: trials run back to back, each paced
-        by the display (XC-637). **Never while the kiosk is paused** (the plan's Task 16), nor
+        by the display (XC-687). **Never while the kiosk is paused** (the plan's Task 16), nor
         while identity refuses to say who is there: the service then waits between passes as for an
         idle kiosk, and each boundary reads the faults again, so it resumes by itself without
         spinning."""
@@ -2867,7 +2867,7 @@ class Kiosk:
     def _dose_row(self, animal: str, kind: str, row: dict) -> None:
         """**A row of `animal`'s `doses.jsonl`, kept for the next boundary** (`_flush_doses`): never
         written in a trial's frames (the PI, 2026-12-07). **An animal whose record cannot be a folder
-        of its own** -- `kiosk`, the shared folder's name (XC-633; the Task 14 review's M6, as
+        of its own** -- `kiosk`, the shared folder's name (XC-683; the Task 14 review's M6, as
         `_lane` refuses it a lane), or a name that is no animal ID -- gets none: its row stays in
         the session log alone, and staff are warned once, by name (warnings over refusals: the dose
         is given and counted either way)."""
@@ -3223,7 +3223,7 @@ class Kiosk:
                                 self._delivered.get(lab_day, 0.0))
 
     def stopped(self, why: str, how: str) -> None:
-        """**The service stopped with this kiosk open** (XC-638): a `service_stopped` row saying
+        """**The service stopped with this kiosk open** (XC-688): a `service_stopped` row saying
         why, and no `closed` row, since the next start resumes it with its number (`resume`;
         the design §5.6). Nothing else is done: its doses owed an answer are credited at the
         restart, and its lanes' records are complete to the last row written.
@@ -3281,7 +3281,7 @@ class Kiosk:
                      restarted_at=restarted)
 
     def fault(self, sentence: str) -> bool:
-        """**A fault out of a boundary, contained** (XC-638): whether it is new -- not the one said
+        """**A fault out of a boundary, contained** (XC-688): whether it is new -- not the one said
         at the last boundary that raised, with none clean between -- and so to be said on the
         console; a new one is a `fault` row too, naming the kiosk (`KIOSK`), when the log can be
         written. The kiosk stays open and takes its next boundary."""
@@ -3471,7 +3471,7 @@ class Kiosk:
         for animal, held in lanes.items():
             if self._ended_by_end(animal):
                 held[0] = STOPPED
-        # **One number skipped at each level** (XC-635): a stopped process may have opened a block
+        # **One number skipped at each level** (XC-685): a stopped process may have opened a block
         # inside a trial whose end, which writes its `numbered` row, never came; the card may hold
         # that number, and no number is strobed twice.
         for level in self._wired:

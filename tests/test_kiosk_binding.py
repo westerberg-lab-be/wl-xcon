@@ -18,7 +18,7 @@ identity gates trials and credits doses, recorded `staff_asserted` with who asse
   the camera's answers are logged and override nothing; one left on while the camera confirms
   another animal is warned, naming both, once each (Review Focus 4), and it ends with the session.
 - **A lane switches only at a boundary**, and a kiosk serving trials runs them back to back, never
-  waiting on a console between them (XC-637).
+  waiting on a console between them (XC-687).
 
 On the simulated cage (`tests/_cage.py`), whose clock moves only on a refresh, an idle or
 `clock.advance`: never on the host's.
@@ -660,7 +660,7 @@ class _Waits(link.Simulated):
 
 
 def test_a_kiosk_serving_trials_runs_them_back_to_back(tmp_path):
-    """XC-637: an idle kiosk's pass waits for a console as the service does; once a boundary binds a
+    """XC-687: an idle kiosk's pass waits for a console as the service does; once a boundary binds a
     trial, each pass drains the link without waiting and runs the next trial at once, paced by the
     display alone."""
     cage = _cage_of(tmp_path, [_cage.arrive(5.0, "ab01"), _cage.leave(20.0)])

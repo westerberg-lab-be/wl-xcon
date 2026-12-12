@@ -919,6 +919,10 @@ class SessionRecord:
     #: (`_row`): it writes it (`write`), or, the file refusing it or a row before it, carries it on
     #: the kiosk's session log, so the animal goes on and the row reaches its file later.
     keeper: object = None
+    #: **The last trial line written**, the string `trial` wrote before its `\n`, or `None`
+    #: before the first: what `taskd.Session.trials` offers the trial stream (`trialstream`), so
+    #: the line on the wire is the file's line by construction, never a second serialization.
+    last_line: str | None = None
 
     @classmethod
     def open(cls, root: Path, session_id: str, subject: str) -> SessionRecord:
@@ -1056,6 +1060,10 @@ class SessionRecord:
         search entry's `target` that index while `params` keeps the position chosen (the PI,
         2026-11-28). **Returns the line's `stimuli`**, so the session can say on the changes
         feed that one could not be resolved (`taskd`, once a run).
+
+        **The line has two readers**: wl-preproc, from the file, and wl-xonline, the live-analysis
+        PC, which reads the same string from the trial stream (`trialstream`; `last_line` holds it).
+        A change that renames or removes a key is told to both (wl-xonline's plan, Call 1).
         """
         lane = {"trial_in_animal": trial_in_animal, "identity_source": identity_source,
                 "asserted_by": asserted_by, "lab_day": lab_day}
@@ -1111,6 +1119,7 @@ class SessionRecord:
             default=_written,
         )
         self._row(TRIALS, line)
+        self.last_line = line
         return stimuli
 
     def trial_start(self, position: Position, *, run: int, task: str,

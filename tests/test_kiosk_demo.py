@@ -22,6 +22,7 @@ import re
 import shutil
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -31,7 +32,7 @@ from test_demo_command import (  # `wlx`, the process tests' fixture
     _ADDRESS, _FOLDER, _LINK, PATIENCE_S, _alive, _post_gaze, wlx,  # noqa: F401
 )
 from test_touch import _around, _deg, _px
-from wl_xcon import cli, link, pointer, run, syncbox, touch, viewport
+from wl_xcon import cli, codes, encode, link, pointer, run, syncbox, touch, viewport
 from wl_xcon import kiosk as kiosk_module
 from wl_xcon import service as service_module
 from wl_xcon.actor import Box
@@ -113,24 +114,25 @@ class _Box(syncbox.Absent):
         return super().read(*args, **kwargs)
 
 
-def _kiosk(tmp_path, box=None):
+def _kiosk(tmp_path, box=None, task=Path("tests/fixtures") / TASK, stream=None):
     """**A demo kiosk's service, as `wlx taskd --demo DIR --demo-kiosk ab01 cd02` builds it**: the
     demo's folder (`demo_folder`), its animals (`demo_kiosk_parts`), the touch fixture under its
-    `--tasks`; the page, its clock and the service."""
+    `--tasks`, or `task`; the page, its clock and the service, its trial stream `stream`."""
     subjects, root = service_module.demo_folder(tmp_path / "demo")
     tasks = tmp_path / "tasks"
-    tasks.mkdir()
-    shutil.copy(Path("tests/fixtures") / TASK, tasks / TASK)
+    tasks.mkdir(parents=True)
+    shutil.copy(task, tasks / task.name)
     pace = _Pace()
     page = _Page().setup(pace)
     rig, stand_in, parts = service_module.demo_kiosk_parts(
-        page, RIG, subjects, ANIMALS, TASK, tasks, seed=1, clock=pace.clock)
+        page, RIG, subjects, ANIMALS, task.name, tasks, seed=1, clock=pace.clock)
     service = service_module.Service(
         rig=rig, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(ALLOCATION), allocation_path=str(ALLOCATION), root=root,
         link=page, seed=lambda: 7, wall_clock=lambda: 1.8e9, demo_service=True,
         pace_clock=pace.clock, pace_sleep=pace.sleep,
-        **({} if box is None else {"sync_box": box}), **parts)
+        **({} if box is None else {"sync_box": box}),
+        **({} if stream is None else {"trial_stream": stream}), **parts)
     service.stand_in_housings = stand_in
     return service, page, root
 
@@ -334,8 +336,8 @@ def test_a_demo_kiosk_never_asks_a_box_or_writes_a_real_folder(tmp_path):
     assert isinstance(page.published[-1], Idle) and page.published[-1].kiosk is None
     assert sorted(path.name for path in tmp_path.iterdir()) == ["demo", "tasks"]
     assert sorted(path.name for path in (tmp_path / "tasks").iterdir()) == tasks_before
-    assert sorted(path.name for path in (tmp_path / "demo" / "subjects").iterdir()) == [
-        "REFERENCE", *ANIMALS]
+    assert sorted(path.name for path in (tmp_path / "demo" / "subjects").iterdir()) == sorted(
+        [service_module.TEST_MONKEY, *ANIMALS])
 
     rig_root, rig_subjects = tmp_path / "rig-root", tmp_path / "rig-subjects"
     rig_root.mkdir()
@@ -403,7 +405,7 @@ def test_the_page_steers_a_demo_kiosk_and_has_its_field(tmp_path):
 
 def test_a_fault_mid_trial_leaves_the_keys_working(tmp_path, monkeypatch):
     """The Task 13 review, I1: ab01's first trial raises on its third frame. Its lane is stopped and
-    the fault said (XC-638), and the kiosk's keys are read again: key 2 says `cd02` is at the
+    the fault said (XC-688), and the kiosk's keys are read again: key 2 says `cd02` is at the
     screen, its lane opens and its trials run, `correct` under the button on the target."""
     service, page, root = _kiosk(tmp_path)
     _open(service, page)
@@ -544,3 +546,94 @@ def test_wlx_demo_kiosk_opens_runs_a_lane_and_ends_at_ctrl_c(wlx, tmp_path, zmq_
              for line in (kept / "kiosk" / "session.jsonl").read_text().splitlines()]
     assert kinds[0] == "opened" and kinds[-1] == "closed", kinds
     assert "lane_opened" in kinds, kinds
+
+
+# --- What a lane never sends: a fixation, and a line on the trial stream (the merge of main,
+# 2026-12-12) ---------------------------------------------------------------------------------------
+
+#: The eye-calibration codes (`eyecodes`), and `TARGET_POSITION`'s escape word.
+EYE_CODES = {encode.TARGET_POSITION, codes.FIXATION_ACQUIRED, codes.FIXATION_END}
+
+
+def _strobed(root: Path) -> list[int]:
+    """Every word the kiosk's card sent, from its word log."""
+    return [json.loads(line)["word"]
+            for line in (root / DEMO / "kiosk" / "words.jsonl").read_text().splitlines()]
+
+
+def test_a_lane_strobes_no_fixation_whatever_its_task_waits_on(tmp_path):
+    """**A kiosk has no eye tracker** (its animals are head-free and answer by touch), so a lane's
+    trials strobe none of the eye-calibration codes main's trial loop strobes for every rig task.
+    Two tasks: the touch fixture, whose dot is held by a finger (`HoldTouch`), and a task that
+    waits on gaze (`Hold` on its fixation window), which a lane's world answers from the mouse in
+    the demo and from no eye anywhere: its hold completes, its trial goes on past fixation, and
+    still no code says an eye was on the point. The same task in a rig's demo session does strobe
+    them (`tests/test_eye_codes.py`)."""
+    for task in (Path("tests/fixtures") / TASK, Path("tasks/fixation_detection.py")):
+        service, page, root = _kiosk(tmp_path / task.stem, task=task)
+        _open(service, page)
+        page.point(0.0, 0.0, key=1)
+        _plays(page, TARGET)
+        for _ in range(3):
+            service.step()
+        outcomes = [row["outcome"] for row in _trials(root, "ab01")]
+        assert outcomes, (task.name, [row for row in _log(root) if row["kind"] == "lane_refused"])
+        assert outcomes[0] != "no_fixation", (task.name, outcomes)
+        page.queue(EndSession(by=BY, session_id=None, returned=None, confirm=False))
+        service.step()
+        sent = _strobed(root)
+        assert codes.TRIAL_START in sent, task.name
+        assert not EYE_CODES & set(sent), (task.name, sorted(EYE_CODES & set(sent)))
+
+
+class _Stream:
+    """A trial stream that keeps what it is offered, standing for `trialstream.ZmqTrialStream`."""
+
+    endpoint = "tcp://127.0.0.1:5590"
+    readers = ("live-pc",)
+
+    def __init__(self) -> None:
+        self.offered: list[dict] = []
+
+    def offer(self, line: str, **envelope) -> None:
+        self.offered.append({"line": json.loads(line), **envelope})
+
+
+def test_no_kiosk_trial_goes_out_on_the_trial_stream_and_the_service_says_so(tmp_path, capsys):
+    """**The trial stream's envelope names a session and never an animal**, and its one reader
+    takes a session's animal from its first line (wl-xonline's `live.py`), so a kiosk's lanes offer
+    it nothing: ab01 and cd02 each play a trial on a service holding an open stream, each line in
+    its own animal's file, and the stream was offered none. The service's startup lines say so
+    beside where the stream publishes; a service with no kiosk's camera says no such thing."""
+    stream = _Stream()
+    service, page, root = _kiosk(tmp_path, stream=stream)
+    assert service.trial_stream is stream
+    bound = SimpleNamespace(pub_endpoint="", rep_endpoint="", mark_endpoint="", gaze_endpoint="")
+    service_module._say_started(service, bound, tmp_path / "demo", stream_file="rig.key")
+    said = capsys.readouterr().out
+    assert "publishing each trial's line on tcp://127.0.0.1:5590" in said
+    assert f"  trial stream: {service_module.KIOSK_UNSTREAMED}" in said.splitlines()
+    service.identity = None
+    service_module._say_started(service, bound, tmp_path / "demo", stream_file="rig.key")
+    assert service_module.KIOSK_UNSTREAMED not in capsys.readouterr().out
+
+    service, page, root = _kiosk(tmp_path / "played", stream=stream)
+    _open(service, page)
+    for key in (1, 2):
+        page.point(0.0, 0.0, key=key)
+        _plays(page, TARGET)
+        service.step()
+    for animal in ANIMALS:
+        assert {row["subject"] for row in _trials(root, animal)} == {animal}
+    assert stream.offered == []
+
+
+def test_a_demo_kiosk_takes_no_animal_named_as_the_test_monkey():
+    """The demo's folder holds the test monkey's own (`service.demo_folder`), and since its name,
+    `testmonk`, is an animal ID (XC-639), a demo kiosk asked for it is refused in a sentence before
+    anything is made, as one asked for `kiosk` is; `ab01` is taken."""
+    fixtures = Path("tests/fixtures")
+    for name in (service_module.TEST_MONKEY, "kiosk"):
+        refused = service_module.demo_kiosk_refused(("ab01", name), TASK, fixtures)
+        assert refused is not None and f"{name!r} is not an animal ID a demo kiosk takes" in refused
+    assert service_module.demo_kiosk_refused(("ab01",), TASK, fixtures) is None

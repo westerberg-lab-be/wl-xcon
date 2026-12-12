@@ -732,7 +732,7 @@ def test_a_run_started_with_an_empty_pool_is_refused_before_it_starts(tmp_path):
         main(["run", str(path), "--plan", "train", "--rig", RIG_FILE, "--view", "direct",
               "--kind", "training", "--accept-warnings", "--allocation", "tasks/allocation.py",
               "--bounds", "tasks/reference_bounds.py", "--root", str(tmp_path / "root"),
-              "--session-id", "2027-01-14_01", "--subject", "REFERENCE",
+              "--session-id", "2027-01-14_01", "--subject", "testmonk",
               "--out-of-cage-at", time.strftime("%H:%M"), "--delivered-today", "0",
               "--trials", "2",
               *[arg for name, value in sets.items() for arg in ("--set", f"{name}={value}")]])

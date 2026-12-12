@@ -116,6 +116,10 @@ import wl_xcon.shm as _shm  # noqa: E402
 # Build E's Task 2: what crosses to the display. It packs the layout message with msgpack, imported
 # inside the functions that pack, so the rig service imports it without the console extra.
 import wl_xcon.display as _display  # noqa: E402
+# wl-xonline's Task 2: the trial stream, which `taskd` holds as `Off` in every session. It imports
+# `zmq` only inside `ZmqTrialStream` and the key's functions, so the rig without the console extra
+# imports it, and its `Off` offers nothing.
+import wl_xcon.trialstream as _trialstream  # noqa: E402
 
 # Not just "it imported" -- imported from THIS worktree, not a stale editable-install
 # target (R9 again). A path from outside _REPO_ROOT would mean this whole script
@@ -132,6 +136,7 @@ for _name, _mod in (
     ("web", _web),
     ("shm", _shm),
     ("display", _display),
+    ("trialstream", _trialstream),
 ):
     _resolved = Path(_mod.__file__).resolve()
     if not _resolved.is_relative_to(_REPO_ROOT):
@@ -146,6 +151,19 @@ print(f"PASS: wl_xcon.serve imported ({_serve.__file__})")
 print(f"PASS: wl_xcon.web imported ({_web.__file__})")
 print(f"PASS: wl_xcon.shm imported ({_shm.__file__})")
 print(f"PASS: wl_xcon.display imported ({_display.__file__})")
+print(f"PASS: wl_xcon.trialstream imported ({_trialstream.__file__})")
+_off = _trialstream.Off()
+_framed = _trialstream.frames("{}", publisher="0" * 16, seq=0, session="s", task="t", run=0,
+                              demo=False)
+if _off.offer("{}", session="s", task="t", run=0, demo=False) is not None or _off.endpoint:
+    print("ABORT: trialstream.Off offered something")
+    sys.exit(1)
+for _mod in ("zmq", "msgpack"):
+    if _mod in sys.modules:
+        print(f"ABORT: {_mod} was imported by trialstream.Off or frames")
+        sys.exit(1)
+print(f"PASS: trialstream.Off offered nothing and frames made {len(_framed)} parts, "
+      f"with no transport")
 
 # Build E's Task 6: and the client runs with neither. A trial paced on the no-op display, through
 # `display.Paced` and a `screen.Resolver`, and a shared-memory `Display` made (it attaches only when

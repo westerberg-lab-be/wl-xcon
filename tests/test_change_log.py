@@ -48,6 +48,8 @@ VALUES = {
     "target_appearance": None, "fix_luminance": 40.0, "target_luminance": 40.0,
     # Every task's own (the screen between trials, DISP-35): the background, its gray black.
     "between_trials": "background", "between_trials_gray": 0.0,
+    # And, on a task that fixates, the settle before FIXATION_ACQUIRED (EYE-31), from its start.
+    "fixation_settle": 0.05,
 }
 #: Its own starting values (`Param.start`).
 STARTS = {name: value for name, value in VALUES.items() if value is not None}

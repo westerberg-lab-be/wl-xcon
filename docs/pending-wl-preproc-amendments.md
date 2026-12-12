@@ -1236,6 +1236,10 @@ processes it as asked, not refused, and everything it publishes from it says it 
 description and the listing, naming what stood in for the eye), in a later branch of its own; until then a demo
 reads as any session of `REFERENCE` would (XC-502). The text below is the ask as sent.
 
+> **Since XC-639 (2026-12-09):** the test monkey is `testmonk`, its folder its animal ID, so a demo's `config.json`
+> `subject` is `testmonk`, which wl-xpreproc's subject (element-animal's `varchar(8)`) and its rig reader's ID rule
+> take; `REFERENCE`, nine capitals, gave no ID and could not land. `REFERENCE` below is the test monkey as it was then.
+
 ## What changes on our side
 
 Demo mode lets a person play a task with the mouse standing in for an eye, on the rig's own gaze path, against the
@@ -1949,10 +1953,13 @@ folders to your answer before any animal records.
 - **Trial numbers are unique across the whole kiosk session**, one counter for every lane, and equal to the stream's
   `TRIAL_NUMBER`, as on a rig. Each lane line also carries **`trial_in_animal`**, the animal's own count from 1
   (`null` for a trial ended `animal_changed`, which is no trial of that animal's).
-- **Run and block numbers on the wire are session-wide counters** (our XC-635 ruling): each lane's own record keeps
+- **Run and block numbers on the wire are session-wide counters** (our XC-685 ruling): each lane's own record keeps
   its own run and block numbers, and `kiosk/session.jsonl`'s **`numbered`** rows map them (`animal`, `level`, `own`,
   `wire`). **They have holes**: each restart of `wlx taskd` skips one run and one block number on the wire, with no
   `numbered` row for either.
+- **No eye-calibration code is ever strobed on a kiosk**: no `TARGET_POSITION` of role 0, no `FIXATION_ACQUIRED` and
+  no `FIXATION_END`, whatever a lane's task is (added 2026-12-12, when the codes' build reached this branch). No eye
+  tracker reads a kiosk's animal, so a kiosk session has no eye calibration to fit, and their absence is no fault.
 - **Each lane line** carries, beside a rig line's fields, `trial_in_animal`, **`identity_source`** (`camera` or
   `staff_asserted`, who confirmed the animal), **`asserted_by`** (the staff member's actor map, or `null`) and
   **`lab_day`**, the Brussels date its trial started on. A rig's line carries none of the four.

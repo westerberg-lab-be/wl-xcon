@@ -34,7 +34,7 @@ from wl_xcon import codes, kiosk, link, touch
 from wl_xcon.cli import _load_allocation
 from wl_xcon.link import CommandRefused, EndSession, Idle, OpenSession, Telemetry
 from wl_xcon.run import Scripted
-from wl_xcon.service import Service
+from wl_xcon.service import TEST_MONKEY, Service
 
 FIRST, SECOND = _sync.number(1), _sync.number(2)
 #: A test-only number for RESPONSE_TOUCH, which no allocation here gives (`codes.UNNUMBERED`): the
@@ -80,13 +80,13 @@ def _service(cage, *, touch: bool = True, apparatus: bool = True, rig_animal: bo
              calibrated: bool = True):
     """A service on `cage`'s apparatus and wall, its box minting above `cage.sessions`, its kiosk
     lanes playing the cage's panel (`_Kiosked`), its pump's dose calibration record the cage's
-    unless not `calibrated` (the kiosk plan's Task 11); with `rig_animal`, `REFERENCE` beside the
+    unless not `calibrated` (the kiosk plan's Task 11); with `rig_animal`, the test monkey beside the
     cage's animals, with the eight-hour bounds a rig open takes. Without `apparatus`, a rig
     service's: no camera, no panel."""
     if rig_animal:
-        (cage.subjects / "REFERENCE").mkdir()
-        shutil.copy(EIGHT_HOURS, cage.subjects / "REFERENCE" / "bounds.py")
-        shutil.copy("tasks/reference_subject.py", cage.subjects / "REFERENCE" / "settings.py")
+        (cage.subjects / TEST_MONKEY).mkdir()
+        shutil.copy(EIGHT_HOURS, cage.subjects / TEST_MONKEY / "bounds.py")
+        shutil.copy("tasks/reference_subject.py", cage.subjects / TEST_MONKEY / "settings.py")
     if apparatus:
         service = _Kiosked(
             cage, rig=RIG, rig_path=RIG_FILE, subjects=cage.subjects, tasks=cage.tasks,
@@ -105,7 +105,7 @@ def _service(cage, *, touch: bool = True, apparatus: bool = True, rig_animal: bo
 
 
 def _rig_open(cage) -> OpenSession:
-    """A rig open for `REFERENCE`, its departure a minute before the cage's wall."""
+    """A rig open for the test monkey, its departure a minute before the cage's wall."""
     departed = datetime.fromtimestamp(cage.clock.wall() - 60).astimezone()
     return _open(departure=departed.isoformat(timespec="seconds"))
 
@@ -221,7 +221,7 @@ def test_a_kiosk_open_is_refused_while_a_session_is_open_or_stranded(tmp_path):
         assert cage.box.asked == asked, f"{case}: the box was asked"
         assert sorted(path.name for path in cage.sessions.iterdir()) == folders, case
         said = " ".join(_refused(frame))
-        expected = {"a rig session": "a session is open for 'REFERENCE'",
+        expected = {"a rig session": f"a session is open for '{TEST_MONKEY}'",
                     "a kiosk": f"a kiosk session is open ({FIRST})",
                     "a stranded animal": "no session opens while an animal's return is not "
                                          "recorded",

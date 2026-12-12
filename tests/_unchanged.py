@@ -1,9 +1,11 @@
 """**Two seeded simulated sessions, as `Session.run` played them before it became a generator**
 (the kiosk plan's Task 4, `test_run_behaves_as_before`): what each wrote to `trials.jsonl` and
-what its card strobed. `tests/fixtures/run_before_7b70ab8e.json` holds them as written at
-`7b70ab8e`, with that commit's code: this file, copied into `git archive 7b70ab8e`'s tree and run
+what its card strobed. `tests/fixtures/run_before_a5f1b819.json` holds them as written at
+`a5f1b819`, with that commit's code: this file, copied into `git archive a5f1b819`'s tree and run
 there as `python -c "import sys; sys.path.insert(0, 'tests'); import _unchanged; _unchanged.main()"`
-with `PYTHONPATH` at that tree. So it imports nothing `7b70ab8e` lacks. Never collected: its name
+with `PYTHONPATH` at that tree. So it imports nothing `a5f1b819` lacks. **That commit is
+`main`'s at the merge of 2026-12-12**, whose loop is no generator and which strobes each fixation for
+the eye's calibration; the first fixture was `7b70ab8e`'s, before those codes. Never collected: its name
 does not start with `test_`."""
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from wl_xcon.task import Block, Condition, Staircase
 from wl_xcon.taskd import Session, SessionSpec
 from wl_xcon.welfare import Deployment, Simulated as Pump
 
-FIXTURE = Path(__file__).parent / "fixtures" / "run_before_7b70ab8e.json"
+FIXTURE = Path(__file__).parent / "fixtures" / "run_before_a5f1b819.json"
 #: The wall the sessions read: their frames on from this instant, so even the wall-clock fields
 #: are the same each run.
 WALL = 1_800_000_000.0
@@ -70,5 +72,5 @@ def sessions() -> dict:
 
 def main() -> None:
     """Write the fixture from this tree's code."""
-    FIXTURE.write_text(json.dumps({"commit": "7b70ab8e", **sessions()}, sort_keys=True,
+    FIXTURE.write_text(json.dumps({"commit": "a5f1b819", **sessions()}, sort_keys=True,
                                   indent=1) + "\n", encoding="utf-8")

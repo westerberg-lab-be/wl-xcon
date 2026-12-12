@@ -146,12 +146,12 @@ def _task(folder: Path, plans: str = PLANS) -> Path:
 
 def _folders(tmp_path) -> tuple[Path, Path, Path]:
     """`--subjects`, `--tasks` and `--root` for a service, as `tests/test_service.py`'s: the animal
-    `REFERENCE`, its eight-hour bounds and its settings, and the task above. Copies, never
+    `testmonk`, its eight-hour bounds and its settings, and the task above. Copies, never
     imports."""
     subjects, tasks, root = tmp_path / "subjects", tmp_path / "tasks", tmp_path / "sessions"
-    (subjects / "REFERENCE").mkdir(parents=True)
-    shutil.copy("tasks/eight_hour_bounds.py", subjects / "REFERENCE" / "bounds.py")
-    shutil.copy("tasks/reference_subject.py", subjects / "REFERENCE" / "settings.py")
+    (subjects / "testmonk").mkdir(parents=True)
+    shutil.copy("tasks/eight_hour_bounds.py", subjects / "testmonk" / "bounds.py")
+    shutil.copy("tasks/reference_subject.py", subjects / "testmonk" / "settings.py")
     root.mkdir()
     _task(tasks)
     return subjects, tasks, root
@@ -220,7 +220,7 @@ def _service(folders, script: dict, wall: float = WALL) -> Service:
 def _open() -> dict:
     """The page's open: the animal head-fixed, its departure a minute before the wall, every
     warning an open lists accepted, and no number, which the sync box gives (XC-460): `SESSION`."""
-    return {"kind": "open", "by": "jake", "session_id": "", "animal": "REFERENCE",
+    return {"kind": "open", "by": "jake", "session_id": "", "animal": "testmonk",
             "deployment": "rig_fixed", "view": "direct", "session_kind": "training",
             "departure": typed(60), "delivered_today": 0.0, "answer": None, "amend_to": None,
             "amend_reason": "", "accepted": [list(key) for key in OPEN_ACCEPTED]}
@@ -542,7 +542,7 @@ def test_a_crashed_c3_session_is_listed_resumable_by_stranded_find(tmp_path, mon
 
     (found,) = stranded.find(folders[2])
     assert (found.session_id, found.subject, found.resumable, found.why) == (
-        SESSION, "REFERENCE", True, "")
+        SESSION, "testmonk", True, "")
     assert found.left_at == first.session.welfare.left_cage_wall_at
 
     second = _service(folders, {

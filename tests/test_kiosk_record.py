@@ -413,7 +413,7 @@ def _jsonl_rows(path) -> list[dict]:
 
 
 def test_an_animal_named_kiosk_gets_no_lane(tmp_path):
-    """XC-633; the ledger's Task 14 ruling: `kiosk` is an animal ID by its rule, and it is the name
+    """XC-683; the ledger's Task 14 ruling: `kiosk` is an animal ID by its rule, and it is the name
     of a kiosk session's shared folder, so its record `<sid>/kiosk/xcon/` would sit inside the
     kiosk's own: an animal enrolled as `kiosk` is refused its lane, by name, as any lane is refused
     (a `lane_refused` row and a warning), and nothing of it is written in the shared folder, while
@@ -459,7 +459,7 @@ def _numbered(codes: list[int], escape: int) -> list[int]:
 
 def test_runs_and_blocks_take_session_wide_numbers_on_the_card_and_each_record_keeps_its_own(
         tmp_path):
-    """XC-635; the ledger's Task 4 ruling, built in Task 14: a code carries no animal, so two lanes'
+    """XC-685; the ledger's Task 4 ruling, built in Task 14: a code carries no animal, so two lanes'
     runs and blocks strobed into one recording each numbered from 1 would read as one run nested in
     another. On the card a kiosk session's runs and blocks take numbers from one counter each, unique
     across its lanes and across a restart, which skips one at each level since a stopped process

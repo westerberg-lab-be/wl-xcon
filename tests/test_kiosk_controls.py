@@ -24,7 +24,7 @@ and §5.9's items 4, 5 and 6, the PI's welfare review in the UI of 2026-12-06):
   lane's `config.json`, so the animal's next kiosk session carries on from it (the controller's
   ruling for Tasks 9 and 14); a change to its task, plan, stage or run length waits for its next
   session.
-- **XC-639: a plain lane's run length is its assignment's `trials`**, a console setting, its default
+- **XC-689: a plain lane's run length is its assignment's `trials`**, a console setting, its default
   an engineering default.
 
 Lanes are turned one pass at a time with `Kiosk.turn`, binding no one, as `Kiosk.step` turns the lane
@@ -529,7 +529,7 @@ def test_a_lanes_trial_reward_is_refused_with_its_calibration_gone(tmp_path):
     dose (Task 11). With the kiosk's calibration gone under an open lane the charge raises
     `kiosk.Uncalibrated` before `Welfare.deliver`: nothing is given or charged, the lane's run ends
     on it as a fault, and the lane stops, saying why; the fault is said on the console and goes no
-    further than the boundary (XC-638). The kiosk goes on: with its record back, cd02's lane opens
+    further than the boundary (XC-688). The kiosk goes on: with its record back, cd02's lane opens
     and runs."""
     cage, service, _ = _cage_of(tmp_path, [_cage.arrive(5.0, "ab01")], touches={"ab01": "target"})
     calibration = service.kiosk.calibration
@@ -553,11 +553,11 @@ def test_a_lanes_trial_reward_is_refused_with_its_calibration_gone(tmp_path):
     assert service.kiosk.turn("cd02") and service.kiosk.lanes["cd02"].state == "running"
 
 
-# --- XC-639: a plain lane's run length --------------------------------------------------------------
+# --- XC-689: a plain lane's run length --------------------------------------------------------------
 
 
 def test_a_plain_lanes_run_length_is_its_assignments_setting(tmp_path):
-    """XC-639: a lane whose assignment names no plan plays the assignment's `trials` -- a console
+    """XC-689: a lane whose assignment names no plan plays the assignment's `trials` -- a console
     setting, `assignment.PLAIN_TRIALS` until a person sets one (an engineering default) -- and its
     lane stops once they are played."""
     cage, service, _ = _cage_of(tmp_path, [_cage.arrive(5.0, "ab01"), _cage.swap(10.0, "cd02")])
@@ -579,7 +579,7 @@ def test_a_plain_lanes_run_length_is_its_assignments_setting(tmp_path):
     assert stopped["why"] == "every block is finished"
 
 
-# --- XC-634: a lane's change rows among its lines ---------------------------------------------------
+# --- XC-684: a lane's change rows among its lines ---------------------------------------------------
 
 
 #: `touch_task` with a plan of one stage, `Narrow`, whose staircase steps `target_window` from 4.0
@@ -628,7 +628,7 @@ def _turn(service, *animals: str) -> None:
 
 
 def test_a_lanes_hand_back_is_carried_where_it_was_made_among_its_trials(tmp_path):
-    """XC-634: ab01's and cd02's trials interleave, so ab01's lines are kiosk trials 1, 4, 6 and 8.
+    """XC-684: ab01's and cd02's trials interleave, so ab01's lines are kiosk trials 1, 4, 6 and 8.
     Its staircase starts at the run's 3.0; staff hold ab01's `target_window` at 3.5 before its
     trial 4 and hand it back after it, which resumes the staircase at 3.5, its count started again;
     its trials 6 and 8 are right, two toward the next step. Its record, read for where it

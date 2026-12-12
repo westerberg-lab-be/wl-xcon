@@ -25,7 +25,7 @@ session number** comes from the sync box (wl-sync's `/session` routes; XC-460 bu
 
 ## Where the kiosk branch is
 **`kiosk-design`: one kiosk session, several face-identified animals, each in its own lane, and a source of their
-water** (the design above, approved 2026-12-06). Built, reviewed and unmerged; local only.
+water** (the design above, approved 2026-12-06). Built, reviewed and unmerged; pushed 2026-12-12 as a backup only.
 - **Tasks 1 to 19 are complete**, each behind a full suite and a review (Task 19, `/health`, the restart and the
   listing: commits `42d6b718..f8de684d`, 8593 passed). The PI's welfare items 1 to 12 were approved 2026-12-06, and
   every listed change since names his approval (`tools/welfare_diff.py`).
@@ -49,9 +49,11 @@ water** (the design above, approved 2026-12-06). Built, reviewed and unmerged; l
   (the pump retry wait and the manual doses, each approved), `_Charged.reward` (a pump fault pauses the kiosk; not
   listed), and `welfare.py`'s pump-raised change (the PI, 2026-12-11, "Don't count it"). Welfare-file wording left for
   its next approved change: XC-658 and the Task 19 review's m7.
-- **`origin/main` has moved past this branch's last merge of it** (`ab623dd3`): it is `a5f1b819` (2026-12-10,
-  eye-codes, trial-stream, test-monkey-id), with `link.SCHEMA` 27 and its own next free XC-640 there. Merge it in before
-  the merge ask; this branch holds schema 29 and backlog IDs to XC-682.
+- **`origin/main` is merged in to `a5f1b819`** (2026-12-12: the eye codes, the trial stream, the `testmonk` ID). A
+  kiosk lane strobes no eye-calibration code (no eye tracker reads it) and its trials are never on the trial stream
+  (its envelope names no animal; XC-690). This branch's `link.SCHEMA` is 29 over main's 27; its backlog items
+  XC-633 and XC-635 to XC-639, whose IDs main had taken, and XC-634, which the unmerged `paradigms` branch holds, are
+  now XC-683 to XC-689 (closed items, cited in code; commits before this one use the old IDs).
 
 ## What exists
 - **Tasks**: the task object and its load check (`task.py`, `check.py`), engine builds A1 to C3; five reference

@@ -51,7 +51,10 @@ detector's per-trial warm-up is over, at load and at the values set, a live chan
 `pool-swaps-at-two-objects` (XC-475, the PI's "Check the actual settings, warn" of 2026-12-03: at
 the run's values, an array that can show exactly two objects under a pool of pairings holding two
 that swap, one's odd look the other's distractors', so a trial of two discs, one of each color,
-has no right answer; at a run's start and at a change that brings it about, never at load)
+has no right answer; at a run's start and at a change that brings it about, never at load),
+`settle-swallows-hold` (the eye-codes review, 2026-12-08, under the PI's warnings over refusals:
+the settle before `FIXATION_ACQUIRED` not shorter than the fixation hold, so the run gives the eye's
+calibration nothing; at a run's start and at a change that brings it about)
 and, for a value outside its declared range at a run's start or live, `outside-range` and, for a
 wait longer than any the task declares, `longer-than-declared`, by his answer of 2026-10-12);
 today's pre-flight unknowns, the pump calibration and the eye tracker (S9a §10); since build E's
@@ -63,7 +66,7 @@ kind, and the development window, accepted in none (the plan's Call 8); and the 
 rig readings design §4; the PI, 2026-11-21, REC-29): a folder that gives no animal ID (`animal
 ID`), two folders under `--subjects` that give one (`animal ID shared`), and a Nickname file that
 is not used (`nickname not used`), each asked with a session's first run, never for a demo or the
-test monkey `REFERENCE`; and since the lab-time build (its spec §4; the PI, 2026-11-20: "Warn for
+test monkey `testmonk`; and since the lab-time build (its spec §4; the PI, 2026-11-20: "Warn for
 unknown too"), **the host clock** (`host clock`, `of_host_clock`): this computer's clock not
 confirmed synchronized -- chrony or the kernel says not, or answers without a state, or nothing
 could be read -- so a session whose sync box fails cannot place the eye tracker and cameras on its
@@ -525,7 +528,7 @@ def of_animal(
     name lowercased is no animal ID (`animals.is_id`); **`animal ID shared`**, another folder among
     `others` -- every animal folder under `--subjects`, or `None` where there is no such folder
     (`wlx run`) -- gives the same ID; and **`nickname not used`**, a Nickname file there and not
-    used, saying why (`animals.read_nickname`). Never asked for a demo or for `REFERENCE`: its
+    used, saying why (`animals.read_nickname`). Never asked for a demo or for `testmonk`: its
     callers leave them out (`service.Service._build`, `cli.main`). Every sentence fits
     `link.NOTE_LIMIT` for a folder of up to 64 characters, as `service._folder_name` holds one."""
     entries = []

@@ -302,4 +302,4 @@ holds nothing.
 
 Every branch above is taken only while the idle frame carries a kiosk, or, for row 0, by a `wlx serve` given
 `--kiosk-root`, which a rig's never is. **A rig's `/health` is the same, byte for byte**, as before the kiosk was built
-(`tests/fixtures/rig_health_42d6b718.json` holds it), and a rig's `GET /sessions` stays `404` (wl-xcon's XC-394).
+(`tests/fixtures/rig_health_a5f1b819.json` holds it), and a rig's `GET /sessions` stays `404` (wl-xcon's XC-394).
