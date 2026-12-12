@@ -25,8 +25,8 @@ pump, the day's floor accounted. **The session number** comes from the sync box 
 **`kiosk-design`: one kiosk session, several face-identified animals, each in its own lane, and a source of their
 water** (the design above, approved 2026-12-06). **Built and reviewed; unmerged.**
 - **All 21 tasks are built and reviewed**, and the final whole-branch review (2026-12-12: no Critical finding, four
-  Important, ten Minor) is answered: I1 to I4 and M1 to M7 are fixed, and what was put off is XC-698 to XC-703. The
-  fixes: who drank a dose outlasts a full disk, "today" on the console is the lab day and not the session, `/health` is
+  Important, ten Minor) is answered: I1 to I4 and M1 to M7 are fixed, its re-review found each addressed, and what was
+  put off is XC-698 to XC-704 (**XC-704 is needed before the first real night**). The fixes: who drank a dose outlasts a full disk, "today" on the console is the lab day and not the session, `/health` is
   `down` when a restart cannot rebuild a lane or a kiosk has no pump calibration, and unknown-face pictures go on after
   a restart. `tests/test_kiosk_full_disk.py` plays random kiosk days with the disk refusing writes and holds the pump,
   the ledger, the session log, each `doses.jsonl` and the listing to one another (`WLX_KIOSK_DAYS=200` runs more).
@@ -68,7 +68,7 @@ water** (the design above, approved 2026-12-06). **Built and reviewed; unmerged.
   hardware form and the panel's mapping wait on wl-touchtrain (XC-681).
 
 ## What is next
-1. **This branch**: the fixes' re-review, the PI's welfare approval of the bridge's dose path, the merge on his yes.
+1. **This branch**: the PI's welfare approval of the seven `bridge.*` items, then the merge ask.
 2. **The other merges on `main`**, each on the PI's yes by name after clean CI (`paradigms` among them).
 3. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
 
@@ -78,7 +78,7 @@ whole build, and his welfare review of any welfare-listed change; every merge wa
 ## Working here
 - **Suite**: `WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p
   no:cacheprovider -n auto` (a `wl-preproc` checkout or link at the root, at `d8fe06b` or later, and a `wl-xtasks`
-  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **8945 passed on this
+  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **8947 passed on this
   branch** at this commit; none skipped.
 - **CI**: a branch's pushes run the suite on Python 3.12 alone and no mutation (the PI, 2026-12-08); `main`, the nightly,
   a dispatch and a pull request run 3.11 to 3.13. Each push to `main` and each pull request sweeps with mutants only

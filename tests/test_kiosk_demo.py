@@ -21,6 +21,7 @@ import json
 import re
 import shutil
 import time
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -113,10 +114,11 @@ class _Box(syncbox.Absent):
         return super().read(*args, **kwargs)
 
 
-def _kiosk(tmp_path, box=None, task=Path("tests/fixtures") / TASK, stream=None):
+def _kiosk(tmp_path, box=None, task=Path("tests/fixtures") / TASK, stream=None, wall=1.8e9):
     """**A demo kiosk's service, as `wlx taskd --demo DIR --demo-kiosk ab01 cd02` builds it**: the
     demo's folder (`demo_folder`), its animals (`demo_kiosk_parts`), the touch fixture under its
-    `--tasks`, or `task`; the page, its clock and the service, its trial stream `stream`."""
+    `--tasks`, or `task`; the page, its clock and the service, its trial stream `stream`, the
+    computer's clock at `wall`."""
     subjects, root = service_module.demo_folder(tmp_path / "demo")
     tasks = tmp_path / "tasks"
     tasks.mkdir(parents=True)
@@ -128,7 +130,7 @@ def _kiosk(tmp_path, box=None, task=Path("tests/fixtures") / TASK, stream=None):
     service = service_module.Service(
         rig=rig, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(ALLOCATION), allocation_path=str(ALLOCATION), root=root,
-        link=page, seed=lambda: 7, wall_clock=lambda: 1.8e9, demo_service=True,
+        link=page, seed=lambda: 7, wall_clock=lambda: wall, demo_service=True,
         pace_clock=pace.clock, pace_sleep=pace.sleep,
         **({} if box is None else {"sync_box": box}),
         **({} if stream is None else {"trial_stream": stream}), **parts)
@@ -205,6 +207,32 @@ def test_a_demo_kiosk_runs_two_animals_by_key(tmp_path):
     seen = [row["animal"] for row in rows if row["kind"] == "seen" and row["seen"] == "confirmed"]
     assert seen == list(ANIMALS)
     assert sorted(path.name for path in (root / DEMO).iterdir()) == ["ab01", "cd02", "kiosk"]
+
+
+@pytest.mark.parametrize("days", [-30, 365], ids=["a month before", "a year on"])
+def test_a_demo_kiosks_placeholder_calibration_is_never_judged_by_its_date(tmp_path, days):
+    """The re-review's N2. A demo's pump calibration is a placeholder nobody measured, so it has no
+    age: with this computer's clock a year past its date, or a month before it, the kiosk warns of
+    neither, and an animal's lane opens and its trial is paid. What says it is no measurement stays:
+    the lane's warning that no pump calibration has been measured, on a simulated pump, and the
+    session's copy of the record, which calls itself a placeholder and keeps its own date."""
+    wrote = date.fromisoformat(service_module.DEMO_KIOSK_CALIBRATION["measured_on"])
+    wall = datetime.combine(wrote + timedelta(days=days), datetime.min.time()).timestamp() + 43_200
+    service, page, root = _kiosk(tmp_path, wall=wall)
+    _open(service, page)
+    page.point(0.0, 0.0, key=1)
+    _plays(page, TARGET)
+    service.step()
+
+    shown = service.kiosk.frame().warnings
+    assert [row.detail for row in shown if row.animal == link.KIOSK_ITSELF] == []
+    (pump,) = [row.detail for row in shown if row.code == "pump calibration"]
+    assert "no pump calibration has been measured" in pump and "the simulator" in pump
+    record = json.loads((root / DEMO / "kiosk" / kiosk_module.DOSE_CALIBRATION).read_text())
+    assert record == service_module.DEMO_KIOSK_CALIBRATION
+    assert "placeholder" in record["measured_by"]
+    assert _trials(root, "ab01")[-1]["outcome"] == "correct"
+    assert any(row["kind"] == "charged" for row in _log(root))
 
 
 def test_a_demo_kiosk_takes_the_pump_retry_wait_its_open_sends(tmp_path):

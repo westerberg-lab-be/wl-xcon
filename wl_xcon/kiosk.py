@@ -4621,8 +4621,11 @@ class Kiosk:
         """**The kiosk's own warnings, in force at `now`** (`link.KIOSK_ITSELF`), read as each page is
         built, so one comes and goes by itself: its pump calibration record past its days, or dated
         after today on this host's calendar, as `service.Service._today` reads it
-        (`warnlist.of_pump_calibration`). Nobody is asked to accept one."""
-        if self.calibration is None:
+        (`warnlist.of_pump_calibration`). Nobody is asked to accept one. **A demo kiosk's record is
+        never judged by its date** (the final re-review, N2): it is a placeholder nobody measured
+        (`service.DEMO_KIOSK_CALIBRATION`), on a simulated pump, and each lane's pre-flight says
+        that no pump calibration has been measured."""
+        if self.calibration is None or (self.log.memory.opened or {}).get("demo") is True:
             return ()
         return tuple(_link.KioskWarning(_link.KIOSK_ITSELF, entry.code,
                                         _link.cut(entry.detail, _link.NOTE_LIMIT))
