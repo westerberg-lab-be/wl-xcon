@@ -164,6 +164,7 @@ EYES_NOT_CALIBRATED = "eyes not calibrated"
 EYE_MAP_POOR = "eye map poor"
 EYE_MAP_SETUP = "eye map setup"
 WINDOWS_PAST_DOTS = "windows past the dots"
+EYE_MAP_LEFT_OUT = "eye map left out"
 
 #: Past this many days a calibration is listed; it never expires (spec §7.10; the PI, N§4
 #: batch 3: "never expires, but there is an age ... A warning pops after 30 days").
@@ -227,22 +228,35 @@ def of_findings(findings: Iterable) -> list[Entry]:
 
 
 def of_eye_calibration(task: str, *, calibrated: bool, version: int, poor: tuple = (),
-                       unlike: str = "", reach_deg: "float | None" = None,
+                       unlike: str = "", left_out: "int | None" = None,
+                       reach_deg: "float | None" = None,
                        outermost_deg: "float | None" = None) -> list[Entry]:
     """**The eye calibration's warnings for a run of `task`** (the eye-calibration block's design
     §3, §8 and §11), each in every kind, since the PI's rule is to warn and let the run go on
     (2026-10-11): no block has put a map in force this session (`calibrated`), so the task scores
     gaze through map `version`, an earlier session's, or none at 0; the eyes named in `poor` were
     called poor as their map was put in force; `unlike` says how the tracker now differs from the
-    one the last map was made on; and the task's windows reach `reach_deg` from straight ahead,
+    one the last map was made on; `left_out` is the version a run stopped while its poor result
+    awaited a choice left out, the map before it put back; and the task's windows reach
+    `reach_deg` from straight ahead,
     past the outermost dot the map was made on, `outermost_deg`, where a map is extrapolated.
     Between runs."""
     warned = []
     if not calibrated:
+        # A carried map is used unshifted until the block runs (the PI, 2026-12-13, "Use
+        # yesterday's map, warn").
         warned.append(Entry(EYES_NOT_CALIBRATED, (
             f"{task} starts with no eye calibration this session, so its gaze is read through "
-            + (f"map {version}, made in an earlier session" if version else "no map at all")
+            + (f"map {version}, last session's, not yet shifted to today's center" if version
+               else "no map at all")
             + "; run the calibration block first to put today's in force"), SESSION_KINDS))
+    if left_out is not None:
+        warned.append(Entry(EYE_MAP_LEFT_OUT, (
+            f"{task} starts with eye map {left_out} left out: its run stopped while its poor "
+            f"result awaited a choice, so "
+            + (f"map {version}, the one before it, is in force" if version
+               else "no map is in force")
+            + "; run the calibration block again to put a better one in force"), SESSION_KINDS))
     if poor:
         warned.append(Entry(EYE_MAP_POOR, (
             f"{task} starts on an eye map called poor for the {' and '.join(poor)} eye, so its "

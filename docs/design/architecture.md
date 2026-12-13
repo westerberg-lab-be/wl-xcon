@@ -1442,13 +1442,16 @@ eye's hold from the samples the trial was shown (`calblock.HoldSamples`, a ring 
 trials) and judges it (`calblock.judge`), and puts each new map in force (`eyemaps.EyeMaps`), all
 between trials. A first-ever session's first dots are taken by the key until three make a rough
 map; a later one starts from the animal's last map under the same tracker, speed, optical setup
-and view (`eyemaps.past`), shifted on its first good center hold. A poor result waits at the
+and view (`eyemaps.past`), which the tasks use unshifted from the session's first task, warned of
+until a block runs (the PI, 2026-12-13), and which the block shifts on its first good center hold. A poor result waits at the
 boundary for a person's choice (`link.EyeCommand`, one of repeat, simpler, last, anyway), asking
 `_ends` on every pass, so a welfare limit still ends the run; a stop while it waits leaves the map
-out of use and says so. A person may skip or repeat a dot, end the block, pick a map's kind, or
+out of use, puts the map before it back in force as a new version (`EyeMaps.put_back`, which a
+resumed session reads back), and says so. A person may skip or repeat a dot, end the block, pick a map's kind, or
 change one of the block's settings (`calblock.Settings`) from the next dot. A task started with no
 block run, a map put in force though poor, an earlier map passed over for its tracker, and windows
-past the outermost dot are each warned of (`warnlist.of_eye_calibration`), never refused. **Three
+past the outermost dot, and a block's map left out when its run stopped, are each warned of
+(`warnlist.of_eye_calibration`), never refused. **Three
 files**, none in a session with no gaze: `eye_maps.jsonl`, a row per map, shift, choice, setting and
 unused map; `eyes_used.jsonl`, each trial's changes of the eyes used by frame, then `none` as it
 ends; and `eye_calibration.yaml`, the map in force by wl-xpreproc's reader's keys only, rewritten

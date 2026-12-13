@@ -2061,7 +2061,8 @@ poor result, a shift.
 - **`xcon/eye_maps.jsonl` (new)**, one row per version and per decision, each with `row`, `version` (the map in force
   after it), `was`, `at` (the anchored clock), `at_local`, `trial_number`, `by`, `why`, `source`, `speed_hz` and
   `optical_setup` (`"not stated"` where the tracker does not say), and `view`. By `row`:
-  - `map`: per eye under `left` and `right` (null for an eye with no map), `kind` (`affine` or `second_order`), the map's
+  - `map`: `carried` (true for the map an earlier session left, put in force as this one starts and used unshifted
+    until the block runs), and per eye under `left` and `right` (null for an eye with no map), `kind` (`affine` or `second_order`), the map's
     `x` and `y` coefficients, `offset`, `quality`, `miss_deg` for both kinds (held-out error, true degrees),
     `conditioning`, `rms_residual_deg`, `n_points`, and every hold with its `dot`, `raw`, `good`, `why`, `by_hand` and
     `trial_number`;
@@ -2070,7 +2071,9 @@ poor result, a shift.
   - `choice`: a person's `choice` after a poor result (`repeat`, `simpler`, `last` or `anyway`) and the `scores` it was
     made on;
   - `setting`: one of the block's settings changed, `name`, `was` and `now`;
-  - `unused`: the run stopped while a poor map awaited a choice, so the tasks use no eye of it.
+  - `unused`: the run stopped while a poor map awaited a choice, so that map, `left_out`, is not used, and the map in
+    force before it is put back as this row's `version`, whole as a `map` row holds it (with `anyway` and `carried`;
+    no eye's `kind` where no map was in force). Gaze after it is read through the map put back.
 - **`xcon/eyes_used.jsonl` (new)**, between trials only: for each trial of a session with gaze, each change of the eyes
   used (`eyes` `both`, `left`, `right` or `none`, and `why`), at its `frame` of the trial (1 at its `TRIAL_START`) and
   `at` on the anchored clock (`at_from` `"frame"`, the trial's start plus the frame period per frame), then a `none` row

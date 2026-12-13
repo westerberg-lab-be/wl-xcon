@@ -477,6 +477,105 @@ def test_a_resumed_session_uses_the_last_map_in_force(tmp_path, monkeypatch):
     assert later and later[0]["version"] == last["version"] + 1, "99, half written, was read"
 
 
+def _resumed(tmp_path: Path, first, seed: int = 11):
+    """`first`, a session whose process died after its last run, resumed by another process an
+    hour on, its worlds the simulated eye's."""
+    from wl_xcon.resume import read
+    from wl_xcon.taskd import Session
+
+    runs = _xcon(tmp_path) / "runs.jsonl"
+    runs.write_text("".join(line for line in runs.read_text().splitlines(keepends=True)
+                            if json.loads(line)["event"] != "end"))
+    spec = first.spec
+    second = Session(spec, card=first.card, pump=first.pump, link=_Desk(), service=True)
+    second.link.session = second
+    second.wall_clock = lambda: WALL + 3600.0 + second.now()
+    second.resume(read(_xcon(tmp_path), WALL), by=JAKE, how="test")
+    second.world = simulate.agent(simulate.Subject(seed=1), _eye(seed=seed), spec.frame_period)
+    return second
+
+
+def test_a_resumed_session_keeps_a_map_left_out_when_its_run_stopped(tmp_path, monkeypatch):
+    """The fix round of Task 8 (§7, "Stopping the run instead leaves the map out of use and says
+    so"): on a usual day, a block whose poor result awaited a choice is stopped, its limits widened
+    while it waited so its map would be used; the map it made is left out and the one before it,
+    yesterday's shifted to today's center, is put back as a new version, an `unused` row saying
+    which. The process dies, and the resumed session still leaves it out: the map put back is in
+    force, its trials cite that version, the warning stands, and the next map is numbered above
+    every earlier one."""
+    _yesterday(tmp_path, monkeypatch)
+    hook, _ = _poor_hook(stop=True, widen=True)
+    first = _session_of(tmp_path, monkeypatch, _eye(), _Desk(hook))
+    first.run()
+    rows = _rows(tmp_path, EYE_MAPS)
+    shifted = [row for row in rows if row["row"] == "shift"][0]
+    unused = rows[-1]
+    assert unused["row"] == "unused" and unused["left_out"] == unused["was"]
+    assert unused["version"] == unused["left_out"] + 1 and unused["carried"] is True
+    for eye in ("left", "right"):
+        assert unused[eye]["offset"] == shifted[eye]["net"], "yesterday's, as shifted, put back"
+    assert first.stopped_because.endswith(
+        f"so it is left out and map {shifted['version']}, in force before it, is put back; the "
+        f"tasks use no eye of it")
+
+    second = _resumed(tmp_path, first)
+    second.run(RunSpec(task=DETECTION, trials=2, seed=3, values={}))
+
+    maps = second.eyemaps
+    assert (maps.current.version, maps.left_out) == (unused["version"], unused["left_out"])
+    assert maps.current.offsets == tuple(tuple(shifted[eye]["net"]) for eye in ("left", "right"))
+    assert second.eye_frame.used == "both", "yesterday's map, put back, is used as it was"
+    lines = [line for line in _rows(tmp_path, "trials.jsonl") if line["run"] == 1]
+    assert lines and {line["mapping_version"] for line in lines} == {unused["version"]}
+    warned = [row for row in _rows(tmp_path, "warnings.jsonl")]
+    assert [row["code"] for row in warned] == ["eyes not calibrated", "eye map left out"]
+    assert warned[1]["detail"].startswith(
+        f"{DETECTION} starts with eye map {unused['left_out']} left out: its run stopped while "
+        f"its poor result awaited a choice, so map {unused['version']}, the one before it, is in "
+        f"force")
+    assert f"mapping_version: {unused['version']}\n" in (
+        _xcon(tmp_path) / EYE_CALIBRATION).read_text(), "the file holds the map put back"
+
+    second.run(RunSpec(task=CALIBRATION, trials=1000, seed=4, values={}))
+    later = [row for row in _rows(tmp_path, EYE_MAPS)[len(rows):] if "version" in row]
+    assert later and later[0]["version"] == unused["version"] + 1
+    assert second.eyemaps.left_out is None and later[-1]["row"] == "map"
+
+
+def test_a_task_before_the_block_on_a_usual_day_reads_yesterdays_map_and_warns(
+        tmp_path, monkeypatch):
+    """The PI, 2026-12-13, "Use yesterday's map, warn": a task started before the block on a usual
+    day scores gaze through yesterday's map, unshifted, from its first trial, each line citing its
+    version, and is warned of until the block runs. A first-ever session's task still uses no eye
+    and cites no map."""
+    _yesterday(tmp_path, monkeypatch)
+    # P4 seen everywhere: a new eye's first look lands wherever it is, before the fixation point.
+    session = _session_of(tmp_path, monkeypatch, _eye(p4_limit_deg=90.0), _Desk(), task=DETECTION,
+                          trials=3)
+
+    session.run()
+
+    (carried,) = _rows(tmp_path, EYE_MAPS)
+    assert (carried["row"], carried["version"], carried["was"], carried["carried"]) == (
+        "map", 1, 0, True)
+    assert {line["mapping_version"] for line in _rows(tmp_path, "trials.jsonl")} == {1}
+    assert session.eye_frame.used == "both"
+    assert "both" in {row["eyes"] for row in _rows(tmp_path, EYES_USED)}
+    (warned,) = _rows(tmp_path, "warnings.jsonl")
+    assert (warned["code"], warned["detail"]) == ("eyes not calibrated", (
+        f"{DETECTION} starts with no eye calibration this session, so its gaze is read through "
+        f"map 1, last session's, not yet shifted to today's center; run the calibration block "
+        f"first to put today's in force"))
+
+    first = tmp_path / "first"
+    alone = _session_of(first, monkeypatch, _eye(p4_limit_deg=90.0), _Desk(), task=DETECTION,
+                        trials=3)
+    alone.run()
+    assert {line["mapping_version"] for line in _rows(first, "trials.jsonl")} == {0}
+    assert {row["eyes"] for row in _rows(first, EYES_USED)} == {"none"}
+    assert alone.eye_frame.used == "none"
+
+
 # --- The eyes used --------------------------------------------------------------------------------
 
 

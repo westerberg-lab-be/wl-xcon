@@ -53,6 +53,19 @@ _NOT_JUDGED = "not judged"
 _QUALITIES = ("good", "fair", "poor", _NOT_JUDGED, _NO_MAP)
 
 
+@dataclass(frozen=True, slots=True)
+class Standing:
+    """**The map in force and what was said of it**, as `EyeMaps.standing` gives it, for
+    `EyeMaps.put_back`: the map, its shift among it, each eye's quality and miss, whether a person
+    said to start anyway, and whether it was carried from an earlier session."""
+
+    mapping: Mapping
+    quality: tuple[str, str]
+    miss: tuple[float | None, float | None]
+    anyway: bool
+    carried: bool
+
+
 class _Log(MappingLog):
     """A session's versions, gone on with from `first` rather than from no map."""
 
@@ -79,6 +92,13 @@ class EyeMaps:
         self._miss: list[float | None] = [None, None]
         #: Whether a person has said to start on this map though it is poor.
         self._anyway = False
+        #: **Whether the map in force was carried from an earlier session** (`install`'s `carried`;
+        #: the PI, 2026-12-13, "Use yesterday's map, warn"): the tasks use it, not judged today,
+        #: until the block puts today's in force.
+        self._carried = False
+        #: **The version a stopped run left out** (`put_back`), while the map put back in its place
+        #: is in force; `None` otherwise.
+        self.left_out: int | None = None
 
     @classmethod
     def resumed(cls, directory: Path, facts: SourceFacts, view: str,
@@ -94,6 +114,8 @@ class EyeMaps:
             maps._quality = list(kept.quality)
             maps._miss = list(kept.miss)
             maps._anyway = kept.anyway
+            maps._carried = kept.carried
+            maps.left_out = kept.left_out
             maps.log = _Log(kept.mapping)
         elif kept.highest:
             maps.log = _Log(Mapping(kept.highest, maps._targets, why="no map could be read back"))
@@ -103,6 +125,11 @@ class EyeMaps:
     def current(self) -> Mapping:
         """The map in force."""
         return self.log.current
+
+    @property
+    def carried(self) -> bool:
+        """Whether the map in force was carried from an earlier session (`install`)."""
+        return self._carried
 
     def net_shift(self, which: str) -> tuple[float, float]:
         """What eye `which` has been shifted by since its map was put in force, in degrees."""
@@ -116,13 +143,16 @@ class EyeMaps:
     def rule(self, settings: Settings) -> EyeRule:
         """**Which eyes the tasks use** (the design's section 4): those whose map is good or fair,
         by the limits in `settings` as they stand now. With neither, none, unless the person chose
-        to start anyway: then the better one alone.
+        to start anyway: then the better one alone. **A map carried from an earlier session**
+        (`install`'s `carried`) is used though today has not judged it (the PI, 2026-12-13, "Use
+        yesterday's map, warn"), each eye that has one.
 
         **Not for the block's own trials**, which run on whatever map there is, judged or not."""
         words = [word if word in (_NO_MAP, _NOT_JUDGED) else
                  quality(miss, FEWEST_JUDGED, settings.good_deg, settings.fair_deg)
                  for word, miss in zip(self._quality, self._miss)]
-        use = [word in ("good", "fair") for word in words]
+        use = [word in ("good", "fair") or (self._carried and word == _NOT_JUDGED)
+               for word in words]
         if self._anyway and not any(use):
             mapped = [eye for eye in (0, 1) if words[eye] != _NO_MAP]
             if mapped:
@@ -135,10 +165,13 @@ class EyeMaps:
     # --- Changes -------------------------------------------------------------------------------
 
     def install(self, fits: tuple[EyeFit, EyeFit], why: str, by: Actor | None, at: float,
-                trial: int, holds: tuple[Sequence[Hold], Sequence[Hold]]) -> None:
+                trial: int, holds: tuple[Sequence[Hold], Sequence[Hold]], *,
+                carried: bool = False) -> None:
         """**Puts the two eyes' maps in force**, as one version with no shift. `holds` are each
-        eye's, used and refused, as `Chooser.holds` gives them. Raises where neither eye has a map:
-        the map in force then stands, and there is nothing to put in its place."""
+        eye's, used and refused, as `Chooser.holds` gives them. **`carried`**: the map an earlier
+        session left, put in force as a session starts (`past`), which the tasks use unjudged until
+        today's (`rule`); its row says so. Raises where neither eye has a map: the map in force then
+        stands, and there is nothing to put in its place."""
         if all(fit.map is None for fit in fits):
             raise ValueError("there is no map to put in force: neither eye has one")
         was = self.current.version
@@ -147,8 +180,11 @@ class EyeMaps:
         self._quality = [fit.quality for fit in fits]
         self._miss = [fit.miss_deg for fit in fits]
         self._anyway = False
+        self._carried = carried
+        self.left_out = None
         self._row("map", was, at, trial, by, why, {
             "targets": targets,
+            "carried": carried,
             **{which: _fit_row(fit, one) for which, fit, one in zip(EYES, fits, holds)},
         })
 
@@ -184,6 +220,37 @@ class EyeMaps:
         self._anyway = choice == "anyway"
         self._row("choice", self.current.version, at, trial, by, "a poor result",
                   {"choice": choice, "scores": scores})
+
+    def standing(self) -> Standing:
+        """The map in force and what was said of it, to be put back (`put_back`)."""
+        return Standing(self.current, (self._quality[0], self._quality[1]),
+                        (self._miss[0], self._miss[1]), self._anyway, self._carried)
+
+    def put_back(self, standing: Standing, why: str, by: Actor | None, at: float,
+                 trial: int | None) -> None:
+        """**Leaves the map in force out and puts `standing` back in its place** (the design's
+        section 7: a run stopped while a poor result awaited a choice), as a new version, with the
+        map, shift, qualities and choice it had; the version left out is `left_out` until another
+        map is put in force. Its `unused` row holds the map put back whole, as a map's row does, so
+        a resumed session reads it back (`resumed`). A map put back that maps no eye is no map."""
+        was = self.current.version
+        mapping = replace(standing.mapping, version=was + 1, why=why)
+        self.log._versions.append(mapping)  # noqa: SLF001 -- `MappingLog` has no put-back of its own
+        self._quality = list(standing.quality)
+        self._miss = list(standing.miss)
+        self._anyway = standing.anyway
+        self._carried = standing.carried
+        self.left_out = was
+        self._row("unused", was, at, trial, by, why, {
+            "left_out": was,
+            "anyway": standing.anyway,
+            "carried": standing.carried,
+            "targets": mapping.targets,
+            **{which: _standing_row(eye_map, offset, word, miss)
+               for which, eye_map, offset, word, miss in zip(
+                   EYES, (mapping.left, mapping.right), mapping.offsets, standing.quality,
+                   standing.miss)},
+        })
 
     def note(self, row: dict) -> None:
         """A row of another kind (`"switch"`, `"setting"`), about the map in force: what `row` says,
@@ -234,6 +301,24 @@ def _plain(value: object) -> object:
     if isinstance(value, float) and not math.isfinite(value):
         return None
     return value
+
+
+def _standing_row(eye_map: EyeMap | None, offset: tuple[float, float], word: str,
+                  miss: float | None) -> dict:
+    """One eye of a map put back (`EyeMaps.put_back`), as a map's row has it, with no holds: they
+    are in the row that first put it in force."""
+    return {
+        "kind": None if eye_map is None else eye_map.model.value,
+        "x": None if eye_map is None else eye_map.x,
+        "y": None if eye_map is None else eye_map.y,
+        "offset": offset,
+        "quality": word,
+        "miss_deg": {} if eye_map is None else {eye_map.model.value: miss},
+        "holds": [],
+        "conditioning": None if eye_map is None else eye_map.conditioning,
+        "rms_residual_deg": None if eye_map is None else eye_map.rms_residual_deg,
+        "n_points": None if eye_map is None else eye_map.n_points,
+    }
 
 
 def _fit_row(fit: EyeFit, holds: Sequence[Hold]) -> dict:
@@ -310,6 +395,10 @@ class _Kept:
     quality: tuple[str, str] = (_NO_MAP, _NO_MAP)
     miss: tuple[float | None, float | None] = (None, None)
     anyway: bool = False
+    #: Whether the map was carried from an earlier session (`EyeMaps.install`'s `carried`).
+    carried: bool = False
+    #: The version a stopped run left out, while the map put back in its place is in force.
+    left_out: int | None = None
     #: What the map was made on, as its row says: source, speed, optical setup and view.
     facts: tuple = ()
     #: The first thing that did not read since the last whole map, or `""`.
@@ -363,7 +452,10 @@ def _after(kept: _Kept, row: dict) -> _Kept:
         raise _Damage("has no version")
     kind = row.get("row")
     if kind == "map":
-        return _map_of(row, max(version, kept.highest))
+        return replace(_map_of(row, max(version, kept.highest)),
+                       carried=row.get("carried") is True)
+    if kind == "unused" and "left_out" in row:
+        return _put_back_of(row, max(version, kept.highest), kept)
     known = kept.mapping.version if kept.mapping is not None else 0
     highest = max(version, kept.highest)
     if kind == "shift":
@@ -388,6 +480,30 @@ def _after(kept: _Kept, row: dict) -> _Kept:
     if kind == "choice":
         return replace(kept, anyway=row.get("choice") == "anyway", highest=highest)
     return replace(kept, highest=highest)
+
+
+def _put_back_of(row: dict, highest: int, kept: _Kept) -> _Kept:
+    """**A map put back in force** (`EyeMaps.put_back`): the map it holds, whole, or no map, where
+    it maps no eye; it follows the version it left out, as a shift follows its map."""
+    known = kept.mapping.version if kept.mapping is not None else 0
+    if row.get("was") != known or row.get("left_out") != known:
+        raise _Damage(f"leaves out version {row.get('left_out')!r}, which does not read")
+    if all(isinstance(row.get(which), dict) and row[which].get("kind") is None
+           for which in EYES):
+        if not all(key in row for key in ("source", "speed_hz", "optical_setup", "view")):
+            raise _Damage("has no source")
+        targets = row.get("targets")
+        if not isinstance(targets, list):
+            raise _Damage("has no targets")
+        why = row.get("why")
+        mapping = Mapping(row["version"], tuple(_numbers(dot, 2, "a target") for dot in targets),
+                          why=why if isinstance(why, str) else "")
+        return _Kept(mapping, highest, left_out=known,
+                     facts=tuple(row[key] for key in ("source", "speed_hz", "optical_setup",
+                                                      "view")))
+    put = _map_of(row, highest)
+    return replace(put, anyway=row.get("anyway") is True, carried=row.get("carried") is True,
+                   left_out=known)
 
 
 def _map_of(row: dict, highest: int) -> _Kept:
@@ -422,7 +538,7 @@ def _map_of(row: dict, highest: int) -> _Kept:
                       tuple(_numbers(dot, 2, "a target") for dot in targets), maps[0], maps[1],
                       tuple(offsets), why if isinstance(why, str) else "")
     _folded(mapping)
-    return _Kept(mapping, highest, tuple(words), tuple(misses), False, tuple(facts))
+    return _Kept(mapping, highest, tuple(words), tuple(misses), facts=tuple(facts))
 
 
 def _eye_map(eye: dict, which: str) -> EyeMap:
@@ -513,6 +629,9 @@ def past(root: Path, subject: str, other_than: str, view: str,
         kept = _read(directory / EYE_MAPS)
         if kept.damage:
             passed.append(f"session {folder.name}'s record is damaged ({kept.damage})")
+        elif kept.mapping is not None and kept.mapping.left is None and kept.mapping.right is None:
+            # A session that ended with its block's map left out and no map put back.
+            passed.append(f"session {folder.name} ended with no map in force")
         elif kept.mapping is not None:
             unlike = _unlike(kept.facts, now)
             if not unlike:

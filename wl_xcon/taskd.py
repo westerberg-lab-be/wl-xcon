@@ -1811,6 +1811,9 @@ class _Block:
     awaiting: str = ""
     choice: "tuple[str, Actor] | None" = None
     shifted: bool = False
+    #: The map in force before the block first put one of its own in force, put back if the run
+    #: stops while a poor result awaits a choice (`EyeMaps.put_back`; the design's §7).
+    standing: "_eyemaps.Standing | None" = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2257,9 +2260,6 @@ class Session:
     _set_aside: dict = field(init=False, default_factory=dict, repr=False)
     #: Why no earlier map could start this session, where one was passed over (`eyemaps.past`).
     _eye_unlike: str = field(init=False, default="", repr=False)
-    #: **The map in force is left out of use**: a poor result waited for a choice when its run
-    #: stopped (the design's §7), until another map is put in force.
-    _eye_unused: bool = field(init=False, default=False, repr=False)
     #: The anchored instant the trial in play's `TRIAL_START` went out, which `eyes_used.jsonl`
     #: times its frames from; and whether its hold was taken by the calibration key.
     _trial_started_at: float = field(init=False, default=0.0, repr=False)
@@ -10428,8 +10428,12 @@ class Session:
         view = self.spec.geometry.view
         targets = constellation(self.spec.geometry)
         if self.resumed_at is not None:
-            self.eyemaps = _eyemaps.EyeMaps.resumed(self.directory, facts, view, self._eye_row,
-                                                    targets)
+            maps = self.eyemaps = _eyemaps.EyeMaps.resumed(self.directory, facts, view,
+                                                           self._eye_row, targets)
+            # A block ran this session where its map in force is its own, not a carried one.
+            current = maps.current
+            self._calibrated = ((current.left is not None or current.right is not None)
+                                and not maps.carried)
             return
         maps = self.eyemaps = _eyemaps.EyeMaps(facts, view, self._eye_row, targets)
         before, why = _eyemaps.past(self.spec.root, self.spec.subject, self.spec.session_id, view,
@@ -10438,8 +10442,10 @@ class Session:
             # A map passed over for what it was made on is a warning; an animal with none is not.
             self._eye_unlike = why if " is from " in why else ""
             return
+        # Used by the tasks from the first, unshifted and not judged today, and warned of until a
+        # block has run (the PI, 2026-12-13, "Use yesterday's map, warn").
         maps.install(_eyemaps.scored(before, ((), ()), self._eye_settings), before.why, None,
-                     self.wall_now(), None, ((), ()))
+                     self.wall_now(), None, ((), ()), carried=True)
         self._eye_file()
 
     def _eye_row(self, row: dict) -> None:
@@ -10461,10 +10467,7 @@ class Session:
             else kept.as_calibration().to_yaml())
 
     def _eye_rule(self) -> EyeRule:
-        """**The eyes the tasks use** (`EyeMaps.rule`), or none while a map that awaited a choice
-        was stopped on (`_eye_unused`)."""
-        if self._eye_unused:
-            return EyeRule(left=False, right=False)
+        """**The eyes the tasks use** (`EyeMaps.rule`)."""
         return self.eyemaps.rule(self._eye_settings)
 
     def _eyes_for(self, rule: EyeRule) -> Eyes:
@@ -10510,7 +10513,8 @@ class Session:
     def _eye_warnings(self, name: str, task: Task, values: dict) -> list[Entry]:
         """**The eye calibration's warnings for a run of `task`** (`warnlist.of_eye_calibration`;
         the design's §3 and §8): no block this session, a map put in force though poor, an earlier
-        map passed over for its tracker, and windows past the outermost dot at the run's starting
+        map passed over for its tracker, a block's map left out when its run stopped, and windows
+        past the outermost dot at the run's starting
         `values`. None for a block."""
         maps = self.eyemaps
         if maps is None or calblock.is_block(task):
@@ -10523,7 +10527,7 @@ class Session:
         outermost = max((separation_deg(0.0, 0.0, *dot) for dot in dots), default=None)
         return of_eye_calibration(
             name, calibrated=self._calibrated, version=self._mapping_version() or 0, poor=poor,
-            unlike=self._eye_unlike, reach_deg=_reach(task, values),
+            unlike=self._eye_unlike, left_out=maps.left_out, reach_deg=_reach(task, values),
             outermost_deg=outermost)
 
     @property
@@ -10642,9 +10646,15 @@ class Session:
         fits = chooser.fits()
         if all(fit.map is None for fit in fits):
             return
+        self._eye_standing()
         self.eyemaps.install(fits, why, by, self.wall_now(), trial, chooser.holds())
-        self._eye_unused = False
         self._eye_file()
+
+    def _eye_standing(self) -> None:
+        """The map in force kept, before the block running puts its first in force (`_Block`)."""
+        block = self._block
+        if block is not None and block.standing is None:
+            block.standing = self.eyemaps.standing()
 
     def _calibrate(self, index: int, publish: Callable[[int], None], make_world, *, each_frame,
                    begin, levels: Levels, tally: Tally, scheduler: Scheduler, task: Task,
@@ -10778,19 +10788,22 @@ class Session:
                 self._eyes_written(number, result.frames)
                 index += 1
         finally:
-            if block.awaiting and self.stopped_because:
+            if block.awaiting and self.stopped_because and block.standing is not None:
                 # **Stopped while a poor result waited** (the design's §7): the new map is left out
-                # of use, recorded, and said.
-                self._eye_unused = True
-                said = ("the eye map this block made waited for a choice of its poor result when "
-                        "the run stopped, so the tasks use no eye of it until another is put in "
-                        "force")
-                maps.note({"row": "unused", "at": self.wall_now(), "trial_number": number or None,
-                           "why": said})
+                # and the one in force before it put back, recorded, and said.
+                left_out = maps.current.version
+                put = block.standing.mapping
+                said = (f"the eye map this block made, version {left_out}, waited for a choice of "
+                        f"its poor result when the run stopped, so it is left out and "
+                        + (f"map {put.version}, in force before it, is put back"
+                           if put.left is not None or put.right is not None
+                           else "no map is in force, as before it")
+                        + "; the tasks use no eye of it")
+                maps.put_back(block.standing, said, None, self.wall_now(), number or None)
                 self._eye_file()
                 self._feed("eye", None, self.wall_now(), said)
                 self.stopped_because += f"; {said}"
-            if maps.current is not before:
+            if maps.current is not before and maps.left_out is None:
                 self._calibrated = True
             for state in chooser.dots():
                 if state.closed == calblock.OUT_OF_REACH:
@@ -10848,6 +10861,7 @@ class Session:
             self._eye_install(chooser, "the simpler map, chosen of a poor result", by, number)
         elif choice == "last":
             fits = _eyemaps.scored(before, chooser.holds(), self._eye_settings)
+            self._eye_standing()
             maps.install(fits, f"{before.why}, chosen of a poor result", by, at, number,
                          chooser.holds())
             held = [[hold.raw for hold in holds if hold.good and hold.dot == (0.0, 0.0)]
@@ -10857,9 +10871,6 @@ class Session:
             if any(shift is not None for shift in shifts):
                 maps.shift(*shifts, "last session's map, shifted to today's center", by, at,
                            number, (held[0], held[1]))
-            self._eye_unused = False
-        else:
-            self._eye_unused = False
         self._eye_file()
         return f"{self._calibrated_said(chooser)}; {choice!r} chosen of a poor result by {by}"
 
