@@ -33,6 +33,11 @@ from _builds import built_on
 from _bridge import PATH, Board, Cable, Live, on_cage
 from _rig import PATH as RIG_FILE
 from _rig import RIG
+# Autouse: `wlx taskd --bridge`, run here in this process, builds its `ZmqLink` inside `main()`; its
+# context is destroyed at teardown without `close()` (`tests/_zmq_release.py`), so a mutant that
+# neuters `link._release` leaves no context for the collector to hang on in a later test (run
+# 49119030463: `test_c3_path.py` hung on this file's).
+from _zmq_release import _every_zmq_context_released  # noqa: F401
 from test_kiosk_binding import _jump, _lanes, _starts
 from test_kiosk_lanes import _bounds, _rows
 from test_kiosk_open import ALLOCATION, _allocation, _block, _kiosk_open, _Kiosked
@@ -134,6 +139,16 @@ def _recovered(port, cable, seconds: float = 5.0) -> None:
             cable.run(0.1)
 
 
+def _turned_until(port, done, turns: int = 10_000) -> None:
+    """The port's thread turned until `done()`, at most `turns` passes: a port whose turn does
+    nothing fails here rather than hanging the suite (run 49119030463, `bridge.Port.turn`)."""
+    for _ in range(turns):
+        if done():
+            return
+        port.turn()
+    pytest.fail(f"the port turned {turns} times and its work is still not done")
+
+
 def _kinds(port, kind: str) -> list[dict]:
     return [row for row in port.notes() if row["kind"] == kind]
 
@@ -216,8 +231,7 @@ def test_the_port_sends_the_notes_bytes_from_buffers_made_once():
     def words() -> None:
         for word in range(200):
             card.emit(word)
-        while port._tail < port._head:
-            port.turn()
+        _turned_until(port, lambda: port._tail >= port._head)
         for kept in (cable.frames, cable.words, cable._asked):  # The stand-in's own records.
             kept.clear()
 
@@ -502,8 +516,7 @@ def test_the_pumps_own_queue_is_never_asked_for_more_than_it_holds():
         pump.deliver(6 * ML)
     assert cable.doses() == 10 and port.fault() is None
     end = cable.now + 1.7
-    while cable.now < end:
-        port.turn()
+    _turned_until(port, lambda: cable.now >= end)
     assert pump.room() == 7
 
 
@@ -689,8 +702,7 @@ def test_doses_cut_short_are_in_doubt_whatever_disarmed_the_link(cut):
     else:
         cable.mute = {"Code"}
         port.word(3)
-        while port._fault is None:
-            port.turn()
+        _turned_until(port, lambda: port._fault is not None)
         port.fault()
         assert not port._armed and len(cable.pulses) < 15
         if cut == "answers lost":
@@ -735,14 +747,12 @@ def test_a_silence_is_counted_from_when_the_last_heartbeat_answered_was_sent():
     """Not from when its answer was read, and not from one sent since that nobody answered."""
     cable, port, _ = _armed()
     cable.slow = {"Heartbeat": 0.05}
-    while len(cable.sent("Heartbeat")) < 5:
-        port.turn()
+    _turned_until(port, lambda: len(cable.sent("Heartbeat")) >= 5)
     port.turn(0.06)
     sent = [at for at, message in cable.frames if message["type"] == "Heartbeat"]
     assert port._heard_at == pytest.approx(sent[-1], abs=1e-3)
     cable.mute = {"Heartbeat"}
-    while len(cable.sent("Heartbeat")) < 6:
-        port.turn()
+    _turned_until(port, lambda: len(cable.sent("Heartbeat")) >= 6)
     assert port._heard_at == pytest.approx(sent[-1], abs=1e-3) and port._beat_at > sent[-1] + 0.1
 
 

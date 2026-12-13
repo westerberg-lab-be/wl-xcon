@@ -37,6 +37,15 @@ FAULTS = {
     "pump": ("pump_off", "The pump failed at "),
     "reservoir": ("reservoir_empty", "The reservoir reads empty at "),
 }
+#: What each pause waits for, in its sentence (`Kiosk._until`): the cage's pump has a `fault()`
+#: reading of its own, so its pause waits for that to read clear.
+UNTIL = {
+    "identity": "identity answers again",
+    "camera": "the camera answers again",
+    "touch": "the touch panel answers again",
+    "pump": "the pump reads clear",
+    "reservoir": "the reservoir reads above empty",
+}
 #: What a sentence for staff never holds (the Task 18 review, I4).
 CLASS_NAME = re.compile(r"\w+(Error|Fault|Exception|Absent):")
 #: The fault's spell, in the cage's seconds.
@@ -169,8 +178,8 @@ def test_each_fault_pauses_new_trials_and_says_why(tmp_path, source):
     assert "animal" not in fault and "file" not in fault
     if source == "pump":
         assert f"({_cage.PUMP_STALLED})" in why, why
-    assert ", so no animal gets water from the kiosk; a trial in flight ends unpaid, recorded as a " \
-        "fault." in why
+    assert f" No trial starts until {UNTIL[source]}, so no animal gets water from the kiosk; a " \
+        "trial in flight ends unpaid, recorded as a fault." in why
     assert why.endswith(f"Then kiosk session {FIRST} resumes by itself.") and len(why) <= \
         link.NOTE_LIMIT
     assert "--" not in why and not CLASS_NAME.search(why)
@@ -346,6 +355,7 @@ def test_a_pause_left_open_by_a_restart_is_cleared_once_not_written_again(tmp_pa
                if control.kind == "warning" and "restarted" in control.said]
     assert said.startswith(f"Kiosk session {FIRST} restarted still paused, since the reservoir "
                            f"reads empty: no trial starts, so no animal gets water"), said
+    assert f"from the kiosk, until {UNTIL['reservoir']}; wlx taskd stopped with it open" in said
     assert "resumes" not in said and len(said) <= link.NOTE_LIMIT
     _passes_until(again, cage, AT + FOR - 0.1)
     assert len(_rows(cage, "fault")) == 1 and _rows(cage, "fault_cleared") == []

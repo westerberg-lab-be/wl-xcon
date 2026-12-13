@@ -15,6 +15,8 @@ import time
 from collections import deque
 from pathlib import Path
 
+import pytest
+
 from wl_xcon import bridge
 
 PATH = Path("/dev/wl-touchtrain-bridge")
@@ -23,6 +25,13 @@ TICK_US = 100
 HEARTBEAT_US, RECORDER_US, WITNESS_US, STATE_US = 1_000_000, 2_500_000, 1_450_000, 1_000_000
 HIGH_US, LOW_US = 10_000, 50_000
 OUTPUTS = ("adc_run", "code_word", "dose_mcu", "dose_oe", "light", "scale_index", "strobe")
+#: **How many waits in a row may find nothing to read and move no time** (`Cable.wait`) before the
+#: port is taken to be in a loop that never ends. The board's time moves only in the port's waits,
+#: so a port that only ever waits for nothing -- its heartbeat never sent, say, so every wait is
+#: cut to zero -- would spin there for ever, and a sweep's mutant hung the suite that way (run
+#: 49119030463, `bridge.Port.heartbeat`). A port at work waits for nothing a few dozen times in a
+#: row at most (`_poll`'s 64 reads); this is far past that, and still a fraction of a second.
+STILL_WAITS = 100_000
 
 
 class Board:
@@ -180,6 +189,8 @@ class Cable:
         self.pulses: list[float] = []
         self.words: list[int] = []
         self.opens = 0
+        #: The waits in a row that found nothing to read and moved no time (`STILL_WAITS`).
+        self._still = 0
 
     def clock(self) -> float:
         return self.now
@@ -222,12 +233,19 @@ class Cable:
         return len(data)
 
     def wait(self, fd: int, seconds: float) -> bool:
-        end = self.now + seconds
+        was = self.now
+        end = was + seconds
         while not self._ready() and self.now < end and not self.out:
             self._tick()
         if self.cage_clock is not None and self.now > self.cage_clock():
             self.cage_clock.advance(self.now - self.cage_clock())
-        return self.out or self._ready()
+        ready = self.out or self._ready()
+        self._still = 0 if ready or self.now > was else self._still + 1
+        if self._still >= STILL_WAITS:
+            # A test's failure, not an exception the port could take for its own fault and go on.
+            pytest.fail(f"the port waited {STILL_WAITS} times in a row with nothing to read and its "
+                        f"clock stopped at {self.now:.4f} s: a loop that never ends")
+        return ready
 
     def read(self, fd: int) -> bytes:
         if self.out:

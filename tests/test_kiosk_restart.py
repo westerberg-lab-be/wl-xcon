@@ -1769,3 +1769,22 @@ def test_a_pause_open_at_a_restart_keeps_when_it_began(tmp_path):
     after = _passes_at(again, cage, 30.0, 31.0).kiosk_frame
     assert after.paused_for is not None
     assert after.paused_since == before.paused_since == _rows(cage, "fault")[0]["at"]
+
+
+def test_a_lane_rebuilt_stopped_ends_with_its_kiosk_and_nothing_is_said_of_its_run(tmp_path):
+    """**`kiosk._no_run`**, a stopped lane's run, ended before it starts: ab01's lane, stopped before
+    the restart and rebuilt stopped as ab01 returns, has no run parked, and the End ends the kiosk
+    with no word of a run the card refused to end."""
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _step(service, _to("ab01", link.Stop(by=BY)))
+
+    again, _ = _restarted(cage)
+    (ab01,) = _lanes(again, cage, "ab01")
+    assert ab01.state == kiosk.STOPPED and again.kiosk.parked() == []
+    _step(again, _end(returned=None))
+
+    assert again.kiosk is None
+    assert [row["kind"] for row in _rows(cage, "closed")] == ["closed"]
+    assert _warnings(again, "end words") == []

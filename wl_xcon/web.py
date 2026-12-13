@@ -10794,18 +10794,6 @@ def image_source(image: bytes | None) -> str | None:
         _png(gray[:width * height], width, height)).decode("ascii")
 
 
-def _ml(value: float | None) -> str:
-    return "—" if value is None else f"{value:.1f}"
-
-
-def _span(seconds: float) -> str:
-    """A span for staff: `m:ss` under an hour, `h:mm:ss` past it."""
-    seconds = max(0, int(seconds))
-    hours, rest = divmod(seconds, 3600)
-    minutes, secs = divmod(rest, 60)
-    return f"{hours}:{minutes:02d}:{secs:02d}" if hours else f"{minutes}:{secs:02d}"
-
-
 def _duration(seconds: float) -> str:
     """**A span in words with its units, for staff** (the Task 18 review, I4): `2 s`, `7 min 08 s`,
     `1 h 03 min`."""

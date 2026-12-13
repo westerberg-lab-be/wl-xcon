@@ -32,7 +32,7 @@ from test_demo_command import (  # `wlx`, the process tests' fixture
     _ADDRESS, _FOLDER, _LINK, PATIENCE_S, _alive, _post_gaze, wlx,  # noqa: F401
 )
 from test_touch import _around, _deg, _px
-from wl_xcon import cli, codes, encode, link, pointer, run, syncbox, touch, viewport
+from wl_xcon import cli, codes, encode, identity, link, pointer, run, syncbox, touch, viewport
 from wl_xcon import kiosk as kiosk_module
 from wl_xcon import service as service_module
 from wl_xcon.actor import Box
@@ -654,3 +654,64 @@ def test_a_demo_kiosk_takes_no_animal_named_as_the_test_monkey():
         refused = service_module.demo_kiosk_refused(("ab01", name), TASK, fixtures)
         assert refused is not None and f"{name!r} is not an animal ID a demo kiosk takes" in refused
     assert service_module.demo_kiosk_refused(("ab01",), TASK, fixtures) is None
+
+
+# --- what the kiosk sweep found unpinned (run 49119030463) ------------------------------------------
+
+
+def test_a_demo_kiosks_keys_say_who_drank_each_dose(tmp_path):
+    """**`pointer.Keyed.drank`**: a demo has no camera on the spout, so whoever the keys say is at the
+    screen drank each dose (`identity.Keys.drank`). ab01, confirmed by key 1, earns its trial's
+    reward, and the boundary after it writes the dose's `attributed` row naming ab01 as the one who
+    drank it, seen by the camera the keys stand for -- never a dose left unanswered until the End
+    credits it to its earner."""
+    service, page, root = _kiosk(tmp_path)
+    _open(service, page)
+    page.point(0.0, 0.0, key=1)
+    _plays(page, TARGET)
+    service.step()
+    service.step()
+
+    assert _trials(root, "ab01")[0]["outcome"] == "correct"
+    (charged,) = [row for row in _log(root) if row["kind"] == "charged"]
+    (attributed,) = [row for row in _log(root) if row["kind"] == "attributed"]
+    assert attributed["dose"] == charged["dose"]
+    assert (attributed["earned_by"], attributed["received_by"]) == ("ab01", "ab01")
+    assert (attributed["basis"], attributed["identity_source"]) == ("seen_drinking", "camera")
+
+
+def test_a_demo_kiosks_unknown_face_keeps_the_keys_frame(tmp_path):
+    """**`pointer.Keyed.frame`**: the keys' camera gives its synthetic frame while they say an unknown
+    face is at the screen (`identity.Keys.frame`), and the kiosk keeps it, as it keeps a camera's: an
+    `unknown_face` row naming the frame in the session's `faces/`, and the page's camera image. The
+    page carries no `u` key yet (XC-653), so the key is pressed on the demo's `identity.Keys` itself,
+    where that carry will land."""
+    service, page, root = _kiosk(tmp_path)
+    _open(service, page)
+    service.identity.keys.press(identity.KEY_UNKNOWN)
+    service.step()
+
+    (row,) = [row for row in _log(root) if row["kind"] == "unknown_face"]
+    assert row["frame"], row
+    (kept,) = (root / DEMO / "kiosk" / "faces").iterdir()
+    assert kept.name in row["frame"] and kept.read_bytes() == identity.SYNTHETIC_FRAME
+    assert service.kiosk.frame().at_kiosk.image == identity.SYNTHETIC_FRAME
+
+
+def test_a_lanes_own_marks_are_strobed_on_the_kiosks_card(tmp_path):
+    """**`kiosk._Charged.mark`**, a lane's `run.Effects.mark`: each `Mark` of a lane's task is a word
+    on the kiosk's card, in its word log. `fixation_detection.py` marks its fixation point's onset
+    (4096) and its target's (4097) as each is shown."""
+    task = Path("tasks/fixation_detection.py")
+    service, page, root = _kiosk(tmp_path, task=task)
+    _open(service, page)
+    page.point(0.0, 0.0, key=1)
+    _plays(page, TARGET)
+    for _ in range(3):
+        service.step()
+    assert _trials(root, "ab01")
+    page.queue(EndSession(by=BY, session_id=None, returned=None, confirm=False))
+    service.step()
+    sent = _strobed(root)
+    assert codes.TRIAL_START in sent
+    assert {4096, 4097} <= set(sent), sorted(set(sent))
