@@ -1935,11 +1935,32 @@ def test_the_page_uses_the_lab_navy():
     assert token(dark_root, "--hair") in (None, "#8894a6")
     near = [(name, said) for name, rgb, said in _css_colors(_CSS)
             if name != "--screen" and all(abs(a - b) <= 12 for a, b in zip(rgb, (3, 7, 17)))
-            and rgb != (3, 7, 17)]
+            and rgb != (3, 7, 17) and rgb != (11, 17, 29)]  # (11, 17, 29), `#0b111d`: the lab's raised step
     assert near == []
     assert "050c19" not in _CSS.lower() and "5 12 25" not in _CSS
     assert any(rgb == (3, 7, 17) and said.startswith("rgb") for name, rgb, said in _css_colors(_CSS)
                if name in ("--edge", "--shadow"))
+
+
+def test_the_dark_surfaces_are_the_labs_table_and_the_retired_hexes_are_gone():
+    """The PI's ask of 2026-12-13 (XC-594): dark mode stands on the lab's surface table
+    (`wl-style` BRAND.md §2): frame and navy `#030711`, raised `#0b111d`, selected `#0f1725`,
+    hairline `#131f32` for the rules and edges. The page's old surfaces, `#112037` and `#152743`,
+    and the retired navies, `#050c19` and `#0d1b33`, appear nowhere in the CSS the page serves."""
+    dark = _CSS.partition("@media (prefers-color-scheme: dark)")[2].partition(":root {")[2].partition("}")[0]
+
+    def token(name):
+        found = re.search(r"(?:^|[\s;])" + re.escape(name) + r":\s*([^;]+);", dark)
+        return found.group(1).strip() if found else None
+
+    assert {name: token(name) for name in ("--bg", "--surface", "--card", "--raised", "--selected",
+                                            "--rule", "--edge")} == {
+        "--bg": "#030711", "--surface": "#030711", "--card": "#030711", "--raised": "#0b111d",
+        "--selected": "#0f1725", "--rule": "#131f32", "--edge": "#131f32"}
+    assert token("--surface-2") == "#0b111d"
+    served = page(fragments(frame(), view()), stale_after_s=30.0, nonce="n0nce", can_write=True) + _CSS
+    for retired in ("#112037", "#152743", "#050c19", "#0d1b33", "5 12 25", "13 27 51"):
+        assert retired not in served.lower(), retired
 
 
 def test_the_script_sends_one_reward_per_click_and_holds_the_button_until_its_answer():
@@ -6669,6 +6690,15 @@ def test_the_kiosk_pages_dark_surfaces_are_the_labs_exactly():
     for hex_ in ("#030711", "#0B111D", "#0F1725", "#131F32", "#12A5A1"):
         assert hex_ in web.LAB_DARK_CSS, hex_
     assert "--bg: #030711; --surface: #030711; --surface-2: #0B111D" in web.LAB_DARK_CSS
+    assert "--raised: #0B111D; --selected: #0F1725; --card: #030711;" in web.LAB_DARK_CSS
+    # Every color token the console's light scheme sets is set again here: one left out keeps its
+    # paper value in the dark, as `--card` did when main added it (the settings boxes stood on
+    # #F2F0E9 under paper text).
+    light = web._CSS.partition(":root {")[2].partition("}")[0]
+    dark = web.LAB_DARK_CSS.partition('html[data-theme="dark"] {')[2].partition("}")[0]
+    colored = {name for name, value in re.findall(r"(--[\w-]+):\s*([^;]+);", light)
+               if re.search(r"#[0-9a-fA-F]{3,8}\b|rgb", value)}
+    assert colored - set(re.findall(r"(--[\w-]+):", dark)) == set()
     for gone in ("#112037", "#152743", "#050C19", "#0D1B33", "navy", "rgba(", "opacity: 0"):
         assert gone.lower() not in css.lower(), gone
     assert "prefers-color-scheme" not in web._CSS_LIGHT
