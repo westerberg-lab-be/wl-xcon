@@ -515,7 +515,7 @@ all at its `main` `1dda41b`. Its later `main` `9773bda` changed only `docs/CHECK
 | XC-094 | Carry it, designed once XC-006 settles the switching rule and the second map. | XC-094 waits on XC-006. |
 | XC-095 | Corrected: its eye spec §1.1 and §6 say `DataQuality` is necessary, not sufficient (100 on all 1,177,799 frames of each eye). `EyeQuality` and the validity mask now read a lost eye from the 0s OpenIrisDPI writes (branch `fix/eye-loss`). | Closed. |
 | XC-096 | No: staleness stays in our behavioral table, not `EyeQuality` (one row per session per eye; staleness is per trial). | Closed. Whether the published trials table carries it is decided with XC-321. |
-| XC-098 | wl-xcon writes `session_manifest.yaml` at the session folder's root. | XC-356. A session with no task PC still needs another writer, not yet settled. |
+| XC-098 | wl-xcon writes `session_manifest.yaml` at the session folder's root. | Built 2026-12-13 (XC-356; the last section here). A session with no task PC still needs another writer, not yet settled. |
 | XC-197 | (a) The task assigns condition numbers, from 1, fixed within a task version, 0 for none. (b) The "overridden" flag is accepted for the published trials table. | Tell it both field names (XC-197). |
 | XC-321 | The agent's file is accepted unread: ingest never reads `xcon/`. Reading the records into the dataset is open there, not scheduled. | Extension constraint and the re-archive note (XC-357); XC-321 stays. |
 | XC-323 to XC-326 | Listed as open in its handover with no answer. | All four stay as they were. |
@@ -1934,7 +1934,8 @@ fit today:
   drank with no lane has a folder holding `doses.jsonl` alone. An animal ID `kiosk` is refused, so no animal's folder
   is `kiosk/`.
 - **`SessionManifest.subject` is one string.** A kiosk session has several animals, and who they are is known only
-  as they come. Who writes a kiosk session's manifest is open with the rig's (our XC-356).
+  as they come. A rig's session has had its manifest since 2026-12-13 (our XC-356); a kiosk's writes none until this is
+  answered, and the smallest change that would do it is proposed in the last section here.
 - **"One record is one wl-xcon session, which is one animal"** (`events/rigruns.py`). On a kiosk, one record is one
   animal's lane in a session several animals share. Each lane's `config.json` names its own animal, so your
   `config.json` check reads each animal's folder as its own.
@@ -2034,3 +2035,48 @@ folders to your answer before any animal records.
     file gained.
 
 Nothing above is strobed differently from a rig, beyond `RESPONSE_TOUCH` and the session-wide numbering.
+
+---
+
+# TOLD 2026-12-13: `session_manifest.yaml` and `xcon/DONE` are written (XC-356), and what a kiosk needs (XC-678)
+
+> Built on wl-xcon's branch `session-manifest`, on top of `kiosk-design`; neither is on its `main` yet. Read against
+> your `main` at `2bf19f91` (2026-12-13). [Our design](superpowers/specs/2026-12-13-session-manifest-design.md). The
+> tests take real sessions through your own `scan_once` and verifier (`tests/test_handoff.py`), your database stood in
+> for.
+
+**What you can rely on.**
+
+- **Both files in every session a rig runs.** The manifest is there from the session's open; `xcon/DONE` comes once,
+  after the animal's return is recorded and the sync box has answered to the close, with the size and BLAKE3 of every
+  file in `xcon/`. Nothing it lists changes afterward. A session stopped in mid-course has no `DONE` until it is closed.
+- **`DONE` leaves out** names starting with a dot and any SQLite file (`.sqlite`, `.sqlite3`, `.db`, and their `-wal`,
+  `-shm` and `-journal`): the training-records agent's file is built, and built again, after the close (XC-357).
+- **`xcon/config.json` has a new key, `manifest`**, holding what the manifest says, so the file can be made again from
+  the record. Your `config.json` check reads past it.
+- **`rig` is `""` until a rig is named** in its rig file (our XC-741), which your lag correction reads as no rig.
+  **`stimulus_calibration_id` is null** for a session on the sRGB standard, which nobody measured.
+- **`xeyes` is never listed** until your `SYSTEMS` has it.
+- **A demo** writes both, `expected_systems` empty, and `config.json`'s `demo` key still marks it. **Its own ID,
+  `demo-YYYYMMDD-HHMMSS`, is no session number, so you quarantine such a folder as `manifest_invalid`.** A demo meant for
+  you is numbered `YYYY-MM-DD_00`, which the sync box never gives. Say if you would rather take `demo-` IDs.
+- **After a repair by hand**, `wlx hand-over --again <folder>` writes `DONE` anew. You keep what you landed before it.
+
+**The smallest change that would take in a kiosk session** (proposed; yours to accept, amend or refuse). One pipeline
+session per animal, so your key, `(subject, session_datetime)`, and "one record is one animal" both stand:
+
+1. **`SessionManifest` gains one optional field, `animal_folder: str | None = None`**: one folder name, no slash. Its
+   default leaves every manifest as it is. We would write one manifest per animal, at
+   `<sid>/<animal>/session_manifest.yaml`: the kiosk's one `session_id`, that animal as `subject`, and `animal_folder`
+   naming its folder.
+2. **The watcher looks one folder deeper** in a session folder that has a `kiosk/` and no manifest of its own. There
+   `session_id` is compared with the parent folder's name, and `animal_folder` with the folder's.
+3. **`SessionLayout` takes `animal_folder`**: `xcon_dir` is then `<sid>/<animal>/xcon/`, and every system's folder stays
+   `<sid>/<system>/`, shared by the kiosk's animals.
+4. **`expects_rig_record` then waits for two markers**: the animal's `xcon/DONE`, and one `kiosk/DONE` (`system: kiosk`)
+   for the shared files, since the `numbered` rows that map the wire's numbers are in `kiosk/session.jsonl`.
+
+An animal that drank with no lane has a folder of `doses.jsonl` alone: we would write it no manifest, unless you want
+one. What stays yours: a shared recording is then landed once per animal, with that session's trials picked out by the
+animal's own trial numbers. **Until this is answered a kiosk session writes neither file, and the kiosk's open form says
+that the pipeline can't take it in yet.**

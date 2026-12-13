@@ -398,6 +398,9 @@ def test_wlx_demo_kiosk_refuses_what_a_lane_does_not_take(tmp_path, monkeypatch,
     task = str(Path("tests/fixtures") / TASK)
     assert cli.main(["demo", task, "--kiosk", "ab01", "--plan", "p", "--no-browser"]) == 1
     assert "--plan cannot be given beside --kiosk" in capsys.readouterr().err
+    assert cli.main(["demo", task, "--kiosk", "ab01", "--session-id", "2027-01-14_00",
+                     "--no-browser"]) == 1
+    assert "--session-id cannot be given beside --kiosk" in capsys.readouterr().err
     assert cli.main(["demo", task, "--kiosk", "ab01", "Cd02", "--no-browser"]) == 1
     assert "'Cd02' is not an animal ID" in capsys.readouterr().err
 

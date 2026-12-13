@@ -4,8 +4,10 @@ Written into `<root>/<YYYY-MM-DD_NN>/xcon/`, which `wl-preproc`'s frozen
 path contract already reserves for us by name -- **deliberately outside `SYSTEMS`**,
 because a member needs a `DONE` marker, an `AcquisitionSystem` row and a timebase
 extractor, and *"an experiment controller's log carries no barcode and needs no
-alignment."* So we write no marker and never block session-complete detection, and
-our alignment comes entirely from the codes we strobe.
+alignment."* Our alignment comes entirely from the codes we strobe. A `DONE` here is not a
+member's: it is the rig's record saying it is whole, which the session's manifest tells the
+pipeline to wait for (`handoff.py`, XC-356), written after the session has closed and never by
+this module.
 
 **Streamed, never accumulated.** A crash loses the tail, not the day -- the lesson
 `wl-sync` learned when its own recorder held a whole session in memory and a crash

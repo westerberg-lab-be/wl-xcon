@@ -1,7 +1,7 @@
 # Where this build is
 
-**Last updated 2026-12-12**, on the kiosk branch `kiosk-design`, at the commit this file was committed in (`git log -1
--- docs/CHECKPOINT.md`). **This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
+**Last updated 2026-12-13**, on the branch `session-manifest`, made from the kiosk branch `kiosk-design` at `7f320ae8`,
+at the commit this file was committed in (`git log -1 -- docs/CHECKPOINT.md`). **This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`. A session ends by
 updating this page (CLAUDE.md).
 
@@ -20,6 +20,18 @@ from then). **Hardware verified: none.** DIO out: `dio.py`'s protocol, `Simulate
 bridge, never run on a board. Gaze in: UDP ingest, replay, calibration and online saccades, no hardware. Frame on
 screen: built (build E), its 120 Hz proof on wh-dws0, to repeat on the PG32UCDM3 (XC-588). Reward out: to a simulated
 pump, the day's floor accounted. **The session number** comes from the sync box (wl-sync's `/session` routes; XC-460).
+
+## Where the session manifest branch is
+**`session-manifest`: the two files wl-xpreproc takes a session in by** (XC-356, closed; its design
+`docs/superpowers/specs/2026-12-13-session-manifest-design.md`; `wl_xcon/handoff.py`). **Built; not reviewed or merged;
+it goes in after `kiosk-design`.** `session_manifest.yaml` as a session opens, `xcon/DONE` once it has closed, on the idle
+passes; what could not be written is said, and written by the next start or `wlx hand-over FOLDER`. The tests take real
+sessions through wl-xpreproc's own watcher (`tests/_pipeline.py`). No welfare-listed item changed. Left: the sync box's own
+word in place of the person's tick (XC-740), each rig's name and systems (XC-741), `xeyes` (XC-742), and a kiosk session,
+which writes neither file until wl-xpreproc answers (XC-678; the change proposed is the last section of
+`docs/pending-wl-preproc-amendments.md`). A demo's own ID, `demo-…`, is refused there: one meant for it is numbered
+`YYYY-MM-DD_00` (`wlx demo --session-id`). This branch's `link.SCHEMA` is 30. **`blake3` is a new dependency**: install it
+into each environment (`pip install -e .`).
 
 ## Where the kiosk branch is
 **`kiosk-design`: one kiosk session, several face-identified animals, each in its own lane, and a source of their
@@ -60,7 +72,8 @@ water** (the design above, approved 2026-12-06). **Built and reviewed; unmerged.
 - **Welfare** (`bounds.py`, `welfare.py`, `marks.py`, `stranded.py` and the functions architecture.md lists, held to
   `tests/welfare_manifest.json`): one limit, out of the cage to back in, eight hours (the institution's); the day's
   fluid is a floor; each delivery's size is a ceiling; a task names how reward is configured, never how much. **The
-  record**: the session folder `xcon/` that wl-preproc reads (`record.py`).
+  record**: the session folder `xcon/` that wl-preproc reads (`record.py`), and the two files that hand it over
+  (`handoff.py`).
 - **The kiosk** (this branch): `kiosk.py`, `identity.py`, `touch.py`, `assignment.py`, `bridge.py`, the kiosk page
   (`web.py`), `/health`'s kiosk readings and `GET /sessions` (`health.py`, `listing.py`, `wlx serve --kiosk-root`); a
   session folder of `kiosk/` and one `<animal>/xcon/` per animal. A lane strobes no eye-calibration code and its trials
@@ -68,7 +81,7 @@ water** (the design above, approved 2026-12-06). **Built and reviewed; unmerged.
   hardware form and the panel's mapping wait on wl-touchtrain (XC-681).
 
 ## What is next
-1. **This branch**: the PI's welfare approval of the seven `bridge.*` items, then the merge ask.
+1. **`kiosk-design`**: the PI's welfare approval of the seven `bridge.*` items, then the merge ask; **then this branch**.
 2. **The other merges on `main`**, each on the PI's yes by name after clean CI (`paradigms` among them).
 3. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
 
@@ -78,7 +91,7 @@ whole build, and his welfare review of any welfare-listed change; every merge wa
 ## Working here
 - **Suite**: `WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p
   no:cacheprovider -n auto` (a `wl-preproc` checkout or link at the root, at `d8fe06b` or later, and a `wl-xtasks`
-  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **8947 passed on this
+  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **9004 passed on this
   branch** at this commit; none skipped.
 - **CI**: a branch's pushes run the suite on Python 3.12 alone and no mutation (the PI, 2026-12-08); `main`, the nightly,
   a dispatch and a pull request run 3.11 to 3.13. Each push to `main` and each pull request sweeps with mutants only

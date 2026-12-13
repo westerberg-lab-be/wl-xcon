@@ -2741,7 +2741,7 @@ def test_the_dialogs_script_sends_no_number_but_a_demos_and_none_with_no_box():
             'el("dn-number").textContent; return; }') in sent
     assert sent.index("noBox()") < sent.index("post(")
     assert "showNumber();" in _function("restoreDemoBox") and "showNumber();" in _function("openNew")
-    assert 'if (id === "dn-number") { showNumber(); }' in _function("swap")
+    assert 'if (id === "dn-number" || id === "dn-systems") { showNumber(); }' in _function("swap")
 
 
 def test_a_new_sessions_departure_question_names_no_session_but_the_new_one():

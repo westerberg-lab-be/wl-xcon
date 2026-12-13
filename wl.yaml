@@ -89,6 +89,11 @@ third_party:
       The wire format for schema-versioned feature messages (ADR-0003). Small and
       boring, which is the point: the messages are latest-wins and carry no
       structure that would repay a richer format.
+  - name: blake3
+    constraint: ">=1.0,<2"
+    why: >-
+      The checksum of each record file in a closed session's xcon/DONE, which
+      wl-xpreproc verifies with the same package. Python's hashlib has no BLAKE3.
 
 # Declared on 2026-08-31, when ADR-0003 was accepted and ADR-0002 was accepted (then
 # reopened and deferred to V1 by the PI the same day). Until then this file

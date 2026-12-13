@@ -22,8 +22,10 @@
 `set(EXTRACTORS) == set(SYSTEMS)` — *"an experiment controller's log carries no barcode and needs
 no alignment, so adding it there would demand an extractor that cannot exist."*
 
-Two consequences: **we write no `DONE` marker** and never block session-complete detection; and
-**our alignment comes entirely from the codes we strobe**, which is why S3 §4's obligation to
+Two consequences: ~~we write no `DONE` marker and never block session-complete detection~~ *(amended
+2026-12-13, XC-356: **we write `xcon/DONE`**, and the manifest's `expects_rig_record: true` makes the
+pipeline wait for it, since its amendment 35 of 2026-10-18. We are still not a `SYSTEMS` member and have
+no extractor: §3)*; and **our alignment comes entirely from the codes we strobe**, which is why S3 §4's obligation to
 mirror every meaningful decision as a code is not optional.
 
 ---
@@ -61,6 +63,12 @@ Two fields are ours by their own definition:
 And one field settles an argument elsewhere: **`subject` is a single string.** A directory
 describes one subject, so with two animals a day the session id must change when the subject does
 (S3 §2). That is a consequence of their frozen contract, not our preference.
+
+> **Settled 2026-10-11 and built 2026-12-13** (XC-356; [the session manifest's
+> design](2026-12-13-session-manifest-design.md)): **wl-xcon writes it**, as each session the rig runs opens, and
+> `xcon/DONE` once the session has closed. `expected_systems` is the New session dialog's ticks, from the rig file's
+> own list. A kiosk session writes neither, since `subject` is one animal (XC-678). The rest of this section is kept
+> as it was written.
 
 **Who writes the manifest is deliberately not ours to decide** (PI, 2026-08-31) and is raised in
 the `wl-preproc` handover. It sits at the directory root rather than under `xcon/`, and
@@ -131,7 +139,7 @@ session id we cannot name our own output directory.
 
 | # | Item | Blocks |
 |---|---|---|
-| 1 | Who writes `session_manifest.yaml` | directory assembly |
+| 1 | ~~Who writes `session_manifest.yaml`~~ wl-xcon (§3, 2026-12-13) | directory assembly |
 | 2 | Behavioural table schema, column by column | analysis contracts |
 | 3 | Where image sets and their versions live on disk | S4 §6 |
-| 4 | Whether kiosk sessions enter this pipeline at all | S13 |
+| 4 | How a kiosk session, of several animals, enters this pipeline (XC-678; until then it writes neither file) | S13 |

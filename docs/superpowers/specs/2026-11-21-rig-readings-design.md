@@ -120,7 +120,7 @@ letters or digits.
   animal (§4.1).
 - **Where it leaves the rig**: `/health`'s `subject` (this build), and the session manifest's `subject`, which
   wl-preproc files the session under (`SessionManifest.subject`, `wl_preproc/contracts/manifest.py`;
-  `landing.manifest_session_key`). The rig does not write the manifest yet: that is XC-356, and its backlog line
+  `landing.manifest_session_key`). The rig does not write the manifest yet *(it does since 2026-12-13, `wl_xcon/handoff.py`)*: that is XC-356, and its backlog line
   is amended here to say its `subject` is `animals.animal_id(folder)`. wl-sync's session routes take no subject
   (its `main` `18756fd`, `git grep subject` over its Python), so the sync box client (XC-460) carries none. Nothing else
   that leaves the rig names the animal as a key.

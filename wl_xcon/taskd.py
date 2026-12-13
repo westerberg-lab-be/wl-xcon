@@ -53,12 +53,13 @@ from wl_xcon import codelog
 from wl_xcon import hostclock
 from wl_xcon import display as _display
 from wl_xcon import drawings as _drawings
+from wl_xcon import handoff
 from wl_xcon import link as _link
 from wl_xcon import shm as _shm
 from wl_xcon import trialstream
 from wl_xcon import variation
 from wl_xcon.actor import Actor, System, to_map_or_none
-from wl_xcon.animals import is_id
+from wl_xcon.animals import animal_id, is_id
 from wl_xcon.assignment import CONFIG_KEY as ASSIGNMENT_KEY
 from wl_xcon.bounds import Bounds, Exceeded, _finite
 from wl_xcon.check import (
@@ -669,6 +670,12 @@ class SessionSpec:
     #: map; the design's §5.7), written into `config.json` under `assignment.CONFIG_KEY`; `None`
     #: writes no such key, as every session but a kiosk's lane.
     assignment: dict | None = None
+    #: **The systems recording this session**, as ticked at its open (`link.OpenSession.systems`), and
+    #: its rig's name: what `config.json` declares for the data pipeline (`handoff.manifest`;
+    #: XC-356). `None` declares nothing, so the session is handed to nobody: a kiosk's lane, whose
+    #: folder holds several animals (XC-678), and `wlx run`'s sessions, all simulated.
+    expected_systems: tuple[str, ...] | None = None
+    rig_name: str = ""
     #: Rates per second, not per frame (S9/simulate). Roughly: acquires fixation
     #: within a few hundred ms, saccades to a target at a plausible latency, and
     #: breaks fixation about once every twenty seconds of holding.
@@ -2528,7 +2535,22 @@ class Session:
             # session's: the key `assignment.carried` reads a lane's last record by.
             **({} if self.spec.assignment is None
                else {ASSIGNMENT_KEY: self.spec.assignment}),
+            # **What the session folder's `session_manifest.yaml` says** (XC-356), kept here so the
+            # file can be made again from the record alone (`handoff.write_manifest`).
+            **({} if self.spec.expected_systems is None
+               else {handoff.DECLARED: self._manifest()}),
         }
+
+    def _manifest(self) -> dict:
+        """The session as the data pipeline is told of it, at its open. The calibration is the
+        measured one's id, or none on the sRGB standard, which nobody measured."""
+        calibration = self.spec.calibration
+        measured = calibration is not None and not calibration.standard and calibration.id
+        return handoff.manifest(
+            session_id=self.spec.session_id, subject=animal_id(self.spec.subject),
+            rig=self.spec.rig_name, started_at=self.opened_wall_at,
+            expected_systems=self.spec.expected_systems,
+            stimulus_calibration_id=measured or None)
 
     def end(self, how: str = "terminal") -> None:
         """Stop the session's own clock. See `open()` for what it is and why.

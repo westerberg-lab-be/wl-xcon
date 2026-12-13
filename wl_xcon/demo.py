@@ -62,6 +62,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from wl_xcon import cli as _cli
+from wl_xcon import handoff
 from wl_xcon import link as _link
 from wl_xcon import preflight as _preflight
 from wl_xcon import service as _service
@@ -125,7 +126,8 @@ KIOSK_GROUP = "demo"
 KIOSK_REFUSES = (("--view stereoscope", lambda a: a.view != "direct"),
                  ("--chaired", lambda a: a.chaired), ("--plan", lambda a: a.plan is not None),
                  ("--start-block", lambda a: a.start_block is not None),
-                 ("--set", lambda a: bool(a.set)))
+                 ("--set", lambda a: bool(a.set)),
+                 ("--session-id", lambda a: a.session_id is not None))
 
 _TASKD_LINE = re.compile(r"^wlx taskd: --link (\S+)$")
 _SERVE_LINE = re.compile(r"the console is at http://127\.0\.0\.1:(\d+)/")
@@ -483,14 +485,16 @@ class _Demo:
 
     # --- The session ------------------------------------------------------------------------
 
-    def open(self, *, view: str, deployment: Deployment, kind: str) -> None:
+    def open(self, *, view: str, deployment: Deployment, kind: str,
+             session_id: str | None = None) -> None:
         """**The session opened for `testmonk`** as the page opens one (§5 item 4): its id
-        `demo-YYYYMMDD-HHMMSS` and its departure now, to the minute, both this computer's clock;
+        `demo-YYYYMMDD-HHMMSS`, or `session_id` as `--session-id` gives it, and its departure now,
+        to the minute, this computer's clock;
         each warning the idle frame lists for the kind -- a chaired session's only when it is one
         -- accepted, and printed."""
         idle = self.frame(lambda f: isinstance(f, _link.Idle), "frame from the demo service")
         now = datetime.now()
-        self.session_id = now.strftime("demo-%Y%m%d-%H%M%S")
+        self.session_id = session_id or now.strftime("demo-%Y%m%d-%H%M%S")
         chaired = set() if deployment is Deployment.RIG_CHAIRED else {
             entry.key for entry in warnlist.of_deployment(Deployment.RIG_CHAIRED)}
         accepted = [row for row in idle.warnings
@@ -617,6 +621,7 @@ class _Demo:
             if keep is not None:
                 kept = self.root / self.session_id if self.session_id else None
                 if kept is not None and kept.is_dir():
+                    _handed_over(kept)
                     try:
                         shutil.copytree(kept, keep)
                     except OSError as why:
@@ -636,6 +641,23 @@ class _Demo:
                 os.close(self.lock)
             finally:
                 signal.signal(signal.SIGINT, previous)
+
+
+def _handed_over(session: Path) -> None:
+    """**The kept session's files for the data pipeline** (XC-356), written here if its service was
+    stopped before it could: both, as a real session's, or what is missing, said."""
+    try:
+        for _slice in handoff.write(session):
+            pass
+    except handoff.StillOpen:
+        print(f"wlx demo: session {session.name}'s return was not recorded, so it is not ready for "
+              f"the data pipeline: it has no {handoff.DONE}", file=sys.stderr, flush=True)
+    except handoff.Undeclared as why:
+        # A demo kiosk's (XC-678).
+        print(f"wlx demo: session {session.name} is not for the data pipeline: {why}", flush=True)
+    except handoff.NotWritten as broken:
+        print(f"wlx demo: session {session.name} is not ready for the data pipeline: {broken}",
+              file=sys.stderr, flush=True)
 
 
 def run(args) -> int:
@@ -713,7 +735,8 @@ def _run(args) -> int:
                           f"key mid-trial ends that trial as animal_changed. Ctrl-C here ends the "
                           f"demo", flush=True)
                 else:
-                    demo.open(view=args.view, deployment=deployment, kind=args.session_kind)
+                    demo.open(view=args.view, deployment=deployment, kind=args.session_kind,
+                              session_id=args.session_id)
                     demo.run(task=task_path.name, values=values, plan=args.plan,
                              start_block=args.start_block, trials=args.trials)
                     print(f"wlx demo: the demo screen is at {address}", flush=True)

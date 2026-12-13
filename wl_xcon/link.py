@@ -52,6 +52,7 @@ from dataclasses import dataclass, field, fields
 from typing import ClassVar, Protocol
 
 from wl_xcon import actor as actors
+from wl_xcon import handoff
 from wl_xcon import screen as screens
 from wl_xcon.actor import Actor, Box
 from wl_xcon.animals import is_id
@@ -352,7 +353,11 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: `last_pause` and `last_resumed_at`, what `/health` reads, and `LaneRow.faulted` and
 #: `pump_raised_ml`; and the fixes after the final review, 2026-12-12, `KioskFrame.earlier_unread` and
 #: `uncalibrated`.
-SCHEMA = 29
+#: 30 (the session manifest's design, 2026-12-13; XC-356): `Idle.systems`, **which of the data
+#: pipeline's systems the rig has**, and `Idle.systems_ticked`, which of them start ticked on the New
+#: session dialog; and an open's `systems`, the ones ticked. Nothing else changed meaning. A reader of
+#: 29 refuses 30 and 30 refuses 29, by name, for all three shapes.
+SCHEMA = 30
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
 #: categorical setting's choices as segments, and a frame is re-encoded at every trial boundary, so
@@ -1699,6 +1704,11 @@ class Idle:
     #: panel (`service.Service.identity`, `panel`), so its console is the kiosk page, with the
     #: kiosk's open form while none is open. `False` for a rig's service.
     kiosk_host: bool = False
+    #: **The data pipeline's systems this rig has, and which start ticked** (schema 30; XC-356): the
+    #: rig file's (`geometry.Rig.systems`), for the New session dialog. None on a demo service, whose
+    #: sessions no system records.
+    systems: tuple[str, ...] = ()
+    systems_ticked: tuple[str, ...] = ()
 
     @classmethod
     def of(
@@ -1722,6 +1732,8 @@ class Idle:
         kiosk: str | None = None,
         kiosk_frame: "KioskFrame | None" = None,
         kiosk_host: bool = False,
+        systems=(),
+        systems_ticked=(),
     ) -> "Idle":
         """One idle frame: the service's refusals and the link's, capped at
         `REFUSAL_HISTORY` and counted, as `Telemetry.of` caps a session's; and the last
@@ -1750,6 +1762,8 @@ class Idle:
             kiosk=kiosk,
             kiosk_frame=kiosk_frame,
             kiosk_host=kiosk_host,
+            systems=tuple(systems),
+            systems_ticked=tuple(systems_ticked),
         )
 
 
@@ -2651,6 +2665,9 @@ def encode(telemetry: Telemetry | Idle | Drawn) -> bytes:
                 "kiosk_frame": None if telemetry.kiosk_frame is None
                 else _kiosk_out(telemetry.kiosk_frame),
                 "kiosk_host": telemetry.kiosk_host,
+                # The rig's systems, and those ticked (schema 30).
+                "systems": list(telemetry.systems),
+                "systems_ticked": list(telemetry.systems_ticked),
             },
             use_bin_type=True,
         )
@@ -3113,6 +3130,8 @@ def _idle_from(data: dict) -> Idle:
         kiosk_frame=None if data["kiosk_frame"] is None
         else _kiosk_in(KioskFrame, data["kiosk_frame"]),
         kiosk_host=_flag(data["kiosk_host"]),
+        systems=_words_of(data["systems"]),
+        systems_ticked=_words_of(data["systems_ticked"]),
     )
 
 
@@ -3705,6 +3724,11 @@ class OpenSession:
     #: kiosk open names no animal, departure, fluid or answer (`animal` and `departure` `""`, the
     #: rest `None`): its animals are its group's, and none leaves its cage.
     kiosk: KioskOpen | None = None
+    #: **The systems recording this session** (XC-356): the New session dialog's ticks, each from
+    #: `handoff.SYSTEMS`, which the data pipeline waits for before it takes the session in. `None`,
+    #: from a sender that names none, is the rig's own ticks (`service.Service._systems_ticked`). A
+    #: demo's and a kiosk's are not read.
+    systems: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -4420,6 +4444,8 @@ def _encode_command(command: Command) -> bytes:
                 "finger_mm": command.kiosk.finger_mm,
                 "pump_retry_s": command.kiosk.pump_retry_s,
             },
+            # XC-356: the systems ticked, or none said.
+            "systems": None if command.systems is None else list(command.systems),
         }
     elif isinstance(command, (CheckRun, StartRun)):
         payload = {
@@ -5026,6 +5052,16 @@ def _command_from(data: dict) -> Command:
                 f"an open's demo is true or false, and {_quoted(demo)} is neither, so it is "
                 f"refused",
             )
+        systems = data.get("systems")
+        if systems is not None and (
+                not isinstance(systems, (list, tuple))
+                or any(not isinstance(name, str) for name in systems)
+                or handoff.unknown_systems(systems)):
+            raise CommandRefused(
+                "open", by,
+                f"the systems recording a session are from {', '.join(handoff.SYSTEMS)}, the ones "
+                f"the data pipeline knows, and {_quoted(systems)} is not that, so it is refused",
+            )
         accepted = data.get("accepted")
         if (
             not isinstance(accepted, (list, tuple))
@@ -5076,6 +5112,7 @@ def _command_from(data: dict) -> Command:
             amend_reason=reason,
             accepted=tuple((code, detail) for code, detail in accepted),
             demo=demo,
+            systems=None if systems is None else handoff.ordered(systems),
         )
     if kind in ("check", "start"):
         by = _actor(data.get("by"), kind)

@@ -430,14 +430,15 @@ def test_a_command_for_a_run_is_refused_while_a_kiosk_is_open(tmp_path):
 
 def test_a_rig_open_is_unchanged(tmp_path):
     """A rig open on a service that could serve a kiosk is a rig open as before: its session, its
-    `xcon` folder, no `kiosk` folder, and no kiosk on the idle frame once it ends."""
+    manifest and `xcon` folder, no `kiosk` folder, and no kiosk on the idle frame once it ends."""
     cage = _cage_of(tmp_path)
     service = _service(cage, rig_animal=True)
 
     frame = _step(service, _rig_open(cage))
 
     assert isinstance(frame, Telemetry) and service.kiosk is None
-    assert sorted(path.name for path in (cage.sessions / FIRST).iterdir()) == ["xcon"]
+    assert sorted(path.name for path in (cage.sessions / FIRST).iterdir()) == [
+        "session_manifest.yaml", "xcon"]
     idle = _step(service, _end())
     assert isinstance(idle, Idle) and idle.kiosk is None
 

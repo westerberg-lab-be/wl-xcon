@@ -862,6 +862,8 @@ _SHAPES = {
         # The kiosk plan's Task 18: a kiosk's open, its block decoded by the wire's own rule
         # (`link._kiosk`).
         "kiosk",
+        # XC-356: the systems recording the session, as ticked.
+        "systems",
     }),
     # The block of the plan a run starts at: the pop-out search build's Task 6.
     "check": frozenset({"task", "values", "plan", "start_block"}),
