@@ -1214,8 +1214,9 @@ _ON_THE_WAY = {
 }
 
 
-def _cut_at(passed: list):
-    """A tracer that stops the process, once, at the first line on a dose's way not in `passed`."""
+def _cut_at(passed: list, tracer=None):
+    """A tracer that stops the process, once, at the first line on a dose's way not in `passed`,
+    handing the interpreter back `tracer`, the one it found (coverage's, in a coverage run)."""
     def trace(frame, event, arg):
         code = frame.f_code
         if code.co_name not in _ON_THE_WAY.get(code.co_filename.rsplit("/", 1)[-1], ()):
@@ -1223,7 +1224,7 @@ def _cut_at(passed: list):
         line = (code.co_name, code.co_filename, frame.f_lineno)
         if event == "line" and line not in passed:
             passed.append(line)
-            sys.settrace(None)
+            sys.settrace(tracer)
             raise KeyboardInterrupt
         return trace
 
@@ -1239,6 +1240,9 @@ def test_a_stop_at_any_line_keeps_the_charge_and_begins_the_pumps_wait(tmp_path,
     again is paused for the pump, its retry wait begun, as after any dose that failed. And where the
     bridge's answers are lost, no dose is ever received."""
     press, passed, seen = given == "a press", [], set()
+    # Given back at the end, not dropped: coverage's, in a coverage run, which every in-process test
+    # after this one is measured by.
+    tracer = sys.gettrace()
     for number in range(400):
         folder = tmp_path / str(number)
         folder.mkdir()
@@ -1249,7 +1253,7 @@ def test_a_stop_at_any_line_keeps_the_charge_and_begins_the_pumps_wait(tmp_path,
         before = len(passed)
         if not answers:
             cable.mute = {"Dose"}
-        sys.settrace(_cut_at(passed))
+        sys.settrace(_cut_at(passed, tracer))
         try:
             if press:
                 held.manual_reward(BY)
@@ -1263,7 +1267,7 @@ def test_a_stop_at_any_line_keeps_the_charge_and_begins_the_pumps_wait(tmp_path,
         except (KeyboardInterrupt, bridge.Failed):
             pass
         finally:
-            sys.settrace(None)
+            sys.settrace(tracer)
         service.shutdown()
         if len(passed) == before:
             break
