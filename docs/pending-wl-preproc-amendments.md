@@ -2026,8 +2026,8 @@ folders to your answer before any animal records.
   count of water**: nearly every dose in it has its `charged` row too, and one the pump refused is in it as well. **A
   reader that does not know it** misses nothing once the kiosk has restarted. If a kiosk was killed and never
   started again, the doses of its last trial are in this file alone, so water the animal may have had is missing
-  from your figures: a `dose` here that no `charged` row of `kiosk/session.jsonl` names is uncertain, charged and not
-  received. The `restarted` row carries **`uncertain`**, the doses that restart found (`dose`, `earned_by`, `ml`), only
+  from your figures: a `dose` here that no `charged` row of `kiosk/session.jsonl` that can be read names is uncertain,
+  charged and not received. The `restarted` row carries **`uncertain`**, the doses that restart found (`dose`, `earned_by`, `ml`), only
   when there were any.
 - **New `system` actors**, `{"kind": "system", "name": ...}` as build E's `display`: **`taskd`** (a restart's own
   rows: its `restarted` row, the rewards it credits, the lanes it resumes), **`kiosk`** (a fault at a kiosk's

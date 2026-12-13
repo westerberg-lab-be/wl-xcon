@@ -580,19 +580,55 @@ def test_a_days_earlier_session_keeps_its_uncertain_water_on_the_page(tmp_path):
     assert row.uncertain_ml == pytest.approx(ML) and row.pump_raised_ml == 0.0
 
 
-def test_doses_whose_file_cannot_be_read_back_are_said_and_the_kiosk_goes_on(tmp_path):
-    """The file of doses about to be given is a folder in its place: staff are told the water may be
-    too low, and, since no dose can be recorded either, the kiosk is held rather than run dry."""
+@pytest.mark.parametrize("unread", ["a folder in its place", "a read the disk refuses"])
+def test_doses_whose_file_cannot_be_read_back_hold_the_kiosk_so_no_number_is_given_twice(
+        tmp_path, monkeypatch, unread):
+    """**The dose counter starts above every number in either file** (the design §5.5a; the
+    write-first review, M2), so a file of doses about to be given that cannot be read back -- a
+    folder in its place, or a file the disk refuses to read and still appends to -- holds the
+    kiosk: staff are told its water may be too low and why, and it gives no dose, earned or
+    pressed, whose number the unread file may hold. Its End closes it; or, the file read again at
+    the next restart, the kiosk resumes, the dose the kill cut short uncertain and the next dose
+    with a number of its own."""
     _die(tmp_path, "open", "earned", "sent")
     intents = tmp_path / "sessions" / FIRST / "kiosk" / INTENTS
-    intents.unlink()
-    intents.mkdir()
-    _, service = killed.on(tmp_path, wall=_cage.WALL + 1200.0, again=True)
+    if unread == "a folder in its place":
+        intents.unlink()
+        intents.mkdir()
+    else:
+        read = dosing.read
+
+        def refused(path):
+            if Path(path).name == INTENTS:
+                raise OSError(5, "Input/output error")
+            return read(path)
+
+        monkeypatch.setattr(dosing, "read", refused)
+    cage, service = killed.on(tmp_path, wall=_cage.WALL + 1200.0, again=True)
     frame = _step(service)
+    kept = service.kiosk
+    assert kept.held is not None and "could not be read back" in kept.held
     assert any("could not be read back" in control.said and "may be too low" in control.said
                for control in frame.controls)
-    assert service.kiosk.held is not None and _step(service, _end(returned=None)) is not None
-    assert service.kiosk is None
+    _scripted(service, {animal: "target" for animal in ANIMALS})
+    assert kept.open_lane("ab01", cage.clock.wall()) is None
+    with pytest.raises(kiosk.ManualRefused, match="held"):
+        kept.manual_reward(BY)
+    assert [row["dose"] for row in _log(tmp_path) if row["kind"] == "charged"] == [1]
+    if unread == "a folder in its place":
+        assert _step(service, _end(returned=None)) is not None
+        assert service.kiosk is None
+        return
+    service.shutdown()
+    monkeypatch.setattr(dosing, "read", read)
+    cage, service, _ = _again(tmp_path)
+    _scripted(service, {animal: "target" for animal in ANIMALS})
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    assert [row["dose"] for row in _log(tmp_path, INTENTS)] == [1, 2, 3]
+    charged = _by_dose(_log(tmp_path), "charged")
+    assert set(charged) == {1, 2, 3} and charged[2]["uncertain"] is True
+    service.shutdown()
 
 
 def test_a_kiosk_let_go_lets_its_thread_go(tmp_path, monkeypatch):

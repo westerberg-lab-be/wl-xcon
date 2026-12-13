@@ -1600,12 +1600,19 @@ def _damaged(cage, kind: str, dose: int) -> int:
     return at + 1
 
 
+def _unrecorded(cage, dose: int) -> None:
+    """`dose`'s line taken out of `dose_intents.jsonl`, as for a dose given before the file was."""
+    path = cage.sessions / FIRST / "kiosk" / "dose_intents.jsonl"
+    lines = [line for line in path.read_text().splitlines() if json.loads(line)["dose"] != dose]
+    path.write_text("".join(line + "\n" for line in lines))
+
+
 @pytest.mark.parametrize("unreadable", ["cut", "no figure"])
 def test_a_damaged_dose_is_skipped_warned_about_by_its_line_and_never_counted(tmp_path, unreadable):
     """ab01 drank two doses; the first one's `charged` row is damaged -- cut short, or its volume not
-    a number. The kiosk restarts and runs, not held; the dose is named with its line on the console
-    and counted nowhere -- not its ledger, its page, nor `GET /sessions`; the next dose has a number
-    of its own; and the kiosk ends."""
+    a number -- and no line of `dose_intents.jsonl` holds it. The kiosk restarts and runs, not held;
+    the dose is named with its line on the console and counted nowhere -- not its ledger, its page,
+    nor `GET /sessions`; the next dose has a number of its own; and the kiosk ends."""
     from wl_xcon import listing
 
     cage, service = _opened(tmp_path, {1: "ab01", 2: "ab01"})
@@ -1613,6 +1620,7 @@ def test_a_damaged_dose_is_skipped_warned_about_by_its_line_and_never_counted(tm
     _earn(service, "ab01")
     _earn(service, "ab01")
     _step(service)
+    _unrecorded(cage, 1)
     if unreadable == "cut":
         line = _damaged(cage, "charged", 1)
     else:
@@ -1644,8 +1652,82 @@ def test_a_damaged_dose_is_skipped_warned_about_by_its_line_and_never_counted(tm
     assert sum(mark["ml"] for mark in subject["received"].values()) == pytest.approx(2 * ML)
 
 
+@pytest.mark.parametrize("damage", ["cut", "no figure", "no charged row"])
+def test_a_dose_the_log_names_only_where_it_is_damaged_is_counted_from_its_record_as_uncertain(
+        tmp_path, damage):
+    """**A dose is accounted for only by a `charged` row that can be read** (the write-first review,
+    M1). ab01 drank two doses; the second one's `charged` row is cut short, has no figure, or is
+    gone with its `attributed` row left. `dose_intents.jsonl` holds it, so the restart counts it
+    from there as uncertain: toward every limit the kiosk keeps -- the ledger's charge, what ab01
+    earned, the pump's commanded water -- and never as received, on the page, in the listing or in
+    the restart's own rows. Who drank it is the log's `attributed` row, written once. Restarted
+    again, nothing changes."""
+    from wl_xcon import listing
+
+    cage, service = _opened(tmp_path, {1: "ab01", 2: "ab01"})
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _earn(service, "ab01")
+    _step(service)
+    path = cage.sessions / FIRST / "kiosk" / "session.jsonl"
+    if damage == "cut":
+        _damaged(cage, "charged", 2)
+        # A line cut short is no row; the dose is named by its `attributed` row's line.
+        (line,) = [i + 1 for i, text in enumerate(path.read_text().splitlines())
+                   if '"kind": "attributed"' in text and '"dose": 2,' in text]
+    else:
+        rows = [json.loads(text) for text in path.read_text().splitlines()]
+        (line,) = [i + 1 for i, row in enumerate(rows)
+                   if row["kind"] == "charged" and row["dose"] == 2]
+        if damage == "no figure":
+            rows[line - 1]["ml"] = "a lot"
+        else:
+            del rows[line - 1]
+            (line,) = [i + 1 for i, row in enumerate(rows)
+                       if row["kind"] == "attributed" and row["dose"] == 2]
+        path.write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    for restart in range(2):
+        again, frame = _restarted(cage)
+        kept = again.kiosk
+        assert kept.held is None
+        said = " ".join(control.said for control in frame.controls)
+        assert "counted in no animal's water" not in said
+        # Said where its record charged it; after that, the restart's own `charged` row does.
+        assert (f"dose 2: line {line}" in said) is (restart == 0 or damage == "no figure")
+        assert ("as uncertain: toward every limit, and never as received" in said) is (restart == 0)
+        # Every limit counts it.
+        assert kept.ledger.charged_ml() == pytest.approx(2 * ML)
+        assert kept._earned_before["ab01"] == pytest.approx(2 * ML)
+        assert sum(kept._commanded.values()) == pytest.approx(2 * ML)
+        assert 2 in kept._uncertain and 2 in kept._undelivered
+        # No reader counts it received.
+        day = kept.ledger.day("ab01", "2027-01-14")
+        assert day.earned_ml == pytest.approx(2 * ML)
+        assert day.received_seen_ml + day.received_credited_ml == pytest.approx(ML)
+        assert day.pump_raised_ml == pytest.approx(ML)
+        (row,) = [row for row in _step(again).kiosk_frame.lanes if row.animal == "ab01"]
+        assert row.received_seen_ml + row.received_credited_ml == pytest.approx(ML)
+        assert row.uncertain_ml == pytest.approx(ML)
+        (subject,) = [subject for subject in listing.Listing(cage.sessions).entry(FIRST)["subjects"]
+                      if subject["subject"] == "ab01"]
+        assert sum(mark["ml"] for mark in subject["received"].values()) == pytest.approx(ML)
+        assert subject["uncertain"] == {"ml": ML, "doses": 1}
+        log = [json.loads(text) for text in path.read_text().splitlines()
+               if text.startswith("{") and text.endswith("}")]
+        charged = [row for row in log if row["kind"] == "charged" and row["dose"] == 2
+                   and isinstance(row.get("ml"), float)]
+        assert [(row["uncertain"], row["pump_raised"]) for row in charged] == [(True, True)]
+        assert len([row for row in log if row["kind"] == "attributed" and row["dose"] == 2]) == 1
+        restarted = [row for row in log if row["kind"] == "restarted"]
+        assert restarted[0]["uncertain"] == [{"dose": 2, "earned_by": "ab01", "ml": ML}]
+        assert all("uncertain" not in row for row in restarted[1:])
+        again.shutdown()
+
+
 def test_a_damaged_doses_number_is_never_given_again(tmp_path):
-    """The session's only dose, its `charged` row damaged: the next dose is the second."""
+    """The session's only dose, its `charged` row damaged: the next dose is the second, after the
+    restart's own `charged` row of the first, counted from `dose_intents.jsonl` as uncertain."""
     cage, service = _opened(tmp_path, {1: "ab01"})
     _lanes(service, cage, "ab01")
     _earn(service, "ab01")
@@ -1655,7 +1737,8 @@ def test_a_damaged_doses_number_is_never_given_again(tmp_path):
     _lanes(again, cage, "ab01")
     _earn(again, "ab01")
     held = (cage.sessions / FIRST / "kiosk" / "session.jsonl").read_text().splitlines()[line:]
-    assert [row["dose"] for row in map(json.loads, held) if row["kind"] == "charged"] == [2]
+    charged = [row for row in map(json.loads, held) if row["kind"] == "charged"]
+    assert [(row["dose"], row.get("uncertain")) for row in charged] == [(1, True), (2, None)]
 
 
 def test_a_dose_with_only_who_drank_it_damaged_is_credited_to_its_earner(tmp_path):

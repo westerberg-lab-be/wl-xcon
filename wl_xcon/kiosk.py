@@ -363,6 +363,12 @@ def _log_lines(path: Path) -> list[tuple[int, dict | None]]:
 
 #: What a damaged dose that is skipped means, in its warning (`_Doses`).
 UNCOUNTED = ", so it is counted in no animal's water"
+#: What a damaged dose means when `dose_intents.jsonl` holds it (`_Doses`; the write-first review,
+#: M1): its line there charges it, uncertain.
+FROM_INTENT = (f", so it is counted from its line in {_dosing.INTENTS}, written before it was given, "
+               f"as uncertain: toward every limit, and never as received")
+#: And when a later line of the log, one that can be read, charges it.
+COUNTED_LATER = ", and a later line of the log that can be read charges it"
 
 
 class _Doses:
@@ -371,15 +377,19 @@ class _Doses:
     mL by lab day; the rows they were read from, in order (`rows`); who earned each and any drinker
     bound as it was given (`owed`); and each dose's mL, count and lab day (`info`).
 
-    **A damaged dose is skipped and never counted** (the final review, M1): a `charged` row whose
-    figures cannot be read, and an `attributed` row of a dose with no `charged` row that can be, each
-    said in `skipped` by its line. The first row of each kind for a dose stands, as `wlx serve`'s
-    listing reads them (`listing._Session`).
+    **A dose is accounted for only by a `charged` row that can be read** (the write-first review,
+    M1). Each dose recorded before it was given that no such row names (`intents`, `dosing.read`;
+    the design §5.5a) is **uncertain** -- charged, earned and never received (`found`, the `charged`
+    rows the log lacks; `uncertain`, with those an earlier restart found), and a press's own row
+    with it (`presses`) -- **whether the log names it nowhere, or only in a damaged `charged` row or
+    in an `attributed` row with no `charged` row that can be read**: the process died between the
+    two, or the log was damaged after. An `attributed` row read before any `charged` row of its dose
+    is held until both files are read, then taken as who drank it.
 
-    **And each dose recorded before it was given that the log never names** (`intents`,
-    `dosing.read`; the design §5.5a): the process died between the two, so it is **uncertain** --
-    charged, earned and never received (`found`, the `charged` rows the log lacks; `uncertain`, with
-    those an earlier restart found), and a press's own row with it (`presses`)."""
+    **A damaged dose that no line of either file can charge is skipped and never counted** (the
+    final review, M1): a `charged` row whose figures cannot be read, and an `attributed` row of a dose
+    with no `charged` row that can be, each said in `skipped` by its line. The first row of each kind
+    for a dose stands, as `wlx serve`'s listing reads them (`listing._Session`)."""
 
     __slots__ = ("ledger", "commanded", "raised", "rows", "owed", "info", "last", "skipped",
                  "passed_over", "uncertain", "found", "presses")
@@ -401,9 +411,14 @@ class _Doses:
         self.found: list[dict] = []
         self.presses: list[dict] = []
         answered: set[int] = set()
-        named: set[int] = set()
         pressed: set[int] = set()
         unread: list[int] = []
+        #: What is said of each damaged dose, in order, its ending chosen once both files are read:
+        #: `(dose, words)`, or `(None, words)` for a line that names no dose.
+        said: list[tuple[int | None, str]] = []
+        damaged: set[int] = set()
+        #: `attributed` rows of a dose no `charged` row read so far charges: `(line, row, unread)`.
+        held: list[tuple[int, dict, tuple[int, ...]]] = []
         for number, row in lines:
             if row is None:
                 unread.append(number)
@@ -414,39 +429,25 @@ class _Doses:
             dose = row.get("dose")
             if not _whole(dose):
                 if kind != "manual_reward":
-                    self.skipped.append(f"line {number} names no dose that can be read{UNCOUNTED}")
+                    said.append((None, f"line {number} names no dose that can be read{UNCOUNTED}"))
                     self.passed_over.add(id(row))
                 continue
             self.last = max(self.last, dose)
-            (pressed if kind == "manual_reward" else named).add(dose)
-            if kind == "charged" and dose not in self.info:
+            if kind == "manual_reward":
+                pressed.add(dose)
+            elif kind == "charged" and dose not in self.info:
                 try:
                     self._charged(dose, row)
                 except (KeyError, TypeError, ValueError, _welfare.Exceeded):
-                    self.skipped.append(f"dose {dose}: line {number}, where it was charged, "
-                                        f"cannot be read{UNCOUNTED}")
+                    damaged.add(dose)
+                    said.append((dose, f"dose {dose}: line {number}, where it was charged, "
+                                       f"cannot be read"))
             elif kind == "attributed" and dose not in answered:
                 if dose not in self.info:
-                    if not any(said.startswith(f"dose {dose}:") for said in self.skipped):
-                        damaged = "" if not unread else (
-                            f" (line{'' if len(unread) == 1 else 's'} "
-                            f"{', '.join(map(str, unread[-5:]))} before it cannot be read)")
-                        self.skipped.append(f"dose {dose}: line {number} says who drank it, and no "
-                                            f"line that can be read says it was charged{damaged}"
-                                            f"{UNCOUNTED}")
-                    self.passed_over.add(id(row))
+                    held.append((number, row, tuple(unread)))
                     continue
-                try:
-                    self.ledger.attributed(_welfare.Attribution(
-                        dose, row["earned_by"], row["received_by"], row["basis"],
-                        row["identity_source"], _actor_read(row["asserted_by"])))
-                except (KeyError, TypeError, ValueError, _welfare.Exceeded):
-                    self.skipped.append(f"dose {dose}: line {number}, who drank it, cannot be read, "
-                                        f"so it is credited as if nobody had been seen")
-                    self.passed_over.add(id(row))
-                    continue
-                answered.add(dose)
-                self.rows.append(row)
+                self._attributed(dose, number, row, answered, said)
+        from_intent: set[int] = set()
         for number, row in intents:
             dose = row.get("dose")
             if not _whole(dose):
@@ -456,17 +457,63 @@ class _Doses:
             if isinstance(press, dict) and dose not in pressed:
                 pressed.add(dose)
                 self.presses.append({**press, "at": row.get("at")})
-            if dose in named:
+            # **Accounted for only by a `charged` row that reads** (the write-first review, M1).
+            if dose in self.info:
                 continue
-            named.add(dose)
             lost = {**row, "kind": "charged", "pump_raised": True, "uncertain": True}
             try:
                 self._charged(dose, lost)
             except (KeyError, TypeError, ValueError, _welfare.Exceeded):
-                self.skipped.append(f"dose {dose}: line {number} of {_dosing.INTENTS}, written before "
-                                    f"it was given, cannot be read{UNCOUNTED}")
+                damaged.add(dose)
+                said.append((dose, f"dose {dose}: line {number} of {_dosing.INTENTS}, written "
+                                   f"before it was given, cannot be read"))
             else:
                 self.found.append(lost)
+                from_intent.add(dose)
+        # Who drank each dose whose `attributed` row came before any `charged` row of it.
+        for number, row, before in held:
+            dose = row["dose"]
+            if dose in answered:
+                continue
+            if dose not in self.info:
+                if dose not in damaged:
+                    damaged.add(dose)
+                    gone = "" if not before else (
+                        f" (line{'' if len(before) == 1 else 's'} "
+                        f"{', '.join(map(str, before[-5:]))} before it cannot be read)")
+                    said.append((dose, f"dose {dose}: line {number} says who drank it, and no "
+                                       f"line that can be read says it was charged{gone}"))
+                self.passed_over.add(id(row))
+                continue
+            if dose in from_intent and dose not in damaged:
+                damaged.add(dose)
+                said.append((dose, f"dose {dose}: line {number} says who drank it, and no line of "
+                                   f"the log that can be read says it was charged"))
+            self._attributed(dose, number, row, answered, said)
+        for dose, words in said:
+            if dose is None:
+                self.skipped.append(words)
+            elif dose not in self.info:
+                self.skipped.append(words + UNCOUNTED)
+            elif dose in from_intent:
+                self.skipped.append(words + FROM_INTENT)
+            else:
+                self.skipped.append(words + COUNTED_LATER)
+
+    def _attributed(self, dose: int, number: int, row: dict, answered: set[int],
+                    said: list[tuple[int | None, str]]) -> None:
+        """Who drank `dose`, from its `attributed` row on line `number`, its `charged` row read."""
+        try:
+            self.ledger.attributed(_welfare.Attribution(
+                dose, row["earned_by"], row["received_by"], row["basis"],
+                row["identity_source"], _actor_read(row["asserted_by"])))
+        except (KeyError, TypeError, ValueError, _welfare.Exceeded):
+            said.append((None, f"dose {dose}: line {number}, who drank it, cannot be read, so it "
+                               f"is credited as if nobody had been seen"))
+            self.passed_over.add(id(row))
+            return
+        answered.add(dose)
+        self.rows.append(row)
 
     def _charged(self, dose: int, row: dict) -> None:
         earner = None if row["earned_by"] is None else (
@@ -4184,8 +4231,8 @@ class Kiosk:
           attribution credited to its earner once -- the drinker a staff assertion bound at its
           charge, if one did; a manual reward nobody earned, unattributed and warned -- each an
           `attributed` row by the restart (Review Focus 3); **and each dose recorded before it was
-          given that the log never names** (`dosing`; the design §5.5a), uncertain: charged and
-          earned, never received;
+          given that no `charged` row of the log that reads names** (`dosing`; the design §5.5a),
+          uncertain: charged and earned, never received;
         - **each lane as the log left it** -- running, paused or stopped -- rebuilt from its own
           record as its animal next arrives (`open_lane`), owing a gap that counts the restarts in
           its break.
@@ -4239,16 +4286,20 @@ class Kiosk:
         return kiosk
 
     def _intents(self) -> list[tuple[int, dict]]:
-        """The doses recorded before they were given (`dosing.read`); none, and staff told, where
-        the
-        file cannot be read."""
+        """The doses recorded before they were given (`dosing.read`). **Where the file cannot be
+        read, the kiosk is held** (the write-first review, M2), as for a session log it cannot read:
+        the dose counter starts above every number in either file (the design §5.5a), and with one
+        file unread no number above it is known to be free, so a held kiosk gives no dose and no
+        number is given twice. Its End closes it; a later restart that reads the file resumes it."""
         path = self.directory / _dosing.INTENTS
         try:
             return _dosing.read(path)
         except (OSError, ValueError) as unread:
-            self._warn(f"The doses given just before wlx taskd stopped could not be read back "
-                       f"({_cause(unread)}), so kiosk session {self.session_id}'s water may be too "
-                       f"low by the last trial's. The file is {path}")
+            # What it means first, then the cause and the path, so a cut warning loses the path.
+            why = (f"the doses given just before wlx taskd stopped could not be read back, so its "
+                   f"water may be too low by the last trial's and a dose's number could be given "
+                   f"twice ({_cause(unread)}; the file is {path})")
+            self.held = why if self.held is None else f"{self.held}; {why}"
             return []
 
     def _restore_water(self, lines: list[tuple[int, dict | None]]) -> _Doses:
