@@ -26,8 +26,8 @@ pump, the day's floor accounted. **The session number** comes from the sync box 
 (`library.py`, ADR-0014). Built and reviewed 2026-12-05, swept clean (47539866157, on `f9be72dd`), **unmerged**.
 - **`kiosk-design` (`7f320ae8`, with `main` `a5f1b819`) was merged in on 2026-12-13**, so this branch follows the kiosk
   into `main`. What the merge joined (`tests/test_kiosk_paradigms.py`): a lane's run is named, coded and recorded as
-  a rig's; a lane going on from its animal's last session opens (it raised); the trial stream names the declared
-  task. **Next: its push CI, one hand sweep
+  a rig's; a lane going on from its animal's last session opens (it raised); the kiosk's page names tasks by title; its
+  kept pre-flight follows the library; the trial stream names the declared task. **Next: its push CI, one hand sweep
   (the joins and the kiosk's modules are new to its sweep), and the merge ask, after the kiosk's.**
 - **Numbers taken at the merge**: `link.SCHEMA` is 30 (the kiosk's 28 and 29 over main's 27). This branch's pitfalls
   P42-P46 are P46-P50, and its XC-628 to XC-634 are XC-705 to XC-711; commits before the merge use the old numbers, and
@@ -96,7 +96,7 @@ whole build, and his welfare review of any welfare-listed change; every merge wa
 ## Working here
 - **Suite**: `WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p
   no:cacheprovider -n auto` (a `wl-preproc` checkout or link at the root, at `d8fe06b` or later, and a `wl-xtasks`
-  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **9154 passed on this
+  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **9162 passed on this
   branch** at this commit; none skipped. Its `wl-xtasks` is wl-xtasks' `paradigms`.
 - **CI**: a branch's pushes run the suite on Python 3.12 alone and no mutation (the PI, 2026-12-08); `main`, the nightly,
   a dispatch and a pull request run 3.11 to 3.13. Each push to `main` and each pull request sweeps with mutants only

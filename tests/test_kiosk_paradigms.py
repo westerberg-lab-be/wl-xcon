@@ -8,6 +8,8 @@ paradigms design §3.5, §5.7 to §5.10) holds in a lane as it holds in a rig's 
   under its task's declared name.
 - The rig's one refusal of a name (a second task file beside it declaring it) refuses a lane by name;
   a shared code and an unread paradigm are the run's warnings, accepted with the approval's others.
+- The kiosk's page offers each task by its title and declared name, and the pre-flight staff approve
+  from is taken again when a neighbor the rig judges by changes.
 
 The library is made in `tmp_path`: two copies of the cage's touch task (`tests/fixtures/touch_task.py`),
 each under a file name that is not its declared name, so a reading that names the file shows."""
@@ -19,7 +21,10 @@ import json
 import shutil
 from pathlib import Path
 
+import pytest
+
 import _cage
+from _frames import view
 from test_kiosk_controls import _scripted
 from test_kiosk_doses import _earn, _lanes
 from test_kiosk_lanes import _earlier, _planned, _rows, _runs, _warnings
@@ -27,7 +32,7 @@ from test_kiosk_open import FIRST, _kiosk_open, _service
 from test_kiosk_restart import _restarted
 from test_rig_names import _declaring
 from test_service import _step
-from wl_xcon import assignment, check, preflight
+from wl_xcon import assignment, check, library, link, preflight, web
 from wl_xcon.encode import BLOCK_START, RUN_ESCAPE, TRIAL_NUMBER
 from wl_xcon.record import ACCEPTED_WARNINGS
 
@@ -220,3 +225,126 @@ def test_a_shared_code_and_an_unread_paradigm_are_warnings_the_approval_accepts(
     assert service.kiosk.open_lane("cd02", cage.clock.wall()) is None
     (row,) = _rows(cage, "lane_refused", "cd02")
     assert preflight.WARNINGS in row["why"]
+
+
+# --- the page ----------------------------------------------------------------------------------------
+
+
+def _assigned(service, animal: str) -> link.AssignmentRow:
+    """`animal`'s assignment on the next frame, the page's kept files read again."""
+    service.kiosk._page.frame = None
+    service.kiosk._page.files_read_at = None
+    (row,) = [r for r in _step(service).kiosk_frame.assignments if r.animal == animal]
+    return row
+
+
+@pytest.mark.parametrize("changed", ["a neighbor takes its name", "its paradigm goes",
+                                     "a part it imports breaks", "two of its configs share a name"])
+def test_the_approvals_pre_flight_is_taken_again_when_its_library_changes(tmp_path, changed):
+    """The pre-flight staff approve from is kept while what it reads stands. Since the paradigms
+    build it reads the task's neighbors, its configs, paradigms and parts too, so each changing beside an
+    unchanged task file takes it again, with no command sent."""
+    cage, service = _opened(tmp_path)
+    root = cage.tasks.parent
+    if changed == "a part it imports breaks":
+        (root / "parts").mkdir()
+        (root / "parts" / "point.py").write_text("SIZE = 3.0\n")
+        path = cage.tasks / "first_file.py"
+        path.write_text(path.read_text().replace(
+            "from wl_xcon.photometry import Gray",
+            "from parts.point import SIZE\nfrom wl_xcon.photometry import Gray", 1))
+        service.kiosk.page_changed()
+    before = _assigned(service, "ab01")
+    assert not [item for item in before.checks if item.result == preflight.FAIL]
+    assert before.checks_said == ""
+
+    if changed == "a neighbor takes its name":
+        shutil.copy(cage.tasks / "first_file.py", cage.tasks / "copied.py")
+        (failed,) = [item for item in _assigned(service, "ab01").checks
+                     if item.result == preflight.FAIL]
+        assert failed.name == preflight.TASK_CHECKS and "copied.py" in failed.said
+    elif changed == "its paradigm goes":
+        (root / "paradigms" / "beta.py").unlink()
+        assert check.PARADIGM_UNREAD in {c for c, _ in _assigned(service, "ab01").run_warnings}
+    elif changed == "two of its configs share a name":
+        (cage.tasks / "touch_left").mkdir()
+        for stem in ("easy_start", "easystart"):
+            (cage.tasks / "touch_left" / f"{stem}.py").write_text("")
+        (failed,) = [item for item in _assigned(service, "ab01").checks
+                     if item.result == preflight.FAIL]
+        assert "easy_start" in failed.said and "easystart" in failed.said
+    else:
+        (root / "parts" / "point.py").write_text("SIZE = \n")
+        assert "part point did not load" in _assigned(service, "ab01").checks_said
+
+
+def test_the_approvals_pre_flight_is_not_taken_again_while_its_library_stands(tmp_path):
+    """Nothing it reads changed, so nothing is loaded again: the page is built at a boundary, between
+    two animals' trials."""
+    cage, service = _opened(tmp_path)
+    _assigned(service, "ab01")
+    kept = dict(service.kiosk._page.previews)
+    _assigned(service, "ab01")
+    assert len(kept) == 2
+    assert all(service.kiosk._page.previews[key] is found for key, found in kept.items())
+
+
+def test_the_kiosks_page_offers_each_task_by_its_title_and_declared_name(tmp_path):
+    """The kiosk page's task choice says what the rig's picker says (the paradigms design §5.8): the
+    title and the declared name, its value the file name an assignment holds. A task not offered any
+    more is shown as its assignment names it."""
+    cage, service = _opened(tmp_path)
+    frame = link.decode(link.encode(_step(service)))
+    (row,) = [r for r in frame.kiosk_frame.assignments if r.animal == "ab01"]
+
+    body = web._assignment_editor(row, frame, "")
+
+    assert '<option value="first_file.py" selected>Touch left · touch_left</option>' in body
+    assert '<option value="second_file.py">Touch right · touch_right</option>' in body
+    page = web._kiosk_assign(frame, frame.kiosk_frame, view())
+    assert "<dt>task</dt><dd>Touch left · touch_left · plain run" in page
+    (cage.tasks / "first_file.py").unlink()
+    frame = link.decode(link.encode(_step(service)))
+    body = web._assignment_editor(row, frame, "")
+    assert '<option value="" selected>first_file.py</option>' in body
+
+
+def test_the_kiosks_lane_row_names_its_task_by_its_declared_name(tmp_path):
+    """A lane's row says its running task as the picker does."""
+    cage, service = _opened(tmp_path)
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    service.kiosk._page.frame = None
+    frame = _step(service)
+
+    body = web._kiosk_animals(frame, frame.kiosk_frame, view())
+
+    assert '<span class="mono">Touch left · touch_left</span>' in body
+    (row,) = [r for r in frame.kiosk_frame.lanes if r.animal == "ab01"]
+    assert row.task == "first_file.py", "the wire's reading stays the file, as published"
+
+
+def test_a_kiosk_reads_a_tasks_title_again_only_when_its_file_changes(tmp_path, monkeypatch):
+    """A kiosk publishes between every two trials, so the offered titles are not parsed at each
+    boundary: a file is read again when its size or time of change does."""
+    from wl_xcon import service as _service_module
+
+    cage, service = _opened(tmp_path)
+    read = []
+
+    def counted(path):
+        read.append(Path(path).name)
+        return library.offered_title(path)
+
+    monkeypatch.setattr(_service_module, "offered_title", counted)
+    _step(service)
+    _step(service)
+    assert read == []
+    path = cage.tasks / "second_file.py"
+    path.write_text(path.read_text().replace('title="Touch right"', 'title="Touch the right"'))
+    frame = _step(service)
+    assert read == ["second_file.py"]
+    assert dict((file, title) for file, _, title in frame.offered_titles)[
+        "second_file.py"] == "Touch the right"
+    (cage.tasks / "first_file.py").unlink()
+    assert [file for file, *_ in _step(service).offered_titles] == ["second_file.py"]

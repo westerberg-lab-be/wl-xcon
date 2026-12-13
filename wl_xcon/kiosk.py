@@ -167,6 +167,8 @@ from wl_xcon.animals import is_id
 from wl_xcon.assignment import KIOSK_DIRNAME
 from wl_xcon.bounds import Reconciliation, reconcile_report
 from wl_xcon.cli import _load_bounds, _load_task
+from wl_xcon.library import file_stamp as _stamp
+from wl_xcon.library import library_stamp
 from wl_xcon import record as _record
 from wl_xcon.record import (
     ACCEPTED_WARNINGS,
@@ -4692,12 +4694,16 @@ class Kiosk:
         last kiosk record carries it to (`assignment.carried`, read and never written), else its
         assignment's own, on a session built as its lane's is and never opened, so nothing is
         written. **Kept while what it reads stands**: its version, its bounds and task files, the
+        library beside its task -- its neighbors, whose names and codes the rig judges its own by,
+        its configs, paradigms and parts (`library.library_stamp`) -- and the
         calibration; dropped when a command changes a file the page reads (`page_changed`) and when
         a lane's gate refuses (`_lane`). A lane's open takes its own again, which its gate judges."""
         parts = self.parts
         key = (animal, held.version, held.task, held.plan, held.start_block,
                _stamp(self.subjects / animal / "bounds.py"),
-               None if parts is None else _stamp(parts.tasks / held.task), id(self.calibration))
+               None if parts is None else (_stamp(parts.tasks / held.task),
+                                           library_stamp(parts.tasks / held.task)),
+               id(self.calibration))
         cached = self._page.previews.get(key)
         if cached is not None:
             return cached
@@ -5063,15 +5069,6 @@ def _cause(fault: BaseException) -> str:
     except Exception:  # noqa: BLE001
         said = ""
     return said or "it gave no reason"
-
-
-def _stamp(path: Path) -> tuple | None:
-    """A file as a cache sees it changed: its size and time of change, or `None` where it is not."""
-    try:
-        found = path.stat()
-    except OSError:
-        return None
-    return (found.st_size, found.st_mtime_ns)
 
 
 def _lower(sentence: str) -> str:

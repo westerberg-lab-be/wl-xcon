@@ -141,7 +141,8 @@ range) in `Service._route`, refused with one sentence before the welfare-listed 
 called, and attached to the `RunSpec` `_start` built (`taskd.RunConfig`) only after it returns, so
 `_start` judges the values the start sent and never sees the config; and each frame names the
 offered task files' declared names and titles (`offered_titles`, `offered_title`, read with the
-parser once per housekeeping pass; schema 30). **The run's record names them (§3.5, §5.9; Task
+parser when the file is new or changed, `Service._titles`, so a kiosk's passes between trials parse
+nothing that stands; schema 30). **The run's record names them (§3.5, §5.9; Task
 8)**: a start row's `task` is the declared name (the file's stem for a task declaring none) and
 `task_file` the path given, whose presence marks the new form; it writes `task_code`,
 `paradigm_home` and `paradigm_also_in` as the version that ran declared them, the config with its
@@ -166,7 +167,9 @@ config is preselected once. Between runs, never in a trial. **Not welfare-critic
 clocks or stimulation. **In a kiosk (the merge of 2026-12-13)** each lane's run is named, coded and
 recorded as a rig's is, its code beside the session-wide run and block numbers on the card; its
 config is null, since an assignment names none (XC-712); a duplicate name refuses a lane by name,
-and a shared code or an unread paradigm is a warning its assignment's approval accepts. **The trial stream's envelope
+and a shared code or an unread paradigm is a warning its assignment's approval accepts; the kiosk's
+page names each task by its title and declared name; and the pre-flight staff approve from is taken
+again when the library beside the task changes (`library_stamp`). **The trial stream's envelope
 names the task as the trial's start row does**: the declared name.
 
 **`wl_xcon/drawings.py` describes a task for the console's setting drawings** (the setting drawings

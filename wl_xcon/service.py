@@ -135,7 +135,7 @@ from wl_xcon.codes import UNNUMBERED, Allocation
 from wl_xcon.dio import Simulated as SimulatedCard
 from wl_xcon.geometry import NOMINAL_HALF_IPD_CM, Rig, stand_in_housings
 from wl_xcon.library import (
-    config_for_start, config_version, library_root, offered_configs, offered_title,
+    config_for_start, config_version, file_stamp, library_root, offered_configs, offered_title,
 )
 from wl_xcon.photometry import SRGB, Calibration
 from wl_xcon.record import XCON_DIRNAME
@@ -1078,6 +1078,9 @@ class Service:
         #: The idle frame's warnings and the calendar day they were listed on (the engine B
         #: plan, call 27), or `None` before the first idle frame.
         self._idle_listed: tuple | None = None
+        #: Each offered task file's declared name and title, with its stamp as they were read
+        #: (`_titles`).
+        self._titles_read: dict[str, tuple] = {}
         #: **The host clock's reading for the open's warning**, and the service's wall it was
         #: taken at (`_host_clock_reading`): the first taken here, as `wlx taskd` starts, where
         #: no command waits on it; each after on `_host_clock_thread`, started by a housekeeping
@@ -1261,7 +1264,7 @@ class Service:
         if self.session is not None:
             self.session.offered_tasks = tasks
             # Schema 30 (the paradigms build's Task 7, its plan's Ruling 3): each offered file's
-            # declared name and title, read with the parser once per housekeeping pass.
+            # declared name and title, read with the parser when the file is new or changed.
             self.session.offered_titles = self._titles(tasks)
             self.session.publish()
             return
@@ -1862,8 +1865,18 @@ class Service:
     def _titles(self, tasks: tuple[str, ...]) -> tuple[tuple[str, str, str], ...]:
         """`(file, declared name, title)` for each of `tasks`, in their order
         (`library.offered_title`; the paradigms build's Ruling 3): read with the parser, never
-        run, and never raising, once per housekeeping pass."""
-        return tuple(offered_title(self.tasks / name) for name in tasks)
+        run, and never raising. **Looked at once per housekeeping pass, parsed only when a file
+        is new or its size or time of change is** (`library.file_stamp`): a kiosk serving trials
+        takes a pass between every two of them, so a library of any size is not parsed there."""
+        kept = self._titles_read
+        self._titles_read = {}
+        for name in tasks:
+            path = self.tasks / name
+            stamp = file_stamp(path)
+            held = kept.get(name)
+            self._titles_read[name] = (held if held is not None and stamp is not None
+                                       and held[0] == stamp else (stamp, offered_title(path)))
+        return tuple(self._titles_read[name][1] for name in tasks)
 
     def _tasks(self) -> tuple[str, ...]:
         """The task files a run may use: `*.py` under `--tasks`, **named as a run

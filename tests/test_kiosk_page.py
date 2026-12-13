@@ -1271,6 +1271,17 @@ CHECK = r"""
     if (!vis(el)) continue;
     texts.push({node: null, el, rects: [el.getBoundingClientRect()], label: name(el)});
   }
+  // A select's chosen words, cut by its own box, scroll nowhere: its width beside its own words' width.
+  for (const el of document.querySelectorAll('select')) {
+    if (!vis(el) || !el.selectedOptions.length) continue;
+    const alone = el.cloneNode(false);
+    alone.append(el.selectedOptions[0].cloneNode(true));
+    alone.style.cssText = 'position:absolute;visibility:hidden;width:auto;min-width:0;max-width:none';
+    el.parentElement.append(alone);
+    const needs = alone.getBoundingClientRect().width;
+    alone.remove();
+    if (needs > el.getBoundingClientRect().width + 1) problems.push(`cut across: ${name(el)} "${el.selectedOptions[0].textContent.trim()}"`);
+  }
   const hit = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
                         Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1;
   const seen = new Set();
@@ -1371,10 +1382,18 @@ def _under_border(page, where: str) -> list[str]:
 
 def _busy(tmp_path, *, paused: bool):
     """A kiosk with both animals' lanes, an unknown face, a swap, a proposal waiting and run
-    warnings; paused for its pump's retry wait when `paused`."""
+    warnings; paused for its pump's retry wait when `paused`. Its tasks declare a title and a name,
+    the longest text the page gives a task (`web._task_said`)."""
+    from test_rig_names import _declaring
+
     cage, service = _opened(tmp_path, [_cage.arrive(5.0, "ab01"), _cage.swap(5.5, "cd02"),
                                        _cage.unknown(20.0), _cage.arrive(26.0, "ab01")],
-                            finger_mm=500.0, pump=_DeadPump() if paused else None)
+                            finger_mm=500.0, pump=_DeadPump() if paused else None,
+                            second_task=True)
+    for file, name, title in ((_cage.TASK, "touch_after_the_dot_dims", "Touch the target after the dot dims"),
+                              (SECOND_TASK, "touch_the_second_target", "Touch the second target")):
+        path = cage.tasks / file
+        path.write_text(_declaring(path.read_text(), name=name, title=title))
     return cage, service
 
 
@@ -1457,6 +1476,8 @@ def test_no_text_overlaps_or_is_cut_at_1024_1280_1440(tmp_path, launched):
                                     big ? getComputedStyle(big).fontSize : null, big ? big.textContent : null, larger]; }""")
                         assert "paused" in bar[0].split() and bar[1] == "rgb(179, 38, 30)", bar
                         assert bar[2] == "24px" and bar[4] == [], bar
+                    assert "Touch the target after the dot dims · touch_after_the_dot_dims" in (
+                        rig.page.text_content("#k-lanes"))
                     for tab in TABS:
                         _tab(rig.page, tab)
                         found += _problems(rig.page, f"{state} {theme} {width} {tab}")

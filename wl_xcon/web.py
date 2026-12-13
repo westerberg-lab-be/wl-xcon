@@ -11030,7 +11030,8 @@ html[data-theme="dark"] .approve { box-shadow: inset 3px 0 0 var(--warn); }
 .kwarn.dot .code { color: var(--crit); }
 .edit { display: grid; gap: 6px; }
 .edit .egrid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; align-items: center; font-size: 13px; }
-.edit .egrid .field, .edit .egrid select { width: 100%; max-width: 26em; min-width: 0; }
+.edit .egrid .field { width: 100%; max-width: 26em; min-width: 0; }
+.edit .egrid select { justify-self: start; width: auto; min-width: min(26em, 100%); max-width: 100%; }
 .edit .egrid .pair { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
 .edit .egrid .pair .field { width: 12.5em; max-width: 100%; }
 .edit .flow, .panel .flow { margin: 2px 0 0; overflow-wrap: anywhere; }
@@ -11512,7 +11513,7 @@ def _kiosk_animals(frame: Idle, k, view: View) -> str:
           <div class="lane{' here' if row.here else ''}" role="row" data-animal="{_e(row.animal)}" data-state="{_e(row.state)}">
             <div class="who" role="cell"><span class="mono idn">{_e(row.animal)}</span><span class="nick">{_e(row.nickname or '')}</span>{seen}{behind}</div>
             <div class="state" role="cell">{_pill(row.state)}<span class="by prose">{_e(_prose(row.said, animals))}</span><span class="acts">{_lane_acts(row, view)}</span></div>
-            <div class="task" role="cell"><span class="mono">{_e(row.task or '—')}</span><span class="stg">{_e(row.stage or '')}</span></div>
+            <div class="task" role="cell"><span class="mono">{_e('—' if row.task is None else _task_said(row.task, frame.offered_titles))}</span><span class="stg">{_e(row.stage or '')}</span></div>
             <div class="trials" role="cell"><span class="mono n">{row.trials}</span><span class="stg">{_e(pct)}</span></div>
             <div role="cell">{_water(row, k.earlier_unread.partition(" (")[0])}</div>
           </div>""")
@@ -11663,6 +11664,7 @@ def _kiosk_assign(frame: Idle, k, view: View) -> str:
                       f'An animal gets trials only from an approved assignment: give it one below.</p>')
         else:
             values = "".join(f"<dt>{_e(name)}</dt><dd>{_e(value)}</dd>" for name, value in row.values)
+            task = "—" if row.task is None else _task_said(row.task, frame.offered_titles)
             plan = row.plan or "plain run"
             stage = "" if row.start_block is None else f" · starts at {row.start_block}"
             length = "" if row.plan is not None or row.trials is None else f" · {row.trials} trials"
@@ -11670,7 +11672,7 @@ def _kiosk_assign(frame: Idle, k, view: View) -> str:
                         f"Approved by {row.approved_by}, {row.approved_at}.")
             ack = ", ".join(row.acknowledged) or "none"
             detail = f"""<dl class="dl">
-                <dt>task</dt><dd>{_e(row.task or '—')} · {_e(plan)}{_e(stage)}{_e(length)}</dd>
+                <dt>task</dt><dd>{_e(task)} · {_e(plan)}{_e(stage)}{_e(length)}</dd>
                 {values}
                 <dt>acknowledged</dt><dd>{_e(ack)}</dd>
               </dl>"""
@@ -11695,7 +11697,7 @@ def _kiosk_assign(frame: Idle, k, view: View) -> str:
         tone_cls = " approve" if row.version is not None and (
             not row.approved or row.reapprove) else ""
         panels.append(f"""<section class="panel glass{tone_cls}" data-assignment="{_e(row.animal)}"><div class="top"><h2>{_e(row.animal)} · standing assignment</h2><span class="ast {tone}">{_e(status)}</span></div>
-              {detail}{_assignment_editor(row, frame.offered_tasks, off)}{history}
+              {detail}{_assignment_editor(row, frame, off)}{history}
             </section>""")
     alist = "".join(items) or '<span class="nm">no animals enrolled</span>'
     return f"""<div class="asgn">
@@ -11747,13 +11749,14 @@ def _approval(row, animals: tuple, off: str) -> str:
             f'v{row.version}</button></div>')
 
 
-def _assignment_editor(row, tasks: tuple, off: str) -> str:
+def _assignment_editor(row, frame: Idle, off: str) -> str:
     """**The editor** (the design §5.1: an assignment "is created and changed only on the kiosk's
     console page"; the Task 18 review, I1): its task, plan, stage and plain run's length, and one
     setting's value, each sent only when changed, as a new version waiting for approval. A first
-    assignment names its task. The settings go whole, the one changed among them, as the wire's
-    edit replaces them whole."""
-    animal = _e(row.animal)
+    assignment names its task. **Each task is offered as the rig's picker names it** (`_task_said`:
+    its title and declared name), its value the file name an assignment holds. The settings go
+    whole, the one changed among them, as the wire's edit replaces them whole."""
+    animal, tasks = _e(row.animal), frame.offered_tasks
     was = json.dumps({"task": row.task, "plan": row.plan, "start_block": row.start_block,
                       "trials": row.trials})
     values = json.dumps({name: json.loads(value) for name, value in row.values_json}) \
@@ -11761,7 +11764,8 @@ def _assignment_editor(row, tasks: tuple, off: str) -> str:
     choose = "" if row.task in tasks else (
         f'<option value="" selected>{_e("choose a task" if row.task is None else row.task)}</option>')
     options = choose + "".join(
-        f'<option value="{_e(t)}"{" selected" if t == row.task else ""}>{_e(t)}</option>'
+        f'<option value="{_e(t)}"{" selected" if t == row.task else ""}>'
+        f'{_e(_task_said(t, frame.offered_titles))}</option>'
         for t in tasks)
     plans = "".join(f'<option value="{_e(name)}"></option>' for name in row.plans)
     stages = "".join(f'<option value="{_e(name)}"></option>' for name in row.stages)
