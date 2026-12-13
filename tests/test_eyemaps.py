@@ -509,3 +509,25 @@ def test_a_resumed_session_goes_on_from_its_record(tmp_path):
     # And one with no record yet starts as a new session.
     new = EyeMaps.resumed(tmp_path / "none", FACTS, "direct", lambda row: None, DOTS)
     assert new.current.version == 0 and new.current.targets == DOTS
+
+
+def test_a_reruns_choice_leaves_start_anyway_as_it_was_now_and_after_a_resume(tmp_path):
+    """The eye-calibration block's plan, Task 11 (wl-xpreproc's condition, 2026-12-13): `keep_old`
+    and `use_new` are written as `choice` rows, no version, and neither undoes an earlier "start
+    anyway", in the session or read back after a resume; a word of neither list is still refused."""
+    file = _File(tmp_path, "s")
+    maps = file.maps()
+    _install(maps, _fit(1.2), _fit(1.5))
+    maps.choose("anyway", WHO, 300.0, 20, {})
+    version = maps.current.version
+    for choice in ("keep_old", "use_new"):
+        maps.choose(choice, WHO, 310.0, 21, {"old": {}, "new": {}})
+        assert maps.rule(SETTINGS).left, choice
+        row = file.rows()[-1]
+        assert (row["row"], row["choice"], row["version"]) == ("choice", choice, version)
+        assert row["why"] == "a rerun's new map beside the old"
+    assert maps.current.version == version
+    again = EyeMaps.resumed(file.directory, FACTS, "direct", file.write, DOTS)
+    assert again.rule(SETTINGS).left and again.current.version == version
+    with pytest.raises(ValueError, match="'keep'"):
+        maps.choose("keep", WHO, 300.0, 20, {})

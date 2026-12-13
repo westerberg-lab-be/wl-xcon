@@ -23,8 +23,10 @@ the `RESPONSE_TOUCH` note below it. The last section of this file.
 
 **Opened 2026-12-13, not yet delivered (the eye-calibration block's Task 8; its design §12, asks 3 to 5):** the eye
 maps a session puts in force and the eyes it used, two new files, `eye_calibration.yaml` rewritten as the map changes,
-and `mapping_version` on every trial's line. Asks 1 and 2 (the calibration task's code, and trials between 258 and
-259) go with the rerun's build. The last section of this file. wl-xonline is told the same by message.
+and `mapping_version` on every trial's line; and, with the rerun's build (its Task 11, 2026-12-13), ask 2, trials
+between 258 and 259 that belong to no block, and ask 5's `interlude` lines as built, against the conditions you gave.
+Ask 1, the calibration task's code, waits on the `paradigms` branches. The last section of this file. wl-xonline is
+told the same by message.
 
 **Told, not asked (XC-475, 2026-12-03):** a new warning code, `pool-swaps-at-two-objects`, a value in `warnings.jsonl`'s `code`, not a shape. The last section of this file.
 
@@ -2087,9 +2089,30 @@ poor result, a shift.
 
 ## The ask
 
+2. **Accept trials between `CALIBRATION_START` (258) and `CALIBRATION_END` (259) that belong to no block of the
+   running task** (built in the eye-calibration block's Task 11, 2026-12-13, against your conditions). A person may run
+   the dots again in the middle of a task: the rig steps aside at a boundary inside the task's open block and comes
+   back to the same place. 258 goes out just before the first rerun trial's `TRIAL_START`, 259 just after the last
+   one's `TRIAL_END`, both inside the task's open block, with no `BLOCK_START` or `BLOCK_END` between: a person's
+   block move sent meanwhile is held until after 259. A stop or a welfare limit in the middle still sends 259 (all but a
+   dead process). The task's next trial follows in the same block.
 3. **Read `eye_maps.jsonl`.** You fit one map per eye for the whole session; a rerun, a choice or a shift in
    mid-session changes the map the rig scored the trials after it through, and each trial says which.
 4. **Consider choosing the kind of map by held-out error**, as the rig does (`miss_deg` in each `map` row), not by the
    fit's own residual.
-5. **Know of the new trial key, `mapping_version`, and the two files.** The rerun's build adds `interlude` and an
-   `index` of −1 to the trials between a rerun's dots; it will be told when built.
+5. **Know of the new trial keys, `mapping_version` and `interlude`, and the two files.** A rerun's trials (ask 2) are
+   lines of `trials.jsonl` like any trial's, with every key a trial's line has, and:
+   - `interlude`: `"eye_calibration"`; only such a line has the key;
+   - `index`: −1, since the run's own index does not move; `run`: the run that stepped aside, never 0;
+   - `block` and `condition`: null; `params`: an object, the dot's `target_x`, `target_y` and `cal_window` among it;
+   - `trial_number`: the session's next, unique across it; `trial_in_task`: the calibration task's own count; every
+     other place (`trial_in_run`, `trial_in_block`, `block_in_*`, `run_in_*`, `task_in_session`): 0;
+   - `fluid_ml`: what the dot paid, from `reward_calibration`, counted in the session's fluid as any trial's;
+   - `mapping_version`: the map in force, which a rerun does not change.
+
+   The run's end row's `presentations` leaves them out. When the rerun ends, its new map is not put in force: the old,
+   with its shift, and the new are both scored on its holds, and `eye_maps.jsonl` gets a `choice` row, `choice`
+   `use_new` or `keep_old`, `why` `"a rerun's new map beside the old"`, its `scores` `{"old": {eye: {quality,
+   miss_deg}}, "new": {...}}`, and no new version. Neither touches an earlier `anyway`. A `use_new` is followed by a
+   `map` row, the new version, net shift zero, whose holds' `trial_number`s are the rerun's interlude trials: that is
+   how a rerun's map is told from the block's passes.

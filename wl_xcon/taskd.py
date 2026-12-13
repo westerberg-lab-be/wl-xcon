@@ -71,7 +71,10 @@ from wl_xcon.check import (
     start_at, undrawable, unplaced, special_share, unpooled, unshowable, unstarted,
 )
 from wl_xcon.cli import _clock, _load_allocation, _load_task, _printable, _shown
-from wl_xcon.codes import BLOCK_END, RUN_END_MARKER, TRIAL_END, TRIAL_START, Allocation
+from wl_xcon.codes import (
+    BLOCK_END, CALIBRATION_END, CALIBRATION_START, RUN_END_MARKER, TRIAL_END, TRIAL_START,
+    Allocation,
+)
 from wl_xcon.declarations import canonical, color_set_lights, color_sets, content_hash, resolved
 from wl_xcon.dio import Absent as NoCard
 from wl_xcon.encode import (
@@ -92,6 +95,7 @@ from wl_xcon.photometry import (
     SRGB, Calibration, ColorSetLight, colorset_xyz, cone_record, macaque_row, realized, srgb_hex,
 )
 from wl_xcon.record import (
+    INTERLUDE,
     WELFARE_NOTES,
     XCON_DIRNAME,
     SessionRecord,
@@ -1267,11 +1271,28 @@ class _NoReason(Exception):
     """A run's end with no reason for its stop, refused its end row (`Session.trials`)."""
 
 
+#: **The commands that move a run's place in its plan** (`Session._command`): its owed trials
+#: cleared, a drum, training, a block moved on or back, a suggestion declined, shaping. While the
+#: run has stepped aside to run the dots again (`Session._step_aside`) each is held until they end.
+_AFTER_THE_DOTS = (_link.ClearOwed, _link.Drum, _link.Training, _link.NextBlock, _link.BackBlock,
+                   _link.Decline, _link.Shaping)
+
+
+def _played(line: dict) -> bool:
+    """**Whether a row of `trials.jsonl` is a trial its run played**: a trial's line (no `kind`; a
+    kiosk lane's gap row is none) that no interlude stepped aside into (`record.INTERLUDE`; the
+    eye-calibration block's plan, Call 9). An interlude's trials name the run they stepped aside
+    from and are no trials of it: they belong to no block of it and move no count of it."""
+    return line.get("kind", "trial") == "trial" and line.get("interlude") is None
+
+
 def _stage_lines(lines, stage: str) -> list[dict]:
     """**The trials a run played in the stage it stopped in, since it last entered it**: its last
     lines, back to the first of another block (the PI, 2026-12-07, asked in the UI: "a plan's block
-    count carries across a restart"; `Scheduler.carry`)."""
-    played = [line for line in lines if line.get("kind", "trial") == "trial"]
+    count carries across a restart"; `Scheduler.carry`). An interlude's lines are passed over
+    (`_played`), so a rerun of the dots in the middle of a block neither ends its count nor adds
+    to it."""
+    played = [line for line in lines if _played(line)]
     kept: list[dict] = []
     for line in reversed(played):
         if line.get("block") != stage:
@@ -1293,7 +1314,7 @@ def _stage_carry(last, stage: str) -> list[dict]:
     while run is not None:
         tail = _stage_lines(run.lines, stage)
         kept[:0] = tail
-        if len(tail) < sum(line.get("kind", "trial") == "trial" for line in run.lines):
+        if len(tail) < sum(_played(line) for line in run.lines):
             break
         before = run.before
         if (before is None or not _with_its_process(before)
@@ -1395,7 +1416,8 @@ def went_on(task: Task, last) -> _WentOn | None:
     names = [block.name for block in blocks]
     resolved = dict(last.start.get("resolved") or {})
     pool = task.pool
-    lines = list(last.lines)
+    # The run's own trials: an interlude's, index -1, are none of its (`_played`).
+    lines = [line for line in last.lines if _played(line)]
     events = [((line["index"], 1, 0.0, n), "line", line) for n, line in enumerate(lines)]
     if lines:
         # **A change goes before the first line whose trial is the one it was made ahead of, or
@@ -1787,6 +1809,12 @@ def _by_key_said(dot, judged) -> str:
     return f"the key took the hold on the dot at ({dot[0]:g}°, {dot[1]:g}°), paid: {eyes}"
 
 
+def _scored(fit) -> str:
+    """One map's score, for the changes feed: what it is called, and its miss where it has one."""
+    miss = _finite_or_none(fit.miss_deg)
+    return fit.quality if miss is None else f"{fit.quality}, off by {miss:.2f}°"
+
+
 def _eye_said(command: _link.EyeCommand) -> str:
     """A person's say in the calibration block, for the changes feed."""
     if command.act in ("skip", "repeat"):
@@ -1819,6 +1847,30 @@ class _Block:
     #: The map in force before the block first put one of its own in force, put back if the run
     #: stops while a poor result awaits a choice (`EyeMaps.put_back`; the design's §7).
     standing: "_eyemaps.Standing | None" = None
+    #: **A rerun stepped aside into in the middle of a task** (`Session._step_aside`; the design's
+    #: §9), not a run of the block: and its old map and new side by side as its last pass judged
+    #: them (`_Rerun`), `None` before its first pass ends.
+    aside: bool = False
+    compared: "_Rerun | None" = None
+
+
+@dataclass(frozen=True)
+class _Rerun:
+    """**A rerun's old map and its new, side by side** (the design's §9): each eye's fit of the new
+    map from the rerun's holds (`calblock.Chooser.fits`), and the old map in force with its shift,
+    scored on the same holds (`eyemaps.scored`); the holds, and the last trial they came from.
+    Nothing switches until a person chooses (`use_new`, `keep_old`)."""
+
+    old: tuple
+    new: tuple
+    holds: tuple
+    trial: "int | None"
+
+    def scores(self) -> dict:
+        """The two side by side for a `choice` row: each eye's quality and miss, old and new."""
+        return {side: {which: {"quality": fit.quality, "miss_deg": _finite_or_none(fit.miss_deg)}
+                       for which, fit in zip(calblock.EYES, fits)}
+                for side, fits in (("old", self.old), ("new", self.new))}
 
 
 @dataclass(frozen=True, slots=True)
@@ -2265,6 +2317,24 @@ class Session:
     _set_aside: dict = field(init=False, default_factory=dict, repr=False)
     #: Why no earlier map could start this session, where one was passed over (`eyemaps.past`).
     _eye_unlike: str = field(init=False, default="", repr=False)
+    #: **A rerun of the dots asked for in the middle of a task** (`link.EyeCommand` `rerun`; the
+    #: design's §9), to be stepped aside into at the next boundary inside the task's open block: who
+    #: asked, and the calibration task's file and the task loaded from it; `None` with none asked.
+    _aside_due: "tuple | None" = field(init=False, default=None, repr=False)
+    #: **A rerun over, its new map awaiting a person's `use_new` or `keep_old`** (`_Rerun`), until
+    #: the choice, the next rerun or the next block; `None` with none.
+    _rerun: "_Rerun | None" = field(init=False, default=None, repr=False)
+    #: The file of the calibration block the session last ran, which a rerun plays; `None` before
+    #: one.
+    _calibration_task: "str | None" = field(init=False, default=None, repr=False)
+    #: The values that block's trials last played with, a person's changes in it among them, which a
+    #: rerun starts from; empty before one.
+    _calibration_values: dict = field(init=False, default_factory=dict, repr=False)
+    #: Whether the run in progress reads gaze (`_gaze_facts`): only then can its dots be run again.
+    _gazing: bool = field(init=False, default=False, repr=False)
+    #: **The commands that move the task's run, sent while its dots are run again** (`_command`,
+    #: `_AFTER_THE_DOTS`), held to be carried out in order as they end.
+    _after_dots: list = field(init=False, default_factory=list, repr=False)
     #: **Drift, on the tasks' own central fixations** (`drift.Drift`; the eye-calibration block's
     #: design §8), with its settings (`link.EyeCommand`'s `set`), and the map version its list was
     #: taken on, so a new version starts it over (`_drifting`).
@@ -7279,6 +7349,16 @@ class Session:
         if isinstance(command, _link.CancelScheduledStop):
             self._cancel(command.by, index)
             return
+        if isinstance(command, _AFTER_THE_DOTS) and self._block is not None and self._block.aside:
+            # **The run's place is not moved while its dots are run again** (`_step_aside`; the
+            # eye-calibration block's design §9: the run's block, counts and order are kept as they
+            # were): a command that moves it is held, said, and carried out as the dots end, at the
+            # boundary the run steps back to, after `CALIBRATION_END` -- never refused.
+            self._after_dots.append(command)
+            self._feed(command.KIND, command.by, self.wall_now(),
+                       f"'{command.KIND}' waits until the dots being run again are over, then "
+                       f"moves the task's run")
+            return
         if isinstance(command, _link.ClearOwed):
             self._clear(command, index)
             return
@@ -9537,6 +9617,16 @@ class Session:
         # without a calibration this session, or on a poor map, warned of and accepted by name.
         facts = self._gaze_facts(make_world)
         calibrating = False
+        self._gazing = facts is not None
+        if self._aside_due is not None:
+            # Asked for in a run that ended before its block was open again: not carried over.
+            self._aside_due = None
+            self._feed("eye", None, self.wall_now(),
+                       "the rerun of the dots asked for in the last run ended with it before it "
+                       "could step aside, so it is let go; ask for it again in this run")
+        # The worlds as given, for a rerun's dots stepped aside into (`_step_aside`), which take the
+        # map in force and every eye it maps, never the tasks' wrapping below.
+        worlds_given = make_world
         if facts is not None:
             self._eye_maps_ready(facts)
             calibrating = self.spec.lane is None and calblock.is_block(task)
@@ -9920,6 +10010,18 @@ class Session:
                     self.stop_kind, end_reason = "completed", "cannot_draw"
                     publish()
                     break
+                # **A rerun of the dots, stepped aside into** (`_step_aside`; the eye-calibration
+                # block's design §9), asked for at this boundary or an earlier one: here, the plan's
+                # questions asked and nothing drawn, **once the task's block is open** -- so its
+                # trials lie inside that block, with no `BLOCK_START` of their own (wl-xpreproc's
+                # condition, 2026-12-13) -- and back to this same boundary after, its block, counts,
+                # order and staircase as they were, the time it took taken off the task's.
+                if self._aside_due is not None and levels.block_trials is not None:
+                    yield from self._step_aside(index, publish, worlds_given,
+                                                each_frame=each_frame, levels=levels)
+                    if self.stopped_because:
+                        break
+                    continue
                 # **A demo run's trial waits for its page's pointer** (`pointer.Worlds`; demo
                 # mode's Task 10, every trial since the whole-build review's I3): before the run's
                 # first screen a page has nothing to point at, and a trial whose eye nobody steers
@@ -10584,7 +10686,8 @@ class Session:
                          eye_map is not None
                          and math.hypot(*offset) > settings.suggest_rerun_deg
                          for eye_map, offset in zip((current.left, current.right),
-                                                    current.offsets)))
+                                                    current.offsets)),
+                     **self._rerun_fields())
         if block is None:
             return _link.EyeFrame(**frame)
         chooser = block.chooser
@@ -10602,6 +10705,21 @@ class Session:
             seconds=self._elapsed - block.began, rewards=block.rewards, ml=block.ml,
             by_key=block.by_key)
 
+    def _rerun_fields(self) -> dict:
+        """**A rerun's fields of the console's frame** (`link.EyeFrame`; the design's §9): `rerun`,
+        `"running"` while its dots are shown and `"awaiting"` while its new map waits for a choice,
+        and the old map and the new side by side as last judged on its holds."""
+        block = self._block
+        aside = block is not None and block.aside
+        compared = block.compared if aside else self._rerun
+        fields = {"rerun": "running" if aside else "awaiting" if compared is not None else ""}
+        if compared is not None:
+            for side, fits in (("old", compared.old), ("new", compared.new)):
+                for which, fit in zip(calblock.EYES, fits):
+                    fields[f"{side}_miss_{which}"] = _finite_or_none(fit.miss_deg)
+                    fields[f"{side}_quality_{which}"] = fit.quality
+        return fields
+
     def _eye_command(self, command: _link.EyeCommand, index: int) -> None:
         """**A person's say in the calibration block** (`link.EyeCommand`; the plan's Call 7), taken
         at a boundary, refused with a sentence where it cannot be done: in a kiosk lane (Call 11),
@@ -10618,6 +10736,12 @@ class Session:
         block = self._block
         if command.act in ("shift", "automatic"):
             self._drift_command(command)
+            return
+        if command.act == "rerun":
+            self._rerun_asked(by)
+            return
+        if command.act in _eyemaps.RERUN_CHOICES:
+            self._rerun_chosen(command.act, by)
             return
         if command.act == "set":
             self._eye_set(command, index)
@@ -10646,6 +10770,110 @@ class Session:
             self._refuse(command.KIND, by, f"{refused}, so '{command.act}' is refused")
             return
         self._feed("eye", by, self.wall_now(), _eye_said(command))
+
+    def _rerun_asked(self, by: Actor) -> None:
+        """**A person's `rerun`, the dots run again in the middle of the task** (the design's §9),
+        between trials: held until the next boundary inside the task's open block, where the run
+        steps aside (`_step_aside`), and said; or refused with a sentence where it cannot be done --
+        in a calibration (the block's run, or a rerun already under way or asked for), in a run that
+        reads no gaze, with no map in force to run them again from, and with no calibration task to
+        play or a bounds file that lacks its reward entry (the block's one refusal, §11). Between
+        runs `_command` refuses it first, and in a kiosk lane `_eye_command`."""
+        block = self._block
+        if block is not None:
+            self._refuse("eye", by,
+                         "the dots are already being run again, so a second rerun is refused"
+                         if block.aside else
+                         "a calibration block is running, and its own dots are being run, so a "
+                         "rerun in the middle of a task is refused")
+            return
+        if self._aside_due is not None:
+            self._refuse("eye", by, "a rerun of the dots is already asked for, at the next "
+                                    "boundary inside the task's block, so a second is refused")
+            return
+        if not self._gazing:
+            self._refuse("eye", by, "this run reads no gaze, so its dots cannot be run again and "
+                                    "the rerun is refused")
+            return
+        current = self.eyemaps.current
+        if current.left is None and current.right is None:
+            self._refuse("eye", by, "no eye has a map to run the dots again from, so the rerun is "
+                                    "refused; run the calibration block")
+            return
+        try:
+            path, task, values = self._rerun_task()
+        except ValueError as refused:
+            self._refuse("eye", by, str(refused))
+            return
+        self._aside_due = (by, path, task, values)
+        self._feed("eye", by, self.wall_now(),
+                   f"the dots are run again from map {current.version} at the next boundary inside "
+                   f"the task's block, and the task goes on where it was after them")
+
+    def _rerun_task(self) -> tuple[str, Task, dict]:
+        """**The calibration task a rerun plays, and its trials' values**: the block the session
+        last ran, else the checkout's `tasks/calibration.py`; its own starting values, each dot's
+        place and window given (`calblock.places`), under the values that block's trials last
+        played with, so a person's changes in it hold in its rerun; a luminance the panel cannot
+        show brought within reach as a run's start brings it (`check.in_reach`). Raises `ValueError` with the
+        refusal's whole sentence where it cannot be played: no such file, no calibration block in
+        it, a luminance out of reach, or a bounds file without its reward entry
+        (`preflight.rewards`; the design's §11, the block's one refusal, its sentence the
+        pre-flight's). Between trials."""
+        from wl_xcon import preflight as _preflight
+
+        path = self._calibration_task or str(
+            Path(__file__).resolve().parents[1] / "tasks" / "calibration.py")
+        try:
+            task = _load_task(Path(path))
+        except (SystemExit, Exception) as error:  # noqa: BLE001 -- said, never raised in a run
+            raise ValueError(f"the calibration task {_printable(path)} could not be loaded "
+                             f"({type(error).__name__}: {_printable(str(error))}), so the rerun "
+                             f"is refused") from None
+        if not calblock.is_block(task):
+            raise ValueError(f"{_printable(path)} is no calibration block, its trial waiting on no "
+                             f"calibration key, so the rerun is refused")
+        paid = _preflight.rewards(task, self.spec.bounds, self.spec.bounds_config)
+        if paid.result == _preflight.FAIL:
+            raise ValueError(paid.said.replace("so the run does not start",
+                                               "so the rerun is refused"))
+        starts = {param.name: param.start for param in task.params if param.start is not None}
+        declared = {param.name for param in task.params}
+        values = {**calblock.places(task), **starts,
+                  **{name: value for name, value in self._calibration_values.items()
+                     if name in declared}}
+        reached, _, unreachable = in_reach(task, values, self.spec.calibration)
+        if unreachable:
+            name, said = unreachable[0]
+            raise ValueError(f"the calibration task's {name!r}: {said}; so the rerun is refused")
+        values.update(reached)
+        return path, task, values
+
+    def _rerun_chosen(self, choice: str, by: Actor) -> None:
+        """**A person's `use_new` or `keep_old` of a rerun's new map** (the design's §9: "nothing
+        switches until he presses *Use the new map* or *Keep the old one*. Either way it is saved"),
+        at a boundary, from the next trial: a `choice` row with both maps' scores; for `use_new` the
+        new map then put in force as a new version, its net shift zero (`EyeMaps.install`), its file
+        rewritten. Refused with a sentence where no rerun's new map awaits a choice."""
+        pending = self._rerun
+        if pending is None:
+            self._refuse("eye", by, f"no rerun's new map awaits a choice, so '{choice}' is refused")
+            return
+        self._rerun = None
+        maps = self.eyemaps
+        at = self.wall_now()
+        was = maps.current.version
+        maps.choose(choice, by, at, pending.trial, pending.scores())
+        if choice == "use_new":
+            maps.install(pending.new, "the rerun's new map, chosen over the old", by, at,
+                         pending.trial, pending.holds)
+            self._calibrated = True
+            self._eye_file()
+            said = (f"the rerun's new map is in force as map {maps.current.version}, in place of "
+                    f"map {was}, its net shift zero")
+        else:
+            said = f"the old map is kept: map {was} stays in force, and the rerun's is let go"
+        self._feed("eye", by, at, said)
 
     def _eye_set(self, command: _link.EyeCommand, index: int) -> None:
         """**One of the block's settings changed, from its next dot** (`calblock.Settings`), recorded
@@ -10737,9 +10965,12 @@ class Session:
             self._drift_shift(SYSTEM_AUTOMATIC)
 
     def _shift_why(self) -> str:
-        """**Why the map cannot be shifted by its drift now**, `""` where it can: a block running,
-        no map, or too few central fixations since the last change. Between runs `_command`
-        refuses it before this is asked."""
+        """**Why the map cannot be shifted by its drift now**, `""` where it can: a block running or
+        its dots run again in the middle of a task (`_step_aside`), no map, or too few central
+        fixations since the last change. Between runs `_command` refuses it before this is asked."""
+        if self._block is not None and self._block.aside:
+            return ("the dots are being run again against the map in force, which does not move "
+                    "under them until they are over")
         if self._block is not None:
             return "the calibration block is running, and its map is shifted on its own center"
         current = self.eyemaps.current
@@ -10868,6 +11099,14 @@ class Session:
         current = maps.current
         mapped = current.left is not None or current.right is not None
         mode = "rerun" if self._calibrated and mapped else "usual" if mapped else "first"
+        # The block a rerun in the middle of a task plays (`_step_aside`); and a rerun's new map
+        # still awaiting a choice is let go, since this block puts its own in force.
+        self._calibration_task = name
+        if self._rerun is not None:
+            self._rerun = None
+            self._feed("eye", None, self.wall_now(),
+                       "the last rerun's new map, never chosen, is let go: the calibration block "
+                       "puts its own in force")
         chooser = calblock.Chooser(
             constellation(self.spec.geometry), self._eye_settings,
             (self.spec.seed or 0) * 1009 + (self.run_index or 0), mode, current,
@@ -10997,6 +11236,7 @@ class Session:
                 self.stopped_because += f"; {said}"
             if maps.current is not before and maps.left_out is None:
                 self._calibrated = True
+            self._calibration_values = dict(self.spec.values)
             for state in chooser.dots():
                 if state.closed == calblock.OUT_OF_REACH:
                     self._set_aside[state.dot] = calblock.OUT_OF_REACH
@@ -11077,6 +11317,176 @@ class Session:
         maps.shift(*shifts, "the first hold on the center today", None, self.wall_now(), number,
                    tuple([one.raw] if one.good else [] for one in judged))
         self._eye_file()
+
+    def _step_aside(self, index: int, publish: Callable[[], None], make_world, *, each_frame,
+                    levels: Levels) -> Generator[int, Turn, None]:
+        """**The dots run again in the middle of a task, and back to the same place in it** (the
+        eye-calibration block's design §9; its plan's Task 11): entered by `trials` at a boundary of
+        the task's run, inside its open block, nothing drawn yet, with the rerun a person asked for
+        (`_rerun_asked`). The task's run keeps everything it holds -- its block, its counts, its
+        order, its staircase, its trial `index` -- untouched in memory; **the calibration's chooser
+        (`calblock.Chooser`, mode `"rerun"`, from the map in force) plays its dots one trial each
+        through the shared play-one-trial code** (`_play`), each eye's hold judged on its last
+        samples as the block judges it, and at the end of each pass the new map is judged beside the
+        old, both scored on the rerun's holds, the old with its shift (`_Rerun`). **Nothing is put
+        in force**: once it is over the two stand side by side until a person's `use_new` or
+        `keep_old` (`_rerun_chosen`).
+
+        **Its boundary is the run's own** (`_boundary`, with the run's `index`), so a stop, a pause,
+        a mark and the welfare limits (`_ends`: the out-of-cage limit, a scheduled stop after mL,
+        which its rewards count toward, and one after trials, which they do not, since the index
+        does not move) act on it as in any run; a stop ends the run there. **Its trials are the
+        session's**: numbered by its count, each the calibration task's own (`Levels.start_aside`),
+        counted at the session and that task only (`Levels.end_aside`), never in the run's tally or
+        its scheduler, each line marked `interlude` with `index` -1 and its block and condition null
+        (`record.INTERLUDE`), its fluid in its line as any trial's. **`CALIBRATION_START` (258) goes
+        out just before its first trial's `TRIAL_START`, and `CALIBRATION_END` (259) after its last
+        trial's `TRIAL_END`, on every way out but a dead process**; no `BLOCK_START` between, since
+        no block opens. The time it took is taken off the task's: the open block's and the run's
+        time limits count from starts moved on by it. A person may skip or repeat a dot, end it,
+        pick a map's kind or change the block's settings, as in a block; a shift by drift is refused
+        until it is over, as in a block (`_shift_why`), and a command that moves the run is held
+        until then (`_AFTER_THE_DOTS`)."""
+        by, path, task, given = self._aside_due
+        self._aside_due = None
+        self._rerun = None
+        maps = self.eyemaps
+        period = self.spec.frame_period
+        start = maps.current
+        chooser = calblock.Chooser(
+            constellation(self.spec.geometry), self._eye_settings,
+            (self.spec.seed or 0) * 1009 + levels.trials, "rerun", start, dict(self._set_aside))
+        block = self._block = _Block(chooser, calblock.HoldSamples(1), self._elapsed, aside=True)
+        trial = task.structures[task.default]
+        elapsed, block_from, run_from = self._elapsed, self._block_from, self._run_from
+        opened = False
+        number = None
+        position = None
+
+        def made(trial, values, at):
+            mapping = maps.current
+            eyes = self._eyes_for(EyeRule(left=mapping.left is not None,
+                                          right=mapping.right is not None))
+            world = make_world(trial, values, at, mapping=mapping, eyes=eyes)
+            if getattr(world, "source", None) is not None:
+                world.source = block.ring.wrap(world.source)
+            return world
+
+        def numbered() -> tuple[Position, tuple]:
+            # The session's next number, and `CALIBRATION_START` ahead of the first trial's
+            # `TRIAL_START`, where `_play` sends a block's words: no block opens.
+            nonlocal opened, number, position
+            position = levels.start_aside(path)
+            number = position.trial_number
+            words = () if opened else (CALIBRATION_START,)
+            opened = True
+            return position, words
+
+        self._feed("eye", by, self.wall_now(),
+                   f"the run steps aside before its trial {index} to run the dots again from map "
+                   f"{start.version}")
+        first = True
+        try:
+            while True:
+                if not first:
+                    # The boundary before each dot after the first, the run's own: the first's was
+                    # the one `trials` stepped aside from.
+                    turn = yield index
+                    if turn is not Turn.RUN:
+                        raise TypeError(f"a session's trial loop is resumed with a Turn, and was "
+                                        f"sent {turn!r}")
+                    after = self._boundary(index, publish)
+                    if after == "stop":
+                        break
+                    if after == "again":
+                        continue
+                first = False
+                block.ask = ask = chooser.next()
+                if ask is None:
+                    break
+                values = {**given, "target_x": ask.dot[0], "target_y": ask.dot[1],
+                          "cal_window": ask.window_deg}
+                settings = chooser.settings
+                # The ring a hold's last samples are kept in, made here between trials.
+                block.ring = calblock.HoldSamples(
+                    max(1, math.ceil(settings.read_last_s / period - 1e-9) + 2))
+                version = self._mapping_version()
+                played = self._play(trial, values, index, make_world=made,
+                                    each_frame=each_frame, begin=numbered, task=path)
+                result = played.result
+                levels.end_aside(result)
+                by_hand = self._taken_by_hand
+                completed = result.outcome is Outcome.CORRECT and not by_hand
+                samples = block.ring.last(settings.read_last_s)
+                judged = [calblock.judge(samples, which, maps.current, maps.facts, settings)
+                          for which in calblock.EYES]
+                block.by_key += by_hand
+                if played.fluid_ml > 0.0:
+                    block.rewards += 1
+                    block.ml += played.fluid_ml
+                if by_hand:
+                    self._feed("eye", None, self.wall_now(), _by_key_said(ask.dot, judged))
+                chooser.tried(*judged, completed, by_hand, number)
+                if chooser.new_map:
+                    # A rerun's pass judged: the new map beside the old, for the console.
+                    block.compared = self._compared(chooser, number)
+                recorded = result.outcome.value if result.outcome else "hang"
+                record = self._record
+                _ = record.trial(
+                    index=-1, outcome=recorded, params=values, block=None, condition=None,
+                    structure=task.default, run=self.run_index, position=position,
+                    fluid_ml=played.fluid_ml, last_reward_at=played.last_reward_at,
+                    placed=result.placed, calibration=self.spec.calibration,
+                    mapping_version=version, interlude=INTERLUDE)
+                self.trial_stream.offer(record.last_line, session=self.spec.session_id,
+                                        task=path, run=self.run_index,
+                                        demo=self.spec.demo is not None)
+                self._eyes_written(number, result.frames)
+        finally:
+            if opened:
+                self.card.emit(CALIBRATION_END)
+            # The time it took is not the task's.
+            spent = self._elapsed - elapsed
+            self._block_from, self._run_from = block_from + spent, run_from + spent
+            for state in chooser.dots():
+                if state.closed == calblock.OUT_OF_REACH:
+                    self._set_aside[state.dot] = calblock.OUT_OF_REACH
+            self._block = None
+        compared = self._compared(chooser, number)
+        self._rerun = compared
+        held, self._after_dots = self._after_dots, []
+        why = {calblock.EARLY: "every eye in use is good", "": "stopped with its run"}.get(
+            chooser.ended, chooser.ended)
+        if compared is None:
+            said = (f"the rerun of the dots is over ({why}) with too few holds for a new map, so "
+                    f"map {start.version} stays in force")
+        else:
+            said = (f"the rerun of the dots is over ({why}): "
+                    + "; ".join(f"the {which} eye's old map {_scored(old)}, its new {_scored(new)}"
+                                for which, old, new in zip(calblock.EYES, compared.old,
+                                                           compared.new))
+                    + f". Map {start.version} stays in force until the new map is chosen or the "
+                      f"old kept")
+        self._feed("eye", None, self.wall_now(), said)
+        # What a person sent to move the run while the dots ran, carried out now, at the boundary
+        # the run steps back to; with the run stopped there is no run left to move.
+        for command in held:
+            if self.stopped_because:
+                self._refuse(command.KIND, command.by, "the run stopped while the dots were run "
+                                                       "again, so a command held for it is not "
+                                                       "applied")
+            else:
+                self._command(command, index)
+
+    def _compared(self, chooser: calblock.Chooser, trial: "int | None") -> "_Rerun | None":
+        """**A rerun's new map beside the old**, both scored on its holds (`_Rerun`), or `None`
+        where its holds make no new map. Between trials."""
+        new = chooser.fits()
+        if all(fit.map is None for fit in new):
+            return None
+        holds = chooser.holds()
+        return _Rerun(_eyemaps.scored(self.eyemaps.current, holds, self._eye_settings), new,
+                      holds, trial)
 
     def _calibrated_said(self, chooser: calblock.Chooser) -> str:
         """Why a calibration run ended by itself, and what is in force."""

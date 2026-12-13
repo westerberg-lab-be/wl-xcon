@@ -514,6 +514,9 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
     strobed = [row for row in changes if row.get("kind", "set") in STROBED]
 
     hand = [row for row in controls if row["kind"] == "reward"]
+    # **Every trial's line, an interlude's among them** (`record.INTERLUDE`; the eye-calibration
+    # block's design §9): a rerun's dots were paid, so their fluid is the session's, though they are
+    # no trial of the run they stepped aside from.
     commanded = sum(float(line["fluid_ml"]) for line in lines)
     commanded += sum(float(row["ml"]) for row in hand)
     instants = [line["last_reward_at"] for line in lines if line["last_reward_at"] is not None]
@@ -545,6 +548,10 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
         levels.blocks = max(levels.blocks, int(row["block_in_session"]))
         levels.task_trials[name] = max(levels.task_trials.get(name, 0), int(row["trial_in_task"]))
         levels.task_blocks[name] = max(levels.task_blocks.get(name, 0), int(row["block_in_task"]))
+        # **A trial stepped aside into names a task that may have no run** (`Levels.start_aside`;
+        # the eye-calibration block's design §9): a rerun of the calibration dots in a session whose
+        # block never ran. Its tally is the session's and that task's, as it was live.
+        levels.task_tallies.setdefault(name, Tally())
     tasks = {int(row["trial_number"]): task_name(row["task"]) for row in starts}
     for line in lines:
         number = int(line["trial_number"])

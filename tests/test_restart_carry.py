@@ -332,3 +332,37 @@ def test_a_task_file_edited_while_down_starts_the_rigs_run_afresh_and_says_why(t
     (carried,) = [row for row in _jsonl(_xcon(folders) / "controls.jsonl")
                   if row["kind"] == "schedule" and row["run"] == 1]
     assert carried["carried"] is True
+
+
+# --- a rerun of the dots in the middle of a block (the eye-calibration block's plan, Task 11) ----
+
+
+def _interlude(number: int) -> dict:
+    """A rerun's trial's line, as `record.trial` writes it: index -1, no block (Call 9)."""
+    return {"index": -1, "block": None, "condition": None, "outcome": "correct",
+            "trial_number": number, "interlude": "eye_calibration", "fluid_ml": 0.075}
+
+
+def test_a_reruns_trials_neither_end_a_blocks_count_nor_add_to_it():
+    """`_stage_lines` and `_stage_carry` pass over an interlude's lines: 12 of Long, a rerun of 19,
+    5 more of Long carries 17; and the walk back goes on through a run whose every trial of its
+    own was in the stage, a rerun among them."""
+    own = [{"index": index, "block": "Long", "outcome": "correct"} for index in range(17)]
+    lines = own[:12] + [_interlude(13 + n) for n in range(19)] + own[12:]
+    assert taskd._stage_lines(lines, "Long") == own
+    start = {"plan": "day", "versions": {"task": "t"}, "start_block": "Long"}
+    first = LastRun("s", 0, {**start, "start_block": None}, None, tuple(lines), (), ())
+    second = LastRun("s", 1, start, None, tuple(own[:3] + [_interlude(60)]), (), (),
+                     before=first)
+    assert len(taskd._stage_carry(second, "Long")) == 20
+
+
+def test_a_reruns_trials_are_not_counted_toward_a_stop_after_trials():
+    """`_stop_left`: a rerun's 19 trials, index -1, are no trials of the run its stop counts."""
+    schedule = {"kind": "schedule", "stop": "trials", "target": 40.0, "said": "after trial 40",
+                "by": {"kind": "box", "name": "jake"}, "trial_index": 0}
+    own = [{"index": index, "outcome": "correct"} for index in range(12)]
+    lines = own + [_interlude(13 + n) for n in range(19)]
+    kind, target, _, _ = taskd._stop_left(LastRun("s", 0, {}, None, tuple(lines), (),
+                                                  (schedule,)))
+    assert (kind, target) == ("trials", 28.0)

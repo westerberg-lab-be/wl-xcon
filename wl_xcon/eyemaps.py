@@ -48,6 +48,11 @@ NOT_STATED = "not stated"
 #: eyes the tasks use; the maps the others ask for are put in force as any map is.
 CHOICES = ("repeat", "simpler", "last", "anyway")
 
+#: **What a person may choose of a rerun's new map** (the design's section 9): put it in force, or
+#: keep the old one. Neither is a choice of a poor result, so neither touches "start anyway": the
+#: new map put in force is judged as any map is, and keeping the old one changes nothing.
+RERUN_CHOICES = ("use_new", "keep_old")
+
 _NO_MAP = "no map"
 _NOT_JUDGED = "not judged"
 _QUALITIES = ("good", "fair", "poor", _NOT_JUDGED, _NO_MAP)
@@ -213,12 +218,17 @@ class EyeMaps:
         })
 
     def choose(self, choice: str, by: Actor | None, at: float, trial: int, scores: dict) -> None:
-        """Records a person's choice about a poor result, one of `CHOICES`, and the scores it was
-        made on. `anyway` holds until another map is put in force (`rule`)."""
-        if choice not in CHOICES:
-            raise ValueError(f"a choice is one of {', '.join(CHOICES)}, not {choice!r}")
-        self._anyway = choice == "anyway"
-        self._row("choice", self.current.version, at, trial, by, "a poor result",
+        """Records a person's choice about a poor result, one of `CHOICES`, or of a rerun's new map,
+        one of `RERUN_CHOICES`, and the scores it was made on. `anyway` holds until another map is
+        put in force (`rule`); **a rerun's choice leaves it as it was**, and its row changes no
+        version: the new map, if used, is `install`'s."""
+        if choice not in CHOICES + RERUN_CHOICES:
+            raise ValueError(f"a choice is one of {', '.join(CHOICES + RERUN_CHOICES)}, "
+                             f"not {choice!r}")
+        if choice in CHOICES:
+            self._anyway = choice == "anyway"
+        self._row("choice", self.current.version, at, trial, by,
+                  "a poor result" if choice in CHOICES else "a rerun's new map beside the old",
                   {"choice": choice, "scores": scores})
 
     def standing(self) -> Standing:
@@ -478,7 +488,10 @@ def _after(kept: _Kept, row: dict) -> _Kept:
     if version != known:
         raise _Damage(f"names version {version}, which does not read")
     if kind == "choice":
-        return replace(kept, anyway=row.get("choice") == "anyway", highest=highest)
+        # A rerun's choice (`RERUN_CHOICES`) leaves "start anyway" as it was.
+        chosen = row.get("choice")
+        return replace(kept, anyway=chosen == "anyway" if chosen in CHOICES else kept.anyway,
+                       highest=highest)
     return replace(kept, highest=highest)
 
 

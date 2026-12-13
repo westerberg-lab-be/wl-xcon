@@ -1478,6 +1478,35 @@ strip says it too (`EyeFrame.shift_why`), with the measure, whether the running 
 at all, and a rerun suggested once a net shift passes 1°. Every number is a console setting
 (`drift.Settings`, through the `eye` command's `set`).
 
+**The dots run again in the middle of a task, and back to the same place in it** (that design's
+§9; its plan's Task 11, 2026-12-13). A person's `rerun` (`link.EyeCommand`) in a run with gaze and a
+map in force is held to the trial loop's next boundary inside the task's open block, once the
+plan's questions are asked and before anything is drawn; there the loop steps aside
+(`Session._step_aside`, a generator `trials` delegates to). The run keeps everything it holds in
+memory -- its scheduler, block, counts, order, staircase and trial `index` -- and the calibration
+task the session last ran as a block (else the checkout's `tasks/calibration.py`) plays the
+chooser's rerun (`calblock.Chooser`, mode `rerun`: one hold per dot but those set aside today, then
+the six worst until every eye in use is good) through the same `_boundary` and `_play`, so a stop,
+a pause, a mark and the welfare limits (`_ends`) act on it as on any trial. Its trials take the
+session's numbering and their own task's count (`Levels.start_aside`), every other place 0, are
+counted at the session and that task alone (`Levels.end_aside`), and are written with
+`interlude: "eye_calibration"`, `index` -1, `run` the run stepped aside from and block and condition
+null (`record.INTERLUDE`); the readers that count a run's trials after a restart pass over them
+(`taskd._played`), the fluid reader does not. `CALIBRATION_START` (258) goes out just before the
+first one's `TRIAL_START` and `CALIBRATION_END` (259) after the last one's `TRIAL_END`, on every way
+out but a dead process, with no `BLOCK_START` between. Its time is taken off the task's: the open
+block's and the run's time limits count from starts moved on by it; the out-of-cage clock is not
+touched. A command that moves the run (a block moved, a drum, owed trials cleared, training,
+shaping, a suggestion declined) is held until the dots end, then carried out at the boundary the
+run steps back to; a shift by drift and a second rerun are refused while they run. Nothing switches
+on its own: the old map, with its shift, and the new are both scored on the rerun's holds and shown
+side by side (`EyeFrame.rerun`, `old_*`, `new_*`) until `use_new`, which puts the new one in force as
+a version whose holds name the rerun's trials and whose net shift is zero, or `keep_old`; either is
+a `choice` row, and neither touches an earlier "start anyway". Refused, each with a sentence,
+between runs, in a calibration block, in a kiosk lane (the plan's Call 11), with no gaze, with no
+map, and where the calibration task cannot be loaded or the bounds file lacks `reward_calibration`
+(the block's one refusal, §11).
+
 **An answer the settings let come before the saccade detector is ready is warned of** (XC-505; the
 PI, 2026-11-14, "Warn when settings allow it"). The detector is per trial (S5 §5): it takes its
 first velocity on a trial's fifth sample and is ready only once it has `saccade.Params.warmup_samples`

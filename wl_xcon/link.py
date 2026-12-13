@@ -359,7 +359,10 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: (`EyeCommand`), a person's say in the block. Nothing else changed meaning. A reader of 29
 #: refuses 30 and 30 refuses 29, by name, for all three shapes. Before it is released, the block's
 #: Task 10 adds drift to both (the design's §8): `EyeFrame`'s `drift_*`, `shift_why`, `automatic`
-#: and `rerun_suggested`, and the `eye` command's acts `shift` and `automatic`.
+#: and `rerun_suggested`, and the `eye` command's acts `shift` and `automatic`; and its Task 11 a
+#: rerun of the dots in the middle of a task (the design's §9): `EyeFrame`'s `rerun` and the old and
+#: new maps' `old_miss_*`, `new_miss_*`, `old_quality_*` and `new_quality_*`, and the `eye`
+#: command's acts `rerun`, `use_new` and `keep_old`.
 SCHEMA = 30
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
@@ -1043,7 +1046,13 @@ class EyeFrame:
     (`drift_measured`: false is "drift not measured"); why the shift's button is gray, `""` where it
     can be pressed (`shift_why`); whether automatic correction is on (`automatic`); and whether a
     net shift has passed the limit at which a rerun of the dots is suggested (`rerun_suggested`).
-    Between trials only."""
+    **A rerun of the dots in the middle of a task** (the design's §9; `taskd.Session._step_aside`):
+    `rerun`, `""` with none, `"running"` while its dots are shown (the block's own fields then its),
+    and `"awaiting"` once it is over and its new map waits for `use_new` or `keep_old`; and **the
+    old map and the new side by side**, each scored on the rerun's holds, the old with its shift:
+    each eye's miss in degrees (`old_miss_*`, `new_miss_*`, `None` without a map or a score) and
+    what it is called (`old_quality_*`, `new_quality_*`, `""` with no rerun). Between trials
+    only."""
 
     version: int
     shift_left: tuple[float, float]
@@ -1070,6 +1079,15 @@ class EyeFrame:
     shift_why: str = ""
     automatic: bool = False
     rerun_suggested: bool = False
+    rerun: str = ""
+    old_miss_left: float | None = None
+    old_miss_right: float | None = None
+    new_miss_left: float | None = None
+    new_miss_right: float | None = None
+    old_quality_left: str = ""
+    old_quality_right: str = ""
+    new_quality_left: str = ""
+    new_quality_right: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -2987,6 +3005,8 @@ def _eye_out(eye: "EyeFrame | None") -> dict | None:
         "drift_warning": eye.drift_warning, "drift_measured": eye.drift_measured,
         "shift_why": eye.shift_why, "automatic": eye.automatic,
         "rerun_suggested": eye.rerun_suggested,
+        "rerun": eye.rerun,
+        **{name: getattr(eye, name) for name in _RERUN_SCORES},
     }
 
 
@@ -3350,9 +3370,16 @@ _EYE_FIELDS = frozenset({"version", "shift_left", "shift_right", "quality_left",
                          "used", "awaiting", "dots", "miss_left", "miss_right", "set_aside",
                          "seconds", "rewards", "ml", "by_key", "drift_left", "drift_right",
                          "drift_used", "drift_count", "drift_over", "drift_warning",
-                         "drift_measured", "shift_why", "automatic", "rerun_suggested"})
+                         "drift_measured", "shift_why", "automatic", "rerun_suggested", "rerun",
+                         "old_miss_left", "old_miss_right", "new_miss_left", "new_miss_right",
+                         "old_quality_left", "old_quality_right", "new_quality_left",
+                         "new_quality_right"})
 #: An `EyeFrame`'s drift offsets, each a pair of degrees or none.
 _DRIFTS = ("drift_left", "drift_right", "drift_used")
+#: An `EyeFrame`'s old and new maps of a rerun, side by side: misses, then what each is called.
+_RERUN_MISSES = ("old_miss_left", "old_miss_right", "new_miss_left", "new_miss_right")
+_RERUN_SCORES = _RERUN_MISSES + ("old_quality_left", "old_quality_right", "new_quality_left",
+                                 "new_quality_right")
 
 
 def _eye_in(data: object) -> "EyeFrame | None":
@@ -3385,7 +3412,9 @@ def _eye_in(data: object) -> "EyeFrame | None":
         drift_count=_whole(data["drift_count"]), drift_over=_whole(data["drift_over"]),
         drift_warning=_flag(data["drift_warning"]), drift_measured=_flag(data["drift_measured"]),
         shift_why=_word_of(data["shift_why"]), automatic=_flag(data["automatic"]),
-        rerun_suggested=_flag(data["rerun_suggested"]))
+        rerun_suggested=_flag(data["rerun_suggested"]), rerun=_word_of(data["rerun"]),
+        **{name: None if data[name] is None else _real(data[name]) for name in _RERUN_MISSES},
+        **{name: _word_of(data[name]) for name in _RERUN_SCORES if name not in _RERUN_MISSES})
 
 
 def _display_in(data: object) -> DisplayRow | None:
@@ -4016,8 +4045,11 @@ class Decline:
 #: **What a person may do in a calibration block** (`EyeCommand.act`; the eye-calibration block's
 #: design §2, §4, §7, §8 and §13): skip a dot, ask a dot again, end the block and use the map, choose
 #: the kind of an eye's map, choose what follows a poor result, change one of the block's or drift's
-#: settings, shift the map by its drift now, and turn automatic drift correction on or off.
-EYE_ACTS = ("skip", "repeat", "end", "kind", "choose", "set", "shift", "automatic")
+#: settings, shift the map by its drift now, and turn automatic drift correction on or off; and in
+#: the middle of a task (the design's §9), run the dots again (`rerun`), then use the rerun's new
+#: map (`use_new`) or keep the old one (`keep_old`).
+EYE_ACTS = ("skip", "repeat", "end", "kind", "choose", "set", "shift", "automatic", "rerun",
+            "use_new", "keep_old")
 #: **Automatic drift correction's two states** (`EyeCommand.choice` with act `automatic`).
 EYE_SWITCH = ("on", "off")
 #: **What a person may choose of a poor result** (the design's §7; `eyemaps.CHOICES`, which this
@@ -4034,9 +4066,13 @@ class EyeCommand:
     poor result; `set` the block's setting or drift's, `name` (a field of `calblock.Settings` or of
     `drift.Settings`), to `value`, from the next dot or trial, recorded as a `setting` row; `shift`
     each eye's map by its drift now, between trials; or `automatic`, `choice` `"on"` or `"off"`,
-    automatic drift correction, recorded as a `switch` row. The dot's own settings -- hold, window, look time, dot size and light, the
-    loss tolerance -- are the task's, changed as any task's are (`SetParameter`), and its reward
-    the bounds entry's. Refused in a kiosk lane (the plan's Call 11)."""
+    automatic drift correction, recorded as a `switch` row; `rerun` the dots in the middle of a
+    task's run, stepped aside into at its next boundary inside its block and back to the same place
+    after (the design's §9), then `use_new`, the rerun's new map put in force, or `keep_old`, the
+    old one kept, each recorded as a `choice` row. The dot's own settings -- hold, window, look
+    time, dot size and light, the loss tolerance -- are the task's, changed as any task's are
+    (`SetParameter`), and its reward the bounds entry's. Refused in a kiosk lane (the plan's Call
+    11)."""
 
     KIND: ClassVar[str] = "eye"
 

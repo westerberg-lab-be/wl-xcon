@@ -5202,6 +5202,9 @@ def test_a_kiosk_services_frame_crosses_the_wire_whole(tmp_path):
     {"act": "shift"},
     {"act": "automatic", "choice": "on"},
     {"act": "automatic", "choice": "off"},
+    {"act": "rerun"},
+    {"act": "use_new"},
+    {"act": "keep_old"},
 ])
 def test_an_eye_command_crosses_the_wire_whole(sent):
     from wl_xcon.link import EyeCommand
@@ -5239,7 +5242,11 @@ def test_the_eye_frame_crosses_the_wire_whole_and_is_none_without_gaze():
                      miss_left=0.31, miss_right=None, set_aside=1, seconds=42.5, rewards=12,
                      ml=0.9, by_key=3, drift_left=(0.31, -0.02), drift_right=None,
                      drift_used=(0.3, 0.0), drift_count=7, drift_over=10, drift_warning=True,
-                     drift_measured=True, shift_why="", automatic=True, rerun_suggested=True)
+                     drift_measured=True, shift_why="", automatic=True, rerun_suggested=True,
+                     rerun="awaiting", old_miss_left=0.42, old_miss_right=None,
+                     new_miss_left=0.21, new_miss_right=0.3, old_quality_left="fair",
+                     old_quality_right="no map", new_quality_left="good",
+                     new_quality_right="good")
 
     assert SCHEMA == 30
     assert decode(encode(_telemetry(eye=frame))).eye == frame

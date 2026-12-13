@@ -367,7 +367,9 @@ def test_the_offer_is_at_the_boundary_and_nowhere_else():
     called in the package only by the trial loops, once in each: `Session.trials` (`Session.run`
     drives it, and a kiosk its lanes', since the kiosk plan's Task 4) and, since the eye-calibration
     block's Task 8, `Session._calibrate`, the block's own pass through the same boundary and trial
-    player; each as the statement right after the one that assigns `record.trial(...)`'s return --
+    player, and since its Task 11 `Session._step_aside`, a rerun of the dots in the middle of a
+    task's run, through them too; each as the statement right after the one that assigns
+    `record.trial(...)`'s return --
     after the line is written and flushed, never in a frame. And `trialstream` is imported by no
     module of the frame loop."""
     found = []
@@ -375,11 +377,11 @@ def test_the_offer_is_at_the_boundary_and_nowhere_else():
         for node in ast.walk(_parsed(path)):
             if _is_offer(node):
                 found.append((path.name, node.lineno))
-    assert len(found) == 2 and {name for name, _ in found} == {"taskd.py"}, found
+    assert len(found) == 3 and {name for name, _ in found} == {"taskd.py"}, found
 
     taskd = _parsed(PACKAGE / "taskd.py")
     (session,) = [n for n in taskd.body if isinstance(n, ast.ClassDef) and n.name == "Session"]
-    for loop in ("trials", "_calibrate"):
+    for loop in ("trials", "_calibrate", "_step_aside"):
         (run,) = [n for n in session.body if isinstance(n, ast.FunctionDef) and n.name == loop]
         placed = []
         for block in _statement_lists(run):

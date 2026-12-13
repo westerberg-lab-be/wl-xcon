@@ -178,6 +178,13 @@ ACCEPTED_WARNINGS = "warnings.jsonl"
 #: this is a kiosk lane's break, never a trial, and carries no `index`, `run` or `trial_number`.
 GAP = "gap"
 
+#: **An interlude line's `interlude`** in `trials.jsonl` (`SessionRecord.trial`; the eye-calibration
+#: block's design §9 and its plan's Call 9): a trial of a rerun of the calibration dots, stepped
+#: aside into in the middle of another task's run. It is a trial, with no `kind`, so its fluid is
+#: counted back (`resume.read`); it is no trial of the run's own, so the readers that count those
+#: pass over it (`taskd._played`).
+INTERLUDE = "eye_calibration"
+
 #: **What a line of a session that is no kiosk lane leaves out**: `trial`'s four lane keys
 #: (`trial_in_animal`, `identity_source`, `asserted_by`, `lab_day`) default to it, and a line given
 #: none of them carries none, so a rig's line keeps its shape.
@@ -981,6 +988,7 @@ class SessionRecord:
         asserted_by: "dict | None" = _NO_LANE,  # type: ignore[assignment]
         lab_day: "str | None" = _NO_LANE,  # type: ignore[assignment]
         mapping_version: "int | None" = None,
+        interlude: "str | None" = None,
     ) -> list[dict]:
         """One trial's record, flushed before returning.
 
@@ -1076,6 +1084,15 @@ class SessionRecord:
         design §12): the version in force as it started, `0` where a session with gaze had none in
         force, and null in a session without gaze, on every line.
 
+        **And, for a trial stepped aside into in the middle of another task's run, what it was**
+        (`interlude`; the eye-calibration block's design §9 and its plan's Call 9): `INTERLUDE` for
+        a rerun of the calibration dots (`taskd.Session._step_aside`), its `index` -1, since the
+        run's own index does not move, its place in run and block 0, its `run` the run it stepped
+        aside from and its `block` and `condition` null. **Only such a line carries the key**, as
+        only a kiosk lane's carries its four: the readers that count a run's trials back after a
+        restart pass over a line with one (`taskd._stage_lines`, `went_on`), and the fluid reader
+        does not (`resume.read`), since those trials were paid.
+
         **The line has two readers**: wl-preproc, from the file, and wl-xonline, the live-analysis
         PC, which reads the same string from the trial stream (`trialstream`; `last_line` holds it).
         A change that renames or removes a key is told to both (wl-xonline's plan, Call 1).
@@ -1130,6 +1147,7 @@ class SessionRecord:
                 "stimuli": stimuli,
                 "mapping_version": mapping_version,
                 **(lane if given else {}),
+                **({} if interlude is None else {"interlude": interlude}),
             },
             sort_keys=True,
             default=_written,
