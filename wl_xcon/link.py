@@ -1059,8 +1059,8 @@ class EyeFrame:
     screens** (the design's §10; the block's Task 12): the dot up now (`current`, `None` with none);
     each eye's kind of map in use (`kind_*`, `"affine"`, `"second_order"` or `""`) and both kinds'
     scores (`affine_*`, `second_*`, `None` where that kind cannot be judged); its first score in
-    this block (`start_*`); each dot's miss under the map in use, `(x, y, miss)` triples
-    (`per_dot_*`); while a poor result waits, its four choices, each `(choice, eyes the tasks would
+    this block (`start_*`); each dot's miss under the map in use and where that map puts the gaze
+    there, `(x, y, miss, gaze x, gaze y)` in degrees (`per_dot_*`); while a poor result waits, its four choices, each `(choice, eyes the tasks would
     use, what it would do)`, the eyes `""` where they are decided after it (`choices`); the block's
     and drift's settings as they stand, `(name, value)` pairs (`settings`); when the map in force
     was made by the block or a rerun, on the session's anchored clock (`calibrated_at`, `None`
@@ -3625,7 +3625,7 @@ def _eye_in(data: object) -> "EyeFrame | None":
         current=None if data["current"] is None else _pair(data["current"]),
         **{name: _word_of(data[name]) for name in _EYE_WORDS},
         **{name: None if data[name] is None else _real(data[name]) for name in _EYE_MISSES},
-        **{name: tuple(_triple(row) for row in _listed_of(data[name])) for name in _PER_DOT},
+        **{name: tuple(_dot_miss(row) for row in _listed_of(data[name])) for name in _PER_DOT},
         choices=tuple(_choice_row(row) for row in _listed_of(data["choices"])),
         settings=tuple(_setting_row(row) for row in _listed_of(data["settings"])),
         calibrated_at=None if data["calibrated_at"] is None else _real(data["calibrated_at"]),
@@ -3639,11 +3639,13 @@ def _listed_of(value: object) -> list:
     return value
 
 
-def _triple(value: object) -> tuple[float, float, float]:
-    """A dot's place and its miss off the wire (`EyeFrame.per_dot_*`): three finite numbers."""
-    if not isinstance(value, list) or len(value) != 3:
-        raise TypeError(f"a dot's miss is its place and the miss, not {value!r}")
-    return (_real(value[0]), _real(value[1]), _real(value[2]))
+def _dot_miss(value: object) -> tuple[float, float, float, float, float]:
+    """A dot's miss off the wire (`EyeFrame.per_dot_*`): its place, the miss, and where the map
+    puts the gaze there, five finite numbers."""
+    if not isinstance(value, list) or len(value) != 5:
+        raise TypeError(f"a dot's miss is its place, the miss and where the map puts the gaze, "
+                        f"not {value!r}")
+    return tuple(_real(one) for one in value)
 
 
 def _choice_row(value: object) -> tuple[str, str, str]:

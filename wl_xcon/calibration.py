@@ -195,11 +195,15 @@ class Score:
     """How far a map misses dots it was not fitted on, in true degrees.
 
     `miss_deg` is the mean over `per_dot`, each a dot and that dot's miss. It is what the screen
-    calls "off by about", never the fit's own leftover error, which flatters the map."""
+    calls "off by about", never the fit's own leftover error, which flatters the map. `placed` is,
+    dot by dot in `per_dot`'s order, where the map puts the gaze there, in degrees: the console
+    draws each miss from its dot to it (the block's Task 12; the PI, 2026-12-13). Empty for a score
+    made without them."""
 
     kind: Model
     miss_deg: float
     per_dot: tuple[tuple[tuple[float, float], float], ...]
+    placed: tuple[tuple[float, float], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,12 +333,14 @@ def _left_out(readings: tuple[Fixation, ...], model: Model) -> Score | None:
     dots = tuple(r.target for r in readings)
     if len(dots) <= n_terms(model) or _spread(dots, model) < MIN_CONDITIONING[model]:
         return None
-    per_dot = []
+    per_dot, placed = [], []
     for i, out in enumerate(readings):
         x, y = _coefficients(readings[:i] + readings[i + 1:], model)
         predicted = (_polynomial(x, *out.raw), _polynomial(y, *out.raw))
         per_dot.append((out.target, _miss(predicted, out.target)))
-    return Score(model, sum(miss for _, miss in per_dot) / len(per_dot), tuple(per_dot))
+        placed.append((float(predicted[0]), float(predicted[1])))
+    return Score(model, sum(miss for _, miss in per_dot) / len(per_dot), tuple(per_dot),
+                 tuple(placed))
 
 
 def score_map(
@@ -348,12 +354,14 @@ def score_map(
     `per_dot` empty.
     """
     readings, _ = _readings(holds)
-    per_dot = []
+    per_dot, placed = [], []
     for reading in readings:
         x, y = eye_map.degrees(reading.raw)
-        per_dot.append((reading.target, _miss((x + offset[0], y + offset[1]), reading.target)))
+        at = (float(x + offset[0]), float(y + offset[1]))
+        per_dot.append((reading.target, _miss(at, reading.target)))
+        placed.append(at)
     mean = sum(miss for _, miss in per_dot) / len(per_dot) if per_dot else math.nan
-    return Score(eye_map.model, mean, tuple(per_dot))
+    return Score(eye_map.model, mean, tuple(per_dot), tuple(placed))
 
 
 def fit_holds(

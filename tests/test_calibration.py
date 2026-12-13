@@ -483,6 +483,29 @@ def test_a_dot_left_out_is_predicted_by_the_others_alone():
     assert max(miss for dot, miss in off.items() if dot != (8.0, 8.0)) < 2.5
 
 
+def test_a_score_keeps_where_the_map_puts_the_gaze_at_each_dot():
+    """The console draws each dot's miss toward where the map puts the gaze there (the block's
+    Task 12; the PI, 2026-12-13), so a score keeps it, in `per_dot`'s order, and each miss is the
+    true angle from its dot to it. The dot read 5° to the left is put 5° to its left, by the map
+    the others make; an old map with its shift puts each reading where the shift moves it."""
+    holds = [cal.DotHold(dot, dot) for dot in WHOLE[:8]] + [cal.DotHold((8.0, 8.0), (3.0, 8.0))]
+
+    fit = cal.fit_holds(holds)
+
+    for score in (fit.affine,):
+        assert len(score.placed) == len(score.per_dot)
+        for (dot, miss), at in zip(score.per_dot, score.placed):
+            assert miss == pytest.approx(separation_deg(*at, *dot), abs=1e-9)
+    placed = dict(zip((dot for dot, _ in fit.affine.per_dot), fit.affine.placed))
+    assert placed[(8.0, 8.0)] == pytest.approx((3.0, 8.0), abs=1e-6)
+
+    scored = cal.score_map(IDENTITY, (0.5, -0.25), holds)
+    assert scored.placed == tuple(pytest.approx((hold.raw[0] + 0.5, hold.raw[1] - 0.25), abs=1e-9)
+                                  for hold in holds)
+    for (dot, miss), at in zip(scored.per_dot, scored.placed):
+        assert miss == pytest.approx(separation_deg(*at, *dot), abs=1e-9)
+
+
 @pytest.mark.parametrize(
     ("dots", "whole", "worst", "candidate"),
     [(SIX, 0.1947, None, False), (EIGHT, 0.1826, 0.0379, False), (SEVEN, 0.2059, 0.1028, True)],

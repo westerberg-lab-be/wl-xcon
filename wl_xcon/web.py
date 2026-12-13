@@ -5019,7 +5019,7 @@ EYE_SETTING_ROWS = (
     ("Window / first dot's window", (("window_deg", "eye", "°"), ("first_window_deg", "eye", "°")),
      "4° / 8°"),
     ("Time to look at the dot", (("fix_acquisition", "task", "s"),), "4 s"),
-    ("Tracker-loss tolerance", (("lost_for", "task", "s"),), "2 s"),
+    ("Tracker-loss tolerance, this task", (("lost_for", "task", "s"),), "2 s"),
     ("Reading taken from the last", (("read_last_s", "eye", "s"),), "0.3 s"),
     ("Least valid share", (("least_valid", "eye", ""),), "half"),
     ("Steadiness limit", (("steady_deg", "eye", "°"),), "0.5°"),
@@ -5054,9 +5054,10 @@ _OUT_OF_REACH = "out of the tracker's reach"
 _NEVER_HELD = "never held"
 
 
-#: **How much larger a dot's miss is drawn than it is** (`_dots_field`), so a fraction of a degree
-#: shows on a field 30° across; the key says so.
+#: **How much longer a dot's miss is drawn than it is** (`_dots_field`), so a fraction of a degree
+#: shows on a field 30° across, up to `_MISS_LONGEST` degrees drawn; the key says so.
 _MISS_DRAWN = 4
+_MISS_LONGEST = 3.0
 
 
 def _deg(value: float) -> str:
@@ -5108,8 +5109,9 @@ def _uses(eye, which: str) -> bool:
 
 
 def _held(dot) -> int:
-    """A dot's good holds as its ring counts them: the eye with more, up to what it needs."""
-    return min(max(dot.left, dot.right), dot.need)
+    """A dot's good holds as its ring counts them: **the eye with fewer** (the design's §2 and §10:
+    "each dot's lower per-eye count"), up to what it needs."""
+    return min(dot.left, dot.right, dot.need)
 
 
 def _dots_field(dots, *, current=None, per_dot=None, label: str) -> str:
@@ -5117,8 +5119,10 @@ def _dots_field(dots, *, current=None, per_dot=None, label: str) -> str:
     dot as it stands -- done filled, worked as a ring of its good holds out of those it needs, the
     one up now larger and named, one out of reach or never held hollow and named apart, a skipped
     one hollow -- and the live eye marks, which `gaze` events place (`data-ppd`). With `per_dot`,
-    each eye's miss at each dot instead, `{eye: {(x, y): miss}}`, drawn `_MISS_DRAWN` times larger
-    about it, its size in its title (the eye's card names its worst)."""
+    each eye's miss at each dot instead, `{eye: {(x, y): (miss, gaze x, gaze y)}}`: **an arrow per
+    dot per eye, from the dot toward where the map puts the gaze** (the approved mock-up; the PI,
+    2026-12-13), in the eye's own color, drawn `_MISS_DRAWN` times longer, its size in its title
+    (the eye's card names its worst)."""
     reach = max([10.0, *(max(abs(dot.x), abs(dot.y)) for dot in dots)])
     span = math.ceil(reach / 5.0) * 5.0 + 2.0
     size, pad = 560.0, 40.0
@@ -5155,13 +5159,9 @@ def _dots_field(dots, *, current=None, per_dot=None, label: str) -> str:
                 parts.append(f'<circle class="hollow" cx="{x:.1f}" cy="{y:.1f}" r="11"/>')
                 continue
             for which in ("left", "right"):
-                miss = per_dot[which].get((dot.x, dot.y))
-                if miss is not None:
-                    # Drawn `_MISS_DRAWN` times larger, up to 2.5°, its size in its title.
-                    radius = min(miss * _MISS_DRAWN, 2.5) * ppd
-                    parts.append(f'<g class="miss {which[0]}"><circle cx="{x:.1f}" cy="{y:.1f}" '
-                                 f'r="{max(7.0, radius):.1f}"><title>{which} eye off by '
-                                 f'{_deg(miss)} at {_e(_place(dot.x, dot.y))}</title></circle></g>')
+                missed = per_dot[which].get((dot.x, dot.y))
+                if missed is not None:
+                    parts.append(_miss_arrow(which, x, y, dot, missed, ppd))
             continue
         now = current is not None and (dot.x, dot.y) == current
         held = _held(dot)
@@ -5208,6 +5208,23 @@ def _dots_field(dots, *, current=None, per_dot=None, label: str) -> str:
                          f'</g>')
     parts.append("</svg>")
     return "".join(parts)
+
+
+def _miss_arrow(which: str, x: float, y: float, dot, missed, ppd: float) -> str:
+    """**One eye's miss at one dot**: a line from the dot toward where the map puts the gaze there,
+    `_MISS_DRAWN` times longer, at most `_MISS_LONGEST` degrees drawn, ending in a disc; the right
+    eye's violet cased in paper so it reads on navy, as its live mark is ringed."""
+    miss, gx, gy = missed
+    dx, dy = (gx - dot.x) * _MISS_DRAWN, (gy - dot.y) * _MISS_DRAWN
+    drawn = math.hypot(dx, dy)
+    if drawn > _MISS_LONGEST:
+        dx, dy = dx * _MISS_LONGEST / drawn, dy * _MISS_LONGEST / drawn
+    ex, ey = x + dx * ppd, y - dy * ppd
+    line = f'M{x:.1f} {y:.1f}L{ex:.1f} {ey:.1f}'
+    casing = f'<path class="casing" d="{line}"/>' if which == "right" else ""
+    return (f'<g class="miss {which[0]}">{casing}<path class="ray" d="{line}"/><circle '
+            f'cx="{ex:.1f}" cy="{ey:.1f}" r="4"><title>{which} eye off by {_deg(miss)} at '
+            f'{_e(_place(dot.x, dot.y))}</title></circle></g>')
 
 
 def _setting_of(frame: Telemetry, name: str) -> object:
@@ -5276,7 +5293,8 @@ def _set_aside_said(eye) -> str:
 def _calibrating(frame: Telemetry, eye, view: View) -> str:
     """**The block running** (the design's §10, the first screen): the dots and the live eye marks,
     the hold, the calibration key and the block's say, each eye's map, what ending now would have
-    the tasks use, and the block's time, rewards, fluid and holds by key."""
+    the tasks use, and the block's time, rewards, fluid, holds by key, dots skipped and dots set
+    aside."""
     done, dots, held, need = _counts(eye)
     hold = _setting_of(frame, "cal_hold")
     hold = hold if isinstance(hold, (int, float)) else _TASK_STARTS["cal_hold"]
@@ -5305,9 +5323,11 @@ def _calibrating(frame: Telemetry, eye, view: View) -> str:
     uses = (f'<section class="panel glass uses"><h2>Ended now, tasks would use</h2>'
             f'<div class="ans">{_used_mark(eye.used)}</div></section>')
     minutes, seconds = divmod(int(eye.seconds), 60)
+    skipped = sum(1 for dot in eye.dots if dot.closed == "skipped")
     block = (f'<section class="panel glass"><div class="top"><h2>This block</h2></div><dl class="dl">'
              f'<dt>time</dt><dd>{minutes}:{seconds:02d}</dd><dt>rewards</dt><dd>{eye.rewards}</dd>'
              f'<dt>fluid</dt><dd>{eye.ml:.2f} mL</dd><dt>by your key</dt><dd>{eye.by_key} holds</dd>'
+             f'<dt>skipped</dt><dd>{skipped or "none"}</dd>'
              f'<dt>set aside</dt><dd>{eye.set_aside or "none"}</dd></dl></section>')
     return (
         f'<div class="calcols"><section class="panel glass"><div class="top"><h2>Dots · degrees '
@@ -5347,8 +5367,8 @@ def _poor(frame: Telemetry, eye, view: View) -> str:
     """**A poor result waiting for a choice** (the design's §7 and §10, the second screen): why,
     how far off dot by dot for either eye, each eye's map, the eyes the tasks will use as it stands,
     and the four choices, each with the eyes it would have the tasks use."""
-    per_dot = {"left": {(x, y): miss for x, y, miss in eye.per_dot_left},
-               "right": {(x, y): miss for x, y, miss in eye.per_dot_right}}
+    per_dot = {"left": {(x, y): (miss, gx, gy) for x, y, miss, gx, gy in eye.per_dot_left},
+               "right": {(x, y): (miss, gx, gy) for x, y, miss, gx, gy in eye.per_dot_right}}
     cards = []
     for which in ("left", "right"):
         word, miss = getattr(eye, f"quality_{which}"), getattr(eye, f"miss_{which}")
@@ -5358,10 +5378,12 @@ def _poor(frame: Telemetry, eye, view: View) -> str:
         cards.append(
             f'<section class="panel glass eyecard" data-eye="{which}"><div class="top"><span '
             f'class="eyehead">{_eye_mark(which)}<h2>{which.capitalize()} eye</h2></span><span '
-            f'class="pills">{_eye_pill(word, _uses(eye, which))}</span></div>'
+            # No *used* pill here: the panel under the cards says which eyes the tasks will use.
+            f'class="pills">{_eye_pill(word, False)}</span></div>'
             + (f'<div class="qual"><span class="big">{_deg(miss)}</span><span>off on average</span>'
                f'</div>' if miss is not None else '<div class="qual"><span class="sub">no map</span></div>')
-            + (f'<p>Worst dot: {_deg(worst[2])}, {_e(_place(worst[0], worst[1]))}</p>' if worst else "")
+            + (f'<p>Worst: {_deg(worst[2])}, <span class="nw">{_e(_place(worst[0], worst[1]))}'
+               f'</span></p>' if worst else "")
             + f'<p>{_e(_KIND_SAID.get(kind, "no").capitalize())} map, {held} of {len(eye.dots)} dots</p></section>')
     options = []
     for choice, eyes, does in eye.choices:
@@ -5382,13 +5404,15 @@ def _poor(frame: Telemetry, eye, view: View) -> str:
         f'aria-pressed="true">left eye</button><button type="button" class="btn small" '
         f'data-show="r" aria-pressed="false">right eye</button></span></div><div class="field-wrap '
         f'errs" id="errs" data-eye="l">'
-        f'{_dots_field(eye.dots, per_dot=per_dot, label=f"how far off the map is at each dot, drawn {_MISS_DRAWN} times larger")}'
-        f'</div><div class="key"><span class="ki"><svg viewBox="0 0 36 36" aria-hidden="true">'
-        f'<circle class="spot" cx="18" cy="18" r="5"/></svg>the dot</span><span class="ki"><svg '
-        f'viewBox="0 0 36 36" aria-hidden="true"><g class="miss l"><circle cx="18" cy="18" '
-        f'r="12"/></g></svg>how far off, drawn {_MISS_DRAWN} times larger</span><span class="ki"><svg viewBox="0 0 36 36" '
-        f'aria-hidden="true"><circle class="hollow" cx="18" cy="18" r="11"/></svg>set aside</span>'
-        f'</div>{_set_aside_said(eye)}</section><div class="stack"><div class="eyes2">'
+        f'{_dots_field(eye.dots, per_dot=per_dot, label=f"where the map puts the gaze, against each dot, drawn {_MISS_DRAWN} times longer")}'
+        f'</div><div class="key" id="errs-key" data-eye="l"><span class="ki"><svg viewBox="0 0 36 36" '
+        f'aria-hidden="true"><circle class="spot" cx="18" cy="18" r="5"/></svg>the dot</span>'
+        f'<span class="ki"><svg viewBox="0 0 36 36" aria-hidden="true"><g class="miss l"><path '
+        f'class="ray" d="M8 18H25"/><circle cx="27" cy="18" r="4"/></g><g class="miss r"><path '
+        f'class="casing" d="M8 18H25"/><path class="ray" d="M8 18H25"/><circle cx="27" cy="18" '
+        f'r="4"/></g></svg>toward where the map puts the gaze, drawn {_MISS_DRAWN} times longer'
+        f'</span><span class="ki"><svg viewBox="0 0 36 36" aria-hidden="true"><circle '
+        f'class="hollow" cx="18" cy="18" r="11"/></svg>set aside</span></div>{_set_aside_said(eye)}</section><div class="stack"><div class="eyes2">'
         f'{"".join(cards)}</div><section class="panel glass uses"><h2>As it stands, the tasks will '
         f'use</h2><div class="ans">{_used_mark(eye.used)}</div><p>Both eyes are still recorded.'
         f'</p></section><section class="panel glass"><div class="top"><h2>What now?</h2><span '
@@ -5420,10 +5444,13 @@ def _rerun_choice(eye, view: View) -> str:
 
 def _eye_summary(frame: Telemetry, eye, view: View) -> str:
     """**No block running**: each eye's map in force, and the dots run again from here."""
+    idle = _idle_why(frame)
     rerun = ("" if eye.rerun else
-             f'<button type="button" class="btn" data-cmd="eye" data-act="rerun"{_gate(view)} '
-             f'title="pauses the task and opens the calibration block">Rerun the dots (pauses)'
-             f'</button>')
+             f'<button type="button" class="btn" data-cmd="eye" data-act="rerun"'
+             f'{_gate(view, _rerun_off(frame))}'
+             + ("" if idle else ' title="pauses the task and opens the calibration block"')
+             + '>Rerun the dots (pauses)</button>'
+             + (f'<span class="sub why">{_e(idle)}</span>' if idle else ""))
     when = (f"calibrated {_wall_minute(eye.calibrated_at)}" if eye.calibrated_at is not None
             else "not calibrated this session")
     return (f'<div class="eyes2">{_eye_card(eye, "left", False)}{_eye_card(eye, "right", False)}'
@@ -5499,6 +5526,23 @@ def _eye_settings(frame: Telemetry | None, view: View) -> str:
             f'</div>{task_note}<div class="erows">{"".join(rows)}</div></section>')
 
 
+#: **Why the eye's controls are gray between runs** (the design's §8: "between runs they are gray
+#: and say why"): `taskd` refuses every `eye` command outside a run, as it says of a shift.
+EYE_IDLE_SAID = ("no run is in progress, and the map is shifted, its dots run again and automatic "
+                 "correction switched only in one")
+
+
+def _idle_why(frame: Telemetry) -> str:
+    """`EYE_IDLE_SAID` outside a run, `""` in one."""
+    return "" if frame.phase == "running" else EYE_IDLE_SAID
+
+
+def _rerun_off(frame: Telemetry) -> str:
+    """*Rerun the dots* gray with why: outside a run, or with a rerun already under way."""
+    why = _idle_why(frame) or ("a rerun is already under way" if frame.eye.rerun else "")
+    return f' disabled title="{_e(why)}"' if why else ""
+
+
 def _drift_strip(frame: Telemetry | None, view: View) -> str:
     """**The drift strip, above every tab** (the design's §8 and §10, the third screen), empty in a
     session without gaze: how far the gaze in use is off center, over how many central fixations,
@@ -5535,8 +5579,12 @@ def _drift_strip(frame: Telemetry | None, view: View) -> str:
     when = (f"calibrated {_wall_minute(eye.calibrated_at)}" if eye.calibrated_at is not None
             else "not calibrated this session")
     shift_off = f' disabled title="{_e(eye.shift_why)}"' if eye.shift_why else ""
-    why = f'<span class="sub why" id="shift-why">{_e(eye.shift_why)}</span>' if eye.shift_why else ""
-    rerun_off = (f' disabled title="{_e("a rerun is already under way")}"' if eye.rerun else "")
+    idle = _idle_why(frame)
+    # Between runs all three are gray and one sentence says why (the design's §8).
+    said = idle or eye.shift_why
+    why = f'<span class="sub why" id="shift-why">{_e(said)}</span>' if said else ""
+    rerun_off = _rerun_off(frame)
+    switch_off = f' disabled title="{_e(idle)}"' if idle else ""
     suggest = ('<span class="pill warn">a rerun is suggested</span>' if eye.rerun_suggested else "")
     auto = eye.automatic
     log_rows = []
@@ -5568,7 +5616,7 @@ def _drift_strip(frame: Telemetry | None, view: View) -> str:
         f'type="button" class="btn" id="eye-log-btn" aria-expanded="false" aria-controls="eye-log">'
         f'Show log</button>{suggest}</div><button type="button" class="switch" role="switch" '
         f'aria-checked="{"true" if auto else "false"}" data-cmd="eye" data-act="automatic" '
-        f'data-choice="{"off" if auto else "on"}"{_gate(view)}>Correct small drift automatically: '
+        f'data-choice="{"off" if auto else "on"}"{_gate(view, switch_off)}>Correct small drift automatically: '
         f'<span class="st8">{"on" if auto else "off"}</span></button></div></div><div class="elogp" '
         f'id="eye-log" hidden><div class="top"><h2>Correction log</h2><span class="sub">newest '
         f'first · saved with the session · the raw eye signal is never changed</span></div>{log}'
@@ -6359,7 +6407,7 @@ body.demo-full { overflow: hidden; }
 @media (max-width: 1100px) { .poorcols { grid-template-columns: minmax(0, 1fr); } }
 .field-wrap { border-radius: 6px; background: #030711; border: 1px solid var(--rule); overflow: hidden; }
 .field-wrap svg { display: block; width: 100%; height: auto; }
-.field-wrap text { font-family: var(--mono); font-size: 12px; fill: #8894A6; }
+.field-wrap text { font-family: var(--mono); font-size: 11px; fill: #FAF8F3; }
 .field-wrap .grid { stroke: #131F32; stroke-width: 1; fill: none; }
 .field-wrap .axis { stroke: #55606F; stroke-width: 1; fill: none; }
 .field-wrap .seg { fill: none; stroke: #55606F; stroke-width: 4; }
@@ -6373,21 +6421,28 @@ body.demo-full { overflow: hidden; }
 .field-wrap .target { fill: #FAF8F3; }
 .field-wrap .hollow { fill: none; stroke: #8894A6; stroke-width: 1.6; stroke-dasharray: 4 3; }
 .field-wrap .spot { fill: #030711; stroke: #FAF8F3; stroke-width: 1.6; }
-.field-wrap .miss circle { fill: none; stroke: #67B2EA; stroke-width: 2; }
+.field-wrap .miss .ray, .cal .key .miss .ray { fill: none; stroke-width: 2.5; stroke-linecap: round; }
+.field-wrap .miss .casing, .cal .key .miss .casing { fill: none; stroke: #FAF8F3; stroke-width: 5; stroke-linecap: round; }
+.field-wrap .miss.l .ray, .cal .key .miss.l .ray { stroke: #67B2EA; }
+.field-wrap .miss.l circle, .cal .key .miss.l circle { fill: #67B2EA; }
+.field-wrap .miss.r .ray, .cal .key .miss.r .ray { stroke: #452D81; }
+.field-wrap .miss.r circle, .cal .key .miss.r circle { fill: #452D81; stroke: #FAF8F3; stroke-width: 1.2; }
 .field-wrap .gz circle { stroke: #FAF8F3; stroke-width: 1.2; }
 .field-wrap .gz.l circle { fill: #67B2EA; } .field-wrap .gz.r circle { fill: #452D81; }
 .field-wrap .gz text { font-family: var(--cond); font-weight: 700; font-size: 11px; }
 .field-wrap .gz.l text { fill: #030711; } .field-wrap .gz.r text { fill: #FAF8F3; }
-.errs[data-eye="l"] .miss.r, .errs[data-eye="r"] .miss.l { display: none; }
-.key svg .seg { fill: none; stroke: var(--muted); stroke-width: 4; }
-.key svg .seg.held, .key svg .done { stroke: var(--accent); fill: none; }
-.key svg .done { fill: var(--accent); stroke: none; }
-.key svg .hollow { fill: none; stroke: var(--muted); stroke-width: 1.6; stroke-dasharray: 4 3; }
-.key svg .spot { fill: var(--surface); stroke: var(--ink); stroke-width: 1.6; }
-.key svg .miss circle { fill: none; stroke: var(--accent); stroke-width: 2; }
+.errs[data-eye="l"] .miss.r, .errs[data-eye="r"] .miss.l,
+#errs-key[data-eye="l"] .miss.r, #errs-key[data-eye="r"] .miss.l { display: none; }
+/* The key draws on a piece of the field, in the field's own colors, so it matches what it names. */
+.cal .key svg { background: #030711; border-radius: 4px; }
+.cal .key svg .seg { fill: none; stroke: #55606F; stroke-width: 4; }
+.cal .key svg .seg.held { stroke: #12A5A1; }
+.cal .key svg .done { fill: #12A5A1; stroke: none; }
+.cal .key svg .hollow { fill: none; stroke: #8894A6; stroke-width: 1.6; stroke-dasharray: 4 3; }
+.cal .key svg .spot { fill: #030711; stroke: #FAF8F3; stroke-width: 1.6; }
 .cal .key { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12.5px; color: var(--muted); align-items: center; }
 .cal .key .ki { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.cal .key svg { width: 18px; height: 18px; display: block; }
+.cal .key svg { width: 20px; height: 20px; display: block; flex: none; }
 .aside-dots { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
 .holdline { display: grid; grid-template-columns: auto minmax(60px, 1fr) auto; gap: 12px; align-items: center; font-size: 13.5px; }
 .holdline b { font-weight: 600; white-space: nowrap; }
@@ -6409,6 +6464,11 @@ body.demo-full { overflow: hidden; }
 .doneline > :first-child { color: var(--muted); }
 .eyes2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 .eyes2 .panel p { margin: 0; font-size: 13px; }
+.eyes2 .panel p .nw { white-space: nowrap; }
+/* An eye card's head stays one line: its pills stack at the right rather than drop below. */
+.eyecard .top { flex-wrap: nowrap; align-items: flex-start; }
+.eyecard .top .eyehead { flex: none; }
+.eyecard .top .pills { justify-content: flex-end; min-width: 0; }
 .uses { border-left: 4px solid var(--accent); }
 .uses .ans { display: flex; align-items: center; gap: 6px; font-size: 17px; font-weight: 600; flex-wrap: wrap; }
 .uses p { margin: 0; font-size: 13px; color: var(--muted); }
@@ -9127,8 +9187,9 @@ _PAGE_SCRIPT = """
       return;
     }
     if (id === "moments" && pressing()) { heldMoments = html; return; }
-    // The calibration's settings are never replaced under a person typing in them (Task 12).
-    if (id === "eye-settings" && el(id).contains(document.activeElement)) {
+    // The calibration's settings are never replaced under a person typing in them (Task 12): held
+    // while a text box of theirs has focus, never for a switch, which a click focuses in Chromium.
+    if (id === "eye-settings" && typingIn(el(id))) {
       heldEyeSettings = html;
       return;
     }
@@ -10131,10 +10192,16 @@ _PAGE_SCRIPT = """
   var eyeLogOpen = false;
   var eyeBlockSeen = false;
   var heldEyeSettings = null;
+  // Whether a text box inside `node` has focus: what a person types in is never written over.
+  function typingIn(node) {
+    var now = document.activeElement;
+    return Boolean(now && now.tagName === "INPUT" && node.contains(now));
+  }
   function restoreEye() {
     var errs = el("errs");
     if (errs) {
       errs.setAttribute("data-eye", eyeShown);
+      if (el("errs-key")) { el("errs-key").setAttribute("data-eye", eyeShown); }
       Array.prototype.forEach.call(document.querySelectorAll("#eye-tab [data-show]"), function (b) {
         b.setAttribute("aria-pressed", b.getAttribute("data-show") === eyeShown ? "true" : "false");
       });
@@ -10149,6 +10216,8 @@ _PAGE_SCRIPT = """
     var block = Boolean(document.querySelector("#eye-tab .cal[data-block]"));
     if (block && !eyeBlockSeen) { el("t-eye").checked = true; }
     eyeBlockSeen = block;
+    // A session without gaze hides the tab: never leave its blank panel open.
+    if (!el("eye-tab").firstElementChild && el("t-eye").checked) { el("t-runtime").checked = true; }
   }
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Enter" || !e.target.matches) { return; }
@@ -10160,7 +10229,7 @@ _PAGE_SCRIPT = """
   // A frame held while a setting is typed in is shown once the typing leaves the panel.
   el("eye-settings").addEventListener("focusout", function () {
     setTimeout(function () {
-      if (heldEyeSettings === null || el("eye-settings").contains(document.activeElement)) { return; }
+      if (heldEyeSettings === null || typingIn(el("eye-settings"))) { return; }
       el("eye-settings").innerHTML = heldEyeSettings;
       heldEyeSettings = null;
       applySignIn();

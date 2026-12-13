@@ -10799,8 +10799,9 @@ class Session:
                 f"second_{which}": None if fit.second is None else _finite_or_none(
                     fit.second.miss_deg),
                 f"per_dot_{which}": () if used is None else tuple(
-                    (float(dot[0]), float(dot[1]), float(miss)) for dot, miss in used.per_dot
-                    if math.isfinite(miss))})
+                    (float(dot[0]), float(dot[1]), float(miss), at[0], at[1])
+                    for (dot, miss), at in zip(used.per_dot, used.placed)
+                    if math.isfinite(miss) and math.isfinite(at[0]) and math.isfinite(at[1]))})
         return _link.EyeFrame(
             **{**frame, **scores, "awaiting": block.awaiting or (
                 "key" if block.ask is not None and block.ask.by_key else "")},

@@ -693,6 +693,81 @@ def test_a_setting_changed_in_a_block_holds_from_the_next_dot_and_is_recorded(tm
     assert lines[0]["params"]["target_size"] == 0.3
 
 
+def test_the_frame_carries_each_dots_miss_and_where_the_map_puts_the_gaze(tmp_path, monkeypatch):
+    """The console draws each dot's miss as an arrow toward where the map puts the gaze (the
+    block's Task 12; the PI, 2026-12-13): a block's frame carries, dot by dot for each eye, the dot,
+    its miss and that place, the miss the true angle between the two."""
+    seen = []
+
+    def hook(session, where):
+        if where == "drain" and session._block is not None:
+            eye = session.eye_frame
+            if eye.per_dot_left and eye.per_dot_right:
+                seen.append(eye)
+        return []
+
+    session = _session_of(tmp_path, monkeypatch, _eye(), _Desk(hook))
+    session.run()
+
+    assert seen
+    for row in seen[-1].per_dot_left + seen[-1].per_dot_right:
+        x, y, miss, gx, gy = row
+        assert miss == pytest.approx(separation_deg(gx, gy, x, y), abs=1e-9)
+    assert any((gx, gy) != (x, y) for x, y, _, gx, gy in seen[-1].per_dot_left)
+
+
+def test_a_switch_setting_is_turned_by_the_consoles_on_and_off(tmp_path, monkeypatch):
+    """The console sends a switch of the block's, *Early stop*, as `on` or `off` (the block's Task
+    12): `off` turns it off from the next dot, recorded with what it was and is now, and a word that
+    is neither is refused with a sentence and changes nothing."""
+    sent = []
+
+    def hook(session, where):
+        block = session._block
+        if where == "drain" and block is not None and not sent:
+            sent.append(block.chooser)
+            return [EyeCommand(by=JAKE, act="set", name="early", value="maybe"),
+                    EyeCommand(by=JAKE, act="set", name="early", value="off")]
+        return []
+
+    session = _session_of(tmp_path, monkeypatch, _eye(), _Desk(hook))
+    session.run()
+
+    assert session.stop_kind == "completed", session.stopped_because
+    settings = [row for row in _rows(tmp_path, EYE_MAPS) if row["row"] == "setting"]
+    assert [(row["name"], row["was"], row["now"]) for row in settings] == [("early", True, False)]
+    assert [why for name, _, why in session.refusals if name == "early"] == [
+        "early is true or false, not 'maybe', so it is refused and the block runs on"]
+    assert sent[0].settings.early is False and session._eye_settings.early is False
+
+
+def test_the_eye_return_delay_and_difference_average_reach_the_eye_rule(tmp_path, monkeypatch):
+    """The eye's return delay and its difference average became the block's settings (the block's
+    Task 12; §13 "Eye return delay / difference average"): changed from the console, the eyes of
+    the block's next dot are made by a rule that carries them, and so is the rule the tasks use."""
+    sent, rules = [], []
+
+    def hook(session, where):
+        block = session._block
+        if where != "drain" or block is None:
+            return []
+        if not sent:
+            sent.append(True)
+            return [EyeCommand(by=JAKE, act="set", name="return_after_s", value=0.12),
+                    EyeCommand(by=JAKE, act="set", name="difference_over_s", value=0.25)]
+        if session._eyes is not None:
+            rules.append(session._eyes.rule)
+        return []
+
+    session = _session_of(tmp_path, monkeypatch, _eye(), _Desk(hook))
+    session.run()
+
+    assert session.stop_kind == "completed", session.stopped_because
+    assert rules and (rules[-1].return_after_s, rules[-1].difference_over_s) == (0.12, 0.25)
+    used = session._eye_rule()
+    assert (used.return_after_s, used.difference_over_s) == (0.12, 0.25)
+
+
 # --- Warnings ----------------------------------------------------------------------------------
 
 

@@ -130,28 +130,33 @@ without it they are empty and not shown):
   calibrated and the map's version; *Shift the map now*, gray with drift's own reason written under
   it (fewer than three fixations, a block running, no map); *Rerun the dots (pauses)*; the
   automatic switch; and the correction log behind *Show log*, newest first, its last 12 rows.
+  Between runs, when `taskd` refuses every `eye` command, the shift, the rerun and the switch are
+  all gray, and one sentence under them says why (`web.EYE_IDLE_SAID`; the design's §8).
 - **The Eye calibration tab**, first among the tabs and opened by itself when a block begins
   (`web._eye_tab`). While the block runs: the 19 dots on a field in degrees, each a ring of its
-  good holds of the 5 it needs, done filled, the one up now larger, a dot out of the tracker's reach
+  good holds of the 5 it needs, counted for the eye with fewer, done filled, the one up now larger, a dot out of the tracker's reach
   or never held hollow and named, on the field and apart under it; the counts (*0 of 19 dots done ·
   0 of 95 holds*); each eye's live mark and the hold's bar (*held 0.4 of 0.6 s*); the calibration
   key's button, *Skip this dot* and *End now and use this map*; each eye's map, its word, whether
   the tasks use it (a fair eye is used), its miss at the start and now, and both kinds' scores as
   buttons that pick the kind; what ending now would have the tasks use; and the block's time,
-  rewards, fluid and holds by key. A poor result opens on its reasons, each eye's misses dot by dot
-  (drawn four times larger, one eye at a time), and the four choices, each with the eyes it would
+  rewards, fluid, holds by key, dots skipped and dots set aside. A poor result opens on its reasons,
+  each eye's misses dot by dot -- an arrow from each dot toward where the map puts the gaze there,
+  in the eye's own color, drawn four times longer, one eye at a time (the approved mock-up; the PI,
+  2026-12-13; `calibration.Score.placed`) -- and the four choices, each with the eyes it would
   have the tasks use. A rerun's end shows the old map and the new side by side. Outside a block,
   each eye's map and *Rerun the dots*.
 - **Its settings** (`web._eye_settings`), every row of the design's §13 by its name and its start,
   plus *Out of reach only past* and *Fewest fixations to shift*: the block's and drift's sent as an
-  `eye` command's `set` by Enter, the calibration task's own (hold, dot size and luminance, look
+  `eye` command's `set` by Enter, a switch as `on` or `off`, the calibration task's own (hold, dot size and luminance, look
   time, loss tolerance) and its reward as any task setting is, gray with why outside its run. The
   eye return delay and the difference average became console settings here
   (`calblock.Settings.return_after_s`, `difference_over_s`). A frame never replaces the panel
-  while a person types in it.
+  while a text box in it has focus; a switch, which Chromium focuses on a click, never holds it.
 
-**The A key** sends the calibration key (`by_hand`) while its button stands, once a press, never
-from a text box. **The live marks** come from `link.GazeNow`, a fourth shape on the telemetry
+**The A key** sends the calibration key (`by_hand`) while its button stands, from any tab, so the
+experimenter need not be on the Eye calibration tab to accept a hold; once a press, never from a
+text box. **The live marks** come from `link.GazeNow`, a fourth shape on the telemetry
 socket: sent from a trial's frames at most every 0.05 s, as a copy into a packet made once
 (`link.GazePacket`), never recorded; `wlx serve` keeps the newest only and sends it as its own
 event, `gaze`, so a page that falls behind skips to where the eyes are.

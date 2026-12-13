@@ -6792,6 +6792,50 @@ def test_the_shift_button_is_gray_with_its_reason_under_three_fixations():
     assert "disabled" not in button and 'id="shift-why"' not in strip
 
 
+def test_between_runs_the_rerun_and_the_switch_are_gray_and_say_why():
+    """The design's §8: "between runs they are gray and say why". `taskd` refuses every `eye`
+    command outside a run, so *Shift the map now*, *Rerun the dots* (on the strip and in the tab) and
+    the automatic switch are gray, each titled with the reason, and one sentence under them says it;
+    in a run the rerun and the switch can be pressed."""
+    from wl_xcon import web
+
+    said = web.EYE_IDLE_SAID
+    for phase in ("between_runs", "awaiting_return"):
+        parts = fragments(frame(phase=phase, eye=_eye_frame(
+            shift_why="no run is in progress, and a shift is made only in one")), view())
+        strip, tab = parts["drift"], parts["eye-tab"]
+        for found in (re.search(r'<button[^>]*data-act="rerun"[^>]*>', strip),
+                      re.search(r'<button[^>]*data-act="rerun"[^>]*>', tab),
+                      re.search(r'<button[^>]*data-act="automatic"[^>]*>', strip)):
+            assert " disabled" in found.group(0) and f'title="{said}"' in found.group(0), phase
+        assert f'<span class="sub why" id="shift-why">{said}</span>' in strip
+        assert f'<span class="sub why">{said}</span>' in tab
+    parts = fragments(frame(eye=_eye_frame()), view())
+    for found in (re.search(r'<button[^>]*data-act="rerun"[^>]*>', parts["drift"]),
+                  re.search(r'<button[^>]*data-act="rerun"[^>]*>', parts["eye-tab"]),
+                  re.search(r'<button[^>]*data-act="automatic"[^>]*>', parts["drift"])):
+        assert "disabled" not in found.group(0)
+    assert said not in parts["drift"] + parts["eye-tab"]
+
+
+def test_each_dot_counts_the_eye_with_fewer_good_holds_and_skipped_dots_are_counted():
+    """The design's §2 and §10: a dot's count on screen is that of the eye with fewer good holds,
+    up to what it needs; and *This block* says how many dots were skipped, apart from those set
+    aside."""
+    from wl_xcon.link import EyeDot
+
+    dots = (EyeDot(0.0, 0.0, 5, 5, 5, "done"), EyeDot(5.0, 0.0, 4, 2, 5, ""),
+            EyeDot(-5.0, 0.0, 1, 3, 5, ""), EyeDot(0.0, 5.0, 2, 0, 5, "skipped"),
+            EyeDot(0.0, -5.0, 0, 1, 5, "skipped"),
+            EyeDot(10.0, 10.0, 0, 0, 5, "out of the tracker's reach"))
+    tab = fragments(frame(eye=_eye_frame(dots=dots, current=(5.0, 0.0), set_aside=1)),
+                    view())["eye-tab"]
+    assert "1 of 6 dots done · 8 of 30 holds" in tab
+    assert "now · 2 of 5" in tab
+    assert re.search(r'<text class="count"[^>]*>1</text>', tab)
+    assert "<dt>skipped</dt><dd>2</dd><dt>set aside</dt><dd>1</dd>" in tab
+
+
 #: **The design's §13, row by row** (`docs/superpowers/specs/2026-12-12-eye-calibration-block-
 #: design.md`), as the page must name each and its start, written out here from the section and not
 #: read from `web.EYE_SETTING_ROWS`, so a row dropped there is a row missing here.
@@ -6799,7 +6843,7 @@ SECTION_13 = (
     ("Hold on a dot", "0.6 s"), ("Good holds per dot", "5"),
     ("Calibration reward", "half the correct-trial reward"),
     ("Dot size / luminance", "0.3° / 40 cd/m²"), ("Window / first dot's window", "4° / 8°"),
-    ("Time to look at the dot", "4 s"), ("Tracker-loss tolerance", "2 s"),
+    ("Time to look at the dot", "4 s"), ("Tracker-loss tolerance, this task", "2 s"),
     ("Reading taken from the last", "0.3 s"), ("Least valid share", "half"),
     ("Steadiness limit", "0.5°"), ("Plausible gaze", "25°"),
     ("Tries before out of reach / never held", "3 / 10"), ("Early stop", "on, 2, 0.1°"),
