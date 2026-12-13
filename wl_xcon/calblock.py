@@ -57,6 +57,17 @@ MODES = ("usual", "first", "rerun")
 #: The dots of a first-ever session's rough map, in the order asked: the center, then around it.
 ROUGH = ((0.0, 0.0), (7.0, 0.0), (0.0, 7.0), (-7.0, 0.0), (0.0, -7.0))
 
+#: **The largest raw reading any camera could give, on either axis, with no range declared**
+#: (XC-457's open corner, closed in the block's Task 8): a Purkinje vector is a difference of two
+#: places in one image, so it is never more pixels than a camera has a side, and none has a million.
+#: A tracker that declares its range (`SourceFacts.raw_range`) is held to that instead. Wrong only
+#: for a tracker whose raw units are that large.
+RAW_POSSIBLE = 1e6
+
+#: **The settings a block's own dot is shown with** (`places`): where the dot is and its window,
+#: which the block gives every trial, so a run of it asks no one to type them.
+PLACED = ("target_x", "target_y", "cal_window")
+
 
 @dataclass(frozen=True, slots=True)
 class Settings:
@@ -170,6 +181,9 @@ def judge(samples: Sequence[Sample], which: str, mapping: Mapping, facts: Source
     if not (math.isfinite(raw[0]) and math.isfinite(raw[1])):
         return refused("not plausible")
     gaze = mapping.degrees(which, raw)
+    if gaze is None and facts.raw_range is None and max(abs(raw[0]), abs(raw[1])) > RAW_POSSIBLE:
+        # No camera gives this, and with no map nothing else would refuse it (XC-457).
+        return refused("not plausible")
     if gaze is not None:
         if _apart((0.0, 0.0), gaze) > settings.plausible_deg + _EDGE_DEG:
             return refused("not plausible")
@@ -556,3 +570,89 @@ class Chooser:
         for dot in worst:
             self._ask_one_more(dot)
         return self._shuffled(worst)
+
+
+# ---------------------------------------------------------------------------
+# What a session asks of it
+# ---------------------------------------------------------------------------
+
+
+def is_block(task) -> bool:
+    """**Whether a run of `task` is an eye-calibration block** (the plan's Call 6): its default
+    structure waits on the calibration key (`task.ByHand`). Known by the guard, never by the task's
+    name, so a copy of the task under another name is one too. Between runs."""
+    from wl_xcon.task import ByHand
+
+    trial = task.structures[task.default]
+    return any(isinstance(edge.guard, ByHand) for state in trial.states for edge in state.go)
+
+
+def places(task) -> dict:
+    """**What a block gives each of its trials, so no one types it**: the dot straight ahead and the
+    task's own window, for each of `PLACED` the task declares, as the pre-flight's starting values.
+    The block sets each trial's own as it asks for the dot (`Chooser.next`)."""
+    declared = {param.name: param for param in task.params}
+    given = {"target_x": 0.0, "target_y": 0.0}
+    window = declared.get("cal_window")
+    if window is not None and window.start is not None:
+        given["cal_window"] = window.start
+    return {name: value for name, value in given.items() if name in declared}
+
+
+#: A frame's moment computed two ways differs by rounding; one this close to the window's start
+#: is outside it, so a ring of 240 Hz frames gives the same count however `at` was summed.
+_EDGE_S = 1e-9
+
+
+class HoldSamples:
+    """**The raw samples a block's trial was shown, its last ones kept for the hold's judging**
+    (`judge`): a gaze source wrapped for one trial, every sample it gives kept in a ring made
+    between trials, with the moment it was asked for, so a frame stores two references and makes
+    nothing. `last` reads the ring once the trial is over."""
+
+    def __init__(self, room: int) -> None:
+        if room < 1:
+            raise ValueError(f"a hold's ring keeps at least one sample, not {room}")
+        self._at = [0.0] * room
+        self._samples: list = [None] * room
+        self._next = 0
+        self._kept = 0
+        self._until = 0.0
+        self.source = None
+
+    def wrap(self, source) -> "HoldSamples":
+        """This ring, emptied, around `source` for a new trial."""
+        self.source = source
+        self._next = self._kept = 0
+        self._until = 0.0
+        return self
+
+    def poll(self, at: float):
+        """The source's sample for `at`, kept. **Every frame asks**, so the frame's moment is kept
+        whether a sample came or not, and `last` counts back from the trial's last frame."""
+        sample = self.source.poll(at)
+        self._until = at
+        if sample is not None:
+            slot = self._next
+            self._at[slot] = at
+            self._samples[slot] = sample
+            self._next = slot + 1 if slot + 1 < len(self._at) else 0
+            if self._kept < len(self._at):
+                self._kept += 1
+        return sample
+
+    def last(self, seconds: float) -> list:
+        """The samples asked for in the last `seconds` before the trial's last frame, that frame's
+        own included, oldest first."""
+        room = len(self._at)
+        until = self._until
+        kept = []
+        for back in range(self._kept, 0, -1):
+            slot = (self._next - back) % room
+            if until - seconds < self._at[slot] - _EDGE_S:
+                kept.append(self._samples[slot])
+        return kept
+
+    def __getattr__(self, name: str):
+        # Whatever else the world asks of its source (`simeye.Eye`'s own calls go to it directly).
+        return getattr(self.__dict__["source"], name)

@@ -934,6 +934,9 @@ _SHAPES = {
     "approve_assignment": frozenset({"animal", "acknowledged"}),
     # A person's acknowledgement of a kiosk's restart (the kiosk plan's Task 19).
     "acknowledge_restart": frozenset(),
+    # The eye-calibration block's say (its Task 8; `link.EyeCommand`): a dot skipped or repeated,
+    # the block ended, a map's kind picked, a poor result's choice, one of the block's settings.
+    "eye": frozenset({"act", "dot", "eye", "model", "choice", "name", "value"}),
 }
 #: **The kinds one change of an `apply_many` may be**, each by the fields its own command takes
 #: (`_SHAPES`), its `kind` among them, and never a `by` or a `cid`: the act's are the command's.
@@ -958,7 +961,9 @@ _WIRE_KINDS = _SERVICE_KINDS | {"clear", "drum", "training", "hand_back", "range
                                 "define_color", "shaping", "apply_many", "withdraw",
                                 # The kiosk page's (the kiosk plan's Task 18; XC-686).
                                 "enroll", "assert_animal", "end_assertion", "edit_assignment",
-                                "approve_assignment", "acknowledge_restart"}
+                                "approve_assignment", "acknowledge_restart",
+                                # The eye-calibration block's (its Task 8).
+                                "eye"}
 
 
 def _finite(value: int | float) -> bool:

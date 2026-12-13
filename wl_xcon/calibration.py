@@ -37,21 +37,17 @@ error and one that understates it. See
 
 from __future__ import annotations
 
-import dataclasses
 import math
 import statistics
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING, NoReturn
+from typing import NoReturn
 
 import numpy as np
 
 from wl_xcon.findings import Finding
 from wl_xcon.geometry import Geometry, separation_deg
-
-if TYPE_CHECKING:  # pragma: no cover - import cycle avoided at runtime
-    from wl_xcon.scheduler import Condition as SchedulerCondition
 
 #: What `raw_definition` must say in the file. Their reader refuses any other value
 #: rather than silently misapplying coefficients fit against a different feature --
@@ -486,7 +482,7 @@ def fit_eye(
     tested_eccentricity_deg: float | None = None,
 ) -> tuple[EyeMap | None, list[Finding]]:
     """One eye's map, or `None` and the reason: `fit_holds`, for a caller that has one reading a
-    target already (`Collector`, until the calibration block replaces it).
+    target already.
 
     **One unusable reading refuses the whole eye here** (the review of 498460d and d932cb3, its M3),
     where `fit_holds` leaves that hold out: an average of a target's fixations cannot say which of
@@ -864,147 +860,3 @@ class MappingLog:
         self._versions.append(mapping)
         self._log.append(Change(mapping.version, why, at))
         return mapping
-
-
-# ---------------------------------------------------------------------------
-# Gathering what the fit consumes
-# ---------------------------------------------------------------------------
-
-
-class Collector:
-    """Held fixations into the pairs `fit_eye` consumes, per eye.
-
-    **Only trials the task paid for.** `accept` is called for a target the
-    calibration trial scored `CORRECT`; a fixation the task would not reward is not
-    one to calibrate against, and letting a `FIXATION_BREAK` contribute its samples
-    would put the moment the animal looked away into the map.
-
-    **No validity rule is invented here.** `eye.parse` judges each eye of each
-    sample; this averages an eye's valid readings, and declines the target for an eye
-    that has too few of them. A lost eye's images are no numbers, and one averaged in
-    would take that eye's whole fit with it.
-    """
-
-    def __init__(self, minimum_samples: int = 1) -> None:
-        self._minimum = minimum_samples
-        self._raw: dict[str, dict[tuple[float, float], list[tuple[float, float]]]] = {
-            "left": {},
-            "right": {},
-        }
-
-    def accept(self, target: tuple[float, float], samples) -> bool:
-        """One target's worth of held gaze, each eye on its own. `False` if neither took it."""
-        samples = tuple(samples)
-        taken = False
-        for which in ("left", "right"):
-            eyes = [getattr(sample, which) for sample in samples]
-            readings = [eye.dpi() for eye in eyes if eye.valid]
-            if len(readings) < max(1, self._minimum):
-                continue
-            taken = True
-            mean = (
-                sum(r[0] for r in readings) / len(readings),
-                sum(r[1] for r in readings) / len(readings),
-            )
-            self._raw[which].setdefault(target, []).append(mean)
-        return taken
-
-    def fixations(self, which: str) -> tuple[Fixation, ...]:
-        """One pairing per target, averaged over however many times it was worked.
-
-        A target the scheduler presented twice contributes once, because `fit_eye`
-        weights by target and a repeated target would otherwise pull the fit toward
-        wherever the animal happened to be asked twice.
-        """
-        if which not in self._raw:
-            raise ValueError(f"{which!r} is not an eye; expected 'left' or 'right'")
-        out = []
-        for target, means in self._raw[which].items():
-            out.append(
-                Fixation(
-                    raw=(
-                        sum(m[0] for m in means) / len(means),
-                        sum(m[1] for m in means) / len(means),
-                    ),
-                    target=target,
-                )
-            )
-        return tuple(out)
-
-    def fit(
-        self, tested_eccentricity_deg: float | None = None
-    ) -> tuple[EyeMap | None, EyeMap | None, list[Finding]]:
-        """Both eyes, independently, with each eye's findings tagged by eye.
-
-        Independent because a session whose right eye tracked badly and whose left
-        tracked well is an ordinary outcome, and gating both on the worse one throws
-        away a usable map. Their reader takes the file that way for the same reason.
-        """
-        maps: list[EyeMap | None] = []
-        findings: list[Finding] = []
-        for which in ("left", "right"):
-            eye_map, eye_findings = fit_eye(
-                self.fixations(which), tested_eccentricity_deg=tested_eccentricity_deg
-            )
-            maps.append(eye_map)
-            # Tagged by eye, every other field kept (the engine B final review): rebuilt from
-            # three of them, a warning lost the kinds it is accepted in.
-            findings.extend(
-                dataclasses.replace(f, code=f"{f.code}:{which}") for f in eye_findings
-            )
-        return maps[0], maps[1], findings
-
-
-def conditions(
-    geometry: Geometry,
-    *,
-    window_deg: float,
-    hold_s: float,
-    acquisition_s: float,
-    luminance_cd_m2: float,
-    repeats: int = 1,
-    targets: tuple[tuple[float, float], ...] | None = None,
-    target_size_deg: float = 0.3,
-    lost_for_s: float = 2.0,
-) -> list["SchedulerCondition"]:
-    """The constellation as a scheduler block's conditions -- one per target.
-
-    Presenting the targets is then the ordinary business of a block: the
-    scheduler shuffles them, counts what each is owed, and an animal that refuses one
-    simply leaves that condition short. Nothing about calibration needs a bespoke
-    sequencer, which is the same finding as `tasks/calibration.py` being expressible
-    in the ordinary task vocabulary.
-
-    `luminance_cd_m2` is the target's luminance, cd/m² (`tasks/calibration.py`'s
-    `target_luminance`), and `acquisition_s` the time allowed to acquire it, s (its
-    `fix_acquisition`). `target_size_deg` is the dot's size, deg (its `target_size`), and
-    `lost_for_s` how long the tracker may lose the eye before the trial ends, s (its
-    `lost_for`, time for a person to press the calibration key); each defaults to its start in
-    the eye-calibration block's design §13 (0.3 deg, 2 s).
-
-    `repeats` is the target count per condition, not a number of fixations: more
-    presentations of the same target is how a block buys down fixation noise, and the
-    measurement puts the knee at about ten (`docs/measurements/dev-machine/`).
-    **`Collector` averages repeats of a target into one pairing**, because `fit_eye`
-    weights by target and a target worked twice would otherwise pull the fit.
-    """
-    from wl_xcon.scheduler import Condition as SchedulerCondition
-
-    chosen = constellation(geometry) if targets is None else targets
-    return [
-        SchedulerCondition(
-            name=f"target_{index:02d}",
-            values={
-                "target_x": x,
-                "target_y": y,
-                "cal_window": window_deg,
-                "cal_hold": hold_s,
-                "fix_acquisition": acquisition_s,
-                "target_luminance": luminance_cd_m2,
-                "target_size": target_size_deg,
-                "lost_for": lost_for_s,
-            },
-            target=repeats,
-        )
-        for index, (x, y) in enumerate(chosen)
-    ]

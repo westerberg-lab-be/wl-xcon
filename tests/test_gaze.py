@@ -20,8 +20,6 @@ import pytest
 from _builds import built_on, builds_of
 from _rig import DIRECT
 from wl_xcon.calibration import (
-    Collector,
-    conditions,
     EyeMap,
     Fixation,
     Mapping,
@@ -34,13 +32,11 @@ from wl_xcon.bounds import Bounds, Ceiling, Floor
 from wl_xcon.dio import Simulated as Card
 from wl_xcon.eye import Replay, Sample, Tracker, lost as lost_eye, parse
 from wl_xcon.eyes import EyeRule, Eyes
-from wl_xcon.findings import NOT_RECORDING, Finding
-from wl_xcon.gaze import Calibrating, Tracked
+from wl_xcon.gaze import Tracked
 from wl_xcon.geometry import Geometry
 from wl_xcon.photometry import SRGB
 from wl_xcon.saccade import HALF_WINDOW
 from wl_xcon.run import Recorded, run_trial
-from wl_xcon.scheduler import Block, Scheduler
 from wl_xcon.taskd import Session, SessionSpec
 from wl_xcon.welfare import Deployment, Simulated as Pump
 from wl_xcon.task import Outcome, SaccadeOnset, SaccadeTo
@@ -900,106 +896,27 @@ def test_without_eyes_the_stereoscope_is_as_it_was(gone):
 
 
 # ---------------------------------------------------------------------------
-# The collector, and the versioned map
+# The fit's inputs, and the versioned map
 # ---------------------------------------------------------------------------
-
-
-def test_the_collector_fits_both_eyes_from_held_fixations():
-    collector = Collector()
-    for x, y in _targets():
-        assert collector.accept((x, y), [parse(_payload(x, y), at=0.0)])
-
-    left, right, findings = collector.fit()
-    assert left is not None and right is not None
-    # `_raw_for` is linear, which both maps carry exactly: a tie, and the straight line's (the
-    # fit has chosen by the dots left out since 2026-12-12; it took the curved one wherever it could).
-    assert left.model is Model.AFFINE
-    assert findings == []
-    assert left.n_points == 13
 
 
 @pytest.mark.parametrize("raw", [1e200, 1e308])
 def test_a_held_reading_too_large_for_the_map_s_basis_is_a_blocking_finding(raw):
     """**Calibration's fit never raises on one huge reading** (the review of 498460d and d932cb3,
-    its M3): one held sample, among one target's two, whose left first Purkinje image reads
-    `raw` across, finite, so parse keeps it. The second-order basis squares the vector past a
-    float's range, and the fit raised `LinAlgError` with LAPACK's complaints on stderr. That eye
-    now has no map and a blocking finding that says why, and the other eye is fitted as ever."""
-    collector = Collector()
-    for k, (x, y) in enumerate(_targets()):
-        held = [parse(_payload(x, y), at=0.0), parse(_payload(x, y), at=0.0)]
-        if k == 4:
-            datagram = json.loads(_payload(x, y))
-            datagram["Left"]["CRs"][0]["X"] = raw
-            held[1] = parse(json.dumps(datagram), at=0.0)
-            assert held[1] is not None, "a finite reading is a sample"
-        assert collector.accept((x, y), held)
+    its M3): one target's reading `raw` across, finite. The second-order basis squares the vector
+    past a float's range, and the fit raised `LinAlgError` with LAPACK's complaints on stderr. The
+    eye now has no map and a blocking finding that says why. (`Collector`, which averaged a
+    target's samples first, went with the calibration block's Task 8: the block judges each hold,
+    `calblock.judge`, and its fit is `fit_holds`.)"""
+    fixations = [Fixation(_raw_for(x, y), (x, y)) for x, y in _targets()]
+    fixations[4] = Fixation((raw, fixations[4].raw[1]), fixations[4].target)
 
-    left, right, findings = collector.fit()
+    eye_map, findings = fit_eye(tuple(fixations))
 
-    assert left is None and right is not None
+    assert eye_map is None
     assert [(f.code, f.blocking) for f in findings if f.code.startswith("unusable-reading")] \
-        == [("unusable-reading:left", True)]
-
-
-def test_the_collector_tags_each_finding_by_eye_and_keeps_every_other_field(monkeypatch):
-    """The engine B final review: the tag rebuilt each finding from its code, detail and
-    blocking, so a warning came out accepted in no session kind."""
-    said = "a warning fit_eye gives"
-    warned = Finding("a-stand-in", said, blocking=False, accepted_in=NOT_RECORDING)
-    monkeypatch.setattr("wl_xcon.calibration.fit_eye", lambda fixations, **_: (None, [warned]))
-
-    _, _, findings = Collector().fit()
-
-    assert findings == [
-        Finding("a-stand-in:left", said, blocking=False, accepted_in=NOT_RECORDING),
-        Finding("a-stand-in:right", said, blocking=False, accepted_in=NOT_RECORDING),
-    ]
-
-
-def test_the_collector_takes_each_eyes_valid_readings_alone():
-    """A lost eye's images are no numbers (`eye.lost`): averaged in, one sample of a hold would take
-    that eye's whole fit. The other eye's readings are all kept, an eye with too few is declined
-    alone, and a target neither eye has is declined."""
-    collector = Collector(minimum_samples=2)
-    held = [parse(_eyes(2.0, 2.0), at=0.0), parse(_eyes(2.0, 2.0), at=0.0),
-            parse(_eyes(5.0, 2.0, lost="Left"), at=0.0)]
-
-    assert collector.accept((2.0, 2.0), held)
-    assert collector.fixations("left")[0].raw == pytest.approx(_raw_for(2.0, 2.0))
-    assert collector.fixations("right")[0].raw == pytest.approx(_raw_for(3.0, 2.0))
-
-    assert collector.accept((4.0, 0.0), [parse(_eyes(4.0, 0.0, lost="Right"), at=0.0)] * 2)
-    assert len(collector.fixations("left")) == 2 and len(collector.fixations("right")) == 1
-    assert not collector.accept((6.0, 0.0), [parse(_eyes(6.0, 0.0, lost="Left Right"), at=0.0)] * 3)
-    assert not Collector(0).accept((6.0, 0.0), [])
-
-
-def test_a_target_worked_twice_still_counts_once():
-    """`fit_eye` weights by target, so a target the scheduler happened to present
-    twice would otherwise pull the fit toward wherever the animal was asked twice."""
-    collector = Collector()
-    for x, y in _targets():
-        collector.accept((x, y), [parse(_payload(x, y), at=0.0)])
-    collector.accept(_targets()[0], [parse(_payload(*_targets()[0]), at=0.0)])
-
-    assert len(collector.fixations("left")) == 13
-
-
-def test_a_target_with_too_few_samples_is_declined():
-    collector = Collector(minimum_samples=3)
-    assert not collector.accept((0.0, 0.0), [parse(_payload(0.0, 0.0), at=0.0)])
-    assert collector.fixations("left") == ()
-
-
-def test_the_collector_averages_the_samples_it_is_given():
-    collector = Collector()
-    collector.accept(
-        (2.0, 2.0),
-        [parse(_payload(1.0, 1.0), at=0.0), parse(_payload(3.0, 3.0), at=0.0)],
-    )
-    (fixation,) = collector.fixations("left")
-    assert fixation.raw == pytest.approx(_raw_for(2.0, 2.0))
+        == [("unusable-reading", True)]
+    assert fit_eye(tuple(Fixation(_raw_for(x, y), (x, y)) for x, y in _targets()))[0] is not None
 
 
 def test_the_map_is_versioned_and_every_change_is_logged():
@@ -1097,87 +1014,8 @@ def test_the_offset_is_folded_into_the_file_because_their_schema_has_no_room():
 
 
 # ---------------------------------------------------------------------------
-# A whole calibration block, from scheduled targets to an installed map
+# Sessions on a gaze world (the calibration block's own: `tests/test_calibration_session.py`)
 # ---------------------------------------------------------------------------
-
-
-def test_a_whole_calibration_block_produces_an_installed_map():
-    """Every piece of P6 at once: the scheduler walks the constellation, the task
-    scores each target from replayed gaze, the collector averages what was held, the
-    fit runs, and the result is installed as a new mapping version.
-
-    This is the shape the `taskd` driver has to take, written as a test because
-    `taskd` is still a spine and wiring a calibration block into a real session is
-    P4b's. Until then this is what says the pieces compose -- each was tested alone,
-    and alone none of them proves an animal's gaze becomes a map.
-    """
-    frame_period = 0.008
-    block = Block(
-        name="calibration",
-        conditions=conditions(
-            GEOMETRY, window_deg=3.0, hold_s=0.1, acquisition_s=1.0,
-            luminance_cd_m2=40.0, repeats=2
-        ),
-    )
-    scheduler = Scheduler(blocks=[block], seed=11)
-    collector = Collector()
-    log = MappingLog(_targets())
-
-    # Version 0 maps nothing, so the block cannot be scored through the map it is
-    # about to produce. A calibration window is sized for that: wide enough to admit
-    # gaze that is wrong by the amount calibration is about to correct.
-    bootstrap = _fitted_mapping()
-
-    trials = 0
-    while not scheduler.finished and trials < 200:
-        condition = scheduler.next_trial()
-        trials += 1
-        target = (condition.values["target_x"], condition.values["target_y"])
-        world = Tracked(
-            Tracker(),
-            bootstrap,
-            calibration,
-            frame_period,
-            condition.values,
-            source=Replay(payloads=[(0.0, _payload(*target, frame=n)) for n in range(400)]),
-        )
-        result = run_trial(calibration, world, frame_period, values=condition.values,
-                           effects=Recorded())
-        scheduler.record(condition.name, result.outcome)
-
-        # Only trials the task paid for contribute. A fixation the task would not
-        # reward is not one to calibrate against.
-        if result.outcome is Outcome.CORRECT:
-            collector.accept(target, [parse(_payload(*target), at=0.0)])
-
-    assert scheduler.finished
-    assert trials == 26, "thirteen targets, twice each"
-
-    left, right, findings = collector.fit(tested_eccentricity_deg=16.0)
-    assert left is not None and right is not None
-    assert [f for f in findings if f.blocking] == []
-    assert left.model is Model.AFFINE, "a linear signal, which both maps carry: the tie's"
-    assert left.n_points == 13, "a target worked twice contributes one pairing"
-
-    installed = log.install(at=42.0, targets=_targets(), left=left, right=right,
-                            why="calibration block")
-    assert installed.version == 1
-    assert log.changes[0].why == "calibration block"
-
-    # And the installed map is the one a later trial would be scored through.
-    scored = Tracked(_tracker_at(6.0, -4.0), log.current, calibration, frame_period)
-    assert scored.mapping_version == 1
-    assert scored.gaze("left", 0) == pytest.approx((6.0, -4.0), abs=1e-6)
-
-
-# ---------------------------------------------------------------------------
-# A whole session, not a composition test
-# ---------------------------------------------------------------------------
-#
-# The test above composes every piece by hand and its docstring says it is "the
-# shape the `taskd` driver has to take". That was true and it is not a driver: a
-# session never ran a calibration block, and nothing wrote the map at close, so the
-# artifact `wl-preproc` reads existed only as bytes a test could produce.
 
 
 def _calibration_bounds() -> Bounds:
@@ -1219,172 +1057,6 @@ def _marked(session: Session) -> Session:
     session.left_cage(at=session.wall_now())
     session.head_fixed(at=session.wall_now())
     return session
-
-
-def _calibration_session(tmp_path, repeats: int = 2):
-    frame_period = 0.008
-    block = Block(
-        name="calibration",
-        conditions=conditions(
-            GEOMETRY, window_deg=3.0, hold_s=0.1, acquisition_s=1.0,
-            luminance_cd_m2=40.0, repeats=repeats
-        ),
-    )
-    driver = Calibrating(
-        bootstrap=_fitted_mapping(),
-        log=MappingLog(_targets()),
-        frame_period=frame_period,
-        replay=lambda target: [
-            (0.0, _payload(*target, frame=n)) for n in range(400)
-        ],
-    )
-    spec = SessionSpec(
-        task="tasks/calibration.py",
-        allocation="tasks/allocation.py",
-        root=tmp_path,
-        session_id="2027-01-14_01",
-        subject="testmonk",
-        trials=0,
-        frame_period=frame_period,
-        seed=11,
-        values={"cal_window": 3.0, "fix_acquisition": 1.0, "cal_hold": 0.1},
-        bounds=_calibration_bounds(),
-        already_delivered_today=0.0,
-        deployment=Deployment.RIG_FIXED,
-        geometry=DIRECT,
-        session_kind="training",
-        calibration=SRGB,
-        blocks=[block],
-    )
-    session = Session(
-        spec,
-        card=Card(),
-        pump=Pump(),
-        world=driver.world,
-        observe=driver.observe,
-    )
-    return _marked(session), driver
-
-
-def test_a_session_runs_the_calibration_block_and_installs_the_map(tmp_path):
-    """The exit condition P6 left open. A session -- with its ceilings, its record
-    and its event stream -- walks the constellation and ends with a map installed."""
-    session, driver = _calibration_session(tmp_path)
-
-    session.run()
-    mapping, findings = driver.install(at=42.0, tested_eccentricity_deg=16.0)
-
-    assert session.stopped_because == "every block is finished"
-    assert [f for f in findings if f.blocking] == []
-    assert mapping.version == 1
-    assert mapping.left is not None and mapping.left.n_points == 13
-
-
-@_contract
-def test_a_calibration_session_writes_the_file_wl_preprocs_reader_accepts(tmp_path):
-    """`GazeCalibration.to_yaml` already produced the right bytes; nothing put them
-    on disk under a session. Round-tripped through their real reader below, because a
-    file we believe is readable is not the claim worth making."""
-    session, driver = _calibration_session(tmp_path)
-    session.run()
-    driver.install(at=42.0, tested_eccentricity_deg=16.0)
-
-    written = driver.write(session.directory)
-
-    assert written == tmp_path / "2027-01-14_01" / "xcon" / "eye_calibration.yaml"
-    assert _read_their_map(written) is not None
-
-
-def test_only_trials_the_task_paid_for_reach_the_fit(tmp_path):
-    """A fixation the task would not reward is not one to calibrate against, and the
-    session is now what enforces that rather than a test doing it by hand."""
-    session, driver = _calibration_session(tmp_path)
-
-    census = session.run()
-
-    assert driver.collected == census.outcomes[Outcome.CORRECT]
-    assert driver.collected > 0
-
-
-def test_a_calibration_session_is_paid_and_counted_like_any_other(tmp_path):
-    """Calibration is a block, not an exception. The animal works and is paid, and
-    the day's total counts it -- so calibration work counts toward the day's floor
-    rather than being unpaid setup."""
-    session, _ = _calibration_session(tmp_path)
-
-    census = session.run()
-
-    assert session.welfare.deliveries == census.outcomes[Outcome.CORRECT]
-    assert session.welfare.total_today() > 0.0
-
-
-def test_the_fit_uses_the_hold_and_not_the_whole_trial(tmp_path):
-    """A calibration trial *begins* with the animal looking somewhere else -- that is
-    what `Entered("cal")` waits for. Averaging every sample the trial saw would drag
-    each target toward wherever gaze happened to start, by an amount that depends on
-    how long acquisition took, and the resulting map would be wrong in a way no
-    conditioning or extent check can see."""
-    frame_period = 0.008
-    hold_s = 0.1
-
-    def replay(target):
-        """Fifty frames looking 8.5 deg off this target, then at it.
-
-        Relative to the target rather than at a fixed point, because a fixed one
-        lands inside *some* target's 3 deg window and that trial's hold would then
-        be satisfied by gaze that never moved -- which would make this test pass for
-        a reason that has nothing to do with the slice under test.
-        """
-        away = (target[0] + 6.0, target[1] + 6.0)
-        payloads = [(0.0, _payload(*away, frame=n)) for n in range(50)]
-        payloads += [(0.0, _payload(*target, frame=n)) for n in range(50, 400)]
-        return payloads
-
-    driver = Calibrating(
-        bootstrap=_fitted_mapping(),
-        log=MappingLog(_targets()),
-        frame_period=frame_period,
-        replay=replay,
-    )
-    spec = SessionSpec(
-        task="tasks/calibration.py",
-        allocation="tasks/allocation.py",
-        root=tmp_path,
-        session_id="2027-01-14_01",
-        subject="testmonk",
-        trials=0,
-        frame_period=frame_period,
-        seed=11,
-        values={"cal_window": 3.0, "fix_acquisition": 1.0, "cal_hold": hold_s},
-        bounds=_calibration_bounds(),
-        already_delivered_today=0.0,
-        deployment=Deployment.RIG_FIXED,
-        geometry=DIRECT,
-        session_kind="training",
-        calibration=SRGB,
-        blocks=[
-            Block(
-                name="calibration",
-                conditions=conditions(
-                    GEOMETRY, window_deg=3.0, hold_s=hold_s, acquisition_s=1.0,
-                    luminance_cd_m2=40.0, repeats=1
-                ),
-            )
-        ],
-    )
-    session = _marked(
-        Session(spec, card=Card(), pump=Pump(), world=driver.world,
-                observe=driver.observe)
-    )
-
-    session.run()
-    mapping, findings = driver.install(at=1.0, tested_eccentricity_deg=16.0)
-
-    assert [f for f in findings if f.blocking] == []
-    # The camera is affine, so a map fit from the held samples alone recovers gaze
-    # exactly. Samples from before acquisition would show up here as error.
-    world = Tracked(_tracker_at(6.0, -4.0), mapping, calibration, frame_period)
-    assert world.gaze("left", 0) == pytest.approx((6.0, -4.0), abs=1e-6)
 
 
 def test_a_window_whose_center_is_a_polar_position_holds_gaze_by_true_visual_angle():

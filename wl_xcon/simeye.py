@@ -99,6 +99,7 @@ from dataclasses import dataclass
 from wl_xcon.calibration import EyeMap, Mapping, Model
 from wl_xcon.eye import WHY, EyeReading, Sample, Tracker, lost, parse
 from wl_xcon.geometry import separation_deg
+from wl_xcon.eyes import Eyes
 from wl_xcon.gaze import Tracked
 from wl_xcon.task import (
     RIGHT,
@@ -374,13 +375,20 @@ class Eye:
 
     # --- Between trials ---------------------------------------------------------------------
 
-    def world(self, trial: Trial, values: "dict | None", frame_period: float) -> "Seeing":
+    def world(self, trial: Trial, values: "dict | None", frame_period: float, *,
+              mapping: "Mapping | None" = None, eyes: "Eyes | None" = None) -> "Seeing":
         """**A trial's world**: `gaze.Tracked`, its gaze this eye's (`Seeing`), the eye readied for
         the trial first (`new_trial`). The shape `taskd.Session.world` takes, given the frame
-        period, as `gaze.Calibrating.world` gives one (`simulate.agent`)."""
+        period (`simulate.agent`).
+
+        **`mapping` is the session's map in force** (the eye-calibration block's Task 8), and
+        `eyes` the session's choice of eyes (`eyes.Eyes`), each handed to `gaze.Tracked`. Without a
+        map the world reads through `MAPPING`, the identity, which is this eye's map only without
+        `realism`: with its optics on, the readings mean nothing in degrees until a map fitted to
+        them is given, which a session does (`simulate.agent`)."""
         values = values or {}
         self.new_trial(trial, values, frame_period)
-        return Seeing(self, trial, frame_period, values)
+        return Seeing(self, trial, frame_period, values, mapping=mapping, eyes=eyes)
 
     def new_trial(self, trial: "Trial | None", values: dict, frame_period: float) -> None:
         """Ready for a trial: what each state asks (`_read`), where each window is in every way
@@ -968,8 +976,10 @@ class Seeing(Tracked):
     each state's first frame before `Tracked` is, so its sample for a frame answers that frame."""
 
     def __init__(self, eye: Eye, trial: Trial, frame_period: float,
-                 values: "dict | None" = None) -> None:
-        Tracked.__init__(self, Tracker(), MAPPING, trial, frame_period, values, source=eye)
+                 values: "dict | None" = None, *, mapping: "Mapping | None" = None,
+                 eyes: "Eyes | None" = None) -> None:
+        Tracked.__init__(self, Tracker(), MAPPING if mapping is None else mapping, trial,
+                         frame_period, values, source=eye, eyes=eyes)
         self.eye = eye
 
     def began(self, state: str, frame: int) -> None:

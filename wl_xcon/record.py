@@ -205,6 +205,16 @@ DOSE_KINDS = ("charged", "attributed")
 
 #: A session's trial lines (and a kiosk lane's gap rows), the file `SessionRecord.trial` writes.
 TRIALS = "trials.jsonl"
+#: **A session's eye maps, one row each change** (`SessionRecord.eye_map`; `eyemaps.EyeMaps`, whose
+#: `EYE_MAPS` this is: that module reads the record, so the record cannot import it). Only a session
+#: with gaze writes it.
+EYE_MAPS = "eye_maps.jsonl"
+#: **Which eyes gave the one position, as each changed** (`SessionRecord.eyes_used`; the
+#: eye-calibration block's design §6, `eyes.Eyes`): written as each trial ends, never in one.
+EYES_USED = "eyes_used.jsonl"
+#: **The map in force, in wl-xpreproc's form** (`calibration.GazeCalibration.to_yaml`), rewritten
+#: whole as each map is put in force (`SessionRecord.eye_calibration`); none while no eye is usable.
+EYE_CALIBRATION = "eye_calibration.yaml"
 #: What is fixed for the session, written whole (`SessionRecord.configure`).
 CONFIG = "config.json"
 #: The change log (`SessionRecord.change`).
@@ -970,6 +980,7 @@ class SessionRecord:
         identity_source: "str | None" = _NO_LANE,  # type: ignore[assignment]
         asserted_by: "dict | None" = _NO_LANE,  # type: ignore[assignment]
         lab_day: "str | None" = _NO_LANE,  # type: ignore[assignment]
+        mapping_version: "int | None" = None,
     ) -> list[dict]:
         """One trial's record, flushed before returning.
 
@@ -1061,6 +1072,10 @@ class SessionRecord:
         2026-11-28). **Returns the line's `stimuli`**, so the session can say on the changes
         feed that one could not be resolved (`taskd`, once a run).
 
+        **And the eye map it was scored through** (`mapping_version`; the eye-calibration block's
+        design §12): the version in force as it started, `0` where a session with gaze had none in
+        force, and null in a session without gaze, on every line.
+
         **The line has two readers**: wl-preproc, from the file, and wl-xonline, the live-analysis
         PC, which reads the same string from the trial stream (`trialstream`; `last_line` holds it).
         A change that renames or removes a key is told to both (wl-xonline's plan, Call 1).
@@ -1113,6 +1128,7 @@ class SessionRecord:
                 # realized". The start row's `color_sets[name].realized` keeps its name.
                 "color_realized": color_realized,
                 "stimuli": stimuli,
+                "mapping_version": mapping_version,
                 **(lane if given else {}),
             },
             sort_keys=True,
@@ -1121,6 +1137,26 @@ class SessionRecord:
         self._row(TRIALS, line)
         self.last_line = line
         return stimuli
+
+    def eye_map(self, row: dict) -> None:
+        """**One row of `EYE_MAPS`** (`eyemaps.EyeMaps`, which made it), flushed before returning,
+        on a line of its own. Between trials."""
+        self._row(EYE_MAPS, json.dumps(row, sort_keys=True, allow_nan=False))
+
+    def eyes_used(self, row: dict) -> None:
+        """**One row of `EYES_USED`**: a trial's `trial_number`, the `frame` and instant (`at`,
+        `at_from`) the eyes changed on, which `eyes` (`"both"`, `"left"`, `"right"` or `"none"`),
+        `why`, and `incomplete_from` where the trial's changes were cut short. Between trials."""
+        self._row(EYES_USED, json.dumps(row, sort_keys=True, allow_nan=False))
+
+    def eye_calibration(self, text: "str | None") -> None:
+        """**`EYE_CALIBRATION` rewritten whole** through a temporary name (`_replace`), or taken away
+        where `text` is `None`: no eye is usable, and a file would say one was. Between trials."""
+        path = self.directory / EYE_CALIBRATION
+        if text is None:
+            path.unlink(missing_ok=True)
+        else:
+            _replace(path, text)
 
     def trial_start(self, position: Position, *, run: int, task: str,
                     started: tuple[float, str] | None = None) -> None:
@@ -1449,6 +1485,11 @@ class SessionRecord:
         if name == CONFIG:
             with _opened(path, "w") as handle:
                 handle.write(line)
+            return
+        if name == EYE_MAPS or name == EYES_USED:
+            # A last row a process died writing is ended first, as below (`_appending`).
+            with _appending(path) as handle:
+                handle.write(line + "\n")
             return
         if name == ACCEPTED_WARNINGS:
             # A last row a process died writing -- half a line, which a resume leaves out (XC-352's

@@ -236,7 +236,14 @@ def test_run_behaves_as_before():
             return [rounded(v) for v in value]
         return value
 
+    #: Keys every line has gained since the fixture, each null in these sessions, which have no
+    #: gaze: `mapping_version` (the eye-calibration block's Task 8).
+    since = ("mapping_version",)
+
     def aside(lines: list[dict]) -> list[dict]:
+        for line in lines:
+            for key in since:
+                assert line.pop(key, None) is None, key
         return [rounded({k: v for k, v in line.items() if k not in _unchanged.WALL_FIELDS})
                 for line in lines]
 

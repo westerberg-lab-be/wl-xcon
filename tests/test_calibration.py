@@ -947,34 +947,19 @@ def test_they_decline_a_file_claiming_a_different_raw_feature(tmp_path):
     assert read_xcon_map(path) is None
 
 
-def test_the_constellation_becomes_one_scheduler_condition_per_target():
-    """Presenting the targets is ordinary block business -- no bespoke sequencer --
-    so this asserts the translation rather than the sequencing."""
-    from wl_xcon.calibration import conditions
+def test_a_block_gives_every_setting_its_task_declares_a_value():
+    """A missing value is a task the runner cannot resolve. `conditions`, which made the
+    constellation a scheduler block's conditions, went with the calibration block's Task 8: the
+    block's own chooser asks each dot (`calblock.Chooser`), and the run starts from the task's
+    starts and the places the block gives (`calblock.places`), the dot straight ahead. Asserted
+    against the task's own declarations, so a setting added to the task with no start fails here."""
+    from tasks.calibration import TASK as calibration_task
+    from wl_xcon import calblock
 
-    built = conditions(GEOMETRY, window_deg=3.0, hold_s=0.15, acquisition_s=2.0,
-                       luminance_cd_m2=40.0, repeats=4)
-    targets = constellation(GEOMETRY)
+    starts = {param.name: param.start for param in calibration_task.params
+              if param.start is not None}
+    places = calblock.places(calibration_task)
 
-    assert len(built) == len(targets) == 13
-    assert len({c.name for c in built}) == 13, "conditions are counted by name"
-    assert [c.target for c in built] == [4] * 13
-    assert [(c.values["target_x"], c.values["target_y"]) for c in built] == list(targets)
-    for condition in built:
-        assert condition.values["cal_window"] == 3.0
-        assert condition.values["cal_hold"] == 0.15
-        assert condition.values["fix_acquisition"] == 2.0
-
-
-def test_every_condition_supplies_every_parameter_the_task_declares():
-    """A missing value is a task the runner cannot resolve, and the runner resolves
-    lazily -- so the gap would surface as a trial that behaves oddly rather than one
-    that refuses. Asserted against the task's own declarations so adding a parameter
-    to the task without adding it here fails here."""
-    from tasks.calibration import calibration as calibration_task
-    from wl_xcon.calibration import conditions
-
-    declared = {param.name for param in calibration_task.params}
-    for condition in conditions(GEOMETRY, window_deg=3.0, hold_s=0.15, acquisition_s=2.0,
-                                luminance_cd_m2=40.0):
-        assert declared == set(condition.values), f"{condition.name} does not match"
+    assert places == {"target_x": 0.0, "target_y": 0.0, "cal_window": 4.0}
+    assert {param.name for param in calibration_task.params} == set({**starts, **places})
+    assert calblock.is_block(calibration_task)

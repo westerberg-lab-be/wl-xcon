@@ -63,6 +63,9 @@ WALL = datetime.fromisoformat("2027-01-14T12:00:00-05:00").timestamp()
 LEFT_OUT: dict[str, frozenset | None] = {
     "runs.jsonl": frozenset({"preflight"}),
     "warnings.jsonl": None,
+    # Every line's eye map since the eye-calibration block's Task 8, null in these sessions, which
+    # have no gaze to map.
+    "trials.jsonl": frozenset({"mapping_version"}),
 }
 
 

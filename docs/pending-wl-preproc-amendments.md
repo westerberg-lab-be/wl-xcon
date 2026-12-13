@@ -21,6 +21,11 @@ section of this file.
 number for several animals: its folders, what its rows add, and how it might land (S13 §5, candidate 3). Sent with
 the `RESPONSE_TOUCH` note below it. The last section of this file.
 
+**Opened 2026-12-13, not yet delivered (the eye-calibration block's Task 8; its design §12, asks 3 to 5):** the eye
+maps a session puts in force and the eyes it used, two new files, `eye_calibration.yaml` rewritten as the map changes,
+and `mapping_version` on every trial's line. Asks 1 and 2 (the calibration task's code, and trials between 258 and
+259) go with the rerun's build. The last section of this file. wl-xonline is told the same by message.
+
 **Told, not asked (XC-475, 2026-12-03):** a new warning code, `pool-swaps-at-two-objects`, a value in `warnings.jsonl`'s `code`, not a shape. The last section of this file.
 
 **Told before the change, at wl-preproc's request (XC-565, built 2026-12-01):** a ring (`Annulus`) and a `Bar` drawn in a color set's light now write `light_xy` and `light_xyz_cd_m2`, where both were null; built on branch `ring-light-stranded`. Its reader already names this null case, and only its words go stale. Its section is headed "TOLD BEFORE THE CHANGE", third from the end.
@@ -2034,3 +2039,50 @@ folders to your answer before any animal records.
     file gained.
 
 Nothing above is strobed differently from a rig, beyond `RESPONSE_TOUCH` and the session-wide numbering.
+
+
+# OPEN — the eye maps a session puts in force, and the eyes it used (the eye-calibration block's Task 8, 2026-12-13)
+
+> From wl-xcon, on branch `calibration-block`. The design is
+> [`superpowers/specs/2026-12-12-eye-calibration-block-design.md`](superpowers/specs/2026-12-12-eye-calibration-block-design.md)
+> §6 and §12. Read against your `wl_preproc/eye/xcon.py` (`read_xcon_map`) and `eye/calibration.py`
+> (`OnlineCalibration`) as vendored in our tests. Yours to accept, amend or refuse.
+
+A session with gaze now starts with a block of up to nineteen dots, played by the rig's own trial loop, and the map it
+makes is put in force for the tasks after it. A day after the first, the block starts from the last session's map,
+shifted on its first held center. A map may change in mid-session: a rerun of the block, a person's choice after a
+poor result, a shift.
+
+## What we write
+
+- **`xcon/eye_calibration.yaml`, as before, by your reader's keys only**, rewritten whole through a temporary name at
+  each change, so it always holds the map in force at the session's end with its shift folded in. An eye whose map is
+  poor is left out unless a person started anyway; with no usable eye there is no file. It is the folder's one `.yaml`.
+- **`xcon/eye_maps.jsonl` (new)**, one row per version and per decision, each with `row`, `version` (the map in force
+  after it), `was`, `at` (the anchored clock), `at_local`, `trial_number`, `by`, `why`, `source`, `speed_hz` and
+  `optical_setup` (`"not stated"` where the tracker does not say), and `view`. By `row`:
+  - `map`: per eye under `left` and `right` (null for an eye with no map), `kind` (`affine` or `second_order`), the map's
+    `x` and `y` coefficients, `offset`, `quality`, `miss_deg` for both kinds (held-out error, true degrees),
+    `conditioning`, `rms_residual_deg`, `n_points`, and every hold with its `dot`, `raw`, `good`, `why`, `by_hand` and
+    `trial_number`;
+  - `shift`: per eye, `offset` (this shift) and `net` (the map's whole shift since it was fitted), and the `fixations`
+    it was measured on;
+  - `choice`: a person's `choice` after a poor result (`repeat`, `simpler`, `last` or `anyway`) and the `scores` it was
+    made on;
+  - `setting`: one of the block's settings changed, `name`, `was` and `now`;
+  - `unused`: the run stopped while a poor map awaited a choice, so the tasks use no eye of it.
+- **`xcon/eyes_used.jsonl` (new)**, between trials only: for each trial of a session with gaze, each change of the eyes
+  used (`eyes` `both`, `left`, `right` or `none`, and `why`), at its `frame` of the trial (1 at its `TRIAL_START`) and
+  `at` on the anchored clock (`at_from` `"frame"`, the trial's start plus the frame period per frame), then a `none` row
+  as it ends; `incomplete_from` where its changes were cut short. Each row holds until the next.
+- **Every trial's line gains `mapping_version`**: the map in force as the trial started, `0` while no map is in force,
+  and null in a session with no gaze. A block's own trials cite the map they ran on.
+
+## The ask
+
+3. **Read `eye_maps.jsonl`.** You fit one map per eye for the whole session; a rerun, a choice or a shift in
+   mid-session changes the map the rig scored the trials after it through, and each trial says which.
+4. **Consider choosing the kind of map by held-out error**, as the rig does (`miss_deg` in each `map` row), not by the
+   fit's own residual.
+5. **Know of the new trial key, `mapping_version`, and the two files.** The rerun's build adds `interlude` and an
+   `index` of −1 to the trials between a rerun's dots; it will be told when built.

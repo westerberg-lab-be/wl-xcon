@@ -352,7 +352,13 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: `last_pause` and `last_resumed_at`, what `/health` reads, and `LaneRow.faulted` and
 #: `pump_raised_ml`; and the fixes after the final review, 2026-12-12, `KioskFrame.earlier_unread` and
 #: `uncalibrated`.
-SCHEMA = 29
+#: 30 (the eye-calibration block's Task 8, 2026-12-13; its design §10): `Telemetry.eye`, **the eye
+#: maps and the calibration block** (`EyeFrame`: the map's version, net shift and how good each
+#: eye's is, the eyes the tasks use, what is awaited, and the block's dots, fits, dots set aside,
+#: time, rewards, mL and holds by key), or `None` in a session without gaze; and an `eye` command
+#: (`EyeCommand`), a person's say in the block. Nothing else changed meaning. A reader of 29
+#: refuses 30 and 30 refuses 29, by name, for all three shapes.
+SCHEMA = 30
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
 #: categorical setting's choices as segments, and a frame is re-encoded at every trial boundary, so
@@ -1001,6 +1007,49 @@ class StaircaseRow:
     down: int
     up: int
     hardest: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class EyeDot:
+    """**One dot of the calibration block** (schema 30; `EyeFrame.dots`): its place in degrees,
+    each eye's good holds there, the holds it needs, and why it is closed, `""` while worked
+    (`calblock.DotState`)."""
+
+    x: float
+    y: float
+    left: int
+    right: int
+    need: int
+    closed: str
+
+
+@dataclass(frozen=True, slots=True)
+class EyeFrame:
+    """**The eye maps and the calibration block, for the console** (schema 30; the eye-calibration
+    block's design §10; `taskd.Session.eye_frame`), read at each trial boundary: the map in force's
+    `version`, each eye's net shift since it was put in force (degrees) and what it was called
+    (`quality_*`: `good`, `fair`, `poor`, `not judged` or `no map`); `used`, the eyes the tasks use
+    (`both`, `left`, `right` or `none`); `awaiting`, what the block waits for, `""` for nothing,
+    `"key"` while only the calibration key can accept a dot (there is no map yet) and `"choice"`
+    while a poor result waits for a person's choice; and the block's own, empty outside one: its
+    dots, each eye's fit's miss in degrees (`None` without one), the dots set aside, its seconds,
+    rewards and mL, and the holds a person's key accepted. Between trials only."""
+
+    version: int
+    shift_left: tuple[float, float]
+    shift_right: tuple[float, float]
+    quality_left: str
+    quality_right: str
+    used: str
+    awaiting: str
+    dots: tuple[EyeDot, ...] = ()
+    miss_left: float | None = None
+    miss_right: float | None = None
+    set_aside: int = 0
+    seconds: float = 0.0
+    rewards: int = 0
+    ml: float = 0.0
+    by_key: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -2132,6 +2181,9 @@ class Telemetry:
     #: once per change. A mapping with a whole-number `version`, else `None`: before a run, and for
     #: a task whose description could not be made (the changes feed says why).
     drawings: dict | None = None
+    #: `session.eye_frame` (schema 30; the eye-calibration block's Task 8): the eye maps and the
+    #: calibration block, an `EyeFrame`, or `None` in a session without gaze.
+    eye: "EyeFrame | None" = None
 
     @classmethod
     def of(cls, session, tally, scheduler, index: int, judged: tuple = (),
@@ -2395,6 +2447,8 @@ class Telemetry:
             # The setting drawings build's Task 6 (schema 27): the run's description, handed in by
             # `Session._publish`, as its answers are.
             drawings=drawings,
+            # The eye-calibration block's Task 8 (schema 30): the session's own, read here.
+            eye=session.eye_frame,
         )
 
 
@@ -2891,6 +2945,22 @@ def _telemetry_out(telemetry: Telemetry) -> dict:
                    for answer in telemetry.judged],
         # The run's description for the setting drawings (schema 27; the build's Task 6).
         "drawings": telemetry.drawings,
+        # The eye maps and the calibration block (schema 30; the eye-calibration block's Task 8).
+        "eye": _eye_out(telemetry.eye),
+    }
+
+
+def _eye_out(eye: "EyeFrame | None") -> dict | None:
+    """The eye's frame on the wire (schema 30): its fields by name, pairs and dots as lists."""
+    if eye is None:
+        return None
+    return {
+        "version": eye.version, "shift_left": list(eye.shift_left),
+        "shift_right": list(eye.shift_right), "quality_left": eye.quality_left,
+        "quality_right": eye.quality_right, "used": eye.used, "awaiting": eye.awaiting,
+        "dots": [[dot.x, dot.y, dot.left, dot.right, dot.need, dot.closed] for dot in eye.dots],
+        "miss_left": eye.miss_left, "miss_right": eye.miss_right, "set_aside": eye.set_aside,
+        "seconds": eye.seconds, "rewards": eye.rewards, "ml": eye.ml, "by_key": eye.by_key,
     }
 
 
@@ -3249,6 +3319,40 @@ def _staircase_in(data: dict | None) -> StaircaseRow | None:
                         up=data["up"], hardest=data["hardest"])
 
 
+#: An `EyeFrame`'s fields on the wire (schema 30), exactly these.
+_EYE_FIELDS = frozenset({"version", "shift_left", "shift_right", "quality_left", "quality_right",
+                         "used", "awaiting", "dots", "miss_left", "miss_right", "set_aside",
+                         "seconds", "rewards", "ml", "by_key"})
+
+
+def _eye_in(data: object) -> "EyeFrame | None":
+    """The eye's frame off the wire (schema 30), each field checked by its kind: exactly its fields,
+    counts whole numbers from 0, places and misses finite numbers, words strings; anything else a
+    malformed frame (`TypeError`)."""
+    if data is None:
+        return None
+    if not isinstance(data, dict) or set(data) != _EYE_FIELDS:
+        raise TypeError(f"an eye frame is an object of {sorted(_EYE_FIELDS)}, not {data!r}")
+    dots = data["dots"]
+    if not isinstance(dots, list):
+        raise TypeError(f"an eye frame's dots are a list, not {dots!r}")
+    shaped = []
+    for dot in dots:
+        if not isinstance(dot, list) or len(dot) != 6:
+            raise TypeError(f"an eye frame's dot is six fields, not {dot!r}")
+        shaped.append(EyeDot(_real(dot[0]), _real(dot[1]), _whole(dot[2]), _whole(dot[3]),
+                             _whole(dot[4]), _word_of(dot[5])))
+    return EyeFrame(
+        version=_whole(data["version"]), shift_left=_pair(data["shift_left"]),
+        shift_right=_pair(data["shift_right"]), quality_left=_word_of(data["quality_left"]),
+        quality_right=_word_of(data["quality_right"]), used=_word_of(data["used"]),
+        awaiting=_word_of(data["awaiting"]), dots=tuple(shaped),
+        miss_left=None if data["miss_left"] is None else _real(data["miss_left"]),
+        miss_right=None if data["miss_right"] is None else _real(data["miss_right"]),
+        set_aside=_whole(data["set_aside"]), seconds=_real(data["seconds"]),
+        rewards=_whole(data["rewards"]), ml=_real(data["ml"]), by_key=_whole(data["by_key"]))
+
+
 def _display_in(data: object) -> DisplayRow | None:
     """The display's row off the wire (schema 25), each field checked by its kind: exactly its
     fields, the counts whole numbers 0 or above, the refresh above 0, the format a word and the two
@@ -3486,6 +3590,7 @@ def _telemetry_from(data: dict) -> Telemetry:
         display=_display_in(data["display"]),
         judged=_judged_in(data["judged"]),
         drawings=_drawings_in(data["drawings"]),
+        eye=_eye_in(data["eye"]),
     )
 
 
@@ -3873,6 +3978,38 @@ class Decline:
     by: Actor
 
 
+#: **What a person may do in a calibration block** (`EyeCommand.act`; the eye-calibration block's
+#: design §2, §4, §7 and §13): skip a dot, ask a dot again, end the block and use the map, choose the
+#: kind of an eye's map, choose what follows a poor result, and change one of the block's settings.
+EYE_ACTS = ("skip", "repeat", "end", "kind", "choose", "set")
+#: **What a person may choose of a poor result** (the design's §7; `eyemaps.CHOICES`, which this
+#: is): run the block again, a simpler block, go back to the last good map, or start anyway.
+EYE_CHOICES = ("repeat", "simpler", "last", "anyway")
+
+
+@dataclass(frozen=True, slots=True)
+class EyeCommand:
+    """**A person's say in the eye-calibration block** (schema 30; the block's plan, Call 7; its
+    design §2, §4, §7 and §13), one of `EYE_ACTS`: `skip` or `repeat` the `dot` (degrees); `end`
+    the block now and use the map; `kind`, the kind of `eye`'s map, `"affine"`, `"second_order"`,
+    or `None` for the better one; `choose` one of `EYE_CHOICES` of a poor result; or `set` the
+    block's setting `name` (a field of `calblock.Settings`) to `value`, from the next dot, recorded
+    as a `setting` row. The dot's own settings -- hold, window, look time, dot size and light, the
+    loss tolerance -- are the task's, changed as any task's are (`SetParameter`), and its reward
+    the bounds entry's. Refused in a kiosk lane (the plan's Call 11)."""
+
+    KIND: ClassVar[str] = "eye"
+
+    by: Actor
+    act: str
+    dot: "tuple[float, float] | None" = None
+    eye: str | None = None
+    kind: str | None = None
+    choice: str | None = None
+    name: str | None = None
+    value: object = None
+
+
 @dataclass(frozen=True, slots=True)
 class HandBack:
     """**A person asks that a setting they hold be handed back** (engine build C3; the PI,
@@ -4249,6 +4386,8 @@ Command = (
     | DefineColor
     | Revert
     | Decline
+    # The eye-calibration block's (schema 30).
+    | EyeCommand
     # The kiosk's own (XC-686; the kiosk plan's Task 18, the page that sends them).
     | Enroll
     | AssertAnimal
@@ -4389,6 +4528,11 @@ def _encode_command(command: Command) -> bytes:
     elif isinstance(command, Decline):
         payload = {"kind": command.KIND, "by": actors.to_map(command.by),
                    "suggestion": command.suggestion}
+    elif isinstance(command, EyeCommand):
+        payload = {"kind": command.KIND, "by": actors.to_map(command.by), "act": command.act,
+                   "dot": None if command.dot is None else list(command.dot),
+                   "eye": command.eye, "model": command.kind, "choice": command.choice,
+                   "name": command.name, "value": command.value}
     elif isinstance(command, Mark):
         payload = {
             "kind": "mark",
@@ -4879,6 +5023,49 @@ def _listed(data: dict, key: str, name: str, by: Actor) -> tuple[float, ...]:
     return tuple(checked)
 
 
+def _eye_command(data: dict) -> EyeCommand:
+    """**An `eye` command from its fields** (schema 30), each checked before the command exists:
+    an act of `EYE_ACTS` and the fields it takes, a dot two finite numbers, an eye `left` or
+    `right`, a kind `affine`, `second_order` or none, a choice of `EYE_CHOICES`, and a setting's
+    name a word and its value decoded by `_setting`, M8's rule, called unchanged. Whether the name
+    is one of the block's settings, and the value one it takes, is the session's to say."""
+    kind = EyeCommand.KIND
+    by = _actor(data.get("by"), kind)
+    act = data.get("act")
+    if act not in EYE_ACTS:
+        raise CommandRefused(kind, by, f"an 'eye' command's act is one of {', '.join(EYE_ACTS)}, "
+                                       f"and {_quoted(act)} is not, so it is refused")
+    if act in ("skip", "repeat"):
+        dot = data.get("dot")
+        if (not isinstance(dot, (list, tuple)) or len(dot) != 2
+                or not all(not isinstance(one, bool) and isinstance(one, (int, float))
+                           and math.isfinite(one) for one in dot)):
+            raise CommandRefused(kind, by, f"an 'eye' command to {act} a dot names it by two "
+                                           f"finite numbers of degrees, and {_quoted(dot)} is "
+                                           f"not that, so it is refused")
+        return EyeCommand(by=by, act=act, dot=(float(dot[0]), float(dot[1])))
+    if act == "kind":
+        eye, model = data.get("eye"), data.get("model")
+        if eye not in ("left", "right"):
+            raise CommandRefused(kind, by, f"an 'eye' command's eye is 'left' or 'right', and "
+                                           f"{_quoted(eye)} is not, so it is refused")
+        if model not in (None, "affine", "second_order"):
+            raise CommandRefused(kind, by, f"a map's kind is 'affine', 'second_order' or none, "
+                                           f"and {_quoted(model)} is not, so it is refused")
+        return EyeCommand(by=by, act=act, eye=eye, kind=model)
+    if act == "choose":
+        choice = data.get("choice")
+        if choice not in EYE_CHOICES:
+            raise CommandRefused(kind, by, f"a choice of a poor result is one of "
+                                           f"{', '.join(EYE_CHOICES)}, and {_quoted(choice)} is "
+                                           f"not, so it is refused")
+        return EyeCommand(by=by, act=act, choice=choice)
+    if act == "set":
+        name = _word(data, "name", kind, by)
+        return EyeCommand(by=by, act=act, name=name, value=_setting(data.get("value"), name, by))
+    return EyeCommand(by=by, act=act)
+
+
 def _decode_command(payload: bytes) -> Command:
     """The inverse of `_encode_command`. `ZmqLink.drain` is the only caller.
 
@@ -4932,6 +5119,8 @@ def _command_from(data: dict) -> Command:
     if kind == Decline.KIND:
         by = _actor(data.get("by"), kind)
         return Decline(suggestion=_suggestion(data, kind, by), by=by)
+    if kind == EyeCommand.KIND:
+        return _eye_command(data)
     if kind == "mark":
         return _mark(data)
     if kind == "schedule":
@@ -5720,6 +5909,8 @@ _COMMAND_EXPOSURE = {
     "next_block": ("both", "move the run on a block"),
     "back_block": ("both", "move the run back a block"),
     "decline": ("both", "hold a stage move or a widening the rig suggests"),
+    "eye": ("both", "skip or repeat a calibration dot, end the block, choose an eye map's kind or "
+            "what follows a poor result, or change a calibration block's setting"),
     "hand_back": ("both", "hand a held setting back"),
     "range": ("both", "change a drawn range"),
     "form": ("both", "draw a timing setting each trial from a shape a person gives"),

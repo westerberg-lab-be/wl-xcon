@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from _rig import DIRECT
-from wl_xcon import simeye
+from wl_xcon import calblock, simeye
 from wl_xcon.calblock import Ask, Chooser, Judged, Settings, judge
 from wl_xcon.calibration import DotHold, EyeMap, Mapping, Model, constellation, fit_holds
 from wl_xcon.cli import _load_task
@@ -130,6 +130,19 @@ def test_a_reading_that_is_no_number_is_refused_with_no_map_too():
     judged = _judged([(1.7e308, 0.0)] * COUNT, mapping=UNMAPPED)
     assert (judged.good, judged.why) == (False, "not plausible")
     assert not _judged([(math.nan, 0.0)] * COUNT, mapping=UNMAPPED).good
+
+
+def test_a_reading_no_camera_could_give_is_refused_with_no_map_and_no_declared_range():
+    """XC-457's open corner, closed in Task 8: with no map in force (a first session's first dots)
+    and no range declared, a reading of a million units or more on an axis is no camera's; at the
+    limit and below it, the hold stands. A declared range is the tracker's own word instead."""
+    limit = calblock.RAW_POSSIBLE
+    for raw in ((limit * 1.01, 0.0), (0.0, -limit * 2)):
+        judged = _judged([raw] * COUNT, mapping=UNMAPPED)
+        assert (judged.good, judged.why) == (False, "not plausible"), raw
+    assert _judged([(limit, -limit)] * COUNT, mapping=UNMAPPED).good
+    ranged = replace(FACTS, raw_range=(-1e7, 1e7))
+    assert _judged([(limit * 2, 0.0)] * COUNT, mapping=UNMAPPED, facts=ranged).good
 
 
 def test_twenty_five_degrees_is_the_edge():
@@ -960,3 +973,28 @@ def test_the_outer_eight_lost_still_ends(monkeypatch):
         assert fit.quality == "good" and fit.map.n_points == 11
         for dot in set(DOTS) - OUTER:
             assert separation_deg(*fit.map.degrees(optics.raw(*dot)), *dot) < 0.5
+
+
+def test_a_hold_s_ring_keeps_the_last_samples_and_counts_back_from_the_last_frame():
+    """The eye-calibration block's Task 8: `HoldSamples` keeps what its source gave, with the
+    moment each was asked for, in a ring made between trials; `last` counts back from the trial's
+    last frame, asked for whether a sample came or not, and a ring wrapped again starts empty."""
+    class Source:
+        name = "a source"
+
+        def poll(self, at):
+            return None if round(at * 10) % 3 == 0 else ("sample", round(at, 1))
+
+    ring = calblock.HoldSamples(4).wrap(Source())
+    given = [ring.poll(step / 10) for step in range(1, 11)]
+
+    assert ring.name == "a source", "anything else is the source's"
+    assert [g for g in given if g] == [("sample", t / 10) for t in (1, 2, 4, 5, 7, 8, 10)]
+    assert ring.last(0.35) == [("sample", 0.7), ("sample", 0.8), ("sample", 1.0)]
+    assert ring.last(10.0) == [("sample", t / 10) for t in (5, 7, 8, 10)], "four make the ring"
+    ring.poll(1.1)
+    ring.poll(1.2)
+    assert ring.last(0.2) == [("sample", 1.1)], "frame 1.2 gave nothing and still ends the hold"
+    assert ring.wrap(Source()).last(10.0) == []
+    with pytest.raises(ValueError):
+        calblock.HoldSamples(0)

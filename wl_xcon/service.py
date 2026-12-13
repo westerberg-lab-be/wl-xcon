@@ -105,6 +105,7 @@ from typing import NoReturn, TypeVar
 from wl_xcon import animals as _names
 from wl_xcon import assignment as _assignment
 from wl_xcon import bridge as _bridge
+from wl_xcon import calblock
 from wl_xcon import cli as _cli
 from wl_xcon import display as _display
 from wl_xcon import hostclock as _hostclock
@@ -3089,6 +3090,10 @@ class Service:
         # shows is left as asked, for the starting values item to refuse; a fault here leaves them
         # all as asked, that item saying what raised.
         reached: list = []
+        if loaded is not None and calblock.is_block(loaded):
+            # **A calibration block gives each dot's place itself** (`calblock.places`; the block's
+            # Task 8), so the pre-flight asks no one to type one.
+            values = {**calblock.places(loaded), **values}
         if loaded is not None:
             try:
                 used, reached, _ = in_reach(loaded, _preflight.starting(loaded, values),

@@ -671,7 +671,7 @@ the boundary before a trial, from its drain to a held pause, called by `Session.
 each trial it draws and answering `go`, `again` or `stop`; `Session._play`, not on it either,
 then plays the trial, from its world's making to its `TRIAL_END`. Both were lifted out of the
 loop on 2026-12-12 with no change in any record, so that an eye calibration can play its trials
-through them (its block is the plan's Task 8, not built yet).
+through them (`Session._calibrate`, since that plan's Task 8, 2026-12-13).
 `_ends` is the one place the trial loop asks `welfare.must_stop`, between
 trials and on every pass of a paused session alike, and where a scheduled stop — "after X
 mL this session" among them, read from `welfare.session_total()` — ends a session; it asks
@@ -1415,8 +1415,9 @@ only what a rig's frame builds and the eye's sample (`tests/test_simeye.py`). **
 eye's raw vector comes from `tools/calibration_design.py`'s curved forward model, its meaning drifts
 and jumps, P4 is lost past an eccentricity, an eye is lost for a stretch, flickering or for good, as
 our own tracker's marks or as OpenIris's zeros through `eye.parse`, and its gaze scatters about the
-dot; `Eye.truth` keeps the truth to test against. Nothing gives a session one yet, and the identity
-is not its map: the calibration block's session does both (that plan's Task 8).
+dot; `Eye.truth` keeps the truth to test against. A session given `simulate.agent` on such an eye
+plays its calibration block on it and scores the tasks after it through the map the block made
+(that plan's Task 8; `tests/test_calibration_session.py`).
 
 **One gaze position from both eyes, or from the one that tracks** (the eye-calibration block's
 design, §6, for direct view; the PI, 2026-12-12). Given an `eyes.Eyes`, `gaze.Tracked` settles it
@@ -1428,8 +1429,33 @@ were in use that trial, so losing one does not move the position, and a lost eye
 then there is none. A late datagram is no loss. A window that names one eye reads that eye alone.
 `Eyes.changes` says, between trials, which eyes were used from which frame and why, in room made
 before the trial. Without an `Eyes`, the stereoscope's rule stands: each eye on its own, both
-required where a window asks for both. **No session gives one yet**, nor writes the changes: the
-calibration block's session does (that plan's Task 8).
+required where a window asks for both. **Every session with gaze gives one** since that plan's Task 8
+(2026-12-13), the eyes its map in force lets the tasks use (`EyeMaps.rule`), and writes its changes
+between trials (`eyes_used.jsonl`, below).
+
+**The eye-calibration block, played by the session's own trial loop** (that design's §2, §3, §7 and
+§12; its plan's Task 8, 2026-12-13). A run of a task whose structure waits on the calibration key
+(`calblock.is_block`; `tasks/calibration.py`) is a block, not a scheduler's run: `Session._calibrate`
+asks `calblock.Chooser` for each dot, plays it through `_boundary` and `_play` like any trial, with
+the dot's place and window given (`calblock.places`, so the page needs no value typed), reads each
+eye's hold from the samples the trial was shown (`calblock.HoldSamples`, a ring made between
+trials) and judges it (`calblock.judge`), and puts each new map in force (`eyemaps.EyeMaps`), all
+between trials. A first-ever session's first dots are taken by the key until three make a rough
+map; a later one starts from the animal's last map under the same tracker, speed, optical setup
+and view (`eyemaps.past`), shifted on its first good center hold. A poor result waits at the
+boundary for a person's choice (`link.EyeCommand`, one of repeat, simpler, last, anyway), asking
+`_ends` on every pass, so a welfare limit still ends the run; a stop while it waits leaves the map
+out of use and says so. A person may skip or repeat a dot, end the block, pick a map's kind, or
+change one of the block's settings (`calblock.Settings`) from the next dot. A task started with no
+block run, a map put in force though poor, an earlier map passed over for its tracker, and windows
+past the outermost dot are each warned of (`warnlist.of_eye_calibration`), never refused. **Three
+files**, none in a session with no gaze: `eye_maps.jsonl`, a row per map, shift, choice, setting and
+unused map; `eyes_used.jsonl`, each trial's changes of the eyes used by frame, then `none` as it
+ends; and `eye_calibration.yaml`, the map in force by wl-xpreproc's reader's keys only, rewritten
+whole at each change. Every trial's line names its `mapping_version`, the map in force as it
+started (0 with none, null with no gaze). A resumed session goes on with the last whole row's map
+(`EyeMaps.resumed`; `resume.read` says where none can be read back). The console sees the block
+in `Telemetry.eye` (`link.EyeFrame`, schema 30).
 
 **An answer the settings let come before the saccade detector is ready is warned of** (XC-505; the
 PI, 2026-11-14, "Warn when settings allow it"). The detector is per trial (S5 §5): it takes its

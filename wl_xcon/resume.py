@@ -601,6 +601,7 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
         )
         stop_kind = "operator"
     accepted, damaged = _warnings(directory, session_kind, extra)
+    damaged = damaged + _eye_maps_damaged(directory)
     return Restoration(
         session_id=str(config["session_id"]),
         subject=str(config["subject"]),
@@ -653,3 +654,18 @@ def is_demo(directory: Path) -> bool:
     except (OSError, ValueError):
         return False
     return isinstance(config, dict) and "demo" in config
+
+
+def _eye_maps_damaged(directory: Path) -> tuple:
+    """**Why the eye map in force cannot be read back**, where it cannot (the eye-calibration
+    block's Task 8; `eyemaps.last`): the session goes on with no map in force, its trials scored
+    through version 0, and the next map is numbered above every earlier one. Half a last row is
+    no damage: no trial cites it."""
+    from wl_xcon import eyemaps
+
+    mapping, highest = eyemaps.last(directory)
+    if mapping is not None or not highest:
+        return ()
+    return (f"{eyemaps.EYE_MAPS} names map {highest} and the map in force cannot be read back "
+            f"from it, so the session goes on with no eye map in force, its trials scored "
+            f"through version 0, until another is put in force as version {highest + 1}",)
