@@ -498,3 +498,255 @@ def test_closing_releases_the_socket_and_polling_again_is_refused():
     assert source._socket is None
     with pytest.raises(RuntimeError, match="before open"):
         source.poll(at=0.0)
+
+
+# ---------------------------------------------------------------------------
+# A live source: a thread polls it, a frame never waits (the eye-calibration block's Task 9)
+# ---------------------------------------------------------------------------
+
+import socket
+import threading
+import time
+
+from test_gaze import _fitted_mapping, _payload
+from tasks.calibration import calibration
+from _builds import built_on
+from wl_xcon.eye import BadSource, Newest, named, source_address
+from wl_xcon.gaze import Tracked
+from wl_xcon.run import Recorded, run_trial
+from wl_xcon.task import Outcome
+
+
+def _until(condition, seconds: float = 5.0) -> None:
+    """Wait for `condition()` as a test does, never as the code under test does."""
+    end = time.monotonic() + seconds
+    while not condition():
+        assert time.monotonic() < end, "gave up waiting"
+        time.sleep(0.001)
+
+
+class _Blocking:
+    """A source whose poll blocks until a test lets it go."""
+
+    facts = SourceFacts("blocking")
+
+    def __init__(self) -> None:
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self.closed = False
+
+    def poll(self, at):
+        self.entered.set()
+        self.release.wait(10.0)
+        return None
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class _Fed:
+    """A source that gives what a test queues, one sample a poll, and nothing between."""
+
+    facts = SourceFacts("fed")
+
+    def __init__(self) -> None:
+        self.queue: list = []
+        self.polled = 0
+        self.closed = False
+
+    def poll(self, at):
+        self.polled += 1
+        return self.queue.pop(0) if self.queue else None
+
+    def close(self) -> None:
+        self.closed = True
+
+
+def _sample(x: float) -> Sample:
+    return parse(_payload(x, 0.0, frame=int(x * 100)), 0.0)
+
+
+def test_a_frame_never_waits_for_the_tracker():
+    """The source's poll blocks (one second in the brief; here until released, so no clock decides
+    the test): the frame's `poll` returns `None` at once, and a trial played on it ends
+    `TRACKER_LOST` with the source still blocked."""
+    source = _Blocking()
+    newest = Newest(source)
+    try:
+        _until(source.entered.is_set)
+        began = time.monotonic()
+        assert newest.poll(0.0) is None
+        assert time.monotonic() - began < 0.5, "the frame's poll waited on a source blocked for 10 s"
+        values = {"target_x": 6.0, "target_y": -4.0, "cal_window": 2.0, "fix_acquisition": 3.0,
+                  "cal_hold": 2.0, "target_size": 0.3, "lost_for": 2.0}
+        world = Tracked(Tracker(), _fitted_mapping(), calibration, 0.008, values, source=newest)
+
+        result = run_trial(calibration, world, 0.008, values=values, effects=Recorded())
+
+        assert result.outcome is Outcome.TRACKER_LOST
+        assert not source.release.is_set(), "the trial ended while the source was still blocked"
+    finally:
+        source.release.set()
+        newest.close()
+
+
+def test_only_the_newest_sample_is_kept():
+    """Five sent between two polls: the fifth, then `None`; one given is stamped at the frame's
+    time, and a sixth is given in its turn."""
+    source = _Fed()
+    newest = Newest(source)
+    try:
+        source.queue.extend(_sample(n) for n in range(1, 6))
+        _until(lambda: not source.queue)
+        _until(lambda: newest.published == 5)
+
+        fifth = newest.poll(12.5)
+
+        assert fifth is not None and fifth.at == 12.5
+        assert fifth.left.frame == 500, "the fifth, not one of the four before"
+        assert newest.poll(12.6) is None
+        source.queue.append(_sample(6))
+        _until(lambda: newest.published == 6)
+        sixth = newest.poll(12.7)
+        assert sixth is not None and sixth.at == 12.7 and sixth is not fifth
+        assert (newest.published, newest.taken) == (6, 2)
+    finally:
+        newest.close()
+
+
+def test_a_source_that_dies_is_lost_signal_never_an_exception():
+    """A poll that raises ends the thread and is kept in `error`; a frame's `poll` gives `None`
+    from then on, never the fault, and a trial played on it ends `TRACKER_LOST`."""
+    class Dying:
+        facts = SourceFacts("dying")
+
+        def __init__(self) -> None:
+            self.sent = False
+
+        def poll(self, at):
+            if not self.sent:
+                self.sent = True
+                return _sample(1)
+            raise OSError("the cable came out")
+
+    newest = Newest(Dying())
+    try:
+        _until(lambda: not newest.alive)
+
+        assert isinstance(newest.error, OSError)
+        first = newest.poll(0.0)
+        assert first is not None, "what it sent before it died is still given, once"
+        assert [newest.poll(0.1 * n) for n in range(1, 4)] == [None, None, None]
+        values = {"target_x": 6.0, "target_y": -4.0, "cal_window": 2.0, "fix_acquisition": 3.0,
+                  "cal_hold": 2.0, "target_size": 0.3, "lost_for": 2.0}
+        world = Tracked(Tracker(), _fitted_mapping(), calibration, 0.008, values, source=newest)
+        assert run_trial(calibration, world, 0.008, values=values,
+                         effects=Recorded()).outcome is Outcome.TRACKER_LOST
+    finally:
+        newest.close()
+
+
+def test_close_ends_the_thread_and_frees_the_port():
+    """After `close` the thread is over, the source is closed, and the loopback port it listened on
+    can be bound again (it could not before); a second `close` is no fault."""
+    class Listening:
+        facts = SourceFacts("listening")
+
+        def __init__(self) -> None:
+            self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.socket.bind(("127.0.0.1", 0))
+            self.socket.settimeout(0.01)
+            self.port = self.socket.getsockname()[1]
+
+        def poll(self, at):
+            try:
+                self.socket.recvfrom(64)
+            except OSError:
+                pass
+            return None
+
+        def close(self) -> None:
+            self.socket.close()
+
+    def bind(port: int) -> None:
+        taken = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            taken.bind(("127.0.0.1", port))
+        finally:
+            taken.close()
+
+    source = Listening()
+    newest = Newest(source)
+    assert newest.alive
+    with pytest.raises(OSError):
+        bind(source.port)
+
+    newest.close()
+    newest.close()
+
+    assert not newest.alive
+    bind(source.port)
+
+
+def test_close_with_a_poll_in_flight_still_closes_the_source(monkeypatch):
+    """A source blocked past the join is closed all the same, and the thread ends once it lets go."""
+    monkeypatch.setattr(Newest, "JOIN_S", 0.05)
+    source = _Blocking()
+    newest = Newest(source)
+    _until(source.entered.is_set)
+
+    newest.close()
+
+    assert source.closed and newest.alive
+    source.release.set()
+    _until(lambda: not newest.alive)
+
+
+@pytest.mark.parametrize("text, said", [
+    ("openirs:1.2.3.4", "openirs:1.2.3.4' is not a gaze source; the form is openiris:HOST[:PORT]"),
+    ("1.2.3.4", "is not a gaze source"),
+    ("openiris:", "names no host"),
+    ("openiris:1.2.3.4:70000", "port '70000', which is not a whole number from 1 to 65535"),
+    ("openiris:1.2.3.4:0", "port '0'"),
+    ("openiris:1.2.3.4:90a", "port '90a'"),
+    ("openiris:1.2.3.4:", "port ''"),
+])
+def test_a_bad_source_name_stops_the_start_with_a_sentence(text, said):
+    with pytest.raises(BadSource) as refused:
+        named(text)
+    assert said in str(refused.value) and str(refused.value).startswith("refused: --eye-source ")
+
+
+def test_a_source_name_gives_its_host_and_port_9003_by_default():
+    assert source_address("openiris:rig-pc") == ("rig-pc", 9003)
+    assert source_address("openiris:10.0.0.7:9100") == ("10.0.0.7", 9100)
+
+
+def test_a_named_source_is_a_live_one_that_closes():
+    newest = named("openiris:127.0.0.1:9")
+    try:
+        assert newest.alive and newest.facts == SourceFacts("OpenIris")
+        assert isinstance(newest.source, UdpSource) and newest.source.port == 9
+    finally:
+        newest.close()
+    assert not newest.alive
+
+
+def test_polling_a_frame_allocates_nothing():
+    """`Newest.poll` builds nothing, as `_builds` reads it, on a frame that is given a sample and on
+    one that is not (a `Sample` is stamped where it lies, the one write a frame makes to it), and
+    gives the very sample its thread made."""
+    source = _Fed()
+    newest = Newest(source)
+    try:
+        made = _sample(3)
+        source.queue.append(made)
+        _until(lambda: newest.published == 1)
+        assert built_on(newest.poll, 1.0) == []
+        assert newest.taken == 1 and made.at == 1.0
+        assert built_on(newest.poll, 1.1) == [] and newest.taken == 1
+        source.queue.append(_sample(4))
+        _until(lambda: newest.published == 2)
+        assert newest.poll(2.0) is not made and newest.taken == 2
+    finally:
+        newest.close()

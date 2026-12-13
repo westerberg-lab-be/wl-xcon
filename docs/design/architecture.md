@@ -1498,6 +1498,16 @@ change and says it on the feed, the change going through), never at load. XC-343
   (`WAITFORDATA` -> JSON). We stamp arrival with `CLOCK_MONOTONIC` and compute staleness.
   The protocol is not modified. The ACCES analog copy is a recorded channel, not the
   control path.
+  **A live source in a session** (`wlx taskd --eye-source openiris:HOST[:PORT]`, port 9003 by
+  default; the eye-calibration block's Task 9): `eye.Newest` polls it in a thread of its own and
+  keeps the newest sample, so a frame's `poll` never waits, locks or allocates; it gives each sample
+  once, stamped with the frame's time, and `None` between. A source that fails is a lost signal
+  (`TRACKER_LOST` under the task's tolerance), never an exception in a frame. The session's gaze
+  trials are then `gaze.Tracked` on it, with the map in force and the eyes in use; with no
+  `--eye-source` the gaze is the simulated animal's, as before. `Newest`'s interface (one writer,
+  one reader, the newest value, `close`) is kept small as the model of a compiled engine's eye
+  input (the PI, 2026-12-13). What a poll costs a frame is on the dev machine alone:
+  `docs/measurements/dev-machine/2026-12-13-eye-poll.md`.
 - **Neural features** (`neurofeatd`/`rhxfeatd` -> taskd): ZMQ PUB/SUB, msgpack,
   schema-versioned; feature vector, channel-map hash, source sample index, publisher
   monotonic time, sequence number. Latest-wins.

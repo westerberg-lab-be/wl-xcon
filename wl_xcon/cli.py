@@ -1977,6 +1977,12 @@ def main(argv: list[str] | None = None) -> int:
         help="the folder of task files a run may use",
     )
     service_parser.add_argument(
+        "--eye-source", default=None, metavar="openiris:HOST[:PORT]",
+        help="a live eye tracker for the session's gaze, polled by a thread of its own so no frame "
+        "waits on it (port 9003 by default). Omitted, the session's gaze is the simulated animal's. "
+        "A demo's is the mouse, so it refuses this",
+    )
+    service_parser.add_argument(
         "--allocation", type=Path, default=None,
         help="the event-code allocation. It must carry HEAD_FIXED, HEAD_RELEASED, "
         "PARAM_CHANGED, RUN_START and RUN_END, which every session here strobes, so the "

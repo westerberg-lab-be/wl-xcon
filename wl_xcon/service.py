@@ -107,6 +107,7 @@ from wl_xcon import assignment as _assignment
 from wl_xcon import bridge as _bridge
 from wl_xcon import calblock
 from wl_xcon import cli as _cli
+from wl_xcon import eye as _eye
 from wl_xcon import display as _display
 from wl_xcon import hostclock as _hostclock
 from wl_xcon import identity as _identity
@@ -849,6 +850,8 @@ class Service:
         reservoir=None,
         trial_stream=trialstream.Off(),
         bridge: "_bridge.Port | None" = None,
+        eye_source: "_eye.Newest | None" = None,
+        eye_source_name: str = "",
     ) -> None:
         missing = [
             name for name in FRAMEWORK_CODES if name not in allocation.task_events.values()
@@ -969,6 +972,16 @@ class Service:
         #: panel (`panel`, a `pointer.Panel`) and each lane's worlds (`_demo_lane_worlds`) read; or
         #: `None`, for every other service. Only a demo service is given one.
         self.pointer_source = pointer_source
+        #: **A live gaze source** (`--eye-source`; `eye.Newest`, polled by a thread of its own) and
+        #: the name it was given by: every rig session built here reads its gaze (`_live_worlds`),
+        #: and its pre-flight says so. `None`, today's, leaves the simulated animal. Never a
+        #: demo's (the mouse) or a kiosk lane's (`_lane_session`).
+        self.eye_source = eye_source
+        self.eye_source_name = eye_source_name
+        if eye_source is not None and (demo_service or bridge is not None):
+            raise SystemExit("refused: a live eye tracker is a rig service's gaze, and a demo's "
+                             "is the mouse and a kiosk's lanes read none, so it was given beside "
+                             "one. Nothing was made")
         #: Whether this service's rig carries the stand-in housings in the place of unmeasured ones
         #: (demo mode §3.6), as a demo kiosk's does (`_serve`): its drawing says so.
         self.stand_in_housings = False
@@ -2004,7 +2017,38 @@ class Service:
             display=self.display,
             display_setup=display_setup,
         )
+        if record is None and self.eye_source is not None:
+            session.run_world = self._live_worlds(session, self.eye_source)
         return session, bounds
+
+    @staticmethod
+    def _live_worlds(session: Session, source: "_eye.Newest") -> Callable[[RunSpec], Callable]:
+        """**A rig session's worlds on a live gaze source** (`--eye-source`; the eye-calibration
+        block's Task 9), made for each run (`Session.run_world`): a trial that asks about gaze is
+        `gaze.Tracked`, the rig's gaze world, whose source is `source` (`eye.Newest`, which a frame
+        reads without waiting) and which is given the map in force and the eyes in use as a
+        simulated session's is; any other trial is the hazard `Subject`, as in `simulate.agent`.
+        The worlds carry the source's `facts`, which makes the session one with gaze."""
+        from wl_xcon import gaze, simulate
+
+        spec = session.spec
+
+        def run_world(run: RunSpec):
+            subject = simulate.Subject(seed=run.seed, hazards=spec.hazards,
+                                       engagement=spec.engagement, lapse=spec.lapse)
+
+            def make(trial, values: dict, index: int, *, mapping=None, eyes=None):
+                if simulate.gazes(trial):
+                    return gaze.Tracked(gaze.Tracker(), mapping, trial, spec.frame_period, values,
+                                        source=source, eyes=eyes)
+                subject.new_trial()
+                simulate.prepare(subject, trial, spec.frame_period, values)
+                return subject
+
+            make.facts = source.facts
+            return make
+
+        return run_world
 
     def _open_demo_kiosk(self, command: _link.OpenSession) -> None:
         """**A demo kiosk opened** (`wlx demo --kiosk`; the kiosk plan's Task 13): on a demo service
@@ -3182,7 +3226,8 @@ class Service:
                     lambda: _preflight.unmeasured(
                         session.pump, demo=demo,
                         calibration=None if session.spec.lane is None or self.kiosk is None
-                        else self.kiosk.calibration, today=self._today(), resumed=resumed),
+                        else self.kiosk.calibration, today=self._today(), resumed=resumed,
+                        eye_source=self.eye_source_name if self.eye_source is not None else ""),
                 ),
                 *(_contained((_preflight.DEMO_INPUTS,), lambda: _preflight.demo_inputs(
                     loaded, getattr(self.identity, "animals", ())
@@ -3784,6 +3829,17 @@ def _run(args, kiosk_parts: dict | None = None) -> int:
         refused = demo_kiosk_refused(demo_kiosk, kiosk_task, args.tasks)
         if refused is not None:
             raise SystemExit(f"refused: {refused}. Nothing was made")
+    eye_name = getattr(args, "eye_source", None)
+    if eye_name is not None:
+        # **A source's name is read before anything is made** (`eye.source_address`); a demo's gaze
+        # is the mouse and a kiosk's lanes read none, so beside either it is refused.
+        if args.demo is not None or kiosk_parts or demo_kiosk is not None:
+            raise SystemExit("refused: --eye-source is a rig service's gaze; a demo's is the mouse "
+                             "and a kiosk's lanes read none. Nothing was made")
+        try:
+            _eye.source_address(eye_name)
+        except _eye.BadSource as bad:
+            raise SystemExit(f"{bad}. Nothing was made") from None
     rig = _load_rig(args.rig)
     allocation = _load_allocation(args.allocation)
     demo = args.demo
@@ -4101,6 +4157,10 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
             held.callback(lambda: print(
                 f"  trial stream: {_cli._trial_stream_closing_words(stream)}", flush=True))
         subjects, root = (args.subjects, args.root) if demo is None else demo_folder(demo)
+        eye_name = getattr(args, "eye_source", None)
+        # **Closed as the service ends**, its thread joined and its socket freed (`eye.Newest`).
+        eye_source = None if eye_name is None else held.enter_context(
+            contextlib.closing(_eye.named(eye_name)))
         # The simulated box reads the service's own wall (`Service.wall_now`), bound once it exists.
         service = None
         box = _sync_box(args, root, lambda: service.wall_now())
@@ -4127,6 +4187,8 @@ def _serve(args, rig: Rig, allocation: Allocation, parts: list, stream_key=None,
             sync_box=box,
             **kiosk_parts,
             trial_stream=stream,
+            eye_source=eye_source,
+            eye_source_name=eye_name or "",
         )
         service.stand_in_housings = stand_in
         if args.demo_root is not None:

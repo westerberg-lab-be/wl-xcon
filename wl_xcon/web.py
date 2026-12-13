@@ -11219,7 +11219,7 @@ _PREFLIGHT_WARNINGS = "warnings"
 _EXCEPTION_NAMES = frozenset(
     {name for name, value in vars(builtins).items()
      if isinstance(value, type) and issubclass(value, BaseException)}
-    | {"BadCommand", "BadGaze", "BadQuery", "ClockRefused", "CommandRefused", "ComposeRefused", "Exceeded",
+    | {"BadCommand", "BadGaze", "BadQuery", "BadSource", "ClockRefused", "CommandRefused", "ComposeRefused", "Exceeded",
        "Failed", "Fault", "FrameError", "IdentityAbsent", "Interrupted", "KeyRefused", "Malformed",
        "ManualRefused", "NotAllocated", "NotAnActor", "NotBuilt", "NotDelivered", "NotYetDrawable",
        "OtherIssuer", "Owed", "Refused", "RegionRefused", "RemoteBindRefused", "SchemaMismatch", "StreamsFull", "TooLarge",

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import math
+import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -817,3 +818,117 @@ def test_the_calibration_starts_from_the_page_with_no_value_typed(tmp_path, monk
     first = lines[0]["params"]
     assert (first["target_x"], first["target_y"]) == (0.0, 0.0)
     assert first["cal_window"] == calblock.Settings().first_window_deg
+
+
+# --- A live source over a real socket (the plan's Task 9) -------------------------------------
+
+
+class _Bench:
+    """**A fake OpenIris on loopback**: answers each `WAITFORDATA` from a thread of its own with the
+    datagram a test has put up, once, and says nothing when there is none."""
+
+    def __init__(self) -> None:
+        import socket
+        import threading
+
+        self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.socket.bind(("127.0.0.1", 0))
+        self.socket.settimeout(0.01)
+        self.port = self.socket.getsockname()[1]
+        self.datagram: bytes | None = None
+        self.asked = 0
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self) -> None:
+        while not self._stop.is_set():
+            try:
+                request, who = self.socket.recvfrom(64)
+            except OSError:
+                continue
+            self.asked += 1
+            datagram, self.datagram = self.datagram, None
+            if datagram is not None and request == b"WAITFORDATA":
+                self.socket.sendto(datagram, who)
+
+    def close(self) -> None:
+        self._stop.set()
+        self._thread.join(2.0)
+        self.socket.close()
+
+
+def test_a_calibration_over_a_real_socket(tmp_path, monkeypatch):
+    """The plan's Task 9: a whole block on a simulated eye whose every sample is sent as an
+    OpenIris datagram over loopback to a `UdpSource`, polled by `eye.Newest`'s thread. The frame
+    waits, in this test only, for the datagram it has sent to come through, so the run is the same
+    as one on the eye itself and the frame loop is not paced. A map for each eye, saved with the
+    source `OpenIris` and its speed `not stated`."""
+    from wl_xcon import eye as _live
+    from wl_xcon.gaze import Tracked
+    from wl_xcon.simeye import MAPPING
+
+    import sys
+
+    # Four threads pass each frame's datagram on; the default 5 ms before one is let in would be
+    # most of every frame.
+    monkeypatch.setattr(sys, "getswitchinterval", sys.getswitchinterval)
+    was = sys.getswitchinterval()
+    sys.setswitchinterval(0.0001)
+    sent: list[str] = []
+    real_parse = simeye.parse
+    monkeypatch.setattr(simeye, "parse", lambda text, at: (sent.append(text), real_parse(text, at))[1])
+    eye = _eye(message="openiris")
+    bench = _Bench()
+    source = _live.UdpSource(host="127.0.0.1", port=bench.port, timeout=0.0003)
+    source.open()
+    newest = _live.Newest(source, source.facts, idle_s=0.0)
+
+    class Fed(Tracked):
+        """`gaze.Tracked` reading `newest`, the simulated eye showing what the display draws and
+        putting its sample on the bench, which the thread polls."""
+
+        def __init__(self, trial, frame_period, values, mapping, eyes) -> None:
+            Tracked.__init__(self, _live.Tracker(), MAPPING if mapping is None else mapping,
+                             trial, frame_period, values, source=newest, eyes=eyes)
+
+        def began(self, state, frame):
+            eye.began(state, frame)
+            Tracked.began(self, state, frame)
+
+        def display(self, visible, frame):
+            eye.see(visible, frame)
+            before = newest.published
+            eye.poll(0.0)
+            bench.datagram = sent[-1].encode()
+            deadline = time.monotonic() + 5.0
+            while newest.published == before:
+                assert time.monotonic() < deadline, "the datagram never came through the socket"
+                time.sleep(0)
+            Tracked.display(self, visible, frame)
+
+    def make(trial, values, index, *, mapping=None, eyes=None):
+        period = session.spec.frame_period
+        eye.new_trial(trial, values, period)
+        return Fed(trial, period, values, mapping, eyes)
+
+    make.facts = newest.facts
+    try:
+        session = _session_of(tmp_path, monkeypatch, eye, _Desk())
+        session.world = make
+
+        session.run()
+
+        assert session.stop_kind == "completed", session.stopped_because
+        maps = session.eyemaps
+        assert (maps.quality("left"), maps.quality("right")) == ("good", "good")
+        rows = [row for row in _rows(tmp_path, EYE_MAPS) if row["row"] == "map"]
+        assert rows, "a map was made"
+        final = rows[-1]
+        assert final["left"]["kind"] and final["right"]["kind"], "a map for each eye"
+        assert final["source"] == "OpenIris" and final["speed_hz"] == "not stated"
+        assert bench.asked > 0 and newest.taken > 0 and newest.error is None
+    finally:
+        sys.setswitchinterval(was)
+        newest.close()
+        bench.close()

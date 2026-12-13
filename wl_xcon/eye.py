@@ -66,6 +66,8 @@ from __future__ import annotations
 import json
 import math
 import socket
+import threading
+import time
 from dataclasses import dataclass, field, replace
 
 #: Verified from the shipped client: base port 9000 plus 3.
@@ -390,3 +392,133 @@ class UdpSource:
         except (OSError, socket.timeout):
             return None
         return parse(payload, at)
+
+
+class BadSource(ValueError):
+    """A gaze source's name that cannot be read (`named`): its message is the sentence the start
+    stops with."""
+
+
+#: What a source's name looks like, said in every refusal of one.
+SOURCE_FORM = "openiris:HOST[:PORT]"
+
+
+class Newest:
+    """**A thread that polls a gaze source and keeps its newest sample**, so a frame never waits on
+    the tracker (the eye-calibration block's design §5; its plan's Task 9).
+
+    A source's `poll` may wait: `UdpSource` asks and waits up to its timeout, and a stalled one
+    waits as long as it likes. In a frame that would be the display not flipping because the eye
+    tracker went quiet, so this thread does all the waiting and a frame only reads what it left.
+
+    **`poll(at)` is what a frame calls, in place of the source's.** It never waits, locks or raises,
+    and allocates nothing: it gives the newest sample **once**, stamped `at` (the frame's time, the
+    clock `gaze.Tracked` judges staleness on, never the thread's), and `None` until a newer one has
+    come, which the tracker holds through under its staleness. A sample the thread has published is
+    the frame's alone from then on, so stamping it in place is the one write to it, made once
+    (`object.__setattr__`, since a `Sample` is frozen: a copy would be an allocation a frame
+    makes). Five samples between two polls give the fifth, then `None`: the first four are never
+    shown, which is the point of "newest".
+
+    **A source that fails is a lost signal, never an exception** in a frame: its error ends the
+    thread, `error` says what it was, and `poll` gives `None` from then on, which the trial ends
+    `TRACKER_LOST` under its own tolerance.
+
+    `close()` ends the thread and closes the source. **The interface is this small on purpose**
+    (the PI, 2026-12-13: the trial loop will move to a compiled engine one day): this is the model
+    of that engine's eye input, one writer, one reader, the newest value and nothing else.
+
+    `facts` is what the source says of itself (`SourceFacts`), a session's `eye_facts`."""
+
+    #: How long the thread rests after a poll that gave nothing, seconds, so a source that
+    #: answers at once with nothing (a replay at its end) is not spun on.
+    IDLE_S = 0.0005
+    #: How long `close` waits for the thread, seconds, for a source whose poll is blocked.
+    JOIN_S = 2.0
+
+    def __init__(self, source, facts: SourceFacts | None = None, *,
+                 clock=time.perf_counter, idle_s: float | None = None) -> None:
+        self.source = source
+        self.facts = facts if facts is not None else getattr(source, "facts", SourceFacts("tracker"))
+        #: The error that ended the thread, or `None` while it runs or was closed.
+        self.error: BaseException | None = None
+        #: How many samples the thread has published, and how many a frame has taken.
+        self.published = 0
+        self.taken = 0
+        self._clock = clock
+        self._idle = self.IDLE_S if idle_s is None else idle_s
+        self._newest: Sample | None = None
+        self._given: Sample | None = None
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="eye-poll", daemon=True)
+        self._thread.start()
+
+    def _run(self) -> None:
+        source = self.source
+        stop = self._stop
+        try:
+            while not stop.is_set():
+                sample = source.poll(self._clock())
+                if sample is None:
+                    stop.wait(self._idle)
+                    continue
+                self._newest = sample
+                self.published += 1
+        except BaseException as fault:  # noqa: BLE001 -- nothing a source does may reach a frame
+            self.error = fault
+
+    @property
+    def alive(self) -> bool:
+        """Whether the thread is still polling."""
+        return self._thread.is_alive()
+
+    def poll(self, at: float) -> Sample | None:
+        """The newest sample not yet given, stamped `at`, else `None`. Never waits (a frame)."""
+        sample = self._newest
+        if sample is None or sample is self._given:
+            return None
+        self._given = sample
+        self.taken += 1
+        object.__setattr__(sample, "at", at)
+        return sample
+
+    def close(self) -> None:
+        """End the thread, then close the source (freeing its port). Once or again."""
+        self._stop.set()
+        self._thread.join(self.JOIN_S)
+        closer = getattr(self.source, "close", None)
+        if closer is not None:
+            closer()
+
+
+def source_address(text: str) -> tuple[str, int]:
+    """**The host and port a gaze source's name gives**, `openiris:HOST[:PORT]` (port 9003 by
+    default), checked and nothing opened. A name that cannot be read is `BadSource`, whose message
+    is the sentence to stop the start with: the kind (`openiris` is the only one), a host with no
+    space or slash in it, a port from 1 to 65535."""
+    kind, colon, rest = text.partition(":")
+    if not colon or kind != "openiris":
+        raise BadSource(
+            f"refused: --eye-source {text!r} is not a gaze source; the form is {SOURCE_FORM}, "
+            f"and openiris is the only kind")
+    host, colon, port_text = rest.partition(":")
+    if not host or any(c.isspace() or c in "/\\@" for c in host):
+        raise BadSource(
+            f"refused: --eye-source {text!r} names no host the form {SOURCE_FORM} can read")
+    port = PORT
+    if colon:
+        if not (port_text.isascii() and port_text.isdigit()) or not 1 <= int(port_text) <= 65535:
+            raise BadSource(
+                f"refused: --eye-source {text!r} gives the port {port_text!r}, which is not a whole "
+                f"number from 1 to 65535")
+        port = int(port_text)
+    return host, port
+
+
+def named(text: str) -> Newest:
+    """**A gaze source from its name on the command line** (`source_address`), opened and polled
+    by a thread (`Newest`)."""
+    host, port = source_address(text)
+    source = UdpSource(host=host, port=port)
+    source.open()
+    return Newest(source, source.facts)

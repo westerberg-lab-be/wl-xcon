@@ -792,7 +792,8 @@ def _odd_calibration(calibration, today: date, resumed: bool) -> list[tuple[str,
 
 
 def unmeasured(pump: object, demo: bool = False, calibration=None,
-               today: date | None = None, resumed: bool = False) -> list[PreflightItem]:
+               today: date | None = None, resumed: bool = False,
+               eye_source: str = "") -> list[PreflightItem]:
     """The items spec §6.2 names as **unknown until measured**. Each says what it
     waits for, so the next reader can find it rather than believe it (CLAUDE.md).
 
@@ -822,7 +823,9 @@ def unmeasured(pump: object, demo: bool = False, calibration=None,
 
     **In a demo** (`demo`; demo mode §3.7) the eye tracker's item says the session's gaze is
     the mouse on its demo page, still an unknown to acknowledge: nothing reports a tracker's
-    health, and whoever starts the run reads, and acknowledges, that the eye is a hand."""
+    health, and whoever starts the run reads, and acknowledges, that the eye is a hand. **With a live
+    source** (`eye_source`, its name; the eye-calibration block's Task 9) the item says the gaze is
+    that tracker's, still an unknown to acknowledge."""
     if isinstance(pump, (Simulated, Absent)):
         pump_items = [PreflightItem(
             PUMP_CALIBRATION,
@@ -859,6 +862,11 @@ def unmeasured(pump: object, demo: bool = False, calibration=None,
             "none reports its health, and a hand is slower than an eye, so no time window "
             "can be judged (demo mode §3.3)"
             if demo else
+            f"this session's gaze is a live tracker, --eye-source {eye_source}, polled by a thread "
+            f"of its own so no frame waits on it; nothing reports its health yet (V3, the eye "
+            f"loop's stall census, is the measurement it waits on), and what a poll costs a frame "
+            f"is measured on the dev machine alone (docs/measurements/dev-machine)"
+            if eye_source else
             "nothing reports the eye tracker's health yet (V3, the eye loop's stall "
             "census, is the measurement it waits on); this rig's gaze is the simulated "
             "animal's",
