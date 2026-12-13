@@ -254,6 +254,8 @@ All reset at the lab day's boundary (local lab time). No limit acts on them: the
 
 **The rule** (the PI, 2026-12-13, asked in the UI): a killed program or a power cut in the middle of a trial must not lose the record of water the animal may have drunk. Until then a trial's dose rows were written at its end, so a kill lost them.
 
+**How it is counted is the PI's too** (2026-12-13, asked in the UI, once it was built: "Approve 1-5 (Recommended)"; WEL-31): 1) every kiosk dose written to its own record and synced before the pump is told (dosing.py); 2) an uncertain dose counts toward every limit, never as received; 3) a record that cannot be saved gives no dose, plus a wl.works alert after the merge; 4) an unreadable past-dose record restarts the kiosk held (no lane, no manual press, pump off) until End, a later readable restart resumes; 5) a dose the log names only in a damaged row counted by rule 2. On a disk full or failing he chose "Also alert wl.works": "no record, no water" stays, and a stopped kiosk alerts wl.works, built after the merge with the daily-minimum warning job (XC-744). `dosing.py` is welfare-listed whole (§5.9, item 13).
+
 **The steps of one dose**, earned or pressed (`dosing.Recorded`, which stands in front of the kiosk's pump, whichever pump it is):
 1. **Charged**, in the frame, in memory (`Welfare.deliver_doses`, `Ledger.give`), as before.
 2. **Handed over**, in the same frame: the dose's number, earner, count, mL, instant, trial and any drinker a staff assertion names go into a slot made beforehand. A pump that can already say it is not ready refuses here, as before. The frame waits for nothing.
@@ -262,7 +264,7 @@ All reset at the lab day's boundary (local lab time). No limit acts on them: the
 5. **Settled** at the trial's end, or before the press returns: the kiosk waits for step 4 and then for the pump's answer. A dose still not recorded after `dosing.RECORD_S` is withdrawn and can't be sent later.
 6. **Filed**: its `charged` row, then its `attributed` row, in `session.jsonl`, as before. The session log is then synced by the same thread, outside every frame.
 
-**What a restart does.** A dose in `dose_intents.jsonl` with no `charged` row of its own in `session.jsonl` that can be read is **uncertain**: one the log names nowhere, or only in a damaged `charged` row, or only in an `attributed` row (the write-first review, M1, 2026-12-13). A dose is accounted for only by a `charged` row that reads. The restart writes its `charged` row with the saved instant, trial and earner, `pump_raised: true` and `uncertain: true`. So it counts against every limit and as earned, and never as received. It is credited to the drinker a staff assertion had named, else to its earner with the basis `credited_to_earner`: named as the one who earned it, not as seen drinking. The camera is asked who drank only after a trial, so it can't have said so before a stop inside one. A press's `manual_reward` row is written again too.
+**What a restart does.** A dose in `dose_intents.jsonl` with no `charged` row of its own in `session.jsonl` that can be read is **uncertain**: one the log names nowhere, or only in a damaged `charged` row, or only in an `attributed` row (the write-first review, M1, 2026-12-13; the PI's rule 5, the same day). A dose is accounted for only by a `charged` row that reads. The restart writes its `charged` row with the saved instant, trial and earner, `pump_raised: true` and `uncertain: true`. So it counts against every limit and as earned, and never as received (the PI's rule 2). It is credited to the drinker a staff assertion had named, else to its earner with the basis `credited_to_earner`: named as the one who earned it, not as seen drinking. The camera is asked who drank only after a trial, so it can't have said so before a stop inside one. A press's `manual_reward` row is written again too.
 
 | Killed, or power lost | Did the pump run? | What the restart finds |
 |---|---|---|
@@ -277,12 +279,12 @@ All reset at the lab day's boundary (local lab time). No limit acts on them: the
 | during the restart, between any two of its writes | as above | the same dose again, once: whichever rows are missing |
 | by a power cut that also loses the session log's last rows | as above | the line: uncertain, for each dose whose rows were lost |
 
-**One dose, never two.** A dose is its number. The restart adds a `charged` row only for a number no readable `charged` row of the session log holds, and the dose counter starts above every number in either file. **A `dose_intents.jsonl` that cannot be read back holds the kiosk** (the write-first review, M2, 2026-12-13; an engineering default, WEL-31): with one file unread, no number above the log's is known to be free, so the held kiosk gives no dose, earned or pressed, and staff are told its water may be too low. Its End closes it; a later restart that reads the file resumes it.
+**One dose, never two.** A dose is its number. The restart adds a `charged` row only for a number no readable `charged` row of the session log holds, and the dose counter starts above every number in either file. **A `dose_intents.jsonl` that cannot be read back holds the kiosk** (the write-first review, M2, 2026-12-13; the PI's rule 4, the same day, WEL-31): with one file unread, no number above the log's is known to be free, so the held kiosk gives no dose, earned or pressed, and staff are told its water may be too low. Its End closes it; a later restart that reads the file resumes it.
 
 **Where the uncertain water is shown.** The console's row, beside received: `uncertain 0.09 mL`, kept apart from `pump raised`. The session log: each `charged` row, and the `restarted` row's `uncertain`, one entry a dose with its number, its earner and its mL. The listing: `uncertain` per animal and day, a part of `pump_raised`. `/health`'s water line.
 
 **What else changed with it.**
-- **A full or failing disk now means no water.** The dose's record can't be written, so the dose isn't given, the kiosk pauses as for a pump that failed, and its page says the disk refused the dose. It tries again after the pump's wait, at a cost of one charged dose per wait.
+- **A full or failing disk now means no water** (the PI's rule 3, 2026-12-13, and his "Also alert wl.works": XC-744). The dose's record can't be written, so the dose isn't given, the kiosk pauses as for a pump that failed, and its page says the disk refused the dose. It tries again after the pump's wait, at a cost of one charged dose per wait.
 - **The answer to a dose comes later than the frame** for any pump, not only the bridge: a pump that raises ends the trial in a following frame, or is found at the trial's end.
 - **No wait for the pump is started by a kill.** A dose a kill left uncertain doesn't say the pump failed, so the kiosk resumes as after any restart. Ctrl-C with a dose unanswered still begins with the pump's wait (WEL-28).
 - **Each dose's row is written once by a process**, even when Ctrl-C falls between a row's write and the program's knowing of it: the file is asked whether it holds the row.
@@ -427,12 +429,13 @@ These are listed for the PI's review as numbered items when the plan exists. Non
 6. **`taskd.Session._manual_reward`:** ~~a manual reward names its animal~~. **Changed by the PI 2026-12-06:** a manual reward is charged to whichever animal the camera sees at the spout, not to a named target. When the camera sees none, or cannot tell which, the dose is still given and is recorded unattributed (`received_by` empty, `basis` `unattributed`), and the staff view lists it so someone can assign it later.
 7. **The wire's refusal of `cage_side`** (`link.py`), lifted for the kiosk only.
 8. **`welfare.py`:** the `earned_by` / `received_by` / `basis` attribution, and daily figures that reset at the lab day.
-9. **The bridge's dose path** (§5.4a): the kiosk's `Pump` form, sending `dose(k)` only after `Welfare.deliver`. **Joins the welfare list** (PI 2026-12-06).
+9. **The bridge's dose path** (§5.4a): the kiosk's `Pump` form, sending `dose(k)` only after `Welfare.deliver`. **Joins the welfare list** (PI 2026-12-06). **Its code approved** (PI 2026-12-13, asked in the UI: "Approve", as eight plain points, at `7f320ae8`).
 10. **Staff-asserted identity crediting doses** (§5.3, D17).
 11. **`kiosk.bind` and `kiosk.Kiosk.charge`:** no reward without exactly one bound animal, and a dose charged only to the bound lane's `Welfare`. **Join the welfare list** (PI 2026-12-06).
 12. **A kiosk reward is a whole number of doses** (§5.4a), its mL shown from the calibration record (PI 2026-12-06).
+13. **`dosing.py`, the dose on the disk before the pump is told** (§5.5a). **Joins the welfare list, whole** (PI 2026-12-13, asked in the UI: "Yes, add dosing.py (Recommended)"), its rules approved the same day ("Approve 1-5 (Recommended)", §5.5a).
 
-Item 7's `link._command_from` stays off the list (PI 2026-12-06). Items 9 and 11 enter `tests/welfare_manifest.json` in the commits that create them, each naming this approval.
+Item 7's `link._command_from` stays off the list (PI 2026-12-06). Items 9 and 11 enter `tests/welfare_manifest.json` in the commits that create them, each naming this approval; item 13 entered it with item 9's approval of its code, 2026-12-13.
 
 ## 6. Constraints
 

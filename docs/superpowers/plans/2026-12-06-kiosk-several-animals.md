@@ -47,8 +47,8 @@ git-ignored: `.superpowers/sdd/2026-12-06-kiosk-several-animals/`.
   No item is added to the list unless he says so (Task 6 asks). Phase A's welfare log reads "nothing to read".
 - **Commit only behind the full suite in one `&&` chain**, run from the worktree (never `-I`):
   ```bash
-  cd /Users/jakewesterberg/GitHub/wl-xcon/.claude/worktrees/kiosk-design && set -o pipefail && \
-  PY=/Users/jakewesterberg/GitHub/wl-xcon/.claude/worktrees/engine-a2/.superpowers/venv/bin/python && \
+  cd ~/GitHub/wl-xcon/.claude/worktrees/kiosk-design && set -o pipefail && \
+  PY=~/GitHub/wl-xcon/.claude/worktrees/engine-a2/.superpowers/venv/bin/python && \
   WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=1 PYTHONDONTWRITEBYTECODE=1 \
     $PY -m pytest -q -p no:cacheprovider -n auto 2>&1 | tee .superpowers/sdd/2026-12-06-kiosk-several-animals/suite-T<N>.log && \
   python3 tools/welfare_diff.py 7b70ab8e HEAD | tee .superpowers/sdd/2026-12-06-kiosk-several-animals/welfare-T<N>.log && \
@@ -629,7 +629,7 @@ sent), `docs/design/architecture.md`, `docs/CHECKPOINT.md`.
 welfare approval of its code is pending, and the branch is not to merge before it**. What it became, where it differs
 from the text below, is in the design's §5.4a.
 
-- [x] **Step 0: the interface note exists** in `/Users/jakewesterberg/GitHub/wl-touchtrain/docs/` (its spec §14: the
+- [x] **Step 0: the interface note exists** in `~/GitHub/wl-touchtrain/docs/` (its spec §14: the
   bridge protocol, kiosk GPIO map, identity-sample format, scale stream, clock-map method), versioned, and the PI has
   approved wl-touchtrain's spec. Record its path, commit and date in the ledger. **If not, stop here.**
 

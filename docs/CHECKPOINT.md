@@ -30,13 +30,15 @@ water** (the design above, approved 2026-12-06). **Built and reviewed; unmerged.
   `down` when a restart cannot rebuild a lane or a kiosk has no pump calibration, and unknown-face pictures go on after
   a restart. `tests/test_kiosk_full_disk.py` plays random kiosk days with the disk refusing writes and holds the pump,
   the ledger, the session log, each `doses.jsonl` and the listing to one another (`WLX_KIOSK_DAYS=200` runs more).
-- **It waits for the PI's welfare approval of the bridge's dose path, and nothing merges before it.** Its seven
-  `bridge.py` entries in `tests/welfare_manifest.json` say so in words only: neither the suite nor
-  `tools/welfare_diff.py` stops on them (XC-703). The summary to approve from is "For the PI" in the final review
-  (`final-review.md` beside the ledger). Every other listed change on the branch names his approval.
+- **The PI approved its welfare-listed code on 2026-12-13**, asked in the UI: the bridge's dose path ("Approve", as
+  eight plain points, at `7f320ae8`; its seven `bridge.py` items unchanged since), `dosing.py` joining the list whole
+  ("Yes, add dosing.py (Recommended)"), and the write-first rules ("Approve 1-5 (Recommended)"; WEL-31). Every listed
+  item on the branch now names his approval, and an `approved` saying `pending` fails the suite and
+  `tools/welfare_diff.py` (XC-703, closed). He has said yes to the merge once CI is clean on the final commit, after
+  one more mutation sweep there (the second on this branch).
 - **Every dose is on the disk before the pump is told** (2026-12-13, the PI's one change before the merge; the design
   §5.5a, WEL-31): `dosing.py` stands in front of the kiosk's pump, and a restart finds each dose a kill or a power cut
-  left without an outcome and files it as uncertain, charged and not received. No welfare-listed item changed for it.
+  left without an outcome and files it as uncertain, charged and not received. `dosing.py` is welfare-listed whole.
   `tests/test_kiosk_write_first.py` kills the real process at each step. Its cost on a kiosk's computer is unmeasured
   (XC-705).
   A dose is accounted for at a restart only by a `charged` row that reads, so one the log names only in a damaged row
@@ -80,7 +82,8 @@ water** (the design above, approved 2026-12-06). **Built and reviewed; unmerged.
   hardware form and the panel's mapping wait on wl-touchtrain (XC-681).
 
 ## What is next
-1. **This branch**: the PI's welfare approval of the seven `bridge.*` items, then the merge ask.
+1. **This branch**: push once, the mutation sweep on the final commit, then the merge on the PI's yes once CI is
+   clean. After the merge: the daily-minimum warning and the stopped-kiosk wl.works alert, built together (XC-744).
 2. **The other merges on `main`**, each on the PI's yes by name after clean CI (`paradigms` among them).
 3. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
 

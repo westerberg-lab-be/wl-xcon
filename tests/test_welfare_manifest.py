@@ -1,7 +1,7 @@
 """The welfare-listed code is the code the PI approved, and the list is architecture.md's.
 
-`docs/design/architecture.md`'s "Welfare-critical modules" section is the list: four whole
-modules, named functions in five more files, a constant one of them reads, and three parts of
+`docs/design/architecture.md`'s "Welfare-critical modules" section is the list: five whole
+modules, named functions in seven more files, a constant one of them reads, and three parts of
 functions that are otherwise not listed (`cli.main`'s one line, and `taskd.Session._command`'s
 reward pass-through and its `except` line). A change to any of it needs the PI's welfare review
 before merge (CLAUDE.md). `tests/welfare_manifest.json` holds that list as data, each item with
@@ -18,6 +18,11 @@ fails as surely as an edit to its text.
 
 **A listed item that cannot be found fails**: a renamed, moved or deleted function, a file that
 is gone, or a name bound twice. Nothing here is ever skipped.
+
+**An item whose approval is still to come fails** (XC-703): an `approved` with the word `pending`
+in it is code put on the list before the PI approved it, and the branch holding it must not merge.
+Until 2026-12-13 such an entry passed here and at the merge-time comparison, its words read by
+nobody but a person; now both refuse it, so it can sit on a branch only while the suite is red.
 
 **The manifest and architecture.md cannot drift apart.** Each item's `doc` phrase must be in the
 section and must name what the item measures; the section's own summary, its bold "In code, that
@@ -125,6 +130,15 @@ def test_the_manifest_is_well_formed():
         measured = item["path"] if kind == "module" else item.get("qualname") or item["within"]
         assert (measured if kind == "module" else measured.split(".")[-1]) in item["doc"], (
             f"{item['name']}'s doc {item['doc']!r} does not name {measured}, which it measures")
+
+
+def test_no_listed_item_awaits_the_pis_approval():
+    waiting = [item["name"] for item in ITEMS if welfare_diff.awaits_approval(item["approved"])]
+    assert not waiting, (
+        f"tests/welfare_manifest.json lists code the PI has not approved yet: {waiting}, each "
+        f"`approved` saying its approval is pending. A branch holding such an entry does not merge "
+        f"(XC-703); {REVIEW}, written without the word `pending`"
+    )
 
 
 @pytest.mark.parametrize("item", ITEMS, ids=[item["name"] for item in ITEMS])
@@ -368,7 +382,8 @@ def test_welfare_diff_reads_each_item_and_refuses_a_change_without_the_pis_appro
     """`tools/welfare_diff.py BASE HEAD` in a scratch repository: a listed function changed with its
     hash but its `approved` left as it was is refused, and so is one whose `approved` names no one;
     the same with an `approved` naming the PI and a date passes, the item read `DIFFERS`; a
-    revision against itself reads `SAME`."""
+    revision against itself reads `SAME`; and an `approved` saying the approval is pending is
+    refused whether or not its entry changed (XC-703)."""
     def git(*args):
         subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
                         "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", *args],
@@ -397,6 +412,8 @@ def test_welfare_diff_reads_each_item_and_refuses_a_change_without_the_pis_appro
     unapproved = commit("item is not None", "the PI, 2026-01-02")
     unnamed = commit("item is not None", "approved")
     approved = commit("item is not None", "the PI, 2026-11-07, asked in the UI: 'Approve'")
+    pending = commit("item is not None", "PI approval pending, not to merge: the PI, 2026-11-07, "
+                                         "put it on the list")
 
     same = diff(base, base)
     assert same.returncode == 0 and "  SAME     listed.gate" in same.stdout, same.stdout + same.stderr
@@ -413,3 +430,8 @@ def test_welfare_diff_reads_each_item_and_refuses_a_change_without_the_pis_appro
     passed = diff(base, approved)
     assert passed.returncode == 0 and "  DIFFERS  listed.gate  (manifest changed" in passed.stdout, (
         passed.stdout + passed.stderr)
+    for since in (approved, pending):
+        refused = diff(since, pending)
+        assert refused.returncode == 1, refused.stdout + refused.stderr
+        assert "! SAME     listed.gate" in refused.stdout, refused.stdout
+        assert "its `approved` says the PI's approval is pending" in refused.stdout, refused.stdout
