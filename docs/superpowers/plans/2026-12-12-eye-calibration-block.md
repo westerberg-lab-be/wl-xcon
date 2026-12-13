@@ -7,8 +7,9 @@
 > Global Constraints, Review Focus, Calls, the design, and the Interfaces blocks of earlier tasks. No complete code is
 > given here; the tests are the specification.
 
-**Status: Tasks 1 to 5 built (2026-12-12).** Tasks 6 on needed the kiosk branch (`kiosk-design`), and start on it
-**merged into this branch** (2026-12-13), not on its merge to main; this branch still reaches main only after the kiosk.
+**Status: Tasks 1 to 6 built (2026-12-12).** Tasks 6 on needed the kiosk branch (`kiosk-design`), and
+start on it **merged into this branch** (2026-12-12), not on its merge to main; this branch still reaches main only after
+the kiosk.
 Task 13 also waits for the `paradigms` branches of both repositories.
 
 **Goal:** a session starts with a calibration block that ends with a map per eye in use, an honest figure for how far
@@ -395,14 +396,22 @@ socket and no session in either module; files only through a path given. **Welfa
 
 # Phase B: on the kiosk branch, merged in
 
-**Before Task 6:** `kiosk-design` is merged into this branch, and the suite is green (the coordinator, 2026-12-13: not its
+**Before Task 6:** `kiosk-design` is merged into this branch, and the suite is green (the coordinator, 2026-12-12: not its
 merge to main, since its code is final and reviewed and only the PI's approval is to come; if that changes code, a
 second merge brings it). If the merged code differs from what Task 6 describes, the plan is corrected first. Written
 from `ac151174`; merged at `7f320ae8`.
 
 ### Task 6: Lift the boundary and play-one-trial out of the trial loop (§17)
 
-**The first task that needs the kiosk branch, merged in before it.**
+**The first task that needs the kiosk branch, merged in before it. Built 2026-12-12**: the merged code was as described here.
+What the task settled, for those after it:
+- **The digests hold each file's rows, not its raw bytes**: numbers to nine decimals, the checkout's and the session's paths,
+  the task's hash and drawn request ids by name, since those differ between machines. The byte comparison was the ledger's, of
+  the same six on one machine (`record_six.py`). A key a later task adds to every line (Task 8's `mapping_version`) is
+  named in the test's `LEFT_OUT`; a digest is not taken again for it.
+- **`_play` moves the session's time on, and the open block's start with it while training is frozen** (`_elapsed`, `_block_from`),
+  before the outcome marker, as the loop did. So the time an aside takes is taken off the interrupted task by setting
+  `_block_from` and `_run_from` from where `_elapsed` stood before and after it, not by adding each trial's again.
 
 **What it should find in the merged `taskd.py`:**
 - `Session.run(...)` is a thin driver over `Session.trials(...) -> Generator[int, Turn, Census]`, which yields the trial index at the

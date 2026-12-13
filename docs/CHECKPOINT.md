@@ -1,6 +1,6 @@
 # Where this build is
 
-**Last updated 2026-12-13**, on the eye-calibration branch `calibration-block`, at the commit this file was committed in
+**Last updated 2026-12-12**, on the eye-calibration branch `calibration-block`, at the commit this file was committed in
 (`git log -1 -- docs/CHECKPOINT.md`). **This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`. A session ends by
 updating this page (CLAUDE.md).
@@ -28,12 +28,13 @@ pump, the day's floor accounted. **The session number** comes from the sync box 
 - **Phase A, Tasks 1 to 5, is built** (`8f597d80`): validity per eye (`eye.py`), the simulated eye's optics and faults
   (`simeye.py`), the fit that chooses its map by the dots left out (`calibration.py`), one position from one eye or both
   (`eyes.py`), and the chooser of dots and keeper of maps (`calblock.py`, `eyemaps.py`). **No session uses them yet.**
-- **The whole kiosk branch is merged in** (`kiosk-design` at `7f320ae8`, 2026-12-13), since Phase B lifts code out of the
+- **The whole kiosk branch is merged in** (`kiosk-design` at `7f320ae8`, 2026-12-12), since Phase B lifts code out of the
   trial loop the kiosk rewrote. **So this branch reaches main only after the kiosk**, and any change his approval makes
   there comes here by a second, small merge.
-- **Phase B, Tasks 6 to 13, is next**: first the boundary and play-one-trial lifted out of the trial loop with no change
-  in any record, then the calibration task, the block in a session, a live source, drift, the rerun, the console; Task 13
-  waits for `paradigms`.
+- **Phase B has begun.** Task 6 is built: the boundary and the playing of one trial are lifted out of the trial loop
+  (`Session._boundary`, `Session._play`) with no change in any record, held by six sessions' digests
+  (`tests/test_play_one_trial.py`). **Task 7, the calibration task, its key and its reward entry, is next**, then the
+  block in a session, a live source, drift, the rerun, the console; Task 13 waits for `paradigms`.
 - **With the PI before its merge**: three welfare items (the plan's W1 to W3).
 
 ## Where the kiosk branch is
@@ -85,7 +86,7 @@ water** (`docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md`, ap
 
 ## What is next
 1. **The kiosk**: the PI's welfare approval of the seven `bridge.*` items, then its merge ask.
-2. **This branch**: the plan's Tasks 6 to 12, one whole-build review, the three welfare items, then the merge ask.
+2. **This branch**: the plan's Tasks 7 to 12, one whole-build review, the three welfare items, then the merge ask.
 3. **The other merges on `main`**, each on the PI's yes by name after clean CI (`paradigms` among them).
 4. **Paused until the pop-out search has run on a rig**: engine builds C4 to C9 and the rig-edit build.
 

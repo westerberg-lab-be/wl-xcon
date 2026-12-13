@@ -79,7 +79,7 @@ from wl_xcon.encode import (
 )
 from wl_xcon.findings import SESSION_KINDS, kind_named
 from wl_xcon.geometry import DISPARITY_CONVENTION, Geometry, shown_direction
-from wl_xcon.levels import Levels
+from wl_xcon.levels import Levels, Position
 from wl_xcon.photometry import (
     SRGB, Calibration, ColorSetLight, colorset_xyz, cone_record, macaque_row, realized, srgb_hex,
 )
@@ -113,7 +113,7 @@ from wl_xcon.scheduler import (
 )
 from wl_xcon.simeye import NOISE_DEG, Eye
 from wl_xcon.simulate import Census, Subject, Tally, agent
-from wl_xcon.run import LONGEST_TRIAL_S, longest_trial_frames, run_trial
+from wl_xcon.run import LONGEST_TRIAL_S, Result, longest_trial_frames, run_trial
 from wl_xcon.screen import Resolver
 from wl_xcon.task import (
     COUNTED, OWED, SPENT, UNPAID, ByCriterion, Entered, Exited, ObjectWindows, Outcome, P, Param,
@@ -1682,6 +1682,18 @@ class Turn(Enum):
     it to the one lane whose animal is at the screen, the others left parked where they yielded."""
 
     RUN = "run"
+
+
+@dataclass(frozen=True, slots=True)
+class Played:
+    """**One trial as `Session._play` played it**: how it ended, the world it ran in, the fluid it
+    commanded in mL, and when the last of it was delivered on the anchored clock, `None` for a
+    trial that commanded none."""
+
+    result: Result
+    world: object
+    fluid_ml: float
+    last_reward_at: float | None
 
 
 @dataclass
@@ -8935,6 +8947,10 @@ class Session:
         done before the yield**, so a parked lane has drained nothing, applied nothing and asked
         nothing since its last trial.
 
+        **A pass is `_boundary`, then the plan's own questions and the next trial drawn, then
+        `_play`, then the trial's line.** The plan is asked and the trial drawn here; what every
+        trial has, whoever chose it, is in those two.
+
         **`run` is `None` for the run the `SessionSpec` describes** -- `wlx run`'s one
         run, and every call written before sessions held several -- and a `RunSpec` for
         each of a `wlx taskd` session's (P4d-2b spec §6.1). `preflight_rows` are the
@@ -9400,6 +9416,8 @@ class Session:
             # or on the run escape's words would otherwise raise `UnboundLocalError` from
             # the handler, chained to the real exception, with no frame naming the stop.
             index = 0
+            # The trial's place in its session, run and block, taken as it starts (`begin`).
+            position = None
 
             def publish() -> None:
                 """Telemetry for the current boundary, to whoever is attached.
@@ -9450,6 +9468,40 @@ class Session:
                 self._feed("block", None, self.wall_now(),
                            f"{scheduler.block.name} → {to}: {scheduler.because(reason)}")
 
+            def begin() -> tuple[Position, tuple]:
+                """**The next trial's number taken and its block's words framed** (`_play`'s `begin`),
+                once the trial's world is made and before anything of it is written or strobed. Its
+                `position` is kept for its line."""
+                nonlocal position
+                if self.next_index is not None:
+                    # **A lane's trial takes its number from the kiosk's one counter** (the
+                    # design's §5.7; the kiosk plan's Task 4), here, as it starts, so the numbers
+                    # in the one recording are unique across every lane. One not above this lane's
+                    # last would number two trials alike, and raises, before anything is strobed.
+                    number = self.next_index()
+                    if number <= levels.trials:
+                        raise RuntimeError(
+                            f"the kiosk gave trial number {number}, not above this lane's last, "
+                            f"{levels.trials}: a trial number is one trial's in the recording")
+                    levels.trials = number - 1
+                position, opened = levels.start_trial()
+                if opened:
+                    # The block's number in the stream, for its end-row entry (the engine C2b plan's
+                    # engineering review, I4): only a block that runs a trial takes one.
+                    scheduler.in_session = position.block_in_session
+                # **Every word this boundary strobes is computed first** (XC-155): a
+                # value that cannot be framed raises here, ahead of the stream, never
+                # leaving a block or a trial opened without its number.
+                words = (
+                    words_for_block(
+                        position.block_in_session if self.wire_number is None
+                        else self.wire_number("block", position.block_in_session),
+                        UNALLOCATED_TASK_CODE)
+                    if opened
+                    else ()
+                )
+                return position, words
+
             while True:
                 # **The boundary, given back to whoever drives the loop** (`Turn`; the kiosk
                 # plan's Call 2): `run`, which resumes it at once, or a kiosk, which resumes it
@@ -9458,65 +9510,11 @@ class Session:
                 if turn is not Turn.RUN:
                     raise TypeError(
                         f"a session's trial loop is resumed with a Turn, and was sent {turn!r}")
-                # **What arrived during the trial, drained once, its withdrawals read first**
-                # (the console interface rework's whole-build review, C1): a change staged at the
-                # last boundary was on that boundary's frame, waiting, with its *withdraw*, and the
-                # press made from it is in this drain. Read after `_apply_staged()`, as every other
-                # command is, it would always find the change already in force. So each `Withdraw`
-                # goes to `_command` ahead of the apply -- but one that names an act sent earlier in
-                # this same drain, which is not staged until that act is read, waits for it in
-                # arrival order (`_ahead`).
-                drained = self.link.drain()
-                early, rest = _ahead(drained)
-                for command in early:
-                    self._command(command, index)
-                self._apply_staged(index)
-                # **A change to the task's pool, seen as it applies** (`_repooled`; the pop-out
-                # search build's Task 5): the bars start afresh and the prompt standing is
-                # answered, before this boundary's frame.
-                self._repooled()
-                # Between trials the frame's mark check runs once here, before the
-                # drain's other commands, so a mark's stamp is written ahead of a note
-                # that arrived with it (P4d-2b spec §5.1).
-                self._check_marks(index)
-                # Every other command is handed on *after* `_apply_staged()`, not before:
-                # staging and applying in the same pass would collapse S9a §8's
-                # one-boundary visibility window to nothing. A change read here is staged
-                # but not yet applied -- `_apply_staged()` above already ran this pass, so
-                # it will not land until the *next* one -- and `publish()` below reports it
-                # queued. Reorder this and `Telemetry.staged` reads empty forever: nothing
-                # else populates it, so the only sign of a queued change before it silently
-                # lands would be gone. A withdrawal takes nothing in force back, so reading
-                # it first narrows nothing. One drain a pass, as before: what arrives after
-                # it is the next boundary's.
-                for command in rest:
-                    self._command(command, index)
-                # Publish *before* the stop check: a console watching a session that
-                # stops learns that it stopped and why, rather than seeing the stream
-                # simply cease.
-                publish()
-                if self.stopped_because:
+                # **The boundary itself** (`_boundary`): what arrived, the stops, a pause held.
+                after = self._boundary(index, publish)
+                if after == "stop":
                     break
-                # The wall, not `now()` (P4d-2a spec §10): one clock read replacing
-                # another at the same trial boundary, never per frame. `_ends` is
-                # the same question the paused loop asks.
-                if self._ends(index):
-                    publish()
-                    break
-                # **A display that died pauses the session, as the rig** (build E's Task 9; its
-                # design §5.7): the last trial ended `FAULT` on it (`display.Paced.failed`), or it is
-                # dead at this boundary -- between trials, or at the run's start -- and the session
-                # is not already paused. A person's pause stays the person's.
-                failed, self._display_failed = self._display_failed, False
-                if self.paused_at is None and (failed or not self.display.alive()):
-                    self._pause(SYSTEM_DISPLAY, index)
-                if self.paused_at is not None:
-                    # Held here, at the boundary, until a resume or an ending
-                    # (P4d-2b spec §5.1). A resume goes back to the top, where
-                    # anything staged while paused is applied before the next trial.
-                    self._hold(index, publish)
-                    if self.stopped_because:
-                        break
+                if after == "again":
                     continue
                 # **A block's time limit** (the PI, 2026-10-19), read on the time trials ran, pauses
                 # not counting ("Pauses don't count"), and never in `_ends`, the welfare limits' (a
@@ -9759,144 +9757,12 @@ class Session:
                 if spelled:
                     params = {**values,
                               **{name: shown_direction(values[name]) for name in spelled}}
-                # **Each trial's world paced on the display** (`display.Paced`; build E's Task 6):
-                # its screen resolved once a change (`screen.Resolver`, made here, between trials, for
-                # this trial, the session's field, calibration and frame period), each frame written
-                # and the display's tick waited for. A display that fails ends the trial `FAULT`.
                 # A chosen position past its ring is shown at the index it fell to (`_place`).
                 shown_values = {**values, **fell} if fell else values
-                world = _display.Paced(
-                    make_world(trial, shown_values, index), self.display,
-                    Resolver(trial, self.spec.geometry, self.spec.calibration,
-                             self.spec.frame_period),
-                    values=shown_values)
-                # **The trial opens in the stream at the boundary, never in a frame**
-                # (XC-155; S1 §4's between-trial surface): `TRIAL_START`, then its number
-                # (`position.trial_number`, taken as it starts (`Levels.start_trial`)) in
-                # the `TRIAL_NUMBER` escape's four words, from `encode.words_for`.
-                # **Unbroken** (S2 §6 item 3): wl-preproc reads the payload by position, so
-                # a word strobed inside it fails the checksum and loses the trial. The four
-                # go out here, consecutively, on the loop's one thread: after everything
-                # this boundary strobes, and before the trial's first frame. They are
-                # computed before `TRIAL_START`, with a block's below, so `words_for` and
-                # `words_for_block`, the calls here that can raise, raise ahead of the
-                # stream and never leave a trial opened without its number. Once
-                # `TRIAL_START` is out, a card that fails between the emits, a Ctrl-C, a
-                # SIGTERM or a crash can still cut the escape short (XC-199).
-                if self.next_index is not None:
-                    # **A lane's trial takes its number from the kiosk's one counter** (the
-                    # design's §5.7; the kiosk plan's Task 4), here, as it starts, so the numbers
-                    # in the one recording are unique across every lane. One not above this lane's
-                    # last would number two trials alike, and raises, before anything is strobed.
-                    number = self.next_index()
-                    if number <= levels.trials:
-                        raise RuntimeError(
-                            f"the kiosk gave trial number {number}, not above this lane's last, "
-                            f"{levels.trials}: a trial number is one trial's in the recording")
-                    levels.trials = number - 1
-                position, opened = levels.start_trial()
-                if opened:
-                    # The block's number in the stream, for its end-row entry (the engine C2b plan's
-                    # engineering review, I4): only a block that runs a trial takes one.
-                    scheduler.in_session = position.block_in_session
-                # **Every word this boundary strobes is computed first** (XC-155): a
-                # value that cannot be framed raises here, ahead of the stream, never
-                # leaving a block or a trial opened without its number.
-                block_words = (
-                    words_for_block(
-                        position.block_in_session if self.wire_number is None
-                        else self.wire_number("block", position.block_in_session),
-                        UNALLOCATED_TASK_CODE)
-                    if opened
-                    else ()
-                )
-                escape = words_for(TRIAL_NUMBER, position.trial_number)
-                # XC-026 §8a item 1: the start, once its words are framed and before
-                # any of them is strobed; and the fluid before it, for its line.
-                if self.trial_gap is not None:
-                    # **A lane's break, before the trial that ends it** (the kiosk plan's Task 14;
-                    # the design §5.7): its gap row, here, at the boundary, once the trial has its
-                    # number and before its start row and its first strobe; a pass that runs no
-                    # trial writes none, and the kiosk owes it again.
-                    record.gap(self.trial_gap)
-                    self.trial_gap = None
-                record.trial_start(
-                    position, run=self.run_index, task=run.task,
-                    # A kiosk lane's start row says when, and on which lab day (the kiosk plan's
-                    # Task 19); a rig's is unchanged.
-                    started=None if self.trial_identity is None else (
-                        self.trial_identity["at"], self.trial_identity["lab_day"]))
-                commanded_before = self.welfare.commanded
-                # **A block opens with its first trial** (session-levels spec §4; plan
-                # ruling 1): `BLOCK_START` with its number in the session and its task's
-                # code, unbroken, just before that trial's `TRIAL_START`. An abort between
-                # its words cuts it short, as it does the trial's escape (XC-199).
-                for word in block_words:
-                    self.card.emit(word)
-                self.card.emit(TRIAL_START)
-                for word in escape:
-                    self.card.emit(word)
-                # The display's reports since the last trial, let go, so this trial's are its own.
-                self._display_read(counting=False)
-                self._display_restarted(index)
-                # **The eye-calibration codes, for every task** (the eye-calibration codes design,
-                # 2026-12-08): the loop strobes the fixation point's place and the bounds of each
-                # completed hold on it through `self.rig`, as it strobes a task's marks, so
-                # wl-xpreproc can fit this session's gaze map from the stream (`eyecodes`).
-                # **Never for a kiosk lane** (the merge of 2026-12-12): its animal is head-free and
-                # answers by touch, and no eye tracker reads it, so a hold its task judged by gaze
-                # says nothing of an eye, and its code would be a fixation nobody made.
-                result = run_trial(
-                    trial,
-                    world,
-                    self.spec.frame_period,
-                    values=shown_values,
-                    effects=self.rig,
-                    each_frame=each_frame,
-                    fixation_codes=self.spec.lane is None,
-                )
-                # **The trial has ended, at its boundary** (demo mode §3.9): a world that shows its
-                # screen to a page blanks it now, as the animal's screen is until the next trial's
-                # first frame. Asked of the world, once a trial, never in a frame.
-                ended = getattr(world, "ended", None)
-                if ended is not None:
-                    ended()
-                # **What the display showed of it**, read at its boundary, never in a frame (the
-                # design's §5.2 item 4): its late refreshes, for telemetry (`display_state`).
-                self._display_read(counting=True)
-                self._display_restarted(index)
-                if world.fault is not None:
-                    # **A display that failed, said on the changes feed** (the plan's Review Focus
-                    # 5): the trial it ended `FAULT`, or the boundary's screen it could not show.
-                    self._feed("display", None, self.wall_now(),
-                               f"trial {index}: {world.fault}")
-                # The next boundary pauses the session as the rig when the display itself failed
-                # (build E's Task 9), never for a screen it refused as too large.
-                self._display_failed = world.failed
-                # The marks this trial's frames stamped, written now that it is over.
-                self._settle_stamps(index)
-                spent = result.frames * self.spec.frame_period + self.spec.iti
-                self._elapsed += spent
-                if scheduler.clock_held:
-                    # **Frozen time is not the stage's** (the PI, 2026-11-18, "Stop the clock"):
-                    # the open block's time limit counts from a start moved on by this trial's
-                    # time, so its time left stands still while frozen and picks up as it was.
-                    self._block_from += spent
-                if result.outcome is not None:
-                    # The terminal `Marker`, which is `wl-preproc`'s and the
-                    # framework's to emit -- a task declares an `Outcome` and never a
-                    # marker. The *reason* was strobed by the task's own transition
-                    # immediately before this, which is how a task's eighteen outcomes
-                    # share five markers without losing which one happened. A kiosk's two,
-                    # which the framework ends a trial with (`run.Interrupted`), strobe no
-                    # reason: the record alone says which (the kiosk plan's Call 4).
-                    self.card.emit(self.allocation.outcomes[result.outcome])
-                # **The trial closes after its outcome marker** (XC-155): `TRIAL_END`, for
-                # every trial `run_trial` returned from -- one that reached no outcome (a
-                # hang) ended too. A trial that raised never gets here and strobes none:
-                # the card may be what failed, and wl-preproc infers its end
-                # (`schema/events.py::_trial_stop_time`).
-                self.card.emit(TRIAL_END)
+                # **Played** (`_play`), from its world to its `TRIAL_END`.
+                played = self._play(trial, shown_values, index, make_world=make_world,
+                                    each_frame=each_frame, begin=begin, task=run.task)
+                result = played.result
                 tally.add(result, drummed=drawn.drummed)
                 levels.end_trial(result, drummed=drawn.drummed)
                 shown = _appeared(trial, result)
@@ -10014,18 +9880,9 @@ class Session:
                     aids=drawn.aids,
                     run=self.run_index,
                     position=position,
-                    # **The trial's whole commanded difference**, and `resume.read` adds it
-                    # to every hand reward's `ml` in `controls.jsonl` (XC-026 spec §4).
-                    # Disjoint today: a hand reward is given only outside a trial. One
-                    # given during a trial (XC-157, unbuilt) would land in both, and a
-                    # resume would overcount the fluid and shrink the supplement: XC-157
-                    # counts it here or in its row, never both (the final review's I5).
-                    fluid_ml=self.welfare.commanded - commanded_before,
-                    last_reward_at=(
-                        self.welfare.last_delivery_wall_at
-                        if self.welfare.commanded > commanded_before
-                        else None
-                    ),
+                    # What it commanded, and when its last reward was (`Played`).
+                    fluid_ml=played.fluid_ml,
+                    last_reward_at=played.last_reward_at,
                     # A lane's: who the trial was bound to (the kiosk plan's Task 10), and the
                     # animal's own count of it, none for a trial ended `animal_changed`, which
                     # counts for neither animal (the kiosk plan's Task 14; the design §5.3, §5.7).
@@ -10246,6 +10103,217 @@ class Session:
                     finally:
                         if self.service:
                             self._after_service_run()
+
+    def _boundary(self, index: int, publish: Callable[[], None]) -> str:
+        """**One pass of the boundary before trial `index`, from the drain to a held pause**, and what
+        comes of it: `"stop"`, the run ends, `stopped_because` saying why and the last frame sent;
+        `"again"`, a pause was held here until a resume, so the pass is taken from its top, where
+        what was staged while paused applies; or `"go"`, the trial may be drawn. `publish` sends the
+        boundary's telemetry (`trials`).
+
+        A stop, a pause, a mark and the welfare limits (`_ends`) are all asked here, so any pass of
+        the loop that runs a trial asks them by calling this. **What it does not do is a plan's**: a
+        block's and a run's time, the block that ends and the one that opens are its caller's, and
+        so is the boundary given back to whoever drives the loop (`Turn`), which comes before it.
+        Never called in a trial's frames."""
+        # **What arrived during the trial, drained once, its withdrawals read first**
+        # (the console interface rework's whole-build review, C1): a change staged at the
+        # last boundary was on that boundary's frame, waiting, with its *withdraw*, and the
+        # press made from it is in this drain. Read after `_apply_staged()`, as every other
+        # command is, it would always find the change already in force. So each `Withdraw`
+        # goes to `_command` ahead of the apply -- but one that names an act sent earlier in
+        # this same drain, which is not staged until that act is read, waits for it in
+        # arrival order (`_ahead`).
+        drained = self.link.drain()
+        early, rest = _ahead(drained)
+        for command in early:
+            self._command(command, index)
+        self._apply_staged(index)
+        # **A change to the task's pool, seen as it applies** (`_repooled`; the pop-out
+        # search build's Task 5): the bars start afresh and the prompt standing is
+        # answered, before this boundary's frame.
+        self._repooled()
+        # Between trials the frame's mark check runs once here, before the
+        # drain's other commands, so a mark's stamp is written ahead of a note
+        # that arrived with it (P4d-2b spec §5.1).
+        self._check_marks(index)
+        # Every other command is handed on *after* `_apply_staged()`, not before:
+        # staging and applying in the same pass would collapse S9a §8's
+        # one-boundary visibility window to nothing. A change read here is staged
+        # but not yet applied -- `_apply_staged()` above already ran this pass, so
+        # it will not land until the *next* one -- and `publish()` below reports it
+        # queued. Reorder this and `Telemetry.staged` reads empty forever: nothing
+        # else populates it, so the only sign of a queued change before it silently
+        # lands would be gone. A withdrawal takes nothing in force back, so reading
+        # it first narrows nothing. One drain a pass, as before: what arrives after
+        # it is the next boundary's.
+        for command in rest:
+            self._command(command, index)
+        # Publish *before* the stop check: a console watching a session that
+        # stops learns that it stopped and why, rather than seeing the stream
+        # simply cease.
+        publish()
+        if self.stopped_because:
+            return "stop"
+        # The wall, not `now()` (P4d-2a spec §10): one clock read replacing
+        # another at the same trial boundary, never per frame. `_ends` is
+        # the same question the paused loop asks.
+        if self._ends(index):
+            publish()
+            return "stop"
+        # **A display that died pauses the session, as the rig** (build E's Task 9; its
+        # design §5.7): the last trial ended `FAULT` on it (`display.Paced.failed`), or it is
+        # dead at this boundary -- between trials, or at the run's start -- and the session
+        # is not already paused. A person's pause stays the person's.
+        failed, self._display_failed = self._display_failed, False
+        if self.paused_at is None and (failed or not self.display.alive()):
+            self._pause(SYSTEM_DISPLAY, index)
+        if self.paused_at is not None:
+            # Held here, at the boundary, until a resume or an ending
+            # (P4d-2b spec §5.1). A resume goes back to the top, where
+            # anything staged while paused is applied before the next trial.
+            self._hold(index, publish)
+            if self.stopped_because:
+                return "stop"
+            return "again"
+        return "go"
+
+    def _play(self, trial: Trial, shown_values: dict, index: int, *, make_world, each_frame,
+              begin: Callable[[], tuple[Position, tuple]], task: str) -> Played:
+        """**One trial played, from its world's making to its `TRIAL_END`**: its world made
+        (`make_world(trial, shown_values, index)`) and paced on the display, its start row written
+        as a trial of `task`, its block's words, its `TRIAL_START` and its number strobed, its
+        frames run with `each_frame`, its marks written and its outcome marker strobed.
+
+        `begin` takes the trial's number and says the words that open its block, `()` where it opens
+        none. **It is called once the world is made, and before anything is written or strobed**: a
+        world that raises takes no number, and a number or a word that cannot be framed raises with
+        the stream as it was.
+
+        **What the trial is to its run is the caller's**: which trial it is, its counts, its
+        staircase and its line. A trial that raises leaves its start row and no `TRIAL_END`, and
+        the caller's loop ends the run (`trials`)."""
+        # **Each trial's world paced on the display** (`display.Paced`; build E's Task 6):
+        # its screen resolved once a change (`screen.Resolver`, made here, between trials, for
+        # this trial, the session's field, calibration and frame period), each frame written
+        # and the display's tick waited for. A display that fails ends the trial `FAULT`.
+        world = _display.Paced(
+            make_world(trial, shown_values, index), self.display,
+            Resolver(trial, self.spec.geometry, self.spec.calibration,
+                     self.spec.frame_period),
+            values=shown_values)
+        # **The trial opens in the stream at the boundary, never in a frame**
+        # (XC-155; S1 §4's between-trial surface): `TRIAL_START`, then its number
+        # (`position.trial_number`, taken as it starts (`Levels.start_trial`)) in
+        # the `TRIAL_NUMBER` escape's four words, from `encode.words_for`.
+        # **Unbroken** (S2 §6 item 3): wl-preproc reads the payload by position, so
+        # a word strobed inside it fails the checksum and loses the trial. The four
+        # go out here, consecutively, on the loop's one thread: after everything
+        # this boundary strobes, and before the trial's first frame. They are
+        # computed before `TRIAL_START`, and a block's with them (`begin`), so `words_for`
+        # and `words_for_block`, the calls here that can raise, raise ahead of the
+        # stream and never leave a trial opened without its number. Once
+        # `TRIAL_START` is out, a card that fails between the emits, a Ctrl-C, a
+        # SIGTERM or a crash can still cut the escape short (XC-199).
+        position, block_words = begin()
+        escape = words_for(TRIAL_NUMBER, position.trial_number)
+        # XC-026 §8a item 1: the start, once its words are framed and before
+        # any of them is strobed; and the fluid before it, for its line.
+        if self.trial_gap is not None:
+            # **A lane's break, before the trial that ends it** (the kiosk plan's Task 14;
+            # the design §5.7): its gap row, here, at the boundary, once the trial has its
+            # number and before its start row and its first strobe; a pass that runs no
+            # trial writes none, and the kiosk owes it again.
+            self._record.gap(self.trial_gap)
+            self.trial_gap = None
+        self._record.trial_start(
+            position, run=self.run_index, task=task,
+            # A kiosk lane's start row says when, and on which lab day (the kiosk plan's
+            # Task 19); a rig's is unchanged.
+            started=None if self.trial_identity is None else (
+                self.trial_identity["at"], self.trial_identity["lab_day"]))
+        commanded_before = self.welfare.commanded
+        # **A block opens with its first trial** (session-levels spec §4; plan
+        # ruling 1): `BLOCK_START` with its number in the session and its task's
+        # code, unbroken, just before that trial's `TRIAL_START`. An abort between
+        # its words cuts it short, as it does the trial's escape (XC-199).
+        for word in block_words:
+            self.card.emit(word)
+        self.card.emit(TRIAL_START)
+        for word in escape:
+            self.card.emit(word)
+        # The display's reports since the last trial, let go, so this trial's are its own.
+        self._display_read(counting=False)
+        self._display_restarted(index)
+        # **The eye-calibration codes, for every task** (the eye-calibration codes design,
+        # 2026-12-08): the loop strobes the fixation point's place and the bounds of each
+        # completed hold on it through `self.rig`, as it strobes a task's marks, so
+        # wl-xpreproc can fit this session's gaze map from the stream (`eyecodes`).
+        # **Never for a kiosk lane** (the merge of 2026-12-12): its animal is head-free and
+        # answers by touch, and no eye tracker reads it, so a hold its task judged by gaze
+        # says nothing of an eye, and its code would be a fixation nobody made.
+        result = run_trial(
+            trial,
+            world,
+            self.spec.frame_period,
+            values=shown_values,
+            effects=self.rig,
+            each_frame=each_frame,
+            fixation_codes=self.spec.lane is None,
+        )
+        # **The trial has ended, at its boundary** (demo mode §3.9): a world that shows its
+        # screen to a page blanks it now, as the animal's screen is until the next trial's
+        # first frame. Asked of the world, once a trial, never in a frame.
+        ended = getattr(world, "ended", None)
+        if ended is not None:
+            ended()
+        # **What the display showed of it**, read at its boundary, never in a frame (the
+        # design's §5.2 item 4): its late refreshes, for telemetry (`display_state`).
+        self._display_read(counting=True)
+        self._display_restarted(index)
+        if world.fault is not None:
+            # **A display that failed, said on the changes feed** (the plan's Review Focus
+            # 5): the trial it ended `FAULT`, or the boundary's screen it could not show.
+            self._feed("display", None, self.wall_now(),
+                       f"trial {index}: {world.fault}")
+        # The next boundary pauses the session as the rig when the display itself failed
+        # (build E's Task 9), never for a screen it refused as too large.
+        self._display_failed = world.failed
+        # The marks this trial's frames stamped, written now that it is over.
+        self._settle_stamps(index)
+        spent = result.frames * self.spec.frame_period + self.spec.iti
+        self._elapsed += spent
+        if self._scheduler.clock_held:
+            # **Frozen time is not the stage's** (the PI, 2026-11-18, "Stop the clock"):
+            # the open block's time limit counts from a start moved on by this trial's
+            # time, so its time left stands still while frozen and picks up as it was.
+            self._block_from += spent
+        if result.outcome is not None:
+            # The terminal `Marker`, which is `wl-preproc`'s and the
+            # framework's to emit -- a task declares an `Outcome` and never a
+            # marker. The *reason* was strobed by the task's own transition
+            # immediately before this, which is how a task's eighteen outcomes
+            # share five markers without losing which one happened. A kiosk's two,
+            # which the framework ends a trial with (`run.Interrupted`), strobe no
+            # reason: the record alone says which (the kiosk plan's Call 4).
+            self.card.emit(self.allocation.outcomes[result.outcome])
+        # **The trial closes after its outcome marker** (XC-155): `TRIAL_END`, for
+        # every trial `run_trial` returned from -- one that reached no outcome (a
+        # hang) ended too. A trial that raised never gets here and strobes none:
+        # the card may be what failed, and wl-preproc infers its end
+        # (`schema/events.py::_trial_stop_time`).
+        self.card.emit(TRIAL_END)
+        return Played(
+            result, world,
+            # **The trial's whole commanded difference**, and `resume.read` adds it
+            # to every hand reward's `ml` in `controls.jsonl` (XC-026 spec §4).
+            # Disjoint today: a hand reward is given only outside a trial. One
+            # given during a trial (XC-157, unbuilt) would land in both, and a
+            # resume would overcount the fluid and shrink the supplement: XC-157
+            # counts it here or in its row, never both (the final review's I5).
+            fluid_ml=self.welfare.commanded - commanded_before,
+            last_reward_at=(self.welfare.last_delivery_wall_at
+                            if self.welfare.commanded > commanded_before else None))
 
     def await_return(self, give_up: threading.Event, heartbeat: float = 1.0) -> None:
         """Keep a rig session's out-of-cage clock visible until the animal is home.

@@ -666,7 +666,13 @@ stop's other write errors (N2).
 
 **The three `taskd` functions are `Session._ends`, `Session._hold` and
 `Session._manual_reward`** (P4d-2b b2a, 2026-09-28; the third since the PI's 2026-09-28
-amendment). `_ends` is the one place the trial loop asks `welfare.must_stop`, between
+amendment). **The first two are called from `Session._boundary`** (not on this list): one pass of
+the boundary before a trial, from its drain to a held pause, called by `Session.trials` before
+each trial it draws and answering `go`, `again` or `stop`; `Session._play`, not on it either,
+then plays the trial, from its world's making to its `TRIAL_END`. Both were lifted out of the
+loop on 2026-12-12 with no change in any record, so that an eye calibration can play its trials
+through them (its block is the plan's Task 8, not built yet).
+`_ends` is the one place the trial loop asks `welfare.must_stop`, between
 trials and on every pass of a paused session alike, and where a scheduled stop — "after X
 mL this session" among them, read from `welfare.session_total()` — ends a session; it asks
 the limit first, so a session at its limit ends as `limit`. `_hold` is the paused loop:
@@ -803,7 +809,7 @@ today, each change its own act and row. **A withdrawal** takes back, while it wa
 the act of its command id staged, and writes one `withdrawn` change row for each setting it covered
 (XC-529), strobing nothing; once the act has applied it is refused, "already in force from trial
 N", writing no row. **It is read ahead of the boundary that would apply it** (the rework's
-whole-build review, C1): `Session.run`, not on this list, drains a boundary's commands once, hands
+whole-build review, C1): `Session._boundary`, not on this list, drains a boundary's commands once, hands
 each `Withdraw` to `_command` before `_apply_staged` (one naming an act sent earlier in that same
 drain waits for it, in arrival order; `taskd._ahead`), then applies what waits, `_repooled`,
 `_check_marks`, and hands the drain's other commands on in arrival order, so a press made from the
