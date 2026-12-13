@@ -113,10 +113,10 @@ def _keyed_at(*frames):
         if frame in frames:
             waiting.append(frame)
 
-    def by_hand() -> bool:
+    def by_hand(waits: bool) -> bool:
         if waiting:
             waiting.pop()
-            return True
+            return waits
         return False
 
     return each_frame, by_hand
@@ -193,39 +193,63 @@ def test_without_the_key_a_lost_signal_ends_at_two_seconds():
         effects = Recorded()
         result = run_trial(TASK.trial, _Eye(lost_from=1), PERIOD,
                            values={**VALUES, "lost_for": lost_for}, effects=effects,
-                           by_hand=lambda: False)
+                           by_hand=lambda waits: False)
         assert (result.outcome, result.frames) == (Outcome.TRACKER_LOST, ends)
         assert ("reward", "reward_calibration") not in effects.log
 
 
-def test_the_key_is_asked_only_in_a_state_that_waits_on_it():
-    """`run_trial` asks `by_hand` in the frames of a state with a `ByHand` edge and no other: a
-    press made while the dot is up but the trial is in a state that does not take the key is not
-    taken there (the loop never asks), and is taken on the first frame of the state that does."""
+def test_a_press_in_a_state_that_does_not_wait_never_carries_into_one_that_does(tmp_path, clocks):
+    """The Task 7 review's I1, its probe: a `blank` state with nothing shown, then a `dot` state
+    that waits on the key. A press on frame 2, with nothing on the screen, is taken there and pays
+    nothing -- the session's own `_stamp`, `_by_hand` and `_press_ended`, through `run_trial` --
+    so the dot runs to its own end, `NO_FIXATION`, and the press is written as `not_waiting`. It
+    ended the dot `CORRECT` on frame 11 until the loop asked the key in every state. A press in
+    the dot's own frames still pays."""
     dot = Stimulus("dot", at=(0.0, 0.0))
-    trial = Trial(start="show", states=[
-        State("show", enter=[Show(dot)], go=[On(After(0.1), "wait")]),
-        State("wait", go=[On(ByHand(), Outcome.CORRECT), On(After(1.0), Outcome.NO_FIXATION)])])
-    asked: list[int] = []
-    frame_now = [0]
-    waiting = [False]
-
-    def each_frame(frame: int) -> None:
-        frame_now[0] = frame
-        if frame == 5:
-            waiting[0] = True
-
-    def by_hand() -> bool:
-        asked.append(frame_now[0])
-        pressed, waiting[0] = waiting[0], False
-        return pressed
-
+    trial = Trial(start="blank", states=[
+        State("blank", go=[On(After(0.1), "dot")]),
+        State("dot", enter=[Show(dot)],
+              go=[On(ByHand(), Outcome.CORRECT), On(After(1.0), Outcome.NO_FIXATION)])])
     assert [f for f in check(trial) if f.code == "by-hand-without-a-dot"] == []
-    result = run_trial(trial, run.Quiet(), 0.01, values={}, effects=Recorded(),
-                       each_frame=each_frame, by_hand=by_hand)
+    session = _calibrating(tmp_path, clocks, _Keyed(), [_Eye()], trials=1)
 
-    assert (result.outcome, result.visited) == (Outcome.CORRECT, ("show", "wait"))
-    assert asked == [result.frames] and asked[0] > 10
+    def played(pressed_on: int):
+        session._presses.clear()
+        session._by_hand_open = True
+        result = run_trial(trial, run.Quiet(), 0.01, values={}, effects=Recorded(),
+                           each_frame=lambda frame: (session._stamp(BY_HAND, frame)
+                                                     if frame == pressed_on else None),
+                           by_hand=session._by_hand)
+        session._press_ended()
+        return result, [(frame, how) for frame, _, how in session._presses]
+
+    blank, said = played(2)
+    assert (blank.outcome, blank.visited) == (Outcome.NO_FIXATION, ("blank", "dot"))
+    assert said == [(2, "not_waiting")]
+    assert "does not take the key" in taskd.PRESS_SAID["not_waiting"]
+
+    shown, said = played(20)
+    assert (shown.outcome, shown.frames) == (Outcome.CORRECT, 20)
+    assert said == [(20, "accepted")]
+
+
+def test_the_key_is_asked_in_every_state_and_told_whether_it_waits():
+    """`run_trial` asks `by_hand` on every frame, with whether the state it is in waits on a
+    `ByHand`, so a press can be taken, for nothing, where no state takes it."""
+    trial = Trial(start="blank", states=[
+        State("blank", go=[On(After(0.05), "dot")]),
+        State("dot", enter=[Show(Stimulus("dot", at=(0.0, 0.0)))],
+              go=[On(ByHand(), Outcome.CORRECT), On(After(0.05), Outcome.NO_FIXATION)])])
+    asked: list[bool] = []
+
+    def by_hand(waits: bool) -> bool:
+        asked.append(waits)
+        return False
+
+    result = run_trial(trial, run.Quiet(), 0.01, values={}, effects=Recorded(), by_hand=by_hand)
+
+    assert result.outcome is Outcome.NO_FIXATION
+    assert asked == [False] * 5 + [True] * (result.frames - 5)
 
 
 def test_every_reference_bounds_file_pays_a_calibration_half_its_correct_reward():
@@ -286,9 +310,10 @@ def test_a_frame_with_the_key_builds_nothing_more(monkeypatch):
         return built
 
     asked = taskd.Session._by_hand
-    assert measured(lambda: False) == measured(None) == set()
+    assert measured(lambda waits: False) == measured(None) == set()
     for pressed in (False, True):
-        assert built_on(asked, types.SimpleNamespace(_pressed=pressed)) == []
+        for waits in (False, True):
+            assert built_on(asked, types.SimpleNamespace(_pressed=pressed), waits) == []
 
 
 # --- the session ----------------------------------------------------------------------------------
@@ -394,6 +419,32 @@ def test_the_reward_is_its_own_entry_and_counts_as_fluid(tmp_path, clocks):
     assert session.welfare.commanded == pytest.approx(0.225)
     assert session.spec.bounds.value("reward_correct") == 0.30
     assert session.spec.bounds.value("reward_calibration") == 0.075
+
+
+def test_a_run_whose_bounds_cannot_pay_it_is_refused_on_every_path(tmp_path, clocks):
+    """The Task 7 review's I2: `Session.run`, where `wlx taskd` and `wlx run` meet, refuses a
+    calibration whose session's bounds lack `reward_calibration` before the run starts -- no word
+    strobed, nothing delivered, no trial written -- with the pre-flight's sentence and its line;
+    `wlx run` refuses the same before its session opens (`tests/test_cli.py`). It raised a
+    `KeyError` at the first hold that paid."""
+    link = _Keyed()
+    session = _calibrating(tmp_path, clocks, link, [_Eye(inside=frozenset(range(1, 400)))],
+                           trials=2, bounds=_bounds(calibration=None))
+
+    try:
+        session.run()
+    except SystemExit as refused:
+        said = str(refused)
+    except Exception as broken:  # noqa: BLE001 -- what it raised is the failure to read
+        said = f"raised {broken!r}"
+    else:
+        said = "the run started and ended"
+    assert said.startswith("task refused, run not started: the task rewards through "
+                           "'reward_calibration', which the session's bounds file does not hold")
+    assert '"reward_calibration": Ceiling(value=0.075, maximum=0.4, unit="mL"),' in said
+    # The session's opening words (its `HEAD_FIXED`) and nothing of a run's.
+    assert TRIAL_START not in session.card.inner.codes and session.pump.delivered == []
+    assert _rows(tmp_path, "trials.jsonl") == []
 
 
 def test_the_presses_waiting_before_a_dot_are_read_off_at_most_sixty_four():

@@ -165,6 +165,9 @@ PRESS_SAID = {
               "press was read, paid nothing: one press pays once"),
     "unread": ("the calibration key, pressed in trial {index}, frame {frame}, paid nothing: the "
                "trial ended before it was read"),
+    "not_waiting": ("the calibration key, pressed in trial {index}, frame {frame}, paid nothing: "
+                    "the trial was in a state that does not take the key, and a press never "
+                    "counts for a later one"),
     "no_key": ("the calibration key, pressed in trial {index}, frame {frame}, paid nothing: this "
                "task has no hold a key accepts"),
     "between": ("the calibration key, pressed between trials before trial {index}, paid nothing: "
@@ -2107,6 +2110,9 @@ class Session:
     _by_hand_open: bool = field(init=False, default=False, repr=False)
     #: A press arrived in this trial's frames and the loop has not read it (`_by_hand`).
     _pressed: bool = field(init=False, default=False, repr=False)
+    #: The loop read the last press in a state that does not wait on the key: it paid nothing
+    #: (`_by_hand`; the Task 7 review's I1).
+    _unwaited: bool = field(init=False, default=False, repr=False)
     #: The last press this trial took in, `(frame, at)`, until the trial ends says how it went.
     _press_at: object = field(init=False, default=None, repr=False)
     #: Every warning accepted this session, by `Entry.key`: `(entry, by, at)`, in the order
@@ -4524,24 +4530,37 @@ class Session:
             self._presses.append((frame, at, "again"))
         else:
             if self._press_at is not None:
-                self._presses.append((*self._press_at, "accepted"))
+                self._presses.append((*self._press_at, self._press_went()))
             self._pressed = True
+            self._unwaited = False
             self._press_at = (frame, at)
 
-    def _by_hand(self) -> bool:
-        """**`run_trial`'s `by_hand`**: whether a press waits, taken once (`task.ByHand`). Asked in
-        a frame of a state that waits on it; builds nothing."""
+    def _by_hand(self, waits: bool) -> bool:
+        """**`run_trial`'s `by_hand`**: whether a press waits, taken once (`task.ByHand`). Asked
+        every frame; `waits` is whether the state the trial is in waits on the key. A press is taken
+        either way, and in a state that does not wait it pays nothing and is said so
+        (`not_waiting`), never carried into a later state that does (the Task 7 review's I1).
+        Builds nothing."""
         if not self._pressed:
             return False
         self._pressed = False
+        if not waits:
+            self._unwaited = True
+            return False
         return True
 
+    def _press_went(self) -> str:
+        """How the last press taken in went, once no more of it can change: unread if the loop never
+        read it, paid nothing if read where the trial did not wait on it, else accepted."""
+        return "unread" if self._pressed else "not_waiting" if self._unwaited else "accepted"
+
     def _press_ended(self) -> None:
-        """The trial's frames are over: its last press taken in was accepted if the loop read it,
-        else unread; and none waits for the next trial."""
+        """The trial's frames are over: its last press taken in was accepted if the loop read it in
+        a state that waits on the key, paid nothing if it read it elsewhere, else unread; and none
+        waits for the next trial."""
         if self._press_at is not None:
-            self._presses.append((*self._press_at, "unread" if self._pressed else "accepted"))
-        self._by_hand_open = self._pressed = False
+            self._presses.append((*self._press_at, self._press_went()))
+        self._by_hand_open = self._pressed = self._unwaited = False
         self._press_at = None
 
     def _settle_stamps(self, index: int) -> None:
@@ -9111,6 +9130,15 @@ class Session:
                    else f"its blocks {found}" if isinstance(found, str) else None)
             if why is not None:
                 raise SystemExit(f"task refused, session not started: {_printable(why)}")
+        # **A reward entry the session's bounds file lacks refuses the run before it starts** (the
+        # eye-calibration block's design §11; the Task 7 review's I2): `wlx taskd`'s pre-flight
+        # fails its `reward entries` item first (`preflight.rewards`), and `wlx run` before its
+        # session opens (`cli.main`); this is the backstop for any other caller, with the same
+        # sentence, naming the file and the line to add, so no hold pays into a `KeyError`.
+        from wl_xcon import preflight as _preflight
+        paid = _preflight.rewards(task, self.spec.bounds, self.spec.bounds_config)
+        if paid.result == _preflight.FAIL:
+            raise SystemExit(f"task refused, run not started: {_printable(paid.said)}")
         # **A resumed session's first run goes on from the run its process stopped in** (the
         # pop-out search build's Task 6; the plan's Review Focus 4), where it plays the same task
         # and plan (`_going_on`): at that run's stage, its staircase where its last step left it,

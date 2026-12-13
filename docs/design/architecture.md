@@ -1478,12 +1478,14 @@ change and says it on the feed, the change going through), never at load. XC-343
   same socket** (`link.BY_HAND`, 2^63, past every mark number, `serve.MARK_ID_LIMIT`; the
   eye-calibration block's Task 7, 2026-12-13): `POST /commands` `{"kind": "by_hand"}` sends it
   ahead of every command; `taskd` tells it from a mark by its number, never stamps it, and in a
-  trial whose state waits on `task.ByHand` the loop reads it before the gaze signal's test and
-  ends the trial `CORRECT`, paying `reward_calibration`, at most once a trial. A press anywhere
-  else pays nothing and is written as a `by_hand` control row saying why; those waiting before a
-  dot are read off at its boundary, 64 at most. A run's pre-flight fails its `reward entries`
-  item when the task pays through an entry the session's bounds file lacks, naming the file and
-  the line to add. Bearer token, rate limit, and a write-arbitration rule for concurrent
+  trial that waits on `task.ByHand` the loop reads it every frame, before the gaze signal's test:
+  in a state that waits on the key it ends the trial `CORRECT`, paying `reward_calibration`, at
+  most once a trial; in a state that does not, it is taken there and pays nothing, never carried
+  into a later state. A press anywhere else pays nothing too, and each is written as a `by_hand`
+  control row saying why; those waiting before a dot are read off at its boundary, 64 at most. A
+  task paying through an entry the session's bounds file lacks is refused before its run starts,
+  naming the file and the line to add: by `wlx taskd`'s pre-flight (its `reward entries` item),
+  by `wlx run` before its session opens, and by `Session.run` for any other caller. Bearer token, rate limit, and a write-arbitration rule for concurrent
   writers.
 - **Trial stream** (taskd -> the live-analysis PC, `wl-xonline`; `trialstream.py`, wl-xonline's
   plan, Tasks 2 and 3, 2026-12-06): **ZMQ PUB on a socket of its own**, beside the console link,

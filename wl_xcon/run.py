@@ -606,7 +606,7 @@ def run_trial(
     effects: "Effects | None" = None,
     each_frame: "Callable[[int], None] | None" = None,
     fixation_codes: bool = False,
-    by_hand: "Callable[[], bool] | None" = None,
+    by_hand: "Callable[[bool], bool] | None" = None,
 ) -> Result:
     """Run one trial to its outcome.
 
@@ -637,11 +637,15 @@ def run_trial(
     reads, and a census, which strobes nothing, does not.
 
     **`by_hand` is the calibration key** (`task.ByHand`; the eye-calibration block's design §3):
-    asked on each frame of a state that waits on a `ByHand`, after `each_frame` (which reads the
-    press off the mark socket) and **before the gaze signal's test**, so a press is taken while no
-    eye is tracked. `True` takes the state's first `ByHand` edge on that frame, before any other of
-    its edges is judged; it answers `True` once a press. `None`, the default, reads no press, and a
-    `ByHand` edge never fires. **Hot path**, as `each_frame` is: it must not block, log or allocate.
+    asked on **every** frame, after `each_frame` (which reads the press off the mark socket) and
+    **before the gaze signal's test**, so a press is taken while no eye is tracked, and told whether
+    the state the trial is in waits on a `ByHand`. It takes any press waiting, whatever its answer:
+    `True`, given `True`, takes the state's first `ByHand` edge on that frame, before any other of
+    its edges is judged; given `False`, a press is taken and pays nothing, so a press made in a state
+    that does not wait on the key never carries into a later one that does (the Task 7 review's I1:
+    a press with nothing on the screen ended a later dot `CORRECT`). `None`, the default, reads no
+    press, and a `ByHand` edge never fires. **Hot path**, as `each_frame` is: it must not block, log
+    or allocate.
     """
     if max_frames is None:
         max_frames = longest_trial_frames(frame_period)
@@ -682,14 +686,15 @@ class _Loop:
         effects: "Effects | None",
         each_frame: "Callable[[int], None] | None",
         fixation_codes: bool = False,
-        by_hand: "Callable[[], bool] | None" = None,
+        by_hand: "Callable[[bool], bool] | None" = None,
     ) -> None:
         self.world = world
         self.frame_period = frame_period
         self.effects = Unwired() if effects is None else effects
         self.each_frame = each_frame
         #: **The calibration key** (`run_trial`'s `by_hand`), and each state's first `ByHand` edge,
-        #: `None` where it waits on none: built here, between trials, so a frame reads a key.
+        #: `None` where it waits on none: built here, between trials, so a frame reads a key. Asked
+        #: every frame, so a press in a state that does not wait on it is taken there, for nothing.
         self.by_hand = by_hand
         self.by_hand_edges: "dict[str, On | None]" = {
             state.name: next((edge for edge in state.go if isinstance(edge.guard, ByHand)), None)
@@ -895,12 +900,13 @@ class _Loop:
                     self.asked.update(members)
                     break
         # **The calibration key, before the gaze signal's test** (`task.ByHand`; the eye-calibration
-        # block's design §3), so a press is taken while no eye is tracked: asked only in a state
-        # that waits on it, and its edge taken on this frame, before any other edge is judged.
+        # block's design §3), so a press is taken while no eye is tracked: asked every frame, told
+        # whether this state waits on it, and its edge taken on this frame, before any other edge
+        # is judged. A press in a state that does not wait is taken all the same, and pays nothing.
         by_hand = self.by_hand
         if by_hand is not None:
             pressed = self.by_hand_edges[self.current.name]
-            if pressed is not None and by_hand():
+            if by_hand(pressed is not None) and pressed is not None:
                 return self._take(pressed, frame)
         frame_period = self.frame_period
         elapsed = (frame - self.entered_at) * frame_period

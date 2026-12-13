@@ -685,7 +685,7 @@ def _line_to_add(ref: str, bounds: Bounds) -> str:
     return f'"{ref}": Ceiling(value=..., maximum=..., unit="mL"),'
 
 
-def rewards(task: Task | None, bounds: Bounds, bounds_path: Path) -> PreflightItem:
+def rewards(task: Task | None, bounds: Bounds, bounds_path: "Path | str") -> PreflightItem:
     """**Each bounded entry the task rewards through is in the session's bounds** (the
     eye-calibration block's design §11; `declarations.rewarded_through`): **fail** for one that is
     not, naming the file and the line to add to its ceilings, since its first reward would fail
@@ -694,7 +694,9 @@ def rewards(task: Task | None, bounds: Bounds, bounds_path: Path) -> PreflightIt
     now. A task that did not load fails: what it pays through is not known. **The one refusal the
     calibration block makes** (§11): a calibration whose animal's file lacks `reward_calibration`
     does not start, and never falls back to the full reward; a task paying through entries the
-    file holds starts as before."""
+    file holds starts as before. `bounds_path` empty (a session given its bounds in code) is said
+    as the session's bounds file. Also `wlx run`'s refusal before its session opens (`cli.main`) and
+    `Session.run`'s backstop (the Task 7 review's I2), each with this sentence."""
     if task is None:
         return PreflightItem(REWARDS, FAIL,
                              "the task did not load, so what it rewards through is not known")
@@ -702,9 +704,10 @@ def rewards(task: Task | None, bounds: Bounds, bounds_path: Path) -> PreflightIt
     missing = [ref for ref in paid if ref not in bounds.ceilings]
     if missing:
         lines = " ".join(_line_to_add(ref, bounds) for ref in missing)
+        where = str(bounds_path) or "the session's bounds file"
         return PreflightItem(REWARDS, FAIL, _link.cut(
             f"the task rewards through {', '.join(repr(ref) for ref in missing)}, which "
-            f"{bounds_path} does not hold, so the run does not start: add {lines} to its "
+            f"{where} does not hold, so the run does not start: add {lines} to its "
             f"ceilings while no session of this animal is open, and open a new session",
             _link.NOTE_LIMIT))
     if not paid:
