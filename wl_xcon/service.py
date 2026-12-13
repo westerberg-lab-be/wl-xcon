@@ -107,6 +107,7 @@ from wl_xcon import assignment as _assignment
 from wl_xcon import bridge as _bridge
 from wl_xcon import cli as _cli
 from wl_xcon import display as _display
+from wl_xcon import dosing as _dosing
 from wl_xcon import hostclock as _hostclock
 from wl_xcon import identity as _identity
 from wl_xcon import kiosk as _kiosk
@@ -1458,11 +1459,15 @@ class Service:
                 # trial's pump fault is (XC-688) -- never the end of `wlx taskd`. A dose the ledger
                 # charged keeps its `charged` row (`Kiosk.manual_reward`).
                 self._kiosk_fault(broken, "manual reward")
+                cause = _kiosk._cause(broken)
+                if isinstance(broken, _dosing.Unrecorded):
+                    said = (f"was not given: {cause}. It is recorded as charged. Check the disk before "
+                            f"pressing again")
+                else:
+                    said = (f"failed ({cause}): it may not have been given, and a dose charged before "
+                            f"the fault is recorded as charged. Check the pump before pressing again")
                 self._refuse("reward", command.by, (
-                    f"a kiosk session is open ({self.kiosk.session_id}), and its manual reward "
-                    f"failed ({_kiosk._cause(broken)}): it may not have been given, and a dose "
-                    f"charged before "
-                    f"the fault is recorded as charged. Check the pump before pressing again"))
+                    f"a kiosk session is open ({self.kiosk.session_id}), and its manual reward {said}"))
         elif isinstance(command, (_link.EditAssignment, _link.ApproveAssignment)):
             self._assignment_command(command)
         elif isinstance(command, (_link.Enroll, _link.AssertAnimal, _link.EndAssertion)):
@@ -3168,7 +3173,7 @@ class Service:
                 *_contained(
                     (_preflight.PUMP_CALIBRATION, _preflight.EYE_TRACKER),
                     lambda: _preflight.unmeasured(
-                        session.pump, demo=demo,
+                        _dosing.behind(session.pump), demo=demo,
                         calibration=None if session.spec.lane is None or self.kiosk is None
                         else self.kiosk.calibration, today=self._today(), resumed=resumed),
                 ),

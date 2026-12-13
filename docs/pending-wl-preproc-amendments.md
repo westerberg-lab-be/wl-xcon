@@ -1992,6 +1992,13 @@ folders to your answer before any animal records.
     count it"*): a dose the pump raised on is not received water. A drinker's file that holds only the `attributed`
     row (another animal earned it) has no `charged` row to join; the earner's file and `kiosk/session.jsonl` hold
     it.
+  - **A dose a kill or a power cut left uncertain** (added 2026-12-13; the PI, that day, asked in the UI) is marked
+    **`uncertain: true`** on its `charged` row, beside `pump_raised: true`, and on its `attributed` row. Nobody knows
+    whether it was given. The restart wrote both rows, with the dose's own instant in the `charged` row's `at` and
+    the number of the trial that earned it in **`trial_number`**, which no other dose row carries. It is credited to
+    its earner (`credited_to_earner`) unless staff had said who was drinking. **A reader that does not know the mark**
+    and leaves out `pump_raised` doses, as asked above, still counts received water right, and misses only that this
+    water may have been drunk. The trial itself may have no line in `trials.jsonl`: it died with the process.
   - A manual reward nobody was seen drinking (`unattributed`) is in no animal's file, only in the session log. **On
     a kiosk `MANUAL_REWARD` names no animal**: the strobe carries no subject, and who drank it is the session log's
     `attributed` row.
@@ -2012,6 +2019,16 @@ folders to your answer before any animal records.
     animal's own **file** that cannot be written (`animal`, `file`), which pauses nothing.
 - **`kiosk/words.jsonl` and `kiosk/clock.jsonl`**, the card's words and the process's clock pairs, in the shapes you
   accepted for `xcon/` (lab time), one pair for the whole kiosk, every word's `mono` among them (the note above).
+- **`kiosk/dose_intents.jsonl`** (added 2026-12-13), **each dose as it was about to be given**, one line a dose,
+  synced before the pump is told: `kind` (`dose`), `dose`, `at`, `at_local`, `lab_day`, `earned_by`, `source`,
+  `asserted_by`, `drinker`, `doses`, `ml`, `trial_number` (`null` for a manual reward) and, for a manual reward,
+  `press`, the fields of its `manual_reward` row. **It is what a restart mends the session log from, and never a
+  count of water**: nearly every dose in it has its `charged` row too, and one the pump refused is in it as well. **A
+  reader that does not know it** misses nothing once the kiosk has restarted. If a kiosk was killed and never
+  started again, the doses of its last trial are in this file alone, so water the animal may have had is missing
+  from your figures: a `dose` here that no `charged` row of `kiosk/session.jsonl` names is uncertain, charged and not
+  received. The `restarted` row carries **`uncertain`**, the doses that restart found (`dose`, `earned_by`, `ml`), only
+  when there were any.
 - **New `system` actors**, `{"kind": "system", "name": ...}` as build E's `display`: **`taskd`** (a restart's own
   rows: its `restarted` row, the rewards it credits, the lanes it resumes), **`kiosk`** (a fault at a kiosk's
   boundary), and **`identity`**, **`camera`**, **`touch`**, **`pump`**, **`reservoir`** and, since 2026-12-12,

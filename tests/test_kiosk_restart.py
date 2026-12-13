@@ -659,8 +659,8 @@ def test_a_restart_the_box_cannot_confirm_resumes_with_a_warning(tmp_path):
 def test_a_charged_row_is_written_at_the_trials_end_never_in_its_frames(tmp_path):
     """The Task 12 review, I2, and the PI's answer of 2026-12-07 (asked in the UI): the session log
     is written at no frame of a trial. A dose's `charged` row is kept in storage made before the
-    trial and written at the trial's end, at its boundary, once the trial's line is written; a
-    crash inside a trial loses at most that trial's rewards' rows."""
+    trial and written at the trial's end, at its boundary, once the trial's line is written. What a
+    crash inside a trial would lose is in `dose_intents.jsonl` (`test_kiosk_write_first.py`)."""
     cage, service = _opened(tmp_path)
     (lane,) = _lanes(service, cage, "ab01")
     log = service.kiosk.log
@@ -741,6 +741,8 @@ def test_more_charges_in_a_trial_than_its_slots_are_all_written():
     rows = []
 
     class Kiosk:
+        _found: list = []
+
         def _charged(self, *row):
             rows.append(row)
 
@@ -1677,11 +1679,10 @@ def test_a_pause_open_at_a_restart_keeps_when_it_began(tmp_path):
     """The pump stalls and the kiosk pauses; `wlx taskd` starts again with it stalled still: the page's
     and `/health`'s *paused since* is the pause's first instant, not missing, not the restart's."""
     cage, service = _opened(tmp_path, {})
-    service.kiosk.pump.fault = lambda: "stalled"
+    cage.pump.fault = lambda: "stalled"
     before = _passes_at(service, cage, 1.0, 2.0).kiosk_frame
     assert before.paused_for is not None and before.paused_since is not None
     again, _ = _restarted(cage)
-    again.kiosk.pump.fault = lambda: "stalled"
     after = _passes_at(again, cage, 30.0, 31.0).kiosk_frame
     assert after.paused_for is not None
     assert after.paused_since == before.paused_since == _rows(cage, "fault")[0]["at"]

@@ -351,7 +351,7 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: (unmerged, as build E added to 25): `KioskFrame.restarted_at`, `pauses`, `log_refused`,
 #: `last_pause` and `last_resumed_at`, what `/health` reads, and `LaneRow.faulted` and
 #: `pump_raised_ml`; and the fixes after the final review, 2026-12-12, `KioskFrame.earlier_unread` and
-#: `uncalibrated`.
+#: `uncalibrated`; and, 2026-12-13, `LaneRow.uncertain_ml`.
 SCHEMA = 29
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
@@ -1256,6 +1256,10 @@ class LaneRow:
     #: **What it drank today of doses the pump raised on** (the PI, 2026-12-11, asked in the UI:
     #: "Don't count it"): in neither received figure, shown apart.
     pump_raised_ml: float = 0.0
+    #: **What it may have drunk today of doses a stop of `wlx taskd` left uncertain** (the kiosk
+    #: design §5.5a; the PI, 2026-12-13): in neither received figure nor `pump_raised_ml`, shown
+    #: apart.
+    uncertain_ml: float = 0.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -1515,7 +1519,8 @@ def _kiosk_kinds() -> dict:
                       "received_credited_ml": "num", "earned_ml": "num", "floor_ml": "num?",
                       "trials": "int", "percent_correct": "num?", "task": "str?", "stage": "str?",
                       "state": "str", "last_seen": "num?", "said": "str", "here": "bool",
-                      "behind": "words", "faulted": "bool", "pump_raised_ml": "num"},
+                      "behind": "words", "faulted": "bool", "pump_raised_ml": "num",
+                      "uncertain_ml": "num"},
             AtKiosk: {"animal": "str?", "confidence": "num?", "source": "str?",
                       "asserted_by": "str?", "image_at": "num?", "seen": "str", "since": "num?",
                       "image": "bytes?", "enrolling": "bool?"},

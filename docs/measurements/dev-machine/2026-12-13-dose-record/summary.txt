@@ -1,0 +1,39 @@
+A kiosk's dose on the disk before its pump is told: what the frame spends, and how much later the pump is called
+(1000 doses, one every 0.05 s, nothing else running in the program)
+
+figure | median | 95th percentile | 99th percentile | max
+hand-over in the frame, us | 12.370 | 17.670 | 59.670 | 2628.460
+hand-over to the pump's call, ms | 0.459 | 1.901 | 5.749 | 15.525
+
+machine: macOS-27.3-arm64-arm-64bit-Mach-O, arm64, 14 CPUs, Python 3.13.9
+started: 2026-12-13T00:59:44+01:00
+finished: 2026-12-13T01:00:41+01:00
+commit: 7f320ae85438df5a5d63ff835fab4b7c639730ff
+git status --porcelain:
+M docs/CHECKPOINT.md
+ M docs/backlog.md
+ M docs/design/architecture.md
+ M docs/ops/lab-host-protocol-kiosk.md
+ M docs/pending-wl-preproc-amendments.md
+ M docs/pending-wl-works-amendments.md
+ M docs/pitfalls.md
+ M docs/references/decisions.md
+ M docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md
+ M tests/_cage.py
+ M tests/test_bridge.py
+ M tests/test_health.py
+ M tests/test_kiosk_faults.py
+ M tests/test_kiosk_full_disk.py
+ M tests/test_kiosk_restart.py
+ M wl_xcon/bridge.py
+ M wl_xcon/health.py
+ M wl_xcon/kiosk.py
+ M wl_xcon/link.py
+ M wl_xcon/listing.py
+ M wl_xcon/service.py
+ M wl_xcon/web.py
+?? tests/_kiosk_killed.py
+?? tests/test_kiosk_write_first.py
+?? tools/measure_dose_record.py
+?? wl_xcon/dosing.py
+script sha256: cf70d0fa24547ccc2a69568160bd9b9b45d3d1efd443d33c870d8ab4d1ef02ba

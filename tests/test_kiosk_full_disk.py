@@ -36,8 +36,18 @@ DAY = "2027-01-14"
 
 
 def _log(cage, session: str = FIRST) -> list[dict]:
-    path = cage.sessions / session / "kiosk" / "session.jsonl"
-    return [json.loads(line) for line in path.read_text().splitlines()]
+    return _whole_rows(cage.sessions / session / "kiosk" / "session.jsonl")
+
+
+def _whole_rows(path) -> list[dict]:
+    """The rows of a file a killed process may have left a torn line in."""
+    rows = []
+    for line in path.read_text().splitlines() if path.exists() else ():
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            pass
+    return rows
 
 
 def _said(frame) -> list[str]:
@@ -74,8 +84,7 @@ def agree(cage, held, animals, session: str = FIRST) -> list[str]:
     filed: dict = {}
     for animal in animals:
         path = cage.sessions / session / animal / "xcon" / "doses.jsonl"
-        own = ([json.loads(line) for line in path.read_text().splitlines()]
-               if path.exists() else [])
+        own = _whole_rows(path)
         for row in own:
             if (row["kind"] == "attributed" and row["received_by"] == animal
                     and row["dose"] not in raised):
@@ -100,9 +109,12 @@ def agree(cage, held, animals, session: str = FIRST) -> list[str]:
         if not found["day_closed"] or found["pending_rewards"]:
             wrong.append(f"{found.get('subject', 'the kiosk')}'s {found['lab_day']} is not closed "
                          f"({found['pending_rewards']} pending)")
+    # What a stop left uncertain may or may not have been given, and nothing else is in doubt.
     given = sum(row["ml"] for dose, row in charged.items() if dose not in raised)
-    if abs(given - sum(cage.pump.delivered)) > 1e-6:
-        wrong.append(f"the pump gave {sum(cage.pump.delivered):.3f} mL and the log says {given:.3f}")
+    uncertain = sum(row["ml"] for row in charged.values() if row.get("uncertain"))
+    if not given - 1e-6 <= sum(cage.pump.delivered) <= given + uncertain + 1e-6:
+        wrong.append(f"the pump gave {sum(cage.pump.delivered):.3f} mL and the log says {given:.3f}, "
+                     f"and {uncertain:.3f} uncertain")
     return wrong
 
 
@@ -390,9 +402,10 @@ def test_random_days_agree_everywhere_whatever_the_disk_refuses(tmp_path, monkey
     faulted at times, staff pressing for a reward, the disk refusing writes at random, `wlx taskd`
     stopped or killed and started again -- the disk full at that moment at times -- and Ends refused.
     At each day's end the pump, the ledger, the session log, each `doses.jsonl` and the listing agree
-    and every day is closed; and opened again, the page shows the day's water as it was. The one
-    thing a kill may lose is the `charged` rows the disk was refusing at that instant."""
-    rng, disk, lost = random.Random(seed), Disk(monkeypatch), 0.0
+    and every day is closed; and opened again, the page shows the day's water as it was. A dose whose
+    `charged` row the disk was refusing at the instant of a kill is uncertain from then on (the kiosk
+    design §5.5a), and no other is."""
+    rng, disk, lost = random.Random(seed), Disk(monkeypatch), set()
     drinks = {dose: rng.choice((*THREE, None)) for dose in range(1, 400) if rng.random() < 0.8}
     off, at = [], 15.0
     while seed % 2 and at < LASTS_S:
@@ -431,8 +444,8 @@ def test_random_days_agree_everywhere_whatever_the_disk_refuses(tmp_path, monkey
             if rng.random() < 0.5:
                 service.shutdown()
             charges = stopping._charges
-            lost += sum(slot[3] for slot in charges.slots[charges.written:charges.count]
-                        if slot[0] not in stopping._undelivered)
+            lost |= {slot[0] for slot in charges.slots[charges.written:charges.count]}
+            lost |= {row["dose"] for row in stopping._found}
             service = started()
             _step(service)
             if service.kiosk.held is not None:
@@ -447,15 +460,19 @@ def test_random_days_agree_everywhere_whatever_the_disk_refuses(tmp_path, monkey
     held = service.kiosk
     _step(service, _end(returned=None))
     assert service.kiosk is None
-    cage.pump.delivered.append(-lost)
     assert agree(cage, held, THREE) == []
-    assert any(row["kind"] == "charged" for row in _log(cage))
+    charged = [row for row in _log(cage) if row["kind"] == "charged"]
+    assert charged and {row["dose"] for row in charged if row.get("uncertain")} <= lost
 
     today = welfare.lab_day(cage.clock.wall())
     _step(service, _kiosk_open(kiosk=_block(enrolled=THREE)))
     shown = {row.animal: row for row in service.kiosk.frame().lanes}
     for animal in THREE:
         before, new = held.day_figures(animal, today), service.kiosk.day_figures(animal, today)
-        for figure in ("received_seen_ml", "received_credited_ml", "earned_ml", "pump_raised_ml"):
-            assert getattr(shown[animal], figure) == pytest.approx(
+        row = shown[animal]
+        for figure, told in (("received_seen_ml", row.received_seen_ml),
+                             ("received_credited_ml", row.received_credited_ml),
+                             ("earned_ml", row.earned_ml),
+                             ("pump_raised_ml", row.pump_raised_ml + row.uncertain_ml)):
+            assert told == pytest.approx(
                 getattr(before, figure) + getattr(new, figure)), (animal, figure)

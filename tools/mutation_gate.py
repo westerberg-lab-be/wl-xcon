@@ -192,6 +192,9 @@ RETURNS: dict[str, str] = {
     # The kiosk plan's Task 21: the USB bridge (`Port`, `Card`, `Pump`, `ScaleLog`). Its tests run a
     # stand-in for the carrier board, in the process and over a pseudo-terminal; nothing outside.
     "bridge": "None",
+    # The kiosk design §5.5a: each dose on the disk before the pump is told (`Recorded`). Its tests kill
+    # real processes and wait on a thread, as the bridge's do.
+    "dosing": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,

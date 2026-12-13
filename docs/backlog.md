@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-705.**
+**Next free ID: XC-706.**
 
 ## Brainstorms queued for the PI
 
@@ -412,6 +412,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 - **XC-063** The `nidaqmx` implementation of `dio`'s card. — 2026-09-01, [CHECKPOINT, Work packages P7](CHECKPOINT-history-2026-08-31-to-2026-11-07.md#work-packages) — waits on: XC-062
 - **XC-064** Strobe width and setup/hold against wl-sync's PIO capture and the 6343 (the mule test). — 2026-08-31, [S2 §8 item 5](superpowers/specs/2026-08-31-S2-event-vocabulary-design.md#8-open-items) — waits on: the card and the sync box
 - **XC-692** Measure the USB bridge's round trip on a kiosk's computer with a script in `tools/`, results under `docs/measurements/`: each frame's write to its answer, for words, doses and heartbeats, with trials running; then set `bridge.ANSWER_S` (0.1 s, an engineering default, unmeasured) from it. The note promises an answer within 20 ms; that is its promise, not our measurement. — 2026-12-12, [the kiosk design §5.4a](superpowers/specs/2026-12-06-kiosk-several-animals-design.md#54a-the-kiosks-dio-wl-touchtrains-usb-bridge) — waits on: the carrier board and the kiosk's computer
+- **XC-705** Measure what writing each kiosk dose to the disk first costs on a kiosk's own computer: `tools/measure_dose_record.py` with `--on` its sessions folder, with trials running, results under `docs/measurements/`; only a development Mac is measured (`docs/measurements/dev-machine/2026-12-13-dose-record.md`). Then set `dosing.RECORD_S` (2 s, the wait at a trial's end before a dose with no record is withdrawn) from it, and check that the disk honors a sync (`hdparm -W`, or a power pull on the bench). — 2026-12-13, [the kiosk design §5.5a](superpowers/specs/2026-12-06-kiosk-several-animals-design.md#55a-a-dose-is-on-the-disk-before-the-pump-is-told) — waits on: the kiosk's computer
 - **XC-065** V10: calibrate the pump, millilitres per second of open time. — 2026-09-06, [validation V10](validation.md#v10--pump-calibration-millilitres-per-second-of-open-time) — waits on: the pump, line and spout the rig will run
 - **XC-187** Revisit what a pump failure on a hand reward outside a run does once the real pump driver defines a failure: today `wlx taskd` stops, records the return as not recorded, and the stranded rule holds the next start (PI, 2026-09-30: "Stop, as now"). — 2026-09-30, [CHECKPOINT 2026-09-30, b3a-2](CHECKPOINT-history-2026-08-31-to-2026-11-07.md#what-moved-on-2026-09-30-p4d-2b-slice-b3a-2-sessions-from-the-page) — waits on: XC-066
 - **XC-066** The real pump driver, from V10's calibration. — 2026-09-06, [CHECKPOINT, "Open measurements"](CHECKPOINT-history-2026-08-31-to-2026-11-07.md#open-measurements-this-creates) — waits on: XC-065; XC-063

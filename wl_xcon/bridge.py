@@ -1140,6 +1140,12 @@ class Pump:
     def room(self) -> int:
         return self.port.room()
 
+    @property
+    def threaded(self) -> bool:
+        """Whether time passes by itself: what writes each dose down first (`dosing.Recorded`) has a
+        thread where the port has one."""
+        return self.port._threaded
+
     def settle(self, wait: bool = True) -> tuple[str | None, ...]:
         """What became of each dose since the last `settle` (`Port.settle`)."""
         return self.port.settle(wait)

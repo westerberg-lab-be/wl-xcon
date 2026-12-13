@@ -10620,6 +10620,7 @@ html[data-theme="light"] .lane.here .behind, html[data-theme="light"] .lane.here
 i.sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
 i.sw.seen { background: var(--accent); } i.sw.earner { background: #67B2EA; }
 i.sw.raised { background: var(--warn); }
+i.sw.uncertain { box-sizing: border-box; border: 2px solid var(--warn); }
 .foot { margin: 4px 0 0; }
 .unat { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); gap: 10px; align-items: baseline; font-size: 13px; padding: 3px 0; }
 .unat .t { color: var(--muted); font-size: 12.5px; }
@@ -11098,6 +11099,11 @@ def _water(row, unread: str = "") -> str:
               f'<span title="doses the pump raised on: charged, never counted as received">'
               f'<i class="sw raised"></i>pump raised <span class="mono">{row.pump_raised_ml:.2f}'
               f'</span> · not counted</span>')
+    # **What a stop of the program left uncertain**, apart too (the PI, 2026-12-13).
+    raised += ("" if not row.uncertain_ml else
+               f'<span title="the program stopped as these were given: charged, and not known to have '
+               f'been received"><i class="sw uncertain"></i>uncertain <span class="mono">'
+               f'{row.uncertain_ml:.2f}</span> · not counted</span>')
     if row.floor_ml:
         seen_w = min(100.0, 100.0 * row.received_seen_ml / row.floor_ml)
         earner_w = min(100.0 - seen_w, 100.0 * row.received_credited_ml / row.floor_ml)
@@ -11161,7 +11167,7 @@ def _kiosk_animals(frame: Idle, k, view: View) -> str:
             <div class="lane hd" role="row"><span role="columnheader">animal</span><span role="columnheader">state</span><span role="columnheader">task · stage</span><span role="columnheader">trials today</span><span role="columnheader">water received today</span></div>
             {lanes}
           </div>
-          <p class="sub foot">Water given at this kiosk only, in every session of the day: water given elsewhere today is not read here, so no shortfall is figured. <i class="sw seen"></i>seen: the camera saw this animal drink it. <i class="sw earner"></i>to earner: nobody was seen drinking, so it is credited to the animal that earned it. <i class="sw raised"></i>pump raised: the pump faulted giving it, so it is not counted as water received.</p>
+          <p class="sub foot">Water given at this kiosk only, in every session of the day: water given elsewhere today is not read here, so no shortfall is figured. <i class="sw seen"></i>seen: the camera saw this animal drink it. <i class="sw earner"></i>to earner: nobody was seen drinking, so it is credited to the animal that earned it. <i class="sw raised"></i>pump raised: the pump faulted giving it, so it is not counted as water received. <i class="sw uncertain"></i>uncertain: the kiosk's program stopped as it was given, so it may not have been, and it is not counted either.</p>
         </section>
         <section class="panel glass"><div class="top"><h2>Unattributed doses</h2><span class="sub">nobody was seen at the spout</span></div>{unat}</section>
         <section class="panel glass"><div class="top"><h2>Drunk by another animal</h2><span class="sub">in both records, counted once</span></div>{shared}</section>"""
@@ -11224,7 +11230,7 @@ _EXCEPTION_NAMES = frozenset(
        "ManualRefused", "NotAllocated", "NotAnActor", "NotBuilt", "NotDelivered", "NotYetDrawable",
        "OtherIssuer", "Owed", "Refused", "RegionRefused", "RemoteBindRefused", "SchemaMismatch", "StreamsFull", "TooLarge",
        "TooManyInputs", "Torn", "TouchAbsent", "Unacknowledged", "Unbound", "Uncalibrated",
-       "Unknown", "Unresumable", "Unsupported", "Unwired", "_Damaged", "_Ended", "_HttpsOff",
+       "Unknown", "Unrecorded", "Unresumable", "Unsupported", "Unwired", "_Damaged", "_Ended", "_HttpsOff",
        "_NoAnswer", "_NoLane", "_NoReason", "_Unbounded", "_Unmeasurable", "_Unreal"})
 
 #: An exception's class name before its message, as Python prints one (`OSError: ...`): one of

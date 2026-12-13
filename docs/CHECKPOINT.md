@@ -1,6 +1,6 @@
 # Where this build is
 
-**Last updated 2026-12-12**, on the kiosk branch `kiosk-design`, at the commit this file was committed in (`git log -1
+**Last updated 2026-12-13**, on the kiosk branch `kiosk-design`, at the commit this file was committed in (`git log -1
 -- docs/CHECKPOINT.md`). **This page is the current state only, and stays one page** (the PI, 2026-11-07). Every earlier
 entry, 2026-08-31 to 2026-11-07, is in `docs/CHECKPOINT-history-2026-08-31-to-2026-11-07.md`. A session ends by
 updating this page (CLAUDE.md).
@@ -34,6 +34,11 @@ water** (the design above, approved 2026-12-06). **Built and reviewed; unmerged.
   `bridge.py` entries in `tests/welfare_manifest.json` say so in words only: neither the suite nor
   `tools/welfare_diff.py` stops on them (XC-703). The summary to approve from is "For the PI" in the final review
   (`final-review.md` beside the ledger). Every other listed change on the branch names his approval.
+- **Every dose is on the disk before the pump is told** (2026-12-13, the PI's one change before the merge; the design
+  §5.5a, WEL-31): `dosing.py` stands in front of the kiosk's pump, and a restart finds each dose a kill or a power cut
+  left without an outcome and files it as uncertain, charged and not received. No welfare-listed item changed for it.
+  `tests/test_kiosk_write_first.py` kills the real process at each step. Its cost on a kiosk's computer is unmeasured
+  (XC-705).
 - **The merge-time welfare summary** names: `Service._open` (the pump retry wait and the manual doses, each approved),
   `_Charged.reward` (a pump fault pauses the kiosk; not listed), and `welfare.py`'s pump-raised change (the PI,
   2026-12-11, "Don't count it"). Welfare-file wording left for its next approved change: XC-658 and the Task 19 review's
@@ -61,7 +66,7 @@ water** (the design above, approved 2026-12-06). **Built and reviewed; unmerged.
   `tests/welfare_manifest.json`): one limit, out of the cage to back in, eight hours (the institution's); the day's
   fluid is a floor; each delivery's size is a ceiling; a task names how reward is configured, never how much. **The
   record**: the session folder `xcon/` that wl-preproc reads (`record.py`).
-- **The kiosk** (this branch): `kiosk.py`, `identity.py`, `touch.py`, `assignment.py`, `bridge.py`, the kiosk page
+- **The kiosk** (this branch): `kiosk.py`, `identity.py`, `touch.py`, `assignment.py`, `bridge.py`, `dosing.py`, the kiosk page
   (`web.py`), `/health`'s kiosk readings and `GET /sessions` (`health.py`, `listing.py`, `wlx serve --kiosk-root`); a
   session folder of `kiosk/` and one `<animal>/xcon/` per animal. A lane strobes no eye-calibration code and its trials
   are not on the trial stream (XC-690). `wlx taskd --kiosk --bridge PATH` is refused today for its camera: identity's
@@ -78,7 +83,7 @@ whole build, and his welfare review of any welfare-listed change; every merge wa
 ## Working here
 - **Suite**: `WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p
   no:cacheprovider -n auto` (a `wl-preproc` checkout or link at the root, at `d8fe06b` or later, and a `wl-xtasks`
-  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **8947 passed on this
+  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **9002 passed on this
   branch** at this commit; none skipped.
 - **CI**: a branch's pushes run the suite on Python 3.12 alone and no mutation (the PI, 2026-12-08); `main`, the nightly,
   a dispatch and a pull request run 3.11 to 3.13. Each push to `main` and each pull request sweeps with mutants only

@@ -250,6 +250,46 @@ All reset at the lab day's boundary (local lab time). No limit acts on them: the
 
 **Earlier water that day.** The kiosk has no read of it (XC-438). Until it does, each animal's day counts as uncountable, as S13 §4 rules: `shortfall()` answers `None`.
 
+### 5.5a A dose is on the disk before the pump is told
+
+**The rule** (the PI, 2026-12-13, asked in the UI): a killed program or a power cut in the middle of a trial must not lose the record of water the animal may have drunk. Until then a trial's dose rows were written at its end, so a kill lost them.
+
+**The steps of one dose**, earned or pressed (`dosing.Recorded`, which stands in front of the kiosk's pump, whichever pump it is):
+1. **Charged**, in the frame, in memory (`Welfare.deliver_doses`, `Ledger.give`), as before.
+2. **Handed over**, in the same frame: the dose's number, earner, count, mL, instant, trial and any drinker a staff assertion names go into a slot made beforehand. A pump that can already say it is not ready refuses here, as before. The frame waits for nothing.
+3. **Recorded**: a thread of its own writes the dose as one line of `kiosk/dose_intents.jsonl` and syncs the file.
+4. **Sent** to the pump, once, only after the sync. If the write or the sync fails, nothing is sent: no water is given, staff are told the disk refused the dose, and the dose is treated as one the pump failed (charged, never received, the retry wait).
+5. **Settled** at the trial's end, or before the press returns: the kiosk waits for step 4 and then for the pump's answer. A dose still not recorded after `dosing.RECORD_S` is withdrawn and can't be sent later.
+6. **Filed**: its `charged` row, then its `attributed` row, in `session.jsonl`, as before. The session log is then synced by the same thread, outside every frame.
+
+**What a restart does.** A dose in `dose_intents.jsonl` with no row of its own in `session.jsonl` is **uncertain**. The restart writes its `charged` row with the saved instant, trial and earner, `pump_raised: true` and `uncertain: true`. So it counts against every limit and as earned, and never as received. It is credited to the drinker a staff assertion had named, else to its earner with the basis `credited_to_earner`: named as the one who earned it, not as seen drinking. The camera is asked who drank only after a trial, so it can't have said so before a stop inside one. A press's `manual_reward` row is written again too.
+
+| Killed, or power lost | Did the pump run? | What the restart finds |
+|---|---|---|
+| after the charge, before the line is whole | no | nothing, or a torn line, which is passed over: no dose |
+| the line whole, before the sync | no | after a kill, the line: uncertain. After a power cut, the line or nothing |
+| after the sync, before the send | no | the line: uncertain |
+| after the send, before the pump's answer | perhaps | the line: uncertain |
+| after the answer, before the `charged` row is whole | yes | the line: uncertain, since the answer was only in memory |
+| after the `charged` row, before the `attributed` row | yes | both: one dose, with its outcome, credited as before |
+| after both rows | yes | both: one dose, complete |
+| while the disk refuses the `charged` row, kept for later | yes | the line: uncertain |
+| during the restart, between any two of its writes | as above | the same dose again, once: whichever rows are missing |
+| by a power cut that also loses the session log's last rows | as above | the line: uncertain, for each dose whose rows were lost |
+
+**One dose, never two.** A dose is its number. The restart adds a row only for a number the session log doesn't name, and the dose counter starts above every number in either file.
+
+**Where the uncertain water is shown.** The console's row, beside received: `uncertain 0.09 mL`, kept apart from `pump raised`. The session log: each `charged` row, and the `restarted` row's `uncertain`, one entry a dose with its number, its earner and its mL. The listing: `uncertain` per animal and day, a part of `pump_raised`. `/health`'s water line.
+
+**What else changed with it.**
+- **A full or failing disk now means no water.** The dose's record can't be written, so the dose isn't given, the kiosk pauses as for a pump that failed, and its page says the disk refused the dose. It tries again after the pump's wait, at a cost of one charged dose per wait.
+- **The answer to a dose comes later than the frame** for any pump, not only the bridge: a pump that raises ends the trial in a following frame, or is found at the trial's end.
+- **No wait for the pump is started by a kill.** A dose a kill left uncertain doesn't say the pump failed, so the kiosk resumes as after any restart. Ctrl-C with a dose unanswered still begins with the pump's wait (WEL-28).
+- **Each dose's row is written once by a process**, even when Ctrl-C falls between a row's write and the program's knowing of it: the file is asked whether it holds the row.
+- What the step costs on one computer, which isn't a kiosk's, is in [`docs/measurements/dev-machine/2026-12-13-dose-record.md`](../../measurements/dev-machine/2026-12-13-dose-record.md). A kiosk's own computer has not been measured (XC-705).
+
+**Not covered.** A disk that says it has synced and hasn't. On macOS, `fsync` doesn't reach past the drive's own cache; a kiosk's computer runs Linux.
+
 ### 5.6 Faults, restarts and alerts
 
 **Faults.**
@@ -263,7 +303,7 @@ How it is built (the plan's Task 16, `kiosk._Faults`):
 - **What counts as a fault.**
   - Identity is faulted when its `alive()` or its reading raises (`identity.Absent`). The pause holds until a reading succeeds.
   - The camera and the touch panel are faulted when their `alive()` is false.
-  - The pump is faulted when it raises giving a charged dose, or when a pump that has a `fault()` reading says so. The bridge's witness line is that reading.
+  - The pump is faulted when it raises giving a charged dose, when a charged dose's own record can't be put on the disk (§5.5a; the sentence then blames the disk, "A dose was not given", never the pump), or when a pump that has a `fault()` reading says so. The bridge's witness line is that reading.
   - **A pump that failed a dose is retried after a set wait** (the PI, 2026-12-10, asked in the UI: "Retry after a set time"; decisions WEL-28), **one that reads clear included** (the PI, 2026-12-12: "Always wait the set time"). A pause opened by a pump that raised holds for the console's wait, `pump_retry_s`: ten minutes to start, at least a minute, set at the kiosk's open (`link.KioskOpen.pump_retry_s`, which `Service._open` passes to the kiosk with the PI's approval, asked in the UI on 2026-12-10: "Approve"). Then trials resume and the next dose tests the pump. If it fails again, the kiosk pauses again and staff are warned again. A dose that fails while the wait runs, a manual press's, begins the wait again: a `fault` row of its own, with its own `retry_at`, and a warning. A dead pump so costs one charged, recorded and undelivered dose per wait. A pump faulted only by its `fault()` reading, with no dose failed, resumes when that reading says it is clear. The wait goes on across a restart, never longer than one wait from the restart, so a clock set back between the two processes cannot stretch it.
   - The reservoir is faulted when the service's reading of it says empty. No rig reads one yet (XC-389), so until one is given this fault is never read.
 - **Rows.** Each pause is a `fault` row, and its end a `fault_cleared` row. Each is named by the source's own system actor (`System("camera")` and so on), and carries `source` and `pauses: true`. They never carry `animal` or `file`, which an animal's own record's fault rows carry. Each is also a console warning. The sentence starts with what stopped and why, and fits the console's limit whole.
@@ -293,6 +333,7 @@ How it is built (the plan's Task 16, `kiosk._Faults`):
 - **`kiosk/`:** the shared files.
   - `words.jsonl` and `clock.jsonl`;
   - `session.jsonl`, the session log: identity changes, unknown faces with their frame files, swaps, faults and pauses, what each of the scale's files gained (`scale` rows), lanes opened, paused and stopped (a `lane_stopped` row a fault wrote carries `fault: true`), assignment edits, restarts and their acknowledgements (`restart_acknowledged`, naming who and the restart it covers; the plan's Task 19), and lab-day boundaries.
+  - `dose_intents.jsonl`, each dose as it was about to be given, synced before the pump is told (§5.5a);
   - on a kiosk that runs on the USB bridge (the plan's Task 21), `bridge.jsonl`, its own log: what the board said of itself, each of its sessions' opens and closes with `mono`, its `CLOCK_MONOTONIC` send instant, beside its anchored `at`, each fault and recovery, and each word or answer that went missing; and `scale-YYYY-MM-DD.jsonl`, the scale's raw samples, one file per lab day, each line a stretch of one run with no index missing. A run is named by its `process` and its `run` together, since each process of `wlx taskd` numbers its runs from 1. Grams are not computed, since no scale calibration is in the snapshot (XC-693).
 - **`<animal>/xcon/`:** one folder per animal that worked or drank, shaped like an ordinary one-animal record:
   - `config.json`, with that animal as `subject` and its assignment as it stood;
@@ -332,7 +373,7 @@ The PI's case reads in A's record as a gap with "B: 5 trials".
 - A rig is unchanged: its session has no keeper, so a refused write still ends its run.
 - A failed write of `session.jsonl` itself still stops trials: it is what every lane's record is rebuilt from.
 
-**A dose charged is a dose recorded** (the Task 15 review, I1): the ledger charges a dose before the pump runs, so a pump that raises leaves it charged, and its `charged` row is written all the same, at the trial's end or, for a manual press, at once or at the next boundary that can. So is a dose a stop of the process (Ctrl-C) fell in the middle of, wherever it fell after the charge, with a press's `manual_reward` row. A process killed outright, or given a second Ctrl-C while it is already stopping, writes nothing more, so it can still lose the rows of the trial or the press it died in.
+**A dose charged is a dose recorded** (the Task 15 review, I1): the ledger charges a dose before the pump runs, so a pump that raises leaves it charged, and its `charged` row is written all the same, at the trial's end or, for a manual press, at once or at the next boundary that can. So is a dose a stop of the process (Ctrl-C) fell in the middle of, wherever it fell after the charge, with a press's `manual_reward` row. A process killed outright, or given a second Ctrl-C while it is already stopping, writes none of these rows, and the restart writes them from the dose's own record, made before the pump was told (§5.5a; the PI, 2026-12-13).
 
 **Who drank a dose is kept the same way** (the final review, I1, 2026-12-12). An `attributed` row the disk refuses is kept, in order, with the instant it was known, and written at the next boundary that can, at an End, or as the process stops; the page shows the dose meanwhile, and the warning for a dose nobody was seen to drink is given once, when it is known. An End tries what is owed first, and one the disk refuses names the doses not yet written. A dose whose own row in the session log is damaged is skipped at a restart, warned about by its line, and counted nowhere (M1): the kiosk resumes without it. A kiosk whose calibration record cannot be kept as it opens is not opened, its folder taken back and the box told (M2).
 

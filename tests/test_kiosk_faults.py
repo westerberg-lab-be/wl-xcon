@@ -364,8 +364,9 @@ class _Apparatus:
         self.identity = self.pump = self.reservoir = self
         self.panel = _Panel(self)
         self.bridge = _Bridge(self)
-        #: No pump has raised, so no wait holds.
+        #: No pump has raised, so no wait holds, and no dose handed over has failed.
         self._pump_retry_at = None
+        self.failed = None
 
     def alive(self) -> bool:
         if self.faulted == "identity":

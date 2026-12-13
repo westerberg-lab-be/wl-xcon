@@ -1987,7 +1987,7 @@ def test_a_held_kiosk_arms_no_dose_line(tmp_path):
     service.kiosk.bridged(port)
     assert not cable.board.session and not cable.board.armed
     with pytest.raises(bridge.Failed):
-        service.kiosk.pump.deliver(ML)
+        service.kiosk.pump.pump.deliver(ML)
 
 
 def test_a_kiosk_computers_service_opens_no_rig_session(tmp_path):
@@ -1999,7 +1999,8 @@ def test_a_kiosk_computers_service_opens_no_rig_session(tmp_path):
 
 def test_a_service_takes_the_bridge_as_its_card_and_its_pump_or_not_at_all(tmp_path):
     cage, service, cable, port = _bridged(tmp_path)
-    assert isinstance(service.kiosk.card, bridge.Card) and isinstance(service.kiosk.pump, bridge.Pump)
+    assert isinstance(service.kiosk.card, bridge.Card)
+    assert isinstance(service.kiosk.pump.pump, bridge.Pump)
     given = dict(rig=RIG, rig_path=RIG_FILE, subjects=cage.subjects, tasks=cage.tasks,
                  allocation=_allocation(), allocation_path=ALLOCATION, root=cage.root / "other",
                  link=link.Simulated(), bridge=port)
