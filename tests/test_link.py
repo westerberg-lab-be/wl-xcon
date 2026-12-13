@@ -5197,6 +5197,11 @@ def test_a_kiosk_services_frame_crosses_the_wire_whole(tmp_path):
     {"act": "choose", "choice": "simpler"},
     {"act": "set", "name": "holds_per_dot", "value": 3},
     {"act": "set", "name": "good_deg", "value": 0.4},
+    {"act": "set", "name": "warn_deg", "value": 0.25},
+    {"act": "set", "name": "automatic", "value": "on"},
+    {"act": "shift"},
+    {"act": "automatic", "choice": "on"},
+    {"act": "automatic", "choice": "off"},
 ])
 def test_an_eye_command_crosses_the_wire_whole(sent):
     from wl_xcon.link import EyeCommand
@@ -5215,6 +5220,8 @@ def test_an_eye_command_crosses_the_wire_whole(sent):
     ({"act": "kind", "eye": "left", "model": "cubic"}, "a map's kind is 'affine'"),
     ({"act": "choose", "choice": "later"}, "one of repeat, simpler, last, anyway"),
     ({"act": "set", "value": 3}, "name"),
+    ({"act": "automatic"}, "turned 'on' or 'off'"),
+    ({"act": "automatic", "choice": True}, "turned 'on' or 'off'"),
 ])
 def test_an_eye_command_that_is_not_one_is_refused_where_it_is_decoded(fields, said):
     with pytest.raises(CommandRefused) as refused:
@@ -5230,10 +5237,16 @@ def test_the_eye_frame_crosses_the_wire_whole_and_is_none_without_gaze():
                      quality_left="good", quality_right="no map", used="left", awaiting="choice",
                      dots=(EyeDot(0.0, 0.0, 5, 0, 5, "done"), EyeDot(7.0, 0.0, 2, 0, 5, "")),
                      miss_left=0.31, miss_right=None, set_aside=1, seconds=42.5, rewards=12,
-                     ml=0.9, by_key=3)
+                     ml=0.9, by_key=3, drift_left=(0.31, -0.02), drift_right=None,
+                     drift_used=(0.3, 0.0), drift_count=7, drift_over=10, drift_warning=True,
+                     drift_measured=True, shift_why="", automatic=True, rerun_suggested=True)
 
     assert SCHEMA == 30
     assert decode(encode(_telemetry(eye=frame))).eye == frame
+    quiet = EyeFrame(version=0, shift_left=(0.0, 0.0), shift_right=(0.0, 0.0),
+                     quality_left="no map", quality_right="no map", used="none", awaiting="",
+                     shift_why="no eye has a map to shift")
+    assert decode(encode(_telemetry(eye=quiet))).eye == quiet
     assert decode(encode(_telemetry())).eye is None
 
 

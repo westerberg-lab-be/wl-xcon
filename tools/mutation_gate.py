@@ -126,6 +126,7 @@ RETURNS: dict[str, str] = {
     "eyes": "None",
     "calblock": "None",
     "eyemaps": "None",
+    "drift": "None",
     "simulate": "None",
     "simeye": "None",
     "pointer": "None",

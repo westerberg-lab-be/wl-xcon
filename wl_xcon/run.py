@@ -372,6 +372,12 @@ class Result:
     #: when its presentation went off (XC-399, `_drawn`): where each stimulus was, which `shown`
     #: and `changed` name but do not say.
     placed: tuple[Placed, ...] = ()
+    #: **The trial's first completed hold on its fixation point** (the eye-calibration block's
+    #: design §8; `drift`): the frame `FIXATION_ACQUIRED` was strobed for it, its settle run, and
+    #: the frame it completed on, `FIXATION_END`'s, whatever the trial did after; `None` for a
+    #: trial with no such hold, one whose every hold on the point broke, and a loop not asked to
+    #: strobe the codes (`run_trial`'s `fixation_codes`).
+    fixation: tuple[int, int] | None = None
 
 
 def _resolve(value: float | P, values: dict[str, float]) -> float:
@@ -834,6 +840,12 @@ class _Loop:
         self.fix_hold: "Hold | None" = self.fix_holds[self.current.name]
         self.fix_words = () if fixed is None else _eyecodes.target_words(trial, fixed, bound)
         self.fix_acquired = False
+        # **The trial's first completed fixation hold** (`Result.fixation`), as two frames, 0 for
+        # none, so a frame stores an int and builds no pair: the frame the hold now running was
+        # acquired on, and the first completed hold's two.
+        self.fix_from = 0
+        self.fixed_from = 0
+        self.fixed_to = 0
         # The display. The start state's entry actions run before the loop, so what
         # they put up is visible on frame 1 -- the same one-frame rule every other
         # entry action follows, counted from a notional frame 0. And frame 1 is the
@@ -1031,6 +1043,7 @@ class _Loop:
                 if self.fix_settle <= held < _resolve(fix_hold.seconds, bound):
                     self.effects.mark(FIXATION_ACQUIRED)
                     self.fix_acquired = True
+                    self.fix_from = frame
 
         was_inside = self.was_inside
         # **An eye already inside a window as its state begins has entered it** (the PI, during
@@ -1089,6 +1102,9 @@ class _Loop:
                 # **`FIXATION_END`: the acquired hold on the fixation point completed**, strobed
                 # before the edge's own actions. Never on a break: no other edge strobes it.
                 self.effects.mark(FIXATION_END)
+                if not self.fixed_to:
+                    self.fixed_from = self.fix_from
+                    self.fixed_to = frame
             if self._take(edge, frame):
                 return True
             break
@@ -1193,4 +1209,5 @@ class _Loop:
             tuple(self.changed),
             tuple(self.confirmed),
             _drawn(self.placed, self.shown, last),
+            fixation=(self.fixed_from, self.fixed_to) if self.fixed_to else None,
         )

@@ -820,6 +820,304 @@ def test_the_calibration_starts_from_the_page_with_no_value_typed(tmp_path, monk
     assert first["cal_window"] == calblock.Settings().first_window_deg
 
 
+# --- Drift, on the tasks' own fixations (the plan's Task 10; the design's §8) ---------------------
+
+
+def _drifted(**realism) -> simeye.Eye:
+    """An eye whose signal has drifted 0.4° across since before the session (`Realism.jumps`), each
+    fixation exactly on its aim and P4 seen everywhere, so drift is all that moves gaze."""
+    fields = dict(p4_limit_deg=90.0, scatter_deg=0.0, jumps=((0.0, 0.4, 0.0),))
+    fields.update(realism)
+    return _eye(**fields)
+
+
+def _drifting(tmp_path: Path, monkeypatch, hook=None, *, task: str = DETECTION, trials: int = 14,
+              eye=None):
+    """A usual day's session of `task` on yesterday's map, carried, on a drifted eye."""
+    _yesterday(tmp_path, monkeypatch)
+    return _session_of(tmp_path, monkeypatch, eye or _drifted(), _Desk(hook), task=task,
+                       trials=trials)
+
+
+def _once(when, *commands):
+    """A hook that queues `commands` at the first drain `when(session)` is true at, and never
+    again."""
+    sent = []
+
+    def hook(session, where):
+        if where == "drain" and not sent and when(session):
+            sent.append(session.drift.count)
+            return list(commands)
+        return []
+    return hook, sent
+
+
+def _shifts(root: Path) -> list[dict]:
+    return [row for row in _rows(root, EYE_MAPS) if row["row"] == "shift"]
+
+
+def test_the_log_says_when_what_who_and_from_what(tmp_path, monkeypatch):
+    """§8: a shift by hand is one row of `eye_maps.jsonl` with the clock time, the trial, the offset
+    per eye, the old and new version, who, and the fixations it came from, each with its trial,
+    point, hold and reading; the new net total is the old less each eye's median; the map's file
+    names the new version; the feed says it; and the trials after it are scored through it."""
+    hook, sent = _once(lambda session: session.drift.count >= 5, EyeCommand(by=JAKE, act="shift"))
+    session = _drifting(tmp_path, monkeypatch, hook)
+    measured = {}
+
+    def watch(session, where):
+        if where == "drain" and not sent and session.drift.count >= 5:
+            measured.update(left=session.drift.offset("left"),
+                            right=session.drift.offset("right"))
+        return hook(session, where)
+    session.link.hook = watch
+
+    session.run()
+
+    (row,) = _shifts(tmp_path)
+    carried = _rows(tmp_path, EYE_MAPS)[0]
+    assert (row["was"], row["version"]) == (carried["version"], carried["version"] + 1)
+    assert row["by"] == {"kind": "box", "name": "jake"} and "by hand" in row["why"]
+    from wl_xcon.record import _local
+
+    assert row["at"] > WALL and row["at_local"] == _local(row["at"])
+    lines = _rows(tmp_path, "trials.jsonl")
+    for which in ("left", "right"):
+        eye = row[which]
+        assert eye["offset"] == pytest.approx([-v for v in measured[which]])
+        assert eye["net"] == pytest.approx(
+            [a + b for a, b in zip(carried[which]["offset"], eye["offset"])])
+        assert len(eye["fixations"]) == 5
+        for fixed in eye["fixations"]:
+            assert fixed["point"] == [0.0, 0.0] and fixed["hold_s"] >= 0.3
+            assert fixed["offset"] == pytest.approx(fixed["gaze"])
+            assert fixed["trial_number"] in {line["trial_number"] for line in lines}
+    assert row["trial_number"] == max(one["trial_number"] for one in row["left"]["fixations"])
+    assert measured["left"][0] == pytest.approx(0.4, abs=0.1), "the drift, through yesterday's map"
+    assert f"mapping_version: {row['version']}\n" in (_xcon(tmp_path) / EYE_CALIBRATION).read_text()
+    assert {line["mapping_version"] for line in lines if line["trial_number"] > row["trial_number"]
+            } == {row["version"]}
+    assert any(kind == "eye" and str(by).startswith("jake") and "a shift by hand" in said
+               for kind, by, _, said in session._controls)
+
+
+def test_a_second_shift_at_once_is_refused_and_corrects_nothing(tmp_path, monkeypatch):
+    """Review Focus 5: a shift pressed twice in a row. The second, at the same boundary, finds no
+    fixations since the first and is refused saying so; the net shift and the version stand as the
+    first left them."""
+    shift = EyeCommand(by=JAKE, act="shift")
+    hook, sent = _once(lambda session: session.drift.count >= 3, shift, shift)
+    session = _drifting(tmp_path, monkeypatch, hook, trials=6)
+
+    session.run()
+
+    (row,) = _shifts(tmp_path)
+    assert sent == [3]
+    assert [why for name, by, why in session.refusals if name == "eye"] == [
+        "no central fixations since the last change, so the shift is refused"]
+    maps = session.eyemaps
+    assert maps.current.version == row["version"]
+    assert [list(offset) for offset in maps.current.offsets] == [row["left"]["net"],
+                                                                 row["right"]["net"]]
+
+
+def test_the_switch_shifts_only_with_ten_in_and_past_the_limit(tmp_path, monkeypatch):
+    """§8: automatic correction, switched on, does what the button does once all ten fixations are
+    in and the warning is passed: at the boundary after the tenth, its row by `automatic` and from
+    those ten. Turning it on is a `switch` row. Gaze then reads true, so it shifts no more."""
+    hook, _ = _once(lambda session: True, EyeCommand(by=JAKE, act="automatic", choice="on"))
+    session = _drifting(tmp_path, monkeypatch, hook, trials=24)
+    counts = []
+
+    def watch(session, where):
+        if where == "drain":
+            counts.append((session.drift.count, session.eyemaps.current.version))
+        return hook(session, where)
+    session.link.hook = watch
+
+    session.run()
+
+    rows = _rows(tmp_path, EYE_MAPS)
+    (switch,) = [row for row in rows if row["row"] == "switch"]
+    assert (switch["name"], switch["was"], switch["now"]) == ("automatic", "off", "on")
+    assert switch["by"] == {"kind": "box", "name": "jake"}
+    (row,) = _shifts(tmp_path)
+    assert row["by"] == {"kind": "system", "name": "automatic"}
+    assert "automatic drift correction" in row["why"]
+    assert [len(row[eye]["fixations"]) for eye in ("left", "right")] == [10, 10]
+    assert row["left"]["offset"][0] == pytest.approx(-0.4, abs=0.1)
+    before = [count for count, version in counts if version == row["was"]]
+    assert max(before) == 9, "never shifted before the tenth"
+    assert session.eye_frame.automatic is True and not session.eye_frame.drift_warning
+    lines = _rows(tmp_path, "trials.jsonl")
+    assert {line["mapping_version"] for line in lines if line["trial_number"] > row["trial_number"]
+            } == {row["version"]}
+    assert {line["mapping_version"] for line in lines if line["trial_number"] <= row["trial_number"]
+            } == {row["was"]}
+
+
+def test_the_switch_left_off_never_shifts(tmp_path, monkeypatch):
+    """§8: off at the start, and off it never shifts, however far drift goes."""
+    session = _drifting(tmp_path, monkeypatch, trials=24)
+
+    session.run()
+
+    assert _shifts(tmp_path) == [] and session.drift.count == 10
+    frame = session.eye_frame
+    assert frame.automatic is False and frame.drift_warning and frame.drift_count == 10
+    assert frame.drift_used[0] == pytest.approx(0.4, abs=0.05)
+
+
+def test_a_shift_outside_a_run_is_refused_saying_why(tmp_path, monkeypatch):
+    """§8, "between runs they are gray and say why, since a command sent then is refused": the
+    frame's reason, and the refusal of a shift sent all the same."""
+    _yesterday(tmp_path, monkeypatch)
+    spec = _spec(tmp_path, DETECTION, trials=6, bounds=_bounds())
+    link = _Desk()
+    session = _session(tmp_path, monkeypatch, spec, link, service=True)
+    link.session = session
+    session.world = simulate.agent(simulate.Subject(seed=1), _drifted(), spec.frame_period)
+    session.run(RunSpec(task=DETECTION, trials=6, seed=2, values={}))
+    assert session.phase == "between_runs" and session.drift.count >= 3
+
+    session._command(EyeCommand(by=JAKE, act="shift"), 6)
+
+    assert session.eye_frame.shift_why == "no run is in progress, and a shift is made only in one"
+    assert session.refusals[-1] == ("eye", JAKE, "no run is in progress, so a command for a run is "
+                                                 "not applied; start a run first")
+    assert _shifts(tmp_path) == []
+
+
+def test_a_shift_in_a_pause_holds_from_the_next_trial(tmp_path, monkeypatch):
+    """§8, "while a run is open, paused or not": pressed while the run is held paused, the shift is
+    made then, and the trials after the pause are scored through the new version."""
+    from wl_xcon.link import Pause, Resume
+
+    paused = []
+
+    def hook(session, where):
+        if where == "drain" and not paused and session.drift.count >= 3:
+            paused.append("asked")
+            return [Pause(by=JAKE)]
+        if where == "idle" and paused == ["asked"] and session.paused_at is not None:
+            paused.append(session.eyemaps.current.version)
+            return [EyeCommand(by=JAKE, act="shift"), Resume(by=JAKE)]
+        return []
+    session = _drifting(tmp_path, monkeypatch, hook, trials=8)
+
+    session.run()
+
+    (row,) = _shifts(tmp_path)
+    assert paused == ["asked", row["was"]], "made while paused"
+    lines = _rows(tmp_path, "trials.jsonl")
+    first_after = min(line["trial_number"] for line in lines
+                      if line["mapping_version"] == row["version"])
+    assert first_after == row["trial_number"] + 1
+    assert {line["mapping_version"] for line in lines if line["trial_number"] < first_after} == {
+        row["was"]}
+
+
+def test_a_task_with_no_central_fixation_says_not_measured(tmp_path, monkeypatch):
+    """§8: a task whose fixation point is not within 1° of center gives no central fixation, and the
+    strip says drift is not measured; the shift's button says there is nothing to shift by. A task
+    with one is measured."""
+    source = Path(DETECTION).read_text()
+    off = tmp_path / "off_center_detection.py"
+    off.write_text(source.replace('Stimulus("fix", at=(0.0, 0.0)', 'Stimulus("fix", at=(5.0, 0.0)')
+                   .replace('Window("fix", at=(0.0, 0.0)', 'Window("fix", at=(5.0, 0.0)'))
+    session = _drifting(tmp_path, monkeypatch, task=str(off), trials=4)
+
+    session.run()
+
+    frame = session.eye_frame
+    assert frame.drift_measured is False and frame.drift_count == 0
+    assert frame.drift_used is None and not frame.drift_warning
+    assert frame.shift_why == "no central fixations since the last change"
+    assert {line["outcome"] for line in _rows(tmp_path, "trials.jsonl")} & {"correct", "no_response"}
+
+    _then(session, DETECTION, trials=4)
+    assert session.eye_frame.drift_measured is True and session.eye_frame.drift_count >= 3
+
+    # Each trial says so as it is made, for a task whose trials differ.
+    from wl_xcon.cli import _load_task
+
+    trial = _load_task(off).trial
+    session._drift_watch(trial, {}, object(), session.eyemaps.current, session._eye_rule())
+    assert session.eye_frame.drift_measured is False
+
+
+def test_a_rerun_is_suggested_past_one_degree(tmp_path, monkeypatch):
+    """§8: the strip suggests rerunning the dots once an eye's net shift since the last calibration
+    passes 1°: at 1.0° it does not, at 1.01° it does."""
+    session = _drifting(tmp_path, monkeypatch, trials=1)
+    session.run()
+    maps = session.eyemaps
+    assert maps.current.offsets == ((0.0, 0.0), (0.0, 0.0))
+    assert session.eye_frame.rerun_suggested is False
+
+    maps.shift((0.6, 0.8), (0.0, 0.0), "a test's", JAKE, WALL, None, ((), ()))
+    assert session.eye_frame.rerun_suggested is False, "1.0° exactly"
+    maps.shift((0.0, 0.0), (0.0, -1.01), "a test's", JAKE, WALL, None, ((), ()))
+    assert session.eye_frame.rerun_suggested is True
+    assert session.eye_frame.shift_left == pytest.approx((0.6, 0.8))
+    assert session.eye_frame.drift_count == 0, "a new version starts the list over"
+
+
+def test_a_shift_with_no_map_or_in_a_block_is_refused_saying_why(tmp_path, monkeypatch):
+    """§8: a first-ever session's task has no map to shift, and the block's own map is shifted on
+    its own center, never by drift: each is gray on the strip and refused, saying so."""
+    hook, _ = _once(lambda session: session.drift.count >= 0, EyeCommand(by=JAKE, act="shift"))
+    alone = _session_of(tmp_path, monkeypatch, _drifted(), _Desk(hook), task=DETECTION, trials=3)
+    alone.run()
+    assert [why for name, by, why in alone.refusals if name == "eye"] == [
+        "no eye has a map to shift, so the shift is refused"]
+
+    seen = []
+
+    def during(session, where):
+        if where == "drain" and session._block is not None and not seen:
+            seen.append(session.eye_frame.shift_why)
+            return [EyeCommand(by=JAKE, act="shift")]
+        return []
+    block = tmp_path / "block"
+    session = _session_of(block, monkeypatch, _eye(), _Desk(during))
+    session.run()
+    reason = "the calibration block is running, and its map is shifted on its own center"
+    assert seen == [reason]
+    assert [why for name, by, why in session.refusals if name == "eye"] == [
+        f"{reason}, so the shift is refused"]
+    assert session.eye_frame.drift_measured is False, "a block's dots measure no drift"
+
+
+def test_drift_s_settings_are_console_settings_recorded_as_they_change(tmp_path, monkeypatch):
+    """The PI's rule (every number a console setting), for §13's drift rows: a setting changed from
+    the console holds from the next trial and is a `setting` row; `automatic` by `set` is the
+    switch; a value that cannot be is refused with the reason, and drift goes on as before."""
+    hook, _ = _once(lambda session: True,
+                    EyeCommand(by=JAKE, act="set", name="warn_deg", value=0.5),
+                    EyeCommand(by=JAKE, act="set", name="over", value=4.0),
+                    EyeCommand(by=JAKE, act="set", name="least", value=5.0),
+                    EyeCommand(by=JAKE, act="set", name="automatic", value="on"),
+                    EyeCommand(by=JAKE, act="set", name="automatic", value="maybe"))
+    session = _drifting(tmp_path, monkeypatch, hook, trials=6)
+
+    session.run()
+
+    settings = session.drift.settings
+    assert (settings.warn_deg, settings.over, settings.least, settings.automatic) == (
+        0.5, 4, 3, True)
+    rows = _rows(tmp_path, EYE_MAPS)
+    assert [(row["name"], row["was"], row["now"]) for row in rows if row["row"] == "setting"] == [
+        ("warn_deg", 0.3, 0.5), ("over", 10, 4)]
+    assert [(row["was"], row["now"]) for row in rows if row["row"] == "switch"] == [("off", "on")]
+    refused = [why for name, by, why in session.refusals if name in ("least", "automatic")]
+    assert refused == [
+        "least is no more than over, 4, not 5, so it is refused and drift is measured as before",
+        "automatic drift correction is turned 'on' or 'off', not 'maybe', so it is refused"]
+    assert session.eye_frame.drift_over == 4 and session.drift.count == 4
+    assert not _shifts(tmp_path), "0.4° is under the warning of 0.5°"
+
+
 # --- A live source over a real socket (the plan's Task 9) -------------------------------------
 
 

@@ -2067,10 +2067,14 @@ poor result, a shift.
     `conditioning`, `rms_residual_deg`, `n_points`, and every hold with its `dot`, `raw`, `good`, `why`, `by_hand` and
     `trial_number`;
   - `shift`: per eye, `offset` (this shift) and `net` (the map's whole shift since it was fitted), and the `fixations`
-    it was measured on;
+    it was measured on. A shift for drift (the block's Task 10, the design's §8) lists each central fixation it came
+    from, with its `trial_number`, `at`, `point`, `hold_s`, the eye's median `gaze` from `FIXATION_ACQUIRED` to
+    `FIXATION_END` and its `offset` from the point; its `by` is the person, or `{"kind": "system", "name":
+    "automatic"}` for automatic correction, and its `trial_number` the last fixation's;
   - `choice`: a person's `choice` after a poor result (`repeat`, `simpler`, `last` or `anyway`) and the `scores` it was
     made on;
-  - `setting`: one of the block's settings changed, `name`, `was` and `now`;
+  - `setting`: one of the block's settings, or drift's, changed, `name`, `was` and `now`;
+  - `switch`: automatic drift correction turned on or off, `name` `"automatic"`, `was` and `now` (`"on"` or `"off"`);
   - `unused`: the run stopped while a poor map awaited a choice, so that map, `left_out`, is not used, and the map in
     force before it is put back as this row's `version`, whole as a `map` row holds it (with `anyway` and `carried`;
     no eye's `kind` where no map was in force). Gaze after it is read through the map put back.

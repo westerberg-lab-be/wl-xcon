@@ -357,7 +357,9 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: eye's is, the eyes the tasks use, what is awaited, and the block's dots, fits, dots set aside,
 #: time, rewards, mL and holds by key), or `None` in a session without gaze; and an `eye` command
 #: (`EyeCommand`), a person's say in the block. Nothing else changed meaning. A reader of 29
-#: refuses 30 and 30 refuses 29, by name, for all three shapes.
+#: refuses 30 and 30 refuses 29, by name, for all three shapes. Before it is released, the block's
+#: Task 10 adds drift to both (the design's §8): `EyeFrame`'s `drift_*`, `shift_why`, `automatic`
+#: and `rerun_suggested`, and the `eye` command's acts `shift` and `automatic`.
 SCHEMA = 30
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
@@ -1033,7 +1035,15 @@ class EyeFrame:
     `"key"` while only the calibration key can accept a dot (there is no map yet) and `"choice"`
     while a poor result waits for a person's choice; and the block's own, empty outside one: its
     dots, each eye's fit's miss in degrees (`None` without one), the dots set aside, its seconds,
-    rewards and mL, and the holds a person's key accepted. Between trials only."""
+    rewards and mL, and the holds a person's key accepted. **Drift** (the design's §8; `drift`),
+    in any run: each eye's and the position in use's median offset over the last central fixations
+    (`drift_left`, `drift_right`, `drift_used`; `None` without one), how many are in and of how many
+    (`drift_count`, `drift_over`), whether the position in use is past the warning
+    (`drift_warning`), whether the running task's trials give a central fixation at all
+    (`drift_measured`: false is "drift not measured"); why the shift's button is gray, `""` where it
+    can be pressed (`shift_why`); whether automatic correction is on (`automatic`); and whether a
+    net shift has passed the limit at which a rerun of the dots is suggested (`rerun_suggested`).
+    Between trials only."""
 
     version: int
     shift_left: tuple[float, float]
@@ -1050,6 +1060,16 @@ class EyeFrame:
     rewards: int = 0
     ml: float = 0.0
     by_key: int = 0
+    drift_left: "tuple[float, float] | None" = None
+    drift_right: "tuple[float, float] | None" = None
+    drift_used: "tuple[float, float] | None" = None
+    drift_count: int = 0
+    drift_over: int = 10
+    drift_warning: bool = False
+    drift_measured: bool = False
+    shift_why: str = ""
+    automatic: bool = False
+    rerun_suggested: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -2961,6 +2981,12 @@ def _eye_out(eye: "EyeFrame | None") -> dict | None:
         "dots": [[dot.x, dot.y, dot.left, dot.right, dot.need, dot.closed] for dot in eye.dots],
         "miss_left": eye.miss_left, "miss_right": eye.miss_right, "set_aside": eye.set_aside,
         "seconds": eye.seconds, "rewards": eye.rewards, "ml": eye.ml, "by_key": eye.by_key,
+        **{name: None if getattr(eye, name) is None else list(getattr(eye, name))
+           for name in _DRIFTS},
+        "drift_count": eye.drift_count, "drift_over": eye.drift_over,
+        "drift_warning": eye.drift_warning, "drift_measured": eye.drift_measured,
+        "shift_why": eye.shift_why, "automatic": eye.automatic,
+        "rerun_suggested": eye.rerun_suggested,
     }
 
 
@@ -3322,7 +3348,11 @@ def _staircase_in(data: dict | None) -> StaircaseRow | None:
 #: An `EyeFrame`'s fields on the wire (schema 30), exactly these.
 _EYE_FIELDS = frozenset({"version", "shift_left", "shift_right", "quality_left", "quality_right",
                          "used", "awaiting", "dots", "miss_left", "miss_right", "set_aside",
-                         "seconds", "rewards", "ml", "by_key"})
+                         "seconds", "rewards", "ml", "by_key", "drift_left", "drift_right",
+                         "drift_used", "drift_count", "drift_over", "drift_warning",
+                         "drift_measured", "shift_why", "automatic", "rerun_suggested"})
+#: An `EyeFrame`'s drift offsets, each a pair of degrees or none.
+_DRIFTS = ("drift_left", "drift_right", "drift_used")
 
 
 def _eye_in(data: object) -> "EyeFrame | None":
@@ -3350,7 +3380,12 @@ def _eye_in(data: object) -> "EyeFrame | None":
         miss_left=None if data["miss_left"] is None else _real(data["miss_left"]),
         miss_right=None if data["miss_right"] is None else _real(data["miss_right"]),
         set_aside=_whole(data["set_aside"]), seconds=_real(data["seconds"]),
-        rewards=_whole(data["rewards"]), ml=_real(data["ml"]), by_key=_whole(data["by_key"]))
+        rewards=_whole(data["rewards"]), ml=_real(data["ml"]), by_key=_whole(data["by_key"]),
+        **{name: None if data[name] is None else _pair(data[name]) for name in _DRIFTS},
+        drift_count=_whole(data["drift_count"]), drift_over=_whole(data["drift_over"]),
+        drift_warning=_flag(data["drift_warning"]), drift_measured=_flag(data["drift_measured"]),
+        shift_why=_word_of(data["shift_why"]), automatic=_flag(data["automatic"]),
+        rerun_suggested=_flag(data["rerun_suggested"]))
 
 
 def _display_in(data: object) -> DisplayRow | None:
@@ -3979,9 +4014,12 @@ class Decline:
 
 
 #: **What a person may do in a calibration block** (`EyeCommand.act`; the eye-calibration block's
-#: design §2, §4, §7 and §13): skip a dot, ask a dot again, end the block and use the map, choose the
-#: kind of an eye's map, choose what follows a poor result, and change one of the block's settings.
-EYE_ACTS = ("skip", "repeat", "end", "kind", "choose", "set")
+#: design §2, §4, §7, §8 and §13): skip a dot, ask a dot again, end the block and use the map, choose
+#: the kind of an eye's map, choose what follows a poor result, change one of the block's or drift's
+#: settings, shift the map by its drift now, and turn automatic drift correction on or off.
+EYE_ACTS = ("skip", "repeat", "end", "kind", "choose", "set", "shift", "automatic")
+#: **Automatic drift correction's two states** (`EyeCommand.choice` with act `automatic`).
+EYE_SWITCH = ("on", "off")
 #: **What a person may choose of a poor result** (the design's §7; `eyemaps.CHOICES`, which this
 #: is): run the block again, a simpler block, go back to the last good map, or start anyway.
 EYE_CHOICES = ("repeat", "simpler", "last", "anyway")
@@ -3989,12 +4027,14 @@ EYE_CHOICES = ("repeat", "simpler", "last", "anyway")
 
 @dataclass(frozen=True, slots=True)
 class EyeCommand:
-    """**A person's say in the eye-calibration block** (schema 30; the block's plan, Call 7; its
-    design §2, §4, §7 and §13), one of `EYE_ACTS`: `skip` or `repeat` the `dot` (degrees); `end`
-    the block now and use the map; `kind`, the kind of `eye`'s map, `"affine"`, `"second_order"`,
-    or `None` for the better one; `choose` one of `EYE_CHOICES` of a poor result; or `set` the
-    block's setting `name` (a field of `calblock.Settings`) to `value`, from the next dot, recorded
-    as a `setting` row. The dot's own settings -- hold, window, look time, dot size and light, the
+    """**A person's say in the eye-calibration block and in the map's drift** (schema 30; the
+    block's plan, Call 7; its design §2, §4, §7, §8 and §13), one of `EYE_ACTS`: `skip` or `repeat`
+    the `dot` (degrees); `end` the block now and use the map; `kind`, the kind of `eye`'s map,
+    `"affine"`, `"second_order"`, or `None` for the better one; `choose` one of `EYE_CHOICES` of a
+    poor result; `set` the block's setting or drift's, `name` (a field of `calblock.Settings` or of
+    `drift.Settings`), to `value`, from the next dot or trial, recorded as a `setting` row; `shift`
+    each eye's map by its drift now, between trials; or `automatic`, `choice` `"on"` or `"off"`,
+    automatic drift correction, recorded as a `switch` row. The dot's own settings -- hold, window, look time, dot size and light, the
     loss tolerance -- are the task's, changed as any task's are (`SetParameter`), and its reward
     the bounds entry's. Refused in a kiosk lane (the plan's Call 11)."""
 
@@ -5026,7 +5066,8 @@ def _listed(data: dict, key: str, name: str, by: Actor) -> tuple[float, ...]:
 def _eye_command(data: dict) -> EyeCommand:
     """**An `eye` command from its fields** (schema 30), each checked before the command exists:
     an act of `EYE_ACTS` and the fields it takes, a dot two finite numbers, an eye `left` or
-    `right`, a kind `affine`, `second_order` or none, a choice of `EYE_CHOICES`, and a setting's
+    `right`, a kind `affine`, `second_order` or none, a choice of `EYE_CHOICES`, a switch `on` or
+    `off` (`EYE_SWITCH`), and a setting's
     name a word and its value decoded by `_setting`, M8's rule, called unchanged. Whether the name
     is one of the block's settings, and the value one it takes, is the session's to say."""
     kind = EyeCommand.KIND
@@ -5059,6 +5100,12 @@ def _eye_command(data: dict) -> EyeCommand:
             raise CommandRefused(kind, by, f"a choice of a poor result is one of "
                                            f"{', '.join(EYE_CHOICES)}, and {_quoted(choice)} is "
                                            f"not, so it is refused")
+        return EyeCommand(by=by, act=act, choice=choice)
+    if act == "automatic":
+        choice = data.get("choice")
+        if choice not in EYE_SWITCH:
+            raise CommandRefused(kind, by, f"automatic drift correction is turned 'on' or 'off', "
+                                           f"and {_quoted(choice)} is neither, so it is refused")
         return EyeCommand(by=by, act=act, choice=choice)
     if act == "set":
         name = _word(data, "name", kind, by)

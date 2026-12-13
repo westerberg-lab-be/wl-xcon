@@ -55,6 +55,7 @@ from wl_xcon import codelog
 from wl_xcon import eyemaps as _eyemaps
 from wl_xcon import hostclock
 from wl_xcon import display as _display
+from wl_xcon import drift as _drift
 from wl_xcon import drawings as _drawings
 from wl_xcon import link as _link
 from wl_xcon import shm as _shm
@@ -82,6 +83,7 @@ from wl_xcon.encode import (
 )
 from wl_xcon.calibration import Model, constellation
 from wl_xcon.eye import SourceFacts
+from wl_xcon.eyecodes import fixation as _fixation
 from wl_xcon.eyes import EyeRule, Eyes
 from wl_xcon.findings import SESSION_KINDS, kind_named
 from wl_xcon.geometry import DISPARITY_CONVENTION, Geometry, separation_deg, shown_direction
@@ -195,6 +197,9 @@ def _waits_by_hand(trial: Trial) -> bool:
 #: a trial that ended `FAULT` on it, or a boundary that found it dead -- and who resumes it when the
 #: display is back in the session's mode. Accepted by wl-preproc as written, 2026-11-24.
 SYSTEM_DISPLAY = System("display")
+#: **Automatic drift correction, as the one who shifted the map** (the eye-calibration block's
+#: design §8: "who or 'automatic'"): a part of the rig, so the wire never carries it from a person.
+SYSTEM_AUTOMATIC = System("automatic")
 
 #: **What a person's resume is told while the display is down and the pause is the rig's** (build E's
 #: Call 7; Review Focus 2): refused, since the next trial would only fault, and the session goes on
@@ -2260,6 +2265,17 @@ class Session:
     _set_aside: dict = field(init=False, default_factory=dict, repr=False)
     #: Why no earlier map could start this session, where one was passed over (`eyemaps.past`).
     _eye_unlike: str = field(init=False, default="", repr=False)
+    #: **Drift, on the tasks' own central fixations** (`drift.Drift`; the eye-calibration block's
+    #: design §8), with its settings (`link.EyeCommand`'s `set`), and the map version its list was
+    #: taken on, so a new version starts it over (`_drifting`).
+    drift: _drift.Drift = field(init=False, default_factory=_drift.Drift, repr=False)
+    _drift_version: int = field(init=False, default=0, repr=False)
+    #: The slots a watched trial's samples are kept in (`drift.Frames`), made for the longest trial
+    #: at the first; the trial in play's map and the eyes the tasks used, `None` for a trial not
+    #: watched; and whether the running task's trials give a central fixation (`drift.central`).
+    _drift_frames: "_drift.Frames | None" = field(init=False, default=None, repr=False)
+    _drift_watched: "tuple | None" = field(init=False, default=None, repr=False)
+    _drift_measured: bool = field(init=False, default=False, repr=False)
     #: The anchored instant the trial in play's `TRIAL_START` went out, which `eyes_used.jsonl`
     #: times its frames from; and whether its hold was taken by the calibration key.
     _trial_started_at: float = field(init=False, default=0.0, repr=False)
@@ -9526,12 +9542,18 @@ class Session:
             calibrating = self.spec.lane is None and calblock.is_block(task)
             if self._eyes is not None and self._eyes.settled:
                 self._eyes.new_trial()
+            # Drift is measured on a task's trials alone, never on the block's dots (`_drift_after`).
+            self._drift_measured = (not calibrating and _drift.central(
+                task.structures[task.default], self.spec.values, self.drift.settings))
             if not calibrating:
                 worlds = make_world
 
                 def make_world(trial, values, index, _worlds=worlds):
-                    return _worlds(trial, values, index, mapping=self.eyemaps.current,
-                                   eyes=self._eyes_for(self._eye_rule()))
+                    mapping, rule = self.eyemaps.current, self._eye_rule()
+                    world = _worlds(trial, values, index, mapping=mapping,
+                                    eyes=self._eyes_for(rule))
+                    self._drift_watch(trial, values, world, mapping, rule)
+                    return world
 
                 warned = self._eye_warnings(run.task, task, run.values)
                 if warned:
@@ -10196,6 +10218,9 @@ class Session:
                 # Which eyes gave its gaze, as they changed (the design's §6), as it ends.
                 if self._eyes is not None and self._eyes.settled:
                     self._eyes_written(position.trial_number, result.frames)
+                # Its central fixation, if it gave one, for drift, and the automatic shift it may
+                # make due (the design's §8), at this boundary.
+                self._drift_after(trial, shown_values, result, position.trial_number)
                 new = [entry for entry in stimuli if entry["unresolved"]
                        and (entry["name"], entry["unresolved"]) not in self._unresolved_said]
                 if new:
@@ -10543,9 +10568,23 @@ class Session:
                 (False, False): "none"}[(rule.left and current.left is not None,
                                          rule.right and current.right is not None)]
         block = self._block
+        drift = self._drifting()
+        settings = drift.settings
         frame = dict(version=current.version, shift_left=current.offsets[0],
                      shift_right=current.offsets[1], quality_left=maps.quality("left"),
-                     quality_right=maps.quality("right"), used=used, awaiting="")
+                     quality_right=maps.quality("right"), used=used, awaiting="",
+                     drift_left=drift.offset("left"), drift_right=drift.offset("right"),
+                     drift_used=drift.offset("used"), drift_count=drift.count,
+                     drift_over=settings.over, drift_warning=drift.warning,
+                     drift_measured=self._drift_measured,
+                     shift_why=("no run is in progress, and a shift is made only in one"
+                                if self.phase != "running" else self._shift_why()),
+                     automatic=settings.automatic,
+                     rerun_suggested=any(
+                         eye_map is not None
+                         and math.hypot(*offset) > settings.suggest_rerun_deg
+                         for eye_map, offset in zip((current.left, current.right),
+                                                    current.offsets)))
         if block is None:
             return _link.EyeFrame(**frame)
         chooser = block.chooser
@@ -10577,6 +10616,9 @@ class Session:
                                            "'eye' command is refused")
             return
         block = self._block
+        if command.act in ("shift", "automatic"):
+            self._drift_command(command)
+            return
         if command.act == "set":
             self._eye_set(command, index)
             return
@@ -10610,11 +10652,16 @@ class Session:
         as a `setting` row with what it was and is now; refused with a sentence for a name the block
         has no setting of, or a value it does not take."""
         name, by = command.name, command.by
+        if name in {item.name for item in dataclasses.fields(_drift.Settings)}:
+            self._drift_set(command)
+            return
         settings = self._eye_settings
         fields = {item.name: item for item in dataclasses.fields(settings)}
         if name not in fields:
+            drifts = ", ".join(item.name for item in dataclasses.fields(_drift.Settings))
             self._refuse(name, by, f"{name!r} is not one of the calibration block's settings "
-                                   f"({', '.join(fields)}), so it is refused")
+                                   f"({', '.join(fields)}) nor drift's ({drifts}), so it is "
+                                   f"refused")
             return
         was = getattr(settings, name)
         value = command.value
@@ -10639,6 +10686,151 @@ class Session:
                            "why": "a person's change, from the next dot"})
         self._feed("eye", by, self.wall_now(),
                    f"calibration setting {name} {was} → {getattr(now, name)}, from the next dot")
+
+    # --- Drift (the eye-calibration block's Task 10; its design §8) ---------------------------------
+
+    def _drifting(self) -> _drift.Drift:
+        """**Drift's list, started over where the map has changed** since it was taken (`install`,
+        a shift, a map put back): nothing is measured twice against two maps. Between trials."""
+        maps = self.eyemaps
+        version = 0 if maps is None else maps.current.version
+        if version != self._drift_version:
+            self.drift.restart()
+            self._drift_version = version
+        return self.drift
+
+    def _drift_watch(self, trial: Trial, values: dict, world, mapping, rule: EyeRule) -> None:
+        """**A task's trial watched for its central fixation** (`drift`): its world's source wrapped
+        in the session's slots (`drift.Frames`), so each frame keeps its sample, with the map and
+        the eyes it is scored through. Between trials; a trial with no fixation point, a world with
+        no source and a kiosk lane are not watched."""
+        self._drift_watched = None
+        self._drift_measured = _drift.central(trial, values, self.drift.settings)
+        if (self.spec.lane is not None or getattr(world, "source", None) is None
+                or _fixation(trial) is None):
+            return
+        frames = self._drift_frames
+        if frames is None:
+            frames = self._drift_frames = _drift.Frames(
+                longest_trial_frames(self.spec.frame_period))
+        world.source = frames.wrap(world.source)
+        self._drift_watched = (mapping, rule)
+
+    def _drift_after(self, trial: Trial, values: dict, result: Result, number: int) -> None:
+        """**A task's trial, over: its central fixation read, and the automatic shift made if one is
+        due** (the design's §8), at the boundary. Its first completed hold on the fixation point
+        (`Result.fixation`), whatever its outcome, read from the frames it was acquired to the frame
+        it completed, through the map the trial was scored on (`drift.reading`), and kept where it
+        is central (`Drift.seen`)."""
+        watched, self._drift_watched = self._drift_watched, None
+        if watched is None or self.eyemaps is None or watched[0] is not self.eyemaps.current:
+            return
+        drift = self._drifting()
+        held = _drift.held(trial, values, result.fixation, result.placed, self.spec.frame_period)
+        if held is None:
+            return
+        mapping, rule = watched
+        point, hold_s = held
+        left, right, used = _drift.reading(self._drift_frames.between(*result.fixation), mapping,
+                                           rule.left, rule.right)
+        if drift.seen(number, self.wall_now(), point, hold_s, left, right, used) and drift.due:
+            self._drift_shift(SYSTEM_AUTOMATIC)
+
+    def _shift_why(self) -> str:
+        """**Why the map cannot be shifted by its drift now**, `""` where it can: a block running,
+        no map, or too few central fixations since the last change. Between runs `_command`
+        refuses it before this is asked."""
+        if self._block is not None:
+            return "the calibration block is running, and its map is shifted on its own center"
+        current = self.eyemaps.current
+        if current.left is None and current.right is None:
+            return "no eye has a map to shift"
+        return self._drifting().why_not()
+
+    def _drift_shift(self, by: Actor) -> None:
+        """**Each eye's map moved by its drift**, between trials, as a new version (`EyeMaps.shift`;
+        the design's §8): minus each eye's median over the last central fixations, the new net
+        shift the old less that median, written with when, the last fixation's trial, the offset per
+        eye, the old and new version, `by` (`SYSTEM_AUTOMATIC` for automatic correction) and the
+        fixations it came from. The list starts over, the map's file is rewritten, and the feed
+        says so. Raises `ValueError` where it cannot be made (`_shift_why`)."""
+        drift = self._drifting()
+        left, right = drift.shift()
+        fixations = drift.fixations()
+        trial = max((one["trial_number"] for eye in fixations for one in eye), default=None)
+        count = drift.count
+        automatic = by == SYSTEM_AUTOMATIC
+        why = (f"{'automatic drift correction' if automatic else 'a shift by hand'}: each eye moved "
+               f"by its median offset over the last {count} central fixations")
+        was = self.eyemaps.current.version
+        self.eyemaps.shift(left, right, why, by, self.wall_now(), trial, fixations)
+        self._drifting()
+        self._eye_file()
+        moved = "; ".join(f"{which} ({x:+.2f}°, {y:+.2f}°)"
+                          for which, (x, y), eye_map in zip(
+                              ("left", "right"), (left, right),
+                              (self.eyemaps.current.left, self.eyemaps.current.right))
+                          if eye_map is not None)
+        self._feed("eye", by, self.wall_now(),
+                   f"{why}, map {was} → {self.eyemaps.current.version}: {moved}")
+
+    def _drift_command(self, command: _link.EyeCommand) -> None:
+        """**A person's `shift` or `automatic`** (`link.EyeCommand`), in a run, paused or not: the
+        shift made at once, between trials, and in force from the next trial, or refused saying why
+        (`_shift_why`); the switch turned and written as a `switch` row."""
+        by = command.by
+        if command.act == "automatic":
+            self._drift_switch(command.choice == "on", by)
+            return
+        why = self._shift_why()
+        if why:
+            self._refuse(command.KIND, by, f"{why}, so the shift is refused")
+            return
+        self._drift_shift(by)
+
+    def _drift_switch(self, on: bool, by: Actor | None) -> None:
+        """**Automatic drift correction turned on or off**, from the next trial, as a `switch` row
+        of `eye_maps.jsonl` (the design's §8) and a line on the feed."""
+        settings = self.drift.settings
+        was = settings.automatic
+        self.drift.settings = dataclasses.replace(settings, automatic=on)
+        word = {True: "on", False: "off"}
+        self.eyemaps.note({"row": "switch", "at": self.wall_now(), "by": by, "trial_number": None,
+                           "name": "automatic", "was": word[was], "now": word[on],
+                           "why": "a person's change, from the next trial"})
+        self._feed("eye", by, self.wall_now(),
+                   f"automatic drift correction {word[was]} → {word[on]}, from the next trial")
+
+    def _drift_set(self, command: _link.EyeCommand) -> None:
+        """**One of drift's settings changed, from the next trial** (`drift.Settings`), recorded as a
+        `setting` row with what it was and is now, or refused with a sentence for a value it does
+        not take. `automatic` is the switch, `"on"` or `"off"` (`_drift_switch`)."""
+        name, by, value = command.name, command.by, command.value
+        settings = self.drift.settings
+        if name == "automatic":
+            if value not in _link.EYE_SWITCH:
+                self._refuse(name, by, f"automatic drift correction is turned 'on' or 'off', "
+                                       f"not {value!r}, so it is refused")
+                return
+            self._drift_switch(value == "on", by)
+            return
+        was = getattr(settings, name)
+        if isinstance(was, int) and isinstance(value, float) and value.is_integer():
+            value = int(value)
+        try:
+            if isinstance(value, str):
+                raise ValueError(f"{name} is a number, not {command.value!r}")
+            now = dataclasses.replace(settings, **{name: value})
+        except (ValueError, TypeError) as refused:
+            self._refuse(name, by, f"{refused}, so it is refused and drift is measured as before")
+            return
+        self.drift.settings = now
+        self.eyemaps.note({"row": "setting", "at": self.wall_now(), "by": by,
+                           "trial_number": None, "name": name, "was": was,
+                           "now": getattr(now, name),
+                           "why": "a person's change, from the next trial"})
+        self._feed("eye", by, self.wall_now(),
+                   f"drift setting {name} {was} → {getattr(now, name)}, from the next trial")
 
     def _eye_install(self, chooser: calblock.Chooser, why: str, by, trial: "int | None") -> None:
         """**The block's maps put in force**, as one version, its file rewritten and the eyes for it

@@ -1460,6 +1460,24 @@ started (0 with none, null with no gaze). A resumed session goes on with the las
 (`EyeMaps.resumed`; `resume.read` says where none can be read back). The console sees the block
 in `Telemetry.eye` (`link.EyeFrame`, schema 30).
 
+**Drift, measured on the tasks' own fixations** (that design's §8; its plan's Task 10, 2026-12-13;
+`wl_xcon/drift.py`). Each trial's first completed hold on its fixation point is in its result
+(`run.Result.fixation`, the frames `FIXATION_ACQUIRED` and `FIXATION_END` were strobed on), whatever
+its outcome. A task's trial with a fixation point has its world's source wrapped in slots made once
+for the longest trial (`drift.Frames`), so each frame keeps one reference and builds nothing; at the
+boundary after it, `Session._drift_after` reads each eye's median gaze over the hold, through the
+map the trial was scored on, and `drift.Drift` keeps it where the point was within 1° of center and
+the hold 0.3 s or more. The measure is each eye's and the position in use's median offset over the
+last ten, the warning 0.3° on the position in use, from three fixations on. A person's `shift`
+(`link.EyeCommand`) in a run, paused or not, or automatic correction when switched on and all ten
+are in past the warning, moves each eye's map by minus its median as a new version
+(`EyeMaps.shift`, given the new net total), its row naming who or `automatic` and the fixations it
+came from; the list starts over at every new version (`Session._drifting`). Between runs, during a
+block, with no map or with fewer than three fixations, the shift is refused saying why, and the
+strip says it too (`EyeFrame.shift_why`), with the measure, whether the running task measures drift
+at all, and a rerun suggested once a net shift passes 1°. Every number is a console setting
+(`drift.Settings`, through the `eye` command's `set`).
+
 **An answer the settings let come before the saccade detector is ready is warned of** (XC-505; the
 PI, 2026-11-14, "Warn when settings allow it"). The detector is per trial (S5 §5): it takes its
 first velocity on a trial's fifth sample and is ready only once it has `saccade.Params.warmup_samples`
