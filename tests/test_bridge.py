@@ -2089,3 +2089,55 @@ def test_wlx_taskd_serves_a_kiosk_on_its_bridge_once_it_is_given_a_camera(tmp_pa
                             "--sync-box", "simulated"))
     with pytest.raises(SystemExit, match="names no USB bridge"):
         cli.main(_taskd(tmp_path))
+
+
+def test_every_answer_still_awaited_when_the_port_goes_is_lost_with_it_and_says_why():
+    """**`_lost_all`**: a dose sent and not yet answered as the cable comes out is settled lost, with
+    the reason the port was lost -- not left waiting to be called unread at the next settle -- and
+    its frame is logged as unanswered, so it is never counted as water given."""
+    cable, port, pump = _armed()
+    cable.mute = {"Dose"}
+    pump.deliver(ML)
+    cable.unplug()
+    for _ in range(5):
+        port.turn(0.0)
+        cable.run(0.01)
+
+    (said,) = pump.settle(wait=False)
+
+    assert said is not None and "never read" not in said, said
+    assert port.fault() is not None
+    assert [row["sent"] for row in _kinds(port, "unanswered")] == ["Dose"]
+    assert port._tail == port._head, "no answer is still awaited"
+
+
+def test_a_system_reads_a_boards_serial_from_the_usb_device_above_its_node(tmp_path, monkeypatch):
+    """**`System.serial`**: the node's `device` link in sysfs leads to the USB interface, and its
+    parent holds `serial`; the text is stripped. Where there is no such file, or it is empty or not
+    ASCII, there is none to read: `None`."""
+    real = Path
+    tty = tmp_path / "sys" / "class" / "tty"
+    usb = tmp_path / "usb" / "1-1"
+    (usb / "1-1:1.0").mkdir(parents=True)
+    (tty / "ttyACM7").mkdir(parents=True)
+    (tty / "ttyACM7" / "device").symlink_to(usb / "1-1:1.0")
+    (tty / "ttyACM8").mkdir(parents=True)
+    (tty / "ttyACM8" / "device").symlink_to(usb / "1-1:1.0")
+    node = tmp_path / "dev" / "ttyACM7"
+    node.parent.mkdir()
+    node.touch()
+
+    def sysfs(*parts):
+        made = real(*parts)
+        return real(tmp_path, *made.parts[1:]) if str(made).startswith("/sys/") else made
+
+    monkeypatch.setattr(bridge, "Path", sysfs)
+    system = bridge.System()
+    assert system.serial(node) is None, "no serial file"
+    (usb / "serial").write_text("TT-0007\n", encoding="ascii")
+    assert system.serial(node) == "TT-0007"
+    (usb / "serial").write_text("\n", encoding="ascii")
+    assert system.serial(node) is None, "an empty serial is none"
+    (usb / "serial").write_bytes(b"\xff\xfe")
+    assert system.serial(node) is None, "a serial that is not ASCII is none"
+    assert system.serial(tmp_path / "dev" / "ttyACM9") is None, "no node in sysfs"
