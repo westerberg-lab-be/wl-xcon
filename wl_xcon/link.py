@@ -4287,6 +4287,12 @@ SCHEDULE_KINDS = ("clock", "trials", "fluid")
 MARK_BYTES = 8
 #: The largest mark number: the signal is eight bytes, unsigned.
 MARK_LIMIT = 2**64 - 1
+#: **The calibration key** (`task.ByHand`; the eye-calibration block's design §3 and its plan's call
+#: 8): a signal on the mark socket with its top bit set, so it travels the mark's fast path, ahead
+#: of every command, and is read in the frame it arrives. A mark's number is at most 2^53 − 1
+#: (`serve.MARK_ID_LIMIT`, what a page's JSON carries exactly), so no mark is ever this.
+#: `taskd.Session._stamp` tells it from a mark.
+BY_HAND = 1 << 63
 #: The longest note a mark may carry. A bound on one packet's reach into the record
 #: and every frame, not a rule about what a person may say.
 NOTE_LIMIT = 500

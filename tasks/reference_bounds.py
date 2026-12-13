@@ -48,6 +48,11 @@ BOUNDS = Bounds(
         # beside it is still an ordinary placeholder, and the daily figure below is
         # still a floor; nothing here caps what an animal may earn.
         "reward_correct": Ceiling(value=0.05, maximum=10.0, unit="mL"),
+        # **What a calibration hold pays** (the eye-calibration block's design §11; the PI,
+        # 2026-12-12): its own entry, starting at half of `reward_correct`, with the same fault
+        # bound as its maximum. Its own number: a change to `reward_correct` never moves it. A
+        # placeholder like every fluid number here.
+        "reward_calibration": Ceiling(value=0.025, maximum=10.0, unit="mL"),
         # **The session's one duration limit** (PI, 2026-09-19): out of the home
         # cage to back in it, which is what the eight-hour institutional figure is
         # about (the PI corrected the twelve recorded here on 2026-10-01) -- not

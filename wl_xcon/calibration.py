@@ -964,6 +964,8 @@ def conditions(
     luminance_cd_m2: float,
     repeats: int = 1,
     targets: tuple[tuple[float, float], ...] | None = None,
+    target_size_deg: float = 0.3,
+    lost_for_s: float = 2.0,
 ) -> list["SchedulerCondition"]:
     """The constellation as a scheduler block's conditions -- one per target.
 
@@ -975,7 +977,10 @@ def conditions(
 
     `luminance_cd_m2` is the target's luminance, cd/m² (`tasks/calibration.py`'s
     `target_luminance`), and `acquisition_s` the time allowed to acquire it, s (its
-    `fix_acquisition`).
+    `fix_acquisition`). `target_size_deg` is the dot's size, deg (its `target_size`), and
+    `lost_for_s` how long the tracker may lose the eye before the trial ends, s (its
+    `lost_for`, time for a person to press the calibration key); each defaults to its start in
+    the eye-calibration block's design §13 (0.3 deg, 2 s).
 
     `repeats` is the target count per condition, not a number of fixations: more
     presentations of the same target is how a block buys down fixation noise, and the
@@ -996,6 +1001,8 @@ def conditions(
                 "cal_hold": hold_s,
                 "fix_acquisition": acquisition_s,
                 "target_luminance": luminance_cd_m2,
+                "target_size": target_size_deg,
+                "lost_for": lost_for_s,
             },
             target=repeats,
         )

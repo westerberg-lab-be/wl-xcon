@@ -423,7 +423,8 @@ def test_a_calibration_trial_is_scored_from_replayed_gaze():
     """P6's exit condition. Payloads in, `CORRECT` out, through the parser, the
     tracker, a fitted map, the window geometry and the trial loop."""
     values = {"target_x": 6.0, "target_y": -4.0, "cal_window": 2.0,
-              "fix_acquisition": 2.0, "cal_hold": 0.1}
+              "fix_acquisition": 2.0, "cal_hold": 0.1,
+              "target_size": 0.3, "lost_for": 2.0}
     frame_period = 0.008
     world = Tracked(
         Tracker(),
@@ -444,7 +445,8 @@ def test_a_calibration_trial_aborts_when_the_animal_looks_elsewhere():
     `NO_FIXATION` rather than `CORRECT` is what says the window test is actually
     being applied rather than passing everything."""
     values = {"target_x": 6.0, "target_y": -4.0, "cal_window": 2.0,
-              "fix_acquisition": 0.5, "cal_hold": 0.1}
+              "fix_acquisition": 0.5, "cal_hold": 0.1,
+              "target_size": 0.3, "lost_for": 2.0}
     frame_period = 0.008
     world = Tracked(
         Tracker(),
@@ -465,7 +467,8 @@ def test_a_tracker_that_stops_delivering_is_equipment_not_behaviour():
     `TRACKER_LOST`, not as a fixation break: scoring a dropped camera as the animal
     looking away inflates a session's break rate with equipment failure, invisibly."""
     values = {"target_x": 6.0, "target_y": -4.0, "cal_window": 2.0,
-              "fix_acquisition": 3.0, "cal_hold": 2.0}
+              "fix_acquisition": 3.0, "cal_hold": 2.0,
+              "target_size": 0.3, "lost_for": 2.0}
     frame_period = 0.008
     world = Tracked(
         Tracker(),
@@ -1182,6 +1185,9 @@ def _calibration_bounds() -> Bounds:
         subject="testmonk",
         ceilings={
             "reward_correct": Ceiling(value=0.05, maximum=0.20, unit="mL"),
+            # The calibration's own reward, half the correct one (the eye-calibration block's
+            # design §11).
+            "reward_calibration": Ceiling(value=0.025, maximum=0.20, unit="mL"),
             # The session's one duration ceiling (PI, 2026-09-19). A calibration
             # block is twenty-six trials of at most a second and a half, so this
             # admits them several times over -- and still bounds a scheduler whose

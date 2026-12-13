@@ -762,6 +762,18 @@ class Response(Guard):
 
 
 @dataclass(frozen=True, slots=True)
+class ByHand(Guard):
+    """**A person accepted the hold by key** (the eye-calibration block's design §3, "The manual key
+    (A)"): the calibration key, pressed on the console, reached the rig on this frame. It travels the
+    mark's fast path (`link.BY_HAND`, on the mark socket) and the trial loop reads it **before the
+    gaze signal's test** (`run.run_trial`'s `by_hand`), so it fires while no eye is tracked: on a
+    lost signal, in a blink, before a first map. Read only in a state that waits on it; one press
+    is taken once, and one waiting as a trial ends, or between trials, counts for nothing
+    (`taskd.Session._play`). `check` refuses it in a state that shows no stimulus as it is entered
+    (`by-hand-without-a-dot`): a person accepts a hold on something the animal was shown."""
+
+
+@dataclass(frozen=True, slots=True)
 class On:
     """One guarded transition: when `guard` fires, do `do`, then go to `to`.
 

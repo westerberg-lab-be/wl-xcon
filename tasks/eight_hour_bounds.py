@@ -52,6 +52,11 @@ BOUNDS = Bounds(
         # Identical to `reference_bounds.py`: a placeholder value, and a **fault
         # bound** rather than a dose cap on the maximum (PI, 2026-09-19).
         "reward_correct": Ceiling(value=0.05, maximum=10.0, unit="mL"),
+        # **What a calibration hold pays** (the eye-calibration block's design §11; the PI,
+        # 2026-12-12): its own entry, starting at half of `reward_correct`, with the same fault
+        # bound as its maximum. Its own number: a change to `reward_correct` never moves it. A
+        # placeholder like every fluid number here.
+        "reward_calibration": Ceiling(value=0.025, maximum=10.0, unit="mL"),
         # **The one entry that differs, and the whole reason this file exists.**
         # Eight hours, the institutional figure (PI, 2026-09-19, corrected from
         # twelve on 2026-10-01) -- a **protocol figure**, so it changes when the

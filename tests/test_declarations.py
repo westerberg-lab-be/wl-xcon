@@ -149,7 +149,8 @@ def test_every_ceiling_a_bounded_config_carries_has_its_meaning_in_the_table(pat
     ceilings = set(_load_bounds(Path(path)).ceilings)
 
     assert ceilings <= set(BOUNDED)
-    assert set(BOUNDED) == {"reward_correct", "out_of_cage"}
+    # `reward_calibration`, the calibration's own entry (the eye-calibration block's design §11).
+    assert set(BOUNDED) == {"reward_correct", "reward_calibration", "out_of_cage"}
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -252,6 +253,7 @@ DEFAULTS = {
     "BlockOrder": {},
     "Bounded": {"name": REQUIRED},
     "ByCriterion": {"fall_back": None, "confirm": False, "margin": 0},
+    "ByHand": {},
     "ChairStill": {},
     "Checkerboard": {"check_size": 1.0, "contrast": None, "aperture": 10.0, "color": None},
     "Choice": {"objects": REQUIRED, "by": REQUIRED},

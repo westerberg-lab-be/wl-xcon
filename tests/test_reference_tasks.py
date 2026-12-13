@@ -33,6 +33,7 @@ from wl_xcon.task import (
     EASIER,
     EXPECTED,
     HARDER,
+    NEITHER,
     NOT_DIFFICULTY,
     NO_CHOICE,
     OWED,
@@ -599,6 +600,14 @@ CONFIRMED_OWN = {
     "calibration": {
         "cal_window": (CLEAR_CUT, CRITERION, EASIER, None, "", "", OWN),
         "cal_hold": (CLEAR_CUT, CRITERION, HARDER, None, "", "", OWN),
+        # The eye-calibration block's Task 7 (its design §13): the builder's two, which the PI has
+        # not confirmed one by one; he approved the design's settings table.
+        "target_size": (NOT_DIFFICULTY, STIMULUS, None, None, (
+            "the dot's size: what the animal looks at, while the hold is judged by the window"),
+            "", OWN),
+        "lost_for": (NOT_DIFFICULTY, NEITHER, None, None, (
+            "how long the tracker may lose the eye before the trial ends, time for a person to "
+            "press the key: it judges the rig, not the animal"), "", OWN),
     },
 }
 
@@ -675,10 +684,12 @@ def test_each_reference_task_needs_a_fixed_head_and_warns_without_one(name):
                for d in Deployment for f in head(d) for kind in SESSION_KINDS)
 
 
-def test_the_reference_tasks_declare_twenty_three_settings_between_them():
+def test_the_reference_tasks_declare_twenty_five_settings_between_them():
+    """Twenty-three, and the calibration's `target_size` and `lost_for` since the eye-calibration
+    block's Task 7."""
     assert len({param.name for name in TASK_FILES
                 for param in _load_task(TASKS / f"{name}.py").params
-                if param.name not in EVERY_TASKS}) == 23
+                if param.name not in EVERY_TASKS}) == 25
 
 
 def test_each_reference_task_says_how_its_reaction_time_is_defined_and_what_it_offers():

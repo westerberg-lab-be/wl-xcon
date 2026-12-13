@@ -23,6 +23,7 @@ from wl_xcon.task import (
     FIXATION_SETTLE,
     Action,
     After,
+    ByHand,
     Entered,
     Exited,
     Guard,
@@ -605,6 +606,7 @@ def run_trial(
     effects: "Effects | None" = None,
     each_frame: "Callable[[int], None] | None" = None,
     fixation_codes: bool = False,
+    by_hand: "Callable[[], bool] | None" = None,
 ) -> Result:
     """Run one trial to its outcome.
 
@@ -633,10 +635,18 @@ def run_trial(
     that hold completes. **`taskd` asks for them in every session of one animal**, so every task it
     runs strobes them with no line of its own; never in a kiosk lane, whose animal no eye tracker
     reads, and a census, which strobes nothing, does not.
+
+    **`by_hand` is the calibration key** (`task.ByHand`; the eye-calibration block's design §3):
+    asked on each frame of a state that waits on a `ByHand`, after `each_frame` (which reads the
+    press off the mark socket) and **before the gaze signal's test**, so a press is taken while no
+    eye is tracked. `True` takes the state's first `ByHand` edge on that frame, before any other of
+    its edges is judged; it answers `True` once a press. `None`, the default, reads no press, and a
+    `ByHand` edge never fires. **Hot path**, as `each_frame` is: it must not block, log or allocate.
     """
     if max_frames is None:
         max_frames = longest_trial_frames(frame_period)
-    loop = _Loop(trial, world, frame_period, values, effects, each_frame, fixation_codes)
+    loop = _Loop(trial, world, frame_period, values, effects, each_frame, fixation_codes,
+                 by_hand)
     # Frames counted, not iterated: this runs every frame of the trial, so its own code builds
     # nothing either (XC-414), and anything a frame builds is `_Loop.frame`'s, where it is measured.
     frame = 1
@@ -672,11 +682,19 @@ class _Loop:
         effects: "Effects | None",
         each_frame: "Callable[[int], None] | None",
         fixation_codes: bool = False,
+        by_hand: "Callable[[], bool] | None" = None,
     ) -> None:
         self.world = world
         self.frame_period = frame_period
         self.effects = Unwired() if effects is None else effects
         self.each_frame = each_frame
+        #: **The calibration key** (`run_trial`'s `by_hand`), and each state's first `ByHand` edge,
+        #: `None` where it waits on none: built here, between trials, so a frame reads a key.
+        self.by_hand = by_hand
+        self.by_hand_edges: "dict[str, On | None]" = {
+            state.name: next((edge for edge in state.go if isinstance(edge.guard, ByHand)), None)
+            for state in trial.states
+        }
         #: The values a frame resolves against: the trial's own, read as a frame reads them
         #: (`values or ...`), or this, one empty dict for the trial rather than a new one a frame.
         self.values = values
@@ -876,6 +894,14 @@ class _Loop:
                 if placement.draws(stimulus):
                     self.asked.update(members)
                     break
+        # **The calibration key, before the gaze signal's test** (`task.ByHand`; the eye-calibration
+        # block's design §3), so a press is taken while no eye is tracked: asked only in a state
+        # that waits on it, and its edge taken on this frame, before any other edge is judged.
+        by_hand = self.by_hand
+        if by_hand is not None:
+            pressed = self.by_hand_edges[self.current.name]
+            if pressed is not None and by_hand():
+                return self._take(pressed, frame)
         frame_period = self.frame_period
         elapsed = (frame - self.entered_at) * frame_period
         bound = self.values or self.no_values
@@ -1046,6 +1072,9 @@ class _Loop:
                 )
             elif isinstance(guard, Untouched):
                 fired = self.was_touching[guard.window] and not touching_now[guard.window]
+            elif isinstance(guard, ByHand):
+                # The key is read above, before the signal's test, never asked of the world.
+                continue
             else:
                 fired = world.happened(guard, current.name, frame)
             if not fired:

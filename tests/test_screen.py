@@ -549,6 +549,8 @@ def test_the_resolver_gives_what_resolve_gives(tmp_path, monkeypatch):
                           flip_patch=Patch("bottom-right", 4, 4), pixels=pixels)
     bounds = Bounds(subject="A",
                     ceilings={"reward_correct": Ceiling(value=0.15, maximum=0.40, unit="mL"),
+                              "reward_calibration": Ceiling(value=0.075, maximum=0.40,
+                                                            unit="mL"),
                               "out_of_cage": Ceiling(value=28_800.0, maximum=100_000.0, unit="s")},
                     minima={"daily_fluid": Floor(value=250.0, unit="mL")})
     timing = {"fix_acquisition": 4.0, "fix_hold": 0.3, "response_deadline": 0.6, "target_hold": 0.2}

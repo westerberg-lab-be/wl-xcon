@@ -3162,6 +3162,13 @@ class Service:
                         Path(session.spec.bounds_config), session.spec.subject, settings,
                     ),
                 ),
+                # **Each entry the task pays through, in the bounds the session runs under** (the
+                # eye-calibration block's design §11): a calibration without its own entry fails.
+                *_contained(
+                    (_preflight.REWARDS,),
+                    lambda: _preflight.rewards(loaded, session.spec.bounds,
+                                               Path(session.spec.bounds_config)),
+                ),
                 *_contained(
                     (_preflight.OUT_OF_CAGE_MARK,), lambda: _preflight.out_of_cage(session)
                 ),

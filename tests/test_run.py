@@ -862,16 +862,19 @@ _AT_BASE = {
             "target_break": 28, "wrong_target": 203},
         11: {"correct": 171, "fixation_break": 78, "no_fixation": 111, "no_response": 13,
              "target_break": 25, "wrong_target": 202}},
+    # At the eye-calibration block's starts (its design §13; its plan's Task 7): a 0.6 s hold in a
+    # 4° window, where the 0.3 s and 2° this ran at before gave 396/96/108 and 421/86/93, which the
+    # task still gives at those values.
     "calibration": {
-        3: {"correct": 396, "fixation_break": 96, "no_fixation": 108},
-        11: {"correct": 421, "fixation_break": 86, "no_fixation": 93}},
+        3: {"correct": 318, "fixation_break": 174, "no_fixation": 108},
+        11: {"correct": 335, "fixation_break": 163, "no_fixation": 102}},
 }
 
 #: A value for each setting a reference task gives no start, the timings `tests/test_reference_tasks.py`
 #: runs them at and windows of the sizes the tasks start theirs at.
 _UNSTARTED = {"fix_acquisition": 4.0, "fix_hold": 0.3, "response_deadline": 0.6,
               "target_hold": 0.2, "fix_window": 2.0, "target_window": 3.0, "target_x": 10.0,
-              "target_y": 0.0, "cal_window": 2.0, "cal_hold": 0.3}
+              "target_y": 0.0}
 
 
 @pytest.mark.parametrize("name", sorted(_AT_BASE))

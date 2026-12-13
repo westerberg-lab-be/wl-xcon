@@ -8,8 +8,9 @@ refuses only on evidence of a problem and records acceptance where evidence is m
 absent. `gate` is the rule; the items are what it is asked about: the task's load-time
 checks in the session's setup, the run's warnings not yet accepted this session (engine
 build B), its starting values, the animal's bounded config and, in the stereoscope, its
-settings, the out-of-cage mark and limit, and the two things nothing measures yet; and, in a
-demo, whether the task's inputs each have a number key (`demo_inputs`; demo mode §3.4).
+settings, each reward entry the task pays through (`rewards`), the out-of-cage mark and limit,
+and the two things nothing measures yet; and, in a demo, whether the task's inputs each have a
+number key (`demo_inputs`; demo mode §3.4).
 
 **Welfare-critical: `out_of_cage` and `gate`** (`docs/design/architecture.md`). The first
 is what refuses a new run once the out-of-cage limit is reached between runs (spec §6.1);
@@ -42,7 +43,9 @@ from wl_xcon.check import (
     in_reach, parameters_used, pool_swaps, undrawable, unplaced, unpooled, unstarted,
 )
 from wl_xcon.check import laid_out as check_laid_out
+from wl_xcon.bounds import Bounds
 from wl_xcon.cli import _load_bounds, _load_subject_settings, _load_task, _setup_words
+from wl_xcon.declarations import rewarded_through
 from wl_xcon.findings import Finding
 from wl_xcon.link import Preflight, PreflightItem
 from wl_xcon.task import FIXATION_SETTLE, Block, Condition, Distribution, Param, Task
@@ -56,6 +59,9 @@ TASK_CHECKS = "task checks"
 WARNINGS = "warnings"
 STARTING_VALUES = "starting values"
 BOUNDED_CONFIG = "bounded config"
+#: **Each reward entry the task pays through, in the session's bounds** (`rewards`; the
+#: eye-calibration block's design §11).
+REWARDS = "reward entries"
 SUBJECT_SETTINGS = "subject settings"
 OUT_OF_CAGE_MARK = "out of cage"
 PUMP_CALIBRATION = "pump calibration"
@@ -661,6 +667,51 @@ def files(bounds_path: Path, subject: str, settings_path: Path | None) -> list[P
                 )
             )
     return items
+
+
+#: **The entry a calibration pays through, and the one it is started from** (the eye-calibration
+#: block's design §11; the PI, 2026-12-12): half of it, the same maximum.
+CALIBRATION_ENTRY, CORRECT_ENTRY = "reward_calibration", "reward_correct"
+
+
+def _line_to_add(ref: str, bounds: Bounds) -> str:
+    """The ceiling `ref` needs, as a person types it into a bounds file's `ceilings`: for the
+    calibration's entry, half the file's `reward_correct` and its maximum (the design's §11); for
+    any other, a line whose numbers are the person's to give. **Never the full reward**."""
+    correct = bounds.ceilings.get(CORRECT_ENTRY)
+    if ref == CALIBRATION_ENTRY and correct is not None:
+        return (f'"{ref}": Ceiling(value={correct.value / 2:g}, maximum={correct.maximum:g}, '
+                f'unit="{correct.unit}"),')
+    return f'"{ref}": Ceiling(value=..., maximum=..., unit="mL"),'
+
+
+def rewards(task: Task | None, bounds: Bounds, bounds_path: Path) -> PreflightItem:
+    """**Each bounded entry the task rewards through is in the session's bounds** (the
+    eye-calibration block's design §11; `declarations.rewarded_through`): **fail** for one that is
+    not, naming the file and the line to add to its ceilings, since its first reward would fail
+    mid-trial (`bounds.Bounds.value`); **pass** otherwise, naming them. Judged against the bounds
+    the session opened with (`SessionSpec.bounds`), which it runs under, never the file as it is
+    now. A task that did not load fails: what it pays through is not known. **The one refusal the
+    calibration block makes** (§11): a calibration whose animal's file lacks `reward_calibration`
+    does not start, and never falls back to the full reward; a task paying through entries the
+    file holds starts as before."""
+    if task is None:
+        return PreflightItem(REWARDS, FAIL,
+                             "the task did not load, so what it rewards through is not known")
+    paid = sorted(rewarded_through(task))
+    missing = [ref for ref in paid if ref not in bounds.ceilings]
+    if missing:
+        lines = " ".join(_line_to_add(ref, bounds) for ref in missing)
+        return PreflightItem(REWARDS, FAIL, _link.cut(
+            f"the task rewards through {', '.join(repr(ref) for ref in missing)}, which "
+            f"{bounds_path} does not hold, so the run does not start: add {lines} to its "
+            f"ceilings while no session of this animal is open, and open a new session",
+            _link.NOTE_LIMIT))
+    if not paid:
+        return PreflightItem(REWARDS, PASS, "the task rewards nothing")
+    return PreflightItem(REWARDS, PASS, _link.cut(
+        f"each entry the task rewards through is in the session's bounds: "
+        f"{', '.join(paid)}", _link.NOTE_LIMIT))
 
 
 def out_of_cage(session) -> PreflightItem:

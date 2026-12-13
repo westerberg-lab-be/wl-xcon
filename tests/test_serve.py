@@ -3156,6 +3156,65 @@ def test_a_mark_goes_ahead_of_a_command_waiting_on_the_rig(zmq_cleanup, server_c
     assert before <= note.received_at <= after
 
 
+def test_the_calibration_key_goes_ahead_of_a_command_waiting_on_the_rig(zmq_cleanup, server_cleanup):
+    """`POST /commands` `{"kind": "by_hand"}` (the eye-calibration block's Task 7): the calibration
+    key goes on the mark socket as `link.BY_HAND`, as a mark's signal does, ahead of a pause the rig
+    has not acknowledged; the page is told it was pressed, and that the rig says what it did."""
+    from wl_xcon.link import BY_HAND
+    from wl_xcon.serve import BY_HAND_SENT
+
+    rig = _rig(zmq_cleanup)
+    server = server_cleanup(Server(sub=rig.pub_endpoint, req=rig.rep_endpoint,
+                                   mark=rig.mark_endpoint, http=("127.0.0.1", 0), token=TOKEN,
+                                   reply_timeout_s=2.0))
+    server.start()
+    port = server.address[1]
+    waiting: list = []
+    pause = threading.Thread(
+        target=lambda: waiting.append(_post(port, {"kind": "pause", "by": "sam"})), daemon=True)
+    try:
+        pause.start()
+        time.sleep(0.2)
+        started = time.monotonic()
+        status, answer = _post(port, {"kind": "by_hand", "by": "jake"})
+        took = time.monotonic() - started
+        signalled = 0
+        for _ in range(400):
+            signalled = rig.mark_signal()
+            if signalled:
+                break
+            time.sleep(0.005)
+        pause.join(timeout=10)
+    finally:
+        server.close()
+
+    assert (status, answer) == (200, {"status": "pressed", "said": BY_HAND_SENT})
+    assert took < 1.5, "the key waited behind the pause"
+    assert signalled == BY_HAND
+    assert waiting and waiting[0][0] == 504, "the pause was never acknowledged"
+
+
+def test_the_calibration_key_takes_nothing_but_itself_and_needs_a_mark_endpoint(
+    zmq_cleanup, server_cleanup
+):
+    """Its body is its kind and who pressed it: anything else is refused before it is sent. With no
+    mark endpoint it is not delivered, as a mark is not."""
+    from wl_xcon.serve import ByHandSignal
+
+    assert parse_command({"kind": "by_hand", "by": "jake"}) == ByHandSignal(by=Box("jake"))
+    with pytest.raises(BadCommand, match="a by_hand command takes no mark"):
+        parse_command({"kind": "by_hand", "by": "jake", "mark": 3})
+    rig = _rig(zmq_cleanup)
+    server = server_cleanup(
+        Server(sub=rig.pub_endpoint, req=rig.rep_endpoint, http=("127.0.0.1", 0), token=TOKEN))
+    server.start()
+    try:
+        status, answer = _post(server.address[1], {"kind": "by_hand", "by": "jake"})
+    finally:
+        server.close()
+    assert (status, answer["said"]) == (504, f"not delivered: {NO_MARK_ENDPOINT}")
+
+
 def test_a_console_without_the_mark_endpoint_says_a_mark_is_not_delivered(
     zmq_cleanup, server_cleanup
 ):

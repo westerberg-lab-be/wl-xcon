@@ -124,6 +124,7 @@ from wl_xcon.task import (
     CEILINGS,
     OTHER, OTHER_STEP, UNIT_STEPS,
 )
+from wl_xcon.task import ByHand
 from wl_xcon.task import (
     BY_CONDITIONS, EASIER, EXPECTED, FIXATION_SETTLE, FRESH, HARDER, NOT_DIFFICULTY, SAME,
     SHAPES, SHAPING, Background, Distribution, Factorial, Listed,
@@ -147,6 +148,36 @@ from wl_xcon.welfare import (
 #: only how long a paused session goes between frames, and between limit checks,
 #: when nothing arrives. A responsiveness choice, not a measurement of this system.
 PAUSE_HOUSEKEEPING_S = 0.5
+
+#: **How many signals a calibration trial reads off the mark socket before it opens** (the
+#: eye-calibration block's plan, Task 7, Review Focus 1): the calibration key's presses waiting from
+#: before the dot is up, so none counts for it, and any mark among them stamped between trials.
+#: Bounded, so a flood of presses never holds a boundary; one past it is read in the trial's frames
+#: and counts as a press would.
+PRESSES_READ_OFF = 64
+
+#: **How a press of the calibration key went** (`link.BY_HAND`; the design's §3), each the sentence
+#: its `by_hand` row and the changes feed say, `index` the trial it was pressed in or, between
+#: trials, the trial about to run. One press pays once; any other pays nothing, and says so.
+PRESS_SAID = {
+    "accepted": "the calibration key accepted the hold on the dot in trial {index}, frame {frame}",
+    "again": ("the calibration key, pressed again in trial {index}, frame {frame}, before its first "
+              "press was read, paid nothing: one press pays once"),
+    "unread": ("the calibration key, pressed in trial {index}, frame {frame}, paid nothing: the "
+               "trial ended before it was read"),
+    "no_key": ("the calibration key, pressed in trial {index}, frame {frame}, paid nothing: this "
+               "task has no hold a key accepts"),
+    "between": ("the calibration key, pressed between trials before trial {index}, paid nothing: "
+                "it counts only while a dot is up, never for the next"),
+    "paused": ("the calibration key, pressed while paused before trial {index}, paid nothing: no "
+               "dot is up in a pause"),
+    "outside": "the calibration key, pressed with no run in progress, paid nothing",
+}
+
+
+def _waits_by_hand(trial: Trial) -> bool:
+    """Whether any state of `trial` waits on the calibration key (`task.ByHand`). Between trials."""
+    return any(isinstance(edge.guard, ByHand) for state in trial.states for edge in state.go)
 
 #: **The rig itself, as the display process** (`actor.System`; build E's Task 9; its design §5.7 and
 #: §9 item 3, the PI's "Resume by itself" of 2026-11-20): who pauses a session whose display died --
@@ -2068,6 +2099,16 @@ class Session:
     #: Every mark this session stamped, by its signal's number: `(number, trial,
     #: frame, at)`, what a note arriving later is joined to.
     _stamped: dict = field(init=False, default_factory=dict, repr=False)
+    #: **The calibration key's presses to write** (`link.BY_HAND`; the eye-calibration block's
+    #: Task 7): `(frame, at, how)`, `how` a key of `PRESS_SAID`, written by `_settle_stamps` as marks
+    #: are. A frame only appends, and only on a press.
+    _presses: list = field(init=False, default_factory=list, repr=False)
+    #: Whether the trial now in its frames waits on the key (`_play`), so a press is its to take.
+    _by_hand_open: bool = field(init=False, default=False, repr=False)
+    #: A press arrived in this trial's frames and the loop has not read it (`_by_hand`).
+    _pressed: bool = field(init=False, default=False, repr=False)
+    #: The last press this trial took in, `(frame, at)`, until the trial ends says how it went.
+    _press_at: object = field(init=False, default=None, repr=False)
     #: Every warning accepted this session, by `Entry.key`: `(entry, by, at)`, in the order
     #: accepted (engine spec §19.3). Restored from `warnings.jsonl` by `resume`.
     _warnings: dict = field(init=False, default_factory=dict, repr=False)
@@ -4453,10 +4494,55 @@ class Session:
         is bounded -- one strobe, one clock read, one append -- and is the whole of
         the mark's work in the frame; nothing here writes a file. A mark is never
         refused, since it has already been pressed: without an `OPERATOR_MARK` code
-        it is stamped unstrobed, and `_settle_stamps` says so."""
+        it is stamped unstrobed, and `_settle_stamps` says so.
+
+        **The calibration key is told from a mark here** (`link.BY_HAND`, a signal no mark's
+        number can be; the eye-calibration block's Task 7): it is no mark, strobes nothing and is
+        never stamped, but taken as a press (`_press`). The paused loop hands one here as it hands
+        a mark (`_hold`), unchanged."""
+        if mark == _link.BY_HAND:
+            self._press(frame)
+            return
         if self._mark_code is not None:
             self.card.emit(self._mark_code)
         self._stamps.append((mark, frame, self.wall_now(), self.paused_at is not None))
+
+    def _press(self, frame: int | None) -> None:
+        """**A press of the calibration key** (`link.BY_HAND`; the design's §3), from `_stamp`: in
+        the frames of a trial that waits on it (`_by_hand_open`), it waits for the loop to read it
+        (`_by_hand`) and take the hold; a second before the first is read pays nothing. Anywhere
+        else -- between trials, paused, outside a run, or in a trial of a task with no `ByHand` --
+        it pays nothing. **In a frame, bounded**: one clock read and at most one append; what it
+        did is written at the next boundary (`_settle_stamps`), never here."""
+        at = self.wall_now()
+        if frame is None:
+            self._presses.append((frame, at, "outside" if self.phase != "running" else
+                                  "paused" if self.paused_at is not None else "between"))
+        elif not self._by_hand_open:
+            self._presses.append((frame, at, "no_key"))
+        elif self._pressed:
+            self._presses.append((frame, at, "again"))
+        else:
+            if self._press_at is not None:
+                self._presses.append((*self._press_at, "accepted"))
+            self._pressed = True
+            self._press_at = (frame, at)
+
+    def _by_hand(self) -> bool:
+        """**`run_trial`'s `by_hand`**: whether a press waits, taken once (`task.ByHand`). Asked in
+        a frame of a state that waits on it; builds nothing."""
+        if not self._pressed:
+            return False
+        self._pressed = False
+        return True
+
+    def _press_ended(self) -> None:
+        """The trial's frames are over: its last press taken in was accepted if the loop read it,
+        else unread; and none waits for the next trial."""
+        if self._press_at is not None:
+            self._presses.append((*self._press_at, "unread" if self._pressed else "accepted"))
+        self._by_hand_open = self._pressed = False
+        self._press_at = None
 
     def _settle_stamps(self, index: int) -> None:
         """Write the stamps a frame or a boundary kept (`_stamp`): one `mark` row
@@ -4486,6 +4572,12 @@ class Session:
             )
             self._stamped[mark] = (number, index, frame, at)
         self._stamps.clear()
+        # **And the calibration key's presses** (`_press`): one `by_hand` row each, saying whether
+        # it was taken, never a mark row.
+        for frame, at, how in self._presses:
+            self._control("by_hand", None, PRESS_SAID[how].format(index=index, frame=frame),
+                          index, at=at, frame=frame, accepted=how == "accepted", how=how)
+        self._presses.clear()
 
     def _check_marks(self, index: int) -> None:
         """The mark check at a trial boundary (spec §5.1: it "runs between trials and
@@ -9979,7 +10071,8 @@ class Session:
             # `runs.jsonl` too; **then the close**, which depends on neither write.
             try:
                 try:
-                    if self._stamps:
+                    self._press_ended()
+                    if self._stamps or self._presses:
                         self._settle_stamps(self._index)
                 finally:
                     # **The words, on every way out** (lab-time spec §3.1): a trial that
@@ -10192,7 +10285,15 @@ class Session:
 
         **What the trial is to its run is the caller's**: which trial it is, its counts, its
         staircase and its line. A trial that raises leaves its start row and no `TRIAL_END`, and
-        the caller's loop ends the run (`trials`)."""
+        the caller's loop ends the run (`trials`).
+
+        **A trial that waits on the calibration key** (`task.ByHand`; the eye-calibration block's
+        Task 7), on a rig, never a kiosk lane: before it opens, the presses waiting on the mark
+        socket are read off, `PRESSES_READ_OFF` at most, each paying nothing, and any mark among
+        them stamped between trials, so no press made before its dot was up counts for it (Review
+        Focus 1); then its frames take a press (`_by_hand`), and as they end a press not read pays
+        nothing (`_press_ended`). A trial of any other task is played as it always was."""
+        by_hand = self.spec.lane is None and _waits_by_hand(trial)
         # **Each trial's world paced on the display** (`display.Paced`; build E's Task 6):
         # its screen resolved once a change (`screen.Resolver`, made here, between trials, for
         # this trial, the session's field, calibration and frame period), each frame written
@@ -10217,6 +10318,18 @@ class Session:
         # SIGTERM or a crash can still cut the escape short (XC-199).
         position, block_words = begin()
         escape = words_for(TRIAL_NUMBER, position.trial_number)
+        if by_hand:
+            # **The presses from before this dot, read off** (Review Focus 1), between trials and
+            # before anything of this trial is written or strobed.
+            read = 0
+            while read < PRESSES_READ_OFF:
+                read += 1
+                signal = self.link.mark_signal()
+                if not signal:
+                    break
+                self._stamp(signal, None)
+            if self._stamps or self._presses:
+                self._settle_stamps(index)
         # XC-026 §8a item 1: the start, once its words are framed and before
         # any of them is strobed; and the fluid before it, for its line.
         if self.trial_gap is not None:
@@ -10252,15 +10365,22 @@ class Session:
         # **Never for a kiosk lane** (the merge of 2026-12-12): its animal is head-free and
         # answers by touch, and no eye tracker reads it, so a hold its task judged by gaze
         # says nothing of an eye, and its code would be a fixation nobody made.
-        result = run_trial(
-            trial,
-            world,
-            self.spec.frame_period,
-            values=shown_values,
-            effects=self.rig,
-            each_frame=each_frame,
-            fixation_codes=self.spec.lane is None,
-        )
+        self._by_hand_open = by_hand
+        try:
+            result = run_trial(
+                trial,
+                world,
+                self.spec.frame_period,
+                values=shown_values,
+                effects=self.rig,
+                each_frame=each_frame,
+                fixation_codes=self.spec.lane is None,
+                # Named only to a trial that waits on the key, so every other is called as before.
+                **({"by_hand": self._by_hand} if by_hand else {}),
+            )
+        finally:
+            # **Its press taken, or not**, and none left for the next trial (`_press_ended`).
+            self._press_ended()
         # **The trial has ended, at its boundary** (demo mode §3.9): a world that shows its
         # screen to a page blanks it now, as the animal's screen is until the next trial's
         # first frame. Asked of the world, once a trial, never in a frame.

@@ -12,7 +12,8 @@ import pytest
 from tasks.allocation import ALLOCATION
 
 #: Every code the allocation held before the revision, 4096-4138, which no allocation
-#: may renumber: a recording made under them would be relabeled silently.
+#: may renumber: a recording made under them would be relabeled silently. But 4107 and 4108,
+#: `GONE`.
 BEFORE = {
     4096: "FIX_ON",
     4097: "TARGET_ON",
@@ -25,8 +26,6 @@ BEFORE = {
     4104: "DISTRACTOR_ACQUIRED",
     4105: "CALIBRATION_TARGET_ON",
     4106: "CALIBRATION_TARGET_HELD",
-    4107: "CALIBRATION_START",
-    4108: "CALIBRATION_END",
     4110: "OUTCOME_CORRECT",
     4111: "OUTCOME_EARLY_RESPONSE",
     4112: "OUTCOME_LATE_RESPONSE",
@@ -57,6 +56,11 @@ BEFORE = {
     4137: "SESSION_RESUMED",
     4138: "TIMEOUT_ON",
 }
+
+#: **Strobed by nothing and taken out** (the eye-calibration block's design §12; its plan's Task 7):
+#: a rerun of the dots is bounded by wl-preproc's own 258 and 259. No recording holds them, and no
+#: code may take either number again under another name.
+GONE = {4107: "CALIBRATION_START", 4108: "CALIBRATION_END"}
 
 REVISION = {
     4139: "GO_CUE", 4140: "CATCH_FIXATION_HELD", 4141: "CATCH_FIXATION_BREAK",
@@ -96,3 +100,12 @@ def test_response_touch_is_named_and_not_numbered_here():
         with pytest.raises(touch.NotAllocated) as refused:
             touch.response_touch(dio.Simulated(), allocation)
         assert UNNUMBERED["RESPONSE_TOUCH"] in str(refused.value)
+
+
+def test_the_calibration_blocks_unused_bounds_are_gone_and_never_reused():
+    """4107 and 4108 were strobed by nothing (the eye-calibration block's design §12): the
+    allocation holds neither number, and neither name under another."""
+    held = ALLOCATION.task_events
+    for code, name in GONE.items():
+        assert code not in held, f"{code} is allocated again: {held.get(code)}"
+        assert name not in held.values(), f"{name} is allocated under another code"

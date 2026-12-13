@@ -1103,10 +1103,12 @@ def test_the_load_check_holds_the_screen_between_trials_to_what_it_holds_a_backg
 # ---------------------------------------------------------------------------
 
 #: The reference tasks' content hashes before every task carried the screen between trials (build
-#: E's Task 7, ba54e7f8): a task that declares nothing keeps its hash.
+#: E's Task 7, ba54e7f8): a task that declares nothing keeps its hash. `calibration`'s is its own
+#: since the eye-calibration block's Task 7 (2026-12-13) gave it its key, its reward entry and its
+#: starts; it was `sha256:8e62dd2c...cf3d8068c`.
 HASHES_BEFORE = {
     "adaptive_detection": "sha256:6292bc68ce117b20aba2e3fda852ef3493ea3116ff7e89aba71386508a468ab5",
-    "calibration": "sha256:8e62dd2ca84b4633c2a587e205c8c86ef8afb5afe6553a8b0172dd0cf3d8068c",
+    "calibration": "sha256:a2c3c8cfde337a911a36652b33865faec1a3b52b6329dc29e4c301139a6a223f",
     "fixation_detection":
         "sha256:6a464d9c89f9d0227f68ab788f7e5857a1f8f751b38efbf5cdffad9089e76878",
     "visual_search": "sha256:f639465d5567be3cf37c616f0cb25da3b984274043756aaf4f046079acb3d827",

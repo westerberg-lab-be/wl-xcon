@@ -104,6 +104,11 @@ BOUNDED: dict[str, Meaning] = {
     "reward_correct": Meaning(NOT_DIFFICULTY, NEITHER, note=(
         "what a correct trial pays, a consequence: it changes what the animal works for, not how "
         "hard a trial is; a larger reward can keep an animal working, and sate it sooner")),
+    # **The calibration's own reward** (the eye-calibration block's design §11; EYE-11, the PI:
+    # "it stays put"): its own number, never moved by a change to `reward_correct`.
+    "reward_calibration": Meaning(NOT_DIFFICULTY, NEITHER, note=(
+        "what a calibration hold, or a person's press of the calibration key, pays: a consequence, "
+        "its own number, which a change to the correct-trial reward never moves")),
     "out_of_cage": Meaning(NOT_DIFFICULTY, NEITHER, note=(
         "the welfare limit on time out of the home cage, a session limit: it bounds the session, "
         "not a trial")),

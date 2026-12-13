@@ -77,6 +77,7 @@ from wl_xcon.task import (
     Blank,
     Block,
     ByCriterion,
+    ByHand,
     Condition,
     Constrained,
     Counting,
@@ -167,6 +168,7 @@ def check(
         + _unbounded_waits(valued)
         + _wait_kind_faults(valued)
         + _touch_membership(valued)
+        + _by_hand_without_a_dot(valued)
         + _states_with_no_outcome_path(valued)
         + _shadowed_transitions(valued)
         + _unallocated_codes(valued, allocation)
@@ -4682,6 +4684,33 @@ def _touch_membership(trial: Trial) -> list[Finding]:
                         f"loop's own question of whether a finger is down, whenever it came "
                         f"down; a task writes Touched for a new touch, HoldTouch for a held one "
                         f"and Untouched for a lift")))
+    return findings
+
+
+def _by_hand_without_a_dot(trial: Trial) -> list[Finding]:
+    """**A hold accepted by key is a hold on something shown** (`task.ByHand`; the eye-calibration
+    block's design §3): refused at load, `by-hand-without-a-dot`, where a state waits on `ByHand` and
+    no stimulus is on the display on every path into it, its own entry actions included
+    (`_visible_on_entry`, a must analysis). A key that paid with nothing up would reward the animal
+    for nothing it was shown, and a calibration would take a reading at no place."""
+    findings: list[Finding] = []
+    waiting = [state for state in trial.states
+               if any(isinstance(edge.guard, ByHand) for edge in state.go)]
+    if not waiting:
+        return findings
+    entry = _visible_on_entry(trial)
+    for state in waiting:
+        shown = set(entry[state.name])
+        for action in state.enter:
+            if isinstance(action, Show):
+                shown.add(action.stimulus.name)
+            elif isinstance(action, Hide):
+                shown.discard(action.stimulus)
+        if not shown:
+            findings.append(Finding("by-hand-without-a-dot", (
+                f"state {state.name!r} waits on ByHand, a hold a person accepts by key, and shows "
+                f"no stimulus on every path into it: the key would pay with nothing on the "
+                f"screen; show the dot before, or in, the state that waits on it")))
     return findings
 
 

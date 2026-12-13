@@ -833,6 +833,24 @@ class MarkSignal:
 
 
 @dataclass(frozen=True, slots=True)
+class ByHandSignal:
+    """**The calibration key pressed at the box** (`task.ByHand`; the eye-calibration block's
+    design §3): `link.BY_HAND`, sent now on the mark socket as a mark's signal is, ahead of every
+    command. Nothing else rides with it: the rig takes it in the frame it arrives, or says it paid
+    nothing (`taskd.Session._stamp`)."""
+
+    by: Actor
+
+
+#: What the page is told once the calibration key reached the rig's mark socket: whether it paid is
+#: the rig's to say, on its changes feed.
+BY_HAND_SENT = (
+    "the calibration key reached the rig: it accepts the hold on the dot up now, or the rig says "
+    "it paid nothing"
+)
+
+
+@dataclass(frozen=True, slots=True)
 class MarkNote:
     """The note typed after M -- empty after Esc -- for mark `mark`: sent to the rig as
     a `link.Mark` command, with the instants `wlx serve` kept for that mark."""
@@ -854,6 +872,8 @@ _SHAPES = {
     "schedule": frozenset({"at", "trials", "ml"}),
     "mark": frozenset({"pressed_at"}),
     "note": frozenset({"mark", "note"}),
+    # The calibration key (the eye-calibration block's Task 7): nothing but itself.
+    "by_hand": frozenset(),
     # P4d-2b b3a-2: `wlx taskd`'s own, by the wire's field names (`link._command_from`).
     # And since demo mode's Task 9 whether the session is a demo (`link.OpenSession.demo`).
     "open": frozenset({
@@ -1216,6 +1236,8 @@ def parse_command(data: object, actor: Member | None = None):
         ):
             raise BadCommand("a mark's pressed_at is the browser's clock, in seconds")
         return MarkSignal(by=by, pressed_at=None if pressed is None else float(pressed))
+    if kind == "by_hand":
+        return ByHandSignal(by=by)
     if kind == "note":
         number, note = data.get("mark"), data.get("note")
         if (
@@ -2917,12 +2939,15 @@ class Server:
     def dispatch(self, request) -> tuple[int, dict]:
         """Send one parsed command (`parse_command`) and say what became of it.
 
-        A `MarkSignal` goes to the mark thread, ahead of every command; the rest go
+        A `MarkSignal` goes to the mark thread, ahead of every command, and so does a
+        `ByHandSignal`, the calibration key (`link.BY_HAND`); the rest go
         to the command thread's queue (`wlx taskd`'s own -- `open`, `check`, `start`, `end` and
         `resume_session` -- answered with `SERVICE_SENT`), a `MarkNote` as the `link.Mark` it is, with
         the instants this process kept for that mark."""
         if isinstance(request, MarkSignal):
             return self._signal(request)
+        if isinstance(request, ByHandSignal):
+            return self._by_hand()
         if isinstance(request, _link.ManualReward):
             # Its own answers, never a re-send (PI, 2026-09-28): see `_rewarded`.
             return self._commands.submit(_rewarded(request))
@@ -2993,6 +3018,22 @@ class Server:
                 "mark": number,
                 "said": "mark sent to the rig: type a note and press Enter, or Esc",
             }
+
+        return self._marks.submit(work)
+
+    def _by_hand(self) -> tuple[int, dict]:
+        """**The calibration key** (`link.BY_HAND`; the eye-calibration block's design §3): sent on
+        the mark thread, as a mark's signal is, ahead of every command; answered *pressed*, or *not
+        delivered* with no rig listening."""
+        if self._marks is None:
+            return not_delivered(_web.NO_MARK_ENDPOINT)
+
+        def work(marks) -> tuple[int, dict]:
+            try:
+                marks.signal(_link.BY_HAND)
+            except _link.NotDelivered as exc:
+                return not_delivered(str(exc))
+            return 200, {"status": "pressed", "said": BY_HAND_SENT}
 
         return self._marks.submit(work)
 

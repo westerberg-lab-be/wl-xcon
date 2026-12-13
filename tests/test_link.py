@@ -1857,6 +1857,25 @@ def test_a_mark_signal_reaches_the_rig_as_its_number(zmq_cleanup):
     assert link.mark_signal() == 0, "each signal is read once"
 
 
+def test_the_calibration_key_reaches_the_rig_on_the_mark_socket_as_no_mark_number(zmq_cleanup):
+    """`link.BY_HAND` (the eye-calibration block's Task 7): eight bytes with the top bit set, sent
+    as a mark's signal is and read as one, and past every number a mark can have (`MARK_ID_LIMIT`,
+    2^53 − 1), so `taskd` tells the two apart by the number alone."""
+    from wl_xcon.link import BY_HAND, MARK_LIMIT
+    from wl_xcon.serve import MARK_ID_LIMIT
+
+    link = _marked_link(zmq_cleanup)
+    marks = zmq_cleanup(ZmqMarks(link.mark_endpoint))
+
+    marks.signal(BY_HAND)
+    marks.signal(MARK_ID_LIMIT)
+
+    assert BY_HAND == 2**63 and MARK_ID_LIMIT < BY_HAND <= MARK_LIMIT
+    assert BY_HAND.to_bytes(MARK_BYTES, "big")[0] == 0x80
+    assert _signalled(link) == BY_HAND
+    assert _signalled(link) == MARK_ID_LIMIT
+
+
 def test_with_nothing_waiting_the_check_answers_zero_every_time(zmq_cleanup):
     link = _marked_link(zmq_cleanup)
 

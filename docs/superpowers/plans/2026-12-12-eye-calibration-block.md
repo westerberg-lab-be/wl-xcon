@@ -7,7 +7,7 @@
 > Global Constraints, Review Focus, Calls, the design, and the Interfaces blocks of earlier tasks. No complete code is
 > given here; the tests are the specification.
 
-**Status: Tasks 1 to 6 built (2026-12-12).** Tasks 6 on needed the kiosk branch (`kiosk-design`), and
+**Status: Tasks 1 to 6 built (2026-12-12); Task 7 built (2026-12-13).** Tasks 6 on needed the kiosk branch (`kiosk-design`), and
 start on it **merged into this branch** (2026-12-12), not on its merge to main; this branch still reaches main only after
 the kiosk.
 Task 13 also waits for the `paradigms` branches of both repositories.
