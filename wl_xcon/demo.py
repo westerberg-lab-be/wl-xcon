@@ -447,7 +447,7 @@ class _Demo:
                 frame = self.frames.receive()
             except TimeoutError:
                 continue
-            if isinstance(frame, _link.Drawn):
+            if isinstance(frame, (_link.Drawn, _link.GazeNow)):
                 continue
             self.latest = frame
             if wanted(frame):

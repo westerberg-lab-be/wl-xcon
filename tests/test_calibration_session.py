@@ -1230,3 +1230,117 @@ def test_a_calibration_over_a_real_socket(tmp_path, monkeypatch):
         sys.setswitchinterval(was)
         newest.close()
         bench.close()
+
+
+# --- Where the eyes are now, for the console (the block's Task 12; its design §10) ---------------
+
+
+class _Dropping(_Desk):
+    """**The person at the rig, every gaze report lost** on its way: as a full send queue drops
+    one, or a console that is not listening."""
+
+    def publish_gaze(self, packet) -> None:
+        return None
+
+
+#: The fields of a row that read this host's own clocks (`clock.jsonl`'s `host`, `words.jsonl`'s
+#: `mono`), which no two runs share: the only things a comparison of two runs leaves out.
+_HOST_CLOCKS = ("host", "mono")
+
+
+def _records(root: Path, session_id: str = SID) -> dict:
+    """Every file the session wrote under `xcon/`, by its name: as bytes, or for a `.jsonl` its rows,
+    each without the fields that read this host's clocks (`_HOST_CLOCKS`)."""
+    folder = _xcon(root, session_id)
+    written = {}
+    for path in sorted(folder.rglob("*")):
+        if not path.is_file():
+            continue
+        if path.suffix == ".jsonl":
+            written[path.name] = [{key: value for key, value in json.loads(line).items()
+                                   if key not in _HOST_CLOCKS}
+                                  for line in path.read_text().splitlines()]
+        else:
+            written[path.name] = path.read_bytes()
+    return written
+
+
+def test_the_block_sends_where_the_eyes_are_at_most_every_0_05_s(tmp_path, monkeypatch):
+    """The plan's Task 12: a block's trials send where the eyes are, `link.GazeNow`, from their
+    frames, no more often than every `link.GAZE_EVERY_S` (12 frames apart at 240 Hz), each eye's
+    position and the one in use through the map in force, and a hold counted up in the hold's own
+    state, never beyond the trial."""
+    from wl_xcon.link import GAZE_EVERY_S
+
+    link = _Desk()
+    session = _session_of(tmp_path, monkeypatch, _eye(), link)
+    session.run()
+
+    assert session.stop_kind == "completed", session.stopped_because
+    gazed = link.gazed
+    assert gazed and not any(type(one).__name__ == "GazeNow" for one in link.published)
+    assert session._gaze_every == math.ceil(GAZE_EVERY_S / PERIOD - 1e-9) == 12
+    held = [one.hold_s for one in gazed if one.hold_s > 0]
+    assert held and max(held) < 10.0
+    # A hold counted up in its own state alone: the looks before it say 0.
+    assert sum(1 for one in gazed if one.hold_s == 0.0) > len(gazed) / 4
+    # Sent no more often than every 0.05 s: within a hold, each report 12 frames on.
+    steps = [after.hold_s - before.hold_s for before, after in zip(gazed, gazed[1:])
+             if after.hold_s > before.hold_s > 0]
+    assert steps and min(steps) == pytest.approx(GAZE_EVERY_S)
+    seen = [one for one in gazed if one.used is not None]
+    assert seen and {one.eyes for one in seen} <= {"both", "left", "right"}
+    assert all(one.eyes == "none" for one in gazed if one.used is None)
+    assert session._gaze_world is None, "between trials no gaze is sent"
+
+
+def test_gaze_telemetry_lost_changes_no_record(tmp_path, monkeypatch):
+    """The plan's Task 12: where the eyes are now is lossy and never recorded. The same block on
+    the same eye, its every gaze report kept or every one lost, writes the same record -- every
+    file, every row, all but the host's own clocks (`_HOST_CLOCKS`) -- and ends the same way."""
+    import shutil
+
+    kept = _Desk()
+    first = _session_of(tmp_path, monkeypatch, _eye(), kept)
+    first.run()
+    written = _records(tmp_path)
+    # The same session again, in the same place, the first's folder gone so it is no earlier day.
+    shutil.rmtree(tmp_path / "sessions")
+    lost = _Dropping()
+    second = _session_of(tmp_path, monkeypatch, _eye(), lost)
+    second.run()
+
+    assert kept.gazed and not lost.gazed
+    assert (first.stop_kind, first.stopped_because) == (second.stop_kind, second.stopped_because)
+    assert written and written == _records(tmp_path)
+    assert first.eye_frame == second.eye_frame
+
+
+def test_the_frames_gaze_send_builds_nothing(tmp_path, monkeypatch):
+    """The plan's Task 12 and the hot path: the per-frame send reads the frame's gaze into numbers
+    made once and fills a packet made once. What it runs on a block's live world, followed as it
+    runs (`_builds.built_on`) and each function read whole, builds nothing."""
+    from _builds import built_on
+
+    from wl_xcon.link import Absent
+
+    captured = {}
+
+    class _Catching(_Desk):
+        def publish_gaze(self, packet) -> None:
+            session = self.session
+            if "world" not in captured and session._gaze_world is not None:
+                captured["world"] = session._gaze_world
+                captured["holds"] = session._gaze_holds
+                captured["frame"] = session._gaze_due - session._gaze_every
+            return None
+
+    link = _Catching()
+    session = _session_of(tmp_path, monkeypatch, _eye(), link, trials=3)
+    session.run()
+    assert captured, "a block's trial sent a gaze report"
+
+    session.link = Absent()
+    session._gaze_world, session._gaze_holds = captured["world"], captured["holds"]
+    session._gaze_due = 0
+    assert built_on(session._gaze_now, captured["frame"]) == []

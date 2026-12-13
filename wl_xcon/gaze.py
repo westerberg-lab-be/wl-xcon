@@ -384,6 +384,60 @@ class Tracked:
         # are, where their sum could overflow.
         return (left[0] * 0.5 + right[0] * 0.5, left[1] * 0.5 + right[1] * 0.5)
 
+    def seen_into(self, frame: int, holds: "frozenset[str]", out: list) -> str:
+        """**The frame's gaze for the console's live view** (`link.GazeNow`; the eye-calibration
+        block's Task 12), written into `out`, seven numbers made once by the caller: each eye's
+        position (`out[0:2]` left, `out[2:4]` right) and the position in use (`out[4:6]`), NaN for
+        none, and the seconds the trial has been in a state of `holds` (`out[6]`; 0 in any other).
+        Returns the eyes in use, `"both"`, `"left"`, `"right"` or `"none"`. **With `eyes`** these
+        are theirs, held for the tracker's staleness as a window reads them; without, the last whole
+        sample's, as `gaze_cyclopean` takes it. **On the trial loop's path**, from the session's
+        per-frame hook at most every `link.GAZE_EVERY_S`: it builds nothing, the frame's gaze settled
+        once (`_look`), as a window reads it. Reads; changes nothing a guard reads."""
+        if frame != self._looked or self.tracker.latest is not self._sample:
+            self._look(frame)
+        nan = math.nan
+        left = self._left
+        right = self._right
+        if left is None:
+            out[0] = nan
+            out[1] = nan
+        else:
+            out[0] = left[0]
+            out[1] = left[1]
+        if right is None:
+            out[2] = nan
+            out[3] = nan
+        else:
+            out[2] = right[0]
+            out[3] = right[1]
+        eyes = self.eyes
+        if eyes is not None:
+            used = eyes.using if self._positioned(frame) else "none"
+            out[4] = nan if used == "none" else eyes.x
+            out[5] = nan if used == "none" else eyes.y
+        else:
+            left = self._both_left
+            right = self._both_right
+            if left is None and right is None:
+                used = "none"
+                out[4] = nan
+                out[5] = nan
+            elif right is None:
+                used = "left"
+                out[4] = left[0]
+                out[5] = left[1]
+            elif left is None:
+                used = "right"
+                out[4] = right[0]
+                out[5] = right[1]
+            else:
+                used = "both"
+                out[4] = left[0] * 0.5 + right[0] * 0.5
+                out[5] = left[1] * 0.5 + right[1] * 0.5
+        out[6] = (frame - self._began) * self.frame_period if self._state in holds else 0.0
+        return used
+
     def _positioned(self, frame: int) -> bool:
         """Whether `eyes` have a position at `frame`: the last they gave, for the tracker's
         staleness."""

@@ -102,6 +102,11 @@ class Settings:
     #: A rerun's holds of each dot, and how many of the worst each further pass takes.
     rerun_holds: int = 1
     rerun_worst: int = 6
+    #: How long a lost eye must be valid before it is used again, and how long the difference
+    #: between the eyes is averaged over, in seconds (`eyes.EyeRule`; the design's §6 and §13,
+    #: engineering starts), console settings as every number of section 13 is.
+    return_after_s: float = 0.05
+    difference_over_s: float = 0.1
 
     def __post_init__(self) -> None:
         for name in ("holds_per_dot", "out_of_reach_tries", "never_held_tries", "early_holds",
@@ -110,11 +115,11 @@ class Settings:
             if isinstance(value, bool) or not isinstance(value, int) or value < 1:
                 raise ValueError(f"{name} is a whole number from 1, not {value!r}")
         for name in ("window_deg", "first_window_deg", "read_last_s", "steady_deg",
-                     "plausible_deg", "good_deg", "fair_deg"):
+                     "plausible_deg", "good_deg", "fair_deg", "difference_over_s"):
             value = getattr(self, name)
             if not (_is_number(value) and value > 0.0):
                 raise ValueError(f"{name} is a number above 0, not {value!r}")
-        for name in ("least_valid", "out_of_reach_past_deg", "early_moved_deg"):
+        for name in ("least_valid", "out_of_reach_past_deg", "early_moved_deg", "return_after_s"):
             value = getattr(self, name)
             if not (_is_number(value) and value >= 0.0):
                 raise ValueError(f"{name} is a number from 0, not {value!r}")

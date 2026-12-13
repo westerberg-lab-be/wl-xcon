@@ -5272,3 +5272,96 @@ def test_the_page_sends_an_eye_command_by_the_wire_s_own_rule():
         parse_command({"kind": "eye", "act": "choose", "choice": "later", "by": "jake"})
     with pytest.raises(BadCommand, match="takes no trials"):
         parse_command({"kind": "eye", "act": "end", "trials": 3, "by": "jake"})
+
+
+# --- Where the eyes are now (the eye-calibration block's Task 12; its design §10) ----------------
+
+
+def test_gaze_now_round_trips_and_a_missing_position_is_none():
+    """`GazeNow` on the wire is the packet a session fills (`GazePacket`), read by `decode` as any
+    frame, by its schema first: each eye's position and the one in use, `None` for none, the eyes
+    in use, the hold and when."""
+    from wl_xcon.link import GAZE_EYES, GazeNow, GazePacket, decode, encode
+
+    sent = GazeNow(left=(1.25, -0.5), right=None, used=(1.25, -0.5), eyes="left", hold_s=0.4,
+                   at=1_800_000_000.5)
+    assert decode(encode(sent)) == sent
+    for eyes in GAZE_EYES:
+        assert decode(encode(replace(sent, eyes=eyes))).eyes == eyes
+    packet = GazePacket()
+    made = packet.buffer
+    filled = packet.fill(0.0, 0.0, float("nan"), 1.0, float("nan"), float("nan"), 3, 0.0, 5.0)
+    assert filled is made, "the one buffer, filled in place"
+    assert decode(bytes(filled)) == GazeNow((0.0, 0.0), None, None, "both", 0.0, 5.0)
+
+
+def test_a_gaze_report_out_of_shape_is_refused_as_a_malformed_frame():
+    """A gaze report carries exactly its fields: one more or less, an eye number past the four, or
+    an instant that is no number or not finite is a malformed frame, never a `GazeNow`."""
+    import msgpack
+
+    from wl_xcon.link import SCHEMA, FrameError, GazeNow, decode, encode
+
+    good = msgpack.unpackb(encode(GazeNow(None, None, None, "none", 0.0, 1.0)))
+    for bad in ({**good, "extra": 1}, {k: v for k, v in good.items() if k != "at"},
+                {**good, "eyes": 4}, {**good, "eyes": True}, {**good, "at": "now"},
+                {**good, "at": float("inf")}):
+        with pytest.raises(FrameError, match="TypeError: a gaze report"):
+            decode(msgpack.packb(bad))
+    assert good["schema"] == SCHEMA
+
+
+def test_the_eye_frames_console_fields_round_trip():
+    """The block's Task 12 adds to `EyeFrame` what the console's screens show: the dot up now, each
+    eye's kind and both kinds' scores, its first score, each dot's miss, the four choices, the
+    settings, when calibrated and the correction log. Each comes back as it went."""
+    from wl_xcon.link import EyeFrame, EyeLogRow, decode, encode
+
+    eye = EyeFrame(
+        version=7, shift_left=(0.75, -0.27), shift_right=(0.68, -0.31), quality_left="good",
+        quality_right="fair", used="both", awaiting="choice", current=(5.0, -5.0),
+        kind_left="second_order", kind_right="affine", affine_left=0.4, affine_right=0.9,
+        second_left=0.2, second_right=None, start_left=1.3, start_right=1.4,
+        per_dot_left=((0.0, 0.0, 0.1), (5.0, 5.0, 0.3)), per_dot_right=((0.0, 0.0, 0.5),),
+        choices=(("repeat", "", "Shows the dots again."), ("simpler", "left", "Fewer dots."),
+                 ("last", "none", "None found."), ("anyway", "both", "Keeps them.")),
+        settings=(("holds_per_dot", 5), ("early", True), ("warn_deg", 0.3)),
+        calibrated_at=1_800_000_000.0,
+        log=(EyeLogRow(1_800_000_100.0, 318, "shift", (0.27, -0.16), None, "Box Op", 6, 7),
+             EyeLogRow(1_800_000_000.0, None, "calibrated", None, None, "the block", 2, 3)))
+    from _frames import frame as telemetry
+
+    back = decode(encode(telemetry(eye=eye)))
+    assert back.eye == eye
+    assert type(back.eye.settings[0][1]) is int and type(back.eye.settings[1][1]) is bool
+
+
+def test_a_frame_that_sends_gaze_allocates_nothing_more(zmq_cleanup):
+    """The plan's Task 12: `GazeNow` is sent from a frame only as a copy into a buffer allocated
+    once. Read from the instructions (`_builds.builds_of`): filling the packet and the link's send
+    build nothing of their own; and measured (`tracemalloc`, as the mark check is) over ten thousand
+    sends on a real PUB socket with nobody listening: nothing allocated in this module is held."""
+    import tracemalloc
+
+    import wl_xcon.link as link_module
+    from wl_xcon.link import GazePacket
+
+    assert builds_of(GazePacket.fill) == []
+    assert builds_of(ZmqLink.publish_gaze) == []
+    assert builds_of(Absent.publish_gaze) == []
+    link = zmq_cleanup(ZmqLink(pub_endpoint="tcp://127.0.0.1:0", rep_endpoint="tcp://127.0.0.1:0"))
+    packet = GazePacket()
+    send, fill = link.publish_gaze, packet.fill
+    for n in range(100):
+        send(fill(0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 3, 0.01 * n, 1.0 * n))
+    tracemalloc.start()
+    try:
+        before = tracemalloc.take_snapshot()
+        for n in range(10_000):
+            send(fill(0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 3, 0.01 * n, 1.0 * n))
+        after = tracemalloc.take_snapshot()
+    finally:
+        tracemalloc.stop()
+    held = [stat for stat in after.compare_to(before, "filename")
+            if stat.size_diff > 0 and stat.traceback[0].filename == link_module.__file__]
+    assert held == []

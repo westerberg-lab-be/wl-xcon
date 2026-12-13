@@ -7078,6 +7078,66 @@ def test_a_demos_screen_published_on_the_link_reaches_the_page_drawn(zmq_cleanup
     assert not server._fatal.is_set()
 
 
+def test_the_hub_keeps_only_the_newest_gaze_and_a_frame_outranks_it():
+    """The eye-calibration block's Task 12: where the eyes are now is kept apart from the frames,
+    the newest alone and numbered, each offer waking every stream (`GAZED`) and evicting nothing; a
+    frame waiting outranks a gaze's wake-up, and a closed hub keeps no gaze."""
+    from wl_xcon.link import GazeNow
+
+    hub = _hub()
+    subscriber = hub.subscribe(on_box=True)
+    assert hub.gazed() == (0, None)
+    first, second = (GazeNow((float(n), 0.0), None, None, "left", 0.0, float(n)) for n in (1, 2))
+    hub.offer_gaze(first)
+    hub.offer_gaze(second)
+    assert hub.gazed() == (2, second)
+    assert hub.take(subscriber, timeout=1.0) is serve.GAZED
+    hub.offer_gaze(first)
+    hub.offer(frame(trial_index=9))
+    assert hub.take(subscriber, timeout=1.0).trial_index == 9
+    hub.close()
+    hub.offer_gaze(second)
+    assert hub.gazed() == (3, first), "a closed hub keeps no gaze"
+
+
+def test_where_the_eyes_are_published_on_the_link_reaches_the_page_as_gaze(zmq_cleanup):
+    """The path: a session's `GazePacket`, sent by a real `ZmqLink` between its frames, is read by
+    `wlx serve`, kept as the newest gaze, never as a frame, and sent to the page's stream as its own
+    event, `gaze`, in the page's words (`web.gaze_payload`); the telemetry thread reads on."""
+    from wl_xcon.link import GazeNow, GazePacket
+
+    rig = zmq_cleanup(ZmqLink(pub_endpoint="tcp://127.0.0.1:0", rep_endpoint="tcp://127.0.0.1:0"))
+    server = Server(sub=rig.pub_endpoint, req=rig.rep_endpoint, http=("127.0.0.1", 0),
+                    token=TOKEN)
+    server.start()
+    packet = GazePacket()
+    stop = threading.Event()
+
+    def publish() -> None:
+        while not stop.is_set():
+            rig.publish(frame())
+            rig.publish_gaze(packet.fill(1.5, -2.0, float("nan"), float("nan"), 1.5, -2.0, 1,
+                                         0.25, 1_800_000_000.0))
+            stop.wait(0.05)
+
+    publisher = threading.Thread(target=publish, daemon=True)
+    with _stream(server.address[1]) as response:
+        publisher.start()
+        try:
+            for name, payload in _named_events(response):
+                if name == "gaze":
+                    break
+        finally:
+            stop.set()
+            publisher.join(timeout=5)
+    assert payload == web.gaze_payload(GazeNow((1.5, -2.0), None, (1.5, -2.0), "left", 0.25,
+                                               1_800_000_000.0))
+    assert payload == {"l": [1.5, -2.0], "r": None, "u": [1.5, -2.0], "eyes": "left",
+                       "hold_s": 0.25, "at": 1_800_000_000.0}
+    assert server.hub.snapshot(on_box=True, stale_after_s=30.0)[0] == frame()
+    assert not server._fatal.is_set()
+
+
 def test_parse_link_takes_a_fourth_endpoint(tmp_path, monkeypatch, capsys):
     """§3.8: `--link PUB,REP,MARK,GAZE`, as `wlx taskd --link` binds a demo's, the fourth a
     demo's gaze endpoint; `wlx serve` hands it to its server, whose every view says it has one

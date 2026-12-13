@@ -84,7 +84,7 @@ from wl_xcon.encode import (
     words_for_block,
     words_for_run,
 )
-from wl_xcon.calibration import Model, constellation
+from wl_xcon.calibration import Model, constellation, quality
 from wl_xcon.eye import SourceFacts
 from wl_xcon.eyecodes import fixation as _fixation
 from wl_xcon.eyes import EyeRule, Eyes
@@ -136,7 +136,8 @@ from wl_xcon.task import (
     CEILINGS,
     OTHER, OTHER_STEP, UNIT_STEPS,
 )
-from wl_xcon.task import ByHand
+from wl_xcon.task import ByHand, Hold
+from wl_xcon.gaze import Tracked
 from wl_xcon.task import (
     BY_CONDITIONS, EASIER, EXPECTED, FIXATION_SETTLE, FRESH, HARDER, NOT_DIFFICULTY, SAME,
     SHAPES, SHAPING, Background, Distribution, Factorial, Listed,
@@ -190,6 +191,13 @@ PRESS_SAID = {
                "dot is up in a pause"),
     "outside": "the calibration key, pressed with no run in progress, paid nothing",
 }
+
+
+def _hold_states(trial: Trial) -> frozenset:
+    """**The states of `trial` that wait on a hold** (`task.Hold` on any of their edges), whose time
+    the console's live view counts as held (`link.GazeNow.hold_s`). Between trials."""
+    return frozenset(state.name for state in trial.states
+                      if any(isinstance(edge.guard, Hold) for edge in state.go))
 
 
 def _waits_by_hand(trial: Trial) -> bool:
@@ -1852,6 +1860,12 @@ class _Block:
     #: them (`_Rerun`), `None` before its first pass ends.
     aside: bool = False
     compared: "_Rerun | None" = None
+    #: **Each eye's first score in this block** (`EyeFrame.start_*`; the design's §10, "at the
+    #: start and now"), kept as its first fit is judged; and, while a poor result waits, its four
+    #: choices with the eyes each would have the tasks use (`EyeFrame.choices`), made once as the
+    #: wait begins (`_choices`), `None` before.
+    start: list = field(default_factory=lambda: [None, None])
+    choices: "tuple | None" = None
 
 
 @dataclass(frozen=True)
@@ -2367,6 +2381,25 @@ class Session:
     #: times its frames from; and whether its hold was taken by the calibration key.
     _trial_started_at: float = field(init=False, default=0.0, repr=False)
     _taken_by_hand: bool = field(init=False, default=False, repr=False)
+    #: **Where the eyes are now, for the console's live view** (`link.GazeNow`; the eye-calibration
+    #: block's Task 12): the trial in play's gaze world (`gaze.Tracked`), `None` between trials and
+    #: for a trial that reads no gaze; the names of its states that wait on a hold; the first frame
+    #: the next is due on, and how many frames apart they go (`link.GAZE_EVERY_S`); and the seven
+    #: numbers and the packet each is copied into, **made once**, so a frame builds nothing to send
+    #: one (`_gaze_now`).
+    _gaze_world: "Tracked | None" = field(init=False, default=None, repr=False)
+    _gaze_holds: frozenset = field(init=False, default=frozenset(), repr=False)
+    _gaze_due: int = field(init=False, default=0, repr=False)
+    _gaze_every: int = field(init=False, default=1, repr=False)
+    _gaze_seen: list = field(init=False, default_factory=lambda: [math.nan] * 7, repr=False)
+    _gaze_packet: _link.GazePacket = field(init=False, default_factory=_link.GazePacket,
+                                           repr=False)
+    #: **The corrections the drift strip's log shows** (`link.EyeLogRow`; the design's §8 and §10),
+    #: newest last, the last `link.EYE_LOG_ROWS`; every one is in `eye_maps.jsonl`. And when the
+    #: map in force was made by the block or a rerun, `None` before.
+    _eye_log: deque = field(init=False, default_factory=lambda: deque(maxlen=_link.EYE_LOG_ROWS),
+                            repr=False)
+    _calibrated_at: "float | None" = field(init=False, default=None, repr=False)
     #: **The last trial's display failed** (`display.Paced.failed`): the next boundary pauses the
     #: session as the rig (`SYSTEM_DISPLAY`), whether or not the display is back by then.
     _display_failed: bool = field(init=False, default=False, repr=False)
@@ -4716,6 +4749,25 @@ class Session:
         elif other is not None and other != self._other_mode_said:
             self._other_mode_said = other
             self._feed("display", SYSTEM_DISPLAY, self.wall_now(), f"trial {index}: {down}")
+
+    def _gaze_now(self, frame: int) -> None:
+        """**Where the eyes are now, sent to the console** (`link.GazeNow`; the eye-calibration
+        block's design §10, "live eye marks", and its Task 12), from the trial's per-frame hook, at
+        most once every `_gaze_every` frames (`link.GAZE_EVERY_S`): each eye's position and the one
+        in use through the map in force, the eyes in use, and how long a hold has gone on
+        (`gaze.Tracked.seen_into`), **copied into the numbers and the packet made once**
+        (`_gaze_seen`, `link.GazePacket`) and offered with the link's own never-waiting send
+        (`publish_gaze`). **In a frame**: it builds nothing, writes nothing, and never raises for
+        a console; nothing in the record or the trial reads it."""
+        world = self._gaze_world
+        if world is None or frame < self._gaze_due:
+            return
+        self._gaze_due = frame + self._gaze_every
+        seen = self._gaze_seen
+        used = world.seen_into(frame, self._gaze_holds, seen)
+        self.link.publish_gaze(self._gaze_packet.fill(
+            seen[0], seen[1], seen[2], seen[3], seen[4], seen[5], _link.GAZE_CODES[used],
+            seen[6], self.wall_now()))
 
     def _stamp(self, mark: int, frame: int | None) -> None:
         """**An operator's mark, in the frame it reached the rig** (P4d-2b spec
@@ -9809,12 +9861,24 @@ class Session:
         # test on a small integer; `_stamp` runs only when a signal arrived.
         signal, stamp = self.link.mark_signal, self._stamp
         also = self.each_frame_also
+        # **And where the eyes are now, for the console** (`_gaze_now`; the eye-calibration block's
+        # Task 12), in a run with gaze on a rig, never a kiosk lane's: after the mark's stamp.
+        gaze = self._gaze_now if facts is not None and self.spec.lane is None else None
+        if gaze is not None:
+            self._gaze_every = max(1, math.ceil(_link.GAZE_EVERY_S / self.spec.frame_period
+                                                - 1e-9))
 
-        if also is None:
+        if also is None and gaze is None:
             def each_frame(frame: int) -> None:
                 mark = signal()
                 if mark:
                     stamp(mark, frame)
+        elif also is None:
+            def each_frame(frame: int) -> None:
+                mark = signal()
+                if mark:
+                    stamp(mark, frame)
+                gaze(frame)
         else:
             def each_frame(frame: int) -> None:
                 # **And the kiosk's** (`each_frame_also`; the kiosk plan's Call 3), after the
@@ -10708,13 +10772,37 @@ class Session:
                          for eye_map, offset in zip((current.left, current.right),
                                                     current.offsets)),
                      **self._rerun_fields())
+        # The console's own (the block's Task 12): the settings as they stand, when the map in force
+        # was made, the corrections newest first, and each eye's kind of map in force.
+        frame.update(
+            settings=tuple((item.name, getattr(held, item.name))
+                           for held in (self._eye_settings, settings)
+                           for item in dataclasses.fields(held)),
+            calibrated_at=self._calibrated_at, log=tuple(reversed(self._eye_log)),
+            kind_left="" if current.left is None else current.left.model.value,
+            kind_right="" if current.right is None else current.right.model.value)
         if block is None:
             return _link.EyeFrame(**frame)
         chooser = block.chooser
         fits = chooser.fits()
         states = chooser.dots()
+        if block.awaiting == "choice" and block.choices is None:
+            block.choices = self._choices(chooser)
+        scores = {}
+        for which, fit in zip(calblock.EYES, fits):
+            used = fit.second if (fit.map is not None
+                                  and fit.map.model is Model.SECOND_ORDER) else fit.affine
+            scores.update({
+                f"kind_{which}": "" if fit.map is None else fit.map.model.value,
+                f"affine_{which}": None if fit.affine is None else _finite_or_none(
+                    fit.affine.miss_deg),
+                f"second_{which}": None if fit.second is None else _finite_or_none(
+                    fit.second.miss_deg),
+                f"per_dot_{which}": () if used is None else tuple(
+                    (float(dot[0]), float(dot[1]), float(miss)) for dot, miss in used.per_dot
+                    if math.isfinite(miss))})
         return _link.EyeFrame(
-            **{**frame, "awaiting": block.awaiting or (
+            **{**frame, **scores, "awaiting": block.awaiting or (
                 "key" if block.ask is not None and block.ask.by_key else "")},
             dots=tuple(_link.EyeDot(float(state.dot[0]), float(state.dot[1]), state.left,
                                     state.right, state.need, state.closed) for state in states),
@@ -10723,7 +10811,70 @@ class Session:
             set_aside=sum(1 for state in states
                           if state.closed in (calblock.OUT_OF_REACH, calblock.NEVER_HELD)),
             seconds=self._elapsed - block.began, rewards=block.rewards, ml=block.ml,
-            by_key=block.by_key)
+            by_key=block.by_key,
+            current=(None if block.ask is None or block.awaiting
+                     else (float(block.ask.dot[0]), float(block.ask.dot[1]))),
+            start_left=block.start[0], start_right=block.start[1],
+            choices=block.choices if block.awaiting == "choice" else ())
+
+    def _choices(self, chooser: calblock.Chooser) -> tuple:
+        """**A poor result's four choices, each with the eyes it would have the tasks use** (the
+        design's §7: "Each shows beforehand which eyes the tasks would use"), for the console, made
+        once as the wait begins, between trials: `(choice, eyes, what it does)`, the eyes `""` for
+        a repeat, which decides them after. The simpler map judges each eye's straight-line score;
+        last session's map is scored on today's holds, as choosing it would (`eyemaps.scored`), or
+        says why there is none; starting anyway uses what the rule gives with `anyway` set."""
+        settings = self._eye_settings
+        fits = chooser.fits()
+        holds = chooser.holds()
+
+        def eyes_of(words) -> str:
+            usable = [word in ("good", "fair") for word in words]
+            if not any(usable):
+                return "none"
+            return "both" if all(usable) else "left" if usable[0] else "right"
+
+        def said(fit_words, misses) -> str:
+            parts = [f"{which} eye off by about {miss:.1f}°: {word}" if miss is not None
+                     else f"{which} eye: {word}"
+                     for which, word, miss in zip(("left", "right"), fit_words, misses)]
+            return "; ".join(parts).capitalize() + "."
+
+        simpler_words = [
+            "no map" if fit.map is None and fit.affine is None
+            else quality(None if fit.affine is None else fit.affine.miss_deg,
+                         len({hold.dot for hold in eye if hold.good}), settings.good_deg,
+                         settings.fair_deg)
+            for fit, eye in zip(fits, holds)]
+        simpler_miss = [None if fit.affine is None else _finite_or_none(fit.affine.miss_deg)
+                        for fit in fits]
+        maps = self.eyemaps
+        before, why = _eyemaps.past(self.spec.root, self.spec.subject, self.spec.session_id,
+                                    maps.view, maps.facts)
+        if before is None:
+            last = ("last", "none", f"{why} So there is none to use.")
+        else:
+            scored = _eyemaps.scored(before, holds, settings)
+            last = ("last", eyes_of([fit.quality for fit in scored]),
+                    "Shifted to today's center and scored on today's dots. " + said(
+                        [fit.quality for fit in scored],
+                        [_finite_or_none(fit.miss_deg) for fit in scored]))
+        words = [maps.quality(which) for which in calblock.EYES]
+        anyway = eyes_of(words)
+        if anyway == "none":
+            mapped = [index for index, fit in enumerate(fits) if fit.map is not None]
+            if mapped:
+                best = min(mapped, key=lambda index: (fits[index].miss_deg is None,
+                                                      fits[index].miss_deg or 0.0))
+                anyway = calblock.EYES[best]
+        anyway_said = ("Keeps today's maps as they are." if anyway != "none" else
+                       "No eye has a map, so no gaze window can be met, and a warning says so.")
+        return (("repeat", "", "Shows the missing and worst dots again, then judges the map "
+                               "again."),
+                ("simpler", eyes_of(simpler_words), "The straight-line map, which needs fewer "
+                                                     "dots. " + said(simpler_words, simpler_miss)),
+                last,
+                ("anyway", anyway, anyway_said))
 
     def _rerun_fields(self) -> dict:
         """**A rerun's fields of the console's frame** (`link.EyeFrame`; the design's §9): `rerun`,
@@ -10888,6 +11039,8 @@ class Session:
             maps.install(pending.new, "the rerun's new map, chosen over the old", by, at,
                          pending.trial, pending.holds)
             self._calibrated = True
+            self._calibrated_at = at
+            self._eye_logged("calibrated", by, was, pending.trial)
             self._eye_file()
             said = (f"the rerun's new map is in force as map {maps.current.version}, in place of "
                     f"map {was}, its net shift zero")
@@ -10914,7 +11067,8 @@ class Session:
         was = getattr(settings, name)
         value = command.value
         if isinstance(was, bool):
-            value = value if isinstance(value, bool) else None
+            # A switch, as the console sends it: `on` or `off` (the block's Task 12).
+            value = value if isinstance(value, bool) else {"on": True, "off": False}.get(value)
         elif isinstance(was, int) and isinstance(value, float) and value.is_integer():
             value = int(value)
         try:
@@ -11017,6 +11171,9 @@ class Session:
         self.eyemaps.shift(left, right, why, by, self.wall_now(), trial, fixations)
         self._drifting()
         self._eye_file()
+        self._eye_logged("shift", by, was, trial,
+                         None if self.eyemaps.current.left is None else (left[0], left[1]),
+                         None if self.eyemaps.current.right is None else (right[0], right[1]))
         moved = "; ".join(f"{which} ({x:+.2f}°, {y:+.2f}°)"
                           for which, (x, y), eye_map in zip(
                               ("left", "right"), (left, right),
@@ -11024,6 +11181,15 @@ class Session:
                           if eye_map is not None)
         self._feed("eye", by, self.wall_now(),
                    f"{why}, map {was} → {self.eyemaps.current.version}: {moved}")
+
+    def _eye_logged(self, what: str, by: "Actor | None", was: int, trial: "int | None",
+                    left: "tuple | None" = None, right: "tuple | None" = None) -> None:
+        """**One row of the drift strip's correction log** (`link.EyeLogRow`; the design's §8 and
+        §10), for the console alone: the record's row is `eye_maps.jsonl`'s. Between trials."""
+        who = ("rig, automatic" if by == SYSTEM_AUTOMATIC else "the block" if by is None
+               else str(by))
+        self._eye_log.append(_link.EyeLogRow(self.wall_now(), trial, what, left, right, who, was,
+                                             self.eyemaps.current.version))
 
     def _drift_command(self, command: _link.EyeCommand) -> None:
         """**A person's `shift` or `automatic`** (`link.EyeCommand`), in a run, paused or not: the
@@ -11051,6 +11217,8 @@ class Session:
                            "why": "a person's change, from the next trial"})
         self._feed("eye", by, self.wall_now(),
                    f"automatic drift correction {word[was]} → {word[on]}, from the next trial")
+        version = self.eyemaps.current.version
+        self._eye_logged(f"automatic {word[on]}", by, version, None)
 
     def _drift_set(self, command: _link.EyeCommand) -> None:
         """**One of drift's settings changed, from the next trial** (`drift.Settings`), recorded as a
@@ -11219,6 +11387,8 @@ class Session:
                 self.stopped_because += f"; {said}"
             if maps.current is not before and maps.left_out is None:
                 self._calibrated = True
+                self._calibrated_at = self.wall_now()
+                self._eye_logged("calibrated", None, before.version, number or None)
             self._calibration_values = dict(self.spec.values)
             self._set_out_of_reach(chooser)
             self._block = None
@@ -11262,6 +11432,7 @@ class Session:
                 return ""
         maps.choose(choice, by, at, number or None, scores)
         block.awaiting = ""
+        block.choices = None
         if choice == "repeat":
             block.chooser = calblock.Chooser(
                 constellation(self.spec.geometry), self._eye_settings,
@@ -11454,7 +11625,9 @@ class Session:
         def made(trial, values, at):
             mapping = maps.current
             eyes = self._eyes_for(EyeRule(left=mapping.left is not None,
-                                          right=mapping.right is not None))
+                                          right=mapping.right is not None,
+                                          return_after_s=settings.return_after_s,
+                                          difference_over_s=settings.difference_over_s))
             world = make_world(trial, values, at, mapping=mapping, eyes=eyes)
             if getattr(world, "source", None) is not None:
                 world.source = block.ring.wrap(world.source)
@@ -11481,6 +11654,10 @@ class Session:
         if by_hand:
             self._feed("eye", None, self.wall_now(), _by_key_said(ask.dot, judged))
         chooser.tried(*judged, completed, by_hand, number)
+        # Each eye's first score in this block, for the console (`EyeFrame.start_*`).
+        for which, fit in enumerate(chooser.fits()):
+            if block.start[which] is None:
+                block.start[which] = _finite_or_none(fit.miss_deg)
         return _Dot(values, version, played, position, number, judged, completed, by_hand)
 
     def _set_out_of_reach(self, chooser: calblock.Chooser) -> None:
@@ -11604,12 +11781,18 @@ class Session:
         Focus 1); then its frames take a press (`_by_hand`), and as they end a press not read pays
         nothing (`_press_ended`). A trial of any other task is played as it always was."""
         by_hand = self.spec.lane is None and _waits_by_hand(trial)
+        made = make_world(trial, shown_values, index)
+        # **Its gaze world, for the console's live view** (`_gaze_now`), between trials: sent from
+        # its first frame, and let go as its frames end.
+        self._gaze_world = made if isinstance(made, Tracked) else None
+        self._gaze_holds = _hold_states(trial) if self._gaze_world is not None else frozenset()
+        self._gaze_due = 0
         # **Each trial's world paced on the display** (`display.Paced`; build E's Task 6):
         # its screen resolved once a change (`screen.Resolver`, made here, between trials, for
         # this trial, the session's field, calibration and frame period), each frame written
         # and the display's tick waited for. A display that fails ends the trial `FAULT`.
         world = _display.Paced(
-            make_world(trial, shown_values, index), self.display,
+            made, self.display,
             Resolver(trial, self.spec.geometry, self.spec.calibration,
                      self.spec.frame_period),
             values=shown_values)
@@ -11695,6 +11878,8 @@ class Session:
         finally:
             # **Its press taken, or not**, and none left for the next trial (`_press_ended`).
             self._press_ended()
+            # Between trials the rig reads no gaze, so none is sent (`_gaze_now`).
+            self._gaze_world = None
         # **The trial has ended, at its boundary** (demo mode §3.9): a world that shows its
         # screen to a page blanks it now, as the animal's screen is until the next trial's
         # first frame. Asked of the world, once a trial, never in a frame.

@@ -118,6 +118,44 @@ The parameter row is **generated from the task's declaration** (S8 §3.1) — ty
 range limits, validation, staged application. No per-task UI code, which is what makes it
 work for a task nobody hand-wrote.
 
+### 4.1 The eye calibration, its result and the drift *(added 2026-12-13)*
+
+The eye-calibration block's design §10 (`2026-12-12-eye-calibration-block-design.md`) and its
+plan's Task 12 put three things on the page, each only in a session with gaze (`Telemetry.eye`;
+without it they are empty and not shown):
+
+- **The drift strip, above every tab** (`web._drift_strip`): how far the gaze in use is off
+  center, the middle of the last central fixations and of how many, a *past 0.3°* pill at the
+  warning; each eye's correction since calibration across, up and in all; the eyes in use, when
+  calibrated and the map's version; *Shift the map now*, gray with drift's own reason written under
+  it (fewer than three fixations, a block running, no map); *Rerun the dots (pauses)*; the
+  automatic switch; and the correction log behind *Show log*, newest first, its last 12 rows.
+- **The Eye calibration tab**, first among the tabs and opened by itself when a block begins
+  (`web._eye_tab`). While the block runs: the 19 dots on a field in degrees, each a ring of its
+  good holds of the 5 it needs, done filled, the one up now larger, a dot out of the tracker's reach
+  or never held hollow and named, on the field and apart under it; the counts (*0 of 19 dots done ·
+  0 of 95 holds*); each eye's live mark and the hold's bar (*held 0.4 of 0.6 s*); the calibration
+  key's button, *Skip this dot* and *End now and use this map*; each eye's map, its word, whether
+  the tasks use it (a fair eye is used), its miss at the start and now, and both kinds' scores as
+  buttons that pick the kind; what ending now would have the tasks use; and the block's time,
+  rewards, fluid and holds by key. A poor result opens on its reasons, each eye's misses dot by dot
+  (drawn four times larger, one eye at a time), and the four choices, each with the eyes it would
+  have the tasks use. A rerun's end shows the old map and the new side by side. Outside a block,
+  each eye's map and *Rerun the dots*.
+- **Its settings** (`web._eye_settings`), every row of the design's §13 by its name and its start,
+  plus *Out of reach only past* and *Fewest fixations to shift*: the block's and drift's sent as an
+  `eye` command's `set` by Enter, the calibration task's own (hold, dot size and luminance, look
+  time, loss tolerance) and its reward as any task setting is, gray with why outside its run. The
+  eye return delay and the difference average became console settings here
+  (`calblock.Settings.return_after_s`, `difference_over_s`). A frame never replaces the panel
+  while a person types in it.
+
+**The A key** sends the calibration key (`by_hand`) while its button stands, once a press, never
+from a text box. **The live marks** come from `link.GazeNow`, a fourth shape on the telemetry
+socket: sent from a trial's frames at most every 0.05 s, as a copy into a packet made once
+(`link.GazePacket`), never recorded; `wlx serve` keeps the newest only and sends it as its own
+event, `gaze`, so a page that falls behind skips to where the eyes are.
+
 ---
 
 ## 5. The Python ceiling, found by installing it
@@ -397,6 +435,7 @@ defence is structural rather than careful.
 | Trials, outcomes, aborts by reason | `simulate.Tally`, already shared with `taskd` |
 | Still needed, by condition | `scheduler` quotas |
 | Configuration: task, allocation, bounded config | `SessionSpec.task`, `.allocation`, `.bounds_config` — what the config snapshot's `versions` records. Display mode and stimulus calibration have no source yet and say so |
+| The eye calibration and drift (§4.1) | `Telemetry.eye`, `taskd.Session.eye_frame`: the maps (`eyemaps.EyeMaps`), the block's chooser (`calblock.Chooser`), drift (`drift.Drift`) and the settings in force. Where the eyes are now is `link.GazeNow`, the trial's own gaze world read in the frame (`gaze.Tracked.seen_into`), lossy and never recorded |
 | The day's floor; the out-of-cage limit | `welfare.bounds.minima[DAILY_FLUID]` and `ceilings[OUT_OF_CAGE].value` — the numbers `shortfall` and `must_stop` read. The limit is `None` cage-side |
 | Time since the last reward | `Telemetry.wall_at` less `Telemetry.last_reward_at` (`welfare.last_delivery_wall_at`) — the frame's own instant and the reward's, both on the session's `SessionClock` — plus the seconds `wlx serve` has held the frame on its steady clock (ledger Ruling 1, 2026-09-27). No host clock is subtracted from a session instant, so a step of the host clock moves nothing. **What keeps a working, unpaid animal visible on the strip** since 2026-09-26: fluid today standing still while this grows |
 | Recent outcomes | `Session.recent_outcomes` — the last 60 strings `trials.jsonl` records, from the one string both are handed |

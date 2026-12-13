@@ -749,7 +749,9 @@ class _Routed:
     `publish`, once per trial boundary and never per frame, is the link's too, and also
     keeps the frame a session closes with for the idle frames that follow
     (`Service.closed`); a demo's world also publishes its screen through it inside a trial, a
-    `link.Drawn`, which passes through as it is (demo mode §3.9)."""
+    `link.Drawn`, which passes through as it is (demo mode §3.9). **And `publish_gaze`**, where the
+    eyes are now, from a frame (`link.GazeNow`; the eye-calibration block's Task 12), the link's own
+    bound method."""
 
     def __init__(self, link, service: "Service") -> None:
         self._link = link
@@ -757,6 +759,9 @@ class _Routed:
         self.mark_signal = link.mark_signal
         self.idle = link.idle
         self.gaze_into = link.gaze_into
+        # Where the eyes are now, from a frame (the eye-calibration block's Task 12): the real
+        # link's own bound method, so the frame's call is that send and nothing more.
+        self.publish_gaze = link.publish_gaze
 
     @property
     def gaze_endpoint(self) -> str | None:

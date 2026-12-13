@@ -2929,8 +2929,9 @@ def main(argv: list[str] | None = None) -> int:
                 # exit on a natural end instead of after 5 idle seconds.
                 while True:
                     frame = console.receive()
-                    if isinstance(frame, _link.Drawn):
-                        # A demo's screen (demo mode §3.9): not a frame this console shows, and
+                    if isinstance(frame, (_link.Drawn, _link.GazeNow)):
+                        # A demo's screen (demo mode §3.9), or where the eyes are now (the
+                        # eye-calibration block's Task 12): not a frame this console shows, and
                         # alive all the same -- it ended this receive's wait, so a demo that is
                         # only drawing never reads as a session gone quiet.
                         continue

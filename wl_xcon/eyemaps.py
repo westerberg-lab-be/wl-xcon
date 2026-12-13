@@ -165,7 +165,8 @@ class EyeMaps:
                 use[min(mapped, key=lambda eye: (
                     words[eye] == _NOT_JUDGED, self._miss[eye] is None,
                     self._miss[eye] or 0.0))] = True
-        return EyeRule(left=use[0], right=use[1])
+        return EyeRule(left=use[0], right=use[1], return_after_s=settings.return_after_s,
+                       difference_over_s=settings.difference_over_s)
 
     # --- Changes -------------------------------------------------------------------------------
 

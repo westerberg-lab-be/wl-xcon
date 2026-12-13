@@ -884,6 +884,10 @@ class Inbox:
     def publish(self, telemetry) -> None:
         self.latest = telemetry
 
+    def publish_gaze(self, packet: bytearray) -> None:
+        # A lane has no gaze, so it never sends one (the calibration plan's Call 11).
+        return None
+
     def drain(self) -> list:
         taken, self._queued = self._queued, []
         return taken
