@@ -103,7 +103,7 @@ def _xtasks_steps(steps: list[dict]) -> tuple[dict | None, dict | None]:
 
 def test_every_job_reading_wl_xtasks_resolves_the_branch_named_like_ours_first():
     """Each job that checks out wl-xtasks either resolves its ref first, with the one script,
-    and checks out that SHA, or (the nightly's shards) checks out the SHA the plan resolved
+    and checks out that SHA, or (the nightly's shards and its map) checks out the SHA the plan resolved
     once. The plan resolves too. No checkout names `main` itself, and the branch reaches the
     script through `env:`, never pasted into it: a pull request's branch name is anyone's text."""
     jobs = _jobs()
@@ -115,7 +115,9 @@ def test_every_job_reading_wl_xtasks_resolves_the_branch_named_like_ours_first()
             assert checkout["with"].get("ref") != "main", name
         if resolve is None:
             if checkout is not None:
-                assert name == "mutation-full", f"{name} checks out wl-xtasks unresolved"
+                # The sweep's shards and the run's one map (ci-savings-2, 2026-12-07) both
+                # read the SHA the plan resolved, so the map is of the tree they sweep.
+                assert name in ("mutation-full", "mutation-map"), f"{name} checks out wl-xtasks unresolved"
                 assert checkout["with"]["ref"] == "${{ needs.nightly-plan.outputs.xtasks }}"
             continue
         resolving.append(name)

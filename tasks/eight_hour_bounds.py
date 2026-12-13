@@ -1,7 +1,7 @@
 """A second reference bounded config, with the real eight-hour duration ceiling.
 
 **Read `reference_bounds.py` first.** Both of its guards apply here unchanged: the
-subject is `REFERENCE`, so a session refuses this config for a real animal, and every
+subject is `testmonk`, so a session refuses this config for a real animal, and every
 *fluid* number is a deliberately implausible placeholder. This file differs from that
 one in exactly one entry and exists for exactly one reason.
 
@@ -18,7 +18,7 @@ closes it.
     wlx run tasks/fixation_detection.py --bounds tasks/eight_hour_bounds.py \\
         --rig tests/_rig.py --view direct --kind training --accept-warnings \\
         --allocation tasks/allocation.py \\
-        --root /tmp/dry-run --session-id 2027-01-14_01 --subject REFERENCE \\
+        --root /tmp/dry-run --session-id 2027-01-14_01 --subject testmonk \\
         --out-of-cage-at YYYY-MM-DDTHH:MM --delivered-today 0 --trials 2
 
 Give the clock time about five hours before now, with its date. It has to be more than
@@ -36,7 +36,7 @@ the figure recorded from his ruling of 2026-09-19, until then. It is documented 
 §5.2 item 4 and in `welfare.py`'s docstring, and `welfare.py` deliberately carries no
 constant for it so that nothing can default to it.
 Writing it into a *bounded config* is exactly where it belongs -- a subject's config is
-what states a limit -- and the subject here is still `REFERENCE`, so this states it for
+what states a limit -- and the subject here is still `testmonk`, so this states it for
 nobody.
 
 **Every other number is still a placeholder**, and the fluid ones are the same
@@ -47,7 +47,7 @@ for reward volume or daily fluid exists in this repository.
 from wl_xcon.bounds import Bounds, Ceiling, Floor
 
 BOUNDS = Bounds(
-    subject="REFERENCE",
+    subject="testmonk",
     ceilings={
         # Identical to `reference_bounds.py`: a placeholder value, and a **fault
         # bound** rather than a dose cap on the maximum (PI, 2026-09-19).

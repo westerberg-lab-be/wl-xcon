@@ -453,7 +453,7 @@ def test_late_frames_reach_telemetry_at_the_boundary(tmp_path):
     session.run()
 
     frames = [frame for frame in link.published if frame.display is not None]
-    assert SCHEMA == 27 and all(frame.schema == 27 for frame in link.published)
+    assert SCHEMA == 30 and all(frame.schema == 30 for frame in link.published)
     after_first = [frame for frame in frames if frame.trial_index == 1]
     assert after_first, [frame.trial_index for frame in frames]
     row = after_first[0].display
@@ -1127,7 +1127,10 @@ def test_every_task_carries_the_screen_between_trials_and_keeps_its_hash():
 
     for name, before in HASHES_BEFORE.items():
         loaded = _load_task(Path("tasks") / f"{name}.py")
-        what, gray = loaded.params[-2:]
+        # Then, on a task that fixates (each reference task does), the settle before
+        # FIXATION_ACQUIRED (EYE-31), every task's own too.
+        what, gray, settle = loaded.params[-3:]
+        assert settle.name == task_mod.FIXATION_SETTLE
         assert (what.name, what.choices, what.start) == (
             "between_trials", ("background", "gray"), "background")
         assert (gray.name, gray.unit, gray.low, gray.high, gray.start) == (

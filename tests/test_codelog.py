@@ -33,6 +33,19 @@ def _never():
 
 
 def _rows(directory: Path) -> list[dict]:
+    """The file's rows, each word's `mono` taken out once it is found to be a float: the tests
+    here that predate it hold the rest of a row exactly, and
+    `test_each_word_has_its_monotonic_instant_beside_its_stamp` holds `mono` itself."""
+    rows = _rows_whole(directory)
+    for row in rows:
+        if "word" in row:
+            assert isinstance(row.pop("mono"), float), row
+        else:
+            assert "mono" not in row, row
+    return rows
+
+
+def _rows_whole(directory: Path) -> list[dict]:
     return [json.loads(line) for line in (directory / WORDS).read_text().splitlines()]
 
 
@@ -240,7 +253,8 @@ def test_a_simulated_card_reads_through_the_wrapper():
 
 def test_two_flushes_append_and_continue_n(tmp_path):
     folder = tmp_path / "session" / "xcon"
-    t = Timed(dio.Simulated(), clock=_clock(1.0, 2.0, 3.0, 4.0, 5.0), capacity=4)
+    t = Timed(dio.Simulated(), clock=_clock(1.0, 2.0, 3.0, 4.0, 5.0), capacity=4,
+              mono=_clock(0.5, 0.75, 1.0, 1.25, 1.5))
 
     t.emit(40)
     t.emit(41)
@@ -256,7 +270,7 @@ def test_two_flushes_append_and_continue_n(tmp_path):
     assert [row["n"] for row in _rows(folder)] == [0, 1, 2, 3, 4]
     assert [row["word"] for row in _rows(folder)] == [40, 41, 42, 43, 44]
     assert [row["at"] for row in _rows(folder)] == [1.0, 2.0, 3.0, 4.0, 5.0]
-    assert text.splitlines()[0] == '{"at": 1.0, "n": 0, "process": 3, "word": 40}'
+    assert text.splitlines()[0] == '{"at": 1.0, "mono": 0.5, "n": 0, "process": 3, "word": 40}'
 
 
 def test_a_flush_whose_write_fails_keeps_its_words(tmp_path, monkeypatch):
@@ -558,3 +572,89 @@ def test_the_module_cites_its_measurements_not_a_wait():
             "docs/measurements/dev-machine/2026-12-03-lab-time.md"} <= set(cited)
     for path in cited:
         assert (root / path).is_file(), path
+
+
+def test_each_word_has_its_monotonic_instant_beside_its_stamp(tmp_path):
+    """**Each word's `CLOCK_MONOTONIC` send instant** (the kiosk design §5.4a; agreed with
+    wl-touchtrain 2026-12-06, its interface note §6 at `f80f1b9`): read once in the same `emit`,
+    after the anchored stamp and after the card's own emit, so on the same side of the write for
+    every word, and written once per word, beside `at`, never on an overflow row. The clocks here
+    answer only the reads they are given (`_clock`), so a second read in one emit, or one for a
+    word that was not sent or not kept, fails. Unset, it is the host's `CLOCK_MONOTONIC` itself."""
+    order: list = []
+
+    class _Ordered(dio.Simulated):
+        def emit(self, code: int) -> None:
+            order.append(("emit", code))
+            super().emit(code)
+
+    anchored, mono = _clock(10.0, 10.5, 11.0, 12.0), _clock(3.0, 3.25, 3.25, 4.0)
+
+    def stamp():
+        order.append("at")
+        return anchored()
+
+    def instant():
+        order.append("mono")
+        return mono()
+
+    t = Timed(_Ordered(), clock=stamp, capacity=4, mono=instant)
+    for word in (1, 2, 3, 4):
+        t.emit(word)
+    assert order == [step for word in (1, 2, 3, 4) for step in (("emit", word), "at", "mono")]
+    t.emit(5)                      # past the capacity: strobed, lost, neither clock read
+    assert t.flush(tmp_path, P) == 5
+
+    rows = _rows_whole(tmp_path)
+    words = [row for row in rows if "word" in row]
+    assert [(row["word"], row["at"], row["mono"]) for row in words] == [
+        (1, 10.0, 3.0), (2, 10.5, 3.25), (3, 11.0, 3.25), (4, 12.0, 4.0)]
+    assert all(sorted(row) == ["at", "mono", "n", "process", "word"] for row in words)
+    instants = [row["mono"] for row in words]
+    assert instants == sorted(instants), "non-decreasing"
+    assert rows[-1] == {"process": P, "lost": 1, "after_n": 3}
+
+    refusing = Timed(_Refusing(), clock=_never, capacity=4, mono=_never)
+    with pytest.raises(RuntimeError, match="refused 4130"):
+        refusing.emit(4130)        # not sent, so neither instant is read
+
+    import time
+
+    host = Timed(dio.Simulated(), clock=_clock(1.0), capacity=1)
+    before = time.clock_gettime(time.CLOCK_MONOTONIC)
+    host.emit(9)
+    after = time.clock_gettime(time.CLOCK_MONOTONIC)
+    assert host.flush(tmp_path / "host", P) == 1
+    (row,) = _rows_whole(tmp_path / "host")
+    assert before <= row["mono"] <= after
+    assert codelog.Timed.__init__.__kwdefaults__["mono"] is codelog.monotonic
+
+
+def test_emit_still_allocates_nothing():
+    """Hot-path discipline, with `mono` (the kiosk plan's Global Constraints): 1,000 words, kept
+    or lost, keep nothing `emit` allocates, and none of its three arrays grows or moves; through
+    each clock read once per kept word, both of them `float`'s own read of one value, and through
+    the host's `CLOCK_MONOTONIC` itself, whose float is held by nothing once stored."""
+    import tracemalloc
+
+    value = 1234.5
+    for mono in (value.__float__, codelog.monotonic):
+        for capacity in (2_000, 0):
+            t = Timed(_Quiet(), clock=value.__float__, capacity=capacity, mono=mono)
+            for _ in range(300):
+                t.emit(7)
+            arrays = (t._words.buffer_info(), t._at.buffer_info(), t._mono.buffer_info())
+            tracemalloc.start()
+            try:
+                t.emit(7)
+                before = tracemalloc.take_snapshot()
+                for _ in range(1_000):
+                    t.emit(7)
+                after = tracemalloc.take_snapshot()
+            finally:
+                tracemalloc.stop()
+
+            assert _held(before, after) == [], (mono, capacity)
+            assert (t._words.buffer_info(), t._at.buffer_info(),
+                    t._mono.buffer_info()) == arrays
+            assert (t.lost, t._filled) == ((0, 1_301) if capacity else (1_301, 0))

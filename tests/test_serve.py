@@ -9,6 +9,7 @@ seconds rather than hanging the suite (and the mutation sweep) for 300.
 from __future__ import annotations
 
 import argparse
+import functools
 import html
 import http.client
 import json
@@ -31,6 +32,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import _sync
 from _frames import ENDPOINT, frame, idle
 from _ports import endpoints as free_endpoints
 from _rig import DIRECT, PATH as RIG_FILE, RIG
@@ -445,7 +447,7 @@ def test_a_host_clock_stepped_back_between_two_frames_leaves_the_reward_age_righ
             allocation="tasks/allocation.py",
             root=tmp_path,
             session_id="2027-01-14_09",
-            subject="REFERENCE",
+            subject="testmonk",
             trials=1,
             frame_period=1 / 240,
             seed=1,
@@ -504,8 +506,10 @@ def _served(
     max_streams: int = serve.MAX_EVENT_STREAMS,
     steer=None,
     https_page: bool = False,
+    listing=None,
 ):
-    """The handler on a real loopback socket, with no ZMQ anywhere."""
+    """The handler on a real loopback socket, with no ZMQ anywhere; `listing` a kiosk host's
+    sessions (`--kiosk-root`), none for a rig's."""
     server = ThreadingHTTPServer(
         ("127.0.0.1", 0),
         make_handler(
@@ -518,6 +522,7 @@ def _served(
             max_streams=max_streams,
             steer=steer,
             https_page=https_page,
+            listing=listing,
         ),
     )
     # A short poll, so `shutdown()` returns in a twentieth of a second rather than
@@ -826,7 +831,8 @@ def test_a_quiet_stream_is_refreshed_each_keepalive_not_sent_a_comment():
     ]
     assert len(payloads) >= 10
     assert tuple(payloads[0]["frags"]) == FRAGMENT_IDS
-    assert all(p == {"frags": {}, "live": True, "age": 0.0, "judged": []} for p in payloads[1:])
+    assert all(p == {"frags": {}, "page": "console", "live": True, "age": 0.0, "judged": []}
+               for p in payloads[1:])
 
 
 def _since_last_reward(payload: dict) -> str:
@@ -1374,7 +1380,7 @@ def test_the_console_follows_a_simulated_session_through_a_restart_to_its_end(
                 "--bounds", EIGHT_HOURS,
                 "--root", str(tmp_path),
                 "--session-id", "2027-01-14_08",
-                "--subject", "REFERENCE",
+                "--subject", "testmonk",
                 "--out-of-cage-at", time.strftime("%H:%M"),
                 "--delivered-today", "0",
                 "--trials", "100000",
@@ -1547,7 +1553,7 @@ def test_a_frame_this_console_cannot_read_is_shown_as_refused_not_guessed(
 _SCHEMA_6_PAYLOAD = {
     "schema": 6,
     "session_id": "2027-01-14_08",
-    "subject": "REFERENCE",
+    "subject": "testmonk",
     "trial_index": 5,
     "block": "block-1",
     "stopped_because": None,
@@ -2645,9 +2651,10 @@ def test_a_clear_or_a_drum_the_page_sends_is_held_to_the_wires_rules(body, said)
 
 #: The page's `open` body, every field as the *New session* dialog (`web.openSession`) sends
 #: it -- `session_kind` and `accepted` among them since engine build B's Task 14, `accepted` as
-#: the dialog sends it with its box ticked: every warning the stand-in rig's idle frame lists.
+#: the dialog sends it with its box ticked: every warning the stand-in rig's idle frame lists; and
+#: no number, which the sync box gives (XC-460).
 OPEN_BODY = {
-    "kind": "open", "by": "jake", "session_id": "2027-01-14_01", "animal": "REFERENCE",
+    "kind": "open", "by": "jake", "session_id": "", "animal": "testmonk",
     "deployment": "rig_fixed", "view": "direct", "session_kind": "training",
     "departure": "09:30", "delivered_today": 12, "answer": None, "amend_to": None,
     "amend_reason": "", "accepted": [list(pair) for pair in OPEN_ACCEPTED],
@@ -2664,13 +2671,13 @@ PAGE = Box("jake")
     ("body", "expected"),
     [
         (OPEN_BODY, OpenSession(
-            by=PAGE, session_id="2027-01-14_01", animal="REFERENCE", deployment="rig_fixed",
+            by=PAGE, session_id="", animal="testmonk", deployment="rig_fixed",
             view="direct", session_kind="training", departure="09:30", delivered_today=12.0,
             answer=None, amend_to=None, amend_reason="", accepted=OPEN_ACCEPTED,
         )),
         ({**OPEN_BODY, "answer": "amend", "amend_to": "09:10", "amend_reason": "typed 9:30"},
          OpenSession(
-            by=PAGE, session_id="2027-01-14_01", animal="REFERENCE", deployment="rig_fixed",
+            by=PAGE, session_id="", animal="testmonk", deployment="rig_fixed",
             view="direct", session_kind="training", departure="09:30", delivered_today=12.0,
             answer="amend", amend_to="09:10", amend_reason="typed 9:30", accepted=OPEN_ACCEPTED,
         )),
@@ -2717,9 +2724,11 @@ def test_each_session_command_the_page_sends_is_the_one_the_wire_would_decode(bo
 @pytest.mark.parametrize(
     ("body", "said"),
     [
-        ({**OPEN_BODY, "session_id": 7}, "session_id is text of 1 to 200 characters"),
+        ({**OPEN_BODY, "session_id": 7}, "session_id is text of 0 to 200 characters"),
+        ({**OPEN_BODY, "session_id": "x" * 201}, "session_id is text of 0 to 200 characters"),
         ({**OPEN_BODY, "departure": ""}, "departure is text of 1 to 200 characters"),
-        ({**OPEN_BODY, "deployment": "cage_side"}, "deployment is rig_fixed or rig_chaired"),
+        # The kiosk plan's Task 7 (item 7): cage_side only as a kiosk session, with its block.
+        ({**OPEN_BODY, "deployment": "cage_side"}, "cage_side opens only as a kiosk session"),
         ({**OPEN_BODY, "view": "both"}, "setup is direct or stereoscope"),
         ({**OPEN_BODY, "delivered_today": "lots"}, "delivered_today is mL or nothing"),
         ({**OPEN_BODY, "delivered_today": float("inf")}, "delivered_today is mL or nothing"),
@@ -3409,7 +3418,7 @@ class _Session:
                     "--bounds", str(self.bounds),
                     "--root", str(self.root),
                     "--session-id", self.session_id,
-                    "--subject", "REFERENCE",
+                    "--subject", "testmonk",
                     "--out-of-cage-at", self.departure,
                     "--delivered-today", "0",
                     "--trials", "100000",
@@ -3641,7 +3650,7 @@ def test_e2e_the_limit_ends_a_session_paused_in_front_of_it(
     bounds = tmp_path / "short_bounds.py"
     bounds.write_text(
         "from wl_xcon.bounds import Bounds, Ceiling, Floor\n"
-        "BOUNDS = Bounds(subject='REFERENCE', ceilings={"
+        "BOUNDS = Bounds(subject='testmonk', ceilings={"
         "'reward_correct': Ceiling(value=0.05, maximum=10.0, unit='mL'), "
         f"'out_of_cage': Ceiling(value={limit!r}, maximum=28800.0, unit='s')}}, "
         "minima={'daily_fluid': Floor(value=20.0, unit='mL')})\n",
@@ -4094,14 +4103,14 @@ BY_MAP = {"kind": "box", "name": "jake"}
 HEAD_FIXED, HEAD_RELEASED, RUN_START, RUN_END = 4128, 4129, 4135, 4136
 
 
-def _service_folders(tmp_path, bounds: str = EIGHT_HOURS, animals=("REFERENCE",)):
+def _service_folders(tmp_path, bounds: str = EIGHT_HOURS, animals=("testmonk",)):
     """`--subjects`, `--tasks` and `--root` for a service, as `tests/test_service.py`'s
     `_folders` builds them -- copied, for `_main_uninterrupted`'s reason."""
     subjects, tasks, root = tmp_path / "subjects", tmp_path / "tasks", tmp_path / "sessions"
     for animal in animals:
         (subjects / animal).mkdir(parents=True)
         (subjects / animal / "bounds.py").write_text(
-            Path(bounds).read_text().replace('subject="REFERENCE"', f'subject="{animal}"')
+            Path(bounds).read_text().replace('subject="testmonk"', f'subject="{animal}"')
         )
     tasks.mkdir()
     shutil.copy(f"tasks/{TASK}", tasks / TASK)
@@ -4118,9 +4127,10 @@ def _typed(seconds_ago: float = 0.0) -> str:
 def _open_body(**over) -> dict:
     """What the page's *New session* dialog sends (`web.openSession`) -- `session_kind` and
     `accepted` among them since engine build B's Task 14, `accepted` as the dialog sends it
-    with its box ticked: every warning the stand-in rig's idle frame lists."""
+    with its box ticked: every warning the stand-in rig's idle frame lists; and no number, which
+    the sync box gives (XC-460)."""
     body = {
-        "kind": "open", "session_id": "2027-01-14_01", "animal": "REFERENCE",
+        "kind": "open", "session_id": "", "animal": "testmonk",
         "deployment": "rig_fixed", "view": "direct", "session_kind": "training",
         "departure": _typed(), "delivered_today": 0, "answer": None, "amend_to": None,
         "amend_reason": "", "accepted": [list(pair) for pair in OPEN_ACCEPTED],
@@ -4199,6 +4209,7 @@ class _Taskd:
                 rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
                 allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION,
                 root=root, link=link, card=self._card, wall_clock=self.wall,
+                sync_box=_sync.box(root),
             )
             try:
                 service.serve(self.stop)
@@ -4293,7 +4304,7 @@ def test_page_e2e_open_a_session_run_it_twice_and_end_it(tmp_path, monkeypatch, 
         taskd.seen(lambda f: isinstance(f, Idle))
         # The b3a-2 final review, I2: the closed session's summary until the next opens.
         closed = taskd.page(lambda f: isinstance(f, Idle) and f.closed is not None)
-        assert taskd.post(_open_body(session_id="2027-01-14_02"))[0] == 200
+        assert taskd.post(_open_body())[0] == 200
         taskd.seen(lambda f: _between(f) and f.session_id == "2027-01-14_02")
         reopened = taskd.page(lambda f: _between(f) and f.session_id == "2027-01-14_02")
 
@@ -4376,7 +4387,7 @@ def test_page_e2e_a_crash_strands_the_animal_and_its_return_is_recorded_from_its
     """Spec §6.5: a crash and restart refuses a new session until the stranded animal's
     return is recorded -- here from the page: its banner's *end session…* names its
     session, and the refusal tells a person to use it (XC-176)."""
-    folders = _service_folders(tmp_path, EIGHT_HOURS, ("B", "REFERENCE"))
+    folders = _service_folders(tmp_path, EIGHT_HOURS, ("B", "testmonk"))
     with _Taskd(tmp_path, monkeypatch, zmq_cleanup, folders=folders) as first:
         first.post(_open_body())
         first.seen(_between)
@@ -4385,12 +4396,12 @@ def test_page_e2e_a_crash_strands_the_animal_and_its_return_is_recorded_from_its
     with _Taskd(tmp_path, monkeypatch, zmq_cleanup, folders=folders) as second:
         found = second.seen(lambda f: isinstance(f, Idle) and f.stranded)
         stranded = second.page(lambda f: isinstance(f, Idle) and f.stranded)
-        second.post(_open_body(session_id="2027-01-14_02", animal="B"))
+        second.post(_open_body(animal="B"))
         refused = second.seen(lambda f: isinstance(f, Idle) and any(r.name == "open" for r in f.refusals))
         feed = second.page(lambda f: isinstance(f, Idle) and any(r.name == "open" for r in f.refusals))
         second.post(_end_body(session_id="2027-01-14_01"))
         second.seen(lambda f: isinstance(f, Idle) and f.stranded == ())
-        second.post(_open_body(session_id="2027-01-14_02", animal="B"))
+        second.post(_open_body(animal="B"))
         second.seen(lambda f: isinstance(f, Telemetry) and f.subject == "B")
 
     assert [s.session_id for s in found.stranded] == ["2027-01-14_01"]
@@ -4457,31 +4468,37 @@ def test_page_e2e_every_departure_and_return_refusal_is_the_terminals_own_senten
         taskd.post(_open_body(**amend))
         taskd.seen(lambda f: isinstance(f, Idle) and any("no reason given" in r.why for r in f.refusals))
         taskd.post(_open_body(amend_reason="typed the hour before for the one after", **amend))
-        taskd.seen(_between)
+        opened = taskd.seen(_between)
+        # The departures in the future and past the ceiling were refused after the sync box gave
+        # each a number, which it was told to close (XC-460; welfare item 3): this is the third.
+        assert opened.session_id == "2027-01-14_03"
         before = _typed(3600)
-        taskd.post(_end_body(returned=_typed(-3600)))
+        end = functools.partial(_end_body, session_id=opened.session_id)
+        taskd.post(end(returned=_typed(-3600)))
         future = taskd.seen(lambda f: isinstance(f, Telemetry) and any(
             r.name == "end" and "in the future" in r.why for r in f.refusals))
-        taskd.post(_end_body(returned=before))
+        taskd.post(end(returned=before))
         taskd.seen(lambda f: isinstance(f, Telemetry) and f.question is not None and f.question.mark == "return")
-        taskd.post(_end_body(returned=before, confirm=True))
+        taskd.post(end(returned=before, confirm=True))
         early = taskd.seen(lambda f: isinstance(f, Telemetry) and any("having left it at" in r.why for r in f.refusals))
         feed = taskd.page(lambda f: isinstance(f, Telemetry) and any("having left it at" in r.why for r in f.refusals))["rt-changes"]
-        taskd.post(_end_body())
+        taskd.post(end())
         taskd.seen(lambda f: isinstance(f, Idle))
 
     assert past.question is None, "a departure past the ceiling is refused, never asked about"
     assert asked.question.answers == ("confirm", "amend")
     for answer in ("confirm", "amend"):
-        assert f'data-answer="{answer}" data-mark="departure" data-session="2027-01-14_01"' in banner
+        # A real open's question names no session: its number is the box's, given once answered.
+        assert f'data-answer="{answer}" data-mark="departure" data-session=""' in banner
     (ahead,) = [r.why for r in future.refusals if r.name == "end" and "in the future" in r.why]
     assert "the return is a clock time, and this one is later than the clock" in ahead
     (why,) = [r.why for r in early.refusals if "having left it at" in r.why]
     assert html.escape(why) in feed
-    assert [row["kind"] for row in _record(taskd.folders[2], "welfare_notes.jsonl")] == [
+    assert [row["kind"] for row in _record(taskd.folders[2], "welfare_notes.jsonl",
+                                           "2027-01-14_03")] == [
         "departure", "departure amended", "session opened", "returned", "session ended",
     ]
-    assert [p.name for p in taskd.folders[2].iterdir()] == ["2027-01-14_01"], (
+    assert [p.name for p in taskd.folders[2].iterdir()] == ["2027-01-14_03"], (
         "nothing was written for a refused open"
     )
 
@@ -4893,6 +4910,48 @@ def test_a_refused_token_answers_401_with_its_reason_and_dispatches_nothing(tmp_
     assert dispatch.seen == []
 
 
+@pytest.mark.parametrize("command", [
+    {"kind": "enroll", "on": True}, {"kind": "assert_animal", "animal": "ab01"},
+    {"kind": "end_assertion"}, {"kind": "edit_assignment", "animal": "ab01", "fields": {"trials": 9}},
+    {"kind": "approve_assignment", "animal": "ab01", "acknowledged": []},
+    {"kind": "acknowledge_restart"},
+    {"kind": "lane", "animal": "ab01", "command": {"kind": "pause"}},
+    {"kind": "reward"}, {"kind": "pause"}])
+def test_a_signed_in_page_sends_a_kiosk_nothing(tmp_path, command):
+    """**XC-666; the Task 18 review, M1**: the kiosk page greys its controls on a page signed in to
+    wl.works, and the server holds to it: a signed-in POST of a kiosk's own command, or of any
+    command while the frame is a kiosk's, is refused saying why, and nothing is dispatched. The
+    box's own page sends them (`test_kiosk_page`)."""
+    from test_web import _kiosk_frame
+    from wl_xcon.serve import KIOSK_AT_THE_BOX
+
+    dispatch = _Dispatch()
+    hub = _hub()
+    hub.offer(_kiosk_frame(tmp_path / "kiosk"))
+    server, thread, port, page, issuer, context = _page_served(tmp_path, hub, dispatch=dispatch)
+    try:
+        status, answer = _from_page(port, context, page, "/commands", command,
+                                    issuer.mint(aud=page.origin))
+    finally:
+        _stop_page(server, thread, hub)
+    assert (status, answer["status"], answer["said"]) == (403, "refused", KIOSK_AT_THE_BOX)
+    assert dispatch.seen == []
+
+
+def test_a_signed_in_page_still_sends_a_rig_its_commands(tmp_path):
+    """The refusal above is the kiosk's alone: with a rig's frame, a signed-in pause is dispatched."""
+    dispatch = _Dispatch()
+    hub = _hub()
+    hub.offer(idle())
+    server, thread, port, page, issuer, context = _page_served(tmp_path, hub, dispatch=dispatch)
+    try:
+        status, _answer = _from_page(port, context, page, "/commands", {"kind": "pause"},
+                                     issuer.mint(aud=page.origin))
+    finally:
+        _stop_page(server, thread, hub)
+    assert status == 200 and len(dispatch.seen) == 1
+
+
 def test_a_wrong_host_and_an_unlisted_path_on_https_read_their_answers_with_a_body_sent(tmp_path):
     hub = _hub()
     server, thread, port, page, issuer, context = _page_served(tmp_path, hub)
@@ -5192,7 +5251,7 @@ def test_page_e2e_a_stranded_session_resumed_from_the_page_is_the_members(
     writes its `session resumed` row under the member's map."""
     from _issuer import ISSUER
 
-    folders = _service_folders(tmp_path, EIGHT_HOURS, ("B", "REFERENCE"))
+    folders = _service_folders(tmp_path, EIGHT_HOURS, ("B", "testmonk"))
     with _Taskd(tmp_path, monkeypatch, zmq_cleanup, folders=folders) as first:
         first.post(_open_body())
         first.seen(_between)
@@ -6809,7 +6868,7 @@ def test_drawings_reach_the_stream_as_their_own_event_apart_from_frames():
     with _served(hub) as port, _stream(port) as response:
         events = _named_events(response)
         name, payload = next(events)
-        assert (name, sorted(payload)) == ("frame", ["age", "frags", "judged", "live"])
+        assert (name, sorted(payload)) == ("frame", ["age", "frags", "judged", "live", "page"])
         hub.offer(frame(demo=True))
         name, payload = next(events)
         assert name == "frame" and "svg" not in payload
@@ -7303,3 +7362,57 @@ def test_a_frame_event_carries_each_answer_once_per_stream():
     assert on_connect[0]["lines"] == [{
         "kind": "new", "gist": "If applied: ⚠ the discs crowd",
         "whole": "If applied: ⚠ crowded-array: the discs crowd"}]
+
+
+# --- the kiosk's page (the kiosk plan's Task 18) ---------------------------------------------------
+
+
+def test_a_lane_command_from_the_page_carries_its_person_inside():
+    """A press on one animal's row is a `lane` command: the animal, and its own command by its own
+    kind's fields, the person carried inside it as the wire's `ToLane` holds it."""
+    from wl_xcon import link as _link
+    from wl_xcon.actor import Box as _Box
+
+    sent = parse_command({"kind": "lane", "by": "jake", "animal": "ab01",
+                          "command": {"kind": "pause"}})
+    assert sent == _link.ToLane(animal="ab01", command=_link.Pause(by=_Box("jake")))
+    assert sent.by == _Box("jake")
+
+
+@pytest.mark.parametrize(
+    ("command", "said"),
+    [
+        ({"kind": "open"}, "one animal's run"),
+        ({"kind": "lane", "animal": "cd02", "command": {"kind": "pause"}}, "one animal's run"),
+        ("pause", "one animal's run"),
+        ({"kind": "pause", "trials": 3}, "takes no trials"),
+    ],
+)
+def test_a_lane_command_carries_one_animals_run_command_by_its_own_fields(command, said):
+    with pytest.raises(BadCommand, match=said):
+        parse_command({"kind": "lane", "by": "jake", "animal": "ab01", "command": command})
+
+
+def test_the_kiosks_own_commands_from_the_page_parse_to_the_wires():
+    """XC-686: enrollment, a staff assertion and its end, an assignment's edit and approval, each
+    by the wire's names, with the person the page names."""
+    from wl_xcon import link as _link
+    from wl_xcon.actor import Box as _Box
+
+    by = _Box("jake")
+    assert parse_command({"kind": "enroll", "by": "jake", "on": True}) == _link.Enroll(on=True, by=by)
+    assert parse_command({"kind": "assert_animal", "by": "jake", "animal": "ab01"}) == \
+        _link.AssertAnimal(animal="ab01", by=by)
+    assert parse_command({"kind": "end_assertion", "by": "jake"}) == _link.EndAssertion(by=by)
+    assert parse_command({"kind": "edit_assignment", "by": "jake", "animal": "ab01",
+                          "fields": {"values": {"fix_hold": 0.4}}}) == \
+        _link.EditAssignment(animal="ab01", fields={"values": {"fix_hold": 0.4}}, by=by)
+    assert parse_command({"kind": "approve_assignment", "by": "jake", "animal": "ab01",
+                          "acknowledged": ["warnings"]}) == \
+        _link.ApproveAssignment(animal="ab01", acknowledged=("warnings",), by=by)
+    assert parse_command({"kind": "acknowledge_restart", "by": "jake"}) == \
+        _link.AcknowledgeRestart(by=by)
+    with pytest.raises(BadCommand):
+        parse_command({"kind": "acknowledge_restart", "by": "jake", "animal": "ab01"})
+    with pytest.raises(BadCommand):
+        parse_command({"kind": "enroll", "by": "jake", "on": True, "animal": "ab01"})

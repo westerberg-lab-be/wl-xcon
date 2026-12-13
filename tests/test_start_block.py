@@ -32,6 +32,7 @@ from pathlib import Path
 
 import pytest
 
+import _sync
 import _sessions
 from _frames import view
 from _rig import DIRECT, PATH as RIG_FILE, RIG
@@ -182,7 +183,7 @@ def _cli(tmp_path, *extra: str) -> list:
     return ["run", str(path), "--rig", RIG_FILE, "--view", "direct", "--kind", "training",
             "--accept-warnings", "--allocation", ALLOCATION,
             "--bounds", "tasks/eight_hour_bounds.py", "--root", str(tmp_path / "root"),
-            "--session-id", "2027-01-14_01", "--subject", "REFERENCE",
+            "--session-id", "2027-01-14_01", "--subject", "testmonk",
             "--out-of-cage-at", time.strftime("%H:%M"), "--delivered-today", "0",
             "--trials", "2",
             *[arg for name, value in sets.items() for arg in ("--set", f"{name}={value}")],
@@ -260,15 +261,15 @@ class _Wall:
         return self.at
 
 
-def _folders(tmp_path, stages: list[str]) -> tuple:
+def _folders(tmp_path, stages: list[str], order: str = CONFIRMED) -> tuple:
     """`--subjects`, `--tasks` and `--root` for a service: the reference animal with its bounds and
-    settings, and `search.py` of `stages`."""
+    settings, and `search.py` of `stages`, its plan `train` in `order`."""
     subjects, tasks, root = tmp_path / "subjects", tmp_path / "tasks", tmp_path / "sessions"
-    (subjects / "REFERENCE").mkdir(parents=True)
-    shutil.copy("tasks/eight_hour_bounds.py", subjects / "REFERENCE" / "bounds.py")
-    shutil.copy("tasks/reference_subject.py", subjects / "REFERENCE" / "settings.py")
+    (subjects / "testmonk").mkdir(parents=True)
+    shutil.copy("tasks/eight_hour_bounds.py", subjects / "testmonk" / "bounds.py")
+    shutil.copy("tasks/reference_subject.py", subjects / "testmonk" / "settings.py")
     tasks.mkdir()
-    (tasks / "search.py").write_text(_source(stages, plans=(
+    (tasks / "search.py").write_text(_source(stages, order, plans=(
         ", 'other': Plan([" + ", ".join(stages) + f"], order={CONFIRMED})")))
     root.mkdir()
     return subjects, tasks, root
@@ -276,10 +277,11 @@ def _folders(tmp_path, stages: list[str]) -> tuple:
 
 def _service(folders) -> Service:
     subjects, tasks, root = folders
+    wall = _Wall()
     return Service(
         rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION, root=root,
-        link=Simulated(), seed=lambda: SEED, wall_clock=_Wall(),
+        link=Simulated(), seed=lambda: SEED, wall_clock=wall, sync_box=_sync.box(root),
     )
 
 
@@ -290,9 +292,10 @@ def _step(service, *commands):
     return service.link.published[-1]
 
 
-def _open(session_id: str = "2027-01-14_01") -> OpenSession:
+def _open() -> OpenSession:
+    """A real open: no number, which the service's sync box gives (XC-460; `tests/_sync.py`)."""
     return OpenSession(
-        by=JAKE, session_id=session_id, animal="REFERENCE", deployment="rig_fixed",
+        by=JAKE, session_id="", animal="testmonk", deployment="rig_fixed",
         view="direct", session_kind="training", departure=typed(60), delivered_today=0.0,
         answer=None, amend_to=None, amend_reason="", accepted=OPEN_ACCEPTED,
     )
@@ -331,11 +334,11 @@ def _xcon(folders, session_id: str = "2027-01-14_01") -> Path:
     return folders[2] / session_id / "xcon"
 
 
-def _stranded_in(tmp_path, stages, script, commands, *, killed: bool):
+def _stranded_in(tmp_path, stages, script, commands, *, killed: bool, order: str = CONFIRMED):
     """A session opened and run until its process stopped at the trial after `script`, by Ctrl-C;
     `killed`, as a kill leaves it, with no end row for its run. Then a second service over the same
     root, which finds it stranded, and resumes it."""
-    folders = _folders(tmp_path, stages)
+    folders = _folders(tmp_path, stages, order)
     first = _service(folders)
     _step(first, _open())
     _plays(first, script, commands, dies_at=len(script))
@@ -686,7 +689,10 @@ def test_the_start_form_shows_yesterdays_end(tmp_path):
     Setup tab draws them. Nothing is carried on its own: the run starts where its start says."""
     folders = _folders(tmp_path, [ALONE, CROWD])
     first = _service(folders)
-    _step(first, _open("2027-01-13_01"))
+    # Yesterday's session: the box's clock a day before its own day (`tests/_sync.py`).
+    first.sync_box = _sync.box(folders[2], lambda: _sync.on_the_day() - 86_400)
+    _step(first, _open())
+    assert first.session.spec.session_id == "2027-01-13_01"
     _plays(first, ["right"] * 5,
            {0: [NextBlock(by=JAKE), SetParameter(name="pairings", value=5, by=JAKE)]})
     _step(first, _start())
@@ -761,6 +767,9 @@ def test_a_record_the_resumed_run_cannot_read_back_starts_it_at_its_first_block(
     assert checked.preflight.continues is None
     assert [(line["block"], line["params"]["set_size"]) for line in _run_lines(folders, 1)] == [
         ("Alone", 1)]
+    # Its task is the one that ran: nothing says it changed (`taskd.carry_dropped`).
+    assert not [control for control in third.link.published[-1].controls
+                if "afresh" in control.said]
 
 
 def test_the_pre_flight_says_what_the_resumed_run_comes_back_with_not_the_stopped_runs_values(
@@ -958,11 +967,11 @@ class _Ticking:
 def _ticking_service(folders, clock: str = "ticking") -> Service:
     """A service whose wall clock moves on at every read, or (`constant`) never, as `_service`'s."""
     subjects, tasks, root = folders
+    wall = _Ticking() if clock == "ticking" else _Wall()
     return Service(
         rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=tasks,
         allocation=_load_allocation(Path(ALLOCATION)), allocation_path=ALLOCATION, root=root,
-        link=Simulated(), seed=lambda: SEED,
-        wall_clock=_Ticking() if clock == "ticking" else _Wall(),
+        link=Simulated(), seed=lambda: SEED, wall_clock=wall, sync_box=_sync.box(root),
     )
 
 

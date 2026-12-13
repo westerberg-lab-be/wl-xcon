@@ -563,7 +563,18 @@ that driver, this rule must be revisited before it ships** — at that point an
 acknowledgeable unknown would mean a per-delivery ceiling enforced against a number
 nobody measured, while appearing to work. Since P4d-2b b3a the code holds this for the runs
 `wlx taskd` starts: `preflight.unmeasured` makes the calibration unknown only while the pump
-is the simulator or absent, and fails it for any other pump. `wlx run` takes no pre-flight,
+is the simulator or absent, and fails it for any other pump. **Revisited 2026-12-12 for the
+first real driver, the kiosk's USB bridge** (the kiosk plan's Task 21; the PI's approval of its code
+pending): a real pump's item passes on the measured calibration record its session converts doses
+with, which it states, and still fails without one. A record that is odd (dated after today, or a
+volume per turn of the pump more than 2 times off wl-juicer's nominal 50 µL, whatever number of turns
+a dose is) is an unknown instead, one for each thing odd. Each has a name of its own, with the
+record's date and its volume per turn, so an acknowledgement of "pump calibration", of another record
+or of another oddity covers none of them and a person is asked. **A record more than 30 days old asks
+nobody**: the item passes and the kiosk page warns, as the display calibration's age does, since a
+lane kept shut could cost an animal its water. Nor is a lane resumed after a restart shut by the date
+of the record its session was running on; the page warns that this computer's clock may be wrong. Both
+limits are starting guesses. `wlx run` takes no pre-flight,
 so its runs are not covered; today it builds only the simulator's pump.
 
 ---

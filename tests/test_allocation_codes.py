@@ -7,6 +7,8 @@ wl-xtasks' to own, held in `tasks/allocation.py` until it publishes its own (ADR
 
 from __future__ import annotations
 
+import pytest
+
 from tasks.allocation import ALLOCATION
 
 #: Every code the allocation held before the revision, 4096-4138, which no allocation
@@ -75,3 +77,22 @@ def test_the_revisions_seven_codes_are_allocated_by_name_and_new():
             "the earlier code " + str(code) + " " + name + " moved or went: "
             + str(held.get(code)))
     assert len(set(held.values())) == len(held), "two codes share a name"
+
+
+def test_response_touch_is_named_and_not_numbered_here():
+    """**`RESPONSE_TOUCH` is named and never numbered here** (the kiosk plan's Call 10): a
+    framework event (`codes.FRAMEWORK_EVENTS`) and one a kiosk's allocation must give
+    (`service.KIOSK_CODES`), whose number is asked of wl-xtasks, which ADR-0007 gives `TaskEvent`
+    numbering (`codes.UNNUMBERED`, naming the ask). Neither this allocation nor the provisional one
+    gives it a number, and the strobe a kiosk would build from either refuses, naming the ask."""
+    from wl_xcon import dio, service, touch
+    from wl_xcon.codes import FRAMEWORK_EVENTS, PROVISIONAL, UNNUMBERED
+
+    assert "RESPONSE_TOUCH" in FRAMEWORK_EVENTS
+    assert service.KIOSK_CODES == ("RESPONSE_TOUCH",)
+    assert "pending-wl-xtasks-amendments.md" in UNNUMBERED["RESPONSE_TOUCH"]
+    for allocation in (ALLOCATION, PROVISIONAL):
+        assert "RESPONSE_TOUCH" not in allocation.task_events.values()
+        with pytest.raises(touch.NotAllocated) as refused:
+            touch.response_touch(dio.Simulated(), allocation)
+        assert UNNUMBERED["RESPONSE_TOUCH"] in str(refused.value)

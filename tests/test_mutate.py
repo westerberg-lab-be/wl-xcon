@@ -2577,3 +2577,178 @@ def test_the_baseline_line_prints_its_peak_beside_the_cap(monkeypatch, tmp_path,
         line for line in capsys.readouterr().out.splitlines() if line.startswith("baseline:")
     )
     assert "1 passed in 0.1s; at most 3679 MB resident, of a 8192 MB cap" in baseline, baseline
+
+
+# ---------------------------------------------------------------------------
+# A map from another tree (the PI's CI savings of 2026-12-07, "Reuse a nightly coverage
+# map"): `--adopt-map` runs this tree's own baseline and borrows only the selections. **A
+# stale map must never cause a wrong caught; it can only cost time.** Driven end to end on
+# toy suites, as above: the map is written by hand for an older tree, adopted for this one,
+# and swept through `main`.
+# ---------------------------------------------------------------------------
+
+
+def _stale(out: Path) -> Path:
+    """`out`, a map `_hand_map` wrote for this tree, made a map of another (older) tree."""
+    record = json.loads(out.read_text())
+    record["tree"] = "0" * 64
+    out.write_text(json.dumps(record))
+    return out
+
+
+def test_an_adopted_map_takes_this_trees_hash_and_baseline_and_keeps_the_selections(
+    monkeypatch, tmp_path, capsys
+):
+    """`adopt_map`: one plain suite of this tree (no coverage, no selection), and the map
+    written as one of this tree, its run's summary, seconds and count, the source's tests,
+    selections and test times, and the source's tree named as where they came from; the
+    real `load_map` then accepts it here, which it refused before."""
+    toy = _toy_selected(
+        monkeypatch, tmp_path, {"test_reaches.py": _REACHES, "test_other.py": _BYSTANDER}
+    )
+    suite = toy.target.parent
+    old = _stale(_hand_map(
+        suite, {"toy_target.py": {"covered": ("test_reaches.py::test_uses",)}},
+        tests=("test_gone.py::test_was", "test_reaches.py::test_uses"), took=(7.0, 9.0),
+    ))
+    with pytest.raises(SystemExit, match="rebuild it with --build-map"):
+        mutate_tool.load_map(old, suite)
+    out = tmp_path / "adopted.json"
+
+    made = mutate_tool.adopt_map(old, out, suite)
+
+    assert toy.calls == [{"timeout": mutate_tool.BASELINE_TIMEOUT_SECONDS}], toy.calls
+    (baseline,) = toy.runs
+    assert made == mutate_tool.load_map(out, suite)
+    assert made.tree == mutate_tool.tree_hash(suite) and made.adopted == "0" * 64, made
+    assert (made.summary, made.seconds, made.started) == (
+        baseline.summary, baseline.seconds, baseline.started
+    ), made
+    assert made.started == 2 and made.summary.startswith("2 passed"), made
+    assert made.tests == ("test_gone.py::test_was", "test_reaches.py::test_uses")
+    assert made.took == (7.0, 9.0)
+    assert made.tests_for("toy_target.py", "covered") == ("test_reaches.py::test_uses",)
+    assert capsys.readouterr().out.startswith(f"map: adopted from tree {'0' * 12} (2 tests ")
+    # Adopting an adopted map names the tree the selections came from, not the one between.
+    again = mutate_tool.adopt_map(out, tmp_path / "again.json", suite)
+    assert again.adopted == "0" * 64, again
+
+
+def test_a_red_tree_refuses_to_adopt_a_map_and_writes_none(monkeypatch, tmp_path):
+    """The adopted map's baseline is this tree's own run, so it is held to a baseline's
+    rules: red, it is refused naming the test, and nothing is written."""
+    toy = _toy_selected(
+        monkeypatch, tmp_path, {"test_red.py": "def test_red():\n    assert False\n"}
+    )
+    old = _stale(_hand_map(toy.target.parent, {}, tests=("test_red.py::test_red",)))
+    out = tmp_path / "adopted.json"
+
+    with pytest.raises(SystemExit, match="(?s)suite is not green to begin with:.*test_red"):
+        mutate_tool.adopt_map(old, out, toy.target.parent)
+
+    assert not out.exists()
+
+
+#: What an older tree's map can say of `covered` that is wrong on this tree: each names
+#: tests as that tree had them, and this tree's files are what the sweep finds.
+_STALE_SELECTIONS = {
+    # The selected test's file is gone from this tree.
+    "file-gone": (
+        {"test_other.py": _BYSTANDER},
+        ("test_gone.py::test_uses",),
+        ("test_gone.py::test_uses",),
+    ),
+    # The file is here, the test was renamed: nothing by that id is collected.
+    "test-renamed": (
+        {"test_kept.py": _BYSTANDER},
+        ("test_kept.py::test_uses",),
+        ("test_kept.py::test_uses",),
+    ),
+    # The test is here and no longer reaches `covered`: it passes under the mutant.
+    "no-longer-reaches": (
+        {"test_kept.py": _BYSTANDER},
+        ("test_kept.py::test_bystander",),
+        ("test_kept.py::test_bystander",),
+    ),
+    # The test is here and fails on its own, unmutated, in its selected order.
+    "fails-on-its-own": (
+        {"state.py": _ORDER_STATE, "test_order.py": _ORDER_TESTS},
+        ("test_order.py::test_needs",),
+        ("test_order.py::test_sets", "test_order.py::test_needs"),
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    ("reaching", "verb", "status"),
+    [({}, "SURVIVED", 1), ({"test_reaches.py": _REACHES}, "caught", 0)],
+    ids=["nothing-on-this-tree-reaches-it", "an-unselected-test-reaches-it"],
+)
+@pytest.mark.parametrize("stale", list(_STALE_SELECTIONS))
+def test_a_stale_maps_wrong_selection_never_makes_a_catch_and_the_full_suite_decides(
+    monkeypatch, tmp_path, capsys, stale, reaching, verb, status
+):
+    """**The proof the PI asked for.** A map of an older tree selects, for `covered`, a
+    test that on this tree is gone, renamed, no longer reaching it, or failing on its own.
+    Adopted (this tree's baseline green) and swept through `main`, the verdict is the full
+    suite's on this tree in every case: `SURVIVED` when nothing on this tree catches the
+    mutant -- never `caught` -- and caught with a `full` tag when a test the stale map did
+    not select catches it. The selection cost a run, and decided nothing."""
+    files, selected, tests = _STALE_SELECTIONS[stale]
+    toy = _toy_selected(monkeypatch, tmp_path, {**files, **reaching})
+    monkeypatch.setattr(mutate_tool, "_restore_any_interrupted_run", lambda: None)
+    old = _stale(_hand_map(
+        toy.target.parent, {"toy_target.py": {"covered": selected}}, tests=tests
+    ))
+    adopted = tmp_path / "adopted.json"
+    mutate_tool.adopt_map(old, adopted, toy.target.parent)
+
+    assert _main(monkeypatch, "--map", str(adopted), "toy_target.py", "covered") == status
+
+    printed = capsys.readouterr().out
+    line = _verdict_line(printed, "covered")
+    assert line.startswith(f"  {verb:9} covered "), printed
+    assert "[selected " not in line, line
+    assert "[full" in line, line
+    assert ("NOT COVERED: covered" in printed) is (verb == "SURVIVED"), printed
+    if reaching:
+        assert line.endswith("<- test_reaches.py::test_uses"), line
+    # The last run was the full suite, as a run without a map has it.
+    assert toy.calls[-1] == {"timeout": mutate_tool._mutant_limit(toy.runs[0].seconds),
+                             "maxfail": 3}, toy.calls
+    assert toy.target.read_text() == _UNMUTATED
+
+
+def test_a_stale_map_that_still_names_the_right_test_catches_without_the_full_suite(
+    monkeypatch, tmp_path, capsys
+):
+    """What reuse is for: an older tree's map whose test still reaches the function catches
+    its mutant in the selected run, confirmed unmutated, and the full suite never runs --
+    three runs in all (this tree's baseline, the selected run, its confirmation). The
+    baseline line says the run was this tree's and where the selections came from."""
+    toy = _toy_selected(
+        monkeypatch, tmp_path, {"test_reaches.py": _REACHES, "test_other.py": _BYSTANDER}
+    )
+    monkeypatch.setattr(mutate_tool, "_restore_any_interrupted_run", lambda: None)
+    chosen = "test_reaches.py::test_uses"
+    old = _stale(_hand_map(toy.target.parent, {"toy_target.py": {"covered": (chosen,)}},
+                           tests=(chosen,)))
+    adopted = tmp_path / "adopted.json"
+    mutate_tool.adopt_map(old, adopted, toy.target.parent)
+
+    assert _main(monkeypatch, "--map", str(adopted), "toy_target.py", "covered") == 0
+
+    printed = capsys.readouterr().out
+    assert "[selected 1 of 2]" in _verdict_line(printed, "covered"), printed
+    assert [len(call.get("select", ())) for call in toy.calls] == [0, 1, 1], toy.calls
+    baseline = next(line for line in printed.splitlines() if line.startswith("baseline:"))
+    assert f"(this tree's own run, " in baseline, baseline
+    assert f"selections from the map of tree {'0' * 12})" in baseline, baseline
+
+
+def test_adopt_map_takes_nothing_else(monkeypatch, tmp_path):
+    for extra in (["--all"], ["wl_xcon/toy.py"], ["--map", "m.json"], ["--build-map", "b.json"]):
+        with pytest.raises(SystemExit, match="--adopt-map runs a baseline and writes a map"):
+            _main(monkeypatch, "--adopt-map", "a.json", "b.json", *extra)
+    with pytest.raises(SystemExit, match="--restored runs the unmutated suite alone"):
+        _main(monkeypatch, "--restored", "--adopt-map", "a.json", "b.json")

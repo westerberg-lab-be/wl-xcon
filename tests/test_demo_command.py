@@ -33,7 +33,9 @@ from _demo import REPORT_EVERY_S, Person, target, xtasks_or_skip
 from _rig import PATH as RIG_FILE
 from _zmq_release import _every_zmq_context_released  # noqa: F401
 from wl_xcon import pointer
+from wl_xcon.animals import animal_id, is_id
 from wl_xcon.link import Drawn, Telemetry, ZmqConsole
+from wl_xcon.service import TEST_MONKEY
 
 ROOT = Path(__file__).resolve().parents[1]
 #: `wlx` as its own process, as `tests/test_serve.py` starts `wlx serve`.
@@ -51,7 +53,7 @@ UNSTEERED_S = 1.5
 _STARTED = re.compile(r"^wlx demo: (wlx taskd --demo|wlx serve) started \(process (\d+)\)$")
 _FOLDER = re.compile(r"^wlx demo: its folder is (.+), deleted when it ends$")
 _ADDRESS = re.compile(r"^wlx demo: the demo screen is at (http://127\.0\.0\.1:(\d+)/#demo)$")
-_OPENED = re.compile(r"^wlx demo: session (demo-\d{8}-\d{6}) opened for REFERENCE")
+_OPENED = re.compile(r"^wlx demo: session (demo-\d{8}-\d{6}) opened for testmonk")
 _WAITING = re.compile(r"^wlx demo: the run's first trial waits for the pointer")
 _LINK = re.compile(r"^wlx taskd: --link (\S+)$")
 
@@ -242,12 +244,12 @@ def _post_gaze(port: int, body: dict) -> tuple[int, dict]:
 
 
 def _rig_service(wlx: _Wlx, tmp_path: Path, *, demo_root: bool = False) -> tuple[_Process, dict]:
-    """A rig service, `wlx taskd` without `--demo`, with `REFERENCE` under its own `--subjects`,
+    """A rig service, `wlx taskd` without `--demo`, with `testmonk` under its own `--subjects`,
     this checkout's tasks and its own `--root` (and `--demo-root`), on two loopback endpoints."""
     folders = {name: tmp_path / name for name in ("subjects", "root", "demos")}
-    (folders["subjects"] / "REFERENCE").mkdir(parents=True)
+    (folders["subjects"] / "testmonk").mkdir(parents=True)
     shutil.copy(ROOT / "tasks" / "eight_hour_bounds.py",
-                folders["subjects"] / "REFERENCE" / "bounds.py")
+                folders["subjects"] / "testmonk" / "bounds.py")
     folders["root"].mkdir()
     extra = ["--demo-root", str(folders["demos"])] if demo_root else []
     link = ",".join(["tcp://127.0.0.1:0"] * (4 if demo_root else 2))
@@ -388,11 +390,110 @@ def test_sigint_ends_it_with_its_folder_gone_and_the_return_recorded(wlx, zmq_cl
     assert wlx.lock_free()
 
 
+#: **A sync box that raises if asked, in every process `wlx demo` starts** (XC-460; the sync box
+#: client's plan, Task 2): a `sitecustomize` on `PYTHONPATH`, which `wlx demo` passes to its
+#: children, that patches `wl_xcon.syncbox` as it is imported -- lazily, through an import hook, so
+#: the `wl_xcon` imported is the one each process would import anyway -- so that building a real or
+#: simulated box, or asking any box anything, writes a line to `WLX_TEST_SYNC_ASKED` and raises.
+_RAISING_BOX = '''
+import importlib.machinery
+import os
+import sys
+
+_MARKER = os.environ["WLX_TEST_SYNC_ASKED"]
+
+
+def _break(module):
+    def asked(what):
+        def call(*args, **kwargs):
+            with open(_MARKER, "a", encoding="utf-8") as said:
+                said.write(f"{os.getpid()} {what}\\n")
+            raise AssertionError(f"a demo asked the sync box: {what}")
+        return call
+
+    for name in ("Absent", "Simulated", "Http"):
+        made = getattr(module, name)
+        for verb in ("open", "close", "current"):
+            setattr(made, verb, asked(f"{name}.{verb}"))
+    for name in ("Simulated", "Http"):
+        setattr(getattr(module, name), "__init__", asked(f"{name}()"))
+
+
+class _Hook:
+    def find_spec(self, name, path, target=None):
+        if name != "wl_xcon.syncbox":
+            return None
+        spec = importlib.machinery.PathFinder.find_spec(name, path)
+        if spec is None:
+            return None
+        run = spec.loader.exec_module
+
+        def exec_module(module):
+            run(module)
+            _break(module)
+
+        spec.loader.exec_module = exec_module
+        return spec
+
+
+sys.meta_path.insert(0, _Hook())
+'''
+
+
+def test_wlx_demo_runs_with_no_sync_box(wlx, tmp_path, zmq_cleanup):
+    """The sync box client's Review Focus 5 (its design §4: "`wlx demo` keeps working with no
+    box"): `wlx demo` end to end -- started, its session opened and its run waiting, Ctrl-C, the
+    session ended with its return recorded -- **with a box that raises if asked** in each of its
+    processes; nothing builds or asks one, and its `wlx taskd --demo` says it asks none."""
+    hooks, asked = tmp_path / "hooks", tmp_path / "asked.txt"
+    hooks.mkdir()
+    (hooks / "sitecustomize.py").write_text(_RAISING_BOX, encoding="utf-8")
+    wlx.env["PYTHONPATH"] = os.pathsep.join(
+        [str(hooks)] + ([wlx.env["PYTHONPATH"]] if wlx.env.get("PYTHONPATH") else []))
+    wlx.env["WLX_TEST_SYNC_ASKED"] = str(asked)
+
+    demo = wlx.demo(str(_popout()), "--no-browser")
+    started = _started(demo)
+    frames = zmq_cleanup(ZmqConsole(started["link"][0], None, receive_timeout_s=PATIENCE_S))
+    frames.receive()
+    demo.ctrl_c()
+    assert demo.ended() == 130, demo.said()
+    assert (f"wlx demo: session {started['session']} ended, its return recorded now"
+            in demo.out), demo.said()
+    assert [line for line in demo.out if "sync box:" in line] == [
+        "  sync box: none; a demo never asks one, its number its own"], demo.said()
+    assert not asked.exists(), asked.read_text()
+
+
+def test_the_raising_box_raises_where_a_box_is_asked(tmp_path):
+    """The hook above, proven able to fail: in a process given it, asking the box raises and is
+    written down, so `test_wlx_demo_runs_with_no_sync_box` would see a demo that asked one."""
+    hooks, asked = tmp_path / "hooks", tmp_path / "asked.txt"
+    hooks.mkdir()
+    (hooks / "sitecustomize.py").write_text(_RAISING_BOX, encoding="utf-8")
+    probe = ("from wl_xcon import syncbox\n"
+             "try:\n    syncbox.Absent().current()\nexcept AssertionError as e:\n    print(e)\n"
+             "try:\n    syncbox.Simulated('.', lambda: 0.0)\nexcept AssertionError as e:\n"
+             "    print(e)\n"
+             "import wl_xcon, sys; print(wl_xcon.__file__)\n")
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT), str(hooks)]),
+               WLX_TEST_SYNC_ASKED=str(asked))
+    done = subprocess.run([sys.executable, "-c", probe], cwd=tmp_path, env=env,
+                          capture_output=True, text=True, timeout=PATIENCE_S)
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    assert lines[:2] == ["a demo asked the sync box: Absent.current",
+                         "a demo asked the sync box: Simulated()"]
+    assert Path(lines[2]).resolve().parent == ROOT / "wl_xcon", "the probe imported another wl_xcon"
+    assert [line.split(" ", 1)[1] for line in asked.read_text().splitlines()] == [
+        "Absent.current", "Simulated()"]
+
+
 def test_keep_copies_the_session_folder_first(wlx, tmp_path):
     """§5 item 6: `--keep DIR` copies the session's folder there before the demo's own is deleted:
     its whole record, the run started with `--set`'s value over the task's own (§5 item 4, the
     PI's try-out's `response_deadline=3.0`) and ended by the operator, the session ended by its
-    return, and its `config.json` saying demo."""
+    return, and its `config.json` saying demo, its subject the test monkey's animal ID."""
     kept = tmp_path / "kept"
     demo = wlx.demo(str(_popout()), "--no-browser", "--keep", str(kept),
                     "--set", "response_deadline=3.0")
@@ -403,6 +504,10 @@ def test_keep_copies_the_session_folder_first(wlx, tmp_path):
     xcon = kept / "xcon"
     assert json.loads((xcon / "config.json").read_text())["demo"]["gaze"] == "mouse"
     assert json.loads((xcon / "config.json").read_text())["session_id"] == started["session"]
+    # XC-639: the subject is the test monkey's animal ID, so the session can land in wl-xpreproc,
+    # whose rig reader compares `subject` by that rule.
+    subject = json.loads((xcon / "config.json").read_text())["subject"]
+    assert subject == animal_id(subject) == TEST_MONKEY and is_id(subject), subject
     assert _kinds(xcon)[-2:] == ["returned", "session ended"]
     run_start, run_end = map(json.loads, (xcon / "runs.jsonl").read_text().splitlines())
     assert run_start["layers"]["run"] == {"response_deadline": 3.0}, "--set, over the task's own"
@@ -657,14 +762,14 @@ def test_a_rig_service_started_after_a_demo_finds_nothing_of_it(wlx, tmp_path, e
 
 
 def _taskd_args(tmp_path: Path, *, demo: bool) -> list[str]:
-    """`wlx taskd`'s arguments: a demo service's, or a rig service's with `REFERENCE` alone."""
+    """`wlx taskd`'s arguments: a demo service's, or a rig service's with `testmonk` alone."""
     common = ["taskd", "--rig", RIG_FILE, "--tasks", "tasks", "--allocation", "tasks/allocation.py"]
     if demo:
         return [*common, "--demo", str(tmp_path / "demo"), "--link",
                 ",".join(["tcp://127.0.0.1:0"] * 4)]
-    (tmp_path / "subjects" / "REFERENCE").mkdir(parents=True)
+    (tmp_path / "subjects" / "testmonk").mkdir(parents=True)
     shutil.copy(ROOT / "tasks" / "eight_hour_bounds.py",
-                tmp_path / "subjects" / "REFERENCE" / "bounds.py")
+                tmp_path / "subjects" / "testmonk" / "bounds.py")
     (tmp_path / "root").mkdir()
     return [*common, "--subjects", str(tmp_path / "subjects"), "--root", str(tmp_path / "root"),
             "--link", "tcp://127.0.0.1:0,tcp://127.0.0.1:0"]

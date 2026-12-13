@@ -91,8 +91,8 @@ from wl_xcon.web import (
     DEMO_STRANDED,
     GAZE_EVERY_MS,
     NO_GAZE,
-    NO_REFERENCE,
-    REFERENCE,
+    NO_TEST_MONKEY,
+    TEST_MONKEY,
     demo_keys,
 )
 
@@ -2727,15 +2727,15 @@ def test_the_animal_is_named_by_its_id_and_nickname_wherever_the_page_names_it()
     demo = replace(_named_idle().stranded[0], demo_folder=True, why="a demo is never resumed")
     banner = fragments(_named_idle(stranded=(demo,)), view())["banners"]
     assert f"demo session 2027-01-13_01 of {ZIGGY_SHOWN} left its cage at" in banner
-    # A demo service's dialog offers `REFERENCE` alone, chosen and fixed, sent by its folder and
+    # A demo service's dialog offers `testmonk` alone, chosen and fixed, sent by its folder and
     # named by it too, as the dialog's demo line names the test monkey (the review, M1).
     assert fragments(idle(demo=True, animals=_RIG_ANIMALS), view())["dn-subject"] == _picks(
-        ("REFERENCE", "REFERENCE"), attrs=" checked disabled")
-    reference = idle(demo=True, animals=_RIG_ANIMALS, nicknames=(("REFERENCE", "Ref"),))
+        ("testmonk", "testmonk"), attrs=" checked disabled")
+    reference = idle(demo=True, animals=_RIG_ANIMALS, nicknames=(("testmonk", "Ref"),))
     assert fragments(reference, view())["dn-subject"] == _picks(
-        ("REFERENCE", "REFERENCE (Ref)"), attrs=" checked disabled")
-    on_demo = fragments(frame(subject="REFERENCE", nickname=None, demo=True), view())["head-id"]
-    assert '<span class="k">Animal</span><span class="v">REFERENCE</span>' in on_demo
+        ("testmonk", "testmonk (Ref)"), attrs=" checked disabled")
+    on_demo = fragments(frame(subject="testmonk", nickname=None, demo=True), view())["head-id"]
+    assert '<span class="k">Animal</span><span class="v">testmonk</span>' in on_demo
     document = page(parts, stale_after_s=30.0, nonce="n0nce", can_write=True)
     assert ('<span class="sub top" id="dn-subject-k">animal</span><div class="picks" '
             'id="dn-subject" role="radiogroup" aria-labelledby="dn-subject-k">') in document
@@ -2839,9 +2839,14 @@ def test_the_new_session_dialog_asks_what_an_open_needs_and_offers_no_now_for_th
     assert 'id="dn-subject-k">animal</span>' in document and 'aria-labelledby="dn-subject-k"' in document
     for field, label in (
         ("dn-deployment", "deployment"), ("dn-view", "setup"),
-        ("dn-left", "←cage at"), ("dn-id", "id"), ("dn-given", "given today, mL"),
+        ("dn-left", "←cage at"), ("dn-given", "given today, mL"),
     ):
         assert f'<label class="sub" for="{field}">{label}</label>' in document, field
+    # The number is the sync box's (XC-460): a demo's own id alone is typed, its row hidden until
+    # a demo is chosen, and a real session's line says where its number comes from.
+    assert '<label class="sub" for="dn-id" id="dn-id-k" hidden>id</label>' in document
+    assert re.search(r'<input[^>]*id="dn-id"[^>]* hidden>', document)
+    assert '<span class="sub" id="dn-number-k">session number</span><div id="dn-number">' in document
     assert (
         '<select id="dn-deployment" required><option value="">choose the deployment</option>'
         '<option value="rig_fixed">head-fixed</option><option value="rig_chaired">chaired</option></select>'
@@ -2851,6 +2856,60 @@ def test_the_new_session_dialog_asks_what_an_open_needs_and_offers_no_now_for_th
     assert " value=" not in left and "now" not in left
     assert '<button class="btn primary" id="dn-ok" type="button">open session</button>' in document
     assert "<title>xcon console</title>" in document and "expcontroller" not in document
+
+
+def test_the_new_session_dialog_says_which_sync_box_numbers_the_session():
+    """XC-460 (the sync box client's design §6): where the id field was, the dialog says where a real
+    session's number comes from, the box the idle frame names; with none named it says no session
+    can open, marked for the script, which disables *open session* but for a demo; a demo service's
+    dialog says nothing of a box, every number there its own."""
+    named = fragments(idle(sync_box="wl-rig-sync0.local:8740"), view())["dn-number"]
+    assert named == ('<span data-sync-box="wl-rig-sync0.local:8740">from the sync box at '
+                     '<span class="mono">wl-rig-sync0.local:8740</span></span>')
+    assert fragments(idle(sync_box="simulated"), view())["dn-number"] == (
+        '<span data-sync-box="simulated">from the simulated sync box</span>')
+    none = fragments(idle(sync_box="none"), view())["dn-number"]
+    assert none == (
+        '<span class="nm" data-sync-box="none">This rig names no sync box, so no session can open '
+        'here</span>')
+    assert web.NO_SYNC_BOX == "This rig names no sync box, so no session can open here"
+    assert fragments(idle(demo=True, sync_box="none"), view())["dn-number"] == ""
+    assert fragments(frame(), view())["dn-number"] == ""
+    evil = fragments(idle(sync_box="<b>&:1"), view())["dn-number"]
+    assert "<b>" not in evil and "&lt;b&gt;&amp;:1" in evil
+
+
+def test_the_dialogs_script_sends_no_number_but_a_demos_and_none_with_no_box():
+    """XC-460: the script shows the number's line or, for a demo, its id; sends `""` for a real
+    session; and with no box named disables *open session* (kept so through a sign-in, which would
+    otherwise enable it) and refuses to send any but a demo."""
+    shown = _function("showNumber")
+    for line in ('var demo = demoService() || demoTicked();', 'el("dn-id-k").hidden = !demo;',
+                 'el("dn-id").hidden = !demo;', 'el("dn-number-k").hidden = demo;',
+                 'el("dn-number").hidden = demo;', 'if (!demo && noBox()) {',
+                 'ok.setAttribute("data-nobox", "1");', "ok.disabled = true;",
+                 'ok.removeAttribute("data-nobox");',
+                 "ok.disabled = signinPage ? !(signedIn() && confirmed) : !canWrite;"):
+        assert line in shown, line
+    assert ("""return Boolean(el("dn-number").querySelector('[data-sync-box="none"]'));"""
+            in _function("noBox"))
+    sent = _function("openSession")
+    assert ('if (!demo && noBox()) { el("dn-msg").textContent = "not sent: " + '
+            'el("dn-number").textContent; return; }') in sent
+    assert sent.index("noBox()") < sent.index("post(")
+    assert "showNumber();" in _function("restoreDemoBox") and "showNumber();" in _function("openNew")
+    assert 'if (id === "dn-number") { showNumber(); }' in _function("swap")
+
+
+def test_a_new_sessions_departure_question_names_no_session_but_the_new_one():
+    """XC-460: a real open's far departure is asked before the box gives its number, so its question
+    names no session (`""`), and the banner says it is for the new session."""
+    asked = Question("departure", "", 1.0, "far", ("confirm", "amend"))
+    banner = fragments(idle(question=asked), view())["banners"]
+    assert "(new session)" in banner and "(session )" not in banner
+    assert 'data-mark="departure" data-session=""' in banner
+    named = Question("return", "2027-01-14_01", 1.0, "far", ("confirm", "re-type"))
+    assert "(session 2027-01-14_01)" in fragments(frame(question=named), view())["banners"]
 
 
 def test_end_session_asks_first_and_takes_the_return_now_or_later():
@@ -2999,7 +3058,7 @@ def test_a_new_session_is_sent_with_every_field_the_dialog_asks_as_typed():
     body = _function("openSession")
 
     for field in (
-        'session_id: el("dn-id").value.trim(),',
+        'session_id: demo ? el("dn-id").value.trim() : "",',
         "animal: animalChosen(),",
         'deployment: el("dn-deployment").value,',
         'view: el("dn-view").value,',
@@ -3037,8 +3096,10 @@ def test_the_new_session_dialog_forgets_what_was_typed_once_the_session_it_sent_
     assert (
         "var shown = el(\"end-actions\").querySelector('[data-cmd=\"end\"][data-session]');"
     ) in settle
-    assert 'if (!shown || shown.getAttribute("data-session") !== pendingOpen) { return; }' in settle
-    guard = settle.index('!== pendingOpen) { return; }')
+    # A real open sent no number (XC-460): the session the box numbered, whichever, is its own.
+    assert ('if (!shown || (pendingOpen !== "" && shown.getAttribute("data-session") !== '
+            'pendingOpen)) { return; }') in settle
+    guard = settle.index('pendingOpen)) { return; }')
     for cleared in ('el("dn-left").value = "";', 'el("dn-id").value = "";', 'el("dn-given").value = "";',
                     "radio.checked = radio.defaultChecked;", "pendingOpen = null;"):
         assert cleared in settle and settle.index(cleared) > guard, cleared
@@ -3413,8 +3474,8 @@ def test_every_renewal_is_the_one_in_flight_so_a_token_is_never_presented_twice(
 
 def test_a_held_reward_stays_held_through_a_sign_in_state_change():
     applied = _script_between("  function applySignIn() {", "  function startSignIn() {")
-    assert ('if (node.hasAttribute("data-held") || node.hasAttribute("data-demo-locked")) '
-            '{ return; }') in applied
+    assert ('if (node.hasAttribute("data-held") || node.hasAttribute("data-demo-locked") ||\n'
+            '          node.hasAttribute("data-nobox")) { return; }') in applied
     assert applied.index("data-held") < applied.index("node.disabled")
     swap = _script_between("  function swap(id, html) {", "  function release() {")
     assert swap.index("applySignIn();") < swap.index("holdReward();")
@@ -4639,9 +4700,9 @@ def test_the_lock_holds_the_level_exactly_not_as_shown():
 
 # --- A demo (demo mode §4.1-§4.3, §4.6; its plan's Task 9) ------------------------------------
 
-#: The demo service's `REFERENCE` alone, and a rig offering it beside a real animal.
-_REF_ONLY = ("REFERENCE",)
-_RIG_ANIMALS = ("A", "REFERENCE")
+#: The demo service's `testmonk` alone, and a rig offering it beside a real animal.
+_REF_ONLY = ("testmonk",)
+_RIG_ANIMALS = ("A", "testmonk")
 
 
 def _tag(frame_) -> str:
@@ -4765,19 +4826,19 @@ def test_the_key_list_names_each_input_b_and_the_limits():
 
 
 def test_the_dialog_on_a_demo_service_offers_reference_alone_with_now_filled():
-    """§4.1: a demo service's New session dialog offers `REFERENCE` alone, chosen -- whatever else
+    """§4.1: a demo service's New session dialog offers `testmonk` alone, chosen -- whatever else
     its frame lists -- says every session there is a demo, and its script fills *←cage at* with
     the clock's time and the id with `demo-YYYYMMDD-HHMMSS`, both editable, and sends `demo`
     (the browser's own test plays it)."""
-    parts = fragments(idle(demo=True, gaze=True, animals=("A", "REFERENCE")), view())
+    parts = fragments(idle(demo=True, gaze=True, animals=("A", "testmonk")), view())
 
-    assert parts["dn-subject"] == _picks(("REFERENCE", "REFERENCE"), attrs=" checked disabled")
+    assert parts["dn-subject"] == _picks(("testmonk", "testmonk"), attrs=" checked disabled")
     assert 'data-demo-service="1"' in parts["dn-demo"]
-    assert "every session here is a demo, for REFERENCE alone" in parts["dn-demo"]
+    assert "every session here is a demo, for testmonk alone" in parts["dn-demo"]
     assert 'id="dn-demo-box"' not in parts["dn-demo"]
     empty = fragments(idle(demo=True, animals=()), view())["dn-subject"]
-    assert empty == '<span class="nm">no REFERENCE folder under <span class="flag">--subjects</span></span>'
-    assert REFERENCE == service.REFERENCE
+    assert empty == '<span class="nm">no testmonk folder under <span class="flag">--subjects</span></span>'
+    assert TEST_MONKEY == service.TEST_MONKEY
     fill = _script_between("  function fillDemo() {", "  function unfillDemo() {")
     assert 'var left = two(now.getHours()) + ":" + two(now.getMinutes());' in fill
     assert ('var id = "demo-" + now.getFullYear() + two(now.getMonth() + 1) + two(now.getDate()) '
@@ -4785,8 +4846,8 @@ def test_the_dialog_on_a_demo_service_offers_reference_alone_with_now_filled():
     assert "two(now.getHours()) + two(now.getMinutes()) + two(now.getSeconds());" in fill
     opened = _script_between("  function openNew() {", "  function openSession() {")
     assert "if (demoService() || demoTicked()) { fillDemo(); }" in opened
-    assert "demo: demoService() || demoTicked()" in _script_between(
-        "  function openSession() {", "  function acceptedWarnings() {")
+    sent = _script_between("  function openSession() {", "  function acceptedWarnings() {")
+    assert "var demo = demoService() || demoTicked();" in sent and "demo: demo" in sent
     # The dialog holds the choice above its fields; a session's frame shows none.
     document = page(parts, stale_after_s=30.0, nonce="n", can_write=True)
     assert document.index('<div id="dn-demo">') < document.index('id="dn-subject"')
@@ -4795,7 +4856,7 @@ def test_the_dialog_on_a_demo_service_offers_reference_alone_with_now_filled():
 
 def test_a_flag_in_the_dialogs_notes_is_kept_on_one_line():
     """The rig readings review's fixes (the PI's "i hate unpolished elements"): a line breaks after
-    a hyphen, so the dialog's note read "no REFERENCE folder under --" over "subjects". Each flag in
+    a hyphen, so the dialog's note read "no testmonk folder under --" over "subjects". Each flag in
     the dialog's notes is held in a span that never wraps (`_flagged`, the browser test measures
     it), and the rest of the note is escaped as every text."""
     from wl_xcon.web import _CSS, _flagged
@@ -4810,30 +4871,30 @@ def test_a_flag_in_the_dialogs_notes_is_kept_on_one_line():
 def test_the_rig_pages_demo_box_is_grayed_without_reference_or_gaze_saying_why():
     """§4.1 and the PI's folder answer (2026-11-14): a rig service's dialog has a **demo** box,
     offered only where its idle frame says `gaze` (a gaze endpoint and a `--demo-root`) and offers
-    `REFERENCE`; grayed otherwise, saying why where it is grayed and in its title: no REFERENCE,
-    no gaze, or both. Ticked, the script locks the subject to `REFERENCE` (read from the box) and
+    `testmonk`; grayed otherwise, saying why where it is grayed and in its title: no testmonk,
+    no gaze, or both. Ticked, the script locks the subject to `testmonk` (read from the box) and
     fills the departure and id as a demo service does. A viewer who cannot write sees it grayed as
     every control, and the https page's waits for the sign-in."""
     def box(frame_, view_=None):
         return fragments(frame_, view_ or view())["dn-demo"]
 
     offered = box(idle(gaze=True, animals=_RIG_ANIMALS))
-    assert re.search(r'<input type="checkbox" id="dn-demo-box" data-reference="REFERENCE">',
+    assert re.search(r'<input type="checkbox" id="dn-demo-box" data-test-monkey="testmonk">',
                      offered)
     assert "demo-why" not in offered
     cases = {
         (False, _RIG_ANIMALS): NO_GAZE,
-        (True, ("A",)): NO_REFERENCE,
-        (False, ("A",)): f"{NO_GAZE}; {NO_REFERENCE}",
+        (True, ("A",)): NO_TEST_MONKEY,
+        (False, ("A",)): f"{NO_GAZE}; {NO_TEST_MONKEY}",
     }
     for (gaze, animals), why in cases.items():
         grayed = box(idle(gaze=gaze, animals=animals))
-        assert re.search(r'id="dn-demo-box" data-reference="REFERENCE" disabled title="'
+        assert re.search(r'id="dn-demo-box" data-test-monkey="testmonk" disabled title="'
                          + re.escape(html.escape(why, quote=True)) + '">', grayed), why
         kept = html.escape(why).replace("--subjects", '<span class="flag">--subjects</span>').replace(
             "--demo-root", '<span class="flag">--demo-root</span>')
         assert f'<span class="sub" id="dn-demo-why">{kept}</span>' in grayed, why
-    assert NO_REFERENCE == "no REFERENCE folder under --subjects"
+    assert NO_TEST_MONKEY == "no testmonk folder under --subjects"
     assert NO_GAZE == "this rig names no gaze endpoint or no --demo-root"
     lan = box(idle(gaze=True, animals=_RIG_ANIMALS), view(can_write=False))
     assert re.search(r'id="dn-demo-box"[^>]* disabled title="[^"]+">', lan)
@@ -4841,16 +4902,16 @@ def test_the_rig_pages_demo_box_is_grayed_without_reference_or_gaze_saying_why()
     assert re.search(r'id="dn-demo-box"[^>]* disabled data-signin title=', https)
     # The rig's dialog keeps its animals, none chosen, the demo box beside them.
     rigs = fragments(idle(gaze=True, animals=_RIG_ANIMALS), view())["dn-subject"]
-    assert rigs == _picks(("A", "a"), ("REFERENCE", "REFERENCE")) and "checked" not in rigs
+    assert rigs == _picks(("A", "a"), ("testmonk", "testmonk")) and "checked" not in rigs
     changed = _script_between('    else if (e.target.id === "dn-demo-box") {',
                               '    else if (e.target.id === "task-sel") {')
     assert "if (demoBoxed) { fillDemo(); } else { unfillDemo(); }" in changed
     assert "lockSubject(demoBoxed);" in changed
     lock = _script_between("  function lockSubject(locked) {", "  function restoreDemoBox() {")
-    assert 'chooseAnimal(box.getAttribute("data-reference"), false);' in lock
+    assert 'chooseAnimal(box.getAttribute("data-test-monkey"), false);' in lock
     assert "radio.disabled = true;" in lock and 'radio.setAttribute("data-demo-locked", "1");' in lock
     # Unlocked, only the radios the lock disabled are the person's again: a demo service's
-    # `REFERENCE` is served disabled and stays so.
+    # `testmonk` is served disabled and stays so.
     assert 'if (!radio.hasAttribute("data-demo-locked")) { return; }' in lock
 
 
@@ -4859,7 +4920,7 @@ def test_a_stranded_demo_in_the_demo_folder_holds_up_only_demos_and_new_session_
     page says so in a banner of its own, offers *end session…* and no resume, keeps *new session*
     live beside it, and grays the demo box saying why. A stranded session under `--root`, a demo
     service's own demo among them, still holds up every open, as before."""
-    demo = Stranded("demo-20261114-101200", "REFERENCE", 1_700_000_000.0, False,
+    demo = Stranded("demo-20261114-101200", "testmonk", 1_700_000_000.0, False,
                     "a demo is never resumed, only ended: record its return with End session",
                     demo_folder=True)
     parts = fragments(idle(gaze=True, animals=_RIG_ANIMALS, stranded=(demo,)), view())
@@ -4890,7 +4951,7 @@ def test_a_stranded_demo_in_the_demo_folder_holds_up_only_demos_and_new_session_
 
 #: An open as the New session dialog sends it, from the box's page.
 _OPEN = {
-    "kind": "open", "by": "jake", "session_id": "demo-20261114-120000", "animal": "REFERENCE",
+    "kind": "open", "by": "jake", "session_id": "demo-20261114-120000", "animal": "testmonk",
     "deployment": "rig_fixed", "view": "direct", "session_kind": "training",
     "departure": "12:00", "delivered_today": None, "answer": None, "amend_to": None,
     "amend_reason": "", "accepted": [],
@@ -6610,3 +6671,191 @@ def test_a_groups_rest_line_names_its_shares_and_sums_them_as_the_draw_reads_the
     assert unescape(web._rest(over).split(">", 1)[1].rsplit("<", 1)[0]) == web._rest_said(110)
     assert web._rest([ParamRow("catch_hold", "s", 0.0, 5.0, 1.5, False)]) == ""
     assert web._rest([]) == ""
+
+
+# --- the kiosk's page (the kiosk plan's Task 18) ---------------------------------------------------
+
+
+def _kiosk_frame(tmp_path, *, busy: bool = False, **over):
+    """A real kiosk service's published frame (the kiosk plan's Task 18), ab01 at the kiosk; when
+    `busy`, its identity taking staff word with enrollment on, ab01's lane running and a proposal
+    for cd02 waiting, so every control the page has is drawn."""
+    import _cage
+    from test_kiosk_open import _block, _kiosk_open, _service
+    from test_service import _step
+
+    cage = _cage.Cage(tmp_path, [_cage.Animal("ab01", accuracy=1.0, rt_s=0.3),
+                                 _cage.Animal("cd02", accuracy=1.0, rt_s=0.3)],
+                      [_cage.arrive(5.0, "ab01")],
+                      staff=[_cage.enrolling(1.0)] if busy else ())
+    service = _service(cage)
+    if busy:
+        service.identity = cage.asserted
+    _step(service, _kiosk_open(kiosk=_block(**over)))
+    if busy:
+        _step(service, link.EditAssignment(animal="cd02", fields={"values": {"fix_hold": 0.4}},
+                                           by=_cage.STAFF))
+    for second in (5.0, 6.0) if busy else (5.0,):
+        cage.clock.advance(max(0.0, second - cage.clock()))
+        sent = _step(service)
+    return sent
+
+
+def test_the_page_a_frame_is_shown_on_is_the_kiosks_while_one_is_open(tmp_path):
+    """`/` serves the console, the kiosk's open form on a service that can open one with none open,
+    and the kiosk's page while one is open; a frame from a run is the console's."""
+    sent = _kiosk_frame(tmp_path)
+    assert web.page_kind(sent) == "kiosk"
+    assert web.page_kind(idle()) == "console"
+    assert web.page_kind(replace(idle(), kiosk_host=True)) == "kiosk-open"
+    assert web.page_kind(frame()) == "console"
+    parts = web.kiosk_fragments(sent, view())
+    assert set(parts) == set(web.KIOSK_FRAGMENT_IDS)
+    assert set(web.kiosk_fragments(replace(idle(), kiosk_host=True), view())) == set(
+        web.KIOSK_OPEN_FRAGMENT_IDS)
+
+
+def test_a_kiosk_held_after_a_restart_is_bordered_as_a_fault(tmp_path):
+    """**The Task 18 review, M6**: a kiosk held after a restart has stopped trials no less than a
+    fault's pause: the page's state says faulted, which draws its red border; a running one does
+    not."""
+    sent = _kiosk_frame(tmp_path)
+    assert 'data-faulted="0"' in web._kiosk_state(sent)
+    held = replace(sent, kiosk_frame=replace(sent.kiosk_frame, held="its record could not be read"))
+    assert 'data-faulted="1"' in web._kiosk_state(held)
+    # And from the first paint (the Task 18 re-review's minor 4).
+    def body(frame):
+        page = web.kiosk_page(web.kiosk_fragments(frame, view()), frame, view(), nonce="n",
+                              stale_after_s=5.0)
+        return page.split("<body", 1)[1].split(">", 1)[0]
+
+    assert 'class="kiosk faulted"' in body(held) and 'class="kiosk"' in body(sent)
+
+
+def test_a_refusal_on_the_kiosk_page_names_its_command_in_words():
+    """**The Task 18 re-review's minor 2**: "refused · assignment edit", never its code name."""
+    refused = link.Refused(name="edit_assignment", by=None, why="cd02's assignment is not changed: why")
+    said = web._kiosk_said(replace(idle(), refusals=(refused,)), ("cd02",))
+    assert "refused · assignment edit" in said and "edit_assignment" not in said
+
+
+def test_a_sentence_from_the_service_is_written_as_prose_for_staff():
+    """**The Task 18 review, I4**: a real dash for an ASCII one, no exception's class name, a capital
+    first -- but an animal's ID, small by rule, kept as it is."""
+    assert web._prose("the pump faulted -- OSError: [Errno 5] gone") == "The pump faulted — [Errno 5] gone"
+    assert web._prose("refused (IdentityAbsent: no stream)") == "Refused (no stream)"
+    assert web._prose("note: Box Op said so") == "Note: Box Op said so"
+    assert web._prose("ab01's lane stopped", ("ab01",)) == "ab01's lane stopped"
+    assert web._prose("run wlx taskd --display, then--go") == "Run wlx taskd --display, then—go"
+    assert web._prose("refused: Refused: a stage") == "Refused: a stage"
+    assert web._prose("zmq.error.ZMQError: gone") == "Gone"
+    assert web._prose("touch_task.py passes its checks") == "touch_task.py passes its checks"
+    assert web._prose("ab01's lane stopped") == "Ab01's lane stopped"
+    assert web._duration(2) == "2 s" and web._duration(428) == "7 min 08 s"
+    assert web._duration(3780) == "1 h 03 min"
+
+
+def test_every_exception_class_wl_xcon_defines_is_one_a_sentence_for_staff_never_names():
+    """**The Task 18 re-review, R2**: `web._prose` strips a class name it knows by name, since `wlx
+    serve` does not import every module that raises one; every class wl-xcon defines is known."""
+    import importlib
+    import pkgutil
+
+    import wl_xcon
+
+    for found in pkgutil.iter_modules(wl_xcon.__path__):
+        try:
+            importlib.import_module(f"wl_xcon.{found.name}")
+        except Exception:  # noqa: BLE001 -- a module needing hardware or a missing extra
+            continue
+
+    def every(cls):
+        for sub in cls.__subclasses__():
+            yield sub
+            yield from every(sub)
+
+    defined = {cls.__name__ for cls in every(BaseException) if cls.__module__.startswith("wl_xcon")}
+    assert len(defined) > 30
+    assert defined - web._EXCEPTION_NAMES == set()
+    for name in sorted(defined):
+        assert web._prose(f"it stopped ({name}: the reason)") == "It stopped (the reason)", name
+
+
+def test_a_camera_frame_is_shown_as_a_png_of_its_own_size():
+    """The camera's frame, an 8-bit binary PGM, is made a PNG of its width and height whose rows
+    are its bytes; a PNG or a JPEG is shown as it is; anything else, or a PGM shorter than its
+    header says, is no image."""
+    import base64
+    import struct
+    import zlib
+
+    from wl_xcon.identity import SYNTHETIC_FRAME
+
+    def decoded(shown: str) -> tuple[tuple[int, int], bytes]:
+        assert shown.startswith("data:image/png;base64,")
+        png = base64.b64decode(shown.split(",", 1)[1])
+        assert png[:8] == b"\x89PNG\r\n\x1a\n"
+        length = struct.unpack(">I", png[33:37])[0]
+        return struct.unpack(">II", png[16:24]), zlib.decompress(png[41:41 + length])
+
+    size, rows = decoded(web.image_source(SYNTHETIC_FRAME))
+    assert size == (16, 16) and rows == (b"\x00" + bytes([128]) * 16) * 16
+    pgm = b"P5\n# a comment\n3 2\n255\n" + bytes([0, 50, 100, 150, 200, 250])
+    assert decoded(web.image_source(pgm)) == ((3, 2), b"\x00\x00\x32\x64\x00\x96\xc8\xfa")
+    assert web.image_source(b"\xff\xd8\xff\xe0jpeg").startswith("data:image/jpeg;base64,")
+    assert web.image_source(b"GIF89a") is None
+    assert web.image_source(b"P5\n4 4\n255\n" + b"\x00" * 15) is None
+    assert web.image_source(None) is None
+
+
+def test_the_kiosk_page_declares_utf8_first_and_is_served_dark(tmp_path):
+    """Safari (the PI's browser): `<meta charset="utf-8">` is the head's first element; the page is
+    served dark and the kept theme is applied before paint, by the head's script."""
+    sent = _kiosk_frame(tmp_path)
+    body = web.kiosk_page(web.kiosk_fragments(sent, view()), sent, view(), nonce="n0nce",
+                          stale_after_s=30.0)
+    assert re.search(r"<head>\s*<meta charset=\"utf-8\">", body)
+    assert '<html lang="en" data-theme="dark">' in body
+    head = body.split("</head>")[0]
+    assert head.index('<meta charset="utf-8">') < head.index(web.THEME_HEAD) < head.index("<style>")
+    assert web.THEME_SWITCH in body
+
+
+def test_the_kiosk_pages_dark_surfaces_are_the_labs_exactly():
+    """The lab's dark surfaces (BRAND.md §2): #030711 ground and panels, #0B111D raised, #0F1725
+    selected, #131F32 hairlines, teal #12A5A1; none of the console's old dark blues, no retired
+    navy, no opacity or tint over the navy; and the console's own OS-following dark block is not
+    in the kiosk page's CSS, which follows its switch."""
+    css = web.LAB_DARK_CSS + web._KIOSK_CSS
+    for hex_ in ("#030711", "#0B111D", "#0F1725", "#131F32", "#12A5A1"):
+        assert hex_ in web.LAB_DARK_CSS, hex_
+    assert "--bg: #030711; --surface: #030711; --surface-2: #0B111D" in web.LAB_DARK_CSS
+    for gone in ("#112037", "#152743", "#050C19", "#0D1B33", "navy", "rgba(", "opacity: 0"):
+        assert gone.lower() not in css.lower(), gone
+    assert "prefers-color-scheme" not in web._CSS_LIGHT
+    assert re.search(r"\.topbar\.paused \{\s*background: #B3261E;", web._KIOSK_CSS)
+    assert re.search(r"\.topbar \.resume b \{[^}]*font-size: 24px", web._KIOSK_CSS)
+
+
+def test_a_pump_retry_wait_above_15_minutes_is_warned_in_the_kiosks_settings(tmp_path):
+    """The PI, 2026-12-10, "Warn above 15 min": the kiosk's settings say so beside a wait above
+    900 s, and not beside 900 s itself."""
+    sent = _kiosk_frame(tmp_path / "long", pump_retry_s=960.0)
+    assert "above 15 min" in web.kiosk_fragments(sent, view())["k-now"]
+    sent = _kiosk_frame(tmp_path / "short", pump_retry_s=900.0)
+    assert "above 15 min" not in web.kiosk_fragments(sent, view())["k-now"]
+
+
+def test_a_page_off_the_box_greys_every_kiosk_control(tmp_path):
+    """Off the box's own page (`View.can_write` false), every button and field the kiosk page draws
+    is disabled but the theme switch and the close button, which send nothing."""
+    sent = _kiosk_frame(tmp_path, busy=True)
+    body = "".join(web.kiosk_fragments(sent, view()).values())
+    for drawn in ('data-act="pause"', 'data-act="stop"', 'data-k="enroll"', 'data-k="assert"',
+                  'data-k="approve"', 'data-k="edit"', "data-ack=", 'data-k="reward"'):
+        assert drawn in body, drawn
+    body = "".join(web.kiosk_fragments(sent, replace(view(), can_write=False)).values())
+    controls = re.findall(r"<(?:button|input|select)\b[^>]*>", body)
+    live = [c for c in controls if not re.search(r"\sdisabled[\s>]", c)
+            and 'id="mode"' not in c and 'id="close"' not in c and 'class="tabradio"' not in c]
+    assert live == []

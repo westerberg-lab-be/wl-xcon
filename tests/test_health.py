@@ -9,6 +9,7 @@ is not a `/health`.
 
 from __future__ import annotations
 
+import hashlib
 import itertools
 import json
 import math
@@ -16,13 +17,18 @@ import os
 import re
 import shutil
 import time
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 import pytest
 
+import _cage
+import _sync
 from _frames import ENDPOINT, frame, idle
+from wl_xcon.levels import task_name
 from wl_xcon.link import Stranded
 from wl_xcon.health import (
     HEALTH_SCHEMA,
@@ -65,7 +71,7 @@ LIMIT = (
 )
 
 #: A demo left without its return in a rig's demo folder (`--demo-root`; demo mode's XC-504).
-DEMO = Stranded("demo-20261114-101010", "REFERENCE", 1_699_990_000.0, demo_folder=True)
+DEMO = Stranded("demo-20261114-101010", "testmonk", 1_699_990_000.0, demo_folder=True)
 
 #: `(frame, seconds since it arrived)` for every row of spec §3's verdict table, and
 #: the absences and markup a reading must survive.
@@ -808,7 +814,7 @@ def test_a_rigs_stranded_demo_is_said_as_a_demos_and_degrades_nothing():
         "idle · no session open · a demo's return is not recorded"
     )
     assert rows(alone)["stranded"]["value"] == (
-        "demo-20261114-101010 · REFERENCE · demo · return not recorded"
+        "demo-20261114-101010 · testmonk · demo · return not recorded"
     )
     beside, _ = CASES["stranded demo beside an animal"]
     assert rows(beside)["state"]["value"] == (
@@ -816,7 +822,7 @@ def test_a_rigs_stranded_demo_is_said_as_a_demos_and_degrades_nothing():
     )
     assert rows(beside)["stranded"]["value"] == (
         "2027-01-13_01 · b · return not recorded · "
-        "demo-20261114-101010 · REFERENCE · demo · return not recorded"
+        "demo-20261114-101010 · testmonk · demo · return not recorded"
     )
     refused = rows(alone, REFUSED)
     assert verdict(alone, frame_age_s=1.0, stale_after_s=30.0, rejected=REFUSED) == "degraded"
@@ -917,14 +923,14 @@ def test_no_frame_an_idle_frame_and_a_closed_session_publish_no_session():
 
 def test_a_demo_publishes_none_of_the_five_keys():
     """XC-435's rule: "neither reading names a demo session"; the frame says `demo`."""
-    out = Stranded("demo-20270114-0900", "REFERENCE", LEFT)
+    out = Stranded("demo-20270114-0900", "testmonk", LEFT)
     for found in (
         frame(demo=True, left_cage_at=LEFT, returned_at=None),
         idle(demo=True, stranded=(out,)),
     ):
         assert not set(CONTRACT) & set(_keys(_body(found))), found
     # The same entry, the service not a demo's: published, so the demo is what kept it out.
-    assert _keys(_body(idle(stranded=(out,))))["subject"] == "reference"
+    assert _keys(_body(idle(stranded=(out,))))["subject"] == "testmonk"
 
 
 @pytest.mark.parametrize(
@@ -1024,9 +1030,10 @@ def test_the_stranded_line_names_the_animal_by_its_id_and_marks_a_demo():
     reading names each animal by its ID (`animals.animal_id`), as `subject` does beside it, never
     its folder's spelling (`Ziggy`), and **says "demo" for every demo**: one stranded under a rig's
     `--root` (`Stranded.demo`) as one in its demo folder (`demo_folder`), once for one that is
-    both. **A demo keeps its folder's spelling, `REFERENCE`**: the test monkey is no animal of
-    wl.works' and has no ID (the PI's approval of the rig readings merge, 2026-11-29). The ordinary
-    case is unchanged: an animal whose folder is its ID, and a record that cannot be read."""
+    both. **A demo is named by its ID too**, the test monkey's, `testmonk` (XC-639: every name
+    leaving the rig is an animal ID; a demo kept `REFERENCE`, its folder's spelling, which gave
+    none). The ordinary case is unchanged: an animal whose folder is its ID, and a record that
+    cannot be read."""
 
     def line(*found):
         return _keys(_body(idle(stranded=found)))["stranded"]
@@ -1035,13 +1042,15 @@ def test_the_stranded_line_names_the_animal_by_its_id_and_marks_a_demo():
         "2027-01-14_01 · ziggy · return not recorded")
     assert line(Stranded("2027-01-14_01", "Ziggy", LEFT))[len("2027-01-14_01 · "):].startswith(
         _keys(_body(idle(stranded=(Stranded("2027-01-14_01", "Ziggy", LEFT),))))["subject"])
-    assert line(Stranded("demo-20270114-0900", "REFERENCE", LEFT, demo=True)) == (
-        "demo-20270114-0900 · REFERENCE · demo · return not recorded")
-    assert line(Stranded("demo-20270114-0900", "REFERENCE", LEFT, demo=True,
+    assert line(Stranded("demo-20270114-0900", "testmonk", LEFT, demo=True)) == (
+        "demo-20270114-0900 · testmonk · demo · return not recorded")
+    assert line(Stranded("demo-20270114-0900", "testmonk", LEFT, demo=True,
                          demo_folder=True)) == (
-        "demo-20270114-0900 · REFERENCE · demo · return not recorded")
-    assert line(Stranded("demo-20270114-0800", "REFERENCE", LEFT, demo_folder=True)) == (
-        "demo-20270114-0800 · REFERENCE · demo · return not recorded")
+        "demo-20270114-0900 · testmonk · demo · return not recorded")
+    assert line(Stranded("demo-20270114-0800", "testmonk", LEFT, demo_folder=True)) == (
+        "demo-20270114-0800 · testmonk · demo · return not recorded")
+    assert line(Stranded("demo-20270114-0700", "TestMonk", LEFT, demo=True)) == (
+        "demo-20270114-0700 · testmonk · demo · return not recorded")
     assert line(Stranded("2027-01-14_02", "nala", LEFT)) == (
         "2027-01-14_02 · nala · return not recorded")
     assert line(Stranded("2027-01-14_03", "", None)) == (
@@ -1072,7 +1081,7 @@ def test_a_stranded_entry_that_cannot_be_published_is_passed_over():
         Stranded("2027-01-14_03", "Nala", float("-inf")),
         Stranded("2027-01-14_04", "Nala", -1e20),
         Stranded("2027-01-14_06", "", 1_799_000_000.0),
-        Stranded("demo-20270114-0800", "REFERENCE", 1_799_000_000.0, demo_folder=True),
+        Stranded("demo-20270114-0800", "testmonk", 1_799_000_000.0, demo_folder=True),
         Stranded("2027-01-14_07", "Nala", 1_799_000_000.0, demo=True),
     )
     for one in unpublishable:
@@ -1104,12 +1113,12 @@ def test_a_stranded_animal_after_a_restart_reaches_health_through_the_service(tm
     zone("Europe/Brussels")
     subjects, tasks, root = tmp_path / "subjects", tmp_path / "tasks", tmp_path / "sessions"
     bounds = Path("tasks/eight_hour_bounds.py").read_text()
-    for animal in ("REFERENCE", "Ziggy"):
+    for animal in ("testmonk", "Ziggy"):
         (subjects / animal).mkdir(parents=True)
         (subjects / animal / "bounds.py").write_text(
-            bounds.replace('subject="REFERENCE"', f'subject="{animal}"')
+            bounds.replace('subject="testmonk"', f'subject="{animal}"')
         )
-    shutil.copy("tasks/reference_subject.py", subjects / "REFERENCE" / "settings.py")
+    shutil.copy("tasks/reference_subject.py", subjects / "testmonk" / "settings.py")
     tasks.mkdir()
     shutil.copy("tasks/fixation_detection.py", tasks / "fixation_detection.py")
     directory = root / "2027-01-14_01" / "xcon"
@@ -1121,6 +1130,7 @@ def test_a_stranded_animal_after_a_restart_reaches_health_through_the_service(tm
         allocation=_load_allocation(Path("tasks/allocation.py")),
         allocation_path="tasks/allocation.py", root=root, link=Simulated(),
         seed=lambda: 7, wall_clock=lambda: LEFT + 3600.0,
+        sync_box=_sync.box(root),
     )
     service.step()
     published = decode(encode(service.link.published[-1]))
@@ -1219,3 +1229,1471 @@ def test_a_refused_older_frame_publishes_no_contract_reading():
         assert not set(CONTRACT) & set(values), found
         if HealthResponse is not None:
             HealthResponse.model_validate_json(json.dumps(body))
+
+
+# --- a kiosk host (the kiosk plan's Task 19) ----------------------------------------------------
+#
+# The field draft, `.superpowers/sdd/2026-12-06-kiosk-several-animals/task-19-field-draft.md`, which
+# wl.works accepted as a whole on 2026-12-11. Every test below runs the path: a real kiosk on the
+# simulated cage (`tests/_cage.py`) through the real `Service`, each frame it publishes read back off
+# the wire into `wlx serve`'s hub, and `/health` and `/sessions` asked over a real loopback socket
+# of `serve.make_handler`, given the kiosk's root as `--kiosk-root` gives it.
+
+#: The rig's `/health` bodies at `main`'s a5f1b819, which has no kiosk: each `CASES` entry, written
+#: from that commit's code at the merge of 2026-12-12 (the first were the branch's base's, 42d6b718;
+#: only the stranded demo's eight differ, by `main`'s `testmonk`); read and refused, with and without streams, hashed (sha256 of `json.dumps(body).encode()`, the
+#: bytes `serve._send_json` sends) in the lab's zone.
+RIG_HEALTH_AT_BASE = Path(__file__).parent / "fixtures" / "rig_health_a5f1b819.json"
+#: One dose's volume, as the listing and the readings give it: to 0.001 mL.
+ML = round(_cage.ML_PER_DOSE, 3)
+ML_ROUNDED = f"{ML:.3f}"
+
+
+#: `_host`'s root when none is given: the kiosk's own, as `--kiosk-root` should give it.
+_KIOSK_ROOT = object()
+
+
+@contextmanager
+def _host(service, root=_KIOSK_ROOT, steady=None):
+    """`wlx serve` over `service`'s kiosk host: its hub, fed by `_publish`, and its listing over the
+    kiosk's root, on a real loopback socket; or over `root`, or with no listing for `None` (no
+    `--kiosk-root`); its steady clock `steady` (`test_serve._Clock`), else one held at 0."""
+    from test_serve import _hub, _served
+
+    from wl_xcon.listing import Listing
+
+    hub = _hub(steady)
+    root = service.kiosk.root if root is _KIOSK_ROOT else root
+    with _served(hub, listing=None if root is None else Listing(root)) as port:
+        yield SimpleNamespace(port=port, hub=hub)
+
+
+def _publish(host, service, *commands):
+    """One housekeeping pass of `service`, its frame read back off the wire into the hub."""
+    from test_service import _step
+
+    from wl_xcon.link import decode, encode
+
+    published = _step(service, *commands)
+    host.hub.offer(decode(encode(published)))
+    return published
+
+
+def _ask(host, path: str, token: str | None = None) -> tuple[int, dict]:
+    """`GET path` with wl-works' bearer token, and the JSON it answered."""
+    from test_serve import TOKEN, _request
+
+    status, _, raw = _request(host.port, "GET", path,
+                              {"Authorization": f"Bearer {token or TOKEN}"})
+    return status, json.loads(raw)
+
+
+def _health(host) -> dict:
+    status, body = _ask(host, "/health")
+    assert status == 200, body
+    if HealthResponse is not None:
+        HealthResponse.model_validate_json(json.dumps(body))
+    (featured,) = [reading["key"] for reading in body["readings"] if reading["featured"]]
+    body["featured"] = featured
+    return body
+
+
+def _sessions(host, query: str = "") -> dict:
+    status, body = _ask(host, "/sessions" + (f"?{query}" if query else ""))
+    assert status == 200, body
+    return body
+
+
+def _entry(host, session: str) -> dict:
+    (found,) = [entry for entry in _sessions(host)["sessions"] if entry["session"] == session]
+    return found
+
+
+def _subject(entry: dict, animal: str, day: str) -> dict:
+    (found,) = [subject for subject in entry["subjects"]
+                if (subject["subject"], subject["lab_day"]) == (animal, day)]
+    return found
+
+
+def _water_kiosk(tmp_path, drinks, at="2027-01-14T21:00:00"):
+    from test_kiosk_water import _kiosk
+
+    return _kiosk(tmp_path, drinks, at=at)
+
+
+def test_health_lists_each_animal_per_lab_day(tmp_path, zone):
+    """ab01 and cd02 work at the kiosk on the 14th: `/health` names the session, the machine, the
+    cage and the group, and each animal-day not yet closed, with its water for display. Past
+    midnight ab01 works again: the 14th is closed -- passed, and every dose charged on it answered
+    -- so only ab01's 15th is listed, with water of its own."""
+    from test_kiosk_doses import _boundary, _earn, _lanes
+    from test_kiosk_water import _to
+
+    zone("UTC")  # The host's own zone: a kiosk's instants are the lab's, whatever it is.
+    cage, service = _water_kiosk(tmp_path, {1: "ab01", 2: "cd02", 3: "ab01"},
+                                 at="2027-01-14T23:58:00")
+    _lanes(service, cage, "ab01", "cd02")
+    _earn(service, "ab01")
+    _earn(service, "cd02")
+    _boundary(service)
+    with _host(service) as host:
+        _publish(host, service)
+        first = _health(host)
+        _to(cage, "2027-01-15T00:00:30")
+        _earn(service, "ab01")
+        _boundary(service)
+        _publish(host, service)
+        second = _health(host)
+
+    values = _keys(first)
+    assert first["verdict"] == "ok" and first["featured"] == "state"
+    assert (values["session"], values["kind"], values["cage"], values["group"]) == (
+        service.kiosk.session_id, "kiosk", "c01", "g01")
+    assert values["subjects"] == "ab01 2027-01-14 · cd02 2027-01-14"
+    assert values["water:ab01:2027-01-14"] == (
+        f"seen drinking {ML_ROUNDED} mL · credited to earner 0.000 mL · earned {ML_ROUNDED} mL · "
+        f"0 rewards pending · day open")
+    assert values["state"] == "running · 2 lanes open"
+    assert {"session_kind", "task", "out_since"}.isdisjoint(values)
+    values = _keys(second)
+    assert values["subjects"] == "ab01 2027-01-15"
+    assert "water:ab01:2027-01-15" in values and "water:ab01:2027-01-14" not in values
+    assert "water:cd02:2027-01-14" not in values
+
+
+
+def _faulting(tmp_path, source: str):
+    """ab01's lane on a kiosk whose `source` faults from 8 s to 9 s (`test_kiosk_faults`)."""
+    from test_kiosk_binding import _kiosk, _lanes
+
+    from test_kiosk_faults import _cage_with
+
+    cage = _cage_with(tmp_path, source)
+    service = _kiosk(cage)
+    _lanes(service, cage, "ab01")
+    return cage, service
+
+
+def _passes(host, service, cage, until: float) -> None:
+    """The service's passes until the cage's clock reaches `until`, none of them asked about, and
+    one more: a pass publishes the kiosk as its previous boundary left it."""
+    while cage.clock() < until:
+        _publish(host, service)
+    _publish(host, service)
+
+
+def test_health_is_down_with_the_reason_while_paused(tmp_path, zone):
+    """The camera stops at 8 s and the kiosk pauses: `/health` is `down`, featuring `state`, which
+    is the pause's own sentence, and says since when, in the lab's zone. The camera back at 9 s,
+    the kiosk resumes by itself, and the answer after is `ok` -- the pause was answered while open,
+    so it is not held a second time."""
+    from test_kiosk_faults import AT, FOR
+
+    zone("UTC")
+    cage, service = _faulting(tmp_path, "camera")
+    with _host(service) as host:
+        _passes(host, service, cage, AT + 0.5)
+        assert service.kiosk.paused_for is not None
+        paused = service.kiosk.frame()
+        during = _health(host)
+        _passes(host, service, cage, AT + FOR + 0.5)
+        assert service.kiosk.paused_for is None
+        after = _health(host)
+
+    values = _keys(during)
+    assert during["verdict"] == "down" and during["featured"] == "state"
+    assert values["state"] == plain_text(paused.paused_for)
+    assert values["state"].startswith("The camera stopped at ")
+    assert values["paused_since"] == iso_local(paused.paused_since, BRUSSELS)
+    assert "resumes_at" not in values
+    assert after["verdict"] == "ok" and after["featured"] == "state"
+    assert "paused_since" not in _keys(after)
+
+
+def test_a_pump_retry_wait_says_when_trials_resume(tmp_path, zone):
+    """A pump that cannot say it is clear pauses the kiosk for the console's retry wait: `/health`
+    is `down` and says when trials resume, in the lab's zone (the field draft §1.2, `resumes_at`)."""
+    from test_kiosk_faults import _dead_pump, _until_paused
+
+    zone("UTC")
+    cage, service, _ = _dead_pump(tmp_path)
+    with _host(service) as host:
+        _until_paused(service, cage, 60.0)
+        paused = _publish(host, service).kiosk_frame
+        body = _health(host)
+
+    values = _keys(body)
+    assert body["verdict"] == "down" and paused.resume_at is not None
+    assert values["resumes_at"] == iso_local(paused.resume_at, BRUSSELS)
+
+
+def test_a_pause_opened_and_cleared_between_two_answers_is_down_once(tmp_path, zone):
+    """The camera stops at 8 s and is back at 9 s, and wl.works asks before and after, never during:
+    the answer after is `down` -- what stopped and that the kiosk resumed -- and only that one; the
+    next is `ok` (the field draft §1.3, row 4; wl.works' answer 4, 2026-12-11)."""
+    from test_kiosk_faults import AT, FOR
+
+    zone("UTC")
+    cage, service = _faulting(tmp_path, "camera")
+    with _host(service) as host:
+        _passes(host, service, cage, AT - 1.0)
+        before = _health(host)
+        _passes(host, service, cage, AT + FOR + 0.5)
+        assert service.kiosk.paused_for is None
+        once = _health(host)
+        again = _health(host)
+        _publish(host, service)
+        later = _health(host)
+
+    assert before["verdict"] == "ok"
+    assert once["verdict"] == "down" and once["featured"] == "state"
+    state = _keys(once)["state"]
+    assert state.startswith("The camera stopped at ") and "the kiosk resumed at " in state
+    assert "paused and resumed since the last answer" in state
+    assert again["verdict"] == later["verdict"] == "ok"
+
+
+def test_a_pause_before_a_sessions_first_answer_is_down_once(tmp_path, zone):
+    """The kiosk opens while `wlx serve` runs; the camera stops at 8 s and is back at 9 s before
+    wl.works has asked about this session at all: the first answer is `down` -- what stopped and
+    when the kiosk resumed -- and only that one (the field draft §1.3, row 4; the Task 19 review,
+    I2: the first answer compares with the session's first frame received, not with nothing)."""
+    from test_kiosk_faults import AT, FOR
+
+    zone("UTC")
+    cage, service = _faulting(tmp_path, "camera")
+    with _host(service) as host:
+        _passes(host, service, cage, AT + FOR + 0.5)
+        assert service.kiosk.paused_for is None and service.kiosk.frame().pauses == 1
+        first = _health(host)
+        again = _health(host)
+
+    (fault,) = [row for row in _log_rows(service, "fault") if row.get("pauses")]
+    (cleared,) = [row for row in _log_rows(service, "fault_cleared") if row.get("pauses")]
+    assert first["verdict"] == "down" and first["featured"] == "state"
+    assert _keys(first)["state"] == (
+        f"{plain_text(fault['why'])} · the kiosk resumed at {iso_local(cleared['at'], BRUSSELS)}"
+        f"; it paused and resumed since the last answer")
+    assert again["verdict"] == "ok"
+
+
+def test_the_pause_named_is_the_kiosks_never_an_animals_file_fault(tmp_path, zone):
+    """The camera pauses the kiosk and clears; then ab01's own file faults, which pauses nothing:
+    the one `down` answer still names the camera's pause, not the file (the Task 19 review, m6)."""
+    from test_kiosk_faults import AT, FOR
+
+    zone("UTC")
+    cage, service = _faulting(tmp_path, "camera")
+    with _host(service) as host:
+        _passes(host, service, cage, AT - 1.0)
+        assert _health(host)["verdict"] == "ok"
+        _passes(host, service, cage, AT + FOR + 0.5)
+        service.kiosk._lane_file_refused("ab01", "trials.jsonl", OSError(28, "No space left"))
+        _publish(host, service)  # its boundary writes the file's `fault` row,
+        published = _publish(host, service)  # and the next pass's frame lists it
+        assert [ev.kind for ev in published.kiosk_frame.recent][:2] == ["fault", "cleared"]
+        once = _health(host)
+
+    state = _keys(once)["state"]
+    assert once["verdict"] == "down" and state.startswith("The camera stopped at "), state
+    assert "trials.jsonl" not in state.partition(" · the kiosk resumed")[0]
+
+
+def test_an_answer_that_could_not_be_sent_spends_no_down(tmp_path, zone, monkeypatch):
+    """The answer that owes row 4's `down` cannot be sent (the connection broke as it was
+    written): the next answer is `down` in its place, and the one after `ok` (the Task 19 review,
+    m3: the count is kept once the answer is sent)."""
+    import test_serve
+
+    from test_kiosk_faults import AT, FOR
+
+    made = test_serve.make_handler
+    broken = []
+
+    def breaking(*args, **kwargs):
+        handler = made(*args, **kwargs)
+
+        class Breaking(handler):
+            def _send_json(self, status, payload):
+                if self.path == "/health" and not broken:
+                    broken.append(payload["verdict"])
+                    raise BrokenPipeError(32, "Broken pipe")
+                super()._send_json(status, payload)
+
+        return Breaking
+
+    monkeypatch.setattr(test_serve, "make_handler", breaking)
+    zone("UTC")
+    cage, service = _faulting(tmp_path, "camera")
+    with _host(service) as host:
+        _passes(host, service, cage, AT + FOR + 0.5)
+        with pytest.raises(Exception):
+            _ask(host, "/health")
+        sent = _health(host)
+        after = _health(host)
+
+    assert broken == ["down"]
+    assert sent["verdict"] == "down" and after["verdict"] == "ok"
+
+
+@pytest.mark.parametrize("given", ["none", "elsewhere"])
+def test_a_kiosk_whose_water_cannot_be_read_is_down_saying_why(tmp_path, zone, given):
+    """`wlx serve` started without `--kiosk-root`, or given a folder that holds no log of the open
+    session: wl.works would be told no animal's water while ab01 drinks. `/health` is `down`, its
+    `state` saying which, and no `subjects` is sent -- never a quiet `ok` (the Task 19 review,
+    I3)."""
+    from test_kiosk_doses import _boundary, _earn, _lanes
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {1: "ab01"})
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _boundary(service)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    with _host(service, root=None if given == "none" else elsewhere) as host:
+        _publish(host, service)
+        body = _health(host)
+        status, _ = _ask(host, "/sessions")
+
+    values = _keys(body)
+    session = service.kiosk.session_id
+    assert body["verdict"] == "down" and body["featured"] == "state"
+    assert values["session"] == session and values["kind"] == "kiosk"
+    assert "subjects" not in values and not any(key.startswith("water:") for key in values)
+    assert values["water"] == values["state"]
+    if given == "none":
+        assert status == 404
+        assert values["state"] == (
+            f"the kiosk's water is not read: this console was started without --kiosk-root, so "
+            f"wl.works is told no animal's water from kiosk session {session}")
+    else:
+        assert status == 200
+        assert values["state"] == (
+            f"the kiosk's water is not read: this console's --kiosk-root {elsewhere} holds no log "
+            f"of kiosk session {session}, so wl.works is told no animal's water from it")
+
+
+def test_a_reward_the_console_set_is_counted_in_whole_doses_across_a_restart(tmp_path, zone):
+    """Staff raise ab01's reward to 2 doses on the kiosk page (a `SetParameter` inside a `ToLane`,
+    whose value arrives a float), ab01 earns it, `wlx taskd` restarts, and ab01 earns again under
+    the value read back from its record: the listing counts 2 doses each, 4 in all, in every figure
+    -- earned, received and the day's commanded -- and the session log writes them whole (the Task
+    19 review, I1)."""
+    from test_kiosk_doses import _boundary, _earn, _lanes
+    from test_kiosk_restart import _restarted
+    from test_kiosk_water import _log
+    from test_service import BY
+
+    from wl_xcon import link
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {1: "ab01", 2: "ab01"})
+    session = service.kiosk.session_id
+    _lanes(service, cage, "ab01")
+    with _host(service) as host:
+        _publish(host, service, link.ToLane(
+            animal="ab01", command=link.SetParameter("reward_correct", 2.0, BY)))
+        _earn(service, "ab01")
+        _boundary(service)
+        again, _ = _restarted(cage)
+        _publish(host, again)
+        (rebuilt,) = _lanes(again, cage, "ab01")
+        assert rebuilt.session.spec.bounds.value("reward_correct") == 2.0
+        _earn(again, "ab01")
+        _boundary(again)
+        entry = _entry(host, session)
+
+    charged = _log(again, "charged")
+    assert [row["doses"] for row in charged] == [2, 2]
+    assert all(type(row["doses"]) is int for row in charged)
+    ab01 = _subject(entry, "ab01", "2027-01-14")
+    assert ab01["earned"] == {"ml": round(4 * _cage.ML_PER_DOSE, 3), "doses": 4}
+    assert ab01["received"]["seen_drinking"]["doses"] == 4
+    assert entry["days"][0]["commanded_doses"] == 4
+
+
+def test_the_listing_counts_a_dose_count_written_as_a_whole_float(tmp_path):
+    """A log written before the Task 19 review's I1 holds a console-set reward's count as `2.0`:
+    the listing counts it as 2, and a count that is not whole as 0, as any unreadable count."""
+    from wl_xcon.listing import Listing
+
+    folder = tmp_path / "2027-01-14_01" / "kiosk"
+    folder.mkdir(parents=True)
+    rows = [{"kind": "opened", "at": LEFT, "cage": "c01", "group": "g01"}]
+    for dose, doses in ((1, 2.0), (2, 1.5), (3, True)):
+        rows.append({"kind": "charged", "at": LEFT + dose, "dose": dose, "earned_by": "ab01",
+                     "doses": doses, "ml": 0.1, "lab_day": "2027-01-14"})
+    (folder / "session.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows))
+
+    (entry,) = Listing(tmp_path).page()["sessions"]
+
+    assert entry["days"][0]["commanded_doses"] == 2
+    assert entry["subjects"][0]["earned"]["doses"] == 2
+
+
+def test_a_restart_is_reported_until_acknowledged(tmp_path, zone):
+    """A kiosk resumed after a crash is `degraded`, `restarted_at` featured with the `restarted`
+    row's instant in the lab's zone (wl.works' answer 3, 2026-12-11: no alert), until a person
+    acknowledges it from the console: a `restart_acknowledged` row naming who and the restart it
+    covers, and `ok` after. One acknowledged, another is refused: none waits."""
+    from test_kiosk_doses import _boundary, _earn, _lanes
+    from test_kiosk_restart import _restarted
+    from test_kiosk_water import _log
+    from test_service import BY, _refused
+
+    from wl_xcon import link
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {1: "ab01"})
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _boundary(service)
+    again, _ = _restarted(cage)
+    with _host(again) as host:
+        _publish(host, again)
+        restarted = _health(host)
+        _publish(host, again, link.AcknowledgeRestart(by=BY))
+        acknowledged = _health(host)
+        refused = _publish(host, again, link.AcknowledgeRestart(by=BY))
+
+    (row,) = _log(again, "restarted")
+    values = _keys(restarted)
+    assert restarted["verdict"] == "degraded" and restarted["featured"] == "restarted_at"
+    assert values["restarted_at"] == iso_local(row["at"], BRUSSELS)
+    assert values["state"].startswith("running · ")
+    assert values["state"].endswith(" · restarted, not yet acknowledged at the console")
+    (ack,) = _log(again, "restart_acknowledged")
+    assert (ack["by"], ack["restarted_at"]) == ({"kind": "box", "name": "jake"}, row["at"])
+    assert acknowledged["verdict"] == "ok" and acknowledged["featured"] == "state"
+    assert "restarted_at" not in _keys(acknowledged)
+    assert any("no restart waiting to be acknowledged" in why for why in _refused(refused))
+    assert len(_log(again, "restart_acknowledged")) == 1
+
+
+def test_a_held_restart_is_down_until_its_end(tmp_path, zone):
+    """A kiosk the box will not let resume is held: `down`, featuring `state`, which says why,
+    `restarted_at` beside it (the field draft §1.3, row 2) -- acknowledged or not."""
+    from test_kiosk_doses import _opened
+    from test_kiosk_open import FIRST
+    from test_kiosk_restart import _restarted
+    from test_service import BY
+
+    from wl_xcon import link
+
+    zone("UTC")
+    cage, _ = _opened(tmp_path, script=[_cage.arrive(1.0, "ab01")])
+    cage.box.close(FIRST)
+    cage.box.open("another")
+    again, _ = _restarted(cage)
+    with _host(again) as host:
+        _publish(host, again)
+        held = _health(host)
+        _publish(host, again, link.AcknowledgeRestart(by=BY))
+        acknowledged = _health(host)
+
+    for body in (held, acknowledged):
+        assert body["verdict"] == "down" and body["featured"] == "state"
+        assert "held after a restart, not resumed" in _keys(body)["state"]
+        assert "holds session" in _keys(body)["state"]
+    assert "restarted_at" in _keys(held) and "restarted_at" not in _keys(acknowledged)
+
+
+def test_the_listing_has_one_entry_per_session_animal_and_day(tmp_path, zone):
+    """Two kiosk sessions, the first across midnight: `GET /sessions` lists one entry per session,
+    each with one `subjects` entry per (animal, lab day) and one `days` entry per lab day, in
+    wl-xpreproc's `{"cursor", "sessions"}` paging -- ordered by change, the cursor the page's
+    latest, an entry listed again when a figure in it changes and not otherwise, `limit` paging."""
+    from test_kiosk_doses import _boundary, _earn, _lanes
+    from test_kiosk_open import _kiosk_open
+    from test_kiosk_water import _to
+    from test_service import _end
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {1: "ab01", 2: "cd02", 3: "ab01"},
+                                 at="2027-01-14T23:58:00")
+    first = service.kiosk.session_id
+    _lanes(service, cage, "ab01", "cd02")
+    _earn(service, "ab01")
+    _earn(service, "cd02")
+    _boundary(service)
+    with _host(service) as host:
+        listed = _sessions(host)
+        quiet = _sessions(host, f"since={listed['cursor']}")
+        _to(cage, "2027-01-15T00:00:30")
+        _earn(service, "ab01")
+        _boundary(service)
+        _publish(host, service, _end(returned=None))
+        assert service.kiosk is None
+        _to(cage, "2027-01-15T09:00:00")
+        _publish(host, service, _kiosk_open())
+        second = service.kiosk.session_id
+        _lanes(service, cage, "cd02")
+        _earn(service, "cd02")
+        _boundary(service)
+        both = _sessions(host, f"since={listed['cursor']}")
+        page = _sessions(host, f"since={listed['cursor']}&limit=1")
+        rest = _sessions(host, f"since={page['cursor']}&limit=1")
+        caught_up = _sessions(host, f"since={rest['cursor']}")
+
+    (entry,) = listed["sessions"]
+    assert entry["session"] == first and entry["kind"] == "kiosk"
+    assert (entry["cage"], entry["group"], entry["end"]) == ("c01", "g01", None)
+    assert entry["start"] == "2027-01-14T23:58:00+01:00"
+    assert [(s["subject"], s["lab_day"]) for s in entry["subjects"]] == [
+        ("ab01", "2027-01-14"), ("cd02", "2027-01-14")]
+    assert [day["lab_day"] for day in entry["days"]] == ["2027-01-14"]
+    assert listed["cursor"] == entry["change_seq"]
+    assert quiet == {"cursor": listed["cursor"], "sessions": []}
+    assert [found["session"] for found in both["sessions"]] == [first, second]
+    seqs = [found["change_seq"] for found in both["sessions"]]
+    assert listed["cursor"] < seqs[0] < seqs[1] == both["cursor"]
+    ended = both["sessions"][0]
+    assert ended["end"] is not None
+    assert [(s["subject"], s["lab_day"]) for s in ended["subjects"]] == [
+        ("ab01", "2027-01-14"), ("cd02", "2027-01-14"), ("ab01", "2027-01-15")]
+    assert [day["lab_day"] for day in ended["days"]] == ["2027-01-14", "2027-01-15"]
+    (opened,) = [found for found in both["sessions"] if found["session"] == second]
+    assert [(s["subject"], s["lab_day"]) for s in opened["subjects"]] == [("cd02", "2027-01-15")]
+    assert [found["session"] for found in page["sessions"]] == [first]
+    assert [found["session"] for found in rest["sessions"]] == [second]
+    assert caught_up == {"cursor": rest["cursor"], "sessions": []}
+
+
+def test_received_water_carries_its_basis(tmp_path, zone):
+    """ab01 earns three doses: cd02 is seen drinking the first, nobody the second, credited to ab01,
+    its earner; staff assert ab01 for the third, seen drinking it. Each animal-day's `received`
+    holds each mark apart, with its doses and its as-of, the staff-asserted part inside the total,
+    and who asserted it in the record's form, a member's display name left out; `earned` is ab01's
+    whoever drank it. `/health`'s water readings say the same."""
+    from test_kiosk_doses import STAFF, _boundary, _earn, _lanes
+
+    from wl_xcon.actor import Member
+
+    zone("UTC")
+    member = Member(name="Jake Westerberg", account="acct-1", issuer="https://wl.works/api/auth",
+                    token_id="jti-1")
+    cage, service = _water_kiosk(tmp_path, {1: "cd02", 2: None, 3: "cd02"})
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _earn(service, "ab01")
+    _boundary(service)
+    cage.asserted.enroll(True, STAFF)
+    cage.asserted.assert_("ab01", member)
+    _earn(service, "ab01", "staff_asserted", member)
+    cage.asserted.end(member)
+    _boundary(service)
+    with _host(service) as host:
+        _publish(host, service)
+        entry = _entry(host, service.kiosk.session_id)
+        values = _keys(_health(host))
+
+    day = "2027-01-14"
+    attributed = {row["dose"]: row for row in _log_rows(service, "attributed")}
+    ab01, cd02 = _subject(entry, "ab01", day), _subject(entry, "cd02", day)
+    assert ab01["received"] == {
+        "seen_drinking": {"ml": ML, "doses": 1, "staff_asserted_ml": ML,
+                          "as_of": iso_local(attributed[3]["at"], BRUSSELS)},
+        "credited_to_earner": {"ml": ML, "doses": 1, "staff_asserted_ml": 0.0,
+                               "as_of": iso_local(attributed[2]["at"], BRUSSELS)},
+    }
+    assert ab01["asserted_by"] == [{"kind": "member", "account": "acct-1",
+                                    "issuer": "https://wl.works/api/auth", "token_id": "jti-1"}]
+    assert "Jake Westerberg" not in json.dumps(entry)
+    assert ab01["earned"] == {"ml": round(3 * _cage.ML_PER_DOSE, 3), "doses": 3}
+    assert cd02["received"]["seen_drinking"] == {
+        "ml": ML, "doses": 1, "staff_asserted_ml": 0.0,
+        "as_of": iso_local(attributed[1]["at"], BRUSSELS)}
+    assert cd02["received"]["credited_to_earner"] == {
+        "ml": 0.0, "doses": 0, "staff_asserted_ml": 0.0, "as_of": None}
+    assert cd02["earned"] == {"ml": 0.0, "doses": 0} and cd02["asserted_by"] == []
+    assert values[f"water:ab01:{day}"].startswith(
+        f"seen drinking {ML_ROUNDED} mL · credited to earner {ML_ROUNDED} mL · ")
+    assert values[f"water:cd02:{day}"].startswith(f"seen drinking {ML_ROUNDED} mL · ")
+
+
+def _log_rows(service, kind: str) -> list[dict]:
+    from test_kiosk_water import _log
+
+    return _log(service, kind)
+
+
+def test_a_rig_health_reading_is_unchanged(zone):
+    """**A rig's `/health` is unchanged, byte for byte** (the field draft §1.5): every `CASES` entry,
+    read and refused, with and without streams, sends the bytes `main`'s own code sends, at `a5f1b819`, before the kiosk reaches it.
+    **But for one value, the paradigms build's** (its design §5.9; told to wl.works): the task
+    reading names the run's task by its declared name, its file's stem for one declaring none as
+    here, where it named the file's path. Put back, every byte is `a5f1b819`'s."""
+    zone("Europe/Brussels")
+    expected = json.loads(RIG_HEALTH_AT_BASE.read_text())
+    found = {}
+    for case in sorted(CASES):
+        held, age = CASES[case]
+        for rejected in (None, "a frame of schema 4, which this console cannot read"):
+            for streams in (None, (2, 8)):
+                said = response(held, frame_age_s=age, stale_after_s=30.0, rejected=rejected,
+                                endpoint=ENDPOINT, streams=streams)
+                for reading in said["readings"]:
+                    if reading["key"] == "task" and held.task is not None:
+                        assert reading["value"] == plain_text(task_name(held.task))
+                        reading["value"] = plain_text(held.task)
+                body = json.dumps(said).encode()
+                key = (f"{case} | {'refused' if rejected else 'read'} | "
+                       f"{'streams' if streams else 'no streams'}")
+                found[key] = hashlib.sha256(body).hexdigest()
+
+    assert found == expected
+
+
+# --- what the listing counts: rows on disk (the field draft §3) -----------------------------------
+
+
+def _received_of(entry: dict) -> dict:
+    return {(s["subject"], s["lab_day"], mark): figure["ml"]
+            for s in entry["subjects"] for mark, figure in s["received"].items()}
+
+
+def test_a_received_total_never_falls_and_a_charge_lost_in_a_crash_was_never_listed(tmp_path,
+                                                                                     zone):
+    """ab01 earns dose 1, written and seen drunk. Then the session log refuses every row: staff press
+    a manual reward, dose 2, charged and given, its rows kept in memory for the next boundary, and
+    the process dies before it writes them. The listing never showed dose 2 -- nothing in memory is
+    counted -- so after the restart every total is at least what wl.works was shown (the ledger,
+    line 57), and ab01's water is dose 1's alone."""
+    from test_kiosk_doses import _boundary, _earn, _lanes
+    from test_kiosk_restart import _restarted
+    from test_service import BY
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {1: "ab01", 2: "ab01"})
+    session = service.kiosk.session_id
+    _lanes(service, cage, "ab01")
+    shown = []
+    with _host(service) as host:
+        _earn(service, "ab01")
+        shown.append(_entry(host, session))
+        _boundary(service)
+        shown.append(_entry(host, session))
+
+        def refused(kind, at, **fields):
+            raise OSError(28, "No space left on device")
+
+        service.kiosk.log.row = refused
+        assert service.kiosk.manual_reward(BY) > 0.0
+        assert service.kiosk.ledger.pending() == (2,)
+        shown.append(_entry(host, session))
+        again, _ = _restarted(cage)
+        _publish(host, again)
+        shown.append(_entry(host, session))
+
+    day = "2027-01-14"
+    for before, after in zip(shown, shown[1:]):
+        for key, ml in _received_of(before).items():
+            assert _received_of(after)[key] >= ml, (key, before, after)
+    assert _subject(shown[0], "ab01", day)["received"]["seen_drinking"]["ml"] == 0.0
+    assert _subject(shown[0], "ab01", day)["pending_rewards"] == 1
+    for entry in shown[1:]:
+        ab01 = _subject(entry, "ab01", day)
+        assert ab01["received"]["seen_drinking"] == {
+            "ml": ML, "doses": 1, "staff_asserted_ml": 0.0,
+            "as_of": ab01["received"]["seen_drinking"]["as_of"]}
+        assert ab01["earned"] == {"ml": ML, "doses": 1}
+        assert entry["days"][0]["commanded_doses"] == 1
+
+
+def test_a_day_closes_only_once_a_reward_charged_before_midnight_is_answered(tmp_path, zone):
+    """Identity stops answering at 23:59:58 on the 14th, and staff press a manual reward at 23:59:59,
+    which cd02 drinks: charged on the 14th, nobody yet said to have drunk it. Past midnight the 15th
+    has begun and the 14th is not closed -- one reward pending (the ledger, line 72). Identity back,
+    the dose is cd02's and the 14th is closed; a press on the 15th lists the session again, and the
+    14th's entries never change."""
+    from test_kiosk_doses import _lanes
+    from test_kiosk_open import _block, _kiosk_open, _service
+    from test_kiosk_water import _brussels, _to
+    from test_service import BY, _step
+
+    from wl_xcon import link
+
+    zone("UTC")
+    cage = _cage.Cage(tmp_path, [_cage.Animal("ab01"), _cage.Animal("cd02")], [],
+                      {1: "cd02", 2: "cd02"}, identity_off=[_cage.off(8.0, 10.0)],
+                      wall_start=_brussels("2027-01-14T23:59:50"))
+    service = _service(cage)
+    service.identity = cage.asserted
+    _step(service, _kiosk_open(kiosk=_block(enrolled=("ab01", "cd02"))))
+    _lanes(service, cage, "ab01", "cd02")  # Open, for a press's cap; nobody at the screen.
+    session = service.kiosk.session_id
+    fourteenth = "2027-01-14"
+    with _host(service) as host:
+        _to(cage, "2027-01-14T23:59:59")
+        _publish(host, service, link.ManualReward(by=BY))
+        _to(cage, "2027-01-15T00:00:03")
+        _publish(host, service)
+        assert service.kiosk.ledger.pending() == (1,)
+        pending = _entry(host, session)
+        _to(cage, "2027-01-15T00:00:09")
+        _publish(host, service)
+        _publish(host, service)
+        assert service.kiosk.ledger.pending() == ()
+        closed = _entry(host, session)
+        _publish(host, service, link.ManualReward(by=BY))
+        _publish(host, service)
+        later = _entry(host, session)
+
+    (day,) = [d for d in pending["days"] if d["lab_day"] == fourteenth]
+    assert (day["day_closed"], day["pending_rewards"], day["commanded_doses"]) == (False, 1, 3)
+    assert [d["lab_day"] for d in pending["days"]] == [fourteenth, "2027-01-15"]
+    (day,) = [d for d in closed["days"] if d["lab_day"] == fourteenth]
+    assert (day["day_closed"], day["pending_rewards"]) == (True, 0)
+    cd02 = _subject(closed, "cd02", fourteenth)
+    assert cd02["day_closed"] is True and cd02["received"]["seen_drinking"]["doses"] == 3
+    assert _subject(later, "cd02", fourteenth) == cd02
+    assert [d for d in later["days"] if d["lab_day"] == fourteenth] == [day]
+    assert _subject(later, "cd02", "2027-01-15")["received"]["seen_drinking"]["doses"] == 3
+    assert later["change_seq"] > closed["change_seq"] > pending["change_seq"]
+
+
+def test_a_day_with_no_delivered_figure_lists_not_measured_and_no_fault(tmp_path, zone):
+    """No row carries the sync box's delivered line or the reservoir's readings: each day lists
+    them `null`, its verdict `null`, `not_measured` naming all three, and no fault sentence, and
+    `/health` is `ok` (the field draft §2.5) -- where `Kiosk.reconciliation`, given no delivered
+    figure, reports one."""
+    from test_kiosk_doses import _boundary, _earn, _lanes
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {1: "ab01"})
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _boundary(service)
+    with _host(service) as host:
+        _publish(host, service)
+        (day,) = _entry(host, service.kiosk.session_id)["days"]
+        body = _health(host)
+
+    assert service.kiosk.reconciliation("2027-01-14").fault is not None
+    assert {key: day[key] for key in ("delivered_ml", "reservoir_start_ml", "reservoir_end_ml",
+                                      "verdict", "delivered_note", "not_measured")} == {
+        "delivered_ml": None, "reservoir_start_ml": None, "reservoir_end_ml": None,
+        "verdict": None, "delivered_note": None,
+        "not_measured": ["delivered", "reservoir_start", "reservoir_end"]}
+    assert (day["commanded_ml"], day["commanded_doses"]) == (ML, 1)
+    assert body["verdict"] == "ok"
+    assert "delivered" not in json.dumps(body)
+
+
+def test_a_dose_the_pump_raised_on_is_in_neither_mark(tmp_path, zone):
+    """**A dose the pump raised on is not received water** (the PI, 2026-12-11, asked in the UI:
+    "Don't count it"). ab01's trial earns dose 1 and the pump raises; nobody is seen drinking it.
+    It is in neither mark of anyone's `received`, listed apart as ab01's `pump_raised`, and in its
+    `earned` and the day's `commanded`; the console's row for ab01 and the listing agree."""
+    from test_kiosk_doses import _boundary, _earn, _lanes
+    from test_kiosk_water import _jam
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {1: None})
+    _lanes(service, cage, "ab01")
+    _jam(cage)
+    _earn(service, "ab01")
+    _boundary(service)
+    with _host(service) as host:
+        row = {lane.animal: lane for lane in _publish(host, service).kiosk_frame.lanes}["ab01"]
+        entry = _entry(host, service.kiosk.session_id)
+        values = _keys(_health(host))
+
+    day = "2027-01-14"
+    ab01 = _subject(entry, "ab01", day)
+    assert ab01["received"]["seen_drinking"]["ml"] == ab01["received"]["credited_to_earner"]["ml"] == 0.0
+    assert ab01["pump_raised"] == {"ml": ML, "doses": 1}
+    assert ab01["earned"] == {"ml": ML, "doses": 1}
+    (listed_day,) = entry["days"]
+    assert (listed_day["commanded_ml"], listed_day["pump_raised_ml"]) == (ML, ML)
+    assert (row.received_seen_ml, row.received_credited_ml) == (0.0, 0.0)
+    assert round(row.pump_raised_ml, 3) == ab01["pump_raised"]["ml"]
+    assert round(row.earned_ml, 3) == ab01["earned"]["ml"]
+    assert f"pump raised {ML_ROUNDED} mL, not received" in values[f"water:ab01:{day}"]
+
+
+# --- what a kiosk host serves, and a rig does not ----------------------------------------------
+
+
+def test_a_rigs_sessions_is_404_and_a_kiosk_hosts_wants_the_token_and_a_good_query(tmp_path):
+    """A rig's console, given no `--kiosk-root`, answers `GET /sessions` `404`, as before (XC-394).
+    A kiosk host's wants `/health`'s token, and refuses with a `422` any query but `since` and
+    `limit`, each at most once, each a whole number (`limit` from 1)."""
+    from test_serve import TOKEN, _hub, _request, _served
+
+    from wl_xcon.listing import Listing
+
+    with _served(_hub()) as port:
+        status, _, _ = _request(port, "GET", "/sessions", {"Authorization": f"Bearer {TOKEN}"})
+        assert status == 404
+    with _served(_hub(), listing=Listing(tmp_path)) as port:
+        assert _request(port, "GET", "/sessions")[0] == 401
+        assert _request(port, "GET", "/sessions",
+                        {"Authorization": "Bearer not-the-token"})[0] == 401
+        for query in ("since=1&since=2", "limit=0", "since=-1", "since=1.5", "since=", "cursor=3",
+                      "since", "limit=x", "since=%31"):
+            status, _, raw = _request(port, "GET", f"/sessions?{query}",
+                                      {"Authorization": f"Bearer {TOKEN}"})
+            assert status == 422, query
+            assert json.loads(raw)["error"] == "unprocessable query"
+        status, _, raw = _request(port, "GET", "/sessions?since=0&limit=5",
+                                  {"Authorization": f"Bearer {TOKEN}"})
+        assert (status, json.loads(raw)) == (200, {"cursor": 0, "sessions": []})
+
+
+def test_a_demo_kiosk_session_is_never_listed(tmp_path):
+    """A session whose `opened` row says `demo` is the test monkeys', never listed."""
+    from wl_xcon.listing import Listing
+
+    for session, demo in (("2027-01-14_01", True), ("2027-01-14_02", False)):
+        folder = tmp_path / session / "kiosk"
+        folder.mkdir(parents=True)
+        (folder / "session.jsonl").write_text(json.dumps(
+            {"kind": "opened", "at": LEFT, "cage": "c01", "group": "g01", "demo": demo}) + "\n")
+
+    assert [found["session"] for found in Listing(tmp_path).page()["sessions"]] == [
+        "2027-01-14_02"]
+
+
+def test_a_serve_restarted_within_seconds_lists_a_session_that_changed_again(tmp_path):
+    """Probe (b) of the Task 19 review, m2: process A starts at second 1000 and lists ten sessions,
+    handing wl.works cursor 1010; the third session's End is written; process B starts at second
+    1003 and numbers the same sessions 1004 to 1013. wl.works' `since=1010` is not B's, so B lists
+    every session again, the ended one with its `end`, never skipping it."""
+    from wl_xcon.listing import Listing
+
+    for number in range(1, 11):
+        folder = tmp_path / f"2027-01-14_{number:02d}" / "kiosk"
+        folder.mkdir(parents=True)
+        (folder / "session.jsonl").write_text(json.dumps(
+            {"kind": "opened", "at": LEFT, "cage": "c01", "group": "g01"}) + "\n")
+    first = Listing(tmp_path, wall=lambda: 1_000.0).page()
+    assert first["cursor"] == 1_010 and len(first["sessions"]) == 10
+    log = tmp_path / "2027-01-14_03" / "kiosk" / "session.jsonl"
+    with log.open("a") as written:
+        written.write(json.dumps({"kind": "closed", "at": LEFT + 60.0}) + "\n")
+
+    later = Listing(tmp_path, wall=lambda: 1_003.0).page(since=first["cursor"])
+
+    ended = [entry for entry in later["sessions"] if entry["session"] == "2027-01-14_03"]
+    assert len(later["sessions"]) == 10 and ended and ended[0]["end"] is not None
+    assert later["cursor"] > first["cursor"]
+    assert min(entry["change_seq"] for entry in later["sessions"]) > first["cursor"]
+
+
+def test_an_entry_is_made_again_when_only_a_lanes_trial_starts_change(tmp_path):
+    """A trial that writes nothing to the session log still moves its animal's last activity: the
+    entry is made again from the lane's `trial_starts.jsonl` -- never served from the one made
+    before -- and listed again (the field draft §2.1; the Task 19 review's m3 keeps an unchanged
+    entry, never a changed one)."""
+    from wl_xcon import record
+    from wl_xcon.listing import Listing
+    from wl_xcon.welfare import lab_day
+
+    session = tmp_path / "2027-01-14_01"
+    (session / "kiosk").mkdir(parents=True)
+    (session / "kiosk" / "session.jsonl").write_text("".join(json.dumps(row) + "\n" for row in (
+        {"kind": "opened", "at": LEFT, "cage": "c01", "group": "g01"},
+        {"kind": "lane_opened", "at": LEFT, "animal": "ab01"})))
+    starts = session / "ab01" / record.XCON_DIRNAME / record.TRIAL_STARTS
+    starts.parent.mkdir(parents=True)
+    day = lab_day(LEFT)
+    starts.write_text(json.dumps({"at": LEFT + 10.0, "lab_day": day}) + "\n")
+    listing = Listing(tmp_path)
+    before = listing.entry("2027-01-14_01")
+    with starts.open("a") as written:
+        written.write(json.dumps({"at": LEFT + 70.0, "lab_day": day}) + "\n")
+
+    after = listing.entry("2027-01-14_01")
+
+    assert before["subjects"][0]["last_activity"] == iso_local(LEFT + 10.0, BRUSSELS)
+    assert after["subjects"][0]["last_activity"] == iso_local(LEFT + 70.0, BRUSSELS)
+    assert after["change_seq"] > before["change_seq"]
+    assert listing.entry("2027-01-14_01") == after
+
+
+def test_a_cursor_from_another_process_lists_every_session_again(tmp_path):
+    """`wlx serve` restarted: a cursor below this process's counter lists every session, and one
+    above it -- a clock set back between the two -- lists every session again numbered past it, so
+    the cursor only increases (the field draft §2.1)."""
+    from wl_xcon.listing import Listing
+
+    folder = tmp_path / "2027-01-14_01" / "kiosk"
+    folder.mkdir(parents=True)
+    (folder / "session.jsonl").write_text(json.dumps(
+        {"kind": "opened", "at": LEFT, "cage": "c01", "group": "g01"}) + "\n")
+    listing = Listing(tmp_path, wall=lambda: 1_000.0)
+
+    first = listing.page()
+    later = listing.page(since=5_000)
+
+    assert first["cursor"] == 1_001 and len(first["sessions"]) == 1
+    assert later["cursor"] == 5_001 and [s["change_seq"] for s in later["sessions"]] == [5_001]
+    assert listing.page(since=later["cursor"]) == {"cursor": 5_001, "sessions": []}
+
+
+def test_a_kiosk_host_with_no_kiosk_open_is_idle_and_ok():
+    """A kiosk host with none open: `state` says so and the verdict is `ok`; no contract key."""
+    body = _body(idle(kiosk_host=True))
+    values = _keys(body)
+
+    assert body["verdict"] == "ok"
+    assert values["state"] == "idle · no kiosk session open"
+    assert set(values) <= {"state", "last_frame"}
+
+
+def test_the_listing_reads_the_kiosks_own_folder_and_log():
+    """`listing` names the kiosk's folder and log itself, so `wlx serve` imports no engine: the
+    names are the kiosk's."""
+    from wl_xcon import assignment, kiosk, listing
+
+    assert (listing.KIOSK_DIRNAME, listing.SESSION_LOG) == (assignment.KIOSK_DIRNAME,
+                                                             kiosk.SESSION_LOG)
+
+
+def test_a_row_half_written_or_taken_back_and_written_again_is_read_once(tmp_path):
+    """The listing reads a session log on from where it last read: a row with no line end yet is
+    not read until it has one, and a log that shrank -- a write taken back after a fault
+    (`codelog.append_lines`) -- is read again from its start, so each dose counts once."""
+    from wl_xcon.listing import Listing
+
+    log = tmp_path / "2027-01-14_01" / "kiosk" / "session.jsonl"
+    log.parent.mkdir(parents=True)
+    at = LEFT
+    opened = json.dumps({"kind": "opened", "at": at, "cage": "c01", "group": "g01"}) + "\n"
+    charged = json.dumps({"kind": "charged", "at": at + 1, "dose": 1, "earned_by": "ab01",
+                          "ml": 0.05, "doses": 1, "lab_day": "2027-01-14"}) + "\n"
+    attributed = json.dumps({"kind": "attributed", "at": at + 2, "dose": 1, "earned_by": "ab01",
+                             "received_by": "ab01", "basis": "seen_drinking",
+                             "identity_source": "camera", "asserted_by": None}) + "\n"
+    # A long row, half written when its write failed, and taken back.
+    torn = json.dumps({"kind": "seen", "at": at + 1.5, "animal": "ab01", "why": "x" * 400}) + "\n"
+    listing = Listing(tmp_path)
+
+    log.write_text(opened + charged + torn[:300])
+    half = listing.entry("2027-01-14_01")
+    log.write_text(opened + charged)
+    listing.entry("2027-01-14_01")
+    with log.open("a") as more:
+        more.write(attributed[:20])  # a row its writer has not finished
+    assert _subject(listing.entry("2027-01-14_01"), "ab01", "2027-01-14")["received"][
+        "seen_drinking"]["doses"] == 0
+    with log.open("a") as more:
+        more.write(attributed[20:])
+    whole = listing.entry("2027-01-14_01")
+    with log.open("a") as more:
+        more.write(charged)  # the same dose's row again: read once
+    again = listing.entry("2027-01-14_01")
+
+    assert _subject(half, "ab01", "2027-01-14")["received"]["seen_drinking"]["doses"] == 0
+    for entry in (whole, again):
+        ab01 = _subject(entry, "ab01", "2027-01-14")
+        assert ab01["received"]["seen_drinking"]["ml"] == 0.05
+        assert ab01["earned"] == {"ml": 0.05, "doses": 1}
+        assert entry["days"][0]["commanded_doses"] == 1
+
+
+def test_a_lane_a_fault_stopped_is_down_naming_the_animal(tmp_path, zone):
+    """ab01's run raises in its trial (here: the pump has no calibration): its lane is stopped with a
+    `lane_stopped` row saying a fault did it, and `/health` is `down`, naming ab01 as no longer able
+    to earn water (the field draft §1.3, row 6). A lane a person stops is not `down`."""
+    from test_kiosk_doses import _earn, _lanes
+    from test_kiosk_water import _log
+    from test_service import BY
+
+    from wl_xcon import kiosk, link
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {})
+    _lanes(service, cage, "ab01", "cd02")
+    calibration, service.kiosk.calibration = service.kiosk.calibration, None
+    with pytest.raises(kiosk.Uncalibrated):
+        _earn(service, "ab01")
+    service.kiosk.calibration = calibration
+    with _host(service) as host:
+        _publish(host, service, link.ToLane(animal="cd02", command=link.Stop(by=BY)))
+        _publish(host, service)
+        body = _health(host)
+
+    stopped = {row["animal"]: row for row in _log(service, "lane_stopped")}
+    assert stopped["ab01"]["fault"] is True and "fault" not in stopped["cd02"]
+    state = _keys(body)["state"]
+    assert body["verdict"] == "down" and body["featured"] == "state"
+    assert state.startswith("ab01 can no longer earn water at the kiosk: a fault stopped its lane")
+    assert "cd02" not in state
+
+
+def test_a_kiosks_verdict_takes_the_first_row_that_matches(tmp_path):
+    """The field draft §1.3's table on a real kiosk frame, each condition set on it in turn: quiet
+    past the stale wait, held, its log unwritable, its water unread -- `down`; a refused frame, an
+    animal's own file behind -- `degraded`; and the first row that matches wins."""
+    from dataclasses import replace
+
+    from test_kiosk_doses import _lanes
+    from test_service import _step
+
+    from wl_xcon.health import Kiosk
+    from wl_xcon.link import BehindRow
+    from wl_xcon.listing import Listing
+
+    cage, service = _water_kiosk(tmp_path, {})
+    _lanes(service, cage, "ab01")
+    frame_ = _step(service)
+    k = frame_.kiosk_frame
+    read = Kiosk(entry=Listing(service.kiosk.root).entry(k.session_id))
+    assert read.entry is not None
+
+    def answer(changed=None, age=1.0, rejected=None, seen=read):
+        held = frame_ if changed is None else replace(frame_, kiosk_frame=changed)
+        body = response(held, frame_age_s=age, stale_after_s=30.0, rejected=rejected,
+                        endpoint=ENDPOINT, kiosk=seen)
+        return body["verdict"], _keys(body)["state"]
+
+    behind = (BehindRow("ab01", "trials.jsonl", 2, "ab01's trials.jsonl is behind"),)
+    assert answer() == ("ok", "running · 1 lane open")
+    verdict_, state = answer(age=31.0)
+    assert verdict_ == "down" and state.startswith(f"kiosk session {k.session_id} has sent nothing")
+    assert answer(replace(k, held="the box holds session 2027-01-14_02")) == (
+        "down", "held after a restart, not resumed: the box holds session 2027-01-14_02")
+    assert answer(replace(k, log_refused="No space left on device (/x/session.jsonl)")) == (
+        "down", "trials stopped: the session log cannot be written: No space left on device "
+                "(/x/session.jsonl)")
+    assert answer(rejected="a frame of schema 4")[0] == "degraded"
+    assert answer(replace(k, behind=behind)) == (
+        "degraded", "running · 1 lane open · ab01's trials.jsonl is behind")
+    # First match wins: held over paused, paused over a refused frame.
+    both = replace(k, held="the box holds another", paused_for="The camera stopped at 12:00:00.")
+    assert answer(both)[1].startswith("held after a restart")
+    assert answer(replace(k, paused_for="The camera stopped at 12:00:00."),
+                  rejected="refused")[0] == "down"
+    # Its water unread (the Task 19 review, I3): `down` over every `degraded` row, under the
+    # draft's six.
+    unread = answer(seen=Kiosk(entry=None, root="/x"), rejected="refused")
+    assert unread == ("down", f"the kiosk's water is not read: this console's --kiosk-root /x "
+                              f"holds no log of kiosk session {k.session_id}, so wl.works is told "
+                              f"no animal's water from it")
+    assert answer(replace(k, log_refused="full"), seen=Kiosk(entry=None))[1].startswith(
+        "trials stopped")
+
+
+def test_a_kiosk_whose_log_cannot_be_written_is_down_until_it_can(tmp_path, zone):
+    """The session log refuses a write -- here a manual press's rows, the press given all the same
+    and its rows kept: `/health` is `down`, saying trials stopped because the log cannot be written,
+    with the path (the field draft §1.3, row 5). Writable again, the next write clears it."""
+    from test_kiosk_doses import _boundary, _lanes
+    from test_service import BY
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {1: "ab01"})
+    _lanes(service, cage, "ab01")
+    path = service.kiosk.log.path
+    with _host(service) as host:
+        path.chmod(0o444)
+        try:
+            assert service.kiosk.manual_reward(BY) > 0.0
+            _publish(host, service)
+            refused = _health(host)
+        finally:
+            path.chmod(0o644)
+        _boundary(service)
+        _publish(host, service)
+        written = _health(host)
+
+    state = _keys(refused)["state"]
+    assert refused["verdict"] == "down" and refused["featured"] == "state"
+    assert state.startswith("trials stopped: the session log cannot be written: ")
+    assert plain_text(str(path)) in state
+    assert written["verdict"] == "ok"
+
+
+# --- a kiosk open on disk that no frame names (XC-679), and a page that cannot be built (I3) -----
+#
+# The Task 20 review, 2026-12-11.
+
+
+def test_a_kiosk_open_on_disk_with_no_frame_is_down_after_the_stale_wait(tmp_path, zone):
+    """`wlx taskd` dies with a kiosk session open, and `wlx serve` starts again: no frame arrives,
+    and `--kiosk-root` holds the session open on disk. Within the stale wait, counted from serve's
+    start, `/health` is not `down` (row 1's grace: the Task 20 re-review, R1); once the wait has
+    passed with no frame, it is, featuring `state`, which names the session and how long, and no
+    contract key (XC-679). The session ended, a serve with no frame past the wait reads as it
+    always has: `ok`, waiting for the session's telemetry."""
+    from test_serve import _Clock
+    from test_service import _end, _step
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {})
+    session = service.kiosk.session_id
+    clock = _Clock(1000.0)
+    with _host(service, steady=clock) as host:
+        clock.t += 29.0
+        early = _health(host)
+        clock.t += 1.0
+        dark = _health(host)
+    root = service.kiosk.root
+    _step(service, _end(returned=None))
+    assert service.kiosk is None
+    clock = _Clock(1000.0)
+    with _host(service, root, steady=clock) as host:
+        clock.t += 60.0
+        ended = _health(host)
+
+    assert early["verdict"] == "ok" and early["featured"] == "state"
+    assert _keys(early)["state"].startswith("waiting for the session's telemetry · ")
+    values = _keys(dark)
+    assert dark["verdict"] == "down" and dark["featured"] == "state"
+    assert values["state"] == (
+        f"kiosk session {session} is open on this host, and no frame from wlx taskd has named it "
+        f"for 30 s: no animal can be said to be getting water from it")
+    assert set(values) == {"state", "last_frame", "streams"}
+    assert ended["verdict"] == "ok" and ended["featured"] == "state"
+    assert _keys(ended)["state"].startswith("waiting for the session's telemetry · ")
+
+
+def test_a_serve_restarted_beside_a_healthy_kiosk_is_never_down(tmp_path, zone):
+    """A kiosk runs, and `wlx serve` restarts: asked before `wlx taskd`'s next pass, at any time
+    within the stale wait, `/health` is never `down`; that pass names the kiosk, and it is `ok`
+    (the Task 20 re-review, R1)."""
+    from test_serve import _Clock
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {})
+    with _host(service) as host:
+        _publish(host, service)
+        assert _health(host)["verdict"] == "ok"
+    clock = _Clock(1000.0)
+    answers = []
+    with _host(service, steady=clock) as host:
+        for _ in range(3):
+            answers.append(_health(host))
+            clock.t += 9.5
+        _publish(host, service)
+        clock.t += 25.0
+        answers.append(_health(host))
+
+    assert [body["verdict"] for body in answers] == ["ok"] * 4
+    assert _keys(answers[-1])["state"].startswith("running · ")
+
+
+def test_a_kiosk_opened_between_two_frames_has_the_stale_wait_from_the_first_answer(tmp_path,
+                                                                                      zone):
+    """`wlx serve` holds a frame naming no kiosk, long after its start, when a kiosk's `opened` row
+    reaches the disk before the pass that names it: the wait counts from the first answer that saw
+    it unnamed, not from serve's start, so that answer is not `down`; a wait later with no frame
+    naming it, it is (the Task 20 re-review, R1). A frame naming it ends the count, so one naming
+    it no longer starts the wait afresh."""
+    from dataclasses import replace
+
+    from test_serve import _Clock
+    from test_service import _step
+
+    from wl_xcon.link import decode, encode
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {})
+    named = _step(service)
+    unnamed = replace(named, kiosk=None, kiosk_frame=None)
+    clock = _Clock(1000.0)
+    with _host(service, steady=clock) as host:
+        clock.t += 3600.0
+        host.hub.offer(decode(encode(unnamed)))
+        first = _health(host)
+        clock.t += 29.0
+        within = _health(host)
+        clock.t += 1.0
+        after = _health(host)
+        host.hub.offer(decode(encode(named)))
+        resumed = _health(host)
+        clock.t += 10.0
+        host.hub.offer(decode(encode(unnamed)))
+        afresh = _health(host)
+
+    assert first["verdict"] == within["verdict"] == "ok"
+    assert after["verdict"] == "down"
+    assert resumed["verdict"] == afresh["verdict"] == "ok"
+    assert "no frame from wlx taskd has named it for 30 s" in _keys(after)["state"]
+
+
+def test_a_frame_naming_the_kiosk_ends_the_count_with_no_answer_between(tmp_path, zone):
+    """An answer saw the session unnamed; then frames name it, with `/health` not asked; then one
+    names none. The next answer is not `down`, though the first unnamed one is a wait ago: the
+    frame itself ended the count (the Task 20 re-review 2, S1). A demo kiosk's frame names no
+    kiosk of animals, so it ends nothing."""
+    from dataclasses import replace
+
+    from test_serve import _Clock
+    from test_service import _step
+
+    from wl_xcon.link import decode, encode
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {})
+    named = _step(service)
+    unnamed = replace(named, kiosk=None, kiosk_frame=None)
+    verdicts = {}
+    for what, between in (("named", named), ("demo", replace(named, demo=True))):
+        clock = _Clock(1000.0)
+        with _host(service, steady=clock) as host:
+            host.hub.offer(decode(encode(unnamed)))
+            assert _health(host)["verdict"] == "ok"
+            clock.t += 59.0
+            host.hub.offer(decode(encode(between)))
+            clock.t += 1.0
+            host.hub.offer(decode(encode(unnamed)))
+            verdicts[what] = _health(host)["verdict"]
+
+    assert verdicts == {"named": "ok", "demo": "down"}
+
+
+def test_who_is_at_the_kiosk_and_the_files_behind_are_read_after_the_page_broke(tmp_path, zone,
+                                                                                monkeypatch):
+    """ab01 is at the kiosk, and the disk refuses its `trials.jsonl`, when the page last builds; then
+    the page breaks, cd02 takes ab01's place, and the disk takes the file again: `/health` names
+    cd02 at the kiosk and no longer says ab01's file is behind -- both read from the kiosk now (the
+    Task 20 re-review, n2)."""
+    from test_kiosk_lane_record import _disk
+    from test_kiosk_page import _opened
+
+    from wl_xcon import record
+
+    zone("UTC")
+    cage, service = _opened(tmp_path, [_cage.arrive(1.0, "ab01"), _cage.swap(30.0, "cd02")])
+    switch = _disk(monkeypatch, tmp_path, "ab01", (record.TRIALS,))
+    with _host(service) as host:
+        _passes(host, service, cage, 10.0)
+        before = _health(host)
+
+        def broken():
+            raise ValueError("a row of the page's own")
+
+        service.kiosk.frame = broken
+        switch["on"] = False
+        _passes(host, service, cage, 45.0)
+        after = _health(host)
+
+    assert _keys(before)["subject"] == "ab01" and before["verdict"] == "degraded"
+    assert f"ab01's {record.TRIALS} is behind" in _keys(before)["state"]
+    assert _keys(after)["subject"] == "cd02"
+    assert after["verdict"] == "ok" and "behind" not in _keys(after)["state"]
+
+
+@pytest.mark.parametrize("fallback", ["kept", "bare"])
+def test_a_pause_after_the_kiosk_page_broke_is_down(tmp_path, zone, fallback):
+    """The kiosk's page cannot be built from 7 s -- nor, the second time, the frame kept in its
+    place (`kept_frame`), so the service gives the one with nothing read (the re-review, n3); the
+    camera stops at 8 s and the kiosk pauses: `/health` is `down`, featuring the pause's own
+    sentence -- read from the kiosk, never from the page last built, which had no pause (the Task
+    20 review, I3)."""
+    from test_kiosk_faults import AT
+
+    zone("UTC")
+    cage, service = _faulting(tmp_path, "camera")
+    with _host(service) as host:
+        _passes(host, service, cage, AT - 1.0)
+        before = _health(host)
+
+        def broken():
+            raise ValueError("a row of the page's own")
+
+        service.kiosk.frame = broken
+        if fallback == "bare":
+            service.kiosk.kept_frame = broken
+        _passes(host, service, cage, AT + 0.5)
+        sent = _publish(host, service).kiosk_frame
+        assert service.kiosk.paused_for is not None
+        during = _health(host)
+
+    assert before["verdict"] == "ok"
+    assert during["verdict"] == "down" and during["featured"] == "state"
+    assert _keys(during)["state"] == plain_text(service.kiosk.paused_for)
+    assert (sent.lanes == ()) == (fallback == "bare") and sent.paused_for is not None
+
+
+@pytest.mark.parametrize("rows", ["built", "unbuildable", "unread", "unnamed"])
+def test_a_lane_a_fault_stopped_after_the_kiosk_page_broke_is_down(tmp_path, zone, rows):
+    """The kiosk's page cannot be built -- nor, the second time, any animal's row on it, whose water
+    is then read from the ledger; nor, the third, that water, which the row says is the last
+    page's (the re-review, n1), or, the fourth, not read at all, for an animal no page has named.
+    ab01's run raises in its trial and a fault stops its lane: `/health` is `down`, naming ab01,
+    from the lane as it is now (the Task 20 review, I3), with the lane's reason, and **never the
+    console's note on its own figures** (the re-review 2, p2)."""
+    from test_kiosk_doses import _earn, _lanes
+
+    from test_kiosk_water import _log
+
+    from wl_xcon import kiosk
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {})
+    _lanes(service, cage, "ab01")
+    with _host(service) as host:
+        _publish(host, service)
+        before = _health(host)
+
+        def broken():
+            raise ValueError("a row of the page's own")
+
+        service.kiosk.frame = broken
+        if rows != "built":
+            service.kiosk._lane_row = lambda *_: broken()
+        calibration, service.kiosk.calibration = service.kiosk.calibration, None
+        with pytest.raises(kiosk.Uncalibrated):
+            _earn(service, "ab01")
+        service.kiosk.calibration = calibration
+        if rows in ("unread", "unnamed"):
+            service.kiosk.day_figures = lambda *_: broken()
+        if rows == "unnamed":
+            service.kiosk._page.frame = None
+        (row,) = [row for row in _publish(host, service).kiosk_frame.lanes if row.animal == "ab01"]
+        body = _health(host)
+
+    (stopped,) = _log(service, "lane_stopped")
+    note = {"unread": " · water as the last page showed it",
+            "unnamed": " · water not read, 0 is no figure"}.get(rows, "")
+    assert row.faulted and stopped["why"] and row.said == stopped["why"] + note
+    assert before["verdict"] == "ok"
+    assert body["verdict"] == "down" and body["featured"] == "state"
+    assert _keys(body)["state"] == plain_text(
+        f"ab01 can no longer earn water at the kiosk: a fault stopped its lane ({stopped['why']})")
+
+
+# --- an animal that can earn no water is never silent (the final review, I3) ------------------------
+
+
+def _unrebuildable(tmp_path):
+    """ab01's lane ran and paid; `wlx taskd` was killed, and the lane's `config.json` is damaged."""
+    from test_kiosk_doses import _earn, _lanes
+    from test_kiosk_open import FIRST
+
+    cage, service = _water_kiosk(tmp_path, {1: "ab01"})
+    _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    config = cage.sessions / FIRST / "ab01" / "xcon" / "config.json"
+    whole = config.read_text()
+    config.write_text(whole[:8])
+    return cage, service, config, whole
+
+
+def test_a_lane_that_cannot_be_rebuilt_after_a_restart_is_down_acknowledged_or_not(tmp_path, zone):
+    """ab01 was earning its water; after a restart its lane cannot be rebuilt as it arrives:
+    `/health` is `down`, naming it and why, before the restart is acknowledged and after, and after
+    a second restart before ab01 has come back; and `ok` once the lane is rebuilt."""
+    from test_kiosk_restart import _restarted
+    from test_service import BY
+
+    from wl_xcon import link
+
+    zone("UTC")
+    cage, _, config, whole = _unrebuildable(tmp_path)
+    again, _ = _restarted(cage)
+    with _host(again) as host:
+        _publish(host, again)
+        assert again.kiosk.open_lane("ab01", cage.clock.wall()) is None
+        _publish(host, again)
+        before = _health(host)
+        _publish(host, again, link.AcknowledgeRestart(by=BY))
+        _publish(host, again)
+        after = _health(host)
+    twice, _ = _restarted(cage)
+    with _host(twice) as host:
+        _publish(host, twice, link.AcknowledgeRestart(by=BY))
+        _publish(host, twice)
+        second = _health(host)
+        config.write_text(whole)
+        assert twice.kiosk.open_lane("ab01", cage.clock.wall()) is not None
+        _publish(host, twice)
+        _publish(host, twice)
+        rebuilt = _health(host)
+    # Rebuilt since, so a third restart, ab01 not yet back, does not say it again.
+    thrice, _ = _restarted(cage)
+    with _host(thrice) as host:
+        _publish(host, thrice, link.AcknowledgeRestart(by=BY))
+        _publish(host, thrice)
+        assert thrice.kiosk.lanes == {}
+        restarted = _health(host)
+
+    for body in (before, after, second):
+        assert body["verdict"] == "down" and body["featured"] == "state"
+        state = _keys(body)["state"]
+        assert state.startswith("ab01 can no longer earn water at the kiosk: its lane could not be "
+                                "rebuilt after the restart (its record in kiosk session")
+    assert rebuilt["verdict"] == restarted["verdict"] == "ok"
+
+
+def test_an_animal_refused_a_lane_it_never_had_is_not_down(tmp_path, zone):
+    """cd02 never ran before the restart, so its refused lane is said on the page and is no fault:
+    the restart, acknowledged, leaves `/health` `ok`."""
+    from test_kiosk_doses import _lanes
+    from test_kiosk_restart import _restarted
+    from test_service import BY
+
+    from wl_xcon import assignment, link
+
+    zone("UTC")
+    cage, service = _water_kiosk(tmp_path, {})
+    _lanes(service, cage, "ab01")
+    assignment.path(cage.subjects, "cd02").unlink()
+    again, _ = _restarted(cage)
+    with _host(again) as host:
+        assert again.kiosk.open_lane("cd02", cage.clock.wall()) is None
+        _publish(host, again, link.AcknowledgeRestart(by=BY))
+        _publish(host, again)
+        assert _health(host)["verdict"] == "ok"
+
+
+def test_a_lane_a_fault_stopped_is_still_down_after_a_restart(tmp_path, zone):
+    """A fault stopped ab01's lane for the session; `wlx taskd` starts again and the restart is
+    acknowledged: ab01 can still earn no water, and `/health` still says so."""
+    from test_kiosk_doses import _opened
+    from test_kiosk_restart import _restarted
+    from test_service import BY, _step
+
+    from wl_xcon import link
+
+    zone("UTC")
+    cage, service = _opened(tmp_path, script=[_cage.arrive(1.0, "ab01"), _cage.leave(60.0)])
+    cage.clock.advance(1.5)
+    _step(service)
+    service.kiosk.calibration = None  # its next reward is refused, which stops its lane
+    _step(service)
+    assert service.kiosk.lanes["ab01"].state == "stopped"
+    cage.clock.advance(61.0)  # ab01 has left, so nothing rebuilds its lane
+    again, _ = _restarted(cage)
+    with _host(again) as host:
+        _publish(host, again, link.AcknowledgeRestart(by=BY))
+        _publish(host, again)
+        body = _health(host)
+    assert again.kiosk.lanes == {}
+    assert body["verdict"] == "down"
+    assert _keys(body)["state"].startswith(
+        "ab01 can no longer earn water at the kiosk: a fault stopped its lane")
+
+
+def test_a_kiosk_with_no_pump_calibration_is_down_restarted_acknowledged_or_not(tmp_path, zone):
+    """A kiosk open with no pump calibration opens no lane and gives no reward: `/health` is `down`,
+    saying no animal can earn water and why -- as it opens, and after a restart that is
+    acknowledged."""
+    from test_kiosk_open import _kiosk_open, _service
+    from test_kiosk_restart import _restarted
+    from test_service import BY, _step
+
+    from wl_xcon import link
+
+    zone("UTC")
+    cage = _cage.Cage(tmp_path, [_cage.Animal("ab01"), _cage.Animal("cd02")], [])
+    service = _service(cage, calibrated=False)
+    service.identity = cage.asserted
+    _step(service, _kiosk_open())
+    with _host(service) as host:
+        _publish(host, service)
+        opened = _health(host)
+    again, _ = _restarted(cage)
+    with _host(again) as host:
+        _publish(host, again, link.AcknowledgeRestart(by=BY))
+        _publish(host, again)
+        restarted = _health(host)
+    for body in (opened, restarted):
+        assert body["verdict"] == "down" and body["featured"] == "state"
+        assert _keys(body)["state"].startswith(
+            "no animal can earn water at the kiosk: no dose calibration")

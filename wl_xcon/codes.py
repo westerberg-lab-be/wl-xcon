@@ -28,9 +28,11 @@ TASK_SPECIFIC = range(4096, 32768)
 #: **The events the framework strobes itself, by the names it looks their codes up by**
 #: (`Allocation.code_for`, `taskd.Session._code`; XC-382), and the one list of them:
 #: head-fixation and its release, a setting applied live, a pause and its resume, an
-#: operator's mark, a manual reward, a run's start and end, and a stranded session resumed.
+#: operator's mark, a manual reward, a run's start and end, a stranded session resumed, and
+#: a kiosk's touch that a guard decided on (`RESPONSE_TOUCH`, `touch.response_touch`).
 #: **Names, not numbers**: the allocation numbers them (`tasks/allocation.py` today, 4128 to
-#: 4137, provisionally; wl-xtasks owns the final numbering). wl-preproc's frozen codec
+#: 4137, provisionally; wl-xtasks owns the final numbering). **`RESPONSE_TOUCH` has no number
+#: anywhere yet** (`UNNUMBERED`, below). wl-preproc's frozen codec
 #: (`wl_preproc/contracts/events.py`, read 2026-11-07) declares none of them by those numbers.
 #: It declares three values beside them: `Escape.RUN_START` (0x8006) and `Marker.RUN_END` (4),
 #: which the framework strobes beside the allocation's `RUN_START` and `RUN_END`
@@ -44,8 +46,21 @@ TASK_SPECIFIC = range(4096, 32768)
 #: list to the names it looks up.
 FRAMEWORK_EVENTS = (
     "HEAD_FIXED", "HEAD_RELEASED", "PARAM_CHANGED", "PAUSE", "RESUME", "OPERATOR_MARK",
-    "MANUAL_REWARD", "RUN_START", "RUN_END", "SESSION_RESUMED",
+    "MANUAL_REWARD", "RUN_START", "RUN_END", "SESSION_RESUMED", "RESPONSE_TOUCH",
 )
+
+#: **Framework events named here whose number is asked for and not given**, each with where the
+#: ask is. `RESPONSE_TOUCH` is a `TaskEvent` in S2 §5.1's vocabulary (its Response row: "Touch
+#: has no hardware line, so a code is its only route to the recording clock"), and ADR-0007 gives
+#: `TaskEvent` numbering to wl-xtasks, so the kiosk plan's Call 10 asks wl-xtasks for it and
+#: writes no number here, nor in `tasks/allocation.py`. Until an allocation gives it,
+#: `touch.response_touch` refuses, naming this ask; a kiosk's open refuses too
+#: (`service.KIOSK_CODES`, checked by `Service._open` since the kiosk plan's Task 7).
+#: A name leaves this table in the commit that loads its number (XC-654).
+UNNUMBERED = {
+    "RESPONSE_TOUCH": "docs/pending-wl-xtasks-amendments.md, its section 'OPEN — a code for "
+                      "RESPONSE_TOUCH' (2026-12-06; backlog XC-654)",
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,6 +130,18 @@ BLOCK_END = 3
 #: looks up in the allocation by the name `RUN_END`: this is wl-preproc's marker, the
 #: end of the run it measures, opened by `encode.RUN_ESCAPE`.
 RUN_END_MARKER = 4
+
+#: **wl-preproc's `TaskEvent.FIXATION_ACQUIRED` and `FIXATION_END`** (256 and 257), which bound
+#: a completed hold on the fixation point: the window their eye calibration averages raw gaze
+#: over, paired with the last `TARGET_POSITION` of role `FIXATION_POINT` before it
+#: (`wl_xpreproc/schema/eye.py`, `EyeCalibration.make`, read at their main `f2cec1a`). **Emitted,
+#: not allocated**: they predate ADR-0007's split and were carried over as already allocated,
+#: never renumbered; `TaskEvent` 256-4095 is wl-xtasks' to allocate, and these two are not a new
+#: allocation. The framework strobes them itself, never a task (`run._Loop`, `eyecodes`; the
+#: eye-calibration codes design, 2026-12-08), so no allocation names them and a task's `Mark` of
+#: either is an unallocated code, refused at load.
+FIXATION_ACQUIRED = 256
+FIXATION_END = 257
 _TRIAL_CORRECT = 34
 _TRIAL_ERROR = 35
 _TRIAL_ABORT = 36
@@ -123,7 +150,7 @@ _TRIAL_NO_RESPONSE = 38
 
 
 def _standing_outcomes() -> dict[object, int]:
-    """Eighteen outcomes onto five markers.
+    """Twenty outcomes onto five markers.
 
     **The marker gives the class; the reason travels as a `TaskEvent` strobed just
     before it** -- the rule S2 §4 already established for `NO_FIXATION`. So four
@@ -167,6 +194,10 @@ def _standing_outcomes() -> dict[object, int]:
         # break rate stays a number about the animal.
         Outcome.TRACKER_LOST: _TRIAL_ABORT,
         Outcome.FAULT: _TRIAL_ABORT,
+        # A kiosk's two (the kiosk plan's Call 4): who was at the screen changed, or the animal
+        # left, mid-trial. Aborts, as the rig's own are; the outcome itself is in the record.
+        Outcome.ANIMAL_CHANGED: _TRIAL_ABORT,
+        Outcome.LEFT: _TRIAL_ABORT,
     }
 
 

@@ -49,7 +49,11 @@ POPOUT_HASH_0 = "sha256:938c7ecd3c2edca68a736c75836fbc28c6d66bbe24e8a26e8eb1e403
 #: **Its review before the migration** (Ruling 7): the SHA-256 of `review.render_task(task)`'s
 #: text, UTF-8, its content hash replaced by the literal `HASH`, so only the hash line may move at
 #: step 3; computed with `POPOUT_HASH_0`. `render_task` renders none of the identity fields.
-POPOUT_REVIEW_0 = "sha256:ce580cc4d8e4889bc3ca11abe34c9220ff762d2b53529e043417e8b14eacfa8f"
+#: **Computed again 2026-12-13**, at the merge of `kiosk-design`: wl-xcon's review itself gained the
+#: every-task setting `fixation_settle` (the eye codes) and, in each "After each outcome" table, the
+#: outcomes `left` and `animal_changed` (the kiosk), and no other line. It was `ce580cc4...`, one
+#: value over steps 0 to 3 before the merge, as this is after it.
+POPOUT_REVIEW_0 = "sha256:538fc49fe4c19f0ff2c2b60798926ac6d695cf2bf9fc0bcde2d1f7cab5354af5"
 #: **The pop-out's content hash at its home** (step 3; §5.12): `content_hash(cli._load_task(path))`
 #: once it declares `home="search_and_attention"`, computed 2026-12-05 in the plan's Task 13. The
 #: only move of the migration: its home is part of what it declares (the PI's answer 13), so this is
@@ -223,6 +227,7 @@ def _popout_service(tmp_path, root: Path):
     settings, a session open, and a link that stops the run at its fourth drain while one runs
     (`test_popout_search`'s, as its page-start test has it)."""
     import _sessions
+    import _sync
     from _rig import PATH as RIG_FILE, RIG
     from _sessions import typed
     from test_popout_search import JAKE, _StopsTheRun
@@ -232,16 +237,16 @@ def _popout_service(tmp_path, root: Path):
     from wl_xcon.welfare import Deployment
 
     subjects, sessions = tmp_path / "subjects", tmp_path / "sessions"
-    (subjects / "REFERENCE").mkdir(parents=True)
-    shutil.copy(ROOT / "tasks" / "eight_hour_bounds.py", subjects / "REFERENCE" / "bounds.py")
-    shutil.copy(ROOT / "tasks" / "reference_subject.py", subjects / "REFERENCE" / "settings.py")
+    (subjects / "testmonk").mkdir(parents=True)
+    shutil.copy(ROOT / "tasks" / "eight_hour_bounds.py", subjects / "testmonk" / "bounds.py")
+    shutil.copy(ROOT / "tasks" / "reference_subject.py", subjects / "testmonk" / "settings.py")
     sessions.mkdir()
     link = _StopsTheRun(4)
     allocation = ROOT / "tasks" / "allocation.py"
     service = Service(rig=RIG, rig_path=RIG_FILE, subjects=subjects, tasks=root / "tasks",
                       allocation=_load_allocation(allocation), allocation_path=str(allocation),
                       root=sessions, link=link, seed=lambda: 5,
-                      wall_clock=lambda: _sessions.WALL)
+                      wall_clock=lambda: _sessions.WALL, sync_box=_sync.box(sessions))
     link.service = service
 
     def step(command):
@@ -250,7 +255,7 @@ def _popout_service(tmp_path, root: Path):
         return link.published[-1]
 
     step(OpenSession(
-        by=JAKE, session_id="2027-01-14_01", animal="REFERENCE", deployment="rig_fixed",
+        by=JAKE, session_id="", animal="testmonk", deployment="rig_fixed",
         view="direct", session_kind="training", departure=typed(60), delivered_today=0.0,
         answer=None, amend_to=None, amend_reason="",
         accepted=tuple(entry.key for entry in service.open_warnings(Deployment.RIG_FIXED))))
