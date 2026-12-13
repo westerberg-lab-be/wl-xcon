@@ -1955,8 +1955,26 @@ folders to your answer before any animal records.
   (`null` for a trial ended `animal_changed`, which is no trial of that animal's).
 - **Run and block numbers on the wire are session-wide counters** (our XC-685 ruling): each lane's own record keeps
   its own run and block numbers, and `kiosk/session.jsonl`'s **`numbered`** rows map them (`animal`, `level`, `own`,
-  `wire`). **They have holes**: each restart of `wlx taskd` skips one run and one block number on the wire, with no
-  `numbered` row for either.
+  `wire`). **They have holes**: each restart of `wlx taskd` skips one run and one block number, and its `restarted` row
+  says which (**`skipped`**, `{"run": 3, "block": 2}`; added 2026-12-13). **A skipped block number can be on the wire**
+  (corrected 2026-12-13; this page said before that skipped numbers never reach it): a block's `BLOCK_START` goes out
+  with its first trial and its `numbered` row is written only at that trial's end, so a process killed in that trial
+  leaves the number on the wire, framing that trial. The restart then writes that block's `numbered` row itself, with
+  the skipped number, **`by`** `{"kind": "system", "name": "taskd"}` and **`trial`**, the `TRIAL_NUMBER` it framed,
+  just before its `restarted` row. A skipped run number never reaches the wire: a run's `numbered` row is written
+  before its `RUN_START`. Every skipped number with no `numbered` row is a hole.
+- **Run and block ends are named by the session log** (added 2026-12-13; your kiosk intake, item 5). On a kiosk
+  each lane's run, and its open block, stay open across other animals' trials, so `BLOCK_END` (3) and `RUN_END` (4),
+  which carry no number, interleave between lanes. **Each one has an `ended` row** in `kiosk/session.jsonl`:
+  `{"kind": "ended", "at", "at_local", "animal", "level", "own", "wire", "word", "process", "n"}`. `level` is `run`
+  or `block`, `own` and `wire` the run's or block's own and wire numbers (its `numbered` row's), `word` 3 or 4, and
+  `process` and `n` the word's row in `kiosk/words.jsonl`: join there and check `word`. No codec change: the codec
+  stays frozen. Whatever ends it has a row: a person's stop, the run's own end (at its animal's next turn), a plan's
+  advance (a lone `BLOCK_END`), a person's next or back, the kiosk's End and Ctrl-C at `wlx taskd`. **The End and
+  Ctrl-C now close every lane still running** with `BLOCK_END` (if a block is open) and `RUN_END`, then the
+  allocation's 4136, as a person's stop does; before 2026-12-13 they sent none. A lane whose own trial Ctrl-C falls in
+  sends none, as a rig, and a killed process none at all: its runs stay open on the wire, and the animal's next run
+  starts with a new `RUN_START`. `n` is `null` only on a kiosk with no word log yet, which strobes nothing.
 - **No eye-calibration code is ever strobed on a kiosk**: no `TARGET_POSITION` of role 0, no `FIXATION_ACQUIRED` and
   no `FIXATION_END`, whatever a lane's task is (added 2026-12-12, when the codes' build reached this branch). No eye
   tracker reads a kiosk's animal, so a kiosk session has no eye calibration to fit, and their absence is no fault.
@@ -2006,7 +2024,7 @@ folders to your answer before any animal records.
   `seen`, `unknown_face`, `swap`, `lane_opened`, `lane_refused`, `lane_paused`, `lane_resumed`, `lane_stopped`
   (`fault: true` when a fault stopped it), `assignment_edit`, `fault`, `fault_cleared`, `restarted`,
   `restart_acknowledged`, `lab_day`, `assertion`, `scale`, `calibration`, `manual_reward`, `charged`, `attributed`,
-  `service_stopped`, `numbered`, `lane_row` and `mended`. Among them:
+  `service_stopped`, `numbered`, `ended`, `lane_row` and `mended`. Among them:
   - **`lab_day` rows**, one at each Brussels midnight the session crosses, `day` and, after a restart whose down time
     crossed midnight, the days it `entered`;
   - **`lane_row` rows**: an animal's row its own file refused, carried in order (`animal`, `file`, `row`). **The

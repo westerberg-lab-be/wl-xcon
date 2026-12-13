@@ -203,7 +203,7 @@ KINDS = (
     "lane_paused", "lane_resumed", "lane_stopped", "assignment_edit", "fault", "fault_cleared",
     "restarted", "lab_day", "assertion", "scale", "calibration", "manual_reward",
     "charged", "attributed", "service_stopped", "numbered", "lane_row", "mended",
-    "restart_acknowledged",
+    "restart_acknowledged", "ended",
 )
 #: **Who a restart's own rows name** (the plan's Task 12): the rig itself, `wlx taskd` starting
 #: again with nobody pressing anything -- its `restarted` row, the doses it credits, the staff
@@ -2007,6 +2007,9 @@ class Kiosk:
         #: **The last run and block numbers the card carried** (XC-685; `_wire_number`), one counter
         #: each for every lane, as the trial numbers are.
         self._wired = {"run": 0, "block": 0}
+        #: **Each run's and block's number on the card, by its lane's animal, level and own number**
+        #: (`_wire_number`), this process's, which an `ended` row names (`_wire_ended`).
+        self._wires: dict[tuple[str, str, int], int] = {}
         #: The `numbered` rows asked for inside a trial, kept and written at its end
         #: (`_flush_numbered`), as its `charged` rows are, so the session log is written at no frame
         #: of a trial (the PI, 2026-12-07).
@@ -2292,6 +2295,8 @@ class Kiosk:
         # **Its runs and blocks numbered on the card from the kiosk's counters** (XC-685), before its
         # run starts, which strobes the first.
         session.wire_number = functools.partial(self._wire_number, animal)
+        # **And each end word it sends named in the session log** (`_wire_ended`), for the same reason.
+        session.wire_ended = functools.partial(self._wire_ended, animal)
         # **A lane a restart left** (the plan's Task 12; the design §5.6): its session is resumed from
         # its own record -- its fluid, its numbers and its bounded values -- rather than opened, its
         # fluid never below what the session log says it earned before the restart.
@@ -2656,11 +2661,26 @@ class Kiosk:
         from the largest those rows hold (`_restore`)."""
         self._wired[level] += 1
         wire = self._wired[level]
+        self._wires[(animal, level, own)] = wire
         # A block opens as its trial starts, inside the trial: its row is kept for the trial's end.
         self._numbered_owed.append((self.wall(), animal, level, own, wire))
         if not self._in_trial:
             self._flush_numbered()
         return wire
+
+    def _wire_ended(self, animal: str, level: str, own: int, word: int) -> None:
+        """**An end word `animal`'s lane just sent** (`taskd.Session.wire_ended`; the kiosk wire
+        answers' Q1b, 2026-12-13): `BLOCK_END` or `RUN_END` carries no number, and two lanes' ends
+        interleave on the shared card, so its `ended` row names the lane by its animal, the run or
+        block it ends (`level`, `own`, and `wire`, its number on the card), the `word`, and the
+        word's place in `kiosk/words.jsonl` (`process`, `n`): wl-xpreproc joins the row to the
+        stream there and checks the word. Kept and written at the next boundary
+        (`_flush_numbered`), never between the end words of one run, which it may fall among."""
+        words = self._words
+        self._rows_owed.append(("ended", self.wall(), {
+            "animal": animal, "level": level, "own": own,
+            "wire": self._wires.get((animal, level, own)), "word": word,
+            "process": self._process, "n": None if words is None else words.sent - 1}))
 
     def _flush_numbered(self) -> None:
         """The `numbered` rows kept (`_wire_number`), then any other row a failed write kept (a
@@ -4147,9 +4167,12 @@ class Kiosk:
             self.pump.close()
         for lane in self.lanes.values():
             try:
-                lane.session.close_run(lane.trials, INTERRUPTED, "operator")
+                # Its open block and its run closed on the card first (the kiosk wire answers' Q1a).
+                lane.session.close_run(lane.trials, INTERRUPTED, "operator", ends=True)
             except OSError as error:
                 unwritten = unwritten or error
+            except Exception as broken:  # noqa: BLE001 -- the run has ended; said, never the stop's
+                self._warn(_ends_unsent(lane.animal, self.session_id, broken))
         try:
             self._charges.flush(self)
             # Who drank each dose where it is known and not written: a restart, which cannot know
@@ -4349,12 +4372,17 @@ class Kiosk:
             owed = _record.behind(rows, animal)
             if owed:
                 self._mend_lane(animal, owed)
+        # **The last trial any lane started**, which a kill may have cut short after its block's
+        # number went out on the card (the kiosk wire answers' Q3): `(number, animal, its row)`.
+        last_start: tuple[int, str, dict] | None = None
         for animal in self._recorded(TRIAL_STARTS):
             for row in self._record_rows(animal, TRIAL_STARTS):
                 number = row.get("trial_number")
                 if isinstance(number, int) and not isinstance(number, bool):
                     self._issued = max(self._issued, number)
                     last_of[animal] = max(last_of.get(animal, 0), number)
+                    if last_start is None or number > last_start[0]:
+                        last_start = (number, animal, row)
         # The last number a stopped process can have taken: a gap counts the trials before it from
         # the records (`_before_restart`), and those after it as this process runs them.
         self._restart_issued = self._issued
@@ -4365,6 +4393,8 @@ class Kiosk:
         # row counts for an animal when the numbers taken before it (its `issued`) reach the
         # animal's last trial's.
         lanes: dict[str, list] = {}
+        #: The blocks a `numbered` row maps, by animal and own number.
+        blocks: set[tuple] = set()
         asserted: str | None = None
         last_at: float | None = None
         said_day: str | None = None
@@ -4386,10 +4416,18 @@ class Kiosk:
             when = row.get("at")
             if isinstance(when, (int, float)) and not isinstance(when, bool) and math.isfinite(when):
                 last_at = float(when)
+            if kind == "restarted" and isinstance(row.get("skipped"), dict):
+                # **A number an earlier restart skipped is never given either** (the kiosk wire
+                # answers' Q3): a process after it took the next, and its row may never have come.
+                for level, wire in row["skipped"].items():
+                    if level in self._wired and _whole(wire):
+                        self._wired[level] = max(self._wired[level], wire)
             if kind == "numbered" and row.get("level") in self._wired:
                 wire = row.get("wire")
                 if isinstance(wire, int) and not isinstance(wire, bool):
                     self._wired[row["level"]] = max(self._wired[row["level"]], wire)
+                if row["level"] == "block":
+                    blocks.add((animal, row.get("own")))
             elif kind == "lane_opened":
                 lanes.setdefault(animal, [RUNNING, 0, None])[0] = row.get("state", RUNNING)
                 self._unrebuilt.pop(animal, None)
@@ -4436,9 +4474,23 @@ class Kiosk:
                 held[0] = STOPPED
         # **One number skipped at each level** (XC-685): a stopped process may have opened a block
         # inside a trial whose end, which writes its `numbered` row, never came; the card may hold
-        # that number, and no number is strobed twice.
+        # that number, and no number is strobed twice. Each is on the `restarted` row (`skipped`;
+        # the kiosk wire answers' Q3), which the next restart counts on from.
+        skipped = {}
         for level in self._wired:
             self._wired[level] += 1
+            skipped[level] = self._wired[level]
+        # **And that block named, when the last trial any lane started opened one with no `numbered`
+        # row** (the kiosk wire answers' Q3): its number was taken as it started, and is the one
+        # skipped; its `BLOCK_START` may be on the card, framing that trial. Its row is written
+        # before the `restarted` row, so a kill between the two finds it next time.
+        killed = None
+        if last_start is not None:
+            number, animal, start = last_start
+            own = start.get("block_in_session")
+            if start.get("trial_in_block") == 1 and _whole(own) and (animal, own) not in blocks:
+                killed = {"animal": animal, "level": "block", "own": own, "wire": skipped["block"],
+                          "trial": number}
         # **The unknown-face frames kept, counted on** (the final review, I4): how many and their bytes,
         # from the rows that say so, and the last one's number, from the folder.
         memory = self.log.memory
@@ -4456,8 +4508,10 @@ class Kiosk:
         if self.held is None and self.pump is not None:
             self.pump.begin()
         found = list(self._found)
+        if killed is not None:
+            self.log.row("numbered", at, by=_actor_map(RESTART), **killed)
         self.log.row("restarted", at, by=_actor_map(RESTART), held=self.held, torn=len(torn),
-                     issued=self._issued, doses=self._issued_doses,
+                     issued=self._issued, doses=self._issued_doses, skipped=skipped,
                      lanes={animal: state for animal, (state, _, _) in sorted(self._resumed.items())},
                      **({"uncertain": [{"dose": row["dose"], "earned_by": row["earned_by"],
                                         "ml": row["ml"]} for row in found]} if found else {}))
@@ -4594,9 +4648,12 @@ class Kiosk:
         unwritten = None
         for lane in self.lanes.values():
             try:
-                lane.session.close_run(lane.trials, f"{ENDED_BY_END}{by}", "operator")
+                # Its open block and its run closed on the card first (the kiosk wire answers' Q1a).
+                lane.session.close_run(lane.trials, f"{ENDED_BY_END}{by}", "operator", ends=True)
             except OSError as error:
                 unwritten = unwritten or error
+            except Exception as broken:  # noqa: BLE001 -- the run has ended; said, never the End's
+                self._warn(_ends_unsent(lane.animal, self.session_id, broken))
         if unwritten is not None:
             raise unwritten
         # The USB bridge's session closed before the sync box's, its last rows kept (`_unbridged`).
@@ -5403,6 +5460,13 @@ def _paused_sentence(source: str, cause: object, session_id: str, until: str, at
                 f"itself, and the next reward tests the pump.")
     return (f"{stopped} No trial starts until {until}, {effect} Then kiosk session {session_id} "
             f"resumes by itself.")
+
+
+def _ends_unsent(animal: str, session_id: str, broken: BaseException) -> str:
+    """**A lane whose run's end words the card refused as its kiosk ended or stopped** (`end`,
+    `stopped`): the run has ended, its end row saying the fault; the animal first."""
+    return (f"{animal}'s run in kiosk session {session_id} ended, but the card refused its end "
+            f"words, so the recording may hold its run and block open ({_cause(broken)})")
 
 
 def _stopped(source: str, sentence: str) -> str:

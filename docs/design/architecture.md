@@ -648,10 +648,11 @@ it, as any kiosk's End does, with no return. **XC-688**: `Service.shutdown` leav
 with a `service_stopped` row (`Kiosk.stopped`), never `closed`, so the next start resumes it; a fault
 out of `wlx taskd`'s loop shuts it down the same way (`service._serve`; M3). **Ctrl-C
 at `wlx taskd` is the process stopping, never a person ending a lane** (the Task 12 re-review 2, I4),
-as on a rig: `Kiosk.stopped` first ends each lane's parked run `INTERRUPTED` (`Session.close_run`),
+as on a rig: `Kiosk.stopped` first ends each lane's parked run `INTERRUPTED` (`Session.close_run`), its open block
+and the run closed on the card first, each end word with its `ended` row (`Turn.END`; the kiosk wire answers' Q1),
 and Ctrl-C mid-trial ends that trial and its run so and writes no `lane_stopped`, so every lane goes
 on at the restart with its stage, its block's count and a staff member's scheduled stop. A kiosk's
-End ends its lanes' parked runs saying who ended it; a run's generator is never left to the
+End ends its lanes' parked runs saying who ended it, closed on the card the same way; a run's generator is never left to the
 collector, and a run closed from outside with no reason for its stop (`GeneratorExit`) is refused an
 end row quietly (`Session.trials`), reading back as stopped with its process; one that ended by
 itself with no reason is a defect, refused loudly: no end row, and an error. A staff member's Stop of a lane still stops it. A fault
@@ -1612,7 +1613,9 @@ change and says it on the feed, the change going through), never at load. XC-343
   codes) just before the block's first `TRIAL_START`, and `BLOCK_END` (3) after its last
   `TRIAL_END` when its block type is done or its run ends by design; a run that faults
   or is interrupted (a Ctrl-C or a SIGTERM) sends no `BLOCK_END` for its open block,
-  as it sends no `RUN_END`. A block is a
+  as it sends no `RUN_END`; a kiosk lane parked at a boundary as its kiosk ends or its
+  process stops sends both (`Turn.END`), and on a kiosk every end word has its `ended` row
+  in the session log, naming its lane and its place in `words.jsonl`. A block is a
   stretch of trials under one block type inside a run, not a run (the PI, 2026-10-01).
   **And each run, in wl-preproc's terms** (XC-205, sent since 2026-10-01): its `RUN_START`
   escape (`0x8006`, the run's `run_in_session` and its task's code, 0 as for a block),

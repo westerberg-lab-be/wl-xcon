@@ -42,6 +42,10 @@ water** (the design above, approved 2026-12-06). **Built and reviewed; unmerged.
   A dose is accounted for at a restart only by a `charged` row that reads, so one the log names only in a damaged row
   is uncertain too; and an unreadable `dose_intents.jsonl` holds the kiosk, so no dose number is given twice (the
   write-first review's M1 and M2).
+- **Every run and block end on the kiosk's shared card has an `ended` row** in `kiosk/session.jsonl` naming its
+  lane and its place in `words.jsonl`; the End and Ctrl-C close every running lane on the card; a restart records the
+  numbers it skips and names the block a kill cut short (the kiosk wire answers, for wl-xpreproc's kiosk intake; the
+  design §5.7, `tests/test_kiosk_wire_ends.py`). wl-xpreproc is to be told the row shapes (pending amendments page).
 - **The merge-time welfare summary** names: `Service._open` (the pump retry wait and the manual doses, each approved),
   `_Charged.reward` (a pump fault pauses the kiosk; not listed), and `welfare.py`'s pump-raised change (the PI,
   2026-12-11, "Don't count it"). Welfare-file wording left for its next approved change: XC-658 and the Task 19 review's
