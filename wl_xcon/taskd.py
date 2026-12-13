@@ -1885,6 +1885,23 @@ class Played:
     last_reward_at: float | None
 
 
+@dataclass(frozen=True)
+class _Dot:
+    """**One calibration dot as `Session._hold_dot` played and judged it**, for the loop that
+    asked for it to count and record: the trial's values, the map version it started under, how it
+    was played, its position and number in the session, each eye's judgment of its hold, and whether
+    it was completed or taken by the key."""
+
+    values: dict
+    version: "int | None"
+    played: Played
+    position: Position
+    number: int
+    judged: tuple
+    completed: bool
+    by_hand: bool
+
+
 @dataclass
 class Session:
     """One subject's run: blocks, ceilings, a record, and the trial loop.
@@ -9618,6 +9635,9 @@ class Session:
         facts = self._gaze_facts(make_world)
         calibrating = False
         self._gazing = facts is not None
+        # Nothing held for the dots of an earlier run that never came back from them (a fault, a
+        # Ctrl-C): a command for that run is not carried into this one.
+        self._after_dots = []
         if self._aside_due is not None:
             # Asked for in a run that ended before its block was open again: not carried over.
             self._aside_due = None
@@ -11095,7 +11115,6 @@ class Session:
         `publish(index)` publishes the boundary for trial `index`. Gives the index after its last
         trial and why it ended (`END_REASONS`), `None` where it did not end by itself."""
         maps = self.eyemaps
-        period = self.spec.frame_period
         current = maps.current
         mapped = current.left is not None or current.right is not None
         mode = "rerun" if self._calibrated and mapped else "usual" if mapped else "first"
@@ -11114,22 +11133,6 @@ class Session:
         block = self._block = _Block(chooser, calblock.HoldSamples(1), self._elapsed)
         before = current
         number = 0
-        position = None
-
-        def made(trial, values, at):
-            mapping = maps.current
-            eyes = self._eyes_for(EyeRule(left=mapping.left is not None,
-                                          right=mapping.right is not None))
-            world = make_world(trial, values, at, mapping=mapping, eyes=eyes)
-            if getattr(world, "source", None) is not None:
-                world.source = block.ring.wrap(world.source)
-            return world
-
-        def numbered():
-            nonlocal number, position
-            position, words = begin()
-            number = position.trial_number
-            return position, words
 
         def published() -> None:
             publish(index)
@@ -11172,35 +11175,15 @@ class Session:
                     self.stop_kind = "completed"
                     published()
                     return index, "plan_done"
-                trial = task.structures[task.default]
-                values = {**self.spec.values, "target_x": ask.dot[0], "target_y": ask.dot[1],
-                          "cal_window": ask.window_deg}
-                settings = chooser.settings
-                # The ring a hold's last samples are kept in, made here between trials.
-                block.ring = calblock.HoldSamples(
-                    max(1, math.ceil(settings.read_last_s / period - 1e-9) + 2))
-                version = self._mapping_version()
-                played = self._play(trial, values, index, make_world=made,
-                                    each_frame=each_frame, begin=numbered, task=name)
-                result = played.result
+                dot = self._hold_dot(block, ask, task, self.spec.values, index,
+                                     make_world=make_world, each_frame=each_frame, begin=begin,
+                                     name=name)
+                played, result, number = dot.played, dot.played.result, dot.number
                 tally.add(result, drummed=False)
                 levels.end_trial(result, drummed=False)
-                by_hand = self._taken_by_hand
-                completed = result.outcome is Outcome.CORRECT and not by_hand
-                samples = block.ring.last(settings.read_last_s)
-                judged = [calblock.judge(samples, which, maps.current, maps.facts, settings)
-                          for which in calblock.EYES]
-                block.by_key += by_hand
-                if played.fluid_ml > 0.0:
-                    block.rewards += 1
-                    block.ml += played.fluid_ml
-                if by_hand:
-                    self._feed("eye", None, self.wall_now(), _by_key_said(ask.dot, judged))
-                center = ask.dot == (0.0, 0.0)
-                chooser.tried(*judged, completed, by_hand, number)
-                if (mode == "usual" and center and not block.shifted
-                        and (completed or by_hand) and any(one.good for one in judged)):
-                    self._center_shift(judged, number, by_hand)
+                if (mode == "usual" and ask.dot == (0.0, 0.0) and not block.shifted
+                        and (dot.completed or dot.by_hand) and any(one.good for one in dot.judged)):
+                    self._center_shift(dot.judged, number, dot.by_hand)
                     block.shifted = True
                 if chooser.new_map:
                     self._eye_install(chooser, _installed_why(chooser), None, number)
@@ -11208,11 +11191,11 @@ class Session:
                 self._recent.append(recorded)
                 record = self._record
                 _ = record.trial(
-                    index=index, outcome=recorded, params=values, block=scheduler.block.name,
+                    index=index, outcome=recorded, params=dot.values, block=scheduler.block.name,
                     condition="", structure=task.default, run=self.run_index,
-                    position=position, fluid_ml=played.fluid_ml,
+                    position=dot.position, fluid_ml=played.fluid_ml,
                     last_reward_at=played.last_reward_at, placed=result.placed,
-                    calibration=self.spec.calibration, mapping_version=version)
+                    calibration=self.spec.calibration, mapping_version=dot.version)
                 self.trial_stream.offer(record.last_line, session=self.spec.session_id,
                                         task=name, run=self.run_index,
                                         demo=self.spec.demo is not None)
@@ -11237,9 +11220,7 @@ class Session:
             if maps.current is not before and maps.left_out is None:
                 self._calibrated = True
             self._calibration_values = dict(self.spec.values)
-            for state in chooser.dots():
-                if state.closed == calblock.OUT_OF_REACH:
-                    self._set_aside[state.dot] = calblock.OUT_OF_REACH
+            self._set_out_of_reach(chooser)
             self._block = None
         return index, None
 
@@ -11351,36 +11332,27 @@ class Session:
         self._aside_due = None
         self._rerun = None
         maps = self.eyemaps
-        period = self.spec.frame_period
         start = maps.current
         chooser = calblock.Chooser(
             constellation(self.spec.geometry), self._eye_settings,
             (self.spec.seed or 0) * 1009 + levels.trials, "rerun", start, dict(self._set_aside))
         block = self._block = _Block(chooser, calblock.HoldSamples(1), self._elapsed, aside=True)
-        trial = task.structures[task.default]
         elapsed, block_from, run_from = self._elapsed, self._block_from, self._run_from
         opened = False
         number = None
-        position = None
 
-        def made(trial, values, at):
-            mapping = maps.current
-            eyes = self._eyes_for(EyeRule(left=mapping.left is not None,
-                                          right=mapping.right is not None))
-            world = make_world(trial, values, at, mapping=mapping, eyes=eyes)
-            if getattr(world, "source", None) is not None:
-                world.source = block.ring.wrap(world.source)
-            return world
-
-        def numbered() -> tuple[Position, tuple]:
-            # The session's next number, and `CALIBRATION_START` ahead of the first trial's
-            # `TRIAL_START`, where `_play` sends a block's words: no block opens.
-            nonlocal opened, number, position
-            position = levels.start_aside(path)
-            number = position.trial_number
-            words = () if opened else (CALIBRATION_START,)
+        def opening():
+            # `CALIBRATION_START`, as `_play` sends a block's words, just before the trial's
+            # `TRIAL_START`; **opened once it is sent**, so a trial that fails before it leaves
+            # the next to send it, and no `CALIBRATION_END` goes out without it.
+            nonlocal opened
+            yield CALIBRATION_START
             opened = True
-            return position, words
+
+        def numbered() -> tuple[Position, object]:
+            # The session's next number; no block opens, so no block's words but 258.
+            position = levels.start_aside(path)
+            return position, (() if opened else opening())
 
         self._feed("eye", by, self.wall_now(),
                    f"the run steps aside before its trial {index} to run the dots again from map "
@@ -11404,40 +11376,21 @@ class Session:
                 block.ask = ask = chooser.next()
                 if ask is None:
                     break
-                values = {**given, "target_x": ask.dot[0], "target_y": ask.dot[1],
-                          "cal_window": ask.window_deg}
-                settings = chooser.settings
-                # The ring a hold's last samples are kept in, made here between trials.
-                block.ring = calblock.HoldSamples(
-                    max(1, math.ceil(settings.read_last_s / period - 1e-9) + 2))
-                version = self._mapping_version()
-                played = self._play(trial, values, index, make_world=made,
-                                    each_frame=each_frame, begin=numbered, task=path)
-                result = played.result
+                dot = self._hold_dot(block, ask, task, given, index, make_world=make_world,
+                                     each_frame=each_frame, begin=numbered, name=path)
+                played, result, number = dot.played, dot.played.result, dot.number
                 levels.end_aside(result)
-                by_hand = self._taken_by_hand
-                completed = result.outcome is Outcome.CORRECT and not by_hand
-                samples = block.ring.last(settings.read_last_s)
-                judged = [calblock.judge(samples, which, maps.current, maps.facts, settings)
-                          for which in calblock.EYES]
-                block.by_key += by_hand
-                if played.fluid_ml > 0.0:
-                    block.rewards += 1
-                    block.ml += played.fluid_ml
-                if by_hand:
-                    self._feed("eye", None, self.wall_now(), _by_key_said(ask.dot, judged))
-                chooser.tried(*judged, completed, by_hand, number)
                 if chooser.new_map:
                     # A rerun's pass judged: the new map beside the old, for the console.
                     block.compared = self._compared(chooser, number)
                 recorded = result.outcome.value if result.outcome else "hang"
                 record = self._record
                 _ = record.trial(
-                    index=-1, outcome=recorded, params=values, block=None, condition=None,
-                    structure=task.default, run=self.run_index, position=position,
+                    index=-1, outcome=recorded, params=dot.values, block=None, condition=None,
+                    structure=task.default, run=self.run_index, position=dot.position,
                     fluid_ml=played.fluid_ml, last_reward_at=played.last_reward_at,
                     placed=result.placed, calibration=self.spec.calibration,
-                    mapping_version=version, interlude=INTERLUDE)
+                    mapping_version=dot.version, interlude=INTERLUDE)
                 self.trial_stream.offer(record.last_line, session=self.spec.session_id,
                                         task=path, run=self.run_index,
                                         demo=self.spec.demo is not None)
@@ -11448,9 +11401,7 @@ class Session:
             # The time it took is not the task's.
             spent = self._elapsed - elapsed
             self._block_from, self._run_from = block_from + spent, run_from + spent
-            for state in chooser.dots():
-                if state.closed == calblock.OUT_OF_REACH:
-                    self._set_aside[state.dot] = calblock.OUT_OF_REACH
+            self._set_out_of_reach(chooser)
             self._block = None
         compared = self._compared(chooser, number)
         self._rerun = compared
@@ -11477,6 +11428,67 @@ class Session:
                                                        "applied")
             else:
                 self._command(command, index)
+
+    def _hold_dot(self, block: _Block, ask, task: Task, given: dict, index: int, *, make_world,
+                  each_frame, begin, name: str) -> _Dot:
+        """**One calibration dot played and its hold judged, as the block and a rerun both do it**
+        (the design's §3 and §9: "the rerun judges each hold as the block does"): the trial's values,
+        `given` with the dot's place and window; a ring kept of the samples it was shown, made here
+        between trials; the trial played by the shared play-one-trial code (`_play`) on a world given
+        the map in force and every eye it maps, `begin` numbering it; each eye's hold judged on its
+        last samples (`calblock.judge`); the block's rewards and key presses counted, a press said
+        on the feed, and the chooser told (`Chooser.tried`). **What the trial counts toward, and
+        its line, are the caller's**: `_calibrate` counts it as its run's, `_step_aside` as no
+        run's, and each writes its own line and offers it to the trial stream, as that stream's
+        rule requires (`record.trial`, then `.offer(`, in each loop)."""
+        maps, chooser = self.eyemaps, block.chooser
+        values = {**given, "target_x": ask.dot[0], "target_y": ask.dot[1],
+                  "cal_window": ask.window_deg}
+        settings = chooser.settings
+        # The ring a hold's last samples are kept in, made here between trials.
+        block.ring = calblock.HoldSamples(
+            max(1, math.ceil(settings.read_last_s / self.spec.frame_period - 1e-9) + 2))
+        version = self._mapping_version()
+        taken: list = []
+
+        def made(trial, values, at):
+            mapping = maps.current
+            eyes = self._eyes_for(EyeRule(left=mapping.left is not None,
+                                          right=mapping.right is not None))
+            world = make_world(trial, values, at, mapping=mapping, eyes=eyes)
+            if getattr(world, "source", None) is not None:
+                world.source = block.ring.wrap(world.source)
+            return world
+
+        def numbered():
+            position, words = begin()
+            taken.append(position)
+            return position, words
+
+        played = self._play(task.structures[task.default], values, index, make_world=made,
+                            each_frame=each_frame, begin=numbered, task=name)
+        (position,) = taken
+        number = position.trial_number
+        by_hand = self._taken_by_hand
+        completed = played.result.outcome is Outcome.CORRECT and not by_hand
+        samples = block.ring.last(settings.read_last_s)
+        judged = tuple(calblock.judge(samples, which, maps.current, maps.facts, settings)
+                       for which in calblock.EYES)
+        block.by_key += by_hand
+        if played.fluid_ml > 0.0:
+            block.rewards += 1
+            block.ml += played.fluid_ml
+        if by_hand:
+            self._feed("eye", None, self.wall_now(), _by_key_said(ask.dot, judged))
+        chooser.tried(*judged, completed, by_hand, number)
+        return _Dot(values, version, played, position, number, judged, completed, by_hand)
+
+    def _set_out_of_reach(self, chooser: calblock.Chooser) -> None:
+        """The dots a block or a rerun found out of the tracker's reach, set aside for the rest of
+        the session's calibrations (`calblock.Chooser`'s `set_aside`)."""
+        for state in chooser.dots():
+            if state.closed == calblock.OUT_OF_REACH:
+                self._set_aside[state.dot] = calblock.OUT_OF_REACH
 
     def _compared(self, chooser: calblock.Chooser, trial: "int | None") -> "_Rerun | None":
         """**A rerun's new map beside the old**, both scored on its holds (`_Rerun`), or `None`

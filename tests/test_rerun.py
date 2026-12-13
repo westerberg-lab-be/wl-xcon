@@ -802,3 +802,96 @@ def test_a_hand_back_sent_while_the_dots_run_is_replayed_where_the_run_took_it(
         plain = replayed(tmp_path / "plain", alone, rerun=False)
     assert replayed(tmp_path / "rerun", monkeypatch, rerun=True) == plain
     assert len(set(plain[4][5:12])) == 1 and plain[4][5] == 8, "held from trial 5"
+
+
+# --- a rerun cut short ----------------------------------------------------------------------------
+
+
+def test_a_rerun_whose_first_trial_fails_before_258_sends_no_259(tmp_path, monkeypatch):
+    """A rerun's first trial that fails before anything of it is strobed -- its start row cannot be
+    written -- ends the run with no `CALIBRATION_START`, and so no `CALIBRATION_END`: 259 never
+    closes an epoch 258 did not open."""
+    from wl_xcon.record import SessionRecord
+
+    _count_played(monkeypatch)
+    session = _calibrated(tmp_path, monkeypatch, _asked(12))
+    started = SessionRecord.trial_start
+
+    def failing(record, position, **given):
+        if position.trial_in_run == 0:
+            raise RuntimeError("the start row could not be written")
+        return started(record, position, **given)
+
+    monkeypatch.setattr(SessionRecord, "trial_start", failing)
+    codes = session.card.codes
+    began = len(codes)
+    try:
+        _ran(session, _task(tmp_path))
+    except (RuntimeError, SystemExit):
+        pass
+    codes = codes[began:]
+    assert codes.count(TRIAL_END) == 12, "the task's 12, then the rerun's first failed"
+    assert codes.count(CALIBRATION_START) == codes.count(CALIBRATION_END) == 0
+
+
+def test_a_command_held_for_dots_a_run_never_came_back_from_is_not_carried_on(
+        tmp_path, monkeypatch):
+    """A block moved while the dots run is held for their end; the run is stopped by Ctrl-C among
+    them, so it never comes back. The session's next run starts where its plan starts, and the
+    move held for the run before is not carried out in it."""
+    from wl_xcon.link import NextBlock
+
+    _count_played(monkeypatch)
+    session = _calibrated(tmp_path, monkeypatch)
+    hook = _asked(12)
+    state = {"moved": False}
+
+    def cut(session, where):
+        out = list(hook(session, where))
+        block = session._block
+        if where == "drain" and block is not None and block.aside:
+            dots = len(_aside(_lines(tmp_path)))
+            if dots == 2 and not state["moved"]:
+                state["moved"] = True
+                out.append(NextBlock(JAKE))
+            elif dots == 4:
+                raise KeyboardInterrupt
+        return out
+
+    session.link.hook = cut
+    task = _task(tmp_path)
+    with pytest.raises(KeyboardInterrupt):
+        _ran(session, task)
+    assert state["moved"] and session._after_dots
+    session.link.hook = None
+    session.stopped_because = ""
+    _ran(session, task)
+    assert session._after_dots == []
+    lines = _lines(tmp_path, 2)
+    assert [line["block"] for line in lines] == ["Crowd"] * 40 + ["Tail"] * 4
+    assert not [row for row in _rows(tmp_path, "controls.jsonl")
+                if row.get("kind") == "next_block"]
+
+
+def test_the_console_counts_the_reruns_rewards_as_it_runs(tmp_path, monkeypatch):
+    """The console's frame counts the rewards of the dots shown so far and their fluid, as the
+    block's does: at each of the rerun's boundaries, what its trial lines say was paid."""
+    _count_played(monkeypatch)
+    session = _calibrated(tmp_path, monkeypatch)
+    hook = _asked(12)
+    seen = []
+
+    def watch(session, where):
+        block = session._block
+        if where == "drain" and block is not None and block.aside:
+            aside = _aside(_lines(tmp_path))
+            frame = session.eye_frame
+            seen.append((frame.rewards, frame.ml, sum(1 for line in aside if line["fluid_ml"] > 0),
+                         sum(line["fluid_ml"] for line in aside)))
+        return hook(session, where)
+
+    session.link.hook = watch
+    _ran(session, _task(tmp_path))
+    assert seen and seen[-1][2] > 0
+    for rewards, ml, paid, fluid in seen:
+        assert rewards == paid and ml == pytest.approx(fluid)
