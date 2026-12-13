@@ -12386,16 +12386,17 @@ _EYE_UNPOLISHED = """(roots) => {
   return found;
 }"""
 
-#: **The three screens of the design's §10**, each a frame and the tab it is seen on, and whether
+#: **The three screens of the design's §10**, the poor one with each eye's misses shown, each a
+#: frame and the tab it is seen on, and whether
 #: the drift strip's log is open.
 EYE_SCREENS = (("calibrating", "t-eye", False), ("poor", "t-eye", False),
-               ("drift", "t-runtime", True))
+               ("poor-right", "t-eye", False), ("drift", "t-runtime", True))
 
 
 def _eye_screen(kind: str):
     if kind == "calibrating":
         return _eye_telemetry(_calibrating())
-    if kind == "poor":
+    if kind in ("poor", "poor-right"):
         return _eye_telemetry(_poor_eye())
     return _eye_telemetry(_eye_frame(shift_why=LONGEST_SHIFT_WHY, rerun_suggested=True,
                                      automatic=True))
@@ -12403,7 +12404,8 @@ def _eye_screen(kind: str):
 
 def test_nothing_is_cut_or_overlapping(eyes, tmp_path):
     """The PI's rule (2026-11-20): nothing on a shown screen is cut, overlaps or is unpolished. The
-    three screens -- the block running, a poor result, drift during a task with its log open --
+    three screens -- the block running, a poor result (each eye's misses), drift during a task with
+    its log open --
     at 1024, 1280 and 1440 px, dark and light, with the longest animal name, reason and warning:
     the session's head with that name, the banners, the drift strip, the tab and its settings each
     inside their panels, every row of words, buttons and cells clear of its neighbors, no word in
@@ -12427,6 +12429,8 @@ def test_nothing_is_cut_or_overlapping(eyes, tmp_path):
                 page.click(f'label[for="{tab}"]')
                 if log:
                     page.click("#eye-log-btn")
+                if kind == "poor-right":
+                    page.click('#eye-tab [data-show="r"]')
                 page.evaluate("() => document.fonts.ready")
                 where = f"{kind} {scheme} {width}"
                 found[where] = page.evaluate(
@@ -12471,7 +12475,9 @@ def test_the_poor_result_draws_each_eyes_miss_toward_where_the_map_puts_the_gaze
       const shown = (n) => getComputedStyle(n).display !== 'none';
       const arrows = (eye) => Array.from(svg.querySelectorAll('g.miss.' + eye)).map((g) => ({
         d: g.querySelector('path.ray').getAttribute('d'), shown: shown(g),
-        ink: getComputedStyle(g.querySelector('path.ray')).stroke}));
+        ink: getComputedStyle(g.querySelector('path.ray')).stroke,
+        cut: g.classList.contains('cut'), bar: Boolean(g.querySelector('path.cap')),
+        disc: Boolean(g.querySelector('circle'))}));
       const key = (eye) => { const g = document.querySelector('#errs-key g.miss.' + eye);
         return {shown: shown(g), ink: getComputedStyle(g.querySelector('path.ray')).stroke}; };
       return {ppd: Number(svg.dataset.ppd), cx: Number(svg.dataset.cx), cy: Number(svg.dataset.cy),
@@ -12494,11 +12500,19 @@ def test_the_poor_result_draws_each_eyes_miss_toward_where_the_map_puts_the_gaze
                                 pytest.approx(cy - y * ppd, abs=0.06))
             dx, dy = (gx - x) * web._MISS_DRAWN, (gy - y) * web._MISS_DRAWN
             longest = math.hypot(dx, dy)
-            if longest > web._MISS_LONGEST:
+            cut = longest > web._MISS_LONGEST
+            # Cut at the longest drawn, it ends in a bar across it and no disc; else in a disc.
+            assert (one["cut"], one["bar"], one["disc"]) == (cut, cut, not cut), (eye, x, y)
+            if cut:
                 dx, dy = dx * web._MISS_LONGEST / longest, dy * web._MISS_LONGEST / longest
             # Right on the field is right on the screen, and up is up.
             assert (x1 - x0, y1 - y0) == (pytest.approx(dx * ppd, abs=0.15),
                                           pytest.approx(-dy * ppd, abs=0.15)), (eye, x, y)
+    cuts = [one["cut"] for one in drawn["l"] + drawn["r"]]
+    assert any(cuts) and not all(cuts), "the fixture draws both kinds"
+    assert page.get_attribute("#errs svg", "aria-label") == web.MISS_SAID
+    key = page.inner_text("#errs-key")
+    assert "drawn 4 times longer, at most 3° on the field" in key and "a longer miss, cut at 3°" in key
     page.click('#eye-tab [data-show="r"]')
     assert page.evaluate("""() => [
       getComputedStyle(document.querySelector('#errs g.miss.r')).display !== 'none',
@@ -12535,3 +12549,22 @@ def test_a_switch_in_the_settings_turns_with_its_frame_while_it_has_focus(eyes):
                                   long=False))
     page.wait_for_function("() => document.getElementById('eye-tab').textContent.includes('16:39')")
     assert page.input_value(box) == "5" and page.get_attribute(switch, "aria-checked") == "false"
+
+
+def test_every_miss_drawn_stays_inside_the_field(eyes):
+    """The longest miss drawn, from the outermost dot, and the bar that ends it, stay inside the
+    poor screen's grid -- the field's degrees, not its margin of labels -- with half a degree to
+    spare, for either eye."""
+    _eye_open(eyes, _eye_telemetry(_poor_eye(), long=False))
+    page = eyes.page
+    room = page.evaluate("""() => {
+      const svg = document.querySelector('#errs svg');
+      const ppd = Number(svg.dataset.ppd), cx = Number(svg.dataset.cx), cy = Number(svg.dataset.cy);
+      const half = cx - 40;  // the grid runs from the 40-unit margin to its mirror
+      return Math.min(...Array.from(svg.querySelectorAll('g.miss')).map((g) => {
+        const b = g.getBBox();
+        return Math.min(b.x - (cx - half), (cx + half) - (b.x + b.width), b.y - (cy - half),
+                        (cy + half) - (b.y + b.height)) / ppd;
+      }));
+    }""")
+    assert room >= 0.5, room

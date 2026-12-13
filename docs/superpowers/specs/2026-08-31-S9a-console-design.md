@@ -142,7 +142,8 @@ without it they are empty and not shown):
   buttons that pick the kind; what ending now would have the tasks use; and the block's time,
   rewards, fluid, holds by key, dots skipped and dots set aside. A poor result opens on its reasons,
   each eye's misses dot by dot -- an arrow from each dot toward where the map puts the gaze there,
-  in the eye's own color, drawn four times longer, one eye at a time (the approved mock-up; the PI,
+  in the eye's own color, drawn four times longer but never past 3° on the field, where a longer
+  miss is cut and ends in a bar across it (`web.MISS_SAID`), one eye at a time (the approved mock-up; the PI,
   2026-12-13; `calibration.Score.placed`) -- and the four choices, each with the eyes it would
   have the tasks use. A rerun's end shows the old map and the new side by side. Outside a block,
   each eye's map and *Rerun the dots*.

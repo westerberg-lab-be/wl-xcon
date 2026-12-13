@@ -5058,6 +5058,10 @@ _NEVER_HELD = "never held"
 #: shows on a field 30° across, up to `_MISS_LONGEST` degrees drawn; the key says so.
 _MISS_DRAWN = 4
 _MISS_LONGEST = 3.0
+#: What the poor screen's field draws, as its key and its label say it (`_miss_arrow`).
+MISS_SAID = (f"where the map puts the gaze, against each dot, drawn {_MISS_DRAWN} times longer, at "
+             f"most {_MISS_LONGEST:g}° on the field; a longer miss is cut there and ends in a bar "
+             f"across it")
 
 
 def _deg(value: float) -> str:
@@ -5125,6 +5129,9 @@ def _dots_field(dots, *, current=None, per_dot=None, label: str) -> str:
     (the eye's card names its worst)."""
     reach = max([10.0, *(max(abs(dot.x), abs(dot.y)) for dot in dots)])
     span = math.ceil(reach / 5.0) * 5.0 + 2.0
+    if per_dot is not None:
+        # Room for the longest miss drawn from the outermost dot, and its bar, inside the field.
+        span = max(span, reach + _MISS_LONGEST + 1.0)
     size, pad = 560.0, 40.0
     ppd = size / (2 * span)
     cx = cy = pad + size / 2
@@ -5212,19 +5219,31 @@ def _dots_field(dots, *, current=None, per_dot=None, label: str) -> str:
 
 def _miss_arrow(which: str, x: float, y: float, dot, missed, ppd: float) -> str:
     """**One eye's miss at one dot**: a line from the dot toward where the map puts the gaze there,
-    `_MISS_DRAWN` times longer, at most `_MISS_LONGEST` degrees drawn, ending in a disc; the right
-    eye's violet cased in paper so it reads on navy, as its live mark is ringed."""
+    `_MISS_DRAWN` times longer, ending in a disc; the right eye's violet cased in paper so it reads
+    on navy, as its live mark is ringed. **A miss that would be drawn past `_MISS_LONGEST` degrees
+    is cut there and ends in a bar across it instead** (`g.miss.cut`), so it never reads as drawn
+    to scale; the key says so, and its title gives the true miss."""
     miss, gx, gy = missed
     dx, dy = (gx - dot.x) * _MISS_DRAWN, (gy - dot.y) * _MISS_DRAWN
     drawn = math.hypot(dx, dy)
-    if drawn > _MISS_LONGEST:
+    cut = drawn > _MISS_LONGEST
+    if cut:
         dx, dy = dx * _MISS_LONGEST / drawn, dy * _MISS_LONGEST / drawn
     ex, ey = x + dx * ppd, y - dy * ppd
     line = f'M{x:.1f} {y:.1f}L{ex:.1f} {ey:.1f}'
+    title = (f'<title>{which} eye off by {_deg(miss)} at {_e(_place(dot.x, dot.y))}'
+             f'{", longer than drawn" if cut else ""}</title>')
+    if cut:
+        # A bar across the end, 12 px long: the line goes on past what is drawn.
+        across = math.hypot(ex - x, ey - y)
+        px, py = -(ey - y) / across * 6.0, (ex - x) / across * 6.0
+        bar = f'M{ex + px:.1f} {ey + py:.1f}L{ex - px:.1f} {ey - py:.1f}'
+        casing = f'<path class="casing" d="{line}{bar}"/>' if which == "right" else ""
+        return (f'<g class="miss {which[0]} cut">{casing}<path class="ray" d="{line}"/><path '
+                f'class="cap" d="{bar}">{title}</path></g>')
     casing = f'<path class="casing" d="{line}"/>' if which == "right" else ""
     return (f'<g class="miss {which[0]}">{casing}<path class="ray" d="{line}"/><circle '
-            f'cx="{ex:.1f}" cy="{ey:.1f}" r="4"><title>{which} eye off by {_deg(miss)} at '
-            f'{_e(_place(dot.x, dot.y))}</title></circle></g>')
+            f'cx="{ex:.1f}" cy="{ey:.1f}" r="4">{title}</circle></g>')
 
 
 def _setting_of(frame: Telemetry, name: str) -> object:
@@ -5404,14 +5423,18 @@ def _poor(frame: Telemetry, eye, view: View) -> str:
         f'aria-pressed="true">left eye</button><button type="button" class="btn small" '
         f'data-show="r" aria-pressed="false">right eye</button></span></div><div class="field-wrap '
         f'errs" id="errs" data-eye="l">'
-        f'{_dots_field(eye.dots, per_dot=per_dot, label=f"where the map puts the gaze, against each dot, drawn {_MISS_DRAWN} times longer")}'
+        f'{_dots_field(eye.dots, per_dot=per_dot, label=MISS_SAID)}'
         f'</div><div class="key" id="errs-key" data-eye="l"><span class="ki"><svg viewBox="0 0 36 36" '
         f'aria-hidden="true"><circle class="spot" cx="18" cy="18" r="5"/></svg>the dot</span>'
         f'<span class="ki"><svg viewBox="0 0 36 36" aria-hidden="true"><g class="miss l"><path '
         f'class="ray" d="M8 18H25"/><circle cx="27" cy="18" r="4"/></g><g class="miss r"><path '
         f'class="casing" d="M8 18H25"/><path class="ray" d="M8 18H25"/><circle cx="27" cy="18" '
-        f'r="4"/></g></svg>toward where the map puts the gaze, drawn {_MISS_DRAWN} times longer'
-        f'</span><span class="ki"><svg viewBox="0 0 36 36" aria-hidden="true"><circle '
+        f'r="4"/></g></svg>toward where the map puts the gaze, drawn {_MISS_DRAWN} times longer, at '
+        f'most {_MISS_LONGEST:g}° on the field</span><span class="ki"><svg viewBox="0 0 36 36" '
+        f'aria-hidden="true"><g class="miss l"><path class="ray" d="M8 18H25"/><path class="cap" '
+        f'd="M25 11V25"/></g><g class="miss r"><path class="casing" d="M8 18H25M25 11V25"/><path '
+        f'class="ray" d="M8 18H25"/><path class="cap" d="M25 11V25"/></g></svg>a longer miss, cut '
+        f'at {_MISS_LONGEST:g}°</span><span class="ki"><svg viewBox="0 0 36 36" aria-hidden="true"><circle '
         f'class="hollow" cx="18" cy="18" r="11"/></svg>set aside</span></div>{_set_aside_said(eye)}</section><div class="stack"><div class="eyes2">'
         f'{"".join(cards)}</div><section class="panel glass uses"><h2>As it stands, the tasks will '
         f'use</h2><div class="ans">{_used_mark(eye.used)}</div><p>Both eyes are still recorded.'
@@ -6421,11 +6444,11 @@ body.demo-full { overflow: hidden; }
 .field-wrap .target { fill: #FAF8F3; }
 .field-wrap .hollow { fill: none; stroke: #8894A6; stroke-width: 1.6; stroke-dasharray: 4 3; }
 .field-wrap .spot { fill: #030711; stroke: #FAF8F3; stroke-width: 1.6; }
-.field-wrap .miss .ray, .cal .key .miss .ray { fill: none; stroke-width: 2.5; stroke-linecap: round; }
+.field-wrap .miss .ray, .cal .key .miss .ray, .field-wrap .miss .cap, .cal .key .miss .cap { fill: none; stroke-width: 2.5; stroke-linecap: round; }
 .field-wrap .miss .casing, .cal .key .miss .casing { fill: none; stroke: #FAF8F3; stroke-width: 5; stroke-linecap: round; }
-.field-wrap .miss.l .ray, .cal .key .miss.l .ray { stroke: #67B2EA; }
+.field-wrap .miss.l .ray, .cal .key .miss.l .ray, .field-wrap .miss.l .cap, .cal .key .miss.l .cap { stroke: #67B2EA; }
 .field-wrap .miss.l circle, .cal .key .miss.l circle { fill: #67B2EA; }
-.field-wrap .miss.r .ray, .cal .key .miss.r .ray { stroke: #452D81; }
+.field-wrap .miss.r .ray, .cal .key .miss.r .ray, .field-wrap .miss.r .cap, .cal .key .miss.r .cap { stroke: #452D81; }
 .field-wrap .miss.r circle, .cal .key .miss.r circle { fill: #452D81; stroke: #FAF8F3; stroke-width: 1.2; }
 .field-wrap .gz circle { stroke: #FAF8F3; stroke-width: 1.2; }
 .field-wrap .gz.l circle { fill: #67B2EA; } .field-wrap .gz.r circle { fill: #452D81; }
