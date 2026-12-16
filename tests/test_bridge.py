@@ -31,6 +31,8 @@ import _bridge
 import _cage
 from _builds import built_on
 from _bridge import PATH, Board, Cable, Live, on_cage
+# Autouse: a port loop that never waits fails the test at `STALL_S`, never hangs a shard.
+from _bridge import stalls_fail_fast  # noqa: F401
 from _rig import PATH as RIG_FILE
 from _rig import RIG
 # Autouse: `wlx taskd --bridge`, run here in this process, builds its `ZmqLink` inside `main()`; its
@@ -117,6 +119,17 @@ def test_the_notes_constants_are_this_modules():
 def _port(cable: Cable, **given) -> bridge.Port:
     return bridge.Port(PATH, system=cable, clock=cable.clock, wall=lambda: cable.now + 1e9,
                        threaded=False, **given)
+
+
+def test_a_pump_is_threaded_as_its_port_is():
+    """`Pump.threaded` is the port's own `_threaded`, a `bool` either way: what writes each dose down
+    first (`dosing.Recorded`) has a thread only where the port has one. A pump saying `None`, which
+    reads as unthreaded, would pass every test on an unthreaded port. Neither port is opened."""
+    cable = Cable()
+    for threaded in (True, False):
+        port = bridge.Port(PATH, system=cable, clock=cable.clock, wall=lambda: cable.now + 1e9,
+                           threaded=threaded)
+        assert bridge.Pump(port).threaded is threaded
 
 
 def _armed(cable: Cable | None = None, **given):

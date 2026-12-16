@@ -1788,3 +1788,54 @@ def test_a_lane_rebuilt_stopped_ends_with_its_kiosk_and_nothing_is_said_of_its_r
     assert again.kiosk is None
     assert [row["kind"] for row in _rows(cage, "closed")] == ["closed"]
     assert _warnings(again, "end words") == []
+
+
+def _card_refuses_end_words(lane, cause: str) -> None:
+    """`lane`'s session cannot close its run: the card refuses its end words with a fault that is not
+    an `OSError` (a disk's refusal is the keeper's to carry; this is the other kind)."""
+    def refused(*args, **kwargs):
+        raise RuntimeError(cause)
+
+    lane.session.close_run = refused
+
+
+def test_a_kiosk_ended_says_which_animals_run_the_card_refused_to_end(tmp_path):
+    """**`kiosk._ends_unsent`**, on the End: ab01's run is ended and the card refuses its end words.
+    The warning names the animal, the session and the cause, and the End goes on to close."""
+    cage, service = _opened(tmp_path)
+    (lane,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _card_refuses_end_words(lane, "the card is full of itself")
+    session_id = service.kiosk.session_id
+
+    _step(service, _end(returned=None))
+
+    (said,) = [line for line in _warnings(service, "ab01") if "end words" in line]
+    assert said.startswith(f"ab01's run in kiosk session {session_id} ended, but the card refused")
+    assert "the card is full of itself" in said
+    assert service.kiosk is None and _kinds(cage.sessions)[-1] == "closed"
+
+
+def test_a_stop_says_which_animals_run_the_card_refused_to_end(tmp_path):
+    """**`kiosk._ends_unsent`**, on a stop (Ctrl-C): the same warning, the stop going on."""
+    cage, service = _opened(tmp_path)
+    (lane,) = _lanes(service, cage, "ab01")
+    _earn(service, "ab01")
+    _card_refuses_end_words(lane, "the card is full of itself")
+    session_id = service.kiosk.session_id
+
+    service.shutdown()
+
+    (said,) = [line for line in _warnings(service, "ab01") if "end words" in line]
+    assert said.startswith(f"ab01's run in kiosk session {session_id} ended, but the card refused")
+    assert "the card is full of itself" in said
+
+
+def test_a_stopped_lanes_run_is_a_generator_already_ended():
+    """**`kiosk._no_run`**: a generator, closed before it starts, so a lane rebuilt stopped has no
+    run to park and nothing to end (`_never`, the generator it closes, is one too)."""
+    import inspect
+
+    assert inspect.isgeneratorfunction(kiosk._never)
+    run = kiosk._no_run()
+    assert inspect.isgenerator(run) and inspect.getgeneratorstate(run) == inspect.GEN_CLOSED
