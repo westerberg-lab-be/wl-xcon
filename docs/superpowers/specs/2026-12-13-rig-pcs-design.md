@@ -1,0 +1,165 @@
+# The rig's three PCs: tracker, task and camera
+
+- **Status:** draft for PI review. Parts chosen with the PI part by part on 2026-12-13 to 2026-12-16 (`.superpowers/pc-specs/walkthrough-decisions.md`).
+- **Dates:** written 2026-12-13; rewritten 2026-12-16 for the 4U case, the ASUS ProArt GPU, the NH-D12L cooler and the Seasonic FOCUS PX-1000.
+- **Covers:** the three core PCs of each rig. Two rigs, so six PCs.
+  - `rig/eye`, the wl-xeyes tracker PC;
+  - `rig/task`, the wl-xcon task PC;
+  - `rig/cam`, the wl-xcamacq behavior-camera PC.
+- **Replaces:**
+  - S0 §4's task-PC rows for CPU, RAM, storage and network. S0 keeps the DAQ and cables.
+  - The tracker-PC line of the wl-xeyes design's order list.
+- **Research:**
+  - `docs/research/2026-12-13-rig-pc-parts.md`, the first survey. Its board and case picks are superseded here.
+  - The checks of 2026-12-13 to 2026-12-16: the board manual, the slot positions, and the makers' figures for case, GPU, cooler and PSU. Each figure below says where it comes from.
+
+## 1. Why, and what success is
+
+Each rig has three PCs:
+- a **task PC** that runs the trial;
+- an **eye tracker** that must hand it a sample within a few milliseconds;
+- a **behavior-camera PC** that records and watches the animal.
+
+The lab buys at KU Leuven from January 2027.
+
+Success is six PCs that:
+- carry their cards and drives at full speed at the same time;
+- stay quiet near the animals;
+- run Ubuntu 24.04;
+- can be kept running with one spare of each main part.
+
+## 2. Decisions (PI)
+
+1. **Custom builds**, part by part. Never Dell or another system maker (PI, 2026-12-13).
+2. **One desktop platform for all three roles**, AM5.
+3. **Rack-mounted, in a Sliger 4U case** (2026-12-16). The rack stands beside the rig. Three PCs take 12U per rig.
+4. **Fiber links where possible**:
+   - direct fiber from the task PC to the tracker;
+   - direct fiber from the task PC to the camera PC;
+   - 25G fiber to the lab network.
+5. **Ordinary (non-ECC) memory.**
+6. **Rig 1 first.** Rig 1's three PCs and the spares are bought, built and tested; rig 2's after rig 1 passes §8.
+7. **Real sessions record condensed eye video.** Full video is for short bursts in testing. So 4 TB per eye.
+8. **Real-time or as-fast-as-possible work is compiled:** Rust in wl-xcon, C++ in wl-xeyes and wl-xcamacq.
+
+## 3. Approaches considered
+
+| Approach | Outcome |
+|---|---|
+| **One desktop platform (AM5) for all three** | **Chosen (PI)**: fewest kinds of spare, fastest single cores for the trial loop |
+| Workstation for the tracker, desktop for the others | Rejected: the tracker fits a desktop board once it has no GPU |
+| Workstation for all | Rejected: slower cores, highest cost |
+| Dell systems | Rejected (PI) |
+| Tower case (Fractal Define 7) | Replaced by rack cases (PI) |
+| 3U rack case (Sliger CX3172a XL, then CX3170a XL) | Replaced by 4U (PI 2026-12-16). In 3U, cards were limited to 115 mm tall, coolers to 110 mm and power supplies to SFX. The CX3172a XL also had no opening for the board's third slot |
+
+## 4. The shared platform
+
+These parts are the same in all six PCs. One spare of each part marked * (§8).
+
+| Part | Model | Why, and source |
+|---|---|---|
+| CPU* | **AMD Ryzen 9 9950X**, at stock power | 16 identical Zen 5 cores, so cores can be reserved for real-time threads. Built-in graphics for the tracker's console |
+| Board* | **ASUS ProArt X870E-Creator WiFi** (PI's pick) | x8/x8 from the CPU, plus a chipset Gen4 x4 slot. Slots sit at ATX positions 2, 5 and 7. At x8/x8, M.2_2 is off, leaving three M.2 slots (M.2_1 CPU Gen5; M.2_3, M.2_4 chipset Gen4) and 4 SATA (manual C23930 p. 12 and 18). Onboard Marvell AQC113 10GbE and Intel I226-V. Remove the Wi-Fi module |
+| RAM | **2 × 16 GB** DDR5 in the tracker and camera PC; **2 × 32 GB** in the task PC | Two slots left free. A kit on ASUS's support list, at JEDEC speed, no EXPO **[call]** |
+| Cooler | **Noctua NH-D12L** | 145 mm, under the case's 153 mm. AM5. 4U-class (Noctua spec page, via the Web Archive copy of 2026-06-05; the live page refuses automated reads). **No power cap on the CPU** (PI). Noctua's rating for the 9950X is not yet read (§8) |
+| PSU | **Seasonic FOCUS PX-1000 ATX 3.1 (v5)** | 140 × 150 × 86 mm; 80 PLUS Platinum; native 12V-2x6 cable; fully modular; 10 years (Seasonic datasheet PDF, read 2026-12-16). Fallback: FOCUS GX-1000 ATX 3.1, Gold, same size |
+| Case | **Sliger CX4170a** (4U) | 431.8 × 431.8 × 176.8 mm (D × W × H). 8 full-height slot openings. ATX PSU up to 190 mm including connectors, placed clear of the slots. Coolers up to 153 mm. Cards up to 158 mm tall including power connectors, and 375 mm long with three front fans (Sliger page and user guide v1.2, read 2026-12-16) |
+| Fiber NIC* | **NVIDIA ConnectX-6 Lx MCX631102AN-ADAT** (dual SFP28, PCIe 4.0 x8) | PI's pick over the Intel X710. Needs air over it (rated at 300 LFM at 55 °C) |
+| Optics | **25GBASE-SR** modules, OM4 multimode (PI) | The lab switch must offer 25G ports |
+| System drive | 1 TB TLC NVMe for Linux | |
+
+**Board settings, every PC:** x8/x8 on the CPU slots; Wi-Fi module removed; USB4 disabled where the BIOS allows (UNVERIFIED on this board).
+
+## 5. Each PC
+
+### 5.1 Tracker PC (`rig/eye`): Ubuntu 24.04, plus Windows as the backup tracker
+
+| Where | Device |
+|---|---|
+| Position 2 (CPU x8) | Camera card 1 (XIMEA host adapter, or one CoaXPress or KAYA card for both cameras) |
+| Position 5 (CPU x8) | Camera card 2 if the route needs two; else free |
+| Position 7 (chipset Gen4 x4) | ConnectX-6 Lx. Port 1 goes direct to the task PC; port 2 goes to the lab network and NAS (Gen4 x4 is about 7.9 GB/s, above both ports' line rate) |
+| M.2_1 (CPU), M.2_3 (chipset) | Eye video, one per eye, 4 TB each (e.g. WD SN8100 4 TB) (PI) |
+| M.2_4 (chipset) | Linux |
+| SATA | Windows, on a 2.5" SSD **[call]** |
+
+No GPU. The eye cameras' maker is still open; order by 29 January 2027, else Blackflys by 12 February. The camera card and video drives are bought with the cameras.
+
+### 5.2 Task PC (`rig/task`): Ubuntu 24.04, with Windows dual-boot (S0 §2)
+
+| Where | Device |
+|---|---|
+| Position 2 (CPU x8) | **ASUS ProArt GeForce RTX 5070 Ti 16 GB** (PI), 304 × 126 × 50 mm, 2.5 slots, so it covers openings 2-4. One 16-pin socket; ASUS recommends 850 W (ASUS spec page, 2026-12-16) |
+| Position 5 (CPU x8) | ConnectX-6 Lx: port 1 to the tracker, port 2 to the camera PC, both direct |
+| Position 7 (chipset x4) | NI PCIe-6343 |
+| M.2_1 | 2 TB NVMe: session records and preloaded images |
+| M.2_3 / M.2_4 | Linux / Windows |
+| Onboard AQC113 10GbE | Lab network |
+
+- **Display:** PG32UCDM3, 4K 240 Hz 10-bit, over DisplayPort UHBR20.
+- **Until a UHBR20 fiber cable exists:** an active DP80 copper cable, about 3 m, through the waveguide beside the Intan and Neuropixels cables (PI, 2026-12-16).
+- **UHBR20 on this card:** ASUS states only "DisplayPort 2.1b". NVIDIA's chip page says UHBR20. Confirm with ASUS (§8).
+- **Outputs:** the ProArt has two DisplayPort outputs, not the reference card's three.
+
+### 5.3 Behavior-camera PC (`rig/cam`): Ubuntu 24.04
+
+| Where | Device |
+|---|---|
+| Position 2 (CPU x8) | **ASUS ProArt RTX 5070 Ti 16 GB** (PI), for live pose and video encoding |
+| Position 5 (CPU x8) | Behavior-camera card, which follows the eye-camera maker: KAYA Komodo III Quad CoF, an XIMEA MTP host adapter, or a 4-port ConnectX-7 for Emergent |
+| Position 7 (chipset x4) | ConnectX-6 Lx: port 1 direct to the task PC, port 2 to the lab |
+| M.2_1, M.2_3 | Behavior video, size from the wl-xcamacq design (about 90 GB an hour at an assumed 50 Mb/s a camera) |
+| M.2_4 | Linux |
+| USB | The live acquisition card (two mics, accelerometer, barcode): MCC USB-1608GX, unless NI confirms Linux USB support in writing (PI, 2026-12-13) |
+
+The behavior cameras use the maker's own fiber link, not USB3 as this file said on 2026-12-13. See the wl-xcamacq design draft (`.superpowers/xcamacq/`).
+
+## 6. Links between them
+
+```
+        lab network / NAS (25G fiber; task PC on 10GbE copper)
+          |        |        |
+       [eye]    [task]    [cam]
+          \      /    \     /
+       fiber, direct   fiber, direct
+```
+
+- **Tracker ↔ task:** samples, time messages, control and console pictures.
+- **Camera ↔ task:** named signals and keypoints (about 2 KB a message, 100/s), control and pictures. Video goes to the NAS from the camera PC.
+- **No switch:** each link is a point-to-point 25G-capable fiber.
+- **Timing does not ride these links:** the sync box's barcode and the eye box's pulses place every image on lab time.
+
+## 7. Calls, and what is left
+
+**Calls (mine; correct any):**
+- **The lab network:** the switch and NAS do not exist yet. This needs one 25G SFP28 port for each tracker and camera PC, and a 10G copper port for each task PC.
+- **Screens:** the tracker and camera PCs run headless, administered over the network. One keyboard, screen and mouse on a cart serves BIOS work.
+- **Windows:** on the tracker (backup tracker) and the task PC; two licenses per rig, from the university. The NVIDIA and NI kernel modules must be signed or enrolled for Secure Boot.
+- **Memory:** a kit on ASUS's support list, at JEDEC speed.
+
+**Left to later:**
+- the eye-camera route, and with it each PC's camera card;
+- the exact memory kit and BIOS setting names;
+- real-time Linux settings (core isolation, C-states, SMT), measured by wl-xcon's and wl-xeyes' own timing scripts.
+
+## 8. Risks, and what to check before buying
+
+1. **UHBR20 on this card under Linux is not confirmed.** ASUS states DisplayPort 2.1b only. A report from April 2026 had a black screen at 4K, 240 Hz, 10-bit without DSC on NVIDIA's Linux driver. Ask ASUS. Test on rig 1's task PC before buying rig 2's GPUs, and buy where a return is accepted.
+2. **The GPU's power plug against the case's height limit.** The card is 126 mm tall; the case allows 158 mm *including power connectors*, which leaves 32 mm for the 16-pin plug and its bend. If the socket faces up, a straight plug may not fit. Ask ASUS where the socket is, or plan a right-angle 12V-2x6 cable.
+3. **The cooler's rating for the 9950X is unread.** Noctua's site refuses automated reads. Open https://www.noctua.at/en/compatibility/by-components/cpus/amd-ryzen-9-9950x in a browser. If it says "not recommended" at stock power, revisit the cooler, since the 4U case caps air coolers at 153 mm.
+4. **The power supply's back clearance.** 140 mm of unit leaves 50 mm of the 190 mm limit for the modular plugs and cable bends. Seasonic does not publish the plug depth; check at the first build.
+5. **NIC heat:** ConnectX cards are rated for server airflow, so the case fans must move air over them.
+6. **The chipset slot's shared uplink:** the NIC, two M.2 drives, SATA, the onboard NICs and USB share one Gen4 x4 uplink of about 7.9 GB/s (INFERRED). That is enough by arithmetic, but unmeasured.
+7. **Prices are high** for GPUs, 4 TB drives and DRAM.
+
+**Questions to the makers before the order** (the PI sends them):
+- **Sliger:** none left. Its page and user guide answered the PSU limit, the openings and the slot clearance (2026-12-16).
+- **ASUS:** does the ProArt RTX 5070 Ti's DisplayPort carry UHBR20 (80 Gb/s)? Where is the 16-pin socket, and how tall is the card with a straight plug in it?
+- **Noctua:** the NH-D12L's headroom on the Ryzen 9 9950X at stock power, if the page is unclear.
+
+**Order quantities** across both rigs (rig 1's PCs and the spares first):
+- 7 each of CPU, board and ConnectX-6 Lx (6 + 1 spare);
+- 6 each of case, cooler and power supply;
+- 4 GPUs (task and camera PC per rig);
+- 25G SR modules: 2 per PC, plus 2 spare, plus the lab switch's own.
