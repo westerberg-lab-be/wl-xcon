@@ -174,6 +174,21 @@ KIOSK_CODES = ("RESPONSE_TOUCH",)
 #: `identity.Hardware` is built. The flag so still refuses, naming it, rather than serving a kiosk
 #: that could run no trial (`_kiosk_devices`).
 KIOSK_WAITS_FOR = f"its camera ({_identity.HARDWARE_WAITS_FOR})"
+#: **What a kiosk on its real pump waits for** (XC-746; the PI, 2026-12-19: "Merge, real kiosk pump
+#: refuses"). The USB bridge paces a kiosk's doses by a timer: `bridge.Port.ready` counts wl-juicer's
+#: queue by its design times (`bridge.Pump.calibrated`), and it can overrun the queue's 15 doses,
+#: for which the PI held the kiosk's merge on 2026-12-14, until wl-touchtrain's protocol 2 paces each
+#: dose by the pump's witness line. Until that is built in, a kiosk session on the bridge, its real
+#: pump, is refused as it opens (`REAL_PUMP_REFUSED`, `Service._route`), before its pump is built,
+#: the box asked or anything sent to the bridge, and one found open as the service starts restarts
+#: held, its dose line never armed (`Service._restart_kiosk`). The simulated kiosk and the demo,
+#: whose pumps give nothing, are not refused. XC-746 lifts it.
+REAL_PUMP_WAITS_FOR = "wl-touchtrain's protocol 2 (witness pacing), backlog item XC-746"
+#: **The kiosk open refused on its real pump**, in the page's words (`REAL_PUMP_WAITS_FOR`).
+REAL_PUMP_REFUSED = (
+    f"a kiosk session does not open on its real pump yet: the USB bridge paces doses by a timer, "
+    f"which can overrun the juicer's queue of 15, so the real pump waits for {REAL_PUMP_WAITS_FOR}. "
+    f"Nothing was opened, and nothing was sent to the pump")
 #: **A demo kiosk animal's bounds** (`demo_kiosk_animals`; the kiosk plan's Task 13): cage-side, a
 #: reward a whole number of doses as a kiosk's is (the PI's item 12, 2026-12-06), and the daily
 #: floor, no out-of-cage ceiling. **Placeholder numbers, no protocol's**, as the simulated cage's
@@ -821,6 +836,11 @@ class Service:
     other. `pace_clock` and `pace_sleep` are each demo run's `pointer.Pace`'s, the wall clock a
     demo's frames wait on, so a test injects both and never sleeps (demo mode §3.5)."""
 
+    #: **What a kiosk on the USB bridge's real pump waits for** (`REAL_PUMP_WAITS_FOR`; XC-746), or
+    #: `None` where nothing does: only in the tests of the bridged kiosk (`tests/test_bridge.py`),
+    #: which keep under test the dose path the kiosk runs once protocol 2 is built in.
+    real_pump_waits_for: str | None = REAL_PUMP_WAITS_FOR
+
     def __init__(
         self,
         *,
@@ -1387,6 +1407,12 @@ class Service:
                 # rig session's mL (`bridge.Pump`), so such a session could give no reward.
                 self._refuse("open", command.by, "this computer serves a kiosk, through its USB "
                              "bridge, so it opens kiosk sessions alone; nothing was opened")
+                return
+            if self.bridge is not None and self.real_pump_waits_for is not None:
+                # **A kiosk on its real pump is refused until protocol 2** (XC-746; the PI,
+                # 2026-12-19: "Merge, real kiosk pump refuses"): here, before `_open` builds its
+                # pump, asks the box or writes anything, so nothing reaches the bridge.
+                self._refuse("open", command.by, REAL_PUMP_REFUSED)
                 return
             idle = self.session is None and self.kiosk is None
             kept = len(self.controls)
@@ -2916,11 +2942,17 @@ class Service:
         one row of its `sync_box.jsonl`, and every warning on the console.
 
         **Held, not resumed** -- no boundary, no lane, no reward, and nothing else opens until its
-        End closes it -- when the box holds another session, when this service has no camera or
-        no touch panel, when its card or pump cannot be built, or when its log cannot give what it
+        End closes it -- when its pump is the USB bridge's real one, until wl-touchtrain's protocol 2
+        is built in (`REAL_PUMP_WAITS_FOR`; XC-746), when the box holds another session, when this
+        service has no camera or no touch panel, when its card or pump cannot be built, or when its log cannot give what it
         opened with. **A resume that raises** (its folder cannot be written) leaves it held
         without a row, said on the console, so its End is still asked for."""
         why = []
+        if self.bridge is not None and self.real_pump_waits_for is not None:
+            # **A kiosk on its real pump restarts held until protocol 2** (XC-746): held, it takes
+            # no trial and its bridge's dose line is never armed (`kiosk.Kiosk.bridged`).
+            why.append(f"its pump is the real one, through the USB bridge, which waits for "
+                       f"{self.real_pump_waits_for}, so it gives no dose")
         lacking = [name for name, given in (("camera", self.identity),
                                             ("touch panel", self.panel)) if given is None]
         if lacking:

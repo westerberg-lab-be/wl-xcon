@@ -842,8 +842,16 @@ def _bridged(tmp_path, script=None, drinks=None, board=None, opened=True, tasks=
     return cage, service, cable, port
 
 
+class _Paced(_Kiosked):
+    """**`_Kiosked` with the real pump's refusal lifted** (`Service.real_pump_waits_for`; XC-746):
+    these tests keep the bridge's dose path under test, which a kiosk runs once wl-touchtrain's
+    protocol 2 is built in. The refusal itself is `tests/test_kiosk_real_pump.py`'s."""
+
+    real_pump_waits_for = None
+
+
 def _served(cage, port):
-    service = _Kiosked(
+    service = _Paced(
         cage, rig=RIG, rig_path=RIG_FILE, subjects=cage.subjects, tasks=cage.tasks,
         allocation=_allocation(), allocation_path=ALLOCATION, root=cage.sessions,
         link=link.Simulated(), wall_clock=cage.clock.wall, display=cage.display,
