@@ -123,6 +123,24 @@
       "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271"
     },
     {
+      "name": "service.Service._route",
+      "kind": "function",
+      "path": "wl_xcon/service.py",
+      "qualname": "Service._route",
+      "doc": "`Service._route`",
+      "sha256": "89625bb2b11b32c6ca943331d8ed734002e7a1bfc2c73cff2b7c39fe6134da48",
+      "approved": "the PI, 2026-12-19, asked in the UI: 'Approve' (the kiosk real-pump guard, its welfare item as put to him: `Service._route` and `Service._restart_kiosk` (wl_xcon/service.py): a kiosk does not run on its real pump until wl-touchtrain's protocol 2 is built in. A kiosk session opened on a computer with the USB bridge (the real juice pump) is refused before anything is sent to the bridge, its pump built, the sync box asked or a folder written; the page says why (XC-746). A kiosk session found still open when such a computer restarts comes back held: no trials, no doses, the pump's dose line never switched on, until it is ended. The simulated kiosk and the demo are not affected. It lifts when protocol 2 is built in, together with the witness-pacing change to `bridge.Port.ready` and `bridge.Pump.calibrated` (XC-746); that commit deletes the two checks.); and the PI, 2026-12-19, asked in the UI whether Service._route and Service._restart_kiosk, where 590d9d75 put the guard, join the welfare list: 'Yes, list both'"
+    },
+    {
+      "name": "service.Service._restart_kiosk",
+      "kind": "function",
+      "path": "wl_xcon/service.py",
+      "qualname": "Service._restart_kiosk",
+      "doc": "`Service._restart_kiosk`",
+      "sha256": "b88de32d76d4b796db1a4a3a1c05c461c9e268cd649028d029da2b823f503c89",
+      "approved": "the PI, 2026-12-19, asked in the UI: 'Approve' (the kiosk real-pump guard, its welfare item as put to him: `Service._route` and `Service._restart_kiosk` (wl_xcon/service.py): a kiosk does not run on its real pump until wl-touchtrain's protocol 2 is built in. A kiosk session opened on a computer with the USB bridge (the real juice pump) is refused before anything is sent to the bridge, its pump built, the sync box asked or a folder written; the page says why (XC-746). A kiosk session found still open when such a computer restarts comes back held: no trials, no doses, the pump's dose line never switched on, until it is ended. The simulated kiosk and the demo are not affected. It lifts when protocol 2 is built in, together with the witness-pacing change to `bridge.Port.ready` and `bridge.Pump.calibrated` (XC-746); that commit deletes the two checks.); and the PI, 2026-12-19, asked in the UI whether Service._route and Service._restart_kiosk, where 590d9d75 put the guard, join the welfare list: 'Yes, list both'"
+    },
+    {
       "name": "cli._load_bounds",
       "kind": "function",
       "path": "wl_xcon/cli.py",

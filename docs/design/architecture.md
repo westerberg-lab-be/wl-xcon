@@ -241,8 +241,9 @@ token-to-fluid conversion, stimulation bounds and gating, and the bounded-config
 
 **In code, that is `wl_xcon/bounds.py`, `wl_xcon/welfare.py`, `wl_xcon/marks.py`,
 `wl_xcon/stranded.py` and `wl_xcon/dosing.py`, two functions in `wl_xcon/preflight.py` (`out_of_cage`, `gate`),
-seven in `wl_xcon/service.py` (`Service._open`, `Service._end` with `Service._unended`,
-`Service._close_stranded`, `Service._start`, `_unasked`, `_folder_name`), three functions in
+nine in `wl_xcon/service.py` (`Service._open`, `Service._end` with `Service._unended`,
+`Service._close_stranded`, `Service._start`, `_unasked`, `_folder_name`, `Service._route`,
+`Service._restart_kiosk`), three functions in
 `wl_xcon/cli.py` (`_load_bounds`, `_settle_departure`, `_settle_return`) plus one line inside a
 fourth — and, since
 P4d-2b b2a, six functions in `wl_xcon/taskd.py` plus two parts of a seventh
@@ -270,7 +271,7 @@ list"): it loads a subject's bounded config, the file a `wlx run` or `wlx taskd`
 ceilings and floor are read from, and refuses a file that does not define a `Bounds` as
 `BOUNDS`. It reads that file from its source each time, never a bytecode cache that could
 hold the limits as they were before a rewrite of the same size within the same second
-(changed 2026-11-08; the PI, asked that day: "Approve the fix"). A change to any of these, or to the two `preflight` functions, the seven
+(changed 2026-11-08; the PI, asked that day: "Approve the fix"). A change to any of these, or to the two `preflight` functions, the nine
 `service` functions, the `taskd` and `link` functions and the two parts of
 `Session._command` below, is a change requiring review; a change elsewhere is not.
 Since 2026-11-07 the list is also data, and enforced (the PI: "turn the welfare check ... into
@@ -604,6 +605,22 @@ A record more than 30 days old passes and warns on the kiosk page (`warnlist.of_
 since a lane kept shut could cost an animal its water; and a lane resumed after a restart is never
 shut by the date of the record its session was running on, which warns too. Both limits are starting
 guesses (S9a §10; XC-697).
+
+**`Service._route` and `Service._restart_kiosk`: the kiosk's real pump waits for wl-touchtrain's
+protocol 2** (the PI, 2026-12-19, asked in the UI: the guard "Approve", and whether the two functions
+join the list, "Yes, list both"; the kiosk design §5.4a and §5.9, item 14). The bridge paces a kiosk's
+doses by a timer (`bridge.Port.ready` counting wl-juicer's queue by its design times), which can
+overrun the queue's 15 doses, so until protocol 2 paces each dose by the pump's witness line a kiosk
+does not run on its real pump. **`_route` refuses a kiosk open on a computer with the USB bridge**
+before anything is sent to the bridge, its pump built, the sync box asked or a folder written, the
+page saying why in one sentence naming protocol 2 and XC-746 (`REAL_PUMP_REFUSED`). **`_restart_kiosk`
+brings a kiosk session found still open when such a computer restarts back held**: no trials, no
+doses, the pump's dose line never switched on (`kiosk.Kiosk.bridged` arms nothing for a held kiosk),
+until it is ended. The simulated kiosk and the demo kiosk are not affected. **It lifts with XC-746**:
+the commit that builds protocol 2 in, with the witness-pacing change to `bridge.Port.ready` and
+`bridge.Pump.calibrated`, deletes the two checks, a change to both listed functions for the PI's
+review. What the checks read, `REAL_PUMP_WAITS_FOR` and the `Service.real_pump_waits_for` it gives
+each service (`None` only in `tests/test_bridge.py`), is not listed.
 
 **A kiosk session after a restart** (the kiosk plan's Task 12; the PI approved the kiosk design's
 welfare item 3 on 2026-12-06, asked in the UI: "crash resume, same number, staff alert"; the design

@@ -50,8 +50,9 @@ water** (the design above, approved 2026-12-06). **Built and reviewed; unmerged.
   design §5.7, `tests/test_kiosk_wire_ends.py`). wl-xpreproc is to be told the row shapes (pending amendments page).
 - **A kiosk on its real pump is refused until wl-touchtrain's protocol 2 is built in** (the PI, 2026-12-19: "Merge,
   real kiosk pump refuses"; XC-746): a kiosk open on the USB bridge is refused before anything reaches it, and one found
-  open restarts held (`service.REAL_PUMP_WAITS_FOR`); the simulated kiosk and the demo run as before. Put to the PI
-  as one welfare item; his review is pending.
+  open restarts held (`service.REAL_PUMP_WAITS_FOR`); the simulated kiosk and the demo run as before. The PI
+  approved it 2026-12-19 ("Approve"), and `Service._route` and `Service._restart_kiosk` are welfare-listed ("Yes, list
+  both").
 - **The merge-time welfare summary** names: `Service._open` (the pump retry wait and the manual doses, each approved),
   `_Charged.reward` (a pump fault pauses the kiosk; not listed), and `welfare.py`'s pump-raised change (the PI,
   2026-12-11, "Don't count it"). Welfare-file wording left for its next approved change: XC-658 and the Task 19 review's
