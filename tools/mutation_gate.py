@@ -198,6 +198,9 @@ RETURNS: dict[str, str] = {
     # The reward structure plan's Task 3: which size a trial pays (`pick`, `Tally`). Pure; its tests
     # need nothing outside the process.
     "rewardrules": "None",
+    # The reward structure plan's Task 5: the trial's size table (`build`, `now`, `warnings`,
+    # `check_setting`, `write_added`, `read_added`). Its tests write into tmp_path; nothing outside.
+    "sizes": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,

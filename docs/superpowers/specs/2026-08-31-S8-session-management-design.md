@@ -142,6 +142,12 @@ Two structural properties, not conventions:
 
 - **A task cannot express a magnitude.** `Reward(P.reward_small)` resolves through the subject's
   ceiling; `Reward(ml=5.0)` does not type-check (S1 §2.3). The guardrail is the type, not review.
+  *Revised 2026-12-19 (the PI's item 1 of [the reward structure design](2026-12-19-reward-structure-design.md), §16):
+  a task names a size; a person sets its maximum.* `Reward` still takes only a name; a task of the
+  `"task"` kind may state its sizes' amounts in mL in its one declared table; and every amount,
+  the task's or computed, is capped at the animal's maximum when the trial's size table is built
+  (`sizes.build`, through `Bounds.cap`) and checked again at delivery (`Bounds.check_amount`). A
+  size the limits lack is entered by a person, saved with who and when, before the run starts.
 - **One mechanism across rig and kiosk** (S13), so the less-supervised deployment gets no weaker
   path of its own.
 

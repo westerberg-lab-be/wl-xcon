@@ -1023,6 +1023,30 @@ the day they are written.
 outcome codes. `taskd` executes it; the task never owns the frame loop. Statically
 checkable, exhaustively simulatable, renderable as a diagram.
 
+**What a trial pays: named sizes, a rule's pick and the trial's size table (the reward structure,
+design approved by the PI 2026-12-19; its plan's Tasks 2, 3 and 5).** A task declares its rewards
+(`task.Rewards`: one kind, `"animal"` or `"task"`, its sizes -- independent, linked to a base by a
+multiple, or the task's own amount in mL -- its default size and its rules in order); a task that
+declares none is the animal's sizes paying `reward_correct`, as before. At each trial boundary
+`rewardrules.pick` names the size the trial pays (by condition, chance, streak or schedule; off the
+welfare list, since it picks a name and never an amount), and **`sizes.build` makes the trial's size
+table** (`wl_xcon/sizes.py`, the PI's item 6, to join the welfare list whole at the build's merge):
+every declared size's `Entry` -- name, kind, why, `ml` paid, `uncapped_ml` asked, `exact_ml` after
+the cap, `capped`, whole `doses`, form, groups, gap and delay, `as_record` giving the trial line's
+`rewards[]` entry -- with the pick's entry under the default size's name. Each amount is capped
+through `Bounds.cap` at the maximum of its own name, then, with a dose calibration, rounded down to
+whole doses and never up (the PI's "Round down, record exact"), in exact decimal arithmetic so the
+paid `ml` is never above the maximum by a rounding error. Refused at build, so the run does not
+start: a size with no maximum, and with a calibration a size whose maximum is more than 15 doses,
+the pump's queue (wl-juicer's; `bridge.QUEUE`, held equal by a test). Without a calibration (a chair
+rig on the Python loop, "mL only until the engine") entries are in mL with no doses. `sizes.now`
+gives one size at its current amount for the hand reward; `sizes.warnings` the console's sentences
+for each cap and each size paying no dose; `sizes.check_setting` checks a person's reward setting
+as it is offered, refusing a task amount past its maximum and, on the Python loop, pulses or a
+delay. `sizes.write_added` appends a person-added size's row to `subjects/<animal>/sizes_added.jsonl`
+on a line of its own after a torn one (P38) and synced, and `sizes.read_added` refuses a row it
+cannot read by its line (item 10's writer). Built between trials, never in a frame.
+
 **A state whose wait is zero lasts no frame, since the pop-out revision (2026-11-19; TSK-78).** The
 loop takes one edge a frame, its actions drawn on the next, and a state's waits count from the
 frame after it is entered; but an edge entering a state whose plain `After` resolves to 0 or less
