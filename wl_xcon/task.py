@@ -1660,6 +1660,22 @@ class Reward(Action):
             )
         object.__setattr__(self, "ref", Bounded(ref))
 
+    # **Compared, hashed and written by the size it names** (XC-342). Without these a `Reward`
+    # inherits `Action`'s dataclass methods, which see no field of it: every two rewards then
+    # compared equal and hashed alike whatever entry each named, and a test holding two tasks'
+    # states equal could not see one paying another size.
+
+    def __eq__(self, other: object) -> bool:
+        if other.__class__ is not self.__class__:
+            return NotImplemented
+        return self.ref.name == other.ref.name  # type: ignore[attr-defined]
+
+    def __hash__(self) -> int:
+        return hash((Reward, self.ref.name))
+
+    def __repr__(self) -> str:
+        return f"Reward({self.ref.name!r})"
+
 
 def actions_of(trial: Trial) -> list[tuple[str, Action]]:
     """Every action in a trial, with the state it belongs to.
