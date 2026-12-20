@@ -104,6 +104,69 @@ The lab's own tracker comes first and OpenIris is the backup (the PI, 2026-12-12
 - **The stereoscope is unchanged**: each eye on its own, both required where a window asks for both.
 - **The record.** New file `xcon/eyes_used.jsonl`: for each trial, the state at its first frame and then one row per change, with trial, frame, time, eyes (`left`, `right`, `both`, `none`) and why. Between two rows the state holds, so every sample in a trial resolves to one answer. Between trials the rig reads no gaze, and the file says `none`. Changes collect in memory allocated before the trial and are written after it. If that space ever fills, the row says from which frame the record is incomplete. This says what the rig used, not what offline analysis should use.
 
+### 6.1 Amendment of 2026-12-19: a noisy eye, and a standing eye per animal
+
+**Decided by the PI on 2026-12-19**, in a brainstorm on which eye controls tasks. It confirmed the rule above and added the two items below, which are his. How they work together, and everything else marked **[call]**, is engineering, not yet put to him. The text above stands as decided on 2026-12-12. **Not built** (XC-759).
+
+**The PI's two additions (2026-12-19):**
+1. **A noisy eye switches automatically.** When one eye's live precision falls past a limit, control follows the other eye alone until it recovers. This uses the same no-jump correction and the same 0.05 s return rule as a lost eye. It is recorded in `eyes_used.jsonl` with its own reason, and shown on the console. The limit is a console setting.
+2. **A standing per-animal eye setting:** both (the default), left only or right only. It is kept with the animal's other settings and used every session unless changed. The console shows it and can change it for one session; the change is recorded.
+
+**What the tracker reports per eye today** (read 2026-12-19: wl-xeyes `main` at `68b8da5`, `include/xeyes/live.hpp` and `src/validity.cpp`, and its design of 2026-12-12, §5 and §6):
+- Each live sample carries, per eye, a mark (good, blink, P1 lost, P4 lost, pupil lost, late, not believable, no image) and a **confidence from 0 to 1** for each signal. For P1 − P4 (`fine_confidence`) it is 1 − 8 × the image's noise ÷ P4's height, where 8 is the least signal-to-noise its validity accepts (`p4_min_snr`). For pupil − P1 (`coarse_confidence`) it is 1 − the hidden share of the pupil.
+- That is a figure for one image, not a precision: not in degrees or arcminutes, not taken over time, and no good, fair or poor. Its console shows, per eye, the share of samples lost in the last 10 s and whether the precise or the coarse signal is in use. Noise is measured in its daily check, not live.
+- wl-xcon reads neither confidence (`eye.py` has no field for one).
+- **So no live per-eye precision exists yet, and the limit's units and start are UNVERIFIED.** The ask of wl-xeyes (XC-760): send, per eye in every live sample, a live precision of the P1 − P4 signal, with its units, the time it is taken over, and the value at which it would call an eye noisy; or say that `fine_confidence` is meant as that measure, and which value of it is noisy. The builder sets the limit's start from the answer, and labels it as the builder's until then.
+- **wl-xcon derives no measure of its own from gaze [call].** An eye's sample-to-sample change rises in every saccade, in both eyes alike. Telling noise from movement is for the tracker, which sees the image.
+- **A source that sends no measure never makes an eye noisy [call]**, and the console says "noise not reported: no automatic switch". OpenIris sends none, and nor does wl-xeyes yet.
+
+**How the two work together [call]:**
+- **The standing setting comes first.** With "left only" the right eye is never used: its validity, its precision and its map are not looked at, so it can be neither dropped nor switched to. "Right only" likewise. With "both", §6 and addition 1 apply as written.
+- **The one standing eye lost: no position**, as when neither eye is usable. The last position is held for up to 0.05 s, then the signal is "lost", the trial's clocks freeze, and past the task's tolerance the trial ends `TRACKER_LOST`. The other eye is not used in its place, even when it tracks. The row says `none` and why the standing eye was lost.
+- **Noise only chooses between two eyes; it never leaves the rig with none.** An eye is left out for noise only while the other is allowed, valid and within the limit. So a standing one eye stays in use when noisy. With "both", a noisy eye stays in use while the other is lost, and two noisy eyes give their average. The console shows an eye noisy whether or not it was left out. A row is written only when the eyes in use change.
+- **An eye left out for noise comes back at once** if the other is lost or turns noisy too, since it was valid throughout; alone, it is corrected by half the running difference. Otherwise it returns after 0.05 s of samples that are both valid and within the limit. One good sample among noisy ones does not bring it back.
+- **The no-jump correction** is the lost eye's: the eye left alone is corrected by half the running (left − right) difference. That difference is taken only on frames both eyes were in use, so frames past the limit never enter it.
+- **The setting narrows what the map's quality allows** (`EyeMaps.rule`), and never widens it. With "left only" and the left's map poor, no eye is used, and §7's screen opens for the left alone; *Start anyway* then uses the left. A poor right eye opens nothing under "left only".
+- **A window that names one eye** still gets that eye or nothing, whatever the setting or the noise. A run whose task names the eye the setting leaves out gets a warning at its start, never a refusal.
+- **The calibration block**, under a standing one eye, counts, judges and ends on that eye alone. The other eye's holds are fitted and recorded where they come, but never waited for. The noisy switch acts in the block's trials as in any other, since it only chooses which eye drives the windows; each eye's hold is still judged on its own samples (§2, test 4).
+- **The stereoscope** is unchanged: each eye on its own. The setting is shown and recorded there, and changes nothing.
+
+**Where the setting lives [call].** A new field, `eye`, in the animal's `settings.py` (`geometry.SubjectSettings`), beside its half-IPD. Not in `bounds.py`, since it pays nothing. Direct view reads that file for the first time. No file, or no `eye` in it, means "both", with no warning. Any value other than the three opens the session with "both" and an entry on the warnings list (`warnlist`), never a refusal. The setting holds until someone edits the file.
+
+**The one-session change [call]** applies from the next trial, never in mid-trial, and does not rewrite the file. It is a row of `eye_maps.jsonl`: the old and new setting, who, clock time, and the trial it applies from. A resumed session reads it back and keeps it. The next session reads the file again.
+
+**The record.**
+- `eyes_used.jsonl` gains the reasons `left noisy` and `right noisy`, with the eye's `measure` and the `limit` on the row. Their numbers are kept in room made before the trial, so `Eyes.settle` still builds nothing in the frame loop. The return is `left back` or `right back`, as for a lost eye.
+- Each trial's first row gains `setting` (`both`, `left` or `right`), so the file alone tells an eye left out by the setting from one that was lost.
+- wl-xpreproc and wl-xonline are told of the new reasons and field with the rest of §12's list.
+
+**The console** (the drift strip, §10): per eye, its live measure against the limit, and "noisy" while it is left out; the standing setting, and this session's change of it. `Telemetry.eye` carries them, so `link.SCHEMA` goes up by one from what main then holds.
+
+**Settings,** added to §13's table:
+
+| Setting | Start | Reason |
+|---|---|---|
+| Noisy-eye limit | UNVERIFIED: units and start from wl-xeyes' answer (XC-760); until then the builder's, labeled | PI, 2026-12-19, that it is a setting; the value **[call]** |
+| Standing eye | both, from the animal's `settings.py` | PI, 2026-12-19 |
+
+**The simulated eye gains**, as seeded settings: a live precision per eye, stretches where one eye or both turn noisy (with matching scatter), and "not reported".
+
+**Tests the build must add:**
+1. **Noisy, then switched.** With the right eye good, the frame the left's measure passes the limit uses the right alone, corrected by half the running difference. The position does not jump (within a float's rounding), the detector sees no saccade and no window is crossed. The row says `left noisy` with its measure and limit.
+2. **Recovery.** The left returns only after 0.05 s of valid samples within the limit; a single good sample among noisy ones does not bring it back. The row says `left back`.
+3. **Never none for noise.** Left noisy with the right lost: the left stays. Both noisy: their average. "Left only" with the left noisy: the left stays. In none of these does the trial lose its signal.
+4. **Switched back at once.** Left out for noise, then the right lost: the left is used from that frame, corrected, with no frame of `none`.
+5. **No measure, no switch.** A source that sends none (the OpenIris adapter, and the simulated eye's "not reported") never drops an eye for noise, and the console says so.
+6. **"Left only" ignores the right.** The right's loss, noise and poor map never move the position. With the left lost, there is no position: held 0.05 s, then lost, then `TRACKER_LOST` past the tolerance, though the right tracks.
+7. **The setting read.** From the animal's `settings.py`: no file or no field gives "both" with no warning; a bad value gives "both" and a warning; each trial's first row names it.
+8. **The one-session change.** It applies from the next trial, not the one in play; its `eye_maps.jsonl` row has who, time, trial, old and new; a resume keeps it; the next session reads the file again, and the file is unchanged.
+9. **With the map's quality.** "Left only" with the left poor uses no eye and opens §7 for the left; with the right poor, nothing opens.
+10. **A window naming the left-out eye** still reads that eye, and its run starts with the warning.
+11. **The block under "left only"** ends on the left's holds alone, and records the right's.
+12. **The whole session.** In a simulated session with noisy stretches and a mid-session change, `eyes_used.jsonl` agrees with the truth on every frame.
+13. **The frame loop.** `Eyes.settle` with a measure allocates nothing (the existing allocation check), and full room still sets `incomplete_from`.
+14. Each of these is proved able to fail by the branch's one mutation sweep before its merge (§16).
+
 ## 7. A poor result
 
 The screen opens when the block ends and either eye is poor, unjudged or unmapped. It gives plain reasons, each dot's miss per eye, the dots never held, and four choices. Each shows beforehand which eyes the tasks would use.
