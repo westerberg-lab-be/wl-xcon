@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-845.**
+**Next free ID: XC-847.**
 
 ## Brainstorms queued for the PI
 
@@ -418,6 +418,8 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 - **XC-842** Read the branch-only merge sweep's and one-Python pushes' job-hours with `tools/ci_usage.py` for the four weeks after their merge, per sweep and per push as `2026-12-07-ci-savings-2/README.md` says, against `2026-12-06-ci-usage/`. — 2026-12-20, [CI time revision 2 design §14](superpowers/specs/2026-12-20-ci-time-2-design.md#14-backlog) — waits on: four weeks after the CI time revision 2 build merges
 - **XC-843** Read the size of the lost-reach rule (a function that lost a covering test between the base's map and the tip's) in the first branch sweeps' plans, and narrow or drop it if coverage that varies from run to run makes it noisy. — 2026-12-20, [CI time revision 2 design §6.1](superpowers/specs/2026-12-20-ci-time-2-design.md#61-what-a-branchs-sweep-takes) — waits on: the first branch sweeps under the CI time revision 2 build
 - **XC-844** Weigh the mutation sweep's shards again (`tools/sweep_weights.py`) from the first weekly full sweep under the catcher probe, which shortens most catches unevenly, so the by-time cut taken on `sweep-weights` from sweep 50622833657 stops matching. — 2026-12-20, [CI time revision 2 design §9](superpowers/specs/2026-12-20-ci-time-2-design.md#9-xc-754-first-the-shards-re-timed-on-their-own-branch) — waits on: the first weekly full sweep under the CI time revision 2 build
+- **XC-845** Weigh the push suite's four parts again (`tools/suite_split.py --weigh RUN`) from the first nightly's JUnit parts under the CI time revision 2 build, replacing the first weights, which came from one local run under `-n auto` because no coverage map can be fetched from outside the Actions cache. — 2026-12-20, [CI time revision 2 plan, Call 12](superpowers/plans/2026-12-20-ci-time-2.md#calls-taken-in-this-plan) — waits on: the first nightly under the CI time revision 2 build
+- **XC-846** Read the gate's deadline reserve (0.6 map-runs of the given map, or of sweep 50622833657's 3081 s map when none is given, plus 15 min) against the first weekly sweep's restored suites and shard ends, and retune it before a shard is cut by GitHub or stopped early for nothing. — 2026-12-20, [CI time revision 2 plan, Call 7](superpowers/plans/2026-12-20-ci-time-2.md#calls-taken-in-this-plan) — waits on: the first weekly full sweep under the CI time revision 2 build
 
 ## Needs the rig
 
