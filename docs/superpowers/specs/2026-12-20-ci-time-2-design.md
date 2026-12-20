@@ -1,6 +1,6 @@
 # CI time, revision 2: the likely catcher first, the merge sweep on the branch only, lighter push checks
 
-**Status: proposed, 2026-12-20. Not approved.** The PI picked the changes in today's brainstorm, and answered two
+**Status: APPROVED by the PI, 2026-12-20 ("Approve, plan it").** The PI picked the changes in today's brainstorm, and answered two
 follow-up questions the same day (§3). Everything else here is an engineering call by the controller or by this
 design, and each one is marked so (§15). The Python version is the lab's ruling of 2026-12-20, 3.13 only (§7.3). Until the PI approves this design, the CI-time design (`2026-11-21-ci-time-design.md`, with its
 amendments through §11.6) governs.
