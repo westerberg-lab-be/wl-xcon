@@ -13,6 +13,10 @@
 
 ## For the PI's welfare review
 
+**Approved by the PI, 2026-12-19, in the session's question dialog:** items 1–5, 7–9 and 12 "Approve all"; items 6,
+10 and 11 join the welfare list ("Add all three"); item 13 "Leave them off"; tokens T1–T9 "Approve all", hand tokens
+(T4) off the list. This approves the design; each piece of welfare-listed code still comes back to the PI before merge.
+
 One list for this design and [the token design](2026-12-19-token-economy-design.md), which pays through it. Nothing on
 it is built until you approve it. "Listed" means the code is already held to the welfare check; "proposed" means it
 would join the list on your yes. The details are in §16 here and §12 of the token design.
