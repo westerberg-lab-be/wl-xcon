@@ -8,7 +8,7 @@ commit: c26283c20953b65e2dde35bfcd2e1d8d2dd640bd
 git status --short:
   ?? docs/measurements/dev-machine/2026-12-03-lab-time/
 script sha256: 064d96134cf36355b6627c73c2273c6bd9c8b401ce59de18fb649df33b53a034
-wl_xcon: /Users/jakewesterberg/GitHub/wl-xcon/.claude/worktrees/lab-time/wl_xcon
+wl_xcon: ~/GitHub/wl-xcon/.claude/worktrees/lab-time/wl_xcon
 codelog.py sha256: 2ae2f983fffaf31749d776484db73aade0e2bacb0552d8e45b8d6fb63b629cf4
 hostclock.py sha256: 44894e159ea2c81c7e463740311f18178c040b4f680ac28bf052111373368cc5
 machine (platform.uname, its node name left out): system='Darwin', release='27.3.0', version='Darwin Kernel Version 27.3.0: Mon Nov  9 23:52:11 PST 2026; root:xnu-13432.60.70.0.3~25/RELEASE_ARM64_T6031', machine='arm64'

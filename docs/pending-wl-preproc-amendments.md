@@ -1956,8 +1956,26 @@ folders to your answer before any animal records.
   (`null` for a trial ended `animal_changed`, which is no trial of that animal's).
 - **Run and block numbers on the wire are session-wide counters** (our XC-685 ruling): each lane's own record keeps
   its own run and block numbers, and `kiosk/session.jsonl`'s **`numbered`** rows map them (`animal`, `level`, `own`,
-  `wire`). **They have holes**: each restart of `wlx taskd` skips one run and one block number on the wire, with no
-  `numbered` row for either.
+  `wire`). **They have holes**: each restart of `wlx taskd` skips one run and one block number, and its `restarted` row
+  says which (**`skipped`**, `{"run": 3, "block": 2}`; added 2026-12-13). **A skipped block number can be on the wire**
+  (corrected 2026-12-13; this page said before that skipped numbers never reach it): a block's `BLOCK_START` goes out
+  with its first trial and its `numbered` row is written only at that trial's end, so a process killed in that trial
+  leaves the number on the wire, framing that trial. The restart then writes that block's `numbered` row itself, with
+  the skipped number, **`by`** `{"kind": "system", "name": "taskd"}` and **`trial`**, the `TRIAL_NUMBER` it framed,
+  just before its `restarted` row. A skipped run number never reaches the wire: a run's `numbered` row is written
+  before its `RUN_START`. Every skipped number with no `numbered` row is a hole.
+- **Run and block ends are named by the session log** (added 2026-12-13; your kiosk intake, item 5). On a kiosk
+  each lane's run, and its open block, stay open across other animals' trials, so `BLOCK_END` (3) and `RUN_END` (4),
+  which carry no number, interleave between lanes. **Each one has an `ended` row** in `kiosk/session.jsonl`:
+  `{"kind": "ended", "at", "at_local", "animal", "level", "own", "wire", "word", "process", "n"}`. `level` is `run`
+  or `block`, `own` and `wire` the run's or block's own and wire numbers (its `numbered` row's), `word` 3 or 4, and
+  `process` and `n` the word's row in `kiosk/words.jsonl`: join there and check `word`. No codec change: the codec
+  stays frozen. Whatever ends it has a row: a person's stop, the run's own end (at its animal's next turn), a plan's
+  advance (a lone `BLOCK_END`), a person's next or back, the kiosk's End and Ctrl-C at `wlx taskd`. **The End and
+  Ctrl-C now close every lane still running** with `BLOCK_END` (if a block is open) and `RUN_END`, then the
+  allocation's 4136, as a person's stop does; before 2026-12-13 they sent none. A lane whose own trial Ctrl-C falls in
+  sends none, as a rig, and a killed process none at all: its runs stay open on the wire, and the animal's next run
+  starts with a new `RUN_START`. `n` is `null` only on a kiosk with no word log yet, which strobes nothing.
 - **No eye-calibration code is ever strobed on a kiosk**: no `TARGET_POSITION` of role 0, no `FIXATION_ACQUIRED` and
   no `FIXATION_END`, whatever a lane's task is (added 2026-12-12, when the codes' build reached this branch). No eye
   tracker reads a kiosk's animal, so a kiosk session has no eye calibration to fit, and their absence is no fault.
@@ -1993,6 +2011,13 @@ folders to your answer before any animal records.
     count it"*): a dose the pump raised on is not received water. A drinker's file that holds only the `attributed`
     row (another animal earned it) has no `charged` row to join; the earner's file and `kiosk/session.jsonl` hold
     it.
+  - **A dose a kill or a power cut left uncertain** (added 2026-12-13; the PI, that day, asked in the UI) is marked
+    **`uncertain: true`** on its `charged` row, beside `pump_raised: true`, and on its `attributed` row. Nobody knows
+    whether it was given. The restart wrote both rows, with the dose's own instant in the `charged` row's `at` and
+    the number of the trial that earned it in **`trial_number`**, which no other dose row carries. It is credited to
+    its earner (`credited_to_earner`) unless staff had said who was drinking. **A reader that does not know the mark**
+    and leaves out `pump_raised` doses, as asked above, still counts received water right, and misses only that this
+    water may have been drunk. The trial itself may have no line in `trials.jsonl`: it died with the process.
   - A manual reward nobody was seen drinking (`unattributed`) is in no animal's file, only in the session log. **On
     a kiosk `MANUAL_REWARD` names no animal**: the strobe carries no subject, and who drank it is the session log's
     `attributed` row.
@@ -2000,7 +2025,7 @@ folders to your answer before any animal records.
   `seen`, `unknown_face`, `swap`, `lane_opened`, `lane_refused`, `lane_paused`, `lane_resumed`, `lane_stopped`
   (`fault: true` when a fault stopped it), `assignment_edit`, `fault`, `fault_cleared`, `restarted`,
   `restart_acknowledged`, `lab_day`, `assertion`, `scale`, `calibration`, `manual_reward`, `charged`, `attributed`,
-  `service_stopped`, `numbered`, `lane_row` and `mended`. Among them:
+  `service_stopped`, `numbered`, `ended`, `lane_row` and `mended`. Among them:
   - **`lab_day` rows**, one at each Brussels midnight the session crosses, `day` and, after a restart whose down time
     crossed midnight, the days it `entered`;
   - **`lane_row` rows**: an animal's row its own file refused, carried in order (`animal`, `file`, `row`). **The
@@ -2013,6 +2038,16 @@ folders to your answer before any animal records.
     animal's own **file** that cannot be written (`animal`, `file`), which pauses nothing.
 - **`kiosk/words.jsonl` and `kiosk/clock.jsonl`**, the card's words and the process's clock pairs, in the shapes you
   accepted for `xcon/` (lab time), one pair for the whole kiosk, every word's `mono` among them (the note above).
+- **`kiosk/dose_intents.jsonl`** (added 2026-12-13), **each dose as it was about to be given**, one line a dose,
+  synced before the pump is told: `kind` (`dose`), `dose`, `at`, `at_local`, `lab_day`, `earned_by`, `source`,
+  `asserted_by`, `drinker`, `doses`, `ml`, `trial_number` (`null` for a manual reward) and, for a manual reward,
+  `press`, the fields of its `manual_reward` row. **It is what a restart mends the session log from, and never a
+  count of water**: nearly every dose in it has its `charged` row too, and one the pump refused is in it as well. **A
+  reader that does not know it** misses nothing once the kiosk has restarted. If a kiosk was killed and never
+  started again, the doses of its last trial are in this file alone, so water the animal may have had is missing
+  from your figures: a `dose` here that no `charged` row of `kiosk/session.jsonl` that can be read names is uncertain,
+  charged and not received. The `restarted` row carries **`uncertain`**, the doses that restart found (`dose`, `earned_by`, `ml`), only
+  when there were any.
 - **New `system` actors**, `{"kind": "system", "name": ...}` as build E's `display`: **`taskd`** (a restart's own
   rows: its `restarted` row, the rewards it credits, the lanes it resumes), **`kiosk`** (a fault at a kiosk's
   boundary), and **`identity`**, **`camera`**, **`touch`**, **`pump`**, **`reservoir`** and, since 2026-12-12,

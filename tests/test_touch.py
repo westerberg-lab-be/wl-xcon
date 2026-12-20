@@ -375,3 +375,39 @@ def test_happened_allocates_nothing():
         tracemalloc.stop()
     assert _growth(before, after) == []
     assert world.happened(Touched("pad"), "s", 1) and not world.happened(Touched("far"), "s", 1)
+
+
+def test_join_waits_for_a_reader_still_reading_to_stop():
+    """**`Evdev.join`**: the reader is held inside its first read until a timer lets it go; `join`
+    returns only once it has stopped, so the panel is then no longer alive. A join that waits for
+    nothing returns at once, the reader still holding the panel alive. A panel never started has
+    nothing to wait for."""
+    import threading
+    import time
+
+    assert Evdev(Path("/dev/input/event5")).join(0.01) is None
+
+    device = _Device([RECORDED])
+    let_go = threading.Event()
+    read = device.read
+
+    def held(fd, size):
+        assert let_go.wait(5.0)
+        return read(fd, size)
+
+    panel = Evdev(Path("/dev/input/event5"), ioctl=device.ioctl, opener=device.open,
+                  read=held, close=device.close)
+    panel.start()
+    assert panel.alive()
+    timer = threading.Timer(0.2, let_go.set)
+    timer.start()
+    began = time.monotonic()
+    try:
+        panel.join(5.0)
+        waited = time.monotonic() - began
+    finally:
+        let_go.set()
+        timer.join()
+
+    assert not panel.alive(), "join returned with the reader still reading"
+    assert waited >= 0.1

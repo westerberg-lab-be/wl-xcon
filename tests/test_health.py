@@ -1836,13 +1836,14 @@ def _received_of(entry: dict) -> dict:
             for s in entry["subjects"] for mark, figure in s["received"].items()}
 
 
-def test_a_received_total_never_falls_and_a_charge_lost_in_a_crash_was_never_listed(tmp_path,
-                                                                                     zone):
+def test_a_received_total_never_falls_and_a_charge_a_crash_cut_short_is_listed_uncertain(tmp_path,
+                                                                                          zone):
     """ab01 earns dose 1, written and seen drunk. Then the session log refuses every row: staff press
     a manual reward, dose 2, charged and given, its rows kept in memory for the next boundary, and
-    the process dies before it writes them. The listing never showed dose 2 -- nothing in memory is
-    counted -- so after the restart every total is at least what wl.works was shown (the ledger,
-    line 57), and ab01's water is dose 1's alone."""
+    the process dies before it writes them. The listing does not show dose 2 until the restart
+    files it, uncertain (the kiosk design §5.5a): in the day's commanded water and its uncertain
+    part, in no animal's. Every received total is at least what wl.works was shown (the ledger, line
+    57), and ab01's water is dose 1's alone."""
     from test_kiosk_doses import _boundary, _earn, _lanes
     from test_kiosk_restart import _restarted
     from test_service import BY
@@ -1881,7 +1882,13 @@ def test_a_received_total_never_falls_and_a_charge_lost_in_a_crash_was_never_lis
             "ml": ML, "doses": 1, "staff_asserted_ml": 0.0,
             "as_of": ab01["received"]["seen_drinking"]["as_of"]}
         assert ab01["earned"] == {"ml": ML, "doses": 1}
+        assert ab01["uncertain"] == ab01["pump_raised"] == {"ml": 0.0, "doses": 0}
+    for entry in shown[1:3]:
         assert entry["days"][0]["commanded_doses"] == 1
+    day = shown[3]["days"][0]
+    assert (day["commanded_doses"], day["pump_raised_ml"], day["uncertain_ml"]) == (
+        4, round(3 * ML, 3), round(3 * ML, 3))
+    assert day["unattributed"] == {"rewards": 1, "doses": 3, "ml": round(3 * ML, 3)}
 
 
 def test_a_day_closes_only_once_a_reward_charged_before_midnight_is_answered(tmp_path, zone):

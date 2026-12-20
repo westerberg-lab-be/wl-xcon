@@ -87,6 +87,7 @@ are detected at the display surface.
 | `identity` | Task PC (the kiosk) | Python | **The kiosk's input of who is at the screen** (the kiosk design `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md` §5.3, approved 2026-12-06; its plan's Task 1): an apparatus beside the card, the pump and the sync box. `wl_xcon/identity.py`, standard library only, gives every form one face (`Identity`): `latest()`, the newest `Reading` (`seen` one of confirmed, nobody, unknown face, several faces; the confirmed animal and its confidence; `at` on the host's `CLOCK_MONOTONIC`; `source` `camera` or `staff_asserted`, with `by`), **a reference to a reading already built, allocating nothing**, since a kiosk reads it each frame of a trial; `drank(dose)`, who was seen drinking a dose, `None` until answered (§5.5); `frame()`, the latest reading's camera frame; `alive()`. **The forms**: **`Simulated`**, a script of `Step`s played by an injected clock (arrivals, departures, swaps, unsure spells, unknown faces, several faces; an unknown face carries `SYNTHETIC_FRAME`), the simulated cage's camera; **`Keys`**, the demo's, number key *k* confirming the *k*th animal through the pointer's own keys, `0` nobody, `u` unknown, `s` several (the page carries only 1 to 9 today: XC-653); **`Absent`**, used when no source is named, refusing every call (`IdentityAbsent`) and never answering "nobody", which would read as an empty cage; **`Hardware`**, `wl-touchtrain`'s camera stream, not built, refusing (`NotBuilt`) and naming what it waits for: wl-touchtrain's interface note, identity-sample format (its spec §14). **The staff source (D17)**: `Asserted` wraps any form; during enrollment a staff member's assertion is `latest()` while it holds, the camera still read through `camera()` but not overriding it; an assertion is refused unless enrolling, ends when its staff member ends it or enrollment ends, and is never restored (the plan's Call 9), each change a row of its `log`. **The group (D19)**: `Group(cage, group, enrolled, roster)`, the cage and group a kiosk session serves; `may_work` is enrolled and, when the console's roster names anyone, on it (§5.8). `confirmed(reading, threshold)` is the one rule for which readings name an animal: confirmed at or above the threshold (a console setting, 0.90 by default, an engineering default, unmeasured: the plan's Call 8), or a staff assertion. Not welfare-listed. | `Simulated`; `Keys` |
 | `touch` | Task PC (the kiosk) | Python | **The kiosk's input of where a finger is, as a world** (the kiosk design `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md` §5.4 and §5.4a; its plan's Task 2): an apparatus beside the card, the pump and the camera. `wl_xcon/touch.py`, standard library only but for `geometry.separation_deg`, gives every form one face (`Panel`): `latest()`, the newest `Touch` (its pixel, whether it is down, and `at`, **the kernel's own stamp on the host's `CLOCK_MONOTONIC`**), a reference to one already built; `alive()`. **The forms**: **`Simulated`**, a script of touches played by an injected clock, the simulated cage's panel; **`Absent`**, used when no panel is named, refusing every call (`TouchAbsent`) and never answering "no finger"; **`Evdev`**, the panel through the kernel's event interface, which **sets the device's event clock to `CLOCK_MONOTONIC` (`EVIOCSCLOCKID`) before its first read** and refuses a device that will not (`ClockRefused`), then decodes `input_event` records (`parse`) on a reader thread into one slot; it reads one contact (`ABS_X`, `ABS_Y`, `BTN_TOUCH`) and takes the axes as pixels (XC-656). **`World(panel, contains, inner, *, strobe)`** is a `run.World` whose `Touched(window)` is the panel down inside the window, judged by `contains` (`OnPanel`: the touch's own pixel through `D · tan` to a direction, and the window's true visual angle at its place, as gaze is judged; never a mean pixels-per-degree), every other guard `inner`'s; it calls `strobe()` once per contact a guard decides on, keeps that touch (`decided`; no record writes it yet, XC-657), and has no default strobe. **Since the kiosk plan's Task 13b (the PI, 2026-12-07; decisions.md TSK-84), `Touched` counts only a contact begun since its state began**: a finger down as a state begins counts for nothing until it lifts and touches again, an edge the world keeps from the panel frame by frame (`World.began`, `World.display`), never a comparison of `Touch.at` with the trial's clock; `pointer.Pointing`, the demo mouse in `wlx demo TASK`, keeps the same edge on its button, judging it again on a trial's first frame, after the trial's first poll, since nothing between demo trials takes the newest report in (the Task 13b review, I1). The world also answers `Touching(window)`, a finger down inside it, never strobed and refused in a task (`check`'s `touch-membership`): the trial loop asks it each frame of each window a `HoldTouch(window, seconds)` or `Untouched(window)` names and derives those two as it derives `Hold` and `Exited` from gaze (`run._Loop`), so a touch hold counts from the frame the finger was first inside in the state and a lift or a slide out is `Untouched`. `width_mm` gives a stimulus's narrower span on the panel at its own place (`D · tan`), and `FINGER_MM`, 15 mm, is the finger's placeholder width, a kiosk setting (`kiosk.Settings.finger_mm`, sent in a kiosk's open, `link.KioskOpen.finger_mm`, `None` where none is sent and `Settings.finger_width_mm` then the placeholder; a real kiosk's open passes it on through the welfare-listed `Service._open`, the PI's approval of 2026-12-07, as a demo kiosk's does); a kiosk lane's pre-flight warns, never refusing, of a dot a `HoldTouch` waits on that is not wider (`preflight.finger`, `dot-under-finger`), at the run's start and again at each change of a value mid-run (`taskd.Session.layout_also`, judged with the layout checks), a dot placed by one setting of whole positions judged at that place, never split as a span (a span told by the setting's declared kind, not its value's shape), and a check that cannot finish warning so in its place (`preflight.finger_judged`, `finger-not-judged`), never refusing the change nor leaving the start silent (the Task 13b re-review's R1), an open that sent no width judged by the 15 mm placeholder and named so there and in the kiosk's `opened` row (`finger_mm_placeholder` true, `finger_width_mm`; a width sent, 15 mm included, is never the placeholder); the warning is recorded in the lane's `warnings.jsonl` and start record, and reaches a console with the kiosk page (the kiosk plan's Task 18, which lists each lane's run warnings and a `finger_mm` box). **`RESPONSE_TOUCH`** is the kiosk's strobe, named in `codes.FRAMEWORK_EVENTS` and `service.KIOSK_CODES` and numbered nowhere here: wl-xtasks is asked (`codes.UNNUMBERED`; XC-654), and `response_touch(card, allocation)` refuses, naming the ask, until an allocation gives it. The demo pointer answers the same guard the same way (`tests/test_touch.py`). Not welfare-listed. | `Simulated` |
 | `bridge` | Task PC (the kiosk) | Python | **The kiosk's USB bridge, `dio`'s first hardware form and the kiosk's pump** (the kiosk design `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md` §5.4a; its plan's Task 21, 2026-12-12): `wl-touchtrain`'s carrier board on the sync module, which strobes the sixteen code bits, drives wl-juicer's dose line, streams the scale and lights the cage's status light. `wl_xcon/bridge.py`, standard library only (the port is opened with `os` and `termios`), speaks protocol version 1 from `wl-touchtrain`'s interface note alone (revision 4, sha256 `51b70a00…735f`), imports nothing of it, and is tested against a stand-in held to the note's own vectors, vendored in `tests/fixtures/wl-touchtrain/`; **the board does not exist yet, so nothing here has run on hardware**. **`Port`** owns the port: its own thread reads the answers, matches each to its frame by sequence number, sends the heartbeat, and makes the link again after a fault; the trial loop's side is `fault()`, every frame, a reference already held, and one write for a word or a dose, waiting for no answer. **`Card`** is `dio.Card` (it has no reward line of its own: the dose line is the pump's), **`Pump`** is `welfare.Pump`, and **`ScaleLog`** writes the scale's raw samples, one file per lab day. Any frame refused, unanswered or not written, the port gone, or a heartbeat loss pauses the whole kiosk (`kiosk.BRIDGE`) until the link is made again. Nothing is ever sent twice. Opened by `wlx taskd --kiosk --bridge PATH`, refused when the port is missing or its protocol version unknown; `--kiosk` then still refuses for its camera (`identity.Hardware`). No latency is claimed: the answer threshold, 0.1 s, is an engineering default, unmeasured (XC-692) |
+| `dosing` | Task PC (the kiosk) | Python | **A kiosk's dose on the disk before its pump is told** (the kiosk design §5.5a; the PI, 2026-12-13): `Recorded` stands in front of the kiosk's pump, whichever it is, and is the only way to it. A trial's frame hands the dose over and waits for nothing; a thread writes it as one line of `<sid>/kiosk/dose_intents.jsonl`, syncs the file, and only then calls the pump, once. A write or sync the disk refuses, or one not done `RECORD_S` (2 s, an engineering default, unmeasured) into the trial's end, gives no water. `kiosk.Kiosk` alone builds one, so a rig has none. **Welfare-listed whole** (the PI, 2026-12-13; "Welfare-critical modules" below) |
 | `assignment` | Task PC (the kiosk) | Python | **Each animal's standing assignment** (the kiosk design `docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md` §5.1, approved 2026-12-06; its plan's Task 3): its kiosk task file, plan, starting stage and settings, and the pre-flight items a person acknowledged for it. `wl_xcon/assignment.py` keeps it as `subjects/<animal>/kiosk.json`, beside `bounds.py` (`{"schema": 1, "animal", "current", "history"}`, written to a temporary file and renamed). **Only a person changes it** (a typed name or a wl.works member; the rig's `System` actor is refused), and **each change is one history row** (`Change`: when, who, the version, each changed field's `was` and `now`). `propose` makes a new version, unapproved and acknowledging nothing; `approve` keeps the version and records the acknowledged pre-flight items by name, with who and when; `proposed` judges a proposal and writes nothing. **`trials`** (since the plan's Task 9) is the run's length when the assignment names no plan, `PLAIN_TRIALS` (100,000, an engineering default) until a person sets it. The settings are stored as a run's values are; a kiosk reward is a whole number of doses, as the lane's bounds state it (the PI's item 12, 2026-12-06; `kiosk.DOSES`). **A file that cannot be read is refused naming its path** (`Torn`), never read as no assignment. **`carried(root, animal, assignment, task)`** finds where the lane goes on: the animal's last kiosk record (`<sid>/<animal>/xcon/` beside `<sid>/kiosk/`; a rig's `<sid>/xcon/` never counts) whose `config.json` holds the same version, task, plan, stage and settings under `assignment` (`CONFIG_KEY`, written by the kiosk's record), read with `taskd.went_on`; `None` once the assignment changed; `Torn` for a last record it cannot read. It only stores the acknowledgement: `preflight.gate` is asked of it at a lane's open (the plan's Task 8, after the PI's welfare review). Not welfare-listed. | n/a (files only) |
 | `trialstream` | Task PC | Python | **Each trial's record line, published for the live-analysis PC** (`wl_xcon/trialstream.py`; wl-xonline's plan, Tasks 2 and 3, 2026-12-06): one PUB socket of its own, on a relay thread, beside the console link and never inside it, offered each trial's `trials.jsonl` line at the trial boundary, right after `record.trial` writes and flushes it, and never in a frame; an offer never blocks or raises. Off by default: `wlx run` and `wlx taskd` open it with `--trial-stream ENDPOINT` and `--trial-stream-key PATH`, the rig's key read before anything binds; `wlx trial-stream-key` makes the rig's key and each reader's. `wlx taskd` holds one stream for its life, so every session it holds goes out on one publisher. Readable only by the readers the rig's key lists (CURVE and a ZAP gate of its own; Message contracts below). Not welfare-critical: it reads the record and sends nothing to the trial loop | None needed: the tests read it with a SUB of their own, on the simulated sessions |
 | `openiris` | OpenIris PC | (existing C#) | dDPI tracking; UDP 9003; remote API; analog out | UDP replay server |
@@ -239,17 +240,18 @@ Welfare-critical modules requiring human review: reward scheduling and per-deliv
 fluid and session-duration accounting (a fluid **floor**, an out-of-cage **ceiling**),
 token-to-fluid conversion, stimulation bounds and gating, and the bounded-config loader.
 
-**In code, that is `wl_xcon/bounds.py`, `wl_xcon/welfare.py`, `wl_xcon/marks.py` and
-`wl_xcon/stranded.py`, two functions in `wl_xcon/preflight.py` (`out_of_cage`, `gate`),
-seven in `wl_xcon/service.py` (`Service._open`, `Service._end` with `Service._unended`,
-`Service._close_stranded`, `Service._start`, `_unasked`, `_folder_name`), three functions in
+**In code, that is `wl_xcon/bounds.py`, `wl_xcon/welfare.py`, `wl_xcon/marks.py`,
+`wl_xcon/stranded.py` and `wl_xcon/dosing.py`, two functions in `wl_xcon/preflight.py` (`out_of_cage`, `gate`),
+nine in `wl_xcon/service.py` (`Service._open`, `Service._end` with `Service._unended`,
+`Service._close_stranded`, `Service._start`, `_unasked`, `_folder_name`, `Service._route`,
+`Service._restart_kiosk`), three functions in
 `wl_xcon/cli.py` (`_load_bounds`, `_settle_departure`, `_settle_return`) plus one line inside a
 fourth — and, since
 P4d-2b b2a, six functions in `wl_xcon/taskd.py` plus two parts of a seventh
 (`Session._command`'s `held` pass-through and one `except` line), one function in
 `wl_xcon/link.py`, two functions in `wl_xcon/kiosk.py` (`bind`, `Kiosk.charge`), and seven functions in
 `wl_xcon/bridge.py` (`Pump.calibrated`, `Pump.deliver`, `Port.dose`, `Port._send`, `Port._answered`,
-`Port._expire`, `Port.settle`; the PI's approval of their code is pending).** The
+`Port._expire`, `Port.settle`).** The
 modules are kept small deliberately: everything in them can hurt an animal if it is
 wrong, and a small file is one a person can actually read before signing it off.
 **`marks.py` is the out-of-cage interval's two marks, decided once for the terminal and
@@ -270,7 +272,7 @@ list"): it loads a subject's bounded config, the file a `wlx run` or `wlx taskd`
 ceilings and floor are read from, and refuses a file that does not define a `Bounds` as
 `BOUNDS`. It reads that file from its source each time, never a bytecode cache that could
 hold the limits as they were before a rewrite of the same size within the same second
-(changed 2026-11-08; the PI, asked that day: "Approve the fix"). A change to any of these, or to the two `preflight` functions, the seven
+(changed 2026-11-08; the PI, asked that day: "Approve the fix"). A change to any of these, or to the two `preflight` functions, the nine
 `service` functions, the `taskd` and `link` functions and the two parts of
 `Session._command` below, is a change requiring review; a change elsewhere is not.
 Since 2026-11-07 the list is also data, and enforced (the PI: "turn the welfare check ... into
@@ -285,7 +287,10 @@ tests/test_welfare_manifest.py tools/welfare_diff.py` is empty, or each changed 
 names the PI's approval with its date and any change to the check itself has been read:
 `tools/welfare_diff.py <base> <head>` prints each item `SAME` or `DIFFERS` between the two, and
 fails on a manifest change whose `approved` does not name the PI and a date or is the base's
-unchanged, on a removed item, and on a change to the check itself.
+unchanged, on a removed item, and on a change to the check itself. **An item whose approval is
+still to come** (its `approved` says `pending`) fails both the suite and that comparison, changed or
+not (XC-703, 2026-12-13): code may join the list before the PI has approved it, but the branch
+holding it stays red until he has.
 
 **`preflight.out_of_cage` and `preflight.gate`** (P4d-2b b3a): the first is what refuses
 a new run once the out-of-cage limit is reached between runs, and the second is S9a
@@ -557,8 +562,9 @@ does (`LaneParts.manual_code`; refused with no code; closes XC-644), and records
 who was seen in its `manual_reward` row. `kiosk.Kiosk.charge` and `kiosk.bind` are unchanged.
 
 **The USB bridge's dose path** (the kiosk plan's Task 21; the design §5.4a and §5.9, item 9, which
-the PI put on this list on 2026-12-06: "Joins the welfare list"). **The PI has not yet approved the
-code; it is not to merge before he does.** A kiosk's water goes out through `wl-touchtrain`'s
+the PI put on this list on 2026-12-06: "Joins the welfare list"). **The PI approved its code on
+2026-12-13**, asked in the UI: "Approve", the kiosk's dose code put to him as eight plain points at
+`7f320ae8`, every one of these seven unchanged since. A kiosk's water goes out through `wl-touchtrain`'s
 carrier board, which takes dose counts and never a volume. `welfare.Welfare.deliver_doses` and
 `welfare.Ledger.give`, unchanged, charge a dose and then call **`bridge.Pump.deliver`**, which looks
 the charged volume up among those **`Pump.calibrated`** computed from the session's calibration
@@ -575,8 +581,21 @@ refused or never answered is a pump that raised: charged, marked `pump_raised`, 
 dose a stop of the process cut short** (Ctrl-C) is in the record wherever the stop fell, once it was
 charged: the bridge's answer says whether it was taken, and with no answer it is such a dose, marked
 before the process goes, so a restart counts it received by nobody and begins with the pump's wait. A
-mistake in any of these gives an animal a count nobody charged, or counts water it did not get. Not
-listed, and for the same review: `Kiosk._settle`, `Kiosk._keep_charged` and `_Faults` (`kiosk.py`),
+mistake in any of these gives an animal a count nobody charged, or counts water it did not get.
+**Since 2026-12-13 every dose is on the disk first** (the PI, asked in the UI: a killed program or a power
+cut in the middle of a trial must not lose the record of water the animal may have drunk; the design
+§5.5a): `dosing.Recorded` stands between the charge and `Pump.deliver`, for an earned dose and a press alike, and calls it, from its own
+thread, only once the dose's line in `dose_intents.jsonl` is synced. No listed item changed for it.
+**`dosing.py` is listed whole** (the PI, 2026-12-13, asked in the UI: "Yes, add dosing.py
+(Recommended)"), since `Recorded` decides whether and when a charged dose reaches the pump, and its
+rules are the PI's of the same day, asked in the UI: "Approve 1-5 (Recommended)": 1) every kiosk dose
+written to its own record and synced before the pump is told; 2) an uncertain dose counts toward
+every limit, never as received (WEL-31); 3) a record that cannot be saved gives no dose, plus a
+wl.works alert after the merge; 4) an unreadable past-dose record restarts the kiosk held (no lane, no
+manual press, pump off) until End, a later readable restart resumes; 5) a dose the log names only in a
+damaged row counted by rule 2. On a disk full or failing he kept "no record, no water" and asked for
+the alert ("Also alert wl.works"): a stopped kiosk alerts wl.works, built after the merge with the
+daily-minimum warning job (XC-744). Not listed, and for the same review: `Kiosk._settle`, `Kiosk._keep_charged` and `_Faults` (`kiosk.py`),
 which act on what `settle` says and keep every charged dose's row; `Kiosk._room`, which starts no
 trial that could pay more than the pump has room for, by the engine's own account of what a trial
 pays (`run.payments`) at the rewards that trial will play with; and `preflight.unmeasured`, whose pump
@@ -587,6 +606,22 @@ A record more than 30 days old passes and warns on the kiosk page (`warnlist.of_
 since a lane kept shut could cost an animal its water; and a lane resumed after a restart is never
 shut by the date of the record its session was running on, which warns too. Both limits are starting
 guesses (S9a §10; XC-697).
+
+**`Service._route` and `Service._restart_kiosk`: the kiosk's real pump waits for wl-touchtrain's
+protocol 2** (the PI, 2026-12-19, asked in the UI: the guard "Approve", and whether the two functions
+join the list, "Yes, list both"; the kiosk design §5.4a and §5.9, item 14). The bridge paces a kiosk's
+doses by a timer (`bridge.Port.ready` counting wl-juicer's queue by its design times), which can
+overrun the queue's 15 doses, so until protocol 2 paces each dose by the pump's witness line a kiosk
+does not run on its real pump. **`_route` refuses a kiosk open on a computer with the USB bridge**
+before anything is sent to the bridge, its pump built, the sync box asked or a folder written, the
+page saying why in one sentence naming protocol 2 and XC-746 (`REAL_PUMP_REFUSED`). **`_restart_kiosk`
+brings a kiosk session found still open when such a computer restarts back held**: no trials, no
+doses, the pump's dose line never switched on (`kiosk.Kiosk.bridged` arms nothing for a held kiosk),
+until it is ended. The simulated kiosk and the demo kiosk are not affected. **It lifts with XC-746**:
+the commit that builds protocol 2 in, with the witness-pacing change to `bridge.Port.ready` and
+`bridge.Pump.calibrated`, deletes the two checks, a change to both listed functions for the PI's
+review. What the checks read, `REAL_PUMP_WAITS_FOR` and the `Service.real_pump_waits_for` it gives
+each service (`None` only in `tests/test_bridge.py`), is not listed.
 
 **A kiosk session after a restart** (the kiosk plan's Task 12; the PI approved the kiosk design's
 welfare item 3 on 2026-12-06, asked in the UI: "crash resume, same number, staff alert"; the design
@@ -623,10 +658,12 @@ assertion bound at its charge if one did, a manual reward nobody earned unattrib
 `Kiosk.manual_reward` once `Ledger.give` has returned, and **a trial's at the trial's end**, never in
 its frames (the PI, the same day: the hot-path rule), kept from `_Charged.reward` in slots made before
 the trial (`kiosk._Charges`) and written by `Kiosk.turn` at its boundary, a failed write kept for the
-next. **A crash may so under-count one trial's rewards** in the log (usually one), which errs toward a
-larger shortfall, never a reward past a limit; and an `attributed` row once identity answers, **kept owed in order when
+next. **What a crash would lose of these is in `dose_intents.jsonl`**, synced before the pump was told of the
+dose (`dosing.Recorded`; the PI, 2026-12-13; the design §5.5a): the restart writes the missing `charged`
+row, marked `pump_raised` and `uncertain`, so it counts against every limit and as received by nobody,
+credited to its earner, and says how much and whose on the console and in the `restarted` row; and an `attributed` row once identity answers, **kept owed in order when
 the disk refuses it** (`Kiosk._flush_attributions`; the final review, I1), as the `charged` rows are; each
-animal's own dose rows are the plan's Task 15's. **At a restart a damaged dose is skipped**, warned
+animal's own dose rows are the plan's Task 15's. **At a restart a damaged dose that no line of either file can charge is skipped**, warned
 about by its line, and counted for no animal (`kiosk._Doses`; M1). **A lane that ran before a restart
 and cannot be rebuilt after it** puts `/health` at `down` until it is (`Kiosk._unrebuilt`; I3), as does
 a kiosk with no pump calibration. **The page's *today* is the lab day**: the day's earlier kiosk sessions
@@ -634,17 +671,19 @@ on the host are read from their logs once, as the kiosk opens or resumes (`kiosk
 frame, for the page alone; a lane's stops count its own session. **A kiosk whose calibration cannot be
 written as it opens is not opened** (`Service._not_opened_after_all`; M2). **Held,
 not resumed** (`Kiosk.held`): a kiosk whose box holds another session, on a service with no camera or
-no touch panel, whose card or pump cannot be built, whose log cannot give its group and settings, or
+no touch panel, whose card or pump cannot be built, whose log cannot give its group and settings, whose
+dose records (`dose_intents.jsonl`) cannot be read back (the PI's rule 4 of 2026-12-13, above), or
 whose folder cannot be read or written as it resumes
 takes no boundary, opens no lane and gives no reward; nothing else opens beside it, and its End closes
 it, as any kiosk's End does, with no return. **XC-688**: `Service.shutdown` leaves an open kiosk open
 with a `service_stopped` row (`Kiosk.stopped`), never `closed`, so the next start resumes it; a fault
 out of `wlx taskd`'s loop shuts it down the same way (`service._serve`; M3). **Ctrl-C
 at `wlx taskd` is the process stopping, never a person ending a lane** (the Task 12 re-review 2, I4),
-as on a rig: `Kiosk.stopped` first ends each lane's parked run `INTERRUPTED` (`Session.close_run`),
+as on a rig: `Kiosk.stopped` first ends each lane's parked run `INTERRUPTED` (`Session.close_run`), its open block
+and the run closed on the card first, each end word with its `ended` row (`Turn.END`; the kiosk wire answers' Q1),
 and Ctrl-C mid-trial ends that trial and its run so and writes no `lane_stopped`, so every lane goes
 on at the restart with its stage, its block's count and a staff member's scheduled stop. A kiosk's
-End ends its lanes' parked runs saying who ended it; a run's generator is never left to the
+End ends its lanes' parked runs saying who ended it, closed on the card the same way; a run's generator is never left to the
 collector, and a run closed from outside with no reason for its stop (`GeneratorExit`) is refused an
 end row quietly (`Session.trials`), reading back as stopped with its process; one that ended by
 itself with no reason is a defect, refused loudly: no end row, and an error. A staff member's Stop of a lane still stops it. A fault
@@ -1605,7 +1644,9 @@ change and says it on the feed, the change going through), never at load. XC-343
   codes) just before the block's first `TRIAL_START`, and `BLOCK_END` (3) after its last
   `TRIAL_END` when its block type is done or its run ends by design; a run that faults
   or is interrupted (a Ctrl-C or a SIGTERM) sends no `BLOCK_END` for its open block,
-  as it sends no `RUN_END`. A block is a
+  as it sends no `RUN_END`; a kiosk lane parked at a boundary as its kiosk ends or its
+  process stops sends both (`Turn.END`), and on a kiosk every end word has its `ended` row
+  in the session log, naming its lane and its place in `words.jsonl`. A block is a
   stretch of trials under one block type inside a run, not a run (the PI, 2026-10-01).
   **And each run, in wl-preproc's terms** (XC-205, sent since 2026-10-01): its `RUN_START`
   escape (`0x8006`, the run's `run_in_session` and its task's code, 0 as for a block),

@@ -71,7 +71,7 @@ These are not a contract. wl.works shows them as text and files nothing from the
 
 | key | label | value | present |
 |---|---|---|---|
-| `water:<id>:<lab day>` | `<id> · <lab day>` | e.g. `seen drinking 142.350 mL · credited to earner 18.050 mL · earned 171.000 mL · 1 reward pending · day open`; ` · pump raised 0.050 mL, not received` before the pending count when the pump raised on a dose that animal drank | one for each animal-day `subjects` names |
+| `water:<id>:<lab day>` | `<id> · <lab day>` | e.g. `seen drinking 142.350 mL · credited to earner 18.050 mL · earned 171.000 mL · 1 reward pending · day open`; ` · pump raised 0.050 mL, not received` before the pending count when the pump raised on a dose that animal drank, and ` · uncertain 0.050 mL, not received` there when a stop of `wlx taskd` left doses uncertain (the listing's rule 3a), which the pump-raised figure in this text then leaves out | one for each animal-day `subjects` names |
 | `unattributed` | Unattributed today | e.g. `2 rewards · 6 doses · 0.300 mL`: the kiosk's current lab day's unattributed rewards | with `subjects`, once the listing holds that day |
 | `water` | Water | **no colon in the key.** Why this `wlx serve` cannot read the kiosk's water: the same sentence as row 7's `state`, so it is still shown when a more urgent row owns `state` | only while the kiosk's water is unread (verdict row 7) |
 | `refused` | Refused | as on a rig: why a frame was refused | a frame was refused |
@@ -214,7 +214,8 @@ or a reward attributed to it as its drinker. An enrolled animal that did nothing
 | `first_activity`, `last_activity` | instant | the earliest and latest of the animal's trial starts that day, the charge instant of each reward it earned that day, and the charge instant of each reward attributed to it that day. **Charge instants, never attribution instants**, so both fall inside the lab day |
 | `received.seen_drinking`, `received.credited_to_earner` | object `{"ml", "doses", "staff_asserted_ml", "as_of"}` | the water this animal received that day under each mark: `ml`, `doses`, the part of `ml` whose drinker a staff member asserted (`staff_asserted_ml`, part of `ml`, never added to it), and `as_of`, the instant of the latest attribution counted (`null` while the total is 0). **A reward charged before midnight and attributed after it counts toward the earlier day, and its `as_of` falls after that day's midnight**; wl.works keeps the filed instant within the day |
 | `asserted_by` | list of actor objects | who asserted a drinker for any of it: `{"kind": "member", "account", "issuer", "token_id"}` or `{"kind": "box", "name"}`. **A member's display name is not sent** |
-| `pump_raised` | object `{"ml", "doses"}` | rewards attributed to this animal that day on which the pump raised. **Never in `received`; shown, never filed** (the PI's ruling below) |
+| `pump_raised` | object `{"ml", "doses"}` | rewards attributed to this animal that day on which the pump raised. **Never in `received`; shown, never filed** (the PI's ruling below). The uncertain ones (next row) are among them |
+| `uncertain` | object `{"ml", "doses"}` | **the part of `pump_raised` nobody knows was given or not**: `wlx taskd` was killed, or lost its power, as it gave them (added 2026-12-13; rule 3a). Shown, never filed |
 | `earned` | object `{"ml", "doses"}` | everything this animal's trials earned that day, whoever drank it, the pump-raised included. Shown, never filed |
 | `day_closed` | boolean | the rule below |
 | `pending_rewards` | integer | rewards charged that lab day, anywhere in the session, still waiting for an answer on who drank them; the same for every animal of the session-day |
@@ -246,7 +247,8 @@ whose down time crossed midnight enters each), and each day a reward was charged
 |---|---|---|
 | `lab_day` | `YYYY-MM-DD` | the day |
 | `commanded_ml`, `commanded_doses` | number, integer | every reward charged that day, each lane's and each manual one, **those the pump raised on included**: fluid commanded, never fluid received |
-| `pump_raised_ml` | number | **the part of `commanded_ml` the pump raised on** (below) |
+| `pump_raised_ml` | number | **the part of `commanded_ml` the pump raised on**, the uncertain among it (below) |
+| `uncertain_ml` | number | **the part of `pump_raised_ml` nobody knows was given or not** (added 2026-12-13; rule 3a) |
 | `delivered_ml` | `null` | the sync box's delivered line, a count of reward commands. **Not measured** (wl-xcon's XC-384, XC-671) |
 | `reservoir_start_ml`, `reservoir_end_ml` | `null` | the shared reservoir's readings, for the whole session, never per animal. **Not measured** (XC-389) |
 | `verdict` | `null` | the reservoir's drop against commanded, by XC-389's threshold once designed. `"agree"` or `"disagree"` then; **`null` whenever `not_measured` is not empty** |
@@ -267,8 +269,8 @@ holds nothing.
 1. **A received total never falls.** The listing counts only rows written in the kiosk's session log, never `wlx
    taskd`'s memory. A reward counts as received **only once both its `charged` and its `attributed` rows are
    written**; its volume, its mark and whether the pump raised on it are then final. Rows are only appended, and an
-   attribution is final. A charge held in memory and lost in a crash was never listed, so losing it lowers nothing
-   wl.works has seen. Earned, commanded, pump-raised and unattributed figures come from rows never rewritten, and
+   attribution is final. A charge whose rows a crash kept from being written was never
+   listed; the restart writes them, marked uncertain (rule 3a), so the next listing gains it and nothing falls. Earned, commanded, pump-raised and unattributed figures come from rows never rewritten, and
    cannot fall either. A fall would be a wl-xcon defect.
 2. **The marks are closed.** Received water arrives under `seen_drinking` or `credited_to_earner` only. A reward is
    in at most one animal's `received`. A reward drunk by another animal is in its earner's `earned` and its drinker's
@@ -277,6 +279,12 @@ holds nothing.
    count it"*): such a reward stays charged and recorded, is in its earner's `earned` and its day's `commanded_ml`,
    and is listed apart as `pump_raised` under the animal it was attributed to. **It is never in `received`**, on the
    console and in the listing alike.
+   **3a. A dose a crash left uncertain is listed the same way, and said apart** (added 2026-12-13; the PI, that day,
+   asked in the UI). Each dose is on the kiosk's disk before its pump is told. Where `wlx taskd` then died before it
+   wrote what became of the dose, the restart lists it as `pump_raised` and, within that, as `uncertain`: earned and
+   commanded, never received, though the animal may have drunk it. It is under the animal that **earned** it unless
+   staff had said who was drinking: nobody was asked who drank it. **A reader that does not know `uncertain` still
+   counts right**: it sees a dose the pump raised on, and misses only that the water may have been drunk.
 4. **Every reward charged on a day is in exactly one of four places**: pending (no attribution written yet), the day's
    `unattributed`, one animal's `pump_raised`, or one animal's `received` under one mark. So, up to the 1 µL rounding,
    `commanded_ml` is the sum of the pending rewards' volume, `unattributed.ml`, every animal's `pump_raised.ml` and

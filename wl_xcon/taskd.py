@@ -1686,9 +1686,14 @@ class Turn(Enum):
     """**What a session's trial loop is told as it is resumed** (`Session.trials`; the kiosk plan's
     Call 2), at the top of each pass: `RUN`, run this pass -- drain, apply what is staged, ask
     whether the run ends, and run the next trial. `Session.run` sends it at every pass; a kiosk sends
-    it to the one lane whose animal is at the screen, the others left parked where they yielded."""
+    it to the one lane whose animal is at the screen, the others left parked where they yielded.
+    `END`, end the run at this boundary, its open block and the run closed on the card as a run that
+    ends by design closes them (`BLOCK_END`, `RUN_END`), with the reason its closer set first: a
+    kiosk's End and its process stopping (`Session.close_run`), so no lane's run is left open on the
+    shared wire (the kiosk wire answers' Q1a, 2026-12-13)."""
 
     RUN = "run"
+    END = "end"
 
 
 @dataclass
@@ -1841,6 +1846,14 @@ class Session:
     #: counter each and maps the two in its session log; `None` for a session that is no lane, whose
     #: escapes carry its own numbers. Its record keeps its own either way.
     wire_number: object = None
+    #: **A kiosk lane's: told of each end word just after it goes out on the card** (the kiosk wire
+    #: answers' Q1b, 2026-12-13): `(level, own, word)`, `level` `"run"` or `"block"`, `own` the lane's
+    #: own number of the run or block it ends, `word` `RUN_END_MARKER` or `BLOCK_END`; set by the kiosk
+    #: as it builds the lane (`kiosk.Kiosk._wire_ended`), which writes an `ended` row naming the
+    #: word's place in its word log, since an end word carries no number and two lanes' ends
+    #: interleave on the shared wire. `None` for a session that is no lane. Never in a trial's frames:
+    #: every end word goes out at a boundary.
+    wire_ended: object = None
     #: **A kiosk lane's: the keeper of its record's files** (`record.SessionRecord.keeper`,
     #: `kiosk._LaneFiles`; the kiosk plan's Task 15b, the PI, 2026-12-09: "Keep going, rebuild
     #: later"), set by the kiosk as it builds the lane, before the lane opens or resumes: every row
@@ -4885,7 +4898,7 @@ class Session:
             opened = f"; the run plays its full task, block {scheduler.block.name}"
         if opened is not None:
             if self._levels.end_block():
-                self.card.emit(BLOCK_END)
+                self._end_word(BLOCK_END)
             self.blocks_run.append(scheduler.block.name)
             self._block_from = self._elapsed - (self._stage_spent if was == "full" else 0.0)
         scheduler.freeze(now == "frozen")
@@ -5045,7 +5058,7 @@ class Session:
             self._suggested = None
         self._lapse()
         if self._levels.end_block():
-            self.card.emit(BLOCK_END)
+            self._end_word(BLOCK_END)
         self.blocks_run.append(scheduler.block.name)
         self._block_from = self._elapsed
         what = "next block" if step == NEXT else "back one"
@@ -7757,18 +7770,44 @@ class Session:
     #: and for every session that is no lane.
     carried_on: _WentOn | None = field(init=False, default=None, repr=False)
 
-    def close_run(self, trials: Generator, why: str, kind: str) -> None:
+    def close_run(self, trials: Generator, why: str, kind: str, *, ends: bool = False) -> None:
         """**A run parked at a boundary, ended from outside its loop, saying why** (the kiosk plan's
         Task 12 re-review 2, I4): `why` and `kind` (`stop_kind`) set, then its generator, `trials`,
-        closed, so its `finally` writes the end row with them -- never left to the collector,
+        ended, so its `finally` writes the end row with them -- never left to the collector,
         which would close it with no reason (and is refused an end row). A kiosk's lanes, at a
         Ctrl-C (`INTERRUPTED`, as a rig's run stopped with its process says) and at the kiosk
         session's end (`kiosk.Kiosk.stopped`, `Kiosk.end`). A run not parked -- ended, or never
-        started -- is left as it is."""
+        started -- is left as it is.
+
+        **`ends`: its open block and the run closed on the card first** (the kiosk wire answers'
+        Q1a, 2026-12-13), as a person's stop closes them: the loop is resumed with `Turn.END`, does
+        nothing of the pass, and sends `BLOCK_END` if a block is open, `RUN_END` and the allocation's
+        own `RUN_END`, then returns; its end row says `strobed`. A card that raises meanwhile ends the
+        run as a fault, its exception going on. Without `ends` the generator is closed and nothing is
+        strobed."""
         if inspect.getgeneratorstate(trials) != inspect.GEN_SUSPENDED:
             return
         self.stopped_because, self.stop_kind = why, kind
+        if not ends:
+            trials.close()
+            return
+        try:
+            trials.send(Turn.END)
+        except StopIteration:
+            return
         trials.close()
+        raise RuntimeError(f"run {self.run_index} was told to end and did not end")
+
+    def _end_word(self, word: int) -> None:
+        """**An end word on the card** (`BLOCK_END` or `RUN_END_MARKER`), at a boundary; then, on a
+        kiosk lane, the kiosk told which run or block of the lane's own it ended (`wire_ended`)."""
+        self.card.emit(word)
+        if self.wire_ended is not None:
+            levels = self._levels
+            if word == BLOCK_END:
+                self.wire_ended("block", levels.blocks, word)
+            else:
+                self.wire_ended("run", levels.runs, word)
 
     def _going_on(self, task: Task, plan: str | None, start_block: str | None) -> _WentOn | None:
         """**Where this run goes on from the run a resumed session's process stopped in**, or
@@ -9477,6 +9516,11 @@ class Session:
                 # plan's Call 2): `run`, which resumes it at once, or a kiosk, which resumes it
                 # when this lane's animal is at the screen. Nothing of the pass is done before it.
                 turn = yield index
+                if turn is Turn.END and self.stopped_because:
+                    # **Ended from outside, its ends strobed** (`close_run`): nothing of the pass is
+                    # done -- no drain, no apply, no trial -- and the run closes below as a run that
+                    # ends by design does.
+                    break
                 if turn is not Turn.RUN:
                     raise TypeError(
                         f"a session's trial loop is resumed with a Turn, and was sent {turn!r}")
@@ -9598,7 +9642,7 @@ class Session:
                     # The block its type finished closes in the stream after its last
                     # `TRIAL_END`; the next trial opens the next (session-levels spec §4).
                     if levels.end_block():
-                        self.card.emit(BLOCK_END)
+                        self._end_word(BLOCK_END)
                     said_end(ending, scheduler.following.name)
                     # A suggestion standing lapses as its stage ends of itself (its time).
                     self._lapse()
@@ -10077,11 +10121,13 @@ class Session:
             # **A run that ends by design closes its open block first** (spec §4):
             # `BLOCK_END`, then wl-preproc's `RUN_END` marker (4; XC-205), then the
             # allocation's `RUN_END` code. This is the one place all three go out, and
-            # a fault or an interrupt never reaches it, so such a run sends none of
-            # them: wl-preproc ends its run and its block at their last event.
+            # a fault or an interrupt in a trial never reaches it, so such a run sends none
+            # of them: wl-preproc ends its run and its block at their last event. A kiosk
+            # lane parked at a boundary when its kiosk ends or its process stops does
+            # reach it (`Turn.END`; `close_run`).
             if levels.end_block():
-                self.card.emit(BLOCK_END)
-            self.card.emit(RUN_END_MARKER)
+                self._end_word(BLOCK_END)
+            self._end_word(RUN_END_MARKER)
             # **Only the kind that was fixed is released** (PI, 2026-09-20).
             # `welfare.head_released` would accept the call for any deployment, and
             # `self.card.emit` would then put a `HEAD_RELEASED` in the stream of a

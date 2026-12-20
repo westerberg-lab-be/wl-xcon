@@ -213,3 +213,9 @@ tools:
       The pytest plugin and coverage config mutate.py loads: records which
       tests started, failed and finished, so a killed suite still says what it
       had done, and maps tests to the lines they reach.
+
+  - name: record
+    at: wl_xcon/record.py
+    topics: [kiosk, timing]
+    what: >-
+      Whole-line lane reader (whole_lines, behind, line_of, unwritten).

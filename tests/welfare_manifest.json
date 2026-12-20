@@ -34,6 +34,14 @@
       "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271"
     },
     {
+      "name": "dosing.py",
+      "kind": "module",
+      "path": "wl_xcon/dosing.py",
+      "doc": "`wl_xcon/dosing.py`",
+      "sha256": "dfccf4140a1dc1e87b325d86d48929ab5bd6c54143ec2af41e2bab198ed9e677",
+      "approved": "the PI, 2026-12-13, asked in the UI: 'Yes, add dosing.py (Recommended)' (wl_xcon/dosing.py joins the welfare review list, whole); and the PI, 2026-12-13, asked in the UI: 'Approve 1-5 (Recommended)': 1) every kiosk dose written to its own record and synced before the pump is told (dosing.py); 2) an uncertain dose counts toward every limit, never as received (WEL-31); 3) a record that cannot be saved gives no dose, plus a wl.works alert after the merge; 4) an unreadable past-dose record restarts the kiosk held (no lane, no manual press, pump off) until End, a later readable restart resumes; 5) a dose the log names only in a damaged row counted by rule 2; and the PI, 2026-12-13, asked in the UI on a disk full or failing: 'Also alert wl.works' (no record, no water, kept as built; a stopped kiosk alerts wl.works, XC-744, built after the merge with the daily-minimum warning job)"
+    },
+    {
       "name": "preflight.out_of_cage",
       "kind": "function",
       "path": "wl_xcon/preflight.py",
@@ -113,6 +121,24 @@
       "doc": "`service._folder_name`",
       "sha256": "73af6387e5bef30245c7d8ecebce195dda5519dddcc6194fbea8e7fa31db5cf2",
       "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271"
+    },
+    {
+      "name": "service.Service._route",
+      "kind": "function",
+      "path": "wl_xcon/service.py",
+      "qualname": "Service._route",
+      "doc": "`Service._route`",
+      "sha256": "89625bb2b11b32c6ca943331d8ed734002e7a1bfc2c73cff2b7c39fe6134da48",
+      "approved": "the PI, 2026-12-19, asked in the UI: 'Approve' (the kiosk real-pump guard, its welfare item as put to him: `Service._route` and `Service._restart_kiosk` (wl_xcon/service.py): a kiosk does not run on its real pump until wl-touchtrain's protocol 2 is built in. A kiosk session opened on a computer with the USB bridge (the real juice pump) is refused before anything is sent to the bridge, its pump built, the sync box asked or a folder written; the page says why (XC-746). A kiosk session found still open when such a computer restarts comes back held: no trials, no doses, the pump's dose line never switched on, until it is ended. The simulated kiosk and the demo are not affected. It lifts when protocol 2 is built in, together with the witness-pacing change to `bridge.Port.ready` and `bridge.Pump.calibrated` (XC-746); that commit deletes the two checks.); and the PI, 2026-12-19, asked in the UI whether Service._route and Service._restart_kiosk, where 590d9d75 put the guard, join the welfare list: 'Yes, list both'"
+    },
+    {
+      "name": "service.Service._restart_kiosk",
+      "kind": "function",
+      "path": "wl_xcon/service.py",
+      "qualname": "Service._restart_kiosk",
+      "doc": "`Service._restart_kiosk`",
+      "sha256": "b88de32d76d4b796db1a4a3a1c05c461c9e268cd649028d029da2b823f503c89",
+      "approved": "the PI, 2026-12-19, asked in the UI: 'Approve' (the kiosk real-pump guard, its welfare item as put to him: `Service._route` and `Service._restart_kiosk` (wl_xcon/service.py): a kiosk does not run on its real pump until wl-touchtrain's protocol 2 is built in. A kiosk session opened on a computer with the USB bridge (the real juice pump) is refused before anything is sent to the bridge, its pump built, the sync box asked or a folder written; the page says why (XC-746). A kiosk session found still open when such a computer restarts comes back held: no trials, no doses, the pump's dose line never switched on, until it is ended. The simulated kiosk and the demo are not affected. It lifts when protocol 2 is built in, together with the witness-pacing change to `bridge.Port.ready` and `bridge.Pump.calibrated` (XC-746); that commit deletes the two checks.); and the PI, 2026-12-19, asked in the UI whether Service._route and Service._restart_kiosk, where 590d9d75 put the guard, join the welfare list: 'Yes, list both'"
     },
     {
       "name": "cli._load_bounds",
@@ -267,7 +293,7 @@
       "qualname": "Pump.calibrated",
       "doc": "`Pump.calibrated`",
       "sha256": "76e581b18194d9fd844a22e8aa23c99bfc399163c76cff1b28c3e2d1fd706e0c",
-      "approved": "PI approval pending, not to merge: he has not reviewed this code. What he has decided, the PI, 2026-12-06, asked in the UI, is only that the bridge's dose path joins the welfare list (kiosk welfare review item 9)"
+      "approved": "the PI, 2026-12-13, asked in the UI: 'Approve' (the kiosk's dose code, put to him as eight plain points, at 7f320ae8; this item unchanged since, tools/welfare_diff.py 7f320ae8 3cbac978 reading SAME); it had joined the welfare list on the PI's decision of 2026-12-06, asked in the UI (kiosk welfare review item 9)"
     },
     {
       "name": "bridge.Pump.deliver",
@@ -276,7 +302,7 @@
       "qualname": "Pump.deliver",
       "doc": "`bridge.Pump.deliver`",
       "sha256": "5955f5c3591b232da976f1799d172e0712d34c17c5d939415cecaf4739488918",
-      "approved": "PI approval pending, not to merge: he has not reviewed this code. What he has decided, the PI, 2026-12-06, asked in the UI, is only that the bridge's dose path joins the welfare list (kiosk welfare review item 9)"
+      "approved": "the PI, 2026-12-13, asked in the UI: 'Approve' (the kiosk's dose code, put to him as eight plain points, at 7f320ae8; this item unchanged since, tools/welfare_diff.py 7f320ae8 3cbac978 reading SAME); it had joined the welfare list on the PI's decision of 2026-12-06, asked in the UI (kiosk welfare review item 9)"
     },
     {
       "name": "bridge.Port.dose",
@@ -285,7 +311,7 @@
       "qualname": "Port.dose",
       "doc": "`Port.dose`",
       "sha256": "7021228eedcfc9e16164a71750ff672b3713e958cbd540bfc89bf3fdff4f705e",
-      "approved": "PI approval pending, not to merge: he has not reviewed this code. What he has decided, the PI, 2026-12-06, asked in the UI, is only that the bridge's dose path joins the welfare list (kiosk welfare review item 9)"
+      "approved": "the PI, 2026-12-13, asked in the UI: 'Approve' (the kiosk's dose code, put to him as eight plain points, at 7f320ae8; this item unchanged since, tools/welfare_diff.py 7f320ae8 3cbac978 reading SAME); it had joined the welfare list on the PI's decision of 2026-12-06, asked in the UI (kiosk welfare review item 9)"
     },
     {
       "name": "bridge.Port._send",
@@ -294,7 +320,7 @@
       "qualname": "Port._send",
       "doc": "`Port._send`",
       "sha256": "d1f1caf06d262de2c14b0b4647cee6d393ee349451af78f37d896abb59f8c786",
-      "approved": "PI approval pending, not to merge: he has not reviewed this code. What he has decided, the PI, 2026-12-06, asked in the UI, is only that the bridge's dose path joins the welfare list (kiosk welfare review item 9)"
+      "approved": "the PI, 2026-12-13, asked in the UI: 'Approve' (the kiosk's dose code, put to him as eight plain points, at 7f320ae8; this item unchanged since, tools/welfare_diff.py 7f320ae8 3cbac978 reading SAME); it had joined the welfare list on the PI's decision of 2026-12-06, asked in the UI (kiosk welfare review item 9)"
     },
     {
       "name": "bridge.Port._answered",
@@ -303,7 +329,7 @@
       "qualname": "Port._answered",
       "doc": "`Port._answered`",
       "sha256": "2cee4ea6f589809e4becb34e855cb0fede5a66522fe87c7e5ec5e561f676cc80",
-      "approved": "PI approval pending, not to merge: he has not reviewed this code. What he has decided, the PI, 2026-12-06, asked in the UI, is only that the bridge's dose path joins the welfare list (kiosk welfare review item 9)"
+      "approved": "the PI, 2026-12-13, asked in the UI: 'Approve' (the kiosk's dose code, put to him as eight plain points, at 7f320ae8; this item unchanged since, tools/welfare_diff.py 7f320ae8 3cbac978 reading SAME); it had joined the welfare list on the PI's decision of 2026-12-06, asked in the UI (kiosk welfare review item 9)"
     },
     {
       "name": "bridge.Port._expire",
@@ -312,7 +338,7 @@
       "qualname": "Port._expire",
       "doc": "`Port._expire`",
       "sha256": "1587e6bb51e3978ad6ab756ea0ae53d2294f5f4f1c76da977e10dd4c60be4576",
-      "approved": "PI approval pending, not to merge: he has not reviewed this code. What he has decided, the PI, 2026-12-06, asked in the UI, is only that the bridge's dose path joins the welfare list (kiosk welfare review item 9)"
+      "approved": "the PI, 2026-12-13, asked in the UI: 'Approve' (the kiosk's dose code, put to him as eight plain points, at 7f320ae8; this item unchanged since, tools/welfare_diff.py 7f320ae8 3cbac978 reading SAME); it had joined the welfare list on the PI's decision of 2026-12-06, asked in the UI (kiosk welfare review item 9)"
     },
     {
       "name": "bridge.Port.settle",
@@ -321,7 +347,7 @@
       "qualname": "Port.settle",
       "doc": "`Port.settle`",
       "sha256": "f173ca8b766cf6170fb0e36b0b638beed32e1885d2132bff540be7c92ba9fdfd",
-      "approved": "PI approval pending, not to merge: he has not reviewed this code. What he has decided, the PI, 2026-12-06, asked in the UI, is only that the bridge's dose path joins the welfare list (kiosk welfare review item 9)"
+      "approved": "the PI, 2026-12-13, asked in the UI: 'Approve' (the kiosk's dose code, put to him as eight plain points, at 7f320ae8; this item unchanged since, tools/welfare_diff.py 7f320ae8 3cbac978 reading SAME); it had joined the welfare list on the PI's decision of 2026-12-06, asked in the UI (kiosk welfare review item 9)"
     }
   ]
 }
