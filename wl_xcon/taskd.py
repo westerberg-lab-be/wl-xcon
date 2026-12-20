@@ -56,6 +56,7 @@ from wl_xcon import hostclock
 from wl_xcon import display as _display
 from wl_xcon import drawings as _drawings
 from wl_xcon import link as _link
+from wl_xcon import pour as _pour
 from wl_xcon import rewardrules as _rules
 from wl_xcon import shm as _shm
 from wl_xcon import sizes as _sizes
@@ -138,7 +139,14 @@ from wl_xcon.task import (
     Distribution, Factorial, Listed, Rewards, rewards_of,
 )
 from wl_xcon.variation import easier
-from wl_xcon.warnlist import PAUSE_UNMARKED, REFRESH_WITHIN, Entry, of_findings, sentence
+from wl_xcon.warnlist import (
+    PAUSE_UNMARKED,
+    POUR_UNFINISHED,
+    REFRESH_WITHIN,
+    Entry,
+    of_findings,
+    sentence,
+)
 from wl_xcon.welfare import (
     OUT_OF_CAGE,
     WARN_WITHIN_DEFAULT,
@@ -162,6 +170,11 @@ PAUSE_HOUSEKEEPING_S = 0.5
 #: a trial that ended `FAULT` on it, or a boundary that found it dead -- and who resumes it when the
 #: display is back in the session's mode. Accepted by wl-preproc as written, 2026-11-24.
 SYSTEM_DISPLAY = System("display")
+
+#: **The rig itself, as its pump** (the reward structure's §12; the PI's item 11, 2026-12-19): who
+#: pauses a session whose pump has not finished the last reward within the wait's bound
+#: (`Session._await_pour`, `pour.hold`). Never resumed by the rig: a person resumes it.
+SYSTEM_PUMP = System("pump")
 
 #: **What a person's resume is told while the display is down and the pause is the rig's** (build E's
 #: Call 7; Review Focus 2): refused, since the next trial would only fault, and the session goes on
@@ -1823,6 +1836,11 @@ class Session:
     #: its frames, as `tests/test_taskd.py` does, rather than one that waits on this
     #: host.
     wall_clock: object = None
+    #: **The pour wait's clock and its idle** (`_await_pour`; the reward structure's §12): seconds
+    #: on a steady clock, the pump's own (`welfare.Simulated`'s `clock`, `bridge.Port`'s), and how
+    #: the wait passes time between asks. Injectable, so no test waits on this host.
+    pour_clock: Callable[[], float] = time.monotonic
+    pour_idle: Callable[[float], None] = time.sleep
     #: Optional. `(trial, values, index) -> World`, called once per trial. Default:
     #: the behaviour agent. **This is the seam hardware plugs into** (S6 §6) -- until
     #: it existed, a session could only ever run against a simulated animal, and the
@@ -1976,6 +1994,11 @@ class Session:
     #: and the run time of the last paid trial a timed schedule picked (`Moment`).
     _paid_count: object = field(init=False, default=None, repr=False)
     _last_timed_pick_s: float | None = field(init=False, default=None, repr=False)
+    #: **The pour wait's own** (`_await_pour`): `welfare.deliveries` as the pump was last found to
+    #: have finished, so a boundary after nothing was commanded asks the pump nothing; and how long
+    #: the next trial's start has waited for the pour so far, its line's `pour_wait_s`.
+    _poured_deliveries: int = field(init=False, default=0, repr=False)
+    _pour_waited: float = field(init=False, default=0.0, repr=False)
     allocation: Allocation = field(init=False)
     #: Why the session ended. Empty until it has.
     stopped_because: str = field(init=False, default="")
@@ -4449,7 +4472,7 @@ class Session:
         except KeyError:
             return None
 
-    def _pause(self, by: Actor, index: int) -> None:
+    def _pause(self, by: Actor, index: int, why: str | None = None) -> None:
         """Hold the session at this boundary (P4d-2b spec §5.1): `run()` enters
         `_hold` before the next trial. Strobed now, so the recording shows where the
         gap begins.
@@ -4468,7 +4491,12 @@ class Session:
         person's pause during the rig's makes the pause the person's** (Review Focus 2; the
         controller's ruling, wl-preproc's answer of 2026-11-24, point 4): a `pause` row by the
         person, `event_code` null and nothing strobed, since the rig's `PAUSE` already marks where
-        the gap began; the session no longer resumes by itself."""
+        the gap began; the session no longer resumes by itself.
+
+        **The rig pauses as `SYSTEM_PUMP`** when its pump has not finished the last reward within
+        the pour wait's bound (`_await_pour`; the reward structure's §12, item 11), `why` its
+        sentence on the changes feed: as a person's pause, never resumed by the rig, so only the
+        display's pause sets `system_paused`."""
         if self.stopped_because:
             self._refuse(
                 "pause",
@@ -4497,14 +4525,14 @@ class Session:
         missing = [name for name, code in codes.items() if code is None]
         if codes["PAUSE"] is not None:
             self.card.emit(codes["PAUSE"])
-        rig = isinstance(by, System)
+        rig = by == SYSTEM_DISPLAY
         self.system_paused = rig
         self._other_mode_said = None
         self.paused_at = self._control(
             "pause", by,
             f"paused at trial {index}" + (": the display process died, and the session resumes "
                                           "by itself when it is back in the session's mode"
-                                          if rig else ""),
+                                          if rig else "" if why is None else f": {why}"),
             index, event_code=codes["PAUSE"]
         )
         if missing:
@@ -6418,6 +6446,47 @@ class Session:
             if self._ends(index):
                 publish()
                 return
+
+    def _await_pour(self, index: int) -> None:
+        """**No trial starts until the pump has finished pouring** (the reward structure's §12; the
+        PI's item 11, 2026-12-19): the last trial's rewards and any given since -- a hand reward at
+        this boundary among them, from the rig's `paid`, which holds both until the next trial
+        starts (the controller's ruling F12). Asked last before the trial: after the drain, the
+        commands and `_ends`, before the pause check, so a pause it makes is held by `_hold`.
+
+        **A thin call site, off the welfare list** (the plan's Call 6): the hold, its bound and the
+        pause past it are `pour.hold`'s and `pour.owed_bound_s`'s, listed whole at the build's merge
+        (the controller's ruling F11). Past the bound the session is paused by the rig
+        (`SYSTEM_PUMP`) with item 11's sentence, on the changes feed and the warnings list, and a
+        person resumes it; the wait is asked again then. The seconds waited are the next line's
+        `pour_wait_s`.
+
+        **Asked of nobody when nothing was commanded** since the pump was last found finished
+        (`welfare.deliveries`), so a session with no pump (`welfare.Absent`, which refuses to say)
+        runs its unrewarded trials as before; **nor while paused**, whose hold comes first and whose
+        resume comes back here; **nor in a kiosk's lane**, whose kiosk holds the trial at its own
+        boundary for its one pump (`kiosk.Kiosk._room`). Between trials, never in a frame."""
+        if (self.spec.lane is not None or self.paused_at is not None
+                or self.welfare.deliveries == self._poured_deliveries):
+            return
+        waited = _pour.hold(
+            self.welfare.pump, self.pour_clock,
+            _pour.owed_bound_s((entry for entry, _ in getattr(self.rig, "paid", ())),
+                               self.welfare.pump),
+            self.pour_idle, lambda said: self._pump_unfinished(said, index))
+        if waited is not None:
+            self._poured_deliveries = self.welfare.deliveries
+            self._pour_waited += waited
+
+    def _pump_unfinished(self, said: str, index: int) -> None:
+        """**The pause past the pour wait's bound** (`pour.hold`'s `pause`): the session paused by
+        the rig's pump, `PAUSE` strobed, and item 11's sentence said and accepted on the warnings
+        list by it, in every kind (`warnlist.POUR_UNFINISHED`)."""
+        self._pause(SYSTEM_PUMP, index, why=said)
+        at = self.wall_now()
+        self._feed("warning", SYSTEM_PUMP, at, said)
+        self.accept([Entry(POUR_UNFINISHED, said, SESSION_KINDS)], by=SYSTEM_PUMP, how="pump",
+                    run=self.run_index)
 
     def _manual_reward(self, by: Actor, index: int, held: bool, size: str | None = None) -> None:
         """**A manual reward** (PI, 2026-09-28: "I want to be able to give manual rewards
@@ -9801,6 +9870,9 @@ class Session:
         # structure's §6), each trial counted by its own counting table as it ends.
         paid_count = self._paid_count = _rules.Tally(task.trial.counting)
         self._last_timed_pick_s = None
+        # The pour wait's seconds start afresh with the run (`_await_pour`): a wait before the run
+        # began is no trial's.
+        self._pour_waited = 0.0
         self.table = self.pick = None
         if isinstance(self.rig, Rig):
             self.rig.table = None
@@ -9990,6 +10062,11 @@ class Session:
                 if self._ends(index):
                     publish()
                     break
+                # **The next trial waits for the pour** (the reward structure's §12, item 11; the
+                # controller's ruling F12): last before the trial, after every command and `_ends`,
+                # so a hand reward given at this boundary pours first; past its bound the pump
+                # pauses the session here, and the check below holds it.
+                self._await_pour(index)
                 # **A display that died pauses the session, as the rig** (build E's Task 9; its
                 # design §5.7): the last trial ended `FAULT` on it (`display.Paced.failed`), or it is
                 # dead at this boundary -- between trials, or at the run's start -- and the session
@@ -10326,6 +10403,8 @@ class Session:
                     started=None if self.trial_identity is None else (
                         self.trial_identity["at"], self.trial_identity["lab_day"]))
                 commanded_before = self.welfare.commanded
+                # **How long this trial's start waited for the pour** (`_await_pour`), its line's.
+                pour_wait, self._pour_waited = self._pour_waited, 0.0
                 # **What this trial pays, from here** (the controller's ruling F2): the rig's list
                 # emptied as the trial's fluid is read, so a hand reward given before it is never
                 # this trial's.
@@ -10547,15 +10626,16 @@ class Session:
                     # Task 9): the label, and each reward its charge returned from, in order, from
                     # the rig's list emptied as it started (ruling F2), so a hand reward is never a
                     # trial's; `fluid_ml` above is their sum. The mark from the first trial a
-                    # person's change to a task's own amount applied to (§9). The pour's wait is
-                    # the plan's Task 12's to measure, null until then.
+                    # person's change to a task's own amount applied to (§9). How long the trial's
+                    # start waited for the pour before it (§12; the plan's Task 12), null on a kiosk
+                    # lane's line, whose kiosk waits for its pump at its own boundary (XC-807).
                     reward_sizes=rewards_of(task).kind,
                     rewards=() if paid is None else tuple(
                         entry.as_record(at) for entry, at in paid),
                     task_amounts_changed=(
                         self.task_amounts_changed_from is not None
                         and position.trial_number >= self.task_amounts_changed_from),
-                    pour_wait_s=None,
+                    pour_wait_s=None if self.spec.lane is not None else pour_wait,
                     # A lane's: who the trial was bound to (the kiosk plan's Task 10), and the
                     # animal's own count of it, none for a trial ended `animal_changed`, which
                     # counts for neither animal (the kiosk plan's Task 14; the design §5.3, §5.7).

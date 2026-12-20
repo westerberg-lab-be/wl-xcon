@@ -5,7 +5,9 @@
 - **Every trial line** gains `reward_sizes` (the label, `"animal"` or `"task"`), `rewards` (one
   entry per reward the trial paid, in order, `sizes.Entry.as_record`), `task_amounts_changed`
   (true from the first trial a person's change to a task's own amount applied to, absent before)
-  and `pour_wait_s` (null until the plan's Task 12 fills it). `params` never carries a size.
+  and `pour_wait_s` (how long the trial's start waited for the pour, the plan's Task 12: 0.0 on a
+  rig whose simulated pump pours at once; null on a kiosk lane's line). `params` never carries a
+  size.
 - **`fluid_ml` keeps its meaning**, the trial's whole commanded difference, and equals the sum of
   its `rewards[].ml` on every line (the controller's ruling F24: compared with
   `math.isclose(abs_tol=1e-9)`). A hand reward is never a trial's (ruling F2); a kiosk lane's line
@@ -111,9 +113,10 @@ def test_every_line_carries_the_label_and_each_paid_reward_in_order(tmp_path):
     """§13: a right trial pays `reward_small` as the animal's eyes land on the target, then
     `reward_correct` (or the jackpot its rule picked under that name) as it holds there; its line's
     `rewards` holds both, in that order, each `Entry.as_record`'s keys and the wall instant it was
-    asked at; a missed trial's holds none. Every line carries the label and `pour_wait_s` (null),
-    and no `task_amounts_changed` in a session nobody changed a task's amount in. A hand reward
-    given between runs is in `controls.jsonl`, never in the next trial's `rewards` (ruling F2).
+    asked at; a missed trial's holds none. Every line carries the label and `pour_wait_s` (0.0: the
+    simulated pump pours at once), and no `task_amounts_changed` in a session nobody changed a
+    task's amount in. A hand reward given between runs is in `controls.jsonl`, never in the next
+    trial's `rewards` (ruling F2).
     In a task's own sizes, the label is `"task"`, and from the first trial a person's change to
     its amount applied to, every line says `task_amounts_changed: true`."""
     animal = _task(tmp_path / "animal", "Rewards('animal', (Size('reward_correct'), "
@@ -131,7 +134,7 @@ def test_every_line_carries_the_label_and_each_paid_reward_in_order(tmp_path):
     seen = set()
     for line in lines:
         assert line["reward_sizes"] == "animal", line
-        assert "pour_wait_s" in line and line["pour_wait_s"] is None, line
+        assert "pour_wait_s" in line and line["pour_wait_s"] == 0.0, line
         assert "task_amounts_changed" not in line, line
         for entry in line["rewards"]:
             assert list(entry) == KEYS, entry
@@ -407,7 +410,7 @@ def test_the_fuzzer_writes_lines_wl_xpreproc_reads(tmp_path):
         assert read is not None and read.problems == (), (xcon, read and read.problems)
         assert len(read.trials) == len(raw) > 0, xcon
         for line, trial in zip(raw, read.trials):
-            assert line["reward_sizes"] == "animal" and line["pour_wait_s"] is None, line
+            assert line["reward_sizes"] == "animal" and line["pour_wait_s"] == 0.0, line
             assert all(list(entry) == KEYS for entry in line["rewards"]), line
             assert math.isclose(trial.fluid_ml, _summed(line), abs_tol=1e-9), line
             sizes |= {entry["size"] for entry in line["rewards"]}

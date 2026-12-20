@@ -217,9 +217,38 @@ class Simulated:
     """
 
     delivered: list = field(default_factory=list)
+    #: **How long it takes over a dose, if it is to take any** (the PI's item 11, 2026-12-19: the
+    #: next trial waits for the pour), in seconds, and the volume of one dose it counts them by:
+    #: `None`, the default, pours each volume at once. Given a pace, a volume takes its doses at it,
+    #: one pour after another, on `clock`; refused without a volume of a dose, which no pace can
+    #: turn a volume into time without. A simulated chair rig's pace is wl-juicer's design figure
+    #: (`pour.CHAIR_DOSE_S`), never a measurement.
+    pace_s_per_dose: float | None = None
+    ml_per_dose: float | None = None
+    clock: Callable[[], float] = time.monotonic
+    _poured_at: float = field(default=-math.inf, init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        if self.pace_s_per_dose is not None and not (
+                math.isfinite(self.pace_s_per_dose) and self.pace_s_per_dose > 0.0
+                and self.ml_per_dose is not None and math.isfinite(self.ml_per_dose)
+                and self.ml_per_dose > 0.0):
+            raise ValueError(
+                f"a simulated pump's pace is seconds above 0 a dose, with a volume of a dose above "
+                f"0 mL, not {self.pace_s_per_dose!r} s at {self.ml_per_dose!r} mL")
 
     def deliver(self, ml: float) -> None:
         self.delivered.append(ml)
+        if self.pace_s_per_dose is not None:
+            self._poured_at = (max(self._poured_at, self.clock())
+                               + ml / self.ml_per_dose * self.pace_s_per_dose)
+
+    def pouring_s(self) -> float:
+        """**Seconds of pour still owed** (item 11; `pour`): 0.0 once done, and always without a
+        pace."""
+        if self.pace_s_per_dose is None:
+            return 0.0
+        return max(0.0, self._poured_at - self.clock())
 
 
 @dataclass
@@ -236,6 +265,13 @@ class Absent:
             "no pump is configured, so a reward cannot be delivered; a session that "
             "scores trials correct and dispenses nothing is worse than one that "
             "refuses to start. Use welfare.Simulated for a dry run"
+        )
+
+    def pouring_s(self) -> float:
+        """**Refused** (item 11), as `deliver` is: nothing can be said to have poured."""
+        raise RuntimeError(
+            "no pump is configured, so nothing can be said to have finished pouring; use "
+            "welfare.Simulated for a dry run"
         )
 
 

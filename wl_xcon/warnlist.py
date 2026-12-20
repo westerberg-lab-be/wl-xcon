@@ -82,7 +82,9 @@ next trial). Nothing in this build can: the calibration is loaded once, as `wlx 
 a calibration's age is accepted in every kind; the rest are fixed when a run starts; and those
 that can appear during a run since the PI's rulings on XC-352 (2026-10-11) are accepted as they
 happen, in every kind, by whoever set the value or paused: a pause the allocation cannot mark
-(D5), and a live value outside its declared range (D2) -- `outside-range`, `longer-than-declared`
+(D5), a pump that has not finished the last reward within the pour wait's bound (the reward
+structure's §12, item 11, `pour unfinished`, accepted by the rig's pump as it pauses the session),
+and a live value outside its declared range (D2) -- `outside-range`, `longer-than-declared`
 for a wait longer than any the task declares, and each warning the task's checks give widened
 to it and not as declared (`overlapping-windows`, `crowded-array`, `unrealizable-color`,
 `wrong-setup` and the rest, each prefixed "with 'x' at v, outside its declared range"); one its
@@ -125,6 +127,10 @@ HALF_IPD_OUTSIDE = "half-IPD outside the optics"
 SETTINGS_NOT_READ = "settings not read"
 #: A pause the allocation cannot mark (`taskd.Session._pause`; the PI, 2026-10-11, XC-352's D5).
 PAUSE_UNMARKED = "pause unmarked"
+#: **A pump that has not finished the last reward within the pour wait's bound** (`pour`;
+#: `taskd.Session._await_pour`; the reward structure's §12, the PI's item 11): accepted as the rig's
+#: pump pauses the session, in every kind, its sentence item 11's.
+POUR_UNFINISHED = "pour unfinished"
 #: An output with no 10-bit format, drawn dithered to 8 bits (`of_dither`; build E's design §5.4).
 DITHERED = "display-dithered"
 #: The display's mode against the rig file's (`of_display`; build E's Task 7).

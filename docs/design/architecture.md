@@ -606,8 +606,9 @@ damaged row counted by rule 2. On a disk full or failing he kept "no record, no 
 the alert ("Also alert wl.works"): a stopped kiosk alerts wl.works, built after the merge with the
 daily-minimum warning job (XC-744). Not listed, and for the same review: `Kiosk._settle`, `Kiosk._keep_charged` and `_Faults` (`kiosk.py`),
 which act on what `settle` says and keep every charged dose's row; `Kiosk._room`, which starts no
-trial that could pay more than the pump has room for, by the engine's own account of what a trial
-pays (`run.payments`) at the rewards that trial will play with; and `preflight.unmeasured`, whose pump
+trial until the pump has given every dose it was sent (`Kiosk._poured`, the reward structure's
+Task 12, below), nor one that could pay more than the pump has room for, by the engine's own account
+of what a trial pays (`run.payments`) at the rewards that trial will play with; and `preflight.unmeasured`, whose pump
 item now passes for a real pump on the session's measured calibration record alone. Where that record
 is odd it is an unknown a person must acknowledge, one for each thing odd and each named for itself:
 dated after today, or a volume per turn of the pump more than 2 times off wl-juicer's nominal 50 µL.
@@ -1129,13 +1130,34 @@ paid and why** (the design's §13): every trial line carries `reward_sizes` (the
 or `"task"`), `rewards` (one `Entry.as_record` per reward the trial's charge returned from, in
 order, from the rig's `paid` emptied as the trial starts, so a hand reward is never a trial's; a
 kiosk lane's from its `_Charged.paid`, a dose the pump raised on after its charge included),
-`pour_wait_s` (null until the plan's Task 12) and, from the first trial a person's change to a
+`pour_wait_s` (below; null on a kiosk lane's line, backlog XC-807) and, from the first trial a person's change to a
 task's own amount applied to, `task_amounts_changed: true`; `fluid_ml` keeps its meaning and equals
 the sum of `rewards[].ml` (held by a 500-trial test and by the fuzzer's I23); `params` never carries
 a size. Each run's start row records the declaration (`rewards`: its kind and default, each size's
 amount as the run starts, maximum, unit, base, multiple, form and delay, each rule's kind, pick and
 settings in force), from the run-start build. wl-xpreproc and wl-xonline are told
 (`docs/pending-wl-preproc-amendments.md`, `docs/pending-wl-xonline-amendments.md`).
+
+**Since its Task 12, no trial starts while the pump is still pouring** (the design's §12, the PI's
+item 11, approved 2026-12-19). `wl_xcon/pour.py` holds the wait and its bound, and the two call
+sites are thin (the plan's Call 6). On a rig, `taskd.Session._await_pour` runs last at a trial's
+boundary, after the drain, the commands and `_ends` and before the pause check, so a hand reward
+given at the boundary delays the next trial too; it asks the pump (`pouring_s`: `bridge.Pump` from
+its port's own account of when its queue empties, `welfare.Simulated` from a pace it is given, and
+`welfare.Absent` refuses to say) and waits, idling no longer than the pump says it still owes, up to
+a bound: the rewards' design time (their doses at the pump's pace, none on a rig with no dose
+count), plus their delays, plus a margin, which is an engineering default, unmeasured, and awaits
+the PI at the plan's Task 19 (backlog XC-806 measures the real wait). Past the bound the rig pauses
+the session as `actor.System("pump")` (`taskd.SYSTEM_PUMP`, the record's
+`{"kind": "system", "name": "pump"}`), the sentence "the pump has not finished the last reward after
+N s; nothing more is commanded until it has" on the changes feed and accepted as the `pour unfinished`
+warning; it never resumes by itself, and a person's resume asks again. The seconds a trial's start
+waited are its line's `pour_wait_s` (0.0 when nothing was pouring). The kiosk asks the same at its
+boundary (`Kiosk._poured`, from `Kiosk._room`): its bound is the doses the pump still owes at the
+wait's start, at its pace, plus the margin, and past it the kiosk pauses for the pump with the same
+sentence (its `fault` row, by `System("pump")`) and asks again after `pump_retry_s`. While a kiosk's
+trial waits for the pour, its passes are taken at once (`Kiosk.ready`). `pour.py` joins the
+welfare-listed code with the plan's Task 20.
 
 **A state whose wait is zero lasts no frame, since the pop-out revision (2026-11-19; TSK-78).** The
 loop takes one edge a frame, its actions drawn on the next, and a state's waits count from the

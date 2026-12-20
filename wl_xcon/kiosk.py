@@ -159,6 +159,7 @@ from wl_xcon import dosing as _dosing
 from wl_xcon import hostclock
 from wl_xcon import identity as _identity
 from wl_xcon import link as _link
+from wl_xcon import pour as _pour
 from wl_xcon import preflight as _preflight
 from wl_xcon import resume as _resume
 from wl_xcon import sizes as _sizes
@@ -1880,6 +1881,9 @@ class Kiosk:
         #: **When a pump that raised may be tried again** (`Settings.pump_retry_s`; the PI,
         #: 2026-12-10 and 2026-12-12), a wall instant, or `None` while no such pause holds.
         self._pump_retry_at: float | None = None
+        #: **The pour wait in progress** (`_room`; the reward structure's §12, the controller's ruling
+        #: F13): the wall instant it began and its bound, or `None` while no trial waits on the pump.
+        self._pour_wait: tuple[float, float] | None = None
         #: Each open pause's entry in `_faults`, by source, given its end when it clears (the gap
         #: rows' faults, the Task 16 review's M5).
         self._fault_entries: dict[str, dict] = {}
@@ -2847,7 +2851,10 @@ class Kiosk:
         by the display (XC-687). **Never while the kiosk is paused** (the plan's Task 16), nor
         while identity refuses to say who is there: the service then waits between passes as for an
         idle kiosk, and each boundary reads the faults again, so it resumes by itself without
-        spinning."""
+        spinning. **While the bound animal's trial waits only for the pump to finish pouring**,
+        inside the wait's bound (`_poured`; the reward structure's §12), its passes are taken at once
+        too, each paced by the display's refresh as a trial's are, so the trial starts as the pour
+        ends, not a console's wait after it."""
         if self.ended or self.held is not None or self.paused_for is not None:
             return False
         try:
@@ -2855,23 +2862,58 @@ class Kiosk:
         except Exception:  # noqa: BLE001 -- identity's fault, said at the next boundary
             return False
         binding = bind(reading, self)
-        return binding is not None and self._room(binding.animal)
+        return binding is not None and (self._room(binding.animal) or self._pour_wait is not None)
 
     def _room(self, animal: str) -> bool:
-        """**Whether the pump's queue has room for all `animal`'s next trial can pay**
-        (`bridge.Pump.room`; wl-touchtrain's note §4: wl-juicer's queue holds 15 doses, drops what is
-        past them, and only wl-xcon's pacing keeps it from filling). With none, no trial starts at
-        this boundary. **A trial that can pay more than the queue holds**, or whose most cannot be
-        told (`_pays`), starts only once the queue is empty, and staff are told so, once: a reward it
-        earns past what the pump then has room for is refused, never dropped unsaid -- charged,
-        marked `pump_raised`, and the kiosk paused for the pump (`bridge.Port.ready`). A pump that
-        says nothing of its room has it."""
+        """**Whether `animal`'s next trial may start: the pump has finished pouring, and its queue
+        has room for all that trial can pay** (`bridge.Pump.room`; wl-touchtrain's note §4: wl-juicer's
+        queue holds 15 doses, drops what is past them, and only wl-xcon's pacing keeps it from
+        filling). With either not so, no trial starts at this boundary.
+
+        **No trial starts until the pump has finished every dose before it** (the reward structure's
+        §12, the PI's item 11, 2026-12-19; stricter than the room this asked alone until then), so
+        every trial starts with the queue empty, whatever room it has (`_poured`). **A trial that can
+        pay more than the queue holds**, or whose most cannot be told (`_pays`), is still told to staff,
+        once: a reward it earns past what the pump then has room for is refused, never dropped unsaid
+        -- charged, marked `pump_raised`, and the kiosk paused for the pump (`bridge.Port.ready`). A
+        pump that says nothing of its room has it."""
+        if not self._poured():
+            return False
         room = getattr(self.pump, "room", None)
         if room is None:
             return True
         most = getattr(self.pump, "most", None)
         owed = self._pays(animal)
         return room() >= (owed if most is None else min(owed, most))
+
+    def _poured(self) -> bool:
+        """**Whether the pump has finished pouring** (`pour.finished`; item 11), asked by `_room` at a
+        boundary that would bind a trial. **A thin call site, off the welfare list** (the plan's Call
+        6): what is decided -- the bound and the sentence -- is `pour`'s. **A wait has the same bound
+        as a rig's** (the controller's ruling F13): it begins at the first boundary that finds the
+        pump still pouring, bounded by the doses it still owed then, at its own pace, plus the margin
+        (`pour.still_owed_bound_s`), on the kiosk's wall. **Past the bound the kiosk pauses for the
+        pump**, item 11's sentence its cause, as a pump that failed a dose pauses it
+        (`_Faults.pump_raised`, read by the next boundary's `_sense`): its `fault` row by the pump,
+        the sentence warned, until the console's pump retry wait is over, when a new wait begins. No
+        pump, nothing to wait for."""
+        pump = self.pump
+        if pump is None:
+            return True
+        now = self.wall()
+        if self._pour_wait is None:
+            if _pour.finished(pump):
+                return True
+            self._pour_wait = (now, _pour.still_owed_bound_s(pump))
+        began, bound = self._pour_wait
+        said = _pour.check(pump, now - began, bound)
+        if said is None:
+            return False
+        self._pour_wait = None
+        if isinstance(said, _pour.NotPoured):
+            self._faulting.pump_raised = RuntimeError(said.sentence)
+            return False
+        return True
 
     def _pays(self, animal: str) -> float:
         """**The most doses one trial of `animal`'s task can pay**, by its rewards as they stand now

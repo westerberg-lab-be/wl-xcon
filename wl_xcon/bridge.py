@@ -1140,6 +1140,21 @@ class Pump:
     def room(self) -> int:
         return self.port.room()
 
+    def pouring_s(self) -> float:
+        """**Seconds of pour still owed** (the reward structure's §12, item 11; `pour`): what wl-juicer,
+        at the calibration's revolutions, has still to give of what it was sent, by its own design
+        times (`Port._drained_at`), since the bridge cannot see its queue; 0.0 once given. Not
+        welfare-listed: `pour` decides what is done with it. The pump's witness line (wl-touchtrain's
+        protocol 2, XC-746) is what will say it from the pump itself."""
+        owed = self.port._drained_at - self.port._clock()
+        return owed if owed > 0.0 else 0.0
+
+    @property
+    def pace_s_per_dose(self) -> float | None:
+        """wl-juicer's design time for one dose at the calibration's revolutions (`calibrated`), or
+        `None` before a calibration gives one."""
+        return self.port._dose_s or None
+
     @property
     def threaded(self) -> bool:
         """Whether time passes by itself: what writes each dose down first (`dosing.Recorded`) has a

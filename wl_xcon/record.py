@@ -1073,8 +1073,9 @@ class SessionRecord:
         form, groups, gap and delay, and when it was earned -- so `fluid_ml` is their sum (a test
         holds it); `task_amounts_changed`, true on every line from the first trial a person's
         change to a task's own amount applied to (§9), **the key absent otherwise**; and
-        `pour_wait_s`, how long the trial's start waited for the pour before it (§12), null until
-        the plan's Task 12 measures it. A size is never in `params`.
+        `pour_wait_s`, how long the trial's start waited for the pour before it (§12; the plan's
+        Task 12): 0.0 when the pump had nothing left to give, null on a kiosk lane's line. A size
+        is never in `params`.
 
         **The line has two readers**: wl-preproc, from the file, and wl-xonline, the live-analysis
         PC, which reads the same string from the trial stream (`trialstream`; `last_line` holds it).

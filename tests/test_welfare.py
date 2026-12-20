@@ -2071,6 +2071,18 @@ NOT_ENTRY_POINTS = {
     "Pump.deliver.ml": "a volume leaving this module, already checked by its ceiling",
     "Simulated.deliver.ml": "as Pump.deliver",
     "Absent.deliver.ml": "as Pump.deliver; refuses unconditionally anyway",
+    # The reward structure plan's Task 12 (item 11): a simulated pump's pace, which only says how
+    # long it is still pouring (`pour`), compared against no welfare limit.
+    "Simulated.pace_s_per_dose": (
+        "seconds a simulated dose takes; refused in __post_init__ unless real and above 0 with a "
+        "volume of a dose, and compared against no limit: the pour wait's bound is pour's"
+    ),
+    "Simulated.ml_per_dose": "as Simulated.pace_s_per_dose; a simulated pump's own count of doses",
+    "Simulated.clock": "a clock, not a quantity: what the simulated pump reads its pour against",
+    "Simulated._poured_at": (
+        "when the simulated pump's last pour ends, computed from the two above; read only by "
+        "pouring_s, which answers 0.0 or more"
+    ),
     "Card.emit.code": "an event code leaving this module; dio owns its range",
     "Bounds.add.at": (
         "the instant a person entered a size, recorded by the caller with its row and "

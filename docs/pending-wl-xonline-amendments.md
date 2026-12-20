@@ -30,7 +30,8 @@ Every trial line gains, beside the keys you read:
   `capped`, `doses`, `form`, `groups`, `gap_s`, `delay_s` and `at`.
 - **`task_amounts_changed`**, `true` from the first trial a person's change to a task's own amount applied to; absent
   otherwise.
-- **`pour_wait_s`**, how long the trial waited for the previous pour, in seconds; null until wl-xcon's plan Task 12.
+- **`pour_wait_s`**, how long the trial waited for the previous pour, in seconds: `0.0` when nothing was pouring, null
+  on a kiosk lane's line (wl-xcon's plan Task 12, 2026-12-20).
 - After the token build, **`tokens`**: the trial's balances and token changes (told before it is written).
 
 **`fluid_ml`, which you read, is unchanged in meaning**: the trial's whole commanded difference, equal to the sum of

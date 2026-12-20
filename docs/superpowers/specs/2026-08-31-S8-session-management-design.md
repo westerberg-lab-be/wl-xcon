@@ -696,7 +696,7 @@ made by the PI and conditional on the reporting above.
 
 **"Is this refusal earned?" should be a lookup, not a reading.** §5.2c earns the
 `_finite`/`_magnitude` refusals as a class — two messages every numeric entry point reaches
-— but `welfare.py` has **fifty-two** `raise` sites and `bounds.py` **nine**, and a
+— but `welfare.py` has **fifty-four** `raise` sites and `bounds.py` **nine**, and a
 reviewer sitting at `returned_to_cage`'s five would not find them there. Every one is below,
 with the failure it was written against and where the argument lives.
 
@@ -726,6 +726,8 @@ wl_xcon/` lands on the `raise`. Interpolated values are elided.
 | `entered with it; it is not added` | **A size entered with a starting value past its own maximum** | the reward structure design §8, §16 item 2 (the PI, 2026-12-19) |
 | **`welfare.py`** | | |
 | `no pump is configured` | A no-op pump lets a session score every trial correct and dispense nothing; the first sign is a weight check days later | module docstring; `dio.Absent` |
+| `so nothing can be said to have finished pouring` | **No pump asked whether it has poured** (`Absent.pouring_s`): a pump that says nothing could be taken as done, and the next trial started on a reward nobody knows was given; refused as its `deliver` is | the reward structure design §12, §16 item 11 (the PI, 2026-12-19) |
+| `a simulated pump's pace is seconds above 0 a dose, with a volume of a dose above` | **A simulated pump's pace it cannot keep** (`Simulated`): a pace with no volume of a dose cannot turn a volume into time, and one not above 0 would say a reward is still pouring forever or never was, so the pour wait it stands in for would hold every trial or none | the reward structure design §12, §16 item 11 (the PI, 2026-12-19) |
 | `declares no … minimum, so a session could never say what the day still owes` | The same missing floor, refused at session start rather than at close | §5.2b |
 | `has no … ceiling, so a session out of the cage would be unbounded` | A missing limit is not an absent one | §5.2 item 4 |
 | `states an … ceiling while this session declares the animal is at home` | The declaration and the config disagreeing is a limit switched off by a flag | S13 §4.0 |
@@ -780,14 +782,15 @@ wl_xcon/` lands on the `raise`. Interpolated values are elided.
 | `per-trial reward limit caps a manual press` | **A manual press with nothing to cap it**: no lane of the kiosk holds a `reward_correct` in doses, so no animal's limit is known, and a press bounded only by its own setting is refused | the PI, 2026-12-06, asked in the UI: "Animal's reward limit" |
 | `'s per-trial reward limit of` | **A manual press past the limit of the animal at the spout**, or, with nobody seen or the camera unsure, of the smallest lane's: its `reward_correct` maximum in doses, which a rig's press stays within as one delivery of it | the PI, 2026-12-06, asked in the UI: "Animal's reward limit"; `taskd.Session._manual_reward` |
 
-**Sixty-one refusals. Two rows are the §5.2c guards** — `is not a real number` and
-`cannot be negative`, which every numeric entry point reaches — **and fifty-nine are
+**Sixty-three refusals. Two rows are the §5.2c guards** — `is not a real number` and
+`cannot be negative`, which every numeric entry point reaches — **and sixty-one are
 structural** (seventeen of them the kiosk's doses: thirteen added with the kiosk plan's Task 11 on
 2026-12-06, and three with its manual press's cap the same day; then, with the reward
 structure's plan's Task 6 on 2026-12-20, one of the thirteen, `past its maximum of`, replaced by
 `check_amount`'s row and two added for the table's doses; four the reward structure's sizes,
-added with its plan's Task 4 on 2026-12-20; and two the reward's route through the trial's
-table, added with its Task 6). (This said fifty-three when the table
+added with its plan's Task 4 on 2026-12-20; two the reward's route through the trial's
+table, added with its Task 6; and two the pumps' word on whether they have poured, added with its
+Task 12 on 2026-12-20). (This said fifty-three when the table
 already had fifty-four rows.) (This said "nine of them are the two guards"; that figure counted neither rows
 nor `raise` sites and could not be reproduced from either, so it is replaced with two that
 `tests/test_welfare.py` checks.) Every message is kept verbatim in the code — they are what an

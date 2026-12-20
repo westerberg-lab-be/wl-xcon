@@ -2109,8 +2109,12 @@ build has none of them:
   - `at`, when it was earned, on the session's wall clock, as `last_reward_at` is.
 - **`task_amounts_changed`**, `true` on every line from the first trial a person's change to a task's own amount
   applied to (§9), for the rest of the session. **Absent** on every other line, never `false`.
-- **`pour_wait_s`**, how long the trial's start waited for the previous pour (§12), in seconds; **null** until that
-  part of the build lands (its Task 12).
+- **`pour_wait_s`**, how long the trial's start waited for the previous pour (§12), in seconds: `0.0` when the pump
+  had nothing left to give; **null** on a kiosk lane's line, whose wait is not yet carried to the lane (its Task 12,
+  2026-12-20). A wait past its bound pauses the session as the rig, `by` `{"kind": "system", "name": "pump"}` on the
+  `pause` control row (as the display's pause is), with a new `warnings.jsonl` row, `code` `"pour unfinished"`, `how`
+  `"pump"`, by the same system, its text the sentence the feed shows: "the pump has not finished the last reward
+  after N s; nothing more is commanded until it has". A kiosk's is its `fault` row, `by` the same.
 - **After the token build** (its Task 18), **`tokens`**: the `start` and `end` balances and the trial's changes in
   order, each its kind, count, reason, the frame it happened on and, for an exchange, the tokens spent and kept (token
   §10). Its shape will be told before it is written, as this one is.
