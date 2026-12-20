@@ -2133,8 +2133,9 @@ setting, named `reward:<size>:<field>` (`multiple`, `ml`, `form`, `groups`, `gap
 `reward:rule:<rule>:<field>`, shaped as a bounded change's, `meaning` null. A change to a task's own amount
 (`reward:<size>:ml`) carries **`departs_from_task: true`**.
 
-**Hand rewards** (`controls.jsonl`, kind `reward`, this build's Task 10): `entry` and `ml` as today, plus `kind`,
-`uncapped_ml` and `capped`. **After the token build**: hand-token rows (each with the number of the trial it applies
+**Hand rewards** (`controls.jsonl`, kind `reward`, this build's Task 10): `entry` and `ml` as today, `entry` now
+any size the session uses (the button's is still `reward_correct`), plus `size_kind` (`animal` or `task`, the size's
+declaration; written so because the row's own `kind` is the control's, `reward`), `uncapped_ml` and `capped`. **After the token build**: hand-token rows (each with the number of the trial it applies
 before) and exchange rows (kind `exchange`, written and synced before the exchange's first dose: the triggering
 trial's number, the tokens spent and kept, `ml`, `doses` and `at`), whose shapes will be told before they are written.
 
@@ -2151,7 +2152,7 @@ wl-xtasks' to allocate, in 4096-32767; they will be named here once allocated.
 2. **Put each reward's size, why, paid and uncapped amounts and cap in the NWB trial table** (`nwb/trial_record.py`,
    beside `fluid_ml`), in whatever columns suit a trial that paid none, one or several.
 3. **Read the start row's `rewards` and, later, `tokens` declarations**, the change rows for reward settings
-   (`departs_from_task`), the `controls.jsonl` hand-reward fields `kind`, `uncapped_ml` and `capped`, and the
+   (`departs_from_task`), the `controls.jsonl` hand-reward fields `size_kind`, `uncapped_ml` and `capped`, and the
    hand-token and exchange rows.
 4. **Name the four token codes** once wl-xtasks allocates them.
 

@@ -1972,10 +1972,15 @@ def test_the_script_sends_one_reward_per_click_and_holds_the_button_until_its_an
     page lost is *unknown*, never *not delivered*, with the fluid total to check first."""
     assert "if (!button || button.disabled || rewarding) { return; }" in _SCRIPT
     assert "rewarding = true;" in _SCRIPT
-    assert 'post({ kind: "reward" }, null, function () {' in _SCRIPT
+    # The size a button of the list beside it names, none for *give reward* (the reward
+    # structure's §11): every hand-reward button held together, and released together.
+    assert ('post(size ? { kind: "reward", size: size } : { kind: "reward" }, null, '
+            'function () {') in _SCRIPT
     assert 'if (id === "controls") { holdReward(); }' in _SCRIPT
+    assert """el("controls").querySelectorAll('[data-cmd="reward"]').forEach""" in _SCRIPT
     assert "if (rewarding && button && !button.disabled) {" in _SCRIPT
-    assert """el("controls").querySelector('[data-cmd="reward"][data-held]')""" in _SCRIPT
+    assert """el("controls").querySelectorAll('[data-cmd="reward"][data-held]')""" in _SCRIPT
+    assert 'if (cmd === "reward") { reward(button.getAttribute("data-size")); return; }' in _SCRIPT
     # `done` runs on the answer and on the failure alike, outside the answer's handler (the
     # console interface rework's whole-build review, M4).
     assert "} finally { done(); }" in _SCRIPT
@@ -3340,7 +3345,7 @@ def test_a_held_reward_stays_held_through_a_sign_in_state_change():
     swap = _script_between("  function swap(id, html) {", "  function release() {")
     assert swap.index("applySignIn();") < swap.index("holdReward();")
     # The held button is released through `applySignIn`, which disables it if signed out.
-    released = _script_between("  function reward() {", "  // P4d-2b b3a-2 (spec §6.2): a run")
+    released = _script_between("  function reward(size) {", "  // P4d-2b b3a-2 (spec §6.2): a run")
     assert released.index("held.disabled = false;") < released.index("applySignIn();")
     # A press's end makes every box current through `settle`, which ends with the sign-in's gray.
     assert "settle();" in _script_between("  function release() {", "  // The boxes as the page")

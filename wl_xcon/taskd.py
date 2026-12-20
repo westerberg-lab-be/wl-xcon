@@ -47,6 +47,7 @@ from collections.abc import Callable, Generator
 from enum import Enum
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import ClassVar
 
 from wl_xcon import codelog
@@ -1948,6 +1949,12 @@ class Session:
     #: on the session no longer runs the task's exact amounts. **Never cleared in the session**,
     #: the amount set back included (§9's call); restored by a resume.
     task_amounts_changed_from: int | None = field(init=False, default=None)
+    #: **The sizes the session's runs have used, and the last run's** (the reward structure's §11,
+    #: item 8; `sizes_used`), each name to the reward declaration of the latest run that used it,
+    #: in the order that run declared them: every size its first table holds (`sizes.Table.sizes`),
+    #: kept as the run starts. What a hand reward may name.
+    _sizes_runs: dict = field(init=False, default_factory=dict, repr=False)
+    _sizes_last: dict = field(init=False, default_factory=dict, repr=False)
     #: The run's streak and schedule counts (`rewardrules.Tally`), counted as each trial ends,
     #: and the run time of the last paid trial a timed schedule picked (`Moment`).
     _paid_count: object = field(init=False, default=None, repr=False)
@@ -6395,7 +6402,7 @@ class Session:
                 publish()
                 return
 
-    def _manual_reward(self, by: Actor, index: int, held: bool) -> None:
+    def _manual_reward(self, by: Actor, index: int, held: bool, size: str | None = None) -> None:
         """**A manual reward** (PI, 2026-09-28: "I want to be able to give manual rewards
         during pause"; 2026-09-29: "whenever the console is up, the manual reward should
         work", P4d-2b spec §6.0). Asked how much one press gives: "Same as a correct
@@ -6436,6 +6443,15 @@ class Session:
         during a run the session ends on it as a fault, with the reward charged; outside
         one it goes on to `wlx taskd`, which ends on it, records the return as not
         recorded, and leaves the animal stranded for its next start.
+
+        **Which size** (the reward structure's §11, item 8; the PI, 2026-12-19: "the usual size by
+        default, any named size the session uses one tap away"): `size` `None`, the button, gives
+        `MANUAL_REWARD_ENTRY` from the animal's limits, as above; a name gives that size, which must
+        be one the session uses (`sizes_used`) -- else it is refused, nothing given -- at its amount
+        now as its run's declaration pays it (`sizes.now`, why `hand`): an animal's size its value, a
+        task's its own amount, a linked size its base times its multiple, each held to its
+        maximum. Its row names it, with its kind (`size_kind`), the amount asked and whether it was
+        capped. Every other refusal is unchanged.
 
         **A kiosk lane gives none** (the kiosk plan's Task 9; the PI's welfare review of
         2026-12-06, item 6, as he changed it): a kiosk's manual reward names no animal --
@@ -6526,24 +6542,40 @@ class Session:
                 "recording could not show the reward; no reward was given",
             )
             return
+        if size is None:
+            name, declared, settings = MANUAL_REWARD_ENTRY, ANIMAL_DEFAULT, {}
+        elif size in self.sizes_used:
+            name, declared, settings = size, self.sizes_used[size], self.reward_settings()
+        else:
+            self._refuse(
+                "reward",
+                by,
+                f"{size!r} is no size this session uses (it uses "
+                f"{', '.join(sorted(self.sizes_used)) or 'none yet'}), and a hand reward gives "
+                f"only one of those; no reward was given",
+            )
+            return
         # **Paid from a table of its one size** (the reward structure's §11 and item 4; the
-        # controller's ruling F1): `reward_correct` from the animal's limits at its amount now,
-        # capped (`sizes.now`), never the trial's table, whose default size may hold a rule's pick.
-        entry = _sizes.now(MANUAL_REWARD_ENTRY, ANIMAL_DEFAULT, {}, self.spec.bounds,
+        # controller's ruling F1): the size at its amount now, capped (`sizes.now`), never the
+        # trial's table, whose default size may hold a rule's pick.
+        entry = _sizes.now(name, declared, settings, self.spec.bounds,
                            ml_per_dose=self.ml_per_dose(), why="hand")
         ml = entry.ml
         self.card.emit(code)
-        self.rig.reward(MANUAL_REWARD_ENTRY, _sizes.Table(named={MANUAL_REWARD_ENTRY: entry}))
+        self.rig.reward(name, _sizes.Table(named={name: entry}))
         self._control(
             "reward",
             by,
-            f"{ml:g} mL of {MANUAL_REWARD_ENTRY}, {where}",
+            f"{ml:g} mL of {name}, {where}",
             index,
             at=self.welfare.last_delivery_wall_at,
             event_code=code,
             ml=ml,
-            entry=MANUAL_REWARD_ENTRY,
+            entry=name,
             where=where,
+            size_kind=entry.kind,
+            uncapped_ml=entry.uncapped_ml,
+            capped=entry.capped,
         )
 
     def _refuse(self, name: str, by: Actor | None, why: str) -> None:
@@ -7135,8 +7167,9 @@ class Session:
             # it is given -- held paused in a run, or a `wlx taskd` session between runs
             # or awaiting its return -- with `held`, which only `_hold` sets. Ahead of
             # the post-loop refusal below since P4d-2b b3a-2 (spec §6.0), which it
-            # followed until then.
-            self._manual_reward(command.by, index, held)
+            # followed until then. With the size the press names, `None` for the button
+            # (the reward structure's item 8).
+            self._manual_reward(command.by, index, held, command.size)
             return
         if isinstance(command, _link.Judge):
             # **Not a command** (the setting drawings design's §5.5; its plan's Call 3): a draft,
@@ -7352,6 +7385,41 @@ class Session:
         held = self.spec.values if values is None else values
         return {**{name: value for name, value in held.items() if is_reward_setting(name)},
                 **self._rewarded}
+
+    @property
+    def sizes_used(self) -> "MappingProxyType":
+        """**The sizes a hand reward may name** (the reward structure's §11, item 8, its call): the
+        sizes in the tables of the session's runs so far while a run is going, and between runs, or
+        awaiting the return, those of the last run; each to the reward declaration it is paid by
+        (`_manual_reward`, through `sizes.now`). Empty before any run, when only the button's
+        `MANUAL_REWARD_ENTRY` is given. Read-only."""
+        return MappingProxyType(self._sizes_runs if self.phase == "running" else self._sizes_last)
+
+    def hand_sizes(self) -> tuple:
+        """**The list beside *give reward*** (`link.Telemetry.hand_sizes`; the reward structure's
+        §11): each size the session uses (`sizes_used`) that the button does not already give --
+        every one but `MANUAL_REWARD_ENTRY` as the animal's own -- as `(name, mL now, capped)`, at
+        the amount a press of it pays now (`sizes.now`, at the settings in force), while a press is
+        taken: paused, or a `wlx taskd` session outside a run; `()` otherwise. Built at the boundary
+        a frame is published at, never in a trial. A size whose amount cannot be built now (a setting
+        or a limit its build refuses) is left out, since a press of it could not be paid. Not
+        welfare-critical: what a press pays is
+        `_manual_reward`'s. **A kiosk lane lists none**: its hand reward is the kiosk's, unchanged."""
+        if self.spec.lane is not None or not (
+                self.paused_at is not None or (self.service and self.phase in OUTSIDE_A_RUN)):
+            return ()
+        listed = []
+        settings = self.reward_settings()
+        for name, rewards in self.sizes_used.items():
+            if name == MANUAL_REWARD_ENTRY and rewards.kind != "task":
+                continue
+            try:
+                entry = _sizes.now(name, rewards, settings, self.welfare.bounds,
+                                   ml_per_dose=self.ml_per_dose(), why="hand")
+            except (Exceeded, ValueError):
+                continue
+            listed.append((name, entry.ml, entry.capped))
+        return tuple(listed)
 
     def _rewards(self) -> Rewards:
         """**The reward declaration a person's reward setting is judged against** (`set`): the
@@ -9068,7 +9136,8 @@ class Session:
                     self._laid = None
         self.link.publish(
             _link.Telemetry.of(self, self._tally, self._scheduler, self._index,
-                               judged=tuple(self._judgments.values()), drawings=self.drawings)
+                               judged=tuple(self._judgments.values()), drawings=self.drawings,
+                               hand_sizes=self.hand_sizes())
         )
 
     def _describe(self) -> dict | None:
@@ -9664,6 +9733,10 @@ class Session:
         self.table = self.pick = None
         if isinstance(self.rig, Rig):
             self.rig.table = None
+        # **The sizes this run uses** (`sizes_used`; the reward structure's §11): every size its
+        # first table holds, by the declaration that pays it, the last run's from now on.
+        self._sizes_last = {name: declared for name in opened_with.sizes}
+        self._sizes_runs.update(self._sizes_last)
         self._scheduler = scheduler
         self._index = 0
         self.phase = "running"

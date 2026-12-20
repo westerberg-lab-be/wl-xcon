@@ -352,7 +352,15 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: `last_pause` and `last_resumed_at`, what `/health` reads, and `LaneRow.faulted` and
 #: `pump_raised_ml`; and the fixes after the final review, 2026-12-12, `KioskFrame.earlier_unread` and
 #: `uncalibrated`; and, 2026-12-13, `LaneRow.uncertain_ml`.
-SCHEMA = 29
+#: 30 (the reward structure plan's Task 10, 2026-12-20; its design's §11, item 8, the PI's approval
+#: of 2026-12-19): `Telemetry.hand_sizes`, **the sizes a hand reward may name** (each a `HandSize`:
+#: name, mL now, capped), which the page lists beside *give reward*; and on the wire a
+#: `ManualReward`'s `size` (a command, not a frame: no schema of its own). Nothing else changed
+#: meaning. **The next number free at merge** (the plan's ledger, F39): `calibration-block`,
+#: `paradigms` and `session-manifest` each take 30 on their branches, so whichever merges later
+#: renumbers; the plan's later tasks add their commands and fields under this number. A reader
+#: of 29 refuses 30 and 30 refuses 29, by name, for all three shapes.
+SCHEMA = 30
 
 #: **The most choices a row carries as words** (`ParamRow.choices`; schema 23): a box shows a
 #: categorical setting's choices as segments, and a frame is re-encoded at every trial boundary, so
@@ -852,6 +860,18 @@ class ScheduledStop:
     target: float
     by: Actor
     said: str
+
+
+@dataclass(frozen=True, slots=True)
+class HandSize:
+    """**One size the hand reward may name, with its amount now** (`Telemetry.hand_sizes`; schema
+    30; the reward structure's §11, item 8): its name, the mL a press of it pays (`sizes.now`, held
+    to its maximum) and whether its maximum cut it. The page lists each beside *give reward*, one
+    tap away. What a press pays is the rig's at the press, never this row's."""
+
+    name: str
+    ml: float
+    capped: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -2148,10 +2168,15 @@ class Telemetry:
     #: once per change. A mapping with a whole-number `version`, else `None`: before a run, and for
     #: a task whose description could not be made (the changes feed says why).
     drawings: dict | None = None
+    #: **The sizes a hand reward may name** (schema 30; the reward structure's §11, item 8;
+    #: `taskd.Session.hand_sizes`), each a `HandSize`: every size the session uses that *give
+    #: reward* does not already give, with its amount now, in the order the run declared them,
+    #: while a press is taken (paused, or a `wlx taskd` session outside a run); `()` otherwise.
+    hand_sizes: tuple = ()
 
     @classmethod
     def of(cls, session, tally, scheduler, index: int, judged: tuple = (),
-           drawings: dict | None = None) -> "Telemetry":
+           drawings: dict | None = None, hand_sizes: tuple = ()) -> "Telemetry":
         """Assemble one trial boundary's telemetry, read and never recomputed.
 
         `session`, `tally` and `scheduler` are deliberately untyped. Later in this
@@ -2411,6 +2436,9 @@ class Telemetry:
             # The setting drawings build's Task 6 (schema 27): the run's description, handed in by
             # `Session._publish`, as its answers are.
             drawings=drawings,
+            # The reward structure's Task 10 (schema 30): the sizes a press may name, handed in by
+            # `Session._publish`, which builds them at the boundary.
+            hand_sizes=tuple(HandSize(*row) for row in hand_sizes),
         )
 
 
@@ -2907,6 +2935,9 @@ def _telemetry_out(telemetry: Telemetry) -> dict:
                    for answer in telemetry.judged],
         # The run's description for the setting drawings (schema 27; the build's Task 6).
         "drawings": telemetry.drawings,
+        # The sizes a hand reward may name (schema 30; the reward structure's Task 10).
+        "hand_sizes": [{"name": size.name, "ml": size.ml, "capped": size.capped}
+                       for size in telemetry.hand_sizes],
     }
 
 
@@ -3502,7 +3533,22 @@ def _telemetry_from(data: dict) -> Telemetry:
         display=_display_in(data["display"]),
         judged=_judged_in(data["judged"]),
         drawings=_drawings_in(data["drawings"]),
+        hand_sizes=_hand_sizes_in(data["hand_sizes"]),
     )
+
+
+def _hand_sizes_in(value: object) -> tuple:
+    """**The sizes a hand reward may name, off the wire** (`Telemetry.hand_sizes`; schema 30): a
+    list of `{name, ml, capped}`, each checked, or a malformed frame (`TypeError`)."""
+    if not isinstance(value, list):
+        raise TypeError(f"the hand reward's sizes are a list, not {value!r}")
+    sizes = []
+    for row in value:
+        if not isinstance(row, dict) or set(row) != {"name", "ml", "capped"}:
+            raise TypeError(f"a hand reward's size is its name, ml and capped, not {row!r}")
+        sizes.append(HandSize(name=_word_of(row["name"]), ml=_real(row["ml"]),
+                              capped=_flag(row["capped"])))
+    return tuple(sizes)
 
 
 @dataclass(frozen=True, slots=True)
@@ -3637,11 +3683,18 @@ class ManualReward:
     sentence at any other time: during a trial it waits on XC-157, with no session open
     on XC-158, and after a `wlx run` session's run on XC-184. **Never sent twice**:
     `wlx serve` answers one it cannot confirm *unknown*, and nothing on the command path
-    re-sends a command."""
+    re-sends a command.
+
+    **And since the reward structure (schema 30; its design's §11, item 8, the PI, 2026-12-19) it
+    may name a size**: `size` `None`, the button, gives `reward_correct` as above; a name, one of
+    the list beside it, gives that size at its amount now, which must be one the session uses
+    (`taskd.Session.sizes_used`), or it is refused with nothing given. The amount is still the
+    rig's, never the console's: a press names a size, never mL."""
 
     KIND: ClassVar[str] = "reward"
 
     by: Actor
+    size: str | None = None
 
 
 #: **The pump retry wait an open that sends none takes** (`KioskOpen.pump_retry_s`), in seconds:
@@ -4391,7 +4444,10 @@ def _encode_command(command: Command) -> bytes:
             "by": actors.to_map(command.by),
             "cid": command.cid,
         }
-    elif isinstance(command, (Stop, Pause, Resume, CancelScheduledStop, ManualReward)):
+    elif isinstance(command, ManualReward):
+        # The size a press names, `None` for the button (schema 30; the reward structure's §11).
+        payload = {"kind": command.KIND, "by": actors.to_map(command.by), "size": command.size}
+    elif isinstance(command, (Stop, Pause, Resume, CancelScheduledStop)):
         payload = {"kind": command.KIND, "by": actors.to_map(command.by)}
     elif isinstance(command, (NextBlock, BackBlock)):
         payload = {"kind": command.KIND, "by": actors.to_map(command.by),
@@ -4908,6 +4964,22 @@ def _decode_command(payload: bytes) -> Command:
     return _command_from(msgpack.unpackb(payload, raw=False))
 
 
+def _hand_size(value: object, by: Actor) -> str | None:
+    """**The size a hand reward names** (`ManualReward.size`; schema 30): `None` for the button,
+    else a name of 1 to `TEXT_LIMIT` printable characters, never blank; anything else refuses the
+    press, nothing given. Whether the session uses it is `taskd`'s to say."""
+    if value is None:
+        return None
+    if (not isinstance(value, str) or not value.strip() or len(value) > TEXT_LIMIT
+            or not value.isprintable()):
+        raise CommandRefused(
+            "reward", by,
+            f"a hand reward names a size by a name of 1 to {TEXT_LIMIT} printable characters, or "
+            f"none for the usual size, and {_quoted(value)} is not one, so it is refused; no "
+            f"reward was given")
+    return value
+
+
 def _command_from(data: dict) -> Command:
     """A command from its fields, every one checked before a command exists (M8, P4d-2b
     b2a): what `_decode_command` reads off the wire, and since P4d-2b b3a-2 what
@@ -4929,9 +5001,12 @@ def _command_from(data: dict) -> Command:
         by = _actor(data.get("by"), name)
         return SetParameter(name=name, value=_setting(data.get("value"), name, by), by=by,
                             cid=_cid(data, kind, by))
+    if kind == ManualReward.KIND:
+        by = _actor(data.get("by"), kind)
+        return ManualReward(by=by, size=_hand_size(data.get("size"), by))
     simple = {
         command.KIND: command
-        for command in (Stop, Pause, Resume, CancelScheduledStop, ManualReward)
+        for command in (Stop, Pause, Resume, CancelScheduledStop)
     }
     if kind in simple:
         return simple[kind](by=_actor(data.get("by"), kind))

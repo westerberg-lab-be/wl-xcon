@@ -850,7 +850,9 @@ _SHAPES = {
     "pause": frozenset(),
     "resume": frozenset(),
     "cancel": frozenset(),
-    "reward": frozenset(),
+    # The size a press names (the reward structure's §11, item 8; `link.ManualReward.size`), none
+    # for the button.
+    "reward": frozenset({"size"}),
     "schedule": frozenset({"at", "trials", "ml"}),
     "mark": frozenset({"pressed_at"}),
     "note": frozenset({"mark", "note"}),
@@ -1158,6 +1160,13 @@ def parse_command(data: object, actor: Member | None = None):
     extra = set(data) - allowed - _SHAPES[kind]
     if extra:
         raise BadCommand(f"a {kind} command takes no {', '.join(sorted(extra))}")
+    if kind == "reward":
+        # **The size a press names, by the wire's own rule** (`link._hand_size`): `None` for the
+        # button, else a name, so the page hears a malformed one at once and the rig never sees it.
+        try:
+            return _link.ManualReward(by=by, size=_link._hand_size(data.get("size"), by))
+        except _link.CommandRefused as refused:
+            raise BadCommand(refused.why) from refused
     if kind == "apply_many" and isinstance(data.get("changes"), list):
         # Each change by its own kind's fields, as a command of that kind is refused one it does
         # not take; what each is, and how many, the wire's rule says (`link._changes`).
@@ -1232,7 +1241,6 @@ def parse_command(data: object, actor: Member | None = None):
         "pause": _link.Pause,
         "resume": _link.Resume,
         "cancel": _link.CancelScheduledStop,
-        "reward": _link.ManualReward,
     }[kind](by=by)
 
 

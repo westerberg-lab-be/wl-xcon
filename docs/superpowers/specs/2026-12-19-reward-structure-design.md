@@ -351,8 +351,8 @@ says pulses. One pour with no delay runs on both loops.
   sizes of the last run.
 - **Each within its maximum** (PI), at the amount the size has now: an independent size's value, a linked size at its
   base times its multiple, capped, and a task-defined size at its current amount, capped.
-- **Recorded with its name** (PI): the `controls.jsonl` row already has `entry` and `ml`; it gains `kind`, `uncapped_ml`
-  and `capped`.
+- **Recorded with its name** (PI): the `controls.jsonl` row already has `entry` and `ml`; it gains `kind` (built as
+  `size_kind`, §13), `uncapped_ml` and `capped`.
 - **When a hand reward is given is unchanged** (`taskd.OUTSIDE_A_RUN`, paused and held during a run).
 - **A kiosk's hand reward is unchanged** [call]: it names no animal, so it has no one animal's sizes to offer.
 
@@ -396,7 +396,8 @@ multiple where linked, form and delay, and the rules with their settings.
 delay) and to a task-defined amount, with `was`, `now`, the person and the first trial it applies to, as a bounded
 change is written today. A task-defined amount's row carries `departs_from_task: true`.
 
-**Hand rewards** (`controls.jsonl`): `entry` and `ml` as today, plus `kind`, `uncapped_ml` and `capped`.
+**Hand rewards** (`controls.jsonl`): `entry` and `ml` as today, plus `kind`, `uncapped_ml` and `capped`. (Built as
+`size_kind`, since the row's own `kind` is the control's, `reward`: the plan's Task 10, 2026-12-20.)
 
 **What does not change:** the event codes. The codec is frozen in wl-xpreproc, so a size cannot ride a strobe.
 Every dose is a pulse on the reward line, which the sync box counts, so the delivered count stays a count of doses,

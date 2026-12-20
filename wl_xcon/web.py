@@ -1240,6 +1240,24 @@ def _reward_button(frame: Telemetry, view: View) -> str:
     return f'<button type="button" class="btn" data-cmd="reward"{off}>give reward</button>'
 
 
+def _hand_sizes(frame: Telemetry, view: View) -> str:
+    """**The list beside *give reward*** (the reward structure's §11, item 8; the PI, 2026-12-19:
+    "any other named size this session uses one tap away"): each size the rig says a press may
+    name (`Telemetry.hand_sizes`), with its amount now, one button each, live exactly when *give
+    reward* is (`_hand_reward_now`) and held with it while a press is on its way. A capped size says
+    so. Nothing while the button is greyed, or when the session uses no other size. The amount is
+    the rig's at the frame; a press pays the rig's at the press."""
+    if not _hand_reward_now(frame) or not frame.hand_sizes:
+        return ""
+    off = _gate(view)
+    sizes = "".join(
+        f'<button type="button" class="btn small" data-cmd="reward" data-size="{_e(size.name)}"'
+        f'{off}>{_e(size.name)} {size.ml:g} mL{" · capped" if size.capped else ""}</button>'
+        for size in frame.hand_sizes
+    )
+    return f'<span class="hand-sizes" role="group" aria-label="give another size">or {sizes}</span>'
+
+
 def _reward_answer(frame: Telemetry) -> str:
     """Beside a live *give reward*, what became of the last press (PI, 2026-09-28), from
     the frames the rig publishes: the session's fluid total, the newest reward given with
@@ -1323,8 +1341,8 @@ def _outside_a_run(frame: Telemetry, view: View) -> str:
     )
     note = _note(view)
     return (
-        lead + _reward_button(frame, view) + _mark_button(view) + _reward_answer(frame)
-        + _session_refused(frame.refusals) + note
+        lead + _reward_button(frame, view) + _hand_sizes(frame, view) + _mark_button(view)
+        + _reward_answer(frame) + _session_refused(frame.refusals) + note
     )
 
 
@@ -1352,7 +1370,7 @@ def _controls(frame: Telemetry | None, view: View) -> str:
     return (
         f'<button type="button" class="btn" data-cmd="{cmd}"{off}>{label}</button>'
         f"{_mark_button(view)}"
-        f"{_reward_button(frame, view)}"
+        f"{_reward_button(frame, view)}{_hand_sizes(frame, view)}"
         f'<button type="button" class="btn danger" data-cmd="stop"{off}>stop run</button>'
         f"{_reward_answer(frame)}{note}"
     )
@@ -5554,6 +5572,10 @@ body[data-explain="off"] .drawings > .words:not(:has(> p:not(.w-checked, .w-limi
 .dialog .actions { display: flex; justify-content: flex-end; }
 .controlbar { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; padding: 6px 12px; }
 .ctlrow { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; }
+/* The list beside *give reward* (the reward structure's §11): wraps as the bar does, and a long
+   size's name wraps inside its own button rather than leaving the bar. */
+.hand-sizes { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; min-width: 0; max-width: 100%; color: var(--muted); font-size: 12px; }
+.hand-sizes > .btn { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
 .controlbar .spacer { flex: 1; }
 .btn.small { padding: 2px 8px; font-size: 12.5px; }
 /* **The Explanations switch** (the drawings' try-out revision's Task 5): a small button in the bar,
@@ -9122,22 +9144,28 @@ _PAGE_SCRIPT = """
     lastToggleAt = now;
     return true;
   }
+  // Every hand-reward button is held while one press is on its way: *give reward* and each size
+  // in the list beside it (the reward structure's §11), so a press is one reward, of one size.
   function holdReward() {
-    var button = el("controls").querySelector('[data-cmd="reward"]');
-    if (rewarding && button && !button.disabled) {
-      button.disabled = true;
-      button.setAttribute("data-held", "1");
-    }
+    el("controls").querySelectorAll('[data-cmd="reward"]').forEach(function (button) {
+      if (rewarding && button && !button.disabled) {
+        button.disabled = true;
+        button.setAttribute("data-held", "1");
+      }
+    });
   }
-  function reward() {
+  // `size`, the size a button in the list names, sent with the press; none for *give reward*,
+  // whose usual size the rig picks.
+  function reward(size) {
     var button = el("controls").querySelector('[data-cmd="reward"]');
     if (!button || button.disabled || rewarding) { return; }
     rewarding = true;
     holdReward();
-    post({ kind: "reward" }, null, function () {
+    post(size ? { kind: "reward", size: size } : { kind: "reward" }, null, function () {
       rewarding = false;
-      var held = el("controls").querySelector('[data-cmd="reward"][data-held]');
-      if (held) { held.removeAttribute("data-held"); held.disabled = false; }
+      el("controls").querySelectorAll('[data-cmd="reward"][data-held]').forEach(function (held) {
+        held.removeAttribute("data-held"); held.disabled = false;
+      });
       applySignIn();
     });
   }
@@ -9425,6 +9453,7 @@ _PAGE_SCRIPT = """
         return;
       }
       if (cmd === "reward" && !rewardAllowed(e.detail)) { return; }
+      if (cmd === "reward") { reward(button.getAttribute("data-size")); return; }
       // A run's count and its drumming (engine build C2a), each naming what it is for.
       if (cmd === "clear") {
         var clearKey = button.getAttribute("data-condition")
