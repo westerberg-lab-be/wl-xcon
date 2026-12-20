@@ -2115,6 +2115,15 @@ build has none of them:
   `pause` control row (as the display's pause is), with a new `warnings.jsonl` row, `code` `"pour unfinished"`, `how`
   `"pump"`, by the same system, its text the sentence the feed shows: "the pump has not finished the last reward
   after N s; nothing more is commanded until it has". A kiosk's is its `fault` row, `by` the same.
+- **`run_s`** (this build's Task 13, 2026-12-20), the run clock a timed reward schedule reads (`schedule every <T>
+  s`), at the trial's end, in seconds: frames at the frame period and each interval between trials since the run's
+  start or, in a run that went on from one its process stopped in, since that run's start. Not a wall time; null on
+  a line written without one. A resume reads it to put the clock where it was.
+- **Two new `warnings.jsonl` codes** (this build's Task 13; values, not shapes): `"reward capped"`, a size its maximum
+  caps, and `"reward pays no dose"`, a size below one dose at a kiosk's calibration. Each is accepted with the run's
+  other warnings at its start (`how` `"start"`), by the person who set the value that caused it (`how` `"set"`), or,
+  where a raised base capped a linked size between trials, at that boundary by nobody (`how` `"boundary"`, `by`
+  null). A delay past 10 s set live is accepted as `"long-reward-delay"`, `how` `"set"`.
 - **After the token build** (its Task 18), **`tokens`**: the `start` and `end` balances and the trial's changes in
   order, each its kind, count, reason, the frame it happened on and, for an exchange, the tokens spent and kept (token
   §10). Its shape will be told before it is written, as this one is.
@@ -2130,7 +2139,10 @@ limits, its `base` and `multiple` (null where it is not linked to another size),
 `delay_s`; and `rules`, in order, each `{"rule": name, "kind": "condition" | "chance" | "streak" | "schedule",
 "size": ... (or "pays": {condition: size} for a condition rule), "settings": {field: value}}`, its settings as in force
 then (`one_in`, `after`, `every`, `every_s`, `trials:<block>` as a space-separated word of places). After the token
-build it gains **`tokens`**, the token declaration (token §10).
+build it gains **`tokens`**, the token declaration (token §10). **A run that goes on from one its process stopped in**
+(this build's Task 13) also gains **`reward_rules_from`**, what its reward rules carried: `seed` and `run` (whose
+chances it draws, the first run of a chain of restarts), `paid_in_row`, `paid_trials`, `run_s` and
+`last_timed_pick_s` (null before a timed pick); absent on every other start row.
 
 **Change rows** (`parameter_changes.jsonl`, since this build's Task 8): one `set` row for each change to a reward
 setting, named `reward:<size>:<field>` (`multiple`, `ml`, `form`, `groups`, `gap_s`, `delay_s`) or
@@ -2152,7 +2164,7 @@ wl-xtasks' to allocate, in 4096-32767; they will be named here once allocated.
 
 1. **Read the optional trial-line fields** `reward_sizes`, `rewards` (each `size`, `kind`, `why`, `ml`,
    `uncapped_ml`, `exact_ml`, `capped`, `doses`, `form`, `groups`, `gap_s`, `delay_s`, `at`), `task_amounts_changed`,
-   `pour_wait_s` and, after the token build, `tokens` (your `rigtrials.py`'s `OPTIONAL`).
+   `pour_wait_s`, `run_s` and, after the token build, `tokens` (your `rigtrials.py`'s `OPTIONAL`).
 2. **Put each reward's size, why, paid and uncapped amounts and cap in the NWB trial table** (`nwb/trial_record.py`,
    beside `fluid_ml`), in whatever columns suit a trial that paid none, one or several.
 3. **Read the start row's `rewards` and, later, `tokens` declarations**, the change rows for reward settings

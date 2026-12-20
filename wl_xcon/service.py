@@ -118,6 +118,7 @@ from wl_xcon import preflight as _preflight
 from wl_xcon import shm as _shm
 from wl_xcon import sizes as _sizes
 from wl_xcon import resume as _resume_mod
+from wl_xcon import rewardrules as _rules
 from wl_xcon import stranded as _stranded
 from wl_xcon import syncbox
 from wl_xcon import trialstream
@@ -695,6 +696,24 @@ def _unasked(
         f"warning is one the experimenter clicks through (PI, 2026-09-20). Send the time "
         f"without an answer, and answer the warning if one is shown"
     )
+
+
+def _size_rows(rewards, table, bounds) -> tuple:
+    """**The start page's sizes** (`link.SizeRow`; the reward structure's §5, §7 and §9, its plan's
+    Task 13): each declared size, in order, as `table` -- its first trial's, at the run's starting
+    values, the default size's own entry -- holds it, with its maximum and unit from the animal's
+    limits and, for a linked size, its own value there, which the task does not use."""
+    rows = []
+    for size in rewards.sizes:
+        entry = table.sizes[size.name]
+        ceiling = bounds.ceilings[size.name]
+        linked = size.base is not None
+        rows.append(_link.SizeRow(
+            name=size.name, ml=entry.ml, maximum=float(ceiling.maximum), unit=ceiling.unit,
+            capped=entry.capped, uncapped_ml=entry.uncapped_ml, doses=entry.doses,
+            base=size.base, multiple=None if entry.multiple is None else float(entry.multiple),
+            unused=float(ceiling.value) if linked else None))
+    return tuple(rows)
 
 
 def _unfinished(names: tuple[str, ...], broken: BaseException) -> tuple:
@@ -3191,6 +3210,25 @@ class Service:
                 loaded, _preflight.starting(loaded, values),
                 session.spec.geometry.viewing_distance_cm, self.kiosk.settings.finger_mm)
 
+        # **Its sizes, as its first trial's table holds them at its starting values** (the reward
+        # structure's §5, §7 and §9; its plan's Task 13): the start page's table, and each cap and
+        # each size paying no dose a warning of the run's, asked with its others. None where a
+        # size has no maximum (the `reward sizes` item asks for it) or the build refuses (the task
+        # checks item says why), and none where it raises: what raised is that item's to say.
+        declared, table = None, None
+        if loaded is not None:
+            try:
+                declared = rewards_of(loaded)
+                if not _sizes.lacking(declared, session.welfare.bounds):
+                    table = _sizes.build(
+                        declared, session.reward_settings(_preflight.starting(loaded, values)),
+                        session.welfare.bounds, _rules.Pick(declared.default, _rules.DEFAULT),
+                        ml_per_dose=session.ml_per_dose())
+            except Exception:  # noqa: BLE001 -- see above
+                table = None
+        priced = ([] if table is None
+                  else warnlist.of_sizes(table, declared, session.welfare.bounds))
+
         def warned():
             try:
                 # The setup's warnings too (XC-352's C6-C8): known at the open, asked with the
@@ -3211,7 +3249,7 @@ class Service:
                     ),
                 )
             item, found = _preflight.warnings(
-                rig + warnlist.of_findings(findings + beyond + reached),
+                rig + warnlist.of_findings(findings + beyond + reached) + priced,
                 session.spec.session_kind,
                 session.accepted_keys(),
             )
@@ -3269,6 +3307,8 @@ class Service:
             start_block=start_block,
             missing=missing,
             missing_unit=_sizes.ML if session.ml_per_dose() is None else _sizes.DOSES,
+            reward_sizes=None if declared is None else declared.kind,
+            sizes=() if table is None else _size_rows(declared, table, session.welfare.bounds),
             **self._start_offers(session, task, loaded, values, plan, start_block),
         ), owed
 

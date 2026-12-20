@@ -974,6 +974,7 @@ class SessionRecord:
         rewards: tuple = (),
         task_amounts_changed: bool = False,
         pour_wait_s: "float | None" = None,
+        run_s: "float | None" = None,
     ) -> list[dict]:
         """One trial's record, flushed before returning.
 
@@ -1075,7 +1076,11 @@ class SessionRecord:
         change to a task's own amount applied to (§9), **the key absent otherwise**; and
         `pour_wait_s`, how long the trial's start waited for the pour before it (§12; the plan's
         Task 12): 0.0 when the pump had nothing left to give, null on a kiosk lane's line. A size
-        is never in `params`.
+        is never in `params`. **And `run_s`** (the plan's Task 13): the run clock a timed reward
+        schedule reads, at the trial's end -- seconds of trials run, frames at the frame period and
+        each interval between trials, from the run's start, or, in a run that went on from one its
+        process stopped in, from that run's (`rewardrules.Carried`) -- so a resume puts the clock
+        where it was; null where none was given.
 
         **The line has two readers**: wl-preproc, from the file, and wl-xonline, the live-analysis
         PC, which reads the same string from the trial stream (`trialstream`; `last_line` holds it).
@@ -1134,6 +1139,7 @@ class SessionRecord:
                 "reward_sizes": reward_sizes,
                 "rewards": list(rewards),
                 "pour_wait_s": pour_wait_s,
+                "run_s": run_s,
                 **({"task_amounts_changed": True} if task_amounts_changed else {}),
                 **(lane if given else {}),
             },

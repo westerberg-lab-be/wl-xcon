@@ -84,6 +84,10 @@ that can appear during a run since the PI's rulings on XC-352 (2026-10-11) are a
 happen, in every kind, by whoever set the value or paused: a pause the allocation cannot mark
 (D5), a pump that has not finished the last reward within the pour wait's bound (the reward
 structure's §12, item 11, `pour unfinished`, accepted by the rig's pump as it pauses the session),
+a size of the trial's table capped by a person's change (`reward capped`, the reward structure
+plan's Task 13: accepted by who set a multiple as they set it, or at the boundary by nobody where a
+raised base brought it about; asked with a run's pre-flight like any other, with `reward pays no
+dose`, and the load-time `long-reward-delay`),
 and a live value outside its declared range (D2) -- `outside-range`, `longer-than-declared`
 for a wait longer than any the task declares, and each warning the task's checks give widened
 to it and not as declared (`overlapping-windows`, `crowded-array`, `unrealizable-color`,
@@ -131,6 +135,15 @@ PAUSE_UNMARKED = "pause unmarked"
 #: `taskd.Session._await_pour`; the reward structure's §12, the PI's item 11): accepted as the rig's
 #: pump pauses the session, in every kind, its sentence item 11's.
 POUR_UNFINISHED = "pour unfinished"
+#: **A size of the trial's table its maximum caps** (`of_sizes`; the reward structure's §7 and §9,
+#: its plan's Task 13): a linked size, naming the contrast it actually pays; a task's own amount
+#: over the animal's maximum, loudly; or an animal's value past its own maximum. Accepted in every
+#: kind (the PI's warnings over refusals): asked in a run's pre-flight, and accepted as it appears
+#: between trials, by who set the value or, at the boundary, by nobody (`taskd.Session`).
+REWARD_CAPPED = "reward capped"
+#: **A size paying no dose** (`of_sizes`; §7's "round down, record exact"): its amount below one
+#: dose at a kiosk's calibration, or 0; allowed (REW-09), never refused.
+REWARD_NO_DOSE = "reward pays no dose"
 #: An output with no 10-bit format, drawn dithered to 8 bits (`of_dither`; build E's design §5.4).
 DITHERED = "display-dithered"
 #: The display's mode against the rig file's (`of_display`; build E's Task 7).
@@ -222,6 +235,29 @@ class Entry:
 def of_findings(findings: Iterable) -> list[Entry]:
     """A task's warnings: its load-time findings that are warnings, each under its code."""
     return [Entry(f.code, f.detail, f.accepted_in) for f in findings if f.is_warning]
+
+
+def of_sizes(table, rewards, bounds) -> list[Entry]:
+    """**A trial's size table's warnings** (`sizes.warnings`, each whole and in its order; the
+    reward structure's §7 and §9, its plan's Task 13): each capped size's, `REWARD_CAPPED`, and each
+    size paying no dose, `REWARD_NO_DOSE`, accepted in every kind. Which is which is read from the
+    table, never from the words: `sizes.warnings` says, for each declared size in order, its cap
+    where its entry is capped and then its dose where it pays none. The delay past 10 s is the
+    task's load-time finding (`check.LONG_REWARD_DELAY`, through `of_findings`)."""
+    from wl_xcon.sizes import warnings
+
+    said = list(warnings(table, rewards, bounds))
+    codes: list[str] = []
+    for size in rewards.sizes:
+        entry = table.sizes[size.name]
+        if entry.capped:
+            codes.append(REWARD_CAPPED)
+        if entry.doses == 0:
+            codes.append(REWARD_NO_DOSE)
+    if len(codes) != len(said):
+        raise ValueError(f"the size table gives {len(said)} warning(s) for {len(codes)} cap(s) "
+                         f"and dose(s) it holds")
+    return [Entry(code, detail, SESSION_KINDS) for code, detail in zip(codes, said)]
 
 
 def of_calibration(calibration: Calibration, today: date, unloaded: bool = False) -> list[Entry]:

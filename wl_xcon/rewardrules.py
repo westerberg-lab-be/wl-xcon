@@ -23,6 +23,11 @@ schedule picks the next paid trial at or after each multiple of T seconds of the
 records the `run_seconds` of a trial whose pick's `why` was `schedule every <T> s` once that trial
 is paid.
 
+**A run that goes on from one its process stopped in carries its rules** (`Carried`, `carry`; the
+plan's Task 13): its chances drawn by the stopped run's seed and number, its counts rebuilt from that
+run's lines, its run clock where that run's last line left it (each line's `run_s`) and the last paid
+timed pick, so the sizes paid after a restart are the ones an unbroken run pays.
+
 **A person's settings override the declaration's numbers** by the plan's Call 1 names,
 `reward:rule:<rule>:<field>` (`one_in`, `after`, `every`, `every_s`), and a block's list by
 `reward:rule:<rule>:trials:<block>`, a word of places such as `"3 7 12"` (the controller's ruling
@@ -34,7 +39,8 @@ from __future__ import annotations
 
 import math
 import random
-from collections.abc import Iterable, Mapping
+import re
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 
 from wl_xcon.task import (
@@ -193,17 +199,111 @@ class Tally:
         elif paid:
             self.paid_in_row += 1
 
-    def rebuild(self, lines: Iterable[dict]) -> "Tally":
+    def rebuild(self, lines: Iterable[dict],
+                table_of: "Callable[[dict], Counting | None] | None" = None) -> "Tally":
         """The tally a run had, from its trial lines, for a resume: a new `Tally` of this one's
-        table that has counted each trial line in order. A line's `outcome` is its wire string or
-        `"hang"`; it paid where its `rewards` is not empty; `shown` absent or null reads as shown.
-        A row of another `kind` is no trial and counts for nothing."""
-        tally = Tally(self.counting)
+        table that has counted each trial line in order, **after this one's counts** (none for a
+        fresh one; a run's carried counts for a run that went on from it, `carry`). A line's
+        `outcome` is its wire string or `"hang"`; it paid where its `rewards` is not empty; `shown`
+        absent or null reads as shown. A row of another `kind` is no trial and counts for nothing.
+        **`table_of`**, where given, is the counting table a line's trial counted by, as the run
+        loop takes it from its block (`scheduler.Scheduler._table`): `None` keeps the one before,
+        as the loop keeps it."""
+        tally = Tally(self.counting, self.paid_in_row, self.paid_trials)
         for line in lines:
             if line.get("kind", "trial") != "trial":
                 continue
+            if table_of is not None:
+                table = table_of(line)
+                if table is not None:
+                    tally.counting = table
             outcome = None if line["outcome"] == "hang" else Outcome(line["outcome"])
             shown = line.get("shown")
             tally.after(outcome, bool(line.get("rewards")), shown=True if shown is None else
                         bool(shown))
         return tally
+
+
+#: **The start row's key for what a run's rules carried** (`Carried.as_record`), written only on
+#: the start row of a run that goes on from one its process stopped in (`taskd.Session._going_on`).
+CARRIED_KEY = "reward_rules_from"
+#: A timed schedule's `why` (`_applies`): a reward that paid it was the pick of a timed schedule.
+_TIMED_WHY = re.compile(r"schedule every \S+ s")
+
+
+@dataclass(frozen=True, slots=True)
+class Carried:
+    """**What a run's rules carry into the run that goes on from it** (the reward structure plan's
+    Task 13; its Review Focus 3), so the sizes paid after a restart are the ones an unbroken run
+    pays: the `seed` and number (`run`) of the run whose chances are drawn -- the first of the
+    chain of runs gone on from one another, so a chance draws as it would have (the plan's Call 4)
+    -- the streak and paid counts (`paid_in_row`, `paid_trials`), the run clock where the stopped
+    run's last line left it (`run_s`, seconds of trials run: frames at the frame period and each
+    interval between trials, the time the loop counts), and the run time of the last paid timed
+    pick (`last_timed_pick_s`, `None` before one). **Read back, never judged**: a value that is not
+    what `as_record` writes raises `ValueError`, and the run then goes on with its rules afresh."""
+
+    seed: int
+    run: int
+    paid_in_row: int = 0
+    paid_trials: int = 0
+    run_s: float = 0.0
+    last_timed_pick_s: "float | None" = None
+
+    def as_record(self) -> dict:
+        return {"seed": self.seed, "run": self.run, "paid_in_row": self.paid_in_row,
+                "paid_trials": self.paid_trials, "run_s": self.run_s,
+                "last_timed_pick_s": self.last_timed_pick_s}
+
+    @classmethod
+    def of(cls, start: dict) -> "Carried":
+        """What the run whose start row is `start` began with: what it carried, where it went on
+        from a stopped run (`CARRIED_KEY`), else its own seed and number with nothing counted."""
+        held = start.get(CARRIED_KEY)
+        if held is None:
+            return cls(seed=_count(start.get("seed"), "seed"), run=_count(start.get("run"), "run"))
+        if not isinstance(held, dict):
+            raise ValueError(f"{CARRIED_KEY} is {held!r}, not a mapping")
+        last = held.get("last_timed_pick_s")
+        return cls(seed=_count(held.get("seed"), "seed"), run=_count(held.get("run"), "run"),
+                   paid_in_row=_count(held.get("paid_in_row"), "paid_in_row"),
+                   paid_trials=_count(held.get("paid_trials"), "paid_trials"),
+                   run_s=_clock(held.get("run_s"), "run_s"),
+                   last_timed_pick_s=None if last is None else _clock(last, "last_timed_pick_s"))
+
+
+def _count(value: object, what: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"a carried {what} is a whole number of 0 or more, not {value!r}")
+    return value
+
+
+def _clock(value: object, what: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+            or value < 0:
+        raise ValueError(f"a carried {what} is a finite number of seconds of 0 or more, not "
+                         f"{value!r}")
+    return float(value)
+
+
+def carry(start: dict, lines: Iterable[dict], counting: Counting,
+          table_of: "Callable[[dict], Counting | None] | None" = None) -> Carried:
+    """**What the run whose start row is `start` and whose trial lines are `lines` carries into
+    the run that goes on from it** (`Carried`): what it began with (`Carried.of`), its counts
+    rebuilt over its lines (`Tally.rebuild`, by `counting`, or each line's `table_of`), its clock
+    where its last line left it (`run_s`), and the last paid timed pick: the boundary of the last
+    line holding a reward a timed schedule picked, which is where the line before it ended. A line
+    with no `run_s` (written before the field) leaves the clock where it was. Pure; between runs,
+    never in a frame."""
+    began = Carried.of(start)
+    lines = [line for line in lines if line.get("kind", "trial") == "trial"]
+    tally = Tally(counting, began.paid_in_row, began.paid_trials).rebuild(lines, table_of)
+    clock, last = began.run_s, began.last_timed_pick_s
+    for line in lines:
+        if any(_TIMED_WHY.fullmatch(str(entry.get("why", "")))
+               for entry in line.get("rewards") or ()):
+            last = clock
+        if line.get("run_s") is not None:
+            clock = _clock(line["run_s"], "run_s")
+    return Carried(seed=began.seed, run=began.run, paid_in_row=tally.paid_in_row,
+                   paid_trials=tally.paid_trials, run_s=clock, last_timed_pick_s=last)

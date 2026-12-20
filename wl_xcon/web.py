@@ -598,7 +598,30 @@ def _fluid(frame: Telemetry, view: View) -> str:
         tone = "ok" if frame.fluid_today_ml >= frame.floor_ml else ""
         bar = (_pct(frame.fluid_today_ml, frame.floor_ml), tone)
     rows = [_supplement(frame), _reward_line(frame, view), _back_to_cage(frame)]
-    return _cell("Fluid today / floor", head, bar=bar, after=_lines(rows))
+    return _cell("Fluid today / floor", head, bar=bar, after=_lines(rows) + _sizes_label(frame))
+
+
+def _sizes_label(frame: Telemetry) -> str:
+    """**Whose reward sizes the session pays, beside the fluid figures, all session** (the reward
+    structure's §5 and §9; its plan's Task 13): "the animal's" or "set by the task", and once a
+    person's change to a task's own amount has applied, "set by the task, changed from trial N"
+    in the warnings' color (`Telemetry.reward_sizes`, `task_amounts_changed_from`). Its words
+    wrap, never cut (the polish rule). **Between runs, the run about to start's**: where a
+    pre-flight has checked a task, its declaration's kind (`Preflight.reward_sizes`), so the header
+    and the start page agree before the run as during it."""
+    kind = frame.reward_sizes
+    checked = frame.preflight
+    if frame.phase != "running" and checked is not None and checked.reward_sizes is not None:
+        kind = checked.reward_sizes
+    if kind == "task":
+        changed = frame.task_amounts_changed_from
+        said = ("set by the task" if changed is None
+                else f"set by the task, changed from trial {changed}")
+        tone = "" if changed is None else " warn"
+    else:
+        said, tone = "the animal's", ""
+    return (f'<div class="rsz"><span class="k">reward sizes</span> '
+            f'<span class="v{tone}">{_e(said)}</span></div>')
 
 
 def _supplement(frame: Telemetry) -> tuple:
@@ -1074,9 +1097,57 @@ def _preflight_pane(frame: Telemetry | Idle | None, view: View) -> str:
         f'<div class="sub">for {task} · {plan} · a fail blocks the run; each unknown starts it '
         "only on your acknowledgement, by name, written into runs.jsonl</div>"
         f'<div class="pf" data-task="{task}">{rows}</div>'
+        + _sizes_table(frame.preflight, frame.subject)
         + _ask_sizes(frame.preflight, view)
         + _run_start(frame.preflight, view)
     )
+
+
+def _amount(value: float, unit: str) -> str:
+    """An amount in its unit as the start page says it: mL to two places, doses whole."""
+    return f"{value:.2f} mL" if unit == "mL" else f"{value:g} {unit}"
+
+
+def _sizes_table(preflight, subject: str) -> str:
+    """**Whose reward sizes the run pays, and each one, before it starts** (the reward structure's
+    §5, §7 and §9; its plan's Task 13): "Reward sizes: the animal's (from <animal>'s limits)" or
+    "Reward sizes: set by the task" (`Preflight.reward_sizes`), then each size its first trial's
+    table holds (`Preflight.sizes`): its amount, its maximum and any cap -- a capped size, and one
+    paying no dose, in the warnings' color -- and a linked size's base and multiple, its own value
+    in the limits marked unused. **On a chair rig** (the session pays in mL, `missing_unit`), one
+    line saying its rewards are in mL until the Rust engine (the plan's Call 3). Nothing where the
+    task did not load; the label alone where its table could not be built, the task checks or
+    `reward sizes` item saying why. Its words wrap, never cut (the polish rule)."""
+    if preflight.reward_sizes is None:
+        return ""
+    label = ("Reward sizes: set by the task" if preflight.reward_sizes == "task"
+             else f"Reward sizes: the animal's (from {subject}'s limits)")
+    parts = [f'<div class="sub sz-head">{_e(label)}</div>']
+    if preflight.missing_unit == "mL":
+        parts.append('<div class="sub">on this chair rig its rewards are in mL until the Rust '
+                     "trial engine: no whole doses and no 15-dose limit yet, every maximum still "
+                     "held (the reward structure's Call 3)</div>")
+    for row in preflight.sizes:
+        paid = (_amount(row.ml, "mL") if row.doses is None
+                else f"{row.doses} dose{'' if row.doses == 1 else 's'} · {_amount(row.ml, 'mL')}")
+        notes = []
+        if row.capped:
+            notes.append(f"capped: asked {_amount(row.uncapped_ml, 'mL')}")
+        if row.doses == 0:
+            notes.append("pays nothing: less than one dose")
+        if row.base is not None:
+            linked = f"{row.multiple:g} × {row.base}"
+            if row.unused is not None:
+                linked += f"; its own {_amount(row.unused, row.unit)} in the limits is unused"
+            notes.append(linked)
+        tone = " warn" if row.capped or row.doses == 0 else ""
+        parts.append(
+            f'<div class="sz{tone}"><span class="sz-name">{_e(row.name)}</span>'
+            f'<span class="sz-n">{_e(paid)}</span>'
+            f'<span class="sz-n">maximum {_e(_amount(row.maximum, row.unit))}</span>'
+            + (f'<span class="sz-x">{_e(" · ".join(notes))}</span>' if notes else "")
+            + "</div>")
+    return '<div class="pf" id="reward-sizes">' + "".join(parts) + "</div>"
 
 
 def _ask_sizes(preflight, view: View) -> str:
@@ -5219,6 +5290,9 @@ body.session-shut .session { display: none !important; }
 .strip .lines .x { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
 .strip .lines .warn { color: var(--warn); font-weight: 600; }
 .strip .lines .crit { color: var(--crit); font-weight: 600; }
+.strip .rsz { font-size: 12.5px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+.strip .rsz .v { color: var(--ink); font-weight: 600; }
+.strip .rsz .v.warn { color: var(--warn); }
 .banners { display: grid; gap: 6px; }
 .banner { border-radius: 6px; padding: 6px 12px; font-size: 13.5px; display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .banner.warn { background: var(--warn-soft); border-left: 4px solid var(--warn); }
@@ -5746,6 +5820,13 @@ button.pill { border: 0; cursor: pointer; }
 .pf .row.ask .field { width: 6em; }
 .pf .row.ask .ask-high { color: var(--warn); }
 #ask-sizes { margin-top: 8px; }
+#reward-sizes { margin-top: 8px; }
+#reward-sizes .sz-head { font-weight: 600; color: var(--ink); }
+#reward-sizes .sz { display: flex; flex-wrap: wrap; gap: 2px 14px; align-items: baseline; font-size: 13px; padding: 3px 0; border-bottom: 1px solid var(--rule); }
+#reward-sizes .sz-name { font-family: var(--mono); font-size: 12.5px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+#reward-sizes .sz-n { font-family: var(--mono); font-size: 12px; white-space: nowrap; }
+#reward-sizes .sz-x { font-size: 12px; color: var(--muted); min-width: 0; overflow-wrap: anywhere; }
+#reward-sizes .sz.warn .sz-name, #reward-sizes .sz.warn .sz-x { color: var(--warn); }
 #warnings .row, #dn-warnings .row { display: grid; grid-template-columns: minmax(0, 10em) minmax(0, 1fr); gap: 2px 8px; font-size: 13px; padding: 3px 0; border-bottom: 1px solid var(--rule); }
 #warnings .val, #dn-warnings .val { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 #warnings .sub, #dn-warnings .sub { grid-column: 2; }

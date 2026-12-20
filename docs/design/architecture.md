@@ -1160,6 +1160,31 @@ trial waits for the pour, its service waits between passes no longer than the po
 (`Kiosk.pour_left_s`), so the trial starts as the pour ends without a pass spinning. `pour.py` joins the
 welfare-listed code with the plan's Task 20.
 
+**Since its Task 13, the console says whose reward sizes a session pays, and every cap** (the
+design's §5, §7 and §9; no welfare-listed code changed). A run's start page, under its pre-flight,
+says "Reward sizes: the animal's (from <animal>'s limits)" or "Reward sizes: set by the task"
+(`link.Preflight.reward_sizes`), then each size as its first trial's table holds it at the run's
+starting values (`Preflight.sizes`, `link.SizeRow`, built by `Service._preflight` with
+`sizes.build`): its amount, its maximum and any cap, a capped size (or one paying no dose) in the
+warnings' color, a linked size's base and multiple, its own value in the limits marked unused; on a
+chair rig one line says its rewards are in mL until the Rust engine (the plan's Call 3). The header
+says the same beside the fluid figures all session (`Telemetry.reward_sizes`; between runs, the
+checked task's), and once a task's own amount has been changed "set by the task, changed from trial
+N" (`Telemetry.task_amounts_changed_from`). **Every cap is on the warnings list** (`warnlist.of_sizes`,
+codes `reward capped` and `reward pays no dose`, in every kind, from `sizes.warnings`): asked with the
+run's pre-flight `warnings` item and accepted at its start like any other, beside the load-time
+`long-reward-delay`; a cap a person's change brings about between trials is accepted as it appears,
+by who set a multiple or a delay (`Session._reward_warned`, `how` `set`) or, where a raised base
+capped a linked size, at the boundary that builds the table by nobody (`Session._sizes_warned`, `how`
+`boundary`). **A resume rebuilds the rules** (`rewardrules.Carried`, `rewardrules.carry`): a plan's
+run that goes on from the run its process stopped in (`Session._going_on`) draws its chances by
+that run's seed and number, counts its streak and paid trials on from that run's lines (each by its
+block's own table, `taskd._counted_by`), and runs its timed schedules' clock on from that run's last
+line, the last paid timed pick with it, so the sizes paid after a restart are the ones an unbroken
+run pays (`tests/test_reward_soak.py`); the start row says what it carried (`reward_rules_from`),
+and every line carries the rule clock at its end (`run_s`). A run that is not a plan's, and a kiosk
+lane, start their rules afresh (backlog XC-809).
+
 **A state whose wait is zero lasts no frame, since the pop-out revision (2026-11-19; TSK-78).** The
 loop takes one edge a frame, its actions drawn on the next, and a state's waits count from the
 frame after it is entered; but an edge entering a state whose plain `After` resolves to 0 or less

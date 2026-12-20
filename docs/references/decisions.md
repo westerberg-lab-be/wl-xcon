@@ -865,6 +865,56 @@ entry has its three lines, that every link names a file that exists, and that ev
 - **Where:** [P4d-2b spec §4.0](../superpowers/specs/2026-09-26-P4d2b-browser-console-design.md#40-rulings-held-from-the-mockup-rounds) (the GUI review's item 8) and [§5.1](../superpowers/specs/2026-09-26-P4d2b-browser-console-design.md#51-what-the-rig-does).
 - **Basis:** PI decision; operational, with no published basis. Stopping at X mL leaves any shortfall to the supplement (REW-01).
 
+### REW-19 — A task's sizes are the animal's or the task's, labeled in the task file, the start page, the session header and every trial record
+- **Decided:** 2026-12-19, the PI.
+- **Where:** [the reward structure design §5](../superpowers/specs/2026-12-19-reward-structure-design.md#5-the-two-labeled-kinds) and §13; built in its plan's Tasks 1, 9 and 13.
+- **Basis:** PI decision; no published basis. No paper in the library tests reward size as a design variable or sets a reward-size policy (searched for jackpot, magnitude, reward size and amount, incentive and value coding, 2026-12-19, as §19 records).
+
+### REW-20 — A task pays named sizes, independent or linked (a base times a multiple), and picks a trial's size by any rule: condition, chance (a jackpot), streak or schedule; rule settings and multiples are console settings
+- **Decided:** 2026-12-19, the PI; multiples as settings is the session's call under his 2026-11-07 rule.
+- **Where:** [the reward structure design §6](../superpowers/specs/2026-12-19-reward-structure-design.md#6-named-sizes-and-the-rules-that-choose-them) and §7.
+- **Basis:** PI decision. Revises REW-12 (an adaptive procedure chooses a named entry) to any rule.
+
+### REW-21 — A linked size past its maximum is capped and warned; the trial records the paid and uncapped amounts and a cap flag
+- **Decided:** 2026-12-19, the PI (the record is the session's call).
+- **Where:** [the reward structure design §7](../superpowers/specs/2026-12-19-reward-structure-design.md#7-linked-sizes-and-capping) and §13.
+- **Basis:** PI decision.
+
+### REW-22 — A size the animal's limits lack is asked of a person before the run, saved with who and when, asked once
+- **Decided:** 2026-12-19, the PI.
+- **Where:** [the reward structure design §8](../superpowers/specs/2026-12-19-reward-structure-design.md#8-a-size-the-animals-limits-lack-asked-of-a-person).
+- **Basis:** PI decision.
+
+### REW-23 — A task may state exact amounts; over the animal's maximum they are capped and warned loudly; a person may change them, and the session is marked
+- **Decided:** 2026-12-19, the PI.
+- **Where:** [the reward structure design §9](../superpowers/specs/2026-12-19-reward-structure-design.md#9-task-defined-amounts).
+- **Basis:** PI decision. Revises REW-02.
+
+### REW-24 — A task may set a reward's delivery form and a delay; a pulsed reward's total is held to the maximum and its doses to the pump's 15-dose queue; the next trial waits for the pour
+- **Decided:** 2026-12-19, the PI (form and delay); the rest the session's call.
+- **Where:** [the reward structure design §10](../superpowers/specs/2026-12-19-reward-structure-design.md#10-delivery-form-delay-the-total-against-the-maximum-and-the-15-dose-queue) and §12.
+- **Basis:** PI decision and engineering default.
+
+### REW-25 — A hand reward is the usual size by default, any named size the session uses one tap away
+- **Decided:** 2026-12-19, the PI.
+- **Where:** [the reward structure design §11](../superpowers/specs/2026-12-19-reward-structure-design.md#11-hand-rewards).
+- **Basis:** PI decision. Revises REW-13.
+
+### REW-26 — A computed amount is rounded down to whole doses, never up; the record keeps the exact amount and what was paid
+- **Decided:** 2026-12-19, the PI ("Round down, record exact").
+- **Where:** [the reward structure design §7](../superpowers/specs/2026-12-19-reward-structure-design.md#7-linked-sizes-and-capping) and §13.
+- **Basis:** PI decision.
+
+### REW-27 — Any signed-in person may enter a new size's maximum, recorded by name; above 10 mL per reward warns and is allowed
+- **Decided:** 2026-12-19, the PI ("Any signed-in person, warn high").
+- **Where:** [the reward structure design §8](../superpowers/specs/2026-12-19-reward-structure-design.md#8-a-size-the-animals-limits-lack-asked-of-a-person).
+- **Basis:** PI decision; 10 mL is REW-03's runaway bound.
+
+### REW-28 — A reward's delay has no top and is warned past 10 s
+- **Decided:** 2026-12-19, the PI ("No top, warn past 10 s").
+- **Where:** [the reward structure design §10](../superpowers/specs/2026-12-19-reward-structure-design.md#10-delivery-form-delay-the-total-against-the-maximum-and-the-15-dose-queue).
+- **Basis:** PI decision.
+
 ## Welfare limits
 
 ### WEL-01 — The one welfare duration limit is out of the home cage to back in it, 8 hours; chair (head-fixation) time is recorded and bounds nothing; no session-length or trial maximum

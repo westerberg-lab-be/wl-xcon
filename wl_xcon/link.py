@@ -359,6 +359,9 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: meaning. **And since the plan's Task 11** (2026-12-20; its design's §8, item 10):
 #: `Preflight.missing` and `missing_unit`, the sizes the run's task pays that the animal's limits
 #: lack, which the page asks a person for; and on the wire an `AddSize`, the answer (a command).
+#: **And since its Task 13** (2026-12-20; its design's §5, §7 and §9): `Preflight.reward_sizes` and
+#: `sizes` (each a `SizeRow`), whose sizes the run pays and each one's amount, maximum and cap, on
+#: the start page; and `Telemetry.reward_sizes` and `task_amounts_changed_from`, the header's label.
 #: **The next number free at merge** (the plan's ledger, F39): `calibration-block`,
 #: `paradigms` and `session-manifest` each take 30 on their branches, so whichever merges later
 #: renumbers; the plan's later tasks add their commands and fields under this number. A reader
@@ -878,6 +881,29 @@ class HandSize:
 
 
 @dataclass(frozen=True, slots=True)
+class SizeRow:
+    """**One size the run about to start pays, as its start page lists it** (`Preflight.sizes`;
+    schema 30; the reward structure's §5, §7 and §9, its plan's Task 13): its name; the mL it pays
+    (`ml`, what its first trial's table holds at the run's starting values, capped and, at a
+    kiosk's calibration, rounded down to `doses`, else `None`); its maximum in the animal's limits
+    in its `unit`; whether that maximum caps it, and the amount asked before the cap
+    (`uncapped_ml`); a linked size's `base` and `multiple`; and, for a linked size, its own value in
+    the animal's limits, which this task does not use (`unused`, `None` where it has none). Shown,
+    never acted on: what a trial pays is its own table's."""
+
+    name: str
+    ml: float
+    maximum: float
+    unit: str
+    capped: bool
+    uncapped_ml: float
+    doses: "int | None"
+    base: "str | None" = None
+    multiple: "float | None" = None
+    unused: "float | None" = None
+
+
+@dataclass(frozen=True, slots=True)
 class Control:
     """One recent control event for a console's changes feed (P4d-2b spec §5.1):
     from `taskd.Session.controls`. `kind` is `stop`, `pause`, `resume`, `mark`,
@@ -994,6 +1020,14 @@ class Preflight:
     #: the Rust engine (the plan's Call 3), doses on a kiosk. None where every size has a maximum.
     missing: tuple = ()
     missing_unit: str = "mL"
+    #: **Whose sizes the run pays, and each one** (schema 30; the reward structure's §5, its plan's
+    #: Task 13): its task's reward declaration's kind, `"animal"` or `"task"` (`None` where the task
+    #: did not load), which the start page says as "Reward sizes: the animal's (from <animal>'s
+    #: limits)" or "Reward sizes: set by the task"; and each size its first trial's table holds, a
+    #: `SizeRow`, in the declaration's order -- none where that table could not be built, which
+    #: the task checks or `reward sizes` item says why.
+    reward_sizes: "str | None" = None
+    sizes: tuple = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -2184,10 +2218,18 @@ class Telemetry:
     #: reward* does not already give, with its amount now, in the order the run declared them,
     #: while a press is taken (paused, or a `wlx taskd` session outside a run); `()` otherwise.
     hand_sizes: tuple = ()
+    #: **Whose sizes the session pays, for the header** (schema 30; the reward structure's §5 and
+    #: §9, its plan's Task 13; `taskd.Session._publish`): the run's task's reward declaration's
+    #: kind, the last run's between runs, `"animal"` before any; and the trial a person's change to
+    #: a task's own amount first applied to (`Session.task_amounts_changed_from`), `None` while none
+    #: has, never cleared in the session.
+    reward_sizes: str = "animal"
+    task_amounts_changed_from: "int | None" = None
 
     @classmethod
     def of(cls, session, tally, scheduler, index: int, judged: tuple = (),
-           drawings: dict | None = None, hand_sizes: tuple = ()) -> "Telemetry":
+           drawings: dict | None = None, hand_sizes: tuple = (), reward_sizes: str = "animal",
+           task_amounts_changed_from: "int | None" = None) -> "Telemetry":
         """Assemble one trial boundary's telemetry, read and never recomputed.
 
         `session`, `tally` and `scheduler` are deliberately untyped. Later in this
@@ -2450,6 +2492,10 @@ class Telemetry:
             # The reward structure's Task 10 (schema 30): the sizes a press may name, handed in by
             # `Session._publish`, which builds them at the boundary.
             hand_sizes=tuple(HandSize(*row) for row in hand_sizes),
+            # The reward structure's Task 13 (schema 30): the header's label, handed in by
+            # `Session._publish`.
+            reward_sizes=reward_sizes,
+            task_amounts_changed_from=task_amounts_changed_from,
         )
 
 
@@ -2559,6 +2605,12 @@ def _preflight_out(preflight: Preflight | None) -> dict | None:
         # The sizes to ask a person for (schema 30; the reward structure's §8, item 10).
         "missing": list(preflight.missing),
         "missing_unit": preflight.missing_unit,
+        # Whose sizes the run pays, and each (schema 30; the reward structure's Task 13).
+        "reward_sizes": preflight.reward_sizes,
+        "sizes": [{"name": row.name, "ml": row.ml, "maximum": row.maximum, "unit": row.unit,
+                   "capped": row.capped, "uncapped_ml": row.uncapped_ml, "doses": row.doses,
+                   "base": row.base, "multiple": row.multiple, "unused": row.unused}
+                  for row in preflight.sizes],
     }
 
 
@@ -2952,6 +3004,9 @@ def _telemetry_out(telemetry: Telemetry) -> dict:
         # The sizes a hand reward may name (schema 30; the reward structure's Task 10).
         "hand_sizes": [{"name": size.name, "ml": size.ml, "capped": size.capped}
                        for size in telemetry.hand_sizes],
+        # The header's label (schema 30; the reward structure's Task 13).
+        "reward_sizes": telemetry.reward_sizes,
+        "task_amounts_changed_from": telemetry.task_amounts_changed_from,
     }
 
 
@@ -3500,6 +3555,9 @@ def _telemetry_from(data: dict) -> Telemetry:
                 continues=data["preflight"]["continues"],
                 missing=tuple(_word_of(name) for name in data["preflight"]["missing"]),
                 missing_unit=_word_of(data["preflight"]["missing_unit"]),
+                reward_sizes=(None if data["preflight"]["reward_sizes"] is None
+                              else _word_of(data["preflight"]["reward_sizes"])),
+                sizes=_size_rows_in(data["preflight"]["sizes"]),
             )
         ),
         question=_question_in(data["question"]),
@@ -3550,7 +3608,34 @@ def _telemetry_from(data: dict) -> Telemetry:
         judged=_judged_in(data["judged"]),
         drawings=_drawings_in(data["drawings"]),
         hand_sizes=_hand_sizes_in(data["hand_sizes"]),
+        reward_sizes=_word_of(data["reward_sizes"]),
+        task_amounts_changed_from=(None if data["task_amounts_changed_from"] is None
+                                   else _whole(data["task_amounts_changed_from"])),
     )
+
+
+_SIZE_ROW = ("name", "ml", "maximum", "unit", "capped", "uncapped_ml", "doses", "base",
+             "multiple", "unused")
+
+
+def _size_rows_in(value: object) -> tuple:
+    """**The sizes a run's start page lists, off the wire** (`Preflight.sizes`; schema 30): a list
+    of `SizeRow` maps, each checked, or a malformed frame (`TypeError`)."""
+    if not isinstance(value, list):
+        raise TypeError(f"a pre-flight's sizes are a list, not {value!r}")
+    rows = []
+    for row in value:
+        if not isinstance(row, dict) or set(row) != set(_SIZE_ROW):
+            raise TypeError(f"a pre-flight's size is {', '.join(_SIZE_ROW)}, not {row!r}")
+        rows.append(SizeRow(
+            name=_word_of(row["name"]), ml=_real(row["ml"]), maximum=_real(row["maximum"]),
+            unit=_word_of(row["unit"]), capped=_flag(row["capped"]),
+            uncapped_ml=_real(row["uncapped_ml"]),
+            doses=None if row["doses"] is None else _whole(row["doses"]),
+            base=None if row["base"] is None else _word_of(row["base"]),
+            multiple=None if row["multiple"] is None else _real(row["multiple"]),
+            unused=None if row["unused"] is None else _real(row["unused"])))
+    return tuple(rows)
 
 
 def _hand_sizes_in(value: object) -> tuple:

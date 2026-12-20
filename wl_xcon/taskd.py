@@ -67,7 +67,7 @@ from wl_xcon.animals import is_id
 from wl_xcon.assignment import CONFIG_KEY as ASSIGNMENT_KEY
 from wl_xcon.bounds import Bounds, Exceeded, _finite
 from wl_xcon.check import (
-    IMPOSSIBLE, PAST_LIMIT, _among, _outside, _staircase_levels, _whole_numbers,
+    IMPOSSIBLE, LONG_REWARD_DELAY, PAST_LIMIT, _among, _outside, _staircase_levels, _whole_numbers,
     beyond_range, check_task, impossible, in_reach, laid_out, margin_reaches, pool_swaps,
     start_at, undrawable, unplaced, special_share, unpooled, unshowable, unstarted,
 )
@@ -143,8 +143,10 @@ from wl_xcon.warnlist import (
     PAUSE_UNMARKED,
     POUR_UNFINISHED,
     REFRESH_WITHIN,
+    REWARD_CAPPED,
     Entry,
     of_findings,
+    of_sizes,
     sentence,
 )
 from wl_xcon.welfare import (
@@ -1325,6 +1327,34 @@ def _stage_lines(lines, stage: str) -> list[dict]:
     return kept[::-1]
 
 
+def _counted_by(task: Task, plan) -> "Callable[[dict], object]":
+    """**The counting table a line's trial counted by, as the run loop took it** (`Scheduler._table`,
+    for `rewardrules.carry`; the reward structure plan's Task 13): the own table of the block of
+    `plan` the line names, else the table of the structure its condition names, else the task's
+    default's; `None` where the line names no block or condition `plan` has, which keeps the one
+    before, as the loop keeps it."""
+    blocks: dict = {}
+    for block in plan.blocks:
+        blocks.setdefault(block.name, variation.expanded(block))
+    countings = {name: structure.counting for name, structure in task.structures.items()}
+
+    def table_of(line: dict):
+        block = blocks.get(line.get("block"))
+        if block is None:
+            return None
+        if block.counting is not None:
+            return block.counting
+        named = [condition for condition in getattr(block, "conditions", ()) or ()
+                 if getattr(condition, "name", None) == line.get("condition")]
+        if not named:
+            return None
+        structure = named[0].structure
+        return task.trial.counting if structure is None else countings.get(
+            structure, task.trial.counting)
+
+    return table_of
+
+
 def _stage_carry(last, stage: str) -> list[dict]:
     """**The trials played in `stage` since it was entered, through every restart** (the kiosk
     plan's Task 12 re-review, I3: "40 trials done before the crash leaves 60 after" holds after a
@@ -1994,6 +2024,14 @@ class Session:
     #: and the run time of the last paid trial a timed schedule picked (`Moment`).
     _paid_count: object = field(init=False, default=None, repr=False)
     _last_timed_pick_s: float | None = field(init=False, default=None, repr=False)
+    #: **Whose chances the rules draw, and where their clock starts** (`rewardrules.Carried`; the
+    #: plan's Task 13): the run's own seed and number with its clock at 0, or, for a run that goes
+    #: on from one its process stopped in, that run's seed and number (the first of the chain's)
+    #: and the run clock its last line left; the clock a timed schedule reads is this plus the
+    #: seconds of trials this run has run (`_rules_clock`).
+    _rules_seed: int = field(init=False, default=0, repr=False)
+    _rules_run: int = field(init=False, default=0, repr=False)
+    _rules_from_s: float = field(init=False, default=0.0, repr=False)
     #: **The pour wait's own** (`_await_pour`): `welfare.deliveries` as the pump was last found to
     #: have finished, so a boundary after nothing was commanded asks the pump nothing; and how long
     #: the next trial's start has waited for the pour so far, its line's `pour_wait_s`.
@@ -7585,6 +7623,19 @@ class Session:
             return
         if self._warned_now is not None and warned not in self._warned_now:
             self._warned_now.append(warned)
+        # **And on the warnings list, accepted by who set it** (the plan's Task 13), as a live
+        # value outside its range is (`_beyond_range`): a delay's under its load-time code, a cap's
+        # as the trial's table says it (`warnlist.of_sizes`), so the boundary that builds the table
+        # does not ask it again. A write that fails is said, and the value still taken.
+        code = LONG_REWARD_DELAY if name.endswith(":delay_s") else REWARD_CAPPED
+        try:
+            if self._record is not None:
+                self.accept([Entry(code, warned, SESSION_KINDS)], by=by, how="set",
+                            run=self.run_index)
+        except (OSError, ValueError, RuntimeError) as unwritten:
+            self._feed("warning", by, self.wall_now(),
+                       f"the warning could not be recorded ({unwritten}); it is asked again when "
+                       f"its table is next built")
         self._feed("warning", by, self.wall_now(), warned)
 
     def _departs(self, name: str) -> bool:
@@ -7621,6 +7672,35 @@ class Session:
                                   ml_per_dose=self.ml_per_dose())
         if isinstance(self.rig, Rig):
             self.rig.table = self.table
+        self._sizes_warned(rewards)
+
+    def _sizes_warned(self, rewards: Rewards) -> None:
+        """**A warning of the trial's size table not yet accepted, accepted as it appears** (the
+        reward structure's §7 and §9; its plan's Task 13): a cap a person's change brought about
+        between trials -- a base raised past what its linked size's maximum allows -- on the
+        warnings list (`warnings.jsonl`, `warnlist.of_sizes`) and the changes feed at the boundary
+        its table is built at, by nobody, as `pour unfinished` is accepted by the pump: the change
+        was a ceiling's, and what it brought about is the table's. One a run's start accepted, or
+        the person who set a multiple accepted as they set it (`_reward_warned`), is not asked
+        again. Never refused (warnings over refusals, the PI, 2026-10-11). Between trials, never in
+        a frame; nothing is written where every one is accepted."""
+        if self._record is None:
+            return
+        entries = [entry for entry in of_sizes(self.table, rewards, self.welfare.bounds)
+                   if entry.key not in self._warnings]
+        if not entries:
+            return
+        self.accept(entries, by=None, how="boundary", run=self.run_index)
+        at = self.wall_now()
+        for entry in entries:
+            self._feed("warning", None, at, f"{entry.code}: {entry.detail}")
+
+    def _rules_clock(self) -> float:
+        """**The run clock a timed reward schedule reads** (`rewardrules.Moment.run_seconds`, each
+        line's `run_s`): the seconds of trials this run has run, frames at the frame period and
+        each interval between trials, on from where the run it went on from left it
+        (`_rules_from_s`; the plan's Task 13)."""
+        return self._elapsed - self._run_from + self._rules_from_s
 
     def _apply_staged(self, index: int) -> None:
         """Applied atomically in the inter-trial interval, and all of them at once.
@@ -9277,7 +9357,12 @@ class Session:
         self.link.publish(
             _link.Telemetry.of(self, self._tally, self._scheduler, self._index,
                                judged=tuple(self._judgments.values()), drawings=self.drawings,
-                               hand_sizes=self.hand_sizes())
+                               hand_sizes=self.hand_sizes(),
+                               # The label the header shows (the plan's Task 13): the run's
+                               # task's kind, the last run's between runs, and the trial a task's
+                               # own amount was first changed from.
+                               reward_sizes=self._rewards().kind,
+                               task_amounts_changed_from=self.task_amounts_changed_from)
         )
 
     def _describe(self) -> dict | None:
@@ -9768,6 +9853,26 @@ class Session:
                 # stage since it entered it, counted toward the stage again (`Scheduler.carry`).
                 # Through every restart before it, too (`_stage_carry`; the re-review, I3).
                 scheduler.carry(_stage_carry(restarted, going.stage))
+        # **The rules go on with it** (`rewardrules.carry`; the reward structure plan's Task 13, its
+        # Review Focus 3): a run that goes on from the run its process stopped in draws its chances
+        # by that run's seed and number, counts its streak and paid trials on from that run's
+        # lines, and runs its clock on from that run's last line, the last paid timed pick with it,
+        # so it pays what the stopped run would have paid. A record it cannot read back starts its
+        # rules afresh, said on the changes feed; every other run starts them afresh.
+        rules_carried = None
+        if going is not None and restarted is not None:
+            try:
+                rules_carried = _rules.carry(restarted.start, restarted.lines,
+                                             task.trial.counting, _counted_by(task, plan))
+            except (KeyError, TypeError, ValueError) as unread:
+                self._feed("warning", None, self.wall_now(),
+                           f"the stopped run's reward rules could not be read back ({unread}); "
+                           f"this run's streak, schedule and chances start afresh")
+        if rules_carried is None:
+            self._rules_seed, self._rules_run, self._rules_from_s = run.seed, self.run_index, 0.0
+        else:
+            self._rules_seed, self._rules_run = rules_carried.seed, rules_carried.run
+            self._rules_from_s = rules_carried.run_s
         self._run_from = self._block_from = self._elapsed
         make_world = (self.world if self.world is not None
                       else self.run_world(run) if self.run_world is not None
@@ -9864,12 +9969,20 @@ class Session:
             # **Its reward declaration, every size and rule as it starts** (the reward structure's
             # §13; its plan's Task 9), from the build above, so the record needs no task file.
             rewards=_rewards_declared(declared, opened_with, opening, self.welfare.bounds),
+            # **What its rules carried from the run it went on from** (`rewardrules.Carried`; the
+            # plan's Task 13), on that run's start row alone, so a second restart carries on.
+            **({} if rules_carried is None
+               else {_rules.CARRIED_KEY: rules_carried.as_record()}),
         )
         self._tally = tally
         # **The rules' counts start afresh with the run** (`rewardrules.Tally`; the reward
         # structure's §6), each trial counted by its own counting table as it ends.
         paid_count = self._paid_count = _rules.Tally(task.trial.counting)
         self._last_timed_pick_s = None
+        if rules_carried is not None:
+            paid_count.paid_in_row = rules_carried.paid_in_row
+            paid_count.paid_trials = rules_carried.paid_trials
+            self._last_timed_pick_s = rules_carried.last_timed_pick_s
         # The pour wait's seconds start afresh with the run (`_await_pour`): a wait before the run
         # began is no trial's.
         self._pour_waited = 0.0
@@ -10368,9 +10481,9 @@ class Session:
                 # anything of it is strobed -- the rule's pick for this trial, and every size it can
                 # pay, capped, which its `Reward`s pay from (`_size_table`). A trial that eases pays
                 # what its rule picks, never more or less for the ease.
-                run_seconds = self._elapsed - self._run_from
+                run_seconds = self._rules_clock()
                 self._size_table(task, _rules.Moment(
-                    seed=run.seed, run=self.run_index, trial=position.trial_number,
+                    seed=self._rules_seed, run=self._rules_run, trial=position.trial_number,
                     condition=condition.name, block=scheduler.block.name,
                     place_in_block=position.trial_in_block, paid_in_row=paid_count.paid_in_row,
                     paid_trials=paid_count.paid_trials, run_seconds=run_seconds,
@@ -10636,6 +10749,9 @@ class Session:
                         self.task_amounts_changed_from is not None
                         and position.trial_number >= self.task_amounts_changed_from),
                     pour_wait_s=None if self.spec.lane is not None else pour_wait,
+                    # The run clock a timed schedule reads, at the trial's end (the plan's Task 13),
+                    # which a resume's run goes on from (`rewardrules.carry`).
+                    run_s=self._rules_clock(),
                     # A lane's: who the trial was bound to (the kiosk plan's Task 10), and the
                     # animal's own count of it, none for a trial ended `animal_changed`, which
                     # counts for neither animal (the kiosk plan's Task 14; the design §5.3, §5.7).
