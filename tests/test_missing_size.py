@@ -199,6 +199,68 @@ def test_the_next_run_does_not_ask_again(tmp_path):
     assert len(_added_rows(folders)) == 1
 
 
+class _Killed(BaseException):
+    """The process killed: nothing below the point it is raised at runs, no `except` takes it."""
+
+
+def test_a_process_killed_between_the_row_and_config_json_resumes_with_the_size(
+    tmp_path, monkeypatch
+):
+    """The controller's follow-up to Task 11: the process is killed after the size's row is
+    written and before the session's `config.json` gains it. The session is resumed all the same
+    -- the size taken from its row, as one added in this session, never as a change of limits --
+    with the size there and still held under its maximum, and `config.json` repaired, so the next
+    resume compares equal. A size its `config.json` lacks from before the session opened is still
+    a change, and refused (`test_a_size_added_before_the_session_is_still_a_change`)."""
+    from wl_xcon import taskd
+
+    folders, service = _service(tmp_path)
+    before = _config_bounds(service)
+
+    def killed(*_args, **_kwargs):
+        raise _Killed
+
+    monkeypatch.setattr(taskd, "record_added_sizes", killed)
+    with pytest.raises(_Killed):
+        _step(service, _ask())
+    monkeypatch.undo()
+    assert [row["name"] for row in _added_rows(folders)] == ["jackpot"]
+    assert _config_bounds(service) == before, "killed between the two writes"
+
+    second = _made(folders)
+    resumed = _step(second, ResumeSession(by=BY, session_id=SESSION))
+
+    assert resumed.phase == "between_runs", _refusals(resumed)
+    assert second.session.spec.bounds.ceilings["jackpot"] == Ceiling(0.35, 0.5, "mL")
+    with pytest.raises(Exceeded, match="jackpot"):
+        second.session.spec.bounds.validate("jackpot", 0.6)
+    assert _config_bounds(second)["ceilings"]["jackpot"] == {
+        "value": 0.35, "maximum": 0.5, "unit": "mL"}, "config.json repaired"
+    assert _item(_checked(second)).result == "pass"
+    _step(second, _start(acknowledged=(*UNKNOWN, "warnings")))
+    _run_to_its_end(second)
+    assert set(second.session.welfare.pump.delivered) == {0.35}
+
+
+def test_a_size_added_before_the_session_is_still_a_change(tmp_path):
+    """Only a row entered during the session (at or after its departure) is taken as its own: a
+    row dated before the session opened, which its `config.json` lacks, is a change of the
+    animal's limits since then, and the resume is refused, naming it, as before."""
+    folders, service = _service(tmp_path)
+    _step(service, _ask())
+    path = folders[0] / "testmonk" / "sizes_added.jsonl"
+    row = json.loads(path.read_text())
+    path.write_text(path.read_text() + json.dumps(
+        {**row, "name": "bonus", "at": row["at"] - 10 * 3600}) + "\n")
+
+    second = _made(folders)
+    resumed = _step(second, ResumeSession(by=BY, session_id=SESSION))
+
+    assert second.session is None
+    assert any("bounds changed" in why and "(bonus)" in why for why in _refusals(resumed)), (
+        _refusals(resumed))
+
+
 def test_a_maximum_above_10_ml_is_saved_only_with_its_warning_accepted_and_names_who(tmp_path):
     """A maximum of 12 mL per reward is refused, with the warning's sentence, until the person
     accepts it; accepted, it is saved, the row naming who accepted it and that it was warned."""
@@ -301,7 +363,9 @@ def test_the_ask_travels_the_wire_by_its_rule():
 
 def test_wlx_run_refuses_a_missing_size_with_its_sentence(tmp_path):
     """`wlx run` has no console to ask on (the plan's Call 7), so a task paying a size the
-    animal's limits lack is refused at start with the item's sentence, and nothing is recorded."""
+    animal's limits lack is refused at start with the item's sentence, and nothing is recorded.
+    The sentence names the bounded config in use, `--bounds`'s file, where a person adds the size
+    (the controller's follow-up to Task 11), never the `subjects/` file it did not read."""
     task = tmp_path / "jackpot_task.py"
     task.write_text(open("tasks/fixation_detection.py").read() + (
         "\nimport dataclasses as _dataclasses\n"
@@ -317,7 +381,8 @@ def test_wlx_run_refuses_a_missing_size_with_its_sentence(tmp_path):
               "--delivered-today", "0", "--trials", "3", *_TASK_SETS])
 
     said = str(refused.value.code)
-    assert "'jackpot'" in said and "subjects/testmonk/bounds.py" in said, said
+    assert "'jackpot'" in said and "(tasks/reference_bounds.py)" in said, said
+    assert "subjects/" not in said, said
     assert "has no maximum" in said, said
     assert not (tmp_path / "root" / SESSION).exists()
 

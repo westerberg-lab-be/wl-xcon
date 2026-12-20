@@ -141,7 +141,8 @@ from wl_xcon.task import rewards_of
 from wl_xcon.record import XCON_DIRNAME
 from wl_xcon.viewport import viewports as _viewports
 from wl_xcon.taskd import (
-    Demo, RunSpec, Session, SessionSpec, bounds_record, ended_said, start_rows,
+    Demo, RunSpec, Session, SessionSpec, bounds_record, ended_said, record_added_sizes,
+    start_rows,
 )
 from wl_xcon.welfare import OUT_OF_CAGE, Deployment, SessionClock
 from wl_xcon.welfare import Simulated as SimulatedPump
@@ -2788,11 +2789,23 @@ class Service:
             return
         session, bounds = built
         now_bounds = bounds_record(bounds)
+        # **A size a person added in this session whose row was written and whose `config.json`
+        # was not** (the reward structure's item 10: the process killed between the two,
+        # `taskd.Session._add_size`): not a change of limits but the size added, read from its row
+        # by `_build`'s `_load_bounds`, so not counted as changed; `config.json` is repaired once
+        # the session is resumed, below. An unreadable file is `_build`'s refusal already.
+        try:
+            unrecorded = _sizes.unrecorded(
+                Path(session.spec.bounds_config).parent / _sizes.ADDED,
+                restoration.bounds_at_open["ceilings"], found.left_at)
+        except (_sizes.Unreadable, OSError):
+            unrecorded = ()
         changed = sorted(
             name
             for kind in ("ceilings", "minima")
             for name in set(restoration.bounds_at_open[kind]) | set(now_bounds[kind])
             if restoration.bounds_at_open[kind].get(name) != now_bounds[kind].get(name)
+            and not (kind == "ceilings" and name in unrecorded)
         )
         if changed:
             self._refuse(command.KIND, command.by,
@@ -2870,6 +2883,13 @@ class Service:
             # write (review fix round 1, Important 1). Through `_sentence_or`, as above.
             self._refuse(command.KIND, command.by, _sentence_or(refused, _UNRESUMED))
             return
+        if unrecorded:
+            # Repaired only once resumed, so a refused resume writes nothing. Not written, the
+            # record stays as it was, and the next resume takes the size from its row again.
+            try:
+                record_added_sizes(directory, {name: bounds.ceilings[name] for name in unrecorded})
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
         session.offered_tasks = self._tasks()
         self.session = session
         # A return asked about it while it was stranded is moot now, as `_close_stranded`

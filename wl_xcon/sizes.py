@@ -714,6 +714,18 @@ def lacking(rewards: Rewards, bounds: Bounds) -> tuple[str, ...]:
     return tuple(name for name in names if name not in bounds.ceilings)
 
 
+def unrecorded(path: Path, recorded: "dict | frozenset | set", since: float) -> tuple[str, ...]:
+    """**The sizes added to an animal's limits during a session that its `config.json` lacks**
+    (item 10; the controller's ruling F10): the names of `path`'s rows (`read_added`) entered at or
+    after `since`, the session's departure, which `recorded`, the names of the ceilings its
+    `config.json` holds, does not. Each was written by `taskd.Session._add_size` in that session,
+    since no other session of the animal opens while its return is missing, and the process was
+    killed before `config.json` was rewritten: a resume takes each as the size it is, from its row
+    (`service.Service._resume`), and repairs `config.json`. `Unreadable` as `read_added`."""
+    return tuple(row.name for row in read_added(path)
+                 if row.at >= since and row.name not in recorded)
+
+
 #: **A maximum above `HIGH_ML` mL per reward a person has not accepted** (§8; the PI, 2026-12-19,
 #: "Any signed-in person, warn high"), the sentence the ask refuses it with.
 HIGH_UNACCEPTED = ("a maximum of {maximum} mL per reward is above 10 mL, the runaway bound "
@@ -780,5 +792,5 @@ def ask(path: Path, bounds: Bounds, name: str, value: float, maximum: float, *, 
 
 __all__ = ["ADDED", "Added", "Entry", "FORMS", "HIGH_ML", "HIGH_UNACCEPTED", "MOST_DOSES", "ML",
            "POUR", "PULSES", "Table", "UNITS", "Unreadable", "ask", "build", "check_setting",
-           "defaults", "is_reward_setting", "lacking", "now", "read_added", "warnings",
-           "write_added"]
+           "defaults", "is_reward_setting", "lacking", "now", "read_added", "unrecorded",
+           "warnings", "write_added"]

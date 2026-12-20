@@ -202,7 +202,7 @@ def task(path: Path, allocation, geometry, calibration, deployment=None,
     )
 
 
-def missing_sizes(task: Task, bounds) -> PreflightItem:
+def missing_sizes(task: Task, bounds, where: "str | None" = None) -> PreflightItem:
     """**Welfare-critical, to be listed** (the reward structure's §8 and §16, item 10, approved by
     the PI 2026-12-19; it joins the list at the plan's Task 20). **Fail** naming each size `task`
     pays that has no maximum in the animal's limits (`bounds`), else **pass**: every size its
@@ -210,10 +210,13 @@ def missing_sizes(task: Task, bounds) -> PreflightItem:
     exchange pays, since one must be declared (the controller's ruling F40). The run does not start
     on a fail (`gate`, unchanged) until a person enters the size's starting value and maximum (the
     console's ask, `link.AddSize`, saved by `sizes.ask`) or adds it to the file this names. **The
-    sentence names `subjects/<animal>/bounds.py`** (the plan's Call 7), the file a kiosk lane's
-    sizes are added to by hand, and `wlx run`, which has no console, refuses with it."""
+    sentence names the bounded config `where` the limits were read from**, by default
+    `subjects/<animal>/bounds.py` (the plan's Call 7), the file a kiosk lane's sizes are added to by
+    hand; `wlx run`, which has no console, refuses with it, naming its `--bounds` file (the
+    controller's follow-up to Task 11)."""
     lacking = sizes_lacking(rewards_of(task), bounds)
     animal = bounds.subject
+    where = f"subjects/{animal}/bounds.py" if where is None else where
     if not lacking:
         return PreflightItem(REWARD_SIZES, PASS,
                              f"every size the task pays has a maximum in {animal}'s limits")
@@ -221,7 +224,7 @@ def missing_sizes(task: Task, bounds) -> PreflightItem:
     has, whose = ("has", "its") if len(lacking) == 1 else ("have", "each one's")
     return PreflightItem(
         REWARD_SIZES, FAIL,
-        f"{listed} {has} no maximum in {animal}'s limits (subjects/{animal}/bounds.py), and a "
+        f"{listed} {has} no maximum in {animal}'s limits ({where}), and a "
         f"size is never paid unbounded: a person enters {whose} starting value and maximum "
         f"before the run starts")
 

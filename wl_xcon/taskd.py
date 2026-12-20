@@ -575,6 +575,20 @@ def _counts(tally) -> _link.Counts:
     )
 
 
+def record_added_sizes(directory: Path, ceilings: dict) -> None:
+    """**A session's `config.json` gains sizes a person added** (the reward structure's §8, item
+    10; the controller's ruling F10): each of `ceilings`, a name and its `Ceiling`, written into its
+    `bounds` as `bounds_record` writes one, the file replaced whole (`record.write_whole`), so a
+    resume, which compares the animal's limits with these, takes the session. By
+    `Session._add_size` as a size is added, and by `service.Service._resume` for one whose row was
+    written and whose `config.json` was not (a process killed between the two)."""
+    config = directory / CONFIG
+    fixed = json.loads(config.read_text(encoding="utf-8"))
+    for name, ceiling in ceilings.items():
+        fixed["bounds"]["ceilings"][name] = dataclasses.asdict(ceiling)
+    write_whole(directory, CONFIG, json.dumps(fixed, indent=2, sort_keys=True))
+
+
 def bounds_record(bounds) -> dict:
     """A bounded config as `config.json` records it (P4d-2b spec §6.3), and as a resume
     compares it (XC-026 plan ruling 3): every ceiling and every minimum, in full."""
@@ -6591,7 +6605,9 @@ class Session:
         one this session pays in: mL on a chair rig, doses on a kiosk lane (which has no form yet,
         the plan's Call 7). **Then the session's `config.json` holds it too** (the controller's
         ruling F10): a resume refuses a session whose limits differ from the ones `config.json`
-        records, and the animal's limits now hold the size. Said on the changes feed."""
+        records, and the animal's limits now hold the size. A process killed between the row and
+        `config.json` is resumed all the same, `config.json` then repaired from the row
+        (`service.Service._resume`, `sizes.unrecorded`). Said on the changes feed."""
         name = command.name
         if not self.service or self.phase != "between_runs" or self.spec.lane is not None:
             self._refuse(command.KIND, command.by,
@@ -6620,13 +6636,10 @@ class Session:
                 f"starts at {added.value:g} {unit}, maximum {added.maximum:g} {unit}"
                 + (", above 10 mL, its warning accepted" if added.warned_high else ""))
         try:
-            config = self.directory / CONFIG
-            fixed = json.loads(config.read_text(encoding="utf-8"))
-            fixed["bounds"]["ceilings"][name] = dataclasses.asdict(self.spec.bounds.ceilings[name])
-            write_whole(self.directory, CONFIG, json.dumps(fixed, indent=2, sort_keys=True))
+            record_added_sizes(self.directory, {name: self.spec.bounds.ceilings[name]})
         except (OSError, ValueError, KeyError, TypeError) as unwritten:
-            said += (f"; but this session's config.json could not be rewritten ({unwritten}), so "
-                     f"a resume of it would be refused, its limits changed: end it instead")
+            said += (f"; but this session's config.json could not be rewritten ({unwritten}); a "
+                     f"resume of it still takes the size, from its row")
         self._feed("size", command.by, added.at, said)
 
     def _refuse(self, name: str, by: Actor | None, why: str) -> None:

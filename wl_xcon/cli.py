@@ -2693,7 +2693,7 @@ def main(argv: list[str] | None = None) -> int:
             # before the session's clock starts and its departure is asked about, with the
             # pre-flight item's sentence. Imported here: `preflight` imports this module.
             from wl_xcon.preflight import PASS, missing_sizes
-            asked = missing_sizes(task, session.spec.bounds)
+            asked = missing_sizes(task, session.spec.bounds, where=str(args.bounds))
             if asked.result != PASS:
                 raise SystemExit(
                     f"task refused, session not started, nothing recorded: {_printable(asked.said)}")

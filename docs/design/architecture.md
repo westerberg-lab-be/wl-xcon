@@ -1096,8 +1096,11 @@ more, the value not past the maximum, the unit the animal's other reward entries
 already in its limits, a maximum above 10 mL per reward only with its warning accepted -- before
 it writes the row (who, when, the run) and adds the size to the session's limits. The session's
 `config.json` gains it too, so a resume, which compares the animal's limits with it, still takes
-the session. `wlx run`, which has no console, refuses at start with the item's sentence, and a
-kiosk lane's run fails the item; the kiosk page's form is XC-805. Built between trials, never in a
+the session; a process killed between the row and `config.json` is resumed all the same, a row
+entered since the session's departure that `config.json` lacks taken as the size added
+(`sizes.unrecorded`) and `config.json` repaired once resumed, while a size `config.json` lacks from
+before the departure is still a change and refused. `wlx run`, which has no console, refuses at
+start with the item's sentence, naming its `--bounds` file, and a kiosk lane's run fails the item; the kiosk page's form is XC-805. Built between trials, never in a
 frame. **Since its
 Task 6, each trial's table is built at its boundary** (`taskd.Session._size_table`): after what was
 staged applies and its condition is drawn, before anything of it is strobed, from the rule's pick at
