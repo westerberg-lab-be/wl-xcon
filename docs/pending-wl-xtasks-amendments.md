@@ -217,10 +217,13 @@ new. wl-xcon asks for the design's four names; wl-xtasks is asked to say otherwi
 ## What wl-xcon does meanwhile
 
 - **It writes no number.** A task declaring tokens (`task.Tokens`) and the `Token` and `Exchange` actions load and
-  check since the plan's Task 14, and a `Token` reaches the loop's effects on its frame; nothing strobes a token
-  code yet.
-- **The strobe is the plan's Task 18**, which looks the four codes up by name in the session's allocation and
-  refuses at load a task using tokens while any of them is unallocated, naming wl-xtasks.
+  check since the plan's Task 14, and a `Token` reaches the loop's effects on its frame.
+- **Since the plan's Task 18 (2026-12-20) it strobes them by name**: it looks the four codes up in the session's
+  allocation (`codes.TOKEN_EVENTS`, listed in `codes.UNNUMBERED` with this section) and refuses at load a task
+  declaring tokens while any of them is unallocated, naming wl-xtasks and this section (`check`'s
+  `unallocated-token-code`). `tasks/allocation.py` numbers none, so **no token task loads until this ask is
+  answered**; the reference tasks declare no tokens and load as before. Its tests run token tasks against stand-in
+  numbers 4210-4213 (`tests/_token_codes.py`), never a proposal for the real ones.
 
 ## Not asked
 

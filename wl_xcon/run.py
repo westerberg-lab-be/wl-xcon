@@ -19,6 +19,7 @@ from typing import Callable, Mapping, NamedTuple, NoReturn, Protocol
 from wl_xcon import eyecodes as _eyecodes
 from wl_xcon.codes import FIXATION_ACQUIRED, FIXATION_END
 from wl_xcon.eyecodes import SETTLE_S
+from wl_xcon.tokens import TOKEN_ROW
 from wl_xcon.task import (
     FIXATION_SETTLE,
     Action,
@@ -516,7 +517,7 @@ def _drawn(placed: "list[Placed]", shown: "list[Shown]", last: int) -> "tuple[Pl
 
 def _emit(actions: "list[Action]", effects: "Effects",
           placed_words: "tuple[tuple[object, tuple[int, ...]], ...]" = (), frame: int = 1,
-          counts: "tuple[tuple[Token, int], ...]" = ()) -> None:
+          counts: "tuple[tuple[Token, int], ...]" = (), shown: "TokenShow | None" = None) -> None:
     """Execute the actions that leave the machine, **on this frame, not the next**.
 
     The one-frame rule `_apply` follows is a fact about a display: what the loop
@@ -545,6 +546,12 @@ def _emit(actions: "list[Action]", effects: "Effects",
     `Exchange` is refused here**: it is paid in a trial only by the Rust trial engine (the plan's
     call 5), and a task declaring the cash-out that carries it is refused at load on this loop, so
     one reaching it is a fault, never a cash-out quietly dropped.
+
+    **And its code, on the same frame** (the token design's §10; the reward structure plan's Task
+    18): given the trial's tokens on the screen (`shown`), `TOKEN_GAINED` where the bank's balance
+    rose and `TOKEN_LOST` where it fell, after the bank took the count -- one code for each `gain`
+    or `loss` row, none for a change the maximum or the task's debt rule refused whole. Two integers
+    compared; nothing built.
     """
     index = 0
     while index < len(actions):
@@ -558,7 +565,16 @@ def _emit(actions: "list[Action]", effects: "Effects",
             counted = 0
             while counts[counted][0] is not action:
                 counted += 1
-            effects.token(counts[counted][1], frame, name=action.name)
+            if shown is None:
+                effects.token(counts[counted][1], frame, name=action.name)
+            else:
+                before = shown.bank.balance
+                effects.token(counts[counted][1], frame, name=action.name)
+                after = shown.bank.balance
+                if after > before:
+                    effects.mark(shown.gained)
+                elif after < before:
+                    effects.mark(shown.lost)
         elif isinstance(action, Exchange):
             raise RuntimeError(_EXCHANGE_REFUSED)
         placed = 0
@@ -571,6 +587,22 @@ def _emit(actions: "list[Action]", effects: "Effects",
                     word += 1
                 break
             placed += 1
+
+
+@dataclass(frozen=True, slots=True)
+class TokenShow:
+    """**The run's tokens in a trial** (the token design's §8 and §10; the reward structure plan's
+    Task 18), built between trials by the session: `rows`, one stimulus for each count from 0 to the
+    most the bank can hold this trial (`tokens.row`), the frame drawing the one at `max(balance, 0)`
+    (the plan's Call 8); `bank`, the run's bank, whose `balance` a frame reads; and `gained` and
+    `lost`, the codes the allocation gives `TOKEN_GAINED` and `TOKEN_LOST`, strobed as a `Token`
+    changes the balance (`_emit`). The count is never a task's setting or a stimulus's value: the
+    screen and the record read one bank."""
+
+    rows: "tuple[Stimulus, ...]"
+    bank: object
+    gained: int
+    lost: int
 
 
 #: **What `payments` names an exchange by** (the reward structure plan's Task 14; the controller's
@@ -685,6 +717,7 @@ def run_trial(
     effects: "Effects | None" = None,
     each_frame: "Callable[[int], None] | None" = None,
     fixation_codes: bool = False,
+    tokens: "TokenShow | None" = None,
 ) -> Result:
     """Run one trial to its outcome.
 
@@ -713,10 +746,15 @@ def run_trial(
     that hold completes. **`taskd` asks for them in every session of one animal**, so every task it
     runs strobes them with no line of its own; never in a kiosk lane, whose animal no eye tracker
     reads, and a census, which strobes nothing, does not.
+
+    **`tokens` is the run's row of tokens on the screen** (`TokenShow`; the token design's §8, the
+    reward structure plan's Task 18): each frame draws the stimulus its bank's balance picks, and
+    each `Token` strobes its code as the bank takes it (`_emit`). `None`, a trial of a task with no
+    tokens, or a bare trial, draws no row and strobes no token code.
     """
     if max_frames is None:
         max_frames = longest_trial_frames(frame_period)
-    loop = _Loop(trial, world, frame_period, values, effects, each_frame, fixation_codes)
+    loop = _Loop(trial, world, frame_period, values, effects, each_frame, fixation_codes, tokens)
     # Frames counted, not iterated: this runs every frame of the trial, so its own code builds
     # nothing either (XC-414), and anything a frame builds is `_Loop.frame`'s, where it is measured.
     frame = 1
@@ -752,6 +790,7 @@ class _Loop:
         effects: "Effects | None",
         each_frame: "Callable[[int], None] | None",
         fixation_codes: bool = False,
+        tokens: "TokenShow | None" = None,
     ) -> None:
         self.world = world
         self.frame_period = frame_period
@@ -894,6 +933,16 @@ class _Loop:
         # **Each token's count this trial** (`_token_counts`), read once here at the trial's values,
         # so a frame finds it by identity and a change takes effect at the next trial.
         self.token_counts = _token_counts(trial, bound)
+        # **The row of tokens** (`TokenShow`): on the display from frame 1, under its own name,
+        # first, so a task's stimuli are drawn over it where they meet; each frame puts up the one
+        # stimulus of those built for it that its bank's balance picks (`frame`).
+        self.tokens = tokens
+        self.token_rows: "tuple | None" = None
+        self.token_bank = None
+        if tokens is not None:
+            self.token_rows, self.token_bank = tokens.rows, tokens.bank
+            balance = tokens.bank.balance
+            self.visible[TOKEN_ROW] = tokens.rows[balance if balance > 0 else 0]
         # The display. The start state's entry actions run before the loop, so what
         # they put up is visible on frame 1 -- the same one-frame rule every other
         # entry action follows, counted from a notional frame 0. And frame 1 is the
@@ -901,7 +950,7 @@ class _Loop:
         world.began(self.current.name, 1)
         _apply(self.current.enter, self.visible, self.shown, self.open_at, self.changed,
                self.placed, 1)
-        _emit(self.current.enter, self.effects, self.fix_words, 1, self.token_counts)
+        _emit(self.current.enter, self.effects, self.fix_words, 1, self.token_counts, tokens)
 
         # Two independent graces, in frames. `None` is enforcement switched off.
         def _grace(value) -> "int | None":
@@ -932,6 +981,14 @@ class _Loop:
                 return True
         world = self.world
         visible = self.visible
+        # **The row of tokens shows the bank's count** (Call 8): the stimulus built for its balance,
+        # 0 at or below zero, put up under its name before the display is told, so a token taken on
+        # an edge of the frame before shows from this one, as anything an edge puts up does. A key
+        # the dict holds, given an object built between trials: nothing built.
+        token_rows = self.token_rows
+        if token_rows is not None:
+            count = self.token_bank.balance
+            visible[TOKEN_ROW] = token_rows[count if count > 0 else 0]
         # **A display that failed ends the trial here, as `FAULT`** (build E's plan, Call 5): no
         # exception leaves `run_trial` for it, and no guard of this frame is judged. A `try` costs
         # a frame nothing until it raises.
@@ -1171,7 +1228,7 @@ class _Loop:
         if isinstance(edge.to, Outcome):
             _apply(do, self.visible, self.shown, self.open_at, self.changed, self.placed,
                    frame + 1)
-            _emit(do, self.effects, self.fix_words, frame, self.token_counts)
+            _emit(do, self.effects, self.fix_words, frame, self.token_counts, self.tokens)
             self.ended_as = edge.to
             return True
         self.current = current = self.by_name[edge.to]
@@ -1191,10 +1248,10 @@ class _Loop:
         # state) left nothing that reads it, and the narrower reading that would have is not taken.
         self.world.began(current.name, frame + 1)
         _apply(do, self.visible, self.shown, self.open_at, self.changed, self.placed, frame + 1)
-        _emit(do, self.effects, self.fix_words, frame, self.token_counts)
+        _emit(do, self.effects, self.fix_words, frame, self.token_counts, self.tokens)
         _apply(current.enter, self.visible, self.shown, self.open_at, self.changed, self.placed,
                frame + 1)
-        _emit(current.enter, self.effects, self.fix_words, frame, self.token_counts)
+        _emit(current.enter, self.effects, self.fix_words, frame, self.token_counts, self.tokens)
         # **Entering a state clears every hold.** A hold declared in a state
         # means held continuously *since that state began*. Carrying the window's
         # own entry frame across a transition let a later state's hold be

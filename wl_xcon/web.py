@@ -1390,7 +1390,17 @@ def _token_controls(frame: Telemetry, view: View) -> str:
     pay = (f'<button type="button" class="btn small" data-cmd="pay_out"{off}>pay out held tokens'
            f'</button>')
     if tokens.balance is not None:
-        pieces = [f'<span class="nm">tokens {tokens.balance}</span>', give]
+        # **The balance signed, the trials since its last exchange, and the debt warning** (the
+        # plan's Task 18 and Call 8: the screen draws none below zero, the console shows the debt):
+        # each its own piece, so the row wraps between them and never cuts one.
+        pieces = [f'<span class="nm">tokens {tokens.balance}</span>']
+        if tokens.since_exchange is not None:
+            many = "trial" if tokens.since_exchange == 1 else "trials"
+            pieces.append(f'<span class="nm">{tokens.since_exchange} {many} since exchange</span>')
+        if tokens.debt_trials is not None:
+            pieces.append(f'<span class="pill warn token-debt" role="status">in debt '
+                          f'{tokens.debt_trials} trials</span>')
+        pieces.append(give)
         if tokens.balance > 0:
             pieces.append(pay)
     else:

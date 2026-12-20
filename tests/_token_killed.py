@@ -2,8 +2,9 @@
 its Review Focus 4), for `test_token_exchange.py`: run as a program, it opens a session on the
 simulators over the folders `test_token_exchange._token_task` made under `ROOT`, plays right trials,
 exchanging up to four tokens every third completed trial, and kills itself outright (SIGKILL) at
-the step of trial 3's exchange it is told, so what the next process finds on the disk is what a
-killed one left. Never collected.
+the step of trial 3's exchange it is told -- or, `between runs`, once a person's stop has ended the
+run with its tokens held (XC-823) -- so what the next process finds on the disk is what a killed one
+left. Never collected.
 
     python _token_killed.py ROOT STAGE WALL
 
@@ -27,7 +28,8 @@ from wl_xcon import hostclock, tokens, welfare
 
 #: Where a kill can fall, in the order trial 3 passes them (`test_token_exchange.STEPS`), and in
 #: its frames, as its `Token` fires.
-STAGES = ("before the row", "after the row", "after the dose", "after the line", "in the trial")
+STAGES = ("before the row", "after the row", "after the dose", "after the line", "in the trial",
+          "between runs")
 #: The trial whose exchange the kill falls in, and what the exchange pays.
 TRIAL, EXCHANGE_ML = 3, 0.40
 
@@ -89,7 +91,9 @@ def main(root: Path, stage: str, wall: str) -> None:
     import _sessions
 
     _sessions.WALL = float(wall)
-    from test_start_block import JAKE, UNKNOWN, _open, _service, _start, _step, _trial
+    from test_start_block import JAKE, UNKNOWN, _open, _start, _step, _trial
+
+    from _token_codes import service as _service
 
     from wl_xcon.link import Stop
 
@@ -116,6 +120,10 @@ def main(root: Path, stage: str, wall: str) -> None:
 
     session.world = built
     _step(service, _start(acknowledged=(*UNKNOWN,)))
+    if stage == "between runs":
+        # **Between runs** (XC-823; the plan's Task 18): the run a person stopped has ended, its
+        # tokens held for a pay-out, and the process dies before anyone pays them out.
+        die()
     raise SystemExit("the run ended and nothing killed it")
 
 

@@ -946,6 +946,11 @@ entry has its three lines, that every link names a file that exists, and that ev
 - **Where:** [the token economy design §5 and §6](../superpowers/specs/2026-12-19-token-economy-design.md#5-the-bank); [S8 §5.3](../superpowers/specs/2026-08-31-S8-session-management-design.md#53-tokens); `exchange.pay_out`, `tokens.Bank.hold`, `taskd.Session._pay_out`.
 - **Basis:** PI decision.
 
+### REW-35 — The row of tokens: one built stimulus per count, the first token at the declared place and the rest rightward; a token task refused while its four codes are unallocated
+- **Decided:** 2026-12-20, built in the reward structure plan's Task 18. The screen shows `max(balance, 0)` tokens, the console the balance signed (the plan's Call 8). The row runs rightward from its first token, each a spacing of true visual angle from the last, so a gained token adds one at the right and none moves; its shape, size, spacing and place are console settings (the controller's ruling F18; the PI's rule of 2026-11-07 that every number is one), each place computed where it is drawn (the PI, 2026-10-19). The four token codes are looked up by name, and a task declaring tokens is refused at load while the allocation lacks any (ADR-0007: wl-xcon numbers nothing).
+- **Where:** [the token economy design §8 and §10](../superpowers/specs/2026-12-19-token-economy-design.md#8-how-the-count-is-shown); `tokens.row`, `tokens.TokenRow`, `run.TokenShow`, `check._token_code_faults`.
+- **Basis:** Engineering default (the row's direction and the refusal); the look as settings, a PI rule.
+
 ## Welfare limits
 
 ### WEL-01 — The one welfare duration limit is out of the home cage to back in it, 8 hours; chair (head-fixation) time is recorded and bounds nothing; no session-length or trial maximum

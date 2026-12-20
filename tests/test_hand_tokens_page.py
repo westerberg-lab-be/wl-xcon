@@ -137,8 +137,9 @@ def _frames():
 
     refused = (Refused("pay_out", JAKE, LONG_WHY),)
     return {
-        "running": frame(tokens=link.TokenState(balance=-12, held=0, waiting=0), refusals=refused),
-        "paying": frame(tokens=link.TokenState(balance=9, held=0, waiting=0)),
+        "running": frame(tokens=link.TokenState(balance=-12, held=0, waiting=0, since_exchange=1,
+                                                debt_trials=26), refusals=refused),
+        "paying": frame(tokens=link.TokenState(balance=9, held=0, waiting=0, since_exchange=137)),
         "paused": frame(paused_at=1_700_000_030.0,
                         tokens=link.TokenState(balance=10, held=0, waiting=0),
                         hand_sizes=(link.HandSize("jackpot", 0.35, False),)),
@@ -151,8 +152,9 @@ def _frames():
 
 #: What the bar says of tokens in each, in order.
 SAID = {
-    "running": ["tokens -12", "give 1", "take 1", "last refused:"],
-    "paying": ["tokens 9", "give 1", "take 1", "pay out held tokens"],
+    "running": ["tokens -12", "1 trial since exchange", "IN DEBT 26 TRIALS", "give 1", "take 1",
+                "last refused:"],
+    "paying": ["tokens 9", "137 trials since exchange", "give 1", "take 1", "pay out held tokens"],
     "paused": ["tokens 10", "give 1", "take 1", "pay out held tokens"],
     "between runs": ["tokens held 14", "pay out held tokens", "next run -3", "give 1", "take 1",
                      "last refused:"],

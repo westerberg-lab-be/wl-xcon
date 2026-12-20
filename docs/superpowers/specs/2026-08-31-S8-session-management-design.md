@@ -919,6 +919,14 @@ and past the size's maximum (`bounds.check_amount`'s own sentence); `exchange.py
 files when it is listed whole (the plan's Task 20). The
 tokens not paid out are lost when the next run starts or the session ends.
 
+*Since 2026-12-20 (the plan's Task 18): tokens held survive a restart between runs* (XC-823). A run's
+end row records, beside the tokens held, the exchange entry the last trial's size table gave each
+balance up to that count, so a session resumed after its process stopped between runs holds them again,
+less any pay-out after the run: a person's *pay out held tokens* pays through the recorded entry, checked
+again against the animal's limits and charged by `Welfare.deliver` as every exchange, and tokens not paid
+out are lost, recorded, when the next run starts or the session closes. Before this a restart dropped
+them without a record. A token task is refused at load until wl-xtasks allocates the four token codes.
+
 ---
 
 ## 6. Restart and resume

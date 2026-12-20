@@ -1282,7 +1282,7 @@ where the task allows no debt taking the balance to zero with the rest `refused`
 count taken, the count asked, the balance after) and a feed line. Between runs of a `wlx taskd`
 session it waits for the next run, applied as that run's bank starts, and dropped, said, if that
 run's task declares no tokens or the session ends first; a run of a task declaring none refuses it.
-A hand token moves no fluid and strobes no code (the event code is Task 18's). **The pay-out**
+A hand token moves no fluid; since Task 18 it strobes `HAND_TOKEN` with its row. **The pay-out**
 (`link.PayOut`, `kind` `pay_out`; *pay out held tokens*, offered while the run's balance or the tokens
 a run held are above zero, while the session is open) exchanges the whole balance through the last
 trial's size table, `exchange.pay_out`, which checks the balance, its entry and the animal's limits
@@ -1292,6 +1292,32 @@ as every exchange; its `controls.jsonl` row is kind `payout` (by, spent, kept, m
 refusal is a `payout_refused` row with the limits' sentence. A run ended early pays nothing by itself:
 the pay-out is the person's click. The frame carries `Telemetry.tokens` (`link.TokenState`: the run's
 balance, the tokens held and those waiting), from which the console draws the controls.
+
+**Since its Task 18, the screen draws the bank's count, and the four token codes are strobed** (the
+token design's §8 and §10; the plan's Call 8). At each trial's boundary the session builds one stimulus
+for each count from 0 to the most the bank can hold (`tokens.row`, a `tokens.TokenRow` of discs or
+squares), at the look in force: the task's `TokenLook`, whose shape, size, spacing and place are five
+console settings of every task declaring tokens (`tokens:look:shape`, `size_deg`, `spacing_deg`,
+`eccentricity`, `direction`; ruling F18), the color the declaration's. Each frame the loop puts up, under
+the name `tokens:row`, the one stimulus its bank's balance picks, `max(balance, 0)` by index
+(`run.TokenShow`, `run._Loop.frame`), so a frame builds nothing for it and a change an edge takes shows
+from the next frame; the console shows the balance signed. The first token sits at the row's place and
+the rest run rightward, each `spacing_deg` of true visual angle from the last (`geometry.on_circle_deg`),
+each drawn as an item at its own place (`screen`), never from a mean pixels-per-degree. `TOKEN_GAINED`
+and `TOKEN_LOST` are strobed on the frame the bank takes a `Token`'s change (`run._emit`, one code a
+`gain` or `loss` row, none for a change refused whole) and, for an outcome's rule, after the outcome
+marker and before `TRIAL_END`; `TOKEN_EXCHANGED` with each `exchange` and `payout` row, and `HAND_TOKEN`
+with each hand-token row, each row carrying its code (`event_code`). The codes are looked up by name,
+and **a task declaring tokens is refused at load while the allocation lacks any of the four**
+(`check`'s `unallocated-token-code`, naming wl-xtasks; ADR-0007): no allocation gives them yet, so no
+token task runs on a rig until wl-xtasks numbers them. The run's start row records the declaration
+(`tokens`, every field). The console's bar adds the trials since the last exchange and, while the debt
+warning stands, the trials in debt (`link.TokenState`'s `since_exchange` and `debt_trials`). **Tokens held
+when the process stops between runs are held again** (XC-823): the run's end row records, beside
+`tokens_held`, the last trial's exchange entry for each balance up to it (`held_exchange`), and a resume
+holds the count again, less any pay-out since (`resume.held_after`), so a person can still pay it out
+through those entries, checked against the animal's limits and charged as every exchange, or it is lost,
+a `tokens_lost` row, when the next run starts or the session closes.
 
 **A state whose wait is zero lasts no frame, since the pop-out revision (2026-11-19; TSK-78).** The
 loop takes one edge a frame, its actions drawn on the next, and a state's waits count from the

@@ -2191,10 +2191,19 @@ on no line. **Since the token build's Task 17** (a person's tokens and pay-out; 
 - **The end row** of a token run in a `wlx taskd` session gains **`tokens_held`**: the tokens kept for a pay-out as the
   run ended; its `lost_at_end` is then 0, the loss being the later `tokens_lost` row's.
 
+**Since the token build's Task 18** (2026-12-20): the start row's **`tokens`** is written, the declaration in
+`declarations.canonical`'s shape (`{"class": "Tokens", "fields": {...}}`, every field); the end row of a run holding
+tokens gains **`held_exchange`**, a list of the last trial's exchange entry for each balance from 1 to `tokens_held`
+(`balance` and the entry's fields), which a resume reads to hold them again (XC-823); and each `exchange`, `payout`
+and `tokens` row carries **`event_code`**, the code strobed with it.
+
 **Event codes are unchanged.** A size cannot ride a strobe (the codec is yours, frozen). Every dose is still a pulse
 on the reward line, which the sync box counts, so doses times the calibration's volume of one dose is commanded mL,
 whatever the sizes. The four token codes (`TOKEN_GAINED`, `TOKEN_LOST`, `TOKEN_EXCHANGED`, `HAND_TOKEN`) are
-wl-xtasks' to allocate, in 4096-32767; they will be named here once allocated.
+wl-xtasks' to allocate, in 4096-32767; they will be named here once allocated. Since the build's Task 18 they are
+strobed: a gain or loss on the frame the bank takes it (an outcome's after the outcome marker and before
+`TRIAL_END`), an exchange and a hand token with their rows. One code for each `gain` or `loss` change on the line, so
+the n-th strobe of each times the n-th such change.
 
 ## The ask
 

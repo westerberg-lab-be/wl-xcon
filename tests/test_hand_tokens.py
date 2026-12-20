@@ -43,6 +43,7 @@ from test_start_block import (
     JAKE, UNKNOWN, _jsonl, _open, _plays, _service, _start, _step, _xcon,
 )
 from test_token_bank import _token_task as _bank_task
+from _token_codes import service as _service  # noqa: F811 -- a token task needs its four codes
 from wl_xcon import actor as actors
 from wl_xcon import link, serve
 from wl_xcon.link import EndSession, ResumeSession

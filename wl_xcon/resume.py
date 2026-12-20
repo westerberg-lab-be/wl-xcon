@@ -101,6 +101,44 @@ HAND_TOKENS_ROW = "tokens"
 #: exchange no line holds, so a resume counts every one's mL as given, and one naming a trial after
 #: the last line starts a run that goes on from what it kept.
 PAYOUT_ROW = "payout"
+#: **Tokens held and lost unpaid** (`taskd.Session._lose_held`; the PI, 2026-12-20): the held run's
+#: tokens, lost as the next run started or the session closed.
+TOKENS_LOST_ROW = "tokens_lost"
+#: **The key a run that ended holding tokens writes what their pay-out would pay under** (XC-823; the
+#: reward structure plan's Task 18), on its `runs.jsonl` end row: each balance up to the one held
+#: with the last trial's exchange entry for it, every field.
+HELD_EXCHANGE = "held_exchange"
+
+
+@dataclass(frozen=True)
+class HeldAfter:
+    """**Tokens a run held for a pay-out, still held when its process stopped** (XC-823): the run,
+    the count, and each exchange entry its end row recorded, by balance, as written."""
+
+    run: int
+    balance: int
+    exchange: tuple
+
+
+def held_after(run: "LastRun | None") -> "HeldAfter | None":
+    """**What a session stopped between runs still held for a pay-out** (XC-823; the reward
+    structure plan's Task 18): its last run's end row's `tokens_held`, less what a pay-out after the
+    run kept (`payout` rows naming no trial, each leaving `kept`), and nothing once a `tokens_lost`
+    row says they were lost; `None` where nothing is held. Read, never judged: `taskd.Session.resume`
+    holds them again, as the run's end left them."""
+    if run is None or run.end is None:
+        return None
+    balance = run.end.get("tokens_held") or 0
+    if not isinstance(balance, int) or isinstance(balance, bool) or balance <= 0:
+        return None
+    for row in run.controls:
+        if row.get("kind") == PAYOUT_ROW and row.get("trial_number") is None:
+            balance = int(row["kept"])
+        elif row.get("kind") == TOKENS_LOST_ROW:
+            balance = 0
+    if balance <= 0:
+        return None
+    return HeldAfter(run.run, balance, tuple(run.end.get(HELD_EXCHANGE) or ()))
 
 
 @dataclass(frozen=True)

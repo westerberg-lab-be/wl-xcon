@@ -29,6 +29,7 @@ from wl_xcon.task import (
     BETWEEN_GRAY, BETWEEN_OWN, BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY, Annulus, Array, Bar, Blank,
     Cross, Disc, Gabor, Grating, P, Polygon, Scaled, Square, _value, position_of, size_at,
 )
+from wl_xcon.tokens import TokenRow
 
 SCHEMA = 1
 _BLACK = (0.0, 0.0, 0.0)
@@ -437,6 +438,21 @@ def _items(stimulus, order, lights, geometry, onset) -> list[Item]:
             drawn.append(_item(stimulus, f"{stimulus.name}.{i}", (order, i), own, object_at(i),
                                lights, geometry, onset))
         return drawn
+    if isinstance(looks, TokenRow):
+        # **The row of tokens** (`tokens.TokenRow`; the reward structure plan's Task 18): each token
+        # an item at its own place along the row from the position it is drawn from, its size bound
+        # there, as an array's objects are; a row of none draws nothing.
+        rows: dict = {}
+
+        def token_at(i):
+            def place(center):
+                if center not in rows:
+                    rows[center] = looks.positions(center)
+                return rows[center][i]
+            return place
+
+        return [_item(stimulus, f"{stimulus.name}.{i}", (order, i), looks.looks, token_at(i),
+                      lights, geometry, onset) for i in range(looks.n)]
     return [_item(stimulus, stimulus.name, (order, 0), looks, lambda center: center, lights,
                   geometry, onset)]
 

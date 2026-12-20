@@ -365,7 +365,9 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: **And since its Task 17** (2026-12-20; the token design's §9, item T4, and the PI's ruling of
 #: 2026-12-20 on paying out): `Telemetry.tokens` (a `TokenState`: the run's balance, the tokens
 #: held after it and the hand tokens waiting for the next), and on the wire a `HandTokens` and a
-#: `PayOut` (commands).
+#: `PayOut` (commands). **And since its Task 18** (2026-12-20; the token design's §8 and item
+#: T7): a `TokenState`'s `since_exchange` and `debt_trials`, the trials since the run's last
+#: exchange and the debt warning while it stands, beside the balance.
 #: **The next number free at merge** (the plan's ledger, F39): `calibration-block`,
 #: `paradigms` and `session-manifest` each take 30 on their branches, so whichever merges later
 #: renumbers; the plan's later tasks add their commands and fields under this number. A reader
@@ -893,11 +895,18 @@ class TokenState:
     the hand tokens a person gave between runs, net, which the next run takes as it starts. The page
     offers *give* and *take* beside it while a run of a task declaring tokens is open or between runs
     after one, and the pay-out while the balance or the held tokens are above zero. Shown, never
-    acted on: what a press does is the rig's at the press."""
+    acted on: what a press does is the rig's at the press.
+
+    **And, during a run** (the plan's Task 18): `since_exchange`, the trials since its last exchange
+    (`tokens.Bank.since_exchange`), and `debt_trials`, the trials in a row its balance has ended at
+    or below zero once the debt warning stands (`tokens.Bank.debt_trials`, item T7), else `None`;
+    both `None` outside a run."""
 
     balance: int | None
     held: int
     waiting: int
+    since_exchange: int | None = None
+    debt_trials: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -3038,7 +3047,9 @@ def _telemetry_out(telemetry: Telemetry) -> dict:
         # The run's tokens (schema 30; the reward structure's Task 17).
         "tokens": (None if telemetry.tokens is None
                    else {"balance": telemetry.tokens.balance, "held": telemetry.tokens.held,
-                         "waiting": telemetry.tokens.waiting}),
+                         "waiting": telemetry.tokens.waiting,
+                         "since_exchange": telemetry.tokens.since_exchange,
+                         "debt_trials": telemetry.tokens.debt_trials}),
     }
 
 
@@ -3657,14 +3668,21 @@ def _signed(value: object) -> int:
 
 def _tokens_in(value: object) -> "TokenState | None":
     """**The run's tokens, off the wire** (`Telemetry.tokens`; schema 30): `None`, or a map of
-    `balance` (a whole number of either sign, or `None`), `held` (from 0) and `waiting` (either
-    sign), else a malformed frame (`TypeError`)."""
+    `balance` (a whole number of either sign, or `None`), `held` (from 0), `waiting` (either
+    sign), `since_exchange` and `debt_trials` (each from 0, or `None`), else a malformed frame
+    (`TypeError`)."""
     if value is None:
         return None
-    if not isinstance(value, dict) or set(value) != {"balance", "held", "waiting"}:
-        raise TypeError(f"a run's tokens are its balance, held and waiting, not {value!r}")
+    if not isinstance(value, dict) or set(value) != {"balance", "held", "waiting",
+                                                     "since_exchange", "debt_trials"}:
+        raise TypeError(f"a run's tokens are its balance, held, waiting, trials since an exchange "
+                        f"and debt, not {value!r}")
     return TokenState(balance=None if value["balance"] is None else _signed(value["balance"]),
-                      held=_whole(value["held"]), waiting=_signed(value["waiting"]))
+                      held=_whole(value["held"]), waiting=_signed(value["waiting"]),
+                      since_exchange=(None if value["since_exchange"] is None
+                                      else _whole(value["since_exchange"])),
+                      debt_trials=(None if value["debt_trials"] is None
+                                   else _whole(value["debt_trials"])))
 
 
 _SIZE_ROW = ("name", "ml", "maximum", "unit", "capped", "uncapped_ml", "doses", "base",

@@ -71,8 +71,10 @@ def _task(*params: Param, **meanings: Meaning) -> Task:
 #: **Every task's own settings, resolved** (the screen between trials, `task.between_settings`;
 #: DISP-35): on every task, after its own, each its `EVERY_TASKS_MEANINGS` meaning. These tasks
 #: fixate nowhere, so not the settle before FIXATION_ACQUIRED (`task.fixation_settle_setting`), and
-#: declare no tokens, so not the two token settings (`task.token_settings`).
-TOKEN_SETTINGS = {vocabulary.TOKENS_MAX_BALANCE, vocabulary.TOKENS_DEBT_WARN_TRIALS}
+#: declare no tokens, so not the token settings (`task.token_settings`): its two numbers and, since
+#: the plan's Task 18 (ruling F18), the five of the row's look (`task.TOKENS_LOOK`).
+TOKEN_SETTINGS = {vocabulary.TOKENS_MAX_BALANCE, vocabulary.TOKENS_DEBT_WARN_TRIALS,
+                  *vocabulary.TOKENS_LOOK}
 #: A token declaration whose two numbers the settings start at: seven at most, warned after nine.
 _TOKENS = vocabulary.Tokens(
     gain={"correct": 1}, loss={}, max_balance=7, debt=False, triggers=(vocabulary.EveryN(5),),
@@ -119,7 +121,11 @@ def test_every_tasks_own_settings_have_their_meaning_and_are_no_part_of_its_cont
         assert found[name] == (EVERY_TASKS_MEANINGS[name], EVERY_TASK)
     params = {param.name: param for param in tokened.params}
     assert (params["tokens:max_balance"].start, params["tokens:debt_warn_trials"].start) == (7, 9)
-    assert all(params[name].whole and params[name].low == 1 for name in TOKEN_SETTINGS)
+    assert all(params[name].whole and params[name].low == 1
+               for name in ("tokens:max_balance", "tokens:debt_warn_trials"))
+    # And the row's look, each starting at the declaration's (Polar(10, 270), a disc 0.8 deg wide
+    # 1.2 deg apart).
+    assert [params[name].start for name in vocabulary.TOKENS_LOOK] == ["disc", 0.8, 1.2, 10.0, 270.0]
     assert content(tokened)["meanings"] == content(loaded)["meanings"]
 
 

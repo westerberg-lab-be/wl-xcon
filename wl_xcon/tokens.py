@@ -37,10 +37,15 @@ never per frame, as a reward's paid entry is (the controller's ruling F33).
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from wl_xcon.actor import Actor, to_map_or_none
-from wl_xcon.task import TOKENS_DEBT_WARN_TRIALS, TOKENS_MAX_BALANCE, Tokens
+from wl_xcon.geometry import on_circle_deg
+from wl_xcon.task import (
+    TOKENS_DEBT_WARN_TRIALS, TOKENS_LOOK_DIRECTION, TOKENS_LOOK_ECCENTRICITY, TOKENS_LOOK_SHAPE,
+    TOKENS_LOOK_SIZE, TOKENS_LOOK_SPACING, TOKENS_MAX_BALANCE, Appearance, Disc, Polar, Square,
+    Stimulus, TokenLook, Tokens,
+)
 
 #: **The kinds of row** (the token design's §5).
 GAIN = "gain"
@@ -132,6 +137,12 @@ class Bank:
         #: **Held for a pay-out** (`hold`): the run has ended, and its tokens wait for a person's
         #: click, which spends them (`spend`), or are lost (`end_run`).
         self.held = False
+        #: **Trials since the last exchange** (the console's; the plan's Task 18): counted as each
+        #: trial's line is written (`end_trial`), 0 after a trial whose boundary exchanged
+        #: (`spend`), from the run's start -- or, for a run that goes on after its process stopped,
+        #: from its restart.
+        self.since_exchange = 0
+        self._exchanged = False
         self.settle(settings)
 
     def settle(self, settings: Mapping[str, object]) -> None:
@@ -154,6 +165,7 @@ class Bank:
         self.settle(settings)
         self.start = self.balance
         self._from = len(self.rows)
+        self._exchanged = False
         return self.start
 
     def change(self, count: int, frame: int | None, reason: str, by: Actor | None = None) -> int:
@@ -198,6 +210,8 @@ class Bank:
         row = Row(EXCHANGE, -spent, reason, frame, None, spent=spent, kept=self.balance - spent)
         self.rows.append(row)
         self.balance -= spent
+        self._exchanged = True
+        self.since_exchange = 0
         return row
 
     def restore(self, balance: int) -> None:
@@ -234,7 +248,9 @@ class Bank:
     def end_trial(self) -> bool:
         """**Count the trial toward a debt spell**, once its line is written: one more in a row at or
         below zero, or the spell over. True on the trial a spell reaches the debt warning's trials
-        (`debt_warn_trials`, in force), once a spell (item T7)."""
+        (`debt_warn_trials`, in force), once a spell (item T7). **And one more trial since the last
+        exchange** (`since_exchange`), or none where this trial's boundary exchanged."""
+        self.since_exchange = 0 if self._exchanged else self.since_exchange + 1
         if self.balance > 0:
             self.at_or_below, self._warned = 0, False
             return False
@@ -243,6 +259,13 @@ class Bank:
             return False
         self._warned = True
         return True
+
+    @property
+    def debt_trials(self) -> int | None:
+        """**The debt warning, while it stands** (item T7; the console's, the plan's Task 18): the
+        trials in a row the balance has ended at or below zero, once the spell has been warned
+        (`end_trial`); `None` otherwise."""
+        return self.at_or_below if self._warned else None
 
     def debt_warning(self, animal: str) -> str:
         """The debt warning's sentence for `animal`, at the trials in force."""
@@ -272,3 +295,104 @@ class Bank:
         self.rows.append(row)
         self.balance = 0
         return row
+
+
+class HeldAfterRestart:
+    """**Tokens a run held for a pay-out, restored after the process stopped between runs** (XC-823;
+    the reward structure plan's Task 18; `resume.held_after`): the count its end row held, less any
+    pay-out since, waiting as a held `Bank`'s do for a person's *pay out held tokens*
+    (`exchange.pay_out`, through the exchange entries the end row recorded) or to be lost, a
+    `tokens_lost` row, when the next run starts or the session closes (`taskd.Session._lose_held`).
+    So earned tokens are never dropped unrecorded. What a held `Bank` gives those two: its
+    `balance`, `held`, `spend` and `end_run`; it takes no other change."""
+
+    def __init__(self, balance: int) -> None:
+        if isinstance(balance, bool) or not isinstance(balance, int) or balance < 1:
+            raise ValueError(f"tokens held are a whole number from 1, not {balance!r}")
+        self.balance = balance
+        self.held = True
+        self.rows: list[Row] = []
+        self._ended = False
+
+    def spend(self, spent: int, frame: int | None, reason: str) -> Row:
+        """A pay-out's row, as `Bank.spend` writes one."""
+        if self._ended:
+            raise RuntimeError("these held tokens have already ended")
+        if isinstance(spent, bool) or not isinstance(spent, int) or not 1 <= spent <= self.balance:
+            raise ValueError(f"an exchange spends a whole number of tokens from 1 to the balance, "
+                             f"{self.balance}, not {spent!r}")
+        row = Row(EXCHANGE, -spent, reason, frame, None, spent=spent, kept=self.balance - spent)
+        self.rows.append(row)
+        self.balance -= spent
+        return row
+
+    def end_run(self, why: str) -> Row | None:
+        """The tokens left are lost, as `Bank.end_run` loses them."""
+        if self._ended:
+            raise RuntimeError("these held tokens have already ended")
+        self._ended = True
+        self.held = False
+        if self.balance <= 0:
+            return None
+        row = Row(LOST_AT_END, -self.balance, why, None, None)
+        self.rows.append(row)
+        self.balance = 0
+        return row
+
+
+# --- The row of tokens on the screen (the token design's §8; the plan's Task 18) ---------------
+
+#: **The name the row of tokens is shown under** (`run.TokenShow`): one a task's stimulus may not
+#: take (`check`'s `bad-tokens`), with a ':' no window or array object is named by.
+TOKEN_ROW = "tokens:row"
+
+
+@dataclass(frozen=True, slots=True)
+class TokenRow(Appearance):
+    """**The row of tokens the trial loop draws, never a task's** (the token design's §8: "the engine
+    draws the count from the bank"): `n` tokens, each a `looks` (a `Disc` or a `Square`), `spacing`
+    degrees of true visual angle apart, center to center -- **the first at the stimulus's own place,
+    the rest rightward along its local horizontal** (`geometry.on_circle_deg`, as an `Array`'s ring
+    is placed), so a token gained adds one at the right and none moves. Each token's place, and its
+    size there, is computed at its own place on the screen, never from a mean pixels-per-degree (the
+    PI, 2026-10-19): `screen` draws each as an item at its own position (`positions`)."""
+
+    n: int = 0
+    spacing: float = 1.0
+    looks: Appearance = field(default_factory=Disc)
+
+    def positions(self, at: "tuple[float, float]") -> "list[tuple[float, float]]":
+        """Each token's center, in the per-axis degrees `at` is given in, for a row whose first
+        token is at `at`."""
+        return [on_circle_deg(at[0], at[1], self.spacing * index, 0.0) for index in range(self.n)]
+
+
+def look_in_force(tokens: Tokens, values: Mapping[str, object]) -> TokenLook:
+    """**The row's look for one trial** (the controller's ruling F18): each of its console settings
+    (`task.TOKENS_LOOK`) in `values` where they give one, else the declaration's; the place, where
+    either of its two settings is given, as `Polar(eccentricity, direction)`. Between trials."""
+    look = tokens.look
+    at = look.at
+    if TOKENS_LOOK_ECCENTRICITY in values or TOKENS_LOOK_DIRECTION in values:
+        if isinstance(at, Polar):
+            eccentricity, direction = at.eccentricity, at.direction
+        else:
+            from wl_xcon.geometry import polar_of_deg
+
+            eccentricity, direction = polar_of_deg(float(at[0]), float(at[1]))
+        at = Polar(float(values.get(TOKENS_LOOK_ECCENTRICITY, eccentricity)),
+                   float(values.get(TOKENS_LOOK_DIRECTION, direction)))
+    return TokenLook(shape=str(values.get(TOKENS_LOOK_SHAPE, look.shape)), color=look.color, at=at,
+                     size_deg=float(values.get(TOKENS_LOOK_SIZE, look.size_deg)),
+                     spacing_deg=float(values.get(TOKENS_LOOK_SPACING, look.spacing_deg)))
+
+
+def row(look: TokenLook, most: int) -> "tuple[Stimulus, ...]":
+    """**One stimulus for each count the row can show, 0 to `most`** (the plan's Task 18; Call 8):
+    built between trials, so a frame picks the one for the bank's balance, at or above 0, by index,
+    and builds nothing. The stimulus for 0 draws no token."""
+    shape = Disc if look.shape == "disc" else Square
+    token = shape(size=look.size_deg, color=look.color)
+    return tuple(Stimulus(TOKEN_ROW, at=look.at,
+                          looks=TokenRow(n=count, spacing=look.spacing_deg, looks=token))
+                 for count in range(most + 1))

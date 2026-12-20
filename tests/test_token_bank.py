@@ -37,6 +37,7 @@ from test_reward_console import _declaring
 from test_start_block import (
     JAKE, UNKNOWN, _jsonl, _open, _service, _start, _step, _trial, _xcon,
 )
+from _token_codes import service as _service  # noqa: F811 -- a token task needs its four codes
 from wl_xcon.link import EndSession, Stop
 
 #: The task's sizes: the animal's, its jackpot the size an exchange pays.
@@ -499,6 +500,10 @@ def test_a_kiosk_lanes_token_reaches_its_own_animals_bank(tmp_path, monkeypatch)
         "False), look=TokenLook('disc', _Gray(40.0), Polar(8.0, 90.0), 1.0, 1.5), "
         "debt_warn_trials=20))\n", encoding="utf-8")
     monkeypatch.setattr(_cage, "FIXTURES", folder)
+    # The four token codes' stand-ins (`_token_codes`), beside the kiosk's touch.
+    import _token_codes
+    import test_kiosk_open
+    monkeypatch.setattr(test_kiosk_open, "ALLOCATION", str(_token_codes.allocation_file(tmp_path)))
     cage, service = _kiosk(tmp_path / "cage", {1: "ab01"})
     _lane_bounds(cage, "ab01", '"reward_correct": Ceiling(value=1, maximum=3, unit="doses"), '
                                '"jackpot": Ceiling(value=4, maximum=5, unit="doses")')

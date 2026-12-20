@@ -29,6 +29,7 @@ from wl_xcon.task import (
     BACKGROUND,
     EVERY_TASKS,
     TOKENS_DEBT_WARN_TRIALS,
+    TOKENS_LOOK,
     TOKENS_MAX_BALANCE,
     CLEAR_CUT,
     CRITERION,
@@ -641,8 +642,9 @@ def test_the_shared_list_says_what_the_pi_confirmed():
     assert len(COMMON) == 17
 
 
-#: The two token settings, a task's only where it declares tokens (`task.token_settings`).
-TOKEN_SETTINGS = (TOKENS_MAX_BALANCE, TOKENS_DEBT_WARN_TRIALS)
+#: The token settings, a task's only where it declares tokens (`task.token_settings`): its two
+#: numbers and the five of the row's look (`task.TOKENS_LOOK`; the plan's Task 18).
+TOKEN_SETTINGS = (TOKENS_MAX_BALANCE, TOKENS_DEBT_WARN_TRIALS, *TOKENS_LOOK)
 
 @pytest.mark.parametrize("name", sorted(TASK_FILES))
 def test_every_setting_of_each_reference_task_has_the_meaning_the_pi_confirmed(name):

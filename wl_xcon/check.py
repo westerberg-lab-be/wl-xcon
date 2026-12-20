@@ -23,7 +23,7 @@ from statistics import NormalDist
 from typing import NamedTuple
 
 from wl_xcon.actor import TEXT_LIMIT
-from wl_xcon.codes import FRAMEWORK_EVENTS, PROVISIONAL, Allocation
+from wl_xcon.codes import FRAMEWORK_EVENTS, PROVISIONAL, TOKEN_EVENTS, UNNUMBERED, Allocation
 from wl_xcon.components import Registry
 from wl_xcon.declarations import (
     BOUNDED, bounded_names, canonical, is_reward_setting, resolved,
@@ -64,6 +64,7 @@ from wl_xcon.task import (
     EVERY_TASKS,
     FIXATION_SETTLE,
     TOKENS_DEBT_WARN_TRIALS,
+    TOKENS_LOOK,
     TOKENS_MAX_BALANCE,
     BY_CONDITIONS,
     CHOSEN_BY,
@@ -313,6 +314,7 @@ def check_task(
         + _meaning_faults(task)
         + _reward_faults(task, engine)
         + _token_faults(task, engine)
+        + _token_code_faults(task, allocation)
         + _every_tasks_faults(task)
         + _reaction_time_faults(task)
         + _choice_faults(task)
@@ -1334,6 +1336,8 @@ _EVERY_TASKS_WHAT = {
                          "it starts at the task's Tokens.max_balance"),
     TOKENS_DEBT_WARN_TRIALS: ("the debt warning's trials, a console setting on every task "
                               "declaring tokens", "it starts at the task's Tokens.debt_warn_trials"),
+    **{name: ("the row of tokens' look, a console setting on every task declaring tokens",
+              "it starts at the task's Tokens.look") for name in TOKENS_LOOK},
 }
 _BETWEEN_WHAT = ("the screen between trials, a console setting on every task",
                  "a task chooses what the screen shows between trials by Trial.between")
@@ -1927,7 +1931,42 @@ def _token_faults(task: Task, engine: bool) -> list[Finding]:
         if not (_is_number(value) and _real(value) and math.isfinite(value) and value > 0):
             refuse(f"the tokens' look's {field} is {value!r}, and it is a finite number of degrees "
                    f"above 0")
+    # **The row's own name** (`tokens.TOKEN_ROW`; the plan's Task 18): the loop shows the row of
+    # tokens under it, so a stimulus of the task's under it would be two on the display as one.
+    from wl_xcon.tokens import TOKEN_ROW
+
+    for structure in task.structures.values():
+        for _, action in actions_of(structure):
+            if isinstance(action, Show) and action.stimulus.name == TOKEN_ROW:
+                refuse(f"a stimulus is named {TOKEN_ROW!r}, the name the row of tokens is shown "
+                       f"under; name it otherwise")
+                return findings
     return findings
+
+
+#: **A token task's code the allocation does not give** (the reward structure plan's Task 18;
+#: ADR-0007: wl-xcon allocates nothing, and a task naming an unallocated code is refused at load).
+UNALLOCATED_TOKEN_CODE = "unallocated-token-code"
+
+
+def _token_code_faults(task: Task, allocation: Allocation) -> list[Finding]:
+    """**A task declaring tokens, refused while the allocation lacks any of the four token codes**
+    (`codes.TOKEN_EVENTS`; the token economy design's §10): the framework strobes them for its
+    gains, losses, exchanges and hand tokens, and a token change the recording cannot time would be
+    data no analysis can align. Their numbers are asked of wl-xtasks (`codes.UNNUMBERED`), which no
+    allocation here gives yet, so every token task is refused at load until it does -- named, never
+    numbered here. A task with no tokens needs none of them."""
+    if task.tokens is None:
+        return []
+    given = set(allocation.task_events.values())
+    missing = [name for name in TOKEN_EVENTS if name not in given]
+    if not missing:
+        return []
+    return [Finding(UNALLOCATED_TOKEN_CODE, (
+        f"the task declares tokens, and the allocation gives no code for {', '.join(missing)}; "
+        f"the framework strobes them for its token changes, and wl-xcon numbers no code "
+        f"(ADR-0007): their numbers are asked of wl-xtasks, "
+        f"{UNNUMBERED[missing[0]]}"))]
 
 
 #: Every outcome's value, as a gain or a loss names one.

@@ -3584,11 +3584,27 @@ FIXATION_SETTLE = "fixation_settle"
 #: (`token_settings`).
 TOKENS_MAX_BALANCE = "tokens:max_balance"
 TOKENS_DEBT_WARN_TRIALS = "tokens:debt_warn_trials"
+#: **The look of the row of tokens, as console settings** (the token design's §8: "as stimulus
+#: settings in the console"; the controller's ruling F18; the reward structure plan's Task 18): the
+#: tokens' shape, one of `TOKEN_SHAPES`; each token's size and the spacing between their centers, in
+#: degrees of visual angle; and where the row's first token sits, its eccentricity and its
+#: direction (polar first: the PI, 2026-10-19). Each starts at the task's `TokenLook` and is read
+#: at each trial's boundary (`tokens.look_in_force`), so a change shows from the next trial. The
+#: color stays the declaration's: a color whose numbers are the task's own settings (`P`) changes
+#: with them.
+TOKENS_LOOK_SHAPE = "tokens:look:shape"
+TOKENS_LOOK_SIZE = "tokens:look:size_deg"
+TOKENS_LOOK_SPACING = "tokens:look:spacing_deg"
+TOKENS_LOOK_ECCENTRICITY = "tokens:look:eccentricity"
+TOKENS_LOOK_DIRECTION = "tokens:look:direction"
+#: The five, in the order the console shows them.
+TOKENS_LOOK = (TOKENS_LOOK_SHAPE, TOKENS_LOOK_SIZE, TOKENS_LOOK_SPACING, TOKENS_LOOK_ECCENTRICITY,
+               TOKENS_LOOK_DIRECTION)
 #: Their section on the console's Task parameters tab: their own, beside nothing else.
 TOKENS_SECTION = "Tokens"
 #: Every task's own settings, by name: what a task may not declare (`check`'s `reserved-setting`).
 EVERY_TASKS = (BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY, FIXATION_SETTLE, TOKENS_MAX_BALANCE,
-               TOKENS_DEBT_WARN_TRIALS)
+               TOKENS_DEBT_WARN_TRIALS, *TOKENS_LOOK)
 
 
 def between_settings(structures: "dict[str, Trial]", default: str | None = None
@@ -3652,6 +3668,49 @@ def token_settings(tokens: "Tokens | None") -> "tuple[Param, ...]":
     numbers = (tokens.max_balance, tokens.debt_warn_trials)
     if any(isinstance(n, bool) or not isinstance(n, int) or n < 1 for n in numbers):
         return ()
+    return (*_counts(tokens), *token_look_settings(tokens.look))
+
+
+def token_look_settings(look: "TokenLook") -> "tuple[Param, ...]":
+    """**The row of tokens' look as console settings** (`TOKENS_LOOK`; the controller's ruling F18):
+    its shape, each token's size and their spacing, and the first token's eccentricity and direction
+    (its declared place, as polar: `geometry.polar_of_deg`, the direction from 0 to 360), each
+    starting at `look`'s. None for a look the load refuses (`check`'s `bad-tokens`)."""
+    def degrees(value: object) -> bool:
+        return (isinstance(value, (int, float)) and not isinstance(value, bool)
+                and math.isfinite(value) and value > 0)
+
+    if (not isinstance(look, TokenLook) or look.shape not in TOKEN_SHAPES or not is_point(look.at)
+            or not degrees(look.size_deg) or not degrees(look.spacing_deg)):
+        return ()
+    if isinstance(look.at, Polar):
+        eccentricity, direction = float(look.at.eccentricity), float(look.at.direction)
+    else:
+        eccentricity, direction = polar_of_deg(float(look.at[0]), float(look.at[1]))
+    direction %= 360.0
+    return (
+        Param(TOKENS_LOOK_SHAPE, unit="", choices=TOKEN_SHAPES, start=look.shape,
+              section=TOKENS_SECTION, label="Token shape",
+              help="Each token on the screen is a disc or a square."),
+        Param(TOKENS_LOOK_SIZE, unit="deg", low=0.0, start=float(look.size_deg),
+              section=TOKENS_SECTION, label="Token size",
+              help="Each token's width on the screen, drawn at its own place."),
+        Param(TOKENS_LOOK_SPACING, unit="deg", low=0.0, start=float(look.spacing_deg),
+              section=TOKENS_SECTION, label="Token spacing",
+              help="From one token's center to the next, in true visual angle."),
+        Param(TOKENS_LOOK_ECCENTRICITY, unit="deg", low=0.0, high=60.0,
+              start=float(eccentricity), section=TOKENS_SECTION, label="Token row eccentricity",
+              why="no rig screen reaches 60 degrees from straight ahead",
+              help="How far the first token is from straight ahead; the row runs rightward."),
+        Param(TOKENS_LOOK_DIRECTION, unit="deg", low=0.0, high=360.0, start=float(direction),
+              section=TOKENS_SECTION, label="Token row direction",
+              why="a direction is from 0 to 360 degrees",
+              help="Which way the first token is from straight ahead, counterclockwise from right."),
+    )
+
+
+def _counts(tokens: "Tokens") -> "tuple[Param, Param]":
+    """The maximum balance and the debt warning's trials as console settings (`token_settings`)."""
     return (
         Param(TOKENS_MAX_BALANCE, unit="tokens", low=1, start=tokens.max_balance, whole=True,
               step=1, section=TOKENS_SECTION, label="Most tokens held",

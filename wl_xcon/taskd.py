@@ -126,7 +126,7 @@ from wl_xcon.scheduler import (
 )
 from wl_xcon.simeye import NOISE_DEG, Eye
 from wl_xcon.simulate import Census, Subject, Tally, agent
-from wl_xcon.run import LONGEST_TRIAL_S, longest_trial_frames, run_trial
+from wl_xcon.run import LONGEST_TRIAL_S, TokenShow, longest_trial_frames, run_trial
 from wl_xcon.screen import Resolver
 from wl_xcon.task import (
     COUNTED, OWED, SPENT, UNPAID, ByCriterion, Entered, Exited, ObjectWindows, Outcome, P, Param,
@@ -1218,6 +1218,39 @@ def _tokens_said(count: int, zero: bool = False) -> str:
             f"{'given' if count > 0 else 'taken'}")
 
 
+def _held_exchange(table, balance: int) -> list:
+    """**The exchange entries a pay-out of tokens held could pay** (XC-823; the plan's Task 18): for
+    each balance from 1 to `balance`, `table`'s exchange entry (every field of it), as the run's end
+    row keeps them for `resume.held_after`; none where no trial's table is in force or it holds no
+    entry for a balance."""
+    if table is None:
+        return []
+    return [{"balance": held, **dataclasses.asdict(table.exchange[held])}
+            for held in range(1, balance + 1) if held in table.exchange]
+
+
+def _held_table(held) -> "_sizes.Table":
+    """**The table a restored hold pays out from** (XC-823; `resume.held_after`): the exchange
+    entries the held run's end row recorded, by balance, and no named size, so a pay-out pays what
+    the run's last trial's table would have -- checked again against the animal's limits now
+    (`exchange.pay_out`, `Welfare.deliver`) -- and a balance it recorded none for is refused."""
+    entries = {}
+    for recorded in held.exchange:
+        fields_of = {key: value for key, value in recorded.items() if key != "balance"}
+        fields_of["groups"] = tuple(fields_of.get("groups") or ())
+        entries[int(recorded["balance"])] = _sizes.Entry(**fields_of)
+    return _sizes.Table(named={}, exchange=entries)
+
+
+def _held_said(held) -> str:
+    """What a resume's `session resumed` row says of tokens held again (`resume.held_after`)."""
+    if held is None:
+        return ""
+    many = "token" if held.balance == 1 else "tokens"
+    return (f"; the {held.balance} {many} run {held.run + 1} held for a pay-out are held again, to "
+            f"be paid out or lost when the next run starts or the session closes")
+
+
 def _tokens_resumed(restoration) -> str:
     """**What a resume says of its last run's token bank** (the token design's §10, item T6; the
     reward structure plan's Task 16), for its `session resumed` row: the balance a run that goes on
@@ -2046,6 +2079,9 @@ class Session:
     #: **The run's completed trials an every-N exchange counts** (`_exchange_after`; the plan's
     #: Task 16), carried on by a run that goes on (`resume.bank_carried`).
     _tokens_completed: int = field(init=False, default=0, repr=False)
+    #: **The row of tokens' stimuli, kept while its look and most stand** (`_token_show`; the plan's
+    #: Task 18): `((look, most), rows)`, or `None` before the first.
+    _token_rows: object = field(init=False, default=None, repr=False)
     #: **Whether the Rust trial engine runs this session's trials** (the reward structure's §10;
     #: the controller's ruling F5): false on every session of the Python loop, where a reward's
     #: pulses or a delay above 0 set by a person are refused naming the engine's pacer
@@ -2293,6 +2329,8 @@ class Session:
     #: `OPERATOR_MARK`'s code, looked up once when `run()` starts so the frame never
     #: searches the allocation; `None` when the allocation has none (P4d-2b b2a).
     _mark_code: int | None = field(init=False, default=None, repr=False)
+    #: The four token codes by name (`_token_code`), set as the allocation loads.
+    _token_codes: dict = field(init=False, default_factory=dict, repr=False)
     #: Marks stamped in a frame and not yet written: `(mark, frame, at, paused)`. The
     #: frame only appends; `_settle_stamps` writes them at the boundary after.
     _stamps: list = field(init=False, default_factory=list, repr=False)
@@ -2380,6 +2418,10 @@ class Session:
         # Looked up once, here, since the allocation never changes: a mark stamped
         # before the first run -- a service session between runs -- is strobed too.
         self._mark_code = self._code("OPERATOR_MARK")
+        # **The four token codes** (`codes.TOKEN_EVENTS`; the plan's Task 18), looked up by name
+        # once, each `None` where the allocation gives none (`_token_code`).
+        self._token_codes = {name: self._code(name) for name in (
+            "TOKEN_GAINED", "TOKEN_LOST", "TOKEN_EXCHANGED", "HAND_TOKEN")}
         self.welfare = Welfare(
             bounds=self.spec.bounds,
             pump=self.pump,
@@ -2686,6 +2728,14 @@ class Session:
         # Its last run as its record left it (the pop-out search build's Task 6), which the next
         # run goes on from where that run stopped with its process (`_going_on`).
         self._last_run = getattr(restoration, "last_run", None)
+        # **Tokens its last run held for a pay-out, held again** (XC-823; the plan's Task 18): what
+        # its end row held, less any pay-out since, with the exchange entries the row recorded, so a
+        # person can still pay them out, or they are lost, recorded, as the next run starts or the
+        # session closes (`_lose_held`) -- never dropped unrecorded by the restart.
+        held = None if self.spec.lane is not None else _resume.held_after(self._last_run)
+        if held is not None:
+            self.bank = _tokens.HeldAfterRestart(held.balance)
+            self.table = self.rig.table = _held_table(held)
         # And the change log's ids (engine build C3's spec §8), so its next act takes a new one.
         self._change = restoration.change
         # How its last run ended (the final review's M1), so `end_runs` never says "before
@@ -2706,7 +2756,7 @@ class Session:
             reason=f"after its process stopped; its record was last written at "
                    f"{_local(restoration.last_written_at)}; it runs on calibration {on}"
                    + "".join(f"; {why}" for why in restoration.damaged)
-                   + _tokens_resumed(restoration),
+                   + _tokens_resumed(restoration) + _held_said(held),
         )
         for why in restoration.damaged:
             self._feed("warning", by, now, why)
@@ -6807,9 +6857,12 @@ class Session:
         `refused` row), then a `controls.jsonl` row of kind `tokens` -- who, when, the count taken
         and the count asked, the balance after, and the trial it applies before (`trial_number`, which
         a resume reads, `resume.bank_carried`; the controller's ruling F25) -- and the feed's row.
-        Strobes nothing yet: `HAND_TOKEN` is the plan's Task 18's, once wl-xtasks allocates it."""
+        **`HAND_TOKEN` is strobed with it** (the plan's Task 18), at the boundary it applies, the row
+        carrying its code, so the recording times the row by its strobe."""
         bank = self.bank
         taken = bank.change(count, None, _HAND, by=by)
+        code = self._token_code("HAND_TOKEN")
+        self.card.emit(code)
         number = self._levels.trials + 1
         said = (f"{_tokens_said(taken if taken else count, zero=not taken)} by {by} before trial "
                 f"{number}; balance {bank.balance}")
@@ -6817,8 +6870,8 @@ class Session:
             why = (f"the maximum balance is {bank.max_balance}" if count > 0
                    else "the task allows no debt")
             said += f" ({abs(count - taken)} refused: {why})"
-        self._control(_link.HandTokens.KIND, by, said, index, trial_number=number, count=taken,
-                      asked=count, balance=bank.balance)
+        self._control(_link.HandTokens.KIND, by, said, index, event_code=code, trial_number=number,
+                      count=taken, asked=count, balance=bank.balance)
 
     def _tokens_from_waiting(self) -> None:
         """**The hand tokens given between runs, as the run that takes them starts** (the token
@@ -6905,7 +6958,10 @@ class Session:
         from what it kept (`resume.bank_carried`); and the feed's row."""
         said = (f"{row.spent} {'token' if row.spent == 1 else 'tokens'} paid out by {by} for "
                 f"{entry.ml:.2f} mL of {entry.size}; {row.kept} kept")
-        self._control(_resume.PAYOUT_ROW, by, said, index, trial_number=number, spent=row.spent,
+        code = self._token_code("TOKEN_EXCHANGED")
+        self.card.emit(code)
+        self._control(_resume.PAYOUT_ROW, by, said, index, event_code=code, trial_number=number,
+                      spent=row.spent,
                       kept=row.kept, ml=entry.ml, doses=entry.doses, size=entry.size,
                       completed=self._tokens_completed, reason=row.reason)
         if self._record is not None:
@@ -6932,7 +6988,7 @@ class Session:
             return
         lost = bank.end_run(why)
         if lost is not None:
-            self._control("tokens_lost", None,
+            self._control(_resume.TOKENS_LOST_ROW, None,
                           f"{-lost.count} {'token' if lost.count == -1 else 'tokens'} held after run "
                           f"{self.run_index + 1} were not paid out and are lost: {why}",
                           self._index, count=lost.count, reason=why)
@@ -6946,7 +7002,11 @@ class Session:
         if self.phase == "running":
             if bank is None or bank.held:
                 return None
-            return _link.TokenState(balance=bank.balance, held=0, waiting=0)
+            # **And the trials since its last exchange and its debt warning** (the plan's Task
+            # 18), the bank's own numbers, as the console shows them beside the balance.
+            return _link.TokenState(balance=bank.balance, held=0, waiting=0,
+                                    since_exchange=bank.since_exchange,
+                                    debt_trials=bank.debt_trials)
         if not self.service or self.spec.lane is not None or self.phase not in OUTSIDE_A_RUN:
             return None
         held = bank.balance if bank is not None and bank.held else 0
@@ -8025,12 +8085,51 @@ class Session:
         changes feed."""
         said = (f"{row.spent} {'token' if row.spent == 1 else 'tokens'} exchanged for "
                 f"{entry.ml:.2f} mL of {entry.size} ({row.reason}); {row.kept} kept")
-        self._control(_resume.EXCHANGE_ROW, None, said, self._index,
+        code = self._token_code("TOKEN_EXCHANGED")
+        self.card.emit(code)
+        self._control(_resume.EXCHANGE_ROW, None, said, self._index, event_code=code,
                       trial_number=self._levels.trials, spent=row.spent, kept=row.kept,
                       ml=entry.ml, doses=entry.doses, size=entry.size,
                       completed=self._tokens_completed, reason=row.reason)
         if self._record is not None:
             self._record.sync(CONTROLS)
+
+    def _token_code(self, name: str) -> int:
+        """**The code this session's allocation gives a token event** (`codes.TOKEN_EVENTS`; the plan's
+        Task 18), which a task declaring tokens is never loaded without (`check`'s
+        `unallocated-token-code`). One missing here is a defect, refused loudly before anything of
+        the change is strobed or written, never a token change the recording cannot time."""
+        code = self._token_codes[name]
+        if code is None:
+            raise RuntimeError(f"the allocation gives no code for {name}, which a task declaring "
+                               f"tokens is refused without at load; nothing of it was strobed")
+        return code
+
+    def _token_show(self, task: Task, values: dict, bank: "_tokens.Bank") -> TokenShow:
+        """**The row of tokens a trial draws, and its two codes** (the token design's §8 and §10; the
+        plan's Task 18): one stimulus for each count from 0 to the most the bank can hold this trial
+        -- its maximum in force, or its balance, if more -- at the look in force (`tokens.look_in_force`,
+        its console settings), built once for each look and count and kept while they stand; and the
+        codes of `TOKEN_GAINED` and `TOKEN_LOST`. Between trials."""
+        look = _tokens.look_in_force(task.tokens, values)
+        most = max(bank.max_balance, bank.balance)
+        kept = self._token_rows
+        if kept is None or kept[0] != (look, most):
+            kept = self._token_rows = ((look, most), _tokens.row(look, most))
+        return TokenShow(kept[1], bank, self._token_code("TOKEN_GAINED"),
+                         self._token_code("TOKEN_LOST"))
+
+    def _strobe_changes(self, bank: "_tokens.Bank", since: int, shown: "TokenShow | None") -> None:
+        """**The codes of the bank's changes since row `since`** (the plan's Task 18): `TOKEN_GAINED`
+        for each `gain` row, `TOKEN_LOST` for each `loss`, in order, none for a change refused whole
+        -- as a `Token`'s on its frame (`run._emit`). At the trial's end, on its last frame."""
+        if shown is None:
+            return
+        for row in bank.rows[since:]:
+            if row.kind == _tokens.GAIN:
+                self.card.emit(shown.gained)
+            elif row.kind == _tokens.LOSS:
+                self.card.emit(shown.lost)
 
     def _tokens_warned(self, bank: _tokens.Bank) -> None:
         """**The debt warning** (the token design's §7, item T7): the run's balance has ended the set
@@ -10347,6 +10446,12 @@ class Session:
             **({} if rules_carried is None
                else {_rules.CARRIED_KEY: rules_carried.as_record()}),
             **({} if tokens_from is None else {_resume.TOKENS_KEY: tokens_from.as_record()}),
+            # **Its token declaration** (the token design's §10; the plan's Task 18): the rules,
+            # triggers, exchange, look, maximum balance, debt and warning as the task declares
+            # them, every field written, so the record needs no task file; the numbers in force
+            # are each trial's (`resolved`, a line's `params` and the reward settings).
+            **({} if task.tokens is None
+               else {"tokens": canonical(task.tokens, every_field=True)}),
         )
         self._tally = tally
         # **The rules' counts start afresh with the run** (`rewardrules.Tally`; the reward
@@ -10925,8 +11030,14 @@ class Session:
                 # (`run._token_counts`), so a `Token`'s count is its setting's in force.
                 bank = self.bank
                 settings_now = self.reward_settings()
+                token_show = None
                 if bank is not None:
                     bank.begin_trial({**values, **settings_now})
+                    # **The row of tokens this trial draws** (the token design's §8; the plan's
+                    # Task 18): a stimulus for each count it can show, at the look in force, built
+                    # here, and its two codes, so a frame picks one by the balance and builds
+                    # nothing (`_token_show`).
+                    token_show = self._token_show(task, values, bank)
                 # **A block opens with its first trial** (session-levels spec §4; plan
                 # ruling 1): `BLOCK_START` with its number in the session and its task's
                 # code, unbroken, just before that trial's `TRIAL_START`. An abort between
@@ -10954,6 +11065,7 @@ class Session:
                     effects=self.rig,
                     each_frame=each_frame,
                     fixation_codes=self.spec.lane is None,
+                    tokens=token_show,
                 )
                 # **The trial has ended, at its boundary** (demo mode §3.9): a world that shows its
                 # screen to a page blanks it now, as the animal's screen is until the next trial's
@@ -10991,6 +11103,16 @@ class Session:
                     # which the framework ends a trial with (`run.Interrupted`), strobe no
                     # reason: the record alone says which (the kiosk plan's Call 4).
                     self.card.emit(self.allocation.outcomes[result.outcome])
+                if bank is not None:
+                    # **The task's rules at the trial's end** (the token design's §7), on its last
+                    # frame: its outcome's and its condition's gains and losses, each strobed as
+                    # the bank takes it (`_strobe_changes`), after the outcome marker -- whose
+                    # reason the task strobed just before it, the pair read together -- and before
+                    # `TRIAL_END`, so the trial's stream holds them (the plan's Task 18).
+                    taken_from = len(bank.rows)
+                    bank.outcome(None if result.outcome is None else result.outcome.value,
+                                 condition.name, result.frames)
+                    self._strobe_changes(bank, taken_from, token_show)
                 # **The trial closes after its outcome marker** (XC-155): `TRIAL_END`, for
                 # every trial `run_trial` returned from -- one that reached no outcome (a
                 # hang) ended too. A trial that raised never gets here and strobes none:
@@ -11080,10 +11202,6 @@ class Session:
                 recorded = result.outcome.value if result.outcome else "hang"
                 self._recent.append(recorded)
                 if bank is not None:
-                    # **The task's rules at the trial's end** (the token design's §7), on its last
-                    # frame, before its line: its outcome's and its condition's gains and losses.
-                    bank.outcome(None if result.outcome is None else result.outcome.value,
-                                 condition.name, result.frames)
                     # **The boundary's exchange** (the token design's §6, item T3; the plan's Task
                     # 16): every N completed trials and at a block's end, before this trial's line,
                     # so the line holds it (`_exchange_after`).
@@ -11313,7 +11431,13 @@ class Session:
                             # (`_lose_held`), so no end of a run pays them by itself.
                             bank.hold()
                             ending = {"token_balance": balance, "tokens_held": balance,
-                                      "lost_at_end": 0}
+                                      "lost_at_end": 0,
+                                      # **And what a pay-out of them would pay** (XC-823; the
+                                      # plan's Task 18): the last trial's exchange entry for each
+                                      # balance up to the one held, so a session resumed after
+                                      # its process stopped between runs holds them again and can
+                                      # still pay them out (`resume.held_after`).
+                                      _resume.HELD_EXCHANGE: _held_exchange(self.table, balance)}
                         else:
                             lost = bank.end_run(self.stopped_because)
                             ending = {"token_balance": balance, "tokens_held": 0,

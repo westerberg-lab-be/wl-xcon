@@ -169,7 +169,11 @@ resume, which sums `fluid_ml` (REW-07), counts it once. The next trial waits for
 row sits, each token's size and spacing, as stimulus settings in the console. Each position and size is computed at
 its own place on the screen, never from an average pixels-per-degree (the PI's rule of 2026-10-19). The count is not a
 task setting and not a stimulus value: the drawing reads it from the bank on the frame it changes. So a screen and a
-record can never disagree about the count, and no task can draw a count it did not earn.
+record can never disagree about the count, and no task can draw a count it did not earn. *As built (the reward
+structure plan's Task 18, 2026-12-20): a row of discs or squares, the first at the declared place and the rest
+rightward, each spacing apart in true visual angle; shape, size, spacing, eccentricity and direction are console
+settings (`tokens:look:*`), the color the declaration's. One stimulus for each count is built at each trial's
+boundary and a frame shows the one at `max(balance, 0)`; the console shows the balance signed.*
 
 A hand token shows on the screen like any other (PI: "shown on screen").
 
@@ -199,6 +203,9 @@ A hand token shows on the screen like any other (PI: "shown on screen").
 - **Event codes** [call]: `TOKEN_GAINED`, `TOKEN_LOST` and `TOKEN_EXCHANGED`, strobed on the frame each happens, and
   `HAND_TOKEN` at the boundary a hand token applies, in the 4096-32767 range, allocated by wl-xtasks. The count is not
   strobed; the trial line holds it. A payload carrying the count is an ask to wl-xpreproc, not needed for the design.
+  *As built (the reward structure plan's Task 18, 2026-12-20): an outcome's gain or loss is strobed after the outcome
+  marker and before `TRIAL_END`; an exchange's and a hand token's code with its `controls.jsonl` row, which carries
+  it. A task declaring tokens is refused at load while the allocation lacks any of the four, naming wl-xtasks.*
 - **Resume** [call]: a restart that goes on with the same run restores its balance from the last trial line's `end` and the hand-token rows after it.
   Tokens a trial in flight gained are not restored, and the `session resumed` row says how many trials' changes may be
   missing (at most the one in flight). An exchange in flight is charged by the reward record's rule (charged, never

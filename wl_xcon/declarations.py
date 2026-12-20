@@ -34,7 +34,7 @@ from wl_xcon.photometry import ColorSet, ColorSetLight
 from wl_xcon.task import (
     BACKGROUND, BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY, CLEAR_CUT, CRITERION, EASIER, EXPECTED,
     FIXATION_SETTLE, HARDER, NEITHER, NOT_DIFFICULTY, STIMULUS, TOKENS_DEBT_WARN_TRIALS,
-    TOKENS_MAX_BALANCE, Meaning, Reward, Size, Task,
+    TOKENS_LOOK, TOKENS_MAX_BALANCE, Meaning, Reward, Size, Task,
     Unchanged, actions_of, rewards_of,
 )
 
@@ -198,6 +198,11 @@ EVERY_TASKS_MEANINGS: dict[str, Meaning] = {
     TOKENS_DEBT_WARN_TRIALS: Meaning(NOT_DIFFICULTY, NEITHER, note=(
         "after how many trials at or below zero the console warns: a warning, never what a trial "
         "shows or how it is scored")),
+    # The row of tokens' look (the token design's §8; the controller's ruling F18): how the count
+    # is drawn, never what a trial asks or how it is scored.
+    **{name: Meaning(NOT_DIFFICULTY, NEITHER, note=(
+        "how the row of tokens looks on the screen: it draws the bank's count, never what a trial "
+        "asks of the animal or how it is scored")) for name in TOKENS_LOOK},
 }
 
 
