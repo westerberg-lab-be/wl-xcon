@@ -61,7 +61,8 @@ own, after this branch, with its own numbered summary for the PI (items 12 and T
   names the PI's item numbers it builds. **No manifest hash is updated and no item is added before Task 20**, which
   does both in one commit naming his approval of the code, after his review. **Never add an item beyond those he
   approved**: items 6, 10 and 11 (reward), T1 and T3 (tokens), and nothing else; `_apply_staged`, `Session.resume`
-  (item 13: "Leave them off") and hand tokens (T4) stay off.
+  (item 13: "Leave them off"), hand tokens (T4) and the token-balance restore (T6: the PI, 2026-12-19,
+  "Leave it off") stay off.
 - **Until Task 20 the suite is run with the changed items' hash tests deselected, and only those.** The ledger's
   `awaiting-review.txt` lists each listed item a task has changed, one manifest `name` per line; a task that changes one
   appends it in the same commit's chain. The summary line must say `N deselected` with N the file's line count, and
@@ -134,13 +135,12 @@ own, after this branch, with its own numbered summary for the PI (items 12 and T
 2. **The default size's table key carries the pick.** `Table.named[default]` is the picked size's entry, whose `size`
    is the picked name and `why` the rule's; every other declared size is under its own name with `why` `"named"`. So
    `Reward("reward_correct")` pays the jackpot on a jackpot trial with no change to the loop.
-3. **No dose calibration on the chair rig's Python loop.** The kiosk has one (`kiosk.DoseCalibration`); a chair rig
-   has none today, and its pump on the Python loop is `welfare.Simulated` or `Absent`. Where `ml_per_dose` is `None`,
-   an entry is in mL with `doses: null`, not rounded, and the 15-dose ceiling is not applied (there is no queue); the
-   start page says so in one line. Stage E gives the chair rig its dose calibration with the engine's pacer. **This is
-   the one point the designs leave open** (reward §3 says the Rust design "extends whole doses to the chair rig"
-   without naming the calibration's source): the controller asks the PI before Task 5 is dispatched, recommending
-   this call.
+3. **A chair rig's rewards on the Python loop are in mL: "mL only until the engine"** (the PI, 2026-12-19). The
+   kiosk has a dose calibration (`kiosk.DoseCalibration`); a chair rig has none today, and its pump on the Python loop
+   is `welfare.Simulated` or `Absent`. Where `ml_per_dose` is `None`, an entry is in mL with `doses: null`, not
+   rounded, and the 15-dose limit is not applied; every maximum is enforced as today (`Bounds.cap`,
+   `Bounds.check_amount`). The start page says so in one line. Whole doses and the 15-dose limit reach the chair rig
+   in Stage E, with its dose calibration and the engine's pacer.
 4. **A chance draw is seeded per trial**: `random.Random(f"reward:{seed}:{run}:{trial_number}:{rule}")`, so a resume
    and a replay draw the same picks without restoring generator state.
 5. **In-trial exchanges (full row, cash-out) wait for Stage E.** Token §17 orders them with the engine; on the Python
@@ -338,8 +338,7 @@ task at 0.50 mL; this animal's maximum is 0.30 mL; it will pay 0.30 mL");
 `test_most_doses_is_bridge_queue`; `test_a_row_after_a_torn_line_starts_its_own_line`;
 `test_read_added_refuses_a_row_that_is_not_json_naming_the_line`.
 
-**Welfare:** items 6, 10 (the writer). New code; nothing to append. Before dispatch, the controller asks the PI
-Call 3's question.
+**Welfare:** items 6, 10 (the writer). New code; nothing to append.
 
 **Commit:** `Build each trial's size table: capped, whole doses, at most 15 (the PI's item 6, approved 2026-12-19)`.
 
@@ -538,7 +537,8 @@ tests `tests/test_reward_console.py` (browser), `tests/test_reward_soak.py`.
 
 **Interfaces:** The start page, before a run: `"Reward sizes: the animal's (from <animal>'s limits)"` or
 `"Reward sizes: set by the task"`, each size with its amount, its maximum and any cap, a capped one in the warnings'
-color; a linked size's own value marked unused. The header, all session: the label beside the fluid figures, and once
+color; a linked size's own value marked unused; on a chair rig, one line saying its rewards are in mL until the
+Rust engine (Call 3). The header, all session: the label beside the fluid figures, and once
 a task amount has changed `"set by the task, changed from trial <N>"`. Each warning from `sizes.warnings` and Task 2's
 delay warning on the warnings list, accepted like any other before the run starts.
 
@@ -628,9 +628,8 @@ written, so its `ml` is in that line's `fluid_ml` and `rewards` with `why` `"exc
 `test_a_kill_between_the_bank_row_and_the_dose_leaves_it_spent_charged_once_never_repaid` (the real process killed at each step);
 `test_a_resume_restores_the_balance_from_the_last_line_and_the_hand_rows_after_it`; `test_the_resumed_row_says_how_many_trials_changes_may_be_missing`.
 
-**Welfare:** T1, T2 (`sizes.py`, new), T3, T6 (`Session.resume` and `resume.read` stay off the list; Task 19 asks
-the PI T6's question:
-whether the restoring function joins the list). `exchange.py` is new.
+**Welfare:** T1, T2 (`sizes.py`, new), T3, T6 (`Session.resume` and `resume.read` stay off the list: on T6 the PI
+said "Leave it off", 2026-12-19). `exchange.py` is new.
 
 **Commit:** `Exchange tokens for fluid through the size table (the PI's items T1 and T3, approved 2026-12-19)`.
 
@@ -681,7 +680,7 @@ DISAGREE` lists; then the ledger's `welfare-summary.md` as **one numbered list f
 item against the
 approved designs: each listed item that `DIFFERS` (from `awaiting-review.txt`), each new one (`sizes.py`,
 `preflight.missing_sizes`, `pour.py`, `exchange.py`), Call 6's thin call sites left off, `pour.MARGIN_S` for his
-approval, Call 3 as answered, and T6's open question (does the restoring function join the list?). The controller asks
+approval (the builder's proposed figure). The controller asks
 him in the UI; nothing merges without his approval by name.
 
 ### Task 20: The manifest commit, at the merge
@@ -707,7 +706,7 @@ own merge with a numbered summary, the same way as Tasks 19-20.
 **Files:** modify `display/engine/src/reward.rs` (listed by the Rust build), the form's reward table (the size's name,
 form, groups, gap, delay), the record entry (names the size), the Python side that builds the form from `sizes.Table`,
 `wl_xcon/check.py` (lifts Task 2's refusal of pulses and delay when the engine runs the trial), the chair rig's dose
-calibration (Call 3's answer), the Rust design's §5.7 item 1 (computed amounts rounded down, a size read from the limits
+calibration (whole doses and the 15-dose limit on the chair rig, Call 3), the Rust design's §5.7 item 1 (computed amounts rounded down, a size read from the limits
 still refused if not whole; reward §20).
 
 **Tests:** `pacer_sends_p_groups_with_gap_g_after_delay_d_in_order`; `pacer_never_sends_more_than_the_queues_room`;
