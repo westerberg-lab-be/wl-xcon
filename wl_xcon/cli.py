@@ -24,6 +24,7 @@ from wl_xcon import animals as _names
 from wl_xcon import hostclock as _hostclock
 from wl_xcon import link as _link
 from wl_xcon import marks as _marks
+from wl_xcon import sizes as _sizes
 from wl_xcon import trialstream as _trialstream
 from wl_xcon import warnlist
 from wl_xcon.marks import TIME_FORMATS as _TIME_FORMATS
@@ -356,12 +357,30 @@ def _load_bounds(path: Path):
     source each time** (`_from_source`), never a bytecode cache that could hold the limits
     as they were before a rewrite of the same size within the same second (the PI,
     2026-11-08: "Approve the fix").
+
+    **Then the sizes people added** (reward §8, the PI's item 9): `sizes.ADDED` beside it, each
+    row through `Bounds.add`. A row it cannot read, a name `path` defines too, and a row `add`
+    refuses are each refused with the file and the line, never guessed at.
     """
     module, code = _from_source(path)
     exec(code, vars(module))
     found = vars(module).get("BOUNDS")
     if not isinstance(found, Bounds):
         raise SystemExit(f"{path} must define BOUNDS")
+    added = path.parent / _sizes.ADDED
+    try:
+        rows = _sizes.read_added(added)
+    except _sizes.Unreadable as unread:
+        raise SystemExit(f"refused: {unread}") from None
+    own = set(found.ceilings)
+    for line, row in enumerate(rows, start=1):
+        if row.name in own:
+            raise SystemExit(f"refused: {added}, line {line}: {row.name!r} is in {path} too; a "
+                             f"size is in one file, and a person removes the other")
+        try:
+            found.add(row.name, row.value, row.maximum, row.unit, row.by, row.at)
+        except Exceeded as why:
+            raise SystemExit(f"refused: {added}, line {line}: {why}") from None
     return found
 
 

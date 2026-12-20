@@ -271,7 +271,11 @@ list"): it loads a subject's bounded config, the file a `wlx run` or `wlx taskd`
 ceilings and floor are read from, and refuses a file that does not define a `Bounds` as
 `BOUNDS`. It reads that file from its source each time, never a bytecode cache that could
 hold the limits as they were before a rewrite of the same size within the same second
-(changed 2026-11-08; the PI, asked that day: "Approve the fix"). A change to any of these, or to the two `preflight` functions, the nine
+(changed 2026-11-08; the PI, asked that day: "Approve the fix"). Since the reward structure
+build (the PI's item 9, approved 2026-12-19) it then reads the sizes people added, the animal's
+`sizes_added.jsonl` beside that file (`sizes.read_added`), adding each row through `Bounds.add`,
+and refuses a row it cannot read, a name both files define, and a row `Bounds.add` refuses, each
+with a sentence naming the file and the line. A change to any of these, or to the two `preflight` functions, the nine
 `service` functions, the `taskd` and `link` functions and the two parts of
 `Session._command` below, is a change requiring review; a change elsewhere is not.
 Since 2026-11-07 the list is also data, and enforced (the PI: "turn the welfare check ... into
@@ -1063,7 +1067,8 @@ for each cap and each size paying no dose; `sizes.check_setting` checks a person
 as it is offered, refusing a task amount past its maximum and, on the Python loop, pulses or a
 delay. `sizes.write_added` appends a person-added size's row to `subjects/<animal>/sizes_added.jsonl`
 on a line of its own after a torn one (P38) and synced, and `sizes.read_added` refuses a row it
-cannot read by its line (item 10's writer). Built between trials, never in a frame. **Since its
+cannot read by its line (item 10's writer); `cli._load_bounds` reads them back with the animal's
+limits (item 9, in the welfare section). Built between trials, never in a frame. **Since its
 Task 6, each trial's table is built at its boundary** (`taskd.Session._size_table`): after what was
 staged applies and its condition is drawn, before anything of it is strobed, from the rule's pick at
 that moment (`rewardrules.Moment`: the run's seed, the trial, its condition, block and place in it,
