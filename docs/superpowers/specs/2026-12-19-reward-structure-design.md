@@ -1,15 +1,70 @@
 # The reward structure: named sizes, jackpots and task-defined amounts (XC-451)
 
-- **Date:** 2026-12-20 (the brainstorm's date; the lab's clock read 2026-12-19 when this was written).
+- **Date:** 2026-12-19, the lab's day (local Eastern). The brainstorm notes are headed 2026-12-20, the session's UTC date; every decision here is dated by the lab's day.
 - **Asked for by:** the PI, 2026-11-06, when engine build C3 found a condition's value was a way around its refusal of a
   reward size: "Allow within the bounds ... Plan a reward-by-condition feature now. It changes reward code, so it
   comes back to you for welfare review before it's built" (backlog XC-451).
-- **Decided:** in conversation with the PI on 2026-12-20. The notes are
+- **Decided:** in conversation with the PI on 2026-12-19. The notes are
   `.superpowers/reward-by-condition/brainstorm-notes.md` (git-ignored); the background, written 2026-11-07, is
   `context.md` beside them. Each decision below is marked **PI** (his, with his words where the notes keep them) or
   **[call]** (taken by the session and open to his review).
 - **Branch:** `reward-structure-design`, off `kiosk-design` (`8fac633c`). This document changes no code.
 - **Status:** a design for review. **Its welfare items (§16) go to the PI for review before anything is built.**
+
+## For the PI's welfare review
+
+One list for this design and [the token design](2026-12-19-token-economy-design.md), which pays through it. Nothing on
+it is built until you approve it. "Listed" means the code is already held to the welfare check; "proposed" means it
+would join the list on your yes. The details are in §16 here and §12 of the token design.
+
+**Reward sizes**
+
+1. **Tasks may now write exact amounts in mL**, reversing "a task cannot name a magnitude"; it is safe enough because
+   every amount is still held under the maximum a person set for that animal, capped with a loud warning, labeled
+   "set by the task" everywhere, and recorded with the amount asked.
+2. **`bounds.py` (listed) gains one capping rule, one delivery check and one way to add a size**; one copy of the cap
+   means the screen, the hand reward and the pump cannot disagree.
+3. **The pump's charge (`Welfare.deliver`, listed) takes the amount from the trial's table and checks it again**
+   against the maximum; a wrong table is refused with nothing given, so the check holds even if the table is wrong.
+4. **`Rig.reward` (listed) pays only a size in the trial's table**; a name not in it is refused with nothing charged.
+5. **The kiosk's dose path (`deliver_doses`, `Kiosk.charge`, listed) takes whole doses from the same table** and keeps
+   its own check against the maximum, as today.
+6. **A new `sizes.py` (proposed) computes every size a trial can pay**, capped, rounded down to whole doses and at most
+   15 doses; the rules only pick a name from it, so a wrong rule pays the wrong size but never too much.
+7. **`Session.set` (listed) accepts multiples, rule settings, form, delay and task amounts between trials**, each
+   checked as it is offered, and a task amount above the maximum refused while the person is looking.
+8. **The hand reward (listed) may give any size the session uses**, `reward_correct` by default, each at its capped
+   amount and recorded by name.
+9. **The limits loader (`cli._load_bounds`, listed) also reads the sizes people added**, refusing a duplicate or a
+   damaged row rather than guessing.
+10. **The ask for a missing size (proposed)**: any signed-in person enters its value and maximum, recorded by name,
+    with a warning above 10 mL; a run cannot start until it is answered.
+11. **The wait for the pour (proposed)**: no trial starts until the last reward has finished, so the pump's 15-dose
+    queue starts every trial empty; a pump that never finishes pauses the session.
+12. **The Rust engine's reward module (listed when built) gains form, pulses, gap and delay**, and its runaway guard
+    is unchanged.
+13. **Two functions apply these settings but are not listed** (`_apply_staged`, `Session.resume`); recommended to
+    leave them off, since the checks they rely on are in listed code. Do you agree?
+
+**Tokens**
+
+- T1. **The exchange, tokens into fluid (proposed)**: it pays a size from the table, capped, and spends only the
+  tokens it paid for, so saving up can never pay more than one delivery's maximum.
+- T2. **The exchange amounts in the trial's table** (in `sizes.py`, item 6): one capped entry per balance the trial can
+  reach, so nothing is computed in a frame.
+- T3. **The exchange between trials (proposed)**: paid through the same charge, counted in that trial's fluid before
+  its line is written, so a restart counts it once.
+- T4. **Hand tokens**: a person gives or takes tokens at the next boundary, recorded by name; it moves no fluid itself,
+  so it is recommended off the list.
+- T5. **Tokens lost at a run's end** (a new task, or the session's end): a row, no fluid; the daily floor covers what
+  was not paid.
+- T6. **A restart restores the run's balance from the record** and never pays an exchange twice, because its tokens are
+  spent in the record before its first dose.
+- T7. **Debt, where a task allows it**: the console shows the balance and warns when it has stayed at or below zero
+  for a number of trials you set; the daily floor covers the fluid.
+- T8. **The Rust engine keeps the balance in a trial** and pays an exchange by its index in the table, under item 12.
+- T9. **The maximum balance becomes a task setting, not an animal limit**, because the fluid is bounded per exchange
+  (T1); this revises S8 §4 and REW-10.
 
 ## 1. Intent, and why
 
@@ -151,16 +206,21 @@ default [call]:
 | **By condition** | A condition names the size its trials pay | none beyond the condition's own |
 | **By chance** (a jackpot) | A trial pays the size with probability 1 in N | N, a whole number, 1 or more |
 | **By streak** | A trial pays the size after K paid trials in a row | K, a whole number, 1 or more |
-| **By schedule** | Every Nth paid trial pays the size | N, a whole number, 1 or more |
+| **By schedule** | The task's schedule picks the trial: every Nth paid trial, a timed schedule (every T seconds of the run, the next paid trial after it), or a list per block naming which trials pay it | N, T, or the list |
+
+- **A schedule is the task's rule** [call]: the engine supports all three kinds above, and a task names which it uses.
+  A timed schedule's T is a duration (finite, not negative); a list names trials by their place in the block.
+- **A streak counts what the task's counting table counts** [call], so it matches the rig's bar: what breaks it is
+  what the counting table counts wrong (aborts and no-responses among them, the PI's rule of 2026-12-07).
 
 - **The pick is made at the trial boundary**, before the trial starts, so the trial's size table (§10) is fixed for
   the whole trial, as the Rust engine's form needs. A chance is drawn from the run's seeded generator, so a run can
   be replayed. A pick that the trial's outcome never uses (a jackpot drawn for a trial that ends wrong) pays nothing.
 - **"Why" is recorded with every reward**: `condition <name>`, `chance 1 in N`, `streak of K`, `schedule every N`,
-  `default`, `named` (a `Reward` naming its size directly) or `hand`.
+  `schedule every T s`, `schedule list`, `default`, `named` (a `Reward` naming its size directly) or `hand`.
 - **A condition names a size, never a number.** The C3 refusal of a condition, factor, draw or staircase giving a
   reward size stays: a condition's choice is a size's name, which `check.py` resolves against the task's declared
-  sizes. A rule's settings (N, K) are numbers, but they choose *which* size, so each payment stays under its own
+  sizes. A rule's settings (N, K, T) are numbers, but they choose *which* size, so each payment stays under its own
   maximum (REW-12's principle, widened).
 - **The rule's settings are reward settings** [call]: changed by a person between trials like a bounded setting,
   recorded in `parameter_changes.jsonl`, and never drawn, factored, staircased, carried by a preset, reverted or handed
@@ -190,8 +250,11 @@ holds when a person moves the base (PI: "a base plus fixed multiples, so the con
   analysis sees the real contrast (§13).
 - **Lowering is never blocked.** A person lowering the base or the multiple is accepted at once (applied at the next
   boundary, as today).
-- **Whole doses.** A linked amount is rarely a whole number of doses. See §18, item 1: the rule for rounding a
-  computed amount to whole doses is not decided.
+- **Whole doses: round down, record exact** (PI, 2026-12-19: "Round down, record exact"). A linked amount is rarely a
+  whole number of doses. It pays the whole doses below it, never above, so rounding can never pass the maximum. The
+  record keeps the amount asked (`uncapped_ml`), the exact amount after any cap (`exact_ml`), and what was paid (`ml`,
+  `doses`). The same rule applies to every
+  computed amount: a capped amount, a task-defined amount, and a token exchange.
 
 ## 8. A size the animal's limits lack: asked of a person
 
@@ -208,10 +271,10 @@ name has no maximum yet).
   row it cannot read, with a sentence naming the file and line. A person edits `bounds.py` to change an added size
   later; the row stays as the record of who added it.
 - **The answer is checked** like any limit: both numbers finite and not negative (`bounds._magnitude`), the starting
-  value not past the maximum, the unit the animal's other reward entries use (mL on a rig, doses on a kiosk). Whether
-  a typed maximum may pass the 10 mL runaway bound (REW-03) is §18, item 4.
-- **Who may answer:** a signed-in person, recorded as an `Actor` like every other change. Whether it must be someone
-  with welfare authority is §18, item 5.
+  value not past the maximum, the unit the animal's other reward entries use (mL on a rig, doses on a kiosk).
+- **Who may answer, and how high: "Any signed-in person, warn high"** (PI, 2026-12-19). Anyone signed in may enter a
+  new size's starting value and maximum, recorded as the `Actor` who entered it. A maximum above 10 mL per reward (the
+  runaway bound of REW-03) is allowed with a warning saying so, which the person accepts before it is saved.
 
 ## 9. Task-defined amounts
 
@@ -241,7 +304,9 @@ changed between trials by a person.
 - **One pour:** all the reward's doses, back to back, at the pump's own pace.
 - **Pulses:** the reward's doses in P groups with a gap of G seconds between groups. Doses that P does not divide
   evenly go to the earlier groups [call], and the record lists each group.
-- **Delay:** D seconds from the moment the trial earns the reward to its first dose.
+- **Delay:** D seconds from the moment the trial earns the reward to its first dose. **"No top, warn past 10 s"**
+  (PI, 2026-12-19): any finite delay that is not negative is allowed; one past 10 s is warned on the start page and
+  on the console's warnings list when set.
 
 **The total is checked against the maximum** [call]: a size's whole amount, not each pulse, is what is capped and
 what `Welfare.deliver` charges, once, before the first dose.
@@ -275,7 +340,8 @@ says pulses. One pour with no delay runs on both loops.
 
 ## 11. Hand rewards
 
-- **The button gives the usual size by default** (PI): `reward_correct`, from the animal's limits, as REW-13 has it.
+- **The button gives the usual size by default** (PI). "Usual" means `reward_correct`, from the animal's limits, as
+  REW-13 has it, in every session; in a task-defined session the task's default size is one tap away [call].
 - **Any other named size this session uses is one tap away** (PI): a short list beside the button, each with its name
   and current amount. "Uses" means the sizes in the tables of the session's runs so far [call]; between runs it is the
   sizes of the last run.
@@ -284,8 +350,7 @@ says pulses. One pour with no delay runs on both loops.
 - **Recorded with its name** (PI): the `controls.jsonl` row already has `entry` and `ml`; it gains `kind`, `uncapped_ml`
   and `capped`.
 - **When a hand reward is given is unchanged** (`taskd.OUTSIDE_A_RUN`, paused and held during a run).
-- **A kiosk's hand reward is unchanged** by this design: it names no animal, so it has no one animal's sizes to offer.
-  See §18, item 6.
+- **A kiosk's hand reward is unchanged** [call]: it names no animal, so it has no one animal's sizes to offer.
 
 ## 12. The next trial waits for the pour
 
@@ -310,7 +375,8 @@ This is stricter than the kiosk's rule today, where a trial starts once the queu
 
 - `reward_sizes`: `"animal"` or `"task"`, the label (§5).
 - `rewards`: one entry per reward paid in the trial, in order: `size` (its name), `kind`, `why` (§6), `ml` (paid),
-  `uncapped_ml` (the amount before any cap or whole-dose rounding), `capped` (true or false), `doses`, `form`
+  `uncapped_ml` (the amount asked, before any cap), `exact_ml` (after any cap, before rounding down to whole doses),
+  `capped` (true or false), `doses`, `form`
   (`"pour"` or `"pulses"`), `groups` (doses per group), `gap_s`, `delay_s`, and `at` (when it was earned, on the
   session's wall clock).
 - `task_amounts_changed`: true on every line from the first trial a person's change to a task-defined amount applied
@@ -341,7 +407,7 @@ since XC-026) and writes `fluid_ml` into the NWB trial table (`wl_xpreproc/nwb/t
 `reward_sizes`, `rewards`, `task_amounts_changed` and `pour_wait_s` as new optional fields, and the start row's reward
 declaration. Analysis can then group trials by size name, see each capped trial and its uncapped amount, and drop
 trials after a change to a task-defined amount. The reward line's pulses on the sync box remain the timing of each
-dose. This is an ask to that repository (§17).
+dose. This is an ask to that repository (§20).
 
 **wl-xtasks** writes the tasks. A task declares its reward kind, its sizes (by name; amounts only if task-defined),
 its default size, its rules in order with their settings' defaults, and each size's form and delay. Its first real
@@ -388,13 +454,14 @@ uses the new declaration merges together with the wl-xcon branch that adds it.
    trial table in whole doses, re-checked against the maximum as `deliver_doses` already does. `_Charged.reward` (not
    listed) passes the name through unchanged.
 6. **A new module, `wl_xcon/sizes.py`**, *proposed for the list whole*. It builds each trial's size table (§10):
-   independent, linked and task-defined amounts; the cap through `Bounds.cap`; whole doses; the 15-dose ceiling per
-   reward; the doses a trial can pay; form, groups, gap and delay. It does not choose the size (the rules, in a module
+   independent, linked and task-defined amounts; the cap through `Bounds.cap`; rounding down to whole doses, never
+   up (the PI's "Round down, record exact"); the 15-dose ceiling per reward; the doses a trial can pay; form, groups, gap and delay. It does not choose the size (the rules, in a module
    off the list, only pick a name from the table), so a wrong rule can pay the wrong size but never an amount past
    its maximum.
 7. **`taskd.Session.set`** (listed whole). Two new branches: a reward setting (a multiple, a rule's N or K, a form, a
    gap, a delay), checked by its type guard and its own rule (a multiple above zero, N and K whole and 1 or more, a gap
-   and a delay finite and not negative, and a delay no longer than a top the PI sets), and a task-defined amount,
+   and a delay finite and not negative; a delay has no top and is warned past 10 s, the PI's "No top, warn past
+   10 s"), and a task-defined amount,
    validated against its maximum and refused past it. Both are staged and applied at the next boundary. The ceiling
    branch is unchanged.
 8. **`taskd.Session._manual_reward`** (listed) **and `Session._command`'s `held` pass-through** (listed). The press may
@@ -404,7 +471,9 @@ uses the new declaration merges together with the wl-xcon branch that adds it.
 9. **`cli._load_bounds`** (listed). It also reads `subjects/<animal>/sizes_added.jsonl`, and refuses a name defined
    in both files and a row it cannot read.
 10. **The ask for a missing size**: its pre-flight item and the function that writes the row, *both proposed for the
-    list*. A mistake here saves a maximum nobody typed, or lets a run start with a size that has none.
+    list*. Any signed-in person may answer, recorded by name; a maximum above 10 mL per reward is warned and allowed
+    (the PI's "Any signed-in person, warn high"). A mistake here saves a maximum nobody typed, or lets a run start with
+    a size that has none.
 11. **The wait for the pour** (§12), *proposed for the list*: the boundary function that holds the next trial until
     the pump has finished, its bound and its margin, and the pause past the bound. A mistake here lets a reward
     overflow the queue, or starts a trial while the last reward is still pouring.
@@ -435,14 +504,15 @@ Each new check is run under `tools/mutate.py` before it is trusted (CLAUDE.md), 
 - By condition: a two-condition block pays each condition's size; every line's `rewards[].size` and `why` match.
 - By chance: with a fixed seed, a run of many trials at 1 in 20 pays the jackpot on the trials the seed predicts, and
   replaying the seed gives the same trials.
-- By streak and by schedule: the paid sizes follow K and N across misses, aborts and resumes.
+- By streak and by schedule: the paid sizes follow K, N, T and a block's list across misses, aborts and resumes; a
+  streak breaks on exactly what the task's counting table counts wrong.
 - The first rule that applies wins; none applying pays the default.
 - A `Reward` naming a non-default size is never replaced by a rule.
 - A condition, factor, draw or staircase giving a number for a size is still refused (the C3 refusals).
 - A reward setting is refused as a draw, a factor, a staircase, a preset value, a revert target and a hand-back.
 
 **Linked sizes and capping**
-- Base 0.35, multiple 2, maximum 0.6: the size pays 0.6, `uncapped_ml` 0.7, `capped` true, and the warning names
+- Base 0.35, multiple 2, maximum 0.6, at a calibration whose dose divides 0.6 mL: the size pays 0.6, `uncapped_ml` 0.7, `capped` true, and the warning names
   1.7 times.
 - A person lowering the base below the cap removes the cap at the next boundary.
 - A base or multiple change applies at the next boundary, never inside a trial (trial N pays the old amount).
@@ -450,6 +520,7 @@ Each new check is run under `tools/mutate.py` before it is trusted (CLAUDE.md), 
 **Missing sizes**
 - A run paying a size the animal lacks cannot start until a person answers; the row records who and when; the next
   run does not ask again.
+- A typed maximum above 10 mL is saved only after its warning is accepted, and the row names who accepted it.
 - A typed maximum that is negative, `nan`, `inf`, or below its starting value is refused.
 - `_load_bounds` refuses a name in both files and a torn row.
 
@@ -463,6 +534,8 @@ Each new check is run under `tools/mutate.py` before it is trusted (CLAUDE.md), 
   test (the belt holds without the cap).
 - `Rig.reward` refuses a name not in the trial's table.
 - A size whose maximum is more than 15 doses is refused at load; a computed amount above 15 doses is capped.
+- A computed amount between two whole doses pays the lower, never the higher, at every amount a sweep tries, and the
+  line records `exact_ml` beside `ml`.
 - No trial starts while a simulated pump is still pouring; a pump that never finishes pauses the session at the
   bound, with a warning, and commands nothing more.
 - A hand reward of a non-session size is refused; a hand reward of a linked size pays its capped amount.
@@ -473,28 +546,26 @@ Each new check is run under `tools/mutate.py` before it is trusted (CLAUDE.md), 
 
 **Form and delay**
 - On the Python loop, a task with pulses or a delay is refused at load, naming the Rust engine.
+- A delay past 10 s is warned at load and when set, and never refused for its length.
 - On the engine (its own tests): P groups with gap G and delay D send the right doses, in order, never more than the
   queue's room.
 
-## 18. Left unclear by the decisions
+## 18. Answered on 2026-12-19
 
-1. **Rounding to whole doses.** Every reward is whole doses (the kiosk now; the chair rig on the Rust engine, whose
-   design says a size that is not whole doses "is refused with a sentence, never rounded"). A linked or capped amount
-   is rarely whole doses. Recommended: round down to whole doses, never up, so it never passes its maximum; record
-   the exact amount as `uncapped_ml` and the rounding as a cap. This changes the Rust design's "never rounded" for
-   computed amounts, so it needs the PI's answer.
-2. **What "schedule" means.** This design reads it as every Nth paid trial. It could also mean a timed schedule (as
-   the continuous mode's REW-15), or a list per block.
-3. **Which outcomes break a streak.** Recommended: the task's counting table decides, so a streak counts what the
-   rig's bar counts (the PI's 2026-12-07 rule that aborts and no-responses count wrong).
-4. **A top on a typed maximum.** Should a person's typed maximum be refused or warned past the 10 mL runaway bound
-   (REW-03)? Recommended: warned, not refused.
-5. **Who may add a size.** Any signed-in person, or only someone with welfare authority?
-6. **The kiosk's hand reward.** It names no animal, so it cannot offer one animal's sizes. Recommended: unchanged
-   (one dose count from the kiosk's own setting).
-7. **The usual hand-reward size in a task-defined session.** The PI said "usual size by default". This design reads it
-   as `reward_correct`, with the task's default size one tap away; it could instead be the task's default size.
-8. **The delay's top.** A long delay holds the next trial. It needs a top, set by the PI.
+Each was left open by the brainstorm and is now settled: the PI's answers in his words, the rest the controller's
+calls.
+
+1. **Rounding to whole doses: "Round down, record exact"** (PI). A computed amount pays the whole doses below it,
+   never above; the record keeps the exact amount and what was paid (§7, §13). This changes the Rust engine design's
+   "never rounded" for computed amounts only (§20).
+2. **"Schedule" is the task's rule** [call]: every Nth paid trial, a timed schedule, or a list per block; the engine
+   supports all three (§6).
+3. **A streak counts what the task's counting table counts** [call], so it matches the rig's bar (§6).
+4. and 5. **Who sets a new maximum, and how high: "Any signed-in person, warn high"** (PI). Anyone signed in may enter
+   a new size's maximum, recorded with who entered it; above 10 mL per reward warns but is allowed (§8).
+6. **The kiosk's hand reward is unchanged** [call] (§11).
+7. **"Usual" means `reward_correct`**, with the task's default size one tap away [call] (§11).
+8. **The delay's top: "No top, warn past 10 s"** (PI) (§10).
 
 ## 19. Proposed rows for `docs/references/decisions.md`
 
@@ -504,24 +575,39 @@ policy (searched for jackpot, magnitude, reward size and amount, incentive and v
 2026-11-07 background found the same), so each rests on the PI's decision.
 
 - **A task's sizes are the animal's or the task's, labeled in the task file, the start page, the session header and
-  every trial record.** Decided 2026-12-20, the PI. Basis: PI decision; no published basis.
+  every trial record.** Decided 2026-12-19, the PI. Basis: PI decision; no published basis.
 - **A task pays named sizes, independent or linked (a base times a multiple), and picks a trial's size by any rule:
   condition, chance (a jackpot), streak or schedule; rule settings and multiples are console settings.** Decided
-  2026-12-20, the PI; multiples as settings is the session's call under his 2026-11-07 rule. Basis: PI decision.
+  2026-12-19, the PI; multiples as settings is the session's call under his 2026-11-07 rule. Basis: PI decision.
   Revises REW-12 (an adaptive procedure chooses a named entry) to any rule.
 - **A linked size past its maximum is capped and warned; the trial records the paid and uncapped amounts and a cap
-  flag.** Decided 2026-12-20, the PI (the record is the session's call). Basis: PI decision.
+  flag.** Decided 2026-12-19, the PI (the record is the session's call). Basis: PI decision.
 - **A size the animal's limits lack is asked of a person before the run, saved with who and when, asked once.**
-  Decided 2026-12-20, the PI. Basis: PI decision.
+  Decided 2026-12-19, the PI. Basis: PI decision.
 - **A task may state exact amounts; over the animal's maximum they are capped and warned loudly; a person may change
-  them, and the session is marked.** Decided 2026-12-20, the PI. Basis: PI decision. Revises REW-02.
+  them, and the session is marked.** Decided 2026-12-19, the PI. Basis: PI decision. Revises REW-02.
 - **A task may set a reward's delivery form and a delay; a pulsed reward's total is held to the maximum and its doses
-  to the pump's 15-dose queue; the next trial waits for the pour.** Decided 2026-12-20, the PI (form and delay); the
+  to the pump's 15-dose queue; the next trial waits for the pour.** Decided 2026-12-19, the PI (form and delay); the
   rest the session's call. Basis: PI decision and engineering default.
-- **A hand reward is the usual size by default, any named size the session uses one tap away.** Decided 2026-12-20,
+- **A hand reward is the usual size by default, any named size the session uses one tap away.** Decided 2026-12-19,
   the PI. Basis: PI decision. Revises REW-13.
+- **A computed amount is rounded down to whole doses, never up; the record keeps the exact amount and what was paid.**
+  Decided 2026-12-19, the PI ("Round down, record exact"). Basis: PI decision.
+- **Any signed-in person may enter a new size's maximum, recorded by name; above 10 mL per reward warns and is
+  allowed.** Decided 2026-12-19, the PI ("Any signed-in person, warn high"). Basis: PI decision; 10 mL is REW-03's
+  runaway bound.
+- **A reward's delay has no top and is warned past 10 s.** Decided 2026-12-19, the PI ("No top, warn past 10 s").
+  Basis: PI decision.
 
-## 20. What it asks of other repositories
+## 20. What it asks of other repositories, and of the Rust engine design
+
+- **The Rust engine design** (`docs/superpowers/specs/2026-12-19-rust-engine-design.md`, on `rust-engine-design`, and
+  its build branch): three amendments. (1) Its §5.7 item 1 says a size that is not whole doses "is refused with a
+  sentence, never rounded"; for a **computed** amount (linked, capped, task-defined, or a token exchange) it is now
+  rounded down to whole doses, never up, with the exact amount recorded (the PI, 2026-12-19, "Round down, record
+  exact"). A size read directly from the animal's limits that is not whole doses is still refused as that item says.
+  (2) Its reward table entries gain the size's name, form, groups, gap and delay, and its pacer honors them (§10).
+  (3) The engine holds a token balance and pays an exchange by index ([the token design](2026-12-19-token-economy-design.md)).
 
 - **wl-xpreproc**: read the new trial-line fields (§13) and the start row's reward declaration; put each reward's
   size, why, paid and uncapped amounts and cap in the NWB trial table; and read change rows for reward settings and
