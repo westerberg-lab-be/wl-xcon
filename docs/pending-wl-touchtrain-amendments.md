@@ -30,6 +30,11 @@ changes to the note**, and says so before it builds.
 - **wl-xcon refuses a bridge whose `HelloAck.proto` it does not know**, as your §1 asks of a host. Its side of the
   bridge is built (`wl_xcon/bridge.py`, 2026-12-12, on `kiosk-design`), tested against a stand-in held to your vectors,
   which are vendored whole in `tests/fixtures/wl-touchtrain/`. It has run on no board, and is not merged.
+- **Revision 6 received (2026-12-20):** `docs/wl-xcon-interface-note.md` at your `f2bbd35` on main, sha256
+  `69c56ec03fab768bb04c9a8867379c2f4d429f4a6266a76490db6029b7a98066`. Its §9 gives the kiosk's juicer status port: J14's own
+  MCP2221A, USB CDC-ACM at 115200 8N1, on its own USB-C (our XC-750). `bridge.py` is still built against revision 4;
+  moving it to the newer note is part of protocol 2 (XC-749), whose revision 7 states the unwitnessed-dose count, its
+  accounting identity, and the candidate set since the last `owed == 0`.
 - **Asked: announce each note revision with its sha256**, and say which change is a new protocol version. R73's per-dose
   answer (your 2026-12-07 commit `90d1a7e`) is in your design and not yet in the note.
 
