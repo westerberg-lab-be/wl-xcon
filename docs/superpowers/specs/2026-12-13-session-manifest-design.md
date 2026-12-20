@@ -22,8 +22,12 @@ ticks. A name outside wl-xpreproc's `SYSTEMS`, `xeyes` among them until its read
 loads and at the open. A simulated sync box starts unticked, since it records nothing. **Where the box itself replaces
 the person's tick**: `Service._systems_ticked`, from XC-460's client (XC-740). A demo lists none.
 
-**What `DONE` lists.** Every regular file under `xcon/`, except `DONE`, names starting with a dot (temporary files), and
-SQLite files (the XC-288 agent's and its snapshot, rebuilt after the close: XC-357). It is written after the last row a
+**What `DONE` lists.** Every regular file under `xcon/`, a name starting with a dot among them, except `DONE` and SQLite
+files (the XC-288 agent's and its snapshot, rebuilt after the close: XC-357). **Our own temporary file**, one a power cut
+left inside `record._replace` (`.<name>.<pid>.tmp`, its process gone), is removed first and said in the folder's
+`handoff.jsonl`, which is listed; one whose process still runs makes the marker wait. **A link is refused**, named on
+the console: wl-xpreproc's `unlisted_files` names any file no marker lists, a link among them, and never frees a kiosk
+folder holding one (the review, 2026-12-20). It is written after the last row a
 closed session can get: the sync box's answer to its close, in `sync_box.jsonl`. Nothing else writes into a closed
 session: a mark's note is taken only while the session is open, only a stranded session is resumed, and a closed one is
 not stranded. A repair by hand needs `wlx hand-over --again`.
@@ -58,14 +62,17 @@ the End (`handoff.write_kiosk`):
    `unlisted_files` wants every file under a marker; then **`kiosk/DONE`**, `system: kiosk`, every file under `kiosk/`.
 3. **An animal whose record is behind gets no `DONE`** (their §5.7): a lane file whose rows the session log carries and
    the file lacks (`record.behind` and `record.unwritten`, the rule the lane's mend reads), or a `doses.jsonl` a `fault`
-   row names with no `fault_cleared` after it. Everything else is written and `handoff.Behind` names whose. Its next
+   row names with no `fault_cleared` after it that lacks a dose row of the animal's the log holds (a restart's
+   `Kiosk._mend_doses` writes them with no `fault_cleared` row). Everything else is written, and `handoff.Behind` names
+   whose, on the console's feed (`handoff.said_behind`). Its next
    kiosk lane mends the lane files, and that kiosk's End hands the old session over (`Service._ended` owes every kiosk
    folder still owed a file). A `doses.jsonl` is never mended after its close, and declaring a shortfall final is
    XC-660.
 
 `expected_systems` is `syncbox` when the rig file ticks it and the box is real, as a rig's dialog starts it
 (`Service._kiosk_systems`); a demo kiosk lists none. A demo kiosk takes `wlx demo --kiosk … --session-id
-YYYY-MM-DD_00`, the number no box gives, and no other.
+YYYY-MM-DD_00`, the number no box gives, and no other; a rig demo's `--session-id` is held to the same, or `demo-…`
+(`service.demo_numbered`, checked in `demo._run`).
 
 **BLAKE3** is the `blake3` package, wl-xpreproc's own, imported only as `DONE` is written: a rig without it still starts,
 and says so when a session closes.

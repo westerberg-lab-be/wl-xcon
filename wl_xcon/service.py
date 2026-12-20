@@ -528,6 +528,13 @@ def _demo_folder_split(found: list, demo_root: Path) -> tuple[list, list]:
     return demos, _demos_marked(real, demo_root)
 
 
+def demo_numbered(name: str) -> bool:
+    """**A number a demo may take**: its own, `demo-…`, or the day's `00` (`_demo_number`), and a
+    folder name either way; never one a sync box gives. `wlx demo --session-id`'s check (`demo._run`),
+    the demo kiosk's (`_open_demo_kiosk`)."""
+    return (name.startswith("demo-") or _demo_number(name)) and _folder_name(name)
+
+
 def _demo_number(name: str) -> bool:
     """**A demo's number meant for the data pipeline** (XC-356, XC-678): a session number the day's
     `00`, which wl-xpreproc takes and the sync box never gives (`syncbox.usable`), so a demo's
@@ -2124,8 +2131,7 @@ class Service:
         elif command.deployment != Deployment.CAGE_SIDE.value:
             refused = (f"a kiosk session is cage_side, and this open's deployment is "
                        f"{command.deployment!r}")
-        elif not ((command.session_id.startswith("demo-") or _demo_number(command.session_id))
-                  and _folder_name(command.session_id)):
+        elif not demo_numbered(command.session_id):
             refused = (f"a demo kiosk is numbered by the demo, demo-YYYYMMDD-HHMMSS, or "
                        f"YYYY-MM-DD_00 for the data pipeline, a number no box gives, never by a box, "
                        f"and {_printable(repr(command.session_id))} is not such a number")
@@ -3576,10 +3582,13 @@ class Service:
         try:
             next(writing)
             return
-        except (StopIteration, handoff.Undeclared, handoff.StillOpen, handoff.Behind):
-            # Written; or handed to nobody; or stranded, so its banner asks for its return first; or
-            # a kiosk animal's record behind, which its End already said, waiting for its mend.
+        except (StopIteration, handoff.Undeclared, handoff.StillOpen):
+            # Written; or handed to nobody; or stranded, so its banner asks for its return first.
             pass
+        except handoff.Behind as late:
+            # **A kiosk animal's record behind, waiting for its mend, said** (the review,
+            # 2026-12-20): every other file of the session is written.
+            self._kiosk_warning(handoff.said_behind(folder, late))
         except handoff.NotWritten as broken:
             self._kiosk_warning(handoff.said(folder, broken))
         except Exception as broken:  # noqa: BLE001 -- a file for later never ends the service

@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from collections.abc import Iterator
@@ -79,6 +80,14 @@ SLICE = 4 << 20
 #: snapshot, built and rebuilt after the session closes, and SQLite's own files beside them.
 UNLISTED = (".sqlite", ".sqlite3", ".db", "-wal", "-shm", "-journal")
 
+
+#: **Our own temporary file, left by a power cut** inside `record._replace`: `.<name>.<pid>.tmp`. The
+#: one file a `DONE` never lists, removed first (`_tidied`), since wl-xpreproc's `unlisted_files`
+#: names any file no marker lists and keeps the folder for it.
+LEFTOVER = re.compile(r"\.(?P<name>.+)\.(?P<pid>[0-9]+)\.tmp")
+#: **Where a removal is said**, in the folder it was made in (`_tidied`): one row each, listed in
+#: the `DONE` after it.
+NOTES = "handoff.jsonl"
 
 #: `wlx hand-over` refuses a record written to this recently, in seconds: beside a running service,
 #: a session just closed may still be given its sync box's answer.
@@ -212,21 +221,64 @@ def closed(session_dir: Path) -> bool:
 
 
 def _listed(folder: Path) -> list[tuple[str, int, int]]:
-    """Every file a `DONE` in `folder` lists, as `(path in folder, bytes, changed at)`, sorted: the
-    regular files, but `DONE` itself, names starting with a dot (a temporary file, a desktop's own)
-    and `UNLISTED`."""
+    """Every file a `DONE` in `folder` lists, as `(path in folder, bytes, changed at)`, sorted: every
+    regular file, a name starting with a dot among them (wl-xpreproc's kiosk intake §5 item 4,
+    "every file"), but `DONE` itself and `UNLISTED`. **A link is refused** (`NotWritten`, naming it),
+    a file's or a folder's: it would list what lies outside, and wl-xpreproc never frees a folder
+    holding one."""
     found = []
     for at, folders, names in os.walk(folder):
-        folders[:] = [name for name in folders if not name.startswith(".")]
+        for name in (*folders, *names):
+            if (Path(at) / name).is_symlink():
+                raise NotWritten(
+                    f"it holds a link, {(Path(at) / name).relative_to(folder).as_posix()}, which the "
+                    f"data pipeline does not follow and which keeps the folder from ever being "
+                    f"freed: put the file itself in its place, or remove it")
         for name in names:
             path = Path(at) / name
             inside = path.relative_to(folder).as_posix()
-            if (name.startswith(".") or name.endswith(UNLISTED) or inside == DONE
-                    or path.is_symlink() or not path.is_file()):
+            if name.endswith(UNLISTED) or inside == DONE or not path.is_file():
                 continue
             stat = path.stat()
             found.append((inside, stat.st_size, stat.st_mtime_ns))
     return sorted(found)
+
+
+def _running(pid: int) -> bool:
+    """Whether process `pid` is running on this computer (signal 0 asks, and sends nothing)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except (OSError, OverflowError):
+        return False
+    return True
+
+
+def _tidied(folder: Path, now) -> None:
+    """**Our own temporary files removed from `folder`, each said** (`LEFTOVER`): one a power cut
+    left inside `record._replace`, whose process is gone, after a row of `NOTES` naming it. One whose
+    process still runs is being written: `NotWritten`, and the marker waits."""
+    for at, _folders, names in os.walk(folder):
+        for name in names:
+            found = LEFTOVER.fullmatch(name)
+            path = Path(at) / name
+            if found is None or path.is_symlink():
+                continue
+            inside = path.relative_to(folder).as_posix()
+            if _running(int(found["pid"])):
+                raise NotWritten(f"its {inside} is being written by process {found['pid']}; try "
+                                 f"again once it has finished")
+            row = {"at": now(), "removed": inside,
+                   "why": f"a temporary file of wl-xcon's own, left when process {found['pid']} "
+                          f"stopped while it replaced {found['name']}"}
+            with (Path(folder) / NOTES).open("a", encoding="utf-8") as handle:
+                handle.write(json.dumps(row) + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            path.unlink()
 
 
 def _blake3(named: str):
@@ -245,8 +297,10 @@ def _marker(folder: Path, system: str, named: str, *, settled_s: float, now) -> 
     `named` is how a refusal names the marker."""
     blake3 = _blake3(named)
     try:
+        _tidied(folder, now)
         before = _listed(folder)
-        if settled_s and any(now() - changed / 1e9 < settled_s for _name, _size, changed in before):
+        if settled_s and any(now() - changed / 1e9 < settled_s
+                             for name, _size, changed in before if name != NOTES):
             raise NotWritten(f"its record was written to in the last {settled_s:g} s; wait a "
                              f"minute, then try again")
         rows = []
@@ -362,8 +416,9 @@ def behind(rows: list[dict], animal: str, xcon: Path) -> list[str]:
     them** (`record.behind`, `record.unwritten`; the kiosk design §5.7), sorted: the reader's own
     rule, so a file a later lane mended is whole again. A file that cannot be read is behind. **And
     a file of no lane's**, its `doses.jsonl`, that a `fault` row of the log says could not be written,
-    with no `fault_cleared` after it: the log carries no copy of its rows, and no later session
-    writes them (XC-660)."""
+    with no `fault_cleared` after it, **unless it holds every dose row of the animal's that the log
+    holds** (`_doses_whole`): a restart's `Kiosk._mend_doses` writes them with no `fault_cleared`
+    row. Nothing mends one after the close (XC-660)."""
     late = []
     faulted: set[str] = set()
     for row in rows:
@@ -375,7 +430,8 @@ def behind(rows: list[dict], animal: str, xcon: Path) -> list[str]:
             faulted.add(name)
         elif row.get("kind") == "fault_cleared":
             faulted.discard(name)
-    late.extend(name for name in faulted if name not in _record.LANE_FILES)
+    late.extend(name for name in faulted if name not in _record.LANE_FILES
+                and not (name == _record.DOSE_ROWS and _doses_whole(rows, animal, xcon)))
     for name, lines in _record.behind(rows, animal).items():
         path = Path(xcon) / name
         try:
@@ -388,6 +444,32 @@ def behind(rows: list[dict], animal: str, xcon: Path) -> list[str]:
         if missing:
             late.append(name)
     return sorted(late)
+
+
+def _doses_whole(rows: list[dict], animal: str, xcon: Path) -> bool:
+    """**Whether `animal`'s `doses.jsonl` holds every dose row of its own the session log holds**, by
+    `Kiosk._mend_doses`' own rule: each `charged` row it earned, and each `attributed` row it earned
+    or drank, by kind and dose number. A file that cannot be read holds none."""
+    owed = set()
+    for row in rows:
+        kind = row.get("kind")
+        if kind == "charged" and row.get("earned_by") == animal:
+            owed.add((kind, row.get("dose")))
+        elif kind == "attributed" and animal in (row.get("earned_by"), row.get("received_by")):
+            owed.add((kind, row.get("dose")))
+    held = set()
+    try:
+        text = (Path(xcon) / _record.DOSE_ROWS).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return not owed
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            held.add((row.get("kind"), row.get("dose")))
+    return owed <= held
 
 
 def write_kiosk(kiosk_dir: Path, *, again: bool = False, settled_s: float = 0.0,
@@ -455,15 +537,24 @@ def said(session_dir: Path, broken: NotWritten) -> str:
             f"tries again when it next starts")
 
 
+def said_behind(session_dir: Path, late: Behind) -> str:
+    """The sentence a console shows for a kiosk session handed over but for the animals `late` names
+    (`write_kiosk`): whose, which files, and what makes them whole."""
+    return (f"Kiosk session {Path(session_dir).name} is handed to the data pipeline but for this: "
+            f"{late}. Nothing is lost: the session log holds their rows. Once a record is whole, "
+            f"wlx taskd hands it over itself, or run wlx hand-over {session_dir}")
+
+
 def command(args) -> int:
     """`wlx hand-over FOLDER`: the files for a session the service could not write them for, or,
     with `--again`, a new `DONE` after a repair by hand. A kiosk session's folder is the one that
     holds `kiosk/`."""
     session_dir = Path(args.session).expanduser().resolve()
     kiosk = (session_dir / KIOSK).is_dir()
-    marker = session_dir / (KIOSK if kiosk else XCON_DIRNAME) / DONE
+    markers = [session_dir / XCON_DIRNAME / DONE] if not kiosk else [
+        session_dir / KIOSK / DONE, *(folder / XCON_DIRNAME / DONE for folder in animals(session_dir))]
     try:
-        there = marker.exists()
+        there = all(marker.exists() for marker in markers)
         for _slice in write(session_dir, again=args.again, settled_s=SETTLED_S):
             pass
     except Behind as broken:

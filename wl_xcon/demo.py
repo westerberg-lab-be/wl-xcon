@@ -695,6 +695,12 @@ def _run(args) -> int:
     _cli._require_file(allocation, "--allocation")
     values = _values(args.set)
     deployment = Deployment.RIG_CHAIRED if args.chaired else Deployment.RIG_FIXED
+    if args.session_id is not None and not _service.demo_numbered(args.session_id):
+        # **Never a number a sync box could give** (the review, 2026-12-20): a demo's record filed
+        # under one would be taken for that real session's.
+        raise _Ended(f"refused: {args.session_id!r} is not a demo's number: give today's "
+                     f"YYYY-MM-DD_00, which no sync box gives, or leave --session-id out for "
+                     f"demo-YYYYMMDD-HHMMSS. Nothing was started")
     kiosk = None
     if args.kiosk is not None:
         # **A demo kiosk** (the kiosk plan's Task 13): its animals and their task refused here,

@@ -2140,10 +2140,14 @@ that the pipeline can't take it in yet.**
   session log's `closed` row and the sync box's answer to the close, on the idle passes after the End.
 - **A drinker with no lane gets no manifest.**
 - **An animal whose record is behind at the End gets its manifest and no `DONE`** (your §5.7): a lane file the `closed`
-  row's `behind` lists, or a `doses.jsonl` an unanswered `fault` row names. Its next kiosk lane mends the lane files as
+  row's `behind` lists, or a `doses.jsonl` an unanswered `fault` row names that lacks a dose row of the animal's the
+  session log holds (a restart rebuilds it, with no `fault_cleared` row). Its next kiosk lane mends the lane files as
   it reads its stage carry; the next End hands the old session over then. Declaring a shortfall final from the console
   is not built (our XC-660), and nothing mends a `doses.jsonl` after its close.
-- **The same names and rules as a rig's `DONE` otherwise**: names starting with a dot and SQLite files are left out.
+- **Every regular file is listed**, a name starting with a dot among them (your §5 item 4, "every file"), in a rig's
+  `xcon/DONE` too, but SQLite files (the XC-288 agent's, rebuilt after the close; none is written at a kiosk yet, our
+  XC-791). Our own temporary file a power cut left is removed first and said in that folder's `handoff.jsonl`, which
+  is listed. A folder holding a link gets no `DONE`, and the console names the link.
 
 **One ask (our XC-790).** Your `drinker_folders` takes an animal for a drinker only when the `opened` row's `roster`
 names it. **The roster is empty by default**, meaning any enrolled face may work (our kiosk design §5.8), so at a kiosk

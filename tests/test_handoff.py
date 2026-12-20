@@ -386,10 +386,11 @@ def _write(session: Path, **over) -> None:
         pass
 
 
-def test_the_agents_file_and_what_is_no_record_are_left_out(tmp_path):
-    """The XC-288 agent's SQLite file is built, and built again, after the close (XC-357)."""
+def test_the_agents_file_is_left_out(tmp_path):
+    """The XC-288 agent's SQLite file is built, and built again, after the close (XC-357). A name
+    starting with a dot is listed (the review, 2026-12-20): `test_our_own_temporary_leftover_...`."""
     session = _closed(tmp_path)
-    left_out = ("training.sqlite", "training-2027-01-20.sqlite", "training.sqlite-wal", ".DS_Store")
+    left_out = ("training.sqlite", "training-2027-01-20.sqlite", "training.sqlite-wal")
     for name in left_out:
         (session / "xcon" / name).write_text("x")
     (session / "xcon" / "extra").mkdir()
@@ -804,14 +805,16 @@ def test_an_animal_behind_gets_no_marker_until_its_next_lane_mends_it(tmp_path, 
 
 
 def test_an_open_dose_fault_holds_the_animals_marker(tmp_path):
-    """An animal's `doses.jsonl` a fault row says is behind, with no `fault_cleared` after it, is
-    behind (`handoff.behind`): no session mends it after its close (XC-660)."""
+    """An animal's `doses.jsonl` a fault row says is behind, with no `fault_cleared` after it and a
+    dose row of the log's missing from it, is behind (`handoff.behind`): no session mends it after
+    its close (XC-660)."""
     xcon = tmp_path / "ab01" / "xcon"
     xcon.mkdir(parents=True)
     fault = {"kind": "fault", "animal": "ab01", "file": str(xcon / "doses.jsonl")}
-    assert handoff.behind([fault], "ab01", xcon) == ["doses.jsonl"]
-    assert handoff.behind([fault, {**fault, "kind": "fault_cleared"}], "ab01", xcon) == []
-    assert handoff.behind([fault], "cd02", xcon) == []
+    charged = {"kind": "charged", "dose": 1, "earned_by": "ab01", "ml": 0.5}
+    assert handoff.behind([fault, charged], "ab01", xcon) == ["doses.jsonl"]
+    assert handoff.behind([fault, charged, {**fault, "kind": "fault_cleared"}], "ab01", xcon) == []
+    assert handoff.behind([fault, charged], "cd02", xcon) == []
 
 
 def test_a_kiosk_from_before_the_manifest_and_one_nobody_worked_in_are_handed_to_nobody(tmp_path):
@@ -885,3 +888,141 @@ def test_a_kiosk_stopped_before_its_markers_is_found_by_its_files_alone(tmp_path
     assert handoff.owed(folder.parent) == []
     (folder / "kiosk" / "DONE").unlink()
     assert handoff.owed(folder.parent) == [folder], "found again, by the files alone"
+
+
+# --- the review's four (2026-12-20) ------------------------------------------------------------------
+
+
+def test_a_dose_record_a_restart_mended_is_handed_over(tmp_path, monkeypatch):
+    """**A dose fault outlives no mend**: the disk refuses ab01's `doses.jsonl` (a `fault` row), the
+    process stops, and the restart writes the rows from the session log (`Kiosk._mend_doses`), with
+    no `fault_cleared` row. The End then hands ab01 over: its file holds every dose row of its own
+    that the log holds."""
+    from test_kiosk_doses import _boundary, _earn, _lanes
+    from test_kiosk_restart import _restarted
+    from test_kiosk_water import _kiosk as water_kiosk
+    from wl_xcon import record
+
+    cage, service = water_kiosk(tmp_path, {1: "cd02"})
+    _lanes(service, cage, "ab01", "cd02")
+    _earn(service, "ab01")
+
+    def full(self, kind, row):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(record.SessionRecord, "dose", full)
+    _boundary(service)
+    _earn(service, "ab01")
+    monkeypatch.undo()
+    folder = service.kiosk.directory.parent
+    rows = handoff._log(folder)
+    assert [row["animal"] for row in rows if row["kind"] == "fault" and row.get("file")] == [
+        "ab01", "cd02"]
+
+    again, _ = _restarted(cage)
+    _step(again, link.EndSession(by=BY, session_id=None, returned=None, confirm=False))
+    _settled(again)
+    assert not [row for row in handoff._log(folder) if row["kind"] == "fault_cleared"]
+    for animal in ("ab01", "cd02"):
+        assert (folder / animal / "xcon" / "DONE").exists(), animal
+    _write(folder, again=True)
+
+
+def test_a_dose_record_short_of_a_row_the_log_holds_is_still_behind(tmp_path):
+    """The other side of the rule: a `doses.jsonl` a fault row names, lacking a dose row of its
+    animal's that the session log holds, is behind; with the row, it is not."""
+    xcon = tmp_path / "ab01" / "xcon"
+    xcon.mkdir(parents=True)
+    fault = {"kind": "fault", "animal": "ab01", "file": str(xcon / "doses.jsonl")}
+    charged = {"kind": "charged", "dose": 4, "earned_by": "ab01", "ml": 0.5}
+    drunk = {"kind": "attributed", "dose": 4, "earned_by": "ab01", "received_by": "cd02"}
+    other = {"kind": "charged", "dose": 5, "earned_by": "cd02", "ml": 0.5}
+    rows = [fault, charged, drunk, other]
+    (xcon / "doses.jsonl").write_text(json.dumps({"kind": "charged", "dose": 4}) + "\n")
+    assert handoff.behind(rows, "ab01", xcon) == ["doses.jsonl"]
+    with (xcon / "doses.jsonl").open("a") as handle:
+        handle.write(json.dumps({"kind": "attributed", "dose": 4}) + "\n")
+    assert handoff.behind(rows, "ab01", xcon) == []
+
+
+def test_an_animal_held_back_is_said_on_the_feed(tmp_path, monkeypatch):
+    """`Behind` is never swallowed: the hand-over after the End says whose record waits, and why,
+    on the idle feed."""
+    disk = Disk(monkeypatch)
+    service, page, folder = _demo_kiosk(tmp_path)
+    _works(page, service, 1)
+    with disk.full(lambda path, text: path.name == "trials.jsonl" and path.parent.parent.name == "cd02"):
+        _works(page, service, 2)
+        _ended(service, page)
+    _settled(service)
+    (said,) = [control.said for control in service.controls
+               if control.kind == "warning" and "data pipeline" in control.said
+               and "cd02" in control.said]
+    assert "trials.jsonl" in said and "next kiosk lane" in said and "ab01" not in said
+
+
+def test_a_rig_demo_takes_no_number_a_box_could_give(tmp_path, monkeypatch, capsys):
+    """`wlx demo --session-id`: the day's `00`, or a demo's own `demo-…`; never a number a sync box
+    gives, refused before anything starts, so no demo's record is filed under a real session's."""
+    def asked(**_):
+        raise AssertionError("the demo started")
+
+    monkeypatch.setattr(command._service, "lock_rig", asked)
+    task = str(Path("tests/fixtures") / kiosk_demo.TASK)
+    for number in (_sync.number(1), "2027-01-14", "anything"):
+        assert cli.main(["demo", task, "--session-id", number, "--no-browser"]) == 1, number
+        assert "is not a demo's number" in capsys.readouterr().err, number
+    with pytest.raises(AssertionError, match="the demo started"):
+        cli.main(["demo", task, "--session-id", DEMO, "--no-browser"])
+
+
+def test_our_own_temporary_leftover_is_removed_and_said_and_every_other_file_listed(tmp_path):
+    """A power cut inside `record._replace` leaves `.<name>.<pid>.tmp`: removed before the listing,
+    and said in the folder's `handoff.jsonl`, which is listed. Every other file is listed, a name
+    starting with a dot among them, so wl-xpreproc's `unlisted_files` names nothing."""
+    session = _closed(tmp_path)
+    xcon = session / "xcon"
+    (xcon / ".config.json.999999.tmp").write_text("{")
+    (xcon / ".DS_Store").write_text("x")
+    _write(session)
+    listed = {entry.path for entry in _pipeline.marker(session).files}
+    assert ".DS_Store" in listed and "handoff.jsonl" in listed
+    assert not (xcon / ".config.json.999999.tmp").exists()
+    (note,) = [json.loads(line) for line in (xcon / "handoff.jsonl").read_text().splitlines()]
+    assert note["removed"] == ".config.json.999999.tmp"
+    assert _pipeline.Pipeline(session.parent).scan() == {FIRST: "ingested"}
+
+
+def test_a_live_writers_temporary_file_is_left_and_the_marker_waits(tmp_path):
+    """One of a process still running is not ours to remove: no marker yet."""
+    session = _closed(tmp_path)
+    (session / "xcon" / f".config.json.{os.getpid()}.tmp").write_text("{")
+    with pytest.raises(handoff.NotWritten, match="is being written"):
+        _write(session)
+    assert not (session / "xcon" / "DONE").exists()
+
+
+def test_a_link_in_a_record_is_refused_and_named(tmp_path):
+    """A symlink, a file's or a folder's, is never listed, and the pipeline would never free a
+    folder holding one: the marker is refused, naming it."""
+    session = _closed(tmp_path)
+    (session / "xcon" / "elsewhere.jsonl").symlink_to(tmp_path)
+    with pytest.raises(handoff.NotWritten, match="elsewhere.jsonl"):
+        _write(session)
+    assert not (session / "xcon" / "DONE").exists()
+
+
+def test_the_command_reports_a_kiosk_animals_new_marker_as_written(tmp_path, capsys):
+    """`wlx hand-over <kiosk>` says "already has its files" only when every marker is there: an
+    animal's `DONE` written now, after its mend, is reported as written."""
+    service, page, folder = _demo_kiosk(tmp_path)
+    _works(page, service, 1)
+    _ended(service, page)
+    _settled(service)
+    _aged(folder)
+    assert cli.main(["hand-over", str(folder)]) == 0, capsys.readouterr()
+    assert "already has its files" in capsys.readouterr().out
+    (folder / "ab01" / "xcon" / "DONE").unlink()
+    assert cli.main(["hand-over", str(folder)]) == 0, capsys.readouterr()
+    assert "is ready for the data pipeline" in capsys.readouterr().out
+    assert (folder / "ab01" / "xcon" / "DONE").exists()

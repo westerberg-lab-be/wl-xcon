@@ -29,12 +29,15 @@ could not be written is said, and written by the next start or `wlx hand-over FO
 the PI's yes 2026-12-19; wl-xpreproc's kiosk intake design §5, items 1, 2 and 4): a manifest for each animal that had
 a lane, in its own folder, under the kiosk's one number, its start the kiosk's open; after the close, each animal's
 `xcon/DONE` (a drinker's too) and one `kiosk/DONE`; an animal whose record is behind waits for its next lane's mend.
-`wlx demo --kiosk … --session-id YYYY-MM-DD_00` gives a demo kiosk a number the pipeline takes. The tests take real
+`wlx demo --kiosk … --session-id YYYY-MM-DD_00` gives a demo kiosk a number the pipeline takes, and a rig demo takes no
+number a box could give. The branch review's four defects (2026-12-20) are fixed: a dose record a restart mended is
+handed over, an animal held back is said on the feed, every file but SQLite is listed (a link refused, our own
+power-cut leftover removed and said), and `wlx hand-over` reports each animal's new `DONE`. The tests take real
 and kiosk sessions through wl-xpreproc's own watcher, kiosk intake and drinker rule (`tests/_pipeline.py`,
 `tests/test_handoff.py`). **No welfare-listed item changed**: the merge of `main` made `Service._route` (listed
 2026-12-19) differ, since this branch had put the manifest's announcement in it; `_route` is main's again, byte for byte,
 and the announcement is in `Service._routed`. Left: the sync box's own word in place of the person's tick (XC-740),
-each rig's name and systems (XC-741), `xeyes` (XC-742), a drinker by an empty roster (XC-790, asked of wl-xpreproc in
+each rig's name and systems (XC-741), `xeyes` (XC-742), the agent's SQLite at a kiosk (XC-791), a drinker by an empty roster (XC-790, asked of wl-xpreproc in
 `docs/pending-wl-preproc-amendments.md`'s last section), and declaring a kiosk shortfall final (XC-660). This
 branch's `link.SCHEMA` is 30. **`blake3` is a new dependency**: install it into each environment (`pip install -e .`).
 
@@ -83,7 +86,7 @@ whole build, and his welfare review of any welfare-listed change; every merge wa
 ## Working here
 - **Suite**: `WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=1 PYTHONDONTWRITEBYTECODE=1 python -m pytest -q -p
   no:cacheprovider -n auto` (a `wl-preproc` checkout or link at the root, at `d8fe06b` or later, and a `wl-xtasks`
-  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **9116 passed on this
+  one, git-ignored at `/wl-xtasks`; wl-sync at the commit `wl-preproc/pyproject.toml` pins). **9124 passed on this
   branch** at this commit, 179 display tests deselected off Linux; none skipped. Under `-n auto` a browser
   test now and then times out on a busy machine and passes alone.
 - **CI**: a branch's pushes run the suite on Python 3.12 alone and no mutation (the PI, 2026-12-08); `main`, the nightly,
