@@ -43,7 +43,7 @@ and every runtime dependency is permissive.
 **Apache-2.0 over MIT** for the explicit patent grant, and because it is what the rest
 of the family already uses; `wl-sync` is public under it already.
 
-**If ADR-0002 ever chooses PsychoPy**, the adapter that imports it goes in a *separate*
+**If ADR-0002 ever chooses PsychoPy** (it is a V1-only comparison tool outside wl-xcon's install since 2026-12-20, ADR-0002 "Amended 2026-12-20", so it is not in the inventory below), the adapter that imports it goes in a *separate*
 package under GPL-3, behind the `DisplayAdapter` seam that already exists for this
 purpose. That is option (b), taken then rather than now, and the seam is what keeps it
 cheap. **The core does not become GPL because a display backend did.**

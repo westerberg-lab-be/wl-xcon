@@ -142,7 +142,7 @@ says — `wl-elab` read as the live ELN in its README while the registry said `d
 
 **P10 — Hardware before drivers.** **Raised to High.** NI-DAQmx's supported distributions do
 not include Fedora, the lab's standard; the task PC therefore deviates to Ubuntu 24.04 LTS,
-and `PCIe-6343`-on-Linux remains **UNVERIFIED** until a card runs on a bench. Cards are
+and `PCIe-6343`-on-Linux remains **UNVERIFIED** until a card runs on a bench; so does nidaqmx's support for Python 3.13 (wl-xcon is 3.13 only since 2026-12-20; no pin names a version), checked when the task PC is installed. Cards are
 ordered on lead time regardless (the Windows side is unambiguously supported and D3 needs
 it), but commissioning does not proceed on an assumption.
 
@@ -525,10 +525,9 @@ traced warm-up frames, `gc.collect()` before each snapshot; sabotages that keep 
 made and freed inside one frame, in C, is seen neither by the peaks nor by `built_on` (the peak over 2000 frames is
 the peak over 200 either way); the hot-path rule's "no allocation" is held as far as that. The same run found a second difference, in the kernel, not Python: on wh-dws0 a killed process with
 many threads (numpy's) released its `flock` only after it was reaped (by how long, not measured), so a test that
-attached the moment `wait()` returned was refused; the test now retries for up to 2 s, only on that refusal. CI runs 3.11 to
-3.13, so only `tools/display_remote.sh` on wh-dws0 catches a regression of either until CI has a 3.14 leg
+attached the moment `wait()` returned was refused; the test now retries for up to 2 s, only on that refusal. CI runs 3.13 alone (2026-12-20; it ran 3.11 to 3.13 before), so only `tools/display_remote.sh` on wh-dws0 catches a regression of either until CI has a 3.14 leg
 (XC-581). Test on every interpreter and kernel the rig may run, not only the one on the desk; which Python the rig
-runs is chosen at its bring-up (the task PC is to run Ubuntu 24.04, architecture.md's Platform).
+runs is chosen at its bring-up (the task PC is to run Ubuntu 24.04, architecture.md's Platform, with the lab's code on Python 3.13 in its own environment beside the system 3.12; nidaqmx's support for 3.13 is UNVERIFIED and is checked at that install).
 A third, in the measure's own surroundings: under the mutation gate's map (a coverage run,
 `core = ctrace`) the display test kept `count=153 (+2)` in `display.py` on two of the 36 map runs of build E's sweep
 (2026-11-29). Coverage's C tracer files each line it first sees in a test's context in its own data, and `tracemalloc`

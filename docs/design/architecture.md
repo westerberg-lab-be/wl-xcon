@@ -2026,7 +2026,10 @@ Behavioral visualization lives here; **neural visualization stays in `wl-expviz`
 not Fedora** (read 2026-08-31). `wl-stack` standardizes the lab on Fedora, so the task PC
 deviates deliberately: **Ubuntu 24.04 LTS**, recorded as a rig-class decision, dual-booting
 Windows to satisfy the MonkeyLogic swap. `PCIe-6343`-on-Linux is **UNVERIFIED** until a card
-runs on a bench (P10).
+runs on a bench (P10). The task PC runs the lab's code on **Python 3.13** in its own environment
+beside Ubuntu's system 3.12 (2026-12-20); nidaqmx's support for 3.13 is **UNVERIFIED** and is checked when
+the task PC is installed. PsychoPy is not installed here: it is a V1-only comparison tool in its own 3.12
+environment (ADR-0002, "Amended 2026-12-20").
 
 ## Open questions
 
