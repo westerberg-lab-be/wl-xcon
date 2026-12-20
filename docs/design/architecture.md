@@ -930,7 +930,13 @@ count were the two until then; there is no session-length maximum, per-condition
 **Checking a value and moving it are
 two calls** — `Bounds.validate` then `Bounds.set` (PI, 2026-09-19) — because a change is
 refused when a console offers it and applied a trial boundary later; `set` goes through
-`validate`, so the ceiling rule has exactly one home. **A `Ceiling.maximum` is not always a
+`validate`, so the ceiling rule has exactly one home. **An amount a size pays has one cap,
+and one way in** (the reward structure's items 1 and 2, design approved by the PI 2026-12-19;
+code awaiting his review): `Bounds.cap` pays the maximum past it and says so, the one copy the
+size table, the hand reward and the start page share; `Bounds.check_amount`, built on `cap`,
+refuses at delivery an amount past its maximum, moving nothing; and `Bounds.add` is how a size a
+person entered joins an animal's limits, refused for a name already there or a starting value
+past its maximum, while `validate` and `set` still refuse to create one. **A `Ceiling.maximum` is not always a
 protocol figure**: it is either that, or a *fault bound* set far above anything a protocol
 would ask for, so that what it refuses is software commanding an impossible quantity rather
 than an animal earning a ration. `reward_correct`'s maximum is the second kind and

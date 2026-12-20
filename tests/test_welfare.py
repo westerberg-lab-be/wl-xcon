@@ -1747,6 +1747,21 @@ ENTRY_POINTS = {
     ),
     "reconcile.commanded": (MAGNITUDE, lambda v: bounds_module.reconcile(v, 1.0)),
     "reconcile.delivered": (MAGNITUDE, lambda v: bounds_module.reconcile(1.0, v)),
+    # --- bounds: a size's amount, and a size a person adds (the reward structure's
+    # item 2, 2026-12-19) ------------------------------------------------------
+    "Bounds.cap.amount": (MAGNITUDE, lambda v: _bounds().cap("reward_correct", v)),
+    "Bounds.check_amount.amount": (
+        MAGNITUDE,
+        lambda v: _bounds().check_amount("reward_correct", v),
+    ),
+    "Bounds.add.value": (
+        MAGNITUDE,
+        lambda v: _bounds().add("reward_jackpot", v, 1.0, "mL", by=Box("jake"), at=WALL_NOW),
+    ),
+    "Bounds.add.maximum": (
+        MAGNITUDE,
+        lambda v: _bounds().add("reward_jackpot", 0.1, v, "mL", by=Box("jake"), at=WALL_NOW),
+    ),
     # --- welfare: the day's fluid -------------------------------------------
     "Welfare.already_today": (MAGNITUDE, lambda v: _welfare(already=v)),
     "Welfare.commanded": (
@@ -2013,6 +2028,10 @@ NOT_ENTRY_POINTS = {
     "Simulated.deliver.ml": "as Pump.deliver",
     "Absent.deliver.ml": "as Pump.deliver; refuses unconditionally anyway",
     "Card.emit.code": "an event code leaving this module; dio owns its range",
+    "Bounds.add.at": (
+        "the instant a person entered a size, recorded by the caller with its row and "
+        "compared against no limit, as Welfare.deliver.wall_now"
+    ),
     "Rig.mark.code": "an event code, not a welfare quantity; dio owns its range",
     # P4d-2b b1 (spec §4.1): the instant the last reward was commanded, kept once the
     # pump returns, for the console's time since the last reward. Compared against
