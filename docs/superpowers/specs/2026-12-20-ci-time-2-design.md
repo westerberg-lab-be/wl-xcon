@@ -2,8 +2,7 @@
 
 **Status: proposed, 2026-12-20. Not approved.** The PI picked the changes in today's brainstorm, and answered two
 follow-up questions the same day (§3). Everything else here is an engineering call by the controller or by this
-design, and each one is marked so (§15). The Python versions wait on the owner's ruling (§7.3), and this design does
-not choose them. Until the PI approves this design, the CI-time design (`2026-11-21-ci-time-design.md`, with its
+design, and each one is marked so (§15). The Python version is the lab's ruling of 2026-12-20, 3.13 only (§7.3). Until the PI approves this design, the CI-time design (`2026-11-21-ci-time-design.md`, with its
 amendments through §11.6) governs.
 
 **Provenance.** Read-only recon on `main` at `13ac46ba`. The figures in §2 come from the log of sweep 50622833657
@@ -92,8 +91,8 @@ Asked in the UI the same day, after the first draft of this design:
   `ci.yml`, the mutation tools, and `tasks/` (§6.1).
 - **A red weekly sweep is a red run that the next session reads.** No GitHub issue (§8.2).
 
-**The owner's, relayed by the Orchestrator, still pending** our check of PsychoPy: which Python versions wl-xcon tests
-(§7.3).
+**The lab's, final on 2026-12-20** (lab rule, wl-orchestrator `fa9f4d2`, relayed by the controller): wl-xcon runs
+Python 3.13 only, and PsychoPy is a V1-only tool in its own environment (§7.3).
 
 ## 4. The approaches considered
 
@@ -399,7 +398,7 @@ map cannot see the cover:
 On every `push`, `main` included, and on `pull_request`, the `test` job runs one Python version: the **push version**.
 On `schedule` and `workflow_dispatch` it runs every version in the list. **The versions are one list**, written once in
 the workflow, and the push version is named once beside it. A test holds the push version to being in the list, and
-holds the list to appearing once (§12). The mutation jobs keep their own single pin (3.13 today), as now.
+holds the list to appearing once (§12). The mutation jobs keep their own single pin, 3.13, as now.
 
 **Every merge is still tested on every version** before it lands, by the pre-merge dispatch's `test` job. What the
 other versions see later is the merge commit's own tree, where it differs from the tip that was swept: within a night.
@@ -436,7 +435,7 @@ perfectly balanced, plus about 1.5 min of setup and each part's own collection. 
 |---|---:|---:|
 | A branch's push | 1 test | 4 test |
 | A push to `main` | 3 test + up to 12 mutation | 4 test (one version) + up to 12 mutation |
-| The nightly's `test` | 3 | 4 × the list's length |
+| The nightly's `test` | 3 | 4 (one version) |
 | A sweep's shards (weekly or dispatch) | 36 | 36 |
 
 The PI's 36 and 12 are the mutation jobs' caps, and they do not change. A weekly sweep, a push to `main` and a
@@ -445,16 +444,17 @@ start (§2: the map alone took 51 min, and the parts are predicted at about 12 m
 hand dispatch's shards together ask for 72, more than the 60 (`ci.yml`'s `concurrency` comment says what is known of
 that).
 
-### 7.3 Which versions: the owner's, pending
+### 7.3 Which versions: 3.13 only
 
-The Orchestrator relays the owner's ruling, which is still pending our check of PsychoPy. Two forms of it have been
-relayed (brainstorm notes, 2026-12-20). In the first, wl-xcon keeps 3.12 and 3.13 (PsychoPy declares `<3.13`), drops
-3.11, raises `requires-python` to `>=3.12`, and branch pushes stay on 3.12. In the second, if PsychoPy is removed and
-the task PC runs 3.13, wl-xcon tests 3.13 only and `requires-python` is `>=3.13`. **This design does not choose.** C
-is written so either ruling is one edit: the list, and the push version. **If the owner sets 3.13 only**, the list is
-`["3.13"]`, the push version is 3.13, every event runs the same four parts, and the nightly's other versions are
-dropped. The 3.11 manifest-check job is left alone. It is not among this repository's workflows at `13ac46ba`. The
-`requires-python` change and `wl.yaml` follow the ruling, in whichever commit carries it.
+**The lab's ruling, final on 2026-12-20** (lab rule, wl-orchestrator `fa9f4d2`, relayed by the controller): wl-xcon
+runs Python 3.13 only, and PsychoPy is a V1-only tool in its own environment. So **the list is `["3.13"]` and the
+push version is 3.13.** Every event runs the same four parts, and the nightly's other versions (3.11 and 3.12) are
+dropped. The mutation jobs already pin 3.13.
+
+**The branch `python-313` lands the change itself**: the list, `requires-python`, `wl.yaml`, and whatever else the
+ruling moves. This build's C keeps the single-list form (§7.1), so a later version is again one edit to the list and
+the push version. Two earlier relays of the ruling (3.12 and 3.13; then 3.13 only, pending a check of PsychoPy) are
+in the brainstorm notes and are superseded.
 
 ## 8. A shard that would pass six hours: prevented, then reported
 
@@ -523,7 +523,7 @@ from the first weekly sweep under A (XC-844).
 3. **After it merges:** a full-scope dispatch on `main`, which writes the first catcher record (§5.1). Then the first
    weekly sweep probes with it, and is the AFTER run of §5.7 and the source of XC-844's weights.
 
-The Python ruling (§7.3) can land in either branch, or in its own, whenever it comes.
+The Python ruling (§7.3) lands on its own branch, `python-313`, in any order with these.
 
 ## 10. What the PI reads at a merge
 
@@ -562,8 +562,8 @@ nothing before it (§5.4). The sampled check looks for it, one probe catch in tw
 entries may appear as order-dependent tests run alone. The saving may be below §5.5's ceiling, and a probe that
 catches nothing costs a short run.
 
-**C** checks the versions other than the push version on a merge commit up to a night later than today. Every branch
-tip is checked on every version before its merge. **The split** runs each file in a process with only its part's other
+**C** checks one version, 3.13, on every event (§7.3), so a push is checked as the nightly is. Python 3.11 and 3.12
+are no longer checked anywhere, by the lab's ruling. **The split** runs each file in a process with only its part's other
 files, where today all files share one process. A test that passes only after some other file's test (state leaking
 between files) can fail in a part. That is a real order dependency, and a red push names it. A file left out of every
 part would be a silent gap, and §12's test is what rules it out.
@@ -685,6 +685,5 @@ This design's:
 
 ## 16. Still open with the PI or the owner
 
-- **The Python versions** (§7.3): the owner's ruling, relayed by the Orchestrator, pending our check of PsychoPy. C
-  takes either form with one edit.
-- **The approval of this design.** Nothing else here waits on the PI.
+- **The approval of this design.** Nothing else here waits on the PI. The Python version is settled (§7.3) and lands on
+  `python-313`.
