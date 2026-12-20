@@ -1,9 +1,10 @@
-# CI time, revision 2: the likely catcher first, the merge sweep on the branch only, one Python a push
+# CI time, revision 2: the likely catcher first, the merge sweep on the branch only, lighter push checks
 
-**Status: proposed, 2026-12-20. Not approved.** The three changes are the PI's picks in today's brainstorm (§3). Everything
-else here is an engineering call by the controller or by this design, and each one is marked so (§15). The questions
-only the PI can answer are in §16. Until he approves it, the CI-time design
-(`2026-11-21-ci-time-design.md`, with its amendments through §11.6) governs.
+**Status: proposed, 2026-12-20. Not approved.** The PI picked the changes in today's brainstorm, and answered two
+follow-up questions the same day (§3). Everything else here is an engineering call by the controller or by this
+design, and each one is marked so (§15). The Python versions wait on the owner's ruling (§7.3), and this design does
+not choose them. Until the PI approves this design, the CI-time design (`2026-11-21-ci-time-design.md`, with its
+amendments through §11.6) governs.
 
 **Provenance.** Read-only recon on `main` at `13ac46ba`. The figures in §2 come from the log of sweep 50622833657
 (2026-12-20, on the `session-manifest` branch, a hand dispatch). This design's own scratch reading of that log is not
@@ -16,14 +17,14 @@ from the web for this design, and no mutation tool was run.
 ## 1. Intent
 
 The PI, 2026-12-20: "i think we need to revise the ci plan, it is getting too long". Asked what "too long" meant, he
-said all four: the wait before a merge, sweeps cut off at six hours, push checks, and cost in minutes. He picked three
-changes (§3). This design says how each one is built, what each one checks less, and how each saving is measured
-before anyone claims a number.
+said all four: the wait before a merge, sweeps cut off at six hours, push checks, and cost in minutes. This design
+says how each change is built, what each one checks less, and how each saving is measured before anyone claims a
+number.
 
 What does not change: what a verdict means. A `caught` is still a named test that failed under the mutant and passed
-without it, in the same order (the CI-time design §1, with the leaky-test exception the PI accepted on 2026-11-22).
-`MUTANT_MAXFAIL = 3` (XC-313, the PI's "Stop at 3 failures", 2026-10-22) and "Confirm each catch" (Q1, 2026-11-21)
-stay as they are. B changes *when* a function is swept, not how it is judged.
+without it, in the same order it ran (the CI-time design §1, with the leaky-test exception the PI accepted on
+2026-11-22). `MUTANT_MAXFAIL = 3` (XC-313, the PI's "Stop at 3 failures", 2026-10-22) and "Confirm each catch" (Q1,
+2026-11-21) stay as they are. B changes *when* a function is swept, not how it is judged.
 
 ## 2. What the last sweep's log says (run 50622833657, 2026-12-20)
 
@@ -36,17 +37,19 @@ stay as they are. B changes *when* a function is swept, not how it is judged.
   module's median: the weights date from 2026-12-06 (XC-754, XC-629).
 - **A shard's fixed costs.** Setup before the gate: about a minute (shard 18: job start 13:01, gate 13:02:19). The
   restored suite at a shard's end: 21 to 28 min in the three shards read (1, 5 and 35).
+- **The push suite.** The `test` job on 3.12: about 1.5 min of setup, then pytest, `9159 passed, 1 skipped, 143
+  deselected ... in 2324.37s (0:38:44)`, one process.
 - **The mutants.** 2,808 judged (the brainstorm notes; this design's scratch parse finds 2,811 verdict lines, all
-  `caught`). Of those lines, 2,799 were caught by their selected tests and 12 went to the full suite, eleven of them at
-  1,098 to 1,426 s each.
-  Per mutant: median 9.9 s, p90 178 s, max 1,426 s (brainstorm notes). The selected runs' own seconds, read off the
-  verdict lines, sum to about 53 h (54.6 test-hours in the brainstorm notes; §5.6's script settles which). The modules' closing tallies, which add each catch's confirmation and each run's start-up outside
+  `caught`). Of those lines, 2,799 were caught by their selected tests and 12 went to the full suite, eleven of them
+  at 1,098 to 1,426 s each. Per mutant: median 9.9 s, p90 178 s, max 1,426 s (brainstorm notes). The selected runs'
+  own seconds, read off the verdict lines, sum to about 53 h (54.6 test-hours in the brainstorm notes; §5.7's script
+  settles which). The modules' closing tallies, which add each catch's confirmation and each run's start-up outside
   pytest's own clock, print 90.3 h for the `selected` kind. Shard 18's last module never printed its tally. The log
   does not split those 40-odd hours between confirmation and start-up.
 - **Passing against failing tests.** The brainstorm notes give 434,432 passing test runs against 3,898 failing ones.
   This design's scratch parse of the same log, which reads each verdict line's pytest summary, gives 434,791 passed
   and 7,801 failed or errored. **Two readings of one log disagree on the failing count**, which is one reason A's
-  saving is measured by a committed script (§5.6) before any figure is claimed.
+  saving is measured by a committed script (§5.7) before any figure is claimed.
 - **Where a quick catch's time goes, by how many of its selected tests failed** (scratch parse, verdict-line seconds):
 
   | Failed in the selected run | Mutants | Passing tests run | Selected-run seconds |
@@ -55,42 +58,52 @@ stay as they are. B changes *when* a function is swept, not how it is judged.
   | 3, after passing tests | 1,178 | 208,279 | 31.1 h |
   | 1 or 2 (the whole selection ran) | 369 | 138,118 | 15.0 h |
 
-  Eleven more quick catches name no failure count on their line.
-
-  **This table sets A's ceiling (§5.5).** A run stops early only at its third failure. A mutant whose selection holds
-  one or two catching tests runs every selected test whatever their order.
+  Eleven more quick catches name no failure count on their line. A selected run stops early only at its third
+  failure, so a reorder alone could not shorten the last row. That is why the PI added the probe (§3).
 
 ## 3. The decisions
 
-**The PI's (2026-12-20, in the brainstorm).** Binding:
+**The PI's (2026-12-20).** Binding. From the brainstorm:
 
-- **A. Likely catcher first.** Each sweep records which tests caught each function's mutant. The next sweep runs those
-  tests first.
+- **A. Likely catcher first.** Each sweep records which tests caught each function's mutant, and the next sweep runs
+  those tests first.
 - **B. The merge sweep covers the branch only.** The pre-merge hand sweep takes the functions the branch touched, plus
   those whose tests it changed. The full sweep runs weekly, not nightly.
 - **C. Lighter push checks.** One Python version a push, the others nightly.
 - **Not D**, a self-hosted runner, on a public repository.
 
-**The controller's calls, stated in the brainstorm notes.** Engineering calls, not the PI's:
+Asked in the UI the same day, after the first draft of this design:
+
+- **The push suite: "Split across 2-4 jobs"**, knowing it uses 2 to 4 of the organization's slots a push (§7).
+- **The probe: "Add the probe".** A mutant first runs, alone, the one to three tests that caught its function last
+  sweep. A catch there is still confirmed on the unbroken code. Otherwise the usual selected run follows (§5).
+
+**The controller's calls** (brainstorm notes). Engineering calls, not the PI's:
 
 - `MUTANT_MAXFAIL` stays at 3 (the PI's XC-313).
-- Nightly means the full test suite on every Python version. Weekly means the full mutation sweep.
+- Nightly means the full test suite on every Python version the list holds. Weekly means the full mutation sweep.
 - A's saving is measured, by a script in `tools/` with results under `docs/measurements/`, before any number is
   claimed.
+- **The shards are re-timed now (XC-754)**, from sweep 50622833657's measured per-function times, on their own small
+  branch, which lands first (§9).
+- **A full-scope dispatch on `main` may save the catcher record**, so the first measured weekly sweep does not wait two
+  weeks for one, and the record is kept where the cache's 7-day eviction cannot drop it (§5.1).
+- **Shared files force a full pre-merge sweep**: `tests/conftest.py` and the rest of `GLOBAL`, `pyproject.toml`,
+  `ci.yml`, the mutation tools, and `tasks/` (§6.1).
+- **A red weekly sweep is a red run that the next session reads.** No GitHub issue (§8.2).
 
-Every other call in this design is this design's, listed in §15.
+**The owner's, relayed by the Orchestrator, still pending** our check of PsychoPy: which Python versions wl-xcon tests
+(§7.3).
 
 ## 4. The approaches considered
 
-- **A, a per-function record of last sweep's catchers, run first.** Chosen. It changes only order, so it cannot
-  change a verdict (§5.4), and the confirmation shrinks with it. Its limit (§2's table): it cannot shorten a selected
-  run that never reaches three failures. Two variants were looked at and not taken:
-  - *Static, most-specific-first* (XC-557: tests that reach the fewest functions first). It needs no record and helps
-    a function no sweep has judged. It is a guess where A is a measurement, so it stays the open item it is and could
-    later order the tests A leaves in map order.
-  - *A probe stage*: run the recorded catchers alone first, and only if none fails run the rest. That would shorten
-    the one- and two-failure mutants too (15.0 h of selected runs in §2). It is no longer only a change of order,
-    since the selection stops once the probe's catch is confirmed. So it is left for the PI (§16, question 2).
+- **A, a per-function record of last sweep's catchers, probed first.** Chosen, with the probe. Variants looked at:
+  - *Order only* (the first draft): the recorded catchers moved to the front of the selected run. It could not shorten
+    a selected run with fewer than three failures (§2's last row, 15.0 h), since nothing stops it before its end. The
+    PI chose the probe instead.
+  - *Static, most-specific-first* (XC-557: the tests that reach the fewest functions first). It needs no record and
+    helps a function no sweep has judged, but it is a guess where the record is a measurement. It stays open, and
+    could later order the selected run that follows a probe that caught nothing.
 - **B, a branch-only merge sweep with a weekly full sweep.** Chosen. Its cost is a week, not a night, before a change
   that weakens coverage *outside* the branch's diff is seen (§11). Within B, two ways of knowing what a changed or
   deleted test used to reach:
@@ -98,133 +111,178 @@ Every other call in this design is this design's, listed in §15.
     added to `main` after it are unknown.
   - *A map of the branch's base, built in the sweep.* Chosen. Exact, and it runs beside the tip's map, so it adds
     about one job-hour a branch sweep (the map's 3,081 s, plus setup) but no wall time. A prediction.
-- **C, one Python a push.** Chosen. Which one is in §7.
+- **C, lighter push checks.** One Python version a push, chosen. The PI's answer added the split: the suite across 2
+  to 4 jobs (§7). Not chosen: pytest-xdist in the job, which the lab's machines use locally but CI does not install.
 - **D, a self-hosted runner.** Declined by the PI. On a public repository a self-hosted runner can be made to run code
   from anyone's pull request (UNVERIFIED here; GitHub's security hardening guide is the primary source). It would also
-  be a lab machine to keep up, and a monitor of its own.
+  be a lab machine to keep up.
 
-## 5. A: the likely catcher first
+## 5. A: the likely catcher first, as a probe
 
 ### 5.1 The record
 
-**What it holds.** For each function a sweep judged, the node ids of the tests that failed in the run that judged its
-mutant, in the order they failed. Full ids, never the `_short` form a verdict line prints (XC-331's 65 KB id). For a
-quick catch, that is the selected run's failures (`_failed_ids(picked)`). For a catch in the full run, the full run's
-failures. A survivor or a timeout records nothing. Each entry also carries the tree hash it was judged on.
+**What it holds.** For each function a full sweep judged, the node ids of the tests that failed in the run that judged
+its mutant, in the order they failed: at most three for a run `--maxfail=3` stopped, since `_failed_ids` names a test
+once even when it fails in both call and teardown. Full ids, never the `_short` form a verdict line prints (XC-331's
+65 KB id). For a quick catch, the selected run's failures. For a probe catch, the probe's. For a catch in the full
+run, the full run's. A survivor or a timeout records nothing. Each entry also carries the tree hash it was judged on.
 
 **Its shape.** One JSON file: `tree`, `run_id` and `date` of the sweep that wrote it, and
-`functions: {"wl_xcon/<module>.py": {"<function>": ["<node id>", ...]}}`. That is the same module and function keys
+`functions: {"wl_xcon/<module>.py": {"<function>": ["<node id>", ...]}}`. These are the same module and function keys
 as `SuiteMap.functions`, so one name means one thing in both files.
 
 **How it is written.** `mutate.py` gains `--record PATH`. After each verdict it appends one JSON line (module,
 function, ids), so a shard cut off mid-run keeps what it had judged. The gate passes `--record` to every module's
 call in a job. Each `mutation-full` shard uploads its file as an artifact (`actions/upload-artifact`, `if: always()`).
-A new job, `sweep-report` (§8.2), downloads every shard's part after the sweep, merges them over the record the sweep
-started from (a function judged now replaces its entry, and any other entry is kept), and saves the merged record
-in the Actions cache under `mutation-catchers-<tree>-<preproc>-<xtasks>`.
+`sweep-report` (§8.2) downloads every shard's part, merges them over the record the sweep started from (a function
+judged now replaces its entry, and any other entry is kept), and keeps the result as below.
 
-**Where it lives, and why the cache.** It is kept as the map is, in the Actions cache (the CI-time design §11.1's
-call). The per-shard artifacts only carry the parts to the job that merges them. The cache's rules are cited in
-`ci.yml` (Dependency caching reference, read 2026-12-07): a run reads its own branch's scope and then the default
-branch's, a prefix match returns "the most recently created cache", an entry is immutable, and entries "not been
-accessed in over 7 days" are removed. **Only the weekly full sweep saves a record**, into `main`'s scope, where every
-branch can read it. A branch sweep's catchers are dropped after its run, since no later run could read that branch's
-scope except its own, and a branch is swept once.
+**Who writes it: a full sweep on `main`.** The weekly sweep, and a hand dispatch on `main` with `scope: full` (§6.3).
+The first such dispatch right after this build merges gives the first weekly sweep a record to probe with. A branch
+sweep's parts are not kept: a branch is swept once, and its functions are judged again on `main` within the week.
 
-**Who reads it.** Every gate run that has a map: the weekly sweep's shards, a branch sweep's shards, and a push
-gate's on `main` and on a pull request. Each restores the newest `mutation-catchers-` entry by prefix
-(`actions/cache/restore`, `continue-on-error: true`) and passes it as `--catchers PATH`.
+**Where it is kept: an artifact, not the cache.** The cache removes entries "not been accessed in over 7 days"
+(Dependency caching reference, read 2026-12-07, cited in `ci.yml`), and a weekly record read weekly sits on that
+boundary. So `sweep-report` uploads the merged record as the artifact `mutation-catchers` with `retention-days: 35`.
+The limit on retention for a public repository is UNVERIFIED here, and the builder cites it from GitHub's docs. A new
+`tools/catcher_record.py find OWNER/REPO` reads the Actions API with `tools/sweep_passed.py`'s paged reader (and its
+`actions: read` token): the newest run of `ci.yml` on `main` with an unexpired artifact of that name. `nightly-plan`
+runs it once and outputs the run's id, so every job of a sweep reads the same record. Each gate job then fetches it
+with `gh run download <id> -n mutation-catchers` (`continue-on-error: true`). That `gh` is on GitHub's runner image
+is UNVERIFIED here. Since the cache is not used, eviction never touches the record, and a merge or a quiet week
+cannot age it out.
 
-### 5.2 The order
+**Who reads it.** Every gate run that has a map: the weekly sweep's shards, a branch sweep's shards, and a push gate
+on `main` or on a pull request. Each passes it to `mutate.py` as `--catchers PATH`.
 
-For a mutant of `module.function` whose selection is `S`, in map order (today's order):
+### 5.2 The steps for one mutant
 
-1. the record's ids for that function that are in `S`, in the order the record gives them; then
-2. the rest of `S`, in map order.
+`S` is the map's selection for the function, in map order. `P` is the record's ids for the function that are in `S`,
+in map order: one to three tests, or none.
 
-Nothing else moves. The record's tests are at most a handful per function (the run stops at three failures; a test
-failing in both call and teardown is still one id). So at most a few tests jump ahead of their file's neighbors.
+1. **No `P`** (no record, the function not in it, or none of its ids in `S`): the mutant runs exactly as today. The
+   rest of these steps do not happen.
+2. **The probe.** The mutant on disk with its sentinel. Only `P` runs, through `_run_suite`, with `--maxfail=3` and
+   the selected limit `SuiteMap.selected_limit` computes for `P` (its tests' share of the map's run, never under 300 s,
+   never over the full run's limit). A catch needs a named failure, exactly as a selected run's does: an exit code
+   alone is not one.
+3. **The probe's confirmation**, for a probe that named a failure, or ran away: the file restored, the same tests up to
+   and including the last that failed, in the same order, no `--maxfail`, the same limit. Green, having rerun every
+   test that failed: **`caught [probe N of M]`**, and nothing else runs for this mutant.
+4. **Anything else goes to the usual selected run, then today's path.** That is a probe that passed, that was stopped
+   at its limit before any failure, that named no failure, or whose confirmation failed or dropped a test. The
+   selected run is `S`, in map order, `P` included: exactly the run a mutant has today, with its own confirmation, and
+   the full suite after it as today. A probe whose confirmation failed lists its test under `SELECTION NOT
+   INDEPENDENT`, as a selected run's does.
 
-**pytest runs what it is given in that order.** Today the progress plugin keeps the selected tests in collection
-order, and `mutate._selected_files` passes the files in map order, so the two agree. Under A the plugin sorts the kept
-items by their position in the `WLX_SUITE_SELECT` list. With no record that list is in map order, so the run is
-exactly today's. Its `pytest_collection_modifyitems` is marked to run after `tests/conftest.py`'s, which only filters
-(the display marks) and keeps order. That a plugin may reorder `items` in place, and that pytest runs them in list
-order, is UNVERIFIED as documentation here: the builder cites the hook's reference text at the installed pytest's
-version, as `MUTANT_MAXFAIL`'s comment cites pytest 9.1.1's source.
+The tag `[probe N of M]` sits beside today's tags. The verb column is unchanged, so every existing reader still parses
+the line. The closing tally gains a `probe` kind, with its count and seconds, and two counts: `probes that caught
+nothing` (each one an extra run before the usual path) and `recorded catchers not selected`.
 
-**The confirmation runs in the same order.** It is the selected run's tests "up to and including the last one that
-failed" (`_up_to_last_failure`), in the order they ran, and the plugin keeps that order. So a catch is still
-confirmed in the order it was made. Under A that list is usually the recorded catchers alone, which is where most of
-A's saving is predicted (§5.5).
+**No change to the progress plugin.** `P` runs in map order, which is collection order, as every selected run does
+today. The first draft's reordering is not needed, so `wlx_suite_progress.py`, a `GLOBAL` file, is untouched.
 
 ### 5.3 Keyed, invalidated, and missing
 
 - **Never refused for a tree.** The map is refused when its tree differs from this one, because its run is a
-  baseline. The record is not a baseline. It only orders tests, so an older tree's record is used as it is.
-- **An id not in this mutant's selection is skipped.** A test renamed, deleted, re-parametrized, or no longer reaching
-  the function is not in `S`, so it is not run. A record can never add a test to a selection. Skipped ids are counted
-  in the tally (`recorded catchers not selected: N`), never fatal.
-- **A function the record does not hold** (new, renamed, or a survivor last time) keeps map order.
-- **No record** (none saved yet, evicted after 7 days unread, a failed restore, a file that does not parse): every
-  mutant keeps map order, which is today's run exactly, and the job prints `catchers: none; map order` once. A
-  record that does not parse is not an error, since it can only cost time.
-- **The tree it came from** is printed once a job (`catchers: from tree <12 hex>, run <id>`), so a log says what
-  ordered it.
+  baseline. The record is not a baseline: it only picks which of `S` run alone first, so an older tree's record is
+  used as it is.
+- **An id not in this mutant's `S` is never run.** A test renamed, deleted, re-parametrized, or no longer reaching the
+  function is not in `S`, so it is not probed. A record can never add a test to what a mutant runs. Skipped ids are
+  counted, never fatal.
+- **A function the record does not hold** (new, renamed, a survivor last time, or judged only on a branch) has no
+  probe.
+- **No record** (none written yet, expired, a failed download, a file that does not parse): no mutant has a probe,
+  which is today's run exactly, and the job prints `catchers: none; no probes` once. A record that does not parse is
+  not an error, since it can only cost time.
+- **The record's tree and run** are printed once a job (`catchers: from tree <12 hex>, run <id>`), so a log says what
+  chose its probes.
 
-### 5.4 Why order cannot change a verdict
+### 5.4 What the probe can and cannot change
 
-A quick catch still needs a named test that fails with the mutant and passes on the unbroken code in the same order
-(§5.2). Every other outcome still runs the full suite through today's code path. The selection is the map's, the
-limits are the map's (`SuiteMap.selected_limit`), and `--maxfail=3` is unchanged. **What does change is which tests
-ran before a catcher**, and that is the one way order matters:
+**What a probe catch guarantees** is what a quick catch guarantees, in the probe's order: a named test, from the map's
+selection for this function, that failed with the mutant and then passed on the unbroken code, run in the same order
+both times. Every outcome that is not such a catch takes the path a mutant takes today, through the same code, to the
+same verdicts. So the probe cannot make a survivor, cannot make a `TIMED OUT` (a probe stopped before a failure falls
+through), and cannot add a test that the map does not select. `--maxfail=3`, the limits, the confirmation, and the full
+run are unchanged.
 
-- A catcher at the front that fails only *because* it runs first (order-dependent) fails again in the confirmation,
-  in the same order. The mutant then goes to the full suite and the test is listed under `SELECTION NOT INDEPENDENT`,
-  exactly as today.
-- A leaky test whose catch the full order would mask (the CI-time design §1, the PI's "Accept, and look for leaks")
-  can catch at the front where it did not in map order. It is the same accepted exception, and no wider, since the
-  map order it replaces was not the full order either. `QUICK AND FULL DISAGREE` still lists it whenever such a mutant
-  falls through.
+**What it can change: the leaky-test exception, made sharper.** The CI-time design §1 (the PI's "Accept, and look for
+leaks") accepted that a quick catch is confirmed in the selected order, not the full order. A test whose catch the
+full order masks (a test before it leaves state that hides the mutant) can be a quick catch of a mutant the full
+suite would call a survivor. The probe confirms its catch in a shorter order still: the one to three probed tests and
+nothing before them. So **the probe widens that accepted class, in one direction**: a test that catches only when
+nothing ran before it. Three things bound it:
 
-**What to watch.** More `SELECTION NOT INDEPENDENT` entries after A would be tests that need their file's earlier
-tests to pass. Each is a test to fix (XC-556's reading), not a reason to drop A.
+- **A probed test is not just any test.** It failed under this function's mutant in last sweep's longer run (the
+  selected order, or the full suite). A test that catches only in isolation would not have been recorded, unless it
+  failed there too.
+- **It is looked for.** `QUICK AND FULL DISAGREE` still compares runs whenever a mutant falls through to the full
+  suite. A probe catch skips both later runs, so nothing is compared for it. So the weekly sweep checks a sample: for
+  one mutant in twenty with a probe catch, chosen by a hash of the function's name so the choice is deterministic,
+  the usual selected run also runs after the confirmed probe. A test that failed in the probe and passed there is
+  listed under a new `PROBE AND SELECTED DISAGREE`. It is a listing, never a verdict change, and XC-556 reads it with
+  the rest. The one-in-twenty rate is an engineering call, and it costs about one selected run in twenty probe
+  catches.
+- **A test that fails alone, unmutated**, needs its neighbors' state. Its confirmation fails, so it is listed under
+  `SELECTION NOT INDEPENDENT` and the mutant takes the usual path. That is the order-dependent test today's design
+  already catches.
+
+**What the probe cannot change:** which tests a mutant may run, the full suite's verdicts, or how a survivor is found.
+Under the probe a survivor still runs its probe, the selected run and the full suite, all of which passed.
 
 ### 5.5 What it can save: a ceiling, predicted, not measured
 
-From §2's table, assuming every recorded catcher fails again and runs as fast as a run that failed its first three
-tests (median 5.6 s). Neither assumption is measured.
+From §2's table, assuming every probed test fails again, and that a probe costs what a run that failed its first three
+tests cost (median 5.6 s). Neither assumption is measured.
 
-- **Selected runs that reach three failures after passing tests:** 1,178 mutants and 31.1 h. With their catchers
-  first they would stop after three tests: at most about 29 h saved (31.1 h less 1,178 runs of 5.6 s).
-- **Confirmations:** every catch's confirmation runs to the last failure, so catchers first make it about as short as
-  the catchers. That is part of the 40-odd hours the tallies count beyond the verdict lines (§2). This log cannot say
-  how much of it is confirmation.
-- **Not touched by A:** the 369 one- and two-failure mutants' selected runs (15.0 h), the full runs (5.3 h tallied
-  for 11), the map (3,081 s), each shard's restored suite (21 to 28 min), setup, and any function with no record.
+- **Selected runs replaced by a probe:** the 1,178 three-failure mutants that ran passing tests first (31.1 h) and the
+  369 one- and two-failure mutants (15.0 h): 46.1 h of selected runs, against about 2.4 h of probes for the same 1,547
+  mutants. So at most about 44 h saved.
+- **Confirmations:** a probe's confirmation reruns only the probed tests. That is part of the 40-odd hours the
+  tallies count beyond the verdict lines (§2). This log cannot say how much of it is confirmation.
+- **The 1,241 mutants that already failed their first three tests** gain nothing: the probe is about as long as the
+  run it replaces.
+- **What the probe costs:** a probe that catches nothing is one extra short run before the usual path. The sampled
+  leak check (§5.4) adds one selected run in twenty probe catches.
+- **Not touched:** the full runs (5.3 h tallied for 11), the map (3,081 s), each shard's restored suite (21 to 28
+  min), setup, and any function with no record.
 
-That is the most A could save, in test time, before runner speed and recording misses. **No saving is claimed until
-§5.6's script has read a weekly sweep under A.**
+That is the most A could save, in test time, before misses and runner speed. **No saving is claimed until §5.7's
+script has read a weekly sweep under it.**
 
-### 5.6 How the saving is measured
+### 5.6 Its tests (the first of §12's)
+
+- **3a. An order-dependent probed test.** A test that fails alone on the unbroken code: the probe's confirmation
+  fails, the test is listed, and the usual selected run follows. When nothing else catches the mutant, it reads
+  `SURVIVED`. This is the test the probe's soundness rests on.
+- **3b. A recorded catcher that no longer catches.** The probe passes, and the mutant then runs the selected run and
+  the full suite exactly as a mutant with no record does: the same verdict, the same tag, and `_run_suite` called once
+  more.
+- **3c. A recorded id outside `S`** is never run, and is counted.
+- **3d. A confirmed probe catch** runs neither the selected run nor the full suite (counted at `_run_suite`), and reads
+  `[probe N of M]`.
+- **3e. The sampled check.** For a sampled function, the selected run follows the confirmed probe, and a test that
+  disagrees is listed under `PROBE AND SELECTED DISAGREE`, with the verdict still the probe's catch.
+
+### 5.7 How the saving is measured
 
 A new script, `tools/catcher_saving.py BEFORE_RUN AFTER_RUN`, reads two sweeps through the jobs API (one job's log at
 a time, never `gh run view --log`), with one parser for both, so the two are read alike:
 
-- each verdict line: function, kind, failed, errors, passed, and seconds;
-- each module's closing tally (`selected: N in Ss`, and the rest);
+- each verdict line: function, kind (`probe` included), failed, errors, passed, and seconds;
+- each module's closing tally;
 - each shard's restored-suite seconds, to put runners on one scale (`ci.yml` cites runners up to 1.8 times apart);
-- from the AFTER run's record parts: for each mutant, whether it had a record, how many recorded ids were in its
-  selection, and whether they failed again (the hit rate).
+- from the AFTER run's parts: for each mutant, whether it had a probe, and whether the probe caught.
 
-It prints, per mutant and in total, normalized by each shard's restored suite: selected-run seconds, tallied
-`selected` seconds (selected plus confirmation), and passing and failing tests run. It prints these for every
-function and again for the functions whose module file is byte-identical between the two trees (`git diff --quiet
-TREE1 TREE2 -- wl_xcon/<module>.py`). **It defines what it counts**, so §2's two readings (3,898 against 7,801
-failing) are settled by it, not by either of us. The baseline is sweep 50622833657. The first weekly full sweep under
-A is the AFTER run. Results go in `docs/measurements/github-actions/<date>-catchers-first/`, with a README saying how
-they were made (as `../2026-12-06-ci-usage/` does). A comment, a document or a commit message may claim A's saving
-only from that folder.
+It prints, per mutant and in total, normalized by each shard's restored suite: selected and probe seconds, tallied
+seconds, passing and failing tests run, and the probe's hit rate. It prints them for every function and again for the
+functions whose module file is byte-identical between the two trees (`git diff --quiet TREE1 TREE2 --
+wl_xcon/<module>.py`). **It defines what it counts**, so §2's two readings (3,898 against 7,801 failing) are settled
+by it, not by either of us. The baseline is sweep 50622833657. The AFTER run is the first weekly full sweep that had a
+record. Results go in `docs/measurements/github-actions/<date>-catchers-first/`, with a README saying how they were
+made (as `../2026-12-06-ci-usage/` does). A comment, a document or a commit message may claim A's saving only from
+that folder.
 
 ## 6. B: the merge sweep covers the branch
 
@@ -238,6 +296,8 @@ new (§6.2).
 
 | What the branch changed | What is swept |
 |---|---|
+| **a shared file**: a `GLOBAL` path (`tests/conftest.py`, the shared test helpers `GLOBAL` lists, `pyproject.toml`, `.github/workflows/ci.yml`, `tools/mutate.py`, `tools/mutation_gate.py`, the progress plugin and its `coverage.ini`), or anything under `tasks/` | **the full sweep** (the controller's call, 2026-12-20; it is what `select` does today without `--changed-only`) |
+| a wl-xtasks branch named like ours (the `xtasks` step used it) | **the full sweep**: our tests read its tasks, and its changes are in no diff of ours |
 | a `wl_xcon/<m>.py` function's lines, on either side | that function (`touched_functions`, both sides, as `narrow` does for a push) |
 | a `wl_xcon/<m>.py` line outside every function (a constant, an import, a class attribute) | **the whole module** (closes, for branch sweeps, the gap XC-632 names for pushes) |
 | a test, in any `tests/**/test_*.py`, changed or deleted | every function, in **any** module, that the test reached in the base's map, plus what it reaches in the tip's map |
@@ -247,8 +307,6 @@ new (§6.2).
 | a test support file under `tests/` not in `GLOBAL` (`_pipeline.py`, `fixtures/...`) | every test in each test file that imports it (by `ast`) or names it in a string constant (by `ast`), as above; **no such file found: the full sweep** |
 | a function that lost a covering test that still exists (its id reached it in the base's map and does not in the tip's) | that function |
 | a function new on the branch | itself (its lines are changed lines) |
-| a `GLOBAL` path, or anything under `tasks/` | **the full sweep**, as `select` does today without `--changed-only` |
-| a wl-xtasks branch named like ours (the `xtasks` step used it) | **the full sweep**: our tests read its tasks, and its changes are in no diff of ours |
 | a source or test file that moved, git cannot diff, or source that does not parse | as `narrow` today: the module whole; for a test file, every function its tests reached on either side |
 | a base's map that could not be built | **the full sweep** |
 
@@ -269,20 +327,21 @@ with wl-xpreproc's and wl-xtasks' **`main`** as `nightly-plan` pinned them (the 
 are). It runs `mutate.py --build-map --reach-only`, which records reach exactly as a map does but **keeps the map when
 the run is red**: it prints the red tests and marks the file `reach_only: true`. `load_map` and `given_map` refuse
 such a map as anyone's baseline, so it can only feed the plan. Its cache key is
-`mutation-map-reach-<base tree>-<preproc>-<xtasks>`, looked up first. It is built only when missing.
+`mutation-map-reach-<base tree>-<preproc>-<xtasks>`, looked up first. It is built only when missing. It is skipped
+when the plan is a full sweep for a reason the diff alone gives (a shared file, a paired wl-xtasks branch).
 
 ### 6.3 The workflow, in order
 
-`workflow_dispatch` gains one input, `scope`: `branch` (the default) or `full`. `full` is today's sweep, for a person
-who wants one (on `main`, after a neighbor's big change). A dispatch on `main` with `scope: branch` has an empty diff,
-and its plan says so and suggests `full`.
+`workflow_dispatch` gains one input, `scope`: `branch` (the default) or `full`. `full` is today's sweep. On `main`, a
+full dispatch also writes the catcher record (§5.1). A dispatch on `main` with `scope: branch` has an empty diff, and
+its plan says so and suggests `full`.
 
-1. `nightly-plan`: as today, plus `base` (the merge-base SHA), `weekly` (§6.5) and `scope`.
-2. `mutation-map` (the tip, as today) and, on a dispatch, `mutation-map-base`.
+1. `nightly-plan`: as today, plus `base` (the merge-base SHA), `weekly` (§6.5), `scope`, and the catcher record's run.
+2. `mutation-map` (the tip, as today) and, on a branch dispatch, `mutation-map-base`.
 3. `sweep-plan` (dispatch, `scope: branch`): the plan, as above.
 4. `mutation-full`: 36 shards, `max-parallel: 36`, as today. On a branch sweep they cut `plan.json`. On the weekly
    sweep or `scope: full`, `--all`, as today.
-5. `mutation-full-passed`: renamed by what passed. A **full** sweep's pass keeps today's name,
+5. `mutation-full-passed`: named by what passed. A **full** sweep's pass keeps today's name,
    `mutation-full-passed-<tree>-<preproc>-<xtasks>`. A **branch** sweep's pass is named
    `mutation-branch-passed-<tree>-<preproc>-<xtasks>`. `tools/sweep_passed.py` looks for the first name only, so a
    branch's partial sweep can never skip a full one.
@@ -290,13 +349,14 @@ and its plan says so and suggests `full`.
 
 ### 6.4 The PI's standing rules, kept
 
-- **One hand sweep per branch, pre-merge** (2026-12-07). Unchanged. It is now the branch's sweep, and a person can still
-  ask for `scope: full`.
+- **One hand sweep per branch, pre-merge** (2026-12-07). Unchanged. It is now the branch's sweep, or the full sweep
+  when a shared file changed.
 - **No mutation on a branch's pushes** (2026-12-08). Unchanged: the `mutation` job's `if:` is untouched.
 - **Superseded pushes cancelled, sweeps never** (2026-12-06). Unchanged: the concurrency group is untouched, and the
   new jobs live inside the dispatch's or the schedule's run.
-- **60 jobs org-wide; the sweep 36 and a push 12** (2026-12-08). Unchanged: `mutation-full` keeps `max-parallel: 36`
-  and `mutation` 12. The two map jobs and the plan run before the shards, never beside them.
+- **60 jobs org-wide; the sweep 36 and a push 12** (2026-12-08). `mutation-full` keeps `max-parallel: 36` and
+  `mutation` 12. The two map jobs and the plan run before the shards, never beside them. The push suite's split adds
+  test jobs beside a push's 12 (§7.2 counts them).
 - **Push each branch once, right before its merge ask, and read the sweep before asking** (2026-12-08). Unchanged.
 
 ### 6.5 The weekly full sweep
@@ -310,9 +370,10 @@ and most on Saturday (165) (`git log --format=%ad --date=format:%a main`, read 2
 and hand dispatches competing for the org's 60 slots, not a measurement of them. Mid-week also leaves working days to
 act on a red result. At 03:17 UTC the run starts at 04:17 in Leuven, where the lab is from January 2027.
 
-**What still runs every night:** the `test` job on 3.11, 3.12 and 3.13 (C), against the neighbors' `main`. That is
-how a neighbor's drift reaches our suite within a day. Also `nightly-plan`, and `mutation-map`, which keeps `main`'s
-map current for pushes. It builds only when `main`'s tree or a neighbor head changed, and otherwise is a lookup.
+**What still runs every night:** the `test` job on every version of the list (§7.3), against the neighbors' `main`.
+That is how a neighbor's drift reaches our suite within a day. Also `nightly-plan`, and `mutation-map`, which keeps
+`main`'s map current for pushes. It builds only when `main`'s tree or a neighbor head changed, and is otherwise a
+lookup.
 
 ### 6.6 "A deleted test was the only cover": how it is still caught, and how fast
 
@@ -328,29 +389,72 @@ map cannot see the cover:
 - the deleted test reached `b.f` only through a child process that lost its environment (the map counts such labels;
   §2's map had 1);
 - the test asserted on `b.f` without running it (one that reads source), in a file not named for `b`;
-- `b.f`'s mutant became uncatchable through a change elsewhere that left its reach intact (a helper's assertion
-  loosened in a `GLOBAL` file is not this case: that is a full sweep).
+- `b.f`'s mutant became uncatchable through a change elsewhere that left its reach intact. A helper's assertion
+  loosened in a shared file is not this case: that is a full sweep.
 
-## 7. C: one Python a push
+## 7. C: lighter push checks
 
-The `test` job's matrix becomes `["3.12"]` on every `push`, `main` included, and on `pull_request`. It stays
-`["3.11", "3.12", "3.13"]` on `schedule` and `workflow_dispatch`.
+### 7.1 One Python version a push
 
-**Why 3.12**, from the matrix's own comments: it is the version a branch push already runs alone since the PI's
-2026-12-06 ruling ("the middle one"). It is also the highest PsychoPy supports ("2026.2.3 declares <3.13"), so it is
-the newest Python a rig with the display layer could run. 3.11 is the floor (`requires-python = ">=3.11"`), and 3.13
-is in the matrix to catch the core taking a display dependency ("If a 3.13 job ever fails on an import, something has
-leaked through DisplayAdapter"). That guard moves to the nightly and to the pre-merge dispatch. Ubuntu 24.04, the
-task PC's system (architecture.md), shipping Python 3.12 is UNVERIFIED here and is not part of the reason.
+On every `push`, `main` included, and on `pull_request`, the `test` job runs one Python version: the **push version**.
+On `schedule` and `workflow_dispatch` it runs every version in the list. **The versions are one list**, written once in
+the workflow, and the push version is named once beside it. A test holds the push version to being in the list, and
+holds the list to appearing once (§12). The mutation jobs keep their own single pin (3.13 today), as now.
 
-**What it changes, plainly.** A branch's pushes already ran one version, so C changes only pushes to `main` and pull
-requests: two fewer test jobs each, and two of the org's 60 slots free sooner. **It does not shorten a push.** The
-three versions run in parallel, and a push's length is the one test job's: 38 min 44 s of pytest on 3.12 in §2's
-run (`9159 passed ... in 2324.37s`), plus about 1.5 min of setup. What would shorten that job is not one of the PI's
-picks, so it is a question (§16, question 1).
+**Every merge is still tested on every version** before it lands, by the pre-merge dispatch's `test` job. What the
+other versions see later is the merge commit's own tree, where it differs from the tip that was swept: within a night.
 
-**Every merge is still tested on all three** before it lands, by the pre-merge dispatch's `test` job. What 3.11 and
-3.13 see later is the merge commit's own tree, when it differs from the tip that was swept: within a night.
+### 7.2 The push suite, split four ways
+
+**Four jobs** (the PI: "Split across 2-4 jobs"; four is this design's call). The `test` job's matrix becomes
+`python × part`, with `part: [1, 2, 3, 4]`, and each part runs `pytest -q <its files>` with the same environment as
+today (`WLX_REQUIRE_PREPROC`, `WLX_REQUIRE_XTASKS`, `WLX_REQUIRE_BROWSER`, `WLX_REQUIRE_DISPLAY: protocol`). Setup
+(checkouts, pip, Playwright, the `display/` build and its cargo tests) runs in each part: about 1.5 min in §2's log.
+The cargo tests run in part 1 only.
+
+**How the split is made.** A new `tools/suite_split.py --part K/4` assigns **whole test files** to parts, never single
+tests, so a module's fixtures and its order stay together, as they are in today's one process. It weighs each
+`tests/**/test_*.py` file by its measured seconds and assigns them longest first, each to the lightest part so far,
+ties broken by path. That is deterministic, so every part computes the same assignment and runs only its own. A file
+it has no weight for (new since the weights) is weighed at the median and printed. **No file can be in no part**: the
+assignment covers every file pytest would collect under `testpaths = ["tests"]`, and a test (§12) fails if a file is
+missing or doubled. The plan prints every part's files and predicted seconds, one file a line.
+
+**How it is kept balanced.** The first weights are the per-test times the coverage map already records (`took`,
+summed by file; the map run is under coverage, so they are relative, not absolute), committed as
+`docs/measurements/github-actions/<date>-suite-split/files.json` with a README saying how they were made. Each part
+writes its own per-file seconds as an artifact (`--durations=0` or a JUnit file, the builder's choice), and
+`tools/suite_split.py --weigh RUN` rebuilds the file from a nightly's parts. Each part prints its predicted and
+actual seconds. A part more than 25% from its share is the sign to weigh again, as the by-time cut's shards are.
+
+**What it should take: a prediction, not measured.** 2,324 s of pytest over four parts is about 9.7 min each if
+perfectly balanced, plus about 1.5 min of setup and each part's own collection. The first push under it measures it.
+
+**The organization's slots** (the 60 of the Team plan, cited in `ci.yml`, read 2026-12-08):
+
+| Run | Jobs at once, today | After this build |
+|---|---:|---:|
+| A branch's push | 1 test | 4 test |
+| A push to `main` | 3 test + up to 12 mutation | 4 test (one version) + up to 12 mutation |
+| The nightly's `test` | 3 | 4 × the list's length |
+| A sweep's shards (weekly or dispatch) | 36 | 36 |
+
+The PI's 36 and 12 are the mutation jobs' caps, and they do not change. A weekly sweep, a push to `main` and a
+branch's push together ask for 36 + 16 + 4 = 56 of the 60. A sweep's own `test` parts finish before its shards
+start (§2: the map alone took 51 min, and the parts are predicted at about 12 min). As today, a weekly sweep and a
+hand dispatch's shards together ask for 72, more than the 60 (`ci.yml`'s `concurrency` comment says what is known of
+that).
+
+### 7.3 Which versions: the owner's, pending
+
+The Orchestrator relays the owner's ruling, which is still pending our check of PsychoPy. Two forms of it have been
+relayed (brainstorm notes, 2026-12-20). In the first, wl-xcon keeps 3.12 and 3.13 (PsychoPy declares `<3.13`), drops
+3.11, raises `requires-python` to `>=3.12`, and branch pushes stay on 3.12. In the second, if PsychoPy is removed and
+the task PC runs 3.13, wl-xcon tests 3.13 only and `requires-python` is `>=3.13`. **This design does not choose.** C
+is written so either ruling is one edit: the list, and the push version. **If the owner sets 3.13 only**, the list is
+`["3.13"]`, the push version is 3.13, every event runs the same four parts, and the nightly's other versions are
+dropped. The 3.11 manifest-check job is left alone. It is not among this repository's workflows at `13ac46ba`. The
+`requires-python` change and `wl.yaml` follow the ruling, in whichever commit carries it.
 
 ## 8. A shard that would pass six hours: prevented, then reported
 
@@ -358,53 +462,68 @@ GitHub stops a job at 360 minutes when `timeout-minutes` is not set (the `mutati
 The four sweeps before this design ended with shards cancelled there (brainstorm notes; XC-754). A cancelled shard
 prints no closing line and names nothing it did not judge.
 
-### 8.1 Prevented: a deadline the gate keeps itself
+### 8.1 Prevented
 
-- The workflow's first step in each mutation job writes the job's start time to `GITHUB_ENV`. The gate turns it into
-  a **deadline**: the job's start plus 360 min, less a reserve for the restored suite (0.6 map-runs of the given map's
-  seconds, against the 0.53 the by-time formula uses and the 21 to 28 min §2 measured), less 15 min. On §2's map that
-  is about 314 min. A prediction, from one log.
+- **The cut, re-timed first** (§9): the weights the shards are cut by, taken again from §2's sweep.
+- **A deadline the gate keeps itself.** The first step of each mutation job writes the job's start time to
+  `GITHUB_ENV`. The gate turns it into a deadline: the job's start plus 360 min, less a reserve for the restored suite
+  (0.6 map-runs of the given map's seconds, against the 0.53 the by-time formula uses and the 21 to 28 min §2
+  measured), less 15 min. On §2's map that is about 314 min. A prediction, from one log.
 - `mutate.py --deadline EPOCH`. Before each mutant: past the deadline, it judges no more, and names each function it
   did not reach as `NOT JUDGED (out of time)`. During a mutant, every suite's timeout is the smaller of its own limit
   and the time left. A run stopped by the deadline **before any failure** is `NOT JUDGED`, never `TIMED OUT`, since
   the limit that stopped it was the job's and not the mutant's. One stopped after a failure is judged as XC-275
-  judges any stopped run (a named failure, then the confirmation for a selected run).
+  judges any stopped run (a named failure, then the confirmation for a probe or a selected run).
 - The gate then runs the restored suite as always, and ends `MUTATION GATE FAILED: out of time, N function(s) not
   judged`, the functions one a line. The job is **red, not cancelled**, and the sweep is not a pass
   (`mutation-full-passed` needs every shard green).
-- Still prevented at the source: the cut by time, and re-weighing after A (§9).
 
 ### 8.2 Reported: `sweep-report`
 
-A new job after `mutation-full`, `if: always()` whenever the sweep ran. It downloads each shard's part (the record of
-§5.1, plus the shard's closing status, its tallies, and its `SELECTION NOT INDEPENDENT` and `QUICK AND FULL DISAGREE`
-lists), and prints one line a shard: `passed`, `FAILED`, `OUT OF TIME (N not judged)`, or **`NO CLOSING LINE`** for a
-shard whose part is missing (cancelled or lost, whatever the reason). For each of the last kind it lists that shard's
-planned functions, from the plan, so nothing it held goes unnamed. It merges and saves the record (weekly only), gives
-the leak lists once for the run, and on a dispatch names `main`'s last weekly sweep: its run, date and result. It
-fails when any shard is not `passed`. Its last line is its closing line: `sweep report: 36 of 36 shards closed,
-J judged, U not judged: passed` (or `FAILED`).
+A new job after `mutation-full`, `if: always()` whenever the sweep ran. It downloads each shard's part (the record
+lines of §5.1, plus the shard's closing status, its tallies, and its `SELECTION NOT INDEPENDENT`, `QUICK AND FULL
+DISAGREE` and `PROBE AND SELECTED DISAGREE` lists), and prints one line a shard: `passed`, `FAILED`, `OUT OF TIME (N
+not judged)`, or **`NO CLOSING LINE`** for a shard whose part is missing (cancelled or lost, whatever the reason). For
+each of the last kind it lists that shard's planned functions, from the plan, so nothing it held goes unnamed. It
+merges and uploads the record (a full sweep on `main` only, §5.1), gives the leak lists once for the run, and on a
+branch dispatch names `main`'s last weekly sweep: its run, date and result. It fails when any shard is not `passed`.
+Its last line is its closing line: `sweep report: 36 of 36 shards closed, J judged, U not judged: passed` (or
+`FAILED`).
 
-**Who is told.** The run ends red with a job that names what was lost. That GitHub then notifies someone of a failed
-scheduled run, and whom, is UNVERIFIED. So, by default, the build adds to CHECKPOINT's working rules that a session
-starts by reading the newest weekly sweep's `sweep-report`, as it reads the backlog. Whether the PI wants more than
-that is §16, question 4.
+**Who is told** (the controller's call, 2026-12-20). A red weekly sweep is a red run, which the next session reads:
+the build adds to CHECKPOINT's working rules that a session starts by reading the newest weekly sweep's
+`sweep-report`, after the backlog. No GitHub issue is opened. Whether GitHub notifies anyone of a failed scheduled
+run, and whom, is UNVERIFIED and is not relied on.
 
-## 9. XC-754: still needed, after A, and after XC-629
+## 9. XC-754 first: the shards re-timed on their own branch
 
-A and B do not make re-timing unnecessary:
+**The controller's call** (2026-12-20). The re-timing is not left for after A. It lands first, as its own small
+branch, `sweep-weights`, because this build's own pre-merge sweep changes shared files (`ci.yml`, `tools/mutate.py`,
+`tools/mutation_gate.py`) and so is a full sweep (§6.1). Cut by today's weights, shard 18 would be cut off again, and
+this build could not show a clean sweep.
 
-- **The weekly sweep is still every function** (2,847 on §2's tree) in 36 shards, so its balance is still the
-  weights'. Shard 18 failed on weights that did not know 643 functions, not on the work as a whole: the other 35
-  shards ended by 17:38.
-- **A changes each mutant's time unevenly**, most for three-failure mutants and confirmations, and not at all for the
-  one- and two-failure ones. Weights taken before A would mis-cut sweeps after it.
-- **The weights cannot be refreshed today** (XC-629): `tools/sweep_weights.py` divides by a shard's own map time, and
-  shards given the run's map build none.
+**What `sweep-weights` does.** It takes new weights from sweep 50622833657's measured per-function times, so the 643
+functions the 2026-12-06 weights lack are weighed by measurement. That needs XC-629's calibration first. Since
+2026-12-07 a shard builds no map, so `tools/sweep_weights.py` has no `map: ... built in Ns` line to divide by. The
+branch calibrates each shard by its own restored suite instead, which every shard that closed printed. That is the
+first of XC-629's two options, and it closes XC-629. Shard 18 printed no restored suite. Its 227 judged functions are
+scaled by the median of the other 35 shards' restored suites, and its 30 unjudged functions are estimated by
+`estimates.json`'s rule. Both are marked in the weights' README. The 4-hour bound
+`tests/test_mutation_gate.py` holds the heaviest predicted shard to stays. Its own pre-merge sweep is a full sweep, and
+it is the first test of the new weights.
 
-So XC-754 waits on XC-629's calibration and on the first weekly sweep under A, and is done from that sweep. Until
-then §8 is what keeps an overrun from being silent. A branch sweep is rarely near the limit (it is usually small), but
-a branch sweep escalated to the full sweep (§6.1) is a full sweep and is cut by the same weights.
+**A changes these times again.** The probe shortens most catches, unevenly (§5.5), so the weights are taken once more
+from the first weekly sweep under A (XC-844).
+
+**The order of the branches:**
+
+1. **`sweep-weights`** (XC-754, XC-629): its review, its full pre-merge sweep, and the merge on the PI's yes.
+2. **This build**, `ci-time-2`, from `main` after that merge: A, B, C, the deadline and the report. Its pre-merge
+   sweep is a full sweep, cut by the new weights.
+3. **After it merges:** a full-scope dispatch on `main`, which writes the first catcher record (§5.1). Then the first
+   weekly sweep probes with it, and is the AFTER run of §5.7 and the source of XC-844's weights.
+
+The Python ruling (§7.3) can land in either branch, or in its own, whenever it comes.
 
 ## 10. What the PI reads at a merge
 
@@ -416,8 +535,10 @@ Today: the sweep's 36 shard logs, each read to its closing line, and their leak 
 3. **Each shard that held a function**, read to its closing line. **The rule stays: a shard is read only if its log
    ends with the gate's closing line** (`mutation gate passed: ...` or `MUTATION GATE FAILED: ...`). An empty shard
    prints the passed line too, with `0 function(s)`. The report's `NO CLOSING LINE` names a shard that cannot be read.
-   Every list the gate prints is one item a line, so no line nears the 64 KiB at which `gh run view --log` cuts.
-4. **The welfare diff** (`tools/welfare_diff.py`), as today.
+   Every list the gate, the plan and the split print is one item a line, so no line nears the 64 KiB at which `gh run
+   view --log` cuts.
+4. **The four `test` parts**, each to pytest's last line (`N passed`, none failed), on every version the dispatch ran.
+5. **The welfare diff** (`tools/welfare_diff.py`), as today.
 
 ## 11. Risks, and what is checked less
 
@@ -432,134 +553,138 @@ and whose tests it did not change can lose its catching test through:
 - §6.6's three cases.
 
 Each slips **until the next weekly sweep: at most 7 days after it reaches `main`, plus that sweep's wall time (about 7 h
-in §2, one run), plus the time until someone reads it.** Under the nightly it was a day. What does not slip: anything a
-branch changed in `wl_xcon/` or in a test, anything in `GLOBAL` or `tasks/` (a full sweep), and the suite going red on
-any Python (the nightly `test` job).
+in §2, one run), plus the time until a session reads it.** Under the nightly it was a day. What does not slip:
+anything a branch changed in `wl_xcon/` or in a test, any shared file or `tasks/` (a full sweep), and the suite going
+red on any version (the nightly `test` job).
 
-**A** checks nothing less (order only, §5.4). Its risks: more `SELECTION NOT INDEPENDENT` entries, as order-dependent
-tests meet a new order, and a saving below §5.5's ceiling.
+**A, the probe,** checks nothing it does not confirm, but widens one accepted class: a test that catches only with
+nothing before it (§5.4). The sampled check looks for it, one probe catch in twenty. More `SELECTION NOT INDEPENDENT`
+entries may appear as order-dependent tests run alone. The saving may be below §5.5's ceiling, and a probe that
+catches nothing costs a short run.
 
-**C** checks 3.11 and 3.13 on a merge commit up to a night later than today. Every branch tip is checked on all three
-before its merge.
+**C** checks the versions other than the push version on a merge commit up to a night later than today. Every branch
+tip is checked on every version before its merge. **The split** runs each file in a process with only its part's other
+files, where today all files share one process. A test that passes only after some other file's test (state leaking
+between files) can fail in a part. That is a real order dependency, and a red push names it. A file left out of every
+part would be a silent gap, and §12's test is what rules it out.
 
-**The rules of §6.1 are new code that decides what is checked.** A wrong rule that selects too little reads as a green
-sweep. So each rule is a test that fails when the rule is removed (§12), and the plan prints its reasons, so a reader
-can see what was left out. The lost-reach rule is new and may be noisy where coverage varies from run to run. The
-first branch sweeps' plans show its size (XC-843).
+**The rules of §6.1 are new code that decides what is checked.** A rule that selects too little reads as a green sweep.
+So each rule has a test that fails when the rule is removed (§12), and the plan prints its reasons, so a reader can see
+what was left out. The lost-reach rule is new and may be noisy where coverage varies from run to run. The first branch
+sweeps' plans show its size (XC-843).
 
 **Deadlines.** §8.1's reserve comes from one log, so a shard can still run past 360 min if one mutant outlasts its
 cut-down limit. `sweep-report` names that shard, so it is never silent.
 
 ## 12. What the build changes, and its tests
 
-Files:
+Files (the build, `ci-time-2`; §9 has `sweep-weights`):
 
-- `tools/mutate.py`: `--catchers`, `--record`, `--deadline`; `--build-map --reach-only`; `NOT JUDGED`; the tally's
-  `recorded catchers not selected`. `read_map`, `load_map` and `given_map` refuse a `reach_only` map as a baseline.
-- `tools/suite_progress/wlx_suite_progress.py`: keep the listed order (§5.2).
+- `tools/mutate.py`: `--catchers`, `--record`, `--deadline`; the probe and its tag, tally and sampled check;
+  `--build-map --reach-only`; `NOT JUDGED`. `read_map`, `load_map` and `given_map` refuse a `reach_only` map as a
+  baseline.
 - `tools/mutation_gate.py`: the branch plan (`--branch --base SHA --base-map PATH --map PATH --plan-out PATH`), the
   §6.1 rules beside `narrow`, `--targets PATH`, the deadline, one closing line on every exit path (an empty shard
   included), lists one item a line, and `--record` and `--catchers` passed through.
 - `tools/sweep_report.py` (new): merge the parts, write the record, print the report.
-- `tools/catcher_saving.py` (new): §5.6.
+- `tools/catcher_record.py` (new): find the newest record's run (§5.1).
+- `tools/catcher_saving.py` (new): §5.7.
+- `tools/suite_split.py` (new): §7.2, with its first weights under `docs/measurements/github-actions/`.
 - `tools/sweep_passed.py`: the window to 8 days.
-- `.github/workflows/ci.yml`: `scope`, `base` and `weekly` in `nightly-plan`; `mutation-map-base`; `sweep-plan`;
-  the shards' `--targets` or `--all`, `--catchers`, `--record` and the start-time step; the pass names; `sweep-report`;
-  the `test` matrix (C). Each comment that says "nightly" of the full sweep is rewritten to say what is true.
+- `.github/workflows/ci.yml`: `scope`, `base`, `weekly` and the record's run in `nightly-plan`; `mutation-map-base`;
+  `sweep-plan`; the shards' `--targets` or `--all`, `--catchers`, `--record` and the start-time step; the pass names;
+  `sweep-report`; the `test` job's one list, push version and four parts. Each comment that says "nightly" of the full
+  sweep is rewritten to say what is true.
+- Untouched: `tools/suite_progress/wlx_suite_progress.py` and its `coverage.ini` (§5.2).
 - No new Python dependency. Two GitHub actions newly used, `actions/upload-artifact` and `actions/download-artifact`:
-  their current majors, that they run on Node 24 (XC-403), and that `download-artifact` reads a run's own artifacts by
-  name, are read from their `action.yml` and README at build time and cited there. UNVERIFIED here.
+  their current majors, that they run on Node 24 (XC-403), the retention limit, and `gh run download` on the runner
+  are read from their primary sources at build time and cited there. UNVERIFIED here.
 - Nothing welfare-listed changes. `tools/welfare_diff.py` reads `nothing to read` at every commit.
 
-Tests, toy suites and toy trees in `tmp_path` as `tests/test_mutate.py` and `tests/test_mutation_gate.py` already
+Tests use toy suites and toy trees in `tmp_path`, as `tests/test_mutate.py` and `tests/test_mutation_gate.py` already
 do. **Nothing runs `mutate.py` or `mutation_gate.py` on this repository.**
 
-1. With a record, a mutant's selected run starts with the recorded catchers, and the confirmation runs them in the
-   same order. With no record, or one that does not parse, the run's order is exactly the map's (asserted by the
-   progress file's start lines).
-2. A recorded id not in the selection is never run, is counted, and adds no test (the run's `selected` count is
-   unchanged).
-3. An order-dependent catcher at the front: the confirmation fails, the full suite decides, and the test is listed.
-   The mutant reads `SURVIVED` when nothing else catches it. This is the test A's soundness rests on.
-4. `--record` writes full ids for a quick catch and for a full-run catch, and nothing for a survivor, and a killed run
-   keeps the lines it wrote.
-5. Each §6.1 row, end to end on a toy repository with two commits and two maps: a deleted test that was a function's
-   only cover puts that function in the plan, and the toy sweep of the tip reads `SURVIVED`. Also, a module-level
+1. With no record, or one that does not parse, every mutant runs exactly as today (the progress file's start lines and
+   `_run_suite`'s call count match a run without `--catchers`).
+2. `--record` writes full ids for a probe catch, a quick catch and a full-run catch, and nothing for a survivor, and a
+   killed run keeps the lines it wrote.
+3. The probe, as §5.6 gives it: 3a (an order-dependent probed test, ending `SURVIVED` when nothing else catches it),
+   3b, 3c, 3d and 3e.
+4. Each §6.1 row, end to end on a toy repository with two commits and two maps: a deleted test that was a function's
+   only cover puts that function in the plan, and the toy sweep of the tip reads `SURVIVED`. Also: a module-level
    change takes the module, a changed helper takes its importers' tests, an unreferenced helper takes the full sweep,
-   and a `GLOBAL` path takes the full sweep.
-6. A `reach_only` map built from a red run is written, and is refused as a baseline by `load_map` and `given_map`.
-7. The deadline: a toy sweep with a deadline inside its second mutant reads `NOT JUDGED` for the rest, runs the
+   and each shared file and `tasks/` takes the full sweep.
+5. A `reach_only` map built from a red run is written, and is refused as a baseline by `load_map` and `given_map`.
+6. The deadline: a toy sweep with a deadline inside its second mutant reads `NOT JUDGED` for the rest, runs the
    restored suite, and ends with the out-of-time closing line. A deadline stop after a failure is judged as a stop
    after a failure.
-8. `sweep_report.py`: a missing part reads `NO CLOSING LINE` and lists that shard's planned functions. The merge
-   replaces judged entries and keeps the rest.
-9. `ci.yml`, read with PyYAML as `tests/test_mutation_gate.py` does today: the `test` matrix per event (C); the
-   `weekly` gate on `mutation-full`; `max-parallel` 36 and 12 unchanged; a branch pass's name that `sweep_passed`
-   cannot match; `sweep-report`'s `always()`; the `mutation` job's `if:` unchanged.
+7. `sweep_report.py`: a missing part reads `NO CLOSING LINE` and lists that shard's planned functions. The merge
+   replaces judged entries and keeps the rest. Only a full sweep on `main` uploads the record.
+8. `suite_split.py`: every `tests/**/test_*.py` file is in exactly one of the four parts, for the real tree and for a
+   toy tree with a new, unweighed file. The assignment is the same however the files are listed.
+9. `ci.yml`, read with PyYAML as `tests/test_mutation_gate.py` does today: the version list appears once and holds the
+   push version; the matrix per event; four parts; the `weekly` gate on `mutation-full`; `max-parallel` 36 and 12
+   unchanged; a branch pass's name that `sweep_passed` cannot match; `sweep-report`'s `always()`; the `mutation` job's
+   `if:` unchanged.
 10. `catcher_saving.py` on two committed log excerpts gives the counts its README defines.
 
 Each new test is shown to fail against a hand-broken copy of the code it checks, in a scratch copy of the tree, never
 in the worktree (CLAUDE.md, "Prove a test can fail"; the CI-time plan's sabotage block). `N failed` on its assertion
-counts. `N errors`, a collection error or a `SyntaxError` is the break not landing. Then CI's own sweep of the
-branch, which under B is the branch's plan, checks the new tools' functions as it checks any.
+counts. `N errors`, a collection error or a `SyntaxError` is the break not landing.
 
 ## 13. Docs in the same commits
 
 - `ci.yml`'s comments; `tools/mutation_gate.py`'s docstring ("The full sweep still runs nightly", and "What this can
-  miss", which now names the base map and the weekly sweep); `tools/mutate.py`'s docstring, for the record and the
-  deadline.
+  miss", which now names the base map and the weekly sweep); `tools/mutate.py`'s docstring, for the record, the probe
+  and the deadline.
 - The CI-time design: one line at its top pointing here for §11.4's and §11.5's "the nightly", once this is approved.
 - `docs/CHECKPOINT.md`'s CI row, and the session-start rule of §8.2.
 - `docs/pitfalls.md`: "A branch's sweep is not the full sweep. What it cannot see is in its design's §11, and the
   weekly sweep is the only check of it."
-- `docs/measurements/github-actions/<date>-catchers-first/`, when §5.6 is run.
+- `docs/measurements/github-actions/<date>-suite-split/` with the first weights, and
+  `<date>-catchers-first/` when §5.7 is run.
 
 ## 14. Backlog
 
-- **XC-754** waits on XC-629 and the first weekly sweep under A (§9).
-- **XC-557** stays open. It could order what A leaves in map order (§4).
+- **XC-754** is done first, on `sweep-weights` (§9). It closes XC-629 too.
+- **XC-557** stays open. It could order the selected run that follows a probe that caught nothing (§4).
 - **XC-632** stays open for pushes. Branch sweeps take the module (§6.1).
 - New, from XC-840..849: XC-840, a dispatch input to sweep a named list of functions, for an out-of-time shard's
-  remainder; XC-841, read A's saving with `tools/catcher_saving.py` from the first weekly sweep under it; XC-842, read
-  B's and C's job-hours with `tools/ci_usage.py` for the four weeks after the merge, against
-  `2026-12-06-ci-usage/`; XC-843, read the lost-reach rule's size in the first branch sweeps' plans.
+  remainder; XC-841, read A's saving with `tools/catcher_saving.py`; XC-842, read B's and C's job-hours with
+  `tools/ci_usage.py` for the four weeks after the merge, against `2026-12-06-ci-usage/`; XC-843, read the lost-reach
+  rule's size in the first branch sweeps' plans; XC-844, weigh the shards again from the first weekly sweep under the
+  probe.
 
 ## 15. Calls made without asking (engineering calls, not the PI's)
 
-From the controller (the brainstorm notes): `MUTANT_MAXFAIL` stays 3; nightly is the test suite on all Pythons and
-weekly the full sweep; A's saving measured before it is claimed.
+From the controller (brainstorm notes, 2026-12-20): `MUTANT_MAXFAIL` stays 3; nightly is the test suite on every
+version and weekly the full sweep; A's saving measured before it is claimed; the shards re-timed first, on their own
+branch; a full dispatch on `main` may write the catcher record, and the record is kept beyond the cache's eviction;
+shared files force a full pre-merge sweep; a red weekly sweep is a red run the next session reads, with no issue.
 
 This design's:
 
-1. The record is kept in the Actions cache, saved by the weekly full sweep only, and carried from shards by artifacts.
-2. Catchers go first in recorded order, and the rest stays in map order. The plugin sorts by listed order.
-3. A record is never refused for its tree, and a missing one is today's order.
-4. The base's map is built in the sweep (`--reach-only`), not borrowed from `main`'s nightly.
-5. A module-level change takes the whole module on a branch sweep, and a test with no reach takes its named module.
-6. A helper under `tests/` takes its referencing files' tests, or the full sweep when none is found.
-7. A paired wl-xtasks branch takes the full sweep.
-8. The lost-reach rule (§6.1).
-9. One `scope` input on dispatch; `full` stays available by hand.
-10. 36 shards for a branch sweep, most of them empty, rather than a matrix sized to the plan.
-11. The weekly sweep on Wednesday, 03:17 UTC, by a weekday check under the one existing cron line, and
+1. The record is an artifact kept 35 days, found by the API, written only by a full sweep on `main`.
+2. The probe runs in map order, and the progress plugin is untouched.
+3. A probe whose confirmation fails goes to the usual selected run, not straight to the full suite.
+4. One probe catch in twenty is checked against the usual selected run (`PROBE AND SELECTED DISAGREE`).
+5. A record is never refused for its tree, and a missing one means no probes.
+6. The base's map is built in the sweep (`--reach-only`), not borrowed from `main`'s nightly.
+7. A module-level change takes the whole module on a branch sweep, and a test with no reach takes its named module.
+8. A helper under `tests/` takes its referencing files' tests, or the full sweep when none is found.
+9. A paired wl-xtasks branch takes the full sweep.
+10. The lost-reach rule (§6.1).
+11. One `scope` input on dispatch.
+12. 36 shards for a branch sweep, most of them empty, rather than a matrix sized to the plan.
+13. The weekly sweep on Wednesday, 03:17 UTC, by a weekday check under the one existing cron line, and
     `sweep_passed`'s window at 8 days.
-12. C covers `main`'s pushes and pull requests; the dispatch keeps all three Pythons.
-13. The deadline's reserve (0.6 map-runs plus 15 min) and `NOT JUDGED` as a verdict distinct from `TIMED OUT`.
-14. `sweep-report` fails the run for any shard not `passed`, and a session reads the newest weekly report at its
-    start.
+14. The push suite in four parts, by whole file, weighed longest-first, the cargo tests in part 1.
+15. C covers `main`'s pushes and pull requests; the dispatch keeps every version.
+16. The deadline's reserve (0.6 map-runs plus 15 min) and `NOT JUDGED` as a verdict distinct from `TIMED OUT`.
+17. On `sweep-weights`: each shard calibrated by its own restored suite, and shard 18 by the median of the others'.
 
-## 16. For the PI, not decided here
+## 16. Still open with the PI or the owner
 
-Asked in the UI, one at a time, most important first:
-
-1. **The push checks.** C does not shorten a push: a branch push already ran one Python, and its 39 minutes is the
-   suite run on one core. Running it on the runner's cores (pytest-xdist, as the lab's own machines do) or across two
-   to four jobs would. Is either wanted?
-2. **The probe stage (§4).** Run last sweep's catching tests alone first, and the rest only if none fails? It would also
-   cut the 15 h of one- and two-failure mutants in §2, but the selection then stops early, which is more than a change
-   of order.
-3. **A branch that changes a shared file** (`conftest.py`, `pyproject.toml`, `ci.yml`, the mutation tools) or a task
-   still gets the full sweep before its merge. Keep that, or sweep only its own functions and leave the rest to the
-   weekly?
-4. **A red weekly sweep.** Is a red run plus the next session reading it enough, or should CI also open a GitHub
-   issue, which emails him?
+- **The Python versions** (§7.3): the owner's ruling, relayed by the Orchestrator, pending our check of PsychoPy. C
+  takes either form with one edit.
+- **The approval of this design.** Nothing else here waits on the PI.
