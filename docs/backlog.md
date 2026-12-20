@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-792.**
+**Next free ID: XC-844.**
 
 ## Brainstorms queued for the PI
 
@@ -141,6 +141,8 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 - **XC-751** At a session's start, show a known flash and expect an edge from each photodiode, and warn when none comes, since a dark, pulled or unpowered photodiode fiber reads the same as a dark screen (wl-sync rev B Task 5). — 2026-12-16, [validation.md](validation.md) — waits on: nothing
 - **XC-752** Engine sound (XC-286) sets the task PC card's AO 0 and AO 1 to ±10 V or narrower, since wl-sync's audio ADC assumes it. — 2026-12-16, [pending-wl-sync-amendments.md](pending-wl-sync-amendments.md) — waits on: XC-286
 - **XC-755** Read the Juicer's status line in the session: on every `armed=0` during a session, warn at once with the text shared with the sync box, "Juicer disarmed (gate): a PRIME/PURGE press, or the pump stopped (jam or dead encoder). If nobody pressed a button, check the pump, then press PRIME."; at a session's start `armed=0` shows "press PRIME"; generation 2 adds `why=stall`; welfare-adjacent, so ask the PI before listing anything. — 2026-12-19, [wl-juicer BL-45](https://github.com/westerberg-lab-be/wl-juicer/blob/d0b9144/docs/fiber-interface-draft.md) (wl-juicer-build d0b9144) and wl-sync 2026-12-19 — waits on: XC-750
+
+- **XC-840** A `workflow_dispatch` input that sweeps a named list of functions, so an out-of-time shard's `NOT JUDGED` remainder can be judged by hand without a whole sweep. — 2026-12-20, [CI time revision 2 design §14](superpowers/specs/2026-12-20-ci-time-2-design.md#14-backlog) — waits on: the CI time revision 2 build
 
 ## Deferred defects
 
@@ -411,7 +413,10 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 - **XC-604** A drawn card of a non-seconds setting (a ring's turn) still shows the profile, the density and the hazard, and the hazard means nothing for a turn; hide it for a turn. — 2026-11-28, [drawings try-out revision design](superpowers/specs/2026-11-27-drawings-tryout-revision-design.md) — waits on: nothing
 - **XC-658** `welfare.Ledger`'s docstring still says "In memory: the kiosk's dose rows on disk are the kiosk plan's Task 15's", and since Task 15 they are written (`kiosk.Kiosk._flush_doses`, `<sid>/<animal>/xcon/doses.jsonl`); `welfare.py` is welfare-listed whole, so the sentence changes with its next change the PI approves, comment only. — 2026-12-08, [the kiosk plan, Task 15](superpowers/plans/2026-12-06-kiosk-several-animals.md#task-15-dose-rows-lab-day-totals-and-boundaries) — waits on: the next welfare-approved change to `welfare.py`
 - **XC-605** The polish matrix (`STRESS_DRAFTS`) has no hue-pick stress; add one, so a color card's widest caption ("one color: the target differs in brightness only") is checked for overlap at 1280 and 390 px by the matrix and not only by one test. — 2026-11-28, [drawings try-out revision design](superpowers/specs/2026-11-27-drawings-tryout-revision-design.md) — waits on: nothing
-- **XC-754** Re-time the mutation sweep's shards for the kiosk's slower tests, so no shard runs past GitHub's 6-hour job limit: sweep 50531002140's shard 18 was cut at the limit after 218 caught, the rest of its list unrun, and that remainder is checked on `main`'s next sweep (PI 2026-12-19: "Merge now, finish later"). — 2026-12-19, [sweep 50531002140](https://github.com/westerberg-lab-be/wl-xcon/actions/runs/50531002140) — waits on: nothing
+- **XC-754** Re-time the mutation sweep's shards for the kiosk's slower tests, so no shard runs past GitHub's 6-hour job limit: sweep 50531002140's shard 18 was cut at the limit after 218 caught, the rest of its list unrun, and that remainder is checked on `main`'s next sweep (PI 2026-12-19: "Merge now, finish later"); the CI time revision 2 design keeps it after its changes, [§9](superpowers/specs/2026-12-20-ci-time-2-design.md#9-xc-754-still-needed-after-a-and-after-xc-629). — 2026-12-19, [sweep 50531002140](https://github.com/westerberg-lab-be/wl-xcon/actions/runs/50531002140) — waits on: XC-629, and the first weekly full sweep under that design's catchers-first order
+- **XC-841** Read the catchers-first order's saving with `tools/catcher_saving.py`, sweep 50622833657 against the first weekly full sweep under it, and commit it under `docs/measurements/github-actions/` before any figure is claimed. — 2026-12-20, [CI time revision 2 design §5.6](superpowers/specs/2026-12-20-ci-time-2-design.md#56-how-the-saving-is-measured) — waits on: the first weekly full sweep under the CI time revision 2 build
+- **XC-842** Read the branch-only merge sweep's and one-Python pushes' job-hours with `tools/ci_usage.py` for the four weeks after their merge, per sweep and per push as `2026-12-07-ci-savings-2/README.md` says, against `2026-12-06-ci-usage/`. — 2026-12-20, [CI time revision 2 design §14](superpowers/specs/2026-12-20-ci-time-2-design.md#14-backlog) — waits on: four weeks after the CI time revision 2 build merges
+- **XC-843** Read the size of the lost-reach rule (a function that lost a covering test between the base's map and the tip's) in the first branch sweeps' plans, and narrow or drop it if coverage that varies from run to run makes it noisy. — 2026-12-20, [CI time revision 2 design §6.1](superpowers/specs/2026-12-20-ci-time-2-design.md#61-what-a-branchs-sweep-takes) — waits on: the first branch sweeps under the CI time revision 2 build
 
 ## Needs the rig
 
