@@ -3574,8 +3574,21 @@ BETWEEN_SECTION = "Stimuli"
 #: fixation window (`eyecodes.fixation`) does not carry it (`fixation_settle_setting`). A kiosk's
 #: lane, which strobes no fixation, is not offered it (`taskd.Session._take`).
 FIXATION_SETTLE = "fixation_settle"
+#: **The two token settings of a task declaring tokens** (the reward structure plan's Call 1 and
+#: the token design's §7 and item T9; the PI's rule of 2026-11-07 that every number is a
+#: console setting): the most tokens the run's bank holds, and after how many trials in a row at or
+#: below zero the console warns. Each starts at the task's declaration (`Tokens.max_balance`,
+#: `Tokens.debt_warn_trials`) and is changed from its box between trials, which the bank reads at
+#: each boundary (`tokens.Bank.settle`, under the same names). A task declares no setting of these
+#: names (`check`'s `reserved-setting`); one declaring no tokens does not carry them
+#: (`token_settings`).
+TOKENS_MAX_BALANCE = "tokens:max_balance"
+TOKENS_DEBT_WARN_TRIALS = "tokens:debt_warn_trials"
+#: Their section on the console's Task parameters tab: their own, beside nothing else.
+TOKENS_SECTION = "Tokens"
 #: Every task's own settings, by name: what a task may not declare (`check`'s `reserved-setting`).
-EVERY_TASKS = (BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY, FIXATION_SETTLE)
+EVERY_TASKS = (BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY, FIXATION_SETTLE, TOKENS_MAX_BALANCE,
+               TOKENS_DEBT_WARN_TRIALS)
 
 
 def between_settings(structures: "dict[str, Trial]", default: str | None = None
@@ -3627,6 +3640,29 @@ def fixation_settle_setting(structures: "dict[str, Trial]") -> "Param | None":
                  label="Settle before fixation code",
                  help="Time in the fixation window before FIXATION_ACQUIRED is sent; its start is "
                       "an engineering default, not measured.")
+
+
+def token_settings(tokens: "Tokens | None") -> "tuple[Param, ...]":
+    """**The token settings of a task declaring `tokens`** (`TOKENS_MAX_BALANCE`,
+    `TOKENS_DEBT_WARN_TRIALS`), each a whole number from 1 starting at the declaration's;
+    none for a task declaring no tokens, where they would change nothing, and none for a declaration
+    whose number is not a whole number from 1, which the load refuses (`check`'s `bad-tokens`)."""
+    if tokens is None:
+        return ()
+    numbers = (tokens.max_balance, tokens.debt_warn_trials)
+    if any(isinstance(n, bool) or not isinstance(n, int) or n < 1 for n in numbers):
+        return ()
+    return (
+        Param(TOKENS_MAX_BALANCE, unit="tokens", low=1, start=tokens.max_balance, whole=True,
+              step=1, section=TOKENS_SECTION, label="Most tokens held",
+              why="a balance holds at least one token",
+              help="The most tokens the run's balance holds; a gain past it is refused and "
+                   "recorded."),
+        Param(TOKENS_DEBT_WARN_TRIALS, unit="trials", low=1, start=tokens.debt_warn_trials,
+              whole=True, step=1, section=TOKENS_SECTION, label="Debt warning after",
+              why="a warning after no trials would warn on every trial",
+              help="Trials in a row with the balance at or below zero before the console warns."),
+    )
 
 
 # --- The reward declaration (XC-451; the reward structure design, 2026-12-19, §5-§10) ---------
@@ -3999,7 +4035,8 @@ class Task:
         values are held to. A name two structures declare differently is refused at load
         (`check_task`); here the first declaration stands. **Then every task's own**, the
         screen between trials (`between_settings`; DISP-35, the PI, 2026-11-21) and, on a task that
-        fixates, the settle before `FIXATION_ACQUIRED` (`fixation_settle_setting`), so a console
+        fixates, the settle before `FIXATION_ACQUIRED` (`fixation_settle_setting`), and on a task
+        declaring tokens its two token settings (`token_settings`), so a console
         shows them, a run starts them and a change of them is recorded as any setting's; they are
         no part of the task's content hash (`declarations.content`), which a property is not. A
         task declaring one of their names is refused at load (`check`'s `reserved-setting`), and
@@ -4013,4 +4050,7 @@ class Task:
         settle = fixation_settle_setting(self.structures)
         if settle is not None:
             union.setdefault(settle.name, settle)
+        # **And a task declaring tokens, its two token settings** (`token_settings`).
+        for param in token_settings(self.tokens):
+            union.setdefault(param.name, param)
         return list(union.values())

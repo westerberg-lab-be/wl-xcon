@@ -362,6 +362,10 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: **And since its Task 13** (2026-12-20; its design's §5, §7 and §9): `Preflight.reward_sizes` and
 #: `sizes` (each a `SizeRow`), whose sizes the run pays and each one's amount, maximum and cap, on
 #: the start page; and `Telemetry.reward_sizes` and `task_amounts_changed_from`, the header's label.
+#: **And since its Task 17** (2026-12-20; the token design's §9, item T4, and the PI's ruling of
+#: 2026-12-20 on paying out): `Telemetry.tokens` (a `TokenState`: the run's balance, the tokens
+#: held after it and the hand tokens waiting for the next), and on the wire a `HandTokens` and a
+#: `PayOut` (commands).
 #: **The next number free at merge** (the plan's ledger, F39): `calibration-block`,
 #: `paradigms` and `session-manifest` each take 30 on their branches, so whichever merges later
 #: renumbers; the plan's later tasks add their commands and fields under this number. A reader
@@ -878,6 +882,22 @@ class HandSize:
     name: str
     ml: float
     capped: bool
+
+
+@dataclass(frozen=True, slots=True)
+class TokenState:
+    """**A run's tokens as the console's controls show them** (`Telemetry.tokens`; schema 30; the
+    token economy design's §9, the reward structure plan's Task 17): `balance`, the open run's bank
+    (signed, as debt may take it below zero), `None` outside a run; `held`, the tokens a run that
+    ended holds for a person's *pay out held tokens* (the PI, 2026-12-20), 0 for none; and `waiting`,
+    the hand tokens a person gave between runs, net, which the next run takes as it starts. The page
+    offers *give* and *take* beside it while a run of a task declaring tokens is open or between runs
+    after one, and the pay-out while the balance or the held tokens are above zero. Shown, never
+    acted on: what a press does is the rig's at the press."""
+
+    balance: int | None
+    held: int
+    waiting: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -2225,11 +2245,16 @@ class Telemetry:
     #: has, never cleared in the session.
     reward_sizes: str = "animal"
     task_amounts_changed_from: "int | None" = None
+    #: **The run's tokens, for the console's give, take and pay-out** (schema 30; the reward
+    #: structure plan's Task 17; `taskd.Session.token_state`): a `TokenState`, or `None` where no
+    #: token control is offered -- a run of a task declaring none, or outside a run after none.
+    tokens: "TokenState | None" = None
 
     @classmethod
     def of(cls, session, tally, scheduler, index: int, judged: tuple = (),
            drawings: dict | None = None, hand_sizes: tuple = (), reward_sizes: str = "animal",
-           task_amounts_changed_from: "int | None" = None) -> "Telemetry":
+           task_amounts_changed_from: "int | None" = None,
+           tokens: "TokenState | None" = None) -> "Telemetry":
         """Assemble one trial boundary's telemetry, read and never recomputed.
 
         `session`, `tally` and `scheduler` are deliberately untyped. Later in this
@@ -2496,6 +2521,9 @@ class Telemetry:
             # `Session._publish`.
             reward_sizes=reward_sizes,
             task_amounts_changed_from=task_amounts_changed_from,
+            # The reward structure's Task 17 (schema 30): the run's tokens, handed in by
+            # `Session._publish`.
+            tokens=tokens,
         )
 
 
@@ -3007,6 +3035,10 @@ def _telemetry_out(telemetry: Telemetry) -> dict:
         # The header's label (schema 30; the reward structure's Task 13).
         "reward_sizes": telemetry.reward_sizes,
         "task_amounts_changed_from": telemetry.task_amounts_changed_from,
+        # The run's tokens (schema 30; the reward structure's Task 17).
+        "tokens": (None if telemetry.tokens is None
+                   else {"balance": telemetry.tokens.balance, "held": telemetry.tokens.held,
+                         "waiting": telemetry.tokens.waiting}),
     }
 
 
@@ -3611,7 +3643,28 @@ def _telemetry_from(data: dict) -> Telemetry:
         reward_sizes=_word_of(data["reward_sizes"]),
         task_amounts_changed_from=(None if data["task_amounts_changed_from"] is None
                                    else _whole(data["task_amounts_changed_from"])),
+        tokens=_tokens_in(data["tokens"]),
     )
+
+
+def _signed(value: object) -> int:
+    """A wire whole number of either sign -- a token balance: an `int`, never a bool, or a
+    malformed frame (`TypeError`)."""
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise TypeError(f"a token count is a whole number, not {value!r}")
+    return value
+
+
+def _tokens_in(value: object) -> "TokenState | None":
+    """**The run's tokens, off the wire** (`Telemetry.tokens`; schema 30): `None`, or a map of
+    `balance` (a whole number of either sign, or `None`), `held` (from 0) and `waiting` (either
+    sign), else a malformed frame (`TypeError`)."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) != {"balance", "held", "waiting"}:
+        raise TypeError(f"a run's tokens are its balance, held and waiting, not {value!r}")
+    return TokenState(balance=None if value["balance"] is None else _signed(value["balance"]),
+                      held=_whole(value["held"]), waiting=_signed(value["waiting"]))
 
 
 _SIZE_ROW = ("name", "ml", "maximum", "unit", "capped", "uncapped_ml", "doses", "base",
@@ -3817,6 +3870,41 @@ class AddSize:
     value: float
     maximum: float
     accept_high: bool
+
+
+#: **The most tokens one hand-token press gives or takes** (`HandTokens.count`): a press is a
+#: person's correction of a count, and a number past this is a typo, refused on the wire. A
+#: housekeeping bound, not a welfare one: a token moves no fluid, and the bank's maximum holds a give.
+HAND_TOKENS_LIMIT = 100
+
+
+@dataclass(frozen=True, slots=True)
+class HandTokens:
+    """**A person gives or takes tokens from the console** (the token economy design's §9, item T4;
+    the reward structure plan's Task 17; the PI, 2026-12-19: "give or take from the console,
+    recorded with who, shown on screen"): `count` tokens, above 0 to give, below to take, from 1 to
+    `HAND_TOKENS_LIMIT` either way. **Applied at the next trial boundary** (`taskd.Session
+    ._hand_tokens`), as a setting is, so no trial's count changes under it; given between runs, it
+    waits for the next run. A take below zero follows the task's debt rule. Moves no fluid."""
+
+    KIND: ClassVar[str] = "tokens"
+
+    by: Actor
+    count: int
+
+
+@dataclass(frozen=True, slots=True)
+class PayOut:
+    """**A person pays out the tokens held** (the PI, 2026-12-20: a block ended early, by a person's
+    stop or a welfare limit, never pays its end-of-block exchange automatically; "paying early should
+    be explicitly clicked by the experimenter, not done auto"): the run's balance, or the tokens a
+    run that ended holds, exchanged as one exchange through the trial's table (`exchange.pay_out`),
+    charged and held to the animal's limits as any exchange is, and recorded with who
+    (`taskd.Session._pay_out`). Carries who clicked it and nothing else: the amount is the rig's."""
+
+    KIND: ClassVar[str] = "pay_out"
+
+    by: Actor
 
 
 #: **The pump retry wait an open that sends none takes** (`KioskOpen.pump_retry_s`), in seconds:
@@ -4419,6 +4507,8 @@ Command = (
     | CancelScheduledStop
     | ManualReward
     | AddSize
+    | HandTokens
+    | PayOut
     | OpenSession
     | CheckRun
     | StartRun
@@ -4570,6 +4660,12 @@ def _encode_command(command: Command) -> bytes:
     elif isinstance(command, ManualReward):
         # The size a press names, `None` for the button (schema 30; the reward structure's §11).
         payload = {"kind": command.KIND, "by": actors.to_map(command.by), "size": command.size}
+    elif isinstance(command, HandTokens):
+        # A person's hand tokens (the reward structure's Task 17).
+        payload = {"kind": command.KIND, "by": actors.to_map(command.by), "count": command.count}
+    elif isinstance(command, PayOut):
+        # A person's pay-out of the tokens held (the PI, 2026-12-20).
+        payload = {"kind": command.KIND, "by": actors.to_map(command.by)}
     elif isinstance(command, AddSize):
         # A person's answer to the ask for a missing size (the reward structure's §8, item 10).
         payload = {"kind": command.KIND, "by": actors.to_map(command.by), "name": command.name,
@@ -5108,6 +5204,20 @@ def _hand_size(value: object, by: Actor) -> str | None:
     return value
 
 
+def _hand_count(value: object, by: Actor) -> int:
+    """**How many tokens a hand-token press gives (above 0) or takes (below)** (`HandTokens.count`):
+    a whole number from 1 to `HAND_TOKENS_LIMIT` either way, never a bool; anything else refuses the
+    press, nothing given or taken."""
+    if (isinstance(value, bool) or not isinstance(value, int) or value == 0
+            or abs(value) > HAND_TOKENS_LIMIT):
+        raise CommandRefused(
+            HandTokens.KIND, by,
+            f"a hand token gives (above 0) or takes (below 0) a whole number of tokens, from 1 to "
+            f"{HAND_TOKENS_LIMIT} either way, and {_quoted(value)} is not one, so it is refused; no "
+            f"token was given or taken")
+    return value
+
+
 def _add_size(data: dict, by: Actor) -> AddSize:
     """**A person's answer to the ask for a missing size, by its shape** (`AddSize`; the reward
     structure's §8, item 10): a name of 1 to `TEXT_LIMIT` printable characters, never blank; a
@@ -5168,6 +5278,11 @@ def _command_from(data: dict) -> Command:
     if kind == AddSize.KIND:
         by = _actor(data.get("by"), kind)
         return _add_size(data, by)
+    if kind == HandTokens.KIND:
+        by = _actor(data.get("by"), kind)
+        return HandTokens(by=by, count=_hand_count(data.get("count"), by))
+    if kind == PayOut.KIND:
+        return PayOut(by=_actor(data.get("by"), kind))
     simple = {
         command.KIND: command
         for command in (Stop, Pause, Resume, CancelScheduledStop)
@@ -5962,6 +6077,8 @@ _COMMAND_EXPOSURE = {
     "schedule": ("both", "schedule a stop"),
     "cancel": ("both", "cancel a scheduled stop"),
     "reward": ("both", "give a manual reward, while paused or, in `wlx taskd`, between runs or while its return is awaited"),
+    "tokens": ("both", "give or take a run's tokens, at the next trial boundary or, in `wlx taskd`, at the next run's start"),
+    "pay_out": ("both", "pay out a run's tokens as fluid through its exchange size, or in `wlx taskd` the tokens a run that ended holds"),
     "clear": ("both", "clear trials from a condition's count"),
     "drum": ("both", "switch drumming"),
     "training": ("both", "switch a training setting"),

@@ -63,6 +63,8 @@ from wl_xcon.task import (
     BETWEEN_TRIALS_GRAY,
     EVERY_TASKS,
     FIXATION_SETTLE,
+    TOKENS_DEBT_WARN_TRIALS,
+    TOKENS_MAX_BALANCE,
     BY_CONDITIONS,
     CHOSEN_BY,
     CHOSEN_PLACE,
@@ -1328,6 +1330,10 @@ RESERVED_SETTING = "reserved-setting"
 _EVERY_TASKS_WHAT = {
     FIXATION_SETTLE: ("the settle before FIXATION_ACQUIRED, a console setting on every task that "
                       "fixates", "it starts at the framework's default"),
+    TOKENS_MAX_BALANCE: ("the most tokens held, a console setting on every task declaring tokens",
+                         "it starts at the task's Tokens.max_balance"),
+    TOKENS_DEBT_WARN_TRIALS: ("the debt warning's trials, a console setting on every task "
+                              "declaring tokens", "it starts at the task's Tokens.debt_warn_trials"),
 }
 _BETWEEN_WHAT = ("the screen between trials, a console setting on every task",
                  "a task chooses what the screen shows between trials by Trial.between")

@@ -40,7 +40,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from wl_xcon.actor import Actor, to_map_or_none
-from wl_xcon.task import Tokens
+from wl_xcon.task import TOKENS_DEBT_WARN_TRIALS, TOKENS_MAX_BALANCE, Tokens
 
 #: **The kinds of row** (the token design's §5).
 GAIN = "gain"
@@ -60,8 +60,9 @@ CONDITION = "condition:"
 
 #: **The task settings** (the plan's Call 1; item T9 and the token design's §7): the most the balance
 #: holds, and after how many trials in a row at or below zero the console warns.
-MAX_BALANCE = "tokens:max_balance"
-DEBT_WARN_TRIALS = "tokens:debt_warn_trials"
+#: Each is the console's box of a task declaring tokens (`task.token_settings`).
+MAX_BALANCE = TOKENS_MAX_BALANCE
+DEBT_WARN_TRIALS = TOKENS_DEBT_WARN_TRIALS
 #: **The reward settings an outcome's or a condition's count is the default of** (the plan's Call 1):
 #: `reward:tokens:gain:<key>` and `reward:tokens:loss:<key>`, each a whole number from 1.
 GAIN_SETTING = "reward:tokens:gain:"
@@ -128,6 +129,9 @@ class Bank:
         self.at_or_below = 0
         self._warned = False
         self._ended = False
+        #: **Held for a pay-out** (`hold`): the run has ended, and its tokens wait for a person's
+        #: click, which spends them (`spend`), or are lost (`end_run`).
+        self.held = False
         self.settle(settings)
 
     def settle(self, settings: Mapping[str, object]) -> None:
@@ -157,7 +161,7 @@ class Bank:
         `reason`, by `by` for a person. A gain past the maximum balance takes the balance to it, a
         loss past zero where the task allows no debt takes it to zero, and the rest is a `refused`
         row. Returns the count taken."""
-        if self._ended:
+        if self._ended or self.held:
             raise RuntimeError(f"this run's token bank has ended, so {count} tokens for {reason!r} "
                                f"are kept by no bank")
         if isinstance(count, bool) or not isinstance(count, int):
@@ -244,6 +248,16 @@ class Bank:
         """The debt warning's sentence for `animal`, at the trials in force."""
         return debt_sentence(animal, self.debt_warn_trials)
 
+    def hold(self) -> None:
+        """**The run has ended with its tokens held for a pay-out** (the PI, 2026-12-20: "paying
+        early should be explicitly clicked by the experimenter, not done auto"): no rule, `Token`
+        or hand token changes it again, and the tokens wait for a person's *pay out held tokens*
+        (`exchange.pay_out`, which spends them through `spend`) or are lost (`end_run`) when the
+        next run starts or the session ends. Not a change of the bank, so no row."""
+        if self._ended or self.held:
+            raise RuntimeError("this run's token bank has already ended")
+        self.held = True
+
     def end_run(self, why: str) -> Row | None:
         """**The run ends** (item T5): the tokens left are lost, a `lost_at_end` row of minus the
         balance with `why`, the run's stop, as its reason, and the balance zero; no fluid is paid for
@@ -251,6 +265,7 @@ class Bank:
         if self._ended:
             raise RuntimeError("this run's token bank has already ended")
         self._ended = True
+        self.held = False
         if self.balance <= 0:
             return None
         row = Row(LOST_AT_END, -self.balance, why, None, None)

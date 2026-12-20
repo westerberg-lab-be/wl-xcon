@@ -905,6 +905,20 @@ holds it; the bank's row is written and synced before the reward is commanded, s
 them leaves the tokens spent and the fluid charged once, and a run that goes on after its process
 stopped restores its balance from the record rather than starting at zero (items T1, T3 and T6).
 
+*Since 2026-12-20 (the plan's Task 17): a person gives, takes and pays out tokens.* A hand token
+(item T4) changes the bank at the next trial boundary, recorded with who, and moves no fluid; between
+runs it waits for the next run. A run's end in a `wlx taskd` session holds what is left rather than
+losing it at once (item T5 deferred, the PI's ruling of 2026-12-20): **a block or run ended early, by a
+person's stop or a welfare limit, pays no exchange by itself**, and a person may click *pay out held
+tokens*, one exchange of the whole balance through the last trial's size table, checked against the
+animal's limits and charged by `Welfare.deliver` as every exchange, its refusal shown and recorded.
+`exchange.pay_out` refuses it, nothing spent, charged or given, at a balance of zero or below ("a
+pay-out exchanges the tokens held, and the balance is …, so there is nothing to pay"), with no table
+entry for the balance ("… has no exchange entry in the last trial's table, so nothing is paid out")
+and past the size's maximum (`bounds.check_amount`'s own sentence); `exchange.py` joins §5.2d's
+files when it is listed whole (the plan's Task 20). The
+tokens not paid out are lost when the next run starts or the session ends.
+
 ---
 
 ## 6. Restart and resume

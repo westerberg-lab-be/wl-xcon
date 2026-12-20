@@ -941,6 +941,11 @@ entry has its three lines, that every link names a file that exists, and that ev
 - **Where:** [the token economy design §6 and §10](../superpowers/specs/2026-12-19-token-economy-design.md#6-exchange-tokens-into-fluid); `exchange`, `sizes.build`'s exchange entries, `welfare.Rig.exchange`.
 - **Basis:** Engineering default. Revises REW-10.
 
+### REW-34 — A block ended early pays no exchange by itself; a person pays out the tokens held by a click, charged and limit-checked as any exchange
+- **Decided:** 2026-12-20, the PI ("paying early should be explicitly clicked by the experimenter, not done auto"); built the same day (the reward structure plan's Task 17). So a `wlx taskd` run's end holds its tokens, lost only when the next run starts or the session ends unpaid (REW-30's loss deferred, never removed); the console's *pay out held tokens* is one exchange of the whole balance through the last trial's size table, refused and recorded when the animal's limits refuse it. Every N and a block's end on the same trial pay one exchange (the PI, the same day).
+- **Where:** [the token economy design §5 and §6](../superpowers/specs/2026-12-19-token-economy-design.md#5-the-bank); [S8 §5.3](../superpowers/specs/2026-08-31-S8-session-management-design.md#53-tokens); `exchange.pay_out`, `tokens.Bank.hold`, `taskd.Session._pay_out`.
+- **Basis:** PI decision.
+
 ## Welfare limits
 
 ### WEL-01 — The one welfare duration limit is out of the home cage to back in it, 8 hours; chair (head-fixation) time is recorded and bounds nothing; no session-length or trial maximum

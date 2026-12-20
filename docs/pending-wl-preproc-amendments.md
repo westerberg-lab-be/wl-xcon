@@ -2176,8 +2176,20 @@ before the exchange's reward is commanded, `by` null, with `trial_number` (the t
 `ml`, `doses` (null with no calibration), `size`, `completed` (the run's completed trials then), `reason` (as the
 line's change), `run`, `at` and `at_local`. The trial's line holds the same exchange in `rewards` and `tokens`, and
 its `fluid_ml` its mL; a row whose trial has no line is an exchange its process was stopped in, charged as given and
-on no line. **After the token build's Task 17**: hand-token rows (kind `tokens`, each with `trial_number`, the trial it
-applies before, and `count`, the tokens taken), whose shapes will be told before they are written.
+on no line. **Since the token build's Task 17** (a person's tokens and pay-out; the PI's ruling of 2026-12-20):
+
+- **Hand-token rows**, kind `tokens`: `by` (the member), `trial_number` (the trial it applies before, so on no
+  line), `count` (the tokens taken, signed, after the maximum balance and the debt rule), `asked` (the count the person
+  sent), `balance` (after), `run`, `at`, `at_local`. No fluid.
+- **Pay-out rows**, kind `payout`: a person's exchange of the balance held, written and synced before its reward is
+  commanded, `by` the member, with `trial_number` (the trial it was paid before, null when paid between runs),
+  `spent`, `kept`, `ml`, `doses`, `size`, `completed`, `reason` (`paid out by <name>`), `run`, `at`, `at_local`. **On no
+  line**: its mL is commanded fluid beside the lines' `fluid_ml`, as a hand reward's is.
+- **`payout_refused`** (a pay-out the limits or the table refused: `by`, `reason`, `balance`) and **`tokens_lost`**
+  (tokens a run held, lost unpaid as the next run started or the session ended: `count`, negative, `reason`), neither
+  moving fluid.
+- **The end row** of a token run in a `wlx taskd` session gains **`tokens_held`**: the tokens kept for a pay-out as the
+  run ended; its `lost_at_end` is then 0, the loss being the later `tokens_lost` row's.
 
 **Event codes are unchanged.** A size cannot ride a strobe (the codec is yours, frozen). Every dose is still a pulse
 on the reward line, which the sync box counts, so doses times the calibration's volume of one dose is commanded mL,
@@ -2188,8 +2200,8 @@ wl-xtasks' to allocate, in 4096-32767; they will be named here once allocated.
 
 1. **Read the optional trial-line fields** `reward_sizes`, `rewards` (each `size`, `kind`, `why`, `ml`,
    `uncapped_ml`, `exact_ml`, `capped`, `doses`, `form`, `groups`, `gap_s`, `delay_s`, `at`), `task_amounts_changed`,
-   `pour_wait_s`, `run_s` and `tokens` (your `rigtrials.py`'s `OPTIONAL`), and the end row's `token_balance` and
-   `lost_at_end`.
+   `pour_wait_s`, `run_s` and `tokens` (your `rigtrials.py`'s `OPTIONAL`), and the end row's `token_balance`,
+   `tokens_held` and `lost_at_end`.
 2. **Put each reward's size, why, paid and uncapped amounts and cap in the NWB trial table** (`nwb/trial_record.py`,
    beside `fluid_ml`), in whatever columns suit a trial that paid none, one or several.
 3. **Read the start row's `rewards` and, later, `tokens` declarations**, the change rows for reward settings

@@ -1206,6 +1206,18 @@ class _Climb:
         self.right = self.wrong = 0
 
 
+#: **A hand token's reason** on the bank's row (`tokens.Bank.change`), beside who gave it.
+_HAND = "hand"
+
+
+def _tokens_said(count: int, zero: bool = False) -> str:
+    """How many tokens a hand token gave or took, in words: "3 tokens given", "1 token taken";
+    with `zero`, none of `count` was taken ("0 tokens taken")."""
+    many = 0 if zero else abs(count)
+    return (f"{many} {'token' if many == 1 else 'tokens'} "
+            f"{'given' if count > 0 else 'taken'}")
+
+
 def _tokens_resumed(restoration) -> str:
     """**What a resume says of its last run's token bank** (the token design's §10, item T6; the
     reward structure plan's Task 16), for its `session resumed` row: the balance a run that goes on
@@ -2023,8 +2035,14 @@ class Session:
     #: **The run's token bank** (`tokens.Bank`; the token design's §5; the reward structure plan's
     #: Task 15): one per run of a task declaring tokens, at zero as it starts, ended with it, and
     #: given to the rig (`Rig.bank`), whose `Token`s change it on their frames. `None` before a run
-    #: of such a task; the last run's, ended, between runs.
+    #: of such a task; the last run's between runs: ended, or **held** for a person's pay-out
+    #: (`tokens.Bank.hold`, `_pay_out`; the PI, 2026-12-20) until the next run starts or the session
+    #: ends (`_lose_held`).
     bank: object = field(init=False, default=None, repr=False)
+    #: **Hand tokens a person gave between runs, waiting for the next run** (the token design's §9;
+    #: the plan's Task 17; `_hand_tokens`): each `(by, count)`, in the order given, applied as the
+    #: next run of a task declaring tokens starts (`_tokens_from_waiting`), else dropped, said.
+    _tokens_waiting: list = field(init=False, default_factory=list, repr=False)
     #: **The run's completed trials an every-N exchange counts** (`_exchange_after`; the plan's
     #: Task 16), carried on by a run that goes on (`resume.bank_carried`).
     _tokens_completed: int = field(init=False, default=0, repr=False)
@@ -6742,6 +6760,202 @@ class Session:
             capped=entry.capped,
         )
 
+    def _hand_tokens(self, command: _link.HandTokens, index: int) -> None:
+        """**A person gives or takes tokens** (the token economy design's §9, item T4; the reward
+        structure plan's Task 17; the PI, 2026-12-19: "give or take from the console, recorded with
+        who, shown on screen"). Off the welfare list: a token moves no fluid.
+
+        - **During a run, at this boundary** (the design's call: "applied at the next trial
+          boundary, as a setting is"): the drain that hands it here is the boundary's -- or, paused,
+          the held loop's, at a boundary too -- and the bank's change is made before the next trial
+          begins (`tokens.Bank.begin_trial`), so it is no line's (`_apply_hand`). Refused, nothing
+          changed, when the run is stopping, or its task declares no tokens.
+        - **Between runs of a `wlx taskd` session, it waits for the next run** (the design's §9),
+          said on the feed, applied as that run starts (`_tokens_from_waiting`).
+        - **Anywhere else, refused**: awaiting the animal's return there is no next run, nor in a
+          kiosk's lane, whose animal's run takes none by hand."""
+        by, count = command.by, command.count
+        if self.spec.lane is not None:
+            self._refuse(command.KIND, by, "a kiosk lane's tokens are its animal's own run's, and a "
+                         "hand token is never given to a lane; no token was given or taken")
+            return
+        if self.phase == "running":
+            bank = self.bank
+            if self.stopped_because:
+                self._refuse(command.KIND, by, f"the run is stopping ({self.stopped_because}); no "
+                             f"token was given or taken")
+            elif bank is None or bank.held:
+                self._refuse(command.KIND, by, f"run {self.run_index + 1}'s task declares no "
+                             f"tokens, so no token was given or taken")
+            else:
+                self._apply_hand(by, count, index)
+            return
+        if self.service and self.phase == "between_runs":
+            self._tokens_waiting.append((by, count))
+            waiting = sum(given for _, given in self._tokens_waiting)
+            self._feed(command.KIND, by, self.wall_now(),
+                       f"{_tokens_said(count)} by {by} waits for the next run, which takes it as "
+                       f"it starts ({waiting:+d} waiting)")
+            return
+        self._refuse(command.KIND, by, "the session's runs have ended, so there is no next run "
+                     "for a hand token to wait for; no token was given or taken")
+
+    def _apply_hand(self, by: Actor, count: int, index: int) -> None:
+        """**A hand token into the open run's bank, at a boundary** (`_hand_tokens`,
+        `_tokens_from_waiting`): the bank's change with who (`hand_give` or `hand_take`; a take below
+        zero follows the task's debt rule, a give past the maximum balance stops there, the rest a
+        `refused` row), then a `controls.jsonl` row of kind `tokens` -- who, when, the count taken
+        and the count asked, the balance after, and the trial it applies before (`trial_number`, which
+        a resume reads, `resume.bank_carried`; the controller's ruling F25) -- and the feed's row.
+        Strobes nothing yet: `HAND_TOKEN` is the plan's Task 18's, once wl-xtasks allocates it."""
+        bank = self.bank
+        taken = bank.change(count, None, _HAND, by=by)
+        number = self._levels.trials + 1
+        said = (f"{_tokens_said(taken if taken else count, zero=not taken)} by {by} before trial "
+                f"{number}; balance {bank.balance}")
+        if taken != count:
+            why = (f"the maximum balance is {bank.max_balance}" if count > 0
+                   else "the task allows no debt")
+            said += f" ({abs(count - taken)} refused: {why})"
+        self._control(_link.HandTokens.KIND, by, said, index, trial_number=number, count=taken,
+                      asked=count, balance=bank.balance)
+
+    def _tokens_from_waiting(self) -> None:
+        """**The hand tokens given between runs, as the run that takes them starts** (the token
+        design's §9: "Given between runs, it waits for the next run"): each by who gave it, in the
+        order given, before the run's first trial (`_apply_hand`), or, for a run of a task declaring
+        no tokens, dropped and said."""
+        waiting, self._tokens_waiting = self._tokens_waiting, []
+        for by, count in waiting:
+            if self.bank is None:
+                self._feed(_link.HandTokens.KIND, by, self.wall_now(),
+                           f"{_tokens_said(count)} by {by} between runs was not applied: run "
+                           f"{self.run_index + 1}'s task declares no tokens")
+            else:
+                self._apply_hand(by, count, self._index)
+
+    def _waiting_dropped(self, why: str) -> None:
+        """Hand tokens still waiting when no run will take them (`end_runs`), dropped and said."""
+        waiting, self._tokens_waiting = self._tokens_waiting, []
+        for by, count in waiting:
+            self._feed(_link.HandTokens.KIND, by, self.wall_now(),
+                       f"{_tokens_said(count)} by {by} between runs was not applied: {why}")
+
+    def _pay_out(self, command: _link.PayOut, index: int) -> None:
+        """**A person pays out the tokens held** (the PI, 2026-12-20: a block ended early, by a
+        person's stop or a welfare limit, never pays its end-of-block exchange automatically;
+        "paying early should be explicitly clicked by the experimenter, not done auto"): the bank's
+        balance exchanged as one exchange through the last trial's table (`exchange.pay_out`, which
+        checks it before anything is spent and charges it through `welfare.Rig.exchange` as any
+        exchange), its `payout` row written and synced before the reward is commanded
+        (`_payout_row`).
+
+        - **During a run, at this boundary**, as a hand token is: the `payout` row names the trial it
+          applies before, so a resume starts from what it kept.
+        - **After a run whose tokens are held** (`tokens.Bank.hold`), between runs or while the
+          animal's return is awaited, in a `wlx taskd` session: the row names no trial.
+        - **Refused, recorded and said, nothing spent, charged or given** (`_payout_refused`): no
+          tokens held or a balance of 0 or below, no exchange entry for the balance, an amount past
+          the size's maximum (the animal's limit), a fluid scheduled stop already reached during a
+          run, a kiosk's lane, or a session whose runs have closed.
+
+        **A pump fault is not caught**, as for any reward (`_manual_reward`): the row and the charge
+        are written first."""
+        by, bank = command.by, self.bank
+        if self.spec.lane is not None:
+            self._payout_refused(by, "a kiosk lane's exchanges are its own run's; nothing was paid "
+                                 "out", index)
+            return
+        if self.phase == "running":
+            if bank is None or bank.held:
+                self._payout_refused(by, f"run {self.run_index + 1}'s task declares no tokens; "
+                                     f"nothing was paid out", index)
+                return
+            if (self.scheduled_stop is not None and self.scheduled_stop[0] == "fluid"
+                    and self.welfare.session_total()
+                    >= self.scheduled_stop[1] - FLUID_TOLERANCE_ML):
+                self._payout_refused(by, f"the session has reached its scheduled stop "
+                                     f"{self.scheduled_stop[3]}; nothing was paid out", index)
+                return
+            number = self._levels.trials + 1
+        elif self.service and self.phase in OUTSIDE_A_RUN:
+            if bank is None:
+                self._payout_refused(by, "no run of a task declaring tokens has run in this "
+                                     "session, so no tokens are held; nothing was paid out", index)
+                return
+            number = None
+        else:
+            self._payout_refused(by, "the session has closed, so no tokens are held; nothing was "
+                                 "paid out", index)
+            return
+        try:
+            _exchange.pay_out(bank, self.rig, self.welfare.bounds, by,
+                              written=lambda row, entry: self._payout_row(row, entry, by, number,
+                                                                          index))
+        except Exceeded as refused:
+            self._payout_refused(by, str(refused), index)
+
+    def _payout_row(self, row: _tokens.Row, entry: _sizes.Entry, by: Actor, number: int | None,
+                    index: int) -> None:
+        """**A pay-out's record, durable before its reward is commanded** (`exchange.pay_out`'s
+        `written`; as `_exchange_row`'s, the controller's ruling F8): a `controls.jsonl` row of kind
+        `payout` -- who, the trial it applies before (`None` after the run), the tokens spent and kept,
+        the mL and doses its entry pays, its size and why -- synced, so a resume charges its mL once
+        (`resume.read`, which counts every pay-out: none is on a line) and starts a run that goes on
+        from what it kept (`resume.bank_carried`); and the feed's row."""
+        said = (f"{row.spent} {'token' if row.spent == 1 else 'tokens'} paid out by {by} for "
+                f"{entry.ml:.2f} mL of {entry.size}; {row.kept} kept")
+        self._control(_resume.PAYOUT_ROW, by, said, index, trial_number=number, spent=row.spent,
+                      kept=row.kept, ml=entry.ml, doses=entry.doses, size=entry.size,
+                      completed=self._tokens_completed, reason=row.reason)
+        if self._record is not None:
+            self._record.sync(CONTROLS)
+
+    def _payout_refused(self, by: Actor, why: str, index: int) -> None:
+        """**A pay-out refused** (the PI's ruling of 2026-12-20: "if the limits refuse it, show the
+        refusal and record it"): on the page's refusals (`_refuse`, which the bar shows), and a
+        `controls.jsonl` row of kind `payout_refused` with who and why, on the feed too. Nothing was
+        spent, charged or given."""
+        self._refuse(_link.PayOut.KIND, by, why)
+        bank = self.bank
+        self._control("payout_refused", by, f"pay out refused: {why}", index, reason=why,
+                      balance=None if bank is None else bank.balance)
+
+    def _lose_held(self, why: str) -> None:
+        """**Tokens held and never paid out are lost** (item T5, as the PI's ruling of 2026-12-20
+        defers it): when the next run starts or the session closes, the held bank ends
+        (`tokens.Bank.end_run`), its `lost_at_end` row with `why`, and a `controls.jsonl` row of
+        kind `tokens_lost` -- the run that held them, the count (below 0) and why -- with the feed's
+        row. No fluid is paid for them. Nothing where none are held."""
+        bank = self.bank
+        if bank is None or not bank.held:
+            return
+        lost = bank.end_run(why)
+        if lost is not None:
+            self._control("tokens_lost", None,
+                          f"{-lost.count} {'token' if lost.count == -1 else 'tokens'} held after run "
+                          f"{self.run_index + 1} were not paid out and are lost: {why}",
+                          self._index, count=lost.count, reason=why)
+
+    def token_state(self) -> "_link.TokenState | None":
+        """**The run's tokens for the console** (`link.Telemetry.tokens`; the plan's Task 17): during
+        a run of a task declaring tokens its balance; outside a run in a `wlx taskd` session, after a
+        run of one (or with tokens held or waiting), the tokens held and the hand tokens waiting;
+        `None` otherwise, where no token control is offered."""
+        bank = self.bank
+        if self.phase == "running":
+            if bank is None or bank.held:
+                return None
+            return _link.TokenState(balance=bank.balance, held=0, waiting=0)
+        if not self.service or self.spec.lane is not None or self.phase not in OUTSIDE_A_RUN:
+            return None
+        held = bank.balance if bank is not None and bank.held else 0
+        declares = self._task is not None and self._task.tokens is not None
+        if not (declares or held or self._tokens_waiting):
+            return None
+        return _link.TokenState(balance=None, held=max(held, 0),
+                                waiting=sum(count for _, count in self._tokens_waiting))
+
     def _add_size(self, command: _link.AddSize) -> None:
         """**A size the run's task pays and the animal's limits lack, entered by a person** (the
         reward structure's §8, item 10; the PI, 2026-12-19, "Any signed-in person, warn high"):
@@ -7396,6 +7610,18 @@ class Session:
             # is unchanged and still first.
             self._add_size(command)
             return
+        if isinstance(command, _link.HandTokens):
+            # **A person's hand tokens** (the token design's §9, item T4; the plan's Task 17), off
+            # the welfare list -- a token moves no fluid -- beside the listed pass-through above,
+            # which is unchanged and still first: applied at this boundary, or waiting for the next
+            # run between runs, or refused for its phase (`_hand_tokens`).
+            self._hand_tokens(command, index)
+            return
+        if isinstance(command, _link.PayOut):
+            # **A person's pay-out of the tokens held** (the PI, 2026-12-20): one exchange through
+            # `exchange.pay_out`, which checks and pays it (`_pay_out`).
+            self._pay_out(command, index)
+            return
         if isinstance(command, _link.Mark) and self.service and self.phase != "running":
             # A mark's note, between runs or awaiting the return: joined to its stamp
             # (`stamp`), since a mark is never refused once pressed.
@@ -7779,7 +8005,8 @@ class Session:
         its line for an end-of-block exchange (the plan's Task 16): its own rule, its plan's
         fall-back or its time (`Scheduler.ends_if_expired`, nothing set), or the plan's time limit,
         as the boundary will judge them. A person's stop or move, and a welfare limit, are read at
-        the boundary from what arrives there, so they pay no end-of-block exchange (XC-821)."""
+        the boundary from what arrives there, so they pay no end-of-block exchange: a person pays the
+        tokens out by a click (`_pay_out`; the PI's ruling of 2026-12-20, REW-34)."""
         held = scheduler.block.time_limit_s
         timed = held is not None and self._elapsed - self._block_from >= held
         if scheduler.ends_if_expired(timed) is not None:
@@ -9249,6 +9476,8 @@ class Session:
         if released:
             self.head_released(self.wall_now())
         self.phase = "awaiting_return"
+        # Hand tokens waiting for a next run that will not come (the plan's Task 17), dropped, said.
+        self._waiting_dropped("the session ended before another run")
         self._control(
             "end", by, f"session ended by {by}: waiting for the animal's return", self._index,
             event_code=self._code("HEAD_RELEASED") if released else None,
@@ -9327,6 +9556,8 @@ class Session:
             raise RuntimeError(
                 "close() before the return is recorded: the animal is not home"
             )
+        # **Tokens held, never paid out, are lost as the session closes** (`_lose_held`).
+        self._lose_held("the session ended")
         self.phase = "closed"
         self.end(how=how)
         self.publish()
@@ -9489,7 +9720,9 @@ class Session:
                                # task's kind, the last run's between runs, and the trial a task's
                                # own amount was first changed from.
                                reward_sizes=self._rewards().kind,
-                               task_amounts_changed_from=self.task_amounts_changed_from)
+                               task_amounts_changed_from=self.task_amounts_changed_from,
+                               # The run's tokens for give, take and pay-out (the plan's Task 17).
+                               tokens=self.token_state())
         )
 
     def _describe(self) -> dict | None:
@@ -9880,6 +10113,9 @@ class Session:
             self.spec.values.update(reached)
         else:
             self.spec.values = {**starts, **given}
+        # **Tokens the run before held, never paid out, are lost as this one starts** (item T5; the
+        # PI's ruling of 2026-12-20, `_lose_held`), under that run's number.
+        self._lose_held(f"run {1 if self.run_index is None else self.run_index + 2} started")
         self.run_index = 0 if self.run_index is None else self.run_index + 1
         levels = self._levels
         levels.start_run(run.task)
@@ -10140,6 +10376,9 @@ class Session:
         if self.bank is not None and tokens_from is not None:
             self.bank.restore(tokens_from.balance)
             self._tokens_completed = tokens_from.completed
+        # **The hand tokens given between runs** (the token design's §9; the plan's Task 17): this
+        # run takes them as it starts, before its first trial, or drops them, said.
+        self._tokens_from_waiting()
         # **The sizes this run uses** (`sizes_used`; the reward structure's §11): every size its
         # first table holds, by the declaration that pays it, the last run's from now on.
         self._sizes_last = {name: declared for name in opened_with.sizes}
@@ -11067,9 +11306,18 @@ class Session:
                     ending = None
                     if bank is not None:
                         balance = bank.balance
-                        lost = bank.end_run(self.stopped_because)
-                        ending = {"token_balance": balance,
-                                  "lost_at_end": 0 if lost is None else -lost.count}
+                        if self.service and self.spec.lane is None and balance > 0:
+                            # **Held for a person's pay-out** (the PI, 2026-12-20: "paying early
+                            # should be explicitly clicked by the experimenter, not done auto"):
+                            # lost only when the next run starts or the session closes, unpaid
+                            # (`_lose_held`), so no end of a run pays them by itself.
+                            bank.hold()
+                            ending = {"token_balance": balance, "tokens_held": balance,
+                                      "lost_at_end": 0}
+                        else:
+                            lost = bank.end_run(self.stopped_because)
+                            ending = {"token_balance": balance, "tokens_held": 0,
+                                      "lost_at_end": 0 if lost is None else -lost.count}
                         if hasattr(self.rig, "bank"):
                             self.rig.bank = None
                     record.run_row(

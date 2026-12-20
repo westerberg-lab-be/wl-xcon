@@ -870,6 +870,11 @@ _SHAPES = {
     # The reward structure's Task 11 (its design's §8, item 10): a person's answer to the ask for a
     # size the run's task pays and the animal's limits lack (`link.AddSize`).
     "add_size": frozenset({"name", "value", "maximum", "accept_high"}),
+    # The reward structure's Task 17 (the token design's §9, item T4): a person's hand tokens, a
+    # count above 0 to give and below to take (`link.HandTokens`); and the pay-out of the tokens
+    # held, which carries nothing (`link.PayOut`; the PI, 2026-12-20).
+    "tokens": frozenset({"count"}),
+    "pay_out": frozenset(),
     "start": frozenset({"task", "values", "trials", "acknowledged", "plan", "start_block"}),
     "end": frozenset({"session_id", "returned", "confirm"}),
     "resume_session": frozenset({"session_id"}),
@@ -946,7 +951,10 @@ _WIRE_KINDS = _SERVICE_KINDS | {"clear", "drum", "training", "hand_back", "range
                                 "approve_assignment", "acknowledge_restart",
                                 # The ask for a missing size (the reward structure's §8, item 10):
                                 # its shape checked by the wire's rule (`link._add_size`).
-                                "add_size"}
+                                "add_size",
+                                # Hand tokens and the pay-out (the reward structure's Task 17): a
+                                # count checked by the wire's rule (`link._hand_count`).
+                                "tokens", "pay_out"}
 
 
 def _finite(value: int | float) -> bool:

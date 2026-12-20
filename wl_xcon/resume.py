@@ -97,6 +97,10 @@ TOKENS_KEY = "tokens_from"
 #: _exchange_row`), and a person's hand tokens (the plan's Task 17), each naming its trial.
 EXCHANGE_ROW = "exchange"
 HAND_TOKENS_ROW = "tokens"
+#: **A person's pay-out of the tokens held** (`taskd.Session._payout_row`; the PI, 2026-12-20): an
+#: exchange no line holds, so a resume counts every one's mL as given, and one naming a trial after
+#: the last line starts a run that goes on from what it kept.
+PAYOUT_ROW = "payout"
 
 
 @dataclass(frozen=True)
@@ -118,7 +122,8 @@ def bank_carried(run: LastRun) -> BankCarried:
     (`TOKENS_KEY`, a restart after a restart), the last line's `end` and each line counted toward its
     condition; then, in the order written, each row after its last line -- an exchange's whose
     trial has no line, its tokens kept and its completed count (spent, never paid again), and a
-    person's hand tokens before a trial that has no line (the controller's ruling F25). **Never
+    person's hand tokens before a trial that has no line (the controller's ruling F25), and a person's
+    pay-out before one, its tokens kept (the PI's ruling of 2026-12-20). **Never
     zero for a run that had tokens.** A trial in flight's own changes, never on a line, are not
     restored; `Session.resume` says how many trials' may be missing (`in_flight`)."""
     opened = run.start.get(TOKENS_KEY) or {}
@@ -137,6 +142,8 @@ def bank_carried(run: LastRun) -> BankCarried:
             continue
         if row["kind"] == EXCHANGE_ROW:
             balance, completed = int(row["kept"]), int(row["completed"])
+        elif row["kind"] == PAYOUT_ROW:
+            balance = int(row["kept"])
         elif row["kind"] == HAND_TOKENS_ROW:
             balance += int(row["count"])
     return BankCarried(balance, completed)
@@ -605,8 +612,13 @@ def _read(directory: Path, departure: float | None, lane: bool = False,
     # given, once -- its row was on the disk before its reward was commanded, and a line that holds
     # it counts it already.
     commanded += sum(float(row["ml"]) for row in _exchanged_unlined(controls, lines))
+    # **A person's pay-out of the tokens held** (the PI, 2026-12-20): on no line, ever -- paid at a
+    # boundary before a trial, or after a run -- so each is counted from its synced row, once.
+    paid_out = [row for row in controls if row["kind"] == PAYOUT_ROW]
+    commanded += sum(float(row["ml"]) for row in paid_out)
     instants = [line["last_reward_at"] for line in lines if line["last_reward_at"] is not None]
     instants += [row["at"] for row in hand if row["at"] is not None]
+    instants += [row["at"] for row in paid_out if row["at"] is not None]
 
     # The run and task numbers each start row recorded, the largest of each (the final
     # review's I3). Never counted from the rows: a run that raised after `start_run` and

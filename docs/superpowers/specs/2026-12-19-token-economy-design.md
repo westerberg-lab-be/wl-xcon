@@ -97,7 +97,11 @@ The bank is the engine's, not the task's [call].
 - **The bank lives for one run of a task** [call]. It starts at zero when the run starts and ends with the run.
   Switching task mid-session ends that bank as a session end does: its unspent tokens are lost (`lost_at_end`), and
   the daily floor covers the fluid (the PI's rule for a session's end, applied to a run's). A run that goes on after
-  a crash is the same run and keeps its bank (§10).
+  a crash is the same run and keeps its bank (§10). *Revised 2026-12-20 (the PI: "paying early should be explicitly
+  clicked by the experimenter, not done auto"): a run or block ended early pays no exchange by itself; in a `wlx
+  taskd` session a run's end holds its tokens, and a person's *pay out held tokens* exchanges them as one exchange
+  under every rule of §6, charged and limit-checked; tokens not paid out are lost when the next run starts or the
+  session ends (built in the reward structure plan's Task 17; REW-34).*
 - **The maximum balance** is a task setting (the length of a row of tokens, for example), a console setting like
   every number in a task. A gain past it is not added and is recorded as `refused` [call]. Fluid is bounded by the
   exchange's own maximum (§6), not by this.
@@ -177,7 +181,9 @@ A hand token shows on the screen like any other (PI: "shown on screen").
   Given between runs, it waits for the next run.
 - **Recorded** in `controls.jsonl` with who, when, the count, and the balance after, and on the changes feed.
 - **A hand token can trigger an exchange** (a full row), paid at that boundary under every rule of §6. A hand take
-  below zero follows the task's debt rule.
+  below zero follows the task's debt rule. *As built (the reward structure plan's Task 17, 2026-12-20): the debt rule
+  and the maximum apply; a full row reached by a hand token is the plan's Stage E (its Call 5), and until then a person
+  pays out by the pay-out above (§5).*
 - **The hand reward is unchanged** (reward §11): giving fluid is the reward button; giving a token is this one.
 
 ## 10. The record

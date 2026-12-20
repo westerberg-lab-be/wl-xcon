@@ -33,7 +33,8 @@ from enum import Enum
 from wl_xcon.photometry import ColorSet, ColorSetLight
 from wl_xcon.task import (
     BACKGROUND, BETWEEN_TRIALS, BETWEEN_TRIALS_GRAY, CLEAR_CUT, CRITERION, EASIER, EXPECTED,
-    FIXATION_SETTLE, HARDER, NEITHER, NOT_DIFFICULTY, STIMULUS, Meaning, Reward, Size, Task,
+    FIXATION_SETTLE, HARDER, NEITHER, NOT_DIFFICULTY, STIMULUS, TOKENS_DEBT_WARN_TRIALS,
+    TOKENS_MAX_BALANCE, Meaning, Reward, Size, Task,
     Unchanged, actions_of, rewards_of,
 )
 
@@ -190,6 +191,13 @@ EVERY_TASKS_MEANINGS: dict[str, Meaning] = {
     FIXATION_SETTLE: Meaning(NOT_DIFFICULTY, NEITHER, note=(
         "how long a fixation hold runs before FIXATION_ACQUIRED is strobed: it moves a code in the "
         "record, never what the animal sees or how a trial is scored")),
+    # The token settings (the token design's §7): the bank's, never a trial's scoring.
+    TOKENS_MAX_BALANCE: Meaning(NOT_DIFFICULTY, NEITHER, note=(
+        "the most tokens the run's balance holds: it limits a count, never what a trial shows or "
+        "how it is scored")),
+    TOKENS_DEBT_WARN_TRIALS: Meaning(NOT_DIFFICULTY, NEITHER, note=(
+        "after how many trials at or below zero the console warns: a warning, never what a trial "
+        "shows or how it is scored")),
 }
 
 

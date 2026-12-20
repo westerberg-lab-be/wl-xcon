@@ -37,7 +37,7 @@ from test_reward_console import _declaring
 from test_start_block import (
     JAKE, UNKNOWN, _jsonl, _open, _service, _start, _step, _trial, _xcon,
 )
-from wl_xcon.link import Stop
+from wl_xcon.link import EndSession, Stop
 
 #: The task's sizes: the animal's, its jackpot the size an exchange pays.
 REWARDS = ("Rewards('animal', (Size('reward_correct'), Size('jackpot')), 'reward_correct')")
@@ -220,13 +220,16 @@ def test_every_lines_end_is_the_next_lines_start_plus_hand_tokens_between(tmp_pa
 
 def test_the_rows_sum_to_the_final_balance(tmp_path):
     """Every row the bank holds, but a refused one, sums to its balance: to the last line's end
-    before the run's end, which is the end row's `token_balance`, and, with the `lost_at_end` row,
-    to zero. The record alone says the same: the lines' changes plus the hand tokens between them
-    sum to the last line's end."""
+    before the run's end, which is the end row's `token_balance`, held for a pay-out (the PI,
+    2026-12-20), and, with the `lost_at_end` row written when the session ends unpaid, to zero. The
+    record alone says the same: the lines' changes plus the hand tokens between them sum to the last
+    line's end."""
     from wl_xcon import tokens
 
     folders, service = _hand_session(tmp_path)
     bank = service.session.bank
+    assert bank.held and bank.balance == ENDS[-1]
+    _step(service, EndSession(by=JAKE, session_id=None, returned="now", confirm=False))
     rows = bank.rows
     assert {row.kind for row in rows} <= set(tokens.KINDS)
     kept = [row for row in rows if row.kind != tokens.REFUSED]
@@ -239,7 +242,11 @@ def test_the_rows_sum_to_the_final_balance(tmp_path):
     hand = sum(row.count for row in kept if row.kind in (tokens.HAND_GIVE, tokens.HAND_TAKE))
     assert sum(_taken(line["tokens"]["changes"]) for line in lines) + hand == ENDS[-1]
     (end,) = _ends(folders)
-    assert (end["token_balance"], end["lost_at_end"]) == (ENDS[-1], ENDS[-1])
+    assert (end["token_balance"], end["tokens_held"], end["lost_at_end"]) == (
+        ENDS[-1], ENDS[-1], 0)
+    (row,) = [row for row in _jsonl(_xcon(folders) / "controls.jsonl")
+              if row["kind"] == "tokens_lost"]
+    assert (row["count"], row["reason"]) == (-ENDS[-1], "the session ended")
 
 
 # --- the task's rules: zero, debt and the maximum ---------------------------------------------------
@@ -326,11 +333,12 @@ def test_a_gain_past_the_maximum_balance_is_refused_and_recorded():
 
 
 def test_tokens_left_at_a_runs_end_or_a_switch_of_task_are_lost_and_no_fluid_is_paid(tmp_path):
-    """T5: tokens left when a run ends are lost -- a `lost_at_end` row with the run's stop as its
-    reason, and the end row's `lost_at_end` beside the balance it ended at -- and no fluid is paid
-    for them: the day's commanded fluid is the lines' `fluid_ml`, each trial's own rewards. The same
-    when a person switches task: the first run's tokens are lost as it ends, and the second task's
-    run keeps none of them. A run that ends with nothing lost writes a zero. A run of a task
+    """T5: tokens left when a run ends are lost, unless a person pays them out first (the PI,
+    2026-12-20): held as the run ends -- the end row's `tokens_held` beside the balance it ended at
+    -- and, not paid out, lost as the next run starts, a `lost_at_end` row naming that and a
+    `tokens_lost` row; no fluid is paid for them: the day's commanded fluid is the lines'
+    `fluid_ml`, each trial's own rewards. So when a person switches task the second task's run keeps
+    none of them. A run that ends with nothing left holds none and writes zeros. A run of a task
     declaring no tokens has no bank and its rows say nothing of tokens."""
     from wl_xcon import tokens
 
@@ -340,19 +348,23 @@ def test_tokens_left_at_a_runs_end_or_a_switch_of_task_are_lost_and_no_fluid_is_
     _run(service, ["right"] * 3)
     first = session.bank
     paid = session.welfare.commanded
-    assert first.balance == 0 and first.rows[-1].kind == tokens.LOST_AT_END
-    assert (first.rows[-1].count, first.rows[-1].reason) == (-6, STOPPED)
-    assert session.welfare.commanded == paid
+    assert first.held and first.balance == 6
     _run(service, ["right", "wrong", "wrong"], task="other.py")
+    assert first.balance == 0 and first.rows[-1].kind == tokens.LOST_AT_END
+    assert (first.rows[-1].count, first.rows[-1].reason) == (-6, "run 2 started")
     second = session.bank
     assert second is not first
+    (lost,) = [row for row in _jsonl(_xcon(folders) / "controls.jsonl")
+               if row["kind"] == "tokens_lost"]
+    assert (lost["run"], lost["count"]) == (0, -6)
 
     lines = _lines(folders)
     assert math.isclose(session.welfare.commanded, math.fsum(line["fluid_ml"] for line in lines),
                         abs_tol=1e-9)
     assert math.isclose(math.fsum(line["fluid_ml"] for line in lines), 4 * 0.35, abs_tol=1e-9)
     ends = _ends(folders)
-    assert [(end["token_balance"], end["lost_at_end"]) for end in ends] == [(6, 6), (0, 0)]
+    assert [(end["token_balance"], end["tokens_held"], end["lost_at_end"]) for end in ends] == [
+        (6, 6, 0), (0, 0, 0)]
     assert second.rows[-1].kind != tokens.LOST_AT_END
 
     plain = _declaring(tmp_path / "plain", REWARDS, [STAGE.format(trials=2)])

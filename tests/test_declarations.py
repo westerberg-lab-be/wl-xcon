@@ -70,9 +70,17 @@ def _task(*params: Param, **meanings: Meaning) -> Task:
 
 #: **Every task's own settings, resolved** (the screen between trials, `task.between_settings`;
 #: DISP-35): on every task, after its own, each its `EVERY_TASKS_MEANINGS` meaning. These tasks
-#: fixate nowhere, so not the settle before FIXATION_ACQUIRED (`task.fixation_settle_setting`).
+#: fixate nowhere, so not the settle before FIXATION_ACQUIRED (`task.fixation_settle_setting`), and
+#: declare no tokens, so not the two token settings (`task.token_settings`).
+TOKEN_SETTINGS = {vocabulary.TOKENS_MAX_BALANCE, vocabulary.TOKENS_DEBT_WARN_TRIALS}
+#: A token declaration whose two numbers the settings start at: seven at most, warned after nine.
+_TOKENS = vocabulary.Tokens(
+    gain={"correct": 1}, loss={}, max_balance=7, debt=False, triggers=(vocabulary.EveryN(5),),
+    exchange=vocabulary.TokenExchange("reward_correct", False),
+    look=vocabulary.TokenLook("disc", photometry.Gray(40.0), vocabulary.Polar(10.0, 270.0), 0.8, 1.2),
+    debt_warn_trials=9)
 EVERY = {name: (meaning, EVERY_TASK) for name, meaning in EVERY_TASKS_MEANINGS.items()
-         if name != vocabulary.FIXATION_SETTLE}
+         if name != vocabulary.FIXATION_SETTLE and name not in TOKEN_SETTINGS}
 
 
 def test_a_setting_on_the_shared_list_inherits_its_meaning():
@@ -90,7 +98,8 @@ def test_every_tasks_own_settings_have_their_meaning_and_are_no_part_of_its_cont
     no difficulty setting, on every task; and neither is in the task's content, so its hash is
     the task's alone."""
     assert set(EVERY) == {"between_trials", "between_trials_gray"}
-    assert set(EVERY_TASKS_MEANINGS) == {*EVERY, "fixation_settle"} == set(vocabulary.EVERY_TASKS)
+    assert set(EVERY_TASKS_MEANINGS) == {*EVERY, "fixation_settle", *TOKEN_SETTINGS} == set(
+        vocabulary.EVERY_TASKS)
     assert all(meaning.kind == NOT_DIFFICULTY and meaning.role == NEITHER
                for meaning in EVERY_TASKS_MEANINGS.values())
     task = _task(HOLD)
@@ -102,6 +111,16 @@ def test_every_tasks_own_settings_have_their_meaning_and_are_no_part_of_its_cont
     assert resolved(loaded)["fixation_settle"] == (
         EVERY_TASKS_MEANINGS["fixation_settle"], EVERY_TASK)
     assert "fixation_settle" not in content(loaded)["meanings"]
+    # A task declaring tokens carries its two token settings, each with its meaning,
+    # starting at its declaration's number, whole from 1, and no part of its content.
+    tokened = dataclasses.replace(loaded, tokens=_TOKENS)
+    found = resolved(tokened)
+    for name in TOKEN_SETTINGS:
+        assert found[name] == (EVERY_TASKS_MEANINGS[name], EVERY_TASK)
+    params = {param.name: param for param in tokened.params}
+    assert (params["tokens:max_balance"].start, params["tokens:debt_warn_trials"].start) == (7, 9)
+    assert all(params[name].whole and params[name].low == 1 for name in TOKEN_SETTINGS)
+    assert content(tokened)["meanings"] == content(loaded)["meanings"]
 
 
 def test_a_task_may_override_a_shared_meaning_and_it_is_marked_an_override():

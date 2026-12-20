@@ -1365,6 +1365,49 @@ def _hand_sizes(frame: Telemetry, view: View) -> str:
     return f'<span class="hand-sizes" role="group" aria-label="give another size">or {sizes}</span>'
 
 
+#: **The commands of the token controls** (`_token_controls`), whose newest refusal they show.
+TOKEN_COMMANDS = ("tokens", "pay_out")
+
+
+def _token_controls(frame: Telemetry, view: View) -> str:
+    """**Give, take and pay out, beside the balance** (the token economy design's §9, item T4; the
+    reward structure plan's Task 17; and the PI's ruling of 2026-12-20, "paying early should be
+    explicitly clicked by the experimenter, not done auto"), from `Telemetry.tokens`: nothing where
+    the rig offers none. **During a run** the run's balance, signed, *give 1* and *take 1*, which
+    apply at the next trial boundary, and *pay out held tokens* while the balance is above zero.
+    **Between runs** the tokens the last run holds, with *pay out held tokens* while there are any,
+    and *give 1* and *take 1*, which wait for the next run, with how many wait; **awaiting the
+    animal's return** the held tokens and their pay-out alone, since no run comes. And the newest
+    refusal of either, with the rig's sentence. The amounts are the rig's at the press."""
+    tokens = frame.tokens
+    if tokens is None:
+        return ""
+    off = _gate(view)
+    give = (f'<button type="button" class="btn small" data-cmd="tokens" data-count="1"{off}>'
+            f'give 1</button>'
+            f'<button type="button" class="btn small" data-cmd="tokens" data-count="-1"{off}>'
+            f'take 1</button>')
+    pay = (f'<button type="button" class="btn small" data-cmd="pay_out"{off}>pay out held tokens'
+           f'</button>')
+    if tokens.balance is not None:
+        pieces = [f'<span class="nm">tokens {tokens.balance}</span>', give]
+        if tokens.balance > 0:
+            pieces.append(pay)
+    else:
+        pieces = []
+        if tokens.held > 0:
+            pieces += [f'<span class="nm">tokens held {tokens.held}</span>', pay]
+        if frame.phase == "between_runs":
+            pieces += [f'<span class="nm">next run {tokens.waiting:+d}</span>'
+                       if tokens.waiting else '<span class="nm">tokens, next run</span>', give]
+        if not pieces:
+            return ""
+    refused = [refusal for refusal in frame.refusals if refusal.name in TOKEN_COMMANDS]
+    if refused:
+        pieces.append(f'<span class="nm">last refused: {_e(refused[-1].why)}</span>')
+    return f'<span class="hand-tokens" role="group" aria-label="tokens">{"".join(pieces)}</span>'
+
+
 def _reward_answer(frame: Telemetry) -> str:
     """Beside a live *give reward*, what became of the last press (PI, 2026-09-28), from
     the frames the rig publishes: the session's fluid total, the newest reward given with
@@ -1448,7 +1491,8 @@ def _outside_a_run(frame: Telemetry, view: View) -> str:
     )
     note = _note(view)
     return (
-        lead + _reward_button(frame, view) + _hand_sizes(frame, view) + _mark_button(view)
+        lead + _reward_button(frame, view) + _hand_sizes(frame, view)
+        + _token_controls(frame, view) + _mark_button(view)
         + _reward_answer(frame) + _session_refused(frame.refusals) + note
     )
 
@@ -1477,7 +1521,7 @@ def _controls(frame: Telemetry | None, view: View) -> str:
     return (
         f'<button type="button" class="btn" data-cmd="{cmd}"{off}>{label}</button>'
         f"{_mark_button(view)}"
-        f"{_reward_button(frame, view)}{_hand_sizes(frame, view)}"
+        f"{_reward_button(frame, view)}{_hand_sizes(frame, view)}{_token_controls(frame, view)}"
         f'<button type="button" class="btn danger" data-cmd="stop"{off}>stop run</button>'
         f"{_reward_answer(frame)}{note}"
     )
@@ -5686,6 +5730,10 @@ body[data-explain="off"] .drawings > .words:not(:has(> p:not(.w-checked, .w-limi
    size's name wraps inside its own button rather than leaving the bar. */
 .hand-sizes { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; min-width: 0; max-width: 100%; color: var(--muted); font-size: 12px; }
 .hand-sizes > .btn { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
+/* Give, take and pay out beside the balance (the reward structure plan's Task 17): wraps as the
+   list beside *give reward* does, and a refusal's long sentence wraps inside the bar, never cut. */
+.hand-tokens { display: inline-flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; min-width: 0; max-width: 100%; }
+.hand-tokens > .nm { overflow-wrap: anywhere; min-width: 0; }
 .controlbar .spacer { flex: 1; }
 .btn.small { padding: 2px 8px; font-size: 12.5px; }
 /* **The Explanations switch** (the drawings' try-out revision's Task 5): a small button in the bar,
@@ -9623,6 +9671,18 @@ _PAGE_SCRIPT = """
       }
       if (cmd === "reward" && !rewardAllowed(e.detail)) { return; }
       if (cmd === "reward") { reward(button.getAttribute("data-size")); return; }
+      // Hand tokens and the pay-out (the reward structure's Task 17), each held as a clear is: a
+      // double click is one press.
+      if (cmd === "tokens") {
+        if (!clearAllowed(e.detail, "tokens" + button.getAttribute("data-count"))) { return; }
+        post({ kind: "tokens", count: Number(button.getAttribute("data-count")) });
+        return;
+      }
+      if (cmd === "pay_out") {
+        if (!clearAllowed(e.detail, "pay_out")) { return; }
+        post({ kind: "pay_out" });
+        return;
+      }
       // The ask for a missing size (the reward structure's §8, item 10): a double click is one save.
       if (cmd === "add_size") { addSize(button, e.detail); return; }
       // A run's count and its drumming (engine build C2a), each naming what it is for.

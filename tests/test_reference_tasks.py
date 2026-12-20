@@ -28,6 +28,8 @@ from wl_xcon.simulate import Subject, simulate
 from wl_xcon.task import (
     BACKGROUND,
     EVERY_TASKS,
+    TOKENS_DEBT_WARN_TRIALS,
+    TOKENS_MAX_BALANCE,
     CLEAR_CUT,
     CRITERION,
     EASIER,
@@ -639,11 +641,15 @@ def test_the_shared_list_says_what_the_pi_confirmed():
     assert len(COMMON) == 17
 
 
+#: The two token settings, a task's only where it declares tokens (`task.token_settings`).
+TOKEN_SETTINGS = (TOKENS_MAX_BALANCE, TOKENS_DEBT_WARN_TRIALS)
+
 @pytest.mark.parametrize("name", sorted(TASK_FILES))
 def test_every_setting_of_each_reference_task_has_the_meaning_the_pi_confirmed(name):
     task = _load_task(TASKS / f"{name}.py")
     # The task's own settings; every task's own two (the screen between trials, DISP-35) are no
-    # task's, and have every task's meanings (`declarations.EVERY_TASKS_MEANINGS`).
+    # task's, and have every task's meanings (`declarations.EVERY_TASKS_MEANINGS`). The two token
+    # settings are a task's only where it declares tokens, which no reference task does.
     settings = [param.name for param in task.params if param.name not in EVERY_TASKS]
     expected = {setting: (*CONFIRMED_SHARED[setting], SHARED)
                 for setting in settings if setting in CONFIRMED_SHARED}
@@ -654,7 +660,8 @@ def test_every_setting_of_each_reference_task_has_the_meaning_the_pi_confirmed(n
             for setting, (meaning, origin) in found.items() if setting not in EVERY_TASKS} == expected
     assert set(expected) == set(settings), "every setting has a meaning"
     assert {setting: origin for setting, (_, origin) in found.items()
-            if setting in EVERY_TASKS} == dict.fromkeys(EVERY_TASKS, EVERY_TASK)
+            if setting in EVERY_TASKS} == dict.fromkeys(
+                (name for name in EVERY_TASKS if name not in TOKEN_SETTINGS), EVERY_TASK)
 
 
 @pytest.mark.parametrize("name", sorted(TASK_FILES))

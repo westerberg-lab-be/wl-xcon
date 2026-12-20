@@ -1224,7 +1224,7 @@ a `tokens.Row` (`gain`, `loss`, `hand_give`, `hand_take`, `lost_at_end`, `exchan
 `refused` for the part a gain past the maximum balance, or a loss past zero where the task allows no
 debt, did not take), and every row but a refused one sums to the balance. The numbers are read at each
 trial's boundary from the values in force (`Bank.begin_trial`): the task settings `tokens:max_balance`
-and `tokens:debt_warn_trials` (no console box yet, XC-820) and the reward settings
+and `tokens:debt_warn_trials` (each a console box since Task 17, `task.token_settings`) and the reward settings
 `reward:tokens:gain:<key>`, `reward:tokens:loss:<key>` and `reward:tokens:action:<name>`, the last
 reaching the loop because each trial's values now carry the reward settings in force. **Every trial line
 carries `tokens`**: the balance at its start and end and its changes in order with their frames, null
@@ -1233,7 +1233,12 @@ line's start is the line before's end plus the hand tokens between them. **A run
 left** (item T5): a `lost_at_end` row, its reason the run's stop, and the end row's `token_balance` and
 `lost_at_end`, written in the run's own end in `taskd`, never in `Service._end`; no fluid is paid for
 them, and the next run, of the same task or another, starts at zero, but for a run that goes on after
-its process stopped (Task 16, below). **A balance at or below zero for
+its process stopped (Task 16, below). **Since Task 17, in a `wlx taskd` session a run's end holds what
+is left for a person's pay-out** (the PI, 2026-12-20: "paying early should be explicitly clicked by the
+experimenter, not done auto"): the bank is held (`Bank.hold`, which no change but a spend passes), the
+end row's `tokens_held` saying how many, and the tokens are lost, as above, only when the next run
+starts or the session ends (`Session._lose_held`, a `tokens_lost` row in `controls.jsonl` and the
+bank's `lost_at_end`); a `wlx run` session and a kiosk lane lose them at the run's end as before. **A balance at or below zero for
 `tokens:debt_warn_trials` trials in a row is warned** (item T7; `Session._tokens_warned`): "<animal>'s
 token balance has been at or below zero for <N> trials", on the changes feed every spell and on the
 warnings list (`warnings.jsonl`, code `token debt`, accepted at the boundary by nobody), never a
@@ -1263,9 +1268,30 @@ hand tokens before a trial with no line (Task 17's rows) -- and its count of com
 on its start row (`tokens_from`); the `session resumed` row says the balance and how many trials in
 flight lost their changes. `Session.set` takes the token settings (`reward:tokens:gain:<key>`,
 `loss:<key>`, `every`, `action:<name>`), each whole, a `Token`'s of its declared sign (ruling F38),
-and the console lists them; `tokens:max_balance` and `tokens:debt_warn_trials` get their boxes in
-Task 17 (XC-820). A rebuilt reward tally counts a trial paid by its own rewards, never its exchange
+and the console lists them; `tokens:max_balance` and `tokens:debt_warn_trials` have their boxes since
+Task 17. A rebuilt reward tally counts a trial paid by its own rewards, never its exchange
 (`rewardrules.Tally.rebuild`).
+
+**Since its Task 17, a person gives, takes and pays out tokens from the console** (the token design's
+§9, item T4; the PI's ruling of 2026-12-20 on paying out). *give 1* and *take 1* beside the balance
+send `link.HandTokens` (`kind` `tokens`, a whole count from -100 to 100, never zero, negative to
+take), which the run applies at its next trial boundary (`Session._hand_tokens`): the bank's
+`hand_give` or `hand_take` row by the person, clamped at the maximum balance, and a take past zero
+where the task allows no debt taking the balance to zero with the rest `refused`, then a
+`controls.jsonl` row of kind `tokens` (by, at, the trial it applies before as `trial_number`, the
+count taken, the count asked, the balance after) and a feed line. Between runs of a `wlx taskd`
+session it waits for the next run, applied as that run's bank starts, and dropped, said, if that
+run's task declares no tokens or the session ends first; a run of a task declaring none refuses it.
+A hand token moves no fluid and strobes no code (the event code is Task 18's). **The pay-out**
+(`link.PayOut`, `kind` `pay_out`; *pay out held tokens*, offered while the run's balance or the tokens
+a run held are above zero, while the session is open) exchanges the whole balance through the last
+trial's size table, `exchange.pay_out`, which checks the balance, its entry and the animal's limits
+(`bounds.check_amount`) before anything is spent, then `exchange.exchange`, charged by `Welfare.deliver`
+as every exchange; its `controls.jsonl` row is kind `payout` (by, spent, kept, mL, doses, size), read by
+`resume.read` as fluid given (no line holds it) and by `resume.bank_carried` as the balance kept, and a
+refusal is a `payout_refused` row with the limits' sentence. A run ended early pays nothing by itself:
+the pay-out is the person's click. The frame carries `Telemetry.tokens` (`link.TokenState`: the run's
+balance, the tokens held and those waiting), from which the console draws the controls.
 
 **A state whose wait is zero lasts no frame, since the pop-out revision (2026-11-19; TSK-78).** The
 loop takes one edge a frame, its actions drawn on the next, and a state's waits count from the

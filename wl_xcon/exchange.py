@@ -64,6 +64,31 @@ def exchange(bank: Bank, rig: Any, table: Table, frame: int | None, *, reason: s
     return rig.exchange(balance)
 
 
+#: **A pay-out's reason** (`pay_out`): who clicked it.
+PAID_OUT = "paid out by {by}"
+
+
+def pay_out(bank: Bank, rig: Any, bounds: Any, by: object, *,
+            written: Callable[[Row, Entry], None] | None = None) -> Entry:
+    """**A person's pay-out of the bank's balance** (the PI, 2026-12-20): refused (`Exceeded`, nothing
+    spent, charged or given) at a balance of 0 or below, with no table in force on the rig
+    (`rig.table`, the last trial's after a run), with no exchange entry for the balance, or with an
+    entry past its size's maximum (`bounds.check_amount`, the animal's limit); otherwise one
+    exchange (`exchange`) for the reason `PAID_OUT`, its row written first, then the reward. Returns
+    the entry paid."""
+    balance = bank.balance
+    if balance <= 0:
+        raise Exceeded(f"a pay-out exchanges the tokens held, and the balance is {balance}, so "
+                       f"there is nothing to pay; nothing was spent, charged or given")
+    table = rig.table
+    entry = None if table is None else table.exchange.get(balance)
+    if entry is None:
+        raise Exceeded(f"a balance of {balance} tokens has no exchange entry in the last trial's "
+                       f"table, so nothing is paid out; nothing was spent, charged or given")
+    bounds.check_amount(entry.size, entry.ml)
+    return exchange(bank, rig, table, None, reason=PAID_OUT.format(by=by), written=written)
+
+
 def due(triggers: tuple, settings: Mapping[str, object], completed: int, counted: bool,
         block_ended: bool) -> str | None:
     """**Whether this boundary exchanges, and why** (item T3): every N completed trials -- `counted`,
