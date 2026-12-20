@@ -177,10 +177,14 @@ class Effects(Protocol):
         """Strobe an event code. **Now, not on the next flip** -- see `_emit`."""
 
     def reward(self, ref: str) -> None:
-        """Deliver the reward the bounded config calls `ref`.
+        """Deliver the reward the trial's size table pays for `ref`.
 
-        By name, because the task named a *configuration entry* and never a
-        magnitude (S8 §4). Whatever implements this is what asks the ceiling.
+        By name, because a `Reward` names a size and never a magnitude (S8 §4): the
+        implementation resolves it in the table built at the trial's boundary
+        (`sizes.Table`; the reward structure's items 3-5), where the task's default size
+        holds the rule's pick, refuses a name not in it, and checks the entry's amount
+        against its maximum before it charges (`welfare.Rig.reward`,
+        `kiosk.Kiosk.charge`).
         """
 
 

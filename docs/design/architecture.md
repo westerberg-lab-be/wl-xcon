@@ -528,7 +528,13 @@ refused, and a charge under a lane raises `kiosk.Uncalibrated`, nothing given (c
 ruling's `kiosk.Unconverted`). **Changed in `welfare.py`**: `Welfare.deliver` refuses a reward in
 doses, so a dose count is never charged as mL; `Welfare.deliver_doses` is a lane's charge, its own
 ceiling, refusing a value past its maximum, charged in the kiosk's `welfare.Ledger` and then counted
-as `deliver` counts, all before the pump runs. **Item 8**: each dose is charged once, with who earned
+as `deliver` counts, all before the pump runs. *Since the reward structure's Task 6 (its items 3-5,
+design approved by the PI 2026-12-19; code awaiting his review), `deliver_doses` takes the entry the
+lane's trial table pays, its whole doses checked again against their maximum by
+`Bounds.check_amount` and its exact mL charged, refusing an entry with no doses or one built at
+another calibration; `Kiosk.charge` refuses a name not in that table before a dose is numbered; and
+an open lane with its calibration gone is refused at its next trial's boundary, as its table is
+built (`Kiosk._lane_ml_per_dose`, `Uncalibrated`).* **Item 8**: each dose is charged once, with who earned
 it, and attributed once (`welfare.attribute`, `welfare.Attribution`): `earned_by`, `received_by` and
 a basis -- `seen_drinking`, `credited_to_earner` when nobody was seen, or `unattributed` for a manual
 reward nobody was seen drinking (item 6) -- with the identity source and, for a staff assertion, who
@@ -965,6 +971,18 @@ declaration to fluid is readable in `welfare.py` alone**, which is the property 
 "can anything deliver reward without asking the ceiling" should stay a question one file
 answers.
 
+**Every reward is paid from the trial's size table** (the reward structure's items 3 and 4, design
+approved by the PI 2026-12-19; code awaiting his review). `Rig.reward` resolves the `Reward`'s name
+in the table in force (`Rig.table`, which `taskd.Session` sets at each trial boundary; or a table it
+is handed, as the hand reward hands its own), refusing a name not in it and any reward with no table,
+nothing charged; the default size's entry holds the rule's pick, so `Reward("reward_correct")` pays a
+jackpot on a jackpot trial, and a `Reward` naming another size always pays that size. `deliver` takes
+that entry, checks its `ml` again against the maximum of the size it names (`Bounds.check_amount`)
+and charges it exactly, so a wrong table is refused at the charge and the run ends as a fault. Each
+entry paid is kept with its instant (`Rig.paid`), emptied as each trial starts, for the rules' counts.
+**A hand press pays `reward_correct` from the animal's limits at its amount now** (`sizes.now`, why
+`hand`), through a table of that one size, never the trial's.
+
 **`deliver` also keeps the instant the reward was commanded, once the pump returns**
 (`Welfare.last_delivery_wall_at`, P4d-2b b1, 2026-09-26). `Rig.reward` reads that instant
 through `Session.wall_now` — the session's `SessionClock`, the one clock every welfare
@@ -1045,7 +1063,18 @@ for each cap and each size paying no dose; `sizes.check_setting` checks a person
 as it is offered, refusing a task amount past its maximum and, on the Python loop, pulses or a
 delay. `sizes.write_added` appends a person-added size's row to `subjects/<animal>/sizes_added.jsonl`
 on a line of its own after a torn one (P38) and synced, and `sizes.read_added` refuses a row it
-cannot read by its line (item 10's writer). Built between trials, never in a frame.
+cannot read by its line (item 10's writer). Built between trials, never in a frame. **Since its
+Task 6, each trial's table is built at its boundary** (`taskd.Session._size_table`): after what was
+staged applies and its condition is drawn, before anything of it is strobed, from the rule's pick at
+that moment (`rewardrules.Moment`: the run's seed, the trial, its condition, block and place in it,
+the paid streak and count, the run's seconds and the last timed pick that paid), held as
+`Session.table` and `Session.pick` and given to the rig; the streak and paid counts are kept by
+`rewardrules.Tally` at each trial's end, by the trial's own counting table, paid where the rig's
+`paid` holds an entry. A trial that eases pays what its rule picks. **A run's start builds the table
+once**, at the pre-flight (`preflight.task(bounds=, ml_per_dose=)`, failing its task checks item with
+the build's sentence) and again as the run starts, so a size with no maximum, or one past 15 doses, is
+refused before any trial. A kiosk's room count (`Kiosk._pays`) reads the most doses of a table built
+with staged values overlaid, the default size counted at the largest declared size.
 
 **A state whose wait is zero lasts no frame, since the pop-out revision (2026-11-19; TSK-78).** The
 loop takes one edge a frame, its actions drawn on the next, and a state's waits count from the

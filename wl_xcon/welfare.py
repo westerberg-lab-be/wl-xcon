@@ -68,13 +68,14 @@ them. A restart therefore re-asks a person for the departure time, by design.
 
 from __future__ import annotations
 
+import math
 import sys
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from zoneinfo import ZoneInfo
 
 from wl_xcon.actor import Actor
@@ -87,6 +88,9 @@ from wl_xcon.bounds import (
     _finite,
     _magnitude,
 )
+
+if TYPE_CHECKING:  # `sizes` imports this module; the table's types are named, never imported
+    from wl_xcon.sizes import Entry, Table
 
 #: The daily fluid minimum a session reports its shortfall against (S8 §5.2b, as
 #: corrected by the PI on 2026-09-06). Named rather than inferred, so adding a second
@@ -502,13 +506,16 @@ class Welfare:
         self.already_today = total
         self.notes.append(("already_today confirmed", total, by))
 
-    def deliver(self, ref: str, wall_now: float) -> float:
+    def deliver(self, entry: Entry, wall_now: float) -> float:
         """The only path from a `Reward` action to fluid.
 
-        **No volume check, deliberately** (PI, 2026-09-06): there is no fluid
-        ceiling. What bounds a delivery is `Ceiling.maximum` on `ref`, enforced when
-        a console *sets* the volume -- the magnitude is a configuration decision and
-        a task can only name it. **Charged before the valve opens**, so a pump that
+        **No day's volume check, deliberately** (PI, 2026-09-06): there is no fluid
+        ceiling. **What it pays is the trial's size table's `entry`** (`sizes.Entry`; the
+        PI's item 3, 2026-12-19): its `ml`, checked again here against the maximum of the
+        size it names (`Bounds.check_amount`) before anything is charged. Every amount was
+        capped when the table was built, so one past its maximum here means the table is
+        wrong: refused (`Exceeded`), nothing charged or given, and the run ends as a fault,
+        as any exception here ends it. **Charged before the valve opens**, so a pump that
         raises after opening leaves no fluid unaccounted.
 
         **`wall_now` says when, and it bounds nothing** (P4d-2b spec §4.1). Spec §4.1
@@ -523,6 +530,7 @@ class Welfare:
         `SessionClock` (above), the one clock every welfare instant is read on
         (P4d-2a Ruling 8).
         """
+        ref = entry.size
         ceiling = self.bounds.ceilings.get(ref)
         if ceiling is not None and ceiling.unit == DOSES:
             # **A dose count is never charged as mL** (the kiosk plan's Task 11; the PI's
@@ -533,7 +541,8 @@ class Welfare:
                 f"through deliver_doses, at the pump's calibrated volume of a dose. "
                 f"Nothing was charged or given"
             )
-        ml = self.bounds.value(ref)
+        self.bounds.check_amount(ref, entry.ml)
+        ml = entry.ml
         self.commanded += ml
         self.deliveries += 1
         self.pump.deliver(ml)
@@ -541,25 +550,31 @@ class Welfare:
         return ml
 
     def deliver_doses(
-        self, ref: str, ml_per_dose: float, wall_now: float, *, dose: int, ledger: Ledger
+        self, entry: Entry, ml_per_dose: float, wall_now: float, *, dose: int, ledger: Ledger
     ) -> float:
         """**A kiosk reward: the only path from a lane's `Reward` to fluid** (the kiosk
         plan's Task 11; the PI's welfare review of 2026-12-06, items 8 and 12), as
-        `deliver` is a rig's. `ref`'s value is a whole number of doses (unit `DOSES`),
-        and its volume is that count times `ml_per_dose`, the pump's calibrated volume
-        of one dose (`dose_ml`), which the caller takes from the calibration record and
-        never guesses.
+        `deliver` is a rig's. **What it pays is the lane's trial table's `entry`**
+        (`sizes.Entry`; the PI's item 5, 2026-12-19): its whole `doses`, in the unit
+        `DOSES` of the size it names, and its `ml`, which is that count times
+        `ml_per_dose`, the pump's calibrated volume of one dose (`dose_ml`), which the
+        caller takes from the calibration record and never guesses. **Charged as the
+        entry's `ml`**, worked out exactly when the table was built, never multiplied
+        again here (`dose_ml(12, 0.05)` is past 0.6).
 
-        **Refused, nothing charged or given**: a `ref` with no ceiling, one not in doses,
-        a value that is not a whole number, and **a value past its own maximum** -- a
-        bounded config can be written that way, and `Bounds.set` holds the maximum only
-        when a console sets the value, so it is held here too, where the dose is.
+        **Refused, nothing charged or given**: a size with no ceiling, one not in doses, an
+        entry with no doses (a table built with no calibration), a count that is not a whole
+        number, an entry whose `ml` is not its doses at this calibration (a table built at
+        another), and **a count past its own maximum** (`Bounds.check_amount`, in doses):
+        every count was capped when the table was built, so one past its maximum here means
+        the table is wrong.
 
         **Charged before the pump runs, as `deliver` charges**: first in `ledger`, as dose
         number `dose`, earned by this lane's animal (`Ledger.charged`, which refuses a
         number charged before), then here -- `commanded`, `deliveries` -- so a pump that
         raises leaves the dose charged in both. `wall_now` is the instant its lab day is
         read from, and kept as `last_delivery_wall_at` once the pump returns."""
+        ref = entry.size
         ceiling = self.bounds.ceilings.get(ref)
         if ceiling is None:
             raise Exceeded(
@@ -572,14 +587,21 @@ class Welfare:
                 f"kiosk reward is a whole number of doses (the PI, 2026-12-06); nothing was "
                 f"charged or given"
             )
-        if ceiling.value > ceiling.maximum:
+        doses = entry.doses
+        if doses is None:
             raise Exceeded(
-                f"{ref!r} for subject {self.bounds.subject!r} is {ceiling.value} doses, past "
-                f"its maximum of {ceiling.maximum}; a dose past the animal's ceiling is "
-                f"refused, and nothing was charged or given"
+                f"{ref!r} for subject {self.bounds.subject!r} came from a table built with no "
+                f"dose calibration, so it holds no count of doses; nothing was charged or given"
             )
-        ml = dose_ml(ceiling.value, ml_per_dose)
-        ledger.charged(dose, self.bounds.subject, ml, wall_now, doses=ceiling.value)
+        self.bounds.check_amount(ref, doses)
+        if not math.isclose(entry.ml, dose_ml(doses, ml_per_dose), rel_tol=1e-9):
+            raise Exceeded(
+                f"{ref!r} for subject {self.bounds.subject!r} is {doses} doses at {entry.ml!r} "
+                f"mL, which is not {doses} doses at this pump's {ml_per_dose!r} mL a dose, so "
+                f"its table was built at another calibration; nothing was charged or given"
+            )
+        ml = entry.ml
+        ledger.charged(dose, self.bounds.subject, ml, wall_now, doses=doses)
         self.commanded += ml
         self.deliveries += 1
         self.pump.deliver(ml)
@@ -1295,8 +1317,9 @@ class Rig:
     declaration to fluid is readable in one file.
 
     **Nothing is swallowed.** There is no fluid ceiling (PI, 2026-09-06), so the
-    only way `deliver` fails is a pump that will not answer -- a broken rig, not the
-    design working, and absorbing it would produce a session of correct trials
+    only ways `deliver` fails are a pump that will not answer and a wrong size table
+    (an amount past its maximum, or a name not in it, refused above) -- a broken rig,
+    not the design working, and absorbing it would produce a session of correct trials
     nobody was paid for. An earlier version caught a ceiling here and stopped at the
     next trial boundary; the shape was right and the premise was not, and a
     *stopping* condition arriving mid-trial still belongs here rather than raising
@@ -1327,12 +1350,35 @@ class Rig:
     card: Card
     welfare: Welfare
     wall_clock: Callable[[], float]
+    #: **The trial's size table** (`sizes.Table`; the PI's item 4, 2026-12-19), set by the
+    #: session at each trial's boundary, before the trial starts; `None` until one is.
+    table: Table | None = None
+    #: **What this trial paid**, `(entry, at)` once per reward its charge returned from, `at`
+    #: the wall instant it was asked at: one tuple per reward, never per frame. Cleared by the
+    #: session as each trial starts.
+    paid: list[tuple[Entry, float]] = field(default_factory=list)
 
     def mark(self, code: int) -> None:
         self.card.emit(code)
 
-    def reward(self, ref: str) -> None:
-        self.welfare.deliver(ref, wall_now=self.wall_clock())
+    def reward(self, ref: str, table: Table | None = None) -> Entry:
+        """**Pay `ref` from the trial's size table** (the PI's item 4): `table`, else the
+        trial's (`self.table`). The entry the name resolves to -- the rule's pick where `ref`
+        is the task's default size -- is what `Welfare.deliver` checks and charges. **A name
+        not in the table, or no table at all, is refused** (`Exceeded`), nothing charged."""
+        held = self.table if table is None else table
+        if held is None:
+            raise Exceeded(f"{ref!r} is refused: no trial's size table is in force, so it pays "
+                           f"nothing; nothing was charged or given")
+        try:
+            entry = held.entry(ref)
+        except KeyError:
+            raise Exceeded(f"{ref!r} is no size in this trial's table, so it pays nothing; "
+                           f"nothing was charged or given") from None
+        at = self.wall_clock()
+        self.welfare.deliver(entry, wall_now=at)
+        self.paid.append((entry, at))
+        return entry
 
 
 # --- the kiosk: a dose's volume, who earned it and who drank it -------------

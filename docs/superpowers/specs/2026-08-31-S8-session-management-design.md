@@ -696,7 +696,7 @@ made by the PI and conditional on the reporting above.
 
 **"Is this refusal earned?" should be a lookup, not a reading.** §5.2c earns the
 `_finite`/`_magnitude` refusals as a class — two messages every numeric entry point reaches
-— but `welfare.py` has **forty-nine** `raise` sites and `bounds.py` **nine**, and a
+— but `welfare.py` has **fifty-two** `raise` sites and `bounds.py` **nine**, and a
 reviewer sitting at `returned_to_cage`'s five would not find them there. Every one is below,
 with the failure it was written against and where the argument lives.
 
@@ -757,11 +757,15 @@ wl_xcon/` lands on the `raise`. Interpolated values are elided.
 | `which takes no head-fixation marks, so the animal cannot be recorded as released` | **The closing half of the same record.** `taskd.Session.head_released` strobes `HEAD_RELEASED`, so guarding only the opening mark left a console action able to put a 4129 in a stream that never carried a 4128 — a restraint record for restraint nothing marked. Found by asking what the documented claim *"no stream carries a HEAD_RELEASED with no HEAD_FIXED before it"* actually depended on: `run()`, and nothing else | §5.2 item 4 |
 | `was amended with no reason given, so it is refused rather than recorded blank` | **A blank reason looks like an answer.** The PI asked for a reason on 2026-09-20 precisely so that a departure time somebody changed can be explained months later; a row recording the change and not the cause answers nothing it would be read for, and is worse than the absence of a row because it appears to | §5.2 item 4 |
 | `was amended by nobody, so it is refused` | **An anonymous change to the clock that bounds a session.** `--as WHO` is required for a console write because a forgeable or invented actor is worse than none, and this moves the one quantity `must_stop` reads. It is in `welfare` rather than in `cli` so that the console action P4d-2 adds cannot reach the record around it | §5.2 item 4 |
+| **`welfare.py`: a reward's route through the trial's size table** (the reward structure's plan, Task 6; the PI's items 3 and 4, 2026-12-19) | | |
+| `no trial's size table is in force` | **A reward with no table to pay it from**: `Rig.reward` before any trial's table was built, which would otherwise have read a size's value from the limits, unpicked and uncapped | the reward structure design §16 item 4 (the PI, 2026-12-19) |
+| `is no size in this trial's table, so it pays nothing` | **A name the trial's table does not hold**: a size the task does not declare, refused with nothing charged rather than paid at whatever the limits hold | the reward structure design §16 item 4 (the PI, 2026-12-19) |
 | **`welfare.py`: the kiosk's doses** (the kiosk plan's Task 11; the PI's welfare review of 2026-12-06, items 6, 8, 10 and 12) | | |
 | `a kiosk reward, and a dose count is never charged as mL` | **A dose count read as a volume.** A kiosk reward is a whole number of doses; through `deliver`, one dose would be charged and pumped as 1 mL, twenty times a nominal 50 µL dose. Until Task 11 every kiosk reward path raised before `deliver` for this reason | kiosk design §5.4a, §5.9 item 12 |
 | `so no reward of it is given` | `deliver_doses`' own unknown name: a reward the bounds never named, refused before anything is charged rather than raising a bare `KeyError` mid-trial | §4 |
 | `is in …, and a kiosk reward is a whole number of doses` | A reward in mL reaching the dose path, which would multiply a volume by a dose's volume | kiosk design §5.9 item 12 |
-| `past its maximum of` | **A dose past the animal's ceiling.** `Bounds.set` holds the maximum only when a console sets the value; a bounded config can be written with its value above its maximum, and nothing else between it and the pump would notice | kiosk design §5.5; the kiosk plan's Global Constraints |
+| `came from a table built with no dose calibration` | **A kiosk reward with no count of doses**: an entry of a table built with no calibration, in mL, reaching the dose path. A dose past the animal's ceiling, which this file refused as `past its maximum of` until the reward structure's Task 6, is now refused by `Bounds.check_amount` in doses (`every amount is capped before delivery`, above), on the entry the lane's table pays | the reward structure design §16 item 5 (the PI, 2026-12-19) |
+| `so its table was built at another calibration` | **A table built at another calibration than the pump's**: its `ml` is not its doses at this pump's volume of a dose, so the charge and the pump would disagree | the reward structure design §16 item 5 (the PI, 2026-12-19) |
 | `and a count of doses is a whole number` | A part of a dose, which the pump cannot give: a fractional count would be charged as a volume nobody delivered | kiosk design §5.9 item 12 |
 | `doses are numbered from 1` | A dose number that is not one, so "counted once" could be dodged by a number no other dose could collide with | kiosk design §5.5 |
 | `a dose of no volume is a calibration nobody measured` | A calibrated volume of zero would turn every dose into nothing and every daily figure into "nothing given" while the pump ran | kiosk design §5.4a |
@@ -776,11 +780,14 @@ wl_xcon/` lands on the `raise`. Interpolated values are elided.
 | `per-trial reward limit caps a manual press` | **A manual press with nothing to cap it**: no lane of the kiosk holds a `reward_correct` in doses, so no animal's limit is known, and a press bounded only by its own setting is refused | the PI, 2026-12-06, asked in the UI: "Animal's reward limit" |
 | `'s per-trial reward limit of` | **A manual press past the limit of the animal at the spout**, or, with nobody seen or the camera unsure, of the smallest lane's: its `reward_correct` maximum in doses, which a rig's press stays within as one delivery of it | the PI, 2026-12-06, asked in the UI: "Animal's reward limit"; `taskd.Session._manual_reward` |
 
-**Fifty-eight refusals. Two rows are the §5.2c guards** — `is not a real number` and
-`cannot be negative`, which every numeric entry point reaches — **and fifty-six are
-structural** (sixteen of them the kiosk's doses: thirteen added with the kiosk plan's Task 11 on
-2026-12-06, and three with its manual press's cap the same day; four the reward structure's
-sizes, added with its plan's Task 4 on 2026-12-20). (This said fifty-three when the table
+**Sixty-one refusals. Two rows are the §5.2c guards** — `is not a real number` and
+`cannot be negative`, which every numeric entry point reaches — **and fifty-nine are
+structural** (seventeen of them the kiosk's doses: thirteen added with the kiosk plan's Task 11 on
+2026-12-06, and three with its manual press's cap the same day; then, with the reward
+structure's plan's Task 6 on 2026-12-20, one of the thirteen, `past its maximum of`, replaced by
+`check_amount`'s row and two added for the table's doses; four the reward structure's sizes,
+added with its plan's Task 4 on 2026-12-20; and two the reward's route through the trial's
+table, added with its Task 6). (This said fifty-three when the table
 already had fifty-four rows.) (This said "nine of them are the two guards"; that figure counted neither rows
 nor `raise` sites and could not be reproduced from either, so it is replaced with two that
 `tests/test_welfare.py` checks.) Every message is kept verbatim in the code — they are what an

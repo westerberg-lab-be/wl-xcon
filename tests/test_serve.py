@@ -476,7 +476,13 @@ def test_a_host_clock_stepped_back_between_two_frames_leaves_the_reward_age_righ
         return published
 
     host[0], steady[0] = wall + 10.0, 110.0
-    session.rig.reward("reward_correct")
+    from wl_xcon.rewardrules import Pick
+    from wl_xcon.sizes import build
+    from wl_xcon.task import ANIMAL_DEFAULT
+
+    session.rig.reward("reward_correct", build(
+        ANIMAL_DEFAULT, {}, session.welfare.bounds, Pick("reward_correct", "default"),
+        ml_per_dose=None))
     host[0], steady[0] = wall + 30.0, 130.0
     publish()
     # The host clock stepped back an hour, by NTP or by a person: thirty seconds later

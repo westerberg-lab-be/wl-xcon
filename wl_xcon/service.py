@@ -3115,6 +3115,9 @@ class Service:
                 task, self.allocation, session.spec.geometry, session.spec.calibration,
                 deployment=session.spec.deployment, plan=plan, start_block=start_block,
                 frame_period=session.spec.frame_period,
+                # Its sizes, built against the animal's limits at the session's calibration (the
+                # reward structure's §10): a maximum past 15 doses fails this item.
+                bounds=session.welfare.bounds, ml_per_dose=session.ml_per_dose(),
             )
             checked = (item,)
         except Exception as broken:  # noqa: BLE001 -- see the docstring

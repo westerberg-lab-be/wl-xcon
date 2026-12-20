@@ -45,7 +45,11 @@ from wl_xcon.check import laid_out as check_laid_out
 from wl_xcon.cli import _load_bounds, _load_subject_settings, _load_task, _setup_words
 from wl_xcon.findings import Finding
 from wl_xcon.link import Preflight, PreflightItem
-from wl_xcon.task import FIXATION_SETTLE, Block, Condition, Distribution, Param, Task
+from wl_xcon.rewardrules import DEFAULT, Pick
+from wl_xcon.sizes import build
+from wl_xcon.task import (
+    FIXATION_SETTLE, Block, Condition, Distribution, Param, Task, rewards_of,
+)
 from wl_xcon.variation import directions, expanded, extremes, in_force, own_ranges
 from wl_xcon.welfare import OUT_OF_CAGE, Absent, Simulated
 
@@ -92,7 +96,9 @@ def _said(refused: SystemExit, path: Path) -> str:
 def task(path: Path, allocation, geometry, calibration, deployment=None,
          plan: str | None = None,
          start_block: str | None = None,
-         frame_period: float | None = None) -> tuple[PreflightItem, Task | None, list]:
+         frame_period: float | None = None,
+         bounds=None, ml_per_dose: float | None = None,
+         ) -> tuple[PreflightItem, Task | None, list]:
     """The task's load-time checks in the session's setup: **fail** if it will not load -- a file
     with trials and no task object among them (engine build C1) --, if its checks do not finish,
     or if any finding blocks (`check.check_task`: each structure's and the task object's own).
@@ -109,7 +115,11 @@ def task(path: Path, allocation, geometry, calibration, deployment=None,
     declare fails it too** (engine build C2b), so `gate` refuses a start naming one unchanged;
     **and a block of it the run cannot start at** (`start_block`; `check.unstarted`; the pop-out
     search build's Task 6). **Timings are counted in the session's frames** (`frame_period`,
-    `check.FRAME_PERIOD` where none is named; XC-505's warning)."""
+    `check.FRAME_PERIOD` where none is named; XC-505's warning). **And its sizes, built once
+    as its first trial's table would be** (`sizes.build`; the reward structure's §8 and §10),
+    against the animal's `bounds` at the session's `ml_per_dose` (a kiosk lane's calibration;
+    `None` on a rig): a size with no maximum, or one past 15 doses, fails it with the build's
+    sentence, so the run does not start. With no `bounds`, no table is built."""
     try:
         loaded = _load_task(path)
     except SystemExit as refused:
@@ -148,6 +158,12 @@ def task(path: Path, allocation, geometry, calibration, deployment=None,
     started = unstarted(loaded, plan, start_block)
     if started is not None:
         unknown.append(started)
+    if bounds is not None and not blocking:
+        try:
+            declared = rewards_of(loaded)
+            build(declared, {}, bounds, Pick(declared.default, DEFAULT), ml_per_dose=ml_per_dose)
+        except ValueError as refused:
+            unknown.append(str(refused))
     if blocking or unknown:
         return (
             PreflightItem(

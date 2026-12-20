@@ -41,6 +41,7 @@ from _rig import RIG
 # 49119030463: `test_c3_path.py` hung on this file's).
 from _zmq_release import _every_zmq_context_released  # noqa: F401
 from test_kiosk_binding import _jump, _lanes, _starts
+from test_kiosk_doses import _table
 from test_kiosk_lanes import _bounds, _rows
 from test_kiosk_open import ALLOCATION, _allocation, _block, _kiosk_open, _Kiosked
 from test_service import BY, _end, _open, _refused, _step
@@ -1281,6 +1282,8 @@ def test_a_stop_at_any_line_keeps_the_charge_and_begins_the_pumps_wait(tmp_path,
         (lane,) = _lanes(service, cage, "ab01")
         held = service.kiosk
         held.bound = kiosk.Binding("ab01", "camera", None)
+        # The trial's size table, as its boundary builds it (the reward structure's Task 6).
+        lane.session.table = _table(service, lane)
         before = len(passed)
         if not answers:
             cable.mute = {"Dose"}

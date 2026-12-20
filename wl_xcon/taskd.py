@@ -54,7 +54,9 @@ from wl_xcon import hostclock
 from wl_xcon import display as _display
 from wl_xcon import drawings as _drawings
 from wl_xcon import link as _link
+from wl_xcon import rewardrules as _rules
 from wl_xcon import shm as _shm
+from wl_xcon import sizes as _sizes
 from wl_xcon import trialstream
 from wl_xcon import variation
 from wl_xcon.actor import Actor, System, to_map_or_none
@@ -68,7 +70,9 @@ from wl_xcon.check import (
 )
 from wl_xcon.cli import _clock, _load_allocation, _load_task, _printable, _shown
 from wl_xcon.codes import BLOCK_END, RUN_END_MARKER, TRIAL_END, TRIAL_START, Allocation
-from wl_xcon.declarations import canonical, color_set_lights, color_sets, content_hash, resolved
+from wl_xcon.declarations import (
+    canonical, color_set_lights, color_sets, content_hash, is_reward_setting, resolved,
+)
 from wl_xcon.dio import Absent as NoCard
 from wl_xcon.encode import (
     TRIAL_NUMBER,
@@ -126,7 +130,7 @@ from wl_xcon.task import (
 )
 from wl_xcon.task import (
     BY_CONDITIONS, EASIER, EXPECTED, FIXATION_SETTLE, FRESH, HARDER, NOT_DIFFICULTY, SAME,
-    SHAPES, SHAPING, Background, Distribution, Factorial, Listed,
+    SHAPES, SHAPING, ANIMAL_DEFAULT, Background, Distribution, Factorial, Listed, rewards_of,
 )
 from wl_xcon.variation import easier
 from wl_xcon.warnlist import PAUSE_UNMARKED, REFRESH_WITHIN, Entry, of_findings, sentence
@@ -512,6 +516,13 @@ def _appeared(trial: Trial, result) -> bool:
     the load-time check refuses both in a task -- counts every trial as shown."""
     table = trial.counting
     return table is None or table.appears is None or table.appears in result.visited
+
+
+def _timed(pick) -> bool:
+    """Whether `pick` (a `rewardrules.Pick`, or `None`) is a timed schedule's: `why` is
+    `schedule every <T> s` (the reward structure's §6)."""
+    return (pick is not None and pick.why.startswith("schedule every ")
+            and pick.why.endswith(" s"))
 
 
 def _counts(tally) -> _link.Counts:
@@ -1855,8 +1866,24 @@ class Session:
     #: the lane goes on. `None` for a session that is no lane: a refused write raises, and a rig's
     #: trial loop aborts its run on it, as it always has.
     keeper: object = None
+    #: **A kiosk lane's: the calibrated volume of one dose**, `() -> float | None`, set by the
+    #: kiosk as it builds the lane (`kiosk.Kiosk._ml_per_dose`), so each trial's size table is in
+    #: whole doses (`ml_per_dose`; the reward structure's Call 3). `None` for a session that is no
+    #: lane: a chair rig's tables are in mL until the Rust engine.
+    dose_volume: object = None
     welfare: Welfare = field(init=False)
     rig: Rig = field(init=False)
+    #: **The trial's size table** (`sizes.Table`; the reward structure's items 3-6), built at each
+    #: trial's boundary after what was staged applies and before the trial starts, and given to
+    #: the rig (`Rig.table`); a kiosk's charge reads its lane's here. `None` before a run's first.
+    table: object = field(init=False, default=None, repr=False)
+    #: **The rule's pick for that trial** (`rewardrules.Pick`), the entry under the task's default
+    #: size; `None` before a run's first.
+    pick: object = field(init=False, default=None, repr=False)
+    #: The run's streak and schedule counts (`rewardrules.Tally`), counted as each trial ends,
+    #: and the run time of the last paid trial a timed schedule picked (`Moment`).
+    _paid_count: object = field(init=False, default=None, repr=False)
+    _last_timed_pick_s: float | None = field(init=False, default=None, repr=False)
     allocation: Allocation = field(init=False)
     #: Why the session ended. Empty until it has.
     stopped_because: str = field(init=False, default="")
@@ -6363,9 +6390,14 @@ class Session:
                 "recording could not show the reward; no reward was given",
             )
             return
-        ml = self.spec.bounds.value(MANUAL_REWARD_ENTRY)
+        # **Paid from a table of its one size** (the reward structure's §11 and item 4; the
+        # controller's ruling F1): `reward_correct` from the animal's limits at its amount now,
+        # capped (`sizes.now`), never the trial's table, whose default size may hold a rule's pick.
+        entry = _sizes.now(MANUAL_REWARD_ENTRY, ANIMAL_DEFAULT, {}, self.spec.bounds,
+                           ml_per_dose=self.ml_per_dose(), why="hand")
+        ml = entry.ml
         self.card.emit(code)
-        self.rig.reward(MANUAL_REWARD_ENTRY)
+        self.rig.reward(MANUAL_REWARD_ENTRY, _sizes.Table(named={MANUAL_REWARD_ENTRY: entry}))
         self._control(
             "reward",
             by,
@@ -7164,6 +7196,34 @@ class Session:
         self._task = task
         self._declared = {param.name: param for param in task.params
                           if self.spec.lane is None or param.name != FIXATION_SETTLE}
+
+    def ml_per_dose(self) -> float | None:
+        """**The calibrated volume of one dose each trial's size table is built at** (the reward
+        structure's Call 3): a kiosk lane's calibration's (`dose_volume`), whose tables are in
+        whole doses; `None` on a chair rig, whose tables are in mL until the Rust engine."""
+        return None if self.dose_volume is None else self.dose_volume()
+
+    def reward_settings(self, values: dict | None = None) -> dict:
+        """**The reward settings in force** (`declarations.is_reward_setting`, the plan's Call 1),
+        by name, from `values` or the session's: what a trial's size table and its rule's pick
+        read, over the declaration's numbers."""
+        held = self.spec.values if values is None else values
+        return {name: value for name, value in held.items() if is_reward_setting(name)}
+
+    def _size_table(self, task: Task, at: _rules.Moment) -> None:
+        """**The trial's size table, at its boundary** (the reward structure's §6 and §10): the
+        rule's pick for the trial at `at` (`rewardrules.pick`), then every size the trial can pay
+        (`sizes.build`), capped and, on a kiosk lane, in whole doses, the pick's entry under the
+        task's default size; given to the rig, whose `Reward`s pay from it (`Rig.table`), and kept
+        for a kiosk's charge (`table`). Between trials, never in a frame; a refusal of the build
+        raises before the trial opens in the stream."""
+        rewards = rewards_of(task)
+        settings = self.reward_settings()
+        self.pick = _rules.pick(rewards, settings, at)
+        self.table = _sizes.build(rewards, settings, self.welfare.bounds, self.pick,
+                                  ml_per_dose=self.ml_per_dose())
+        if isinstance(self.rig, Rig):
+            self.rig.table = self.table
 
     def _apply_staged(self, index: int) -> None:
         """Applied atomically in the inter-trial interval, and all of them at once.
@@ -9110,6 +9170,19 @@ class Session:
                 + "\n".join(f"  {_printable(f.code)}: {_printable(f.detail)}"
                             for f in impossible_now)
             )
+        # **Its sizes, built once as its first trial's table would be** (the reward structure's
+        # §8 and §10; its plan's Task 6): a size with no maximum, or one past the pump's 15 doses
+        # at a kiosk's calibration, refuses the run here, as the pre-flight's task checks item does
+        # (`preflight.task`), the backstop for a caller that took none. Every declared size is
+        # built whatever the pick, so the default's stands for it.
+        declared = rewards_of(task)
+        try:
+            _sizes.build(declared, self.reward_settings({**starts, **given}), self.welfare.bounds,
+                         _rules.Pick(declared.default, _rules.DEFAULT),
+                         ml_per_dose=self.ml_per_dose())
+        except ValueError as refused:
+            raise SystemExit(
+                f"task refused, session not started: {_printable(str(refused))}") from None
         # **The display the run's frames are paced on** (build E's Task 6): its mode read and, for
         # one that draws, the run's setup given it (`display.Client.begin`), after every refusal
         # above and before anything of the run is numbered, strobed or written, so a display that is
@@ -9365,6 +9438,13 @@ class Session:
             task_in_session=levels.order[levels.task],
         )
         self._tally = tally
+        # **The rules' counts start afresh with the run** (`rewardrules.Tally`; the reward
+        # structure's §6), each trial counted by its own counting table as it ends.
+        paid_count = self._paid_count = _rules.Tally(task.trial.counting)
+        self._last_timed_pick_s = None
+        self.table = self.pick = None
+        if isinstance(self.rig, Rig):
+            self.rig.table = None
         self._scheduler = scheduler
         self._index = 0
         self.phase = "running"
@@ -9843,6 +9923,18 @@ class Session:
                     # The block's number in the stream, for its end-row entry (the engine C2b plan's
                     # engineering review, I4): only a block that runs a trial takes one.
                     scheduler.in_session = position.block_in_session
+                # **Its size table, here between trials** (the reward structure's §6 and §10; its
+                # plan's Task 6): after what was staged applied and its condition was drawn, before
+                # anything of it is strobed -- the rule's pick for this trial, and every size it can
+                # pay, capped, which its `Reward`s pay from (`_size_table`). A trial that eases pays
+                # what its rule picks, never more or less for the ease.
+                run_seconds = self._elapsed - self._run_from
+                self._size_table(task, _rules.Moment(
+                    seed=run.seed, run=self.run_index, trial=position.trial_number,
+                    condition=condition.name, block=scheduler.block.name,
+                    place_in_block=position.trial_in_block, paid_in_row=paid_count.paid_in_row,
+                    paid_trials=paid_count.paid_trials, run_seconds=run_seconds,
+                    last_timed_pick_s=self._last_timed_pick_s))
                 # **Every word this boundary strobes is computed first** (XC-155): a
                 # value that cannot be framed raises here, ahead of the stream, never
                 # leaving a block or a trial opened without its number.
@@ -9871,6 +9963,12 @@ class Session:
                     started=None if self.trial_identity is None else (
                         self.trial_identity["at"], self.trial_identity["lab_day"]))
                 commanded_before = self.welfare.commanded
+                # **What this trial pays, from here** (the controller's ruling F2): the rig's list
+                # emptied as the trial's fluid is read, so a hand reward given before it is never
+                # this trial's.
+                paid = getattr(self.rig, "paid", None)
+                if paid is not None:
+                    paid.clear()
                 # **A block opens with its first trial** (session-levels spec §4; plan
                 # ruling 1): `BLOCK_START` with its number in the session and its task's
                 # code, unbroken, just before that trial's `TRIAL_START`. An abort between
@@ -9944,6 +10042,18 @@ class Session:
                 tally.add(result, drummed=drawn.drummed)
                 levels.end_trial(result, drummed=drawn.drummed)
                 shown = _appeared(trial, result)
+                # **The rules' counts, by the trial's own counting table** (`rewardrules.Tally`;
+                # the controller's ruling F15): its block's, else its condition's structure's, as
+                # the rig's bar counts it, so what breaks a streak is what the bar counts wrong;
+                # paid, where any reward of it was charged. A timed schedule's pick that paid is
+                # where the next one counts from.
+                counting = scheduler._table(condition.name)
+                if counting is not None:
+                    paid_count.counting = counting
+                    paid_count.after(result.outcome, bool(paid), shown=shown)
+                if paid and _timed(self.pick) and any(
+                        entry.why == self.pick.why for entry, _ in paid):
+                    self._last_timed_pick_s = run_seconds
                 written = len(scheduler.shortfalls)
                 counted = scheduler.record(condition.name, result.outcome, shown=shown,
                                            eased=bool(eased), hardest=hardest, aside=aside)

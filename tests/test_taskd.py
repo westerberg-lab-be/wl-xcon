@@ -825,6 +825,17 @@ def test_a_session_records_when_it_last_paid_on_its_own_wall_clock(tmp_path):
     assert WALL_NOW <= session.welfare.last_delivery_wall_at <= session.wall_now()
 
 
+def _table(session: Session):
+    """The size table a trial of a task declaring nothing pays from (`task.ANIMAL_DEFAULT`; the
+    reward structure's Task 6), built against `session`'s limits: what `Rig.reward` pays from."""
+    from wl_xcon.rewardrules import Pick
+    from wl_xcon.sizes import build
+    from wl_xcon.task import ANIMAL_DEFAULT
+
+    return build(ANIMAL_DEFAULT, {}, session.welfare.bounds, Pick("reward_correct", "default"),
+                 ml_per_dose=None)
+
+
 def test_a_rewards_instant_is_on_the_sessions_anchored_clock_not_the_host_clock(
     tmp_path, monkeypatch
 ):
@@ -844,7 +855,7 @@ def test_a_rewards_instant_is_on_the_sessions_anchored_clock_not_the_host_clock(
     session = Session(_spec(tmp_path), card=Card(), pump=Pump())
     host[0], steady[0] = WALL_NOW - 3_600.0 + 7.0, 107.0
 
-    session.rig.reward("reward_correct")
+    session.rig.reward("reward_correct", _table(session))
 
     assert session.welfare.last_delivery_wall_at == WALL_NOW + 7.0
     assert session.welfare.last_delivery_wall_at == session.wall_now()
@@ -6157,7 +6168,12 @@ def test_a_manual_reward_with_no_reward_correct_in_the_bounded_config_is_refused
     session, wall = _walled(tmp_path, link, bounds=bounds)
     link.wall = wall
 
-    session.run()
+    # A run of a task paying `reward_correct` does not start without it (the reward structure's
+    # Task 6: its table has no maximum to cap it by), so the press is asked between runs.
+    with pytest.raises(SystemExit, match="'reward_correct' has no maximum"):
+        session.run()
+    session.service, session.phase = True, "between_runs"
+    session._manual_reward(Box("jake"), 1, held=False)
 
     ((name, by, why),) = session.refusals
     assert (name, by) == ("reward", Box("jake"))
