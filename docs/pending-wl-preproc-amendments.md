@@ -21,6 +21,11 @@ section of this file.
 number for several animals: its folders, what its rows add, and how it might land (S13 §5, candidate 3). Sent with
 the `RESPONSE_TOUCH` note below it. The last section of this file.
 
+**Opened 2026-12-19, not yet delivered (the reward structure plan's Task 9; XC-451):** each reward a trial paid, its
+size, why, paid and uncapped amounts and cap, on the trial line; the reward declaration on the run's start row; the
+change rows for reward settings; the hand reward's new fields; and, after the token build, `tokens` and the exchange
+row. Written from wl-xcon's branch `reward-structure-design` (not merged). The last section of this file.
+
 **Told, not asked (XC-475, 2026-12-03):** a new warning code, `pool-swaps-at-two-objects`, a value in `warnings.jsonl`'s `code`, not a shape. The last section of this file.
 
 **Told before the change, at wl-preproc's request (XC-565, built 2026-12-01):** a ring (`Annulus`) and a `Bar` drawn in a color set's light now write `light_xy` and `light_xyz_cd_m2`, where both were null; built on branch `ring-light-stranded`. Its reader already names this null case, and only its words go stale. Its section is headed "TOLD BEFORE THE CHANGE", third from the end.
@@ -2069,3 +2074,90 @@ folders to your answer before any animal records.
     file gained.
 
 Nothing above is strobed differently from a rig, beyond `RESPONSE_TOUCH` and the session-wide numbering.
+
+---
+
+# OPEN — the reward structure: each reward's size, why and cap on the trial line (the reward structure plan's Task 9, 2026-12-19; XC-451)
+
+> Opened 2026-12-19 (the reward structure's §14 and §20), written 2026-12-20 from wl-xcon's branch
+> `reward-structure-design` (built through its Task 9, not yet merged to its `main`); the designs are
+> [`superpowers/specs/2026-12-19-reward-structure-design.md`](superpowers/specs/2026-12-19-reward-structure-design.md)
+> §5, §9, §11, §13 and [`superpowers/specs/2026-12-19-token-economy-design.md`](superpowers/specs/2026-12-19-token-economy-design.md)
+> §10, approved by the PI 2026-12-19. Read against wl-xpreproc's `main` at `1df20ebf` (2026-12-20):
+> `events/rigtrials.py` (`OPTIONAL`, `RigTrial`, `read_rig_trials`) and `nwb/trial_record.py` (`fluid_ml`'s column).
+> Your reader passes over a key it does not name, so every line written today reads as before: nothing breaks while
+> you decide. Yours to accept, amend or refuse.
+
+## What changes on our side
+
+**Every trial line gains four keys** (`SessionRecord.trial`), each optional to you, since a line written before this
+build has none of them:
+
+- **`reward_sizes`**, `"animal"` or `"task"`: whose amounts the task's sizes are, the animal's limits' or the task's
+  own (§5). A task declaring nothing is `"animal"`.
+- **`rewards`**, a list, one map per reward the trial paid, in the order paid, `[]` for none. Each map's keys (written
+  sorted, as every map on the line):
+  - `size`, the size's name (`reward_correct`, `jackpot`, ...), the one actually paid where a rule picked it;
+  - `kind`, `"animal"` or `"task"`, as `reward_sizes`;
+  - `why`, what chose it: `default`, `named` (a `Reward` naming that size), `condition <name>`, `chance 1 in <N>`,
+    `streak of <K>`, `schedule every <N>`, `schedule every <T> s`, `schedule list`; later `exchange` (tokens);
+  - `ml`, the mL paid; `uncapped_ml`, the amount asked before any cap; `exact_ml`, after the cap and before rounding
+    down to whole doses; `capped`, true where the size's maximum cut it;
+  - `doses`, whole doses, or null where the session has no dose calibration (a chair rig until the Rust engine);
+  - `form`, `"pour"` or `"pulses"`; `groups`, the doses in each group (`[]` with no calibration); `gap_s` and
+    `delay_s`, in seconds (both 0 on the Python loop);
+  - `at`, when it was earned, on the session's wall clock, as `last_reward_at` is.
+- **`task_amounts_changed`**, `true` on every line from the first trial a person's change to a task's own amount
+  applied to (§9), for the rest of the session. **Absent** on every other line, never `false`.
+- **`pour_wait_s`**, how long the trial's start waited for the previous pour (§12), in seconds; **null** until that
+  part of the build lands (its Task 12).
+- **After the token build** (its Task 18), **`tokens`**: the `start` and `end` balances and the trial's changes in
+  order, each its kind, count, reason, the frame it happened on and, for an exchange, the tokens spent and kept (token
+  §10). Its shape will be told before it is written, as this one is.
+
+**`fluid_ml` is unchanged in meaning**: the trial's whole commanded difference. It equals the sum of its `rewards[].ml`
+on every line (a 500-trial simulated test and the session fuzzer's I23 hold them equal, within 1e-9 mL). `params` never
+carries a size or a reward setting.
+
+**The run's start row** (`runs.jsonl`) gains **`rewards`**, the declaration as the run starts: `kind`; `default` (the
+size a trial pays when no rule picks another); `sizes`, in the task's order, each with its `size`, the amount it pays
+as the run starts (`ml`, `uncapped_ml`, `exact_ml`, `capped`, `doses`), its `maximum` and `unit` from the animal's
+limits, its `base` and `multiple` (null where it is not linked to another size), `form`, `groups`, `gap_s`,
+`delay_s`; and `rules`, in order, each `{"rule": name, "kind": "condition" | "chance" | "streak" | "schedule",
+"size": ... (or "pays": {condition: size} for a condition rule), "settings": {field: value}}`, its settings as in force
+then (`one_in`, `after`, `every`, `every_s`, `trials:<block>` as a space-separated word of places). After the token
+build it gains **`tokens`**, the token declaration (token §10).
+
+**Change rows** (`parameter_changes.jsonl`, since this build's Task 8): one `set` row for each change to a reward
+setting, named `reward:<size>:<field>` (`multiple`, `ml`, `form`, `groups`, `gap_s`, `delay_s`) or
+`reward:rule:<rule>:<field>`, shaped as a bounded change's, `meaning` null. A change to a task's own amount
+(`reward:<size>:ml`) carries **`departs_from_task: true`**.
+
+**Hand rewards** (`controls.jsonl`, kind `reward`, this build's Task 10): `entry` and `ml` as today, plus `kind`,
+`uncapped_ml` and `capped`. **After the token build**: hand-token rows (each with the number of the trial it applies
+before) and exchange rows (kind `exchange`, written and synced before the exchange's first dose: the triggering
+trial's number, the tokens spent and kept, `ml`, `doses` and `at`), whose shapes will be told before they are written.
+
+**Event codes are unchanged.** A size cannot ride a strobe (the codec is yours, frozen). Every dose is still a pulse
+on the reward line, which the sync box counts, so doses times the calibration's volume of one dose is commanded mL,
+whatever the sizes. The four token codes (`TOKEN_GAINED`, `TOKEN_LOST`, `TOKEN_EXCHANGED`, `HAND_TOKEN`) are
+wl-xtasks' to allocate, in 4096-32767; they will be named here once allocated.
+
+## The ask
+
+1. **Read the optional trial-line fields** `reward_sizes`, `rewards` (each `size`, `kind`, `why`, `ml`,
+   `uncapped_ml`, `exact_ml`, `capped`, `doses`, `form`, `groups`, `gap_s`, `delay_s`, `at`), `task_amounts_changed`,
+   `pour_wait_s` and, after the token build, `tokens` (your `rigtrials.py`'s `OPTIONAL`).
+2. **Put each reward's size, why, paid and uncapped amounts and cap in the NWB trial table** (`nwb/trial_record.py`,
+   beside `fluid_ml`), in whatever columns suit a trial that paid none, one or several.
+3. **Read the start row's `rewards` and, later, `tokens` declarations**, the change rows for reward settings
+   (`departs_from_task`), the `controls.jsonl` hand-reward fields `kind`, `uncapped_ml` and `capped`, and the
+   hand-token and exchange rows.
+4. **Name the four token codes** once wl-xtasks allocates them.
+
+`fluid_ml` is unchanged in meaning; nothing you read today moves.
+
+## What is deliberately not asked for
+
+- A size on the stream. Doses on the reward line stay the timing of each dose.
+- Any change to how `fluid_ml` is read or summed.

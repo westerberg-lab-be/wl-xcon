@@ -1050,6 +1050,11 @@ class _Charged:
             # which writes its `fault` row; the trial ends `fault` at its next frame (`Watch`) unless
             # it ended on this one. A stop of the process that cuts the charge short is kept at the
             # trial's end (`Kiosk._settle`).
+            #
+            # **And it is on its trial's line** (the reward structure's §13; its plan's Task 9): the
+            # line's `fluid_ml` counts it, so its `rewards` holds the entry it was charged, with the
+            # instant the charge was asked, the lane's `Welfare` keeping none for a pump that raised.
+            self.paid.append((kiosk.lanes[self.animal].session.table.entry(ref), kiosk._asked_at))
             kiosk._keep_charged(fault)
             return
         # **The dose, kept for the session log** (`Kiosk._charged`; the plan's Task 12), once

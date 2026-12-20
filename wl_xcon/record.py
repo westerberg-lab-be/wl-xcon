@@ -970,6 +970,10 @@ class SessionRecord:
         identity_source: "str | None" = _NO_LANE,  # type: ignore[assignment]
         asserted_by: "dict | None" = _NO_LANE,  # type: ignore[assignment]
         lab_day: "str | None" = _NO_LANE,  # type: ignore[assignment]
+        reward_sizes: str = "animal",
+        rewards: tuple = (),
+        task_amounts_changed: bool = False,
+        pour_wait_s: "float | None" = None,
     ) -> list[dict]:
         """One trial's record, flushed before returning.
 
@@ -1061,6 +1065,17 @@ class SessionRecord:
         2026-11-28). **Returns the line's `stimuli`**, so the session can say on the changes
         feed that one could not be resolved (`taskd`, once a run).
 
+        **And what it paid, and from which sizes** (the reward structure's §13; its plan's Task 9):
+        `reward_sizes`, the label, `"animal"` or `"task"` (§5), its task's declaration's kind,
+        `"animal"` for a task declaring none; `rewards`, one map per reward the trial paid, in
+        order, each `sizes.Entry.as_record` gives it -- its size, kind, why, the mL paid, asked
+        (`uncapped_ml`) and after the cap before rounding (`exact_ml`), whether capped, its doses,
+        form, groups, gap and delay, and when it was earned -- so `fluid_ml` is their sum (a test
+        holds it); `task_amounts_changed`, true on every line from the first trial a person's
+        change to a task's own amount applied to (§9), **the key absent otherwise**; and
+        `pour_wait_s`, how long the trial's start waited for the pour before it (§12), null until
+        the plan's Task 12 measures it. A size is never in `params`.
+
         **The line has two readers**: wl-preproc, from the file, and wl-xonline, the live-analysis
         PC, which reads the same string from the trial stream (`trialstream`; `last_line` holds it).
         A change that renames or removes a key is told to both (wl-xonline's plan, Call 1).
@@ -1113,6 +1128,12 @@ class SessionRecord:
                 # realized". The start row's `color_sets[name].realized` keeps its name.
                 "color_realized": color_realized,
                 "stimuli": stimuli,
+                # The reward structure's §13: the label, each reward paid, the pour's wait, and the
+                # mark of a task's own amount changed, which only a marked line carries.
+                "reward_sizes": reward_sizes,
+                "rewards": list(rewards),
+                "pour_wait_s": pour_wait_s,
+                **({"task_amounts_changed": True} if task_amounts_changed else {}),
                 **(lane if given else {}),
             },
             sort_keys=True,

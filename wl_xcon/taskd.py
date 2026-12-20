@@ -130,8 +130,8 @@ from wl_xcon.task import (
 )
 from wl_xcon.task import (
     BY_CONDITIONS, EASIER, EXPECTED, FIXATION_SETTLE, FRESH, HARDER, NOT_DIFFICULTY, SAME,
-    SHAPES, SHAPING, ANIMAL_DEFAULT, Background, Distribution, Factorial, Listed, Rewards,
-    rewards_of,
+    SHAPES, SHAPING, ANIMAL_DEFAULT, Background, ByChance, ByCondition, BySchedule, ByStreak,
+    Distribution, Factorial, Listed, Rewards, rewards_of,
 )
 from wl_xcon.variation import easier
 from wl_xcon.warnlist import PAUSE_UNMARKED, REFRESH_WITHIN, Entry, of_findings, sentence
@@ -349,6 +349,43 @@ def _color_sets(task: Task, calibration: Calibration, values: dict) -> dict | No
                          for luminance in at.get(name, [colorset.luminance_cd_m2])],
         }
     return defined
+
+
+#: **Each rule's kind, as a run's start row names it** (the reward structure's §6, §13).
+_RULE_KINDS = ((ByCondition, "condition"), (ByChance, "chance"), (ByStreak, "streak"),
+               (BySchedule, "schedule"))
+
+
+def _rewards_declared(rewards: Rewards, table: "_sizes.Table", settings: dict,
+                      bounds: Bounds) -> dict:
+    """**The reward declaration, as a run's start row records it** (the reward structure's §13;
+    its plan's Task 9): its `kind` and `default` size; each size in its order, with what it pays as
+    the run starts (`table`, the run-start build: its mL paid, asked and after the cap before
+    rounding, whether capped, its doses), its `maximum` and `unit` from the animal's limits, its
+    `base` and `multiple` (null where it is not linked), its form, groups, gap and delay; and each
+    rule in its order, by name, with its kind, what it picks (`size`, or a condition rule's
+    `pays`) and its `settings` in force by field (the plan's Call 1 names after the rule's prefix),
+    a person's over the task's. Between runs, never in a frame."""
+    sizes = []
+    for size in rewards.sizes:
+        entry = table.sizes[size.name]
+        ceiling = bounds.ceilings[size.name]
+        record = entry.as_record(0.0)
+        for key in ("kind", "why", "at"):
+            del record[key]
+        sizes.append({**record, "maximum": ceiling.maximum, "unit": ceiling.unit,
+                      "base": entry.base, "multiple": entry.multiple})
+    held = {**_sizes.defaults(rewards), **settings}
+    rules = []
+    for rule in rewards.rules:
+        prefix = f"{_rules.RULE_PREFIX}{rule.name}:"
+        kind = next(said for cls, said in _RULE_KINDS if isinstance(rule, cls))
+        picks = ({"pays": dict(rule.pays)} if isinstance(rule, ByCondition)
+                 else {"size": rule.size})
+        rules.append({"rule": rule.name, "kind": kind, **picks,
+                      "settings": {name[len(prefix):]: value for name, value in held.items()
+                                   if name.startswith(prefix)}})
+    return {"kind": rewards.kind, "default": rewards.default, "sizes": sizes, "rules": rules}
 
 
 def _generated(blocks, declared: dict[str, Param], turned: frozenset) -> list[dict]:
@@ -9354,10 +9391,11 @@ class Session:
         # (`preflight.task`), the backstop for a caller that took none. Every declared size is
         # built whatever the pick, so the default's stands for it.
         declared = rewards_of(task)
+        opening = self.reward_settings({**starts, **given})
         try:
-            _sizes.build(declared, self.reward_settings({**starts, **given}), self.welfare.bounds,
-                         _rules.Pick(declared.default, _rules.DEFAULT),
-                         ml_per_dose=self.ml_per_dose())
+            opened_with = _sizes.build(declared, opening, self.welfare.bounds,
+                                       _rules.Pick(declared.default, _rules.DEFAULT),
+                                       ml_per_dose=self.ml_per_dose())
         except ValueError as refused:
             raise SystemExit(
                 f"task refused, session not started: {_printable(str(refused))}") from None
@@ -9614,6 +9652,9 @@ class Session:
             run_in_session=levels.runs,
             run_in_task=levels.task_runs[levels.task],
             task_in_session=levels.order[levels.task],
+            # **Its reward declaration, every size and rule as it starts** (the reward structure's
+            # §13; its plan's Task 9), from the build above, so the record needs no task file.
+            rewards=_rewards_declared(declared, opened_with, opening, self.welfare.bounds),
         )
         self._tally = tally
         # **The rules' counts start afresh with the run** (`rewardrules.Tally`; the reward
@@ -10358,6 +10399,19 @@ class Session:
                         if self.welfare.commanded > commanded_before
                         else None
                     ),
+                    # **What it paid, and from which sizes** (the reward structure's §13; its plan's
+                    # Task 9): the label, and each reward its charge returned from, in order, from
+                    # the rig's list emptied as it started (ruling F2), so a hand reward is never a
+                    # trial's; `fluid_ml` above is their sum. The mark from the first trial a
+                    # person's change to a task's own amount applied to (§9). The pour's wait is
+                    # the plan's Task 12's to measure, null until then.
+                    reward_sizes=rewards_of(task).kind,
+                    rewards=() if paid is None else tuple(
+                        entry.as_record(at) for entry, at in paid),
+                    task_amounts_changed=(
+                        self.task_amounts_changed_from is not None
+                        and position.trial_number >= self.task_amounts_changed_from),
+                    pour_wait_s=None,
                     # A lane's: who the trial was bound to (the kiosk plan's Task 10), and the
                     # animal's own count of it, none for a trial ended `animal_changed`, which
                     # counts for neither animal (the kiosk plan's Task 14; the design §5.3, §5.7).

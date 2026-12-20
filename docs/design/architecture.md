@@ -1100,7 +1100,18 @@ carrying one are refused as the run starts, and `_hand_back`, a range, a person'
 of several refuse one; a revert never reaches one, since its act keeps no moment. `resume.read`
 gives the last `set` of each and the mark (`Restoration.rewarded`, `task_amounts_changed_from`),
 which `Session.resume` restores. The console's card lists the run's task's own reward settings
-in their own section (`link.REWARD_SETTINGS`).
+in their own section (`link.REWARD_SETTINGS`). **Since its Task 9, the record says what each trial
+paid and why** (the design's §13): every trial line carries `reward_sizes` (the label, `"animal"`
+or `"task"`), `rewards` (one `Entry.as_record` per reward the trial's charge returned from, in
+order, from the rig's `paid` emptied as the trial starts, so a hand reward is never a trial's; a
+kiosk lane's from its `_Charged.paid`, a dose the pump raised on after its charge included),
+`pour_wait_s` (null until the plan's Task 12) and, from the first trial a person's change to a
+task's own amount applied to, `task_amounts_changed: true`; `fluid_ml` keeps its meaning and equals
+the sum of `rewards[].ml` (held by a 500-trial test and by the fuzzer's I23); `params` never carries
+a size. Each run's start row records the declaration (`rewards`: its kind and default, each size's
+amount as the run starts, maximum, unit, base, multiple, form and delay, each rule's kind, pick and
+settings in force), from the run-start build. wl-xpreproc and wl-xonline are told
+(`docs/pending-wl-preproc-amendments.md`, `docs/pending-wl-xonline-amendments.md`).
 
 **A state whose wait is zero lasts no frame, since the pop-out revision (2026-11-19; TSK-78).** The
 loop takes one edge a frame, its actions drawn on the next, and a state's waits count from the
@@ -1701,7 +1712,8 @@ change and says it on the feed, the change going through), never at load. XC-343
   stream's `TRIAL_NUMBER` (its `main`, `b0f8b52`, 2026-10-01).
   Every line carries ten position numbers (`levels.Position`; session-levels spec §3),
   and since XC-026 (2026-10-01) the fluid commanded during the trial (`fluid_ml`) and its
-  last reward's instant (`last_reward_at`), and since XC-399 (2026-10-28) where each
+  last reward's instant (`last_reward_at`), and since the reward structure's Task 9 each reward
+  it paid (`rewards`, beside the label `reward_sizes`; "What a trial pays" above), and since XC-399 (2026-10-28) where each
   stimulus it showed was, and when (`stimuli`: for every `Show` and `Update` on the
   screen for a frame or more, its kind, its frame, when its presentation went off, the
   fields an `Update` set, whether its appearance is something to draw, its (x, y) and its

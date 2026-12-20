@@ -31,6 +31,11 @@ WALL = 1_800_000_000.0
 SEARCH = "tasks/visual_search.py"
 #: The fields of a line read from the wall clock: set aside when the lines are compared.
 WALL_FIELDS = ("last_reward_at",)
+#: **The keys a line gained after the fixture was written**, set aside too: the reward structure
+#: plan's Task 9 (its design's §13) added the label, each reward paid, the pour's wait and the mark
+#: of a task's own amount changed. Each is held by `tests/test_reward_record.py`; what the fixture
+#: holds, every other key and every strobed word, is still compared whole.
+ADDED_FIELDS = ("reward_sizes", "rewards", "pour_wait_s", "task_amounts_changed")
 
 
 def _played(task: str, trials: int, seed: int, values: dict, blocks) -> dict:
