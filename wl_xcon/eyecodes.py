@@ -9,7 +9,11 @@ role-0 position strobed **before** `FIXATION_ACQUIRED`. Design:
 
 **The framework strobes them, never a task** (the design's §3). A task author writes no code for
 them and cannot forget them: `run._Loop` reads the trial's structure between trials through this
-module and strobes the three on the frames below whenever `taskd` asks it to (`fixation_codes`).
+module and strobes the three on the frames below whenever `taskd` asks it to (`fixation_codes`):
+for every trial of a session of one animal, and **for none of a kiosk lane's** (the merge of
+2026-12-12), whose animal is head-free and answers by touch with no eye tracker reading it. A touch
+task has no fixation here anyway (`Touched`, `HoldTouch` and `Untouched` are no `Entered` or `Hold`);
+a gaze task assigned to a lane has one, and would have strobed a fixation no eye made.
 
 - **The fixation window** (`fixation`): following the trial's states from its start, breadth
   first, each state's edges in their order, the window of the first `Entered` or `Hold`, if it is

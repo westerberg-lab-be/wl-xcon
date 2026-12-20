@@ -8,7 +8,7 @@
 
 **Tech Stack:** Python 3.11-3.13, the existing `wl_xcon` package, pytest (+ xdist, Playwright for the console), no new dependency (one bundled data table, under ADR-0012).
 
-**Spec:** `docs/superpowers/specs/2026-11-07-popout-search-design.md` (approved by the PI, 2026-11-07). The interface map this plan's names come from: `/Users/jakewesterberg/GitHub/wl-xcon/.superpowers/first-task-prep/code-map.md` (git-ignored; its file:line references are at `2387e17`).
+**Spec:** `docs/superpowers/specs/2026-11-07-popout-search-design.md` (approved by the PI, 2026-11-07). The interface map this plan's names come from: `~/GitHub/wl-xcon/.superpowers/first-task-prep/code-map.md` (git-ignored; its file:line references are at `2387e17`).
 
 ## Global Constraints
 

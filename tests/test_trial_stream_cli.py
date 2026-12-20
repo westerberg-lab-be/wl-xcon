@@ -35,6 +35,7 @@ from _zmq_release import _every_zmq_context_released  # noqa: E402,F401
 from test_cli import _hhmm, _run_args  # noqa: E402
 from test_trial_stream import _joined, _keys, _read_all, readers  # noqa: E402,F401
 from wl_xcon import link as _link  # noqa: E402
+from wl_xcon import service as service_module  # noqa: E402
 from wl_xcon import taskd, trialstream  # noqa: E402
 from wl_xcon.cli import TRIAL_STREAM_HWM, _load_allocation, main  # noqa: E402
 from wl_xcon.service import Service  # noqa: E402
@@ -334,6 +335,38 @@ def test_the_started_line_names_the_stream(tmp_path, spies, capsys):
         assert secret not in out
 
 
+@pytest.mark.parametrize("kiosk", ["a demo kiosk", "a kiosk", "a kiosk, no stream"])
+def test_a_kiosks_service_binds_no_trial_stream_and_says_why(tmp_path, spies, capsys, monkeypatch,
+                                                              kiosk):
+    """**The merge review's M3** (2026-12-12): no kiosk trial goes out on a trial stream, so a
+    service that holds a kiosk binds no port for one, and leaves it to a rig service on the same
+    computer. Given the flag, it says why beside its other startup lines, after the first, which a
+    supervisor waits for; with no flag it says nothing of it. The stand-in for a real kiosk's
+    devices is a demo kiosk's (`--kiosk` itself is refused until its camera is built)."""
+    keys = _keys(tmp_path)
+    stream = _stream(keys) if kiosk != "a kiosk, no stream" else []
+    folder = _fresh(tmp_path)
+    if kiosk == "a demo kiosk":
+        argv = ["taskd", "--rig", RIG_FILE, "--demo", str(folder / "demo"), "--tasks",
+                "tests/fixtures", "--allocation", svc.ALLOCATION,
+                "--link", ",".join([LOOPBACK] * 4), "--demo-kiosk", "ab01", "cd02",
+                "--demo-kiosk-task", "touch_task.py", *stream]
+        assert main(argv) == 0
+    else:
+        devices = {"identity": object(), "panel": object()}
+        real = service_module._run
+        monkeypatch.setattr(service_module, "_run", lambda args: real(args, devices))
+        assert main(_taskd(tmp_path, *stream)) == 0
+    (service,) = spies["services"]
+    assert service.identity is not None
+    assert spies["streams"] == [] and isinstance(service.trial_stream, trialstream.Off)
+    assert set(spies["sockets"]) <= {zmq.PUB, zmq.REP, zmq.PULL}
+    assert len(_network(spies["binds"])) == (4 if kiosk == "a demo kiosk" else 2)
+    said = [line for line in capsys.readouterr().out.splitlines() if "trial stream" in line]
+    assert said == ([f"  trial stream: {service_module.KIOSK_UNSTREAMED}"] if stream else [])
+    assert service_module.KIOSK_UNSTREAMED.startswith("not opened, ")
+
+
 def _help(capsys, *argv: str) -> str:
     with pytest.raises(SystemExit) as shown:
         main([*argv, "--help"])
@@ -350,7 +383,7 @@ def test_the_help_says_only_listed_readers_can_read_the_stream(capsys):
         for words in ("Off by default", "Read-only", "with the animal, the outcome and the fluid "
                       "given", "Only the readers listed in the rig's key file", "--link stays "
                       "loopback unless --link-allow-remote", "1000 (default, a choice, "
-                      "unmeasured)", "wlx trial-stream-key rig PATH"):
+                      "unmeasured)", "wlx trial-stream-key rig PATH", "A kiosk's service opens none"):
             assert words in shown, (command, words)
     shown = _help(capsys, "trial-stream-key")
     assert "Only the readers the rig's key lists can read the stream" in shown

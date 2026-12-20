@@ -38,11 +38,13 @@ which absence it is looking at. `welfare.Deployment` has the table.
 from __future__ import annotations
 
 import dataclasses
+import inspect
 import math
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from enum import Enum
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar
@@ -56,6 +58,8 @@ from wl_xcon import shm as _shm
 from wl_xcon import trialstream
 from wl_xcon import variation
 from wl_xcon.actor import Actor, System, to_map_or_none
+from wl_xcon.animals import is_id
+from wl_xcon.assignment import CONFIG_KEY as ASSIGNMENT_KEY
 from wl_xcon.bounds import Bounds, Exceeded, _finite
 from wl_xcon.check import (
     IMPOSSIBLE, PAST_LIMIT, _among, _outside, _staircase_levels, _whole_numbers,
@@ -79,7 +83,15 @@ from wl_xcon.levels import Levels
 from wl_xcon.photometry import (
     SRGB, Calibration, ColorSetLight, colorset_xyz, cone_record, macaque_row, realized, srgb_hex,
 )
-from wl_xcon.record import XCON_DIRNAME, SessionRecord, _local, welfare_note
+from wl_xcon.record import (
+    WELFARE_NOTES,
+    XCON_DIRNAME,
+    SessionRecord,
+    _local,
+    append_note,
+    welfare_note,
+    welfare_note_line,
+)
 from wl_xcon.record import unwritable as record_unwritable
 from wl_xcon.scheduler import (
     BACK,
@@ -113,8 +125,8 @@ from wl_xcon.task import (
     OTHER, OTHER_STEP, UNIT_STEPS,
 )
 from wl_xcon.task import (
-    BY_CONDITIONS, EASIER, EXPECTED, FRESH, HARDER, NOT_DIFFICULTY, SAME, SHAPES, SHAPING,
-    Background, Distribution, Factorial, Listed,
+    BY_CONDITIONS, EASIER, EXPECTED, FIXATION_SETTLE, FRESH, HARDER, NOT_DIFFICULTY, SAME,
+    SHAPES, SHAPING, Background, Distribution, Factorial, Listed,
 )
 from wl_xcon.variation import easier
 from wl_xcon.warnlist import PAUSE_UNMARKED, REFRESH_WITHIN, Entry, of_findings, sentence
@@ -647,6 +659,16 @@ class SessionSpec:
     #: or beside `wlx run --bounds` in a folder named as its `--subject`; `None` for none. Shown
     #: beside the animal ID on a console, **never recorded and never sent off the rig as a key**.
     nickname: str | None = None
+    #: **The animal whose lane of a kiosk session this is** (the kiosk plan's Call 1; the design's
+    #: §5.2), its animal ID, which `subject` is too; `None` for every other session. A lane writes
+    #: under `<session_id>/<lane>/xcon/` (`Session.directory`), and is given the kiosk's word log,
+    #: clock and trial counter (`Session.words`, `anchored`, `next_index`), writing neither
+    #: `words.jsonl` nor `clock.jsonl` itself: those are the kiosk's.
+    lane: str | None = None
+    #: **The animal's standing assignment as it stood when its lane opened** (`assignment.recorded`'s
+    #: map; the design's §5.7), written into `config.json` under `assignment.CONFIG_KEY`; `None`
+    #: writes no such key, as every session but a kiosk's lane.
+    assignment: dict | None = None
     #: Rates per second, not per frame (S9/simulate). Roughly: acquires fixation
     #: within a few hundred ms, saccades to a target at a plausible latency, and
     #: breaks fixation about once every twenty seconds of holding.
@@ -1164,6 +1186,109 @@ class _Suggested:
 INTERRUPTED = "interrupted at the terminal"
 
 
+def _with_its_process(last) -> bool:
+    """**Whether a run stopped with its process** (`resume.LastRun`): its record holds no end for
+    it (killed), or Ctrl-C at the terminal ended it (`INTERRUPTED`) -- what a restart leaves, which
+    the next run of a resumed session goes on from (`Session._going_on`, `Session.trials`)."""
+    return last is not None and (last.end is None
+                                 or last.end.get("stopped_because") == INTERRUPTED)
+
+
+def carry_dropped(last, task: Task, plan: str | None, task_name: str, *, starts: str,
+                  at: str | None, down: str, stop: str) -> str | None:
+    """**Why a run that would go on from one its process stopped in starts its plan afresh**, as a
+    console warning (the PI, 2026-12-07, asked in the UI: "start fresh"; the lab's warnings with an
+    explanation), or `None` where nothing was dropped so: its task file changed while the process
+    was down -- the stopped run played `plan` of a task whose content (`content_hash`) is not
+    `task`'s -- so its stage and that stage's count belong to another task and are not carried,
+    while a staff member's scheduled stop and the fluid limits are the session's and still hold.
+    One sentence for a kiosk lane (`Kiosk._lane`) and a rig's resumed run (`Session.trials`):
+    `starts` names who starts, `at` the stage it starts at (`None`, its first), `down` what was
+    down, and `stop` what a person stops if the change was not meant."""
+    if plan is None or not _with_its_process(last) or last.start.get("plan") != plan:
+        return None
+    if (last.start.get("versions") or {}).get("task") == content_hash(task):
+        return None
+    return (f"{starts} its plan {plan!r} afresh, at {at or 'its first stage'}: its task "
+            f"{task_name!r} changed while {down} was down, so where its last run left the plan -- "
+            f"its stage and that stage's count of trials -- belongs to a task that is not this one "
+            f"and is not carried. Its scheduled stop and its fluid limits still hold. If the change "
+            f"was not meant, {stop} and put the task file back")
+
+
+class _NoReason(Exception):
+    """A run's end with no reason for its stop, refused its end row (`Session.trials`)."""
+
+
+def _stage_lines(lines, stage: str) -> list[dict]:
+    """**The trials a run played in the stage it stopped in, since it last entered it**: its last
+    lines, back to the first of another block (the PI, 2026-12-07, asked in the UI: "a plan's block
+    count carries across a restart"; `Scheduler.carry`)."""
+    played = [line for line in lines if line.get("kind", "trial") == "trial"]
+    kept: list[dict] = []
+    for line in reversed(played):
+        if line.get("block") != stage:
+            break
+        kept.append(line)
+    return kept[::-1]
+
+
+def _stage_carry(last, stage: str) -> list[dict]:
+    """**The trials played in `stage` since it was entered, through every restart** (the kiosk
+    plan's Task 12 re-review, I3: "40 trials done before the crash leaves 60 after" holds after a
+    second crash too): the stopped run's lines in the stage (`_stage_lines`) and, while all its
+    trials were in the stage, the lines of the run it went on from, and so on back -- each run
+    before (`resume.LastRun.before`) that stopped with its process, of the same plan and task by
+    its content, the next having started in the stage (its start row's `start_block`) -- to the
+    run in which the stage was entered, or one gone on from nothing. A run of no trial walks on."""
+    kept: list[dict] = []
+    run = last
+    while run is not None:
+        tail = _stage_lines(run.lines, stage)
+        kept[:0] = tail
+        if len(tail) < sum(line.get("kind", "trial") == "trial" for line in run.lines):
+            break
+        before = run.before
+        if (before is None or not _with_its_process(before)
+                or run.start.get("start_block") != stage
+                or before.start.get("plan") != run.start.get("plan")
+                or (before.start.get("versions") or {}).get("task")
+                != (run.start.get("versions") or {}).get("task")):
+            break
+        run = before
+    return kept
+
+
+def _stop_left(last) -> tuple | None:
+    """**The scheduled stop a staff member set in a run that stopped with its process, as its next
+    run holds it** (the PI, 2026-12-07, asked in the UI: "staff-set scheduled stops survive a
+    restart", on rigs and the kiosk alike), or `None` where none stood: the last `schedule` row of
+    its `controls.jsonl` that no `cancel` and no `scheduled_stop` (one fallen due) came after. Its
+    target as `Session._schedule` fixed it -- a clock time and a session's mL are the session's own,
+    carried as they are -- but a count of trials, which counts in its run: what is left of it, the
+    trials played since it was set taken off, none ended `animal_changed` (as `_ends` counts them),
+    for the next run to count from its first trial."""
+    from wl_xcon.actor import read as _read_actor
+
+    standing = None
+    for row in last.controls:
+        if row.get("kind") == "schedule":
+            standing = row
+        elif row.get("kind") in ("cancel", "scheduled_stop"):
+            standing = None
+    if standing is None:
+        return None
+    kind, target, said = standing["stop"], float(standing["target"]), str(standing["said"])
+    if kind == "trials":
+        since = int(standing["trial_index"])
+        played = sum(1 for line in last.lines
+                     if line.get("kind", "trial") == "trial" and int(line["index"]) >= since
+                     and line.get("outcome") != Outcome.ANIMAL_CHANGED.value)
+        target = float(max(0, round(target) - since - played))
+        said = f"after trial {round(target)} (carried across a restart: {said})"
+    return (kind, target, _read_actor(standing["by"]), said)
+
+
 @dataclass
 class _WentOn:
     """**Where a run left its plan** (`went_on`; the pop-out search build's Task 6): the stage it
@@ -1224,13 +1349,29 @@ def went_on(task: Task, last) -> _WentOn | None:
     resolved = dict(last.start.get("resolved") or {})
     pool = task.pool
     lines = list(last.lines)
-    offset = lines[0]["trial_number"] - lines[0]["index"] if lines else None
     events = [((line["index"], 1, 0.0, n), "line", line) for n, line in enumerate(lines)]
-    if offset is not None:
-        events += [((row["trial_number"] - offset, 0, float(row.get("at") or 0.0), n), "change",
+    if lines:
+        # **A change goes before the first line whose trial is the one it was made ahead of, or
+        # later** (XC-684): its `trial_number` is the number of the next trial to start as it was
+        # made, the session's last plus one. A session that numbers its own trials makes that the
+        # next line's, as `trial_number - index` would; a kiosk lane's trials take their numbers from
+        # the kiosk's one counter, so its next is any later number, other lanes' trials between,
+        # and a change after its last line goes after it.
+        after = lines[-1]["index"] + 1
+
+        def placed(number: int) -> int:
+            return next((line["index"] for line in lines if line["trial_number"] >= number), after)
+
+        events += [((placed(row["trial_number"]), 0, float(row.get("at") or 0.0), n), "change",
                     row)
                    for n, row in enumerate(last.changes)
                    if isinstance(row.get("trial_number"), int)]
+    # **A move is keyed by the run's index it came ahead of, unmapped** (the Task 16 review, M3):
+    # where a line is missing from the run's middle, or the run ended before the trial a move and a
+    # change were both made ahead of, the move sorts by that index while the change goes before the
+    # next line or after the last, so the two may be taken in another order than they were made. A
+    # rig run whose refused write ends it leaves no line missing, and a lane's moves come between
+    # its own trials; mapping moves as changes are is the fix if a record ever shows one.
     events += [((row["trial_index"], 0, float(row.get("at") or 0.0), len(last.changes) + n), "move",
                 row)
                for n, row in enumerate(last.controls)
@@ -1451,6 +1592,15 @@ def _carried(task: Task, went: _WentOn, scheduler: Scheduler) -> tuple:
     return offered, widen
 
 
+def _went_from(last, subject: str) -> str:
+    """**What a run goes on from, its sentence's head** (`Session.continues`, the run's `resumed`
+    feed row): the run a resumed session's process stopped in (`last`, a `resume.LastRun`), or,
+    with none, a kiosk lane's animal's last kiosk session (`Session.carried_on`)."""
+    if last is None:
+        return f"it goes on from where {subject}'s last kiosk session left it: "
+    return f"it goes on from run {last.run + 1}, which stopped with its process: "
+
+
 def _went_said(task: Task, went: _WentOn, *, counted: bool = True, standing=()) -> str:
     """Where a run left its plan, in words (`went_on`): its stage; its staircase's level and, with
     `counted`, its count toward a step; its pool; and each suggestion `standing`."""
@@ -1523,6 +1673,20 @@ def start_rows(task: Task, plan: str | None, values: dict) -> tuple:
     return tuple(stages), (None if pool is None else _link.PoolRow(
         pool.setting, tuple(pool.named(at) for at in range(len(pool.choices))),
         run.get(pool.setting)))
+
+
+class Turn(Enum):
+    """**What a session's trial loop is told as it is resumed** (`Session.trials`; the kiosk plan's
+    Call 2), at the top of each pass: `RUN`, run this pass -- drain, apply what is staged, ask
+    whether the run ends, and run the next trial. `Session.run` sends it at every pass; a kiosk sends
+    it to the one lane whose animal is at the screen, the others left parked where they yielded.
+    `END`, end the run at this boundary, its open block and the run closed on the card as a run that
+    ends by design closes them (`BLOCK_END`, `RUN_END`), with the reason its closer set first: a
+    kiosk's End and its process stopping (`Session.close_run`), so no lane's run is left open on the
+    shared wire (the kiosk wire answers' Q1a, 2026-12-13)."""
+
+    RUN = "run"
+    END = "end"
 
 
 @dataclass
@@ -1599,7 +1763,8 @@ class Session:
     #: (`trialstream`; wl-xonline's plan, Task 2): offered once a trial, right after
     #: `record.trial` writes and flushes it, never in a frame, and an offer never blocks or
     #: raises. `Off()`, the default, publishes nothing. Beside the link, never inside it: the
-    #: link, its sockets and `link.SCHEMA` are untouched.
+    #: link, its sockets and `link.SCHEMA` are untouched. **A kiosk lane's is always `Off()`**
+    #: (`service.Service._lane_session`): the stream's envelope names no animal.
     trial_stream: object = field(default_factory=trialstream.Off)
     #: Whether this is a `wlx taskd` session, which holds several runs (P4d-2b spec
     #: §6.1; the b3a-1 plan, decision 1): it waits `between_runs` before its first and
@@ -1632,6 +1797,64 @@ class Session:
     #: `host` reads, between two readings of `wall_now`, so wl-preproc can place the host clock
     #: on the anchored one. `time.time` unless a test injects one; read by nothing else.
     host_time: Callable[[], float] = time.time
+    #: **A lane's: the kiosk's word log** (`codelog.Timed`, over the kiosk's card; the kiosk plan's
+    #: Call 1), which the lane strobes through as every lane does, in place of wrapping `card` in
+    #: one of its own; the kiosk writes it to `<sid>/kiosk/words.jsonl`. Given to a lane only.
+    words: object = None
+    #: **A lane's: the kiosk's anchored wall clock** (`welfare.SessionClock`), which `wall_now`
+    #: reads in place of one of the session's own, so every lane's welfare instants and every word's
+    #: are on one clock. Given to a lane only.
+    anchored: object = None
+    #: **A lane's: the kiosk's trial counter** (the design's §5.7: trial numbers unique across the
+    #: kiosk session, from one counter), asked once as each trial starts for its `trial_number`,
+    #: which its `TRIAL_NUMBER` escape, its start row and its line carry. Given to a lane only.
+    next_index: Callable[[], int] | None = None
+    #: **Called in each frame of each trial, after the mark check** (the trial's one per-frame hook,
+    #: `run_trial`'s `each_frame`), with the frame's number; `None` for nothing. A kiosk's, which
+    #: raises a prebuilt `run.Interrupted` to end the trial on that frame (the kiosk plan's Call
+    #: 3). Read as each run starts. **Hot path**: it must not block, log or allocate.
+    each_frame_also: Callable[[int], None] | None = None
+    #: **Findings the layout checks add at a set of values** (`_layouts`), `(task, values) ->
+    #: list` of `Finding`s, or `None` for none: a kiosk lane's, the dot a finger rests on judged
+    #: against the kiosk's finger width (`preflight.finger_judged`; the Task 13b review's M2), so a
+    #: change to a setting mid-run -- the dot's size, its place -- that leaves the dot no wider than
+    #: a finger is warned as any layout warning is (`_laid_out`), never refused. Between trials
+    #: only. **It must not raise**: what raises in `_layouts` refuses the change, so a hook that
+    #: can only warn turns its own fault into a warning (the Task 13b re-review's R1).
+    layout_also: "Callable[[Task, dict], list] | None" = None
+    #: **A lane's: who its next trial is bound to** (the kiosk plan's Task 10; the PI's welfare
+    #: approval of 2026-12-06, item 10): `{"identity_source": ..., "asserted_by": ...}`, set by the
+    #: kiosk before each pass (`kiosk.Kiosk.turn`) and written on that trial's line (`trials.jsonl`),
+    #: with `trial_in_animal`, the animal's own count the trial takes unless it ends
+    #: `animal_changed` (the kiosk plan's Task 14), and `lab_day`, the lab day it starts on (Task
+    #: 15). `None` for a session that is no lane, whose lines carry none of the keys.
+    trial_identity: dict | None = None
+    #: **A lane's: the gap its next trial owes** (`record.Gap`; the kiosk plan's Task 14, the design
+    #: §5.7), set by the kiosk before a pass (`kiosk.Kiosk.turn`) and written into `trials.jsonl` as
+    #: that pass's trial starts, then cleared; `None` for none.
+    trial_gap: object = None
+    #: **A kiosk lane's run and block numbers on the card** (XC-685; the kiosk plan's Task 14):
+    #: `(level, own) -> number`, `level` `"run"` or `"block"` and `own` the lane's own number, set by
+    #: the kiosk as it builds the lane (`kiosk.Kiosk._lane`), which numbers every lane's from one
+    #: counter each and maps the two in its session log; `None` for a session that is no lane, whose
+    #: escapes carry its own numbers. Its record keeps its own either way.
+    wire_number: object = None
+    #: **A kiosk lane's: told of each end word just after it goes out on the card** (the kiosk wire
+    #: answers' Q1b, 2026-12-13): `(level, own, word)`, `level` `"run"` or `"block"`, `own` the lane's
+    #: own number of the run or block it ends, `word` `RUN_END_MARKER` or `BLOCK_END`; set by the kiosk
+    #: as it builds the lane (`kiosk.Kiosk._wire_ended`), which writes an `ended` row naming the
+    #: word's place in its word log, since an end word carries no number and two lanes' ends
+    #: interleave on the shared wire. `None` for a session that is no lane. Never in a trial's frames:
+    #: every end word goes out at a boundary.
+    wire_ended: object = None
+    #: **A kiosk lane's: the keeper of its record's files** (`record.SessionRecord.keeper`,
+    #: `kiosk._LaneFiles`; the kiosk plan's Task 15b, the PI, 2026-12-09: "Keep going, rebuild
+    #: later"), set by the kiosk as it builds the lane, before the lane opens or resumes: every row
+    #: of its record and of its welfare notes is handed to it, which writes it or, the file refusing
+    #: it, carries it on the kiosk's session log, so a refused write never reaches the trial loop and
+    #: the lane goes on. `None` for a session that is no lane: a refused write raises, and a rig's
+    #: trial loop aborts its run on it, as it always has.
+    keeper: object = None
     welfare: Welfare = field(init=False)
     rig: Rig = field(init=False)
     allocation: Allocation = field(init=False)
@@ -1786,6 +2009,9 @@ class Session:
     )
     #: The loop's own state, kept so a frame can still be built after it returns.
     _tally: Tally | None = field(init=False, default=None, repr=False)
+    #: **The scheduled stop `_ends` last saw, and the trials ended `animal_changed` in its run as it
+    #: first saw it** (the kiosk plan's Task 9): what a trial-count stop counts those from.
+    _stop_seen: tuple = field(init=False, default=(None, 0), repr=False)
     _scheduler: Scheduler | None = field(init=False, default=None, repr=False)
     #: **The settings whose card offers the drawn side though not in seconds** (`_drawn_settings`),
     #: with the task they were read from, read again only when the run's task is another.
@@ -1904,7 +2130,10 @@ class Session:
             # The no-op display at the session's own frame period (build E's Task 6): every frame
             # on time, nothing drawn, nothing resolved.
             self.display = _display.NoOp.at_period(self.spec.frame_period)
-        self._anchored = SessionClock()
+        self._lane_parts()
+        # A lane's wall is the kiosk's one clock (the kiosk plan's Call 1); every other session's,
+        # its own, made with it.
+        self._anchored = SessionClock() if self.anchored is None else self.anchored
         if self.spec.subject != self.spec.bounds.subject:
             # A dose error with a plausible-looking session behind it: every trial
             # row would say one subject while every limit came from another, and
@@ -1931,12 +2160,13 @@ class Session:
         # **The word log, wrapped before `Rig` is built on the card** (lab-time spec §3.1): every
         # word the session sends, the task's marks in a trial's frames included, goes through
         # this one `codelog.Timed`. Its arrays are sized from the longest trial (XC-288 §3) and
-        # allocated here, once; `Rig` itself is not wrapped and does not change.
+        # allocated here, once; `Rig` itself is not wrapped and does not change. **A lane strobes
+        # through the kiosk's** (the kiosk plan's Call 1), the one log of the kiosk's one card.
         self.card = self._words = codelog.Timed(
             self.card,
             clock=self.wall_now,
             capacity=longest_trial_frames(self.spec.frame_period) + 256,
-        )
+        ) if self.words is None else self.words
         # `wall_now`, the one clock every welfare instant is read on (P4d-2a spec §10,
         # Ruling 8): `self._anchored`, the session's `SessionClock`, unless a test
         # injected `wall_clock`. Not `self._anchored.now` itself, which would skip an
@@ -1944,13 +2174,62 @@ class Session:
         # the one read.
         self.rig = Rig(card=self.card, welfare=self.welfare, wall_clock=self.wall_now)
 
+    def _lane_parts(self) -> None:
+        """**A lane is its animal's, and is given the kiosk's word log, clock and trial counter**
+        (the kiosk plan's Call 1), all three, at its construction: a lane with a word log of its
+        own would strobe words no file ever holds, since a lane writes none, and one numbering its
+        own trials would number trials another lane numbers too. **And they are given to a lane
+        only**, so every other session is built as it always was. Refused with `ValueError`."""
+        lane = self.spec.lane
+        parts = {"words": self.words, "anchored": self.anchored, "next_index": self.next_index}
+        if lane is None:
+            given = [name for name, part in parts.items() if part is not None]
+            if given:
+                raise ValueError(
+                    f"{', '.join(given)} {'is' if len(given) == 1 else 'are'} given only to a lane "
+                    f"of a kiosk session (SessionSpec.lane): a session that is no lane keeps its "
+                    f"own word log, clock and trial numbers")
+            return
+        if not isinstance(lane, str) or not is_id(lane):
+            raise ValueError(
+                f"lane {lane!r} is not an animal ID (1 to 8 lowercase letters or digits): a lane "
+                f"is its animal's, and its folder is named by it")
+        if lane != self.spec.subject:
+            raise ValueError(
+                f"lane {lane!r} is for animal {lane!r}, and this session is for subject "
+                f"{self.spec.subject!r}: a lane is its animal's session")
+        missing = [name for name, part in parts.items() if part is None]
+        if missing:
+            raise ValueError(
+                f"a lane is given the kiosk's word log (words), anchored clock (anchored) and "
+                f"trial counter (next_index); this one has no {', '.join(missing)}")
+
     # --- the clock --------------------------------------------------------
 
     @property
     def directory(self) -> Path:
         """Where this session's files go. The record's directory, so anything a
-        session derives at close lands beside the record it derives from."""
+        session derives at close lands beside the record it derives from. **A lane's is
+        under its animal's folder** in the kiosk session's (the design's §5.7):
+        `<session_id>/<lane>/xcon/`."""
+        if self.spec.lane is not None:
+            return Path(self.spec.root) / self.spec.session_id / self.spec.lane / XCON_DIRNAME
         return Path(self.spec.root) / self.spec.session_id / XCON_DIRNAME
+
+    def _open_record(self) -> SessionRecord:
+        """The session's record, its folder made (`directory`): `SessionRecord.open`'s
+        `<session_id>/xcon/`, or a lane's own under its animal's folder."""
+        if self.spec.lane is None:
+            return SessionRecord.open(self.spec.root, self.spec.session_id, self.spec.subject)
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            # **A lane's folder that cannot be made is its keeper's to carry** (the kiosk plan's Task
+            # 15b): each row is then refused by its file and carried on the session log.
+            if self.keeper is None:
+                raise
+        return SessionRecord(directory=self.directory, subject=self.spec.subject,
+                             keeper=self.keeper)
 
     def now(self) -> float:
         if self.clock is not None:
@@ -2042,6 +2321,16 @@ class Session:
         disguise -- the missing row downstream is the signal, exactly as it is when
         nothing runs at all.
         """
+        if self.keeper is not None:
+            # **A kiosk lane's note goes through its keeper** (the kiosk plan's Task 15b), as its
+            # record's rows do: written, or carried on the kiosk's session log.
+            directory = self.directory
+            self.keeper.row(
+                WELFARE_NOTES,
+                welfare_note_line(kind=kind, subject=self.spec.subject, was=at, now=at,
+                                  reason=reason, by=by, how=how, recorded_at=self.wall_now()),
+                lambda _name, line: append_note(directory, line))
+            return
         welfare_note(
             self.directory,
             kind=kind,
@@ -2091,13 +2380,14 @@ class Session:
         self._note("session opened", self.opened_wall_at, None, how)
         # The record lives for the session (P4d-2b spec §6.3): its folder and what is
         # fixed for the session, written as it opens.
-        self._record = SessionRecord.open(
-            self.spec.root, self.spec.session_id, self.spec.subject
-        )
+        self._record = self._open_record()
         self._record.configure(self._fixed_config())
         # **Process 0 of the word log** (lab-time spec §3.2): a session opened afresh has a new
-        # folder. Any word strobed before this is written under it, at the next boundary.
-        self._process = 0
+        # folder. Any word strobed before this is written under it, at the next boundary. **A
+        # lane has none** (the kiosk plan's Call 1): its words and clock rows are the kiosk's to
+        # write, so with no process number it writes neither (`_flush_words`, `_pair`,
+        # `_clock_row`).
+        self._process = 0 if self.spec.lane is None else None
         # **Its `open` row** (spec §3.3), after the note and the record's open, so a chronyc that
         # hangs (bounded by `hostclock.CHRONY_TIMEOUT_S`) holds up neither.
         self._clock_row("open", opened=self.opened_wall_at)
@@ -2125,16 +2415,28 @@ class Session:
         and why is said on the changes feed, as a
         `warning`, and in the `session resumed` row, which also names the calibration the
         session now runs on (the warnings-over-refusals review's I2) and, through the
-        stereoscope, its half-IPD (Task 7's review, I1)."""
+        stereoscope, its half-IPD (Task 7's review, I1).
+
+        **A kiosk lane is resumed too** (the kiosk plan's Task 12; the design §5.6, "Restarts"),
+        from its own record (`resume.read`'s `lane`), as its animal next arrives after the kiosk
+        restarted: its fluid, numbers and bounded values as above, and no departure, since its
+        animal never left its cage (`restoration.departure` is `None` for a lane, and only for
+        one)."""
         if not self.service:
             raise RuntimeError("only a wlx taskd session is resumed (XC-026 spec §9)")
         if self.opened_wall_at is not None:
             raise RuntimeError("a session is opened or resumed once")
+        lane = self.spec.lane
+        if (restoration.departure is None) != (lane is not None):
+            raise RuntimeError(
+                "a stranded session is resumed with the departure its record holds, and a kiosk "
+                "lane, whose animal never leaves its cage, with none")
         # **This process's number** (lab-time spec §3.2), one past the largest in the folder's
         # clock and word logs, read before anything of this process is written there. It never
         # refuses: a line it cannot read is skipped, and said on the feed below.
         process, skipped = hostclock.next_process(self.directory)
-        self.welfare.restore_departure(restoration.departure)
+        if lane is None:
+            self.welfare.restore_departure(restoration.departure)
         self.welfare.restore_fluid(restoration.commanded, restoration.last_reward_at)
         for name, value in restoration.bounded.items():
             self.spec.bounds.set(name, value, by=by)
@@ -2174,14 +2476,15 @@ class Session:
             self._feed("warning", by, now, why)
         # Numbered before the resume's first strobe, so `SESSION_RESUMED` is this process's word
         # `n` 0; its `open` row joins it to the note above (`opened`, spec §3.3).
-        self._process = process
+        self._process = process if self.spec.lane is None else None
         self._clock_row("open", opened=now)
         for why in skipped:
             self._feed("warning", None, now, f"lab time: {why}")
-        self._record = SessionRecord.open(
-            self.spec.root, self.spec.session_id, self.spec.subject
-        )
-        code = self._code("SESSION_RESUMED")
+        self._record = self._open_record()
+        # **A kiosk lane strobes no `SESSION_RESUMED` of its own** (the kiosk plan's Task 12): the
+        # kiosk strobes one on the shared card as it resumes (`kiosk.Kiosk.resume`), and a lane is
+        # rebuilt later, as its animal next arrives, when a word naming no animal would say nothing.
+        code = None if lane is not None else self._code("SESSION_RESUMED")
         if code is not None:
             self.card.emit(code)
         if restoration.ended:
@@ -2234,6 +2537,10 @@ class Session:
             # **A demo's, and no other session's** (demo mode §3.7): what it is, its mouse and
             # whether its housings are the stand-ins, so a record is never read as a real one.
             **({} if self.spec.demo is None else {"demo": self.spec.demo.as_record()}),
+            # **A kiosk lane's assignment as it stood** (the design's §5.7), and no other
+            # session's: the key `assignment.carried` reads a lane's last record by.
+            **({} if self.spec.assignment is None
+               else {ASSIGNMENT_KEY: self.spec.assignment}),
         }
 
     def end(self, how: str = "terminal") -> None:
@@ -3102,7 +3409,12 @@ class Session:
                                     calibration=self.spec.calibration,
                                     deployment=self.spec.deployment, fixed=fixed,
                                     held=frozenset(held),
-                                    frame_period=self.spec.frame_period):
+                                    frame_period=self.spec.frame_period,
+                                    fixation_codes=self.spec.lane is None):
+                if any(_among(finding, [one]) for one, _ in found):
+                    continue
+                found.append((finding, where))
+            for finding in (() if self.layout_also is None else self.layout_also(task, these)):
                 if any(_among(finding, [one]) for one, _ in found):
                     continue
                 found.append((finding, where))
@@ -4564,7 +4876,7 @@ class Session:
             opened = f"; the run plays its full task, block {scheduler.block.name}"
         if opened is not None:
             if self._levels.end_block():
-                self.card.emit(BLOCK_END)
+                self._end_word(BLOCK_END)
             self.blocks_run.append(scheduler.block.name)
             self._block_from = self._elapsed - (self._stage_spent if was == "full" else 0.0)
         scheduler.freeze(now == "frozen")
@@ -4724,7 +5036,7 @@ class Session:
             self._suggested = None
         self._lapse()
         if self._levels.end_block():
-            self.card.emit(BLOCK_END)
+            self._end_word(BLOCK_END)
         self.blocks_run.append(scheduler.block.name)
         self._block_from = self._elapsed
         what = "next block" if step == NEXT else "back one"
@@ -5837,7 +6149,16 @@ class Session:
         *scheduled stop (...) set by NAME* -- when its clock time has come on the
         session's anchored clock, the target trial count has been reached, or
         `welfare`'s session fluid has reached it. `welfare` is read, never asked to
-        decide."""
+        decide.
+
+        **A kiosk lane's stops are its own** (the kiosk plan's Task 9; the PI's welfare
+        approval of 2026-12-06, item 5): each lane is a `Session`, so its clock, trial
+        count and fluid are its animal's, and cage-side `must_stop` holds no duration
+        bound. **A trial ended `animal_changed` is no trial toward a trial count**, which
+        counts for neither animal (the PI); one ended `left` is the animal's own and
+        counts. Those since the stop was set are taken off: `_ends` sees a new stop in the
+        pass that set it, before any trial, and keeps how many its run had ended so
+        (`_stop_seen`). A rig's trial never ends so, and its count is as it was."""
         wall = self.wall_now()
         stop = self.welfare.must_stop(wall)
         if stop:
@@ -5847,10 +6168,13 @@ class Session:
         if self.scheduled_stop is None:
             return False
         kind, target, by, said = self.scheduled_stop
+        changed = 0 if self._tally is None else self._tally.outcomes[Outcome.ANIMAL_CHANGED]
+        if self._stop_seen[0] is not self.scheduled_stop:
+            self._stop_seen = (self.scheduled_stop, changed)
         due = (
             wall >= target
             if kind == "clock"
-            else index >= target
+            else index - (changed - self._stop_seen[1]) >= target
             if kind == "trials"
             else self.welfare.session_total() >= target - FLUID_TOLERANCE_ML
         )
@@ -5950,7 +6274,23 @@ class Session:
         one it goes on to `wlx taskd`, which ends on it, records the return as not
         recorded, and leaves the animal stranded for its next start.
 
+        **A kiosk lane gives none** (the kiosk plan's Task 9; the PI's welfare review of
+        2026-12-06, item 6, as he changed it): a kiosk's manual reward names no animal --
+        it is given at the spout and charged to the animal seen drinking it, or recorded
+        unattributed (`kiosk.Kiosk.manual_reward`) -- so one reaching a lane's session by
+        any path is refused first, in every phase, nothing given. A rig's is as it was.
+
         Welfare-critical (`docs/design/architecture.md`): it delivers fluid."""
+        if self.spec.lane is not None:
+            self._refuse(
+                "reward",
+                by,
+                "a manual reward in a kiosk names no animal: it is given at the spout and "
+                "charged to the animal seen at the spout drinking it, or recorded "
+                "unattributed when the camera sees none or cannot tell which (the PI, "
+                "2026-12-06), never by an animal's lane; no reward was given",
+            )
+            return
         if self.phase == "running":
             if self.stopped_because:
                 self._refuse(
@@ -6817,9 +7157,13 @@ class Session:
         return self._declared
 
     def _take(self, task: Task) -> None:
-        """Hold `task` as the session's, with its settings by name, built here once (`_params`)."""
+        """Hold `task` as the session's, with its settings by name, built here once (`_params`).
+        **A kiosk's lane holds no settle before `FIXATION_ACQUIRED`** (`task.FIXATION_SETTLE`; the
+        merge review of 2026-12-12, M2): it strobes no fixation, so the setting would change nothing,
+        and one that would change nothing is not offered (`task.fixation_settle_setting`)."""
         self._task = task
-        self._declared = {param.name: param for param in task.params}
+        self._declared = {param.name: param for param in task.params
+                          if self.spec.lane is None or param.name != FIXATION_SETTLE}
 
     def _apply_staged(self, index: int) -> None:
         """Applied atomically in the inter-trial interval, and all of them at once.
@@ -7397,6 +7741,51 @@ class Session:
     #: search build's Task 6), which its first run may go on from (`_going_on`), `None` once that
     #: run has started and for a session never resumed.
     _last_run: object = field(init=False, default=None, repr=False)
+    #: **Where a kiosk lane's first run goes on from** (the kiosk plan's Task 8; the kiosk design
+    #: §5.1, "Carrying over"): its animal's last kiosk session's run under the same assignment
+    #: (`assignment.carried`), set by `kiosk.Kiosk.open_lane` before the lane's run starts, which
+    #: plays that assignment's plan, naming no block to start at; `None` once that run has started,
+    #: and for every session that is no lane.
+    carried_on: _WentOn | None = field(init=False, default=None, repr=False)
+
+    def close_run(self, trials: Generator, why: str, kind: str, *, ends: bool = False) -> None:
+        """**A run parked at a boundary, ended from outside its loop, saying why** (the kiosk plan's
+        Task 12 re-review 2, I4): `why` and `kind` (`stop_kind`) set, then its generator, `trials`,
+        ended, so its `finally` writes the end row with them -- never left to the collector,
+        which would close it with no reason (and is refused an end row). A kiosk's lanes, at a
+        Ctrl-C (`INTERRUPTED`, as a rig's run stopped with its process says) and at the kiosk
+        session's end (`kiosk.Kiosk.stopped`, `Kiosk.end`). A run not parked -- ended, or never
+        started -- is left as it is.
+
+        **`ends`: its open block and the run closed on the card first** (the kiosk wire answers'
+        Q1a, 2026-12-13), as a person's stop closes them: the loop is resumed with `Turn.END`, does
+        nothing of the pass, and sends `BLOCK_END` if a block is open, `RUN_END` and the allocation's
+        own `RUN_END`, then returns; its end row says `strobed`. A card that raises meanwhile ends the
+        run as a fault, its exception going on. Without `ends` the generator is closed and nothing is
+        strobed."""
+        if inspect.getgeneratorstate(trials) != inspect.GEN_SUSPENDED:
+            return
+        self.stopped_because, self.stop_kind = why, kind
+        if not ends:
+            trials.close()
+            return
+        try:
+            trials.send(Turn.END)
+        except StopIteration:
+            return
+        trials.close()
+        raise RuntimeError(f"run {self.run_index} was told to end and did not end")
+
+    def _end_word(self, word: int) -> None:
+        """**An end word on the card** (`BLOCK_END` or `RUN_END_MARKER`), at a boundary; then, on a
+        kiosk lane, the kiosk told which run or block of the lane's own it ended (`wire_ended`)."""
+        self.card.emit(word)
+        if self.wire_ended is not None:
+            levels = self._levels
+            if word == BLOCK_END:
+                self.wire_ended("block", levels.blocks, word)
+            else:
+                self.wire_ended("run", levels.runs, word)
 
     def _going_on(self, task: Task, plan: str | None, start_block: str | None) -> _WentOn | None:
         """**Where this run goes on from the run a resumed session's process stopped in**, or
@@ -7408,7 +7797,10 @@ class Session:
         taskd`'s terminal ended it (`INTERRUPTED`). Never one a person or its plan ended, which
         had ended, as in a session never stranded, nor a run of a task file since changed. **A
         record it cannot read back is no refusal**: the run starts at its plan's first block, as
-        any run does, and its pre-flight says nothing goes on."""
+        any run does, and its pre-flight says nothing goes on. **A kiosk lane's goes on from where
+        its animal's last kiosk session left it** (`carried_on`), for a planned run naming no block."""
+        if self.carried_on is not None:
+            return self.carried_on if plan is not None and start_block is None else None
         last = self._last_run
         if last is None or plan is None or start_block is not None:
             return None
@@ -7447,7 +7839,7 @@ class Session:
             order=played.order, start=went.position, values=lambda: starting,
             params={param.name: param for param in task.params})
         standing = [offered for offered in _carried(task, went, scheduler) if offered is not None]
-        return (f"it goes on from run {self._last_run.run + 1}, which stopped with its process: "
+        return (_went_from(self._last_run, self.spec.subject)
                 + _went_said(task, went, standing=standing))
 
     def _climbing(self) -> _Climb | None:
@@ -8476,7 +8868,10 @@ class Session:
             self._clock_lock.release()
 
     def _clock_row(self, kind: str, opened: float | None = None) -> None:
-        """This process's `open` or `close` row (spec §3.3), under `_clock_lock`."""
+        """This process's `open` or `close` row (spec §3.3), under `_clock_lock`; none with no
+        process number, a kiosk lane's (`open`)."""
+        if self._process is None:
+            return
         with self._clock_lock:
             self._write_clock_row(kind, opened)
 
@@ -8536,8 +8931,48 @@ class Session:
         by: Actor | None = None,
         accepted=(),
     ) -> Census:
-        """One run: open the in-session clock if nothing has, check, require the marks,
-        then run, then record.
+        """One run, start to end: `trials`, driven with `Turn.RUN` at every pass (the kiosk plan's
+        Call 2), and its census. Everything a run does is `trials`'; see it for what each argument
+        is and in what order a run checks, starts, plays and records.
+
+        **A Ctrl-C between two passes is the loop's**: one that arrives here, after a pass gave
+        back its boundary and before the next is sent, is thrown into the loop at that boundary
+        (`throw`), where its handler names the operator's stop and the run's end row is written, as
+        for one arriving inside the loop's own code. So is any other exception arriving here."""
+        turns = self.trials(run, preflight_rows=preflight_rows, by=by, accepted=accepted)
+        turn = None
+        try:
+            while True:
+                turns.send(turn)
+                turn = Turn.RUN
+        except StopIteration as ended:
+            return ended.value
+        except BaseException as arrived:
+            if turns.gi_frame is None:
+                # The loop's own: it raised, and is over.
+                raise
+            # Arrived in this driver, the loop parked at a boundary: thrown in there, whose
+            # handlers re-raise it.
+            turns.throw(arrived)
+            raise
+
+    def trials(
+        self,
+        run: RunSpec | None = None,
+        *,
+        preflight_rows: list | None = None,
+        by: Actor | None = None,
+        accepted=(),
+    ) -> Generator[int, Turn, Census]:
+        """One run, **a pass at a time** (the kiosk plan's Call 2; the design's §5.2): open the
+        in-session clock if nothing has, check, require the marks, then run, then record --
+        **yielding at the top of each pass, before its drain**, the index of the trial that pass
+        would run, and resumed with a `Turn`. It returns the run's census once `_ends`, a stop or
+        the plan ends it. `run` drives it to the end; a kiosk resumes the lane of the animal at its
+        screen, one pass at a time, the others parked where they yielded with everything the loop
+        holds -- values, scheduler, staircase, staged edits -- untouched. **Nothing of a pass is
+        done before the yield**, so a parked lane has drained nothing, applied nothing and asked
+        nothing since its last trial.
 
         **`run` is `None` for the run the `SessionSpec` describes** -- `wlx run`'s one
         run, and every call written before sessions held several -- and a `RunSpec` for
@@ -8616,7 +9051,9 @@ class Session:
         # **The task's own starting values, under the run's** (P4d-2b spec §6.2:
         # "Starting values are the task's own"; S8 §3.4's task layer; the b3a-2 plan,
         # decision 1): each declared `Param.start` that the run was not given, merged below.
-        starts = {param.name: param.start for param in task.params if param.start is not None}
+        # A kiosk's lane starts no settle: it strobes no fixation, and is not offered it (`_take`).
+        starts = {param.name: param.start for param in task.params if param.start is not None
+                  and (self.spec.lane is None or param.name != FIXATION_SETTLE)}
         given = dict(run.values)
         if going is not None and task.pool is not None:
             given[task.pool.setting] = going.pool
@@ -8741,7 +9178,9 @@ class Session:
         # wl-preproc's `RUN_START` with the run's `run_in_session` and its task's code,
         # 0 until wl-xtasks allocates codes. A number it cannot frame raises here,
         # ahead of the stream and of the run's start row.
-        run_words = words_for_run(levels.runs, UNALLOCATED_TASK_CODE)
+        run_words = words_for_run(
+            levels.runs if self.wire_number is None else self.wire_number("run", levels.runs),
+            UNALLOCATED_TASK_CODE)
         self.stopped_because, self.stop_kind = "", None
         self.paused_at = None
         self.system_paused = False
@@ -8784,6 +9223,10 @@ class Session:
         self._laid = None
         # Only a resumed session's first run may go on from the run its process stopped in.
         went_from, self._last_run = self._last_run, None
+        self.carried_on = None
+        # A restart's run goes on from the run its process stopped in: its block's count, and a
+        # staff member's scheduled stop (the PI, 2026-12-07; `_with_its_process`).
+        restarted = went_from if _with_its_process(went_from) else None
         # Nothing has varied in a block of this run yet, and no line is counted (engine build C3).
         self._varied = {}
         self._tallies = {}
@@ -8821,6 +9264,12 @@ class Session:
             for offered in (self._suggested, self._widening):
                 if offered is not None:
                     self._suggestions[offered.change] = offered
+            if restarted is not None:
+                # **Its block's count goes on** (the PI, 2026-12-07, asked in the UI: "40 trials
+                # done before the crash leaves 60 after"): the trials the stopped run played in the
+                # stage since it entered it, counted toward the stage again (`Scheduler.carry`).
+                # Through every restart before it, too (`_stage_carry`; the re-review, I3).
+                scheduler.carry(_stage_carry(restarted, going.stage))
         self._run_from = self._block_from = self._elapsed
         make_world = (self.world if self.world is not None
                       else self.run_world(run) if self.run_world is not None
@@ -8919,29 +9368,70 @@ class Session:
         self._scheduler = scheduler
         self._index = 0
         self.phase = "running"
+        carried_stop = None
+        if restarted is not None:
+            try:
+                carried_stop = _stop_left(restarted)
+            except (KeyError, TypeError, ValueError) as unread:
+                # A row it cannot read back holds nothing and refuses nothing (the rule for a
+                # record read back), and the feed says so: a person sets the stop again.
+                self._feed("schedule", None, self.wall_now(),
+                           f"a scheduled stop set before the restart could not be read back "
+                           f"({type(unread).__name__}: {unread}), so none is held; set it again")
+        if carried_stop is not None:
+            # **A staff member's scheduled stop survives the restart** (the PI, 2026-12-07, asked
+            # in the UI; `_stop_left`), held again as `_schedule` holds one -- its `schedule` row
+            # written again in this run, so a second restart finds it -- and asked by `_ends` from
+            # this run's first boundary: one that fell due while the process was down ends it there.
+            self.scheduled_stop = carried_stop
+            stop, target, set_by, said = carried_stop
+            self._control("schedule", set_by,
+                          f"scheduled stop {said}, set before the restart, held again", 0,
+                          stop=stop, target=target, said=said, replaced=None, carried=True)
         if going is not None:
             # Said on the changes feed, as the run starts, with what it comes back with.
             standing = [offered for offered in (self._suggested, self._widening)
                         if offered is not None]
             self._feed("resumed", None, self.wall_now(),
-                       f"this run goes on from run {went_from.run + 1}, which stopped with its "
-                       f"process: " + _went_said(task, going, standing=standing))
+                       "this run " + _went_from(went_from, self.spec.subject)[3:]
+                       + _went_said(task, going, standing=standing))
+        elif restarted is not None and run.start_block is None and self.spec.lane is None:
+            # **A rig's run whose task file changed while it was down starts afresh, saying why**
+            # (`carry_dropped`; the PI, 2026-12-07): a kiosk lane's is said by its kiosk.
+            dropped = carry_dropped(restarted, task, run.plan, Path(run.task).name,
+                                    starts="this run starts", at=None, down="wlx taskd",
+                                    stop="stop the run")
+            if dropped is not None:
+                self._feed("warning", None, self.wall_now(), dropped)
         #: Whether the allocation's own `RUN_END` code (4136) went out: only on an
         #: ending by design, and only when the allocation has one. wl-preproc's
         #: `RUN_END` marker (4, XC-205) goes out on every ending by design and is not
         #: what this records. The end row's `strobed`.
         ended_strobed = False
+        #: Whether its generator was closed from outside (`GeneratorExit`: the collector's, or a
+        #: closer's -- `close_run` says why first): only then is an end with no reason no defect.
+        closed_outside = False
         #: Why the run ended `completed` (`END_REASONS`), for its end row; `None` otherwise.
         end_reason = None
         # **The per-frame mark check** (P4d-2b spec §5.1), handed to `run_trial` as
         # its one per-frame hook. Bound once, here, so each frame is two calls and a
         # test on a small integer; `_stamp` runs only when a signal arrived.
         signal, stamp = self.link.mark_signal, self._stamp
+        also = self.each_frame_also
 
-        def each_frame(frame: int) -> None:
-            mark = signal()
-            if mark:
-                stamp(mark, frame)
+        if also is None:
+            def each_frame(frame: int) -> None:
+                mark = signal()
+                if mark:
+                    stamp(mark, frame)
+        else:
+            def each_frame(frame: int) -> None:
+                # **And the kiosk's** (`each_frame_also`; the kiosk plan's Call 3), after the
+                # mark's stamp, so a mark of the frame a trial ends on is stamped.
+                mark = signal()
+                if mark:
+                    stamp(mark, frame)
+                also(frame)
 
         try:
             # **Bound before the run's first emit** (the run-markers final review, item
@@ -9000,6 +9490,18 @@ class Session:
                            f"{scheduler.block.name} → {to}: {scheduler.because(reason)}")
 
             while True:
+                # **The boundary, given back to whoever drives the loop** (`Turn`; the kiosk
+                # plan's Call 2): `run`, which resumes it at once, or a kiosk, which resumes it
+                # when this lane's animal is at the screen. Nothing of the pass is done before it.
+                turn = yield index
+                if turn is Turn.END and self.stopped_because:
+                    # **Ended from outside, its ends strobed** (`close_run`): nothing of the pass is
+                    # done -- no drain, no apply, no trial -- and the run closes below as a run that
+                    # ends by design does.
+                    break
+                if turn is not Turn.RUN:
+                    raise TypeError(
+                        f"a session's trial loop is resumed with a Turn, and was sent {turn!r}")
                 # **What arrived during the trial, drained once, its withdrawals read first**
                 # (the console interface rework's whole-build review, C1): a change staged at the
                 # last boundary was on that boundary's frame, waiting, with its *withdraw*, and the
@@ -9118,7 +9620,7 @@ class Session:
                     # The block its type finished closes in the stream after its last
                     # `TRIAL_END`; the next trial opens the next (session-levels spec §4).
                     if levels.end_block():
-                        self.card.emit(BLOCK_END)
+                        self._end_word(BLOCK_END)
                     said_end(ending, scheduler.following.name)
                     # A suggestion standing lapses as its stage ends of itself (its time).
                     self._lapse()
@@ -9325,6 +9827,17 @@ class Session:
                 # stream and never leave a trial opened without its number. Once
                 # `TRIAL_START` is out, a card that fails between the emits, a Ctrl-C, a
                 # SIGTERM or a crash can still cut the escape short (XC-199).
+                if self.next_index is not None:
+                    # **A lane's trial takes its number from the kiosk's one counter** (the
+                    # design's §5.7; the kiosk plan's Task 4), here, as it starts, so the numbers
+                    # in the one recording are unique across every lane. One not above this lane's
+                    # last would number two trials alike, and raises, before anything is strobed.
+                    number = self.next_index()
+                    if number <= levels.trials:
+                        raise RuntimeError(
+                            f"the kiosk gave trial number {number}, not above this lane's last, "
+                            f"{levels.trials}: a trial number is one trial's in the recording")
+                    levels.trials = number - 1
                 position, opened = levels.start_trial()
                 if opened:
                     # The block's number in the stream, for its end-row entry (the engine C2b plan's
@@ -9334,14 +9847,29 @@ class Session:
                 # value that cannot be framed raises here, ahead of the stream, never
                 # leaving a block or a trial opened without its number.
                 block_words = (
-                    words_for_block(position.block_in_session, UNALLOCATED_TASK_CODE)
+                    words_for_block(
+                        position.block_in_session if self.wire_number is None
+                        else self.wire_number("block", position.block_in_session),
+                        UNALLOCATED_TASK_CODE)
                     if opened
                     else ()
                 )
                 escape = words_for(TRIAL_NUMBER, position.trial_number)
                 # XC-026 §8a item 1: the start, once its words are framed and before
                 # any of them is strobed; and the fluid before it, for its line.
-                record.trial_start(position, run=self.run_index, task=run.task)
+                if self.trial_gap is not None:
+                    # **A lane's break, before the trial that ends it** (the kiosk plan's Task 14;
+                    # the design §5.7): its gap row, here, at the boundary, once the trial has its
+                    # number and before its start row and its first strobe; a pass that runs no
+                    # trial writes none, and the kiosk owes it again.
+                    record.gap(self.trial_gap)
+                    self.trial_gap = None
+                record.trial_start(
+                    position, run=self.run_index, task=run.task,
+                    # A kiosk lane's start row says when, and on which lab day (the kiosk plan's
+                    # Task 19); a rig's is unchanged.
+                    started=None if self.trial_identity is None else (
+                        self.trial_identity["at"], self.trial_identity["lab_day"]))
                 commanded_before = self.welfare.commanded
                 # **A block opens with its first trial** (session-levels spec §4; plan
                 # ruling 1): `BLOCK_START` with its number in the session and its task's
@@ -9359,6 +9887,9 @@ class Session:
                 # 2026-12-08): the loop strobes the fixation point's place and the bounds of each
                 # completed hold on it through `self.rig`, as it strobes a task's marks, so
                 # wl-xpreproc can fit this session's gaze map from the stream (`eyecodes`).
+                # **Never for a kiosk lane** (the merge of 2026-12-12): its animal is head-free and
+                # answers by touch, and no eye tracker reads it, so a hold its task judged by gaze
+                # says nothing of an eye, and its code would be a fixation nobody made.
                 result = run_trial(
                     trial,
                     world,
@@ -9366,7 +9897,7 @@ class Session:
                     values=shown_values,
                     effects=self.rig,
                     each_frame=each_frame,
-                    fixation_codes=True,
+                    fixation_codes=self.spec.lane is None,
                 )
                 # **The trial has ended, at its boundary** (demo mode §3.9): a world that shows its
                 # screen to a page blanks it now, as the animal's screen is until the next trial's
@@ -9399,8 +9930,10 @@ class Session:
                     # The terminal `Marker`, which is `wl-preproc`'s and the
                     # framework's to emit -- a task declares an `Outcome` and never a
                     # marker. The *reason* was strobed by the task's own transition
-                    # immediately before this, which is how eighteen outcomes share
-                    # five markers without losing which one happened.
+                    # immediately before this, which is how a task's eighteen outcomes
+                    # share five markers without losing which one happened. A kiosk's two,
+                    # which the framework ends a trial with (`run.Interrupted`), strobe no
+                    # reason: the record alone says which (the kiosk plan's Call 4).
                     self.card.emit(self.allocation.outcomes[result.outcome])
                 # **The trial closes after its outcome marker** (XC-155): `TRIAL_END`, for
                 # every trial `run_trial` returned from -- one that reached no outcome (a
@@ -9537,6 +10070,16 @@ class Session:
                         if self.welfare.commanded > commanded_before
                         else None
                     ),
+                    # A lane's: who the trial was bound to (the kiosk plan's Task 10), and the
+                    # animal's own count of it, none for a trial ended `animal_changed`, which
+                    # counts for neither animal (the kiosk plan's Task 14; the design §5.3, §5.7).
+                    **({} if self.trial_identity is None else {
+                        "identity_source": self.trial_identity["identity_source"],
+                        "asserted_by": self.trial_identity["asserted_by"],
+                        "trial_in_animal": None if recorded == Outcome.ANIMAL_CHANGED.value
+                        else self.trial_identity["trial_in_animal"],
+                        # The lab day it started on (the kiosk plan's Task 15).
+                        "lab_day": self.trial_identity["lab_day"]}),
                 )
                 self.trial_stream.offer(record.last_line, session=self.spec.session_id,
                                         task=run.task, run=self.run_index,
@@ -9556,11 +10099,13 @@ class Session:
             # **A run that ends by design closes its open block first** (spec §4):
             # `BLOCK_END`, then wl-preproc's `RUN_END` marker (4; XC-205), then the
             # allocation's `RUN_END` code. This is the one place all three go out, and
-            # a fault or an interrupt never reaches it, so such a run sends none of
-            # them: wl-preproc ends its run and its block at their last event.
+            # a fault or an interrupt in a trial never reaches it, so such a run sends none
+            # of them: wl-preproc ends its run and its block at their last event. A kiosk
+            # lane parked at a boundary when its kiosk ends or its process stops does
+            # reach it (`Turn.END`; `close_run`).
             if levels.end_block():
-                self.card.emit(BLOCK_END)
-            self.card.emit(RUN_END_MARKER)
+                self._end_word(BLOCK_END)
+            self._end_word(RUN_END_MARKER)
             # **Only the kind that was fixed is released** (PI, 2026-09-20).
             # `welfare.head_released` would accept the call for any deployment, and
             # `self.card.emit` would then put a `HEAD_RELEASED` in the stream of a
@@ -9575,6 +10120,9 @@ class Session:
             if self.spec.deployment is Deployment.RIG_FIXED and not self.service:
                 self.head_released(self.wall_now())
             return tally.census()
+        except GeneratorExit:
+            closed_outside = True
+            raise
         except KeyboardInterrupt:
             # **Ctrl-C at the terminal is an operator's stop** (P4d-2a final review
             # I4), made at `wlx run`'s own terminal rather than from a console. It is
@@ -9629,6 +10177,21 @@ class Session:
                     self._lab_time()
             finally:
                 try:
+                    if not self.stopped_because:
+                        # **Never an end row without why it stopped** (the kiosk plan's Task 12
+                        # re-review 2, I4, and round 7). A run closed from outside with nobody
+                        # saying why -- its generator let go and closed by the collector, as a
+                        # process exiting does -- is refused one quietly, and its record reads as
+                        # a run stopped with its process (`_with_its_process`), which it was: its
+                        # closer has no one to tell. A run closed on purpose says why first
+                        # (`close_run`). **A run that ended by itself with no reason is a defect
+                        # in this loop**, refused loudly: no end row, and the error goes on.
+                        if not closed_outside:
+                            raise RuntimeError(
+                                f"run {self.run_index} ended with no reason for its stop, so no "
+                                f"end row was written: a defect in the trial loop, which sets one "
+                                f"on every ending")
+                        raise _NoReason
                     # The open block, ended with the run (a stop, a limit, a fault), if nothing
                     # above recorded how it ended.
                     scheduler.close(RUN)
@@ -9721,6 +10284,8 @@ class Session:
                             for report in scheduler.report
                         ],
                     )
+                except _NoReason:
+                    pass
                 finally:
                     try:
                         record.close()

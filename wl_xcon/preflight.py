@@ -29,6 +29,7 @@ from __future__ import annotations
 import dataclasses
 import math
 from collections.abc import Collection
+from datetime import date
 from pathlib import Path
 
 from wl_xcon import actor as actors
@@ -44,7 +45,7 @@ from wl_xcon.check import laid_out as check_laid_out
 from wl_xcon.cli import _load_bounds, _load_subject_settings, _load_task, _setup_words
 from wl_xcon.findings import Finding
 from wl_xcon.link import Preflight, PreflightItem
-from wl_xcon.task import Block, Condition, Distribution, Param, Task
+from wl_xcon.task import FIXATION_SETTLE, Block, Condition, Distribution, Param, Task
 from wl_xcon.variation import directions, expanded, extremes, in_force, own_ranges
 from wl_xcon.welfare import OUT_OF_CAGE, Absent, Simulated
 
@@ -61,6 +62,14 @@ PUMP_CALIBRATION = "pump calibration"
 EYE_TRACKER = "eye tracker"
 #: A demo's alone (demo mode §3.4): whether each input the task waits on has a number key.
 DEMO_INPUTS = "demo inputs"
+
+#: **When a pump's calibration record is odd enough for a person to look at it** (`unmeasured`): dated
+#: after today, or a volume per turn of the pump more than this factor off wl-juicer's nominal 50 µL
+#: (its design, at its `5deca59`). The turn is what is compared, not the dose: a pump set to give one
+#: to four turns a dose is an ordinary one. **The factor is a starting guess**, an engineering default
+#: no one has measured (XC-697). A record's age never asks: it warns (`warnlist.of_pump_calibration`).
+NOMINAL_UL_PER_TURN = 50.0
+ODD_TURN_FACTOR = 2.0
 
 #: **A layout the pre-flight could not judge** (`laid_out`): a check that raised, refused under a
 #: code of its own so the starting values item and the warnings record name no cause nobody found
@@ -253,7 +262,7 @@ def beyond(task: Task | None, given: dict, allocation, geometry, calibration, de
 
 
 def laid_out(task: Task | None, given: dict, plan: str | None, allocation, geometry, calibration,
-             deployment, frame_period: float | None = None) -> list:
+             deployment, frame_period: float | None = None, fixation_codes: bool = True) -> list:
     """**The layout at the run's values** (the console settings design's §4: "warnings come from
     the layout actually set"; `check.laid_out`): at its starting values (`starting`), for each
     block and condition it plays, the condition's values over them, and each setting a draw gives
@@ -268,7 +277,8 @@ def laid_out(task: Task | None, given: dict, plan: str | None, allocation, geome
     a warning judged over the blocks the run plays at its starting values, each staircase read
     there rather than over its settings' declared ranges. Returns the findings, as
     `beyond` does. Timings are counted in the session's frames (`frame_period`; XC-505's
-    warning). Between runs, never in a frame."""
+    warning), and `fixation_codes` says whether the run strobes its fixations (`check.laid_out`).
+    Between runs, never in a frame."""
     if task is None:
         return []
     try:
@@ -297,7 +307,8 @@ def laid_out(task: Task | None, given: dict, plan: str | None, allocation, geome
                 if key not in asked:
                     asked[key] = check_laid_out(task, values, allocation=allocation,
                                                 geometry=geometry, calibration=calibration,
-                                                deployment=deployment, frame_period=frame_period)
+                                                deployment=deployment, frame_period=frame_period,
+                                                fixation_codes=fixation_codes)
                 where = ("the plain run" if plan is None else
                          f"plan {plan!r}, block {block.name!r}, condition {condition.name!r}")
                 for finding in asked[key]:
@@ -425,7 +436,7 @@ def _impossible(task: Task, given: dict, plan: str | None) -> list:
 
 
 def values(task: Task | None, given: dict, refused=(), plan: str | None = None,
-           calibration=None) -> PreflightItem:
+           calibration=None, fixation_codes: bool = True) -> PreflightItem:
     """A run's starting values -- its task's own (`Param.start`), with what a console
     sent over them (P4d-2b spec §6.2; S8 §3.4) -- against the task's declarations, the union of
     its trial structures' (engine spec §3.5):
@@ -456,7 +467,9 @@ def values(task: Task | None, given: dict, refused=(), plan: str | None = None,
     (engine build C3's spec §11 and call 24: no run is refused for a number "nothing gives"): in
     the plain run, one the task draws; in a plan's, one the block's own draw or the task's gives
     there (`variation.in_force`) or the condition draws from its own range, its factorials
-    expanded, so the structure a factor's conditions play needs its numbers too."""
+    expanded, so the structure a factor's conditions play needs its numbers too. **A settle before
+    the fixation code given to a run that strobes none** (`task.FIXATION_SETTLE`, without
+    `fixation_codes`: a kiosk's lane) does nothing, and is said, never refused."""
     if task is None:
         return PreflightItem(
             STARTING_VALUES, FAIL, "the task did not load, so its values cannot be checked"
@@ -575,6 +588,9 @@ def values(task: Task | None, given: dict, refused=(), plan: str | None = None,
         f"; {DRAWN_GIVEN} ({', '.join(repr(name) for name in overdrawn)}): the run draws "
         f"{'it' if len(overdrawn) == 1 else 'each'} every trial, so the value given does nothing; "
         f"set a value live, or change the draw, to hold one")
+    if not fixation_codes and FIXATION_SETTLE in given and FIXATION_SETTLE in declared:
+        unused += (f"; {FIXATION_SETTLE!r} was given and does nothing here: no eye tracker reads an "
+                   f"animal at a kiosk, so no fixation code is sent for it to time")
     if wrong:
         return PreflightItem(STARTING_VALUES, FAIL, "; ".join(wrong) + unused)
     if outside:
@@ -693,8 +709,37 @@ def out_of_cage(session) -> PreflightItem:
     )
 
 
-def unmeasured(pump: object, demo: bool = False) -> list[PreflightItem]:
-    """The two items spec §6.2 names as **unknown until measured**. Each says what it
+def _microliters(ul: float) -> str:
+    """A volume in µL in words, to the hundredth: 50, 46.5, 5000."""
+    return f"{ul:.2f}".rstrip("0").rstrip(".") + " µL"
+
+
+def _odd_calibration(calibration, today: date, resumed: bool) -> list[tuple[str, str]]:
+    """What is odd in a pump's calibration record as it is read on `today`, each as its pre-flight
+    item's name and what is odd in plain words: dated after `today`, but for a lane `resumed`, or a
+    volume per turn of the pump more than `ODD_TURN_FACTOR` times off `NOMINAL_UL_PER_TURN`.
+
+    **Each has a name of its own, the record's date and its volume per turn in it** (`unmeasured`)."""
+    turn = calibration.ul_per_revolution
+    record = f"{PUMP_CALIBRATION} of {calibration.measured_on} at {_microliters(turn)} a turn"
+    odd = []
+    if date.fromisoformat(calibration.measured_on) > today and not resumed:
+        odd.append((f"{record}: dated after today",
+                    f"it is dated after today ({today.isoformat()}), so its date or this computer's "
+                    f"clock is wrong"))
+    off = (f"more than {ODD_TURN_FACTOR:g} times" if turn > NOMINAL_UL_PER_TURN * ODD_TURN_FACTOR else
+           f"less than 1/{ODD_TURN_FACTOR:g} of" if turn < NOMINAL_UL_PER_TURN / ODD_TURN_FACTOR
+           else None)
+    if off is not None:
+        odd.append((f"{record}: odd volume",
+                    f"one turn of the pump gives {_microliters(turn)}, {off} the "
+                    f"{_microliters(NOMINAL_UL_PER_TURN)} that wl-juicer's pump nominally gives"))
+    return odd
+
+
+def unmeasured(pump: object, demo: bool = False, calibration=None,
+               today: date | None = None, resumed: bool = False) -> list[PreflightItem]:
+    """The items spec §6.2 names as **unknown until measured**. Each says what it
     waits for, so the next reader can find it rather than believe it (CLAUDE.md).
 
     **The pump calibration is acknowledgeable only while the pump is one no valve is
@@ -704,29 +749,55 @@ def unmeasured(pump: object, demo: bool = False) -> list[PreflightItem]:
     a real driver exists, and until it is, the code refuses rather than trusting that
     someone remembers.
 
+    **Revisited for the first real driver, the kiosk's USB bridge** (the kiosk plan's Task 21, its
+    code waiting for the PI's welfare approval): a driver's item **passes with `calibration`, the
+    measured record the session converts its doses with** (`kiosk.DoseCalibration`, the kiosk's own
+    snapshot), and says it, claiming nothing of how it was measured, which the record does not say;
+    without one it fails as before, and nobody can acknowledge it. A kiosk with no record opens no
+    lane at all (`Kiosk.calibrate`). **An odd record is an unknown instead** (`_odd_calibration`,
+    read on `today`, the service's calendar day; the coordinator's ruling, 2026-12-12): asked, never
+    refused and never passed unsaid, since one file a person wrote sets every dose's volume in the
+    water record. **Each thing odd is an item of its own, under a name of its own**, since an unknown
+    is acknowledged by name (`gate`): an approval that names the pump calibration, an earlier record,
+    or another oddity of this one covers none of them, so a person is asked about each. **Its age
+    never asks**: past its days the kiosk page warns (`warnlist.of_pump_calibration`) and the item
+    passes, as the display calibration's age only warns, since a lane kept shut could cost an animal
+    its water. **Nor does its date, of a lane `resumed`** after a restart: its session judged it as
+    it opened, so a date after today then says this computer's clock may be wrong, and the page warns
+    of that.
+
     **In a demo** (`demo`; demo mode §3.7) the eye tracker's item says the session's gaze is
     the mouse on its demo page, still an unknown to acknowledge: nothing reports a tracker's
     health, and whoever starts the run reads, and acknowledges, that the eye is a hand."""
     if isinstance(pump, (Simulated, Absent)):
-        pump_item = PreflightItem(
+        pump_items = [PreflightItem(
             PUMP_CALIBRATION,
             UNKNOWN,
             "no pump calibration has been measured (V10), so no milliliter is known to "
             "be what the valve gives; this rig's pump is the simulator. Acknowledgeable "
-            "only because no real pump driver exists yet -- when one is written, S9a §10 "
-            "says this rule must be revisited before it ships",
-        )
+            "only because no water is behind it: a real pump's driver passes on its measured "
+            "calibration and on nothing else (S9a §10)",
+        )]
+    elif calibration is not None:
+        dose = (f"a dose is {_microliters(calibration.ml_per_dose * 1000)}, measured on "
+                f"{calibration.measured_on} by {calibration.measured_by} with {calibration.fluid} "
+                f"and tube batch {calibration.tube_batch}")
+        pump_items = [PreflightItem(name, UNKNOWN, _link.cut(
+            f"the pump's calibration record needs a person to check it before any animal is paid by "
+            f"it: {odd}. It says {dose}", _link.NOTE_LIMIT))
+            for name, odd in _odd_calibration(calibration, today, resumed)
+        ] or [PreflightItem(PUMP_CALIBRATION, PASS, dose)]
     else:
-        pump_item = PreflightItem(
+        pump_items = [PreflightItem(
             PUMP_CALIBRATION,
             FAIL,
             f"this rig's pump is a {type(pump).__name__}, a real pump driver, and no pump "
             f"calibration has been measured (V10): S9a §10 lets the calibration be an "
             f"acknowledged unknown only while no real driver exists, so it blocks until "
             f"a calibration is measured and this rule is revisited",
-        )
+        )]
     return [
-        pump_item,
+        *pump_items,
         PreflightItem(
             EYE_TRACKER,
             UNKNOWN,
@@ -741,16 +812,22 @@ def unmeasured(pump: object, demo: bool = False) -> list[PreflightItem]:
     ]
 
 
-def demo_inputs(task: Task | None) -> PreflightItem:
+def demo_inputs(task: Task | None, animals: "tuple[str, ...]" = ()) -> PreflightItem:
     """**A demo's keys** (demo mode §3.4): **fail** for a task one of whose trial structures waits
     on more inputs than a demo has number keys (`pointer.KEYS`), naming those past them
     (`pointer.TooManyInputs`), since it cannot be played by hand; otherwise **pass**, naming each
     input's key. Every structure is asked, since a run's plan may play any, and each trial numbers
     its own (`pointer.worlds`). Each sentence is cut to `link.NOTE_LIMIT`, since a task names its
-    devices. A demo's pre-flight only (`service.Service._preflight`)."""
+    devices. A demo's pre-flight only (`service.Service._preflight`).
+
+    **A demo kiosk's** (`animals`, key k the k-th; the kiosk plan's Task 13, its review): the number
+    keys say who is at the screen and the mouse button is the finger, so it **passes** saying so,
+    and **fails** a task that waits on any input, which would have no key of its own."""
     if task is None:
         return PreflightItem(
             DEMO_INPUTS, FAIL, "the task did not load, so its inputs cannot be given keys")
+    if animals:
+        return _kiosk_inputs(task, tuple(animals))
     several = len(task.structures) > 1
     keyed = []
     for name, structure in task.structures.items():
@@ -766,6 +843,127 @@ def demo_inputs(task: Task | None) -> PreflightItem:
             DEMO_INPUTS, PASS, "the task waits on no input but the gaze, so no key is needed")
     return PreflightItem(DEMO_INPUTS, PASS, _link.cut(
         "each input the task waits on has a number key: " + "; ".join(keyed), _link.NOTE_LIMIT))
+
+
+def _kiosk_inputs(task: Task, animals: "tuple[str, ...]") -> PreflightItem:
+    """`demo_inputs` for a demo kiosk (its docstring)."""
+    waiting: list[str] = []
+    for structure in task.structures.values():
+        try:
+            found = pointer.inputs(structure)
+        except pointer.TooManyInputs:
+            return PreflightItem(DEMO_INPUTS, FAIL, (
+                "a demo kiosk's number keys say who is at the screen, and this task waits on more "
+                "inputs than a demo has keys; play it in a demo without --kiosk"))
+        waiting += [item.label for item in found if item.label not in waiting]
+    if waiting:
+        return PreflightItem(DEMO_INPUTS, FAIL, _link.cut(
+            "a demo kiosk's number keys say who is at the screen, so no key is left for the "
+            f"inputs this task waits on ({', '.join(waiting)}); play it in a demo without --kiosk",
+            _link.NOTE_LIMIT))
+    keys = ", ".join(f"{number} {animal}" for number, animal in enumerate(animals, start=1))
+    return PreflightItem(DEMO_INPUTS, PASS, _link.cut(
+        f"a demo kiosk: the number keys say who is at the screen ({keys}), and the mouse button "
+        "down on the screen is the finger", _link.NOTE_LIMIT))
+
+
+#: The warning `finger` gives: a dot a finger rests on is not drawn wider than the finger.
+DOT_UNDER_FINGER = "dot-under-finger"
+#: The warning `finger_judged` gives in its place when the check itself could not finish.
+FINGER_NOT_JUDGED = "finger-not-judged"
+
+
+def finger(task: Task | None, values: dict, distance_cm: float,
+           finger_mm: "float | None") -> list:
+    """**A dot a finger rests on, not drawn wider than the finger** (the kiosk plan's Task 13b; the
+    PI, 2026-12-07: "the size of the fixation dot should be larger than the finger, so the animal
+    can see it disappear"): one warning, `DOT_UNDER_FINGER`, for each stimulus a window a touch hold
+    waits on (`task.HoldTouch`) shows, drawn as a `Disc` or a `Square`, whose width on the panel at
+    its own place (`touch.width_mm`, forward through `D · tan`; never a mean pixels-per-degree) at
+    `values` is not more than `finger_mm` -- or, given `None` (no width sent), the placeholder
+    `touch.FINGER_MM`, which the sentence names as unmeasured. **A warning, never a refusal** (the
+    PI's warnings over refusals, 2026-10-11), accepted in every kind. Another look is not judged.
+    A setting `values` gives as a span, `(least, most)` (a draw's two ends, as
+    `taskd.Session._layouts` judges them), is judged at each end; **a setting declared as a whole
+    position** -- its choices points, or its start one (`review.declares_position`,
+    `task.is_point`) -- is a place, `(x, y)`, never a span, whatever its value's shape (the Task
+    13b re-review's R1: `at=P("pos")` was split into two ends and raised). A kiosk lane's pre-flight
+    (`service.Service._preflight`), at the run's starting values, and each change of a value in
+    the run (`taskd.Session.layout_also`, the Task 13b review's M2)."""
+    from wl_xcon.findings import SESSION_KINDS
+    from wl_xcon.review import declares_position
+    from wl_xcon.task import (Disc, HoldTouch, P, Show, Square, Update, Window, _value,
+                              actions_of, is_point, position_of, size_at)
+    from wl_xcon.touch import FINGER_MM, width_mm
+
+    if task is None:
+        return []
+    placeholder = finger_mm is None
+    finger_mm = FINGER_MM if finger_mm is None else finger_mm
+    # A span by the setting's declared kind, never by its value's shape: a whole position's
+    # value is two numbers too.
+    places_by = {param.name for param in task.params
+                 if declares_position(param.choices) or is_point(param.start)}
+    spans = {name: value for name, value in values.items() if name not in places_by
+             and isinstance(value, tuple) and len(value) == 2
+             and all(isinstance(end, (int, float)) for end in value)}
+    ends = [values] if not spans else [
+        {**values, **{name: span[k] for name, span in spans.items()}} for k in (0, 1)]
+    found: list = []
+    for values, structure in ((at, one) for at in ends for one in task.structures.values()):
+        windows = {window.name: window for window in structure.windows
+                   if isinstance(window, Window) and isinstance(window.on, str)}
+        held = {windows[edge.guard.window].on for state in structure.states for edge in state.go
+                if isinstance(edge.guard, HoldTouch) and edge.guard.window in windows}
+        places: dict = {}
+        looks: list = []
+        for _, action in actions_of(structure):
+            if isinstance(action, Show) and action.stimulus.name in held:
+                places.setdefault(action.stimulus.name, action.stimulus.at)
+                looks.append((action.stimulus.name, action.stimulus.looks))
+            elif (isinstance(action, Update) and action.stimulus in held
+                  and "looks" in action.changes()):
+                looks.append((action.stimulus, action.looks))
+        for name, look in looks:
+            if isinstance(look, P):
+                look = _value(look, values)
+            if not isinstance(look, (Disc, Square)) or name not in places:
+                continue
+            x_deg, y_deg = position_of(places[name], values)
+            size = size_at(_value(look.size, values), (x_deg, y_deg))
+            wide = width_mm(x_deg, y_deg, size, distance_cm)
+            if wide > finger_mm:
+                continue
+            warning = Finding(DOT_UNDER_FINGER, _link.cut(
+                f"the dot {name!r} is {wide:.1f} mm across on the panel at ({x_deg:g}°, "
+                f"{y_deg:g}°), {size:g}° wide, which is not wider than a finger "
+                f"({finger_mm:g} mm, the kiosk's finger_mm"
+                f"{', none given: the placeholder, not measured' if placeholder else ''}"
+                f"); a finger resting on it can hide "
+                f"it, so the animal may not see it dim at go. Draw it larger, or set finger_mm "
+                f"to the lab's measured finger width", _link.NOTE_LIMIT),
+                blocking=False, accepted_in=SESSION_KINDS)
+            if warning not in found:
+                found.append(warning)
+    return found
+
+
+def finger_judged(task: Task | None, values: dict, distance_cm: float,
+                  finger_mm: "float | None") -> list:
+    """**`finger`, never raising** (the Task 13b re-review's R1): its warnings, or, where it could
+    not finish, one warning in their place, `FINGER_NOT_JUDGED`, saying so and why. What the kiosk
+    lane's pre-flight and `taskd.Session.layout_also` call: the check only warns, so its own fault
+    must neither refuse a change of a value (an exception in `taskd.Session._layouts` does) nor
+    leave a run's start silent about the dot. A warning, accepted in every kind."""
+    from wl_xcon.findings import SESSION_KINDS
+
+    try:
+        return finger(task, values, distance_cm, finger_mm)
+    except Exception as error:  # noqa: BLE001 -- any fault becomes the warning below
+        return [Finding(FINGER_NOT_JUDGED, _link.cut(
+            f"the held dot could not be judged against a finger ({type(error).__name__}: "
+            f"{error}); check by eye that it is drawn wider than a finger, so the animal can see "
+            f"it dim at go", _link.NOTE_LIMIT), blocking=False, accepted_in=SESSION_KINDS)]
 
 
 def gate(preflight: Preflight, acknowledged: Collection[str]) -> str | None:

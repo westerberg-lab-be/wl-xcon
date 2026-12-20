@@ -6531,3 +6531,295 @@ def test_a_groups_rest_line_names_its_shares_and_sums_them_as_the_draw_reads_the
     assert unescape(web._rest(over).split(">", 1)[1].rsplit("<", 1)[0]) == web._rest_said(110)
     assert web._rest([ParamRow("catch_hold", "s", 0.0, 5.0, 1.5, False)]) == ""
     assert web._rest([]) == ""
+
+
+# --- the kiosk's page (the kiosk plan's Task 18) ---------------------------------------------------
+
+
+def _kiosk_frame(tmp_path, *, busy: bool = False, **over):
+    """A real kiosk service's published frame (the kiosk plan's Task 18), ab01 at the kiosk; when
+    `busy`, its identity taking staff word with enrollment on, ab01's lane running and a proposal
+    for cd02 waiting, so every control the page has is drawn."""
+    import _cage
+    from test_kiosk_open import _block, _kiosk_open, _service
+    from test_service import _step
+
+    cage = _cage.Cage(tmp_path, [_cage.Animal("ab01", accuracy=1.0, rt_s=0.3),
+                                 _cage.Animal("cd02", accuracy=1.0, rt_s=0.3)],
+                      [_cage.arrive(5.0, "ab01")],
+                      staff=[_cage.enrolling(1.0)] if busy else ())
+    service = _service(cage)
+    if busy:
+        service.identity = cage.asserted
+    _step(service, _kiosk_open(kiosk=_block(**over)))
+    if busy:
+        _step(service, link.EditAssignment(animal="cd02", fields={"values": {"fix_hold": 0.4}},
+                                           by=_cage.STAFF))
+    for second in (5.0, 6.0) if busy else (5.0,):
+        cage.clock.advance(max(0.0, second - cage.clock()))
+        sent = _step(service)
+    return sent
+
+
+def test_the_page_a_frame_is_shown_on_is_the_kiosks_while_one_is_open(tmp_path):
+    """`/` serves the console, the kiosk's open form on a service that can open one with none open,
+    and the kiosk's page while one is open; a frame from a run is the console's."""
+    sent = _kiosk_frame(tmp_path)
+    assert web.page_kind(sent) == "kiosk"
+    assert web.page_kind(idle()) == "console"
+    assert web.page_kind(replace(idle(), kiosk_host=True)) == "kiosk-open"
+    assert web.page_kind(frame()) == "console"
+    parts = web.kiosk_fragments(sent, view())
+    assert set(parts) == set(web.KIOSK_FRAGMENT_IDS)
+    assert set(web.kiosk_fragments(replace(idle(), kiosk_host=True), view())) == set(
+        web.KIOSK_OPEN_FRAGMENT_IDS)
+
+
+def test_a_kiosk_held_after_a_restart_is_bordered_as_a_fault(tmp_path):
+    """**The Task 18 review, M6**: a kiosk held after a restart has stopped trials no less than a
+    fault's pause: the page's state says faulted, which draws its red border; a running one does
+    not."""
+    sent = _kiosk_frame(tmp_path)
+    assert 'data-faulted="0"' in web._kiosk_state(sent)
+    held = replace(sent, kiosk_frame=replace(sent.kiosk_frame, held="its record could not be read"))
+    assert 'data-faulted="1"' in web._kiosk_state(held)
+    # And from the first paint (the Task 18 re-review's minor 4).
+    def body(frame):
+        page = web.kiosk_page(web.kiosk_fragments(frame, view()), frame, view(), nonce="n",
+                              stale_after_s=5.0)
+        return page.split("<body", 1)[1].split(">", 1)[0]
+
+    assert 'class="kiosk faulted"' in body(held) and 'class="kiosk"' in body(sent)
+
+
+def test_a_refusal_on_the_kiosk_page_names_its_command_in_words():
+    """**The Task 18 re-review's minor 2**: "refused · assignment edit", never its code name."""
+    refused = link.Refused(name="edit_assignment", by=None, why="cd02's assignment is not changed: why")
+    said = web._kiosk_said(replace(idle(), refusals=(refused,)), ("cd02",))
+    assert "refused · assignment edit" in said and "edit_assignment" not in said
+
+
+def test_a_sentence_from_the_service_is_written_as_prose_for_staff():
+    """**The Task 18 review, I4**: a real dash for an ASCII one, no exception's class name, a capital
+    first -- but an animal's ID, small by rule, kept as it is."""
+    assert web._prose("the pump faulted -- OSError: [Errno 5] gone") == "The pump faulted — [Errno 5] gone"
+    assert web._prose("refused (IdentityAbsent: no stream)") == "Refused (no stream)"
+    assert web._prose("note: Box Op said so") == "Note: Box Op said so"
+    assert web._prose("ab01's lane stopped", ("ab01",)) == "ab01's lane stopped"
+    assert web._prose("run wlx taskd --display, then--go") == "Run wlx taskd --display, then—go"
+    assert web._prose("refused: Refused: a stage") == "Refused: a stage"
+    assert web._prose("zmq.error.ZMQError: gone") == "Gone"
+    assert web._prose("touch_task.py passes its checks") == "touch_task.py passes its checks"
+    assert web._prose("ab01's lane stopped") == "Ab01's lane stopped"
+    assert web._duration(2) == "2 s" and web._duration(428) == "7 min 08 s"
+    assert web._duration(3780) == "1 h 03 min"
+
+
+def test_every_exception_class_wl_xcon_defines_is_one_a_sentence_for_staff_never_names():
+    """**The Task 18 re-review, R2**: `web._prose` strips a class name it knows by name, since `wlx
+    serve` does not import every module that raises one; every class wl-xcon defines is known."""
+    import importlib
+    import pkgutil
+
+    import wl_xcon
+
+    for found in pkgutil.iter_modules(wl_xcon.__path__):
+        try:
+            importlib.import_module(f"wl_xcon.{found.name}")
+        except Exception:  # noqa: BLE001 -- a module needing hardware or a missing extra
+            continue
+
+    def every(cls):
+        for sub in cls.__subclasses__():
+            yield sub
+            yield from every(sub)
+
+    defined = {cls.__name__ for cls in every(BaseException) if cls.__module__.startswith("wl_xcon")}
+    assert len(defined) > 30
+    assert defined - web._EXCEPTION_NAMES == set()
+    for name in sorted(defined):
+        assert web._prose(f"it stopped ({name}: the reason)") == "It stopped (the reason)", name
+
+
+def test_a_camera_frame_is_shown_as_a_png_of_its_own_size():
+    """The camera's frame, an 8-bit binary PGM, is made a PNG of its width and height whose rows
+    are its bytes; a PNG or a JPEG is shown as it is; anything else, or a PGM shorter than its
+    header says, is no image."""
+    import base64
+    import struct
+    import zlib
+
+    from wl_xcon.identity import SYNTHETIC_FRAME
+
+    def decoded(shown: str) -> tuple[tuple[int, int], bytes]:
+        assert shown.startswith("data:image/png;base64,")
+        png = base64.b64decode(shown.split(",", 1)[1])
+        assert png[:8] == b"\x89PNG\r\n\x1a\n"
+        length = struct.unpack(">I", png[33:37])[0]
+        return struct.unpack(">II", png[16:24]), zlib.decompress(png[41:41 + length])
+
+    size, rows = decoded(web.image_source(SYNTHETIC_FRAME))
+    assert size == (16, 16) and rows == (b"\x00" + bytes([128]) * 16) * 16
+    pgm = b"P5\n# a comment\n3 2\n255\n" + bytes([0, 50, 100, 150, 200, 250])
+    assert decoded(web.image_source(pgm)) == ((3, 2), b"\x00\x00\x32\x64\x00\x96\xc8\xfa")
+    assert web.image_source(b"\xff\xd8\xff\xe0jpeg").startswith("data:image/jpeg;base64,")
+    assert web.image_source(b"GIF89a") is None
+    assert web.image_source(b"P5\n4 4\n255\n" + b"\x00" * 15) is None
+    assert web.image_source(None) is None
+
+
+def test_the_kiosk_page_declares_utf8_first_and_is_served_dark(tmp_path):
+    """Safari (the PI's browser): `<meta charset="utf-8">` is the head's first element; the page is
+    served dark and the kept theme is applied before paint, by the head's script."""
+    sent = _kiosk_frame(tmp_path)
+    body = web.kiosk_page(web.kiosk_fragments(sent, view()), sent, view(), nonce="n0nce",
+                          stale_after_s=30.0)
+    assert re.search(r"<head>\s*<meta charset=\"utf-8\">", body)
+    assert '<html lang="en" data-theme="dark">' in body
+    head = body.split("</head>")[0]
+    assert head.index('<meta charset="utf-8">') < head.index(web.THEME_HEAD) < head.index("<style>")
+    assert web.THEME_SWITCH in body
+
+
+def test_the_kiosk_pages_dark_surfaces_are_the_labs_exactly():
+    """The lab's dark surfaces (BRAND.md §2): #030711 ground and panels, #0B111D raised, #0F1725
+    selected, #131F32 hairlines, teal #12A5A1; none of the console's old dark blues, no retired
+    navy, no opacity or tint over the navy; and the console's own OS-following dark block is not
+    in the kiosk page's CSS, which follows its switch."""
+    css = web.LAB_DARK_CSS + web._KIOSK_CSS
+    for hex_ in ("#030711", "#0B111D", "#0F1725", "#131F32", "#12A5A1"):
+        assert hex_ in web.LAB_DARK_CSS, hex_
+    assert "--bg: #030711; --surface: #030711; --surface-2: #0B111D" in web.LAB_DARK_CSS
+    assert "--raised: #0B111D; --selected: #0F1725; --card: #030711;" in web.LAB_DARK_CSS
+    # Every color token the console's light scheme sets is set again here: one left out keeps its
+    # paper value in the dark, as `--card` did when main added it (the settings boxes stood on
+    # #F2F0E9 under paper text).
+    light = web._CSS.partition(":root {")[2].partition("}")[0]
+    dark = web.LAB_DARK_CSS.partition('html[data-theme="dark"] {')[2].partition("}")[0]
+    colored = {name for name, value in re.findall(r"(--[\w-]+):\s*([^;]+);", light)
+               if re.search(r"#[0-9a-fA-F]{3,8}\b|rgb", value)}
+    assert colored - set(re.findall(r"(--[\w-]+):", dark)) == set()
+    for gone in ("#112037", "#152743", "#050C19", "#0D1B33", "navy", "rgba(", "opacity: 0"):
+        assert gone.lower() not in css.lower(), gone
+    assert "prefers-color-scheme" not in web._CSS_LIGHT
+    assert re.search(r"\.topbar\.paused \{\s*background: #B3261E;", web._KIOSK_CSS)
+    assert re.search(r"\.topbar \.resume b \{[^}]*font-size: 24px", web._KIOSK_CSS)
+
+
+def test_a_pump_retry_wait_above_15_minutes_is_warned_in_the_kiosks_settings(tmp_path):
+    """The PI, 2026-12-10, "Warn above 15 min": the kiosk's settings say so beside a wait above
+    900 s, and not beside 900 s itself."""
+    sent = _kiosk_frame(tmp_path / "long", pump_retry_s=960.0)
+    assert "above 15 min" in web.kiosk_fragments(sent, view())["k-now"]
+    sent = _kiosk_frame(tmp_path / "short", pump_retry_s=900.0)
+    assert "above 15 min" not in web.kiosk_fragments(sent, view())["k-now"]
+
+
+def test_a_page_off_the_box_greys_every_kiosk_control(tmp_path):
+    """Off the box's own page (`View.can_write` false), every button and field the kiosk page draws
+    is disabled but the theme switch and the close button, which send nothing."""
+    sent = _kiosk_frame(tmp_path, busy=True)
+    body = "".join(web.kiosk_fragments(sent, view()).values())
+    for drawn in ('data-act="pause"', 'data-act="stop"', 'data-k="enroll"', 'data-k="assert"',
+                  'data-k="approve"', 'data-k="edit"', "data-ack=", 'data-k="reward"'):
+        assert drawn in body, drawn
+    body = "".join(web.kiosk_fragments(sent, replace(view(), can_write=False)).values())
+    controls = re.findall(r"<(?:button|input|select)\b[^>]*>", body)
+    live = [c for c in controls if not re.search(r"\sdisabled[\s>]", c)
+            and 'id="mode"' not in c and 'id="close"' not in c and 'class="tabradio"' not in c]
+    assert live == []
+
+
+# --- what the kiosk sweep found unpinned (run 49119030463) ------------------------------------------
+
+
+def test_each_lanes_state_is_a_pill_in_its_row_in_the_aside_and_at_the_kiosk(tmp_path):
+    """**`web._pill`**: ab01, at the kiosk with its lane running, is a `running` pill in the ok tone
+    in its row of the animals' table, in the aside's lanes and beside who is at the kiosk; cd02,
+    enrolled and not yet seen, a neutral `no lane` pill."""
+    parts = web.kiosk_fragments(_kiosk_frame(tmp_path, busy=True), view())
+    running = '<span class="pill ok">running</span>'
+    no_lane = '<span class="pill neutral">no lane</span>'
+    for part in ("k-animals", "k-aside"):
+        assert running in parts[part] and no_lane in parts[part], part
+    assert running in parts["k-now"]
+
+
+def test_the_camera_image_is_shown_or_said_to_be_absent(tmp_path):
+    """**`web._image_box`**: with no frame from the camera yet, the camera's panel and the aside each
+    say so and show no image; given one, each shows it as a PNG of its own, labelled with who is at
+    the kiosk."""
+    from wl_xcon.identity import SYNTHETIC_FRAME
+
+    sent = _kiosk_frame(tmp_path, busy=True)
+    k = sent.kiosk_frame
+    assert k.at_kiosk.animal == "ab01" and k.at_kiosk.image is None
+    parts = web.kiosk_fragments(sent, view())
+    for part in ("k-now", "k-aside"):
+        assert 'role="img" aria-label="no camera image"' in parts[part], part
+        assert "data-camera" not in parts[part], part
+    shown = replace(sent, kiosk_frame=replace(k, at_kiosk=replace(k.at_kiosk, image=SYNTHETIC_FRAME)))
+    parts = web.kiosk_fragments(shown, view())
+    source = web.image_source(SYNTHETIC_FRAME)
+    assert (f'<div class="cam"><img src="{source}" alt="ab01 confirmed · camera image" '
+            f'data-camera=""></div>') in parts["k-now"]
+    assert (f'<div class="cam small"><img src="{source}" alt="ab01 · camera image" '
+            f'data-camera=""></div>') in parts["k-aside"]
+    assert "no camera image" not in parts["k-now"] + parts["k-aside"]
+
+
+@pytest.mark.parametrize("said, shown", [
+    ("its record could not be read", "Its record could not be read."),
+    ("its record could not be read.", "Its record could not be read."),
+    ("was its record read?", "Was its record read?"),
+])
+def test_a_kiosk_banners_sentence_ends_with_one_mark(tmp_path, said, shown):
+    """**`web._sentence`**: a sentence from the service is ended with a full stop where it has no
+    mark of its own, and never given a second."""
+    sent = _kiosk_frame(tmp_path)
+    held = replace(sent, kiosk_frame=replace(sent.kiosk_frame, held=said))
+    banners = web.kiosk_fragments(held, view())["k-banners"]
+    assert f'<span class="prose">{shown}</span>' in banners
+
+
+def _open_page(shown) -> str:
+    return web.kiosk_page(web.kiosk_fragments(shown, view()), shown, view(), nonce="n",
+                          stale_after_s=5.0)
+
+
+def test_the_kiosk_open_form_has_a_box_for_each_setting_at_its_start():
+    """**`web._open_form` and `web._setting_box`**: with no kiosk open on a kiosk host, the page is the
+    open form, its animals enrolled but the test monkey, one box for each kiosk setting in
+    `SETTING_FORMS`' order, each holding the setting's start in the unit its box shows (a box in MiB
+    holds bytes; a placeholder left blank)."""
+    from wl_xcon.kiosk import SETTING_FORMS, Settings
+
+    page = _open_page(replace(idle(), kiosk_host=True,
+                              animals=("ab01", service.TEST_MONKEY, "cd02")))
+    assert '<section class="panel glass openform" id="k-open"' in page
+    assert re.findall(r'class="box kbox" data-setting="(\w+)"', page) == list(SETTING_FORMS)
+    shown = {name: re.search(rf'data-open="{name}"[^>]*\svalue="([^"]*)"', page).group(1)
+             for name in SETTING_FORMS}
+    start = Settings()
+    assert shown == {"threshold": f"{start.threshold:g}", "grace_s": f"{start.grace_s:g}",
+                     "manual_doses": f"{start.manual_doses:g}", "finger_mm": "",
+                     "pump_retry_s": f"{start.pump_retry_s:g}", "frames": f"{start.frames:g}",
+                     "frame_bytes": f"{start.frame_bytes / 2**20:g}"}
+    assert 'id="ko-enrolled"' in page and 'value="ab01 cd02"' in page
+    assert f'<span class="lbl">{SETTING_FORMS["pump_retry_s"].label}</span>' in page
+
+
+def test_the_kiosk_open_asks_every_warning_but_the_chaired_sessions_head_free_one():
+    """**`web._open_warnings`**: the open form asks each warning the idle frame lists, by its code,
+    but the head-free one, which a cage-side session is never asked; with that one alone, it says
+    there is nothing to accept."""
+    head_free = WarningRow(HEAD_FREE, "the head is free", SESSION_KINDS, None, None)
+    other = WarningRow("default calibration", "the sRGB standard's", SESSION_KINDS, None, None)
+    both = replace(idle(), kiosk_host=True, warnings=(head_free, other))
+    asked = web.kiosk_fragments(both, view())["k-openwarn"]
+    assert asked.startswith('<div class="pf kopen">') and "default calibration" in asked
+    assert HEAD_FREE not in asked
+    assert f'<div id="k-openwarn" class="frag">{asked}</div>' in _open_page(both)
+    alone = replace(idle(), kiosk_host=True, warnings=(head_free,))
+    assert (web.kiosk_fragments(alone, view())["k-openwarn"]
+            == '<span class="nm">no warnings to accept</span>')

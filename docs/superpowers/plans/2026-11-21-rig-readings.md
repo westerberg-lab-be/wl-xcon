@@ -33,8 +33,8 @@ From the controller, for every task:
 - Never `git stash`; set work aside with a WIP commit. Never push. **Never run `tools/mutate.py` or `tools/mutation_gate.py` locally**: CI's gate sweeps the changed modules on push, and the hand sweep runs before the merge ask.
 - Commit only behind a passing full suite in the same chain, run from the worktree (`cd` into it; never `-I`: the venv may import main's `wl_xcon`):
   ```bash
-  cd /Users/jakewesterberg/GitHub/wl-xcon/.claude/worktrees/rig-readings && set -o pipefail && \
-  PY=/Users/jakewesterberg/GitHub/wl-xcon/.claude/worktrees/engine-a2/.superpowers/venv/bin/python && \
+  cd ~/GitHub/wl-xcon/.claude/worktrees/rig-readings && set -o pipefail && \
+  PY=~/GitHub/wl-xcon/.claude/worktrees/engine-a2/.superpowers/venv/bin/python && \
   WLX_REQUIRE_PREPROC=1 WLX_REQUIRE_BROWSER=1 WLX_REQUIRE_XTASKS=1 PYTHONDONTWRITEBYTECODE=1 \
     $PY -m pytest -q -p no:cacheprovider -n auto 2>&1 | tee .superpowers/sdd/2026-11-21-rig-readings/suite-T<N>.log && \
   python3 tools/welfare_diff.py 89f7b94 HEAD | tee .superpowers/sdd/2026-11-21-rig-readings/welfare-T<N>.log | grep -q "nothing to read" && \

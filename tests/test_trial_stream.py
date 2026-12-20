@@ -62,7 +62,8 @@ LOOPBACK = "tcp://127.0.0.1:0"
 #: The seven keys of the plan's Call 2, and nothing else.
 ENVELOPE_KEYS = {"schema", "publisher", "seq", "session", "task", "run", "demo"}
 #: The host clock's reading in these sessions, so a record's `clock.jsonl` is the same in every
-#: run and the whole folder can be compared byte for byte.
+#: run and the whole folder can be compared byte for byte; its `CLOCK_MONOTONIC` too, which
+#: `words.jsonl` holds beside each word since the kiosk plan's Task 2 (`codelog.Timed`'s `mono`).
 HOST = 1_700_000_000.0
 TRIALS = 30
 
@@ -97,6 +98,7 @@ def _session(root: Path, *, stream=None, seed: int = 5) -> Session:
     if stream is not None:
         session.trial_stream = stream
     session.wall_clock = lambda: 1_700_000_000.0 + session.now()
+    session._words._mono_clock = lambda: HOST
     session.left_cage(at=session.wall_now())
     session.head_fixed(at=session.wall_now())
     return session
@@ -362,7 +364,8 @@ def _statement_lists(node: ast.AST):
 
 def test_the_offer_is_at_the_boundary_and_nowhere_else():
     """Global Constraints, "no trial waits on the stream": `.offer(` on a `trial_stream` is
-    called once in the package, in `Session.run`, as the statement right after the one that
+    called once in the package, in `Session.trials`, the trial loop (`Session.run` drives it, and a
+    kiosk its lanes', since the kiosk plan's Task 4), as the statement right after the one that
     assigns `record.trial(...)`'s return -- after the line is written and flushed, never in a
     frame. And `trialstream` is imported by no module of the frame loop."""
     found = []
@@ -374,13 +377,13 @@ def test_the_offer_is_at_the_boundary_and_nowhere_else():
 
     taskd = _parsed(PACKAGE / "taskd.py")
     (session,) = [n for n in taskd.body if isinstance(n, ast.ClassDef) and n.name == "Session"]
-    (run,) = [n for n in session.body if isinstance(n, ast.FunctionDef) and n.name == "run"]
+    (run,) = [n for n in session.body if isinstance(n, ast.FunctionDef) and n.name == "trials"]
     placed = []
     for block in _statement_lists(run):
         for at, statement in enumerate(block):
             if isinstance(statement, ast.Expr) and _is_offer(statement.value):
                 placed.append((block, at))
-    assert len(placed) == 1, "the offer is in Session.run"
+    assert len(placed) == 1, "the offer is in Session.trials"
     block, at = placed[0]
     before = block[at - 1]
     assert at > 0 and isinstance(before, ast.Assign), ast.dump(before)

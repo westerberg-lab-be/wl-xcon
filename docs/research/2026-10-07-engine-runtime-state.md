@@ -2,7 +2,7 @@
 
 > **What this is.** A survey of what the repository decided, built and left open, written on 2026-10-07 by a research subagent for the engine design (display engine and task runtime, brainstormed as one design at the PI's request). Kept as written; its section 6 or 7 is its own inference, not a decision. Check a claim against the code before relying on it.
 
-Research only; no repository file edited, no test suite run. Worktree `/Users/jakewesterberg/GitHub/wl-xcon/.claude/worktrees/b2b-remote-signin`, branch `demo-mode`, read 2026-10-07. Paths below are relative to it. One 10-line python snippet was run (scheduler requeue behavior, section 5 item 1); nothing else was executed.
+Research only; no repository file edited, no test suite run. Worktree `~/GitHub/wl-xcon/.claude/worktrees/b2b-remote-signin`, branch `demo-mode`, read 2026-10-07. Paths below are relative to it. One 10-line python snippet was run (scheduler requeue behavior, section 5 item 1); nothing else was executed.
 
 Shorthand: S1 = `docs/superpowers/specs/2026-08-31-S1-task-model-design.md`; S1a, S8, S2, S3 likewise; SL = `2026-10-01-session-levels-and-strip-design.md`; XC155 = `2026-09-30-xc155-trial-markers-design.md`; P4d2b = `2026-09-26-P4d2b-browser-console-design.md`; DM = `2026-10-06-demo-mode-design.md`; SCI = `docs/superpowers/reviews/2026-10-06-demo-mode-science-review.md`.
 

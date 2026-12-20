@@ -14,8 +14,8 @@
       "kind": "module",
       "path": "wl_xcon/welfare.py",
       "doc": "`wl_xcon/welfare.py`",
-      "sha256": "83dbb91785d63c05deef8678d580c0d217d3d495069b67852ee57fc57447fe88",
-      "approved": "the PI, 2026-11-20, asked in the UI: 'Approve the sentence' (lab time: welfare.steady_seconds' docstring says the anchored clock is also read once per code the card sends, in a trial's frames too; comment only)"
+      "sha256": "10c4b3c2bfbf1001f694299bace21ed5fc5221e16124021e0e7785661a91c4f3",
+      "approved": "the PI, 2026-11-20, asked in the UI: 'Approve the sentence' (lab time: welfare.steady_seconds' docstring says the anchored clock is also read once per code the card sends, in a trial's frames too; comment only); the PI, 2026-12-06, asked in the UI: kiosk welfare review items 8, 10 and 12 as written and item 6 as he changed it (the kiosk plan's Task 11: Welfare.deliver refuses a reward in doses; Welfare.deliver_doses, dose_ml, lab_day, Attribution, attribute, DayFigures and Ledger added); and the PI, 2026-12-06, asked in the UI: a manual press capped by the seen animal's per-trial reward limit, or the smallest lane's when none is seen; and welfare.py changed with the PI's approval, asked in the UI on 2026-12-11 ('Don't count it'): a dose the pump raised on is not received water; it is listed apart as pump_raised and never in received."
     },
     {
       "name": "marks.py",
@@ -32,6 +32,14 @@
       "doc": "`wl_xcon/stranded.py`",
       "sha256": "d13faf3d221c262619e1b7fb1325d569ceaf6ecc28fe18adbcfb78ed2b091778",
       "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271"
+    },
+    {
+      "name": "dosing.py",
+      "kind": "module",
+      "path": "wl_xcon/dosing.py",
+      "doc": "`wl_xcon/dosing.py`",
+      "sha256": "dfccf4140a1dc1e87b325d86d48929ab5bd6c54143ec2af41e2bab198ed9e677",
+      "approved": "the PI, 2026-12-13, asked in the UI: 'Yes, add dosing.py (Recommended)' (wl_xcon/dosing.py joins the welfare review list, whole); and the PI, 2026-12-13, asked in the UI: 'Approve 1-5 (Recommended)': 1) every kiosk dose written to its own record and synced before the pump is told (dosing.py); 2) an uncertain dose counts toward every limit, never as received (WEL-31); 3) a record that cannot be saved gives no dose, plus a wl.works alert after the merge; 4) an unreadable past-dose record restarts the kiosk held (no lane, no manual press, pump off) until End, a later readable restart resumes; 5) a dose the log names only in a damaged row counted by rule 2; and the PI, 2026-12-13, asked in the UI on a disk full or failing: 'Also alert wl.works' (no record, no water, kept as built; a stopped kiosk alerts wl.works, XC-744, built after the merge with the daily-minimum warning job)"
     },
     {
       "name": "preflight.out_of_cage",
@@ -57,8 +65,8 @@
       "path": "wl_xcon/service.py",
       "qualname": "Service._open",
       "doc": "`Service._open`",
-      "sha256": "98c35cd2251d3712d1c3c5347fd7cd5f8cfabd30e31e0b706cce4b8d13529077",
-      "approved": "the PI, 2026-12-03, asked in the UI: 'Approve design and items' (the sync box client's welfare items 1-5, docs/superpowers/specs/2026-12-03-sync-box-client-design.md §7; items 1-4 are Service._open's: the box asked for a real session's number only after every refusal and the departure's decision and before the departure is marked; no number, the open refused with nothing written; a departure refused after the number, refused as before and the box told to close it; a typed number refused, the far departure's question bound to animal, deployment and setup); and the PI, 2026-12-03, asked in the UI: 'Approve the fix' (XC-592: the open's informational sync_box.jsonl row that cannot be written is a warning, as at a close or a resume, never a fault); the built code reviewed by the PI, 2026-12-06, asked in the UI: 'Approve and merge'; and the PI, 2026-12-09, asked in the UI: 'Approve both' (XC-639: the demo check names the test monkey by the module's constant, `TEST_MONKEY`, now `testmonk`, in place of the literal `\"REFERENCE\"`, and its refusal reads 'a demo is for the test monkey, testmonk, alone'; refusal and behavior unchanged)"
+      "sha256": "1fcd47af22fd43c3fb9435c6cf4b5bf88434ca265432e79d88f5679bbb0102c4",
+      "approved": "the PI, 2026-12-03, asked in the UI: 'Approve design and items' (the sync box client's welfare items 1-5, docs/superpowers/specs/2026-12-03-sync-box-client-design.md §7; items 1-4 are Service._open's: the box asked for a real session's number only after every refusal and the departure's decision and before the departure is marked; no number, the open refused with nothing written; a departure refused after the number, refused as before and the box told to close it; a typed number refused, the far departure's question bound to animal, deployment and setup); and the PI, 2026-12-03, asked in the UI: 'Approve the fix' (XC-592: the open's informational sync_box.jsonl row that cannot be written is a warning, as at a close or a resume, never a fault); the built code reviewed by the PI, 2026-12-06, asked in the UI: 'Approve and merge'; and the PI, 2026-12-09, asked in the UI: 'Approve both' (XC-639: the demo check names the test monkey by the module's constant, `TEST_MONKEY`, now `testmonk`, in place of the literal `\"REFERENCE\"`, and its refusal reads 'a demo is for the test monkey, testmonk, alone'; refusal and behavior unchanged); and the PI, 2026-12-06, asked in the UI: kiosk welfare review items 1 and 7 approved as written (docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md §5.9, item 1: a kiosk session takes one number from the sync box at its open and the box is told at its end, 'one open session' and 'none while one is stranded' holding for the kiosk as a whole; built in the kiosk plan's Task 7); the order fixed after review (card and pump built before the box is asked), within item 1; and the PI, 2026-12-07, asked in the UI: 'Approve' (XC-643: the kiosk's manual-press size, Settings.manual_doses, a console setting, a whole number from 1, still capped by each animal's ceiling); and the PI, 2026-12-07, asked in the UI: 'Approve (Recommended)' (Task 13b: the kiosk's finger width, Settings.finger_mm, passed to a real kiosk; it feeds only the dot-under-finger warning); and Welfare-listed Service._open changed with the PI's approval, asked in the UI on 2026-12-10 ('Approve'): it passes the console's pump retry wait to the kiosk's Settings; no limit, dose or check changes."
     },
     {
       "name": "service.Service._end",
@@ -66,8 +74,8 @@
       "path": "wl_xcon/service.py",
       "qualname": "Service._end",
       "doc": "`Service._end`",
-      "sha256": "916c10c09e3e6ce939d73459e99f1bdebe8d2c106c408aa0f4e0c6b9d10e434f",
-      "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271"
+      "sha256": "17ab7d255c380284930d5a95b3b8e68151796ecc524349e0377d74230e0fa465",
+      "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271; and the PI, 2026-12-06, asked in the UI: kiosk welfare review items 1 and 7 approved as written (docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md §5.9, item 1: a kiosk session takes one number from the sync box at its open and the box is told at its end, 'one open session' and 'none while one is stranded' holding for the kiosk as a whole; built in the kiosk plan's Task 7)"
     },
     {
       "name": "service.Service._unended",
@@ -115,6 +123,24 @@
       "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271"
     },
     {
+      "name": "service.Service._route",
+      "kind": "function",
+      "path": "wl_xcon/service.py",
+      "qualname": "Service._route",
+      "doc": "`Service._route`",
+      "sha256": "89625bb2b11b32c6ca943331d8ed734002e7a1bfc2c73cff2b7c39fe6134da48",
+      "approved": "the PI, 2026-12-19, asked in the UI: 'Approve' (the kiosk real-pump guard, its welfare item as put to him: `Service._route` and `Service._restart_kiosk` (wl_xcon/service.py): a kiosk does not run on its real pump until wl-touchtrain's protocol 2 is built in. A kiosk session opened on a computer with the USB bridge (the real juice pump) is refused before anything is sent to the bridge, its pump built, the sync box asked or a folder written; the page says why (XC-746). A kiosk session found still open when such a computer restarts comes back held: no trials, no doses, the pump's dose line never switched on, until it is ended. The simulated kiosk and the demo are not affected. It lifts when protocol 2 is built in, together with the witness-pacing change to `bridge.Port.ready` and `bridge.Pump.calibrated` (XC-746); that commit deletes the two checks.); and the PI, 2026-12-19, asked in the UI whether Service._route and Service._restart_kiosk, where 590d9d75 put the guard, join the welfare list: 'Yes, list both'"
+    },
+    {
+      "name": "service.Service._restart_kiosk",
+      "kind": "function",
+      "path": "wl_xcon/service.py",
+      "qualname": "Service._restart_kiosk",
+      "doc": "`Service._restart_kiosk`",
+      "sha256": "b88de32d76d4b796db1a4a3a1c05c461c9e268cd649028d029da2b823f503c89",
+      "approved": "the PI, 2026-12-19, asked in the UI: 'Approve' (the kiosk real-pump guard, its welfare item as put to him: `Service._route` and `Service._restart_kiosk` (wl_xcon/service.py): a kiosk does not run on its real pump until wl-touchtrain's protocol 2 is built in. A kiosk session opened on a computer with the USB bridge (the real juice pump) is refused before anything is sent to the bridge, its pump built, the sync box asked or a folder written; the page says why (XC-746). A kiosk session found still open when such a computer restarts comes back held: no trials, no doses, the pump's dose line never switched on, until it is ended. The simulated kiosk and the demo are not affected. It lifts when protocol 2 is built in, together with the witness-pacing change to `bridge.Port.ready` and `bridge.Pump.calibrated` (XC-746); that commit deletes the two checks.); and the PI, 2026-12-19, asked in the UI whether Service._route and Service._restart_kiosk, where 590d9d75 put the guard, join the welfare list: 'Yes, list both'"
+    },
+    {
       "name": "cli._load_bounds",
       "kind": "function",
       "path": "wl_xcon/cli.py",
@@ -157,8 +183,8 @@
       "path": "wl_xcon/taskd.py",
       "qualname": "Session._ends",
       "doc": "`Session._ends`",
-      "sha256": "e51fe3cbb3b31b3569105940992978eef5fa10974d9fbb761b1d2f3f25f8d2ef",
-      "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271"
+      "sha256": "2deb7646b6fe95cdf95789ae4e14b4b830bcd44a4d98028d33401d1a9d606f25",
+      "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271; and the PI, 2026-12-06, asked in the UI: kiosk welfare review item 5 approved as written (docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md §5.9, item 5: each animal's own stops by clock, trial count or fluid, per lane, with no duration bound cage-side; a trial ended animal_changed never counts toward a lane's trial-count stop and one ended left does, the controller's ruling from the PI's 'counts for neither'; built in the kiosk plan's Task 9)"
     },
     {
       "name": "taskd.Session._hold",
@@ -175,8 +201,8 @@
       "path": "wl_xcon/taskd.py",
       "qualname": "Session._manual_reward",
       "doc": "`Session._manual_reward`",
-      "sha256": "6095cecd0cf01cd2a90942d42a1e231dda91da641d9534bbb42a437d10c745b9",
-      "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271"
+      "sha256": "5b4b8c64d5085b010dd7abd291e5ca300bab964d7f122b4a55905190c1e85c05",
+      "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271; and the PI, 2026-12-06, asked in the UI: kiosk welfare review item 6, changed by the PI: charged to the animal seen at the spout, or unattributed (docs/superpowers/specs/2026-12-06-kiosk-several-animals-design.md §5.9, item 6: a kiosk's manual reward names no animal, so a kiosk lane's session gives none of its own, refused in every phase with nothing given; a rig's unchanged; built in the kiosk plan's Task 9)"
     },
     {
       "name": "taskd.OUTSIDE_A_RUN",
@@ -206,6 +232,15 @@
       "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271"
     },
     {
+      "name": "taskd._stop_left",
+      "kind": "function",
+      "path": "wl_xcon/taskd.py",
+      "qualname": "_stop_left",
+      "doc": "`taskd._stop_left`",
+      "sha256": "cf9f56022f4ede1faf1b93978015c1b6f9c0c837ecc109390b453c30aab44e14",
+      "approved": "the PI, 2026-12-07, asked in the UI: 'Add it' (the kiosk plan's Task 12: the remaining amount of a staff-set stop carried across a restart joins the welfare list, beside _schedule and _ends)"
+    },
+    {
       "name": "taskd.Session._command: the held pass-through",
       "kind": "first_statement",
       "path": "wl_xcon/taskd.py",
@@ -232,6 +267,87 @@
       "doc": "`link._setting`",
       "sha256": "cc83cae583cfc1ae1a0ef2e9eead2b20ed65c4ed9d5f6587d37d9d3138d6331c",
       "approved": "the PI's welfare approvals to 2026-11-07, as merged at 47c5271"
+    },
+    {
+      "name": "kiosk.bind",
+      "kind": "function",
+      "path": "wl_xcon/kiosk.py",
+      "qualname": "bind",
+      "doc": "`kiosk.bind`",
+      "sha256": "82a8c1babe3e78102c6df59f1fb4a045b6c791aaf91163259bd255f5bf879553",
+      "approved": "the PI, 2026-12-06, asked in the UI: kiosk welfare review item 11, kiosk.bind and kiosk.Kiosk.charge join the welfare list"
+    },
+    {
+      "name": "kiosk.Kiosk.charge",
+      "kind": "function",
+      "path": "wl_xcon/kiosk.py",
+      "qualname": "Kiosk.charge",
+      "doc": "`kiosk.Kiosk.charge`",
+      "sha256": "f933098f2337e4aea15f1a8f3600e6e17dadcf3129ad5822b8ff8cac2bb4fba0",
+      "approved": "the PI, 2026-12-06, asked in the UI: kiosk welfare review item 11, kiosk.bind and kiosk.Kiosk.charge join the welfare list; and items 8, 10 and 12 as written (the kiosk plan's Task 11: the charge refuses with no calibration record, then gives the lane's doses through Welfare.deliver_doses at the calibrated volume, as the next dose in the kiosk's ledger, a staff assertion holding then bound as its drinker)"
+    },
+    {
+      "name": "bridge.Pump.calibrated",
+      "kind": "function",
+      "path": "wl_xcon/bridge.py",
+      "qualname": "Pump.calibrated",
+      "doc": "`Pump.calibrated`",
+      "sha256": "76e581b18194d9fd844a22e8aa23c99bfc399163c76cff1b28c3e2d1fd706e0c",
+      "approved": "the PI, 2026-12-13, asked in the UI: 'Approve' (the kiosk's dose code, put to him as eight plain points, at 7f320ae8; this item unchanged since, tools/welfare_diff.py 7f320ae8 3cbac978 reading SAME); it had joined the welfare list on the PI's decision of 2026-12-06, asked in the UI (kiosk welfare review item 9)"
+    },
+    {
+      "name": "bridge.Pump.deliver",
+      "kind": "function",
+      "path": "wl_xcon/bridge.py",
+      "qualname": "Pump.deliver",
+      "doc": "`bridge.Pump.deliver`",
+      "sha256": "5955f5c3591b232da976f1799d172e0712d34c17c5d939415cecaf4739488918",
+      "approved": "the PI, 2026-12-13, asked in the UI: 'Approve' (the kiosk's dose code, put to him as eight plain points, at 7f320ae8; this item unchanged since, tools/welfare_diff.py 7f320ae8 3cbac978 reading SAME); it had joined the welfare list on the PI's decision of 2026-12-06, asked in the UI (kiosk welfare review item 9)"
+    },
+    {
+      "name": "bridge.Port.dose",
+      "kind": "function",
+      "path": "wl_xcon/bridge.py",
+      "qualname": "Port.dose",
+      "doc": "`Port.dose`",
+      "sha256": "7021228eedcfc9e16164a71750ff672b3713e958cbd540bfc89bf3fdff4f705e",
+      "approved": "the PI, 2026-12-13, asked in the UI: 'Approve' (the kiosk's dose code, put to him as eight plain points, at 7f320ae8; this item unchanged since, tools/welfare_diff.py 7f320ae8 3cbac978 reading SAME); it had joined the welfare list on the PI's decision of 2026-12-06, asked in the UI (kiosk welfare review item 9)"
+    },
+    {
+      "name": "bridge.Port._send",
+      "kind": "function",
+      "path": "wl_xcon/bridge.py",
+      "qualname": "Port._send",
+      "doc": "`Port._send`",
+      "sha256": "d1f1caf06d262de2c14b0b4647cee6d393ee349451af78f37d896abb59f8c786",
+      "approved": "the PI, 2026-12-13, asked in the UI: 'Approve' (the kiosk's dose code, put to him as eight plain points, at 7f320ae8; this item unchanged since, tools/welfare_diff.py 7f320ae8 3cbac978 reading SAME); it had joined the welfare list on the PI's decision of 2026-12-06, asked in the UI (kiosk welfare review item 9)"
+    },
+    {
+      "name": "bridge.Port._answered",
+      "kind": "function",
+      "path": "wl_xcon/bridge.py",
+      "qualname": "Port._answered",
+      "doc": "`Port._answered`",
+      "sha256": "2cee4ea6f589809e4becb34e855cb0fede5a66522fe87c7e5ec5e561f676cc80",
+      "approved": "the PI, 2026-12-13, asked in the UI: 'Approve' (the kiosk's dose code, put to him as eight plain points, at 7f320ae8; this item unchanged since, tools/welfare_diff.py 7f320ae8 3cbac978 reading SAME); it had joined the welfare list on the PI's decision of 2026-12-06, asked in the UI (kiosk welfare review item 9)"
+    },
+    {
+      "name": "bridge.Port._expire",
+      "kind": "function",
+      "path": "wl_xcon/bridge.py",
+      "qualname": "Port._expire",
+      "doc": "`Port._expire`",
+      "sha256": "1587e6bb51e3978ad6ab756ea0ae53d2294f5f4f1c76da977e10dd4c60be4576",
+      "approved": "the PI, 2026-12-13, asked in the UI: 'Approve' (the kiosk's dose code, put to him as eight plain points, at 7f320ae8; this item unchanged since, tools/welfare_diff.py 7f320ae8 3cbac978 reading SAME); it had joined the welfare list on the PI's decision of 2026-12-06, asked in the UI (kiosk welfare review item 9)"
+    },
+    {
+      "name": "bridge.Port.settle",
+      "kind": "function",
+      "path": "wl_xcon/bridge.py",
+      "qualname": "Port.settle",
+      "doc": "`Port.settle`",
+      "sha256": "f173ca8b766cf6170fb0e36b0b638beed32e1885d2132bff540be7c92ba9fdfd",
+      "approved": "the PI, 2026-12-13, asked in the UI: 'Approve' (the kiosk's dose code, put to him as eight plain points, at 7f320ae8; this item unchanged since, tools/welfare_diff.py 7f320ae8 3cbac978 reading SAME); it had joined the welfare list on the PI's decision of 2026-12-06, asked in the UI (kiosk welfare review item 9)"
     }
   ]
 }

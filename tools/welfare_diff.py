@@ -24,6 +24,9 @@ It exits 1, saying why on each line, when:
 - an item's entry changed and its `approved` is BASE's word for word, or does not name the PI and a
   date (`YYYY-MM-DD`): a form, not a proof, since only a person can check an approval against the
   PI's words;
+- an item's `approved` says its approval is still to come (the word `pending`, changed or not):
+  code put on the list before the PI has approved it is not to merge, and neither this nor the
+  suite (`tests/test_welfare_manifest.py`) lets it pass (XC-703);
 - an item was removed (the list is the PI's; the controller reads his approval of it);
 - the check itself changed (its diff is read before the merge).
 It exits 0 otherwise, and 2 when a revision or a manifest cannot be read.
@@ -63,6 +66,8 @@ CHECK = ("tests/test_welfare_manifest.py", "tools/welfare_diff.py")
 #: An `approved` names the PI and a date.
 _PI = re.compile(r"\bthe PI\b")
 _DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
+#: An `approved` that says the PI's approval is still to come.
+_PENDING = re.compile(r"\bpending\b", re.IGNORECASE)
 #: Statements whose bodies bind in the scope that holds them.
 _BLOCKS = tuple(
     getattr(ast, name)
@@ -82,6 +87,13 @@ def sha(text: str) -> str:
 def names_approval(approved: object) -> bool:
     """Whether an `approved` names the PI and a date: its form, which is all a program can check."""
     return isinstance(approved, str) and bool(_PI.search(approved)) and bool(_DATE.search(approved))
+
+
+def awaits_approval(approved: object) -> bool:
+    """Whether an `approved` says the PI's approval is still to come (the word `pending`, in any
+    case): an item listed before he approved its code, on a branch that must not merge (XC-703). An
+    approval is written without the word, so the check needs no list of phrasings."""
+    return isinstance(approved, str) and bool(_PENDING.search(approved))
 
 
 def _dotted(node: ast.expr) -> str | None:
@@ -269,6 +281,8 @@ def compare(base: str, head: str) -> tuple[list[str], bool]:
         state = "NEW" if was is None else "SAME" if was == now else "DIFFERS"
         notes: list[str] = []
         problems: list[str] = []
+        if awaits_approval(item.get("approved")):
+            problems.append("its `approved` says the PI's approval is pending")
         if now is None:
             problems.append(f"cannot be found at {head}")
         elif now != held:

@@ -28,6 +28,7 @@ from wl_xcon.task import (
     Guard,
     Hide,
     Hold,
+    HoldTouch,
     Mark,
     On,
     Onscreen,
@@ -38,7 +39,9 @@ from wl_xcon.task import (
     Show,
     Stimulus,
     Tolerances,
+    Touching,
     Trial,
+    Untouched,
     Update,
     expand_windows,
     placements,
@@ -51,6 +54,24 @@ class Fault(Exception):
     process stalls past `display.STALL_S`, its region is gone, or a layout is too large for its
     slot -- and caught by the trial loop (`_Loop.frame`), so for `run_trial` it is no exception: the
     trial returns, ended `FAULT`, on the frame it was raised. Its sentence says what failed."""
+
+
+class Interrupted(Exception):
+    """**The trial ends as `outcome`, on the frame this is raised** (the kiosk plan's Call 3): raised
+    by the per-frame hook (`run_trial`'s `each_frame`) and caught by the trial loop (`_Loop.frame`)
+    as `Fault` is, so for `run_trial` it is no exception -- the trial returns, ended `outcome`, with
+    nothing drawn on that frame and no guard judged, so no reward of that frame is commanded. A
+    kiosk ends a trial so when another animal is confirmed at the screen (`ANIMAL_CHANGED`) or the
+    animal walks away (`LEFT`).
+
+    **Built once, before any trial, and raised again in each trial it ends** (the plan's Global
+    Constraints: the mid-trial ending raises a prebuilt exception), so ending a trial makes no
+    object of its own; the loop lets go of the traceback each raise leaves on it, which would
+    otherwise grow by its frames with every trial it ended."""
+
+    def __init__(self, outcome: Outcome) -> None:
+        super().__init__(outcome)
+        self.outcome = outcome
 
 
 class World(Protocol):
@@ -515,6 +536,52 @@ def _emit(actions: "list[Action]", effects: "Effects",
             placed += 1
 
 
+class _PaidOnly:
+    """What `payments` gives the loop as its world and its effects: each reward, by name, as paid."""
+
+    def __init__(self) -> None:
+        self.paid: list[str] = []
+
+    def began(self, state: str, frame: int) -> None:
+        pass
+
+    def mark(self, code: int) -> None:
+        pass
+
+    def reward(self, ref: str) -> None:
+        self.paid.append(ref)
+
+
+def payments(trial: Trial) -> "tuple[tuple[str, ...], dict[str, tuple]]":
+    """**Every reward a trial of `trial` can pay, and where**: the rewards paid as it starts, and
+    for each state, each of its edges as `(the rewards paid as it is taken, where it goes)`, a
+    state's name or an `Outcome`. An edge's are its own and those of the state it enters.
+
+    **Read off the loop itself** (`_Loop`), which takes each edge of `trial` in turn (`_take`), so
+    what is counted here is what a trial pays, by one rule: the loop pays through `_emit` alone, as
+    a trial starts, as an edge is taken and as a state is entered, and nothing is paid as a state is
+    left, by a grace running out, or as a trial ends or hangs. The trial taken through it is
+    `trial` with its rewards and its edges alone, every edge a plain wait, so one edge is taken at a
+    time whatever the settings' values. Between trials only: it builds a trial."""
+    plain = replace(trial, windows=[], params=[], tolerances=Tolerances(), states=[
+        replace(state, enter=[do for do in state.enter if isinstance(do, Reward)],
+                go=[replace(edge, guard=After(1.0),
+                            do=[do for do in edge.do if isinstance(do, Reward)])
+                    for edge in state.go])
+        for state in trial.states])
+    paying = _PaidOnly()
+    loop = _Loop(plain, paying, 1.0, None, paying, None)
+    start, taken = tuple(paying.paid), {}
+    for state in plain.states:
+        edges = []
+        for edge in state.go:
+            paying.paid.clear()
+            ended = loop._take(edge, 1)
+            edges.append((tuple(paying.paid), loop.ended_as if ended else loop.current.name))
+        taken[state.name] = tuple(edges)
+    return start, taken
+
+
 #: **The longest trial** (engine spec §6.8), in seconds: a trial that reaches it without an
 #: outcome ends there as a hang (`Result.outcome` `None`), which `taskd` records as `hang` and
 #: counts as a missed acquisition (`task.HANG_COUNTS_AS`; the PI, 2026-10-11, XC-287). Five
@@ -558,12 +625,14 @@ def run_trial(
     frame it names. `taskd.Session` passes its mark check, which strobes an
     operator's mark in the frame it arrives. **Hot path**: whatever is passed must
     not block, log or allocate when there is nothing to do; this loop does not check.
+    **It may end the trial** by raising `Interrupted`, on that frame, before it is drawn.
 
     **`fixation_codes` strobes the eye-calibration codes** through `effects` (`eyecodes`; the
     eye-calibration codes design, 2026-12-08): the fixation point's `TARGET_POSITION` as it is put
     up or moved, `FIXATION_ACQUIRED` once a hold on its window has settled, and `FIXATION_END` as
-    that hold completes. **`taskd` always asks for them**, so every task a session runs strobes them
-    with no line of its own; a census, which strobes nothing, does not.
+    that hold completes. **`taskd` asks for them in every session of one animal**, so every task it
+    runs strobes them with no line of its own; never in a kiosk lane, whose animal no eye tracker
+    reads, and a census, which strobes nothing, does not.
     """
     if max_frames is None:
         max_frames = longest_trial_frames(frame_period)
@@ -694,6 +763,20 @@ class _Loop:
         #: grace leaves it set. On that frame an eye already inside a window has entered it
         #: (EYE-30). The start state's is set too, as `was_inside` starting all `False` makes it.
         self.fresh = True
+        #: **A touch hold and its break, derived as gaze's are** (the PI, 2026-12-07; `HoldTouch`,
+        #: `Untouched`): each window one of them names, the loop's question for it built once
+        #: (`Touching`, asked of the world every frame as `in_window` is for gaze), whether a
+        #: finger was down inside it on the frame before and is now, and the frame its hold began.
+        touched = tuple(dict.fromkeys(
+            edge.guard.window
+            for state in trial.states
+            for edge in state.go
+            if isinstance(edge.guard, (HoldTouch, Untouched))))
+        self.touch_names = touched
+        self.touch_asks = tuple(Touching(name) for name in touched)
+        self.was_touching: dict[str, bool] = dict.fromkeys(touched, False)
+        self.touching_now: dict[str, bool] = dict.fromkeys(touched, False)
+        self.touch_since: "dict[str, int | None]" = dict.fromkeys(touched)
 
         #: When each `since` guard fired, per state entry. Reset on every transition,
         #: because a clock started in one state saying something about a later one is
@@ -755,7 +838,15 @@ class _Loop:
     def frame(self, frame: int) -> bool:
         """Run frame `frame`; `True` when the trial ended on it, how in `ended_as`."""
         if self.each_frame is not None:
-            self.each_frame(frame)
+            # **The hook may end the trial here** (`Interrupted`; the kiosk plan's Call 3), before
+            # the frame is drawn or any guard judged, as a display's `Fault` below does. A `try`
+            # costs a frame nothing until it raises.
+            try:
+                self.each_frame(frame)
+            except Interrupted as interrupted:
+                interrupted.__traceback__ = None
+                self.ended_as = interrupted.outcome
+                return True
         world = self.world
         visible = self.visible
         # **A display that failed ends the trial here, as `FAULT`** (build E's plan, Call 5): no
@@ -810,12 +901,20 @@ class _Loop:
             if allowed is not None and self.interrupted_for > allowed:
                 self.ended_as = ends_as
                 return True
-            # Frozen: hold clocks do not advance and no edges are derived.
+            # Frozen: hold clocks do not advance and no edges are derived, a touch hold's too.
             index = 0
             while index < len(names):
                 since = holding[names[index]]
                 if since is not None:
                     holding[names[index]] = since + 1
+                index += 1
+            touch_since = self.touch_since
+            touch_names = self.touch_names
+            index = 0
+            while index < len(touch_names):
+                since = touch_since[touch_names[index]]
+                if since is not None:
+                    touch_since[touch_names[index]] = since + 1
                 index += 1
             return False
 
@@ -849,6 +948,25 @@ class _Loop:
                 holding[name] = None
             elif holding[name] is None:
                 holding[name] = frame
+
+        # **A finger down inside each window a touch hold or its break names**, once per frame,
+        # as gaze's membership above: a hold counts frames since the finger was first down inside
+        # in this state, and a lift or a slide out restarts it (`HoldTouch`, `Untouched`).
+        touch_names = self.touch_names
+        touch_asks = self.touch_asks
+        touching_now = self.touching_now
+        touch_since = self.touch_since
+        current_name = self.current.name
+        index = 0
+        while index < len(touch_names):
+            name = touch_names[index]
+            down = world.happened(touch_asks[index], current_name, frame)
+            index += 1
+            touching_now[name] = down
+            if not down:
+                touch_since[name] = None
+            elif touch_since[name] is None:
+                touch_since[name] = frame
 
         # Arm any `since` clocks this frame, before the guards that read them, so a
         # zero-length interval fires on the frame the photodiode reports rather than
@@ -920,6 +1038,14 @@ class _Loop:
                 fired = since is not None and (
                     (frame - since + 1) * frame_period >= _resolve(guard.seconds, bound)
                 )
+            elif isinstance(guard, HoldTouch):
+                # As `Hold`: the frame the finger was first down inside, in this state, counts.
+                since = touch_since[guard.window]
+                fired = since is not None and (
+                    (frame - since + 1) * frame_period >= _resolve(guard.seconds, bound)
+                )
+            elif isinstance(guard, Untouched):
+                fired = self.was_touching[guard.window] and not touching_now[guard.window]
             else:
                 fired = world.happened(guard, current.name, frame)
             if not fired:
@@ -934,7 +1060,12 @@ class _Loop:
         # This frame's insides are the next frame's previous ones, and the previous frame's
         # dict is the one the next frame writes.
         self.was_inside, self.inside_now = inside_now, was_inside
+        self._touched_now()
         return False
+
+    def _touched_now(self) -> None:
+        """This frame's touches are the next frame's previous ones: the two dicts swapped."""
+        self.was_touching, self.touching_now = self.touching_now, self.was_touching
 
     def _take(self, edge, frame: int, passing: bool = False) -> bool:
         """The edge `edge`, taken on `frame`: its scored responses, its actions, and the state it
@@ -994,6 +1125,14 @@ class _Loop:
         index = 0
         while index < len(names):
             holding[names[index]] = None
+            index += 1
+        # A touch hold too: held since this state began, a finger already down counting from the
+        # state's first frame, as gaze already inside does.
+        touch_since = self.touch_since
+        touch_names = self.touch_names
+        index = 0
+        while index < len(touch_names):
+            touch_since[touch_names[index]] = None
             index += 1
         started_at = self.started_at
         clocks = self.clocks

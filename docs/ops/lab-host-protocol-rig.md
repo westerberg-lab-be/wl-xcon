@@ -6,8 +6,8 @@ This is the rig's appendix of the lab-host protocol. The common part is wl.works
 the token, `GET /health`, the codes and the timings. A rig is a machine whose `lab_host.kind` is `rig`. Its
 `GET /health` is served by `wlx serve` (`wl_xcon/health.py`). The body is wl-preproc's `HealthResponse`, schema
 version 1, and wl-xcon contract-tests it against wl-preproc's own model. This appendix says what a rig's readings
-mean. Where it and the common part differ for a rig, this text holds. The kiosk's appendix is a separate file, not
-yet written (wl-xcon's XC-434, waiting on the kiosk).
+mean. Where it and the common part differ for a rig, this text holds. The kiosk's appendix is a separate file,
+`docs/ops/lab-host-protocol-kiosk.md` (Appendix C); how a kiosk host differs from a rig is at the end of this one.
 
 ## The readings wl.works reads by key
 
@@ -73,3 +73,27 @@ An animal has two names on a rig.
 - **`GET /sessions?since=<cursor>` is asked and not served.** wl.works asked for it on 2026-10-19. It is
   wl-xcon's XC-394, which waits on the reservoir readings (XC-389). Until then a rig answers that path `404`,
   with a JSON body.
+
+## A kiosk host is not a rig
+
+A kiosk host (`lab_host.kind` `kiosk`) runs the same `wlx serve`, given `--kiosk-root`. Its fields are wl-xcon's
+kiosk plan's Task 19 field draft, which wl.works accepted as a whole on 2026-12-11, as built and written in the
+kiosk's appendix, `docs/ops/lab-host-protocol-kiosk.md`, which holds where the two differ. Nothing in it changes a
+rig's answer: **a rig's `/health` is the same, byte for byte**, and a rig's `GET /sessions` stays `404`. In short:
+
+- **`/health` while a kiosk session is open** carries no rig contract key (`session_kind`, `task`, `out_since`).
+  Its contract keys are `session`, `kind` (always `kiosk`), `cage`, `group`, `subjects` (each animal-day not yet
+  closed, `<id> <lab day>` joined by ` · `), `subject` (the animal confirmed at the kiosk now), `state`,
+  `paused_since`, `resumes_at` and `restarted_at`; instants are in `Europe/Brussels` with their offset, whatever
+  the host's zone. `water:<id>:<lab day>` and `unattributed` are for display only. The verdict is `down` while the
+  kiosk is quiet, held after a restart, paused, or was paused and resumed since the previous answer (for that one
+  answer, the first answer for a session included), when its session log cannot be written, when a fault stopped
+  a lane, or when this `wlx serve` cannot read the kiosk's water (started without `--kiosk-root`, or given a folder
+  with no log of the open session: `state` says which, and `subjects` is not sent); `degraded` for a refused frame,
+  a restart no person has acknowledged at the console, or an animal's own file behind. With no kiosk open, `state`
+  is `idle · no kiosk session open` and the verdict a rig's idle one: `ok`, or `degraded` for a refused frame or a
+  quiet stream; but `down` when `--kiosk-root` holds a kiosk session open on disk that no frame has named for the
+  stale wait (Appendix C's row 0).
+- **`GET /sessions?since=&limit=`** is served, behind the `/health` token: wl-xpreproc's `{"cursor", "sessions"}`
+  paging, one entry per kiosk session with a `subjects` entry per (animal, lab day) and a `days` entry per lab
+  day. wl.works files kiosk water from it alone.
