@@ -1607,8 +1607,9 @@ def test_a_kiosk_runs_on_its_bridge_with_the_ports_own_thread(tmp_path):
         port = bridge.Port(live.path, answer_s=10.0)
         service = _served(cage, port)
         # **This host's time passes between passes** (the reward structure's §12): each trial now
-        # waits for the pump to finish pouring, timed by the port on this host's clock, so a pass
-        # waits a moment of it, as a console's wait would, rather than outrun it on the cage's.
+        # waits for the pump to finish pouring, timed by the port on this host's clock, and the
+        # simulated link never waits the time `Kiosk.pour_left_s` asks, so a pass waits a moment of
+        # it, rather than outrun it on the cage's.
         idle = service.link.idle
         service.link.idle = lambda timeout: (time.sleep(0.001), idle(timeout))[1]
         try:
@@ -1645,9 +1646,8 @@ def test_a_lane_whose_bounds_allow_more_than_the_bridge_takes_is_refused(tmp_pat
 
 def test_no_trial_starts_while_the_pumps_queue_has_no_room_for_its_reward(tmp_path):
     """The pump still giving 15 doses: ab01 at the screen gets no trial whose dose it would drop, the
-    kiosk not paused, and trials go on once it has given them all (the reward structure's §12: every
-    trial starts with the queue empty), its passes taken at once meanwhile, each paced by the
-    display's refresh."""
+    kiosk neither paused nor spinning, and trials go on once it has given them all (the reward
+    structure's §12: every trial starts with the queue empty)."""
     cage, service, cable, port = _bridged(tmp_path)
     (lane,) = _lanes(service, cage, "ab01")
     _until(service, cage, lambda: len(_starts(lane)) >= 1)
@@ -1655,7 +1655,7 @@ def test_no_trial_starts_while_the_pumps_queue_has_no_room_for_its_reward(tmp_pa
     port._drained_at = cable.now + 15 * port._dose_s
     assert service.kiosk.pump.room() == 0
     _step(service)
-    assert len(_starts(lane)) == started and not _paused(service) and service.kiosk.ready()
+    assert len(_starts(lane)) == started and not _paused(service) and not service.kiosk.ready()
     _until(service, cage, lambda: len(_starts(lane)) > started)
     assert service.kiosk.pump.room() >= 1
 

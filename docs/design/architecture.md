@@ -1156,7 +1156,8 @@ waited are its line's `pour_wait_s` (0.0 when nothing was pouring). The kiosk as
 boundary (`Kiosk._poured`, from `Kiosk._room`): its bound is the doses the pump still owes at the
 wait's start, at its pace, plus the margin, and past it the kiosk pauses for the pump with the same
 sentence (its `fault` row, by `System("pump")`) and asks again after `pump_retry_s`. While a kiosk's
-trial waits for the pour, its passes are taken at once (`Kiosk.ready`). `pour.py` joins the
+trial waits for the pour, its service waits between passes no longer than the pour has left
+(`Kiosk.pour_left_s`), so the trial starts as the pour ends without a pass spinning. `pour.py` joins the
 welfare-listed code with the plan's Task 20.
 
 **A state whose wait is zero lasts no frame, since the pop-out revision (2026-11-19; TSK-78).** The

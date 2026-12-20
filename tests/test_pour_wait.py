@@ -299,10 +299,11 @@ def test_every_trial_starts_with_an_empty_queue_on_the_kiosk(tmp_path):
 
 def test_a_kiosk_trial_waits_for_the_pour_not_for_room(tmp_path):
     """The pump still giving two doses has room for thirteen, more than ab01's trial can pay, and
-    still no trial starts: the kiosk not paused, its passes taken at once, each paced by the
-    display's refresh (`Kiosk.ready`), so the trial starts as the pour ends. Once the two are given,
-    the trial starts."""
+    still no trial starts: the kiosk not paused, and the service waiting no longer than the pour has
+    left (`Kiosk.pour_left_s`), so the trial starts as the pour ends. Once the two are given, the
+    trial starts."""
     from test_bridge import _bridged, _lanes, _paused, _starts, _until
+    from wl_xcon import service as service_module
 
     cage, service, cable, port = _bridged(tmp_path)
     (lane,) = _lanes(service, cage, "ab01")
@@ -310,11 +311,17 @@ def test_a_kiosk_trial_waits_for_the_pour_not_for_room(tmp_path):
     started = len(_starts(lane))
     port._drained_at = port._clock() + 2 * port._dose_s - 1e-9
     assert port.room() == 13 and service.kiosk._pays("ab01") <= 13
-    assert not service.kiosk._room("ab01") and service.kiosk.ready()
+    assert not service.kiosk._room("ab01") and not service.kiosk.ready()
+    assert 0.0 < service.kiosk.pour_left_s() <= 2 * port._dose_s
     from test_service import _step
 
+    # The service's wait between passes is the pour's left, never 0 (a spin) nor a console's wait.
+    waits = []
+    idle = service.link.idle
+    service.link.idle = lambda timeout: (waits.append(timeout), idle(timeout))[1]
     _step(service)
     assert len(_starts(lane)) == started and not _paused(service)
+    assert 0.0 < waits[-1] <= 2 * port._dose_s < service_module.HOUSEKEEPING_S, waits
     _until(service, cage, lambda: len(_starts(lane)) > started)
 
 

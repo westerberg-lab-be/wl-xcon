@@ -1203,7 +1203,8 @@ class Service:
         **A kiosk serving trials does not wait** (XC-687; the kiosk plan's Task 10): while its next
         boundary binds a trial (`kiosk.Kiosk.ready`), the pass drains the link without waiting, and
         its trials run back to back, each paced by the display as a run's are; an idle kiosk waits
-        for a console as the service does.
+        for a console as the service does, and one waiting for its pump to pour no longer than the
+        pour has left (`kiosk.Kiosk.pour_left_s`; the reward structure's §12).
 
         **A kiosk found open as the service started is resumed first** (`_restart_kiosk`; the kiosk
         plan's Task 12), by a pass that finds no session and no kiosk open, before the commands it
@@ -1212,12 +1213,19 @@ class Service:
         self._refresh_host_clock()
         if self.open_kiosks and self.kiosk is None and self.session is None:
             self._restart_kiosk(self.open_kiosks.pop(0))
+        wait = HOUSEKEEPING_S
         try:
             serving = self.kiosk is not None and self.kiosk.ready()
+            if serving:
+                wait = 0.0
+            elif self.kiosk is not None:
+                # A kiosk waiting for its pump to pour waits no longer than the pour has left (the
+                # reward structure's §12), so its trial starts as the pour ends.
+                wait = min(HOUSEKEEPING_S, self.kiosk.pour_left_s())
         except Exception as broken:  # noqa: BLE001 -- contained (XC-688), said by `_kiosk_fault`
             serving = False
             self._kiosk_fault(broken)
-        mark = self.link.idle(0.0 if serving else HOUSEKEEPING_S)
+        mark = self.link.idle(wait)
         if mark:
             self._mark(mark)
         for command in self.link.drain():

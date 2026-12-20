@@ -2851,10 +2851,9 @@ class Kiosk:
         by the display (XC-687). **Never while the kiosk is paused** (the plan's Task 16), nor
         while identity refuses to say who is there: the service then waits between passes as for an
         idle kiosk, and each boundary reads the faults again, so it resumes by itself without
-        spinning. **While the bound animal's trial waits only for the pump to finish pouring**,
-        inside the wait's bound (`_poured`; the reward structure's §12), its passes are taken at once
-        too, each paced by the display's refresh as a trial's are, so the trial starts as the pour
-        ends, not a console's wait after it."""
+        spinning. **Nor while the pump is still pouring** (`_poured`; the reward structure's §12): the
+        service then waits no longer than the pour has left (`pour_left_s`), so the trial starts as
+        the pour ends, and no pass is taken in between, since a display's idle does not wait."""
         if self.ended or self.held is not None or self.paused_for is not None:
             return False
         try:
@@ -2862,7 +2861,17 @@ class Kiosk:
         except Exception:  # noqa: BLE001 -- identity's fault, said at the next boundary
             return False
         binding = bind(reading, self)
-        return binding is not None and (self._room(binding.animal) or self._pour_wait is not None)
+        return binding is not None and self._room(binding.animal)
+
+    def pour_left_s(self) -> float:
+        """**How long the service may wait before its next pass while the pump pours** (the reward
+        structure's §12): no longer than the pump says it still owes, nor past the wait's bound, so
+        the next boundary asks again as the pour ends or as the bound passes; `math.inf` when no
+        wait is running."""
+        if self._pour_wait is None or self.pump is None:
+            return math.inf
+        began, bound = self._pour_wait
+        return max(0.0, min(_pour.pouring(self.pump), began + bound - self.wall()))
 
     def _room(self, animal: str) -> bool:
         """**Whether `animal`'s next trial may start: the pump has finished pouring, and its queue
