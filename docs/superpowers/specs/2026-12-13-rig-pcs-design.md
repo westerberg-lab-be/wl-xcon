@@ -145,9 +145,9 @@ The behavior cameras use the maker's own fiber link, not USB3 as this file said 
 
 ## 8. Risks, and what to check before buying
 
-1. **UHBR20 on this card under Linux is not confirmed.** ASUS states DisplayPort 2.1b only. A report from April 2026 had a black screen at 4K, 240 Hz, 10-bit without DSC on NVIDIA's Linux driver. Ask ASUS. Test on rig 1's task PC before buying rig 2's GPUs, and buy where a return is accepted.
-2. **The GPU's power plug against the case's height limit.** The card is 126 mm tall; the case allows 158 mm *including power connectors*, which leaves 32 mm for the 16-pin plug and its bend. If the socket faces up, a straight plug may not fit. Ask ASUS where the socket is, or plan a right-angle 12V-2x6 cable.
-3. **The cooler's rating for the 9950X is unread.** Noctua's site refuses automated reads. Open https://www.noctua.at/en/compatibility/by-components/cpus/amd-ryzen-9-9950x in a browser. If it says "not recommended" at stock power, revisit the cooler, since the 4U case caps air coolers at 153 mm.
+1. **UHBR20 under Linux.** The PI checked the card itself and found it fine (2026-12-19). What remains is the driver: a report from April 2026 had a black screen at 4K, 240 Hz, 10-bit without DSC on NVIDIA's Linux driver. Test on rig 1's task PC before buying rig 2's GPUs, and buy where a return is accepted.
+2. **The GPU's power plug against the case's height limit:** checked by the PI, fine (2026-12-19).
+3. **The cooler's rating for the 9950X:** checked by the PI on Noctua's page, fine (2026-12-19).
 4. **The power supply's back clearance.** 140 mm of unit leaves 50 mm of the 190 mm limit for the modular plugs and cable bends. Seasonic does not publish the plug depth; check at the first build.
 5. **NIC heat:** ConnectX cards are rated for server airflow, so the case fans must move air over them.
 6. **The chipset slot's shared uplink:** the NIC, two M.2 drives, SATA, the onboard NICs and USB share one Gen4 x4 uplink of about 7.9 GB/s (INFERRED). That is enough by arithmetic, but unmeasured.
@@ -155,8 +155,7 @@ The behavior cameras use the maker's own fiber link, not USB3 as this file said 
 
 **Questions to the makers before the order** (the PI sends them):
 - **Sliger:** none left. Its page and user guide answered the PSU limit, the openings and the slot clearance (2026-12-16).
-- **ASUS:** does the ProArt RTX 5070 Ti's DisplayPort carry UHBR20 (80 Gb/s)? Where is the 16-pin socket, and how tall is the card with a straight plug in it?
-- **Noctua:** the NH-D12L's headroom on the Ryzen 9 9950X at stock power, if the page is unclear.
+- **ASUS and Noctua:** none left. The PI checked UHBR20, the plug's height and the cooler's rating himself: "they are both fine, i checked" (2026-12-19).
 
 **Order quantities** across both rigs (rig 1's PCs and the spares first):
 - 7 each of CPU, board and ConnectX-6 Lx (6 + 1 spare);
