@@ -1074,7 +1074,43 @@ def _preflight_pane(frame: Telemetry | Idle | None, view: View) -> str:
         f'<div class="sub">for {task} · {plan} · a fail blocks the run; each unknown starts it '
         "only on your acknowledgement, by name, written into runs.jsonl</div>"
         f'<div class="pf" data-task="{task}">{rows}</div>'
+        + _ask_sizes(frame.preflight, view)
         + _run_start(frame.preflight, view)
+    )
+
+
+def _ask_sizes(preflight, view: View) -> str:
+    """**The ask for a missing size** (the reward structure's §8, item 10; the PI, 2026-12-19, "Any
+    signed-in person, warn high"): for each size the run's task pays that the animal's limits lack
+    (`Preflight.missing`), its starting value and maximum in the session's unit, and *save*, which
+    sends a `link.AddSize` as the person signed in; the rig checks it (`sizes.ask`) and saves it
+    with their name, or refuses it. A maximum above 10 mL per reward shows the warning and its box,
+    which the person ticks to accept it (the page's script shows it as the maximum is typed; in a
+    unit other than mL it is always shown, the page knowing no dose's volume). None where every
+    size has a maximum. The rig's console alone asks: the kiosk page's form is XC-805."""
+    if not preflight.missing:
+        return ""
+    unit = _e(preflight.missing_unit)
+    rows = "".join(
+        f'<div class="row ask" data-ask="{_e(name)}" data-unit="{unit}">'
+        f'<span class="ask-name">{_e(name)}</span>'
+        f'<label class="ask-n">starting value <input class="field" type="number" min="0" '
+        f'step="any" data-ask-value aria-label="{_e(name)}: starting value in {unit}"'
+        f"{_gate(view)}> {unit}</label>"
+        f'<label class="ask-n">maximum <input class="field" type="number" min="0" step="any" '
+        f'data-ask-maximum aria-label="{_e(name)}: maximum in {unit}"{_gate(view)}> {unit}</label>'
+        f'<label class="chk ask-high"{"" if unit != "mL" else " hidden"}><input type="checkbox" '
+        f'data-ask-high aria-label="{_e(name)}: accept a maximum above 10 mL"{_gate(view)}> '
+        "above 10 mL per reward, the runaway bound (REW-03): accept the warning</label>"
+        f'<button type="button" class="btn small" data-cmd="add_size"{_gate(view)}>save</button>'
+        "</div>"
+        for name in preflight.missing)
+    return (
+        '<div class="pf" id="ask-sizes"><div class="sub">the task pays '
+        + ("a size" if len(preflight.missing) == 1 else "sizes")
+        + " this animal's limits lack: enter each one's starting value and maximum, saved beside "
+        "its bounds.py with your name; the run starts once each has one</div>"
+        + rows + "</div>"
     )
 
 
@@ -5703,6 +5739,13 @@ button.pill { border: 0; cursor: pointer; }
 .pf { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 20px; }
 .pf .row { display: grid; grid-template-columns: 12px minmax(0, 10em) minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 13px; padding: 3px 0; border-bottom: 1px solid var(--rule); min-height: 30px; }
 .pf .val { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+/* The ask for a missing size (the reward structure's §8, item 10): a row that wraps, never cuts. */
+.pf .row.ask { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.pf .row.ask .ask-name { font-family: var(--mono); font-size: 12.5px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.pf .row.ask .ask-n { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.pf .row.ask .field { width: 6em; }
+.pf .row.ask .ask-high { color: var(--warn); }
+#ask-sizes { margin-top: 8px; }
 #warnings .row, #dn-warnings .row { display: grid; grid-template-columns: minmax(0, 10em) minmax(0, 1fr); gap: 2px 8px; font-size: 13px; padding: 3px 0; border-bottom: 1px solid var(--rule); }
 #warnings .val, #dn-warnings .val { font-family: var(--mono); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
 #warnings .sub, #dn-warnings .sub { grid-column: 2; }
@@ -6421,6 +6464,9 @@ _PAGE_SCRIPT = """
   // Task 7), by the suggestion they were ticked for and each pairing's number, kept across the
   // frames that redraw the panel.
   var widened = {};
+  // What a person typed and ticked in the ask for a missing size (the reward structure's §8, item
+  // 10), by the size's name and the field, kept across the frames that redraw the pre-flight.
+  var asked = {};
   var returnFor = null;
   function el(id) { return document.getElementById(id); }
   function say(text, tone) {
@@ -8439,7 +8485,7 @@ _PAGE_SCRIPT = """
     // After it: a radio is served grayed on the https page until the sign-in makes it usable.
     if (animal) { chooseAnimal(animal, focused); }
     if (id === "controls") { holdReward(); }
-    if (id === "preflight") { restoreAcks(); restoreStarts(); }
+    if (id === "preflight") { restoreAcks(); restoreStarts(); restoreAsked(); }
     if (id === "rt-train") { restoreWidening(); }
     if (id === "plan-sel") { preselect(); }
     if (id === "end-actions") { settleOpen(); }
@@ -8571,6 +8617,48 @@ _PAGE_SCRIPT = """
       var value = widened[box.getAttribute("data-suggestion") + ":" + box.getAttribute("data-widen")];
       if (value !== undefined) { box.checked = value; }
     });
+  }
+  // The ask for a missing size: what was typed and ticked put back, and each warning shown as its
+  // maximum says.
+  function restoreAsked() {
+    Array.prototype.forEach.call(document.querySelectorAll("#ask-sizes [data-ask]"), function (row) {
+      var name = row.getAttribute("data-ask");
+      ["value", "maximum"].forEach(function (field) {
+        var typed = asked[name + "/" + field];
+        if (typed !== undefined) { row.querySelector("[data-ask-" + field + "]").value = typed; }
+      });
+      var box = row.querySelector("[data-ask-high]");
+      if (box) { box.checked = asked[name + "/high"] === true; }
+      showHigh(row);
+    });
+  }
+  // The warning on a maximum above 10 mL per reward (REW-03), shown while the maximum typed is
+  // above it; in another unit always, since the page knows no dose's volume.
+  function showHigh(row) {
+    var label = row.querySelector(".ask-high");
+    if (!label) { return; }
+    var maximum = Number(row.querySelector("[data-ask-maximum]").value);
+    label.hidden = row.getAttribute("data-unit") === "mL" && !(maximum > 10);
+  }
+  function addSize(button, detail) {
+    var row = button.closest("[data-ask]");
+    var name = row.getAttribute("data-ask");
+    var value = row.querySelector("[data-ask-value]").value.trim();
+    var maximum = row.querySelector("[data-ask-maximum]").value.trim();
+    if (value === "" || maximum === "" || !isFinite(Number(value)) || !isFinite(Number(maximum))) {
+      tell("not sent: " + name + "'s starting value and maximum are each a number of " +
+           row.getAttribute("data-unit"), "crit");
+      return;
+    }
+    if (!clearAllowed(detail, "add_size/" + name)) { return; }
+    var high = row.querySelector("[data-ask-high]");
+    var label = row.querySelector(".ask-high");
+    post({ kind: "add_size", name: name, value: Number(value), maximum: Number(maximum),
+           accept_high: Boolean(high && label && !label.hidden && high.checked) },
+      function (answer) {
+        // Saved, the pre-flight is taken again, so its item says so and the form goes.
+        if (answer.status === "sent" && betweenRuns()) { takePreflight(false); }
+      });
   }
   function restoreAcks() {
     Array.prototype.forEach.call(document.querySelectorAll("input[data-ack]"), function (box) {
@@ -9454,6 +9542,8 @@ _PAGE_SCRIPT = """
       }
       if (cmd === "reward" && !rewardAllowed(e.detail)) { return; }
       if (cmd === "reward") { reward(button.getAttribute("data-size")); return; }
+      // The ask for a missing size (the reward structure's §8, item 10): a double click is one save.
+      if (cmd === "add_size") { addSize(button, e.detail); return; }
       // A run's count and its drumming (engine build C2a), each naming what it is for.
       if (cmd === "clear") {
         var clearKey = button.getAttribute("data-condition")
@@ -9563,6 +9653,9 @@ _PAGE_SCRIPT = """
       newColorRead(changed);
     }
     else if (e.target.matches("input[data-ack]")) { acked[e.target.getAttribute("data-ack")] = e.target.checked; }
+    else if (e.target.matches("input[data-ask-high]")) {
+      asked[e.target.closest("[data-ask]").getAttribute("data-ask") + "/high"] = e.target.checked;
+    }
     else if (e.target.id === "start-block") {
       picked.block = e.target.value;
       showStage();
@@ -9601,6 +9694,13 @@ _PAGE_SCRIPT = """
     var edited = e.target && e.target.closest && !e.target.closest("[data-newc]") &&
       e.target.closest(inCards(".box"));
     if (edited) { refresh(edited); showBar(); }
+    // What is typed in the ask for a missing size is kept, and its warning shown as it is typed.
+    var asking = e.target && e.target.closest && e.target.closest("#ask-sizes [data-ask]");
+    if (asking && e.target.matches("[data-ask-value], [data-ask-maximum]")) {
+      asked[asking.getAttribute("data-ask") + "/" +
+            (e.target.hasAttribute("data-ask-value") ? "value" : "maximum")] = e.target.value;
+      showHigh(asking);
+    }
     // What is typed in a New color panel is kept, so a frame replacing the cards keeps it.
     var typing = e.target && e.target.closest && e.target.closest("[data-newc]");
     if (typing) { newColorShow(typing); newColorRead(typing); }

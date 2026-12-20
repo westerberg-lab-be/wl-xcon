@@ -116,6 +116,7 @@ from wl_xcon import marks as _marks
 from wl_xcon import pointer
 from wl_xcon import preflight as _preflight
 from wl_xcon import shm as _shm
+from wl_xcon import sizes as _sizes
 from wl_xcon import resume as _resume_mod
 from wl_xcon import stranded as _stranded
 from wl_xcon import syncbox
@@ -136,6 +137,7 @@ from wl_xcon.codes import UNNUMBERED, Allocation
 from wl_xcon.dio import Simulated as SimulatedCard
 from wl_xcon.geometry import NOMINAL_HALF_IPD_CM, Rig, stand_in_housings
 from wl_xcon.photometry import SRGB, Calibration
+from wl_xcon.task import rewards_of
 from wl_xcon.record import XCON_DIRNAME
 from wl_xcon.viewport import viewports as _viewports
 from wl_xcon.taskd import (
@@ -734,6 +736,10 @@ _SERVICE_COMMANDS = (
     _link.ApproveAssignment,
     # A person's acknowledgement of a kiosk's restart (the kiosk plan's Task 19).
     _link.AcknowledgeRestart,
+    # A person's answer to the ask for a missing size (the reward structure's §8, item 10): taken
+    # between runs by the open session (`taskd.Session._add_size`), through `Service._route`'s
+    # hand-off to it, unchanged; refused during a run, as the others here are.
+    _link.AddSize,
 )
 #: **Why a lane command is refused with no kiosk open** (the kiosk plan's Task 9): it names one
 #: animal's lane of a kiosk session, and a one-animal session has none.
@@ -3184,10 +3190,23 @@ class Service:
             owed.extend(found)
             return item
 
+        # **The sizes its task pays that the animal's limits lack** (the reward structure's §8, item
+        # 10): an item that fails naming them, so the run does not start, and the names the page
+        # asks a person for (`link.AddSize`), in the unit this session pays in. With no task
+        # loaded, the task checks item has failed already and there is nothing to ask.
+        missing: tuple = ()
+        if loaded is not None:
+            try:
+                missing = _sizes.lacking(rewards_of(loaded), session.welfare.bounds)
+            except Exception:  # noqa: BLE001 -- the item below says what raised
+                missing = ()
         return _link.Preflight(
             task=task.name,
             items=(
                 *checked,
+                *(() if loaded is None else _contained(
+                    (_preflight.REWARD_SIZES,),
+                    lambda: _preflight.missing_sizes(loaded, session.welfare.bounds))),
                 *_contained((_preflight.WARNINGS,), warned),
                 *_contained(
                     (_preflight.STARTING_VALUES,),
@@ -3220,6 +3239,8 @@ class Service:
             plan=plan,
             plans=() if loaded is None else tuple(loaded.plans),
             start_block=start_block,
+            missing=missing,
+            missing_unit=_sizes.ML if session.ml_per_dose() is None else _sizes.DOSES,
             **self._start_offers(session, task, loaded, values, plan, start_block),
         ), owed
 

@@ -867,6 +867,9 @@ _SHAPES = {
     }),
     # The block of the plan a run starts at: the pop-out search build's Task 6.
     "check": frozenset({"task", "values", "plan", "start_block"}),
+    # The reward structure's Task 11 (its design's §8, item 10): a person's answer to the ask for a
+    # size the run's task pays and the animal's limits lack (`link.AddSize`).
+    "add_size": frozenset({"name", "value", "maximum", "accept_high"}),
     "start": frozenset({"task", "values", "trials", "acknowledged", "plan", "start_block"}),
     "end": frozenset({"session_id", "returned", "confirm"}),
     "resume_session": frozenset({"session_id"}),
@@ -940,7 +943,10 @@ _WIRE_KINDS = _SERVICE_KINDS | {"clear", "drum", "training", "hand_back", "range
                                 "define_color", "shaping", "apply_many", "withdraw",
                                 # The kiosk page's (the kiosk plan's Task 18; XC-686).
                                 "enroll", "assert_animal", "end_assertion", "edit_assignment",
-                                "approve_assignment", "acknowledge_restart"}
+                                "approve_assignment", "acknowledge_restart",
+                                # The ask for a missing size (the reward structure's §8, item 10):
+                                # its shape checked by the wire's rule (`link._add_size`).
+                                "add_size"}
 
 
 def _finite(value: int | float) -> bool:

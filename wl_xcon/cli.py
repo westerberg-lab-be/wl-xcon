@@ -1817,10 +1817,12 @@ def main(argv: list[str] | None = None) -> int:
         "`withdraw` (a waiting change taken back), `judge` (whether a draft would warn or be "
         "refused, changing nothing) and `revert` (the run's counts, blocks, "
         "settings and draws), and the "
-        "thirteen only `wlx taskd` acts on, which a `wlx run` session refuses: `open` (open "
+        "fourteen only `wlx taskd` acts on, which a `wlx run` session refuses: `open` (open "
         "a session, recording the departure time and the fluid the animal has already "
         "had today, and accepting warnings), `check`, `start` (start a run, "
-        "acknowledging unknown pre-flight items), `end` (end a session, recording the "
+        "acknowledging unknown pre-flight items), `add_size` (a reward size the animal's "
+        "limits lack, its starting value and maximum, saved beside its limits between runs), "
+        "`end` (end a session, recording the "
         "return time), `resume_session`, `lane` (one animal's lane of a kiosk session sent "
         "any of the run's commands above but `reward`), the kiosk's `enroll`, `assert_animal` "
         "and `end_assertion` (a staff word on which animal is at it, crediting its trials and "
@@ -2105,7 +2107,9 @@ def main(argv: list[str] | None = None) -> int:
         "invented name, send every command it accepts: here `open` (open a session, "
         "recording the departure time and the fluid the animal has already had today, "
         "and accepting warnings), `check`, `start` (start a run, acknowledging unknown "
-        "pre-flight items), `end` (end a session, recording the return time), "
+        "pre-flight items), `add_size` (a reward size the animal's limits lack, its starting "
+        "value and maximum, saved beside its limits between runs), `end` (end a session, "
+        "recording the return time), "
         "`resume_session`, `lane` (one animal's lane of a kiosk session sent a command for its "
         "run), the kiosk's `enroll`, `assert_animal` and `end_assertion` (a staff word on which "
         "animal is at it, crediting its trials and doses), `edit_assignment` and "
@@ -2684,6 +2688,15 @@ def main(argv: list[str] | None = None) -> int:
                 )
             except Exceeded as refused:
                 raise SystemExit(f"refused: {refused}") from refused
+            # **A size the task pays that the animal's limits lack** (the reward structure's §8,
+            # item 10; its plan's Call 7): `wlx run` has no console to ask on, so it refuses here,
+            # before the session's clock starts and its departure is asked about, with the
+            # pre-flight item's sentence. Imported here: `preflight` imports this module.
+            from wl_xcon.preflight import PASS, missing_sizes
+            asked = missing_sizes(task, session.spec.bounds)
+            if asked.result != PASS:
+                raise SystemExit(
+                    f"task refused, session not started, nothing recorded: {_printable(asked.said)}")
 
             # **Guarantees `session.end()` on every exit from here on** (Task 9 fix
             # round 1). Before this, `session.end()` ran only inside

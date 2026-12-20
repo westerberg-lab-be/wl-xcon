@@ -2865,7 +2865,7 @@ def test_a_frame_keeps_the_option_chosen_in_a_select():
     assert swap.index("var chosen") < swap.index("node.innerHTML = html;") < swap.index(
         "choose(node, chosen);"
     )
-    assert 'if (id === "preflight") { restoreAcks(); restoreStarts(); }' in swap
+    assert 'if (id === "preflight") { restoreAcks(); restoreStarts(); restoreAsked(); }' in swap
     assert "if (option.value === value) { select.value = value; }" in _function("choose")
     # The dialog's animals, radios since the rig readings review's I1: the one chosen kept, and its
     # focus, once the sign-in has made the served radios usable again.

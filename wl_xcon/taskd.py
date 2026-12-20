@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import dataclasses
 import inspect
+import json
 import math
 import threading
 import time
@@ -89,6 +90,7 @@ from wl_xcon.photometry import (
     SRGB, Calibration, ColorSetLight, colorset_xyz, cone_record, macaque_row, realized, srgb_hex,
 )
 from wl_xcon.record import (
+    CONFIG,
     WELFARE_NOTES,
     XCON_DIRNAME,
     SessionRecord,
@@ -96,6 +98,7 @@ from wl_xcon.record import (
     append_note,
     welfare_note,
     welfare_note_line,
+    write_whole,
 )
 from wl_xcon.record import unwritable as record_unwritable
 from wl_xcon.scheduler import (
@@ -6578,6 +6581,54 @@ class Session:
             capped=entry.capped,
         )
 
+    def _add_size(self, command: _link.AddSize) -> None:
+        """**A size the run's task pays and the animal's limits lack, entered by a person** (the
+        reward structure's §8, item 10; the PI, 2026-12-19, "Any signed-in person, warn high"):
+        between the runs of a `wlx taskd` session, before the run that pays it starts, its row
+        saved beside the animal's `bounds.py` (`sizes.ADDED`) and the size added to this session's
+        limits, by `sizes.ask`, which holds every check of the item (the controller's ruling F9) and
+        refuses with nothing saved; a refusal goes to the feed, naming the person. The unit is the
+        one this session pays in: mL on a chair rig, doses on a kiosk lane (which has no form yet,
+        the plan's Call 7). **Then the session's `config.json` holds it too** (the controller's
+        ruling F10): a resume refuses a session whose limits differ from the ones `config.json`
+        records, and the animal's limits now hold the size. Said on the changes feed."""
+        name = command.name
+        if not self.service or self.phase != "between_runs" or self.spec.lane is not None:
+            self._refuse(command.KIND, command.by,
+                         f"a size is added between the runs of a wlx taskd session, before the run "
+                         f"that pays it starts, and this session is not between runs; the size "
+                         f"{name!r} is not saved")
+            return
+        path = Path(self.spec.bounds_config).parent / _sizes.ADDED
+        per_dose = self.ml_per_dose()
+        try:
+            added = _sizes.ask(
+                path, self.spec.bounds, name, command.value, command.maximum,
+                unit=_sizes.ML if per_dose is None else _sizes.DOSES, by=command.by,
+                at=self.wall_now(), run=0 if self.run_index is None else self.run_index + 1,
+                accept_high=command.accept_high, ml_per_dose=per_dose)
+        except Exceeded as refused:
+            self._refuse(command.KIND, command.by, str(refused))
+            return
+        except OSError as unwritten:
+            self._refuse(command.KIND, command.by,
+                         f"the size {name!r} is not saved: {path} could not be written "
+                         f"({unwritten}); nothing was added")
+            return
+        unit = added.unit
+        said = (f"{name} added to {self.spec.bounds.subject}'s limits for run {added.run + 1}: "
+                f"starts at {added.value:g} {unit}, maximum {added.maximum:g} {unit}"
+                + (", above 10 mL, its warning accepted" if added.warned_high else ""))
+        try:
+            config = self.directory / CONFIG
+            fixed = json.loads(config.read_text(encoding="utf-8"))
+            fixed["bounds"]["ceilings"][name] = dataclasses.asdict(self.spec.bounds.ceilings[name])
+            write_whole(self.directory, CONFIG, json.dumps(fixed, indent=2, sort_keys=True))
+        except (OSError, ValueError, KeyError, TypeError) as unwritten:
+            said += (f"; but this session's config.json could not be rewritten ({unwritten}), so "
+                     f"a resume of it would be refused, its limits changed: end it instead")
+        self._feed("size", command.by, added.at, said)
+
     def _refuse(self, name: str, by: Actor | None, why: str) -> None:
         """One refusal onto the capped list -- see `refusals` -- with what it answers beside it
         (`answers`): the box command being judged (`_answering`), else none."""
@@ -7177,6 +7228,13 @@ class Session:
             # none and recorded, staged or fed nowhere. Beside the listed pass-through above, which
             # is unchanged and still first.
             self._asked(command)
+            return
+        if isinstance(command, _link.AddSize):
+            # **A person's answer to the ask for a missing size** (the reward structure's §8, item
+            # 10; the controller's ruling F9): checked and saved by `sizes.ask`, the one copy of the
+            # item's checks, off the welfare list here, beside the listed pass-through above, which
+            # is unchanged and still first.
+            self._add_size(command)
             return
         if isinstance(command, _link.Mark) and self.service and self.phase != "running":
             # A mark's note, between runs or awaiting the return: joined to its stamp

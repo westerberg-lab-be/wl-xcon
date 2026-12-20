@@ -356,7 +356,10 @@ from wl_xcon.welfare import DAILY_FLUID, OUT_OF_CAGE
 #: of 2026-12-19): `Telemetry.hand_sizes`, **the sizes a hand reward may name** (each a `HandSize`:
 #: name, mL now, capped), which the page lists beside *give reward*; and on the wire a
 #: `ManualReward`'s `size` (a command, not a frame: no schema of its own). Nothing else changed
-#: meaning. **The next number free at merge** (the plan's ledger, F39): `calibration-block`,
+#: meaning. **And since the plan's Task 11** (2026-12-20; its design's §8, item 10):
+#: `Preflight.missing` and `missing_unit`, the sizes the run's task pays that the animal's limits
+#: lack, which the page asks a person for; and on the wire an `AddSize`, the answer (a command).
+#: **The next number free at merge** (the plan's ledger, F39): `calibration-block`,
 #: `paradigms` and `session-manifest` each take 30 on their branches, so whichever merges later
 #: renumbers; the plan's later tasks add their commands and fields under this number. A reader
 #: of 29 refuses 30 and 30 refuses 29, by name, for all three shapes.
@@ -892,7 +895,9 @@ class Control:
     search build, 2026-11-07), `withdrawn` (a waiting change taken back by a person, each setting
     of the act; the console interface rework, which the change log records as a `withdrawn` row),
     `display` (a display that failed: the trial it ended `FAULT`, a layout too large for its slot
-    among them, or the screen between trials it could not show; build E's Task 6), or `warning` (a
+    among them, or the screen between trials it could not show; build E's Task 6), `size` (a reward
+    size a person added between runs, saved beside the animal's limits; the reward structure's item
+    10), or `warning` (a
     warning said as it happens, since the PI's rulings on XC-352, 2026-10-11);
     `by` is who sent it, `None` for a mark's stamp, whose sender arrives with its note;
     `at` is on the session's anchored clock; `said` is the sentence after the kind.
@@ -983,6 +988,12 @@ class Preflight:
     pool: "PoolRow | None" = None
     previous: str | None = None
     continues: str | None = None
+    #: **The sizes the run's task pays that the animal's limits lack** (schema 30; the reward
+    #: structure's §8, item 10), by name, in the declaration's order, which the page asks a person
+    #: for (`AddSize`), in `missing_unit`, the unit the session pays in: mL on a chair rig until
+    #: the Rust engine (the plan's Call 3), doses on a kiosk. None where every size has a maximum.
+    missing: tuple = ()
+    missing_unit: str = "mL"
 
 
 @dataclass(frozen=True, slots=True)
@@ -2545,6 +2556,9 @@ def _preflight_out(preflight: Preflight | None) -> dict | None:
             "start": preflight.pool.start},
         "previous": preflight.previous,
         "continues": preflight.continues,
+        # The sizes to ask a person for (schema 30; the reward structure's §8, item 10).
+        "missing": list(preflight.missing),
+        "missing_unit": preflight.missing_unit,
     }
 
 
@@ -3484,6 +3498,8 @@ def _telemetry_from(data: dict) -> Telemetry:
                        "pairings": tuple(data["preflight"]["pool"]["pairings"])})),
                 previous=data["preflight"]["previous"],
                 continues=data["preflight"]["continues"],
+                missing=tuple(_word_of(name) for name in data["preflight"]["missing"]),
+                missing_unit=_word_of(data["preflight"]["missing_unit"]),
             )
         ),
         question=_question_in(data["question"]),
@@ -3695,6 +3711,27 @@ class ManualReward:
 
     by: Actor
     size: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class AddSize:
+    """**A person's answer to the ask for a missing size** (the reward structure's §8, item 10;
+    the PI, 2026-12-19, "Any signed-in person, warn high"): a size the run's task pays and the
+    animal's limits lack (`Preflight.missing`), its starting `value` and its `maximum`, in the unit
+    the session pays in (`Preflight.missing_unit`), and whether the person accepted the warning on
+    a maximum above 10 mL per reward (`accept_high`). Between runs of a `wlx taskd` session it goes
+    to the session (`taskd.Session`), whose `sizes.ask` checks and saves it with who and when, or
+    refuses it with nothing saved. **The wire checks only its shape** (`_command_from`): a name, two
+    numbers and a flag; what the numbers may be is `sizes.ask`'s to say, the one copy of item
+    10's checks (the controller's ruling F9)."""
+
+    KIND: ClassVar[str] = "add_size"
+
+    by: Actor
+    name: str
+    value: float
+    maximum: float
+    accept_high: bool
 
 
 #: **The pump retry wait an open that sends none takes** (`KioskOpen.pump_retry_s`), in seconds:
@@ -4296,6 +4333,7 @@ Command = (
     | ScheduleStop
     | CancelScheduledStop
     | ManualReward
+    | AddSize
     | OpenSession
     | CheckRun
     | StartRun
@@ -4447,6 +4485,11 @@ def _encode_command(command: Command) -> bytes:
     elif isinstance(command, ManualReward):
         # The size a press names, `None` for the button (schema 30; the reward structure's §11).
         payload = {"kind": command.KIND, "by": actors.to_map(command.by), "size": command.size}
+    elif isinstance(command, AddSize):
+        # A person's answer to the ask for a missing size (the reward structure's §8, item 10).
+        payload = {"kind": command.KIND, "by": actors.to_map(command.by), "name": command.name,
+                   "value": command.value, "maximum": command.maximum,
+                   "accept_high": command.accept_high}
     elif isinstance(command, (Stop, Pause, Resume, CancelScheduledStop)):
         payload = {"kind": command.KIND, "by": actors.to_map(command.by)}
     elif isinstance(command, (NextBlock, BackBlock)):
@@ -4980,6 +5023,39 @@ def _hand_size(value: object, by: Actor) -> str | None:
     return value
 
 
+def _add_size(data: dict, by: Actor) -> AddSize:
+    """**A person's answer to the ask for a missing size, by its shape** (`AddSize`; the reward
+    structure's §8, item 10): a name of 1 to `TEXT_LIMIT` printable characters, never blank; a
+    starting value and a maximum, each a number and never a bool; and whether the warning on a
+    maximum above 10 mL was accepted, true or false. Anything else is refused, nothing saved.
+    What the numbers may be -- real, 0 or more, the value not past the maximum -- is `sizes.ask`'s
+    to say, the one copy of item 10's checks."""
+    name = data.get("name")
+    if (not isinstance(name, str) or not name.strip() or len(name) > TEXT_LIMIT
+            or not name.isprintable()):
+        raise CommandRefused(
+            AddSize.KIND, by,
+            f"a size is named by 1 to {TEXT_LIMIT} printable characters, and {_quoted(name)} is "
+            f"not one, so it is refused; nothing was saved")
+    numbers = {}
+    for key in ("value", "maximum"):
+        number = data.get(key)
+        if isinstance(number, bool) or not isinstance(number, (int, float)):
+            raise CommandRefused(
+                AddSize.KIND, by,
+                f"a size's {'starting value' if key == 'value' else key} is a number of its unit, "
+                f"and {_quoted(number)} is not one, so it is refused; nothing was saved")
+        numbers[key] = number
+    accept_high = data.get("accept_high")
+    if not isinstance(accept_high, bool):
+        raise CommandRefused(
+            AddSize.KIND, by,
+            f"whether the warning on a maximum above 10 mL was accepted is true or false, and "
+            f"{_quoted(accept_high)} is neither, so it is refused; nothing was saved")
+    return AddSize(by=by, name=name, value=numbers["value"], maximum=numbers["maximum"],
+                   accept_high=accept_high)
+
+
 def _command_from(data: dict) -> Command:
     """A command from its fields, every one checked before a command exists (M8, P4d-2b
     b2a): what `_decode_command` reads off the wire, and since P4d-2b b3a-2 what
@@ -5004,6 +5080,9 @@ def _command_from(data: dict) -> Command:
     if kind == ManualReward.KIND:
         by = _actor(data.get("by"), kind)
         return ManualReward(by=by, size=_hand_size(data.get("size"), by))
+    if kind == AddSize.KIND:
+        by = _actor(data.get("by"), kind)
+        return _add_size(data, by)
     simple = {
         command.KIND: command
         for command in (Stop, Pause, Resume, CancelScheduledStop)
@@ -5816,6 +5895,7 @@ _COMMAND_EXPOSURE = {
     "revert": ("both", "take the run's settings and ranges back to an earlier change"),
     "open": ("taskd", "open a session, recording the animal's departure time and the fluid it has already had today, and accepting warnings"),
     "check": ("taskd", "take a run's pre-flight"),
+    "add_size": ("taskd", "add a reward size the animal's limits lack, its starting value and maximum, between runs"),
     "start": ("taskd", "start a run, acknowledging its unknown pre-flight items"),
     "end": ("taskd", "end a session, recording the animal's return time"),
     "resume_session": ("taskd", "resume a stranded session"),

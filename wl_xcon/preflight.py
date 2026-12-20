@@ -13,7 +13,9 @@ demo, whether the task's inputs each have a number key (`demo_inputs`; demo mode
 
 **Welfare-critical: `out_of_cage` and `gate`** (`docs/design/architecture.md`). The first
 is what refuses a new run once the out-of-cage limit is reached between runs (spec §6.1);
-the second is what lets an unknown through. The other items are ordinary: each is an
+the second is what lets an unknown through. **And `missing_sizes`, proposed for the list** (the
+reward structure's item 10, approved as a design by the PI 2026-12-19; it joins the list with its
+code's review, the plan's Task 20): it fails a run whose task pays a size with no maximum. The other items are ordinary: each is an
 item a person reads, and a wrong one fails or passes a run that `taskd` still checks
 itself -- `Session.run` refuses a blocking finding and a missing mark on its own.
 `unmeasured`'s pump rule is off the list by the PI's ruling (2026-09-30), with
@@ -47,6 +49,7 @@ from wl_xcon.findings import Finding
 from wl_xcon.link import Preflight, PreflightItem
 from wl_xcon.rewardrules import DEFAULT, Pick
 from wl_xcon.sizes import build
+from wl_xcon.sizes import lacking as sizes_lacking
 from wl_xcon.task import (
     FIXATION_SETTLE, Block, Condition, Distribution, Param, Task, rewards_of,
 )
@@ -66,6 +69,9 @@ PUMP_CALIBRATION = "pump calibration"
 EYE_TRACKER = "eye tracker"
 #: A demo's alone (demo mode §3.4): whether each input the task waits on has a number key.
 DEMO_INPUTS = "demo inputs"
+#: **Whether every size the run's task pays has a maximum** in the animal's limits
+#: (`missing_sizes`; the reward structure's §8, item 10).
+REWARD_SIZES = "reward sizes"
 
 #: **When a pump's calibration record is odd enough for a person to look at it** (`unmeasured`): dated
 #: after today, or a volume per turn of the pump more than this factor off wl-juicer's nominal 50 µL
@@ -118,8 +124,10 @@ def task(path: Path, allocation, geometry, calibration, deployment=None,
     `check.FRAME_PERIOD` where none is named; XC-505's warning). **And its sizes, built once
     as its first trial's table would be** (`sizes.build`; the reward structure's §8 and §10),
     against the animal's `bounds` at the session's `ml_per_dose` (a kiosk lane's calibration;
-    `None` on a rig): a size with no maximum, or one past 15 doses, fails it with the build's
-    sentence, so the run does not start. With no `bounds`, no table is built."""
+    `None` on a rig): one past 15 doses fails it with the build's sentence, so the run does not
+    start. With no `bounds`, no table is built, **nor where a size has no maximum**: the `reward
+    sizes` item (`missing_sizes`) fails for that, and asks for it, so one cause fails one item
+    (the controller's ruling F37)."""
     try:
         loaded = _load_task(path)
     except SystemExit as refused:
@@ -158,7 +166,16 @@ def task(path: Path, allocation, geometry, calibration, deployment=None,
     started = unstarted(loaded, plan, start_block)
     if started is not None:
         unknown.append(started)
+    # **Not where a size has no maximum** (the controller's ruling F37): the `reward sizes` item
+    # (`missing_sizes`) fails for that, with the ask, so one cause fails one item -- and for its
+    # own check raising, which that item says (`service.Service._preflight` contains it).
+    priced = False
     if bounds is not None and not blocking:
+        try:
+            priced = missing_sizes(loaded, bounds).result == PASS
+        except Exception:  # noqa: BLE001 -- the `reward sizes` item says what raised
+            priced = False
+    if priced:
         try:
             declared = rewards_of(loaded)
             build(declared, {}, bounds, Pick(declared.default, DEFAULT), ml_per_dose=ml_per_dose)
@@ -183,6 +200,30 @@ def task(path: Path, allocation, geometry, calibration, deployment=None,
         loaded,
         findings,
     )
+
+
+def missing_sizes(task: Task, bounds) -> PreflightItem:
+    """**Welfare-critical, to be listed** (the reward structure's §8 and §16, item 10, approved by
+    the PI 2026-12-19; it joins the list at the plan's Task 20). **Fail** naming each size `task`
+    pays that has no maximum in the animal's limits (`bounds`), else **pass**: every size its
+    reward declaration declares, and the base of each linked size, which covers every size a token
+    exchange pays, since one must be declared (the controller's ruling F40). The run does not start
+    on a fail (`gate`, unchanged) until a person enters the size's starting value and maximum (the
+    console's ask, `link.AddSize`, saved by `sizes.ask`) or adds it to the file this names. **The
+    sentence names `subjects/<animal>/bounds.py`** (the plan's Call 7), the file a kiosk lane's
+    sizes are added to by hand, and `wlx run`, which has no console, refuses with it."""
+    lacking = sizes_lacking(rewards_of(task), bounds)
+    animal = bounds.subject
+    if not lacking:
+        return PreflightItem(REWARD_SIZES, PASS,
+                             f"every size the task pays has a maximum in {animal}'s limits")
+    listed = ", ".join(repr(name) for name in lacking)
+    has, whose = ("has", "its") if len(lacking) == 1 else ("have", "each one's")
+    return PreflightItem(
+        REWARD_SIZES, FAIL,
+        f"{listed} {has} no maximum in {animal}'s limits (subjects/{animal}/bounds.py), and a "
+        f"size is never paid unbounded: a person enters {whose} starting value and maximum "
+        f"before the run starts")
 
 
 def warnings(entries, kind: str, accepted) -> tuple[PreflightItem, list]:

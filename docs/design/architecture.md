@@ -1083,7 +1083,22 @@ as it is offered, refusing a task amount past its maximum and, on the Python loo
 delay. `sizes.write_added` appends a person-added size's row to `subjects/<animal>/sizes_added.jsonl`
 on a line of its own after a torn one (P38) and synced, and `sizes.read_added` refuses a row it
 cannot read by its line (item 10's writer); `cli._load_bounds` reads them back with the animal's
-limits (item 9, in the welfare section). Built between trials, never in a frame. **Since its
+limits (item 9, in the welfare section). **Since its Task 11, a size the run's task pays and the
+animal's limits lack is asked of a person** (item 10, to join the welfare list at the build's merge
+with `preflight.missing_sizes`): the run's pre-flight has a `reward sizes` item that fails naming
+each such size and `subjects/<animal>/bounds.py` (`sizes.lacking`: every declared size and each
+linked size's base), the task checks item then building no table, so one cause fails one item. The
+console's pre-flight asks for each one's starting value and maximum (`Preflight.missing`, in the
+session's unit; `link.AddSize`), which the open session takes between runs
+(`taskd.Session._add_size`, through `Service._route`'s hand-off to the session, unchanged; refused
+during a run, as the service's other commands are) and `sizes.ask` checks -- both real and 0 or
+more, the value not past the maximum, the unit the animal's other reward entries use, a name not
+already in its limits, a maximum above 10 mL per reward only with its warning accepted -- before
+it writes the row (who, when, the run) and adds the size to the session's limits. The session's
+`config.json` gains it too, so a resume, which compares the animal's limits with it, still takes
+the session. `wlx run`, which has no console, refuses at start with the item's sentence, and a
+kiosk lane's run fails the item; the kiosk page's form is XC-805. Built between trials, never in a
+frame. **Since its
 Task 6, each trial's table is built at its boundary** (`taskd.Session._size_table`): after what was
 staged applies and its condition is drawn, before anything of it is strobed, from the rule's pick at
 that moment (`rewardrules.Moment`: the run's seed, the trial, its condition, block and place in it,
@@ -1093,7 +1108,7 @@ the paid streak and count, the run's seconds and the last timed pick that paid),
 `paid` holds an entry. A trial that eases pays what its rule picks. **A run's start builds the table
 once**, at the pre-flight (`preflight.task(bounds=, ml_per_dose=)`, failing its task checks item with
 the build's sentence) and again as the run starts, so a size with no maximum, or one past 15 doses, is
-refused before any trial. A kiosk's room count (`Kiosk._pays`) reads the most doses of a table built
+refused before any trial (a size with no maximum by the `reward sizes` item since Task 11, above). A kiosk's room count (`Kiosk._pays`) reads the most doses of a table built
 with staged values overlaid, reward settings among them, the default size counted at the largest
 declared size. **Since its Task 8, a person changes a reward setting between trials**
 (`Session.set`, item 7, in the welfare section): checked as it is offered, staged, and applied at

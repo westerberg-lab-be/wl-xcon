@@ -697,6 +697,88 @@ def _refused(path: Path, number: int, why: str) -> Unreadable:
                       f"reads it, as nothing here guesses")
 
 
-__all__ = ["ADDED", "Added", "Entry", "FORMS", "HIGH_ML", "MOST_DOSES", "ML", "POUR", "PULSES",
-           "Table", "UNITS", "Unreadable", "build", "check_setting", "defaults", "is_reward_setting",
-           "now", "read_added", "warnings", "write_added"]
+# --- The ask for a missing size (§8; item 10) -----------------------------------------------------
+
+
+def lacking(rewards: Rewards, bounds: Bounds) -> tuple[str, ...]:
+    """**The sizes `rewards` pays that have no maximum in the animal's limits** (§8, item 10), in
+    the declaration's order, each once: every declared size, and the base of each linked size (the
+    controller's ruling F40, which covers every size a token exchange pays, since one must be
+    declared). What the run's pre-flight item fails on (`preflight.missing_sizes`) and the page
+    asks a person for, from one list."""
+    names: list[str] = []
+    for size in rewards.sizes:
+        for name in (size.name, size.base):
+            if isinstance(name, str) and name not in names:
+                names.append(name)
+    return tuple(name for name in names if name not in bounds.ceilings)
+
+
+#: **A maximum above `HIGH_ML` mL per reward a person has not accepted** (§8; the PI, 2026-12-19,
+#: "Any signed-in person, warn high"), the sentence the ask refuses it with.
+HIGH_UNACCEPTED = ("a maximum of {maximum} mL per reward is above 10 mL, the runaway bound "
+                   "(REW-03); accept the warning to save it")
+
+
+def ask(path: Path, bounds: Bounds, name: str, value: float, maximum: float, *, unit: str,
+        by: Actor, at: float, run: "int | None", accept_high: bool,
+        ml_per_dose: "float | None" = None) -> Added:
+    """**A person's answer to the ask for a missing size** (item 10, §8; the controller's ruling F9:
+    every check of the item here, its caller thin): `name`'s starting `value` and `maximum` in
+    `unit` -- the unit the session pays in, mL on a chair rig, doses on a kiosk -- entered by `by`
+    at `at` for run `run`, saved as one row of `path` (`write_added`) and added to `bounds`
+    (`Bounds.add`), in that order, so a row that cannot be written adds nothing. Returns the row.
+
+    Refused (`Exceeded`), nothing written and nothing added: a name already in the animal's limits
+    (a size is added once); a starting value or maximum that is not a real number, 0 or more; a
+    starting value past its maximum; a unit the animal's other reward entries are not in, or one
+    that is no reward size's; a size in doses with no dose calibration, whose maximum in mL cannot
+    be judged; and **a maximum above `HIGH_ML` mL per reward unless `accept_high`**, the person
+    having accepted the warning (`HIGH_UNACCEPTED`), when the row records it (`warned_high`).
+    `Bounds.add`'s own checks run on a copy of the limits before the row is written."""
+    def refused(why: str) -> Exceeded:
+        return Exceeded(f"the size {name!r} is not saved: {why}")
+
+    if not isinstance(name, str):
+        raise refused("its name is no text")
+    if name in bounds.ceilings or name in bounds.minima:
+        raise refused(f"it is in subject {bounds.subject!r}'s limits already; a size is added "
+                      f"once, and the one there stands")
+    for what, number in (("starting value", value), ("maximum", maximum)):
+        if not _real(number) or number < 0:
+            raise refused(f"its {what} is {number!r}, and it is a finite number, 0 or more")
+    if value > maximum:
+        raise refused(f"its starting value {value:g} is past its maximum {maximum:g}")
+    if unit not in UNITS:
+        raise refused(f"it would be in {unit!r}, and a reward size is in {ML} or {DOSES}")
+    others = sorted({ceiling.unit for ceiling in bounds.ceilings.values()
+                     if ceiling.unit in UNITS})
+    if others and others != [unit]:
+        raise refused(f"it would be in {unit}, and subject {bounds.subject!r}'s other reward "
+                      f"entries are in {' and '.join(others)}")
+    if not isinstance(accept_high, bool):
+        raise refused(f"whether its warning was accepted is {accept_high!r}, true or false")
+    if unit == ML:
+        maximum_ml = _exact(maximum)
+    else:
+        per_dose = _calibration(ml_per_dose)
+        if per_dose is None:
+            raise refused("it is in doses, and with no dose calibration its maximum in mL cannot "
+                          "be judged against 10 mL")
+        maximum_ml = _exact(maximum) * per_dose
+    high = maximum_ml > _exact(HIGH_ML)
+    if high and not accept_high:
+        raise refused(HIGH_UNACCEPTED.format(maximum=f"{float(maximum_ml):g}"))
+    added = Added(name=name, value=float(value), maximum=float(maximum), unit=unit, by=by, at=at,
+                  run=run, warned_high=high)
+    replace(bounds, ceilings=dict(bounds.ceilings)).add(
+        name, added.value, added.maximum, unit, by, at)
+    write_added(path, added)
+    bounds.add(name, added.value, added.maximum, unit, by, at)
+    return added
+
+
+__all__ = ["ADDED", "Added", "Entry", "FORMS", "HIGH_ML", "HIGH_UNACCEPTED", "MOST_DOSES", "ML",
+           "POUR", "PULSES", "Table", "UNITS", "Unreadable", "ask", "build", "check_setting",
+           "defaults", "is_reward_setting", "lacking", "now", "read_added", "warnings",
+           "write_added"]
