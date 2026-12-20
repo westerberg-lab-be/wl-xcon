@@ -15,7 +15,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 
 **Finding one.** Grep the ID, a package (`P9`, `b3`), a repository (`wl-sync`) or a file. The sections: brainstorms the PI asked to have later; features no plan covers yet; defects and review findings deliberately not fixed; debt (cleanup, stale wording, test hygiene); anything that needs the rig or other hardware, measurements included; and asks of, or waits on, other repositories.
 
-**Next free ID: XC-759.**
+**Next free ID: XC-801.**
 
 ## Brainstorms queued for the PI
 
@@ -139,6 +139,7 @@ No ` — ` inside a field. Link a section, not a file, where one exists. `tests/
 - **XC-751** At a session's start, show a known flash and expect an edge from each photodiode, and warn when none comes, since a dark, pulled or unpowered photodiode fiber reads the same as a dark screen (wl-sync rev B Task 5). — 2026-12-16, [validation.md](validation.md) — waits on: nothing
 - **XC-752** Engine sound (XC-286) sets the task PC card's AO 0 and AO 1 to ±10 V or narrower, since wl-sync's audio ADC assumes it. — 2026-12-16, [pending-wl-sync-amendments.md](pending-wl-sync-amendments.md) — waits on: XC-286
 - **XC-755** Read the Juicer's status line in the session: on every `armed=0` during a session, warn at once with the text shared with the sync box, "Juicer disarmed (gate): a PRIME/PURGE press, or the pump stopped (jam or dead encoder). If nobody pressed a button, check the pump, then press PRIME."; at a session's start `armed=0` shows "press PRIME"; generation 2 adds `why=stall`; welfare-adjacent, so ask the PI before listing anything. — 2026-12-19, [wl-juicer BL-45](https://github.com/westerberg-lab-be/wl-juicer/blob/d0b9144/docs/fiber-interface-draft.md) (wl-juicer-build d0b9144) and wl-sync 2026-12-19 — waits on: XC-750
+- **XC-800** Show a task's reward declaration in its review report (`wlx review`, `review.render_task`): its kind, each size's base, multiple, amount, form and delay, its default and its rules, which the report leaves out though the content hash covers them and a reviewer approves a task from the report; no task declares one yet, and no task of the reward structure plan covers the report. — 2026-12-19, [the reward structure plan, Task 2](superpowers/plans/2026-12-19-reward-structure.md#task-2-the-reward-declaration-and-its-load-checks) — waits on: nothing
 
 ## Deferred defects
 

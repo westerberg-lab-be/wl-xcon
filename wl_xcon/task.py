@@ -3596,6 +3596,138 @@ def fixation_settle_setting(structures: "dict[str, Trial]") -> "Param | None":
                       "an engineering default, not measured.")
 
 
+# --- The reward declaration (XC-451; the reward structure design, 2026-12-19, §5-§10) ---------
+#
+# **What a task declares of its rewards**: one kind for all its sizes, the sizes, the default size
+# a trial pays when no rule picks another, and the rules, in order, that pick which size a trial
+# pays. A task still never names an amount in a `Reward`, which names a size; the only amounts a
+# task file may hold are a task's own sizes' (`Size.ml`, kind `"task"`), all in this one table so
+# a reviewer finds every number in one place (§9). **Nothing here is refused as it is built**: what
+# a declaration says is checked at load (`check.check_task`, `bad-rewards`), each fault in a
+# sentence, so a model-written task hears what to write.
+
+#: **The two kinds** (§5): the animal's sizes, whose amounts and maximums come from its limits
+#: (`subjects/<animal>/bounds.py`), and the task's own, whose amounts the task states in mL, each
+#: still held under the animal's maximum for a size of its name. Written out, never inferred.
+ANIMAL = "animal"
+TASK_SIZES = "task"
+REWARD_KINDS = (ANIMAL, TASK_SIZES)
+
+
+@dataclass(frozen=True, slots=True)
+class Pour:
+    """**One pour** (§10): all a reward's doses back to back, at the pump's own pace."""
+
+
+@dataclass(frozen=True, slots=True)
+class Pulses:
+    """**Pulses** (§10): a reward's doses in `groups` groups, `gap_s` seconds between groups, the
+    doses `groups` does not divide evenly going to the earlier groups. **Paid only by the Rust
+    trial engine's pacer** (ADR-0015): on the Python loop a size in pulses is refused at load."""
+
+    groups: int
+    gap_s: float
+
+
+@dataclass(frozen=True, slots=True)
+class Size:
+    """**A named size** (§6): `name`, what a `Reward` names; how it is paid, `form` (`Pour()` or
+    `Pulses`); and `delay_s`, the seconds from the moment a trial earns it to its first dose
+    (§10; paid only by the Rust engine's pacer, refused above 0 on the Python loop, warned past
+    10 s). It is one of three:
+
+    - **independent** (`base` and `multiple` `None`, `ml` `None`): it pays the animal's entry of
+      its name;
+    - **linked** (`base` and `multiple` both set; §7): it pays `base`'s value times `multiple`,
+      capped at its own maximum, so the contrast holds when a person moves the base; its base is
+      an independent size, never another linked one;
+    - **the task's own** (`ml` set, in a `"task"` declaration only; §9): it pays `ml`, held under
+      the animal's maximum for a size of its name.
+
+    Every number here is a reward setting's default (the plan's call 1, `reward:<size>:<field>`),
+    which a person changes between trials."""
+
+    name: str
+    base: "str | None" = None
+    multiple: "float | None" = None
+    ml: "float | None" = None
+    form: "Pour | Pulses" = Pour()
+    delay_s: float = 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class Rule:
+    """**What picks a trial's size** (§6): at the trial boundary, before the trial starts, the
+    first rule of a task's list that applies picks the size that replaces every `Reward` naming
+    the task's default size; none applying leaves the default. Each has a `name`, which its
+    settings are named by (`reward:rule:<name>:<field>`; the plan's call 1). `ByCondition`,
+    `ByChance`, `ByStreak` or `BySchedule`."""
+
+
+@dataclass(frozen=True, slots=True)
+class ByCondition(Rule):
+    """**By condition** (§6): a trial of a condition `pays` names pays that condition's size,
+    `pays` a dict of condition names to size names. A condition names a size, never a number."""
+
+    name: str
+    pays: "dict[str, str]"
+
+
+@dataclass(frozen=True, slots=True)
+class ByChance(Rule):
+    """**By chance, a jackpot** (§6): a trial pays `size` with probability 1 in `one_in`, drawn
+    from the run's seed so a replay draws the same trials."""
+
+    name: str
+    size: str
+    one_in: int
+
+
+@dataclass(frozen=True, slots=True)
+class ByStreak(Rule):
+    """**By streak** (§6): a trial pays `size` after `after` paid trials in a row, counted as the
+    task's counting table counts, so what breaks a streak is what the rig's bar counts wrong."""
+
+    name: str
+    size: str
+    after: int
+
+
+@dataclass(frozen=True, slots=True)
+class BySchedule(Rule):
+    """**By schedule** (§6), exactly one of three: `every` Nth paid trial; `every_s`, the next
+    paid trial after each `every_s` seconds of the run; or `trials`, by block name, the places in
+    the block (from 1) of the trials that pay `size`."""
+
+    name: str
+    size: str
+    every: "int | None" = None
+    every_s: "float | None" = None
+    trials: "dict[str, tuple[int, ...]] | None" = None
+
+
+@dataclass(frozen=True, slots=True)
+class Rewards:
+    """**A task's reward declaration** (§5, §6): its `kind`, `"animal"` or `"task"` (required,
+    never inferred); its `sizes`, a tuple of `Size`s; its `default` size, the one a trial pays
+    when no rule picks another; and its `rules`, in order, the first that applies picking."""
+
+    kind: str
+    sizes: "tuple[Size, ...]"
+    default: str
+    rules: "tuple[Rule, ...]" = ()
+
+
+#: **What a task declaring nothing is** (§5): the animal's sizes, paying `reward_correct`, which is
+#: today's behavior, so every task written before the declaration loads and hashes unchanged.
+ANIMAL_DEFAULT = Rewards(ANIMAL, (Size("reward_correct"),), "reward_correct")
+
+
+def rewards_of(task: "Task") -> Rewards:
+    """`task`'s reward declaration: its own, or `ANIMAL_DEFAULT` where it declares none."""
+    return ANIMAL_DEFAULT if task.rewards is None else task.rewards
+
+
 @dataclass(frozen=True, slots=True)
 class Task:
     """One task (engine spec §3.5): its trial structures by name (§13.3), `default` the one the
@@ -3639,6 +3771,11 @@ class Task:
     #: its line's `trial_kind` null. A tuple of `Special`s, no two of one kind or one structure,
     #: refused otherwise as it is built; what each names, at load (`check`'s `bad-special`).
     specials: "tuple[Special, ...]" = ()
+    #: **Its reward declaration** (`Rewards`; XC-451, the reward structure design's §5): the kind of
+    #: its sizes, the sizes, the default size and the rules picking among them. `None`, the
+    #: animal's sizes paying `reward_correct` (`ANIMAL_DEFAULT`), today's behavior. A `Rewards`,
+    #: refused otherwise as it is built; what it declares, at load (`check`'s `bad-rewards`).
+    rewards: "Rewards | None" = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.structures, dict) or not self.structures:
@@ -3669,6 +3806,11 @@ class Task:
             raise ValueError("a task's needs_fixed_head is True or False")
         if self.pool is not None and not isinstance(self.pool, Pool):
             raise ValueError(f"a task's pool is a Pool, or None, not {type(self.pool).__name__}")
+        if self.rewards is not None and not isinstance(self.rewards, Rewards):
+            raise ValueError(
+                f"a task's rewards are a Rewards(kind, sizes, default, rules), or None for the "
+                f"animal's sizes paying reward_correct, not {type(self.rewards).__name__}"
+            )
         if not isinstance(self.plans, dict):
             raise ValueError("a task's plans are a dict of plan names to Plans")
         for name, plan in self.plans.items():
