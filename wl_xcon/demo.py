@@ -126,8 +126,7 @@ KIOSK_GROUP = "demo"
 KIOSK_REFUSES = (("--view stereoscope", lambda a: a.view != "direct"),
                  ("--chaired", lambda a: a.chaired), ("--plan", lambda a: a.plan is not None),
                  ("--start-block", lambda a: a.start_block is not None),
-                 ("--set", lambda a: bool(a.set)),
-                 ("--session-id", lambda a: a.session_id is not None))
+                 ("--set", lambda a: bool(a.set)))
 
 _TASKD_LINE = re.compile(r"^wlx taskd: --link (\S+)$")
 _SERVE_LINE = re.compile(r"the console is at http://127\.0\.0\.1:(\d+)/")
@@ -513,9 +512,11 @@ class _Demo:
         print(f"wlx demo: session {self.session_id} opened for {_service.TEST_MONKEY}, out of the "
               f"cage at {now.strftime('%H:%M')}, as {self.by}", flush=True)
 
-    def open_kiosk(self, animals: "tuple[str, ...]", *, kind: str) -> None:
+    def open_kiosk(self, animals: "tuple[str, ...]", *, kind: str,
+                   session_id: str | None = None) -> None:
         """**The demo kiosk opened** (the kiosk plan's Task 13), as `open` opens a session: its
-        number the demo's own, `demo-YYYYMMDD-HHMMSS`, never a box's; `cage_side`, its group
+        number the demo's own, `demo-YYYYMMDD-HHMMSS`, or `session_id` as `--session-id` gives it
+        for the data pipeline (XC-678), never a box's; `cage_side`, its group
         `animals`, every one enrolled, at the kiosk's own settings' defaults (`kiosk.Settings`);
         each warning the idle frame lists for the kind but a chaired session's accepted, and
         printed. Its lanes start from their animals' assignments, so no run is started here."""
@@ -523,7 +524,7 @@ class _Demo:
 
         idle = self.frame(lambda f: isinstance(f, _link.Idle), "frame from the demo service")
         now = datetime.now()
-        self.session_id = now.strftime("demo-%Y%m%d-%H%M%S")
+        self.session_id = session_id or now.strftime("demo-%Y%m%d-%H%M%S")
         chaired = {entry.key for entry in warnlist.of_deployment(Deployment.RIG_CHAIRED)}
         accepted = [row for row in idle.warnings
                     if kind in row.accepted_in and (row.code, row.detail) not in chaired]
@@ -649,11 +650,14 @@ def _handed_over(session: Path) -> None:
     try:
         for _slice in handoff.write(session):
             pass
-    except handoff.StillOpen:
-        print(f"wlx demo: session {session.name}'s return was not recorded, so it is not ready for "
-              f"the data pipeline: it has no {handoff.DONE}", file=sys.stderr, flush=True)
+    except handoff.StillOpen as why:
+        if (session / handoff.KIOSK).is_dir():
+            print(f"wlx demo: kiosk session {session.name} is not ready for the data pipeline: {why}",
+                  file=sys.stderr, flush=True)
+        else:
+            print(f"wlx demo: session {session.name}'s return was not recorded, so it is not ready "
+                  f"for the data pipeline: it has no {handoff.DONE}", file=sys.stderr, flush=True)
     except handoff.Undeclared as why:
-        # A demo kiosk's (XC-678).
         print(f"wlx demo: session {session.name} is not for the data pipeline: {why}", flush=True)
     except handoff.NotWritten as broken:
         print(f"wlx demo: session {session.name} is not ready for the data pipeline: {broken}",
@@ -725,7 +729,7 @@ def _run(args) -> int:
                 port = demo.start(rig=rig, tasks=tasks, allocation=allocation, kiosk=kiosk)
                 address = ADDRESS.format(port=port)
                 if kiosk is not None:
-                    demo.open_kiosk(kiosk[0], kind=args.session_kind)
+                    demo.open_kiosk(kiosk[0], kind=args.session_kind, session_id=args.session_id)
                     print(f"wlx demo: the demo screen is at {address}", flush=True)
                     keys = ", ".join(f"{number} {animal}"
                                      for number, animal in enumerate(kiosk[0], start=1))

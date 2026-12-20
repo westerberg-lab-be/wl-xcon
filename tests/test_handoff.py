@@ -16,10 +16,12 @@ import msgpack
 import pytest
 import yaml
 
+import _cage
 import _pipeline
 import _sync
 import test_demo_open as rig_demo
 import test_demo_service as demo
+import test_kiosk_demo as kiosk_demo
 import test_kiosk_open as kiosk_open
 from _calibrations import measured
 from _disk import Disk, files_named
@@ -29,7 +31,7 @@ from test_service import (
     BY, _end, _folders, _kinds, _made, _open, _refused, _run_to_its_end, _service, _start, _step,
     _strand,
 )
-from wl_xcon import cli, handoff, link, syncbox
+from wl_xcon import assignment, cli, handoff, kiosk, link, syncbox
 from wl_xcon import demo as command
 from wl_xcon.link import CommandRefused, Idle, ResumeSession, Telemetry
 from wl_xcon.photometry import SRGB
@@ -534,7 +536,7 @@ def test_a_kept_demos_files_are_finished_before_its_copy_and_what_is_missing_is_
     assert f"session {FIRST}'s return was not recorded" in capsys.readouterr().err
     (session / "kiosk").mkdir()
     command._handed_over(session)
-    assert "several animals" in capsys.readouterr().out
+    assert "no animal had a lane" in capsys.readouterr().out
 
 
 def test_a_rigs_demo_and_a_stranded_one_are_handed_over_in_the_demo_folder(tmp_path):
@@ -574,23 +576,6 @@ def test_a_real_session_astray_in_the_demo_folder_is_handed_over_where_it_is(tmp
     _step(service, _end(session_id=FIRST))
     _settled(service)
     assert _pipeline.Pipeline(demos).scan() == {FIRST: "ingested"}
-
-
-def test_a_kiosk_session_writes_neither_file(tmp_path):
-    """Its manifest has room for one animal (XC-678)."""
-    cage = kiosk_open._cage_of(tmp_path)
-    service = kiosk_open._service(cage)
-    _step(service, kiosk_open._kiosk_open())
-    assert service.kiosk is not None
-    for _pass in range(3):
-        service.step()
-    _step(service, link.EndSession(by=BY, session_id=None, returned=None, confirm=False))
-    assert service.kiosk is None
-    _settled(service)
-    _settled(kiosk_open._service(cage))
-    names = {path.name for path in cage.sessions.rglob("*")}
-    assert "kiosk" in names and not names & {"session_manifest.yaml", "DONE"}
-    assert _pipeline.Pipeline(cage.sessions).scan() == {}
 
 
 def test_a_session_that_declares_no_systems_writes_neither(tmp_path):
@@ -637,12 +622,266 @@ def test_the_command_rewrites_a_marker_only_when_told(tmp_path, capsys):
     assert _pipeline.Pipeline(session.parent).scan() == {FIRST: "ingested"}
 
 
-def test_the_command_refuses_a_session_still_open_a_kiosks_and_no_session(tmp_path, capsys):
+def test_the_command_refuses_a_session_still_open_a_kiosk_nobody_worked_in_and_no_session(
+        tmp_path, capsys):
     service = _service(tmp_path / "rig")
     _step(service, _open())
     (tmp_path / "k" / "kiosk").mkdir(parents=True)
     for folder, said in ((service.root / FIRST, "its animal's return is not recorded"),
-                         (tmp_path / "k", "several animals"), (tmp_path / "none", "cannot be read")):
+                         (tmp_path / "k", "no animal had a lane"),
+                         (tmp_path / "none", "cannot be read")):
         assert cli.main(["hand-over", str(folder)]) == 1
         assert said in capsys.readouterr().err
     assert not (service.root / FIRST / "xcon" / "DONE").exists()
+
+
+# --- a kiosk session (XC-678; wl-xpreproc's kiosk intake design §5, items 1, 2 and 4) -------------
+
+#: A demo kiosk numbered for the pipeline, `--session-id`'s: the day's `00`, which no box gives.
+KIOSK = DEMO
+#: Its animals: two that work, and `ef03`, which drinks with no lane (its assignment taken away).
+WORKERS, DRINKER = ("ab01", "cd02"), "ef03"
+
+
+def _demo_kiosk(tmp_path, *, roster=(*WORKERS, DRINKER), session_id=KIOSK):
+    """A demo kiosk as `wlx demo --kiosk ab01 cd02 ef03 --session-id` opens it, `ef03` with no
+    approved assignment, so it gets no lane and only drinks; its roster naming all three, as
+    wl-xpreproc's drinker rule reads it (XC-790)."""
+    service, page, made = kiosk_demo._kiosk(tmp_path, animals=(*WORKERS, DRINKER))
+    (service.subjects / DRINKER / "kiosk.json").unlink()
+    kiosk_demo._open(service, page, session_id=session_id, enrolled=(*WORKERS, DRINKER),
+                     roster=roster)
+    return service, page, made / session_id
+
+
+def _works(page, service, key: int) -> None:
+    """The animal of number key `key` at the screen, one trial played and its boundary taken."""
+    page.point(0.0, 0.0, key=key)
+    kiosk_demo._plays(page, kiosk_demo.TARGET)
+    service.step()
+
+
+def _ended(service, page) -> None:
+    page.queue(link.EndSession(by=BY, session_id=None, returned=None, confirm=False))
+    service.step()
+    assert service.kiosk is None
+
+
+def _opened_at(folder: Path) -> float:
+    rows = [json.loads(line) for line in (folder / "kiosk" / "session.jsonl").read_text().splitlines()]
+    (opened,) = [row for row in rows if row["kind"] == "opened"]
+    return opened["at"]
+
+
+def _every_file(folder: Path) -> set[str]:
+    return {path.relative_to(folder).as_posix() for path in folder.rglob("*") if path.is_file()}
+
+
+def test_the_kiosk_names_copied_are_the_pipelines():
+    from wl_xpreproc.contracts import kiosk as theirs
+
+    assert handoff.KIOSK == theirs.KIOSK_DIRNAME == assignment.KIOSK_DIRNAME
+    assert handoff.SESSION_LOG == kiosk.SESSION_LOG
+
+
+def test_a_kiosk_session_is_taken_in_one_animal_day_at_a_time(tmp_path):
+    """**The whole path for a kiosk** (XC-678): two animals work in their lanes and a third only
+    drinks. Nothing is handed over while it runs. Once it has ended: a manifest for each animal
+    with a lane, naming the kiosk's one number, that animal and its folder, its start the kiosk's;
+    none for the drinker; each animal's own `xcon/DONE`, the drinker's too; one `kiosk/DONE` for
+    the shared files. wl-xpreproc's own watcher takes each animal's day in, verified, and nothing
+    of the drinker, and every file in the folder is under a marker, so the folder can be freed."""
+    from wl_xpreproc.archive.kiosk import drinker_folders
+
+    service, page, folder = _demo_kiosk(tmp_path)
+    pipeline = _pipeline.Pipeline(folder.parent)
+    check_animal, unlisted_files = pipeline.kiosk.check_animal, pipeline.kiosk.unlisted_files
+    service.wall_clock = lambda: 1.8e9 + 600  # the first animal comes ten minutes after the open
+    _works(page, service, 1)
+    page.point(0.0, 0.0, key=3)
+    service.step()
+    _works(page, service, 2)
+    assert (folder / DRINKER / "xcon" / "doses.jsonl").exists(), "ef03 drank ab01's dose"
+    assert not (folder / DRINKER / "xcon" / "config.json").exists(), "with no lane"
+    assert pipeline.scan_paths() == {} and not service._handing(), "nothing while it is open"
+
+    _ended(service, page)
+    assert not list(folder.rglob("DONE")), "nothing in the pass that took the End"
+    _settled(service)
+
+    for animal in WORKERS:
+        manifest = _manifest(folder / animal)
+        assert manifest == {
+            "schema_version": 1, "session_id": KIOSK, "subject": animal, "rig": "",
+            "started_at": manifest["started_at"], "started_at_source": "behavioral_control",
+            "expected_systems": [], "expects_rig_record": True, "stimulus_calibration_id": None,
+            "animal_folder": animal}
+        read = _pipeline.their_manifest.SessionManifest.from_yaml(
+            (folder / animal / "session_manifest.yaml").read_text())
+        assert read.started_at.timestamp() == pytest.approx(_opened_at(folder), abs=1e-3)
+        assert read.started_at.timestamp() == pytest.approx(1.8e9, abs=1e-3), "not its lane's"
+        assert check_animal(folder, folder / animal, verify=True)[0] == "ready"
+    assert not (folder / DRINKER / "session_manifest.yaml").exists()
+    for animal in (*WORKERS, DRINKER):
+        marker = _pipeline.marker(folder / animal)
+        assert marker.system == "xcon"
+        assert {entry.path for entry in marker.files} == _every_file(folder / animal / "xcon") - {"DONE"}
+    shared = _pipeline.their_done.DoneMarker.from_yaml((folder / "kiosk" / "DONE").read_text())
+    assert shared.system == "kiosk"
+    assert {entry.path for entry in shared.files} == _every_file(folder / "kiosk") - {"DONE"}
+    assert {"session.jsonl", "words.jsonl", "clock.jsonl", "dose_intents.jsonl"} <= {
+        entry.path for entry in shared.files}
+    assert unlisted_files(folder) == []
+    assert drinker_folders(folder) == {DRINKER}
+
+    outcomes = pipeline.scan_paths()
+    assert sorted(outcomes.values()) == ["ingested", "ingested"] and pipeline.quarantined == {}
+    assert sorted(path.split("/")[1] for path in outcomes) == list(WORKERS)
+    assert {(landed.subject, landed.animal_folder, landed.session_id)
+            for landed, _integrity in pipeline.landings} == {(a, a, KIOSK) for a in WORKERS}
+    assert {integrity for _landed, integrity in pipeline.landings} == {"verified"}
+    assert sorted(pipeline.scan_paths().values()) == ["already", "already"]
+
+
+def test_a_kiosk_waits_for_its_sync_box_as_a_rig_does_and_a_simulated_box_is_never_listed(tmp_path):
+    """`syncbox` is listed when the kiosk's sync module runs, as on a rig (their §5.4): the rig file
+    ticks it and the box is real, so each animal waits for the box's own marker too. A simulated
+    box, which records nothing, is never listed."""
+    for name, box, listed in (("simulated", None, []), ("real", _sync.Gives(FIRST), ["syncbox"])):
+        cage = _cage.Cage(tmp_path / name, [_cage.Animal("ab01")], [_cage.arrive(0.05, "ab01")])
+        service = kiosk_open._service(cage)
+        if box is not None:
+            service.sync_box = box
+        _step(service, kiosk_open._kiosk_open())
+        for _ in range(200):
+            service.kiosk.step()
+        assert "ab01" in service.kiosk.lanes
+        _step(service, link.EndSession(by=BY, session_id=None, returned=None, confirm=False))
+        _settled(service)
+        folder = cage.sessions / FIRST
+        assert _manifest(folder / "ab01")["expected_systems"] == listed, name
+        pipeline = _pipeline.Pipeline(cage.sessions)
+        if listed:
+            assert pipeline.scan_paths() == {"2027-01-14_01/ab01": "deferred"}
+            _pipeline.land_system(folder, "syncbox")
+        assert list(pipeline.scan_paths().values()) == ["ingested"], name
+
+
+def test_an_animal_behind_gets_no_marker_until_its_next_lane_mends_it(tmp_path, monkeypatch):
+    """**Their §5.7**: an End that leaves `cd02`'s `trials.jsonl` short (the disk refusing it) hands
+    over everything else -- `cd02`'s manifest, `ab01`'s marker, `kiosk/DONE` -- and not `cd02`'s own
+    marker, so the pipeline takes `ab01` in and waits for `cd02`. `cd02`'s next kiosk lane mends
+    the record as it reads its stage carry, and the End of that kiosk hands the old one over."""
+    disk = Disk(monkeypatch)
+    service, page, folder = _demo_kiosk(tmp_path)
+    _works(page, service, 1)
+    with disk.full(lambda path, text: path.name == "trials.jsonl" and path.parent.parent.name == "cd02"):
+        _works(page, service, 2)
+        _ended(service, page)
+    assert "cd02" in json.loads((folder / "kiosk" / "session.jsonl").read_text().splitlines()[-1])["behind"]
+    _settled(service)
+
+    assert (folder / "cd02" / "session_manifest.yaml").exists()
+    assert not (folder / "cd02" / "xcon" / "DONE").exists()
+    assert (folder / "ab01" / "xcon" / "DONE").exists() and (folder / "kiosk" / "DONE").exists()
+    with pytest.raises(handoff.Behind, match=r"cd02 \(trials.jsonl\)"):
+        _write(folder)
+    outcomes = _pipeline.Pipeline(folder.parent).scan_paths()
+    assert outcomes.pop(f"{KIOSK}/cd02") == "deferred"
+    assert list(outcomes.values()) == ["ingested"]
+
+    later = KIOSK.replace("-01-14_", "-01-15_")
+    kiosk_demo._open(service, page, session_id=later, enrolled=(*WORKERS, DRINKER),
+                     roster=(*WORKERS, DRINKER))
+    _works(page, service, 2)
+    _ended(service, page)
+    _settled(service)
+    assert (folder / "cd02" / "xcon" / "DONE").exists(), "mended, then handed over"
+    outcomes = _pipeline.Pipeline(folder.parent).scan_paths()
+    (mended,) = [path for path in outcomes if path.startswith("kiosk-animals/cd02/")
+                 and path.endswith(f"/{KIOSK}")]
+    assert outcomes[mended] == "ingested"
+
+
+def test_an_open_dose_fault_holds_the_animals_marker(tmp_path):
+    """An animal's `doses.jsonl` a fault row says is behind, with no `fault_cleared` after it, is
+    behind (`handoff.behind`): no session mends it after its close (XC-660)."""
+    xcon = tmp_path / "ab01" / "xcon"
+    xcon.mkdir(parents=True)
+    fault = {"kind": "fault", "animal": "ab01", "file": str(xcon / "doses.jsonl")}
+    assert handoff.behind([fault], "ab01", xcon) == ["doses.jsonl"]
+    assert handoff.behind([fault, {**fault, "kind": "fault_cleared"}], "ab01", xcon) == []
+    assert handoff.behind([fault], "cd02", xcon) == []
+
+
+def test_a_kiosk_from_before_the_manifest_and_one_nobody_worked_in_are_handed_to_nobody(tmp_path):
+    service, page, folder = _demo_kiosk(tmp_path)
+    _works(page, service, 1)
+    _ended(service, page)
+    config = folder / "ab01" / "xcon" / "config.json"
+    held = json.loads(config.read_text())
+    del held["manifest"]
+    config.write_text(json.dumps(held))
+    with pytest.raises(handoff.Undeclared, match="ab01 declare nothing"):
+        _write(folder)
+    nobody = tmp_path / "nobody" / KIOSK
+    (nobody / "kiosk").mkdir(parents=True)
+    with pytest.raises(handoff.Undeclared, match="no animal had a lane"):
+        _write(nobody)
+    assert not [path for path in tmp_path.rglob("*") if path.name in ("DONE", "session_manifest.yaml")]
+
+
+def test_a_kiosk_still_open_has_its_manifests_and_no_marker(tmp_path):
+    service, page, folder = _demo_kiosk(tmp_path)
+    _works(page, service, 1)
+    with pytest.raises(handoff.StillOpen, match="no closed row"):
+        _write(folder)
+    assert (folder / "ab01" / "session_manifest.yaml").exists()
+    assert not list(folder.rglob("DONE"))
+    assert _pipeline.Pipeline(folder.parent).scan_paths() == {f"{KIOSK}/ab01": "deferred"}
+
+
+def test_a_lane_declaring_another_session_or_folder_is_refused(tmp_path):
+    """A lane's declaration naming another kiosk session, or another animal's folder, is a record
+    moved or copied by hand: `NotWritten`, and nothing written over it."""
+    service, page, folder = _demo_kiosk(tmp_path)
+    _works(page, service, 1)
+    _ended(service, page)
+    config = folder / "ab01" / "xcon" / "config.json"
+    kept = config.read_text()
+    for field, value in (("session_id", "2027-01-13_00"), ("animal_folder", "cd02")):
+        held = json.loads(kept)
+        held["manifest"][field] = value
+        config.write_text(json.dumps(held))
+        with pytest.raises(handoff.NotWritten, match="not its own"):
+            _write(folder)
+        assert not list(folder.rglob("DONE")) and not list(folder.rglob("session_manifest.yaml"))
+
+
+def test_a_demo_kiosk_takes_a_session_number_no_box_gives_and_no_other(tmp_path):
+    """`wlx demo --kiosk --session-id`: the day's `00`, which the pipeline takes and no box gives, is
+    the kiosk's number; a box's number is refused, so no demo is ever filed under a real one."""
+    service, page, _made = kiosk_demo._kiosk(tmp_path)
+    page.queue(link.OpenSession(
+        by=BY, session_id=_sync.number(1), animal="", deployment="cage_side", view="direct",
+        session_kind="training", departure="", delivered_today=None, answer=None, amend_to=None,
+        amend_reason="", accepted=(), demo=True,
+        kiosk=link.KioskOpen(cage="demo", group="demo", enrolled=kiosk_demo.ANIMALS, roster=(),
+                             threshold=0.9, grace_s=2.0, frames=200, frame_bytes=64 * 2**20,
+                             manual_doses=3)))
+    service.step()
+    assert service.kiosk is None
+    assert any("YYYY-MM-DD_00" in refusal.why for refusal in service.refusals), service.refusals
+    kiosk_demo._open(service, page, session_id=_sync.number(0))
+    assert service.kiosk.session_id == _sync.number(0)
+
+
+def test_a_kiosk_stopped_before_its_markers_is_found_by_its_files_alone(tmp_path):
+    service, page, folder = _demo_kiosk(tmp_path)
+    _works(page, service, 1)
+    _ended(service, page)
+    assert handoff.owed(folder.parent) == [folder]
+    _settled(service)
+    assert handoff.owed(folder.parent) == []
+    (folder / "kiosk" / "DONE").unlink()
+    assert handoff.owed(folder.parent) == [folder], "found again, by the files alone"

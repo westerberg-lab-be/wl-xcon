@@ -1,7 +1,7 @@
 """**wl-xpreproc's own watcher over a folder of sessions** (XC-356): its `scan_once`, its completeness
-rule and its verifier, as they are, with its database alone stood in for -- two dicts, since no
-test here has a MySQL server. What lands, what is quarantined and why are what its tables would
-hold.
+rule and its verifier, a kiosk's animals and their day copies among them (XC-678), as they are,
+with its database alone stood in for -- dicts, since no test here has a MySQL server. What lands,
+what is quarantined and why are what its tables would hold.
 
 Its watcher imports its DataJoint tables as it loads, so they are stood in for while it does, and
 nothing of it is left in `sys.modules` for another test to find."""
@@ -62,23 +62,37 @@ class Pipeline:
     def __init__(self, root: Path) -> None:
         self.root = Path(root)
         self.watcher = _watcher()
+        #: Their kiosk intake's readers (`ingest/kiosk.py`), as their watcher loaded them.
+        self.kiosk = sys.modules["wl_xpreproc.ingest.kiosk"]
         self.landed: dict[str, dict] = {}
+        #: Every session landed, a kiosk animal's day among them: `(manifest, integrity)`.
+        self.landings: list[tuple] = []
         self.quarantined: dict[str, tuple[str, dict]] = {}
         self._keys: list = []
+        #: Each kiosk animal's days landed, by `(kiosk folder, animal folder)`: their `KioskCopy`.
+        self._days: dict[tuple[str, str], set] = {}
         landing = self.watcher.landing
-        # The four calls of theirs that read or write the database, and nothing else of theirs.
+        # The calls of theirs that read or write the database, and nothing else of theirs: four for
+        # every session, and a kiosk day's record of where it was copied from (XC-678).
         landing.already_ingested = lambda key, prefix: key in self._keys
         landing.waived_systems = lambda key, prefix: frozenset()
         landing.quarantine = self._quarantine
         landing.land_session = self._land
+        landing.record_kiosk_copy = self._copied
+        self.watcher._landed_days = lambda kiosk_dir, animal_dir, prefix: set(
+            self._days.get((str(kiosk_dir), Path(animal_dir).name), ()))
         # Its own headroom rule is about the pipeline's disk, not this computer's.
         self.watcher.refuses_new_sessions = lambda root: False
 
     def _quarantine(self, session_dir, *, reason, detail, **_rest) -> None:
         self.quarantined[Path(session_dir).name] = (reason, detail)
 
+    def _copied(self, copy_dir, day_manifest, kiosk_dir, lab_day, **_rest) -> None:
+        self._days.setdefault((str(kiosk_dir), day_manifest.animal_folder), set()).add(lab_day)
+
     def _land(self, layout, manifest, topology, integrity, _digest, **_rest) -> None:
         self._keys.append(self.watcher.landing.manifest_session_key(manifest))
+        self.landings.append((manifest, str(integrity)))
         self.landed[manifest.session_id] = {
             "manifest": manifest, "integrity": str(integrity),
             "topology": {name: str(state) for name, state in topology.items()}}
@@ -87,6 +101,16 @@ class Pipeline:
         result = self.watcher.scan_once(self.root)
         assert result.root_error is None
         return {Path(folder).name: str(outcome) for folder, outcome in result.outcomes.items()}
+
+
+    def scan_paths(self) -> dict[str, str]:
+        """`scan`, each outcome by its folder's path under `root`: a kiosk's animal is
+        `<sid>/<animal>`, and each day of it copied and landed `kiosk-animals/<animal>/<day>/<sid>`."""
+        result = self.watcher.scan_once(self.root)
+        assert result.root_error is None
+        root = self.root.resolve()
+        return {Path(folder).resolve().relative_to(root).as_posix(): str(outcome)
+                for folder, outcome in result.outcomes.items()}
 
 
 def marker(session: Path) -> "their_done.DoneMarker":

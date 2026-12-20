@@ -2247,9 +2247,10 @@ def main(argv: list[str] | None = None) -> int:
 
     demo_parser.add_argument(
         "--session-id", default=None, metavar="ID",
-        help="the demo session's number; omitted, demo-YYYYMMDD-HHMMSS. The data pipeline takes a "
-        "demo in only under a session number, YYYY-MM-DD_NN: give today's with 00, which the sync "
-        "box never gives, and --keep a folder of that name",
+        help="the demo session's number, or the demo kiosk's; omitted, demo-YYYYMMDD-HHMMSS. The "
+        "data pipeline takes a demo in only under a session number, YYYY-MM-DD_NN: give today's with "
+        "00, which the sync box never gives (a demo kiosk takes no other), and --keep a folder of "
+        "that name",
     )
 
     hand_help = (

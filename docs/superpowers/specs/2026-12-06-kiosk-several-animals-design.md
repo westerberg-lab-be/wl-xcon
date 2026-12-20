@@ -408,9 +408,11 @@ Mock-ups go to the PI before the build, per the polish rule.
 
 **The open form.** Each `KioskOpen` setting is a box in the console's settings-box pattern (`kiosk.SETTING_FORMS`): threshold, grace, manual doses (whole, from 1, three to start), finger width (blank by default: its 15 mm start, `touch.FINGER_MM`, is a placeholder no one measured, and the box says so), the pump retry wait (warned above 15 minutes, never refused: the PI, 2026-12-10, WEL-29), and the unknown-face frames and their size. The roster is empty by default: any enrolled face may work. **The test monkey, `testmonk`, is neither filled in nor listed, and the page sends no open naming it** (2026-12-12): its folder sits among the animals' and its name is an animal ID, so a kiosk opened with it would report its water to wl.works as an animal's. The page alone holds this: a command from elsewhere is judged by `Service._open` as before.
 
-**It says that the data pipeline can't take in a kiosk session yet** (2026-12-13, XC-678): a session's manifest has room for
-one animal, so a kiosk session writes neither `session_manifest.yaml` nor a `DONE`
-([the design](2026-12-13-session-manifest-design.md)).
+**The data pipeline takes a kiosk session in an animal at a time** (2026-12-20, XC-678; wl-xpreproc's kiosk intake
+design §5, items 1, 2 and 4): each animal that had a lane gets its own `session_manifest.yaml` in its folder, under
+the kiosk's one number, its start the kiosk's open; each animal's `xcon/DONE`, a drinker's too, and one `kiosk/DONE`
+follow the close, and an animal whose record is behind gets its `DONE` once a later lane mends it
+([the design](2026-12-13-session-manifest-design.md)). The open form no longer says it cannot.
 
 **Not on the page yet.** A lane's setting is changed only by an assignment edit, judged whole by the lane at its boundary (`Kiosk._edit`); there is no per-lane live setting box, so no lane-level *Judge* (XC-665). The signed-in page shows the kiosk but sends no command, and `wlx serve` refuses one sent from it (XC-666). The editor changes one setting per version, and settings too long to show whole are not edited on the page (XC-667). The bar has no *mark*, *Explanations* switch or *session* menu of the approved look (XC-669). The page's build at a boundary grows with the session (XC-668).
 

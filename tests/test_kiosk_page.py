@@ -1024,13 +1024,13 @@ def test_the_roster_is_set_at_the_start_empty_by_default(tmp_path, launched):
     """A service with a camera and a panel and no kiosk open shows the kiosk's open form, its roster
     empty. Opened as it stands, the kiosk lets any enrolled face work: its `opened` row's roster is
     empty, and the page that loads in its place says who may work is any face in the group. Each
-    setting's box starts at the kiosk's own start, the manual reward three doses. It says that the
-    data pipeline takes no kiosk session in yet (XC-678)."""
+    setting's box starts at the kiosk's own start, the manual reward three doses. It no longer says
+    that the data pipeline takes no kiosk session in: it does, an animal at a time (XC-678)."""
     cage, service, rig = _open_page(tmp_path, launched)
     try:
         page = rig.page
         assert page.input_value("#ko-roster") == ""
-        assert "The data pipeline cannot take in a kiosk session yet" in page.inner_text("body")
+        assert "data pipeline" not in page.inner_text("body")
         assert page.input_value('[data-open="manual_doses"]') == "3"
         assert page.input_value('[data-open="pump_retry_s"]') == "600"
         assert page.input_value('[data-open="threshold"]') == "0.9"

@@ -3,17 +3,29 @@
 session folder's root, which tells wl-xpreproc's watcher that the folder is a session, and
 `xcon/DONE`, which tells it that the rig's record is whole.
 
-**The contract is wl-xpreproc's** (its `contracts/manifest.py`, `done.py` and `paths.py`), copied
-here because nothing on a task PC imports it; `tests/test_handoff.py` reads theirs and fails if the
-two part, and takes real sessions through their watcher and their verifier.
+**The contract is wl-xpreproc's** (its `contracts/manifest.py`, `done.py`, `paths.py` and
+`kiosk.py`), copied here because nothing on a task PC imports it; `tests/test_handoff.py` reads
+theirs and fails if the two part, and takes real sessions through their watcher and their verifier.
 
 **The manifest is declared in the record first**: `config.json`'s `manifest` key
 (`taskd.Session._fixed_config`), written as the session opens, so the file can be made again from
-the record alone, by the next start or by `wlx hand-over`. A record without the key -- a kiosk's
-lane, `wlx run`'s simulated sessions, a session opened before 2026-12-13 -- is handed to nobody.
+the record alone, by the next start or by `wlx hand-over`. A record without the key -- `wlx run`'s
+simulated sessions, a session opened before 2026-12-13, a kiosk lane opened before 2026-12-20 -- is
+handed to nobody.
+
+**A kiosk session is handed over one animal at a time** (XC-678; wl-xpreproc's kiosk intake design
+`docs/superpowers/specs/2026-12-13-kiosk-intake-design.md` §5, items 1, 2 and 4, on its `main`;
+`write_kiosk`): a manifest for each animal that had a lane, at `<sid>/<animal>/`, from its lane's
+own declaration, naming the kiosk's `session_id`, that animal as `subject` and its folder as
+`animal_folder`; each animal's own `xcon/DONE`, a drinker's too, since every file under the
+folder must be listed by a marker; and one `kiosk/DONE`, `system: kiosk`, for the shared files.
+**An animal with no lane gets no manifest. An animal whose record is behind gets no `DONE`** until a
+later lane's mend makes it whole (their §5.7): a `DONE` that changed after it landed would be
+refused, and the mended rows lost.
 
 **`DONE` is written once, after the record's last row, and nothing it lists changes after**: only a
-closed session gets one (`closed`), and only if no file changed while it was read (`write`).
+closed session gets one (`closed`, `kiosk_closed`), and only if no file changed while it was read
+(`_marker`).
 
 **Between sessions only, and in slices** (`write` yields between reads of `SLICE` bytes), so
 `service.Service` takes a command before each. Nothing here is reached in a run. `blake3` is
@@ -31,7 +43,7 @@ from datetime import datetime
 from pathlib import Path
 
 from wl_xcon import record as _record
-from wl_xcon.record import CONFIG, WELFARE_NOTES, XCON_DIRNAME
+from wl_xcon.record import CONFIG, WELFARE_NOTES, WHOLE, XCON_DIRNAME
 
 #: `wl_xpreproc.contracts.paths.SYSTEMS`, in its order: the systems its watcher can wait for. **Not
 #: `xeyes`**, the lab's own eye tracker, until its reader is merged there.
@@ -49,6 +61,13 @@ SYSTEM_NAMES = {
 #: `wl_xpreproc.contracts.paths.MANIFEST_FILENAME` and `DONE_MARKER_FILENAME`.
 MANIFEST = "session_manifest.yaml"
 DONE = "DONE"
+
+#: `wl_xpreproc.contracts.kiosk.KIOSK_DIRNAME`: a kiosk session's shared folder, the name its marker
+#: gives as its `system` (`assignment.KIOSK_DIRNAME`, `kiosk.Kiosk.directory`).
+KIOSK = "kiosk"
+#: The kiosk's session log in it (`kiosk.SESSION_LOG`), which says whether it has closed and what of
+#: each animal's record it carries (`record.behind`).
+SESSION_LOG = "session.jsonl"
 
 #: `config.json`'s key holding the manifest as declared at the open (`taskd.Session._fixed_config`).
 DECLARED = "manifest"
@@ -78,6 +97,11 @@ class StillOpen(NotWritten):
     """The session is not closed, so its record is not whole."""
 
 
+class Behind(NotWritten):
+    """**A kiosk animal's record is not whole yet** (`write_kiosk`): its `DONE` waits for its next
+    lane's mend. Every other file was written; the console's End already said which rows are owed."""
+
+
 def unknown_systems(names) -> list:
     """The names the pipeline does not know, in order: a session listing one would never be taken
     in (`SessionManifest._known`)."""
@@ -95,8 +119,11 @@ def stamp(at: float) -> str:
 
 
 def manifest(*, session_id: str, subject: str, rig: str, started_at: float,
-             expected_systems, stimulus_calibration_id: str | None) -> dict:
-    """What `session_manifest.yaml` says, key for key (`wl_xpreproc.contracts.manifest`)."""
+             expected_systems, stimulus_calibration_id: str | None,
+             animal_folder: str | None = None) -> dict:
+    """What `session_manifest.yaml` says, key for key (`wl_xpreproc.contracts.manifest`). **A kiosk
+    lane's names its folder** (`animal_folder`, their kiosk intake's §5.1); no other session's has
+    the key, so a rig's manifest is as it was."""
     return {
         "schema_version": 1,
         "session_id": session_id,
@@ -107,6 +134,7 @@ def manifest(*, session_id: str, subject: str, rig: str, started_at: float,
         "expected_systems": list(ordered(expected_systems)),
         "expects_rig_record": True,
         "stimulus_calibration_id": stimulus_calibration_id,
+        **({} if animal_folder is None else {"animal_folder": animal_folder}),
     }
 
 
@@ -126,35 +154,46 @@ def _yaml(fields: dict) -> str:
     return "".join(f"{key}: {_scalar(value)}\n" for key, value in fields.items())
 
 
+def _config(folder: Path, named: str = "its") -> dict | None:
+    """The manifest `folder`'s `xcon/config.json` declares, or `None` where it declares none;
+    `NotWritten` for one that cannot be read."""
+    try:
+        config = json.loads((Path(folder) / XCON_DIRNAME / CONFIG).read_text(encoding="utf-8"))
+    except (OSError, ValueError) as broken:
+        raise NotWritten(f"{named} {CONFIG} cannot be read ({_why(broken)})") from broken
+    found = config.get(DECLARED) if isinstance(config, dict) else None
+    return found if isinstance(found, dict) else None
+
+
 def declared(session_dir: Path) -> dict:
     """The manifest the record declares. `Undeclared` with none, `NotWritten` for a `config.json`
     that cannot be read."""
-    path = Path(session_dir) / XCON_DIRNAME / CONFIG
-    if (Path(session_dir) / "kiosk").is_dir():
-        raise Undeclared("it is a kiosk's, with several animals, and the data pipeline takes one "
-                         "animal to a session, so it cannot take this one in yet")
-    try:
-        config = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as broken:
-        raise NotWritten(f"its {CONFIG} cannot be read ({_why(broken)})") from broken
-    found = config.get(DECLARED) if isinstance(config, dict) else None
-    if not isinstance(found, dict):
+    found = _config(session_dir)
+    if found is None:
         raise Undeclared(
             "its record declares nothing for the data pipeline: wlx run opened it, whose sessions are "
             "simulated, or a version of wlx taskd from before 2026-12-13")
     return found
 
 
-def write_manifest(session_dir: Path) -> None:
-    """`session_manifest.yaml`, from the record's own declaration, whole or not at all; nothing
-    where it is already there."""
-    session_dir = Path(session_dir)
-    fields = declared(session_dir)
+def _put(folder: Path, fields: dict) -> None:
+    """`session_manifest.yaml` in `folder`, whole or not at all; nothing where it is already there."""
     try:
-        if not (session_dir / MANIFEST).exists():
-            _record.write_whole(session_dir, MANIFEST, _yaml(fields))
+        if not (folder / MANIFEST).exists():
+            _record.write_whole(folder, MANIFEST, _yaml(fields))
     except OSError as broken:
         raise NotWritten(f"its {MANIFEST} could not be written ({_why(broken)})") from broken
+
+
+def write_manifest(session_dir: Path) -> None:
+    """`session_manifest.yaml`, from the record's own declaration, whole or not at all; nothing
+    where it is already there. **A kiosk session's**, one for each animal that had a lane
+    (`kiosk_manifests`)."""
+    session_dir = Path(session_dir)
+    if (session_dir / KIOSK).is_dir():
+        kiosk_manifests(session_dir)
+        return
+    _put(session_dir, declared(session_dir))
 
 
 def closed(session_dir: Path) -> bool:
@@ -172,15 +211,16 @@ def closed(session_dir: Path) -> bool:
     return home
 
 
-def _listed(xcon: Path) -> list[tuple[str, int, int]]:
-    """Every file `DONE` lists, as `(path in xcon/, bytes, changed at)`, sorted: the regular files,
-    but `DONE` itself, names starting with a dot (a temporary file, a desktop's own) and `UNLISTED`."""
+def _listed(folder: Path) -> list[tuple[str, int, int]]:
+    """Every file a `DONE` in `folder` lists, as `(path in folder, bytes, changed at)`, sorted: the
+    regular files, but `DONE` itself, names starting with a dot (a temporary file, a desktop's own)
+    and `UNLISTED`."""
     found = []
-    for folder, folders, names in os.walk(xcon):
+    for at, folders, names in os.walk(folder):
         folders[:] = [name for name in folders if not name.startswith(".")]
         for name in names:
-            path = Path(folder) / name
-            inside = path.relative_to(xcon).as_posix()
+            path = Path(at) / name
+            inside = path.relative_to(folder).as_posix()
             if (name.startswith(".") or name.endswith(UNLISTED) or inside == DONE
                     or path.is_symlink() or not path.is_file()):
                 continue
@@ -189,58 +229,216 @@ def _listed(xcon: Path) -> list[tuple[str, int, int]]:
     return sorted(found)
 
 
-def write(session_dir: Path, *, again: bool = False, settled_s: float = 0.0,
-          now=time.time) -> Iterator[None]:
-    """**Both files written, in slices**: the manifest if it is missing, then `DONE` if the session
-    has closed, yielding after every `SLICE` bytes read. Nothing is written over a `DONE` already
-    there unless `again`. Raises `NotWritten` with what went wrong, `Undeclared` and `StillOpen`
-    among them, and then no `DONE` has been written.
-
-    **No `DONE` for a record that changed while it was read**, or in the last `settled_s` seconds."""
-    session_dir = Path(session_dir)
-    write_manifest(session_dir)
-    xcon = session_dir / XCON_DIRNAME
-    if (xcon / DONE).exists() and not again:
-        return
-    if not closed(session_dir):
-        raise StillOpen("it is not closed yet: its animal's return is not recorded")
+def _blake3(named: str):
     try:
         from blake3 import blake3
     except ImportError as missing:
         raise NotWritten(
-            f"its {XCON_DIRNAME}/{DONE} could not be written, because this computer has no blake3 "
+            f"its {named} could not be written, because this computer has no blake3 "
             f"package (python -m pip install blake3)") from missing
+    return blake3
+
+
+def _marker(folder: Path, system: str, named: str, *, settled_s: float, now) -> Iterator[None]:
+    """**`folder`'s `DONE`, `system` its system**, in slices: each file's size and BLAKE3 (`_listed`).
+    **None for a folder that changed while it was read**, or in the last `settled_s` seconds.
+    `named` is how a refusal names the marker."""
+    blake3 = _blake3(named)
     try:
-        before = _listed(xcon)
+        before = _listed(folder)
         if settled_s and any(now() - changed / 1e9 < settled_s for _name, _size, changed in before):
             raise NotWritten(f"its record was written to in the last {settled_s:g} s; wait a "
                              f"minute, then try again")
         rows = []
         for name, size, _changed in before:
             digest = blake3()
-            with (xcon / name).open("rb") as handle:
+            with (folder / name).open("rb") as handle:
                 while block := handle.read(SLICE):
                     digest.update(block)
                     yield
             rows.append(f"  - path: {_scalar(name)}\n    bytes: {size}\n"
                         f"    blake3: {_scalar(digest.hexdigest())}\n")
-        if _listed(xcon) != before:
+        if _listed(folder) != before:
             raise NotWritten("its record changed while it was being read")
-        head = _yaml({"schema_version": 1, "system": XCON_DIRNAME,
-                      "transfer_finished_at": stamp(now())})
-        _record.write_whole(xcon, DONE, f"{head}files:\n{''.join(rows)}")
+        head = _yaml({"schema_version": 1, "system": system, "transfer_finished_at": stamp(now())})
+        _record.write_whole(folder, DONE, f"{head}files:\n{''.join(rows)}")
     except OSError as broken:
-        raise NotWritten(
-            f"its {XCON_DIRNAME}/{DONE} could not be written ({_why(broken)})") from broken
+        raise NotWritten(f"its {named} could not be written ({_why(broken)})") from broken
+
+
+def write(session_dir: Path, *, again: bool = False, settled_s: float = 0.0,
+          now=time.time) -> Iterator[None]:
+    """**Both files written, in slices**: the manifest if it is missing, then `DONE` if the session
+    has closed, yielding after every `SLICE` bytes read. Nothing is written over a `DONE` already
+    there unless `again`. Raises `NotWritten` with what went wrong, `Undeclared` and `StillOpen`
+    among them, and then no `DONE` has been written. **A kiosk session's** are `write_kiosk`'s.
+
+    **No `DONE` for a record that changed while it was read**, or in the last `settled_s` seconds."""
+    session_dir = Path(session_dir)
+    if (session_dir / KIOSK).is_dir():
+        yield from write_kiosk(session_dir, again=again, settled_s=settled_s, now=now)
+        return
+    write_manifest(session_dir)
+    xcon = session_dir / XCON_DIRNAME
+    if (xcon / DONE).exists() and not again:
+        return
+    if not closed(session_dir):
+        raise StillOpen("it is not closed yet: its animal's return is not recorded")
+    yield from _marker(xcon, XCON_DIRNAME, f"{XCON_DIRNAME}/{DONE}", settled_s=settled_s, now=now)
+
+
+# --- a kiosk session (XC-678) ---------------------------------------------------------------------
+
+
+def animals(kiosk_dir: Path) -> list[Path]:
+    """**The folders of a kiosk session's animals**, sorted: each child holding an `xcon/`, a lane's
+    or a drinker's -- never `kiosk/`, a system's folder or a name starting with a dot."""
+    return sorted(child for child in Path(kiosk_dir).iterdir()
+                  if child.name not in (KIOSK, *SYSTEMS) and not child.name.startswith(".")
+                  and (child / XCON_DIRNAME).is_dir())
+
+
+def _lanes(kiosk_dir: Path) -> dict[str, dict]:
+    """**Each animal that had a lane, and the manifest its lane declares** (`taskd.Session._manifest`):
+    an animal whose `xcon/` holds a `config.json`, which only a lane writes. `Undeclared` where
+    there is none, or where any lane declares nothing (a kiosk from before 2026-12-20): the session
+    is then handed to nobody, whole. `NotWritten` for a declaration of another session or folder."""
+    kiosk_dir = Path(kiosk_dir)
+    found, undeclared = {}, []
+    for folder in animals(kiosk_dir):
+        if not (folder / XCON_DIRNAME / CONFIG).exists():
+            continue
+        fields = _config(folder, f"{folder.name}'s")
+        if fields is None:
+            undeclared.append(folder.name)
+        elif (fields.get("session_id"), fields.get("animal_folder")) != (kiosk_dir.name, folder.name):
+            raise NotWritten(
+                f"{folder.name}'s record declares session {fields.get('session_id')!r} and folder "
+                f"{fields.get('animal_folder')!r}, not its own")
+        else:
+            found[folder.name] = fields
+    if undeclared:
+        raise Undeclared(
+            f"the records of {', '.join(undeclared)} declare nothing for the data pipeline: a "
+            f"version of wlx taskd from before 2026-12-20 opened their lanes")
+    if not found:
+        raise Undeclared("no animal had a lane in it, so it holds no session for the data pipeline")
+    return found
+
+
+def kiosk_manifests(kiosk_dir: Path) -> None:
+    """**A manifest for each animal of a kiosk session that had a lane**, at
+    `<sid>/<animal>/session_manifest.yaml`, from its lane's declaration; nothing where one is
+    already there. A drinker with no lane gets none (their §5.1)."""
+    for name, fields in _lanes(kiosk_dir).items():
+        _put(Path(kiosk_dir) / name, fields)
+
+
+def _log(kiosk_dir: Path) -> list[dict]:
+    """The kiosk's session log's rows, each line that is one. `NotWritten` for a log that cannot be
+    read."""
+    try:
+        text = (Path(kiosk_dir) / KIOSK / SESSION_LOG).read_bytes().decode("utf-8", errors="replace")
+    except OSError as broken:
+        raise NotWritten(f"its {KIOSK}/{SESSION_LOG} cannot be read ({_why(broken)})") from broken
+    rows = []
+    for line in text.splitlines():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict):
+            rows.append(row)
+    return rows
+
+
+def kiosk_closed(rows: list[dict]) -> bool:
+    """Whether a kiosk session's log, `rows`, has its `closed` row (`kiosk.Kiosk.end`)."""
+    return any(row.get("kind") == "closed" for row in rows)
+
+
+def behind(rows: list[dict], animal: str, xcon: Path) -> list[str]:
+    """**The files of `animal`'s record that do not hold every row its kiosk's log carried for
+    them** (`record.behind`, `record.unwritten`; the kiosk design §5.7), sorted: the reader's own
+    rule, so a file a later lane mended is whole again. A file that cannot be read is behind. **And
+    a file of no lane's**, its `doses.jsonl`, that a `fault` row of the log says could not be written,
+    with no `fault_cleared` after it: the log carries no copy of its rows, and no later session
+    writes them (XC-660)."""
+    late = []
+    faulted: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict) or row.get("animal") != animal \
+                or not isinstance(row.get("file"), str):
+            continue
+        name = Path(row["file"]).name
+        if row.get("kind") == "fault":
+            faulted.add(name)
+        elif row.get("kind") == "fault_cleared":
+            faulted.discard(name)
+    late.extend(name for name in faulted if name not in _record.LANE_FILES)
+    for name, lines in _record.behind(rows, animal).items():
+        path = Path(xcon) / name
+        try:
+            if name in WHOLE:
+                missing = path.read_text(encoding="utf-8").rstrip("\n") != lines[-1].rstrip("\n")
+            else:
+                missing = bool(_record.unwritten(path, lines)[0])
+        except OSError:
+            missing = True
+        if missing:
+            late.append(name)
+    return sorted(late)
+
+
+def write_kiosk(kiosk_dir: Path, *, again: bool = False, settled_s: float = 0.0,
+                now=time.time) -> Iterator[None]:
+    """**A kiosk session handed over, in slices** (their kiosk intake §5): a manifest for each
+    animal with a lane (`kiosk_manifests`); then, once the session log has its `closed` row, each
+    animal's `xcon/DONE`, a drinker's too, and last `kiosk/DONE`, `system: kiosk`, listing every file
+    under `kiosk/`. Nothing over a `DONE` already there unless `again`. **An animal whose record is
+    behind** (`behind`) gets no `DONE`; every other file is written, and then `Behind` says whose."""
+    kiosk_dir = Path(kiosk_dir)
+    kiosk_manifests(kiosk_dir)
+    rows = _log(kiosk_dir)
+    if not kiosk_closed(rows):
+        raise StillOpen("it is not closed yet: its session log has no closed row")
+    late = {}
+    for folder in animals(kiosk_dir):
+        xcon = folder / XCON_DIRNAME
+        if (xcon / DONE).exists() and not again:
+            continue
+        files = behind(rows, folder.name, xcon)
+        if files:
+            late[folder.name] = files
+            continue
+        yield from _marker(xcon, XCON_DIRNAME, f"{folder.name}/{XCON_DIRNAME}/{DONE}",
+                           settled_s=settled_s, now=now)
+    shared = kiosk_dir / KIOSK
+    if again or not (shared / DONE).exists():
+        yield from _marker(shared, KIOSK, f"{KIOSK}/{DONE}", settled_s=settled_s, now=now)
+    if late:
+        raise Behind("the records of " + "; ".join(
+            f"{name} ({', '.join(files)})" for name, files in late.items())
+            + " are behind, so each waits for its next kiosk lane to make it whole")
 
 
 def owed(root: Path | None) -> list[Path]:
-    """The session folders under `root` that lack either file, oldest name first, found without
-    reading any: what a service looks at as it starts. Each is read later, by `write`."""
+    """The session folders under `root` that lack a file, oldest name first, found without reading
+    any: what a service looks at as it starts. Each is read later, by `write`. **A kiosk session's**
+    lacks one when its `kiosk/DONE` is missing, an animal's `xcon/` has no `DONE`, or a lane's
+    folder no manifest."""
     if root is None or not Path(root).is_dir():
         return []
-    return [config.parent.parent for config in sorted(Path(root).glob(f"*/{XCON_DIRNAME}/{CONFIG}"))
-            if not ((config.parent.parent / MANIFEST).exists() and (config.parent / DONE).exists())]
+    found = [config.parent.parent for config in Path(root).glob(f"*/{XCON_DIRNAME}/{CONFIG}")
+             if not ((config.parent.parent / MANIFEST).exists() and (config.parent / DONE).exists())]
+    for log in Path(root).glob(f"*/{KIOSK}/{SESSION_LOG}"):
+        folder = log.parent.parent
+        if (not (log.parent / DONE).exists()
+                or any(not (xcon / DONE).exists() for xcon in folder.glob(f"*/{XCON_DIRNAME}"))
+                or any(not (config.parent.parent / MANIFEST).exists()
+                       for config in folder.glob(f"*/{XCON_DIRNAME}/{CONFIG}"))):
+            found.append(folder)
+    return sorted(found, key=lambda folder: folder.name)
 
 
 def _why(broken: BaseException) -> str:
@@ -258,22 +456,35 @@ def said(session_dir: Path, broken: NotWritten) -> str:
 
 
 def command(args) -> int:
-    """`wlx hand-over FOLDER`: the two files for a session the service could not write them for, or,
-    with `--again`, a new `DONE` after a repair by hand."""
+    """`wlx hand-over FOLDER`: the files for a session the service could not write them for, or,
+    with `--again`, a new `DONE` after a repair by hand. A kiosk session's folder is the one that
+    holds `kiosk/`."""
     session_dir = Path(args.session).expanduser().resolve()
+    kiosk = (session_dir / KIOSK).is_dir()
+    marker = session_dir / (KIOSK if kiosk else XCON_DIRNAME) / DONE
     try:
-        there = (session_dir / XCON_DIRNAME / DONE).exists()
+        there = marker.exists()
         for _slice in write(session_dir, again=args.again, settled_s=SETTLED_S):
             pass
+    except Behind as broken:
+        print(f"session {session_dir.name}: every other file is written, but {broken}. The "
+              f"console's End said which rows each record owes", file=sys.stderr)
+        return 1
     except NotWritten as broken:
         print(f"refused: session {session_dir.name}: {broken}", file=sys.stderr)
         return 1
     if there and not args.again:
-        print(f"session {session_dir.name} already has both files; nothing was written. After a "
-              f"repair by hand, --again writes its {DONE} again")
+        print(f"session {session_dir.name} already has "
+              f"{'its files' if kiosk else 'both files'}; nothing was written. After a repair by "
+              f"hand, --again writes {'each ' + DONE if kiosk else 'its ' + DONE} again")
         return 0
-    print(f"session {session_dir.name} is ready for the data pipeline: {MANIFEST} and "
-          f"{XCON_DIRNAME}/{DONE} are written")
+    if kiosk:
+        print(f"kiosk session {session_dir.name} is ready for the data pipeline: a {MANIFEST} for "
+              f"each animal that had a lane, each animal's {XCON_DIRNAME}/{DONE} and "
+              f"{KIOSK}/{DONE} are written")
+    else:
+        print(f"session {session_dir.name} is ready for the data pipeline: {MANIFEST} and "
+              f"{XCON_DIRNAME}/{DONE} are written")
     if there:
         print("If the pipeline took this session in before, it keeps what it took in then")
     return 0

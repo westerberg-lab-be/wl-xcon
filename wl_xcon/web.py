@@ -11273,7 +11273,7 @@ _PREFLIGHT_WARNINGS = "warnings"
 _EXCEPTION_NAMES = frozenset(
     {name for name, value in vars(builtins).items()
      if isinstance(value, type) and issubclass(value, BaseException)}
-    | {"BadCommand", "BadGaze", "BadQuery", "ClockRefused", "CommandRefused", "ComposeRefused", "Exceeded",
+    | {"BadCommand", "BadGaze", "BadQuery", "Behind", "ClockRefused", "CommandRefused", "ComposeRefused", "Exceeded",
        "Failed", "Fault", "FrameError", "IdentityAbsent", "Interrupted", "KeyRefused", "Malformed",
        "ManualRefused", "NotAllocated", "NotAnActor", "NotBuilt", "NotDelivered", "NotWritten", "NotYetDrawable",
        "OtherIssuer", "Owed", "Refused", "RegionRefused", "RemoteBindRefused", "SchemaMismatch", "StillOpen", "StreamsFull", "TooLarge",
@@ -11610,13 +11610,6 @@ def _setting_box(name: str, form, start, view: View) -> str:
         </div>"""
 
 
-#: **A kiosk session is handed to no pipeline yet** (XC-678; the session manifest's design): its
-#: manifest has room for one animal, and a kiosk has several, so neither file is written.
-KIOSK_NOT_HANDED_OVER = (
-    "The data pipeline cannot take in a kiosk session yet: it takes one animal to a session. This "
-    "session's whole record is kept in its folder on this computer until it can.")
-
-
 def _open_form(frame: Idle, view: View, warnings: str) -> str:
     """**The kiosk's open form** (the plan's Task 18): its cage, group and enrolled animals; **the
     roster, empty by default**, which lets any enrolled face work; what the session is for; each
@@ -11641,7 +11634,6 @@ def _open_form(frame: Idle, view: View, warnings: str) -> str:
         <label class="sub" for="ko-kind">for</label><select id="ko-kind"{off}><option value="training">training</option><option value="piloting">piloting</option><option value="recording">recording</option></select>
       </div>
       <p class="sub flow">Animals with a folder here: {_e(', '.join(animals) or 'none')}. Leave the roster empty to let any enrolled face work; name animals there to let only them.</p>
-      <p class="sub flow">{_e(KIOSK_NOT_HANDED_OVER)}</p>
       <h3>Settings, each set for this session</h3>
       <div class="kboxes">{boxes}</div>
       <h3>Warnings an open asks to accept</h3>

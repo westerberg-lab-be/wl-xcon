@@ -17,9 +17,10 @@ sections below keep their headings as sent. **And one from the pop-out search, o
 send instant on the host's `CLOCK_MONOTONIC`. It goes with the kiosk's other asks (the kiosk plan's Task 20). The last
 section of this file.
 
-**Opened 2026-12-11, not yet delivered (the kiosk plan's Task 20; XC-678):** a kiosk session's record, one session
-number for several animals: its folders, what its rows add, and how it might land (S13 §5, candidate 3). Sent with
-the `RESPONSE_TOUCH` note below it. The last section of this file.
+**Opened 2026-12-11 (the kiosk plan's Task 20; XC-678), answered 2026-12-13 by wl-xpreproc's kiosk intake design,
+built 2026-12-20 on branch `session-manifest`:** a kiosk session's record, one session number for several animals. Its
+manifests and markers are written as that design's §5 asks; what is built, and one ask (XC-790), are the last section
+of this file, "TOLD 2026-12-20".
 
 **Told, not asked (XC-475, 2026-12-03):** a new warning code, `pool-swaps-at-two-objects`, a value in `warnings.jsonl`'s `code`, not a shape. The last section of this file.
 
@@ -2115,3 +2116,36 @@ An animal that drank with no lane has a folder of `doses.jsonl` alone: we would 
 one. What stays yours: a shared recording is then landed once per animal, with that session's trials picked out by the
 animal's own trial numbers. **Until this is answered a kiosk session writes neither file, and the kiosk's open form says
 that the pipeline can't take it in yet.**
+
+# TOLD 2026-12-20: a kiosk session is handed over as your kiosk intake design asks (XC-678), and one ask
+
+> Built on wl-xcon's branch `session-manifest`, after `kiosk-design` merged to its `main`; not yet on its `main`.
+> Read against your `main` at `94265e61` (2026-12-20): your design
+> `docs/superpowers/specs/2026-12-13-kiosk-intake-design.md` §5, items 1, 2 and 4, `contracts/manifest.py`,
+> `contracts/done.py`, `ingest/kiosk.py`, `ingest/watcher.py` and `archive/kiosk.py`. Our tests take simulated kiosk
+> sessions through your own `scan_once`, `check_animal`, `unlisted_files` and `drinker_folders`
+> (`tests/test_handoff.py`), your database stood in for.
+
+**What you can rely on.**
+
+- **One manifest per animal that had a lane**, at `<sid>/<animal>/session_manifest.yaml`: the kiosk's one `session_id`
+  (the folder's name), that animal as `subject`, `animal_folder` its folder, `expects_rig_record` true. `started_at` is
+  the kiosk session's open, the `opened` row's `at`, for every animal, so it agrees with the sync box's first barcode
+  and with your `day_start`. Each lane's `config.json` holds it under `manifest`, as a rig's does. A rig's manifest has
+  no `animal_folder` key.
+- **`expected_systems` is `["syncbox"]` when the kiosk's sync module runs**, as on a rig: the rig file ticks it and the
+  box is not our simulator. A demo kiosk lists none.
+- **An animal's own `xcon/DONE`**, a drinker's too, since your `unlisted_files` wants every file under a marker; and
+  **one `kiosk/DONE`** (`system: kiosk`), every file under `kiosk/` with its size and BLAKE3. All are written after the
+  session log's `closed` row and the sync box's answer to the close, on the idle passes after the End.
+- **A drinker with no lane gets no manifest.**
+- **An animal whose record is behind at the End gets its manifest and no `DONE`** (your §5.7): a lane file the `closed`
+  row's `behind` lists, or a `doses.jsonl` an unanswered `fault` row names. Its next kiosk lane mends the lane files as
+  it reads its stage carry; the next End hands the old session over then. Declaring a shortfall final from the console
+  is not built (our XC-660), and nothing mends a `doses.jsonl` after its close.
+- **The same names and rules as a rig's `DONE` otherwise**: names starting with a dot and SQLite files are left out.
+
+**One ask (our XC-790).** Your `drinker_folders` takes an animal for a drinker only when the `opened` row's `roster`
+names it. **The roster is empty by default**, meaning any enrolled face may work (our kiosk design §5.8), so at a kiosk
+opened as it stands no drinker is ever one by your rule, and its folder keeps the kiosk folder from being freed (your
+`archive/kiosk.py`). Would you read an empty roster as the `opened` row's `enrolled`, which it always carries?

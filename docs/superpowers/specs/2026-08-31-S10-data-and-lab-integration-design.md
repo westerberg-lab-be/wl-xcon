@@ -67,8 +67,9 @@ describes one subject, so with two animals a day the session id must change when
 > **Settled 2026-10-11 and built 2026-12-13** (XC-356; [the session manifest's
 > design](2026-12-13-session-manifest-design.md)): **wl-xcon writes it**, as each session the rig runs opens, and
 > `xcon/DONE` once the session has closed. `expected_systems` is the New session dialog's ticks, from the rig file's
-> own list. A kiosk session writes neither, since `subject` is one animal (XC-678). The rest of this section is kept
-> as it was written.
+> own list. A kiosk session writes one manifest for each animal that had a lane, in its own folder, and a `DONE` for
+> each animal and one for `kiosk/` (XC-678, 2026-12-20, as wl-xpreproc's kiosk intake design asks). The rest of this
+> section is kept as it was written.
 
 **Who writes the manifest is deliberately not ours to decide** (PI, 2026-08-31) and is raised in
 the `wl-preproc` handover. It sits at the directory root rather than under `xcon/`, and
@@ -142,4 +143,4 @@ session id we cannot name our own output directory.
 | 1 | ~~Who writes `session_manifest.yaml`~~ wl-xcon (§3, 2026-12-13) | directory assembly |
 | 2 | Behavioural table schema, column by column | analysis contracts |
 | 3 | Where image sets and their versions live on disk | S4 §6 |
-| 4 | How a kiosk session, of several animals, enters this pipeline (XC-678; until then it writes neither file) | S13 |
+| 4 | How a kiosk session, of several animals, enters this pipeline (XC-678; settled 2026-12-20: one manifest per animal, wl-xpreproc's kiosk intake design) | S13 |

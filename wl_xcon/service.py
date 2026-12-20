@@ -528,6 +528,13 @@ def _demo_folder_split(found: list, demo_root: Path) -> tuple[list, list]:
     return demos, _demos_marked(real, demo_root)
 
 
+def _demo_number(name: str) -> bool:
+    """**A demo's number meant for the data pipeline** (XC-356, XC-678): a session number the day's
+    `00`, which wl-xpreproc takes and the sync box never gives (`syncbox.usable`), so a demo's
+    record is never under a number a real session may get. `wlx demo --session-id`'s."""
+    return syncbox._parses(name) and name.endswith("_00")
+
+
 def _folder_name(name: str) -> bool:
     """**Welfare-critical** (fix round 1 of Task 7). Whether `name` is one folder name
     (`_NAME`, and no `..`): the one rule for a session id and an animal arriving over the
@@ -1906,6 +1913,14 @@ class Service:
                      if name in self.rig.systems
                      and not (name == "syncbox" and isinstance(self.sync_box, syncbox.Simulated)))
 
+    def _kiosk_systems(self) -> tuple[str, ...]:
+        """**The systems a kiosk session lists for the data pipeline** (XC-678; wl-xpreproc's kiosk
+        intake §5.4): the sync box, when the rig file ticks it and the box is real, as a rig's New
+        session dialog starts it (`_systems_ticked`); nothing else records a kiosk (the kiosk
+        design's non-goals), and a demo asks no box."""
+        return () if self.demo_service else tuple(
+            name for name in self._systems_ticked() if name == "syncbox")
+
     def _systems(self, ticked: "tuple[str, ...] | None") -> tuple[str, ...]:
         """**The systems a real open lists**: those it ticked, or with none said the rig's own. One
         this rig does not have is refused, since a session listing it would wait for it forever."""
@@ -2090,8 +2105,9 @@ class Service:
         given a demo kiosk's mouse (`pointer_source`), its keys and its panel, a kiosk session on
         the simulators -- the card and the pump this service is refused anything but -- in the
         demo's own folder, **numbered by the demo itself, never by a box** (`command.session_id`,
-        `demo-YYYYMMDD-HHMMSS` as `wlx demo` names it; the sync box client's design §4: "a demo
-        never asks the box"), and its group and settings the open's block. Its lanes are its
+        `demo-YYYYMMDD-HHMMSS` as `wlx demo` names it, or `YYYY-MM-DD_00` as `--session-id` gives one
+        for the data pipeline, `_demo_number`; the sync box client's design §4: "a demo never asks
+        the box"), and its group and settings the open's block. Its lanes are its
         animals' demo subjects (`demo_kiosk_animals`), each playing the mouse (`_lane_session`).
 
         **Refused, with nothing written**, as `_open` refuses a kiosk: while a session or a kiosk is
@@ -2108,9 +2124,11 @@ class Service:
         elif command.deployment != Deployment.CAGE_SIDE.value:
             refused = (f"a kiosk session is cage_side, and this open's deployment is "
                        f"{command.deployment!r}")
-        elif not (command.session_id.startswith("demo-") and _folder_name(command.session_id)):
-            refused = (f"a demo kiosk is numbered by the demo, demo-YYYYMMDD-HHMMSS, never by a "
-                       f"box, and {_printable(repr(command.session_id))} is not such a number")
+        elif not ((command.session_id.startswith("demo-") or _demo_number(command.session_id))
+                  and _folder_name(command.session_id)):
+            refused = (f"a demo kiosk is numbered by the demo, demo-YYYYMMDD-HHMMSS, or "
+                       f"YYYY-MM-DD_00 for the data pipeline, a number no box gives, never by a box, "
+                       f"and {_printable(repr(command.session_id))} is not such a number")
         elif (self.root / command.session_id).exists():
             refused = f"a session {command.session_id} is already in this demo's folder"
         if refused is None:
@@ -2301,6 +2319,10 @@ class Service:
                 rig_config=self.rig_path,
                 setup_warnings=tuple(warnlist.of_display(mode, self.rig, demo=False)),
                 lane=animal, assignment=assigned,
+                # What its manifest says (XC-678): the kiosk's systems, the rig's name, and the
+                # kiosk's open as its start.
+                expected_systems=self._kiosk_systems(), rig_name=self.rig.name,
+                kiosk_opened_at=kiosk.opened_at,
             ),
             pump=kiosk.pump, link=_kiosk.Inbox(), service=True, display=self.display,
             display_setup=display_setup, words=kiosk.words(mode.frame_period),
@@ -3448,6 +3470,7 @@ class Service:
             for found in self.stranded if not found.demo
         ]
         kiosk = self.kiosk
+        kiosk_folder = None if kiosk is None else kiosk.directory.parent
         unclosed = self._unclosed()
         try:
             self._end_routed(command)
@@ -3495,6 +3518,12 @@ class Service:
         # the idle passes after (`_hand_over`): here, after the record's last row, the box's answer.
         still = self._unclosed()
         self._owed.extend(folder for folder in unclosed if folder not in still)
+        if kiosk_folder is not None and self.kiosk is None:
+            # **A kiosk session this End closed is owed its files** (XC-678), after the box's answer
+            # in its `kiosk/sync_box.jsonl`; and so is every other kiosk session here still owed one,
+            # a closed one whose record a lane of this one mended among them (`handoff.behind`).
+            self._owed.extend(folder for folder in handoff.owed(self.root)
+                              if (folder / handoff.KIOSK).is_dir() and folder not in self._owed)
 
     def _unclosed(self) -> list[Path]:
         """The folder of every session here whose animal's return is not recorded: the open one's
@@ -3547,8 +3576,9 @@ class Service:
         try:
             next(writing)
             return
-        except (StopIteration, handoff.Undeclared, handoff.StillOpen):
-            # Written; or handed to nobody; or stranded, so its banner asks for its return first.
+        except (StopIteration, handoff.Undeclared, handoff.StillOpen, handoff.Behind):
+            # Written; or handed to nobody; or stranded, so its banner asks for its return first; or
+            # a kiosk animal's record behind, which its End already said, waiting for its mend.
             pass
         except handoff.NotWritten as broken:
             self._kiosk_warning(handoff.said(folder, broken))
