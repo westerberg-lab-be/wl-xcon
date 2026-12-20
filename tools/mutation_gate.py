@@ -195,6 +195,9 @@ RETURNS: dict[str, str] = {
     # The kiosk design §5.5a: each dose on the disk before the pump is told (`Recorded`). Its tests kill
     # real processes and wait on a thread, as the bridge's do.
     "dosing": "None",
+    # The reward structure plan's Task 3: which size a trial pays (`pick`, `Tally`). Pure; its tests
+    # need nothing outside the process.
+    "rewardrules": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,
