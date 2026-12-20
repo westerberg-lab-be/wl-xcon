@@ -193,6 +193,7 @@ from wl_xcon.rewardrules import Pick
 from wl_xcon.run import EXCHANGED, Interrupted, longest_trial_frames, payments
 from wl_xcon.task import Outcome, Rewards, Tokens, Trial, rewards_of
 from wl_xcon.taskd import INTERRUPTED, MANUAL_REWARD_ENTRY, RunSpec, Session, Turn, carry_dropped
+from wl_xcon.tokens import ACTION as TOKEN_ACTION
 
 #: **The lab day's zone** (the plan's Call 7): wl.works' own rule, the next local midnight in
 #: Brussels (its plan 16 spec §4.3, read at wl-works `5d974d84`, 2026-12-06). `welfare`'s since the
@@ -1020,9 +1021,23 @@ class _Charged:
         #: What this trial paid, `(entry, at)` per reward charged, as `welfare.Rig.paid`: cleared
         #: by the lane's session as each trial starts.
         self.paid: list = []
+        #: **The lane's run's token bank** (`tokens.Bank`), as `welfare.Rig.bank`: its own animal's
+        #: (the token design's §16), set by the lane's session as a run of a task declaring tokens
+        #: starts, `None` otherwise.
+        self.bank = None
 
     def mark(self, code: int) -> None:
         self.card.emit(code)
+
+    def token(self, count: int, frame: int) -> None:
+        """**A `Token`'s count, to the lane's own bank** (the token design's §16; the reward
+        structure plan's Task 15, the controller's ruling F20), as `welfare.Rig.token`: no fluid, no
+        charge. With no bank open it is refused, never dropped."""
+        if self.bank is None:
+            raise RuntimeError(f"a task commanded {count} tokens on frame {frame} in {self.animal}'s "
+                               f"lane, and no run's token bank is open to keep them; nothing was "
+                               f"kept")
+        self.bank.change(count, frame, TOKEN_ACTION)
 
     def reward(self, ref: str) -> None:
         kiosk = self.kiosk

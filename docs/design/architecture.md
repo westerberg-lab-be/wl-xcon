@@ -994,6 +994,9 @@ jackpot on a jackpot trial, and a `Reward` naming another size always pays that 
 that entry, checks its `ml` again against the maximum of the size it names (`Bounds.check_amount`)
 and charges it exactly, so a wrong table is refused at the charge and the run ends as a fault. Each
 entry paid is kept with its instant (`Rig.paid`), emptied as each trial starts, for the rules' counts.
+**`Rig.token` moves no fluid** (the plan's Task 15; the token design's §5): it passes a `Token`'s count,
+with its frame, to the run's token bank (`Rig.bank`, set by the session as a run of a task declaring
+tokens starts), and with no bank open it refuses; nothing in it is charged or given.
 **A hand press pays `reward_correct` from the animal's limits at its amount now** (`sizes.now`, why
 `hand`), through a table of that one size, never the trial's. **Or a size it names** (item 8, the
 PI's "any named size the session uses one tap away", 2026-12-19): one of the sizes the session uses
@@ -1052,8 +1055,8 @@ run to completion, and no ceiling was ever asked. A bound nothing calls reads as
 is not.
 
 **Not yet welfare-critical, because they do not exist:** token-to-fluid conversion (the token
-vocabulary exists since the reward structure plan's Task 14 and converts nothing; the exchange is
-its Task 16) and stimulation bounds and gating (no `Stim` action). Both belong on this list
+vocabulary exists since the reward structure plan's Task 14 and the run's bank since its Task 15,
+and neither converts anything; the exchange is its Task 16) and stimulation bounds and gating (no `Stim` action). Both belong on this list
 the day they are written.
 
 ## The task model
@@ -1205,6 +1208,31 @@ refuses, `bad-tokens`, a malformed declaration, an exchange size the task does n
 (`Kiosk._pays`, from `Lane.tokens`) counts it at the exchange size's maximum in doses. The bank, the
 exchange through the size table, the record and the codes are the plan's Tasks 15 to 18; the four
 codes are asked of wl-xtasks (`docs/pending-wl-xtasks-amendments.md`).
+
+**Since its Task 15, each run of a task declaring tokens keeps a bank, every change a row** (the token
+design's §5, §7 and §10; items T5 and T7; no welfare-listed code changed but `welfare.py`'s `Rig.token`,
+which moves no fluid). `tokens.Bank` is an exact whole number, zero as the run starts (`taskd.Session.bank`,
+one per run, given to the rig, `Rig.bank`, or a kiosk lane's `_Charged.bank`, its own animal's), ended
+with the run. A `Token` changes it on its frame (`Rig.token`, reason `action`); the task's outcome and
+`condition:<name>` rules change it at the trial's end, on its last frame (`Bank.outcome`). Each change is
+a `tokens.Row` (`gain`, `loss`, `hand_give`, `hand_take`, `lost_at_end`, `exchange` from Task 16, and
+`refused` for the part a gain past the maximum balance, or a loss past zero where the task allows no
+debt, did not take), and every row but a refused one sums to the balance. The numbers are read at each
+trial's boundary from the values in force (`Bank.begin_trial`): the task settings `tokens:max_balance`
+and `tokens:debt_warn_trials` (no console box yet, XC-820) and the reward settings
+`reward:tokens:gain:<key>`, `reward:tokens:loss:<key>` and `reward:tokens:action:<name>`, the last
+reaching the loop because each trial's values now carry the reward settings in force. **Every trial line
+carries `tokens`**: the balance at its start and end and its changes in order with their frames, null
+for a task declaring none; a change made between trials (a hand token, Task 17) is no line's, so a
+line's start is the line before's end plus the hand tokens between them. **A run's end loses what is
+left** (item T5): a `lost_at_end` row, its reason the run's stop, and the end row's `token_balance` and
+`lost_at_end`, written in the run's own end in `taskd`, never in `Service._end`; no fluid is paid for
+them, and the next run, of the same task or another, starts at zero. A run that goes on after its
+process stopped starts at zero until Task 16 restores the balance. **A balance at or below zero for
+`tokens:debt_warn_trials` trials in a row is warned** (item T7; `Session._tokens_warned`): "<animal>'s
+token balance has been at or below zero for <N> trials", on the changes feed every spell and on the
+warnings list (`warnings.jsonl`, code `token debt`, accepted at the boundary by nobody), never a
+refusal.
 
 **A state whose wait is zero lasts no frame, since the pop-out revision (2026-11-19; TSK-78).** The
 loop takes one edge a frame, its actions drawn on the next, and a state's waits count from the

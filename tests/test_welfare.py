@@ -2089,6 +2089,13 @@ NOT_ENTRY_POINTS = {
         "compared against no limit, as Welfare.deliver.wall_now"
     ),
     "Rig.mark.code": "an event code, not a welfare quantity; dio owns its range",
+    # The reward structure plan's Task 15 (the token design's §5): a `Token`'s count and its frame,
+    # passed to the run's bank, which counts them; nothing in this module compares or pays them.
+    "Rig.token.count": (
+        "a token count passed to the run's bank (tokens.Bank), which keeps it whole; it moves no "
+        "fluid and is compared against no welfare limit here"
+    ),
+    "Rig.token.frame": "the frame a token's change happened on, recorded with its row; not a quantity",
     # P4d-2b b1 (spec §4.1): the instant the last reward was commanded, kept once the
     # pump returns, for the console's time since the last reward. Compared against
     # nothing, so refusing a non-finite one would end a trial the animal completed

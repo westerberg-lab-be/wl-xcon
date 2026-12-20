@@ -34,9 +34,11 @@ WALL_FIELDS = ("last_reward_at",)
 #: **The keys a line gained after the fixture was written**, set aside too: the reward structure
 #: plan's Task 9 (its design's §13) added the label, each reward paid, the pour's wait and the mark
 #: of a task's own amount changed; its Task 13 the run clock a timed reward schedule reads
-#: (`run_s`, held by `tests/test_reward_soak.py`). The rest are held by `tests/test_reward_record.py`;
-#: what the fixture holds, every other key and every strobed word, is still compared whole.
-ADDED_FIELDS = ("reward_sizes", "rewards", "pour_wait_s", "task_amounts_changed", "run_s")
+#: (`run_s`, held by `tests/test_reward_soak.py`); its Task 15 the run's token balance and changes
+#: (`tokens`, null for a task declaring none; held by `tests/test_token_bank.py`). The rest are held
+#: by `tests/test_reward_record.py`; what the fixture holds, every other key and every strobed word,
+#: is still compared whole.
+ADDED_FIELDS = ("reward_sizes", "rewards", "pour_wait_s", "task_amounts_changed", "run_s", "tokens")
 
 
 def _played(task: str, trials: int, seed: int, values: dict, blocks) -> dict:

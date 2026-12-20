@@ -144,6 +144,11 @@ REWARD_CAPPED = "reward capped"
 #: **A size paying no dose** (`of_sizes`; §7's "round down, record exact"): its amount below one
 #: dose at a kiosk's calibration, or 0; allowed (REW-09), never refused.
 REWARD_NO_DOSE = "reward pays no dose"
+#: **A token balance at or below zero for the set number of trials** (`taskd.Session._tokens_warned`;
+#: the token economy design's §7, item T7; the reward structure plan's Task 15): an animal that may be
+#: working unpaid in fluid, accepted at the boundary by nobody in every kind; a warning, never a
+#: refusal.
+TOKEN_DEBT = "token debt"
 #: An output with no 10-bit format, drawn dithered to 8 bits (`of_dither`; build E's design §5.4).
 DITHERED = "display-dithered"
 #: The display's mode against the rig file's (`of_display`; build E's Task 7).

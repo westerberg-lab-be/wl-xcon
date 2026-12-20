@@ -762,6 +762,8 @@ wl_xcon/` lands on the `raise`. Interpolated values are elided.
 | **`welfare.py`: a reward's route through the trial's size table** (the reward structure's plan, Task 6; the PI's items 3 and 4, 2026-12-19) | | |
 | `no trial's size table is in force` | **A reward with no table to pay it from**: `Rig.reward` before any trial's table was built, which would otherwise have read a size's value from the limits, unpicked and uncapped | the reward structure design §16 item 4 (the PI, 2026-12-19) |
 | `is no size in this trial's table, so it pays nothing` | **A name the trial's table does not hold**: a size the task does not declare, refused with nothing charged rather than paid at whatever the limits hold | the reward structure design §16 item 4 (the PI, 2026-12-19) |
+| **`welfare.py`: a token's count passed to the run's bank** (the reward structure's plan, Task 15; the token economy design's §5, no fluid) | | |
+| `and no run's token bank is open to keep them; nothing was kept` | **A token with no bank to count it**: `Rig.token` outside a run of a task declaring tokens, which the load check already refuses (`bad-tokens`); refused rather than dropped, so a count the record should hold is never lost quietly. It moves no fluid either way | the token economy design §5 (the PI, 2026-12-19) |
 | **`welfare.py`: the kiosk's doses** (the kiosk plan's Task 11; the PI's welfare review of 2026-12-06, items 6, 8, 10 and 12) | | |
 | `a kiosk reward, and a dose count is never charged as mL` | **A dose count read as a volume.** A kiosk reward is a whole number of doses; through `deliver`, one dose would be charged and pumped as 1 mL, twenty times a nominal 50 µL dose. Until Task 11 every kiosk reward path raised before `deliver` for this reason | kiosk design §5.4a, §5.9 item 12 |
 | `so no reward of it is given` | `deliver_doses`' own unknown name: a reward the bounds never named, refused before anything is charged rather than raising a bare `KeyError` mid-trial | §4 |
@@ -880,6 +882,16 @@ triggers, the exchange size and the row's look), and `Token(count, name)` and `E
 actions, each checked at load. The bank, the exchange through the size table, the record and the
 codes are the plan's Tasks 15 to 18; the design is
 [the token economy design](2026-12-19-token-economy-design.md), approved by the PI on 2026-12-19.
+
+*Since 2026-12-20 (the plan's Task 15): the persistent count exists, for one run of a task.* Each run
+of a task declaring tokens keeps a bank (`tokens.Bank`), zero as the run starts: `welfare.Rig.token`
+passes a `Token`'s count to it on its frame, **moving no fluid**, and the task's outcome and condition
+rules change it at the trial's end. Every change is a row, a gain past the maximum balance or a loss
+past zero without debt recorded `refused`, and every trial line carries the balance at its start and
+end and its changes with their frames (item 1 above, answered for a run rather than a session: the
+bank lives for one run, the design's §5). Tokens left as a run ends are lost (`lost_at_end`, on the
+end row), no fluid paid for them (item T5); a balance at or below zero for the set trials is a warning
+(item T7). The conversion rule (item 2) is the exchange, Task 16; the codes (item 3), Task 18.
 
 ---
 

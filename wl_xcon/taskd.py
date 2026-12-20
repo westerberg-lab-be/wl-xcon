@@ -60,6 +60,7 @@ from wl_xcon import pour as _pour
 from wl_xcon import rewardrules as _rules
 from wl_xcon import shm as _shm
 from wl_xcon import sizes as _sizes
+from wl_xcon import tokens as _tokens
 from wl_xcon import trialstream
 from wl_xcon import variation
 from wl_xcon.actor import Actor, System, to_map_or_none
@@ -144,6 +145,7 @@ from wl_xcon.warnlist import (
     POUR_UNFINISHED,
     REFRESH_WITHIN,
     REWARD_CAPPED,
+    TOKEN_DEBT,
     Entry,
     of_findings,
     of_sizes,
@@ -1996,6 +1998,11 @@ class Session:
     #: **The rule's pick for that trial** (`rewardrules.Pick`), the entry under the task's default
     #: size; `None` before a run's first.
     pick: object = field(init=False, default=None, repr=False)
+    #: **The run's token bank** (`tokens.Bank`; the token design's §5; the reward structure plan's
+    #: Task 15): one per run of a task declaring tokens, at zero as it starts, ended with it, and
+    #: given to the rig (`Rig.bank`), whose `Token`s change it on their frames. `None` before a run
+    #: of such a task; the last run's, ended, between runs.
+    bank: object = field(init=False, default=None, repr=False)
     #: **Whether the Rust trial engine runs this session's trials** (the reward structure's §10;
     #: the controller's ruling F5): false on every session of the Python loop, where a reward's
     #: pulses or a delay above 0 set by a person are refused naming the engine's pacer
@@ -7695,6 +7702,23 @@ class Session:
         for entry in entries:
             self._feed("warning", None, at, f"{entry.code}: {entry.detail}")
 
+    def _tokens_warned(self, bank: _tokens.Bank) -> None:
+        """**The debt warning** (the token design's §7, item T7): the run's balance has ended the set
+        number of trials in a row at or below zero (`tokens:debt_warn_trials`, `Bank.end_trial`), so
+        an animal may be working unpaid in fluid. On the warnings list (`warnings.jsonl`, `token
+        debt`, accepted at the boundary by nobody, as `pour unfinished` is by the pump) and the
+        changes feed, every spell; **never a refusal** -- the run goes on. A write that fails is said,
+        and the run still goes on. Between trials, never in a frame."""
+        said = bank.debt_warning(self.spec.subject)
+        try:
+            if self._record is not None:
+                self.accept([Entry(TOKEN_DEBT, said, SESSION_KINDS)], by=None, how="boundary",
+                            run=self.run_index)
+        except (OSError, ValueError, RuntimeError) as unwritten:
+            self._feed("warning", None, self.wall_now(),
+                       f"the token debt warning could not be recorded ({unwritten})")
+        self._feed("warning", None, self.wall_now(), said)
+
     def _rules_clock(self) -> float:
         """**The run clock a timed reward schedule reads** (`rewardrules.Moment.run_seconds`, each
         line's `run_s`): the seconds of trials this run has run, frames at the frame period and
@@ -9989,6 +10013,14 @@ class Session:
         self.table = self.pick = None
         if isinstance(self.rig, Rig):
             self.rig.table = None
+        # **The run's token bank** (`tokens.Bank`; the token design's §5): a run of a task declaring
+        # tokens starts at zero, whatever the run before it left (lost as that run ended), and its
+        # rig keeps it for the `Token`s its trials take (`Rig.token`, a kiosk lane's own). A run of
+        # one declaring none has none, and a `Token` reaching its rig is refused.
+        self.bank = (None if task.tokens is None
+                     else _tokens.Bank(task.tokens, {**self.spec.values, **self.reward_settings()}))
+        if hasattr(self.rig, "bank"):
+            self.rig.bank = self.bank
         # **The sizes this run uses** (`sizes_used`; the reward structure's §11): every size its
         # first table holds, by the declaration that pays it, the last run's from now on.
         self._sizes_last = {name: declared for name in opened_with.sizes}
@@ -10524,6 +10556,15 @@ class Session:
                 paid = getattr(self.rig, "paid", None)
                 if paid is not None:
                     paid.clear()
+                # **The bank's boundary** (`tokens.Bank.begin_trial`; the token design's §10): the
+                # balance this trial starts at, and its changes from here, so a hand token given
+                # before it is no line's. The numbers in force read now, the trial's values and the
+                # reward settings, never in a frame. **And the reward settings in the loop's values**
+                # (`run._token_counts`), so a `Token`'s count is its setting's in force.
+                bank = self.bank
+                settings_now = self.reward_settings()
+                if bank is not None:
+                    bank.begin_trial({**values, **settings_now})
                 # **A block opens with its first trial** (session-levels spec §4; plan
                 # ruling 1): `BLOCK_START` with its number in the session and its task's
                 # code, unbroken, just before that trial's `TRIAL_START`. An abort between
@@ -10547,7 +10588,7 @@ class Session:
                     trial,
                     world,
                     self.spec.frame_period,
-                    values=shown_values,
+                    values={**shown_values, **settings_now},
                     effects=self.rig,
                     each_frame=each_frame,
                     fixation_codes=self.spec.lane is None,
@@ -10676,6 +10717,11 @@ class Session:
                 # the two cannot disagree (P4d-2b spec §4.1).
                 recorded = result.outcome.value if result.outcome else "hang"
                 self._recent.append(recorded)
+                if bank is not None:
+                    # **The task's rules at the trial's end** (the token design's §7), on its last
+                    # frame, before its line: its outcome's and its condition's gains and losses.
+                    bank.outcome(None if result.outcome is None else result.outcome.value,
+                                 condition.name, result.frames)
                 stimuli = record.trial(
                     index=index,
                     outcome=recorded,
@@ -10752,6 +10798,10 @@ class Session:
                     # The run clock a timed schedule reads, at the trial's end (the plan's Task 13),
                     # which a resume's run goes on from (`rewardrules.carry`).
                     run_s=self._rules_clock(),
+                    # **Its tokens** (the token design's §10; the plan's Task 15): the balance at its
+                    # start and end and its changes in order, each with its frame; null for a task
+                    # declaring none.
+                    tokens=None if bank is None else bank.as_line(),
                     # A lane's: who the trial was bound to (the kiosk plan's Task 10), and the
                     # animal's own count of it, none for a trial ended `animal_changed`, which
                     # counts for neither animal (the kiosk plan's Task 14; the design §5.3, §5.7).
@@ -10766,6 +10816,10 @@ class Session:
                 self.trial_stream.offer(record.last_line, session=self.spec.session_id,
                                         task=run.task, run=self.run_index,
                                         demo=self.spec.demo is not None)
+                if bank is not None and bank.end_trial():
+                    # **A balance at or below zero for the set trials** (item T7), once a spell:
+                    # warned at this boundary, never refused (`_tokens_warned`).
+                    self._tokens_warned(bank)
                 new = [entry for entry in stimuli if entry["unresolved"]
                        and (entry["name"], entry["unresolved"]) not in self._unresolved_said]
                 if new:
@@ -10877,6 +10931,20 @@ class Session:
                     # The open block, ended with the run (a stop, a limit, a fault), if nothing
                     # above recorded how it ended.
                     scheduler.close(RUN)
+                    # **Its tokens are lost as it ends** (item T5; the token design's §5 and §10):
+                    # the bank's `lost_at_end` row, written beside the end row, which says the
+                    # balance it ended at and how many were lost; no fluid is paid for them. Here,
+                    # in the run's own end, never in `Service._end`; a run whose process stopped
+                    # writes neither, and the run that goes on from it keeps its bank.
+                    bank = self.bank
+                    ending = None
+                    if bank is not None:
+                        balance = bank.balance
+                        lost = bank.end_run(self.stopped_because)
+                        ending = {"token_balance": balance,
+                                  "lost_at_end": 0 if lost is None else -lost.count}
+                        if hasattr(self.rig, "bank"):
+                            self.rig.bank = None
                     record.run_row(
                         "end",
                         self.run_index,
@@ -10919,6 +10987,7 @@ class Session:
                         ],
                         # Why a completed run ended, for a reader (`END_REASONS`).
                         end_reason=end_reason,
+                        **({} if ending is None else ending),
                         strobed=ended_strobed,
                         # **Each condition's debt forgiven** (engine spec §16.6): by its repeat
                         # limit, flagged as possible avoidance when the animal's own failures

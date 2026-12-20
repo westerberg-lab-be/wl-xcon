@@ -2124,9 +2124,22 @@ build has none of them:
   other warnings at its start (`how` `"start"`), by the person who set the value that caused it (`how` `"set"`), or,
   where a raised base capped a linked size between trials, at that boundary by nobody (`how` `"boundary"`, `by`
   null). A delay past 10 s set live is accepted as `"long-reward-delay"`, `how` `"set"`.
-- **After the token build** (its Task 18), **`tokens`**: the `start` and `end` balances and the trial's changes in
-  order, each its kind, count, reason, the frame it happened on and, for an exchange, the tokens spent and kept (token
-  §10). Its shape will be told before it is written, as this one is.
+- **`tokens`** (this build's Task 15; token §10), on every line, **null for a task declaring no tokens**: `{"start":
+  int, "end": int, "changes": [...]}`, the run's token balance as the trial started and as its line is written, and
+  the trial's changes in order, each `{"kind", "count", "reason", "frame"}`. `kind` is `gain`, `loss`, `exchange`
+  (from the build's Task 16) or `refused` (a change the maximum balance, or a task allowing no debt, did not take);
+  `count` is signed, a gain above 0 and a loss below, and for `refused` the part not taken; `reason` is `action` for
+  a `Token` on an edge, an outcome's value (`correct`) or `condition:<name>` for the task's rules at the trial's end,
+  `exchange` later; `frame` is the trial's frame it happened on (a rule's: the trial's last). An exchange's change
+  adds `spent` and `kept`. Every change but a refused one sums to `end - start`; a hand token given between trials is
+  no line's (its row will be `controls.jsonl`'s, below), so a line's `start` is the line before's `end` plus the hand
+  tokens between them.
+- **The run's end row** (`runs.jsonl`, this build's Task 15) of a task declaring tokens gains **`token_balance`**, the
+  balance as the run ended, and **`lost_at_end`**, how many tokens were lost with it (0 when it ended at or below
+  zero), no fluid paid for them; both absent from every other end row. A run that goes on from one its process
+  stopped in keeps its balance (from the build's Task 16).
+- **One more `warnings.jsonl` code** (this build's Task 15): `"token debt"`, "<animal>'s token balance has been at or
+  below zero for <N> trials", accepted at the boundary by nobody (`how` `"boundary"`, `by` null), a warning only.
 
 **`fluid_ml` is unchanged in meaning**: the trial's whole commanded difference. It equals the sum of its `rewards[].ml`
 on every line (a 500-trial simulated test and the session fuzzer's I23 hold them equal, within 1e-9 mL). `params` never
@@ -2164,7 +2177,8 @@ wl-xtasks' to allocate, in 4096-32767; they will be named here once allocated.
 
 1. **Read the optional trial-line fields** `reward_sizes`, `rewards` (each `size`, `kind`, `why`, `ml`,
    `uncapped_ml`, `exact_ml`, `capped`, `doses`, `form`, `groups`, `gap_s`, `delay_s`, `at`), `task_amounts_changed`,
-   `pour_wait_s`, `run_s` and, after the token build, `tokens` (your `rigtrials.py`'s `OPTIONAL`).
+   `pour_wait_s`, `run_s` and `tokens` (your `rigtrials.py`'s `OPTIONAL`), and the end row's `token_balance` and
+   `lost_at_end`.
 2. **Put each reward's size, why, paid and uncapped amounts and cap in the NWB trial table** (`nwb/trial_record.py`,
    beside `fluid_ml`), in whatever columns suit a trial that paid none, one or several.
 3. **Read the start row's `rewards` and, later, `tokens` declarations**, the change rows for reward settings

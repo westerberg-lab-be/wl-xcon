@@ -91,6 +91,7 @@ from wl_xcon.bounds import (
 
 if TYPE_CHECKING:  # `sizes` imports this module; the table's types are named, never imported
     from wl_xcon.sizes import Entry, Table
+    from wl_xcon.tokens import Bank
 
 #: The daily fluid minimum a session reports its shortfall against (S8 §5.2b, as
 #: corrected by the PI on 2026-09-06). Named rather than inferred, so adding a second
@@ -1393,9 +1394,22 @@ class Rig:
     #: the wall instant it was asked at: one tuple per reward, never per frame. Cleared by the
     #: session as each trial starts.
     paid: list[tuple[Entry, float]] = field(default_factory=list)
+    #: **The run's token bank** (`tokens.Bank`; the token design's §5), set by the session as a run
+    #: of a task declaring tokens starts; `None` otherwise, and once the run has ended.
+    bank: Bank | None = None
 
     def mark(self, code: int) -> None:
         self.card.emit(code)
+
+    def token(self, count: int, frame: int) -> None:
+        """**A `Token`'s count, passed to the run's bank** (the token design's §5 and §7; the reward
+        structure plan's Task 15), on `frame`, the frame its edge is taken: bookkeeping, **no fluid**
+        -- nothing is charged or given here, and what tokens pay is the exchange's, through the
+        trial's size table (`reward`). With no bank open it is refused, never dropped."""
+        if self.bank is None:
+            raise RuntimeError(f"a task commanded {count} tokens on frame {frame}, and no run's token "
+                               f"bank is open to keep them; nothing was kept")
+        self.bank.change(count, frame, "action")
 
     def reward(self, ref: str, table: Table | None = None) -> Entry:
         """**Pay `ref` from the trial's size table** (the PI's item 4): `table`, else the

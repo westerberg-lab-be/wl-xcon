@@ -204,6 +204,9 @@ RETURNS: dict[str, str] = {
     # The reward structure plan's Task 12: the pour wait (`bound_s`, `wait`, `hold`, `check`). Pure; its
     # tests need nothing outside the process.
     "pour": "None",
+    # The reward structure plan's Task 15: the run's token bank (`Bank`, `Row`, `debt_sentence`). Pure;
+    # its tests need nothing outside the process.
+    "tokens": "None",
 }
 
 #: Modules with nothing to neuter, and why. An entry here is a claim someone made,

@@ -975,6 +975,7 @@ class SessionRecord:
         task_amounts_changed: bool = False,
         pour_wait_s: "float | None" = None,
         run_s: "float | None" = None,
+        tokens: "dict | None" = None,
     ) -> list[dict]:
         """One trial's record, flushed before returning.
 
@@ -1080,7 +1081,10 @@ class SessionRecord:
         schedule reads, at the trial's end -- seconds of trials run, frames at the frame period and
         each interval between trials, from the run's start, or, in a run that went on from one its
         process stopped in, from that run's (`rewardrules.Carried`) -- so a resume puts the clock
-        where it was; null where none was given.
+        where it was; null where none was given. **And `tokens`** (the token economy design's §10;
+        the plan's Task 15): the run's token balance at the trial's start and end and the trial's
+        changes in order, each its kind, count, reason and frame (`tokens.Bank.as_line`); null for a
+        task declaring none.
 
         **The line has two readers**: wl-preproc, from the file, and wl-xonline, the live-analysis
         PC, which reads the same string from the trial stream (`trialstream`; `last_line` holds it).
@@ -1140,6 +1144,7 @@ class SessionRecord:
                 "rewards": list(rewards),
                 "pour_wait_s": pour_wait_s,
                 "run_s": run_s,
+                "tokens": tokens,
                 **({"task_amounts_changed": True} if task_amounts_changed else {}),
                 **(lane if given else {}),
             },
